@@ -44,7 +44,9 @@
 # 316 -> 312 (slice 6d PR 1/2, #490): localsCountedLang (1 compare) and evCountedLang (3 lines) left model.h for the LangFacts columns
 #   localsCounted and evCounted. isMacroReparseLang, valueUsesArmedFor and constCaptureNeedsScreamingGate were a table, a table and a
 #   switch of `case` labels, so none of them was counted. Measured at this tip with the built binary: 316 before, 312 after.
-ceiling	312
+# 312 -> 311 (#404, rebase-landed onto main): legoMethodContractSound's `lang == Lang::Cpp || lang == Lang::ObjC` became the
+#   langfacts.h legoContract column.
+ceiling	311
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h
