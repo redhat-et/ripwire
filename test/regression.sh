@@ -1209,6 +1209,7 @@ for _g in \
     rubyconstcheck \
     rubydeclrefcheck \
     rubydescribedclasscheck \
+    rubygroupselfcheck \
     rubyinheritcheck \
     rubymetricscheck \
     rubyrakejbuildercheck \
