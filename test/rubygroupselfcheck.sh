@@ -5,7 +5,7 @@
 # alone), so the call fell to the name tier and bound whichever in-tree method shared its name: FactoryBot's `create`
 # an application service's `create`, rspec-mocks' `allow` a module's `def self.allow`, a nested `describe` a service's
 # `describe` — 12,460 sites on one Rails application (docs/research/ruby-roadmap.md §2.1).
-# THE RULE (ingest_ruby.h captureRubyExampleGroups; graph.h RubyTopSelf; parser version 272 → see kParserVer):
+# THE RULE (ingest_ruby.h captureRubyExampleGroups; graph.h RubyTopSelf; the parser version is kParserVer's note):
 #   * inside an example group's block — describe/context/feature/example_group and their x-/f- spellings, the shared
 #     groups, and an `RSpec.configure` block, whose hooks run on examples — self is the group's: a receiver-less call
 #     reaches a def written in test code with no class around it (a group's own method, a spec/support top-level def), a

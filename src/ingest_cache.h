@@ -174,7 +174,10 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the FILE record's eighth FileHealth u32 (after minifiedLineBytes) holds
+constexpr std::uint32_t kCacheVersion = 66;           // 66: lane ruby-example-group-self (PLACEHOLDER above main's 65; the landing renumbers) —
+                                                      //     LocalBindKind RubyGroupSelf and RubyGroupMixin (appended; readBind's kind bound moves).
+                                                      //     A blob of format 65 is refused and rebuilt from source.
+                                                      // 65: noise tiers — the FILE record's eighth FileHealth u32 (after minifiedLineBytes) holds
                                                       //     copyrightHolder (ingest_crawl.h copyrightHolderOf; fornoisetier.h's vendored tier reads it).
                                                       //     A blob of format 64 is refused and rebuilt from source.
                                                       // 64: train 072b — ONE bump above every lane number (the lanes held 61-63), for:
@@ -431,7 +434,11 @@ constexpr std::uint32_t kCacheVersion = 65;           // 65: noise tiers — the
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 448;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 450;          // bump on any grammar/.scm/extraction change
+                                                      // 450 = 2026-12-24, lane ruby-example-group-self (PLACEHOLDER above main's 448 and its rich file tag 449; rich
+                                                      //   file tag 451; the landing renumbers): a Ruby file's RSpec example groups record LocalBindKind::RubyGroupSelf
+                                                      //   spans and RubyGroupMixin modules (two appended kinds; ingest_ruby.h captureRubyExampleGroups;
+                                                      //   test/rubygroupselfcheck.sh). kCacheVersion 66 (the kind bound moves).
                                                       // 448 = 2026-12-20, community train 073c, the combined 0.7.3 train's ONE landing number (main's 438 -> 448;
                                                       //   members in landing order: Zig 440, Train E 442, tangle 444, community 073c, #1078 446;
                                                       //   rich file tag 449) for #1049 / #489 slice 4d, @pfalor (the PR's 400, a placeholder above the 398 of its day): Rust
