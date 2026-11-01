@@ -3308,6 +3308,15 @@ inline void writeMapInventoryXml( XmlWriter& w, const IngestResult& ing, const M
         w.write( "<entry p=\"" );  w.write( escapeXml( pathRel( s.fileId ), esc ) );
         w.write( "\" n=\"" );      w.write( escapeXml( s.name, esc ) );  w.write( "\">" );
         writeMapCalleeRows( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
+        // #452: an attribute-style entry's own static main(), the callee its convention promises — no edge
+        // carries it (the type does not call its own main), so it is appended here for this row only. The
+        // callees MAIN itself resolves (#486 point 3: `run` in the slice's fixture) ride the same row
+        // through the ranked writer, so the entry reads "Tool — main — run", never a dead-end main.
+        if( const NodeId mainId = inventoryAttrTypeMainCallee( ing, id ); mainId != kNoNode )
+        {
+            w.write( "<c n=\"" );  w.write( escapeXml( ing.symbols[ mainId ].name, esc ) );  w.write( "\"/>" );
+            writeMapCalleeRows( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
+        }
         w.write( "</entry>" );
     }
     for( const MapInventoryDir& d : inv.dirs )
@@ -12382,6 +12391,17 @@ inline void writeMapInventoryJson( JsonWriter& w, const IngestResult& ing, const
         w.write( ",\"n\":" );                    writeJsonStr( w, s.name, esc );
         w.write( ",\"c\":[" );
         writeJsonCalleeObjects( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc );
+        if( const NodeId mainId = inventoryAttrTypeMainCallee( ing, id ); mainId != kNoNode )   // #452: an attribute-style entry's own static main()
+        {
+            w.write( outOff[ id + 1 ] > outOff[ id ] ? ",{\"n\":" : "{\"n\":" );  writeJsonStr( w, ing.symbols[ mainId ].name, esc );   // no leading comma when the type's own callee list is empty (the main row then opens the array)
+            w.write( "}" );
+            // the callees MAIN itself resolves, same attrs as the rows above (#486 point 3)
+            if( outOff[ mainId + 1 ] > outOff[ mainId ] )
+            {
+                w.write( "," );
+                writeJsonCalleeObjects( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc );
+            }
+        }
         w.write( "]}" );
     }
     w.write( "],\"ls\":[" );
