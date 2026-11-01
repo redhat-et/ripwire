@@ -3,6 +3,7 @@
 #error "ingest_sidecap.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp (see the ingest-family split note there)"
 #endif
 
+#include "mapinventory.h"  // inventoryEntryStyle: the #452 extraction gate reads the style, not a Lang compare
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 
 // ingest_sidecap.h — parse infrastructure + the fused side-capture passes, moved VERBATIM from
