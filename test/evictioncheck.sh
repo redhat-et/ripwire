@@ -647,7 +647,7 @@ fi
 # RED on the pre-fix source (two bare returns, no rebase in the body at all), GREEN on the fixed one.
 # cacheDirLadder() lives in src/cachedir.h since WALK-CLOCK-SILENCE (the git walk log shares the directory).
 QH="$ROOT/src/cachedir.h"
-ladderbody="$( awk '/^inline std::string cacheDirLadder\(\)/{f=1} f{print} f&&/^}/{exit}' "$QH" )"
+ladderbody="$( awk '/^inline std::string cacheDirLadder\(/{f=1} f{print} f&&/^}/{exit}' "$QH" )"
 if [ -z "$ladderbody" ]; then
     no "(m) could not extract cacheDirLadder()'s body from src/cachedir.h — the arm is not observing what it claims"
 else
@@ -664,5 +664,104 @@ else
     fi
 fi
 
+# (n) Exercise the actual save and eviction path with a symlinked override parent.
+echo "  ARM   override dir + env caps (#303)"
+scratch="$TMP/override-check"
+parent="$scratch/cachebase"
+override="$scratch/override-link"
+ignored="$scratch/tmp"
+mkdir -p "$parent" "$ignored"
+chmod 0755 "$parent"
+ln -s "$parent" "$override"
+mkdir -m 0700 "$parent/ripwire"
+# Reuse the build tag from the earlier real cache write so the seed exercises
+# the count limit rather than cleanup of another ripwire version's blobs.
+seed="$parent/ripwire/ripwire-0000000000000001-${ownblob##*-}"
+touch "$seed"
+env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" RIPWIRE_CACHE_MAX_BLOBS=1 \
+    "$BIN" "$REPO" >"$scratch/run.out" 2>"$scratch/run.err"
+run_rc=$?
+new_blob="$( find "$parent/ripwire" -mindepth 2 -maxdepth 2 -type f -name 'ripwire-*-c*p*.bin' -print -quit )"
+if [ "$run_rc" -eq 0 ] && grep -q 'n="tiny"' "$scratch/run.out" \
+    && [ -n "$new_blob" ] && [ ! -e "$seed" ] && [ ! -e "$ignored/ripwire" ]; then
+    ok "(n) wrote a sharded blob under the override, evicted the seeded blob, and left TMPDIR unused"
+else
+    no "(n) expected a new blob and eviction under the override only (exit=$run_rc)"
+fi
+if [ "$( mode_of "$parent" )" = 755 ] && [ "$( mode_of "$parent/ripwire" )" = 700 ]; then
+    ok "(n) symlinked parent retains its permissions and the cache child is private"
+else
+    no "(n) override parent permissions changed or the cache child is not private"
+fi
+
+env -u XDG_CACHE_HOME PATH="$( dirname "$BIN" ):$PATH" RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" \
+    RIPWIRE_CACHE_MAX_BYTES=1MB RIPWIRE_CACHE_MAX_AGE_DAYS=1 RIPWIRE_CACHE_MAX_BLOBS=7 \
+    "$BIN" "$REPO" --doctor >"$scratch/doctor.out" 2>"$scratch/doctor.err"
+doctor_rc=$?
+doctor_row="$( grep -oE '<c n="cache-dir"[^>]*/>' "$scratch/doctor.out" )"
+if [ "$doctor_rc" -eq 0 ] && printf '%s\n' "$doctor_row" | grep -F "dir=\"$override/ripwire\"" \
+    | grep -q 'dir_source="override" cap_bytes="1048576" cap_age_days="1" cap_blobs="7"'; then
+    ok "(n) --doctor reports the override and all effective caps"
+else
+    no "(n) --doctor did not report the override and effective caps (exit=$doctor_rc)"
+fi
+
+env -u XDG_CACHE_HOME PATH="$( dirname "$BIN" ):$PATH" RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" \
+    RIPWIRE_CACHE_MAX_BYTES=18446744073709551615G RIPWIRE_CACHE_MAX_AGE_DAYS=0.25 RIPWIRE_CACHE_MAX_BLOBS=-1 \
+    "$BIN" "$REPO" --doctor >"$scratch/caps.out" 2>"$scratch/caps.err"
+caps_rc=$?
+caps_row="$( grep -oE '<c n="cache-dir"[^>]*/>' "$scratch/caps.out" )"
+if [ "$caps_rc" -eq 0 ] && printf '%s\n' "$caps_row" | grep -q 'cap_bytes="2147483648" cap_age_days="30" cap_blobs="4096"' \
+    && grep -Fq "rejected RIPWIRE_CACHE_MAX_BYTES='18446744073709551615G'" "$scratch/caps.err" \
+    && grep -Fq "rejected RIPWIRE_CACHE_MAX_AGE_DAYS='0.25'" "$scratch/caps.err" \
+    && grep -Fq "rejected RIPWIRE_CACHE_MAX_BLOBS='-1'" "$scratch/caps.err"; then
+    ok "(n) invalid caps are reported and each shipped default is restored"
+else
+    no "(n) an invalid cap was accepted or rejected without disclosure (exit=$caps_rc)"
+fi
+
+touch "$scratch/not-a-directory"
+for bad_override in "$scratch/not-a-directory" 'relative-cache'; do
+    (
+        cd "$scratch" || exit 2
+        env -u XDG_CACHE_HOME PATH="$( dirname "$BIN" ):$PATH" RIPWIRE_CACHE_DIR="$bad_override" TMPDIR="$ignored" \
+            "$BIN" "$REPO" --doctor
+    ) >"$scratch/invalid.out" 2>"$scratch/invalid.err"
+    invalid_rc=$?
+    invalid_row="$( grep -oE '<c n="cache-dir"[^>]*/>' "$scratch/invalid.out" )"
+    if [ "$invalid_rc" -eq 1 ] && printf '%s\n' "$invalid_row" | grep '<c n="cache-dir" ok="0"' \
+        | grep -q 'dir_source="override"' && [ ! -e "$ignored/ripwire" ] && [ ! -e "$scratch/relative-cache" ]; then
+        ok "(n) unusable override ($bad_override) fails closed"
+    else
+        no "(n) unusable override ($bad_override) was accepted or fell back (exit=$invalid_rc)"
+    fi
+done
+relative_warning="ripwire: RIPWIRE_CACHE_DIR must be an absolute path — got 'relative-cache'"
+[ "$( grep -Fxc "$relative_warning" "$scratch/invalid.err" )" -eq 1 ] \
+    && ok "(n) --doctor reports the relative override once" \
+    || no "(n) --doctor did not report exactly one relative override warning"
+
+# --for performs several cache lookups in the same process.
+env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR=relative-cache TMPDIR="$ignored" \
+    "$BIN" "$REPO" --for=tiny >"$scratch/for.out" 2>"$scratch/for.err"
+for_rc=$?
+if [ "$for_rc" -eq 0 ] && [ "$( grep -Fxc "$relative_warning" "$scratch/for.err" )" -eq 1 ]; then
+    ok "(n) --for reports the relative override once across repeated lookups"
+else
+    no "(n) --for did not report exactly one relative override warning (exit=$for_rc)"
+fi
+
+small_root="$scratch/small-root"
+mkdir "$small_root"
+printf '%s\n' 'int small_cache_fixture() { return 1; }' >"$small_root/f.cpp"
+dd if=/dev/zero of="$seed" bs=1024 count=1 2>/dev/null
+env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR="$override" TMPDIR="$ignored" RIPWIRE_CACHE_MAX_BYTES=512 \
+    "$BIN" "$small_root" >"$scratch/size.out" 2>"$scratch/size.err"
+size_rc=$?
+if [ "$size_rc" -eq 0 ] && [ ! -e "$seed" ] && grep -Fq 'over its 512-byte budget' "$scratch/size.err"; then
+    ok "(n) a sub-MiB budget evicts blobs and is reported in bytes"
+else
+    no "(n) sub-MiB budget did not evict the seed or report its size in bytes (exit=$size_rc)"
+fi
 
 [ "$fail" -eq 0 ] && echo "evictioncheck: ALL PASS" || { echo "evictioncheck: SOME CHECKS FAILED"; exit 1; }
