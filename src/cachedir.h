@@ -43,13 +43,22 @@ namespace rw
 inline std::string cacheDirLadder()
 {
     std::string d;
-    const char* tmpDir = std::getenv( "TMPDIR" );
-    if( tmpDir && *tmpDir )
+    // #303: an explicit override wins, exactly for the constrained-TMPDIR case the issue measured. An unusable
+    // override fails closed like every other rung (the mkdir/lstat/chmod verification below).
+    if( const char* overrideDir = std::getenv( "RIPWIRE_CACHE_DIR" ); overrideDir && *overrideDir )
+    {
+        d = overrideDir;
+        while( d.size() > 1 && d.back() == '/' )
+        {
+            d.pop_back();
+        }
+    }
+    else if( const char* tmpDir = std::getenv( "TMPDIR" ); tmpDir && *tmpDir )
     {
         d = tmpDir;
         while( d.size() > 1 && d.back() == '/' )
         {
-            d.pop_back();
+          d.pop_back();
         }
         d += "/ripwire";
     }
