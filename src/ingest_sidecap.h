@@ -2598,6 +2598,106 @@ inline CaptureFate inertQuoteFate( const TagsFile& file, TagsSinks& sinks, const
     return CaptureFate::Emitted;
 }
 
+// A smali method_signature does not repeat its class. The indexed name is the enclosing class_identifier
+// text, "->", and the signature. An invoke is the same three tokens (class or array, "->", signature);
+// whitespace and comments between them are extras and are not part of the key. Empty when the method is
+// not inside a class_definition: the caller discloses that and drops it rather than indexing the bare
+// signature, which would collide with every other method of that short name.
+inline std::string smaliQualifiedMethodName( TSNode methodDef, std::string_view signature, std::string_view src )
+{
+    TSNode parent = ts_node_parent( methodDef );
+    for( int guard = 0; guard < 8 && !ts_node_is_null( parent ); ++guard )
+    {
+        if( kindIs( ts_node_type( parent ), "class_definition" ) )
+        {
+            const std::uint32_t childCount = ts_node_child_count( parent );
+            for( std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex )
+            {
+                const TSNode directive = ts_node_child( parent, childIndex );
+                if( !kindIs( ts_node_type( directive ), "class_directive" ) )
+                {
+                    continue;
+                }
+                const std::uint32_t directiveChildCount = ts_node_child_count( directive );
+                for( std::uint32_t idIndex = 0; idIndex < directiveChildCount; ++idIndex )
+                {
+                    const TSNode identifier = ts_node_child( directive, idIndex );
+                    if( !kindIs( ts_node_type( identifier ), "class_identifier" ) )
+                    {
+                        continue;
+                    }
+                    const std::string_view className = nodeTextOf( identifier, src );
+                    std::string qualified;
+                    qualified.reserve( className.size() + 2u + signature.size() );
+                    qualified.append( className );
+                    qualified.append( "->" );
+                    qualified.append( signature );
+                    return qualified;
+                }
+            }
+            return {};
+        }
+        parent = ts_node_parent( parent );
+    }
+    return {};
+}
+
+// The invoke key, built from the full_method_signature's class (or array) token and its method_signature
+// token. Extras between them — a space or a comment around "->" — stay out, so the key matches
+// smaliQualifiedMethodName. Empty when either token is missing; the caller keeps the raw capture then.
+inline std::string smaliCallKey( TSNode fullSignature, std::string_view src )
+{
+    std::string_view owner;
+    std::string_view signature;
+    const std::uint32_t childCount = ts_node_named_child_count( fullSignature );
+    for( std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex )
+    {
+        const TSNode child = ts_node_named_child( fullSignature, childIndex );
+        const char*  kind  = ts_node_type( child );
+        if( kindIs( kind, "class_identifier" ) || kindIs( kind, "array_type" ) )
+        {
+            owner = nodeTextOf( child, src );
+        }
+        else if( kindIs( kind, "method_signature" ) )
+        {
+            signature = nodeTextOf( child, src );
+        }
+    }
+    if( owner.empty() || signature.empty() )
+    {
+        return {};
+    }
+    std::string key;
+    key.reserve( owner.size() + 2u + signature.size() );
+    key.append( owner );
+    key.append( "->" );
+    key.append( signature );
+    return key;
+}
+
+// method_definition is `.method`, modifiers, method_signature, statements, `.end method`, and the
+// statements are not a `body` field. The first named node after the signature is the body start; a
+// method with none (signature then `.end method`) returns null and stays bodyless.
+inline TSNode smaliFirstStatement( TSNode methodDef )
+{
+    bool seenSignature = false;
+    const std::uint32_t childCount = ts_node_named_child_count( methodDef );
+    for( std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex )
+    {
+        const TSNode child = ts_node_named_child( methodDef, childIndex );
+        if( !seenSignature )
+        {
+            if( kindIs( ts_node_type( child ), "method_signature" ) )
+            {
+                seenSignature = true;
+            }
+            continue;
+        }
+        return child;
+    }
+    return {};
+}
+
 // A callable definition kind: what complexity, parameters and Ruby's class-side binds are read for.
 inline bool isCallable( SymKind kind ) noexcept
 {
@@ -2749,6 +2849,12 @@ inline TSNode positionalBodyOf( Lang lang, TSNode defNode )
     if( ts_node_is_null( body ) && langFacts( lang ).generatedSchema )
     {
         body = firstChildOfKind( defNode, /*namedOnly=*/false, { "message_body", "enum_body", "{" } );
+    }
+    // Smali's statements are positional children of method_definition, not a body field, so a method with
+    // code would otherwise keep bodyByte 0 and read as bodyless (sigEndByte == endByte).
+    if( ts_node_is_null( body ) && lang == Lang::Smali )
+    {
+        body = smaliFirstStatement( defNode );
     }
     return body;
 }
@@ -2981,53 +3087,11 @@ inline IndexedName elixirIndexedName( const TagsFile& file, const TagsMatch& m, 
     return IndexedName{ generatedModule ? std::move( module ) : defNameFromCapture( Lang::Elixir, id.name.text ), kind };
 }
 
-// A smali method_signature does not repeat its class. The indexed name is the enclosing class_identifier
-// text, "->", and the signature, which is the same spelling an invoke's full_method_signature carries.
-// Empty when the method is not inside a class_definition: the caller drops it rather than indexing the
-// bare signature, which would collide with every other method of that short name.
-inline std::string smaliQualifiedMethodName( TSNode methodDef, std::string_view signature, std::string_view src )
-{
-    TSNode parent = ts_node_parent( methodDef );
-    for( int guard = 0; guard < 8 && !ts_node_is_null( parent ); ++guard )
-    {
-        if( kindIs( ts_node_type( parent ), "class_definition" ) )
-        {
-            const std::uint32_t childCount = ts_node_child_count( parent );
-            for( std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex )
-            {
-                const TSNode directive = ts_node_child( parent, childIndex );
-                if( !kindIs( ts_node_type( directive ), "class_directive" ) )
-                {
-                    continue;
-                }
-                const std::uint32_t directiveChildCount = ts_node_child_count( directive );
-                for( std::uint32_t idIndex = 0; idIndex < directiveChildCount; ++idIndex )
-                {
-                    const TSNode identifier = ts_node_child( directive, idIndex );
-                    if( !kindIs( ts_node_type( identifier ), "class_identifier" ) )
-                    {
-                        continue;
-                    }
-                    const std::string_view className = nodeTextOf( identifier, src );
-                    std::string qualified;
-                    qualified.reserve( className.size() + 2u + signature.size() );
-                    qualified.append( className );
-                    qualified.append( "->" );
-                    qualified.append( signature );
-                    return qualified;
-                }
-            }
-            return {};
-        }
-        parent = ts_node_parent( parent );
-    }
-    return {};
-}
-
 // The definition's index name and kind: the identity's name (LB-E: a test title is a display string — see testMacroTitleOf), the
 // file's stem for the module's own CommonJS export function (lane js-def-naming, ingest_names.h isCjsModuleExportsItself; Drop when
 // there is no stem to name it by, as before), Elixir's own (elixirIndexedName).
-inline IndexedName indexedNameOf( const TagsFile& file, const TagsMatch& m, const DefIdentity& id, const DefCodeNodes& code, std::uint16_t params )
+inline IndexedName indexedNameOf( const TagsFile& file, const TagsMatch& m, const DefIdentity& id, const DefCodeNodes& code, std::uint16_t params,
+                                  ExtractShortfall& shortfall )
 {
     if( file.le.lang == Lang::Elixir )
     {
@@ -3036,7 +3100,13 @@ inline IndexedName indexedNameOf( const TagsFile& file, const TagsMatch& m, cons
     if( file.le.lang == Lang::Smali && id.kind == SymKind::Method )
     {
         const std::string qualified = smaliQualifiedMethodName( code.defNode, id.name.text, file.src );
-        return qualified.empty() ? IndexedName{ .fate = CaptureFate::Drop } : IndexedName{ defNameFromCapture( Lang::Smali, qualified ), id.kind };
+        if( qualified.empty() )
+        {
+            DISCLOSE( shortfall, ExtractShortfall::DisclosureWhy::SmaliMethodUnqualified,
+                      "smali method has no enclosing class identifier — definition not indexed" );
+            return IndexedName{ .fate = CaptureFate::Drop };
+        }
+        return IndexedName{ defNameFromCapture( Lang::Smali, qualified ), id.kind };
     }
     if( m.defCap == "definition.cjsexport" && isCjsModuleExportsItself( id.name.node, file.src ) )
     {
@@ -3210,7 +3280,7 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
     fillDefinitionExtent( d, code, id, aliasTargetStartOf( file, m ) );
     fillDefinitionComplexity( d, file, id, code );
     fillDefinitionParameters( d, file, m, id, code );
-    IndexedName indexed = indexedNameOf( file, m, id, code, d.params );
+    IndexedName indexed = indexedNameOf( file, m, id, code, d.params, sinks.shortfall );
     if( indexed.fate != CaptureFate::Keep )
     {
         return;
@@ -3449,7 +3519,15 @@ inline void captureReference( const TagsFile& file, TagsSinks& sinks, const Tags
     // ABS-3: @reference.call is a call use-site; @reference.import a using-decl re-export. EDGE-PRELUDE-VETO: @reference.macro is a macro
     // invocation the grammar spells as one (Rust `name!(..)`): role Macro, so it binds only to an indexed macro of the name (graph.h).
     r.role      = isImportRef ? RefRole::Import : ( m.refCap == "reference.macro" ? RefRole::Macro : RefRole::Call );
-    r.name      = lang == Lang::Smali ? std::string( m.name.text ) : finalSegment( m.name.text );
+    if( lang == Lang::Smali )
+    {
+        std::string key = smaliCallKey( m.name.node, file.src );
+        r.name = key.empty() ? std::string( m.name.text ) : std::move( key );
+    }
+    else
+    {
+        r.name = finalSegment( m.name.text );
+    }
     if( lang == Lang::Clojure )
     {
         r.qualifier = nodeFieldText( parentOf( m.name.node ), NodeField::Namespace, file.src );
