@@ -1243,6 +1243,7 @@ for _g in \
     slotjoincheck \
     slotregcheck \
     slrankcheck \
+    smalicheck \
     snapdeterminismcheck \
     snapsharecheck \
     spectimingcheck \

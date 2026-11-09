@@ -156,7 +156,7 @@ claim cannot quietly drift. The row-by-row ledger is
 </details>
 
 **Languages:** Rust · C++ · Objective-C/C++ · C · Metal · CUDA · Python · Go · Swift · TypeScript ·
-JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
+JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Smali · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
 [language support and limits](#languages).
 
 **Latest: 0.7.1** — practical for large repositories on small and normal-sized machines: llvm-project (80,576 source files of the 180,650 git tracks) indexes cold in 20.8 s at a 4.6 GB peak, and the first question after the index is about twice as fast; `--for` answers a lookup question with the verb that settles it and says when an answer is complete; page 1 is about half the bytes for a lookup and about a third smaller for an exploratory question; complete answers on 126 of 213 held-out tasks, against 68 for the next tool; `--quality-delta` gains a coupling kind. [Release notes](#release-notes) ·

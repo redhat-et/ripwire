@@ -429,11 +429,12 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
 constexpr std::uint32_t kParserVer    = 386;          // bump on any grammar/.scm/extraction change
-                                                      // 386 = 2026-12-10, train C parked-ours (cr-fix-072, CodeRabbit #1009 #27/#28): ONE bump above 384
-                                                      //   (rich file tag 387): a Clojure scope headed `clojure.core/let` (any qualified binding/function head)
-                                                      //   or `when-first` binds its names, so a control head it shadows is no decision (ingest_clojure.h
-                                                      //   clojureScopeBinds): Clojure cx/ccx/nest move. kCacheVersion unchanged (64). Caches written by 384
-                                                      //   hold the old numbers.
+                                                      // 386 = 2026-12-10, train C: ONE bump above 384 (rich file tag 387) for two causes that landed together:
+                                                      //   (a) parked-ours (cr-fix-072, CodeRabbit #1009 #27/#28): a Clojure scope headed `clojure.core/let` (any qualified
+                                                      //   binding/function head) or `when-first` binds its names, so a control head it shadows is no decision (ingest_clojure.h
+                                                      //   clojureScopeBinds): Clojure cx/ccx/nest move. (b) #596, @muayyad-alsadi (the PR's 304/305, then 374 on the community
+                                                      //   train, renumbered above train C's 384 and rich 385): Smali is indexed (Lang::Smali, queries/smali/tags.scm, vendored
+                                                      //   tree-sitter-smali). kCacheVersion unchanged (64). Caches written by 384 hold the old numbers.
                                                       // 384 = 2026-12-09, train C (CodeRabbit #1023): one bump above 382 (rich 383): a Python
                                                       //   `with ... as o.p` target is a store, not a property read (ingest_binds.h propertyReadRef).
                                                       // 382 = 2026-12-09, train 072b: ONE bump above every lane number (rich file tag 383; the lanes held 374-380), for:
