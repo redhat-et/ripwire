@@ -1374,6 +1374,7 @@ inline constexpr ExtractFamily kExtractFamilyByLang[] = {
     ExtractFamily::Scripting,        // GDScript
     ExtractFamily::Scripting,        // Clojure
     ExtractFamily::DocsData,         // Proto
+    ExtractFamily::JvmDotNet,        // Smali — Dalvik bytecode, the same family as Java and Kotlin
 };
 static_assert( std::size( kExtractFamilyByLang ) == kLangCount, "one profile family row per Lang, in enumerator order" );
 static_assert( kExtractFamilyByLang[ std::size_t( Lang::Kotlin ) ] == ExtractFamily::JvmDotNet && kExtractFamilyByLang[ std::size_t( Lang::C ) ] == ExtractFamily::CFamily,
@@ -2825,6 +2826,49 @@ inline IndexedName elixirIndexedName( const TagsFile& file, const TagsMatch& m, 
     return IndexedName{ generatedModule ? std::move( module ) : defNameFromCapture( Lang::Elixir, id.name.text ), kind };
 }
 
+// A smali method_signature does not repeat its class. The indexed name is the enclosing class_identifier
+// text, "->", and the signature, which is the same spelling an invoke's full_method_signature carries.
+// Empty when the method is not inside a class_definition: the caller drops it rather than indexing the
+// bare signature, which would collide with every other method of that short name.
+inline std::string smaliQualifiedMethodName( TSNode methodDef, std::string_view signature, std::string_view src )
+{
+    TSNode parent = ts_node_parent( methodDef );
+    for( int guard = 0; guard < 8 && !ts_node_is_null( parent ); ++guard )
+    {
+        if( kindIs( ts_node_type( parent ), "class_definition" ) )
+        {
+            const std::uint32_t childCount = ts_node_child_count( parent );
+            for( std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex )
+            {
+                const TSNode directive = ts_node_child( parent, childIndex );
+                if( !kindIs( ts_node_type( directive ), "class_directive" ) )
+                {
+                    continue;
+                }
+                const std::uint32_t directiveChildCount = ts_node_child_count( directive );
+                for( std::uint32_t idIndex = 0; idIndex < directiveChildCount; ++idIndex )
+                {
+                    const TSNode identifier = ts_node_child( directive, idIndex );
+                    if( !kindIs( ts_node_type( identifier ), "class_identifier" ) )
+                    {
+                        continue;
+                    }
+                    const std::string_view className = nodeTextOf( identifier, src );
+                    std::string qualified;
+                    qualified.reserve( className.size() + 2u + signature.size() );
+                    qualified.append( className );
+                    qualified.append( "->" );
+                    qualified.append( signature );
+                    return qualified;
+                }
+            }
+            return {};
+        }
+        parent = ts_node_parent( parent );
+    }
+    return {};
+}
+
 // The definition's index name and kind: the identity's name (LB-E: a test title is a display string — see testMacroTitleOf), the
 // file's stem for the module's own CommonJS export function (lane js-def-naming, ingest_names.h isCjsModuleExportsItself; Drop when
 // there is no stem to name it by, as before), Elixir's own (elixirIndexedName).
@@ -2833,6 +2877,11 @@ inline IndexedName indexedNameOf( const TagsFile& file, const TagsMatch& m, cons
     if( file.le.lang == Lang::Elixir )
     {
         return elixirIndexedName( file, m, id, params );
+    }
+    if( file.le.lang == Lang::Smali && id.kind == SymKind::Method )
+    {
+        const std::string qualified = smaliQualifiedMethodName( code.defNode, id.name.text, file.src );
+        return qualified.empty() ? IndexedName{ .fate = CaptureFate::Drop } : IndexedName{ defNameFromCapture( Lang::Smali, qualified ), id.kind };
     }
     if( m.defCap == "definition.cjsexport" && isCjsModuleExportsItself( id.name.node, file.src ) )
     {
@@ -3233,7 +3282,7 @@ inline void captureReference( const TagsFile& file, TagsSinks& sinks, const Tags
     // ABS-3: @reference.call is a call use-site; @reference.import a using-decl re-export. EDGE-PRELUDE-VETO: @reference.macro is a macro
     // invocation the grammar spells as one (Rust `name!(..)`): role Macro, so it binds only to an indexed macro of the name (graph.h).
     r.role      = isImportRef ? RefRole::Import : ( m.refCap == "reference.macro" ? RefRole::Macro : RefRole::Call );
-    r.name      = finalSegment( m.name.text );
+    r.name      = lang == Lang::Smali ? std::string( m.name.text ) : finalSegment( m.name.text );
     if( lang == Lang::Clojure )
     {
         r.qualifier = nodeFieldText( parentOf( m.name.node ), NodeField::Namespace, file.src );
@@ -3357,6 +3406,7 @@ inline void captureRubyFilePasses( const TagsFile& file, TagsSinks& sinks )
 /// `ppDead` is this file's decided-dead byte ranges (preprocDeadRangesFor, computed ONCE per file by the
 /// parse-pool worker and shared with captureSideFacts — the ranges outlive both calls because a queued
 /// file's tags pass runs later, at the prewarm flush).
+
 void captureTagsFacts( TSQueryCursor* cursor, const LangEntry& le, std::uint32_t fileId, std::string_view src, TSNode root,
                        std::vector<RawDef>& defs, std::vector<RawRef>& refs, std::vector<RawBind>& binds, std::vector<Include>& includes,
                        const std::vector<PreprocDeadRange>& ppDead, ExtractShortfall& shortfall, TagsCapture mode = TagsCapture::Full,
