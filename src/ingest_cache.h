@@ -428,7 +428,10 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 384;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 386;          // bump on any grammar/.scm/extraction change
+                                                      // 386 = 2026-12-10, train C (#596, @muayyad-alsadi; the PR's 304/305, then 374 on the community train, renumbered above
+                                                      //   train C's 384 and rich 385): Smali is indexed (Lang::Smali, queries/smali/tags.scm, vendored tree-sitter-smali).
+                                                      //   Rich file tag 387. kCacheVersion unchanged.
                                                       // 384 = 2026-12-09, train C (CodeRabbit #1023): one bump above 382 (rich 383): a Python
                                                       //   `with ... as o.p` target is a store, not a property read (ingest_binds.h propertyReadRef).
                                                       // 382 = 2026-12-09, train 072b: ONE bump above every lane number (rich file tag 383; the lanes held 374-380), for:
