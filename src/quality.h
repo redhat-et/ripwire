@@ -3,6 +3,7 @@
 #include "infra/sortutil.h"   // sortUnique
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "langfacts.h"
+#include "infra/sizeparse.h"
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
 
@@ -3022,16 +3023,7 @@ inline ContentIdIndex contentIdsBySym( const IngestResult& ing, const Graph& g, 
 // S4: cacheDirLadder, the shared per-user cache-directory ladder, lives in cachedir.h (moved down 2026-12-02 so gitmine.h
 // can reach it); every quality::cacheDirLadder spelling resolves through this using-declaration. One definition.
 using rw::cacheDirLadder;
-
-// #303: which ladder rung picked the cache dir, for --doctor's cache-dir row (src= attribute). Reads the same
-// environment in the same order cacheDirLadder() does, so the two can never disagree.
-inline std::string cacheDirSource()
-{
-    if( const char* v = std::getenv( "RIPWIRE_CACHE_DIR" ); v && *v ) return "override";
-    if( const char* v = std::getenv( "TMPDIR" ); v && *v ) return "tmpdir";
-    if( const char* v = std::getenv( "XDG_CACHE_HOME" ); v && *v ) return "xdg";
-    return "fallback";
-}
+using rw::CacheDirSource;
 
 // popen a shell command and return its trimmed stdout ("" on any failure — never crashes). THE one copy of
 // the popen-trim shape is rw::popenTrimmed in gitmine.h (the lower header; moved 2026-09-04 when resolveSinceScope
@@ -4700,38 +4692,39 @@ inline void evictOldCacheFamily( const std::string& dir, const std::string& pref
 // both call fs::remove, and a double-remove is a benign no-op (the second just gets ENOENT via the error_code
 // overload). This sweep matches "ripwire-" (not a narrower family prefix), so it also backstops qsnap/qheadsnap
 // blobs that outlive their own keep-2 cap between runs — one dir-wide safety net under the per-family caps.
-// #303: each hygiene bound is env-settable (RIPWIRE_CACHE_MAX_BYTES, RIPWIRE_CACHE_MAX_AGE_DAYS,
-// RIPWIRE_CACHE_MAX_BLOBS) — the issue's 500 MB-scratch-volume host needs a smaller cap without a rebuild.
-// Unset or unparsable falls back to the shipped default; a zero or negative override is ignored the same way.
-inline double cacheMaxBlobAgeDays()
+inline constexpr double kMaxCacheBlobAgeDays = 30.0;
+inline constexpr std::uintmax_t kMaxCacheDirBytes = 2ull * 1024 * 1024 * 1024;
+inline constexpr std::size_t kMaxCacheBlobCount = 4096;   // bound every future hygiene scan
+
+inline std::size_t cacheLimit( const char* name, std::size_t fallback, bool ( *parse )( const char*, std::size_t& ) noexcept,
+                               std::size_t max = SIZE_MAX )
 {
-    if( const char* v = std::getenv( "RIPWIRE_CACHE_MAX_AGE_DAYS" ); v && *v )
+    if( const char* value = std::getenv( name ); value && *value )
     {
-        char* end = nullptr;
-        const double parsed = std::strtod( v, &end );
-        if( end != v && parsed > 0.0 ) return parsed;
+        std::size_t limit = 0;
+        const bool parsed = parse( value, limit );
+        if( VALIDATE( parsed && limit <= max, "invalid cache limit" ) )
+        {
+            return limit;
+        }
+        rw::emitTo( stderr, "ripwire: rejected {}='{}' — using default {}\n", name, value, fallback );
     }
-    return 30.0;
+    return fallback;
 }
+
+inline std::size_t cacheMaxBlobAgeDays()
+{
+    return cacheLimit( "RIPWIRE_CACHE_MAX_AGE_DAYS", static_cast<std::size_t>( kMaxCacheBlobAgeDays ), rw::parsePosU64, 36500 );
+}
+
 inline std::uintmax_t cacheMaxDirBytes()
 {
-    if( const char* v = std::getenv( "RIPWIRE_CACHE_MAX_BYTES" ); v && *v )
-    {
-        char* end = nullptr;
-        const unsigned long long parsed = std::strtoull( v, &end, 10 );
-        if( end != v && parsed > 0 ) return parsed;
-    }
-    return 2ull * 1024 * 1024 * 1024;   // 2 GB
+    return cacheLimit( "RIPWIRE_CACHE_MAX_BYTES", kMaxCacheDirBytes, rw::parseByteSize );
 }
+
 inline std::size_t cacheMaxBlobCount()
 {
-    if( const char* v = std::getenv( "RIPWIRE_CACHE_MAX_BLOBS" ); v && *v )
-    {
-        char* end = nullptr;
-        const unsigned long long parsed = std::strtoull( v, &end, 10 );
-        if( end != v && parsed > 0 ) return static_cast<std::size_t>( parsed );
-    }
-    return 4096;   // bound every future hygiene scan
+    return cacheLimit( "RIPWIRE_CACHE_MAX_BLOBS", kMaxCacheBlobCount, rw::parsePosU64 );
 }
 
 // 2026-09-06 stranger audit: the advisory edit locks (mcpedit.h editLockPath — <cacheDir>/locks/<xx>/ripwire-edit-

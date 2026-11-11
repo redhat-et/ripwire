@@ -9,11 +9,13 @@
 #include <string>
 
 #include "infra/os.h"   // rw::os — mkdir/lstat/chmod/getuid/rebased_path
+#include "infra/emit.h"          // rw::emitTo — the relative-override error (#303)
+#include "infra/Diagnostics.h"   // VALIDATE — the override must be absolute (#303)
 
 namespace rw
 {
 
-// S4: shared per-user cache-directory ladder: $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
+// S4: shared per-user cache-directory ladder: $RIPWIRE_CACHE_DIR/ripwire → $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
 // /tmp/ripwire-<uid>, always mode 0700. Keeping our artifacts one level below TMPDIR is a performance
 // boundary as well as a security one: cache hygiene must never enumerate an unbounded shared TMPDIR full of
 // unrelated agent-session files. Returns the dir with NO trailing slash. Deterministic per (user, env).
@@ -40,36 +42,53 @@ namespace rw
 // "temp" in that environment, it is per-user, --doctor's cache-dir row discloses it, and a Windows-only
 // %LOCALAPPDATA%\ripwire rung would break this ladder's one-shape-everywhere rule for an environment Windows itself
 // never produces (it sets TEMP and TMP per user). README's Windows section says where the cache goes.
-inline std::string cacheDirLadder()
+struct CacheDirSource
 {
-    std::string d;
-    // #303: an explicit override wins, exactly for the constrained-TMPDIR case the issue measured. An unusable
-    // override fails closed like every other rung (the mkdir/lstat/chmod verification below).
+    const char* label = "fallback";
+    const char* location = "the platform temp directory";
+};
+
+inline std::string cacheDirLadder( CacheDirSource* source = nullptr )
+{
+    std::string parent;
+    CacheDirSource selected;
     if( const char* overrideDir = std::getenv( "RIPWIRE_CACHE_DIR" ); overrideDir && *overrideDir )
     {
-        d = overrideDir;
-        while( d.size() > 1 && d.back() == '/' )
+        selected = { "override", "RIPWIRE_CACHE_DIR" };
+        if( source )
         {
-            d.pop_back();
+            *source = selected;
         }
+        if( !VALIDATE( os::path_is_absolute( overrideDir ), "RIPWIRE_CACHE_DIR must be absolute" ) )
+        {
+            rw::emitTo( stderr, "ripwire: RIPWIRE_CACHE_DIR must be an absolute path — got '{}'\n", overrideDir );
+            return os::rebased_path( "/dev/null/ripwire-cache-unavailable" );
+        }
+        parent = overrideDir;
     }
     else if( const char* tmpDir = std::getenv( "TMPDIR" ); tmpDir && *tmpDir )
     {
-        d = tmpDir;
-        while( d.size() > 1 && d.back() == '/' )
-        {
-          d.pop_back();
-        }
-        d += "/ripwire";
+        selected = { "tmpdir", "TMPDIR" };
+        parent = tmpDir;
     }
     else if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
     {
-        d = std::string( xdgCache ) + "/ripwire";
+        selected = { "xdg", "XDG_CACHE_HOME" };
+        parent = xdgCache;
     }
-    else
+    if( source )
     {
-        d = "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) );
+        *source = selected;
     }
+
+    const bool fallback = parent.empty();
+    while( !parent.empty() && parent.back() == '/' )
+    {
+        parent.pop_back();
+    }
+    const std::string d = fallback
+        ? "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) )
+        : parent + "/ripwire";
 
     const int mkdirRc = os::mkdir( d.c_str(), 0700 );
     os::stat_t st {};
