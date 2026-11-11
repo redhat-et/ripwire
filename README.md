@@ -1166,6 +1166,8 @@ ranking, bodies, callers and tests in one budgeted bundle.
 
 ## Quickstart
 
+For constrained scratch volumes, see [index cache location and limits](docs/REFERENCE_GUIDE.md#index-cache-location-and-limits).
+
 <details>
 <summary><b>Prebuilt binary</b> — macOS on Apple silicon and Linux (arm64 / x86-64, built for <b>RHEL 8+</b>), SHA-256 verified, shipping <b>seventeen agent skills</b> the installer activates for every agent it detects</summary>
 

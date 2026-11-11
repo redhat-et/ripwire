@@ -316,6 +316,18 @@ the time. Judge the cost of the tool by the second call, not the first. If the f
 looks wrong, run `ripwire . --doctor`: it checks the binary, the grammars, the cache and the git
 identity of the index, and says which one is at fault.
 
+##### Index cache location and limits
+
+Set `RIPWIRE_CACHE_DIR` to an existing absolute directory to keep index caches in its private
+`ripwire/` subdirectory. If the override cannot be used, ripwire disables caching for that run.
+With the override unset, ripwire tries the configured `TMPDIR`, then `XDG_CACHE_HOME`, and uses
+its per-user platform temp directory when neither variable is set.
+
+The default eviction limits are 2 GiB, 30 days and 4,096 blobs. Use `RIPWIRE_CACHE_MAX_BYTES`
+(bytes or a K/M/G suffix), `RIPWIRE_CACHE_MAX_AGE_DAYS` (whole days) or `RIPWIRE_CACHE_MAX_BLOBS`
+to lower or raise them. Invalid limits are reported on stderr and use the shipped default.
+Run `ripwire . --doctor` to see the selected directory, where it came from and the active limits.
+
 #### 4.2 Use the common commands
 
 | Task | Command |
