@@ -49,3 +49,5 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY G
 #     (lane WORKFLOW-DEFAULT, 2026-12-02); exported in the caller's shell it would turn every gate that counts that
 #     install's settings.json entries red, or green for the wrong reason.
 unset RIPWIRE_NO_WORKFLOW_HOOK
+# (5) CACHE OVERRIDES (#303): gates must control their cache directories and eviction limits.
+unset RIPWIRE_CACHE_DIR RIPWIRE_CACHE_MAX_AGE_DAYS RIPWIRE_CACHE_MAX_BLOBS RIPWIRE_CACHE_MAX_BYTES
