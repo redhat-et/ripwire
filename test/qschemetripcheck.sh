@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-01, #810 rebased onto main f5c4b5b8: RE-PINNED with UPDATE_GOLDEN=1 for kCacheVersion 57 -> 58 and
+#   kParserVer 354 -> 355 (and both mirrors): Rust test mount flags and manifest-relative fixture-read records.
+#   kQSnapCacheScheme stays 42: the snapshot key carries the extraction identity. Hash 9d69da90ce…1c5ea6ae91.
 # 2026-11-30, lane borrowed-verdict merged with origin/main a83ce6783: RE-DERIVED with UPDATE_GOLDEN=1 on the MERGED
 #   sources, again for the reason the 11-28 entry gives: both sides had moved the pin since the merge base 028f02458a
 #   (this lane -> 32501a484c, main -> 65f64fca68), so neither value describes the merged tree and a picked side would be
