@@ -174,7 +174,8 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE bump above every lane number (the lanes held 61-63), for:
+constexpr std::uint32_t kCacheVersion = 65;           // 65: Rust test mount bit and fixture-read family
+                                                      // 64: train 072b — ONE bump above every lane number (the lanes held 61-63), for:
                                                       //     leaner-blob: the COMPACT ROW CODEC (see the note above RowCursor): every family's rows carry
                                                       //       varint/zigzag-delta numbers, one presence mask and string-table indices, and the record gains its
                                                       //       string table after the subtoken dictionary. openclaw (66k files) 974.0 MB -> 342.9 MB (-64.8 %); every field exact.
@@ -428,7 +429,7 @@ constexpr std::uint32_t kCacheVersion = 64;           // 64: train 072b — ONE 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 388;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 390;          // bump on any grammar/.scm/extraction change (389 was the previous rich tag)
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —
@@ -2663,7 +2664,7 @@ inline std::pair<std::size_t, std::size_t> cacheEntryRange( const std::vector<Ca
 // not racy. ctimeNs is the one an unprivileged writer cannot restore (see ingest_crawl.h statSizeTimes),
 // so it is what makes a same-(mtime,size) edit visible for free. -1 ⇒ unknown (the file was unstatable at
 // hash time) → the gate always re-hashes, which is the safe direction.
-struct FileFacts { std::uint64_t hash = 0; long long sizeBytes = -1; long long mtimeNs = -1; long long ctimeNs = -1; FileHealth health; std::vector<RawDef> defs; std::vector<RawRef> refs; std::vector<Include> incs; std::vector<RawBind> binds; std::vector<BindingAlias> ffis; std::vector<RouteDef> routeDefs; std::vector<RawRouteUse> routeUses; std::vector<ConstOpen> constOpens; std::vector<ConstructHit> constructs; bool constructsAbsent = false; std::vector<PrunedLexStats> prunedLex; };
+struct FileFacts { std::uint64_t hash = 0; long long sizeBytes = -1; long long mtimeNs = -1; long long ctimeNs = -1; FileHealth health; std::vector<RawDef> defs; std::vector<RawRef> refs; std::vector<Include> incs; std::vector<RawBind> binds; std::vector<BindingAlias> ffis; std::vector<RouteDef> routeDefs; std::vector<RawRouteUse> routeUses; std::vector<ConstOpen> constOpens; std::vector<ConstructHit> constructs; bool constructsAbsent = false; std::vector<PrunedLexStats> prunedLex; std::vector<RawRustFixtureRead> rustFixtureReads; };
 
 // Empty every family of a decode scratch, keeping each array's capacity for the next record (WARM-DIRECT reuse).
 inline void clearFileFactsKeepCapacity( FileFacts& f ) noexcept
@@ -2677,6 +2678,7 @@ inline void clearFileFactsKeepCapacity( FileFacts& f ) noexcept
     f.routeUses.clear();
     f.constOpens.clear();
     f.constructs.clear();
+    f.rustFixtureReads.clear();
     f.constructsAbsent = false;
     f.prunedLex.clear();
 }
@@ -2688,7 +2690,8 @@ struct FileFactCounts
 {
     std::uint32_t defs = 0, refs = 0, incs = 0, binds = 0, ffis = 0, routeDefs = 0, routeUses = 0, constOpens = 0;
     std::uint32_t constructs = 0;   // v51 (QD-CONSTRUCTS-AT-INGEST): the ninth family, after constOpens
-    bool none() const noexcept { return ( defs | refs | incs | binds | ffis | routeDefs | routeUses | constOpens | constructs ) == 0; }
+    std::uint32_t rustFixtureReads = 0;   // v65
+    bool none() const noexcept { return ( defs | refs | incs | binds | ffis | routeDefs | routeUses | constOpens | constructs | rustFixtureReads ) == 0; }
 };
 
 // A record's head: everything a warm run decides on before the body is decoded — the stat gate, the hit test, the
@@ -3416,12 +3419,12 @@ inline RawRef readRef( RowR& r, RowCursor& cursor )
     return x;
 }
 // The include row: its directive's start byte, then target and flags under the mask (format 59's isDeferred included).
-enum IncBit : unsigned { kIncTarget, kIncAngle, kIncLazy, kIncSymbolic, kIncValueUse, kIncDeferred, kIncBitCount };
+enum IncBit : unsigned { kIncTarget, kIncAngle, kIncLazy, kIncSymbolic, kIncValueUse, kIncDeferred, kIncRustTestMount, kIncBitCount };
 inline void writeInclude( ByteW& w, RecordStringTable& strings, RowCursor& cursor, const Include& inc )
 {
     w.vdelta( inc.byte, cursor.start );
     cursor.start = inc.byte;
-    w.vu( presenceMask( std::array<bool, kIncBitCount>{ !inc.target.empty(), inc.isAngle, inc.isLazy, inc.isSymbolic, inc.isValueUse, inc.isDeferred } ) );
+    w.vu( presenceMask( std::array<bool, kIncBitCount>{ !inc.target.empty(), inc.isAngle, inc.isLazy, inc.isSymbolic, inc.isValueUse, inc.isDeferred, inc.rustTestMount } ) );
     writeTexts( w, strings, { inc.target } );
 }
 inline Include readInclude( RowR& r, RowCursor& cursor )
@@ -3436,6 +3439,7 @@ inline Include readInclude( RowR& r, RowCursor& cursor )
     inc.isSymbolic = m.has( kIncSymbolic );   // parser version 82: a Ruby constant target, resolved by index, never by path
     inc.isValueUse = m.has( kIncValueUse );   // parser version 93 / format 21: argument or rescue origin — not narrow evidence
     inc.isDeferred = m.has( kIncDeferred );   // format 59 (#995)
+    inc.rustTestMount = m.has( kIncRustTestMount );
     return inc;
 }
 
@@ -3595,6 +3599,18 @@ inline constexpr std::size_t kMinRouteDefRecordBytes  = 3;   // B6.3: method, li
 inline constexpr std::size_t kMinRouteUseRecordBytes  = 4;   // B6.3: method, startByte, line, mask
 inline constexpr std::size_t kMinConstOpenRecordBytes = 3;   // parser version 82: startByte, 1 delta (endByte), mask
 inline constexpr std::size_t kConstructRecordBytes    = 3;   // v51: tag, 2 deltas (startByte, line) — the minimum since format 61
+enum FixtureReadBit : unsigned { kFixtureReadPath, kFixtureReadTestScope, kFixtureReadBitCount };
+inline void writeFixtureRead( ByteW& w, RecordStringTable& strings, RowCursor&, const RawRustFixtureRead& read )
+{
+    w.vu( presenceMask( std::array<bool, kFixtureReadBitCount>{ !read.path.empty(), read.testScope } ) );
+    writeTexts( w, strings, { read.path } );
+}
+inline RawRustFixtureRead readFixtureRead( RowR& r, RowCursor& )
+{
+    RowMask m = r.mask( kFixtureReadBitCount );
+    return { 0, m.has( kFixtureReadTestScope ), m.copy( kFixtureReadPath ) };
+}
+inline constexpr std::size_t kMinRustFixtureReadBytes = 1;  // empty mask
 inline constexpr std::size_t kMinPrunedLexRecordBytes = 16;  // v63 (MINIFIED-NEUTRAL): u32 defCount + u64 dlWeighted + u32 hash count, no hashes (raw framing)
 inline constexpr std::size_t kMinStringEntryBytes     = 1;   // a string table entry: its varint length (the writer never stores "")
 
@@ -3623,6 +3639,7 @@ inline void verifyCacheRecordMinimaTripwire()
     DASSERT( rowBytes( writeRouteUse, RawRouteUse{} ) == kMinRouteUseRecordBytes );
     DASSERT( rowBytes( writeConstOpen, ConstOpen{} ) == kMinConstOpenRecordBytes );
     DASSERT( rowBytes( writeConstruct, ConstructHit{} ) == kConstructRecordBytes );
+    DASSERT( rowBytes( writeFixtureRead, RawRustFixtureRead{} ) == kMinRustFixtureReadBytes );
     DASSERT( rowBytes( writePrunedLex, PrunedLexStats{} ) == kMinPrunedLexRecordBytes );
 }
 // v51: the HEAD's construct count when the record's pool ran no construct pass (ingest.h WantConstructHits): the hits are
@@ -3645,7 +3662,7 @@ inline bool readRecordHead( ByteR& r, std::string_view& relOut, CachedRecordHead
     head.health.macroBlanked     = r.u32();  // v20: member-macro re-parse — rides the record so the disclosure survives a warm run
     head.health.useBoundsBlanked = r.u32();  // v44: its Rust layer (use<..> bounds blanked) — same reason
     head.health.minifiedLineBytes = r.u32();  // v62: bytes on minified lines (ingest_crawl.h minifiedLineSpans; v61 held newlines)
-    FileFactCounts& c = head.counts;         // v49: the eight family counts, in the body's family order
+    FileFactCounts& c = head.counts;         // family counts in the body's order
     c.defs       = r.u32();
     c.refs       = r.u32();
     c.incs       = r.u32();
@@ -3655,6 +3672,7 @@ inline bool readRecordHead( ByteR& r, std::string_view& relOut, CachedRecordHead
     c.routeUses  = r.u32();
     c.constOpens = r.u32();
     c.constructs = r.u32();                  // v51; kConstructsAbsent = never computed for this record
+    c.rustFixtureReads = r.u32();
     head.constructsAbsent = c.constructs == kConstructsAbsent;
     if( head.constructsAbsent )
     {
@@ -3672,7 +3690,8 @@ inline bool headCountsFit( const FileFactCounts& c, std::uint64_t recLength ) no
                              + std::uint64_t( c.incs ) * kMinIncRecordBytes + std::uint64_t( c.binds ) * kMinBindRecordBytes
                              + std::uint64_t( c.ffis ) * kMinFfiRecordBytes + std::uint64_t( c.routeDefs ) * kMinRouteDefRecordBytes
                              + std::uint64_t( c.routeUses ) * kMinRouteUseRecordBytes + std::uint64_t( c.constOpens ) * kMinConstOpenRecordBytes
-                             + std::uint64_t( c.constructs ) * kConstructRecordBytes;
+                             + std::uint64_t( c.constructs ) * kConstructRecordBytes
+                             + std::uint64_t( c.rustFixtureReads ) * kMinRustFixtureReadBytes;
     return need <= recLength;
 }
 
@@ -3867,6 +3886,7 @@ inline bool readFileRecord( RowR& r, std::vector<std::uint64_t>& fileDict,
         && family( ffOut.routeUses, kMinRouteUseRecordBytes, c.routeUses, readRouteUse )          // B6.3
         && family( ffOut.constOpens, kMinConstOpenRecordBytes, c.constOpens, readConstOpen )      // parser version 82
         && family( ffOut.constructs, kConstructRecordBytes, c.constructs, readConstruct )         // v51
+        && family( ffOut.rustFixtureReads, kMinRustFixtureReadBytes, c.rustFixtureReads, readFixtureRead )
         && readPrunedLexFamily( r, ffOut.prunedLex )                                              // v63 (MINIFIED-NEUTRAL)
         && recordFullyRead( r );                                                                  // the last family ends the record
 }
@@ -4081,11 +4101,9 @@ inline CacheRecords loadCache( const std::string& path, std::string_view rootDir
     out.entryOf.assign( crawledFiles.size(), CacheRecords::kNoCacheEntry );
     out.head.resize( crawledFiles.size() );
 
-    // The head is the record's first bytes: its key (u32 length + bytes) then 4 u64 + 16 u32 (7 health fields — v61's
-    // seventh, minifiedLineBytes since v62 — and the 9 family counts readRecordHead reads, v51's construct count the ninth).
-    // One prefix read covers every key up to 412 bytes; a longer key takes a second read of exactly what the head needs
-    // (test/statgatecheck.sh (f)).
-    constexpr std::size_t kHeadFixedBytes = 4 + 4 * 8 + 16 * 4;
+    // The head is the key (u32 length + bytes), 4 u64 values, 7 health fields and 10 family counts (all u32).
+    // A longer key takes a second read of exactly what the head needs (test/statgatecheck.sh (f)).
+    constexpr std::size_t kHeadFixedBytes = 4 + 4 * 8 + 17 * 4;
     constexpr std::size_t kHeadProbeBytes = 512;
     std::string headBuf;
     {
@@ -4177,7 +4195,7 @@ struct CacheFileIndexes
 {
     std::vector<rw::SmallVec<std::uint32_t, 8>> defIndex;
     std::vector<std::vector<std::uint32_t>>     refIndex, bindIndex;
-    std::vector<rw::SmallVec<std::uint32_t, 2>> incIndex, ffiIndex, routeDefIndex, routeUseIndex, constOpenIndex, constructIndex, prunedLexIndex;
+    std::vector<rw::SmallVec<std::uint32_t, 2>> incIndex, ffiIndex, routeDefIndex, routeUseIndex, constOpenIndex, constructIndex, prunedLexIndex, rustFixtureReadIndex;
 };
 
 inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
@@ -4186,7 +4204,8 @@ inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
                                                const std::vector<BindingAlias>& ffis,
                                                const std::vector<RouteDef>& routeDefs, const std::vector<RawRouteUse>& routeUses,
                                                const std::vector<ConstOpen>& constOpens, const std::vector<ConstructHit>& constructs,
-                                               const std::vector<PrunedLexStats>& prunedLex )
+                                               const std::vector<PrunedLexStats>& prunedLex,
+                                               const std::vector<RawRustFixtureRead>& rustFixtureReads )
 {
     CacheFileIndexes ix;
     ix.defIndex.resize( fileCount );
@@ -4199,6 +4218,7 @@ inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
     ix.constOpenIndex.resize( fileCount );
     ix.constructIndex.resize( fileCount );
     ix.prunedLexIndex.resize( fileCount );
+    ix.rustFixtureReadIndex.resize( fileCount );
 
     // One generic grouping pass per family — an out-of-range fileId is DROPPED, never clamped, exactly as
     // the seven hand-written loops this replaces did.
@@ -4222,6 +4242,7 @@ inline CacheFileIndexes buildCacheFileIndexes( std::size_t fileCount,
     group( constOpens, ix.constOpenIndex ); // parser version 82
     group( constructs, ix.constructIndex ); // v51
     group( prunedLex, ix.prunedLexIndex );  // v63
+    group( rustFixtureReads, ix.rustFixtureReadIndex );
     return ix;
 }
 
@@ -4461,6 +4482,7 @@ struct CacheFactRows
     const std::vector<ConstOpen>&    constOpens;
     const std::vector<ConstructHit>& constructs;
     const std::vector<PrunedLexStats>& prunedLex;   // v63 (MINIFIED-NEUTRAL)
+    const std::vector<RawRustFixtureRead>& rustFixtureReads;
 };
 // FORMAT 61: one record's string table and rows, reused from record to record. The rows are serialized first because the
 // table they fill precedes them in the record.
@@ -4502,6 +4524,7 @@ inline void writeRecordRows( ByteW& w, RecordRowScratch& scratch, const CacheFac
     family( ix.routeUseIndex[ f ], facts.routeUses, writeRouteUse );         // B6.3
     family( ix.constOpenIndex[ f ], facts.constOpens, writeConstOpen );      // parser version 82
     family( ix.constructIndex[ f ], facts.constructs, writeConstruct );      // v51
+    family( ix.rustFixtureReadIndex[ f ], facts.rustFixtureReads, writeFixtureRead );
     family( ix.prunedLexIndex[ f ], facts.prunedLex, writePrunedLex );       // v63 (MINIFIED-NEUTRAL): raw framing, readPrunedLexFamily
     strings.write( w );
     w.raw( rows.b.data(), rows.b.size() );
@@ -4536,7 +4559,8 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                        const std::vector<RouteDef>& routeDefs, const std::vector<RawRouteUse>& routeUses,   // B6.3
                        const std::vector<ConstOpen>& constOpens,                                             // parser version 82
                        const ConstructHitsToSave& constructHits,                                             // v51
-                       const std::vector<PrunedLexStats>& prunedLex )                                        // v63
+                       const std::vector<PrunedLexStats>& prunedLex,
+                       const std::vector<RawRustFixtureRead>& rustFixtureReads )
 {
     PROFILE_SCOPE_DESCRIBE( "ingest: saveCache (serialize + write)" );
 
@@ -4550,8 +4574,8 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
     }
 
     const std::size_t      F  = files.size();
-    const CacheFileIndexes ix = buildCacheFileIndexes( F, defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits, prunedLex );
-    const CacheFactRows    factRows{ defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits, prunedLex };
+    const CacheFileIndexes ix = buildCacheFileIndexes( F, defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits, prunedLex, rustFixtureReads );
+    const CacheFactRows    factRows{ defs, refs, incs, binds, ffis, routeDefs, routeUses, constOpens, constructHits.hits, prunedLex, rustFixtureReads };
 
     // This header field is no longer the racy-rule reference — loadCache now derives that from
     // a fresh stat() of the cache file itself (same clock+granularity domain as the per-file mtimes it's
@@ -4710,6 +4734,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
             }
             const bool constructsKnownHere = f >= constructHits.known.size() || constructHits.known[f] != 0;
             w.u32( constructsKnownHere ? std::uint32_t( ix.constructIndex[f].size() ) : kConstructsAbsent );   // v51
+            w.u32( std::uint32_t( ix.rustFixtureReadIndex[f].size() ) );
             {
                 // H3 (v10): the sorted union of this file's def rows — subtokens repeat heavily across a
                 // file's defs (nested spans re-tokenize the same text), so hoisting each distinct hash into

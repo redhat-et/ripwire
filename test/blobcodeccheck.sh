@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # blobcodeccheck.sh — the parse-cache COMPACT ROW CODEC (format 61, lane leaner-blob; ingest_cache.h, the note above RowCursor)
 # and the record's tail family, the pruned-def statistics (format 63, MINIFIED-NEUTRAL; readPrunedLexFamily), are exact, small,
-# and refuse what they cannot read. kCacheVersion 64 (train 072b) carries both.
+# and refuse what they cannot read. kCacheVersion 65 also carries Rust fixture readers.
 #
 # WHY. Through format 60 every row spelled each integer as a u32, each flag as a byte and each string as a u32 length + its
 # bytes; openclaw's blob was 974 MB, 531 MB of it reference rows at ~79 B each. Format 61 writes varint/zigzag-delta numbers,
@@ -55,12 +55,21 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 echo "blobcodeccheck: BIN=$BIN  TMP=$TMP"
 
-# ── the fixture: every one of the nine row-codec families, and a pruned-lex row ─────────────────────────────────────
-FX="$TMP/fx"; mkdir -p "$FX/ffi" "$FX/routes" "$FX/cpp" "$FX/py" "$FX/rb" "$FX/web"
+# ── the fixture: every row-codec family, and a pruned-lex row ─────────────────────────────────────
+FX="$TMP/fx"; mkdir -p "$FX/ffi" "$FX/routes" "$FX/cpp" "$FX/py" "$FX/rb" "$FX/web" "$FX/rust"
 cp -R "$ROOT/test/ffifix/." "$FX/ffi/"            # FFI aliases (pybind11, extern "C", ctypes)
 cp -R "$ROOT/test/routeedgefix/." "$FX/routes/"   # route defs and uses
 cp "$ROOT/src/pagerank.cpp" "$ROOT/src/pagerank.h" "$FX/cpp/"   # C++ defs, refs, binds, includes
 cp "$ROOT/test/pargates.py" "$FX/py/"             # Python defs, refs, binds, imports
+cat > "$FX/rust/lib.rs" <<'RS'
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_fixtures() {
+        let _ = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures"));
+    }
+}
+RS
 cat > "$FX/rb/widget.rb" <<'RB'
 require 'json'
 
@@ -118,7 +127,7 @@ def check(blob, tag):
             n = len(rec.rows[fam]); rows[fam] += n
             if fam in cacheblob.TAIL_FAMILIES:
                 continue   # the pruned-lex tail has no head count
-            if fam != "constructs" or rec.head["counts"][8] != 0xFFFFFFFF:
+            if fam != "constructs" or rec.head["counts"][k] != 0xFFFFFFFF:
                 if n != rec.head["counts"][k]:
                     bad += 1; print("LAYOUT %s %s: %s rows %d, head says %d" % (tag, rec.rel, fam, n, rec.head["counts"][k]))
         used = set()
@@ -145,9 +154,10 @@ def body_bytes(blob):
         tails = {}
     for (_, off, _, ln, _) in entries:
         kl = struct.unpack_from("<I", blob, off)[0]; p = off + 4 + kl + 32 + 4 * cacheblob.HEALTH_U32S
-        counts = struct.unpack_from("<9I", blob, p); p += 36
+        count_fields = len(cacheblob.FAMILIES)
+        counts = struct.unpack_from("<%dI" % count_fields, blob, p); p += 4 * count_fields
         dc = struct.unpack_from("<I", blob, p)[0]; p += 4 + 8 * dc
-        body += off + ln - p - tails.get(off, 0); rows_ += sum(c for c in counts[:8]) + (counts[8] if counts[8] != 0xFFFFFFFF else 0)
+        body += off + ln - p - tails.get(off, 0); rows_ += sum(c for c in counts if c != 0xFFFFFFFF)
     return body, rows_
 body, nrows = body_bytes(b1)
 print("SIZE body=%d rows=%d perrow=%.2f" % (body, nrows, body / max(nrows, 1)))

@@ -1,10 +1,9 @@
-"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 64: format 61's compact row codec, the
-v62 FileHealth minifiedLineBytes slot and the v63 pruned-lex family).
+"""cacheblob.py — the ONE Python reader of ripwire's parse-cache blob (kCacheVersion 65: compact rows with Rust fixture reads).
 
 It mirrors src/ingest_cache.h field by field: readRecordHead, the subtoken dictionary, the record's string table, and each
 family's row reader (readDef, readRef, readInclude, readBind, readFfi, readRouteDef, readRouteUse, readConstOpen,
-readConstruct), then the raw-framed pruned-lex family (readPrunedLexFamily). Every record must decode to its exact last byte; anything else raises LayoutError — a layout this reader
-no longer understands is a failure, never a guess. Gates import it instead of carrying their own walker:
+readConstruct, readFixtureRead), then the raw-framed pruned-lex family (readPrunedLexFamily). Every record must decode
+to its exact last byte; anything else raises LayoutError. Gates import it instead of carrying their own walker:
     sys.path.insert(0, ROOT + "/test/lib"); import cacheblob
     for rec in cacheblob.records(blob_bytes): rec.rel, rec.head, rec.dict, rec.strings, rec.rows["refs"][0]["name"]
 Each row is a dict of its fields (names as in the C++ structs) plus "@": the byte offset of every fixed enum byte and of
@@ -13,9 +12,9 @@ Bump CACHE_VERSION together with kCacheVersion when the record layout changes.
 """
 import struct
 
-CACHE_VERSION = 64
+CACHE_VERSION = 65
 HEADER_BYTES, TRAILER_BYTES, ENTRY_BYTES = 25, 24, 32
-FAMILIES = ("defs", "refs", "incs", "binds", "ffis", "routeDefs", "routeUses", "constOpens", "constructs")   # the head counts' order
+FAMILIES = ("defs", "refs", "incs", "binds", "ffis", "routeDefs", "routeUses", "constOpens", "constructs", "rustFixtureReads")   # the head counts' order
 TAIL_FAMILIES = ("prunedLex",)   # v63 (MINIFIED-NEUTRAL): after the row-codec families, raw framing, no head count
 ALL_FAMILIES = FAMILIES + TAIL_FAMILIES
 HEALTH_U32S = 7                  # FileHealth: errNodes .. useBoundsBlanked, then minifiedLineBytes (v62; v61 held nlBytes)
@@ -29,7 +28,8 @@ DEF_BITS = ("name", "dlWeighted", "tokens", "loc", "bodyByte", "cx", "cloneKey",
 REF_BITS = ("name", "argCountKnown", "argCount", "valueUse", "memberCall", "memberRoot", "recvVar", "fieldName", "qualifier",
             "composeRel", "memberPath", "isInherit", "isDocLink", "isCompose", "viaArrow", "qualifierRootsStd", "memberCtor",
             "memberVia", "memberFactory", "forwarded", "trailingLambda")
-INC_BITS = ("target", "isAngle", "isLazy", "isSymbolic", "isValueUse", "isDeferred")
+INC_BITS = ("target", "isAngle", "isLazy", "isSymbolic", "isValueUse", "isDeferred", "rustTestMount")
+FIXTURE_READ_BITS = ("path", "testScope")
 BIND_BITS = ("var", "typeName", "importedName", "resultIndex", "isFromAssignment", "unwrapDepth")
 FFI_BITS = ("lowConf", "aliasName", "targetName", "targetScope")
 ROUTE_BITS = ("path", "handlerName")
@@ -253,6 +253,7 @@ READERS = {
     "routeUses": _family_row(("method",), ROUTE_BITS[:1], {"path"}, {}, (("startByte", None), ("line", None))),
     "constOpens": _family_row((), CONSTOPEN_BITS, {"written"}, {}, (("startByte", None), ("endByte", "startByte"))),
     "constructs": read_construct,
+    "rustFixtureReads": _family_row((), FIXTURE_READ_BITS, {"path"}, {}),
     "prunedLex": read_pruned_lex,
 }
 
@@ -273,7 +274,7 @@ def read_record(blob, off, length):
     rec.offset, rec.length = off, length
     rec.rel = r.str32()
     rec.head = {"hash": r.u64(), "size": r.u64(), "mtime": r.u64(), "ctime": r.u64(),
-                "health": tuple(r.u32() for _ in range(HEALTH_U32S)), "counts": tuple(r.u32() for _ in range(9))}
+                "health": tuple(r.u32() for _ in range(HEALTH_U32S)), "counts": tuple(r.u32() for _ in FAMILIES)}
     n = r.u32(); r.need(8 * n)
     rec.dict = [struct.unpack_from("<Q", blob, r.p + 8 * k)[0] for k in range(n)]; r.p += 8 * n
     rec.at = {"strings": r.p}
@@ -391,7 +392,8 @@ def encode_row(family, row, strings):
     else:
         spec = {"incs": ((), INC_BITS, (("byte", "cursor.start"),)), "binds": (("lang", "kind"), BIND_BITS, (("startByte", "cursor.start"), ("spanStart", "startByte"), ("spanEnd", "spanStart"))),
                 "ffis": (("kind",), FFI_BITS, ()), "routeDefs": (("method",), ROUTE_BITS, (("line", None),)),
-                "routeUses": (("method",), ROUTE_BITS[:1], (("startByte", None), ("line", None))), "constOpens": ((), CONSTOPEN_BITS, (("startByte", None), ("endByte", "startByte")))}[family]
+                "routeUses": (("method",), ROUTE_BITS[:1], (("startByte", None), ("line", None))), "constOpens": ((), CONSTOPEN_BITS, (("startByte", None), ("endByte", "startByte"))),
+                "rustFixtureReads": ((), FIXTURE_READ_BITS, ())}[family]
         fixed, bits, deltas = spec
         out += bytes(row[f] for f in fixed)
         for f, base in deltas:

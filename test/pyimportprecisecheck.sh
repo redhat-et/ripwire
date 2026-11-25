@@ -218,7 +218,7 @@ for rec in cacheblob.records(pathlib.Path(sys.argv[2]).read_bytes()):
     health = rec.head['health']
     assert health[0] == health[1] == health[5] == 0 and health[2] > 0, (path, 'fixture must parse cleanly', health)
     assert not rec.rows['defs'], 'fixture must contain no definitions'
-    for fam in ('ffis', 'routeDefs', 'routeUses', 'constOpens'):   # absent in this Python fixture
+    for fam in ('ffis', 'routeDefs', 'routeUses', 'constOpens', 'rustFixtureReads'):   # absent in this Python fixture
         assert not rec.rows[fam], 'unexpected auxiliary fact'
     incs = []
     for inc in rec.rows['incs']:
