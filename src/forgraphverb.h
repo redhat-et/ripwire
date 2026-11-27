@@ -849,14 +849,9 @@ namespace metbridge_detail
 {
 // the value of attribute `name` in one printed row (handoffwindow.h printedAttrOf: one reader for both lanes)
 inline std::string_view attrOf( std::string_view row, std::string_view name ) { return printedAttrOf( row, name ); }
-// A place: file id and 1-based line, two uint32_t that a positional call could swap unseen.
-struct FileLinePlace
-{
-    std::uint32_t fileId = 0;
-    std::uint32_t line   = 0;
-};
-// a printed `file:line` names file `place.fileId` at `place.line`: the path is the root-relative one, or the tail of the stored one
-inline bool namesPlace( const IngestResult& ing, std::string_view printed, FileLinePlace place )
+// a printed `file:line` names file `place.fileId` at `place.line` (1-based): the path is the root-relative one, or the tail of the
+// stored one. `place` is one rw::FileLine (positions.h), not two uint32_t a positional call could swap unseen.
+inline bool namesPlace( const IngestResult& ing, std::string_view printed, FileLine place )
 {
     const std::uint32_t fileId = place.fileId;
     const std::uint32_t line   = place.line;

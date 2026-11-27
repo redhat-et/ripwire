@@ -610,8 +610,9 @@ inline std::optional<MemberAlias> memberAliasOf( const std::string& text, std::s
 
 // VALUE-HOP: the local name an object literal binds member `m` to, inside [from, to) of `text` (`{ sign, verify }` -> verify;
 // `{ verify: verifyImpl }` -> verifyImpl); empty when the span holds no top-level object member m.
-inline std::string objectMemberLocal( const std::string& text, std::size_t from, std::size_t to, std::string_view m )
+inline std::string objectMemberLocal( const std::string& text, IndexRange span, std::string_view m )
 {
+    const auto [ from, to ] = span;
     const std::size_t open = text.find( '{', from );
     if( open == std::string::npos || open >= to )
     {
@@ -736,7 +737,7 @@ inline SpecWalk walkImportSpec( const IngestResult& ing, const HashMap<std::stri
                     from = at == 0 || text[ at - 1 ] == '\n' ? at : std::string::npos;
                 }
             }
-            const std::string   local = from == std::string::npos ? std::string() : objectMemberLocal( text, from, end, st.member );
+            const std::string   local = from == std::string::npos ? std::string() : objectMemberLocal( text, IndexRange{ .begin = from, .end = end }, st.member );
             const auto          imp   = local.empty() ? imports.end() : imports.find( std::to_string( st.file ) + "#" + local );
             const std::uint32_t to    = imp == imports.end() ? kNoFile : webTarget( imp->second );
             if( to != kNoFile )

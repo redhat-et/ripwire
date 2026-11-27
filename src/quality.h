@@ -1237,8 +1237,9 @@ struct ConstructCounts
 
 // The innermost def whose span holds `startByte` in file `fileId`, or kNoNode. Smallest enclosing def wins
 // (a nested lambda/method inside a method), so a count lands on the innermost owning symbol.
-inline NodeId enclosingDefOf( const IngestResult& ing, const SymbolsByFile& byFile, std::uint32_t fileId, std::uint32_t startByte )
+inline NodeId enclosingDefOf( const IngestResult& ing, const SymbolsByFile& byFile, FileByte where )
 {
+    const auto [ fileId, startByte ] = where;
     if( fileId >= byFile.size() )
     {
         return kNoNode;
@@ -1293,7 +1294,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     const auto keyOf = [ & ]( NodeId owner ) { return pathQualifiedKey( relForHash( ing.files[ing.symbols[owner].fileId], root ), ing.symbols[owner] ); };
     for( const ErrorMaskHit& h : hits.mask )
     {
-        const NodeId owner = enclosingDefOf( ing, byFile, h.fileId, h.startByte );
+        const NodeId owner = enclosingDefOf( ing, byFile, FileByte{ .fileId = h.fileId, .byte = h.startByte } );
         if( owner == kNoNode )
         {
             continue;
@@ -1306,7 +1307,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     }
     for( const ErrorMaskHit& h : hits.placeholder )
     {
-        const NodeId owner = enclosingDefOf( ing, byFile, h.fileId, h.startByte );
+        const NodeId owner = enclosingDefOf( ing, byFile, FileByte{ .fileId = h.fileId, .byte = h.startByte } );
         if( owner != kNoNode )
         {
             ++counts.placeholder[ keyOf( owner ) ];
@@ -7076,7 +7077,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
         for( const defectshape::Site& st : sites )
         {
             ASSUME( st.startByte < src.size(), "a scanner reports a site at a byte of the file it scanned" );
-            const NodeId        owner  = enclosingDefOf( ing, byFile, f, st.startByte );
+            const NodeId        owner  = enclosingDefOf( ing, byFile, FileByte{ .fileId = f, .byte = st.startByte } );
             const std::uint64_t anchor = owner == kNoNode ? fileAnchor : qualityKey( ing, owner, root );
             const std::uint32_t line   = static_cast<std::uint32_t>( 1 + std::count( src.begin(), src.begin() + st.startByte, '\n' ) );
             out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValue( st.facet, st.text ) } );

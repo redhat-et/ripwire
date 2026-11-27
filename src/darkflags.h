@@ -2347,9 +2347,10 @@ inline std::vector<FileHarvest::Read> shellShadowingWrites( const FileHarvest& f
 // inside the function (`( local X )`, `$( local X )`, `local X | cat`), whose end the scan already narrowed it to (#700).
 // A later write in effect inside a binding sets the local, so it ends at the function's `}` too; a write past every
 // binding, or a `declare -g` (#701), sets the global and keeps the scope it has.
-inline void shellNarrowBoundWrites( const std::vector<ShellFunctionWrite>& inFunction, std::size_t from, std::size_t to,
+inline void shellNarrowBoundWrites( const std::vector<ShellFunctionWrite>& inFunction, IndexRange writes,
                                     std::pair<std::uint32_t, std::uint32_t> functionEnd, FileHarvest& fh )
 {
+    const auto [ from, to ] = writes;
     using Pos = std::pair<std::uint32_t, std::uint32_t>;
     Pos bindEnd{ 0, 0 };   // the furthest end of a local binding met so far (exclusive)
     for( std::size_t k = from; k < to; ++k )
@@ -2393,7 +2394,7 @@ inline void shellCloseScopes( const ShellScan& shell, FileHarvest& fh )
         {
             ++to;
         }
-        shellNarrowBoundWrites( inFunction, from, to, shell.functionEnds[ function ], fh );
+        shellNarrowBoundWrites( inFunction, IndexRange{ .begin = from, .end = to }, shell.functionEnds[ function ], fh );
         from = to;
     }
     for( const auto& [ writeIndex, function ] : shell.scopedWrites )

@@ -66,6 +66,7 @@
 
 #include "infra/Diagnostics.h"
 #include "infra/enumcount.h"    // enumCountIsExact — kPyStatusDisplay has one row per PyStatus value
+#include "infra/positions.h"   // IndexRange: a function's token range, one parameter
 #include "infra/namesplit.h"   // the ONE ASCII identifier-character pair and the quote-pair strip
 #include "infra/sortutil.h"    // svLess: the string_view order a comparator lambda may use (portablebuildcheck #6c)
 #include "infra/tablelookup.h"  // findByField: an assignment by its node
@@ -554,11 +555,20 @@ inline std::vector<Tok> lexPython( std::string_view s )
     return out;
 }
 
-// The tokens [from, to] joined by single spaces: a site's identity text, immune to reformatting.
-inline std::string joinTokens( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to )
+// A token index range [first, last], INCLUSIVE: a call's argument (an empty one, a trailing comma, is kept as first > last)
+// or the tokens of a site's text. The half-open [begin, end) range is rw::IndexRange.
+struct ArgRange
+{
+    std::size_t first = 0;
+    std::size_t last  = 0;
+    bool        empty() const noexcept { return first > last; }
+};
+
+// The tokens [first, last] joined by single spaces: a site's identity text, immune to reformatting.
+inline std::string joinTokens( std::string_view src, const std::vector<Tok>& toks, ArgRange span )
 {
     std::string out;
-    for( std::size_t k = from; k <= to && k < toks.size(); ++k )
+    for( std::size_t k = span.first; k <= span.last && k < toks.size(); ++k )
     {
         if( !out.empty() )
         {
@@ -605,15 +615,7 @@ inline std::size_t matchClose( std::string_view src, const std::vector<Tok>& tok
     return toks.size();
 }
 
-// A call's arguments: token index ranges [first, last] between the parentheses at `open` and `close`, split at
-// top-level commas. An empty argument (a trailing comma) is kept as first > last.
-struct ArgRange
-{
-    std::size_t first = 0;
-    std::size_t last  = 0;
-    bool        empty() const noexcept { return first > last; }
-};
-
+// A call's arguments: token index ranges between the parentheses at `open` and `close`, split at top-level commas.
 inline std::vector<ArgRange> splitArgs( std::string_view src, const std::vector<Tok>& toks, std::size_t open, std::size_t close )
 {
     std::vector<ArgRange> out;
@@ -1097,11 +1099,11 @@ inline bool literalContent( std::string_view src, const std::vector<Tok>& toks, 
 }
 
 // F2: a preprocessor directive between the call's parentheses — the tokens of every #if arm are concatenated
-// here, so the argument count is no arm's count. Skipped.
-inline bool callHoldsDirective( const std::vector<std::uint32_t>& directives, std::uint32_t open, std::uint32_t close ) noexcept
+// here, so the argument count is no arm's count. Skipped. `parens` is the bytes [ '(', ')' ).
+inline bool callHoldsDirective( const std::vector<std::uint32_t>& directives, IndexRange32 parens ) noexcept
 {
-    const auto it = std::lower_bound( directives.begin(), directives.end(), open );
-    return it != directives.end() && *it < close;
+    const auto it = std::lower_bound( directives.begin(), directives.end(), parens.begin );
+    return it != directives.end() && *it < parens.end;
 }
 
 inline void scanFormatArityCpp( std::string_view src, const std::vector<Tok>& toks, const CppPreproc& pp, const std::vector<std::string>* treeMacros,
@@ -1117,7 +1119,7 @@ inline void scanFormatArityCpp( std::string_view src, const std::vector<Tok>& to
             continue;
         }
         const std::size_t close = matchClose( src, toks, k + 1 );
-        if( close >= toks.size() || callHoldsDirective( pp.directives, toks[k + 1].begin, toks[close].begin ) )
+        if( close >= toks.size() || callHoldsDirective( pp.directives, IndexRange32{ .begin = toks[k + 1].begin, .end = toks[close].begin } ) )
         {
             continue;
         }
@@ -1151,7 +1153,7 @@ inline void scanFormatArityCpp( std::string_view src, const std::vector<Tok>& to
         const std::uint32_t positional = static_cast<std::uint32_t>( args.size() - fi - 1 );
         if( fieldsMismatch( use, positional, {} ) )
         {
-            out.push_back( { Facet::FormatArity, toks[k - 2].begin, joinTokens( src, toks, k - 2, close ) } );
+            out.push_back( { Facet::FormatArity, toks[k - 2].begin, joinTokens( src, toks, ArgRange{ .first = k - 2, .last = close } ) } );
         }
     }
 }
@@ -1288,7 +1290,7 @@ inline void scanFormatArityPython( std::string_view src, const std::vector<Tok>&
         }
         if( fieldsMismatch( use, positional, kw ) )
         {
-            out.push_back( { Facet::FormatArity, toks[siteFrom].begin, joinTokens( src, toks, siteFrom, close ) } );
+            out.push_back( { Facet::FormatArity, toks[siteFrom].begin, joinTokens( src, toks, ArgRange{ .first = siteFrom, .last = close } ) } );
         }
     }
 }
@@ -1323,8 +1325,9 @@ inline bool isEllipsisLiteral( std::string_view src, const Tok& t ) noexcept
 // A UTF-8 boundary back-off or a utf8-aware helper anywhere in the function exempts it (a precision choice:
 // the guard is not proven to cover the cut): the 0xC0 / 0x80 continuation mask, or a call whose name has a
 // utf8 token.
-inline bool hasUtf8Guard( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to ) noexcept
+inline bool hasUtf8Guard( std::string_view src, const std::vector<Tok>& toks, IndexRange fnToks ) noexcept
 {
+    const auto [ from, to ] = fnToks;
     bool c0 = false;
     bool c80 = false;
     for( std::size_t k = from; k < to; ++k )
@@ -1407,9 +1410,10 @@ inline bool isCapName( std::string_view w )
 
 // Is the length text `n` (the tokens of a cut's length argument) the bound of a size comparison on `v`
 // within [from, to), or a single cap-named identifier?
-inline bool lengthIsSizeBound( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::string_view v,
+inline bool lengthIsSizeBound( std::string_view src, const std::vector<Tok>& toks, IndexRange within, std::string_view v,
                                const std::string& n )
 {
+    const auto [ from, to ] = within;
     for( std::size_t k = from; k < to; ++k )
     {
         if( sizeCallReceiver( src, toks, k ) != v )
@@ -1452,8 +1456,9 @@ inline bool lengthIsSizeBound( std::string_view src, const std::vector<Tok>& tok
 
 // Does `V += ELL` / `V.append( ELL )` occur in [from, to)? Returns the index of the statement's first token,
 // or `to`.
-inline std::size_t ellipsisAppendOn( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::string_view v ) noexcept
+inline std::size_t ellipsisAppendOn( std::string_view src, const std::vector<Tok>& toks, IndexRange within, std::string_view v ) noexcept
 {
+    const auto [ from, to ] = within;
     for( std::size_t k = from; k + 2 < to; ++k )
     {
         if( toks[k].kind != TokKind::Ident || tokText( src, toks[k] ) != v || ( k > 0 && ( tokIs( src, toks[k - 1], "." ) || tokIs( src, toks[k - 1], "->" ) ) ) )
@@ -1485,7 +1490,7 @@ inline std::string singleArgText( std::string_view src, const std::vector<Tok>& 
     {
         return {};
     }
-    return joinTokens( src, toks, args[0].first, args[0].last );
+    return joinTokens( src, toks, args[0] );
 }
 
 // substr( 0 , N ) at the '(' `open`: N's text, or empty.
@@ -1501,12 +1506,13 @@ inline std::string substrZeroLength( std::string_view src, const std::vector<Tok
     {
         return {};
     }
-    return joinTokens( src, toks, args[1].first, args[1].last );
+    return joinTokens( src, toks, args[1] );
 }
 
-inline void scanUtf8CutFunction( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::vector<Site>& out )
+inline void scanUtf8CutFunction( std::string_view src, const std::vector<Tok>& toks, IndexRange fnToks, std::vector<Site>& out )
 {
-    if( hasUtf8Guard( src, toks, from, to ) )
+    const auto [ from, to ] = fnToks;
+    if( hasUtf8Guard( src, toks, fnToks ) )
     {
         return;
     }
@@ -1531,15 +1537,15 @@ inline void scanUtf8CutFunction( std::string_view src, const std::vector<Tok>& t
         if( method == "resize" || method == "erase" )
         {
             const std::string n = singleArgText( src, toks, k + 3 );
-            if( n.empty() || !lengthIsSizeBound( src, toks, from, to, v, n ) )
+            if( n.empty() || !lengthIsSizeBound( src, toks, fnToks, v, n ) )
             {
                 continue;
             }
-            const std::size_t ell = ellipsisAppendOn( src, toks, close + 1, to, v );
+            const std::size_t ell = ellipsisAppendOn( src, toks, IndexRange{ .begin = close + 1, .end = to }, v );
             if( ell < to )
             {
                 const std::size_t ellEnd = std::min( to - 1, ell + 2 + ( tokIs( src, toks[ell + 1], "." ) ? 3 : 0 ) );
-                out.push_back( { Facet::Utf8Cut, toks[ell].begin, joinTokens( src, toks, k, close ) + " ; " + joinTokens( src, toks, ell, ellEnd ) } );
+                out.push_back( { Facet::Utf8Cut, toks[ell].begin, joinTokens( src, toks, ArgRange{ .first = k, .last = close } ) + " ; " + joinTokens( src, toks, ArgRange{ .first = ell, .last = ellEnd } ) } );
             }
             continue;
         }
@@ -1549,24 +1555,24 @@ inline void scanUtf8CutFunction( std::string_view src, const std::vector<Tok>& t
         }
         // (2) V.substr( 0, N ) + ELL, as an expression
         const std::string n = substrZeroLength( src, toks, k + 3 );
-        if( n.empty() || !lengthIsSizeBound( src, toks, from, to, v, n ) )
+        if( n.empty() || !lengthIsSizeBound( src, toks, fnToks, v, n ) )
         {
             continue;
         }
         if( close + 2 < to && tokIs( src, toks[close + 1], "+" ) && isEllipsisLiteral( src, toks[close + 2] ) )
         {
-            out.push_back( { Facet::Utf8Cut, toks[k].begin, joinTokens( src, toks, k, close + 2 ) } );
+            out.push_back( { Facet::Utf8Cut, toks[k].begin, joinTokens( src, toks, ArgRange{ .first = k, .last = close + 2 } ) } );
             continue;
         }
         // (3) W = V.substr( 0, N ) (or a declaration of W), then W += ELL later
         if( k >= 2 && tokIs( src, toks[k - 1], "=" ) && toks[k - 2].kind == TokKind::Ident )
         {
             const std::string_view w   = tokText( src, toks[k - 2] );
-            const std::size_t      ell = ellipsisAppendOn( src, toks, close + 1, to, w );
+            const std::size_t      ell = ellipsisAppendOn( src, toks, IndexRange{ .begin = close + 1, .end = to }, w );
             if( ell < to )
             {
                 const std::size_t ellEnd = std::min( to - 1, ell + 2 + ( tokIs( src, toks[ell + 1], "." ) ? 3 : 0 ) );
-                out.push_back( { Facet::Utf8Cut, toks[ell].begin, joinTokens( src, toks, k - 2, close ) + " ; " + joinTokens( src, toks, ell, ellEnd ) } );
+                out.push_back( { Facet::Utf8Cut, toks[ell].begin, joinTokens( src, toks, ArgRange{ .first = k - 2, .last = close } ) + " ; " + joinTokens( src, toks, ArgRange{ .first = ell, .last = ellEnd } ) } );
             }
         }
     }
@@ -1588,7 +1594,7 @@ inline void scanUtf8CutFunction( std::string_view src, const std::vector<Tok>& t
             continue;
         }
         const std::size_t blockClose = matchClose( src, toks, condClose + 1 );
-        const std::size_t ell        = ellipsisAppendOn( src, toks, condClose + 2, std::min( blockClose, to ), v );
+        const std::size_t ell        = ellipsisAppendOn( src, toks, IndexRange{ .begin = condClose + 2, .end = std::min( blockClose, to ) }, v );
         if( blockClose >= to || ell >= blockClose )
         {
             continue;
@@ -1601,7 +1607,7 @@ inline void scanUtf8CutFunction( std::string_view src, const std::vector<Tok>& t
         if( pushes )
         {
             const std::size_t ellEnd = std::min( to - 1, ell + 2 + ( tokIs( src, toks[ell + 1], "." ) ? 3 : 0 ) );
-            out.push_back( { Facet::Utf8Cut, toks[ell].begin, joinTokens( src, toks, k, condClose ) + " { " + joinTokens( src, toks, ell, ellEnd ) } );
+            out.push_back( { Facet::Utf8Cut, toks[ell].begin, joinTokens( src, toks, ArgRange{ .first = k, .last = condClose } ) + " { " + joinTokens( src, toks, ArgRange{ .first = ell, .last = ellEnd } ) } );
         }
     }
 }
@@ -1664,8 +1670,9 @@ inline std::vector<std::string> severityFieldsOf( std::string_view src, const st
 }
 
 // Does any `. FIELD` / `-> FIELD` for a field in `fields` occur in [from, to]?
-inline bool readsAnyField( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<std::string>& fields )
+inline bool readsAnyField( std::string_view src, const std::vector<Tok>& toks, ArgRange within, const std::vector<std::string>& fields )
 {
+    const auto [ from, to ] = within;
     for( std::size_t k = from + 1; k <= to && k < toks.size(); ++k )
     {
         if( ( tokIs( src, toks[k - 1], "." ) || tokIs( src, toks[k - 1], "->" ) )
@@ -1732,8 +1739,9 @@ inline std::string_view lambdaElementType( std::string_view src, const std::vect
     return type;
 }
 
-inline void scanDedupFirstFunction( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::vector<Site>& out )
+inline void scanDedupFirstFunction( std::string_view src, const std::vector<Tok>& toks, IndexRange fnToks, std::vector<Site>& out )
 {
+    const auto [ from, to ] = fnToks;
     for( std::size_t k = from + 2; k + 1 < to; ++k )
     {
         if( !tokIs( src, toks[k], "unique" ) || !tokIs( src, toks[k - 1], "::" ) || !tokIs( src, toks[k + 1], "(" ) )
@@ -1763,7 +1771,7 @@ inline void scanDedupFirstFunction( std::string_view src, const std::vector<Tok>
             continue;   // a named predicate, an auto / builtin element: skipped, never guessed
         }
         const std::vector<std::string> sev = severityFieldsOf( src, toks, type );
-        if( sev.empty() || readsAnyField( src, toks, args[predAt].first, lambdaEnd, sev ) )
+        if( sev.empty() || readsAnyField( src, toks, ArgRange{ .first = args[predAt].first, .last = lambdaEnd }, sev ) )
         {
             continue;
         }
@@ -1775,12 +1783,12 @@ inline void scanDedupFirstFunction( std::string_view src, const std::vector<Tok>
             if( ( w == "sort" || w == "stable_sort" ) && s + 1 < k && tokIs( src, toks[s + 1], "(" ) )
             {
                 const std::size_t sc = matchClose( src, toks, s + 1 );
-                sorted = sc < k && readsAnyField( src, toks, s + 1, sc, sev );
+                sorted = sc < k && readsAnyField( src, toks, ArgRange{ .first = s + 1, .last = sc }, sev );
             }
         }
         if( !sorted )
         {
-            out.push_back( { Facet::DedupFirst, toks[k - 2].begin, joinTokens( src, toks, k - ( ranges ? 4 : 2 ), close ) } );
+            out.push_back( { Facet::DedupFirst, toks[k - 2].begin, joinTokens( src, toks, ArgRange{ .first = k - ( ranges ? 4 : 2 ), .last = close } ) } );
         }
     }
 }
@@ -4511,9 +4519,10 @@ inline const StatusCall* cStatusCallAt( std::string_view src, const std::vector<
 
 // Does a call to one of `writers` in tokens [from, to) take `arg` (normalized text) as a whole argument?
 template<std::size_t N>
-inline bool writtenThrough( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::string& arg,
+inline bool writtenThrough( std::string_view src, const std::vector<Tok>& toks, IndexRange within, const std::string& arg,
                             const std::array<std::string_view, N>& writers )
 {
+    const auto [ from, to ] = within;
     for( std::size_t k = from; k + 1 < to; ++k )
     {
         if( toks[k].kind != TokKind::Ident || !tokIs( src, toks[k + 1], "(" ) || !rw::inSet( writers, tokText( src, toks[k] ) ) )
@@ -4526,7 +4535,7 @@ inline bool writtenThrough( std::string_view src, const std::vector<Tok>& toks, 
             continue;
         }
         const std::vector<ArgRange> args = splitArgs( src, toks, k + 1, close );
-        if( std::any_of( args.begin(), args.end(), [ & ]( const ArgRange& a ) { return !a.empty() && joinTokens( src, toks, a.first, a.last ) == arg; } ) )
+        if( std::any_of( args.begin(), args.end(), [ & ]( const ArgRange& a ) { return !a.empty() && joinTokens( src, toks, a ) == arg; } ) )
         {
             return true;
         }
@@ -4537,8 +4546,9 @@ inline bool writtenThrough( std::string_view src, const std::vector<Tok>& toks, 
 // Is `name` assigned, in tokens [from, to), from an fopen / fdopen whose mode literal writes ("w", "a", "+")? A
 // written FILE*'s fclose flushes its buffer, whatever wrote into it. (An open(2) flag is not evidence: a lock file
 // or /dev/null is opened for writing and never written.)
-inline bool fopenedForWrite( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::string_view name )
+inline bool fopenedForWrite( std::string_view src, const std::vector<Tok>& toks, IndexRange within, std::string_view name )
 {
+    const auto [ from, to ] = within;
     for( std::size_t k = from + 2; k + 1 < to; ++k )
     {
         const std::size_t eq = ( tokIs( src, toks[k - 1], "::" ) && k >= from + 4 && tokIs( src, toks[k - 2], "std" ) ) ? k - 3 : k - 1;
@@ -4616,10 +4626,12 @@ inline bool childStatusDropped( std::string_view src, const std::vector<Tok>& to
 }
 
 // Does this discarded call lose a status that matters? `head` is the call's first token, [from, to) its function.
-inline bool cStatusMatters( std::string_view src, const std::vector<Tok>& toks, const StatusCall& call, const std::vector<ArgRange>& args, std::size_t from,
-                            std::size_t head, std::size_t close, std::size_t to )
+inline bool cStatusMatters( std::string_view src, const std::vector<Tok>& toks, const StatusCall& call, const std::vector<ArgRange>& args, IndexRange fnToks,
+                            ArgRange callToks )
 {
-    const std::string arg0 = joinTokens( src, toks, args[0].first, args[0].last );
+    const auto [ from, to ]     = fnToks;
+    const auto [ head, close ]  = callToks;
+    const std::string arg0 = joinTokens( src, toks, args[0] );
     const bool        name = args[0].first == args[0].last && toks[args[0].first].kind == TokKind::Ident;
     switch( call.need )
     {
@@ -4627,10 +4639,10 @@ inline bool cStatusMatters( std::string_view src, const std::vector<Tok>& toks, 
                                    // CLI's stdout flush is a progress point whose failure the exit path sees
             return !( call.name == "fflush" && ( arg0 == "stderr" || arg0 == "stdout" ) );
         case StatusNeed::WrittenStream:   // the cleanup close inside `if( fwrite( … ) != n ) { … }` follows a failure already seen
-            return ( writtenThrough( src, toks, from, head, arg0, kStreamWriters ) || ( name && fopenedForWrite( src, toks, from, head, arg0 ) ) )
+            return ( writtenThrough( src, toks, IndexRange{ .begin = from, .end = head }, arg0, kStreamWriters ) || ( name && fopenedForWrite( src, toks, IndexRange{ .begin = from, .end = head }, arg0 ) ) )
                 && !inWriteFailureBranch( src, toks, from, head, kStreamWriters );
         case StatusNeed::WrittenFd:
-            return writtenThrough( src, toks, from, head, arg0, kFdWriters ) && !inWriteFailureBranch( src, toks, from, head, kFdWriters );
+            return writtenThrough( src, toks, IndexRange{ .begin = from, .end = head }, arg0, kFdWriters ) && !inWriteFailureBranch( src, toks, from, head, kFdWriters );
         case StatusNeed::ChildStatus:
             return childStatusDropped( src, toks, args[1], close, to );
     }
@@ -4638,8 +4650,9 @@ inline bool cStatusMatters( std::string_view src, const std::vector<Tok>& toks, 
 }
 
 // One function's tokens [from, to): every discarded status call in it.
-inline void scanUncheckedStatusCpp( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::vector<Site>& out )
+inline void scanUncheckedStatusCpp( std::string_view src, const std::vector<Tok>& toks, IndexRange fnToks, std::vector<Site>& out )
 {
+    const auto [ from, to ] = fnToks;
     for( std::size_t k = from; k + 1 < to; ++k )
     {
         std::size_t             head = k;
@@ -4654,9 +4667,9 @@ inline void scanUncheckedStatusCpp( std::string_view src, const std::vector<Tok>
             continue;   // the value feeds an operator, a comma or a cast: read, or not decidable here
         }
         const std::vector<ArgRange> args = splitArgs( src, toks, k + 1, close );
-        if( args.size() == call->arity && cStatusMatters( src, toks, *call, args, from, head, close, to ) )
+        if( args.size() == call->arity && cStatusMatters( src, toks, *call, args, fnToks, ArgRange{ .first = head, .last = close } ) )
         {
-            out.push_back( { Facet::UncheckedStatus, toks[head].begin, joinTokens( src, toks, head, close ), call->name } );
+            out.push_back( { Facet::UncheckedStatus, toks[head].begin, joinTokens( src, toks, ArgRange{ .first = head, .last = close } ), call->name } );
         }
     }
 }
@@ -4811,8 +4824,9 @@ inline bool pyOutputAttrAt( std::string_view src, const std::vector<Tok>& toks, 
 
 // `name` bound to the call's result at the statement ending at `from`: does no token in [from, to) read its
 // status — every later use (until a rebinding) an output attribute of a subprocess.run result, or none at all?
-inline bool pyNameStatusUnread( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::string_view name, PyStatus call )
+inline bool pyNameStatusUnread( std::string_view src, const std::vector<Tok>& toks, IndexRange within, std::string_view name, PyStatus call )
 {
+    const auto [ from, to ] = within;
     for( std::size_t k = from; k < to; ++k )
     {
         if( !tokIs( src, toks[k], name ) || tokIs( src, toks[k - 1], "." ) )
@@ -4867,7 +4881,7 @@ inline bool pyStatusSiteAt( std::string_view src, const std::vector<Tok>& toks, 
         return false;
     }
     first = k - 2;
-    return pyNameStatusUnread( src, toks, close + 1, pyScopeEnd( toks, fnSpans, toks[k].begin ), tokText( src, toks[k - 2] ), call );
+    return pyNameStatusUnread( src, toks, IndexRange{ .begin = close + 1, .end = pyScopeEnd( toks, fnSpans, toks[k].begin ) }, tokText( src, toks[k - 2] ), call );
 }
 
 inline void scanUncheckedStatusPython( std::string_view src, const std::vector<Tok>& toks, const std::vector<Span>& fnSpans, std::vector<Site>& out )
@@ -4886,7 +4900,7 @@ inline void scanUncheckedStatusPython( std::string_view src, const std::vector<T
         std::size_t       last  = close;
         if( close < toks.size() && !pyCallStatesCheck( src, toks, open, close ) && pyStatusSiteAt( src, toks, fnSpans, call, k, close, first, last ) )
         {
-            out.push_back( { Facet::UncheckedStatus, toks[first].begin, joinTokens( src, toks, first, last ), kPyStatusDisplay[ static_cast<std::size_t>( call ) ] } );
+            out.push_back( { Facet::UncheckedStatus, toks[first].begin, joinTokens( src, toks, ArgRange{ .first = first, .last = last } ), kPyStatusDisplay[ static_cast<std::size_t>( call ) ] } );
         }
     }
 }
@@ -5082,7 +5096,7 @@ inline std::vector<detail::EnumDef> cEnumsOf( std::string_view src )
         EnumDef           def;
         const std::size_t open  = tokIs( src, toks[k], "enum" ) ? enumBodyOpen( src, toks, k, def.name, def.scoped ) : toks.size();
         const std::size_t close = open < toks.size() ? matchClose( src, toks, open ) : toks.size();
-        if( close >= toks.size() || callHoldsDirective( pp.directives, toks[open].begin, toks[close].begin ) )
+        if( close >= toks.size() || callHoldsDirective( pp.directives, IndexRange32{ .begin = toks[open].begin, .end = toks[close].begin } ) )
         {
             continue;   // an #if inside the body: which enumerators exist depends on the build
         }
@@ -5233,7 +5247,7 @@ inline SwitchArms switchArmsOf( std::string_view src, const std::vector<Tok>& to
     std::vector<std::vector<std::string_view>> assigned;   // per arm: the names a statement of it assigns
     bool                                        atStmt   = true;
     bool                                        afterLbl = false;
-    arms.undecided = callHoldsDirective( pp.directives, toks[open].begin, toks[close].begin );
+    arms.undecided = callHoldsDirective( pp.directives, IndexRange32{ .begin = toks[open].begin, .end = toks[close].begin } );
     for( std::size_t j = open + 1; j < close && !arms.undecided; ++j )
     {
         const Tok& t = toks[j];
@@ -5361,8 +5375,9 @@ inline std::vector<std::string> missingEnumerators( const SwitchArms& arms, cons
 
 // A comment in [b, e) that states the omission: falling through on purpose, not handled, ignored, or an omitted
 // enumerator by name. Raw bytes: the lexer drops comments.
-inline bool commentStatesOmission( std::string_view src, std::size_t b, std::size_t e, const std::vector<std::string>& missing )
+inline bool commentStatesOmission( std::string_view src, IndexRange bytes, const std::vector<std::string>& missing )
 {
+    const auto [ b, e ] = bytes;
     static constexpr std::array<std::string_view, 14> kPhrases = { "fall through", "fallthrough", "fall-through", "falls through", "not handled", "unhandled", "ignore",
                                                                    "intentional", "deliberate", "on purpose", "nothing to do", "no-op", "handled elsewhere", "other" };
     for( std::size_t i = src.find( '/', b ); i != std::string_view::npos && i + 1 < e; i = src.find( '/', i + 1 ) )
@@ -5403,9 +5418,10 @@ inline std::string capList( const std::vector<std::string>& names )
 }
 
 // One function's tokens [from, to): every switch over an in-tree enum that leaves an owed enumerator without an arm.
-inline void scanUnhandledArmCpp( std::string_view src, const std::vector<Tok>& toks, const CppPreproc& pp, std::size_t from, std::size_t to, const EnumTable& enums,
+inline void scanUnhandledArmCpp( std::string_view src, const std::vector<Tok>& toks, const CppPreproc& pp, IndexRange fnToks, const EnumTable& enums,
                                  std::vector<Site>& out )
 {
+    const auto [ from, to ] = fnToks;
     for( std::size_t k = from; k + 1 < to; ++k )
     {
         if( !tokIs( src, toks[k], "switch" ) || !tokIs( src, toks[k + 1], "(" ) )
@@ -5426,11 +5442,11 @@ inline void scanUnhandledArmCpp( std::string_view src, const std::vector<Tok>& t
         }
         const std::vector<std::string> missing = missingEnumerators( arms, enums );
         const std::size_t              lineEnd = src.find( '\n', toks[close].end );
-        if( missing.empty() || commentStatesOmission( src, toks[open].begin, lineEnd == std::string_view::npos ? src.size() : lineEnd, missing ) )
+        if( missing.empty() || commentStatesOmission( src, IndexRange{ .begin = toks[open].begin, .end = lineEnd == std::string_view::npos ? src.size() : lineEnd }, missing ) )
         {
             continue;
         }
-        std::string text = joinTokens( src, toks, k, cond ) + " missing";
+        std::string text = joinTokens( src, toks, ArgRange{ .first = k, .last = cond } ) + " missing";
         for( const std::string& m : missing )
         {
             text += " " + m;
@@ -5470,8 +5486,9 @@ inline std::size_t pyHeaderColon( std::string_view src, const std::vector<Tok>& 
 }
 
 // The logical-line starts in [from, to) at column `col`, stopping at the first line that dedents below it.
-inline std::vector<std::size_t> pyStatementsAt( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::uint32_t col )
+inline std::vector<std::size_t> pyStatementsAt( std::string_view src, const std::vector<Tok>& toks, IndexRange within, std::uint32_t col )
 {
+    const auto [ from, to ] = within;
     std::vector<std::size_t> out;
     for( std::size_t k = from; k < to; ++k )
     {
@@ -5504,7 +5521,7 @@ struct PyConst
 // (a bare name in a match is a capture: irrefutable).
 inline bool pyConstOf( std::string_view src, const std::vector<Tok>& toks, std::size_t a, std::size_t b, PyConst& c )
 {
-    c = PyConst{ joinTokens( src, toks, a, b ), {}, {} };
+    c = PyConst{ joinTokens( src, toks, ArgRange{ .first = a, .last = b } ), {}, {} };
     if( a == b )
     {
         const std::string_view w = tokText( src, toks[a] );
@@ -5550,7 +5567,7 @@ inline bool pyCompareOf( std::string_view src, const std::vector<Tok>& toks, std
     {
         return false;
     }
-    const std::string subj = joinTokens( src, toks, a, op - 1 );
+    const std::string subj = joinTokens( src, toks, ArgRange{ .first = a, .last = op - 1 } );
     if( !subject.empty() && subj != subject )
     {
         return false;
@@ -5614,7 +5631,7 @@ inline bool pyArmEnds( std::string_view src, const std::vector<Tok>& toks, std::
         {
             return false;
         }
-        const std::vector<std::size_t> body = pyStatementsAt( src, toks, colon + 2, to, pyCol( src, toks[colon + 2] ) );
+        const std::vector<std::size_t> body = pyStatementsAt( src, toks, IndexRange{ .begin = colon + 2, .end = to }, pyCol( src, toks[colon + 2] ) );
         last                                = body.empty() ? to : body.back();
     }
     else
@@ -5661,7 +5678,7 @@ inline std::vector<PyEnum> pyEnumsOf( std::string_view src, const std::vector<To
             continue;
         }
         PyEnum e{ tokText( src, toks[k + 1] ), {} };
-        for( const std::size_t s : pyStatementsAt( src, toks, close + 3, toks.size(), pyCol( src, toks[close + 3] ) ) )
+        for( const std::size_t s : pyStatementsAt( src, toks, IndexRange{ .begin = close + 3, .end = toks.size() }, pyCol( src, toks[close + 3] ) ) )
         {
             const bool member = toks[s].kind == TokKind::Ident && s + 1 < toks.size() && tokIs( src, toks[s + 1], "=" ) && tokText( src, toks[s] )[0] != '_';
             const bool alias  = member && s + 3 < toks.size() && toks[s + 2].kind == TokKind::Ident && pyStatementEndsAt( src, toks, s + 3 )
@@ -5689,7 +5706,7 @@ struct PyChain
 inline PyChain pyTrailingChain( std::string_view src, const std::vector<Tok>& toks, std::size_t first, std::size_t to )
 {
     PyChain                        ch;
-    const std::vector<std::size_t> top = pyStatementsAt( src, toks, first, to, pyCol( src, toks[first] ) );
+    const std::vector<std::size_t> top = pyStatementsAt( src, toks, IndexRange{ .begin = first, .end = to }, pyCol( src, toks[first] ) );
     if( top.empty() )
     {
         return ch;
@@ -5702,7 +5719,7 @@ inline PyChain pyTrailingChain( std::string_view src, const std::vector<Tok>& to
         {
             ch.head    = last;
             ch.isMatch = true;
-            ch.arms    = pyStatementsAt( src, toks, colon + 2, to, pyCol( src, toks[colon + 2] ) );
+            ch.arms    = pyStatementsAt( src, toks, IndexRange{ .begin = colon + 2, .end = to }, pyCol( src, toks[colon + 2] ) );
             std::erase_if( ch.arms, [ & ]( std::size_t a ) { return !tokIs( src, toks[a], "case" ); } );
         }
         return ch;
@@ -5740,17 +5757,18 @@ inline bool pyBodyStatesNone( std::string_view src, const std::vector<Tok>& toks
 }
 
 // The tokens of span `sp`: [first, last) indices into `toks` (sorted by byte).
-inline std::pair<std::size_t, std::size_t> tokRangeOf( const std::vector<Tok>& toks, const Span& sp )
+inline IndexRange tokRangeOf( const std::vector<Tok>& toks, const Span& sp )
 {
     const auto first = std::lower_bound( toks.begin(), toks.end(), sp.begin, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
     const auto last  = std::lower_bound( toks.begin(), toks.end(), sp.end, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
-    return { static_cast<std::size_t>( first - toks.begin() ), static_cast<std::size_t>( last - toks.begin() ) };
+    return { .begin = static_cast<std::size_t>( first - toks.begin() ), .end = static_cast<std::size_t>( last - toks.begin() ) };
 }
 
 // The body of a value-returning def in [from, to): the token after its header's newline, or `to` when there is no
 // def, it is a one-liner, its return is annotated None/Optional, or its body states None itself.
-inline std::size_t pyValuedBodyOf( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<Span>& inner )
+inline std::size_t pyValuedBodyOf( std::string_view src, const std::vector<Tok>& toks, IndexRange fnToks, const std::vector<Span>& inner )
 {
+    const auto [ from, to ] = fnToks;
     std::size_t d = from;
     while( d < to && !tokIs( src, toks[d], "def" ) )
     {
@@ -5863,14 +5881,15 @@ inline std::pair<std::string, std::string> pyUnhandledOutcome( bool isMatch, std
 inline std::optional<Site> unhandledArmPyFunction( std::string_view src, const std::vector<Tok>& toks, const Span& fn, const std::vector<Span>& inner,
                                                    const std::vector<PyEnum>& enums )
 {
-    const auto [ from, to ] = tokRangeOf( toks, fn );
-    const std::size_t body  = pyValuedBodyOf( src, toks, from, to, inner );
+    const IndexRange  fnToks = tokRangeOf( toks, fn );
+    const auto [ from, to ]  = fnToks;
+    const std::size_t body   = pyValuedBodyOf( src, toks, fnToks, inner );
     const PyChain     ch    = body < to ? pyTrailingChain( src, toks, body, to ) : PyChain{};
     if( ch.arms.size() < 2 )
     {
         return std::nullopt;
     }
-    std::string                subject = ch.isMatch ? joinTokens( src, toks, ch.head + 1, pyHeaderColon( src, toks, ch.head, to ) - 1 ) : std::string();
+    std::string                subject = ch.isMatch ? joinTokens( src, toks, ArgRange{ .first = ch.head + 1, .last = pyHeaderColon( src, toks, ch.head, to ) - 1 } ) : std::string();
     const std::vector<PyConst> consts  = pyChainConsts( src, toks, ch, to, subject );
     if( consts.empty() )
     {
@@ -6000,8 +6019,9 @@ inline bool writtenElsewhere( std::string_view src, std::string_view name, const
 }
 
 // Is `name` read ($name, ${name…}) in src[b, e)?
-inline bool readIn( std::string_view src, std::string_view name, std::size_t b, std::size_t e )
+inline bool readIn( std::string_view src, std::string_view name, IndexRange bytes )
 {
+    const auto [ b, e ] = bytes;
     for( std::size_t i = src.find( name, b ); i != std::string_view::npos && i < e; i = src.find( name, i + 1 ) )
     {
         const std::size_t end = i + name.size();
@@ -6135,7 +6155,7 @@ inline void assignedCaseSites( std::string_view src, const sh::Tree& t, const st
             scopeEnd = ( sp.begin <= cs.pos && cs.pos < sp.end && sp.end < scopeEnd ) ? sp.end : scopeEnd;
         }
         const std::size_t esac = esacAfter( src, at.back() );
-        if( esac < scopeEnd && readIn( src, v, esac, scopeEnd ) )
+        if( esac < scopeEnd && readIn( src, v, IndexRange{ .begin = esac, .end = scopeEnd } ) )
         {
             out.push_back( { Facet::UnhandledArm, cs.pos, "case " + collapseSpaces( cs.name ) + " sets " + v, {},
                              "no *) arm: an unmatched " + subjectOf( cs ) + " leaves " + v + " unset" } );
@@ -6187,20 +6207,20 @@ inline std::vector<Site> scanCFamily( std::string_view src, const std::vector<Sp
     }
     for( const Span& sp : fnSpans )
     {
-        const auto [ from, to ] = tokRangeOf( toks, sp );
-        if( from >= to )
+        const IndexRange fnToks = tokRangeOf( toks, sp );
+        if( fnToks.begin >= fnToks.end )
         {
             continue;
         }
         if( cppShapes )
         {
-            scanUtf8CutFunction( src, toks, from, to, out );
-            scanDedupFirstFunction( src, toks, from, to, out );
+            scanUtf8CutFunction( src, toks, fnToks, out );
+            scanDedupFirstFunction( src, toks, fnToks, out );
         }
-        scanUncheckedStatusCpp( src, toks, from, to, out );
+        scanUncheckedStatusCpp( src, toks, fnToks, out );
         if( enums != nullptr && enums->size() != 0 )
         {
-            scanUnhandledArmCpp( src, toks, pp, from, to, *enums, out );
+            scanUnhandledArmCpp( src, toks, pp, fnToks, *enums, out );
         }
     }
     std::sort( out.begin(), out.end(), siteOrder );   // facet is the third key: std::unique sees only neighbours

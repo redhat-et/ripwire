@@ -383,7 +383,7 @@ private:
         {
             const Symbol& m = ing_.symbols[ c ];
             if( std::ranges::any_of( blocks->second, [ & ]( const Binding* b )
-                { return b->fileId == m.fileId && b->spanStart <= m.sigStartByte && m.endByte <= b->spanEnd && !recvEv_.types.rustPathProvablyOutside( b->fileId, b->startByte, b->importedName ); } ) )
+                { return b->fileId == m.fileId && b->spanStart <= m.sigStartByte && m.endByte <= b->spanEnd && !recvEv_.types.rustPathProvablyOutside( FileByte{ .fileId = b->fileId, .byte = b->startByte }, b->importedName ); } ) )
             {
                 out.cand.push_back( c );
             }
@@ -413,7 +413,7 @@ private:
         {
             return;
         }
-        if( const NodeId owner = recvEv_.classAt( s.fileId, s.sigStartByte, s.endByte, s.id ); owner != kNoNode )
+        if( const NodeId owner = recvEv_.classAt( s.fileId, IndexRange32{ .begin = s.sigStartByte, .end = s.endByte }, s.id ); owner != kNoNode )
         {
             sam_.addMember( owner, s );   // per class IDENTITY, not per name: the SAM count
         }

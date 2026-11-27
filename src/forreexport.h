@@ -147,8 +147,9 @@ struct Sources
         }
         return it->second ? &*it->second : nullptr;
     }
-    std::uint32_t lineOf( std::uint32_t f, std::uint32_t byte )
+    std::uint32_t lineOf( FileByte where )
     {
+        const auto [ f, byte ] = where;
         const std::string* t = of( f );
         if( t == nullptr || byte > t->size() )
         {
@@ -158,8 +159,9 @@ struct Sources
     }
     // The visibility the statement at `byte` is written with: 0 none (or unreadable / not a statement start: reads as private),
     // 1 `pub`, 2 `pub(crate)` / `pub(super)` / `pub(in path)` (visible only inside part of its crate: not a public path).
-    int visOf( std::uint32_t f, std::uint32_t byte )
+    int visOf( FileByte where )
     {
+        const auto [ f, byte ] = where;
         const std::string* t = of( f );
         if( t == nullptr || byte >= t->size() || !std::string_view( *t ).substr( byte ).starts_with( "pub" ) || byte + 3 >= t->size() )
         {
@@ -824,7 +826,7 @@ inline std::vector<Row> publishingHops( Walk& w, Chain& c, const Spelling& s )
     for( const Binding* b : reexportCandidates( w, c.rust, s ) )
     {
         std::optional<Row> row = c.rust ? w.rustMatch( b, s, c.asSkipped ) : webMatch( w, b, s );
-        const int  vis       = row && c.rust ? w.src.visOf( b->fileId, b->startByte ) : 1;
+        const int  vis       = row && c.rust ? w.src.visOf( FileByte{ .fileId = b->fileId, .byte = b->startByte } ) : 1;
         const bool publishes = row && vis > 0 && ( !c.rust || w.rc.crateOf[ b->fileId ] != kNoFile );
         if( publishes )
         {
@@ -1181,7 +1183,7 @@ struct ReexportXml
     {
         out.append( "<" ).append( tag );
         attr( "p", rootRelPath( ing, r.b->fileId ) );
-        num( "l", src.lineOf( r.b->fileId, r.b->startByte ) );
+        num( "l", src.lineOf( FileByte{ .fileId = r.b->fileId, .byte = r.b->startByte } ) );
         if( c.rust )
         {
             attr( "use", r.b->var == "*" ? r.b->importedName + "::*" : r.b->importedName );
@@ -1292,8 +1294,9 @@ inline std::vector<const Symbol*> reexportDefs( const IngestResult& ing, const s
 
 // Is the statement at `byte` of file `f` a LOCAL export clause, `export { … }` with no `from` (the clause form of a JsExport record; a
 // re-export clause names another module's binding, never this file's namespace import)? Unreadable reads as no.
-inline bool localExportClause( Sources& src, std::uint32_t f, std::uint32_t byte )
+inline bool localExportClause( Sources& src, FileByte where )
 {
+    const auto [ f, byte ] = where;
     const std::string* t = src.of( f );
     if( t == nullptr || byte >= t->size() || !std::string_view( *t ).substr( byte ).starts_with( "export" ) )
     {
@@ -1331,7 +1334,7 @@ inline void indexWebNamespaceHops( const IngestResult& ing, Walk& w )
             continue;
         }
         const auto alias = byKey.find( std::to_string( b.fileId ) + "#" + b.importedName );
-        if( alias == byKey.end() || !localExportClause( w.src, b.fileId, b.startByte ) )
+        if( alias == byKey.end() || !localExportClause( w.src, FileByte{ .fileId = b.fileId, .byte = b.startByte } ) )
         {
             continue;
         }
@@ -1564,7 +1567,7 @@ inline ImportSpecBlock renderImportSpecBlock( const IngestResult& ing, const std
     {
         out.xml.append( "<rx" );
         attr( "p", rootRelPath( ing, h.file ) );
-        num( "l", src.lineOf( h.file, h.byte ) );
+        num( "l", src.lineOf( FileByte{ .fileId = h.file, .byte = h.byte } ) );
         attr( "from", h.from );
         if( !h.val.empty() )
         {

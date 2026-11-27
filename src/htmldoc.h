@@ -168,8 +168,9 @@ inline constexpr std::array<bool, 256> kHtmlSpaceByte = []
 
 // The value of attribute `attr` (lower-case) inside [from, to), or {} when absent. `isPresent` reports a bare
 // attribute (`hidden`), which has no value.
-inline std::string_view attrValue( std::string_view html, std::size_t from, std::size_t to, std::string_view attr, bool* isPresent = nullptr ) noexcept
+inline std::string_view attrValue( std::string_view html, IndexRange tag, std::string_view attr, bool* isPresent = nullptr ) noexcept
 {
+    const auto [ from, to ] = tag;
     const auto  isHtmlSpace = []( char c ) noexcept { return kHtmlSpaceByte[ static_cast<unsigned char>( c ) ]; };
     std::size_t p           = from;
     while( p < to )
@@ -353,7 +354,7 @@ inline std::uint8_t probeRegions( std::string_view html ) noexcept
         {
             continue;
         }
-        if( t.name() == "main" || attrValue( html, t.attrsBegin, t.end, "role" ) == "main" )
+        if( t.name() == "main" || attrValue( html, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "role" ) == "main" )
         {
             kinds |= bit( Region::Main );
         }
@@ -362,8 +363,8 @@ inline std::uint8_t probeRegions( std::string_view html ) noexcept
             kinds |= bit( Region::Article );
         }
         if( t.name() == "div"
-            && ( carriesWord( attrValue( html, t.attrsBegin, t.end, "class" ), kContentWords )
-                 || carriesWord( attrValue( html, t.attrsBegin, t.end, "id" ), kContentWords ) ) )
+            && ( carriesWord( attrValue( html, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "class" ), kContentWords )
+                 || carriesWord( attrValue( html, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "id" ), kContentWords ) ) )
         {
             kinds |= bit( Region::ContentClass );
         }
@@ -567,8 +568,9 @@ private:
 
     // The page <title>, one collapsed line of text where it sits, so a heading-less page's text still opens with its
     // name (HTML-CUT repeats that first line above a window it serves). Newlines inside it are kept: line k stays line k.
-    void emitPageTitle( std::size_t from, std::size_t to )
+    void emitPageTitle( IndexRange title )
     {
+        const auto [ from, to ] = title;
         space();
         titleBegin_ = std::uint32_t( out_.size() );
         for( std::size_t k = from; k < to; )
@@ -642,7 +644,7 @@ private:
                 const std::size_t k = skipTo( t.end, closeTag );
                 if( t.name() == "title" && !isPastHead_ && titleEnd_ == 0 )
                 {
-                    emitPageTitle( t.end, k );
+                    emitPageTitle( IndexRange{ .begin = t.end, .end = k } );
                 }
                 return k;
             }
@@ -665,10 +667,10 @@ private:
             }
             return;
         }
-        const std::string_view cls  = attrValue( html_, t.attrsBegin, t.end, "class" );
-        const std::string_view id   = attrValue( html_, t.attrsBegin, t.end, "id" );
+        const std::string_view cls  = attrValue( html_, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "class" );
+        const std::string_view id   = attrValue( html_, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "id" );
         bool                   isHidden = false;
-        attrValue( html_, t.attrsBegin, t.end, "hidden", &isHidden );
+        attrValue( html_, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "hidden", &isHidden );
 
         OpenElement e;
         e.nameLen = std::min( n.size(), e.nameBuf.size() );
@@ -683,7 +685,7 @@ private:
         const bool isPageFrame = n == "html" || n == "body";
         e.isSkip   = tagClassOf( n ) == TagClass::Chrome || ( isHidden && !isPageFrame )
                   || ( !isFrame && ( carriesWord( cls, kChromeWords ) || ( n != "section" && carriesWord( id, kChromeWords ) )
-                                     || carriesWord( attrValue( html_, t.attrsBegin, t.end, "role" ), kChromeRoles ) ) )
+                                     || carriesWord( attrValue( html_, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "role" ), kChromeRoles ) ) )
                   || ( n == "header" && region_ == Region::Body );
         e.isPre    = n == "pre";
 
@@ -718,7 +720,7 @@ private:
     {
         switch( region_ )
         {
-            case Region::Main:         return n == "main" || attrValue( html_, t.attrsBegin, t.end, "role" ) == "main";
+            case Region::Main:         return n == "main" || attrValue( html_, IndexRange{ .begin = t.attrsBegin, .end = t.end }, "role" ) == "main";
             case Region::Article:      return n == "article";
             case Region::ContentClass: return n == "div" && ( carriesWord( cls, kContentWords ) || carriesWord( id, kContentWords ) );
             case Region::Body:         return false;

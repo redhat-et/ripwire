@@ -539,8 +539,9 @@ struct CallResultTypes
     // enclosing it — an indexed symbol (class, module, function) or a Namespace record — must hold `at` too (inside, not at,
     // the scope's own start: a function's local class is not in scope in its own signature); from another file — its package,
     // its module — it must sit at file scope: a nested class is reached through its outer name, never bare.
-    bool visibleAt( NodeId c, std::uint32_t f, std::uint32_t at ) const
+    bool visibleAt( NodeId c, FileByte where ) const
     {
+        const auto [ f, at ] = where;
         const Symbol& cs    = ing.symbols[ c ];
         const NodeId  outer = enclosingSymbol( c );
         if( cs.fileId != f )
@@ -597,8 +598,9 @@ struct CallResultTypes
     }
     // the innermost symbol of file `f` that `keep` admits and whose span strictly holds byte `pos`; kNoNode when none
     template <class Keep>
-    NodeId innermostHolding( std::uint32_t f, std::uint32_t pos, Keep&& keep ) const
+    NodeId innermostHolding( FileByte where, Keep&& keep ) const
     {
+        const auto [ f, pos ] = where;
         NodeId     best = kNoNode;
         const auto [ lo, hi ] = symbolsOf( f );
         for( NodeId s = lo; s < hi; ++s )
@@ -610,9 +612,10 @@ struct CallResultTypes
         return best;
     }
     // the innermost level of file `f` holding byte `pos` — a symbol (strictly inside it) or a Namespace body; the file when none
-    Level levelAt( std::uint32_t f, std::uint32_t pos ) const
+    Level levelAt( FileByte where ) const
     {
-        const NodeId s    = innermostHolding( f, pos, []( SymKind k ) { return k != SymKind::ModuleScope; } );
+        const auto [ f, pos ] = where;
+        const NodeId s    = innermostHolding( where, []( SymKind k ) { return k != SymKind::ModuleScope; } );
         Level        best = s == kNoNode ? Level{} : Level{ ing.symbols[ s ].sigStartByte, ing.symbols[ s ].endByte, s };
         for( const Binding* ns : namespacesOf( f ) )
         {
@@ -624,8 +627,9 @@ struct CallResultTypes
         return best;
     }
     // every level holding byte `at` of file `f`, innermost first, the file last
-    void chainAt( std::uint32_t f, std::uint32_t at, std::vector<Level>& out ) const
+    void chainAt( FileByte where, std::vector<Level>& out ) const
     {
+        const auto [ f, at ] = where;
         out.clear();
         const auto [ lo, hi ] = symbolsOf( f );
         for( NodeId s = lo; s < hi; ++s )
@@ -668,7 +672,7 @@ struct CallResultTypes
         return std::ranges::find( kClassKinds, k ) != std::end( kClassKinds );
     }
     // the innermost class of file `f` whose span holds byte `pos` (a member declaration's class); kNoNode when none
-    NodeId classHolding( std::uint32_t f, std::uint32_t pos ) const { return innermostHolding( f, pos, &classKind ); }
+    NodeId classHolding( FileByte where ) const { return innermostHolding( where, &classKind ); }
     // JVM / C++: does a base of class `holder` — through in-tree bases, transitively (a visited set: a diamond is walked
     // once) — declare a member type `name` (a nested class, or a C++ member alias)? Such a member type is in scope inside
     // `holder` and is not followed here: the spelling names nothing.
@@ -712,8 +716,8 @@ struct CallResultTypes
         const auto aliases = aliasesByName.find( nameKey );
         return aliases != aliasesByName.end() && std::ranges::any_of( aliases->second, [ & ]( const Binding* b )
         {
-            const NodeId holder = classHolding( b->fileId, b->startByte );   // fix round 4: a member of the class, not of one of its bodies
-            return inCone( holder ) && innermostHolding( b->fileId, b->startByte, &notModule ) == holder;
+            const NodeId holder = classHolding( FileByte{ .fileId = b->fileId, .byte = b->startByte } );   // fix round 4: a member of the class, not of one of its bodies
+            return inCone( holder ) && innermostHolding( FileByte{ .fileId = b->fileId, .byte = b->startByte }, &notModule ) == holder;
         } );
     }
     // the JVM files of one package as `f` sees it: the same declared package, or (neither declares one) the same directory
@@ -731,7 +735,7 @@ struct CallResultTypes
             case CallResultFamily::Rust:
             {
                 const auto [ modPath, item ] = splitLast( b.importedName, "::" );
-                return modPath.empty() ? kNoNode : rustClassAt( f, b.startByte, modPath, item );
+                return modPath.empty() ? kNoNode : rustClassAt( FileByte{ .fileId = f, .byte = b.startByte }, modPath, item );
             }
             case CallResultFamily::Jvm:        return jvmClassIn( b.importedName, b.typeName );
             case CallResultFamily::TypeScript:
@@ -761,7 +765,7 @@ struct CallResultTypes
         {
             std::uint32_t crate = kNoCrate;
             std::string   module;
-            if( !rustModuleOf( f, b.startByte, b.importedName, crate, module, 0 ) )
+            if( !rustModuleOf( FileByte{ .fileId = f, .byte = b.startByte }, b.importedName, crate, module, 0 ) )
             {
                 return kNoNode;
             }
@@ -789,15 +793,16 @@ struct CallResultTypes
     // base of the level's class declares (JVM: kNoNode) — and the first level with any binding decides by its Ballot; a
     // level's wildcards (Rust globs) vote only when its named bindings are silent. Rust stops at its module (a fresh
     // scope); past the file the JVM reads its package's top-level classes and aliases, then the file's on-demand imports.
-    NodeId bareClassAt( CallResultFamily fam, std::uint32_t f, std::uint32_t at, std::string_view name ) const
+    NodeId bareClassAt( CallResultFamily fam, FileByte where, std::string_view name ) const
     {
+        const auto [ f, at ] = where;
         const auto rules = std::ranges::find( kBareNameRules, fam, &BareNameRules::family );   // the family's data row
         if( rules == std::end( kBareNameRules ) || f >= importsByFile.size() )
         {
             return kNoNode;
         }
         std::vector<Level> chain;
-        chainAt( f, at, chain );
+        chainAt( where, chain );
         for( const Level& lv : chain )
         {
             const SymKind kind = lv.sym == kNoNode ? SymKind::Other : ing.symbols[ lv.sym ].kind;
@@ -817,7 +822,7 @@ struct CallResultTypes
             }, one );
             forEachImport( f, name, [ & ]( const Binding& b )
             {
-                const bool here = rules->importsAtAnyLevel || b.kind == LocalBindKind::TypeAlias ? levelAt( f, b.startByte ) == lv : lv.wholeFile();
+                const bool here = rules->importsAtAnyLevel || b.kind == LocalBindKind::TypeAlias ? levelAt( FileByte{ .fileId = f, .byte = b.startByte } ) == lv : lv.wholeFile();
                 if( here && b.kind == LocalBindKind::TypeAlias )
                 {
                     named.vote( kNoNode );
@@ -835,7 +840,7 @@ struct CallResultTypes
             {
                 forEachImport( f, "!", [ & ]( const Binding& b )
                 {
-                    if( bindsWithoutTarget( b ) && levelAt( f, b.startByte ) == lv )
+                    if( bindsWithoutTarget( b ) && levelAt( FileByte{ .fileId = f, .byte = b.startByte } ) == lv )
                     {
                         named.vote( kNoNode );
                     }
@@ -851,7 +856,7 @@ struct CallResultTypes
                 forEachImport( f, "*", [ & ]( const Binding& b )
                 {
                     bool supplies = false;
-                    const NodeId c = b.kind == LocalBindKind::TypeImport && levelAt( f, b.startByte ) == lv ? wildcardSupplies( fam, f, b, name, supplies ) : kNoNode;
+                    const NodeId c = b.kind == LocalBindKind::TypeImport && levelAt( FileByte{ .fileId = f, .byte = b.startByte } ) == lv ? wildcardSupplies( fam, f, b, name, supplies ) : kNoNode;
                     if( supplies )
                     {
                         globs.vote( c );
@@ -886,7 +891,7 @@ struct CallResultTypes
                 for( const Binding* b : aliases->second )
                 {
                     const bool declared = b->fileId < filePackage.size() && !filePackage[ b->fileId ].empty();   // a JVM file's own package
-                    if( b->fileId != f && declared && samePackage( f, b->fileId ) && levelAt( b->fileId, b->startByte ).wholeFile() )
+                    if( b->fileId != f && declared && samePackage( f, b->fileId ) && levelAt( FileByte{ .fileId = b->fileId, .byte = b->startByte } ).wholeFile() )
                     {
                         pkg.vote( kNoNode );   // a Kotlin `typealias` of the package
                     }
@@ -952,7 +957,7 @@ struct CallResultTypes
             return goQualifiedClass( fileId, whole, cls );
         }
         const std::string_view dir = dirOf( fileId );   // one package is one directory
-        return onlyPackageClass( cls, [ & ]( NodeId c ) { return dirOf( ing.symbols[ c ].fileId ) == dir && visibleAt( c, fileId, at ); } );
+        return onlyPackageClass( cls, [ & ]( NodeId c ) { return dirOf( ing.symbols[ c ].fileId ) == dir && visibleAt( c, FileByte{ .fileId = fileId, .byte = at } ); } );
     }
     // GO-CALLRESULT-LOCAL: a Go type the tree holds METHODS of and no declaration for — the declaration sits in a generated file
     // the tree leaves out (cockroach's `.pb.go`: `TenantID` is a proto message, its hand-written methods are in tenant.go). Go
@@ -1089,7 +1094,7 @@ struct CallResultTypes
     // classes / aliases, the package's top-level classes and aliases, then the on-demand imports.
     NodeId jvmResultClass( std::uint32_t fileId, std::uint32_t at, std::string_view whole, std::string_view cls ) const
     {
-        return whole.empty() ? bareClassAt( CallResultFamily::Jvm, fileId, at, cls ) : jvmClassIn( whole, cls );
+        return whole.empty() ? bareClassAt( CallResultFamily::Jvm, FileByte{ .fileId = fileId, .byte = at }, cls ) : jvmClassIn( whole, cls );
     }
     // D3 / D6: a JVM class-name receiver spelled `name` at byte `at` of the caller's file `fileId` names an in-tree class only
     // when the caller's file SEES one by that name (bareClassAt: its package, a single-type import naming it, an on-demand
@@ -1098,7 +1103,7 @@ struct CallResultTypes
     bool jvmHides( std::uint32_t fileId, std::uint32_t at, std::string_view name ) const
     {
         NodeId one = kNoNode;
-        return classesNamed( name, CallResultFamily::Jvm, []( NodeId ) { return true; }, one ) > 0 && bareClassAt( CallResultFamily::Jvm, fileId, at, name ) == kNoNode;
+        return classesNamed( name, CallResultFamily::Jvm, []( NodeId ) { return true; }, one ) > 0 && bareClassAt( CallResultFamily::Jvm, FileByte{ .fileId = fileId, .byte = at }, name ) == kNoNode;
     }
 
     // TypeScript: a name imported by name (`import { T }`, `import { U as T }`) names the ONE in-tree class graph.h's import
@@ -1109,7 +1114,7 @@ struct CallResultTypes
     // outer class (bareClassAt). A namespace-qualified `ns.T` is not resolved (a floor).
     NodeId tsResultClass( std::uint32_t fileId, std::uint32_t at, std::string_view whole, std::string_view cls ) const
     {
-        return whole.empty() ? bareClassAt( CallResultFamily::TypeScript, fileId, at, cls ) : kNoNode;
+        return whole.empty() ? bareClassAt( CallResultFamily::TypeScript, FileByte{ .fileId = fileId, .byte = at }, cls ) : kNoNode;
     }
 
     // Rust: the crate layout (RustLayout above), then a path's module seen from a file — `crate::`, `self::`, `super::`, an
@@ -1205,7 +1210,7 @@ struct CallResultTypes
                 continue;
             }
             std::string module;
-            rustModuleAt( m.fileId, m.sigStartByte, module );
+            rustModuleAt( FileByte{ .fileId = m.fileId, .byte = m.sigStartByte }, module );
             module = joinModule( module, m.name );
             if( !rust.filesOf.contains( rustModuleKey( rust.crateOf[ m.fileId ], module ) ) )
             {
@@ -1214,8 +1219,9 @@ struct CallResultTypes
         }
     }
     // the module byte `at` of Rust file `f` sits in: the file's module, then each inline `mod` holding `at`, outermost first
-    void rustModuleAt( std::uint32_t f, std::uint32_t at, std::string& module ) const
+    void rustModuleAt( FileByte where, std::string& module ) const
     {
+        const auto [ f, at ] = where;
         module = f < rust.moduleOf.size() ? rust.moduleOf[ f ] : std::string{};
         const auto [ lo, hi ] = symbolsOf( f );
         for( NodeId s = lo; s < hi; ++s )   // ids ascend by line: an outer mod precedes the mods it holds
@@ -1250,10 +1256,11 @@ struct CallResultTypes
     // each level of the chain at byte `at` of Rust file `f` that scopes items (a fn body, then the module it sits in: an
     // inline `mod`, or the file), innermost first, until `fn( level )` returns true or the module level is passed
     template <class Fn>
-    void forEachRustScopeAt( std::uint32_t f, std::uint32_t at, Fn&& fn ) const
+    void forEachRustScopeAt( FileByte where, Fn&& fn ) const
     {
+        const auto [ f, at ] = where;
         std::vector<Level> chain;
-        chainAt( f, at, chain );
+        chainAt( where, chain );
         for( const Level& lv : chain )
         {
             const SymKind kind = lv.sym == kNoNode ? SymKind::Other : ing.symbols[ lv.sym ].kind;
@@ -1315,8 +1322,8 @@ struct CallResultTypes
                 continue;
             }
             ++rustGlobVerdicts;
-            const Level lv  = levelAt( f, b->startByte );
-            const bool  out = rustPathProvablyOutside( f, b->startByte, b->importedName ) && !rustRootNamesTreePackage( f, b->startByte, b->importedName );
+            const Level lv  = levelAt( FileByte{ .fileId = f, .byte = b->startByte } );
+            const bool  out = rustPathProvablyOutside( FileByte{ .fileId = f, .byte = b->startByte }, b->importedName ) && !rustRootNamesTreePackage( FileByte{ .fileId = f, .byte = b->startByte }, b->importedName );
             auto        it  = std::ranges::find( facts.levels, lv, &RustGlobLevel::level );
             if( it == facts.levels.end() )
             {
@@ -1340,14 +1347,15 @@ struct CallResultTypes
     // the `use` rows binding `name` in force at byte `at` of file `f`: those of the innermost level (a fn body, then the
     // module) that holds one — a `use` binds where it is written (fix round 3), never file-wide
     template <class Fn>
-    void forEachRustUseAt( std::uint32_t f, std::uint32_t at, std::string_view name, Fn&& fn ) const
+    void forEachRustUseAt( FileByte where, std::string_view name, Fn&& fn ) const
     {
-        forEachRustScopeAt( f, at, [ & ]( const Level& lv )
+        const auto [ f, at ] = where;
+        forEachRustScopeAt( where, [ & ]( const Level& lv )
         {
             bool found = false;
             forEachImport( f, name, [ & ]( const Binding& b )
             {
-                if( b.kind == LocalBindKind::TypeImport && levelAt( f, b.startByte ) == lv )
+                if( b.kind == LocalBindKind::TypeImport && levelAt( FileByte{ .fileId = f, .byte = b.startByte } ) == lv )
                 {
                     found = true;
                     fn( b );
@@ -1368,8 +1376,9 @@ struct CallResultTypes
     // the (crate, module) `modPath` (`crate::model`, `super::x`, `mdbook_core::book`, a `use`d `model`) names at byte `at` of
     // file `f` — relative to the module `at` sits in, an inline `mod` included (fix round 3: `super::` inside `mod m` is the
     // file's module, `self::` is m); a segment that is a `use`d module, not a child one, is followed (rustAliasedModuleOf)
-    bool rustModuleOf( std::uint32_t f, std::uint32_t at, std::string_view modPath, std::uint32_t& crate, std::string& module, int depth ) const
+    bool rustModuleOf( FileByte where, std::string_view modPath, std::uint32_t& crate, std::string& module, int depth ) const
     {
+        const auto [ f, at ] = where;
         if( !rust.built )
         {
             buildRustLayout();
@@ -1390,7 +1399,7 @@ struct CallResultTypes
             at = sep + 2;
         }
         crate = rust.crateOf[ f ];
-        rustModuleAt( f, at, module );
+        rustModuleAt( where, module );
         std::size_t i = 1;
         if( segs[ 0 ] == "crate" )
         {
@@ -1414,7 +1423,7 @@ struct CallResultTypes
             std::size_t     uses = 0;
             std::string     usedPath;
             std::uint32_t   usedAt = 0;
-            forEachRustUseAt( f, at, segs[ 0 ], [ & ]( const Binding& b )
+            forEachRustUseAt( where, segs[ 0 ], [ & ]( const Binding& b )
             {
                 ++uses;
                 usedPath = b.importedName;
@@ -1427,7 +1436,7 @@ struct CallResultTypes
             }
             if( uses == 1 )
             {
-                if( !rustModuleOf( f, usedAt, usedPath, crate, module, depth + 1 ) )
+                if( !rustModuleOf( FileByte{ .fileId = f, .byte = usedAt }, usedPath, crate, module, depth + 1 ) )
                 {
                     return false;
                 }
@@ -1483,14 +1492,14 @@ struct CallResultTypes
             {
                 forEachImport( mf, seg, [ & ]( const Binding& b )
                 {
-                    if( b.kind == LocalBindKind::TypeImport && levelAt( mf, b.startByte ) == level )
+                    if( b.kind == LocalBindKind::TypeImport && levelAt( FileByte{ .fileId = mf, .byte = b.startByte } ) == level )
                     {
                         ++uses;
                         alias = &b;
                     }
                 } );
             }
-            if( uses != 1 || !rustModuleOf( alias->fileId, alias->startByte, alias->importedName, crate, module, depth + 1 ) )
+            if( uses != 1 || !rustModuleOf( FileByte{ .fileId = alias->fileId, .byte = alias->startByte }, alias->importedName, crate, module, depth + 1 ) )
             {
                 return false;
             }
@@ -1500,8 +1509,9 @@ struct CallResultTypes
     // the ONE Rust class `cls` module `modPath` (seen from byte `at` of `f`) defines — or re-exports: a `use` of the name at
     // the module's own level (`pub use mdbook::MDBook;` in lib.rs) is followed to the module it names (depth-bounded), and
     // (RUST-PARAM-GLOB-REEXPORT) so is a glob there (`pub use engine_state::*;` in engine/mod.rs)
-    NodeId rustClassAt( std::uint32_t f, std::uint32_t at, std::string_view modPath, std::string_view cls ) const
+    NodeId rustClassAt( FileByte where, std::string_view modPath, std::string_view cls ) const
     {
+        const auto [ f, at ] = where;
         RustItemWalk walk;
         return rustItemOfPath( { f, at }, modPath, cls, walk ).id;
     }
@@ -1537,10 +1547,11 @@ struct CallResultTypes
         Level              level;
     };
     // is byte `pos` of `file` at module `m`'s own level (never inside a mod or fn it holds)?
-    bool rustAtModuleLevel( const RustModuleRef& m, std::uint32_t file, std::uint32_t pos ) const
+    bool rustAtModuleLevel( const RustModuleRef& m, FileByte where ) const
     {
-        return m.inlineMod == kNoNode ? file < rust.crateOf.size() && rust.crateOf[ file ] == m.crate && rust.moduleOf[ file ] == m.module && levelAt( file, pos ).wholeFile()
-                                      : file == ing.symbols[ m.inlineMod ].fileId && levelAt( file, pos ) == m.level;
+        const auto [ file, pos ] = where;
+        return m.inlineMod == kNoNode ? file < rust.crateOf.size() && rust.crateOf[ file ] == m.crate && rust.moduleOf[ file ] == m.module && levelAt( where ).wholeFile()
+                                      : file == ing.symbols[ m.inlineMod ].fileId && levelAt( where ) == m.level;
     }
     // is symbol `c` an item of module `m`'s own level, never of a mod or fn in it?
     bool rustOwnsItem( const RustModuleRef& m, NodeId c ) const
@@ -1555,7 +1566,7 @@ struct CallResultTypes
         std::uint32_t crate = kNoCrate;
         std::string   module;
         RustItem      hit;
-        if( walk.depth <= 4 && rustModuleOf( site.file, site.at, modPath, crate, module, 0 ) )
+        if( walk.depth <= 4 && rustModuleOf( FileByte{ .fileId = site.file, .byte = site.at }, modPath, crate, module, 0 ) )
         {
             hit.id = rustModuleItem( crate, module, item, walk, hit.found );
         }
@@ -1577,7 +1588,7 @@ struct CallResultTypes
         {
             return kNoNode;
         }
-        forEachRustUseAt( r.fileId, r.startByte, r.calleeName, [ & ]( const Binding& b )
+        forEachRustUseAt( FileByte{ .fileId = r.fileId, .byte = r.startByte }, r.calleeName, [ & ]( const Binding& b )
         {
             const auto [ modPath, item ] = splitLast( b.importedName, "::" );
             RustItemWalk walk{ 0, fns, {}, 0 };
@@ -1653,7 +1664,7 @@ struct CallResultTypes
         const auto          inl       = rust.inlineMods.find( rustModuleKey( crate, module ) );
         const NodeId        inlineMod = inl == rust.inlineMods.end() ? kNoNode : inl->second;
         const RustModuleRef m{ crate, module, inlineMod, rustModuleLevel( inlineMod ) };
-        const auto          atLevel   = [ & ]( std::uint32_t file, std::uint32_t pos ) { return rustAtModuleLevel( m, file, pos ); };
+        const auto          atLevel   = [ & ]( std::uint32_t file, std::uint32_t pos ) { return rustAtModuleLevel( m, FileByte{ .fileId = file, .byte = pos } ); };
         const int           depth     = walk.depth;
         if( const RustItem own = rustDeclaredItem( m, cls, walk ); own.found )
         {
@@ -1697,7 +1708,7 @@ struct CallResultTypes
         nameKey.assign( cls );
         if( const auto aliases = aliasesByName.find( nameKey ); aliases != aliasesByName.end() )
         {
-            aliased = std::ranges::any_of( aliases->second, [ & ]( const Binding* b ) { return rustAtModuleLevel( m, b->fileId, b->startByte ); } );   // a Rust file's
+            aliased = std::ranges::any_of( aliases->second, [ & ]( const Binding* b ) { return rustAtModuleLevel( m, FileByte{ .fileId = b->fileId, .byte = b->startByte } ); } );   // a Rust file's
         }
         return { classes == 1 && !aliased ? one : kNoNode, classes > 0 || aliased };
     }
@@ -1769,7 +1780,7 @@ struct CallResultTypes
         std::string   gm;
         for( const Binding* g : pick.globs )
         {
-            if( walk.depth >= 4 || !rustModuleOf( g->fileId, g->startByte, g->importedName, gc, gm, 0 ) )
+            if( walk.depth >= 4 || !rustModuleOf( FileByte{ .fileId = g->fileId, .byte = g->startByte }, g->importedName, gc, gm, 0 ) )
             {
                 pick.globbed = true;
                 continue;
@@ -1792,13 +1803,13 @@ struct CallResultTypes
     {
         std::uint32_t crate = kNoCrate;
         std::string   module;
-        if( callResultFamilyOf( r.lang ) != CallResultFamily::Rust || r.qualifier.empty() || !rustModuleOf( r.fileId, r.startByte, r.qualifier, crate, module, 0 ) )
+        if( callResultFamilyOf( r.lang ) != CallResultFamily::Rust || r.qualifier.empty() || !rustModuleOf( FileByte{ .fileId = r.fileId, .byte = r.startByte }, r.qualifier, crate, module, 0 ) )
         {
             return false;
         }
         const std::uint32_t tf = ing.symbols[ target ].fileId;
         std::string         targetModule;
-        rustModuleAt( tf, ing.symbols[ target ].sigStartByte, targetModule );
+        rustModuleAt( FileByte{ .fileId = tf, .byte = ing.symbols[ target ].sigStartByte }, targetModule );
         return tf < rust.crateOf.size() && rust.crateOf[ tf ] == crate && targetModule == module;
     }
     // RULE3-MEMBER-GUARD: what written binding proves `target` for a Rust call Rule 3 narrowed to it, an allowlist. A bare call: a `use`
@@ -1819,7 +1830,7 @@ struct CallResultTypes
             return false;
         }
         std::string targetModule;
-        rustModuleAt( tf, ing.symbols[ target ].sigStartByte, targetModule );
+        rustModuleAt( FileByte{ .fileId = tf, .byte = ing.symbols[ target ].sigStartByte }, targetModule );
         std::uint32_t crate = kNoCrate;
         std::string   module;
         // The module layout knows a crate only by a lib.rs or main.rs: a crate with `[lib] path = "src/x.rs"` (all of zed's) has none. There the written root reads
@@ -1840,7 +1851,7 @@ struct CallResultTypes
         };
         const auto    holdsTarget = [ & ]( std::string_view path, std::uint32_t at )
         {
-            if( !rustModuleOf( r.fileId, at, path, crate, module, 0 ) )
+            if( !rustModuleOf( FileByte{ .fileId = r.fileId, .byte = at }, path, crate, module, 0 ) )
             {
                 return rootNamesTargetPackage( path );
             }
@@ -1860,7 +1871,7 @@ struct CallResultTypes
                 return true;
             }
             bool aliased = false;   // `use nu_protocol::Value as NuValue; NuValue::nothing()`: a `use` binds a ONE-segment qualifier only
-            forEachRustUseAt( r.fileId, r.startByte, sep == std::string::npos ? last : std::string_view{}, [ & ]( const Binding& b )
+            forEachRustUseAt( FileByte{ .fileId = r.fileId, .byte = r.startByte }, sep == std::string::npos ? last : std::string_view{}, [ & ]( const Binding& b )
             {
                 const std::size_t at = b.importedName.str().rfind( "::" );
                 aliased = aliased || ( !owner.empty() && std::string_view( b.importedName ).substr( at == std::string::npos ? 0 : at + 2 ) == owner );
@@ -1882,11 +1893,11 @@ struct CallResultTypes
                 return false;
             }
             const std::string_view modPath = std::string_view( b.importedName ).substr( 0, at );
-            if( rustPathProvablyOutside( f, b.startByte, b.importedName ) )
+            if( rustPathProvablyOutside( FileByte{ .fileId = f, .byte = b.startByte }, b.importedName ) )
             {
                 return false;
             }
-            return rustModuleOf( f, b.startByte, modPath, crate, module, 0 ) ? rust.crateOf[ tf ] == crate : rootNamesTargetPackage( modPath );
+            return rustModuleOf( FileByte{ .fileId = f, .byte = b.startByte }, modPath, crate, module, 0 ) ? rust.crateOf[ tf ] == crate : rootNamesTargetPackage( modPath );
         };
         bool proven = false;
         forEachImport( r.fileId, r.calleeName, [ & ]( const Binding& b ) { proven = proven || usesIntoTargetCrate( r.fileId, b ); } );   // any level: `mod tests { use super::*; }` sees its parent's
@@ -1899,7 +1910,7 @@ struct CallResultTypes
                     return;
                 }
                 proven = holdsTarget( b.importedName, b.startByte );
-                if( !proven && rustModuleOf( r.fileId, b.startByte, b.importedName, crate, module, 0 ) )
+                if( !proven && rustModuleOf( FileByte{ .fileId = r.fileId, .byte = b.startByte }, b.importedName, crate, module, 0 ) )
                 {
                     // `use super::*` over a module that itself `use`s the name (a `mod tests` calling what its parent imports)
                     const auto files = rust.filesOf.find( rustModuleKey( crate, module ) );
@@ -1920,8 +1931,9 @@ struct CallResultTypes
     // when it reaches an in-tree module or item, and whenever the walk cannot tell: two `use`s of the root, an in-tree glob
     // or an unparsed region of the file that may bring the name in, a depth cap. A file outside every crate's module tree
     // (a bench target) resolves no module: only a std / core / alloc root (by a `use` too) leads out there.
-    bool rustPathOutside( std::uint32_t f, std::uint32_t at, std::string_view path, int depth = 0 ) const
+    bool rustPathOutside( FileByte where, std::string_view path, int depth = 0 ) const
     {
+        const auto [ f, at ] = where;
         if( !rust.built )
         {
             buildRustLayout();
@@ -1938,31 +1950,33 @@ struct CallResultTypes
         const auto [ modPath, item ] = splitLast( path, "::" );
         std::uint32_t crate = kNoCrate;
         std::string   module;
-        if( modPath.empty() || rust.crateOf[ f ] == kNoCrate || !rustModuleOf( f, at, modPath, crate, module, 0 ) )
+        if( modPath.empty() || rust.crateOf[ f ] == kNoCrate || !rustModuleOf( where, modPath, crate, module, 0 ) )
         {
-            return rustRootOutside( f, at, modPath.empty() ? item : modPath.substr( 0, modPath.find( "::" ) ), depth );
+            return rustRootOutside( where, modPath.empty() ? item : modPath.substr( 0, modPath.find( "::" ) ), depth );
         }
         return rustReexportOutside( crate, module, item, depth );
     }
     // rustPathOutside, as a verdict: the path provably leaves the tree (an `impl other_crate::Renderer for X` names ANOTHER crate's
     // trait, not the in-tree one of that name). A cut walk, an empty path or a path into the tree is false.
-    bool rustPathProvablyOutside( std::uint32_t f, std::uint32_t at, std::string_view path ) const
+    bool rustPathProvablyOutside( FileByte where, std::string_view path ) const
     {
+        const auto [ f, at ] = where;
         pathCut = false;
-        return rustPathOutside( f, at, path ) && !pathCut;
+        return rustPathOutside( where, path ) && !pathCut;
     }
     // RULE3-MEMBER-GUARD: does the root a written path starts from (its head, or where the head's `use` begins) name a package directory of the tree? A crate with
     // `[lib] path` has no lib.rs for the layout to know it by, so rustPathOutside reads a `use agent_settings::AgentSettings` from a crate it does know as an
     // unknown, outside root; naming a package directory of the tree, the root is not provably outside.
-    bool rustRootNamesTreePackage( std::uint32_t f, std::uint32_t at, std::string_view path ) const
+    bool rustRootNamesTreePackage( FileByte where, std::string_view path ) const
     {
+        const auto [ f, at ] = where;
         if( !rust.built )
         {
             buildRustLayout();
         }
         const std::string head( path.substr( 0, path.find( "::" ) ) );
         std::string       root = head;
-        forEachRustUseAt( f, at, head, [ & ]( const Binding& b ) { root = b.importedName.substr( 0, b.importedName.str().find( "::" ) ); } );
+        forEachRustUseAt( where, head, [ & ]( const Binding& b ) { root = b.importedName.substr( 0, b.importedName.str().find( "::" ) ); } );
         return rust.packageNames.contains( root );
     }
     // the files holding module (crate, module)'s own level: a file module's files, or (`inlineMod` set) the one file of an
@@ -1999,35 +2013,36 @@ struct CallResultTypes
             }
             forEachImport( mf, item, [ & ]( const Binding& b )
             {
-                if( b.kind == LocalBindKind::TypeImport && levelAt( mf, b.startByte ) == level )
+                if( b.kind == LocalBindKind::TypeImport && levelAt( FileByte{ .fileId = mf, .byte = b.startByte } ) == level )
                 {
                     any = true;
-                    out = out && rustPathOutside( mf, b.startByte, b.importedName, depth + 1 );
+                    out = out && rustPathOutside( FileByte{ .fileId = mf, .byte = b.startByte }, b.importedName, depth + 1 );
                 }
             } );
         }
         return any && out;
     }
     // rustPathOutside's root step: the first segment `seg` of a path (or a bare type name) at byte `at` of `f`
-    bool rustRootOutside( std::uint32_t f, std::uint32_t at, std::string_view seg, int depth ) const
+    bool rustRootOutside( FileByte where, std::string_view seg, int depth ) const
     {
+        const auto [ f, at ] = where;
         if( seg == "crate" || seg == "self" || seg == "super" || seg == "Self" || rust.crateByName.contains( std::string( seg ) ) )
         {
             return false;
         }
         bool any = false;
         bool out = true;   // every `use` of the root in force (cfg-gated duplicates) leads out, or the walk keeps the row
-        forEachRustUseAt( f, at, seg, [ & ]( const Binding& b )
+        forEachRustUseAt( where, seg, [ & ]( const Binding& b )
         {
             any = true;
-            out = out && rustPathOutside( f, b.startByte, b.importedName, depth + 1 );
+            out = out && rustPathOutside( FileByte{ .fileId = f, .byte = b.startByte }, b.importedName, depth + 1 );
         } );
         if( any )
         {
             return out;
         }
         std::string module;
-        rustModuleAt( f, at, module );
+        rustModuleAt( where, module );
         NodeId     one    = kNoNode;
         const bool inTree = rust.crateOf[ f ] != kNoCrate;
         if( ( inTree && rustModuleExists( rust.crateOf[ f ], joinModule( module, seg ) ) )
@@ -2035,7 +2050,7 @@ struct CallResultTypes
         {
             return false;   // a child module, or an item of this file
         }
-        bool mayBring = rustGlobMayBring( f, at, seg, depth );   // a glob in force there, or an unparsed region of this file
+        bool mayBring = rustGlobMayBring( where, seg, depth );   // a glob in force there, or an unparsed region of this file
         forEachImport( f, "!", [ & ]( const Binding& b ) { mayBring = mayBring || bindsWithoutTarget( b ); } );
         constexpr std::string_view kStdRoots[] = { "std", "core", "alloc" };   // the sysroot crates every target sees
         return !mayBring && ( inTree || std::ranges::find( kStdRoots, seg ) != std::end( kStdRoots ) );
@@ -2049,15 +2064,16 @@ struct CallResultTypes
         int                      base;    // the depth of the rustPathOutside walk this query runs under (a `use` it follows starts one deeper, so nesting stays bounded)
         std::vector<std::string> seen;    // fc1 fix 2: the (crate, module) keys this query already entered — a cycle brings nothing new
     };
-    bool rustGlobMayBring( std::uint32_t f, std::uint32_t at, std::string_view seg, int depth ) const
+    bool rustGlobMayBring( FileByte where, std::string_view seg, int depth ) const
     {
+        const auto [ f, at ] = where;
         GlobWalk walk{ 0, depth, {} };
         bool     may = false;
-        forEachRustScopeAt( f, at, [ & ]( const Level& lv )
+        forEachRustScopeAt( where, [ & ]( const Level& lv )
         {
             forEachImport( f, "*", [ & ]( const Binding& b )
             {
-                may = may || ( levelAt( f, b.startByte ) == lv && rustGlobBrings( f, b, seg, walk ) );
+                may = may || ( levelAt( FileByte{ .fileId = f, .byte = b.startByte } ) == lv && rustGlobBrings( f, b, seg, walk ) );
             } );
             return may;
         } );
@@ -2068,7 +2084,7 @@ struct CallResultTypes
     {
         std::uint32_t gc = kNoCrate;
         std::string   gm;
-        if( b.kind != LocalBindKind::TypeImport || !rustModuleOf( f, b.startByte, b.importedName, gc, gm, 0 ) )
+        if( b.kind != LocalBindKind::TypeImport || !rustModuleOf( FileByte{ .fileId = f, .byte = b.startByte }, b.importedName, gc, gm, 0 ) )
         {
             return false;
         }
@@ -2086,11 +2102,11 @@ struct CallResultTypes
         bool       cut    = false;
         forEachImport( mf, seg, [ & ]( const Binding& b )
         {
-            if( b.kind == LocalBindKind::TypeImport && levelAt( mf, b.startByte ) == level )
+            if( b.kind == LocalBindKind::TypeImport && levelAt( FileByte{ .fileId = mf, .byte = b.startByte } ) == level )
             {
                 named   = true;
                 pathCut = false;
-                const bool out = rustPathOutside( mf, b.startByte, b.importedName, walk.base + 1 );
+                const bool out = rustPathOutside( FileByte{ .fileId = mf, .byte = b.startByte }, b.importedName, walk.base + 1 );
                 brings = brings || ( !out && !pathCut );
                 cut    = cut || pathCut;   // a later `use` of the name must not clear an earlier one's cut either
             }
@@ -2134,7 +2150,7 @@ struct CallResultTypes
             may = rustNamedUsesBring( mf, level, seg, walk, named ) || may;
             if( !named )
             {
-                forEachImport( mf, "*", [ & ]( const Binding& b ) { may = may || ( levelAt( mf, b.startByte ) == level && rustGlobBrings( mf, b, seg, walk ) ); } );
+                forEachImport( mf, "*", [ & ]( const Binding& b ) { may = may || ( levelAt( FileByte{ .fileId = mf, .byte = b.startByte } ) == level && rustGlobBrings( mf, b, seg, walk ) ); } );
             }
         }
         return may;
@@ -2152,13 +2168,13 @@ struct CallResultTypes
     {
         if( !whole.empty() )
         {
-            return rustClassAt( fileId, at, splitLast( whole, "::" ).first, cls );
+            return rustClassAt( FileByte{ .fileId = fileId, .byte = at }, splitLast( whole, "::" ).first, cls );
         }
         if( !rust.built )
         {
             buildRustLayout();
         }
-        return bareClassAt( CallResultFamily::Rust, fileId, at, cls );
+        return bareClassAt( CallResultFamily::Rust, FileByte{ .fileId = fileId, .byte = at }, cls );
     }
 
     // C++: the ONLY in-tree class named `cls` — none when two are, or (fix round 5) when a declaration only a macro can have
@@ -2201,7 +2217,7 @@ struct CallResultTypes
         // segment-aligned: `net::wire::Frame` or `wire::Frame` for a Frame declared in namespace net::wire
         std::vector<std::string_view> classPath;
         std::vector<std::string_view> written;
-        namespacePathAt( ing.symbols[ c ].fileId, ing.symbols[ c ].sigStartByte, classPath );
+        namespacePathAt( FileByte{ .fileId = ing.symbols[ c ].fileId, .byte = ing.symbols[ c ].sigStartByte }, classPath );
         appendSegments( scope, written );
         if( outer == kNoNode && written.size() <= classPath.size() && std::equal( written.rbegin(), written.rend(), classPath.rbegin() ) )
         {
@@ -2227,8 +2243,9 @@ struct CallResultTypes
     }
     // C++ (fix round 2): the namespace path at byte `at` of file `f` — the Namespace records holding it, outermost first,
     // each name split at `::` (`namespace a::b` is two)
-    void namespacePathAt( std::uint32_t f, std::uint32_t at, std::vector<std::string_view>& path ) const
+    void namespacePathAt( FileByte where, std::vector<std::string_view>& path ) const
     {
+        const auto [ f, at ] = where;
         path.clear();
         for( const Binding* ns : namespacesOf( f ) )
         {
@@ -2242,8 +2259,9 @@ struct CallResultTypes
     // that holds it, and those of every in-tree header `f` includes (transitively) whose namespace path leads to `at`'s
     // (`calleePath`) — a header's `namespace cfg { using ext::Config; }` is in force in `namespace cfg` of the includer
     template <class Fn>
-    void forEachCppUsing( std::uint32_t f, std::uint32_t at, const std::vector<std::string_view>& calleePath, Fn&& fn ) const
+    void forEachCppUsing( FileByte where, const std::vector<std::string_view>& calleePath, Fn&& fn ) const
     {
+        const auto [ f, at ] = where;
         const auto rowsOf = [ & ]( std::uint32_t file, bool own )
         {
             if( file >= importsByFile.size() )
@@ -2260,13 +2278,13 @@ struct CallResultTypes
                 {
                     continue;   // declared after the callee, or in a namespace that does not hold it
                 }
-                if( !own && innermostHolding( file, b->startByte, &notModule ) != kNoNode )
+                if( !own && innermostHolding( FileByte{ .fileId = file, .byte = b->startByte }, &notModule ) != kNoNode )
                 {
                     continue;   // a class-scope alias (fix round 3) or a block-scope row (fix round 4) is in force in its own class / body only
                 }
                 if( !own )
                 {
-                    namespacePathAt( file, b->startByte, usingPath );
+                    namespacePathAt( FileByte{ .fileId = file, .byte = b->startByte }, usingPath );
                     if( std::mismatch( usingPath.begin(), usingPath.end(), calleePath.begin(), calleePath.end() ).first != usingPath.end() )
                     {
                         continue;
@@ -2312,8 +2330,9 @@ struct CallResultTypes
     // using-directive in force there. An outside using-directive cannot make the in-tree class wrong — `T` would then be
     // ambiguous — so it never needs a refusal of its own. Fix round 4: then a binding of `T` the index keeps no class for
     // (cppHiddenAt) may still hide the class.
-    NodeId cppUnqualifiedClass( std::uint32_t f, std::uint32_t at, std::string_view cls ) const
+    NodeId cppUnqualifiedClass( FileByte where, std::string_view cls ) const
     {
+        const auto [ f, at ] = where;
         if( classIds == nullptr )
         {
             return kNoNode;
@@ -2326,7 +2345,7 @@ struct CallResultTypes
         // fix round 3: a member type a base of an enclosing class declares (a nested class, a member alias) is in scope
         // there and is not followed — the spelling names nothing
         std::vector<Level> chain;
-        chainAt( f, at, chain );
+        chainAt( where, chain );
         for( const Level& lv : chain )
         {
             if( lv.sym != kNoNode && classKind( ing.symbols[ lv.sym ].kind ) && inheritsMemberType( lv.sym, cls, CallResultFamily::Cpp ) )
@@ -2335,20 +2354,21 @@ struct CallResultTypes
             }
         }
         std::vector<std::string_view> calleePath;
-        namespacePathAt( f, at, calleePath );
-        const CppReach reach = cppReach( f, at, c, calleePath );
-        return reach == CppReach::None || cppHiddenAt( f, at, c, calleePath, reach ) ? kNoNode : c;
+        namespacePathAt( where, calleePath );
+        const CppReach reach = cppReach( where, c, calleePath );
+        return reach == CppReach::None || cppHiddenAt( where, c, calleePath, reach ) ? kNoNode : c;
     }
     // how the class `c` (the only in-tree class of its name) is reached from byte `at` of file `f` (cppUnqualifiedClass): through a
     // using-declaration of `cls` in force, as a nested / local class enclosing `at`, from a namespace leading the callee's,
     // through a using-directive — or not at all
     enum class CppReach : std::uint8_t { None, Declared, Nested, Leads, Directive };
-    CppReach cppReach( std::uint32_t f, std::uint32_t at, NodeId c, const std::vector<std::string_view>& calleePath ) const
+    CppReach cppReach( FileByte where, NodeId c, const std::vector<std::string_view>& calleePath ) const
     {
+        const auto [ f, at ] = where;
         const std::string_view cls = ing.symbols[ c ].name;
         bool   declared = false;
         NodeId byDecl   = kNoNode;
-        forEachCppUsing( f, at, calleePath, [ & ]( const Binding& b )
+        forEachCppUsing( where, calleePath, [ & ]( const Binding& b )
         {
             if( b.var == cls && !bindsWithoutTarget( b ) )   // a using-declaration resolves as a written `ns::T`; an alias (fix round 3) names nothing
             {
@@ -2363,16 +2383,16 @@ struct CallResultTypes
         }
         if( enclosingSymbol( c ) != kNoNode )
         {
-            return visibleAt( c, f, at ) ? CppReach::Nested : CppReach::None;
+            return visibleAt( c, where ) ? CppReach::Nested : CppReach::None;
         }
         std::vector<std::string_view> classPath;
-        namespacePathAt( ing.symbols[ c ].fileId, ing.symbols[ c ].sigStartByte, classPath );
+        namespacePathAt( FileByte{ .fileId = ing.symbols[ c ].fileId, .byte = ing.symbols[ c ].sigStartByte }, classPath );
         if( std::mismatch( classPath.begin(), classPath.end(), calleePath.begin(), calleePath.end() ).first == classPath.end() )   // it leads the callee's
         {
             return CppReach::Leads;
         }
         bool named = false;
-        forEachCppUsing( f, at, calleePath, [ & ]( const Binding& b )
+        forEachCppUsing( where, calleePath, [ & ]( const Binding& b )
         {
             if( b.var != "*" || named )
             {
@@ -2396,27 +2416,28 @@ struct CallResultTypes
     // deeper than `c`'s own. A forward declaration in `c`'s own namespace declares `c`; a binding outside the scope `c` is
     // nested in is hidden BY `c`. A class reached through a using-declaration or a using-directive is hidden by any such
     // binding in force (C++ puts a directive's names at a namespace this reader does not compute).
-    bool cppHiddenAt( std::uint32_t f, std::uint32_t at, NodeId c, const std::vector<std::string_view>& calleePath, CppReach reach ) const
+    bool cppHiddenAt( FileByte where, NodeId c, const std::vector<std::string_view>& calleePath, CppReach reach ) const
     {
+        const auto [ f, at ] = where;
         const Symbol&                 cs  = ing.symbols[ c ];
         const std::string_view        cls = cs.name;
         std::vector<std::string_view> classPath;
         std::vector<std::string_view> rowPath;
-        namespacePathAt( cs.fileId, cs.sigStartByte, classPath );
+        namespacePathAt( FileByte{ .fileId = cs.fileId, .byte = cs.sigStartByte }, classPath );
         bool hidden = false;
-        forEachCppUsing( f, at, calleePath, [ & ]( const Binding& b )
+        forEachCppUsing( where, calleePath, [ & ]( const Binding& b )
         {
             if( hidden || !bindsWithoutTarget( b ) || ( b.typeName != kTypeBindUnparsed && b.var != cls ) )   // an unparsed region may declare any name
             {
                 return;
             }
             const bool forward = b.typeName == kTypeBindForward;
-            if( innermostHolding( b.fileId, b.startByte, &notModule ) != kNoNode )   // a class or function body (own file only)
+            if( innermostHolding( FileByte{ .fileId = b.fileId, .byte = b.startByte }, &notModule ) != kNoNode )   // a class or function body (own file only)
             {
                 hidden = !( forward && b.fileId == cs.fileId && b.spanStart <= cs.sigStartByte && cs.sigStartByte < b.spanEnd );
                 return;
             }
-            namespacePathAt( b.fileId, b.startByte, rowPath );
+            namespacePathAt( FileByte{ .fileId = b.fileId, .byte = b.startByte }, rowPath );
             switch( reach )
             {
                 case CppReach::Nested: return;   // `c` is nested in a class or body: deeper than any namespace
@@ -2429,13 +2450,14 @@ struct CallResultTypes
 
     // C++ (fix round 3): does the first segment of a qualified result (`lib` in `lib::T`) name a namespace alias (or any
     // alias) in force at byte `at` of `f` — `namespace lib = ext;` makes `lib::T` ext's, never an in-tree namespace lib's
-    bool cppQualifierAliased( std::uint32_t f, std::uint32_t at, std::string_view whole ) const
+    bool cppQualifierAliased( FileByte where, std::string_view whole ) const
     {
+        const auto [ f, at ] = where;
         const std::string_view head = whole.substr( 0, whole.find( "::" ) );
         std::vector<std::string_view> calleePath;
-        namespacePathAt( f, at, calleePath );
+        namespacePathAt( where, calleePath );
         bool aliased = false;
-        forEachCppUsing( f, at, calleePath, [ & ]( const Binding& b ) { aliased = aliased || ( b.kind == LocalBindKind::TypeAlias && b.var == head ); } );
+        forEachCppUsing( where, calleePath, [ & ]( const Binding& b ) { aliased = aliased || ( b.kind == LocalBindKind::TypeAlias && b.var == head ); } );
         return aliased;
     }
 
@@ -2560,8 +2582,8 @@ struct CallResultTypes
             case CallResultFamily::Jvm:        return jvmResultClass( rt.fileId, rt.startByte, rt.importedName, rt.typeName );
             case CallResultFamily::TypeScript: return tsResultClass( rt.fileId, rt.startByte, rt.importedName, rt.typeName );
             case CallResultFamily::Rust:       return rustResultClass( rt.fileId, rt.startByte, rt.importedName, rt.typeName );
-            case CallResultFamily::Cpp:        return rt.importedName.empty() ? cppUnqualifiedClass( rt.fileId, rt.startByte, rt.typeName )
-                                                    : cppQualifierAliased( rt.fileId, rt.startByte, rt.importedName ) ? kNoNode
+            case CallResultFamily::Cpp:        return rt.importedName.empty() ? cppUnqualifiedClass( FileByte{ .fileId = rt.fileId, .byte = rt.startByte }, rt.typeName )
+                                                    : cppQualifierAliased( FileByte{ .fileId = rt.fileId, .byte = rt.startByte }, rt.importedName ) ? kNoNode
                                                                                                                       : cppResultClass( rt.importedName, rt.typeName );
             default:                           return kNoNode;
         }
@@ -2773,7 +2795,7 @@ struct ReceiverEvidence
             {
                 continue;
             }
-            if( const NodeId best = classAt( s.fileId, s.sigStartByte, s.endByte, s.id ); best != kNoNode )
+            if( const NodeId best = classAt( s.fileId, IndexRange32{ .begin = s.sigStartByte, .end = s.endByte }, s.id ); best != kNoNode )
             {
                 ownerClass[ s.id ] = ing.symbols[ best ].name;
             }
@@ -2795,8 +2817,9 @@ struct ReceiverEvidence
     }
 
     // the innermost class-like symbol of `fileId` whose span holds [start, end) (never `self`); kNoNode when none
-    NodeId classAt( std::uint32_t fileId, std::uint32_t start, std::uint32_t end, NodeId self = kNoNode ) const
+    NodeId classAt( std::uint32_t fileId, IndexRange32 span, NodeId self = kNoNode ) const
     {
+        const auto [ start, end ] = span;
         NodeId best = kNoNode;
         if( fileId >= classesByFile.size() )
         {
@@ -3242,7 +3265,7 @@ struct ReceiverEvidence
             {
                 const std::string_view path = std::string_view( b.importedName );
                 const std::string_view root = path.substr( 0, path.find( "::" ) );
-                const bool ours = root == "crate" || root == "self" || root == "super" || types.rustRootNamesTreePackage( f, b.startByte, path );
+                const bool ours = root == "crate" || root == "self" || root == "super" || types.rustRootNamesTreePackage( FileByte{ .fileId = f, .byte = b.startByte }, path );
                 foreign = foreign || ( b.kind == LocalBindKind::TypeImport && !ours && !rustPathRootedInStd( path ) );
             } );
             rustForeignGlob[ f ] = foreign ? 2 : 1;
@@ -3259,7 +3282,7 @@ struct ReceiverEvidence
         {
             const std::string_view path = std::string_view( b.importedName );
             rebound = rebound || ( b.kind == LocalBindKind::TypeImport
-                                   && !( b.typeName == name && rustPathRootedInStd( path ) && !types.rustRootNamesTreePackage( f, b.startByte, path ) ) );
+                                   && !( b.typeName == name && rustPathRootedInStd( path ) && !types.rustRootNamesTreePackage( FileByte{ .fileId = f, .byte = b.startByte }, path ) ) );
         } );
         return rebound;
     }
@@ -3305,7 +3328,7 @@ struct ReceiverEvidence
             }
             const std::string_view path = std::string_view( b.importedName );
             const std::string_view root = path.substr( 0, path.find( "::" ) );
-            const bool fromStd  = rustPathRootedInStd( path ) && !types.rustRootNamesTreePackage( f, b.startByte, path )
+            const bool fromStd  = rustPathRootedInStd( path ) && !types.rustRootNamesTreePackage( FileByte{ .fileId = f, .byte = b.startByte }, path )
                                && ( sep != std::string_view::npos || b.typeName == probe );   // a bare name: the item it imports is itself
             const bool fromTree = sep == std::string_view::npos && namesakes == RustNamesakes::StdAliases && b.typeName == probe
                                && ( root == "crate" || root == "self" || root == "super" );
@@ -3317,7 +3340,7 @@ struct ReceiverEvidence
         }
         if( sep != std::string_view::npos )
         {
-            return good || ( rustPathRootedInStd( written ) && !types.rustRootNamesTreePackage( f, 0, written ) );
+            return good || ( rustPathRootedInStd( written ) && !types.rustRootNamesTreePackage( FileByte{ .fileId = f, .byte = 0 }, written ) );
         }
         return good || ( externalnames::inSortedTable( externalnames::kRustPreludeTypes, name ) && !rustHasForeignGlob( f ) );
     }
@@ -3949,7 +3972,7 @@ struct ReceiverEvidence
             case MemberOwnerRule::Lexical:
             default:
             {
-                const NodeId at = classAt( ms.fileId, ms.sigStartByte, ms.endByte, m );
+                const NodeId at = classAt( ms.fileId, IndexRange32{ .begin = ms.sigStartByte, .end = ms.endByte }, m );
                 return at == cls || ( at == kNoNode && ms.fileId == cs.fileId );
             }
         }
@@ -4808,7 +4831,7 @@ struct ReceiverEvidence
             return false;
         }
         types.pathCut = false;   // the top-level walk's own cut: a cut walk is no proof that the path stays in the tree
-        const bool out = types.rustPathOutside( r.fileId, r.startByte, written );
+        const bool out = types.rustPathOutside( FileByte{ .fileId = r.fileId, .byte = r.startByte }, written );
         return !out && !types.pathCut;
     }
     // RUST-PATH-OWNER: does the Rust path `path` written at byte `at` of `f` name an item outside the tree by what the file writes? Its
@@ -4817,16 +4840,17 @@ struct ReceiverEvidence
     // super::*; }` over the file's `use std::path::PathBuf;`). A path of two or more segments may also start at an outside root no
     // `use` binds (`std::`, an extern crate) when no glob in force there is one the walk cannot place. A one-segment path no `use`
     // binds — a generic parameter `T::f()`, a name only a glob the walk cannot follow brings — is not.
-    bool rustPathHeadLeavesTree( std::uint32_t f, std::uint32_t at, std::string_view path ) const
+    bool rustPathHeadLeavesTree( FileByte where, std::string_view path ) const
     {
+        const auto [ f, at ] = where;
         const auto leadsOut = [ & ]( std::uint32_t file, std::uint32_t pos, std::string_view p )
         {
-            return types.rustPathProvablyOutside( file, pos, p ) && !types.rustRootNamesTreePackage( file, pos, p );
+            return types.rustPathProvablyOutside( FileByte{ .fileId = file, .byte = pos }, p ) && !types.rustRootNamesTreePackage( FileByte{ .fileId = file, .byte = pos }, p );
         };
         const std::string_view head = path.substr( 0, path.find( "::" ) );
         bool any = false;
         bool out = true;
-        types.forEachRustUseAt( f, at, head, [ & ]( const Binding& b )
+        types.forEachRustUseAt( where, head, [ & ]( const Binding& b )
         {
             any = true;
             out = out && leadsOut( f, b.startByte, b.importedName );
@@ -4837,17 +4861,17 @@ struct ReceiverEvidence
         }
         bool unplaced = false;   // a glob in force the walk cannot place (`use crate::alias::*;` through a module re-exported by a `use`)
         bool viaGlob  = false;
-        types.forEachRustScopeAt( f, at, [ & ]( const CallResultTypes::Level& lv )
+        types.forEachRustScopeAt( where, [ & ]( const CallResultTypes::Level& lv )
         {
             types.forEachImport( f, "*", [ & ]( const Binding& g )
             {
-                if( g.kind != LocalBindKind::TypeImport || types.levelAt( f, g.startByte ) != lv || leadsOut( f, g.startByte, g.importedName ) )
+                if( g.kind != LocalBindKind::TypeImport || types.levelAt( FileByte{ .fileId = f, .byte = g.startByte } ) != lv || leadsOut( f, g.startByte, g.importedName ) )
                 {
                     return;
                 }
                 std::uint32_t crate = CallResultTypes::kNoCrate;
                 std::string   module;
-                if( !types.rustModuleOf( f, g.startByte, g.importedName, crate, module, 0 ) )
+                if( !types.rustModuleOf( FileByte{ .fileId = f, .byte = g.startByte }, g.importedName, crate, module, 0 ) )
                 {
                     unplaced = true;
                     return;
@@ -4860,7 +4884,7 @@ struct ReceiverEvidence
                 {
                     types.forEachImport( mf, head, [ & ]( const Binding& b )
                     {
-                        if( b.kind == LocalBindKind::TypeImport && types.levelAt( mf, b.startByte ) == level )
+                        if( b.kind == LocalBindKind::TypeImport && types.levelAt( FileByte{ .fileId = mf, .byte = b.startByte } ) == level )
                         {
                             any     = true;
                             viaGlob = true;
@@ -4883,16 +4907,17 @@ struct ReceiverEvidence
     }
     // RUST-PATH-OWNER: is the Rust path `path`'s head, at byte `at` of `f`, bound by a `use` in force there whose every path starts
     // in the tree (`crate::` / `self::` / `super::`, an in-tree crate's name): `pub use crate::wit::process::Command; impl Command {}`
-    bool rustPathHeadUsedInTree( std::uint32_t f, std::uint32_t at, std::string_view path ) const
+    bool rustPathHeadUsedInTree( FileByte where, std::string_view path ) const
     {
+        const auto [ f, at ] = where;
         const std::string_view head = path.substr( 0, path.find( "::" ) );
         bool any    = false;
         bool inTree = true;
-        types.forEachRustUseAt( f, at, head, [ & ]( const Binding& b )
+        types.forEachRustUseAt( where, head, [ & ]( const Binding& b )
         {
             const std::string_view root = std::string_view( b.importedName ).substr( 0, std::string_view( b.importedName ).find( "::" ) );
             any    = true;
-            inTree = inTree && ( root == "crate" || root == "self" || root == "super" || types.rustRootNamesTreePackage( f, b.startByte, b.importedName ) );
+            inTree = inTree && ( root == "crate" || root == "self" || root == "super" || types.rustRootNamesTreePackage( FileByte{ .fileId = f, .byte = b.startByte }, b.importedName ) );
         } );
         return any && inTree;
     }
@@ -4938,8 +4963,8 @@ struct ReceiverEvidence
             if( owner == kRustOwnerUnread )
             {
                 const Symbol& cs = ing.symbols[ c ];
-                owner = rustPathHeadLeavesTree( cs.fileId, cs.sigStartByte, ownerClass[ c ] ) ? kRustOwnerOutside : selfClass( c );
-                owner = owner == kNoNode && rustPathHeadUsedInTree( cs.fileId, cs.sigStartByte, ownerClass[ c ] ) ? kRustOwnerInTree : owner;
+                owner = rustPathHeadLeavesTree( FileByte{ .fileId = cs.fileId, .byte = cs.sigStartByte }, ownerClass[ c ] ) ? kRustOwnerOutside : selfClass( c );
+                owner = owner == kNoNode && rustPathHeadUsedInTree( FileByte{ .fileId = cs.fileId, .byte = cs.sigStartByte }, ownerClass[ c ] ) ? kRustOwnerInTree : owner;
             }
             owners.push_back( owner );
         }
@@ -4971,7 +4996,7 @@ struct ReceiverEvidence
             keepWhere( mine );
             return PathOwners::Keep;
         }
-        if( rustPathHeadLeavesTree( r.fileId, r.startByte, written ) )
+        if( rustPathHeadLeavesTree( FileByte{ .fileId = r.fileId, .byte = r.startByte }, written ) )
         {
             // an in-tree class's member stays only as a trait's the path may name: `http_body::Body::size_hint( &s )` runs s's impl of
             // the trait Body. The inheritance names keep a base by its last segment, so `impl std::error::Error for Error` stays under
@@ -5067,7 +5092,7 @@ struct ReceiverEvidence
         {
             return;
         }
-        const auto owned = [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == ing.symbols[ cls ].fileId && types.classHolding( ing.symbols[ c ].fileId, ing.symbols[ c ].sigStartByte ) == cls; };
+        const auto owned = [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == ing.symbols[ cls ].fileId && types.classHolding( FileByte{ .fileId = ing.symbols[ c ].fileId, .byte = ing.symbols[ c ].sigStartByte } ) == cls; };
         const std::size_t kept = std::size_t( std::ranges::count_if( cand, owned ) );
         if( kept != 0 && kept != cand.size() )
         {

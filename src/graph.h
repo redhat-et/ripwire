@@ -828,12 +828,12 @@ inline bool rustUseLeavesTree( const CallResultTypes& types, const Reference& r 
 {
     bool any = false;
     bool out = true;
-    types.forEachRustUseAt( r.fileId, r.startByte, r.calleeName, [ & ]( const Binding& b )
+    types.forEachRustUseAt( FileByte{ .fileId = r.fileId, .byte = r.startByte }, r.calleeName, [ & ]( const Binding& b )
     {
         any = true;
-        out = out && types.rustPathProvablyOutside( r.fileId, b.startByte, b.importedName );
+        out = out && types.rustPathProvablyOutside( FileByte{ .fileId = r.fileId, .byte = b.startByte }, b.importedName );
     } );
-    return any && out && !types.rustRootNamesTreePackage( r.fileId, r.startByte, r.calleeName );
+    return any && out && !types.rustRootNamesTreePackage( FileByte{ .fileId = r.fileId, .byte = r.startByte }, r.calleeName );
 }
 
 // RUST-USE-PRINT-NAMESPACE (the glob twin): may a glob `use` from OUTSIDE the tree (`use crossterm::style::*;`), in force at the bare
@@ -862,7 +862,7 @@ inline bool rustOutsideGlobMaySupply( const CallResultTypes& types, const Refere
         bool named = false;
         if( std::ranges::binary_search( facts.useNames, std::string_view( r.calleeName ), sortutil::svLess ) )
         {
-            types.forEachRustUseAt( r.fileId, r.startByte, r.calleeName, [ & ]( const Binding& ) { named = true; } );
+            types.forEachRustUseAt( FileByte{ .fileId = r.fileId, .byte = r.startByte }, r.calleeName, [ & ]( const Binding& ) { named = true; } );
         }
         if( named )
         {
@@ -870,7 +870,7 @@ inline bool rustOutsideGlobMaySupply( const CallResultTypes& types, const Refere
         }
         bool outside = false;
         bool other   = false;
-        types.forEachRustScopeAt( r.fileId, r.startByte, [ & ]( const CallResultTypes::Level& lv )
+        types.forEachRustScopeAt( FileByte{ .fileId = r.fileId, .byte = r.startByte }, [ & ]( const CallResultTypes::Level& lv )
         {
             if( const CallResultTypes::RustGlobLevel* g = facts.at( lv ) )
             {
@@ -8836,8 +8836,9 @@ inline bool rustUseTextNames( std::string_view uses, std::string_view name )
 // EDGE-PRELUDE-VETO: is the type item named `name` in [from, to) of `source` a TUPLE struct (`struct Ok(T);`, `pub struct Some<T>(pub T)`), the
 // one type definition a bare call `Ok(x)` constructs? An enum, a union, a unit or braced struct and a `type` alias (an associated
 // `type Ok = ();`) are not: a call cannot name them, so they never cancel the prelude veto. Comments and strings are blanked first.
-inline bool rustItemIsTupleStruct( std::string_view source, std::uint32_t from, std::uint32_t to, std::string_view name )
+inline bool rustItemIsTupleStruct( std::string_view source, IndexRange32 span, std::string_view name )
 {
+    const auto [ from, to ] = span;
     const std::string code    = rustBlankCommentsAndStrings( source.substr( 0, std::min<std::size_t>( to, source.size() ) ) );
     const auto        isIdent = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; };
     const auto        skip    = [ & ]( std::size_t at ) { return std::min( code.find_first_not_of( " \t\r\n", at ), code.size() ); };
@@ -13514,7 +13515,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                 {
                     if( const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, s.fileId ) ) )
                     {
-                        at->second = rustItemIsTupleStruct( *text, s.sigStartByte, s.endByte, s.name );
+                        at->second = rustItemIsTupleStruct( *text, IndexRange32{ .begin = s.sigStartByte, .end = s.endByte }, s.name );
                     }
                 }
             }
@@ -13787,7 +13788,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             if( !rule3Foreign )
             {
                 std::string path = std::string( rustWrittenQualifierOf( r ) ) + "::" + r.calleeName;
-                if( recvEv.types.rustPathProvablyOutside( r.fileId, r.startByte, path ) && !recvEv.types.rustRootNamesTreePackage( r.fileId, r.startByte, path ) )
+                if( recvEv.types.rustPathProvablyOutside( FileByte{ .fileId = r.fileId, .byte = r.startByte }, path ) && !recvEv.types.rustRootNamesTreePackage( FileByte{ .fileId = r.fileId, .byte = r.startByte }, path ) )
                 {
                     disposition = vetoExternal( r );
                     continue;
@@ -13803,7 +13804,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             // CALLEE-GAP: a path the layout cannot place outside the tree (an in-tree module or package whose `pub use` re-export
             // the guard does not read: zed's `language_model::read_credentials`) is an in-tree call with no edge — the callees
             // answer's <unres> line names it. `HashSet::new()` through `use std::…`, `env_logger::try_init()` stay unrecorded.
-            if( !recvEv.types.rustPathProvablyOutside( r.fileId, r.startByte, std::string( rustWrittenQualifierOf( r ) ) + "::" + r.calleeName ) )
+            if( !recvEv.types.rustPathProvablyOutside( FileByte{ .fileId = r.fileId, .byte = r.startByte }, std::string( rustWrittenQualifierOf( r ) ) + "::" + r.calleeName ) )
             {
                 g.unresolvedSites.emplace_back( r.fromSymbol, std::uint32_t( siteIndex ) );
             }

@@ -161,8 +161,9 @@ bool opensLambdaBody( std::string_view src, std::size_t bodyStart, std::size_t b
 
 // Return the first bare-return line only when this callable also owns a value return. Nested lambda returns
 // are outside that contract even though their bytes lie inside the outer function's indexed span.
-std::optional<std::uint32_t> inconsistentReturnLine( std::string_view src, std::uint32_t bodyStart, std::uint32_t bodyEnd ) noexcept
+std::optional<std::uint32_t> inconsistentReturnLine( std::string_view src, rw::IndexRange32 body ) noexcept
 {
+    const auto [ bodyStart, bodyEnd ] = body;
     bool hasValue = false, hasBare = false;
     std::uint32_t bareLine = 1, currentLine = rw::layout::lineOf( src, bodyStart );
     std::uint32_t braceDepth = 0, lambdaRootDepth = 0;
@@ -391,7 +392,7 @@ std::vector<rw::AstMatch> lintSymbolLevelChecks( const rw::IngestResult& ing, co
                 // inconsistent-return: the scanner owns the lexical callable-boundary rules; this loop
                 // only translates its optional bare-return line into the shared lint finding shape.
                 {
-                    const std::optional<std::uint32_t> bareReturnLine = inconsistentReturnLine( src, bodyA, bodyB );
+                    const std::optional<std::uint32_t> bareReturnLine = inconsistentReturnLine( src, rw::IndexRange32{ .begin = bodyA, .end = bodyB } );
                     if( bareReturnLine )
                     {
                         AstMatch hit;
@@ -432,7 +433,7 @@ struct EnclosingSymbolIndex
 
     explicit EnclosingSymbolIndex( const rw::IngestResult& ingest ) : ing( ingest ), owners( ingest ) {}
 
-    const rw::Symbol* operator()( std::uint32_t fileId, std::uint32_t byteOffset ) const { return owners.ownerOf( ing, fileId, byteOffset ); }
+    const rw::Symbol* operator()( std::uint32_t fileId, std::uint32_t byteOffset ) const { return owners.ownerOf( ing, rw::FileByte{ .fileId = fileId, .byte = byteOffset } ); }
 };
 
 // One <rule> tally row. The built-in and user-rule tally loops in runLint differ ONLY in whether sev=

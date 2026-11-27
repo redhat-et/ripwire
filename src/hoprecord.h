@@ -197,8 +197,9 @@ inline std::string_view leafName( const Symbol& s ) noexcept
 }
 
 // The first whole-word occurrence of `name` in text[from, to), npos when none.
-inline std::size_t findWord( std::string_view text, std::size_t from, std::size_t to, std::string_view name ) noexcept
+inline std::size_t findWord( std::string_view text, IndexRange span, std::string_view name ) noexcept
 {
+    const auto [ from, to ] = span;
     const std::string_view hay  = text.substr( 0, std::min( to, text.size() ) );   // a match must end by `to`
     const auto             edge = [ & ]( std::size_t before, std::size_t after ) { return ( before == 0 || !identByte( text[ before - 1 ] ) ) && ( after >= text.size() || !identByte( text[ after ] ) ); };
     std::size_t            at   = name.empty() ? std::string_view::npos : hay.find( name, from );
@@ -294,7 +295,7 @@ inline CallText callText( FileTextCache& files, const Reference& r, std::string_
     // the window: the site's line, then continuation lines while the call's parentheses stay open
     std::size_t endAt   = lineEnd( r.line );
     std::size_t lastLn  = r.line;
-    std::size_t namePos = findWord( *src, r.startByte, endAt, name );
+    std::size_t namePos = findWord( *src, IndexRange{ .begin = r.startByte, .end = endAt }, name );
     const auto  depthOf = [ & ]( std::size_t a, std::size_t b )
     {
         long d = 0;
@@ -311,7 +312,7 @@ inline CallText callText( FileTextCache& files, const Reference& r, std::string_
         endAt = lineEnd( lastLn );
         if( namePos == std::string_view::npos )
         {
-            namePos = findWord( *src, r.startByte, endAt, name );
+            namePos = findWord( *src, IndexRange{ .begin = r.startByte, .end = endAt }, name );
         }
     }
     if( namePos == std::string_view::npos )
@@ -476,7 +477,7 @@ inline CallText calleeSig( FileTextCache& files, const Symbol& s, RedactCounts* 
     }
     const std::string* src = files.text( s.fileId );
     if( src == nullptr || files.stale( s.fileId ) || s.sigEndByte > src->size()
-        || findWord( *src, s.sigStartByte, s.sigEndByte, leafName( s ) ) == std::string_view::npos )
+        || findWord( *src, IndexRange{ .begin = s.sigStartByte, .end = s.sigEndByte }, leafName( s ) ) == std::string_view::npos )
     {
         out.gap = HopGap::Unread;
         return out;

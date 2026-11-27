@@ -165,7 +165,7 @@ inline Param parseParameter( const Lexed& sig, TokSpan whole )
         return out;   // one token (an unnamed type), or it ends in punctuation (a function pointer, a reference with no name)
     }
     out.name = sig.text( p.past - 1 );
-    out.type = defectshape::detail::joinTokens( sig.src, sig.toks, p.first, p.past - 2 );
+    out.type = defectshape::detail::joinTokens( sig.src, sig.toks, defectshape::detail::ArgRange{ .first = p.first, .last = p.past - 2 } );
     const bool hasPack = out.type.find( "..." ) != std::string::npos;
     out.named          = !std::ranges::contains( kTypeWords, out.name ) && !out.type.ends_with( "::" ) && !hasPack;
     return out;

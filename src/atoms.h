@@ -171,8 +171,9 @@ struct OwnerIndex
     {
     }
 
-    const Symbol* ownerOf( const IngestResult& ing, std::uint32_t fileId, std::uint32_t offset ) const
+    const Symbol* ownerOf( const IngestResult& ing, FileByte where ) const
     {
+        const auto [ fileId, offset ] = where;
         if( fileId >= byFile.size() )
         {
             return nullptr;
@@ -208,7 +209,7 @@ inline bool needsExecutableContext( std::string_view rule ) noexcept
 
 inline bool isExecutableContext( const IngestResult& ing, const OwnerIndex& owners, const AstMatch& m )
 {
-    const Symbol* owner = owners.ownerOf( ing, m.fileId, m.startByte );
+    const Symbol* owner = owners.ownerOf( ing, FileByte{ .fileId = m.fileId, .byte = m.startByte } );
     return owner != nullptr && ( owner->kind == SymKind::Function || owner->kind == SymKind::Method );
 }
 

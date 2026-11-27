@@ -2848,8 +2848,9 @@ inline RubyConstantIndex buildRubyConstantIndex( const IngestResult& ing )
 // Deterministic: a pure function of the index and the site.
 inline std::pair<std::uint32_t, std::uint32_t> resolveRubyConstant( const RubyConstantIndex& ix,
                                                                     HashMap<std::string, std::pair<std::uint32_t, std::uint32_t>>& memo,
-                                                                    std::uint32_t fileId, std::uint32_t byte, std::string_view written )
+                                                                    FileByte where, std::string_view written )
 {
+    const auto [ fileId, byte ] = where;
     static constexpr std::pair<std::uint32_t, std::uint32_t> kNone{ 0u, 0u };
     if( written.empty() || ix.empty() || fileId >= ix.opensByFile.size() )
     {
@@ -5755,7 +5756,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
             }
             // A Ruby constant: index + lexical rule, and an edge to EVERY definer (multiplicity — see the
             // RubyConstantIndex note). Self-includes are dropped exactly as on the path branch below.
-            const auto [ off, cnt ] = resolveRubyConstant( rubyConsts, rubyMemo, inc.fileId, inc.byte, inc.target );
+            const auto [ off, cnt ] = resolveRubyConstant( rubyConsts, rubyMemo, FileByte{ .fileId = inc.fileId, .byte = inc.byte }, inc.target );
             for( std::uint32_t k = 0; k < cnt; ++k )
             {
                 const std::uint32_t to = rubyConsts.files[ off + k ];
@@ -8806,7 +8807,7 @@ struct Narrower
         while( lvlBegin < fieldWalk.size() )
         {
             const std::size_t lvlEnd = fieldWalk.size();
-            expandWalkLevel( lvlBegin, lvlEnd, chaUp );
+            expandWalkLevel( IndexRange{ .begin = lvlBegin, .end = lvlEnd }, chaUp );
             if( std::find( fieldWalk.begin() + std::ptrdiff_t( lvlEnd ), fieldWalk.end(), base ) != fieldWalk.end() )
             {
                 return true;
@@ -8911,7 +8912,7 @@ struct Narrower
             const std::size_t lvlEnd = fieldWalk.size();
             // expand this level's bases into the next level (dedup against every visited name — cycles too). A walk the cap
             // stopped still probes the names it visited: this probe's policy, unlike fieldEntryAt's.
-            expandWalkLevel( lvlBegin, lvlEnd, chaUp );
+            expandWalkLevel( IndexRange{ .begin = lvlBegin, .end = lvlEnd }, chaUp );
             // probe the NEW level's names; the shallowest level with any hit decides
             const auto [ found, multi ] = probeWalkLevel( lvlEnd, r.calleeName );
             if( multi )
@@ -9324,9 +9325,10 @@ struct Narrower
 
     // expandWalkLevel under the guard: the same names in the same order, minus the bases meantBase refuses; walkMeant kept
     // parallel
-    void expandGuardedLevel( std::size_t lvlBegin, std::size_t lvlEnd, const HashMap<std::string, std::vector<std::string>>& chaUp,
+    void expandGuardedLevel( IndexRange level, const HashMap<std::string, std::vector<std::string>>& chaUp,
                              std::size_t nameCap = kFieldWalkCap ) const
     {
+        const auto [ lvlBegin, lvlEnd ] = level;
         for( std::size_t i = lvlBegin; i < lvlEnd; ++i )
         {
             guardKey.assign( fieldWalk[ i ] );
@@ -9459,7 +9461,7 @@ struct Narrower
         for( std::size_t lvlBegin = 0; lvlBegin < fieldWalk.size(); )
         {
             const std::size_t lvlEnd = fieldWalk.size();
-            expandGuardedLevel( lvlBegin, lvlEnd, chaUp, kConeNameCap );
+            expandGuardedLevel( IndexRange{ .begin = lvlBegin, .end = lvlEnd }, chaUp, kConeNameCap );
             lvlBegin = lvlEnd;
         }
         coneNames.assign( fieldWalk.begin(), fieldWalk.end() );
@@ -9632,7 +9634,7 @@ struct Narrower
             return;
         }
         PROFILE_SCOPE_DESCRIBE( "buildGraph/3: guarded base walk, a level no call reached before (GUARDED-WALK-MEMO)" );
-        expandGuardedLevel( lvlBegin, lvlEnd, chaUp );
+        expandGuardedLevel( IndexRange{ .begin = lvlBegin, .end = lvlEnd }, chaUp );
         if( walk != nullptr )
         {
             walk->names.insert( walk->names.end(), fieldWalk.begin() + std::ptrdiff_t( lvlEnd ), fieldWalk.end() );
@@ -10018,7 +10020,7 @@ struct Narrower
         for( std::size_t lvlBegin = 0; lvlBegin < fieldWalk.size(); )
         {
             const std::size_t lvlEnd = fieldWalk.size();
-            if( !expandWalkLevel( lvlBegin, lvlEnd, fields.chaUp ) )
+            if( !expandWalkLevel( IndexRange{ .begin = lvlBegin, .end = lvlEnd }, fields.chaUp ) )
             {
                 return nullptr;   // the cap left a base unvisited: this level may be incomplete, and deeper ones are unread
             }
@@ -10062,8 +10064,9 @@ struct Narrower
 
     // Append the direct bases of fieldWalk[ lvlBegin, lvlEnd ) that the walk has not visited. False when the kFieldWalkCap-name cap
     // left one out. Reuses keyScope.
-    bool expandWalkLevel( std::size_t lvlBegin, std::size_t lvlEnd, const HashMap<std::string, std::vector<std::string>>& chaUp ) const
+    bool expandWalkLevel( IndexRange level, const HashMap<std::string, std::vector<std::string>>& chaUp ) const
     {
+        const auto [ lvlBegin, lvlEnd ] = level;
         for( std::size_t i = lvlBegin; i < lvlEnd; ++i )
         {
             keyScope.assign( fieldWalk[ i ] );

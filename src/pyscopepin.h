@@ -98,8 +98,9 @@ struct PythonLexicalScopes
 
     // the innermost row of file `f` whose span holds `byte`, kPythonModuleRow when none does. The last row starting at or before the
     // byte is the innermost such row or lies inside it (spans nest), so the answer is it or one of its ancestors.
-    std::uint32_t rowHolding( std::uint32_t f, std::uint32_t byte ) const noexcept
+    std::uint32_t rowHolding( FileByte where ) const noexcept
     {
+        const auto [ f, byte ] = where;
         if( f + 1 >= fileRows.size() )
         {
             return kPythonModuleRow;
@@ -117,7 +118,7 @@ struct PythonLexicalScopes
     // the scope a call at `byte` RUNS in: the innermost row holding it, stepping out of every header it sits in
     std::uint32_t scopeRunning( std::uint32_t f, std::uint32_t byte ) const noexcept
     {
-        std::uint32_t row = rowHolding( f, byte );
+        std::uint32_t row = rowHolding( FileByte{ .fileId = f, .byte = byte } );
         while( row != kPythonModuleRow && byte < rows[ row ].body )
         {
             row = rows[ row ].parent;
@@ -230,7 +231,7 @@ inline void addPythonScopeBind( const Binding& b, PythonLexicalScopes& s, std::s
     {
         kind = PythonScopeBindKind::FileStart;
     }
-    const std::uint32_t scope = kind == PythonScopeBindKind::FileStart ? kPythonModuleRow : s.rowHolding( b.fileId, b.startByte );
+    const std::uint32_t scope = kind == PythonScopeBindKind::FileStart ? kPythonModuleRow : s.rowHolding( FileByte{ .fileId = b.fileId, .byte = b.startByte } );
     it->second.push_back( PythonScopeBind{ scope, b.spanStart, b.spanEnd, kind } );
 }
 

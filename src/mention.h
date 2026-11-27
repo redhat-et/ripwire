@@ -1594,9 +1594,10 @@ struct DocMentionBoostInfo
 // It collects rather than returning bool because the disclosure needs a COUNT: lifted + refused is exactly
 // how many docs the caps had to choose from, which is what doc_mentions_total= reports.
 inline void collectRefusedDocLifts( const Graph& g, const std::vector<float>& lensRank, const std::vector<NodeId>& order,
-                                    std::size_t from, std::size_t to, std::vector<NodeId>& out,
+                                    IndexRange orderSpan, std::vector<NodeId>& out,
                                     std::span<const float> docNoiseMul = {} )   // marked docs: the second pass counts them
 {
+    const auto [ from, to ] = orderSpan;
     ASSUME_NO_ALIAS( order, out );
     for( std::size_t k = from; k < to; ++k )
     {
@@ -1702,7 +1703,7 @@ inline bool applyDocMentionBoost( const Graph& g, std::vector<float>& lensRank, 
 
     // The other half of the total cap: it can also end the OUTER loop, leaving consulted-window anchors
     // whose docs were never looked at (see collectRefusedDocLifts).
-    collectRefusedDocLifts( g, lensRank, order, tally.stoppedAt, topN, tally.refusedDocs, docNoiseMul );
+    collectRefusedDocLifts( g, lensRank, order, IndexRange{ .begin = tally.stoppedAt, .end = topN }, tally.refusedDocs, docNoiseMul );
     if( !docNoiseMul.empty() )
     {
         liftDocMentionPass( g, lensRank, order, topN, docNoiseMul, /*markedPass=*/true, /*stopWhenFull=*/false, tally );

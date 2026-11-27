@@ -1179,8 +1179,9 @@ struct RowWriter
     SourceReader&       source;
     std::vector<char>   esc;
 
-    std::string placeOf( std::uint32_t fileId, std::uint32_t line )
+    std::string placeOf( FileLine where )
     {
+        const auto [ fileId, line ] = where;
         const std::string_view rel = rootArg.empty() ? std::string_view( ing.files[ fileId ] ) : sarif::rootRelativeUri( ing.files[ fileId ], rootArg );
         return std::string( xmlText( rel, esc ) ) + ':' + std::to_string( line );
     }
@@ -1208,7 +1209,7 @@ struct RowWriter
         const Symbol& base = ing.symbols[ d.winner ];
         x += " overrides=\"";
         x += xmlText( qualifiedMemberName( owners, base ), esc );
-        x += "\" op=\"" + placeOf( base.fileId, base.line ) + '"';
+        x += "\" op=\"" + placeOf( FileLine{ .fileId = base.fileId, .line = base.line } ) + '"';
         const ParsedFile* file = source.parsed( base.fileId );
         if( file == nullptr )
         {
@@ -1225,7 +1226,7 @@ struct RowWriter
         const Symbol& caller = ing.symbols[ site.caller ];
         x += "<s n=\"";
         x += xmlText( qualifiedMemberName( owners, caller ), esc );
-        x += "\" p=\"" + placeOf( caller.fileId, site.line ) + '"';
+        x += "\" p=\"" + placeOf( FileLine{ .fileId = caller.fileId, .line = site.line } ) + '"';
         if( site.test )
         {
             x += " test=\"1\"";
@@ -1251,7 +1252,7 @@ struct RowWriter
         const std::string        qual( qualifiedMemberName( owners, m ) );
         x += "<selfhook n=\"";
         x += xmlText( qual, esc );
-        x += "\" p=\"" + placeOf( m.fileId, m.line ) + '"';
+        x += "\" p=\"" + placeOf( FileLine{ .fileId = m.fileId, .line = m.line } ) + '"';
         std::vector<std::uint32_t> unread = found.unread;
         if( const std::uint32_t lost = relation( x, d, row ); lost != kNoFile )
         {

@@ -609,8 +609,9 @@ private:
     }
     // The innermost Python function definition of `fileId` holding byte `at`, else kNoNode (definition order: an inner function
     // follows the one it is nested in, so the last that holds `at` is the innermost).
-    NodeId functionAt( std::uint32_t fileId, std::uint32_t at ) const
+    NodeId functionAt( FileByte where ) const
     {
+        const auto [ fileId, at ] = where;
         const auto holds = [ & ]( NodeId f ) { return m_ing.symbols[f].sigStartByte <= at && at < m_ing.symbols[f].endByte; };
         const auto hit   = std::ranges::find_if( m_fnsOfFile[ fileId ] | std::views::reverse, holds );
         return hit == ( m_fnsOfFile[ fileId ] | std::views::reverse ).end() ? kNoNode : *hit;
@@ -644,7 +645,7 @@ private:
             {
                 continue;
             }
-            const NodeId fn = functionAt( f, std::uint32_t( at ) );
+            const NodeId fn = functionAt( FileByte{ .fileId = f, .byte = std::uint32_t( at ) } );
             if( fn == kNoNode || fn == rule.writer )
             {
                 continue;
