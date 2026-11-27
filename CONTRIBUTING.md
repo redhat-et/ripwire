@@ -509,6 +509,22 @@ every input the tool ever sees, costs nothing in release, and tells the optimize
 (`src/largealloc.cpp`, the one file that replaces it, with the reason, the alternatives measured and what it does
 not route). So never `free()` what `new` returned, and read a macOS peak knowing a big array is returned at delete.
 
+### Small named types for swappable roles
+
+Two adjacent parameters of one type compile with their arguments swapped and answer wrong without a sound — clang-tidy's
+`bugprone-easily-swappable-parameters` (advisory, about 680 rows) and `--quality-delta`'s `similar=` facet. For the two
+roles that most often travel as a bare pair, `src/infra/positions.h` has a type; pass it instead of the two scalars:
+
+- **A half-open range** `[begin, end)` of tokens, bytes or lines → `rw::IndexRange` (`std::size_t`) or `rw::IndexRange32`.
+  An INCLUSIVE `[first, last]` token range is defectshape's `ArgRange`, never `IndexRange`.
+- **A position in one indexed file** → `rw::FileByte{ fileId, byte }` or `rw::FileLine{ fileId, line }`.
+
+The types are aggregates with no constructor and no conversion, so a call that builds one names each field
+(`chainAt( FileByte{ .fileId = r.fileId, .byte = r.startByte }, out )`) and a function that received one forwards it whole
+(`chainAt( where, out )`), never as two scalars again. Inside the callee, `const auto [ f, at ] = where;` keeps the body's
+names. For any other confusable pair (two paths, a document and an attribute name), a small named-args struct local to the
+call family does the same job.
+
 ### Adding a language: common stays common
 
 A new language is **data plus, at most, small per-language pieces for semantics that genuinely differ** —

@@ -16,6 +16,7 @@
 #include "structlayout.h"   // cross-translation-unit sizeof/alignof tripwire for the shared model
 #include "refnames.h"   // rw::InternedText — Reference::calleeName / qualifier / recvVar (MEM-REF-SHRINK step 2)
 #include "infra/sharedOnce.h"   // rw::sharedOnce — RefColdFields::block, the cold text block made on its first write
+#include "infra/positions.h"   // rw::IndexRange / FileByte / FileLine — one parameter for a range or a file position (D3)
 
 #include <cmath>       // std::log2 — tangleScore10
 #include <algorithm>   // std::sort — symbolsByFile below; std::binary_search — isJsTsBuiltinMember
