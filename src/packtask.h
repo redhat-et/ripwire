@@ -36,6 +36,7 @@
 #include "forroute.h"      // PACK-TASK-BY-CLASS: rule E's backtick reader + kindOf/asksPath, the name class's detector
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
@@ -1323,6 +1324,7 @@ inline void packTaskShapeHead( PackHead& h, std::size_t boundBytes, std::string_
 //   the legend is the class's own short one; bodies, callers and tests are served as computed. MEASURED (DEV, 22 name cells): 12.2
 //   -> ~5 KB a call, 93 of 93 items. Every other class (several names, a breadth or path question, a conceptual one, an explicit
 //   --token-budget, --json, a --partition slice) keeps the full bundle: the owner's rule is that a class keeps its size if any item drops.
+inline constexpr std::size_t kPackTaskFoldLegendBytes = 192;   // the fold's legend reading: compact sigs@fold ~170 B, full sentence +161 B
 inline constexpr std::size_t kPackTaskSigsRowCap   = 12;   // rows past rank 12 fold to one row per file, so every file stays named (a plain cut lost 1 of 93 DEV items)
 inline constexpr std::size_t kPackTaskNameMaxWords = 12;   // a longer question is served the full bundle (it may ask for more than one location)
 
@@ -1416,6 +1418,39 @@ inline void appendHeadFoldRow( std::string& out, const HeadFoldFile& f, bool wit
 // STEP 1 (and the name class's path rows): rebuild <sigs> from the rows packTaskShapeHead recorded — the first kPackTaskSigsRowCap
 // rows (in pointer form when `pathRows`), then the fold. Returns whether the block changed. shownIds is left as it is: the tail was
 // cut from those rows, and every folded row's file is still named on the page.
+// The three <sigs> counts of a SHOWN set (docs_after_code=, past_target=, files_first=: forbudgetfit.h findRecounts' set) are
+// recounted over the rows the fold prints, by the r= each set's rows were shown with: a folded row keeps only its file's first
+// rank, so a set's row past rank 12 still counts when it is that first row. A count that reaches 0 leaves the tag with its reading.
+inline void recountFoldedSet( std::string& tag, std::string_view attr, std::size_t& count, std::vector<std::uint32_t>& ranks,
+                              const std::vector<std::uint32_t>& shownRanks )
+{
+    if( count == 0 || ranks.empty() )
+    {
+        return;
+    }
+    std::erase_if( ranks, [ & ]( std::uint32_t r ) { return !std::ranges::binary_search( shownRanks, r ); } );
+    if( ranks.size() == count )
+    {
+        return;
+    }
+    count = ranks.size();
+    if( count == 0 )
+    {
+        stripOpenTagAttr( tag, attr );
+    }
+    else
+    {
+        setOpenTagAttr( tag, attr, std::to_string( count ) );
+    }
+}
+
+[[nodiscard]] inline std::uint32_t foldRankOf( std::string_view r ) noexcept
+{
+    std::uint32_t v = 0;
+    std::from_chars( r.data(), r.data() + r.size(), v );
+    return v;
+}
+
 inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task )
 {
     const bool recorded = !h.rows.empty() && h.rows.size() == h.shownIds.size() && h.rowsPtr.size() == h.rows.size();
@@ -1432,16 +1467,36 @@ inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task 
         appendNextValueXml( nextValue, nextFlag( "--for=", task ) );   // nextverb.h: the ONE next= value escape
         setOpenTagAttr( tag, "next", nextValue );                       // the same call a row cut names, so set either way
     }
-    std::string out = tag + h.lead;
+    const std::vector<HeadFoldFile> folded = headFoldFiles( h.rowsPtr, kept );
+    std::string                     rowsOut;
     for( std::size_t k = 0; k < kept; ++k )
     {
-        out += pathRows ? h.rowsPtr[k] : h.rows[k];
+        rowsOut += pathRows ? h.rowsPtr[k] : h.rows[k];
     }
-    for( const HeadFoldFile& f : headFoldFiles( h.rowsPtr, kept ) )
+    for( const HeadFoldFile& f : folded )
     {
-        appendHeadFoldRow( out, f, !pathRows );
+        appendHeadFoldRow( rowsOut, f, !pathRows );
     }
-    h.sigsStr = out + "</sigs>";
+    // A fold that merges nothing (one row per file, each its own <t>) only trades l= for sym= and then pays the legend's fold
+    // reading: kept unfolded unless it saves at least that reading's bytes. The name class's path rows are its shape: always.
+    if( !pathRows && tag.size() + h.lead.size() + rowsOut.size() + kPackTaskFoldLegendBytes + 7 >= h.sigsStr.size() )
+    {
+        return false;
+    }
+    std::vector<std::uint32_t>      shownRanks;
+    for( std::size_t k = 0; k < kept; ++k )
+    {
+        shownRanks.push_back( foldRankOf( attrOf( h.rowsPtr[k], "r" ) ) );
+    }
+    for( const HeadFoldFile& f : folded )
+    {
+        shownRanks.push_back( foldRankOf( f.r ) );
+    }
+    std::ranges::sort( shownRanks );
+    recountFoldedSet( tag, "docs_after_code", h.cut.docsAfterCode, h.cut.docsAfterCodeRanks, shownRanks );
+    recountFoldedSet( tag, "past_target", h.cut.pastTarget, h.cut.pastTargetRanks, shownRanks );
+    recountFoldedSet( tag, "files_first", h.cut.filesFirst, h.cut.filesFirstRanks, shownRanks );
+    h.sigsStr = tag + h.lead + rowsOut + "</sigs>";
     return true;
 }
 
