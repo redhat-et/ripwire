@@ -25,7 +25,8 @@ COMMENT = re.compile(rb"<!--.*?-->|<!\[CDATA\[.*?\]\]>", re.S)
 TAG = re.compile(rb"<([A-Za-z_][\w-]*)((?:\s+[\w:-]+=\"[^\"]*\")*)\s*/?>")
 ATTR = re.compile(rb"\s([\w:-]+)=\"")
 
-# lead (the clause's opening bytes, as the dictionary spells it) -> triggers: "<name" an element, "name=" an attribute.
+# lead (the clause's opening bytes, as the dictionary spells it) -> triggers: "<name" an element, "name=" an attribute,
+# "&lt;…" a value (its escaped bytes anywhere in the masked rows: the module-scope owner on a <d>, an <h> or a tail sym= list).
 # A clause is NEEDED on a page whose rows carry any trigger. Short attributes (l= p= n= …, on every row kind) are never triggers:
 # such a clause is needed by its ELEMENT.
 CLAUSES = [
@@ -50,7 +51,9 @@ CLAUSES = [
     (b"; d slot_by= functions that MAY call",    [b"slot_by=", b"slot_fields=", b"slot_by_more=", b"slot_fields_more="]),
     (b"; d slot_by= ~C,",                        [b"slot_by=", b"slot_fields="]),
     (b"; d slots= ",                             [b"slots=", b"slots_more="]),
+    (b"; t=modscope n=<file-scope>:",            [b"&lt;file-scope&gt;"]),
 ]
+VALUES = [t for _, ts in CLAUSES for t in ts if t.startswith(b"&")]
 
 
 def rows_of(p): return p[0] if isinstance(p, tuple) else p
@@ -68,7 +71,9 @@ def carried(d):
     """(elements, attributes) the page carries, comments and CDATA masked; <about> (the ref pointer, defined by the dictionary
     it names) is not a row"""
     els, attrs = set(), set()
-    for m in TAG.finditer(MASK.sub(lambda m: b" " * len(m.group(0)), rows_of(d))):
+    masked = MASK.sub(lambda m: b" " * len(m.group(0)), rows_of(d))
+    els.update(v for v in VALUES if v in masked)   # a value trigger rides the element set: attr_gaps reads only attributes
+    for m in TAG.finditer(masked):
         name = m.group(1)
         if name == b"about": continue
         els.add(name)
@@ -78,7 +83,9 @@ def carried(d):
 
 def needs(triggers, els, attrs):
     for t in triggers:
-        if t.startswith(b"<"):
+        if t.startswith(b"&"):
+            if t in els: return True
+        elif t.startswith(b"<"):
             if t[1:] in els: return True
         elif t[:-1] in attrs: return True
     return False
@@ -239,3 +246,34 @@ def seen_grown(page, travel, bodies, marker):
     m = MARKER.match(marker)
     mk = marker[:m.start(1)] + str(len(cl)).encode() + marker[m.end(1):]
     return page.replace(travel, mk + t, 1)
+
+
+# ── (LD10) a re-opened section carries its block-local legend ──────────────────────────────────────────────────────────────────
+# A cut never falls right after a comment, so a section's block-local legend (the comments glued before its open tag, <!-- syms: … -->
+# before <syms>) sits on the page the section starts on. A page that RE-OPENS a section the page before left open (that page's root
+# says continued="NAME") carries the section's open tag and rows, so it needs that legend too: held already when it is on page 1,
+# carried by the continuation page, verbatim, otherwise (src/forpages.h reopenedLegend). Element-form pages, raw bytes.
+CONTINUED = re.compile(rb"<ctx\b[^>]* continued=\"([^\"]+)\"")
+def glued_legend(whole, open_tag):
+    """the comments immediately before `open_tag` in the whole answer, or b"" """
+    at = whole.find(open_tag); start = at
+    while at > 0 and whole[:start].endswith(b"-->"):
+        c = whole.rfind(b"<!--", 0, start)
+        if c < 0: break
+        start = c
+    return whole[start:at] if at > 0 else b""
+
+def reopened_gaps(pages, whole):
+    """(premise, gaps): the (page, section) re-opens whose glued legend page 1 does not hold, and those whose page lacks it too"""
+    premise, gaps = [], []
+    for k in range(1, len(pages)):
+        m = CONTINUED.search(pages[k - 1][:pages[k - 1].find(b">") + 1])
+        if not m: continue
+        page = pages[k]; body = MASK.sub(lambda x: b" " * len(x.group(0)), page[page.find(b">") + 1:])
+        t = re.search(rb"<" + re.escape(m.group(1)) + rb"\b[^>]*>", body)
+        if not t: continue
+        leg = glued_legend(whole, t.group(0))
+        if not leg or leg in pages[0]: continue
+        premise.append((k + 1, m.group(1).decode()))
+        if leg not in page: gaps.append((k + 1, m.group(1).decode()))
+    return premise, gaps
