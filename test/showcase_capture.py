@@ -216,8 +216,13 @@ def bodySeed( rel, sigRe ):
               f"count) — the seed fixture names a symbol this tree no longer defines; fix the pattern "
               f"rather than shipping a stale seed" )
 
-TELEPORT_LN = bodySeed( 'src/graph.h', r'^inline RankedGraph rankGraphTeleport\(' )
-RANKGRAPH_LN = bodySeed( 'src/graph.h', r'^inline RankedGraph rankGraph\(' )
+# The location-seed demos (--at=FILE:LINE, --callers=@FILE:LINE) and the ASan trace frames seed from src/pagerank.cpp,
+# NOT src/graph.h: graph.h is ~15k lines that nearly every PR edits, so a line number in it moved with each one and
+# turned showcasecapturecheck arm (H) red, forcing a full re-record (#814, #816, #822, #826 in one day). pagerank.cpp
+# is ~200 lines whose last edit was 2026-09-19; arm (H) also asserts the seed file stays short.
+SEED_FILE = 'src/pagerank.cpp'
+SEED_LN = bodySeed( SEED_FILE, r'^PageRankRun pageRankDouble\(' )
+INNER_LN = bodySeed( SEED_FILE, r'^double probabilityMass\(' )
 DEFAULTMAP_LN = bodySeed( 'src/main.cpp', r'^int runDefaultMap\(' )
 MAIN_LN = bodySeed( 'src/main.cpp', r'^int main\(' )
 
@@ -227,8 +232,8 @@ MAIN_LN = bodySeed( 'src/main.cpp', r'^int main\(' )
 TRACE = f"""AddressSanitizer:DEADLYSIGNAL
 =================================================================
 ==41337==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000018 (pc 0x000102f4a1c8 bp 0x00016d2f1a40 sp 0x00016d2f19e0 T0)
-    #0 0x102f4a1c8 in rw::rankGraphTeleport(Graph const&, std::vector<float> const&, float) src/graph.h:{TELEPORT_LN}
-    #1 0x102f3e884 in rw::rankGraph(Graph const&, float) src/graph.h:{RANKGRAPH_LN}
+    #0 0x102f4a1c8 in rw::(anonymous namespace)::probabilityMass(std::span<double const, 18446744073709551615ul>) src/pagerank.cpp:{INNER_LN}
+    #1 0x102f3e884 in rw::pageRankDouble(rw::sparseCsr<float> const&, std::span<double const, 18446744073709551615ul>, std::span<double const, 18446744073709551615ul>, std::span<double, 18446744073709551615ul>, rw::PageRankConfig) src/pagerank.cpp:{SEED_LN}
     #2 0x102e11f30 in runDefaultMap(MainDispatch const&) src/main.cpp:{DEFAULTMAP_LN}
     #3 0x102e01a44 in main src/main.cpp:{MAIN_LN}
     #4 0x1a2b3c0dc in start+0x9dc (dyld:arm64e+0x60dc)
@@ -598,6 +603,8 @@ add(S6, f"{BIN} --scan-skills=skills", "Scan a whole skills directory (exit 2 = 
 
 S7 = "knobs / modes"
 add(S7, f"{BIN} . --rank-by=churn --top-k=5", "Rank by git change-frequency prior instead of PageRank.")
+add(S7, f"{BIN} . --rank-by=churn --include-bots --top-k=5",
+    "The same churn prior with bot-authored commits KEPT — they are left out by default (gitmine.h WHOSE HISTORY), so this is the switch that says whose history the ranking counted.")
 # THE N IN --since=HEAD~N IS DERIVED, NOT PINNED, because this demo's whole point is visible only inside a
 # narrow band and the band MOVES with the repository's own history. Too wide and the global block runs past
 # fmt_block's display cut, so the reader never reaches the scoped one, its next= or the stub; too narrow and
@@ -828,9 +835,9 @@ add(S7, f"{BIN} --version", "Version + short build info.")
 
 
 S2B = "navigate — seeds, claims, slices, shapes"
-add(S2B, f"{BIN} . --at=src/graph.h:{TELEPORT_LN}", "Hold a LOCATION, not a name: the enclosing-definition chain at FILE:LINE (a compiler error, a diff hunk, a stack frame), outermost -> innermost.")
-add(S2B, f"{BIN} . --callers=@src/graph.h:{TELEPORT_LN}", "The same seed in a SELECTOR position: @FILE:LINE resolves to the innermost enclosing definition, then --callers runs on it.")
-add(S2B, f"{BIN} . --at=src/graph.h:999999", "A seed past the end of the file — the refusal shape for a faulted location.")
+add(S2B, f"{BIN} . --at={SEED_FILE}:{SEED_LN}", "Hold a LOCATION, not a name: the enclosing-definition chain at FILE:LINE (a compiler error, a diff hunk, a stack frame), outermost -> innermost.")
+add(S2B, f"{BIN} . --callers=@{SEED_FILE}:{SEED_LN}", "The same seed in a SELECTOR position: @FILE:LINE resolves to the innermost enclosing definition, then --callers runs on it.")
+add(S2B, f"{BIN} . --at={SEED_FILE}:999999", "A seed past the end of the file — the refusal shape for a faulted location.")
 add(S2B, f'{BIN} . --verify="calls(runDefaultMap, rankGraphTeleport)"', "VERIFY a closed claim in one call: three-valued verdict (confirmed / refuted / not-established) with the evidence rows inline.")
 add(S2B, f'{BIN} . --verify="unused(rankGraphTeleport)"', "A claim that is FALSE — the refuted shape, with the references that refute it.")
 add(S2B, f'{BIN} . --verify="contains(src/graph.h, \\"no such literal anywhere\\")"', "A literal-scan absence: refuted only with complete= evidence, never on a partial scan.")
@@ -899,7 +906,7 @@ add(S4B, f"{BIN} . --dmm=HEAD~3..HEAD", "The range form: tree HEAD vs tree HEAD~
 add(S4B, f"{BIN} . --cochange --cochange-groups", "Modularity-violation GROUPS instead of pairs: \"X co-changes with {A,B,C}, none of which it depends on\" — a greedy cover, disclosed as greedy.", timeout=600)
 add(S4B, f"{BIN} . --cochange --cochange-recur=2", "Only pairs whose co-change RECURS in 2+ sub-windows of the mined window (sub_windows= is the denominator) — a one-off sprint stops reading like a structural defect.", timeout=600)
 add(S4B, f"{BIN} . --html={html_out} --color-by=community", "The HTML graph with the initial colour mode set to community (the page embeds all five modes and keeps a live selector).", post=f"wc -c {html_out}")
-add(S4B, f"{BIN} . --index-out={idx_out}", "CI generate-and-exit: cold-parse and write BOTH committable cache families (lean + rich), no map on stdout.", timeout=600,
+add(S4B, f"{BIN} . --index-out={idx_out}", "CI generate-and-exit: cold-parse once and write the committable parse blob under both names (lean + rich), no map on stdout.", timeout=600,
     post=f"wc -c {idx_out}.lean.ripwirecache {idx_out}.rich.ripwirecache")   # sizes only — an `ls -l` here leaked the owner column into the public capture (ripwirepubliccheck arm 5)
 add(S4B, f"{BIN} . --cache={idx_out}.lean.ripwirecache --top-k=3", "Consume the lean artifact in a PR job: restore-equivalence, never blob-byte-identity.")
 add(S4B, f"{BIN} . --pin-census={census_out} --top-k=3", "Eval-only: a per-call-site census of WHICH mechanism resolved each call, and the canonical id of every surviving target.", post=f"head -8 {census_out}; wc -l {census_out}")

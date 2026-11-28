@@ -1131,6 +1131,7 @@ void usesVisitNode( UseCtx& cx, TSNode n, const char* t )
         r.lang      = cx.lang;
         const bool isWrite = isMember ? isMemberWriteTarget( shape.access ) : isWriteTarget( n );
         r.role      = shape.typeMention ? RefRole::Type : ( isWrite ? RefRole::Write : RefRole::Read );
+        r.valueUse  = true;   // ONE-PARSE: a rich-family row; a lean ingest drops it (ingest_parsepool.h dropRichOnlyFacts)
         r.name      = finalSegment( src.substr( a, b - a ) );   // bare identifier → already final segment
         if( isMember )
         {
@@ -1508,6 +1509,7 @@ inline void appendBlankedMacroUses( const MemberMacroReparse& work, Lang lang, s
         use.line      = span.line;
         use.lang      = lang;
         use.role      = RefRole::Type;
+        use.valueUse  = true;   // ONE-PARSE: a rich-family row (dropRichOnlyFacts)
         use.name      = std::string( bytes.substr( span.startByte, span.nameEndByte - span.startByte ) );
         refs.push_back( std::move( use ) );
     }
@@ -2801,7 +2803,7 @@ inline void captureDefinitionEdges( const TagsFile& file, TagsSinks& sinks, cons
     }
     else if( id.kind == SymKind::Macro )
     {
-        captureMacroBodyCalls( m.roleNode, file.fileId, lang, file.src, sinks.refs );   // macro-edges: the graph connects THROUGH the macro
+        captureMacroBodyCalls( m.roleNode, file.fileId, lang, file.src, sinks.refs, sinks.shortfall );   // macro-edges: the graph connects THROUGH the macro
         if( langFacts( lang ).bangMacros )   // Rust: `$crate` exists only where `name!` macros do
         {
             captureRustTranscriberMacroCalls( m.roleNode, file.fileId, file.src, sinks.refs );   // RUST-MACRO-PATH: `$crate::m!` in a transcriber
