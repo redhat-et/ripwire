@@ -20,6 +20,8 @@
 #       past 3 files ends "+K (--callers=NAME)"; --limit=M lifts the row cap with no "+N more" left.
 #   (d) a clean tree still names the last commit; (d2) a module-level edit is a whole-file row;
 #   (e) a parentless HEAD (root commit, shallow boundary) prints no last commit: line.
+#   (i) a git log that FAILS (PATH shim: exit 1) prints `last commit: unread (git log exit 1)`; only a parsed parentless
+#       HEAD omits the line (pre-CR review #3).
 #   (h) --help=all's --limit cap list names the changed: row cap at situ.h kSituChangedRowsShown (TRAIN V: #833 added
 #       the cap; the list named only the blast-radius and co-change caps).
 # Every arm counts what it saw and FAILS on zero (a gate that saw no rows proves nothing).
@@ -31,7 +33,9 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
-TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+TMP="$( mktemp -d )" || { echo "mktemp failed"; exit 2; }
+[ -n "$TMP" ] && [ -d "$TMP" ] || { echo "mktemp gave no directory"; exit 2; }
+trap 'rm -rf "$TMP"' EXIT
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -192,6 +196,14 @@ situ "$FX3" --situ > "$TMP/e.txt" || no "(e) ripwire --situ exited non-zero"
 if grep -q 'solo.py:1-2 solo' "$TMP/e.txt"; then ok "(e) the root-commit fixture names its edit"; else no "(e) the root-commit fixture names no edit"; fi
 if [ ! -s "$TMP/e.txt" ]; then no "(e) the root-commit fixture produced no report"
 elif grep -q 'last commit:' "$TMP/e.txt"; then no "(e) a root commit printed a last commit: line"; else ok "(e) a root commit prints no last commit: line"; fi
+
+# ── (i) a git log that fails is SAID: `last commit: unread (git log exit 1)`, never the parentless-HEAD silence ──────────
+SHIM="$TMP/shim"; mkdir -p "$SHIM"; REALGIT="$( command -v git )"
+printf '#!/bin/sh\nfor a in "$@"; do case "$a" in --first-parent) exit 1;; esac; done\nexec "%s" "$@"\n' "$REALGIT" > "$SHIM/git"; chmod +x "$SHIM/git"
+( cd "$FX" && PATH="$SHIM:$PATH" RIPWIRE_GIT_WALK_SECONDS=300 "$BIN" . --no-cache --situ 2>/dev/null ) > "$TMP/i.txt"; irc=$?
+if [ "$irc" != 0 ] || ! grep -q '^  changed: ' "$TMP/i.txt"; then no "(i) the shimmed run exited $irc or printed no changed: block (the shim broke more than git log)"
+elif grep -qF 'last commit: unread (git log exit 1)' "$TMP/i.txt"; then ok "(i) a failing git log is disclosed: last commit: unread (git log exit 1)"
+else no "(i) a failing git log left no unread disclosure: $( grep -m1 'last commit' "$TMP/i.txt" || echo 'no last commit line' )"; fi
 
 # ── (h) --help's --limit cap list names the changed: row cap, at situ.h's value ───────────────────────────────
 capChanged="$( sed -n 's/.*kSituChangedRowsShown *= *\([0-9][0-9]*\).*/\1/p' "$ROOT/src/situ.h" | head -1 )"
