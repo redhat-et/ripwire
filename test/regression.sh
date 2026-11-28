@@ -668,6 +668,7 @@ for _g in \
     guardedwalkcheck \
     guardmsgcheck \
     gvassemblycheck \
+    handlerreadersetcheck \
     handlerrulecheck \
     handoffwindowcheck \
     hasacheck \
