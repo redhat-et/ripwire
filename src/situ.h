@@ -1265,15 +1265,56 @@ struct SituLastCommit
     bool                     ok = false;
 };
 
+// Why a git log read gave no answer, named for the "last commit: unread (REASON)" line ("" when it did answer).
+inline std::string situLastCommitUnreadReason( const GitCommandLines& r )
+{
+    if( !r.isStarted )
+    {
+        return "git did not start";
+    }
+    if( r.abandoned )
+    {
+        return "the read was abandoned";
+    }
+    if( r.status != 0 )
+    {
+        return "git log exit " + std::to_string( decodedExitCode( r.status ) );
+    }
+    return r.lines.empty() ? "git log printed nothing" : "";
+}
+
+// The subject as it prints inside quotes: '"' and '\\' escaped, cut to kSituLastCommitSubjectBytes on a UTF-8 boundary.
+inline std::string situLastCommitQuotedSubject( std::string_view subject )
+{
+    std::string quoted;
+    for( const char c : subject )
+    {
+        if( c == '"' || c == '\\' )
+        {
+            quoted += '\\';
+        }
+        quoted += c;
+    }
+    if( quoted.size() <= kSituLastCommitSubjectBytes )
+    {
+        return quoted;
+    }
+    std::size_t cut = kSituLastCommitSubjectBytes;
+    while( cut > 0 && ( static_cast<unsigned char>( quoted[cut] ) & 0xC0 ) == 0x80 )
+    {
+        --cut;   // never split a UTF-8 sequence
+    }
+    return quoted.substr( 0, cut ) + "…";
+}
+
 inline SituLastCommit situLastCommit( const std::string& root )
 {
     SituLastCommit  out;
     const auto      r = gitCommandLines( gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
                                          + " log -1 -m --first-parent --relative --no-ext-diff --no-textconv --no-color --format=%h%x09%P%x09%s --name-only HEAD 2>/dev/null" );
-    if( !r.isStarted || r.status != 0 || r.abandoned || r.lines.empty() )
+    out.unread = situLastCommitUnreadReason( r );
+    if( !out.unread.empty() )
     {
-        out.unread = !r.isStarted ? "git did not start" : r.abandoned ? "the read was abandoned"
-                   : r.status != 0 ? "git log exit " + std::to_string( decodedExitCode( r.status ) ) : "git log printed nothing";
         return out;
     }
     const std::string& head = r.lines.front();
@@ -1284,27 +1325,8 @@ inline SituLastCommit situLastCommit( const std::string& root )
         return out;
     }
     out.sha7    = head.substr( 0, t1 );
-    for( const char c : std::string_view( head ).substr( t2 + 1 ) )
-    {
-        if( c == '"' || c == '\\' )
-        {
-            out.subject += '\\';   // the subject prints inside quotes
-        }
-        out.subject += c;
-    }
-    if( out.subject.size() > kSituLastCommitSubjectBytes )
-    {
-        std::size_t cut = kSituLastCommitSubjectBytes;
-        while( cut > 0 && ( static_cast<unsigned char>( out.subject[cut] ) & 0xC0 ) == 0x80 )
-        {
-            --cut;   // never split a UTF-8 sequence
-        }
-        out.subject = out.subject.substr( 0, cut ) + "…";
-    }
-    for( std::size_t i = 1; i < r.lines.size(); ++i )
-    {
-        out.paths.push_back( r.lines[i] );
-    }
+    out.subject = situLastCommitQuotedSubject( std::string_view( head ).substr( t2 + 1 ) );
+    out.paths.assign( r.lines.begin() + 1, r.lines.end() );
     out.ok = true;
     return out;
 }
