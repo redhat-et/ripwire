@@ -64,6 +64,15 @@ set -u
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
+# PAGE1-LEADS (src/forleads.h, 2026-11-28): by default the <syms> block and its legend now ride at the FRONT of the answer, right
+# after <act>, so that a paged answer carries the lead rows on page 1 instead of leaving them past the cut. THIS gate is about the
+# block's CONTENT — the two rules, the caps and their disclosure, the legend, the MCP twin — and its locator deliberately pins the
+# block as the LAST row element ("AF1: only the trailing DOCUMENT legend may follow it"). That positional premise is what the lift
+# changes, so the gate runs in the pre-lift posture and keeps every arm it already had, at full strength. The lifted position is
+# pinned per posture by test/forleadscheck.sh: (L1) it leads page 1 with only comments between it and <act>, (L1n) the
+# RIPWIRE_NO_LEADS=1 twin does not, and (L4b) the twin has it back in the place this gate asserts. Nothing is weakened: both
+# postures are now pinned, by one gate each.
+export RIPWIRE_NO_LEADS=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"

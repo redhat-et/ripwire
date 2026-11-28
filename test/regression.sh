@@ -619,6 +619,7 @@ for _g in \
     forselfhookcheck \
     forsiblingdemotecheck \
     forsigspancheck \
+    forleadscheck \
     forsigxcheck \
     forsizetrimcheck \
     forsoftbudgetcheck \
