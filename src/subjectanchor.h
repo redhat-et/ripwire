@@ -240,27 +240,6 @@ inline bool isGraphForm( std::string_view task, const std::vector<std::string_vi
     return false;
 }
 
-// A CI, tool or vendored copy: under a dot directory (.github, .circleci, .yarn), a vendoring directory, or the demo/generated tier. Such
-// a file can define the subject's symbol, even first in path order (a bundled .github action defined Angular's UrlSerializer), and it
-// is never what the subject means.
-inline bool isToolOrVendoredPath( std::string_view p ) noexcept
-{
-    if( isDemoOrGeneratedPath( p ) )
-    {
-        return true;
-    }
-    for( std::size_t start = 0, slash = p.find( '/' ); slash != std::string_view::npos; start = slash + 1, slash = p.find( '/', start ) )
-    {
-        const std::string_view dir = p.substr( start, slash - start );
-        const bool             vendoring = dir == "vendor" || dir == "third_party" || dir == "node_modules" || dir == "bower_components";
-        if( vendoring || ( dir.size() > 1 && dir.front() == '.' && dir != ".." ) )
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 inline bool sourceClassDef( const IngestResult& ing, NodeId id )
 {
     const Symbol& s = ing.symbols[id];
@@ -700,7 +679,51 @@ inline bool asksDependentsOf( const std::vector<std::string_view>& words, std::s
 {
     return dependentsAskOf( words, spelling ).asks;
 }
+// AF4 T-B: words that make a dependents question a TRANSITIVE or RADIUS one, which a one-hop callers block does not answer first.
+// P1's rule R order 1 (transitive|hops|levels|trace|depends on) plus the blast-radius words; "depends" is already a change cue.
+inline constexpr std::string_view kCallersLeadVetoWords[] = { "transitive", "transitively", "indirect", "indirectly", "hop", "hops", "levels",
+                                                              "trace", "chain", "radius", "impact", "impacted", "risk" };
+// The last segment of a printed name (`rw::answerfirst::topLevelBlocks`, `Owner.method`): the name after the last `::` or `.`.
+inline std::string_view printedNameLeaf( std::string_view name )
+{
+    const std::size_t colons = name.rfind( "::" );
+    const std::size_t dot    = name.rfind( '.' );
+    const std::size_t from   = std::max( colons == std::string_view::npos ? 0 : colons + 2, dot == std::string_view::npos ? 0 : dot + 1 );
+    return name.substr( std::min( from, name.size() ) );
+}
 }   // namespace subject_detail
+
+// AF4 T-B (the P1 verb-route spec, section 2 (local results, not shipped)): does `task` ask WHO CALLS `subject` — the of= of the answer's <callers
+// by="subject"> block, as printed — so that block may lead the answer-first document (foranswerfirst.h rowBlockOrder)? A
+// dependents cue governs the subject (dependentsAskOf, read on the whole of= or on its leaf when the leaf is itself a name: the
+// block prints `rw::answerfirst::topLevelBlocks` where the sentence spells `topLevelBlocks`), no governing cue is a CHANGE cue,
+// and no word makes it a transitive or radius question. P1 measured the reason for each clause: who-calls cells 5,387→726,
+// 6,629→935, 11,112→743 bytes-to-all-gold; the change-risk cell 5,965→6,451, worse.
+inline bool subjectCallersCueLeads( std::string_view task, std::string_view subject )
+{
+    using namespace subject_detail;
+    if( subject.empty() )
+    {
+        return false;
+    }
+    const std::vector<std::string_view> words = splitRouteWords( task );
+    if( std::ranges::any_of( words, []( std::string_view w ) { return wordIn( detail::graphSubjectTrimWord( w ).text, kCallersLeadVetoWords ); } ) )
+    {
+        return false;
+    }
+    // Read the whole of= AND its leaf, then decide once: a change cue on EITHER spelling vetoes. Deciding per spelling let a
+    // pronoun call cue ("... defines or calls it") pass on the whole of= while the change cue sat on the leaf the sentence spells
+    // (T5d hb-rake-01/02, "What breaks if I change `X`? ..."; foranswerfirstcheck CL5).
+    DependentsAsk          ask  = dependentsAskOf( words, subject );
+    const std::string_view leaf = printedNameLeaf( subject );
+    if( leaf.size() < subject.size() && hasNameSyntax( leaf ) )
+    {
+        const DependentsAsk onLeaf = dependentsAskOf( words, leaf );
+        ask.asks                   = ask.asks || onLeaf.asks;
+        ask.change                 = ask.change || onLeaf.change;
+    }
+    return ask.asks && !ask.change;
+}
 
 inline SubjectReading subjectReading( const IngestResult& ing, std::string_view task )
 {
@@ -766,7 +789,12 @@ inline SubjectReading subjectReading( const IngestResult& ing, std::string_view 
 // named, so an agent that did mean the symbol can see it and ask for it alone.
 inline std::string subjectDroppedClause( const IngestResult& ing, const std::vector<std::string>& dropped )
 {
-    const HashMap<std::string, NameAnchor> names = buildLowerNameIndex( ing );
+    std::vector<std::string> lowerDropped;   // the words probed below, the only entries read
+    for( const std::string& w : dropped )
+    {
+        lowerDropped.push_back( routeLower( w ) );
+    }
+    const HashMap<std::string, NameAnchor> names = buildLowerNameIndex( ing, lowerDropped );
     std::string                            out   = "; dropped: ";
     bool                                   first = true;
     for( const std::string& w : dropped )
@@ -977,7 +1005,12 @@ inline bool subjectAnchoredPlainWord( const IngestResult& ing, const RouteChoice
     {
         return false;
     }
-    const HashMap<std::string, NameAnchor> names = buildLowerNameIndex( ing );
+    std::vector<std::string> lowerDropped;   // the words probed below, the only entries read
+    for( const std::string& w : r.dropped )
+    {
+        lowerDropped.push_back( routeLower( w ) );
+    }
+    const HashMap<std::string, NameAnchor> names = buildLowerNameIndex( ing, lowerDropped );
     for( const std::string& w : r.dropped )
     {
         const auto at = names.find( routeLower( w ) );

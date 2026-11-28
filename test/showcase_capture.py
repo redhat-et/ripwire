@@ -32,21 +32,68 @@ os.makedirs(AUX, exist_ok=True)
 # --since window from what the PUBLISHED block shows — see chooseInWindow below — and cannot do that
 # with the formatters defined after the table that needs them) ------------------------------------
 def explode(text):
-    """Re-wrap minified single-line XML/JSON at tag seams for display (real output is one line)."""
+    """Re-wrap minified single-line XML/JSON at tag seams for display (real output is one line).
+
+    A long line is XML to re-wrap when it CONTAINS a tag seam, not only when it STARTS with one
+    (SHOWCASE-TAIL-SEAM, 2026-11-20, IN5). The seam test used to be `startswith("<")`, which cannot see the
+    line that CLOSES an answer whose last payload is a CDATA body: the raw line reads
+    `}]]></b></fold><tail total=…><t …></tail><!-- legend --></ctx>` and begins with the body's own `}`. It
+    was therefore left whole — one 300-byte-truncated display line — so the entire tail of an answer-first
+    `--for` document, its trailing LEGEND included, never became display lines at all and
+    trailing_legend_start had nothing it could keep. MEASURED on this repo's own
+    `--for="tree-sitter parse of a source file" --adaptive`: 91 display lines with the tail glued into the
+    last one, against 164 once the seam test looks inside, where the final six ARE the trailing legend —
+    which is how the `[adaptive: kept N of N]` clause that case's caption names reaches the page. The JSON
+    branch is tested FIRST so an object line keeps its own seams, and a line under the 300-byte cut is
+    untouched either way."""
     lines = []
     exploded = False
     for ln in text.split("\n"):
-        if len(ln) > 300 and ln.lstrip().startswith("<"):
-            lines.extend(ln.replace("><", ">\n<").split("\n"))
-            exploded = True
-        elif len(ln) > 300 and ln.lstrip().startswith("{"):
+        stripped = ln.lstrip()
+        if len(ln) > 300 and stripped.startswith("{"):
             lines.extend(ln.replace("},{", "},\n{").replace('],"', '],\n"').split("\n"))
+            exploded = True
+        elif len(ln) > 300 and ( stripped.startswith("<") or "><" in ln ):
+            lines.extend(ln.replace("><", ">\n<").split("\n"))
             exploded = True
         else:
             lines.append(ln)
     return lines, exploded
 
-def fmt_block(data):
+def trailing_legend_start(lines):
+    """Index where a cut block's kept TRAILING legend starts (len(lines) when it keeps none).
+
+    INT1 (2026-11-19): an answer-first --for document ENDS in its legend (the trailing comments before the root closes),
+    so the 30-line window cut every legend clause a caption may name ([adaptive: …], [doc mentions: …]) and
+    showcasecapturecheck (G) went red. The trailing run of comment lines (and the closing tags among them) is kept after
+    the marker, like the head comments the preamble already promises in full; the marker counts only the lines between.
+    A block whose trailing run holds no comment (every legend-first answer) is cut exactly as before."""
+    k = len(lines)
+    while k > 30 and (lines[k - 1].lstrip().startswith("<!--") or re.match(r'^\s*</[\w-]+>\s*$', lines[k - 1])):
+        k -= 1
+    return k if any(ln.lstrip().startswith("<!--") for ln in lines[k:]) else len(lines)
+
+def keep_from_start( lines, keepFrom ):
+    """Index where a cut block's kept TRAILING ELEMENT starts (len(lines) when there is none to keep).
+
+    SHOWCASE-KEEP-FROM (2026-11-20, IN5). trailing_legend_start keeps a trailing LEGEND after the marker; a block
+    whose caption promises an ELEMENT needs the same for that element. The case that needs it is `--in=DIR`: its
+    promise (a second `<recent scope="DIR">` page that CUTS, and the `<symbols stubbed=>` stub) lives in the LAST
+    display lines, behind a global `<recent>` block whose rows are capped at 40 by the tool. On a MERGE-HEAVY tip
+    every window wide enough for the scoped page to cut also widens the global block past 22 rows, which pushed
+    the scoped page past the 30-line cut; chooseInWindow then found no window and the generator refused to write
+    the whole capture over one case (measured on integration/070-1120: windows of 1 src file at HEAD~2..4 and 53
+    at HEAD~5 and beyond — the merge of main contributes 53 by itself, so no window lands in the 4..22 band).
+    The tool's answer in the wide window is COMPLETE (capped="1" has_more="1" next= and the stub are all there);
+    only the capture's own display cut hid it. So the cut keeps the promised element rather than the window moving.
+    Nothing is hidden: the marker still counts exactly the lines between, and it is the elided MIDDLE of the global
+    block — the preamble says so. Only lines PAST the ordinary 30-line window qualify, so a block that already
+    shows its element is cut exactly as before and no train tip's capture moves."""
+    if keepFrom is None:
+        return len( lines )
+    return next( ( i for i, ln in enumerate( lines ) if i > 30 and ln.lstrip().startswith( keepFrom ) ), len( lines ) )
+
+def fmt_block(data, keepFrom=None):
     text = data.decode("utf-8", "replace").rstrip("\n")
     if not text:
         return "(empty)"
@@ -55,12 +102,15 @@ def fmt_block(data):
     lines, exploded = explode(text)
     shown = lines
     marker = None
+    tail = []
     if len(lines) > 40:
+        k = min( trailing_legend_start(lines), keep_from_start( lines, keepFrom ) )
+        tail = lines[k:]
         shown = lines[:30]
         if exploded:
-            marker = f"… [{len(lines)-30} more display lines; full output is {total_bytes} bytes on {raw_line_count} raw line(s)]"
+            marker = f"… [{k-30} more display lines; full output is {total_bytes} bytes on {raw_line_count} raw line(s)]"
         else:
-            marker = f"… [{len(lines)-30} more lines, {total_bytes} bytes total]"
+            marker = f"… [{k-30} more lines, {total_bytes} bytes total]"
     out = []
     for ln in shown:
         # §B11.2: header COMMENTS are exempt from the 300-byte display cut — the preamble promises they
@@ -88,16 +138,18 @@ def fmt_block(data):
             out.append(ln)
     if marker:
         out.append(marker)
+        out.extend(tail)   # the trailing legend comments of an answer-first document (never cut: they are comment lines),
+                           # or the element a caption promises (keep_from_start)
     return "\n".join(out)
 
-def publish_block(data):
+def publish_block(data, keepFrom=None):
     """fmt_block, then the project's own rebrand rows withheld (exportscrub.withhold_rebrand_rows).
 
     AFTER the display cut, deliberately: the window and its `… [N more display lines]` marker still describe
     the real output, and the disclosure's count is exactly the rows taken out of what this block shows. So
     rows shown + withheld + past the cut still equals the pairs= the tool reported — the sum
     test/docscommandscheck.sh arm (E) checks on every capture."""
-    lines, _withheld = exportscrub.withhold_rebrand_rows(fmt_block(data).split("\n"))
+    lines, _withheld = exportscrub.withhold_rebrand_rows(fmt_block(data, keepFrom).split("\n"))
     return "\n".join(lines)
 
 # --- helper input files -------------------------------------------------
@@ -164,8 +216,13 @@ def bodySeed( rel, sigRe ):
               f"count) — the seed fixture names a symbol this tree no longer defines; fix the pattern "
               f"rather than shipping a stale seed" )
 
-TELEPORT_LN = bodySeed( 'src/graph.h', r'^inline RankedGraph rankGraphTeleport\(' )
-RANKGRAPH_LN = bodySeed( 'src/graph.h', r'^inline RankedGraph rankGraph\(' )
+# The location-seed demos (--at=FILE:LINE, --callers=@FILE:LINE) and the ASan trace frames seed from src/pagerank.cpp,
+# NOT src/graph.h: graph.h is ~15k lines that nearly every PR edits, so a line number in it moved with each one and
+# turned showcasecapturecheck arm (H) red, forcing a full re-record (#814, #816, #822, #826 in one day). pagerank.cpp
+# is ~200 lines whose last edit was 2026-09-19; arm (H) also asserts the seed file stays short.
+SEED_FILE = 'src/pagerank.cpp'
+SEED_LN = bodySeed( SEED_FILE, r'^PageRankRun pageRankDouble\(' )
+INNER_LN = bodySeed( SEED_FILE, r'^double probabilityMass\(' )
 DEFAULTMAP_LN = bodySeed( 'src/main.cpp', r'^int runDefaultMap\(' )
 MAIN_LN = bodySeed( 'src/main.cpp', r'^int main\(' )
 
@@ -175,8 +232,8 @@ MAIN_LN = bodySeed( 'src/main.cpp', r'^int main\(' )
 TRACE = f"""AddressSanitizer:DEADLYSIGNAL
 =================================================================
 ==41337==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000018 (pc 0x000102f4a1c8 bp 0x00016d2f1a40 sp 0x00016d2f19e0 T0)
-    #0 0x102f4a1c8 in rw::rankGraphTeleport(Graph const&, std::vector<float> const&, float) src/graph.h:{TELEPORT_LN}
-    #1 0x102f3e884 in rw::rankGraph(Graph const&, float) src/graph.h:{RANKGRAPH_LN}
+    #0 0x102f4a1c8 in rw::(anonymous namespace)::probabilityMass(std::span<double const, 18446744073709551615ul>) src/pagerank.cpp:{INNER_LN}
+    #1 0x102f3e884 in rw::pageRankDouble(rw::sparseCsr<float> const&, std::span<double const, 18446744073709551615ul>, std::span<double const, 18446744073709551615ul>, std::span<double, 18446744073709551615ul>, rw::PageRankConfig) src/pagerank.cpp:{SEED_LN}
     #2 0x102e11f30 in runDefaultMap(MainDispatch const&) src/main.cpp:{DEFAULTMAP_LN}
     #3 0x102e01a44 in main src/main.cpp:{MAIN_LN}
     #4 0x1a2b3c0dc in start+0x9dc (dyld:arm64e+0x60dc)
@@ -221,6 +278,14 @@ BRIEF = ("add a --since filter to the doc-drift verb\n"
          "write regression tests for the new filter\n")
 brief_path = os.path.join(AUX, "lanes_brief.txt")
 open(brief_path, "w").write(BRIEF)
+
+# --legend-seen=FILE (lane LS1): the file a caller keeps of the legend definitions it already RECEIVED. Made here the way a caller
+# makes it — the S1 `--for="rankGraphTeleport"` answer piped into `--legend-dict=seen` — so the captured block shows that same
+# answer with those definitions left out. (Built at setup because a block's pre= runs after its command.)
+seen_path = os.path.join(AUX, "legend_seen.txt")
+with open(seen_path, "w") as _seen:
+    subprocess.run(f'{BIN} . --for="rankGraphTeleport" | {BIN} --legend-dict=seen', shell=True, cwd=REPO, stdout=_seen,
+                   stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=300)
 
 # A minimal two-file corpus for the --lint --with-profile heat-join demo: one function with a
 # pointer-chase loop (trips cache-pointer-chase-loop) and a PROFILE_SCOPE site above it, plus a
@@ -365,6 +430,12 @@ add(S1, f'{BIN} . --for="{_batchWord1} {_batchWord2} {_batchWord3} when a file c
 add(S1, f'{BIN} . --for="rankGraphTeleport"', "Name-shaped query: the router picks name-exact BM25 (header says which/why).")
 add(S1, f'{BIN} . --for="rankGraphTeleport" --no-route', "Same query with routing forced OFF (plain subtoken+body BM25) — contrast with the routed run.")
 add(S1, f'{BIN} . --for="rankGraphTeleport" --signatures-only', "T3 opt-out: the signatures-only lens (no auto bodies, no bundle=\"auto\" attribute) — contrast with the terminal default above.")
+add(S1, f'{BIN} . --for="rankGraphTeleport" --legend-seen={seen_path}', "The same --for answer for a caller that already RECEIVED the first one: the file (that answer piped into `--legend-dict=seen`, shown above) names the legend definitions it holds, and they are left out — each place says so ([legend-seen: N held]) and the trailer names the dictv= that holds them all. Rows unchanged.", pre=f"cat {seen_path}")
+add(S1, f"{BIN} . --for='who calls `rankGraphTeleport`'", "A --for question that names its symbol in backticks and asks a call-graph question is ROUTED: the verb it asks for answers (here --callers), under a <route> row: kind=, the verb it ran, complete=not-proven, next= the unrouted --for call; a reason the row names (why=) also brings page 1 of the --for answer (page1=1).")
+add(S1, f"{BIN} . --for='who calls `rankGraphTeleport`' --no-verb-route", "Same question, never routed: the --for answer itself, answer-first and paged — contrast with the routed run above.")
+add(S1, f'{BIN} . --for="rankGraphTeleport" --page-bytes=4000:2', "Page 2 of the answer-first --for answer cut at 4,000-byte pages: page=/pages= on the root, and what page 1 deferred (here its bodies and syms blocks) arrives here.")
+add(S1, f'{BIN} . --for="rankGraphTeleport" --rows=elements', "The same --for answer with its <sigs> and <tail> rows as XML elements, one per row, instead of the default text lines in one CDATA: the element form the line form decodes to byte for byte.")
+add(S1, f'{BIN} . --for="rankGraphTeleport" --bodies=pointer', "The same --for answer with every body its first page would carry served as the skip row that names it (l..e its source lines, next= the --expand that serves it), the page ending at the row it ended at: off by default, the pointer form a live check is pre-registered to judge.")
 add(S1, f'{BIN} . --for="tree-sitter parse of a source file" --adaptive', "Cut the result at the relevance cliff (Adaptive-k) — on a flat ranking nothing is cut and the header says so ([adaptive: kept N of N]).")
 add(S1, f'{BIN} . --for="why does src/lexical.h chooseForRanker pick name-exact BM25"', "Mention anchoring (default-on): a path and a Symbol literally named in the task get lifted; the header says what anchored.")
 add(S1, f'{BIN} . --for="why does src/lexical.h chooseForRanker pick name-exact BM25" --no-mention-boost', "Same task with the anchor disabled — the contrast the flag exists for.")
@@ -415,7 +486,7 @@ add(S3, f"{BIN} . --outline=rankGraphTeleport --top-k=0", "Control-flow skeleton
 add(S3, f"{BIN} . --outline=rankGraphTeleport:1-10 --top-k=0", "CHANGED: a line range on --outline is now STRIPPED with a stderr note (it used to refuse).")
 add(S3, f"{BIN} . --expand=rankGraphTeleport --top-k=0", "Full body + inline callee signatures.")
 add(S3, f"{BIN} . --expand=rankGraphTeleport:1-12 --top-k=0", "Body SLICE: lines 1..12 of the symbol's own body, with lines=\"lo-hi/total\" marking it partial.")
-add(S3, f"{BIN} . --expand=compressBody --top-k=0 --compress", "Comments stripped + blank runs collapsed — compressBody is the function that implements --compress itself, chosen because it is comment-heavy enough to show a real reduction (the previously captioned symbol had no comments or blank runs, so before/after were byte-identical under a caption promising a difference).")
+add(S3, f"{BIN} . --expand=collapseBlankLineRuns --top-k=0 --compress", "Comments stripped + blank runs collapsed — collapseBlankLineRuns is --compress's own second step (compressBody is now the one-line stripCommentsKeepLiterals-then-collapse pipeline, with nothing left to strip), chosen because it is comment-heavy enough to show a real reduction (a symbol with no comments or blank runs reads byte-identical, or a few bytes larger for the compress attribute, under a caption promising a difference).")
 add(S3, f"{BIN} . --expand=readAckRecords --top-k=0 --no-redact", "--no-redact: emit bodies verbatim (credential redaction is on by default).")
 add(S3, f"{BIN} . --pack-top-n=3 --top-k=0", "Pack the top-3 ranked symbols' full bodies (deprecated verb; see stderr).")
 
@@ -497,10 +568,10 @@ add(S4, f"{BIN} . --stray-content={shlex.quote( _famA )}", f"A second selection,
 add(S4, f"{BIN} . --stray-content={shlex.quote( _famB )} --plan", f"Select the genuinely-unmerged refs of {_strayScope( _famB, _famBKind )} and feed them to merge-scout for a landing order (a fully merged selection yields an empty landing set — still a measurement, disclosed on the root).", timeout=900)
 add(S4, f"{BIN} . --stray-content=zzzz-no-such-ref --plan", "A --plan filter that selects NO ref REFUSES (exit 1) naming the substring — before the wave-3 close this fell through to the '>512 refs match' sentence, and --abi under the same filter answered an empty measurement at exit 0.")
 add(S4, f"{BIN} . --stray-content={shlex.quote( _famB )} --abi", f"Cross-branch ABI-break gate over {_strayScope( _famB, _famBKind )}: struct byte-contract drift on each ref's AUTHORED paths — exit 2 when any drift row is found (the only kind that gates), 0 when the compared refs are clean, and exit 1 if the --stray-content filter matches no ref at all.", timeout=600)
-add(S4, f"{BIN} . --whereis=rankGraphTeleport", "Which ref's tree defines or mentions SYM — HEAD first, then every local branch. The default renders two pages under the same 60-row cap, the definitions page (kind=\"def\" rows and the kind=\"text\" lines no parse read, the references counted in <refs count= next=>) and the whole list, and serves the definitions page when it shows more definitions, whatever its bytes, else only when it is strictly shorter. Here the branches' copies sit in blobs past the parse guard (<unparsed>, kind=\"text\", never counted as definitions), so both pages show HEAD's one definition and the default serves the shorter whole list: that definition, then HEAD's references.", timeout=600)
-add(S4, f"{BIN} . --whereis=rankGraphTeleport --whereis-listing=all", "The whole hit list asked for by name: under the same 60-row cap HEAD's references fill the list before any branch row arrives, so it can show fewer definitions than the definitions page. The default serves this page only when both show the same definitions and the definitions page is not strictly shorter (a tie serves this page), as above: here it is the default's own page, HEAD's one definition and then its references.", timeout=600)
+add(S4, f"{BIN} . --whereis=rankGraphTeleport", "Which ref's tree defines or mentions SYM — HEAD first, then every local branch. The default renders two pages under the same 60-row cap, the definitions page (kind=\"def\" rows and the kind=\"text\" lines no parse read, the references counted in <refs count= next=>) and the whole list, and serves the definitions page when it shows more definitions, whatever its bytes, else only when it is strictly shorter. Here it serves the definitions page (listing=\"defs\"): HEAD's one definition, then the branches' lines in blobs past the parse guard (<unparsed>) as kind=\"text\" rows, a line several refs hold printed once with refs=N (folded= counts the copies it stands for), and HEAD's references counted in <refs count= next=>.", timeout=600)
+add(S4, f"{BIN} . --whereis=rankGraphTeleport --whereis-listing=all", "The whole hit list asked for by name: under the same 60-row cap HEAD's references fill the list before any branch row arrives, so it can show fewer definitions than the definitions page. The default serves this page only when both show the same definitions and the definitions page is not strictly shorter (a tie serves this page); here the default served the definitions page above, so this page is asked for by name: HEAD's one definition, then its references.", timeout=600)
 add(S4, f"{BIN} . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity,dead-code", "A ref range run for two of the thirteen kinds only: the named kinds' rows are exactly their rows in the full answer, the header names the others (kinds_skipped=, skipped_why=\"selector\"), and a pass no named kind needs does not run. The replay a memory-stopped range answer hands back (kinds_next=) is this flag. Refused without --quality-delta=A..B.")
-add(S4, f"{BIN} . --whereis=rankGraphTeleport --whereis-listing=all --whereis-full-text", "The same page with every t= line whole: the page above previews each line over 300 B (200 B and t_bytes=, the <t_cut rows= next=> naming this call), and --whereis-full-text replays it with the same listing, window, rows and labels. MCP: full_text=true.")
+add(S4, f"{BIN} . --whereis=rankGraphTeleport --whereis-listing=all --whereis-full-text", "The --whereis-listing=all page with every t= line whole: that page previews each line over 300 B (200 B and t_bytes=, its <t_cut rows= next=> naming this call), and --whereis-full-text replays it with the same listing, window, rows and labels. MCP: full_text=true.")
 add(S4, f"{BIN} . --whereis=computeOnePairOverlap --with-history", "Same, plus a git-history <fate> row (never / removed-by-commit) for names no tree carries.", timeout=600)
 add(S4, f"{BIN} . --flags", "The dark-content dashboard: gates BUILT but OFF. CHANGED: no longer invents gates from comments/heredocs, so the count only reflects real ifndef/define, CMake option(), and getenv gates.")
 add(S4, f"{BIN} . --flags --flip=RIPWIRE_ASAN", "Blast radius of turning ONE gate on: live code, symbols, transitive reach, covering tests.")
@@ -532,6 +603,8 @@ add(S6, f"{BIN} --scan-skills=skills", "Scan a whole skills directory (exit 2 = 
 
 S7 = "knobs / modes"
 add(S7, f"{BIN} . --rank-by=churn --top-k=5", "Rank by git change-frequency prior instead of PageRank.")
+add(S7, f"{BIN} . --rank-by=churn --include-bots --top-k=5",
+    "The same churn prior with bot-authored commits KEPT — they are left out by default (gitmine.h WHOSE HISTORY), so this is the switch that says whose history the ranking counted.")
 # THE N IN --since=HEAD~N IS DERIVED, NOT PINNED, because this demo's whole point is visible only inside a
 # narrow band and the band MOVES with the repository's own history. Too wide and the global block runs past
 # fmt_block's display cut, so the reader never reaches the scoped one, its next= or the stub; too narrow and
@@ -553,6 +626,11 @@ add(S7, f"{BIN} . --rank-by=churn --top-k=5", "Rank by git change-frequency prio
 # nothing, and the message says which half broke so the next person re-measures rather than re-guesses.
 _IN_DIR      = "src"
 _IN_LIMIT    = 3
+# The element this case's caption promises, and therefore the one the display cut keeps when it falls past the
+# ordinary 30-line window (keep_from_start). It is the SCOPED page's own opening tag: everything the caption
+# names — its counts, capped=/has_more=/next_offset=/next=, its rows, and the <symbols stubbed=> stub behind it —
+# follows this line, so keeping from here keeps the whole demonstration and elides only the global block's middle.
+_IN_KEEP_FROM = '<recent scope='
 # The corpus flags are not decoration: they narrow the mined window so the GLOBAL block fits the display cut,
 # and they make next= replay real corpus/window flags, which is the fact a hand-spelled next= used to lose.
 # --exclude=skills joined them on 2026-09-14 (18 skills/ files in the window, and 17 of the ~24 bytes of
@@ -584,8 +662,12 @@ def inCaseCmd( n, limit=_IN_LIMIT ):
 # this repo, ~2 s cold) and well under the capture loop's own 600 s cases.
 _IN_PROBE_TIMEOUT_S = 120
 
-def inCaseUnshown( n, limit=_IN_LIMIT ):
-    """Which of the caption's promises the PUBLISHED block for HEAD~n does not keep ([] = keeps them all)."""
+def inCaseUnshown( n, limit=_IN_LIMIT, keepFrom=_IN_KEEP_FROM ):
+    """Which of the caption's promises the PUBLISHED block for HEAD~n does not keep ([] = keeps them all).
+
+    keepFrom is the SAME argument the published block is formatted with, so what this measures is what a reader
+    sees — the invariant the comment above insists on. keepFrom=None measures the block as the plain display cut
+    would render it, which is how the caption learns whether the kept tail was needed (_inKeptNote below)."""
     try:
         p = subprocess.run( inCaseCmd( n, limit ), shell=True, cwd=REPO, capture_output=True,
                             timeout=_IN_PROBE_TIMEOUT_S, stdin=subprocess.DEVNULL )
@@ -596,7 +678,7 @@ def inCaseUnshown( n, limit=_IN_LIMIT ):
                   f"no other diagnostic" )
     if p.returncode != 0:
         return [f"the run exited {p.returncode}"]
-    shown = publish_block( p.stdout )
+    shown = publish_block( p.stdout, keepFrom )
     scoped = re.search( r'<recent scope="[^"]*"[^>]*>', shown )
     gone = []
     if scoped is None:
@@ -713,10 +795,20 @@ def chooseInWindow( lo=1, hi=14, unshown=None, mergeHolds=None, laneSince=None )
     return n, lim
 
 _inN, _inLimit = chooseInWindow()
+# Whether the chosen window needed the kept tail (keep_from_start): measured by re-rendering the SAME window with the
+# plain display cut. A train tip answers False and the caption says nothing; a merge-heavy tip answers True and the
+# caption says which half of the block the reader is looking at, because a marker alone would not say WHY the middle
+# of the global block is the part that went.
+_inKept = bool( inCaseUnshown( _inN, _inLimit, keepFrom=None ) )
+_inKeptNote = ( "" if not _inKept else
+    f" The global block's rows are elided in the MIDDLE here, not at the end: every change window on this branch that is wide "
+    f"enough for the scoped page to cut also fills the global block past the display cut (the tool caps it at 40 rows), so the "
+    f"cut keeps the scoped page and the stub the caption promises and the `… [N more display lines]` marker counts exactly the "
+    f"global rows taken out. The tool's answer is complete either way; only this document's own 30-line window moved." )
 _inLimitNote = ( "" if _inLimit == _IN_LIMIT else
     f" This page holds {_inLimit} row(s), not the usual {_IN_LIMIT}: no change window on this branch held enough src/ files "
     f"for a larger page to cut, so the generator fell back to a smaller one (see chooseInWindow)." )
-add(S7, inCaseCmd( _inN, _inLimit ), "Scope the recent-changes answer to ONE directory. The global <recent> block stays byte-identical, a second <recent scope=\"src\"> page follows it — n=/of= are its counts (of= IS the total, so the paging half carries no total=), capped=\"1\" has_more=\"1\" next_offset= offset= limit= page it, and next= replays THIS run's own corpus flags (--since/--exclude) so the page it names is a page of the same answer. The symbol map collapses to a disclosed <symbols stubbed=\"1\" would_show= next=/> stub — the map was not asked for and was not ranked at all, which is why the header carries no pr_iters=. merge_bombs_skipped= stays on the global block: it counts the window's skipped commits, not the directory's." + _inLimitNote)
+add(S7, inCaseCmd( _inN, _inLimit ), "Scope the recent-changes answer to ONE directory. The global <recent> block stays byte-identical, a second <recent scope=\"src\"> page follows it — n=/of= are its counts (of= IS the total, so the paging half carries no total=), capped=\"1\" has_more=\"1\" next_offset= offset= limit= page it, and next= replays THIS run's own corpus flags (--since/--exclude) so the page it names is a page of the same answer. The symbol map collapses to a disclosed <symbols stubbed=\"1\" would_show= next=/> stub — the map was not asked for and was not ranked at all, which is why the header carries no pr_iters=. merge_bombs_skipped= stays on the global block: it counts the window's skipped commits, not the directory's." + _inLimitNote + _inKeptNote, keep_from=_IN_KEEP_FROM)
 add(S7, f"{BIN} . --rank-by=bogus --top-k=5", "An unknown value REFUSES (exit 1), NAMED, with the supported set listed.")
 add(S7, f"{BIN} . --callers=rankGraphTeleport --format=columnar", "Columnar output: paths table + parallel arrays, ~15-60% fewer tokens on MANY-row lists — small results can be LARGER (the columnar legend is a fixed cost).")
 add(S7, f'{BIN} . --for="cache invalidation" --format=candidates --top-k=5', "Flat top-K export for an external reranker.")
@@ -743,9 +835,9 @@ add(S7, f"{BIN} --version", "Version + short build info.")
 
 
 S2B = "navigate — seeds, claims, slices, shapes"
-add(S2B, f"{BIN} . --at=src/graph.h:{TELEPORT_LN}", "Hold a LOCATION, not a name: the enclosing-definition chain at FILE:LINE (a compiler error, a diff hunk, a stack frame), outermost -> innermost.")
-add(S2B, f"{BIN} . --callers=@src/graph.h:{TELEPORT_LN}", "The same seed in a SELECTOR position: @FILE:LINE resolves to the innermost enclosing definition, then --callers runs on it.")
-add(S2B, f"{BIN} . --at=src/graph.h:999999", "A seed past the end of the file — the refusal shape for a faulted location.")
+add(S2B, f"{BIN} . --at={SEED_FILE}:{SEED_LN}", "Hold a LOCATION, not a name: the enclosing-definition chain at FILE:LINE (a compiler error, a diff hunk, a stack frame), outermost -> innermost.")
+add(S2B, f"{BIN} . --callers=@{SEED_FILE}:{SEED_LN}", "The same seed in a SELECTOR position: @FILE:LINE resolves to the innermost enclosing definition, then --callers runs on it.")
+add(S2B, f"{BIN} . --at={SEED_FILE}:999999", "A seed past the end of the file — the refusal shape for a faulted location.")
 add(S2B, f'{BIN} . --verify="calls(runDefaultMap, rankGraphTeleport)"', "VERIFY a closed claim in one call: three-valued verdict (confirmed / refuted / not-established) with the evidence rows inline.")
 add(S2B, f'{BIN} . --verify="unused(rankGraphTeleport)"', "A claim that is FALSE — the refuted shape, with the references that refute it.")
 add(S2B, f'{BIN} . --verify="contains(src/graph.h, \\"no such literal anywhere\\")"', "A literal-scan absence: refuted only with complete= evidence, never on a partial scan.")
@@ -814,7 +906,7 @@ add(S4B, f"{BIN} . --dmm=HEAD~3..HEAD", "The range form: tree HEAD vs tree HEAD~
 add(S4B, f"{BIN} . --cochange --cochange-groups", "Modularity-violation GROUPS instead of pairs: \"X co-changes with {A,B,C}, none of which it depends on\" — a greedy cover, disclosed as greedy.", timeout=600)
 add(S4B, f"{BIN} . --cochange --cochange-recur=2", "Only pairs whose co-change RECURS in 2+ sub-windows of the mined window (sub_windows= is the denominator) — a one-off sprint stops reading like a structural defect.", timeout=600)
 add(S4B, f"{BIN} . --html={html_out} --color-by=community", "The HTML graph with the initial colour mode set to community (the page embeds all five modes and keeps a live selector).", post=f"wc -c {html_out}")
-add(S4B, f"{BIN} . --index-out={idx_out}", "CI generate-and-exit: cold-parse and write BOTH committable cache families (lean + rich), no map on stdout.", timeout=600,
+add(S4B, f"{BIN} . --index-out={idx_out}", "CI generate-and-exit: cold-parse once and write the committable parse blob under both names (lean + rich), no map on stdout.", timeout=600,
     post=f"wc -c {idx_out}.lean.ripwirecache {idx_out}.rich.ripwirecache")   # sizes only — an `ls -l` here leaked the owner column into the public capture (ripwirepubliccheck arm 5)
 add(S4B, f"{BIN} . --cache={idx_out}.lean.ripwirecache --top-k=3", "Consume the lean artifact in a PR job: restore-equivalence, never blob-byte-identity.")
 add(S4B, f"{BIN} . --pin-census={census_out} --top-k=3", "Eval-only: a per-call-site census of WHICH mechanism resolved each call, and the canonical id of every surviving target.", post=f"head -8 {census_out}; wc -l {census_out}")
@@ -1091,7 +1183,7 @@ doc.append(f"- **Repo:** the ripwire repo @ `{sha}` — **{dirty_note}**. The di
 doc.append(f"- **Corpus:** the ripwire repo itself (dogfood), via `./build/ripwire`")
 doc.append(f"- **Sandbox diff** (the last section only): `{sandbox_diffstat}` — one preexisting function made deeply nested, one function's arity changed 1 -> 2, one copy-paste duplicate helper, one new 8-parameter public function.")
 doc.append("")
-doc.append("**How to read the blocks:** ripwire's real XML output is minified — often ONE long line. For scanability, long minified lines are displayed re-wrapped with a line break at every tag seam (`><`). Header COMMENT lines (the legends) always appear in full — they are exempt from the per-line cut; any OTHER display line over 300 bytes is cut with a `… [line truncated: N more bytes]` marker, which can hit a long root element or row. `--plan-lanes` emits JSON and is re-wrapped at object seams the same way. Long outputs are cut to their first ~30 display lines with a `… [N more display lines; full output is M bytes]` marker giving the true size. Exit codes are recorded when non-zero; wall time when >1s.")
+doc.append("**How to read the blocks:** ripwire's real XML output is minified — often ONE long line. For scanability, long minified lines are displayed re-wrapped with a line break at every tag seam (`><`). Header COMMENT lines (the legends) always appear in full — they are exempt from the per-line cut; any OTHER display line over 300 bytes is cut with a `… [line truncated: N more bytes]` marker, which can hit a long root element or row. `--plan-lanes` emits JSON and is re-wrapped at object seams the same way. Long outputs are cut to their first ~30 display lines with a `… [N more display lines; full output is M bytes]` marker giving the true size; an answer that ENDS in its legend (the answer-first `--for` document) keeps those trailing comment lines after the marker, and N counts only the lines between. One block (`--in=DIR`) keeps a trailing ELEMENT the same way — its caption's whole subject, the scoped `<recent scope=>` page, is the last thing the tool prints — so there the elided lines are the MIDDLE of the preceding global block and the marker counts exactly those; its caption says so when it happens. Exit codes are recorded when non-zero; wall time when >1s.")
 doc.append("")
 doc.append(f"**Not run (and why):** `ripwire <git-url>` (network clone), `--legend-have` (a per-CALLER handshake — the caller names the legend dictionary version it already holds — so a one-shot capture has nothing to hold and nothing to show; gated by `test/legendhavecheck.sh`), `--listen` / `--mcp-token` / `--allow-remote-edits` (the HTTP-server posture; `--mcp` itself IS captured in its own section as a one-shot stdio JSON-RPC exchange, and `wrap claude` shows the wiring), `--arch --baseline[-update]` (state writer against the read-only repo — `--note-add` / `--quality-baseline` / `--quality-ack` / the three edit verbs / `--edit-plan` ARE shown, inside the throwaway sandbox clone; `--index-out` / `--pin-census` write to scratch), `--eval-mined` (needs a `minedpair.jsonl` artifact from `bench/mine_traces.py`; none present in the tree), `--refetch` (git-url only), `--lsp` / `--lsp-langmap` (the editor transport and its language-map config — their one-shot dialogues, including every map and hint arm, are gated by `test/lspcheck.sh`, not by showcase blocks), `--max-memory` (the memory guard is silent on this repo by construction; its stops are gated by `test/memguardcheck.sh`), `--force` (wrap-only modifier), `--deadline-ms` (a timing modifier on `--help-task`: a warm index prints exactly the `--help-task` blocks shown only when it finishes within the deadline (a warm run past it abstains as well), and the cold abstention depends on wall-clock timing; gated by `test/helptaskdeadlinecheck.sh`), `--scan-skills` bare form (would sweep `~/.claude/skills`; the explicit-DIR form is shown instead), `--help` ({help_line_count} lines — read it from the binary).")
 doc.append("")
@@ -1119,12 +1211,12 @@ for r in results:
         doc.append(r["pre"].rstrip())
         doc.append(FENCE + "\n")
     doc.append(FENCE)
-    doc.append(publish_block(r["out"]))
+    doc.append(publish_block(r["out"], c.get("keep_from")))
     doc.append(FENCE + "\n")
     if r["err"].strip():
         doc.append("stderr:\n")
         doc.append(FENCE)
-        doc.append(publish_block(r["err"]))
+        doc.append(publish_block(r["err"], c.get("keep_from")))
         doc.append(FENCE + "\n")
     if r["post"]:
         doc.append(c.get("post_label", "Artifact written:") + "\n")

@@ -135,8 +135,21 @@ budgetFor(){
         # (this probe's window is cut). Shortened from a 330 B draft to 197 B before the pin moved. Measured on this probe:
         # 4288 B on main (0852bc0f), 4485 B on this lane (+197 B, exactly the sentence); 4533 keeps impact's 48 B headroom.
         # The gate's RED-on-1dc7b01 property rests on the uses pin (4114 < 4303), which does not move.
-        callers) echo 3769 ;;
-        impact)  echo 4533 ;;
+        # RE-PINNED impact +92 (2026-11-19, lane im1-impact, test/impactfirstwindowcheck.sh): two order sentences restate what
+        # CHANGED about the rows, each in its shortest honest form. kImpactDepthLegend "PageRank order within a depth" ->
+        # "non-tests first within a depth, then PageRank" (+16 B): test="1" rows now follow a depth's production rows. The
+        # import-tier clause "most-imported first" -> "files holding a reached row, a counted declined call or a SYM binding
+        # first, then most-imported" (+76 B): an importer the answer has other evidence for now leads its tier. A legend that
+        # still says "PageRank order" / "most-imported first" is the false claim. Measured on this probe: 4803 B on the base
+        # (2f5561c26), 4895 B on this lane (+92 B, exactly the two sentences); 4625 keeps the previous excess-over-pin shape
+        # (the 309 B of registered present-only clauses still cover what they covered).
+        # RE-PINNED callers +39 and impact +39 (2026-11-26, lane metric-labels, test/metriclegendcheck.sh (T4)): kTestedRowLegend, which
+        # both full legends carry, now says how a test reaches the row and that reaching is not asserting ("transitively reaches it"
+        # -> "transitively reaches it over call edges; reached, not asserted", +39 B, exactly that phrase; Veritas 2610.33708). A
+        # tested=1 reading that leaves "reached" unqualified is the false claim. 3769 -> 3808 and 4625 -> 4664 keep each verb's
+        # previous excess-over-pin shape; the (a-twin) pin moves 3429 -> 3468 for the same 39 B, which its cut does not remove.
+        callers) echo 3808 ;;
+        impact)  echo 4664 ;;
         uses)    echo 4114 ;;
     esac
 }
@@ -155,7 +168,8 @@ for v in $VERBS; do
     fi
 done
 
-# (a-twin) the pre-CALLSITE-AT callers pin: the --callers full legend minus the sites_at= sentence still fits 3429 B. The
+# (a-twin) the pre-CALLSITE-AT callers pin: the --callers full legend minus the sites_at= sentence still fits 3468 B (3429 + the
+# 39 B tested= reading, 2026-11-26). The
 # cut is taken only when a row carries sites_at= AND the sentence occurs once, start to end; any other premise FAILs.
 twin="$( python3 - "$TMP/callers.xml" <<'PY'
 import re, sys
@@ -173,7 +187,7 @@ PY
 )"
 case "$twin" in
     NOPREMISE*) no "(a-twin) --callers legend twin cannot measure: ${twin#NOPREMISE }" ;;
-    *)  lt_gate "(a-twin) --callers legend minus the sites_at= sentence (the pre-CALLSITE-AT pin)" full:callers "$twin" 3429 "$twin" "$( lt_full_guard 3429 )" "$TMP/callers.xml" ;;
+    *)  lt_gate "(a-twin) --callers legend minus the sites_at= sentence (the pre-CALLSITE-AT pin)" full:callers "$twin" 3468 "$twin" "$( lt_full_guard 3468 )" "$TMP/callers.xml" ;;
 esac
 
 # ── (b) the honesty vocabulary a reader must meet on all three, unchanged by the trim (test/floormarkcheck.sh

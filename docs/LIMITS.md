@@ -45,16 +45,16 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-11-22 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-11-27 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 454 | 156 | 289 | **165** |
+| 485 | 167 | 306 | **179** |
 
 Plus 10 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 454 + 10 is the 464 constants this generator parses out of `src/`.
+are not counted as caps, and 485 + 10 is the 495 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **146 of 454 caps are classified
-(54 INDEXING, 46 OUTPUT, 46 BOUNDARY); the remaining 308 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **148 of 485 caps are classified
+(56 INDEXING, 46 OUTPUT, 46 BOUNDARY); the remaining 337 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -198,11 +198,12 @@ Discloses: **none**
 
 ### `src/callhierarchy.h`
 
-Discloses: `capped`, `closures_capped`
+Discloses: `capped`, `closures_capped`, `via_macro_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kClosureRows` | `8` | — | rows per block; count= is the closure's distinct callees, capped="1" past it |
+| `kMacroSeeThroughFiles` | `16` | — | — |
 
 ### `src/cli.h`
 
@@ -211,6 +212,9 @@ Discloses: `capped`, `bridges_capped`, `count_capped`, `files_capped`, `inc_capp
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kConnectRadiusMax` | `12` | — | == connectcfg::kMaxRadius (static_assert at the seam in main.cpp) |
+| `kExpandCeilingBodiesBytes` | `20000` | — | — |
+| `kExpandCeilingBodyBytes` | `16000` | — | — |
+| `kExpandCeilingFloorBytes` | `2000` | — | — |
 | `kIntFlagMax` | `1000000000` | — | parsePosInt/parseNonNegInt's own overflow ceiling |
 | `kPageValueMax` | `1000000000` | — | — |
 
@@ -251,6 +255,14 @@ Discloses: `defs_capped`, `files_capped`, `syms_capped`
 | `kFileRowCap` | `40` | — | — |
 | `kSymbolRowCap` | `40` | — | — |
 
+### `src/countdrift.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxListBytes` | `512` | — | — |
+
 ### `src/crossref.h`
 
 Discloses: **none**
@@ -274,6 +286,8 @@ Discloses: `capped`, `reads_capped`, `writes_capped`
 | --- | --- | --- | --- |
 | `kMaxAliasDepth` | `8` | INDEXING | — |
 | `kMaxEnvNameLen` | `128` | BOUNDARY | longest plausible environment-variable name |
+| `kMaxFlagFileBytes` | `67108864` | INDEXING | 64 MiB read cap; a file past it counts in oversize= (#699) |
+| `kMaxReadWholeBytes` | `4194304` | INDEXING | 4 MiB read cap for every verb but --flags; a file past it is disclosed unread |
 | `kMaxShellNesting` | `32` | INDEXING | — |
 | `kMaxSitesShown` | `8` | OUTPUT | <read> sites per gate; a DEFAULT, raisable by --limit=N (effectiveRowCap), lifted by --detail |
 
@@ -464,6 +478,14 @@ Discloses: `capped`, `hosts_capped`
 | `kMaxFlipRows` | `25` | OUTPUT | per emitted list; a DEFAULT --limit=N raises and --detail lifts |
 | `kMaxNearMisses` | `5` | OUTPUT | "did you mean" suggestions on an unknown gate name; --limit=N raises it |
 
+### `src/foractline.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kActRows` | `3` | — | see the header: GA1 DEV page 1, the largest N inside a ~120 B median element |
+
 ### `src/foraliashop.h`
 
 Discloses: `capped`, `depth_capped`
@@ -471,6 +493,16 @@ Discloses: `capped`, `depth_capped`
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kAliasHopSigBytes` | `240` | — | a declaration's text is cut here (cut="1"); a runaway guard |
+
+### `src/foranswerfirst.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kCallersPromoteMaxCount` | `8` | — | — |
+| `kGuardTailRows` | `24` | — | — |
+| `kGuardTailRowsBody` | `12` | — | — |
 
 ### `src/forbudgetfit.h`
 
@@ -590,6 +622,14 @@ Discloses: **none**
 | `kImportSpecDepth` | `12` | — | statements one walk follows from the entry |
 | `kImportSpecMaxStates` | `256` | — | (file, name) states one walk visits; past it the walk says capped="1" |
 
+### `src/forkeybody.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kKeyBodyMax` | `5` | — | key bodies one answer carries; past it the block says capped="1" and next= the first not shown |
+
 ### `src/forliteral.h`
 
 Discloses: `capped`, `lit_capped`
@@ -666,6 +706,14 @@ Discloses: `capped`
 | `kForPageUnionSymbolCap` | `8` | INDEXING | symbols per file whose term masks join that file's union |
 | `kForThinMinFiles` | `3` | — | a ranked head over fewer files than this ⇒ thin |
 
+### `src/forqsites.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxSitesPerTok` | `150` | — | a token with more lines than this is not a lead |
+
 ### `src/forreadercallers.h`
 
 Discloses: **none**
@@ -732,6 +780,16 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kTailTermMaxWords` | `64` | — | — |
 
+### `src/fortinyshape.h`
+
+Discloses: `d2_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kEdgeCap` | `4` | — | — |
+| `kSpreadEdgeMax` | `6` | — | — |
+| `kTinyRows` | `8` | — | ranked rows listed (and searched for the named symbol): ~8 x 45 B of lines |
+
 ### `src/forunused.h`
 
 Discloses: `capped`, `bytes_capped`
@@ -756,6 +814,7 @@ Discloses: `coboost_commits_capped`, `coboost_partners_capped`
 | `kCoBoostMaxFilesPerCommit` | `30` | INDEXING | same bulk-commit cap as the other co-change miners here |
 | `kCoBoostMaxPartnerFiles` | `8` | INDEXING | strongest partners only, by (deg desc, path asc) |
 | `kCoBoostMaxSymbolsPerFile` | `3` | INDEXING | per partner file: its top-3 symbols by (lens score desc, id asc) |
+| `kCoTailSameDirMaxFiles` | `20` | — | — |
 | `kGitWalkMaxSeconds` | `20` | — | — |
 
 ### `src/gitoracle.h`
@@ -768,6 +827,22 @@ Discloses: **none**
 | `kMaxNamesTracked` | `2000000` | INDEXING | map bound; 44,904 on the deepest repo measured |
 | `kMaxProbeCommits` | `40000` | INDEXING | walk bound — past it, misses are "unknown", never "never" |
 | `kMinNameLen` | `4` | BOUNDARY | — |
+
+### `src/gitrootfacts.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kGitDiscoveryMaxLevels` | `64` | — | — |
+
+### `src/gitstampcache.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxRows` | `4096` | — | — |
 
 ### `src/graph.h`
 
@@ -953,6 +1028,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kExtendChainCap` | `16` | INDEXING | factory-of-a-factory links the receiver rule follows (nunjucks: 2); past it, no class |
+| `kMaxChainSegments` | `16` | — | — |
 | `kMaxQualifierHops` | `32` | INDEXING | `a::b::c::…` past 32 segments is not written C++ |
 
 ### `src/ingest_parsepool.h`
@@ -962,6 +1038,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kCapPerThread` | `256` | — | — |
+| `kMaxParseWorkers` | `256` | — | — |
 | `kMaxPendingParsedFiles` | `4` | — | — |
 
 ### `src/ingest_relations.h`
@@ -971,6 +1048,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kBaseScopeScanCap` | `4096` | INDEXING | statements the unindexed scope scans read (not the index) |
+| `kMacroTemplateArgsMaxBytes` | `1024` | — | — |
 | `kMaxImportContainerDepth` | `256` | INDEXING | — |
 
 ### `src/ingest_rest.h`
@@ -1223,6 +1301,15 @@ Discloses: `cells_capped`, `decls_capped`
 | `kMaxCells` | `2048` | — | — |
 | `kRowCap` | `40` | — | — |
 
+### `src/notfoundtext.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kNotFoundTextFiles` | `512` | — | hit files read for the whole-word test |
+| `kNotFoundTextRows` | `20` | — | <text> rows printed (text_files= counts every file) |
+
 ### `src/packtask.h`
 
 Discloses: `capped`, `mention_syms_capped`, `ranking_capped`
@@ -1230,7 +1317,10 @@ Discloses: `capped`, `mention_syms_capped`, `ranking_capped`
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kOverCeilingKeyBytes` | `22` | — | `,"over_ceiling":true` + the closing brace |
-| `kPackTaskRankTopN` | `12` | — | ranking = the top-12 head, not the full 40 — leaves budget for the later sections |
+| `kPackTaskFullHeadRows` | `10` | — | — |
+| `kPackTaskHeadFloorRows` | `4` | — | == forbudgetfit.h kForBudgetRowFloor (the rank 1..4 floor) |
+| `kPackTaskPartnersCapPct` | `3` | — | — |
+| `kPackTaskRankTopN` | `12` | — | a --partition slice's ranking window (partition.h; lanes.h brief claims) |
 
 ### `src/pageview.h`
 
@@ -1250,6 +1340,14 @@ Discloses: `capped`, `count_capped`, `findings_capped`, `hits_capped`, `importer
 | `kUseSiteRowCap` | `100` | — | — |
 | `kZoomBridgeCap` | `12` | — | cut-fix E: --zoom's <bridge> rows (traffic desc), a secondary listing disclosed by secondaryCutAttrs |
 | `kZoomTopModuleCap` | `40` | — | top-level modules, rank-mass desc then size desc then id (massSizeIdLess; their children ride along: shown_levels=2) |
+
+### `src/partialwarn.h`
+
+Discloses: `hits_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kFoldCap` | `16` | — | — |
 
 ### `src/partition.h`
 
@@ -1473,6 +1571,7 @@ Discloses: `capped`, `calls_capped`, `dirs_capped`, `entries_capped`, `files_cap
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kCap` | `65536` | — | — |
+| `kCappedBodyLines` | `120` | — | — |
 | `kCycleMemberCap` | `12` | — | — |
 | `kForAnchorBodyBudgetBytes` | `22800` | — | — |
 | `kForAutoBodyBudgetBytes` | `6000` | — | — |
@@ -1499,7 +1598,8 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kMaxSubDepth` | `40` | — | nested $( ) parsed past this depth are left unparsed (an empty list) |
+| `kMaxShellNest` | `64` | — | a file nested past this depth is cut; its defect-shape scan is discarded whole; --quality-delta says shell_cut=N |
+| `kMaxUnguardedSkips` | `2` | — | skipBrace -> skipQuote |
 
 ### `src/siblift.h`
 
@@ -1518,7 +1618,10 @@ Discloses: `partners_capped`, `tests_capped`, `untested_capped`
 | --- | --- | --- | --- |
 | `kMaxUntestedRows` | `25` | — | — |
 | `kSituBlastFilesShown` | `8` | OUTPUT | section [1] — blast-radius file rows; a raisable DEFAULT |
+| `kSituChangedCallerFiles` | `3` | OUTPUT | direct-caller files named per seed row |
+| `kSituChangedRowsShown` | `8` | OUTPUT | changed: rows; a raisable DEFAULT (--limit=N) |
 | `kSituCochangeProbeFiles` | `20` | — | section [3] — changed files probed for co-change (cut-fix E: disclosed) |
+| `kSituLastCommitFilesShown` | `3` | OUTPUT | last commit: files named before "+K" |
 | `kSituPartnerFileRowsShown` | `4` | OUTPUT | section [1] — decl/def partner rows |
 | `kSituPartnerRowsShown` | `8` | OUTPUT | section [3] — co-change partner rows; a raisable DEFAULT |
 | `kSituSiblingRowsShown` | `8` | — | section [1] — L-D lexical sibling rows; a raisable DEFAULT |
@@ -1529,6 +1632,7 @@ Discloses: `capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kFlowMaxDestinations` | `16` | — | — |
 | `kSkillExcerptMaxBytes` | `120` | — | — |
 | `kSkillScanFindingCap` | `200` | INDEXING | generous for one file or a small dir; caps a pathological --scan-skills sweep |
 
@@ -1608,6 +1712,14 @@ Discloses: `capped`, `value_refs_depth_capped`
 | `kSlotTargetCap` | `16` | — | — |
 | `kValueRefRowCap` | `64` | — | — |
 
+### `src/verbfs_qmetrics.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kDigestRowsPerBlock` | `256` | — | — |
+
 ### `src/verbs_change.h`
 
 Discloses: `capped`, `seed_files_capped`
@@ -1632,6 +1744,14 @@ Discloses: `capped`, `coboost_commits_capped`, `terms_capped`
 | --- | --- | --- | --- |
 | `kForOwnerHopRows` | `3` | — | — |
 | `kJsonEnvelopeDigitsMax` | `10` | — | — |
+
+### `src/verbs_forroute.h`
+
+Discloses: `capped`, `d2_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMcpCarriedFilePageFirstLimit` | `200` | — | — |
 
 ### `src/verbs_grep.h`
 

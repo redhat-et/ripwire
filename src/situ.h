@@ -19,6 +19,8 @@
 #include "lexical.h"     // lexicalScanText — the working-tree bytes of a file, read once, for the hunk-coverage and accessor checks below
 #include "diffhunks.h"   // gitDiffHunksAllVsHead — the ONE-spawn whole-tree hunk evidence the symbol-granular change set narrows by
 #include "prcontext.h"   // A3-F17b/A3-F13: reuse the ONE numstat-based mask builder (gitDiffChangedMaskNumstat)
+#include "gitcmd.h"     // SITU-NAME: gitCmd — the last-commit line
+#include "infra/shquote.h"   // shSingleQuote
 #include "gitstamp.h"    // r26-stamp Task A: gitstamp::atAttr — the at="<sha>[+dirty]" root anchor
 #include "testmap.h"     // §P11.4: TestRunnerIndex / runAttr — the run= hint on a named test row
 #include "didyoumean.h"  // H6: nearestIndexedFileClause — the ONE path near-miss suggester, shared with the MCP arm
@@ -84,6 +86,7 @@ struct ChangedList
     std::vector<char> mask;          // parallel to ing.files, exactly the mask this function always built
     std::string       badItem;       // FIRST item resolving to no indexed file — empty = every item resolved
     std::size_t       itemCount = 0; // non-empty items parsed (0 = the list names no files at all)
+    std::vector<std::string> badItems;   // AF5: EVERY item resolving to no indexed file, list order (badItem is the first)
 };
 
 inline ChangedList changedMaskFromListChecked( const IngestResult& ing, std::string_view csv )
@@ -106,9 +109,13 @@ inline ChangedList changedMaskFromListChecked( const IngestResult& ing, std::str
             {
                 result.mask[f] = 1;
             }
-            else if( result.badItem.empty() )
+            else
             {
-                result.badItem = std::string( item );
+                if( result.badItem.empty() )
+                {
+                    result.badItem = std::string( item );
+                }
+                result.badItems.emplace_back( item );
             }
         }
         start = c + 1;
@@ -192,21 +199,33 @@ inline std::string fileListRefusalText( const IngestResult& ing, std::string_vie
         return prefix + name + "=" + std::string( csv ) + " names no files — it needs changed files, e.g. "
              + name + "=src/cli.h";
     }
-    if( list.badItem.empty() )
+    // AF5 (owner ruling 2026-11-21, "answer, never pass"): a list with at least one usable item ANSWERS for it and
+    // names the rest (changedListUnused below; --situ's `unused:` block, --test-gate's <unused> rows and its
+    // never-0 exit, situational_awareness's "unused" array). Only a list with NOTHING usable is refused here, and
+    // a longer one says that none of its items resolved.
+    if( list.badItem.empty() || list.badItems.size() < list.itemCount )
     {
         return {};
     }
+    const std::string noneResolved = affectedNoneResolvedClause( list.badItems.size() );
     if( list.badItem.find( ".." ) != std::string::npos )
     {
         // The found shape: a git ref range (A..B or A...B). The adjacent probe expands the range into the
         // FILES this verb actually takes; echoed verbatim, so both spellings paste back into a working command.
         return prefix + name + ": '" + list.badItem + "' matches no indexed file — " + name
              + " takes FILES (F1,F2), never a git ref range; to gate a COMMITTED range, expand it into its changed files: "
-             + name + "=\"$(git -C " + root + " diff --name-only " + list.badItem + " | paste -sd, -)\"";
+             + name + "=\"$(git -C " + root + " diff --name-only " + list.badItem + " | paste -sd, -)\"" + noneResolved;
     }
     return prefix + name + ": '" + list.badItem + "' matches no indexed file — FILES are path substrings over "
            "the indexed tree; files the ingest skipped are not searchable (the --skipped verb lists exactly which, with "
-           "reasons)" + nearestIndexedFileClause( ing, list.badItem );
+           "reasons)" + nearestIndexedFileClause( ing, list.badItem ) + noneResolved;
+}
+
+// AF5: the items of an ANSWERED list that resolved to no indexed file, classified for the answer to name
+// (testmap.h classifyUnusedItems — the one vocabulary --affected already prints). Empty when every item resolved.
+inline std::vector<UnusedItem> changedListUnused( const IngestResult& ing, const std::string& root, const ChangedList& list )
+{
+    return classifyUnusedItems( ing, root, list.badItems, ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string() );
 }
 
 // The CLI wrapper: prints the refusal and returns true when the list was refused (the caller exits 1).
@@ -362,6 +381,216 @@ inline constexpr std::size_t kSituPartnerFileRowsShown = 4;   // section [1] —
 inline constexpr std::uint32_t kSituCochangeProbeFiles = 20;  // section [3] — changed files probed for co-change (cut-fix E: disclosed)
 inline constexpr std::size_t kSituSiblingRowsShown = 8;      // section [1] — L-D lexical sibling rows; a raisable DEFAULT
 
+// The test-of pair the backtest pre-registered (results/cofloor/decision_rule_tail.txt): the same stem once a test marker is
+// removed — _test .test _spec .spec tests test as a suffix, test_ test as a prefix — case-insensitive. Deliberately not
+// testmap.h isTestPartnerOf (case-sensitive, test_ prefix only, plus _unittest): the shipped rule is the one that was measured.
+inline std::string coTestBase( const std::string& stem )
+{
+    for( const std::string_view suf : { std::string_view( "_test" ), std::string_view( ".test" ), std::string_view( "_spec" ), std::string_view( ".spec" ),
+                                        std::string_view( "tests" ), std::string_view( "test" ) } )
+    {
+        if( stem.size() > suf.size() && stem.ends_with( suf ) )
+        {
+            return stem.substr( 0, stem.size() - suf.size() );
+        }
+    }
+    for( const std::string_view pre : { std::string_view( "test_" ), std::string_view( "test" ) } )
+    {
+        if( stem.size() > pre.size() && stem.starts_with( pre ) )
+        {
+            return stem.substr( pre.size() );
+        }
+    }
+    return {};
+}
+inline bool coTestOfPair( std::string_view a, std::string_view b )
+{
+    const std::string sa = mention_detail::asciiLower( mention_detail::pathStem( a ) ), sb = mention_detail::asciiLower( mention_detail::pathStem( b ) );
+    const std::string ta = coTestBase( sa ), tb = coTestBase( sb );
+    return ( !ta.empty() && ta == sb ) || ( !tb.empty() && tb == sa );
+}
+
+// (S) for ONE seed, built once per answer: a direct include/import edge either way (the precise adjacency surprising= reads),
+// a call edge either way between the files' symbols (markdown links are not calls), a test-of pair (coTestOfPair), or the
+// seed's own directory when it holds at most kCoTailSameDirMaxFiles indexed files. Lives here, not in gitmine.h, beside
+// siblift_detail::dirOf, the one directory-of-a-path primitive.
+class CoSeedLinks
+{
+public:
+    CoSeedLinks( const IngestResult& ing, const Graph* g, std::uint32_t seed, CoCouplingCache& cache )
+        : ing_( ing ), seed_( seed ), cache_( cache ), called_( ing.files.size(), 0 )
+    {
+        const std::string_view dir = siblift_detail::dirOf( ing.files[seed] );
+        std::size_t            inDir = 0;
+        for( const std::string& f : ing.files )
+        {
+            inDir += siblift_detail::dirOf( f ) == dir ? 1u : 0u;
+        }
+        smallDir_ = inDir <= kCoTailSameDirMaxFiles;
+        if( g != nullptr )
+        {
+            markCallEdges( *g );
+        }
+    }
+    bool linked( std::uint32_t other )
+    {
+        return ( other < called_.size() && called_[other] != 0 ) || cache_.get( ing_ ).hasDirectEdge( seed_, other )
+            || coTestOfPair( ing_.files[seed_], ing_.files[other] ) || ( smallDir_ && siblift_detail::dirOf( ing_.files[other] ) == siblift_detail::dirOf( ing_.files[seed_] ) );
+    }
+
+private:
+    void markCallEdges( const Graph& g )
+    {
+        const std::size_t nodes = std::min( g.outOff.empty() ? 0 : g.outOff.size() - 1, ing_.symbols.size() );
+        for( std::size_t u = 0; u < nodes; ++u )
+        {
+            for( std::uint32_t e = g.outOff[u]; e < g.outOff[u + 1]; ++e )
+            {
+                const NodeId v = g.outTargets[e];
+                if( v >= ing_.symbols.size() || ( !g.outNameOnly.empty() && ( g.outNameOnly[e] & 0x7f ) == 2 ) )   // 2: a markdown link
+                {
+                    continue;
+                }
+                markPair( ing_.symbols[u].fileId, ing_.symbols[v].fileId );
+            }
+        }
+    }
+    void markPair( std::uint32_t from, std::uint32_t to )
+    {
+        if( from == seed_ && to < called_.size() )
+        {
+            called_[to] = 1;
+        }
+        if( to == seed_ && from < called_.size() )
+        {
+            called_[from] = 1;
+        }
+    }
+    const IngestResult& ing_;
+    std::uint32_t       seed_;
+    CoCouplingCache&    cache_;
+    std::vector<char>   called_;   // file -> a call edge either way with the seed
+    bool                smallDir_ = false;
+};
+
+// The one-seed list: `cands` is cochangePartners at kCoTailSupport (deg desc, path asc). Support rows keep that order; then the
+// admitted 2-commit rows, in the same order, while the list holds fewer than kCoTailFillTo.
+inline std::vector<CoPartner> coCorroboratedTail( const IngestResult& ing, const Graph* g, std::uint32_t seed, const std::vector<CoPartner>& cands,
+                                                  CoCouplingCache& cache )
+{
+    std::vector<CoPartner> out;
+    for( const CoPartner& p : cands )
+    {
+        if( p.together >= kCoSupportFloor )
+        {
+            out.push_back( p );
+        }
+    }
+    std::optional<CoSeedLinks> links;
+    for( const CoPartner& p : cands )
+    {
+        if( out.size() >= kCoTailFillTo )
+        {
+            break;
+        }
+        if( p.together >= kCoSupportFloor )
+        {
+            continue;
+        }
+        CoPartner row = p;
+        if( p.deg >= kCoTailMinConfidence )
+        {
+            row.why = CoWhy::Confidence;
+        }
+        else if( ( links ? *links : links.emplace( ing, g, seed, cache ) ).linked( p.fileId ) )
+        {
+            row.why = CoWhy::Link;
+        }
+        else
+        {
+            continue;
+        }
+        out.push_back( row );
+    }
+    return out;
+}
+// One seed's partners from the shared sets: a one-seed question's list takes the tail, a several-seed question's does not.
+inline std::vector<CoPartner> coSeedPartners( const IngestResult& ing, const Graph* g, std::uint32_t seed, std::uint32_t& outCommits,
+                                              const std::vector<std::vector<std::uint32_t>>& sets, CoCouplingCache& cache, bool oneSeed )
+{
+    if( !oneSeed )
+    {
+        return cochangePartners( ing, ing.files[seed], outCommits, sets, nullptr, &cache );
+    }
+    return coCorroboratedTail( ing, g, seed, cochangePartners( ing, ing.files[seed], outCommits, sets, nullptr, &cache, kCoTailSupport ), cache );
+}
+
+// ── THE co-change partners of a SEED SET, merged — one rule for --situ's [3], its MCP facts, and --pack-task's <partners> ──
+// Each seed (seedMask[f] != 0, file-id order, the first probeCap of them) is answered from the SAME mined commit sets
+// (cochangePartners' precomputed overload, A4-P10); a partner outside the mask keeps its BEST seed's degree — and that
+// seed's shared-commit count, so together= and deg= are one pair's numbers — and the rows sort (deg desc, path asc), a
+// total order. Was written out inline twice in this file (writeSituation, computeSituationFacts); --pack-task is the third
+// reader, so it is one function now rather than a third copy.
+struct SeedPartner
+{
+    std::uint32_t fileId   = 0;
+    double        deg      = 0.0;   // the best seed's degree: the fraction of that seed's commits the partner is also in
+    std::uint32_t together = 0;     // commits that seed and the partner share (kCoSupportFloor or more; 2 on a tail row)
+    CoWhy         why      = CoWhy::Support;   // a one-seed list's tail rows say confidence or link (coCorroboratedTail)
+};
+struct SeedPartners
+{
+    std::vector<SeedPartner>                             rows;          // partners NOT in the mask, (deg desc, path asc)
+    std::uint32_t                                        probed = 0;    // seeds probed: fewer than the mask holds ⇒ rows is a FLOOR
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> seedCommits;   // (seed, its own commits in the window), probe order
+    bool                                                 tail = false;  // ONE seed: the corroborated tail applied (floor_tail="corroborated")
+};
+inline SeedPartners mergeSeedPartners( const IngestResult& ing, const std::vector<char>& seedMask,
+                                       const std::vector<std::vector<std::uint32_t>>& sets, std::uint32_t probeCap, CoCouplingCache& coupling,
+                                       const Graph* g )   // the one-seed tail's call-edge link (coCorroboratedTail)
+{
+    SeedPartners                        out;
+    HashMap<std::uint32_t, std::size_t> rowOf;   // partner file → its index in out.rows
+    const std::uint32_t                 F      = std::uint32_t( std::min( seedMask.size(), ing.files.size() ) );
+    const auto                          isSeed = [ & ]( std::uint32_t f ) { return f < seedMask.size() && seedMask[f] != 0; };
+    // ONE seed file in the mask (probed or not) is a one-seed question: its list takes the corroborated tail
+    out.tail = F - std::size_t( std::count( seedMask.begin(), seedMask.begin() + F, char( 0 ) ) ) == 1;
+    for( std::uint32_t f = 0; f < F && out.probed < probeCap; ++f )
+    {
+        if( !isSeed( f ) )
+        {
+            continue;
+        }
+        ++out.probed;
+        std::uint32_t commits = 0;
+        for( const CoPartner& p : coSeedPartners( ing, g, f, commits, sets, coupling, out.tail ) )
+        {
+            if( isSeed( p.fileId ) )
+            {
+                continue;
+            }
+            const auto it = rowOf.find( p.fileId );
+            if( it == rowOf.end() )
+            {
+                rowOf[p.fileId] = out.rows.size();
+                out.rows.push_back( SeedPartner{ p.fileId, p.deg, p.together, p.why } );
+            }
+            else if( p.deg > out.rows[it->second].deg )
+            {
+                out.rows[it->second] = SeedPartner{ p.fileId, p.deg, p.together, p.why };
+            }
+        }
+        out.seedCommits.emplace_back( f, commits );
+    }
+    // every support row above every tail row (only a one-seed list has any), then deg desc, path asc: coCorroboratedTail's order
+    std::sort( out.rows.begin(), out.rows.end(), [ & ]( const SeedPartner& a, const SeedPartner& b )
+               {
+                   const bool ta = a.why != CoWhy::Support, tb = b.why != CoWhy::Support;
+                   return ta != tb ? tb : a.deg != b.deg ? a.deg > b.deg : ing.files[a.fileId] < ing.files[b.fileId];
+               } );
+    return out;
+}
+
 // §B12.1 gave this the "showing N of M <noun>" form so a reader could see the gap without a second sentence;
 // C1 F-10 adds the machine half — pageview.h's shown=/total=/capped= spelled in prose, because --situ has no
 // XML root to carry attributes — and the exact pasteable follow-up. All of it appears ONLY on a cut section:
@@ -390,11 +619,29 @@ inline std::string situShowingNote( std::size_t shown, std::size_t rowTotal, con
 // The three facts --situ's two context sections need about the caller's window, as ONE parameter rather
 // than three: writeSituation already sat at 6 parameters, over the bar, and three more would have been the
 // largest single params regression in the round that is about not letting a listing grow silently.
+// AF5: --situ's text twin of the <unused> rows — a header line, then one line per item; nothing when every item
+// resolved. Called by writeSituation for a single root, and ONCE above the per-root sections under multi-root.
+inline void writeSituUnusedBlock( std::FILE* out, std::span<const UnusedItem> unused )
+{
+    if( unused.empty() )
+    {
+        return;
+    }
+    rw::emitTo( out, "unused: {} listed item(s) not used — this report covers the other items only (not_indexed: a file under the root "
+                     "the index does not hold, --skipped says why; not_found: no indexed path, symbol or file — deleted, renamed or "
+                     "misspelled; near= the closest indexed path)\n", unused.size() );
+    for( const UnusedItem& u : unused )
+    {
+        rw::emitTo( out, "  unused item={} reason={}{}{}\n", u.item.c_str(), u.reason, u.near.empty() ? "" : " near=", u.near.c_str() );
+    }
+}
+
 struct SituPageArgs
 {
     int              limit    = 0;    // 0 = the verb's own default row caps (8 and 8)
     int              offset   = 0;
     std::string_view selector;        // the caller's own --situ spelling, echoed back in `next:`
+    std::span<const UnusedItem> unused;   // AF5: --situ=FILES items that resolved to nothing — named, never dropped
 };
 
 // The exact `--situ … --limit=N` that cuts nothing, built from the selector the caller was actually given so
@@ -737,6 +984,7 @@ struct SymbolChangeSet
     std::size_t         hunksUnlocated    = 0;   // of those, the ones that forced a file back to file-granular
     std::size_t         filesNarrowed     = 0;   // changed files seeded from their located symbols only
     std::size_t         filesFileGranular = 0;   // changed files kept whole (fallback / no evidence)
+    std::vector<std::uint32_t> wholeFiles;       // SITU-NAME: the fileIds behind filesFileGranular, ascending — --situ's changed: rows
     bool                evidence          = false;   // the whole-tree hunk spawn succeeded
 };
 
@@ -882,6 +1130,7 @@ inline SymbolChangeSet computeSymbolChangeSet( const std::string& root, const In
                 out.symMask[i] = 1;
             }
             ++out.filesFileGranular;
+            out.wholeFiles.push_back( f );
         }
     }
 
@@ -954,10 +1203,233 @@ inline void writeSituSiblingRows( std::FILE* out, const SituSiblings& sibs, Path
     }
 }
 
+// SITU-NAME-CHANGED (VERB-AUDIT-2 gap 2, 11-27): the report named only the change's DEPENDENTS — "2 changed file(s)",
+// then a changed_symbols= count — so "what did I change" cost an agent `git diff --stat` plus a grep for the
+// functions, 4 of 4 audit repos. The changed: rows answer it first: one row per seed symbol (path:first-last
+// name) with its direct-caller files outside the diff, one row per file kept whole (file-granular), every cut
+// named with the call that lifts it (lesson 1: a short shape names what it leaves out).
+inline constexpr std::size_t kSituChangedRowsShown   = 8;   // changed: rows; a raisable DEFAULT (--limit=N)
+inline constexpr std::size_t kSituChangedCallerFiles = 3;   // direct-caller files named per seed row
+
+// One seed's direct-caller files outside the diff, most caller symbols first, then path.
+inline std::vector<std::pair<std::uint32_t, std::uint32_t>> situDirectCallerFiles( const IngestResult& ing, const Graph& g, NodeId seed,
+                                                                                   const std::vector<char>& changedFile )
+{
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> files;   // (fileId, caller symbols)
+    const auto* ro = g.inEdges.rowOffsets();
+    const auto* ci = g.inEdges.colIndices();
+    if( seed >= g.inEdges.rows() )
+    {
+        return files;
+    }
+    for( std::uint32_t k = ro[seed]; k < ro[seed + 1]; ++k )
+    {
+        const NodeId c = ci[k];
+        if( c >= ing.symbols.size() || c == seed )
+        {
+            continue;
+        }
+        const std::uint32_t f = ing.symbols[c].fileId;
+        if( f < changedFile.size() && changedFile[f] )
+        {
+            continue;
+        }
+        const auto it = std::find_if( files.begin(), files.end(), [ f ]( const auto& e ) { return e.first == f; } );
+        if( it == files.end() )
+        {
+            files.emplace_back( f, 1 );
+        }
+        else
+        {
+            ++it->second;
+        }
+    }
+    std::sort( files.begin(), files.end(), [ & ]( const auto& a, const auto& b )
+               { return a.second != b.second ? a.second > b.second : ing.files[a.first] < ing.files[b.first]; } );
+    return files;
+}
+
+// "It worked yesterday": the edit that broke it may already be COMMITTED, and a diff vs HEAD never sees it. The
+// last commit, first-parent, paths relative to the root — named on one line, never walked (the [1]-[3] sections
+// stay the working-tree answer). A parentless HEAD (a root commit, a shallow clone's boundary) has no "last change"
+// to name, so the line is omitted rather than listing the whole tree as changed.
+inline constexpr std::size_t kSituLastCommitFilesShown   = 3;    // last commit: files named before "+K"
+inline constexpr std::size_t kSituLastCommitSubjectBytes = 60;   // last commit: subject bytes before "…"
+
+struct SituLastCommit
+{
+    std::string              sha7;
+    std::string              subject;
+    std::vector<std::string> paths;
+    bool                     ok = false;
+};
+
+inline SituLastCommit situLastCommit( const std::string& root )
+{
+    SituLastCommit  out;
+    const auto      r = gitCommandLines( gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
+                                         + " log -1 -m --first-parent --relative --no-ext-diff --no-textconv --no-color --format=%h%x09%P%x09%s --name-only HEAD 2>/dev/null" );
+    if( !r.isStarted || r.status != 0 || r.abandoned || r.lines.empty() )
+    {
+        return out;
+    }
+    const std::string& head = r.lines.front();
+    const std::size_t  t1   = head.find( '\t' );
+    const std::size_t  t2   = t1 == std::string::npos ? std::string::npos : head.find( '\t', t1 + 1 );
+    if( t2 == std::string::npos || t2 == t1 + 1 )   // no parents: nothing to diff against
+    {
+        return out;
+    }
+    out.sha7    = head.substr( 0, t1 );
+    out.subject = head.substr( t2 + 1 );
+    if( out.subject.size() > kSituLastCommitSubjectBytes )
+    {
+        std::size_t cut = kSituLastCommitSubjectBytes;
+        while( cut > 0 && ( static_cast<unsigned char>( out.subject[cut] ) & 0xC0 ) == 0x80 )
+        {
+            --cut;   // never split a UTF-8 sequence
+        }
+        out.subject = out.subject.substr( 0, cut ) + "…";
+    }
+    for( std::size_t i = 1; i < r.lines.size(); ++i )
+    {
+        out.paths.push_back( r.lines[i] );
+    }
+    out.ok = true;
+    return out;
+}
+
+inline void writeSituLastCommitLine( std::FILE* out, const std::string& root )
+{
+    const SituLastCommit lc = situLastCommit( root );
+    if( !lc.ok )
+    {
+        return;
+    }
+    std::string files;
+    for( std::size_t i = 0; i < lc.paths.size() && i < kSituLastCommitFilesShown; ++i )
+    {
+        files += ( i ? ", " : ": " ) + lc.paths[i];
+    }
+    if( lc.paths.size() > kSituLastCommitFilesShown )
+    {
+        files += " +" + std::to_string( lc.paths.size() - kSituLastCommitFilesShown );   // the cut, named as a count; --pr-context=HEAD~1 lists them all
+    }
+    rw::emitTo( out, "  last commit: {} \"{}\" — {} file(s){}; committed, so outside this diff (both: --pr-context=HEAD~1)\n",
+                lc.sha7, lc.subject, lc.paths.size(), files );
+}
+
+// One changed: row — a seed symbol, or a whole file (sym = kNoNode) when its hunks could not be located.
+struct SituChangedRow
+{
+    std::uint32_t fileId;
+    NodeId        sym;
+};
+
+// The rows in path order, then line within a file; whole-file rows first in their file (they have no line).
+inline std::vector<SituChangedRow> situChangedRows( const IngestResult& ing, const SymbolChangeSet& scs )
+{
+    std::vector<char>           whole( ing.files.size(), 0 );
+    std::vector<SituChangedRow> rows;
+    for( const std::uint32_t f : scs.wholeFiles )
+    {
+        whole[f] = 1;
+        rows.push_back( SituChangedRow{ f, kNoNode } );
+    }
+    for( const NodeId n : scs.changedSyms )
+    {
+        if( !whole[ ing.symbols[n].fileId ] )
+        {
+            rows.push_back( SituChangedRow{ ing.symbols[n].fileId, n } );
+        }
+    }
+    const auto lineOf = [ & ]( const SituChangedRow& r ) { return r.sym == kNoNode ? 0u : ing.symbols[r.sym].line; };
+    std::sort( rows.begin(), rows.end(), [ & ]( const SituChangedRow& a, const SituChangedRow& b )
+               {
+                   if( a.fileId != b.fileId )
+                   {
+                       return ing.files[a.fileId] < ing.files[b.fileId];
+                   }
+                   return lineOf( a ) != lineOf( b ) ? lineOf( a ) < lineOf( b ) : a.sym < b.sym;
+               } );
+    return rows;
+}
+
+// What the changed: rows read besides the change set itself.
+struct SituChangeContext
+{
+    const IngestResult&      ing;
+    const Graph&             g;
+    const std::vector<char>& changedFile;
+};
+
+// `path:first-last name ← caller files` for a seed; the caller list names its cut and the call that lifts it.
+template <typename PathRelFn>
+inline std::string situSeedRowText( const SituChangeContext& cx, NodeId seed, PathRelFn pathRel )
+{
+    const Symbol&       s    = cx.ing.symbols[seed];
+    const std::uint32_t last = s.loc > 1 ? s.line + s.loc - 1 : s.line;
+    std::string         text = std::string( pathRel( s.fileId ) ) + ":" + std::to_string( s.line ) + "-" + std::to_string( last ) + " "
+                             + ( s.scope.empty() || s.scope == s.name ? s.name : s.scope + "." + s.name );
+    const auto          callers = situDirectCallerFiles( cx.ing, cx.g, seed, cx.changedFile );
+    for( std::size_t c = 0; c < callers.size() && c < kSituChangedCallerFiles; ++c )
+    {
+        text += c == 0 ? " ← " : ", ";
+        text += pathRel( callers[c].first );
+    }
+    if( callers.size() > kSituChangedCallerFiles )
+    {
+        text += " +" + std::to_string( callers.size() - kSituChangedCallerFiles ) + " (--callers=" + s.name + ")";
+    }
+    return text;
+}
+
+template <typename PathRelFn>
+inline void writeSituChangedRows( std::FILE* out, const SituChangeContext& cx, const SymbolChangeSet& scs, PathRelFn pathRel,
+                                  const SituPageArgs& page )
+{
+    const std::vector<SituChangedRow> rows = situChangedRows( cx.ing, scs );
+    std::size_t                       nFiles = 0;
+    for( std::size_t i = 0; i < rows.size(); ++i )
+    {
+        nFiles += ( i == 0 || rows[i].fileId != rows[i - 1].fileId ) ? 1 : 0;
+    }
+    const std::string wholeNote = scs.wholeFiles.empty() ? std::string() : ", " + std::to_string( scs.wholeFiles.size() ) + " kept whole";
+    rw::emitTo( out, "  changed: {} file(s), {} symbol(s){} — what the diff touched; \"← f\" = direct-caller files outside the diff\n",
+                nFiles, rows.size() - scs.wholeFiles.size(), wholeNote );
+    std::vector<std::uint32_t> seedsInFile( cx.ing.files.size(), 0 );   // a whole-file row prints its own seed count
+    for( const NodeId n : scs.changedSyms )
+    {
+        ++seedsInFile[ cx.ing.symbols[n].fileId ];
+    }
+    const std::size_t shown = std::min( rows.size(), std::size_t( effectiveRowCap( page.limit, int( kSituChangedRowsShown ) ) ) );
+    for( std::size_t i = 0; i < shown; ++i )
+    {
+        if( rows[i].sym == kNoNode )
+        {
+            rw::emitTo( out, "        {} (whole file: {} symbols)\n", pathRel( rows[i].fileId ), seedsInFile[ rows[i].fileId ] );
+            continue;
+        }
+        rw::emitTo( out, "        {}\n", situSeedRowText( cx, rows[i].sym, pathRel ) );
+    }
+    if( rows.size() > shown )
+    {
+        rw::emitTo( out, "        +{} more: {}\n", rows.size() - shown, situNextInvocation( page.selector, rows.size() ) );
+    }
+}
+
 // F2: the two causes the old "(none, or no git history)" conflated, told apart by the only fact that
 // separates them — how many commits the window actually contained.
-inline void writeSituEmptyCochangeLine( std::FILE* out, std::size_t coCommits )
+// `bulkSkipped`: the window's commits the 30-file cut left out. A window whose every commit was bulk mined 0 sets, and that zero is
+// the cut's, not missing history, so the line says which.
+inline void writeSituEmptyCochangeLine( std::FILE* out, std::size_t coCommits, std::uint32_t bulkSkipped = 0 )
 {
+    if( coCommits == 0 && bulkSkipped > 0 )
+    {
+        rw::emitTo( out, "        (the window above held {} commits, every one over 30 indexed files and left out as bulk — this zero is NOT a "
+                         "measurement of coupling)\n", bulkSkipped );
+        return;
+    }
     if( coCommits == 0 )
     {
         rw::emitRaw( out, "        (the window above mined 0 commits — no git history reached it, so this zero is NOT a measurement of coupling)\n" );
@@ -1002,7 +1474,8 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
     // actually touched when hunk evidence locates them, else — per file, conservatively — every symbol of the
     // file, which is exactly the pre-narrowing set. ONE implementation, shared with computeSituationFacts,
     // so this report and its MCP twin cannot disagree about what "the change" is.
-    const SymbolChangeSet         scs         = computeSymbolChangeSet( root, ing, changedFile, onlyRoot, page.selector.empty() );   // a named --situ=FILES list is never narrowed
+    const bool                    situDiffForm = page.selector.empty();   // the git-diff form (bare --situ), not a named --situ=FILES list
+    const SymbolChangeSet         scs         = computeSymbolChangeSet( root, ing, changedFile, onlyRoot, situDiffForm );   // a named --situ=FILES list is never narrowed
     const std::vector<NodeId>&    changedSyms = scs.changedSyms;
 
     rw::emitTo( out, "ripwire situational-awareness — {} changed file(s), {} symbols in them\n", nChanged, scs.fileSymbols );
@@ -1019,6 +1492,9 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
     {
         rw::emitTo( out, "at: {}\n", situAtStamp.c_str() );
     }
+    // AF5: the --situ=FILES items this report could not use, before anything that answers for the rest — and
+    // before the early return below, so a report with nothing to analyze still names what it was not given.
+    writeSituUnusedBlock( out, page.unused );
     if( changedSyms.empty() )
     {
         // §L10b LOW tail: this one line used to fire for two DIFFERENT reasons under the same wording —
@@ -1029,12 +1505,24 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
         if( nChanged == 0 )
         {
             rw::emitRaw( out, "  (0 changed files — working tree is clean, nothing to analyze)\n" );
+            if( situDiffForm )
+            {
+                writeSituLastCommitLine( out, root );   // SITU-NAME: a clean tree's last change is the commit
+            }
         }
         else
         {
             rw::emitTo( out, "  (no indexed symbols in the {} changed file(s) — nothing to analyze)\n", nChanged );
         }
         return;
+    }
+
+    // SITU-NAME: what changed, before what depends on it — on the git-diff form only: an explicit --situ=FILES list
+    // already names its files (the caller typed them) and is never narrowed, so the rows would only restate it.
+    if( situDiffForm )
+    {
+        writeSituChangedRows( out, SituChangeContext{ ing, g, changedFile }, scs, situPathRel, page );
+        writeSituLastCommitLine( out, root );
     }
 
     // THE GRANULARITY DISCLOSURE — the honesty half of the narrowing above: a narrower answer must say what
@@ -1150,17 +1638,22 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
         "\"(n): a, b\" = n runner-less files sharing that evidence; ";
     static constexpr std::string_view kSituRunRootRel  = "a (run: …) is relative to root:\n";
     static constexpr std::string_view kSituRunAbsolute = "a (run: …) is absolute: this report spans several roots, so there is no one root to be relative to:\n";
+    // PATH-FOLD (testmap.h): the rows are rendered BEFORE the heading, because the heading owes its reader the fold's
+    // rule exactly when a line carries "(n folded):" — and says nothing about it otherwise, so an unfolded section is
+    // byte-identical to what it was.
+    static constexpr std::string_view kSituRowsFolded = "\"(n folded): d/{a,s/{b,c}}.py\" = d/a.py, d/s/b.py, d/s/c.py (braces nest; expand in order); ";
+    const TestRunnerIndex     situRunners( ing, root );
+    const rw::JoinedTestRows  situRows = testRowsList( situRunners, evidenceRowsOut( testRows, EvDialect::Text, situPathRel ),
+                                                       TestRowShape{ RowDialect::Text, {}, "        ", /*fold=*/true }, []( std::string_view s ) { return std::string( s ); } );
     const std::string situRowsHeading =
         tests.empty() ? std::string( ": (none transitively reach these files)\n" )
-                      : std::string( kSituRowsOrder )
+                      : std::string( kSituRowsOrder ) + std::string( situRows.folded ? kSituRowsFolded : std::string_view() )
                             + std::string( rw::runsAreRootRelative( ing, root ) ? kSituRunRootRel : kSituRunAbsolute );
     rw::emitTo( out, "  [2] tests to run ({}){}", tests.size(), situRowsHeading.c_str() );
     // §P11.4: this section says "tests to run" and named files that are not commands. The runner is appended
     // where one is DERIVABLE and omitted where it is not — see testmap.h; a guessed command is worse than none.
     // E1: runner-less rows with equal evidence are ONE `[hops=N] (n): a, b` line — testmap.h's seam, the multiset unchanged
-    const TestRunnerIndex situRunners( ing, root );
-    rw::emitRaw( out, testRowsJoined( situRunners, evidenceRowsOut( testRows, EvDialect::Text, situPathRel ), TestRowShape{ RowDialect::Text, {}, "        " },
-                                      []( std::string_view s ) { return std::string( s ); } ).c_str() );
+    rw::emitRaw( out, situRows.text.c_str() );
     // §B7.3: this section inherits --affected's blind spot without --affected's disclosure — a shell harness
     // runs the compiled BINARY as a subprocess, which is not a call edge, so no test/*.sh gate can EVER be
     // named above, however much of the change it exercises. Same number, same counter as --affected's
@@ -1173,41 +1666,19 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
     // (3) co-change partners NOT in the diff — "you usually edit these together; did you forget?"
     // A4-P10: mine the commit file-sets ONCE (not one `git log` popen per probed file) and answer every probe
     // from the shared sets — identical result (mining is deterministic for a fixed HEAD), no subprocess storm.
-    const auto                     coSets     = gitCommitFileSets( root, ing, "18 months ago", 30, nullptr, onlyRoot );
+    CommitWindowCensus             coCensus;   // SITU-BULK: a commit over 30 indexed files is dropped, and the drop is disclosed below
+    const auto                     coSets     = gitCommitFileSets( root, ing, "18 months ago", 30, nullptr, onlyRoot, &coCensus );
     CoCouplingCache                coCoupling( ing );   // prcontext-hoist: one include-coupling build for every probe
     const std::string              coWindow   = defaultWindowLabel( root, "18mo" );   // F2: see SituationFacts::coWindow
     const std::size_t              coCommits  = coSets.size();
-    HashMap<std::uint32_t, double> partnerDeg;
-    std::uint32_t                  probed = 0;
     std::size_t                    changedCount = 0;   // cut-fix E: the probe's denominator
     for( std::uint32_t f = 0; f < F; ++f )
     {
         changedCount += changedFile[f] ? 1u : 0u;
     }
-    for( std::uint32_t f = 0; f < F && probed < kSituCochangeProbeFiles; ++f )
-    {
-        if( !changedFile[f] )
-        {
-            continue;
-        }
-        ++probed;
-        std::uint32_t                commits = 0;
-        const std::vector<CoPartner> ps      = cochangePartners( ing, ing.files[f], commits, coSets, nullptr, &coCoupling );
-        for( const CoPartner& p : ps )
-        {
-            if( !changedFile[p.fileId] )
-            {
-                double& d = partnerDeg[p.fileId];
-                if( p.deg > d )
-                {
-                    d = p.deg;
-                }
-            }
-        }
-    }
-    std::vector<std::pair<std::uint32_t, double>> partners( partnerDeg.begin(), partnerDeg.end() );
-    std::sort( partners.begin(), partners.end(), [ & ]( const auto& a, const auto& b )
-               { return a.second != b.second ? a.second > b.second : ing.files[a.first] < ing.files[b.first]; } );
+    const SeedPartners  merged = mergeSeedPartners( ing, changedFile, coSets, kSituCochangeProbeFiles, coCoupling, &g );
+    const std::uint32_t probed = merged.probed;
+    const std::vector<SeedPartner>& partners = merged.rows;   // each row prints its own together=: a percentage alone hides the count
     // §H6 (W3FIX): same undisclosed cap as [2] — 18 partners, 8 rows on this repo's own src/graph.h probe.
     // F2: window=/commits= ride on the header, so the count below is readable as a measurement — or as the
     // absence of one. --cochange, the component this composes, already emits both.
@@ -1221,18 +1692,24 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
         : std::string();
     // 0.6.7 shallow tail: the window was mined from THIS root's fetched history; on a depth-limited clone the line carries the
     // shallow="1" the cochange verb's root carries (the at: line's +shallow suffix names the state, this names the measurement).
-    rw::emitTo( out, "  [3] co-change — usually edited with these but NOT in your diff ({}) window=\"{}\" commits=\"{}\"{}{}{}:\n",
-                  partners.size(), coWindow.c_str(), coCommits, gitstamp::shallowAttr( gitstamp::isShallow( root ) ), probeCut.c_str(),
+    // floor=: the shared commits a partner needed (gitmine.h kCoSupportFloor) — the reason a 2-commit partner is not here
+    // floor_tail="corroborated": a one-seed list also takes corroborated 2-commit partners below the floor (each row's why=)
+    // SITU-BULK: commits= counts the kept sets; bulk_skipped= the commits the 30-file cut left out (present only when some were).
+    const std::string bulkCut = coCensus.bulkDropped > 0 ? " bulk_skipped=\"" + std::to_string( coCensus.bulkDropped ) + "\"" : std::string();
+    rw::emitTo( out, "  [3] co-change — usually edited with these but NOT in your diff ({}) window=\"{}\" commits=\"{}\" floor=\"{}\"{}{}{}{}{}:\n",
+                  partners.size(), coWindow.c_str(), coCommits, kCoSupportFloor, merged.tail ? " floor_tail=\"corroborated\"" : "", bulkCut.c_str(),
+                  gitstamp::shallowAttr( gitstamp::isShallow( root ) ), probeCut.c_str(),
                   situShowingNote( partnerShown, partners.size(), "files",
                                    situNextInvocation( page.selector, partners.size() ) ).c_str() );
     if( partners.empty() )
     {
-        writeSituEmptyCochangeLine( out, coCommits );
+        writeSituEmptyCochangeLine( out, coCommits, coCensus.bulkDropped );
     }
     for( std::size_t i = partnerPage.begin; i < partnerPage.end; ++i )
     {
-        const std::string_view rp = situPathRel( partners[i].first );
-        rw::emitTo( out, "        {}  (co-edited in {:.0f}% of commits)\n", std::string_view( rp.data(), rp.size() ), partners[i].second * 100.0 );
+        const std::string_view rp = situPathRel( partners[i].fileId );
+        rw::emitTo( out, "        {}  (co-edited in {:.0f}% of commits, together={}{}{})\n", std::string_view( rp.data(), rp.size() ), partners[i].deg * 100.0,
+                      partners[i].together, merged.tail ? ", why=" : "", merged.tail ? coWhyName( partners[i].why ) : std::string_view() );
     }
     // P3 (L7): the one follow-up — the gate that turns [2] into an exit code (4 while tests or the untested blast
     // radius are non-empty), on the same tree.
@@ -1256,6 +1733,9 @@ struct SituationFacts
     std::vector<TestRow>                          testRows;       // H2H-Graft F1: the tests to run, EVIDENCE order, with why
     std::vector<std::uint32_t>                    tests;          // the same rows as file ids, same order (pre-F1 consumers)
     std::vector<std::pair<std::uint32_t, double>> forgotten;     // (file, co-change degree) usually edited together but NOT in the diff (deg desc, path asc)
+    std::vector<std::uint32_t>                    forgottenTogether;   // PARALLEL to forgotten (SoA): the shared-commit count behind each degree
+    std::vector<CoWhy>                            forgottenWhy;        // PARALLEL to forgotten: why each is listed (meaningful when coTail)
+    bool                                          coTail = false;      // one seed: the corroborated tail applied (cochange_floor_tail)
     // F2 (round C): the WINDOW `forgotten` was mined in, and how many commits it actually saw. `forgotten`
     // is a COMPOSED number — --cochange, the component verb, refuses loudly (`commits="0" window="18mo@HEAD"`,
     // exit 1) on a tree whose window is empty, while every composing surface rendered a bare `(0)` and, in the
@@ -1268,6 +1748,7 @@ struct SituationFacts
     std::string                                   coWindow;      // the window label its co-change was mined in ("18mo@HEAD"), empty only if never mined
     std::size_t                                   coCommits = 0; // commits that window actually contained — 0 ⇒ the zero above is not a measurement
     bool                                          shallow = false; // 0.6.7: the root is a depth-limited clone — coCommits and hotspots' churn count only the fetched commits
+    std::uint32_t                                 coBulkSkipped = 0; // SITU-BULK: the window's commits over 30 indexed files, left out of coCommits and every partner
     std::vector<std::pair<std::uint32_t, std::uint64_t>> hotspots; // (changed file, cx×churn score) for high-risk changed files (score desc, path asc)
     std::vector<std::string>                      modulesTouched; // distinct TOP-LEVEL directory of each changed file (sorted)
     // THE SYMBOL-GRANULAR CHANGE SET's own facts (situ.h computeSymbolChangeSet) — carried on the FACTS, not
@@ -1362,44 +1843,33 @@ inline SituationFacts computeSituationFacts( const std::string& root, const Inge
     //     changed file once (capped), deterministically.
     // A4-P10: mine the commit file-sets ONCE and answer every probe from the shared sets (was one `git log`
     // popen per probed file — up to 40 — the O(files)-subprocess storm). Deterministic for a fixed HEAD.
-    const auto                     coSets = gitCommitFileSets( root, ing, "18 months ago", 30 );
+    CommitWindowCensus             coCensus;   // SITU-BULK: the 30-file cut's drops travel with the window (coBulkSkipped)
+    const auto                     coSets = gitCommitFileSets( root, ing, "18 months ago", 30, nullptr, UINT32_MAX, &coCensus );
     CoCouplingCache                coCoupling( ing );   // prcontext-hoist: one include-coupling build for every probe
     facts.declDef  = declDefPartners( ing, changedFile );  // F3: same relationship, same rule, one implementation
     facts.siblings = lexicalSiblings( ing, changedFile );   // L-D: the same list the CLI report's [1] prints
     facts.coWindow = defaultWindowLabel( root, "18mo" );   // F2: the composed zero's window travels WITH the zero
     facts.coCommits = coSets.size();
+    facts.coBulkSkipped = coCensus.bulkDropped;
     facts.shallow   = gitstamp::isShallow( root );         // 0.6.7: ...and so does its qualification (the one probe)
-    HashMap<std::uint32_t, double> partnerDeg;
-    std::uint32_t                  probed = 0;
-    for( std::uint32_t f = 0; f < F && probed < 40; ++f )
+    const SeedPartners merged = mergeSeedPartners( ing, changedFile, coSets, /*probeCap=*/40, coCoupling, &g );
+    for( const auto& [ f, commits ] : merged.seedCommits )
     {
-        if( !changedFile[f] )
-        {
-            continue;
-        }
-        ++probed;
-        std::uint32_t                commits = 0;
-        const std::vector<CoPartner> ps      = cochangePartners( ing, ing.files[f], commits, coSets, nullptr, &coCoupling );
-        for( const CoPartner& p : ps )
-        {
-            if( !changedFile[p.fileId] )
-            {
-                double& d = partnerDeg[p.fileId];
-                if( p.deg > d )
-                {
-                    d = p.deg;
-                }
-            }
-        }
         const std::uint64_t score = ccxSum[f] * std::uint64_t( commits );      // hotspot = complexity × churn
         if( score > 0 )
         {
             facts.hotspots.push_back( { f, score } );
         }
     }
-    facts.forgotten.assign( partnerDeg.begin(), partnerDeg.end() );
-    std::sort( facts.forgotten.begin(), facts.forgotten.end(), [ & ]( const auto& a, const auto& b )
-               { return a.second != b.second ? a.second > b.second : ing.files[a.first] < ing.files[b.first]; } );
+    facts.forgotten.reserve( merged.rows.size() );
+    facts.forgottenTogether.reserve( merged.rows.size() );
+    for( const SeedPartner& p : merged.rows )
+    {
+        facts.forgotten.emplace_back( p.fileId, p.deg );
+        facts.forgottenTogether.push_back( p.together );
+        facts.forgottenWhy.push_back( p.why );
+    }
+    facts.coTail = merged.tail;
     std::sort( facts.hotspots.begin(), facts.hotspots.end(), [ & ]( const auto& a, const auto& b )
                { return a.second != b.second ? a.second > b.second : ing.files[a.first] < ing.files[b.first]; } );
 
@@ -1466,16 +1936,33 @@ struct TestGateResult
     // per-symbol claims), whose reports therefore carry none of it — a lane's claim set is not a git diff.
     SymbolChangeSet            changeSet;
     bool                       hasObligations  = false; // !tests.empty() || !untested.empty()
+    // AF5 (owner ruling 2026-11-21, "answer, never pass"): --test-gate=FILES items that resolved to no indexed
+    // file. Set by the CLI arm after the gate is computed; never part of hasObligations (exit 4 keeps its one
+    // meaning) — the arm exits 6 (partial, never 0) when it is non-empty and nothing gates.
+    std::vector<UnusedItem>    unused;
 };
+
+// --test-gate's exit code. AF5 (owner ruling 2026-11-21, "answer, never pass"): a list with an unusable item
+// answers for the rest but NEVER exits 0 — the gate did not see the whole change. Exit 4 keeps its one meaning
+// (an obligation gates; the report names the unused items beside it); otherwise 6, the --quality-delta code for
+// a partial verdict ("partial, never 0"), so a script never reads a partial gate as green.
+inline int testGateExitCode( const TestGateResult& r ) noexcept
+{
+    if( r.hasObligations )
+    {
+        return 4;
+    }
+    return r.unused.empty() ? 0 : 6;
+}
 
 // The lane-independent half of computeTestGate: what the test files transitively call. A pure function of
 // (ing, g), so a caller running the gate N times over N different change sets (--plan-lanes, N up to 16 on
 // this repo's 5763 symbols) computes it ONCE and hands it in, instead of paying N redundant full forward
 // traversals. Every pre-existing call site keeps its own inline computation via the default argument below,
 // so their bytes are unchanged.
-// A6: the seed-collection loop now lives in graph.h::seedForwardReachIf, shared with
-// testSymbolForwardReach's isTestSymbol seeding — same traversal shape, deliberately different predicate
-// (see that function's banner for why isTestPath, not isTestSymbol, is the right one here).
+// A6: the seed-collection loop lives in graph.h::seedForwardReachIf. testSymbolForwardReach seeds by isTestSymbol
+// instead — same traversal shape, deliberately different predicate (see that function's banner for why isTestPath,
+// not isTestSymbol, is the right one here).
 inline std::vector<char> testSeedForwardReach( const IngestResult& ing, const Graph& g )
 {
     return seedForwardReachIf( ing, g, [ & ]( NodeId i ) { return isTestPath( rootRelPath( ing, ing.symbols[i].fileId ) ); } );
@@ -1772,6 +2259,10 @@ inline constexpr const char* kTestGateLegend =
 // so a loop can continue — landed in the unconditional half above and re-inflated the zero-row case
 // (test/donelegendcheck.sh tg_empty, 1111 → 1428 B with the gauge sentence). It is a rule about the <u>
 // rows and belongs here, where the row contract already names the window; the empty-diff case pays nothing.
+// AF5 (owner ruling 2026-11-21): defined exactly when the root carries unused= (testmap.h kUnusedReasonsLegend follows it).
+inline constexpr std::string_view kTestGateUnusedLegend =
+    "unused=N: listed items this gate could not use, each an <unused item= reason=> row in list order; every count answers for the "
+    "other items only, and the exit is never 0 while N>0: 4 when an obligation gates, else 6 (partial). ";
 inline constexpr const char* kTestGateRowLegend =
     "The <t> rows are the COMPLETE obligation, never windowed, so they REPEAT VERBATIM on every page "
     "(concatenate from one page only); offset=/limit= window the <u> rows alone, default 25 (raise with "
@@ -1852,20 +2343,25 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
     // on here. (It remains a legitimate CALLER row elsewhere — --callers/--impact/--for still carry
     // rw::modScopeLegend for their own t="modscope" rows; this document has none of those, only <u> rows.)
     const std::string tgRunFirst = runFirstField( r.testRows, testRows, /*json=*/false );   // hono-20/textual-20: the run-first head
-    rw::emitTo( out, "<!-- {}{}{}{}{}{}{}{}-->{}", kTestGateLegend,
+    // §P11.4: this gate EXITS 4 on the obligation, so its rows carry the command that discharges it — where
+    // one is derivable. Absent run= = not derivable (testmap.h states why a fallback would be a lie).
+    // PATH-FOLD: rendered before the legend, which splices the fold's sentence exactly when a row carries pf=.
+    const TestRunnerIndex gateRunners( ing, root );
+    const JoinedTestRows  tgRows = testRowsList( gateRunners, evidenceRowsOut( r.testRows, EvDialect::Xml, tgPathRel ), TestRowShape{ RowDialect::Xml, "t", {}, /*fold=*/true }, ex );
+    const std::string tgUnused = unusedItemRowsXml( r.unused, ex );   // AF5: empty when every listed item resolved
+    rw::emitTo( out, "<!-- {}{}{}{}{}{}{}{}{}-->{}", kTestGateLegend,
                   tgHasRows ? kTestGateRowLegend : "", std::string_view( kTestRowEvidenceLegend.data(), tgHasRows ? int( kTestRowEvidenceLegend.size() ) : 0 ),
                   runFirstLegend( !tgRunFirst.empty() ),   // exactly when the root carries run_first=
-                  runHintClauseIfRows( testRows, runsAreRootRelative( ing, root ) ),   // the ONE gate: this clause is about <t> rows, so an untested-only report pays nothing
+                  ( runHintClauseIfRows( testRows, runsAreRootRelative( ing, root ) )   // the ONE gate: this clause is about <t> rows, so an untested-only report pays nothing
+                    + std::string( tgRows.folded ? rw::kPathFoldLegendClause : std::string_view() ) ),
                   untestedModscopeLegend( r.untestedModscope > 0 ),   // F3: the full clause at N>0, a one-line definition at 0
                   testGateHunkShaped( r ) ? kTestGateGranularityLegend : "",   // the change-set narrowing, defined exactly when its attributes ride
                   ( std::string( rw::graphUnindexedLegend( rw::graphGaugeClauses( g ) ) )   // #66: exactly when the root carries the attribute
                     + ( r.declinedCalls > 0 ? rw::kDeclinedCallsTestGateLegend : "" )                               // exactly when it carries declined_calls=
                     + rw::declinedCallsGateLegend( r.declinedCalls > 0 && g.gateDeclinedCalls > 0 ) ).c_str(),   // the short form above makes no
                     // claim the standard-member gate's declines would contradict, so its clause stays off this budgeted legend
+                  tgUnused.empty() ? std::string() : ( std::string( kTestGateUnusedLegend ) + std::string( kUnusedReasonsLegend ) ),
                   rw::rootRelPathsLegend( !tgRootAttr.empty() ) );
-    // §P11.4: this gate EXITS 4 on the obligation, so its rows carry the command that discharges it — where
-    // one is derivable. Absent run= = not derivable (testmap.h states why a fallback would be a lie).
-    const TestRunnerIndex gateRunners( ing, root );
     // shown_tests= / tests_capped= are DERIVED from the rows this document actually emits, not asserted.
     // tests_capped= was the string literal "0" — a disclosure that could never become "1", so if a <t> row
     // cap were ever added the attribute would keep saying nothing was cut while something was. It is kept
@@ -1876,7 +2372,7 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
     rw::emitTo( out, "<test-gate changed=\"{}\" impacted=\"{}\" tests=\"{}\" untested=\"{}\" untested_modscope=\"{}\""
                        " shown_tests=\"{}\" tests_capped=\"{}\" shown_untested=\"{}\" untested_capped=\"{}\""
                        " script_gates_unmodelled=\"{}\" script_gates_registered=\"{}\" script_gates_mapped=\"{}\""
-                       " script_gates_unresolved_dynamic=\"{}\" ccx_bar=\"{}\"{}{}{}{}{}{}{}{}>",
+                       " script_gates_unresolved_dynamic=\"{}\" ccx_bar=\"{}\"{}{}{}{}{}{}{}{}{}>",
                   r.changedFiles, r.impactedSymbols, testRows, r.untested.size(), r.untestedModscope,
                   shownTests, shownTests < testRows ? 1 : 0, shownRows, shownRows < r.untested.size() ? 1 : 0,
                   scriptGatesUnmodelledCount( ing ),
@@ -1886,9 +2382,10 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
                   pagingDisclosure( uab, sizeof( uab ), r.untested.size(), uw.end, pageLimit, pageOffset ),
                   gitstamp::atAttr( root ).c_str(), tgRootAttr.c_str(),
                   declinedCallsAttrXml( r.declinedCalls ).c_str(),   // callers the radius could not walk; absent at zero
+                  r.unused.empty() ? std::string() : std::format( " unused=\"{}\"", r.unused.size() ),   // AF5: absent at zero
                   testGateGranularityAttrXml( r ).c_str(),   // the symbol-granular change set; absent without hunk evidence
                   nextAttrXml( testGateNextInvocation( ing, r, gateRunners ) ).c_str()  );   // P3 (L7)
-    rw::emitRaw( out, testRowsJoined( gateRunners, evidenceRowsOut( r.testRows, EvDialect::Xml, tgPathRel ), TestRowShape{ RowDialect::Xml, "t" }, ex ).c_str() );   // E1: <g> where no runner is derivable
+    rw::emitRaw( out, tgRows.text.c_str() );   // E1: <g> where no runner is derivable; PATH-FOLD: pf= where the listing folds
     for( const ShellGateObligation& gate : r.shellGates.obligations )
     {
         rw::emitTo( out, "<t p=\"{}\" evidence=\"{}\" run=\"{}\"/>", ex( tgPathRel( gate.fileId ) ).c_str(), gate.evidence,
@@ -1902,6 +2399,7 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
         // <u sym= p= l= ccx=>, has carried the line since it was written. Same attribute, same position.
         rw::emitTo( out, "<u sym=\"{}\" p=\"{}\" l=\"{}\" ccx=\"{}\"/>", ex( s.name ).c_str(), ex( tgPathRel( s.fileId ) ).c_str(), s.line, s.ccx );
     } );
+    rw::emitRaw( out, tgUnused.c_str() );   // AF5: the listed items this gate could not use, list order
     rw::emitRaw( out, "</test-gate>" );
 }
 
@@ -1947,7 +2445,7 @@ inline void writeTestGateReportJson( std::FILE* out, const IngestResult& ing, co
     rw::emitTo( out, "{{\"changed\":{},\"impacted\":{},\"tests\":{},\"untested\":{},\"untested_modscope\":{}"
                        ",\"shown_tests\":{},\"tests_capped\":{},\"shown_untested\":{},\"untested_capped\":{}"
                        ",\"script_gates_unmodelled\":{},\"script_gates_registered\":{},\"script_gates_mapped\":{}"
-                       ",\"script_gates_unresolved_dynamic\":{},\"ccx_bar\":{}{}{}{}{},\"at\":{}{}{}{},\"tests_to_run\":[",
+                       ",\"script_gates_unresolved_dynamic\":{},\"ccx_bar\":{}{}{}{}{},\"at\":{}{}{}{}{},\"tests_to_run\":[",
                  r.changedFiles, r.impactedSymbols, testRows, r.untested.size(), r.untestedModscope,
                  shownTestsJ, shownTestsJ < testRows ? "true" : "false", shownRows,
                  shownRows < r.untested.size() ? "true" : "false",
@@ -1958,6 +2456,7 @@ inline void writeTestGateReportJson( std::FILE* out, const IngestResult& ing, co
                  testGateGranularityJson( r ).c_str(),   // the XML twin's change_granularity= family, key-for-key
                  atJson.c_str(), tgJRootJson.c_str(),   // M12: root= rides only when the document has rows (same gate as the XML twin)
                  declinedCallsKeyJson( r.declinedCalls ).c_str(),                // the XML twin's declined_calls=
+                 unusedItemsJsonField( r.unused, []( std::string_view v ) { return std::string( jsonStr( v ) ); } ).c_str(),   // AF5: the XML twin's <unused> rows
                  nextFieldJson( testGateNextInvocation( ing, r, gateRunnersJ ) ).c_str()  );   // P3 (L7): the XML twin's next=
     const TestRunnerIndex gateRunners( ing, root );                       // §P11.4, the JSON sibling of the XML run=
     const auto            jesc = []( std::string_view s ) { return jsonStr( s ); };

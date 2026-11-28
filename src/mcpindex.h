@@ -130,7 +130,27 @@ namespace mcpdetail
     // the first source file to a previously file-less directory is detected — creating the file bumps its
     // own dir's mtime, and creating a brand-new subdir bumps its (already-tracked) parent's mtime, so every
     // add/delete bubbles into a watched dir. Errors degrade: an unreadable subtree is simply not watched.
-    inline void collectDirMtimes( const std::string& root, HashMap<std::string, long long>& dirMtime )
+    //
+    // M1: the crawl now CRAWLS a build-output-named dir (build/dist/out/target) that git tracks files under, so the name
+    // alone no longer means "nothing indexed lives here". `indexed` (the index this watch-list belongs to) keeps such a dir
+    // watched when an indexed file sits under it — the crawl's own decision, read back from its answer rather than
+    // re-asking git on every rebuild. A linear scan, paid only for a dir that carries one of the four names. The residual,
+    // stated: a tracked build-output dir holding NO indexed file stays unwatched, so its first source file is seen only at
+    // the next rebuild something else forces.
+    inline bool holdsIndexedFile( const IngestResult* indexed, const std::string& dir )
+    {
+        const std::string prefix = dir + "/";
+        for( std::uint32_t i = 0; indexed != nullptr && i < indexed->files.size(); ++i )
+        {
+            if( diskPath( *indexed, i ).starts_with( prefix ) )
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    inline void collectDirMtimes( const std::string& root, HashMap<std::string, long long>& dirMtime, const IngestResult* indexed = nullptr )
     {
         namespace fs = std::filesystem;
         dirMtime.try_emplace( root, mtimeOf( root ) );
@@ -166,6 +186,10 @@ namespace mcpdetail
             if( !skip && dn.size() > 12 && dn.compare( 0, 12, "cmake-build-" ) == 0 )
             {
                 skip = true;
+            }
+            if( skip && isTrackedBuildOutputName( dn ) && holdsIndexedFile( indexed, it->path().string() ) )
+            {
+                skip = false;   // M1: the crawl indexed files under this tracked build-output dir — watch it (header)
             }
             if( !skip )
             {
@@ -586,8 +610,8 @@ struct McpIndex
 // diverged from the CLI's twice over: a different offset basis, and a key that followed the SPELLING of the
 // root (a trailing slash or a symlinked checkout minted a second blob).
 //
-// ONE-PARSE (MCP half): the server reads and writes the CLI's RICH blob (`ripwire-<rootKey>-rich-<tag>.bin`, main.cpp
-// defaultCachePath with captureValueUses), not a third file of its own. Its ingest is the CLI rich verbs' ingest with the
+// ONE-PARSE (MCP half): the server reads and writes the CLI's blob (`ripwire-<rootKey>-<tag>.bin`, main.cpp
+// defaultCachePath; one family for every verb class since format 56), not a third file of its own. Its ingest is the CLI rich verbs' ingest with the
 // CLI defaults — no excludes, kDefaultMaxFileBytes, captureValueUses, .gitignore respected, the workspace label passed the
 // same way — so the records are the same records, and a server started after a CLI `--for` (or the reverse) loads the
 // tree warm instead of parsing it a second time (envoy: 350 G of a cold parse per server start). Two writers on one blob
@@ -595,8 +619,8 @@ struct McpIndex
 // RootBlobFamily::Mcp stays in the table only so the eviction sweep keeps reading the root key of blobs older servers wrote.
 inline std::string mcpCachePath( const std::string& root )
 {
-    std::string path = quality::rootKeyedCachePath( root, quality::RootBlobFamily::Rich );
-    ENSURES( path.ends_with( ".bin" ), "the MCP index is the CLI rich family's .bin blob, flat or sharded" );
+    std::string path = quality::rootKeyedCachePath( root, quality::RootBlobFamily::Parse );
+    ENSURES( path.ends_with( ".bin" ), "the MCP index is the CLI's .bin blob, flat or sharded" );
     return path;
 }
 
@@ -1368,12 +1392,12 @@ inline const McpIndex& getIndex( const std::string& root )
     {
         for( const WorkspaceRoot& r : wsIt->second )
         {
-            mcpdetail::collectDirMtimes( r.arg, ix.dirMtime );
+            mcpdetail::collectDirMtimes( r.arg, ix.dirMtime, &ix.ing );   // M1: see collectDirMtimes
         }
     }
     else
     {
-        mcpdetail::collectDirMtimes( root, ix.dirMtime );
+        mcpdetail::collectDirMtimes( root, ix.dirMtime, &ix.ing );
     }
 
     // Feature 1: (re-)arm the FS-event watcher over the freshly-collected dir set. The rebuild we just did IS

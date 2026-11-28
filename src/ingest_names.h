@@ -727,6 +727,92 @@ inline bool cppQualifiedChainRootsStd( TSNode nameNode, std::string_view src )
     return written.has_value() && written->root == "std";
 }
 
+// OBJCXX-STD-QUALIFIER — the ObjC++ (.mm, Lang::ObjC) twin of cppQualifiedChainRootsStd. tree-sitter-objc has no `::`
+// token: `std::unreachable()` parses as error recovery spelling `std::` beside a bare `unreachable()` call, so the call
+// name has no qualified_identifier parent and the C++ path above answers nothing. The qualifier is read back LEXICALLY:
+// the `ident ::` pairs written immediately before the call name, blanks allowed, out to the chain's root (a leading `::`
+// names no segment). Kept only when (a) that root is `std` — the guard (graph.h keepStdQualifiedCandidates) is std-ONLY,
+// so a non-std chain keeps its unchanged bare-call ladder, a stated floor — and (b) one of the nearest separator's two
+// bytes lies inside an ERROR (or MISSING) node, so a `::` the grammar DID parse, or one ending a comment just above the
+// call, is never mistaken for a qualifier. Returns the IMMEDIATE segment (`std`, `__1`, `ranges`), the value
+// qualifierOf gives a C++ call with the same written chain; nullopt otherwise. A template-id segment (`std::vector<int>::`)
+// stops the scan at `>`, so it is not recovered (floor). The segment cap bounds a pathological run of `a::a::…`.
+inline bool byteInErrorRecovery( TSNode nameNode, std::uint32_t at ) noexcept
+{
+    TSNode cover = nameNode;
+    while( !ts_node_is_null( cover ) && ts_node_start_byte( cover ) > at )
+    {
+        cover = parentOf( cover );
+    }
+    if( ts_node_is_null( cover ) )
+    {
+        return false;
+    }
+    for( TSNode n = ts_node_descendant_for_byte_range( cover, at, at + 1 ); !ts_node_is_null( n ); n = parentOf( n ) )
+    {
+        if( ts_node_is_error( n ) || ts_node_is_missing( n ) )
+        {
+            return true;
+        }
+        if( ts_node_eq( n, cover ) )
+        {
+            break;
+        }
+    }
+    return false;
+}
+inline std::optional<std::string_view> objcxxStdQualifierBefore( TSNode nameNode, std::string_view src )
+{
+    constexpr std::size_t kMaxChainSegments = 16;
+    const auto skipBlanksBack = [ src ]( std::size_t k ) noexcept
+    {
+        while( k > 0 && rw::isJsonWs( src[ k - 1 ] ) ) { --k; }
+        return k;
+    };
+    const std::size_t nameByte = ts_node_start_byte( nameNode );
+    if( nameByte > src.size() )
+    {
+        return std::nullopt;
+    }
+    std::size_t      at         = skipBlanksBack( nameByte );
+    std::size_t      nearestSep = std::string_view::npos;
+    std::string_view immediate;
+    std::string_view root;
+    for( std::size_t segmentIndex = 0; segmentIndex < kMaxChainSegments && at >= 2 && src.substr( at - 2, 2 ) == "::"; ++segmentIndex )
+    {
+        if( segmentIndex == 0 )
+        {
+            nearestSep = at - 2;
+        }
+        const std::size_t identEnd   = skipBlanksBack( at - 2 );
+        std::size_t       identBegin = identEnd;
+        while( identBegin > 0 && namesplit::isIdentChar( src[ identBegin - 1 ] ) )
+        {
+            --identBegin;
+        }
+        if( identBegin == identEnd )
+        {
+            break;   // a leading `::` (`::std::x`): the global scope names no segment
+        }
+        root = src.substr( identBegin, identEnd - identBegin );
+        if( immediate.empty() )
+        {
+            immediate = root;
+        }
+        at = skipBlanksBack( identBegin );
+    }
+    if( root != "std" )
+    {
+        return std::nullopt;
+    }
+    const auto sep = static_cast<std::uint32_t>( nearestSep );
+    if( !byteInErrorRecovery( nameNode, sep ) && !byteInErrorRecovery( nameNode, sep + 1 ) )
+    {
+        return std::nullopt;
+    }
+    return immediate;
+}
+
 // The definition-side twin for an IN-CLASS / in-namespace def (`namespace std { namespace ranges { … } }`,
 // or the C++17 nested spelling `namespace std::ranges { … }`) — the shape `cppQualifiedChainRootsStd` above
 // does not reach, because such a def's @name node is never the `name:` field of a qualified_identifier at
@@ -1302,11 +1388,257 @@ inline RawRef cratePathMacroRef( std::string_view src, CrateMacroSite site )
     }
     return r;
 }
+
+// BX2 FIX 5 — CALLS IN A TRANSCRIBER (test/rustmacrocallcheck.sh). axum calls Route::oneshot_inner_owned twice only inside the
+// fn-local `call!` macro_rules of MethodRouter::call_with_state (`return route.oneshot_inner_owned($req);`): a token tree is not
+// parsed, so no tags pattern saw the call and --callers missed the file. The same lexical floor the C macro-body scan keeps
+// (ingest_relations.h captureMacroBodyCalls), over each rule's TRANSCRIBER only (the right of `=>`; a matcher holds fragment
+// specifiers, never calls): a call-shaped `name(`, `.name(` (a member call) or `a::b::name(` / `$crate::a::name(` (a path call,
+// its qualifier and written path read as a macro path's are, `$crate` as `crate`), one Call reference at the name's byte, so the
+// macro's span owns it and the graph connects THROUGH the macro, as it does for C. Not read: a metavariable (`$f(`), a keyword
+// (`if (`, `match (`), a definition (`fn name(`), a macro (`name!(`), a turbofish or generic path segment (`Vec::<T>::new(`,
+// a floor), anything in a literal or comment. `Self::` names the impl of the EXPANSION site: read as a bare name.
+inline constexpr std::array<std::string_view, 32> kTranscriberKeywords = {
+    "if", "while", "match", "for", "return", "loop", "in", "as", "let", "mut", "ref", "move", "unsafe", "async", "await", "fn",
+    "impl", "where", "dyn", "else", "break", "continue", "struct", "enum", "union", "type", "use", "mod", "pub", "const", "static", "trait" };
+// The previous non-blank byte before `at` within [begin, at), or '\0'; `before` receives its index.
+inline char prevNonBlank( std::string_view src, std::uint32_t begin, std::uint32_t at, std::uint32_t& before ) noexcept
+{
+    for( std::uint32_t k = at; k > begin; --k )
+    {
+        if( !rw::isJsonWs( src[ k - 1 ] ) )
+        {
+            before = k - 1;
+            return src[ k - 1 ];
+        }
+    }
+    before = begin;
+    return '\0';
+}
+// True when the word right before `at` (blanks skipped) is `fn`: `fn name(` defines, it does not call.
+inline bool afterFnKeyword( std::string_view src, std::uint32_t begin, std::uint32_t at ) noexcept
+{
+    std::uint32_t before = 0;
+    if( prevNonBlank( src, begin, at, before ) != 'n' || before < begin + 1 || src[ before - 1 ] != 'f' )
+    {
+        return false;
+    }
+    return before - 1 == begin || !namesplit::isIdentChar( src[ before - 2 ] );
+}
+// RUST-TURBOFISH: one past the block or line comment that starts at `k` (`k` itself when none starts there; `end + 1` when it never
+// closes inside [k, end)). A comment is whitespace to Rust, so a `>`, `;` or `{` inside one belongs to no type list.
+inline std::uint32_t pastComment( std::string_view src, std::uint32_t k, std::uint32_t end ) noexcept
+{
+    if( src[ k ] != '/' || k + 1 >= end || ( src[ k + 1 ] != '*' && src[ k + 1 ] != '/' ) )
+    {
+        return k;
+    }
+    const std::string_view stop = src[ k + 1 ] == '*' ? "*/" : "\n";
+    const std::size_t      at   = src.find( stop, k + 2 );
+    return at == std::string_view::npos || at >= end ? end + 1 : static_cast< std::uint32_t >( at + stop.size() );
+}
+// RUST-TURBOFISH: the bracket depths of a generic-argument list being scanned: `<`/`>` pairs and `[`/`]` pairs.
+struct ArgDepth
+{
+    std::uint32_t angle  = 0;
+    std::uint32_t square = 0;
+    // A byte no type list holds: `{`, `}`, or a `;` outside `[..]` (an array type `[u8; 4]` holds one).
+    [[nodiscard]] bool rejects( char c ) const noexcept { return c == '{' || c == '}' || ( c == ';' && square == 0 ); }
+    // Counts `c`; true when it is the `>` that closes the whole list. `->` (a `Fn(u8) -> u8` argument) closes nothing.
+    bool closes( char c, char prev ) noexcept
+    {
+        square += c == '[';
+        square -= c == ']' && square > 0;
+        angle += c == '<';
+        return c == '>' && prev != '-' && --angle == 0;
+    }
+};
+// RUST-TURBOFISH: the end of the generic-argument list whose `<` sits at `open` — one past its matching `>` — or `open` itself
+// when the list does not close inside [open, end) or meets a byte no type list holds (see ArgDepth::rejects).
+inline std::uint32_t pastGenericArgs( std::string_view src, std::uint32_t open, std::uint32_t end ) noexcept
+{
+    ArgDepth depth;
+    for( std::uint32_t k = open; k < end; ++k )
+    {
+        const std::uint32_t after = pastComment( src, k, end );
+        if( after > end )
+        {
+            return open;
+        }
+        if( after != k )
+        {
+            k = after - 1;
+            continue;
+        }
+        if( depth.rejects( src[ k ] ) )
+        {
+            return open;
+        }
+        if( depth.closes( src[ k ], src[ k - 1 ] ) )
+        {
+            return k + 1;
+        }
+    }
+    return open;
+}
+// A path segment `seg::` followed at `at` by something other than an identifier: true when it is a turbofish that ENDS the path —
+// `f::<T>` with no `::` after its `>` — and then `at` sits past the `>`. False (`at` unmoved) for an unclosed `::<`, a metavariable
+// `x::$m` and anything else; false with `at` past the `>` for a turbofish on a TYPE segment (`Vec::<T>::new`), which reads no call.
+inline bool endsAtTurbofish( std::string_view src, std::uint32_t& at, std::uint32_t end ) noexcept
+{
+    const std::uint32_t past = at < end && src[ at ] == '<' ? pastGenericArgs( src, at, end ) : at;
+    if( past == at )
+    {
+        return false;
+    }
+    at                        = past;
+    const std::uint32_t after = skipBlanks( src, at, end );
+    return !( after + 1 < end && src[ after ] == ':' && src[ after + 1 ] == ':' );
+}
+// One path `seg ( :: seg )*` starting at `at` (an identifier or `$crate`): moves `at` past it, the last segment's bytes into
+// [nameAt, nameEnd). A turbofish on the LAST segment (`f::<T>`, `a::f::<Vec<T>>`) is read past, so the `(` after it makes the
+// path a call of `f` (RUST-TURBOFISH). False when a segment is not an identifier (a metavariable, a turbofish on a TYPE segment
+// `Vec::<T>::new`, an unclosed `::<`): `at` then sits past what was read.
+inline bool readCallPath( std::string_view src, std::uint32_t& at, std::uint32_t end, std::uint32_t& nameAt, std::uint32_t& nameEnd ) noexcept
+{
+    for( bool first = true;; first = false )
+    {
+        std::uint32_t k = at;
+        if( first && src[ k ] == '$' )
+        {
+            k += 6;   // `$crate`, checked by the caller
+        }
+        else
+        {
+            while( k < end && namesplit::isIdentChar( src[ k ] ) )
+            {
+                ++k;
+            }
+        }
+        if( k == at )
+        {
+            return false;
+        }
+        nameAt  = at;
+        nameEnd = k;
+        at      = k;
+        const std::uint32_t sep = skipBlanks( src, k, end );
+        if( sep + 1 >= end || src[ sep ] != ':' || src[ sep + 1 ] != ':' )
+        {
+            return true;
+        }
+        at = skipBlanks( src, sep + 2, end );
+        if( at >= end || !namesplit::isIdentChar( src[ at ] ) )
+        {
+            return endsAtTurbofish( src, at, end );   // `f::<T>` ends the path; `x::$m`, `Vec::<T>::new`: not a plain path
+        }
+    }
+}
+// The Call reference for the call whose path starts at `pathAt` and whose last segment is [nameAt, nameEnd).
+inline RawRef transcriberCallRef( std::string_view src, std::uint32_t pathAt, std::uint32_t nameAt, std::uint32_t nameEnd, bool member,
+                                  std::uint32_t fileId, std::uint32_t line )
+{
+    RawRef r;
+    r.fileId     = fileId;
+    r.startByte  = nameAt;
+    r.line       = line;
+    r.lang       = Lang::Rust;
+    r.role       = RefRole::Call;
+    r.memberCall = member;
+    r.name       = std::string( src.substr( nameAt, nameEnd - nameAt ) );
+    if( nameAt > pathAt )
+    {
+        std::string_view path = src.substr( pathAt, nameAt - pathAt );   // `a::b::` — its trailing `::` dropped
+        while( !path.empty() && ( rw::isJsonWs( path.back() ) || path.back() == ':' ) )
+        {
+            path.remove_suffix( 1 );
+        }
+        std::string qualifier;
+        std::string written;
+        rustMacroPathOf( path, qualifier, written );
+        if( qualifier != "Self" )
+        {
+            r.qualifier = qualifier;
+            if( !written.empty() )
+            {
+                r.setFieldName( std::move( written ) );   // the whole written qualifier, as a path call's (model.h Reference::fieldName)
+            }
+        }
+    }
+    return r;
+}
+// The calls one transcriber token tree [begin, end) spells, starting on 1-based line `line`.
+inline void scanTranscriberCalls( std::string_view src, std::uint32_t begin, std::uint32_t end, std::uint32_t line, std::uint32_t fileId,
+                                  std::vector<RawRef>& refs )
+{
+    std::uint32_t i = begin;
+    while( i < end )
+    {
+        if( src[ i ] == '\n' )
+        {
+            ++line;
+            ++i;
+            continue;
+        }
+        if( skipLiteralOrComment( src, i, end, line ) )
+        {
+            continue;
+        }
+        const bool atCrate = src[ i ] == '$' && src.substr( i, 6 ) == "$crate" && !( i + 6 < end && namesplit::isIdentChar( src[ i + 6 ] ) );
+        const bool atWord  = namesplit::isIdentChar( src[ i ] ) && !( src[ i ] >= '0' && src[ i ] <= '9' ) && ( i == begin || !namesplit::isIdentChar( src[ i - 1 ] ) );
+        if( !atCrate && !atWord )
+        {
+            ++i;
+            continue;
+        }
+        if( atWord && i > begin && src[ i - 1 ] == '$' )
+        {
+            while( i < end && namesplit::isIdentChar( src[ i ] ) )   // a metavariable `$name`: never a callee here
+            {
+                ++i;
+            }
+            continue;
+        }
+        std::uint32_t       before  = 0;
+        const char          prev    = prevNonBlank( src, begin, i, before );
+        const bool          member  = prev == '.' && !( before > begin && src[ before - 1 ] == '.' );   // `x.f(`, never a range `..f(`
+        const bool          pathed  = prev == ':' && before > begin && src[ before - 1 ] == ':';       // mid-path: a start this scan does not read
+        const std::uint32_t pathAt  = i;
+        std::uint32_t       nameAt  = 0;
+        std::uint32_t       nameEnd = 0;
+        const bool          plain   = readCallPath( src, i, end, nameAt, nameEnd );
+        const std::uint32_t toName  = static_cast<std::uint32_t>( std::count( src.begin() + pathAt, src.begin() + nameAt, '\n' ) );
+        const std::uint32_t inPath  = static_cast<std::uint32_t>( std::count( src.begin() + pathAt, src.begin() + i, '\n' ) );
+        const std::uint32_t next    = skipBlanks( src, i, end );
+        const bool          call    = plain && !pathed && next < end && src[ next ] == '(' && !( atCrate && nameAt == pathAt )
+                                   && !std::ranges::contains( kTranscriberKeywords, src.substr( nameAt, nameEnd - nameAt ) ) && !( nameAt == pathAt && afterFnKeyword( src, begin, pathAt ) );
+        if( call )
+        {
+            refs.push_back( transcriberCallRef( src, pathAt, nameAt, nameEnd, member && nameAt == pathAt, fileId, line + toName ) );
+        }
+        line += inPath;   // the scan resumes past the path; a newline inside it is counted here
+    }
+}
+// Each rule's transcriber (`macro_rule`'s right:) of `macroDef`, in source order.
+inline void scanMacroTranscribers( TSNode macroDef, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs )
+{
+    const std::uint32_t rules = ts_node_named_child_count( macroDef );
+    for( std::uint32_t c = 0; c < rules; ++c )
+    {
+        const TSNode rule  = ts_node_named_child( macroDef, c );
+        const TSNode right = kindIs( ts_node_type( rule ), "macro_rule" ) ? fieldChild( rule, NodeField::Right ) : TSNode{};
+        if( !ts_node_is_null( right ) && ts_node_end_byte( right ) <= src.size() )
+        {
+            scanTranscriberCalls( src, ts_node_start_byte( right ), ts_node_end_byte( right ), ts_node_start_point( right ).row + 1, fileId, refs );
+        }
+    }
+}
 }   // namespace rust_transcriber_scan
 
 inline void captureRustTranscriberMacroCalls( TSNode macroDef, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs )
 {
     using namespace rust_transcriber_scan;
+    scanMacroTranscribers( macroDef, fileId, src, refs );   // BX2 FIX 5: the calls each transcriber spells
     const std::uint32_t end  = std::min<std::uint32_t>( ts_node_end_byte( macroDef ), static_cast<std::uint32_t>( src.size() ) );
     std::uint32_t       line = ts_node_start_point( macroDef ).row + 1;
     std::uint32_t       i    = ts_node_start_byte( macroDef );

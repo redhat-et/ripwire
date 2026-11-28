@@ -152,6 +152,17 @@ constexpr std::uint32_t kMinifiedWsPerMille    = 70;    // ws_freq < 0.070 ⇒ m
 // flagged, and the floor is disclosed in the verb's legend.
 constexpr std::size_t   kMinifiedMinBytes      = 256;
 
+// THE minified-suspect verdict on one file's recorded health: the leading sample's whitespace share under kMinifiedWsPerMille,
+// once the file holds kMinifiedMinBytes. --skipped's why="minified-suspect" (verbs_report.h classifySkipHealth) and --lint's
+// order (verbs_lint.h lintShippedFiles) both read it here, so the two can never disagree about which file is minified.
+// fileBytes == 0 (not measured) is never minified: the size floor is false at 0.
+inline bool isMinifiedHealth( const FileHealth& h ) noexcept
+{
+    const std::size_t   sample   = h.fileBytes < kHealthWsSampleBytes ? h.fileBytes : kHealthWsSampleBytes;
+    const std::uint32_t wsPerMil = sample == 0 ? 1000u : std::uint32_t( ( std::uint64_t( h.wsBytes ) * 1000ull ) / sample );
+    return h.fileBytes >= kMinifiedMinBytes && wsPerMil < kMinifiedWsPerMille;
+}
+
 // Extensions that are NOT source or text, so their absence from the index is not a disclosure the reader
 // needs: an unindexed .png is a picture, not a language ripwire failed to read. This is the rule the
 // `unindexed=` header and the unsupported-extension rows apply, stated once here and named in the legend
@@ -267,6 +278,43 @@ inline bool isSkippedCrawlDir( std::string_view dirName ) noexcept
     return dirName.size() > 5 && dirName.compare( dirName.size() - 5, 5, ".dSYM" ) == 0;
 }
 
+// M1 (tracked build dirs): the kCrawlSkipDirs names whose "this is build output" guess git can FALSIFY. bat's `build/`
+// holds the Cargo build script's real source (tracked), and the name prune removed it from every answer while a peer
+// indexed it. So a directory with one of these names that git TRACKS files under is crawled — its tracked files only
+// (ingest_crawl.h CrawlNamePrune) — and untracked it stays pruned: generated output is what the prune is for.
+// ONLY build/, measured: round 1 also lifted dist/ out/ target/, and on GA3 DEV (n=99) the only trees that moved were
+// axios's, whose TRACKED dist/ holds rollup bundles (dist/axios.js, dist/esm/axios.js, dist/node/axios.cjs,
+// dist/browser/axios.cjs) that took 28-36 of ~135 page-1 rows and cost one body. None of the house's shipped-code verdicts
+// flags them (26-34 bytes/line, far under kVendoredBundleLineBytes; normal whitespace, so not minified-suspect; no
+// vendoring segment), so tracking is not evidence of source there. out/ and target/ never occurred tracked in GA1 or GA3.
+// Deliberately NOT here either: vendor/, third_party/, node_modules/ (tracked vendored code is the noise those names exist
+// to drop) and captures/ (this repository tracks docs/captures/ and prunes it on purpose).
+inline constexpr std::string_view kTrackedBuildOutputDirs[] = { "build" };
+
+inline bool isTrackedBuildOutputName( std::string_view dirName ) noexcept
+{
+    return isOneOf( dirName, kTrackedBuildOutputDirs );
+}
+
+// The crawl of a MATERIALIZED COMMIT TREE (quality.h materializeCommitTree: a `git archive` of a commit extracted into a
+// temp directory with no `.git`) cannot ask git what it tracks — but every file in it IS tracked, by construction. Without
+// this the working tree indexes a tracked build/ while the HEAD snapshot of the same commit prunes it, so --quality-delta
+// reads every symbol under it as new (and merge-scout, the churn window and --dmm see none of them). Scoped on the
+// thread, as WantConstructHits below is: each materialized-tree ingest holds one for the duration of its ingest() call.
+inline thread_local bool tlCrawlTreeAllTracked = false;
+
+class CrawlTreeAllTracked
+{
+public:
+    CrawlTreeAllTracked() noexcept : prev_( tlCrawlTreeAllTracked ) { tlCrawlTreeAllTracked = true; }
+    ~CrawlTreeAllTracked() { tlCrawlTreeAllTracked = prev_; }
+    CrawlTreeAllTracked( const CrawlTreeAllTracked& )            = delete;
+    CrawlTreeAllTracked& operator=( const CrawlTreeAllTracked& ) = delete;
+
+private:
+    bool prev_;
+};
+
 // ── §SEC1: THE CRAWL BOUNDARY ────────────────────────────────────────────────────────────────────────────
 //
 // ONE RULE, STATED ONCE, FOR EVERY WALK THIS BINARY OWNS: a path a crawl collected must resolve, AFTER LINK
@@ -352,7 +400,9 @@ inline bool crawlPathStaysInRoot( const std::string& path, const std::string& ro
 // maxFileBytes: the crawl's per-file size ceiling (default kDefaultMaxFileBytes; --max-file-size).
 // captureValueUses: include read/write use-sites for --uses / metrics-quality lenses. Default true
 // preserves the complete index for library/MCP callers; the CLI default map may pass false because
-// PageRank consumes calls/imports/inheritance/composition only.
+// PageRank consumes calls/imports/inheritance/composition only. It chooses the MODEL, not the cache: with a cacheFile
+// the parse is always the rich one, so the one blob serves both classes (ONE-PARSE), and a lean ingest drops the
+// rich-only rows after the blob is written (ingest_parsepool.h dropRichOnlyFacts).
 // excludeLabel (multi-root workspaces ONLY, A12): when non-empty, each --exclude
 // substring is matched against the LABELED spelling `<excludeLabel>/<root-relative-path>` instead of the
 // crawled path — so ONE excludes list applies uniformly across roots and `--exclude=lib1/` scopes to the
@@ -411,6 +461,16 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
                      bool captureValueUses = true, std::string_view excludeLabel = {},
                      bool respectGitignore = true, IngestLayout = {} );
 
+// M1: ingest() of a tree whose every file is vouched for — a materialized commit tree (all tracked, by construction), or
+// edit-preview's one file that came out of the main index — so a build-output-named directory in it is crawled, not
+// pruned by name (CrawlTreeAllTracked above). Every materialized-tree ingest goes through here, so none can forget it.
+inline IngestResult ingestTrackedTree( const char* rootDir, const std::vector<std::string>& excludeSubstr, std::string_view cacheFile,
+                                       std::size_t maxFileBytes, bool captureValueUses = true )
+{
+    const CrawlTreeAllTracked tracked;
+    return ingest( rootDir, excludeSubstr, cacheFile, maxFileBytes, captureValueUses );
+}
+
 // ---- index-identity disclosure (the two functions behind --doctor's index-cache row) ----
 //
 // WHY THIS IS PUBLIC API AND NOT A SECOND COPY OF THE GUARD. `kCacheVersion`, `kParserVer` and
@@ -426,8 +486,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
 struct CacheIdentity
 {
     std::uint32_t cacheVersion  = 0;   // kCacheVersion — the on-disk format generation
-    std::uint32_t parserVerLean = 0;   // parserVerFor(false) — the extraction identity of the lean family
-    std::uint32_t parserVerRich = 0;   // parserVerFor(true)  — …and of the rich family (--for/--exemplar/--metrics/--uses)
+    std::uint32_t parserVer     = 0;   // kParserVer — the extraction identity of the one blob family (format 56 on)
     unsigned      artifactArch  = 0;   // kArtifactArch — endianness | sizeof(void*) << 1
 };
 CacheIdentity cacheIdentity() noexcept;
@@ -437,7 +496,7 @@ CacheIdentity cacheIdentity() noexcept;
 // "format-version" | "parser-version" | "artifact-arch" | "checksum" | "corrupt-frame". A FORMAT verdict
 // about an artifact, never a freshness verdict about an index: per-file freshness is re-validated on every
 // invocation (docs/EVALS.md, "card A3"), which is why no equivalent may be emitted on the map.
-const char* cacheArtifactVerdict( const std::string& path, bool captureValueUses );
+const char* cacheArtifactVerdict( const std::string& path );
 
 // ---- shared AST-query pass (powers --match structural search + --lint) ----
 // Re-parse the already-crawled files in parallel and run one or more tree-sitter queries over each tree.
