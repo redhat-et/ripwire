@@ -1,5 +1,6 @@
 // The crossover race behind rw::strkern::find's dispatch (src/infra/strkern.h kFindMemchrCutoff and the four-block loop), and its
-// standing check: strkern::find must not be slower than std::string_view::find in ANY measured cell. Tables: bench/STRKERN_FIND.md.
+// standing check: strkern::find must not be more than 10 % (kSlowerThanStd) slower than std::string_view::find in any measured
+// cell; on x86-64 that check is report-only (exit 0) and the published x86 table has slower cells. Tables: bench/STRKERN_FIND.md.
 //
 // Build: c++ -O2 -std=c++23 bench/bench_strkern_find.cpp -Isrc -Isrc/infra -o /tmp/ripwire_find_ab
 //        (x86-64: add -march=x86-64-v3, the shipped floor; on arm64 macOS the same slice runs under Rosetta 2 with

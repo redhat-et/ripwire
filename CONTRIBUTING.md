@@ -502,10 +502,11 @@ every input the tool ever sees, costs nothing in release, and tells the optimize
   review comment.** Each routine returns exactly what its std equivalent returns for every input (a property test in
   `test/verify_strkern.cpp` holds it to that, under ASan + UBSan) and picks NEON, AVX2 or the portable scalar twin inside,
   so it swaps in with no other change.
-- **`rw::strkern::find` is the fastest find at every size; use it instead of `std::string_view::find`** — a 4-byte token
-  as well as a whole file. It dispatches inside (needle length, first byte, bytes left), and
-  `bench/bench_strkern_find.cpp` holds it to "never slower than std" in every measured cell: 4 B to whole files, needles
-  of 1 to 16 bytes, runtime and literal (bench/STRKERN_FIND.md). A literal needle, `find( hay, "::" )`, binds the
+- **`rw::strkern::find` is the find to use instead of `std::string_view::find`** — a 4-byte token as well as a whole
+  file. It dispatches inside (needle length, first byte, bytes left), and `bench/bench_strkern_find.cpp` measures it
+  against std in every cell: 4 B to whole files, needles of 1 to 16 bytes, runtime and literal (bench/STRKERN_FIND.md).
+  The bench fails the run if a cell is more than 10 % slower than std in every race; that holds on arm64 (NEON). On x86-64
+  (AVX2) slower cells are report-only (exit 0) until STRKERN-X86-TUNE, and the published x86 table has some. A literal needle, `find( hay, "::" )`, binds the
   `Literal` overload, whose length is a compile-time constant; a runtime `char` array does not compile there (spell it
   `std::string_view( buf )`).
 - The catalog, one routine per line, with the std (or hand-loop) spelling it replaces:

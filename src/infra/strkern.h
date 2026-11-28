@@ -839,9 +839,9 @@ inline constexpr LeadByteTable kCommonLeadBytes = []
 // `hit + 1` yields every occurrence, overlapping ones included, in order. The proof is D2 in test/verify_strkern.cpp, a property
 // test against std::string_view::find over every `from` of chosen and random inputs, on every path and either side of each cutoff,
 // in exact-size heap buffers under ASan + UBSan (test/strkerncheck.sh). The scalar/NEON/AVX2 choice is made inside; `path`
-// exists for that test alone (KernelPath::Scalar runs the scalar twin with no dispatch). It is the fastest find at every measured
-// size — never slower than std in any cell of bench/bench_strkern_find.cpp, which fails red if it ever is — so it is the one to
-// use everywhere (see the dispatch note above).
+// exists for that test alone (KernelPath::Scalar runs the scalar twin with no dispatch). It is the one to use everywhere (see the
+// dispatch note above): bench/bench_strkern_find.cpp fails red if a cell is more than 10 % slower than std in every race, on arm64
+// (NEON); on x86-64 (AVX2) slower cells are report-only (exit 0), and the published x86 table has some.
 [[nodiscard]] ALWAYS_INLINE std::size_t findIn( std::string_view hay, std::string_view needle, std::size_t from, KernelPath path ) noexcept
 {
     if( from > hay.size() ) { return std::string_view::npos; }

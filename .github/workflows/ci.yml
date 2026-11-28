@@ -532,8 +532,8 @@ jobs:
           retention-days: 7
 
       # strkern::find against std::string_view::find on NATIVE x86-64 (the AVX2 path at the shipped -march=x86-64-v3 floor):
-      # bench/bench_strkern_find.cpp's 138-cell table, REPORT-ONLY. The NEON run on arm64 holds "never slower than std" in every
-      # cell (bench/STRKERN_FIND.md); the AVX2 dispatch is that one carried over block for block, so on x86-64 the bench prints its
+      # bench/bench_strkern_find.cpp's 138-cell table, REPORT-ONLY. The NEON run on arm64 holds "no cell more than 10 % slower than std"
+      # (bench/STRKERN_FIND.md); the AVX2 dispatch is that one carried over block for block, so on x86-64 the bench prints its
       # SLOWER cells and exits 0 until STRKERN-X86-TUNE tunes it from this table. Both ubuntu Release legs (gcc, clang), shard 1;
       # the light set runs the clang one. A few minutes of one runner.
       - name: strkern::find vs std find, native AVX2 table (REPORT-ONLY, never gates)
