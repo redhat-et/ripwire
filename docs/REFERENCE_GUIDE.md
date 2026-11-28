@@ -342,7 +342,7 @@ identity of the index, and says which one is at fault.
 
 ### 5. Command families
 
-The `--help` output groups 208 long flags advertised in `--help` into seven families. The `--help=`
+The `--help` output groups 210 long flags advertised in `--help` into seven families. The `--help=`
 column below is the argument that prints one family: `ripwire --help=navigate`. `ripwire
 --help=--FLAG` prints one flag's full text — the caveats, the units, what it refuses and why.
 `ripwire --help=all` is the whole catalog, about 46,000 tokens.
@@ -419,7 +419,7 @@ This is the part to wire into a script.
 
 `--json` emits JSON instead of XML, with keys mirroring the XML attribute names one to one. It is an
 allow-list: the default map, `--for`, `--pack-task`, `--callers`, `--callees`, `--impact`,
-`--quality-delta`, `--test-gate`, `--metrics`, `--flags`, and `--plan-lanes`, which is JSON-native. Every other
+`--quality-delta`, `--test-gate`, `--metrics`, `--flags`, and `--plan-lanes` and `--dump-graph`, which are JSON-native. Every other
 verb refuses on stderr with exit 1 rather than silently falling back to XML, so a verb added tomorrow
 refuses by default.
 

@@ -172,7 +172,7 @@ assertWinner "affected-beats-situ"        affected         --affected=src/chain.
 # --doc-drift). --index-out is verb-shaped too but WRITES cache blobs, so it stays out of this side-effect-
 # free list and gets its own arm below.
 PREC_VERBS=(
-  "--exemplar=chain" "--recall=chain" "--deps" "--ensemble" "--context-ratio" "--clones"
+  "--exemplar=chain" "--recall=chain" "--dump-graph" "--deps" "--ensemble" "--context-ratio" "--clones"
   "--biggest-first" "--comment-coherence" "--nonlocal-state" "--quality-panel"
   "--naming-calibration" "--naming-consistency" "--dead-code" "--edit-check=d2"
   "--callers=d2" "--callees=d1" "--uses=d2" "--external-surface" "--path=d1,d3" "--connect=d1,d2,d3"
