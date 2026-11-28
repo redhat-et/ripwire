@@ -973,6 +973,7 @@ for _g in \
     qddialscheck \
     qdentryceilingcheck \
     qdgitrenamehealcheck \
+    qdkindcountcheck \
     qdmonstercheck \
     qdrangecheck \
     qdrefpaircheck \
