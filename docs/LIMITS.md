@@ -255,6 +255,14 @@ Discloses: `defs_capped`, `files_capped`, `syms_capped`
 | `kFileRowCap` | `40` | — | — |
 | `kSymbolRowCap` | `40` | — | — |
 
+### `src/countdrift.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxListBytes` | `512` | — | — |
+
 ### `src/crossref.h`
 
 Discloses: **none**
@@ -1040,6 +1048,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kBaseScopeScanCap` | `4096` | INDEXING | statements the unindexed scope scans read (not the index) |
+| `kMacroTemplateArgsMaxBytes` | `1024` | — | — |
 | `kMaxImportContainerDepth` | `256` | INDEXING | — |
 
 ### `src/ingest_rest.h`
@@ -1393,6 +1402,14 @@ Discloses: `ellipsis_capped`, `hits_capped`
 | `kMaxMetavars` | `32` | — | bindings live in a fixed-size env on the stack |
 | `kMaxPatternBytes` | `4096` | — | a pattern is a code SHAPE, not a file |
 
+### `src/pprshadow.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxSeedSupport` | `4096` | — | — |
+
 ### `src/prcontext.h`
 
 Discloses: `capped`
@@ -1609,7 +1626,10 @@ Discloses: `partners_capped`, `tests_capped`, `untested_capped`
 | --- | --- | --- | --- |
 | `kMaxUntestedRows` | `25` | — | — |
 | `kSituBlastFilesShown` | `8` | OUTPUT | section [1] — blast-radius file rows; a raisable DEFAULT |
+| `kSituChangedCallerFiles` | `3` | OUTPUT | direct-caller files named per seed row |
+| `kSituChangedRowsShown` | `8` | OUTPUT | changed: rows; a raisable DEFAULT (--limit=N) |
 | `kSituCochangeProbeFiles` | `20` | — | section [3] — changed files probed for co-change (cut-fix E: disclosed) |
+| `kSituLastCommitFilesShown` | `3` | OUTPUT | last commit: files named before "+K" |
 | `kSituPartnerFileRowsShown` | `4` | OUTPUT | section [1] — decl/def partner rows |
 | `kSituPartnerRowsShown` | `8` | OUTPUT | section [3] — co-change partner rows; a raisable DEFAULT |
 | `kSituSiblingRowsShown` | `8` | — | section [1] — L-D lexical sibling rows; a raisable DEFAULT |
