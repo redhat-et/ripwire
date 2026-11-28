@@ -51,10 +51,10 @@ cap do not both rewrite the same line; the per-file tables are re-read from `src
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 482 | 166 | 303 | **179** |
+| 485 | 167 | 306 | **179** |
 
 Plus 10 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 482 + 10 is the 492 constants this generator parses out of `src/`.
+are not counted as caps, and 485 + 10 is the 495 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **148 of 482 caps are classified
-(56 INDEXING, 46 OUTPUT, 46 BOUNDARY); the remaining 334 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **148 of 485 caps are classified
+(56 INDEXING, 46 OUTPUT, 46 BOUNDARY); the remaining 337 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -254,6 +254,14 @@ Discloses: `defs_capped`, `files_capped`, `syms_capped`
 | `kDefsPerNameCap` | `8` | — | — |
 | `kFileRowCap` | `40` | — | — |
 | `kSymbolRowCap` | `40` | — | — |
+
+### `src/countdrift.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxListBytes` | `512` | — | — |
 
 ### `src/crossref.h`
 
@@ -772,6 +780,16 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kTailTermMaxWords` | `64` | — | — |
 
+### `src/fortinyshape.h`
+
+Discloses: `d2_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kEdgeCap` | `4` | — | — |
+| `kSpreadEdgeMax` | `6` | — | — |
+| `kTinyRows` | `8` | — | ranked rows listed (and searched for the named symbol): ~8 x 45 B of lines |
+
 ### `src/forunused.h`
 
 Discloses: `capped`, `bytes_capped`
@@ -1030,6 +1048,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kBaseScopeScanCap` | `4096` | INDEXING | statements the unindexed scope scans read (not the index) |
+| `kMacroTemplateArgsMaxBytes` | `1024` | — | — |
 | `kMaxImportContainerDepth` | `256` | INDEXING | — |
 
 ### `src/ingest_rest.h`
@@ -1599,7 +1618,10 @@ Discloses: `partners_capped`, `tests_capped`, `untested_capped`
 | --- | --- | --- | --- |
 | `kMaxUntestedRows` | `25` | — | — |
 | `kSituBlastFilesShown` | `8` | OUTPUT | section [1] — blast-radius file rows; a raisable DEFAULT |
+| `kSituChangedCallerFiles` | `3` | OUTPUT | direct-caller files named per seed row |
+| `kSituChangedRowsShown` | `8` | OUTPUT | changed: rows; a raisable DEFAULT (--limit=N) |
 | `kSituCochangeProbeFiles` | `20` | — | section [3] — changed files probed for co-change (cut-fix E: disclosed) |
+| `kSituLastCommitFilesShown` | `3` | OUTPUT | last commit: files named before "+K" |
 | `kSituPartnerFileRowsShown` | `4` | OUTPUT | section [1] — decl/def partner rows |
 | `kSituPartnerRowsShown` | `8` | OUTPUT | section [3] — co-change partner rows; a raisable DEFAULT |
 | `kSituSiblingRowsShown` | `8` | — | section [1] — L-D lexical sibling rows; a raisable DEFAULT |

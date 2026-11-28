@@ -23,6 +23,7 @@
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "forrowsform.h" // rw::rowlines::kRowsLines / defaultRowsName — --rows= and the rows= of --version
 #include "foractlineswitch.h" // rw::actline::defaultActName — the act= of --version
+#include "fortinyshapeswitch.h" // rw::tinyshape::defaultTinyName — the tiny= of --version
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
 #include "infra/os.h"   // rw::os::normalize_path_arg — path-valued arguments take the program's path spelling at intake
 #include "rootguard.h"  // rw::noProjectRootReason — #350 layer 1: a run with no root, from a home/system directory
@@ -152,10 +153,10 @@ struct Config
                                                            // corpus
     std::string_view cacheFile;                            // --cache=PATH: incremental index (re-parse only changed)
     std::string_view indexOut;                             // --index-out=BASE: CI generate-and-exit. Cold-parses the tree
-                                                           // TWICE — lean then rich — writing BASE.lean.ripwirecache +
-                                                           // BASE.rich.ripwirecache (both families: --for/--exemplar/--metrics
-                                                           // are RICH and would stay cold on a lean-only artifact), then exits 0
-                                                           // WITHOUT emitting a map. Sugar over --cache (force-rebuild both paths).
+                                                           // ONCE and writes the one parse blob (format 56: every verb reads
+                                                           // it) as BASE.lean.ripwirecache + BASE.rich.ripwirecache, the two
+                                                           // names a committed artifact has always used, then exits 0 WITHOUT
+                                                           // emitting a map. Sugar over --cache (force-rebuild).
     bool             noCache = false;                      // --no-cache: disable the warm-by-default per-root TMPDIR cache
     bool             noIgnore = false;                     // --no-ignore (§N6-C): crawl gitignored paths too — the pre-2026-09-03
                                                            // walk. Default OFF: a git root's own ignore rules shape the corpus and
@@ -1637,6 +1638,12 @@ inline constexpr char kHelpHead[] =
         "                               A function whose extent failed a containment check is LEFT OUT of ccx=/score=/top= and\n"
         "                               counted: extent_suspect_syms= on its row, unranked_extent_suspect= for a file with none left\n"
         "    --clones                   token-normalized duplicate bodies\n"
+        "                               which CAN span LANGUAGES: normalization keeps keywords and punctuation verbatim\n"
+        "                               while erasing identifiers, numbers and strings, and the candidate pass filters on\n"
+        "                               symbol kind alone with no language term. 3 of 262,737 groups over five polyglot\n"
+        "                               corpora (a floor). The row prints no language -- read it from p=. A crossing only\n"
+        "                               means something where a link unit, a classpath or a declared FFI/ABI surface\n"
+        "                               already BINDS the two sides; otherwise two bodies that rhyme.\n"
         "    --biggest-first            order functions by Halstead volume, token entropy and length, largest first\n"
         "                               per-function lens, LARGEST Halstead volume/token-count/length first (a size proxy, not a\n"
         "                               readability order — see WITHDRAWN below): vol= Halstead volume V (N*log2(eta)),\n"
@@ -1950,7 +1957,10 @@ inline constexpr char kHelpHead[] =
         "                               vacuous-assert (Bash test scripts) and unchecked-status (a dropped pclose/rename/write/system/fflush/close/waitpid status in C/C++; Python\n"
         "                               subprocess.run without check=, subprocess.call, os.system; the row carries call=) and unhandled-arm (a C/C++ switch with no\n"
         "                               default: that leaves an in-tree enum's enumerator out, a shell case with no *) arm whose result is read, a Python if/elif\n"
-        "                               or match ending a value-returning function with no else; the row carries why=) — report-only, always sev=\"minor\".\n"
+        "                               or match ending a value-returning function with no else; the row carries why=) and zero-evidence (a Bash test script's arm\n"
+        "                               that passes when its runs exit 0 and print nothing - an absence grep, a cmp of two answers - with no twin arm on that\n"
+        "                               evidence) and count-drift (a count word whose list of names in Markdown or a C/C++ string disagrees with\n"
+        "                               itself or with the tree's string array of those names; the row carries why=) — report-only, always sev=\"minor\".\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
         "                               Test-fixture dirs + doc sections are exempt from dead-code/churn; churn needs COMMITTED thrash evidence (rewritten across recent commits AND again by this diff), never the current edit alone\n"
         // §B7.2 (CA4): the strict-sha staleness rule and — the part that matters — the fact that this verb
@@ -2009,7 +2019,7 @@ inline constexpr char kHelpHead[] =
         "                               change silently accepts the rest — how a ratchet turns into a rubber stamp. Prefer\n"
         "                               the facet: --ack-only=contract-change acks the deliberate arity changes WITHOUT the\n"
         "                               never-gating api-surface new-symbol rows; a defect-shape facet (format-arity,\n"
-        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
+        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
         "                               than falling back to acking everything. Whatever you leave unacked stays visible.\n"
         "    --scope=GLOB[,GLOB...]     (with --quality-delta/--quality-ack) file findings by OWNERSHIP when one tree has several writers\n"
         "                               (with --quality-delta/--quality-ack) OWNERSHIP partition for a working tree that has\n"
@@ -3103,9 +3113,9 @@ inline constexpr char kHelpTail[] =
         "    --cache=PATH               incremental cache at PATH (re-parse only changed files)\n"
         "    --index-out=BASE           cold-parse the tree, write the committable index artifact, and exit without a map\n"
         "                               CI generate-and-exit: cold-parse the tree and write the committable index artifact,\n"
-        "                               then exit 0 with NO map on stdout. Writes BOTH families — BASE.lean.ripwirecache (map/\n"
-        "                               nav/--pr-context) and BASE.rich.ripwirecache (--for/--exemplar/--metrics/--uses are RICH,\n"
-        "                               a lean-only artifact leaves them cold). Consume in a PR job with --cache=BASE.lean.ripwirecache\n"
+        "                               then exit 0 with NO map on stdout. Writes BASE.lean.ripwirecache and BASE.rich.ripwirecache,\n"
+        "                               ONE parse blob under both names (it serves every verb: map/nav/--pr-context and the rich\n"
+        "                               --for/--exemplar/--metrics/--uses alike). Consume in a PR job with --cache=BASE.lean.ripwirecache\n"
         "                               (or .rich.). --exclude shapes the crawl and therefore the blob content. Same-architecture\n"
         "                               speed cache: consumed on a different arch it self-heals to a full cold parse (correct, slower).\n"
         "                               NOT byte-identical run-to-run (the header stamps the blob write time); the contract is\n"
@@ -6205,8 +6215,11 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // THIS environment (lines; elements under RIPWIRE_NO_ROWLINES), so an experiment records it without an answer byte.
             // act= (BR1, foractline.h) names whether a --for page carries its act line in THIS environment (off under RIPWIRE_NO_ACTLINE).
             // act= sits BEFORE rows=: test/rowlinescheck.sh (R4) reads ", rows=lines, built_from=" as one run.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel, kRipwireBuildType,
-                        kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::actline::defaultActName(), rw::rowlines::defaultRowsName(),
+            // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
+            // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, tiny={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel, kRipwireBuildType,
+                        kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::tinyshape::defaultTinyName(),
+                        rw::actline::defaultActName(), rw::rowlines::defaultRowsName(),
                         kRipwireGitStamp );
             std::exit( 0 );
         }
