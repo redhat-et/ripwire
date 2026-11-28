@@ -19,6 +19,9 @@
 #   U  a list nobody can read (C `f( ARGS )` from a macro): arity_unknown="1", nothing flagged — never a guessed count.
 #   O  C++ overloads: a call is flagged only when NO overload fits; Rust/Go receivers: a method call omits `self`, a path
 #      call writes it; Go `a, b int` is two parameters.
+#   X  a call whose written list may expand past its count is not flagged: Go `must( pair() )` (a multi-value call spreads
+#      into every parameter), C `add( PAIR )` with `#define PAIR 1, 2`. Each sits beside its positive twin, `must( 3 )` and
+#      `add( 3 )`, which is flagged (TRAIN V pre-CR review).
 #
 # Operates on private temp git repos. Needs git and python3.
 set -u
@@ -35,7 +38,9 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; seen=$(( seen + 1 )); }
 command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 
-TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+TMP="$( mktemp -d )" || { echo "mktemp failed"; exit 2; }
+[ -n "$TMP" ] && [ -d "$TMP" ] || { echo "mktemp gave no directory"; exit 2; }
+trap 'rm -rf "$TMP"' EXIT
 echo "editcheckaritycheck: BIN=$BIN${BASE:+ BASE_BIN=$BASE}"
 
 commit(){ ( cd "$1" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init ) >/dev/null 2>&1 \
@@ -56,7 +61,10 @@ expect(){
     for w in ${wont//,/ }; do if has "$f" "$w"; then no "$label: $w flagged but the new list accepts it"; else ok "$label: $w not flagged"; fi; done
     if [ -n "$want" ]; then
         if printf '%s' "$out" | grep -qE '<c n="[^"]*"[^>]*incompatible="1"[^>]*sites_l="[0-9]'; then ok "$label: sites_l= on the flagged row"; else no "$label: no sites_l= on a flagged row"; fi
-        if [ "$( attr "$out" incompatible )" != 0 ]; then ok "$label: root incompatible=$( attr "$out" incompatible )"; else no "$label: root incompatible=0"; fi
+        case "$( attr "$out" incompatible )" in
+            ''|0|*[!0-9]*) no "$label: root incompatible='$( attr "$out" incompatible )', want a count > 0";;
+            *) ok "$label: root incompatible=$( attr "$out" incompatible )";;
+        esac
     else
         if [ "$( attr "$out" incompatible )" = 0 ]; then ok "$label: root incompatible=0"; else no "$label: root incompatible=$( attr "$out" incompatible ), want 0"; fi
     fi
@@ -125,8 +133,11 @@ expect "C R" "$C" "lib.c:scale" "cuse_a,cuse_d" "" base-misses
 expect "C D (variadic tail)" "$C" "lib.c:logmsg" "" "cuse_b"
 bare "C B" "$C" scale lib.h 2 cuse_a
 out="$( ec "$BIN" "$C" "lib.c:viamacro" )"
-if [ "$( attr "$out" arity_unknown )" = 1 ]; then ok "C U: arity_unknown=1 on the macro-built list"; else no "C U: arity_unknown='$( attr "$out" arity_unknown )', want 1"; fi
-if [ -z "$( flagged "$out" )" ]; then ok "C U: nothing flagged against an unread list"; else no "C U: flagged '$( flagged "$out" )' against an unread list"; fi
+if [ "$( rc )" != 0 ] || ! printf '%s' "$out" | grep -q '<edit-check '; then no "C U: lib.c:viamacro exited $( rc ) or printed no answer: $( head -c 300 "$TMP/err" )"
+else
+    if [ "$( attr "$out" arity_unknown )" = 1 ]; then ok "C U: arity_unknown=1 on the macro-built list"; else no "C U: arity_unknown='$( attr "$out" arity_unknown )', want 1"; fi
+    if [ -z "$( flagged "$out" )" ]; then ok "C U: nothing flagged against an unread list"; else no "C U: flagged '$( flagged "$out" )' against an unread list"; fi
+fi
 
 # ── C++ ───────────────────────────────────────────────────────────────────────────────────────────────────────
 P="$TMP/cpp"; mkdir -p "$P"
@@ -285,6 +296,44 @@ out="$( ec "$BIN" "$G" Sum )"
 if [ "$( rc )" = 0 ] && has "$( flagged "$out" )" guseSum; then ok "Go B: bare --edit-check=Sum answers and flags"; else no "Go B: bare Sum rc=$( rc ) flagged '$( flagged "$out" )'"; fi
 ec "$BIN" "$G" Dup >/dev/null
 if [ "$( rc )" = 1 ]; then ok "Go B: two real definitions in two packages stay refused"; else no "Go B: Dup rc=$( rc ), want 1"; fi
+
+# ── X: a written list that may expand past its count ──────────────────────────────────────────────────────────────
+X="$TMP/x"; mkdir -p "$X"
+printf 'module example.com/x\n\ngo 1.21\n' >"$X/go.mod"
+cat >"$X/main.go" <<'EOF'
+package main
+
+func pair() (int, error) {
+	return 1, nil
+}
+
+func must(v int, err error) int {
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func xuseSpread() int {
+	return must(pair())
+}
+
+func xuseShort() int {
+	return must(3)
+}
+EOF
+cat >"$X/add.c" <<'EOF'
+#define PAIR 1, 2
+int add( int a, int b )
+{
+    return a + b;
+}
+int xuse_macro( void ) { return add( PAIR ); }
+int xuse_short( void ) { return add( 3 ); }
+EOF
+commit "$X"
+expect "Go X (multi-value call argument)" "$X" "main.go:must" "xuseShort" "xuseSpread"
+expect "C X (macro argument)" "$X" "add.c:add" "xuse_short" "xuse_macro"
 
 if [ "$seen" -eq 0 ]; then no "no check ran"; fi
 echo "editcheckaritycheck: $seen checks"
