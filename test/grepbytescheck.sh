@@ -266,7 +266,7 @@ m_cap = re.search(r"grepbytescheck\.sh`? re-derives a \*\*[−-]([0-9.]+)% media
 # machine, 4 of 12 larger). Near parity its sign follows the corpus path length (grep repeats the absolute path per
 # line), so EVALS states "≈ parity" and this arm holds |median| <= PARITY_BAND points: a return to the old regime fails.
 m_unc = re.search(r"\*\*≈ parity\*\*:\s+a \*\*([0-9.]+)% median\*\* payload cut", text)
-PARITY_BAND = 40.0
+PARITY_BAND = 20.0   # half way to the old +61.5% regime fails; this machine re-derives 3.9% (TRAIN V, 11-28)
 
 def band_check(label, published, signed, sign):
     """`signed` is this gate's own reduction median: positive = ripwire SMALLER. The doc states the capped

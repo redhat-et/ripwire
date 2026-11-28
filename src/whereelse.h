@@ -798,7 +798,7 @@ inline std::vector<TestHits> rankSubjectTests( const IngestResult& ing, std::vec
         {
             return a.exemplar;
         }
-        const long sa = long( a.subject ) * b.all, sb = long( b.subject ) * a.all;
+        const std::int64_t sa = std::int64_t( a.subject ) * b.all, sb = std::int64_t( b.subject ) * a.all;   // long is 32 bits on MSVC
         if( sa != sb )
         {
             return sa > sb;
