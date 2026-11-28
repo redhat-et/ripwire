@@ -20,6 +20,8 @@
 #       past 3 files ends "+K (--callers=NAME)"; --limit=M lifts the row cap with no "+N more" left.
 #   (d) a clean tree still names the last commit; (d2) a module-level edit is a whole-file row;
 #   (e) a parentless HEAD (root commit, shallow boundary) prints no last commit: line.
+#   (h) --help=all's --limit cap list names the changed: row cap at situ.h kSituChangedRowsShown (TRAIN V: #833 added
+#       the cap; the list named only the blast-radius and co-change caps).
 # Every arm counts what it saw and FAILS on zero (a gate that saw no rows proves nothing).
 #
 # Exit 0 = ALL PASS, non-zero = SOME FAILED.
@@ -190,6 +192,15 @@ situ "$FX3" --situ > "$TMP/e.txt" || no "(e) ripwire --situ exited non-zero"
 if grep -q 'solo.py:1-2 solo' "$TMP/e.txt"; then ok "(e) the root-commit fixture names its edit"; else no "(e) the root-commit fixture names no edit"; fi
 if [ ! -s "$TMP/e.txt" ]; then no "(e) the root-commit fixture produced no report"
 elif grep -q 'last commit:' "$TMP/e.txt"; then no "(e) a root commit printed a last commit: line"; else ok "(e) a root commit prints no last commit: line"; fi
+
+# ── (h) --help's --limit cap list names the changed: row cap, at situ.h's value ───────────────────────────────
+capChanged="$( sed -n 's/.*kSituChangedRowsShown *= *\([0-9][0-9]*\).*/\1/p' "$ROOT/src/situ.h" | head -1 )"
+"$BIN" --help=all > "$TMP/help.txt" 2>/dev/null; hrc=$?
+if [ -z "$capChanged" ]; then no "(h) no kSituChangedRowsShown value in src/situ.h"
+elif [ "$hrc" != 0 ] || [ ! -s "$TMP/help.txt" ]; then no "(h) --help=all exited $hrc or printed nothing"
+elif tr '\n' ' ' < "$TMP/help.txt" | tr -s ' ' | grep -qF -- "$capChanged --situ changed rows"; then
+  ok "(h) the --limit cap list names $capChanged --situ changed rows (situ.h kSituChangedRowsShown)"
+else no "(h) the --limit cap list does not name '$capChanged --situ changed rows': $( grep -m1 -F -- '--situ blast-radius' "$TMP/help.txt" )"; fi
 
 if [ "$fail" -eq 0 ]; then echo "situnamecheck: ALL PASS"; else echo "situnamecheck: SOME FAILED"; fi
 exit "$fail"
