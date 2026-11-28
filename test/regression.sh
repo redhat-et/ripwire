@@ -886,6 +886,7 @@ for _g in \
     numericrefusecheck \
     objcfieldcheck \
     objcsniffcheck \
+    onesideseenbitmapcheck \
     opencodewrapcheck \
     optremarkscheck \
     optremarkshotcheck \

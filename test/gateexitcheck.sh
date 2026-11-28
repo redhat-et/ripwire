@@ -334,6 +334,7 @@ FAILFAST = {
     "dispatchownercachecheck.sh": ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arms A and B red at 585/45 symbol visits) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
     "recalllinerunningcheck.sh":  ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arm A red at 47 679 799 line bytes against 118 999) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
     "handlerreadersetcheck.sh":   ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arms A and B red at 5 610 reader comparisons against 181 probes) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
+    "onesideseenbitmapcheck.sh":  ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arm A red at 3 239 comparisons for 160 edges) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
     # type3clonecheck.sh was pinned here until 2026-08-11, when its PART 2 (clone grouping + duplication
     # %) gained a real accumulator (`p2fail`) so every drifted attribute is named in one run instead of
     # only the first. PART 1's cap_run arms are still fail-fast, but arm (B) now reaches the terminal
