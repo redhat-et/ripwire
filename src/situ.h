@@ -1261,6 +1261,7 @@ struct SituLastCommit
     std::string              sha7;
     std::string              subject;
     std::vector<std::string> paths;
+    std::string              unread;   // why git log gave no answer ("" for a parentless HEAD: nothing to name)
     bool                     ok = false;
 };
 
@@ -1271,6 +1272,8 @@ inline SituLastCommit situLastCommit( const std::string& root )
                                          + " log -1 -m --first-parent --relative --no-ext-diff --no-textconv --no-color --format=%h%x09%P%x09%s --name-only HEAD 2>/dev/null" );
     if( !r.isStarted || r.status != 0 || r.abandoned || r.lines.empty() )
     {
+        out.unread = !r.isStarted ? "git did not start" : r.abandoned ? "the read was abandoned"
+                   : r.status != 0 ? "git log exit " + std::to_string( decodedExitCode( r.status ) ) : "git log printed nothing";
         return out;
     }
     const std::string& head = r.lines.front();
@@ -1281,7 +1284,14 @@ inline SituLastCommit situLastCommit( const std::string& root )
         return out;
     }
     out.sha7    = head.substr( 0, t1 );
-    out.subject = head.substr( t2 + 1 );
+    for( const char c : std::string_view( head ).substr( t2 + 1 ) )
+    {
+        if( c == '"' || c == '\\' )
+        {
+            out.subject += '\\';   // the subject prints inside quotes
+        }
+        out.subject += c;
+    }
     if( out.subject.size() > kSituLastCommitSubjectBytes )
     {
         std::size_t cut = kSituLastCommitSubjectBytes;
@@ -1304,6 +1314,10 @@ inline void writeSituLastCommitLine( std::FILE* out, const std::string& root )
     const SituLastCommit lc = situLastCommit( root );
     if( !lc.ok )
     {
+        if( !lc.unread.empty() )   // a failed read is said, never left looking like a parentless HEAD
+        {
+            rw::emitTo( out, "  last commit: unread ({}); a change already committed is not named here (both: --pr-context=HEAD~1)\n", lc.unread );
+        }
         return;
     }
     std::string files;
