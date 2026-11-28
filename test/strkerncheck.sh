@@ -58,6 +58,90 @@ MIN_ASSERTIONS=19
 
 echo "strkerncheck: CXX=$CXX arch=$ARCH  target=ripwire_test_strkern"
 
+# ── B: bench/bench_strkern_find.cpp's own checks (CodeRabbit #816) ─────────────────────────────────────────
+# The find bench is the evidence behind kFindMemchrCutoff and its "never slower than std" check, so its two self-checks are gated
+# here, before the ASan probe (they need no sanitizer and must run where arm 1 SKIPs):
+#   B1  the bench compiles with this front end's C++23 flag;
+#   B2  CORRECTNESS IS BY HIT POSITION. Each arm's hits are compared with std's, haystack by haystack, untimed, before a cell is
+#       raced. The harness includes the bench source and feeds firstWrongHaystack a WRONG arm on "abaaba" / "aba": [1,2]
+#       where std gives [0,3]. It asserts the fixture is one a checksum cannot see (same sum of hit + 1, same call count: what
+#       the bench compared before), that the position check names haystack #0, and that exitOnWrongHits exits 2 with MISMATCH.
+#       A control (strkern::find against std on the same haystack) must report no mismatch, so the arm is not vacuous;
+#   B3  AN UNFILLABLE CELL EXITS, IT DOES NOT SPIN. A corpus of 1024 files of 1024 bytes passes the 1 MiB floor but holds no
+#       2048-byte cut; the bench must exit 2 naming hay=2048 before timing a cell. CAN GO RED: the draw loop before the corpus
+#       check never ended on this corpus, and the bounded run is then killed at the cap and FAILS.
+BENCH_SRC="$ROOT/bench/bench_strkern_find.cpp"
+if ! "$CXX" "$CXXSTD" -O2 -I"$ROOT/src" -I"$ROOT/src/infra" "$BENCH_SRC" -o "$WORK/find_ab" 2> "$WORK/find_ab.cc.log"; then
+    echo "  FAIL  B1: bench/bench_strkern_find.cpp does not compile:"
+    sed 's/^/        /' "$WORK/find_ab.cc.log" | head -10
+    fail=1
+else
+    echo "  PASS  B1: bench/bench_strkern_find.cpp compiles ($CXXSTD)"
+    cat > "$WORK/find_positions.cpp" <<'EOF_POS'
+#define main ripwire_bench_find_main
+#include "bench_strkern_find.cpp"
+#undef main
+int main( int argc, char** )
+{
+    const std::vector<std::string_view> hays{ "abaaba" };
+    const auto needleOf  = []( std::size_t ) { return std::string_view( "aba" ); };
+    const auto stdFind   = []( std::string_view h, std::string_view n, std::size_t from ) { return h.find( n, from ); };
+    const auto skFind    = []( std::string_view h, std::string_view n, std::size_t from ) { return sk::find( h, n, from ); };
+    const auto wrongFind = []( std::string_view, std::string_view, std::size_t from ) -> std::size_t { return from <= 1 ? 1 : from <= 2 ? 2 : std::string_view::npos; };
+    std::vector<std::size_t> want, got;
+    if( argc > 1 )   // exit mode: the bench's own reporter on the wrong arm
+    {
+        exitOnWrongHits( firstWrongHaystack( hays, needleOf, stdFind, wrongFind, want, got ), "fixture", hays, want, got );
+        return 0;
+    }
+    std::uint64_t c0 = 0, c1 = 0;
+    const std::uint64_t s0 = walk( hays, needleOf, stdFind, c0 ), s1 = walk( hays, needleOf, wrongFind, c1 );
+    const std::size_t control = firstWrongHaystack( hays, needleOf, stdFind, skFind, want, got );
+    const std::size_t wrong   = firstWrongHaystack( hays, needleOf, stdFind, wrongFind, want, got );
+    const bool ok = s0 == s1 && c0 == c1 && control == std::string_view::npos && wrong == 0 && want == std::vector<std::size_t>{ 0, 3 }
+                    && got == std::vector<std::size_t>{ 1, 2 };
+    std::printf( "positions: checksum std=%llu/%llu wrong=%llu/%llu (sum/calls), control=%s, wrong arm at haystack %zu (std [%zu,%zu], arm [%zu,%zu]) %s\n",
+                 (unsigned long long) s0, (unsigned long long) c0, (unsigned long long) s1, (unsigned long long) c1,
+                 control == std::string_view::npos ? "match" : "MISMATCH", wrong, want.size() > 1 ? want[ 0 ] : 0, want.size() > 1 ? want[ 1 ] : 0,
+                 got.size() > 1 ? got[ 0 ] : 0, got.size() > 1 ? got[ 1 ] : 0, ok ? "ok" : "BAD" );
+    return ok ? 0 : 1;
+}
+EOF_POS
+    if ! "$CXX" "$CXXSTD" -O2 -I"$ROOT/src" -I"$ROOT/src/infra" -I"$ROOT/bench" "$WORK/find_positions.cpp" -o "$WORK/find_positions" 2> "$WORK/find_positions.cc.log"; then
+        echo "  FAIL  B2: the position-check harness does not compile:"
+        sed 's/^/        /' "$WORK/find_positions.cc.log" | head -10
+        fail=1
+    else
+        "$WORK/find_positions" > "$WORK/find_positions.out" 2>&1; rc_pos=$?
+        "$WORK/find_positions" exit > "$WORK/find_positions_exit.out" 2>&1; rc_posx=$?
+        if [ "$rc_pos" = 0 ] && [ "$rc_posx" = 2 ] && grep -q '^MISMATCH fixture: haystack #0' "$WORK/find_positions_exit.out"; then
+            printf '  PASS  B2: %s; the bench exits 2: %s\n' "$( cat "$WORK/find_positions.out" )" "$( head -1 "$WORK/find_positions_exit.out" )"
+        else
+            echo "  FAIL  B2: a wrong arm with the right checksum is not rejected by hit position (rc=$rc_pos, exit mode rc=$rc_posx):"
+            cat "$WORK/find_positions.out" "$WORK/find_positions_exit.out" | sed 's/^/        /' | head -10
+            fail=1
+        fi
+    fi
+    # 1024 files of 1024 bytes cut from strkern.h's own directory: exactly the 1 MiB floor, nothing a 2048-byte cut fits in
+    mkdir -p "$WORK/corp1024/src"
+    perl -e 'my ( $dir, @hdr ) = @ARGV; my $t = ""; for my $f ( sort @hdr ) { open my $h, "<:raw", $f or die; local $/; $t .= <$h>; }
+             die "fixture source too short\n" if length( $t ) < 4096;
+             for my $i ( 0 .. 1023 ) { open my $o, ">:raw", sprintf( "%s/f%04d.h", $dir, $i ) or die; print $o substr( $t, ( $i * 1024 ) % ( length( $t ) - 1024 ), 1024 ); }' \
+        "$WORK/corp1024/src" "$ROOT"/src/infra/*.h
+    NFIX="$( find "$WORK/corp1024/src" -name '*.h' -size 1024c | wc -l | tr -d ' ' )"
+    gate_bounded 60 "$WORK/find_ab" "$WORK/corp1024" > "$WORK/find_small.out" 2>&1; rc_small=$?
+    if [ "$NFIX" != 1024 ]; then
+        echo "  FAIL  B3: the fixture corpus has $NFIX files of 1024 bytes, not 1024"
+        fail=1
+    elif [ "$rc_small" = 2 ] && grep -q 'corpus cannot fill the hay=2048 cells' "$WORK/find_small.out" && ! grep -q '^RUNTIME needles' "$WORK/find_small.out"; then
+        printf '  PASS  B3: a 1024 x 1024 B corpus exits 2 before timing a cell: %s\n' "$( grep 'corpus cannot fill' "$WORK/find_small.out" )"
+    else
+        echo "  FAIL  B3: the bench on a 1024 x 1024 B corpus exited $rc_small (2 expected; 142 = killed at the 60 s cap, the old endless draw):"
+        tail -3 "$WORK/find_small.out" | sed 's/^/        /'
+        fail=1
+    fi
+fi
+
 # ── 0: can this toolchain start an ASan program at all? ───────────────────────────────────────────────────
 # The CMake target below is built with RIPWIRE_ASAN=ON, whose configure step refuses (and says why) on a macOS whose
 # sanitizer runtime deadlocks before main, and every arm after it reads that target's output. A named, expected missing
@@ -66,7 +150,7 @@ echo "strkerncheck: CXX=$CXX arch=$ARCH  target=ripwire_test_strkern"
 # there gets the real run.
 if ! ripwire_asan_probe "$CXX" "$WORK"; then
     echo "strkerncheck: SKIP — $RIPWIRE_ASAN_PROBE_WHY. Export CC/CXX/LDFLAGS for Homebrew llvm@22 or update the Command Line Tools/Xcode (CONTRIBUTING.md, Sanitizer build)."
-    exit 0
+    exit "$fail"   # arm B ran above, without a sanitizer; its FAIL stands (0 when it passed)
 fi
 
 # ── 1: the CMake target, under the complete G1 sanitizer stack ────────────────────────────────────────

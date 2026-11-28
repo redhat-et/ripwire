@@ -18,7 +18,13 @@
 //   std     std::string_view::find( needle, from )
 //   kernel  strkern::findNeedle — the first/last-byte block kernel alone, at every size (runtime needles only)
 //   find    strkern::find — the shipped dispatch (the Literal overload in the literal table)
-// All arms must return the same hits (summed positions) in every cell before any time is printed; a mismatch exits 2.
+// CORRECTNESS, UNTIMED, for every cell before any cell is timed (checkAllCells): every arm's find-all walk must return the SAME
+// HIT POSITIONS as std's, haystack by haystack; a mismatch prints the first differing haystack and exits 2. A sum of positions
+// cannot be that check: "abaaba" / "aba" is [0,3], and a wrong [1,2] has the same count and the same sum. The timed walks keep
+// a hit sum only so the compiler cannot drop the finds.
+// CORPUS: every haystack size must have a file in the 1 MiB pool at least that long, and every needle length a corpus file longer
+// than it, or the cut sampling below could never finish; a corpus that cannot fill a cell exits 2 naming the size, before any
+// cell is timed.
 //
 // TIMING: thread CPU time (CLOCK_THREAD_CPUTIME_ID), so a round the scheduler preempted does not count the time it sat out; the
 // cell's number is the BEST of 9 rounds per arm, the least-disturbed run of each (the M2 this was tuned on runs other lanes' builds).
@@ -36,6 +42,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -100,8 +107,9 @@ double threadNs()
     return double( ts.tv_sec ) * 1e9 + double( ts.tv_nsec );
 }
 
-// a find-all walk with `f` over every haystack; `needleOf( i )` is haystack i's needle. Returns the sum of ( hit + 1 ) so the arms
-// can be compared, and counts the calls.
+// a find-all walk with `f` over every haystack; `needleOf( i )` is haystack i's needle. Returns the sum of ( hit + 1 ), a value the
+// timed walk must produce so the finds are not optimised away (it is not the correctness check: firstWrongHaystack is), and counts
+// the calls.
 template<class F, class NeedleOf>
 std::uint64_t walk( const std::vector<std::string_view>& hays, NeedleOf&& needleOf, F&& f, std::uint64_t& calls )
 {
@@ -120,15 +128,56 @@ std::uint64_t walk( const std::vector<std::string_view>& hays, NeedleOf&& needle
     return sum;
 }
 
+// every hit of a find-all walk with `f` over haystack `h` for needle `n`, in order
+template<class F, class N>
+std::vector<std::size_t> hitsIn( std::string_view h, const N& n, F& f )
+{
+    std::vector<std::size_t> hits;
+    for( std::size_t at = f( h, n, 0 ); at != std::string_view::npos; at = f( h, n, at + 1 ) ) { hits.push_back( at ); }
+    return hits;
+}
+
+// UNTIMED correctness pre-check of one arm: the index of the first haystack where `f`'s hit positions differ from `ref`'s
+// (std's), or npos when every haystack matches; on a mismatch the two hit lists land in `got` / `want`
+template<class Ref, class F, class NeedleOf>
+std::size_t firstWrongHaystack( const std::vector<std::string_view>& hays, NeedleOf&& needleOf, Ref&& ref, F&& f, std::vector<std::size_t>& want,
+                                std::vector<std::size_t>& got )
+{
+    for( std::size_t i = 0; i < hays.size(); ++i )
+    {
+        const auto n = needleOf( i );
+        want         = hitsIn( hays[ i ], n, ref );
+        got          = hitsIn( hays[ i ], n, f );
+        if( got != want ) { return i; }
+    }
+    return std::string_view::npos;
+}
+
+// prints the mismatch firstWrongHaystack found (`cell` names the cell and arm) and exits 2; returns when there is none
+void exitOnWrongHits( std::size_t wrong, const char* cell, const std::vector<std::string_view>& hays, const std::vector<std::size_t>& want,
+                      const std::vector<std::size_t>& got )
+{
+    if( wrong == std::string_view::npos ) { return; }
+    const auto list = []( const std::vector<std::size_t>& v )
+    {
+        std::string s;
+        for( std::size_t k = 0; k < v.size() && k < 8; ++k ) { s += ( k ? "," : "" ) + std::to_string( v[ k ] ); }
+        return "[" + s + ( v.size() > 8 ? ",..." : "" ) + "] (" + std::to_string( v.size() ) + " hits)";
+    };
+    std::fprintf( stderr, "MISMATCH %s: haystack #%zu (%zu bytes): std hits %s, this arm %s\n", cell, wrong, hays[ wrong ].size(),
+                  list( want ).c_str(), list( got ).c_str() );
+    std::exit( 2 );
+}
+
 struct CellResult
 {
     std::array<double, 3> ns{};      // best-of-kRounds ns per call, per arm (arm 0 = std)
     int                   attempts = 0;
     bool                  slower   = false;
-    bool                  mismatch = false;
 };
 
-// Race K arms (`run( arm, calls )` walks the cell with arm `arm` and returns its hit sum), the find arm being `findArm`.
+// Race K arms (`run( arm, calls )` walks the cell with arm `arm` and returns its hit sum, kept so the walk is not optimised away;
+// firstWrongHaystack checked the hits before), the find arm being `findArm`.
 template<std::size_t K, class Run>
 CellResult race( Run&& run, std::size_t findArm )
 {
@@ -136,7 +185,7 @@ CellResult race( Run&& run, std::size_t findArm )
     for( int attempt = 1; attempt <= kAttempts; ++attempt )
     {
         std::array<double, K>        best;
-        std::array<std::uint64_t, K> sums{};
+        std::array<std::uint64_t, K> sums{};   // kept live so the timed walks are not optimised away; not compared
         best.fill( 1e300 );
         for( int round = 0; round < kRounds; ++round )
         {
@@ -150,10 +199,9 @@ CellResult race( Run&& run, std::size_t findArm )
             }
         }
         r.attempts = attempt;
-        for( std::size_t a = 1; a < K; ++a ) { r.mismatch = r.mismatch || sums[ a ] != sums[ 0 ]; }
         for( std::size_t a = 0; a < K; ++a ) { r.ns[ a ] = best[ a ]; }
         r.slower = best[ findArm ] / best[ 0 ] > kSlowerThanStd;
-        if( !r.slower || r.mismatch ) { break; }
+        if( !r.slower ) { break; }
     }
     return r;
 }
@@ -165,8 +213,18 @@ const char* hayName( std::size_t hay, char ( &buf )[ 24 ] )
     return buf;
 }
 
+// the longest of the first `n` files
+std::size_t longestOf( const std::vector<std::string>& files, std::size_t n )
+{
+    std::size_t longest = 0;
+    for( std::size_t i = 0; i < n; ++i ) { longest = std::max( longest, files[ i ].size() ); }
+    return longest;
+}
+
 // a cell's haystacks: whole files (hay == 0), or cuts of `hay` bytes from the first files holding 1 MiB, read twice over per
-// round — a short string a caller probes is cache-hot, and a cut that missed to DRAM would time the miss, not the find
+// round — a short string a caller probes is cache-hot, and a cut that missed to DRAM would time the miss, not the find.
+// checkAllCells made sure a pool file holds a `hay`-byte cut, so the draw loop ends; it draws over the whole pool and skips
+// the short files, the same draws as before that check, so a cell's cuts did not move.
 std::vector<std::string_view> haysFor( const std::vector<std::string>& corpus, std::size_t pool, std::size_t hay, Lcg& rng )
 {
     std::vector<std::string_view> hays;
@@ -184,6 +242,18 @@ std::vector<std::string_view> haysFor( const std::vector<std::string>& corpus, s
     return hays;
 }
 
+// One literal cell's UNTIMED pre-check: std's find of the literal against strkern::find's, hit for hit (exits 2 on a mismatch).
+// `lit` names the cell. Called from checkAllCells.
+template<class StdLit, class FindLit>
+[[gnu::noinline]] void checkLiteralCell( const std::vector<std::string_view>& hays, std::size_t hay, const char* lit, StdLit stdLit, FindLit findLit )
+{
+    const auto               one = []( std::size_t ) { return 0; };
+    std::vector<std::size_t> want, got;
+    char                     buf[ 24 ];
+    const std::string        cell = std::string( "literal hay=" ) + hayName( hay, buf ) + " \"" + lit + "\"";
+    exitOnWrongHits( firstWrongHaystack( hays, one, stdLit, findLit, want, got ), cell.c_str(), hays, want, got );
+}
+
 // One literal cell: std's h.find( LIT ) against strkern::find( h, LIT ) — the Literal overload, a compile-time length. The macro
 // keeps LIT a literal at both call sites (a function parameter would be an array reference, which the Literal overload refuses).
 #define RIPWIRE_LITERAL_CELL( HAYS, LIT )                                                                                                       \
@@ -195,6 +265,97 @@ std::vector<std::string_view> haysFor( const std::vector<std::string>& corpus, s
                             : walk( HAYS, one, []( std::string_view h, int, std::size_t from ) { return sk::find( h, LIT, from ); }, calls ); \
         },                                                                                                                                      \
         1 )
+
+// The three runtime arms as checkAllCells checks them. main defines the same three lambdas, text for text, beside its races, so
+// its timed code is the code the published tables timed (see checkAllCells).
+const auto kStdArm    = []( std::string_view h, std::string_view n, std::size_t from ) { return h.find( n, from ); };
+const auto kKernelArm = []( std::string_view h, std::string_view n, std::size_t from ) -> std::size_t
+{
+    if( from > h.size() ) { return std::string_view::npos; }
+    const std::size_t left = h.size() - from, at = sk::findNeedle( h.data() + from, left, n.data(), n.size() );
+    return at == left ? std::string_view::npos : from + at;
+};
+const auto kShippedArm = []( std::string_view h, std::string_view n, std::size_t from ) { return sk::find( h, n, from ); };
+
+constexpr std::array<std::size_t, 12> kRuntimeHays{ 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 0 };
+constexpr std::array<std::size_t, 11> kLiteralHays{ 4, 8, 16, 32, 64, 128, 256, 512, 1024, 4096, 0 };
+constexpr std::array<std::size_t, 6>  kNeedleLens{ 1, 2, 3, 4, 8, 16 };
+
+// a cell's runtime needles: 64 cuts of `m` bytes of the corpus (the draws follow the cell's haystack draws on the same `rng`);
+// main draws them with the same loop, written out, for the reason above
+std::vector<std::string_view> needlesFor( const std::vector<std::string>& corpus, std::size_t m, Lcg& rng )
+{
+    std::vector<std::string_view> needles;
+    while( needles.size() < 64 )
+    {
+        const std::string& f = corpus[ rng.next() % corpus.size() ];
+        if( f.size() > m ) { needles.emplace_back( f.data() + rng.next() % ( f.size() - m ), m ); }
+    }
+    return needles;
+}
+
+#define RIPWIRE_CHECK_LITERAL( HAYS, HAY, LIT )                                                                                                 \
+    checkLiteralCell( HAYS, HAY, LIT, []( std::string_view h, int, std::size_t from ) { return h.find( LIT, from ); },                           \
+                      []( std::string_view h, int, std::size_t from ) { return sk::find( h, LIT, from ); } )
+
+// EVERY cell's untimed checks, run once before main times any cell: (1) the corpus can fill every cell — a haystack size needs a
+// pool file at least that long and a needle length a corpus file longer than it, or haysFor's and needlesFor's draws never end;
+// (2) every arm's hit positions equal std's in every cell, drawn from the same seeds main draws from. Returns 2 (after saying
+// why) when a check fails, else 0. noinline and apart from main on purpose: main's timed loops are the code the published tables
+// timed, and the sub-ns cells move with main's code generation (with the checks inlined into main, the 4- and 8-byte cuts'
+// 16-byte literal cells moved from 0.79 to ~1.05 find/std, and the one-byte literal cells at 16-64 B from ~1.00 to ~1.06).
+[[gnu::noinline]] int checkAllCells( const std::vector<std::string>& corpus, std::size_t pool )
+{
+    const std::size_t poolLongest = longestOf( corpus, pool ), corpusLongest = longestOf( corpus, corpus.size() );
+    for( const auto& hays : { std::span<const std::size_t>( kRuntimeHays ), std::span<const std::size_t>( kLiteralHays ) } )
+    {
+        for( const std::size_t hay : hays )
+        {
+            if( hay > poolLongest )
+            {
+                std::fprintf( stderr, "corpus cannot fill the hay=%zu cells: no file in the %zu-file 1 MiB pool is %zu bytes long (the longest is %zu)\n", hay,
+                              pool, hay, poolLongest );
+                return 2;
+            }
+        }
+    }
+    for( const std::size_t m : kNeedleLens )
+    {
+        if( m >= corpusLongest )
+        {
+            std::fprintf( stderr, "corpus cannot cut a %zu-byte needle: no file is longer than %zu bytes (the longest is %zu)\n", m, m, corpusLongest );
+            return 2;
+        }
+    }
+    char                     buf[ 24 ], cell[ 64 ];
+    std::vector<std::size_t> want, got;
+    for( const std::size_t hay : kRuntimeHays )
+    {
+        Lcg                                 rng{ 0x5EED0000ull + hay };
+        const std::vector<std::string_view> hays = haysFor( corpus, pool, hay, rng );
+        for( const std::size_t m : kNeedleLens )
+        {
+            const std::vector<std::string_view> needles  = needlesFor( corpus, m, rng );
+            const auto                          needleOf = [ & ]( std::size_t i ) { return needles[ i % needles.size() ]; };
+            std::snprintf( cell, sizeof cell, "hay=%s m=%zu kernel", hayName( hay, buf ), m );
+            exitOnWrongHits( firstWrongHaystack( hays, needleOf, kStdArm, kKernelArm, want, got ), cell, hays, want, got );
+            std::snprintf( cell, sizeof cell, "hay=%s m=%zu find", hayName( hay, buf ), m );
+            exitOnWrongHits( firstWrongHaystack( hays, needleOf, kStdArm, kShippedArm, want, got ), cell, hays, want, got );
+        }
+    }
+    for( const std::size_t hay : kLiteralHays )
+    {
+        Lcg                                 rng{ 0x11700000ull + hay };
+        const std::vector<std::string_view> hays = haysFor( corpus, pool, hay, rng );
+        RIPWIRE_CHECK_LITERAL( hays, hay, "(" );
+        RIPWIRE_CHECK_LITERAL( hays, hay, "::" );
+        RIPWIRE_CHECK_LITERAL( hays, hay, "]]>" );
+        RIPWIRE_CHECK_LITERAL( hays, hay, "<!--" );
+        RIPWIRE_CHECK_LITERAL( hays, hay, "#include" );
+        RIPWIRE_CHECK_LITERAL( hays, hay, "std::string_view" );
+    }
+    return 0;
+}
 
 }   // namespace
 
@@ -210,6 +371,7 @@ int main( int argc, char** argv )
 
     std::size_t pool = 0;   // the first files of the sorted corpus that hold 1 MiB
     for( std::size_t poolBytes = 0; pool < corpus.size() && poolBytes < ( 1u << 20 ); ++pool ) { poolBytes += corpus[ pool ].size(); }
+    if( const int rc = checkAllCells( corpus, pool ); rc != 0 ) { return rc; }
 
     const auto stdFind    = []( std::string_view h, std::string_view n, std::size_t from ) { return h.find( n, from ); };
     const auto kernelFind = []( std::string_view h, std::string_view n, std::size_t from ) -> std::size_t
@@ -242,7 +404,6 @@ int main( int argc, char** argv )
                     return arm == 0 ? walk( hays, needleOf, stdFind, calls ) : arm == 1 ? walk( hays, needleOf, kernelFind, calls ) : walk( hays, needleOf, shippedFind, calls );
                 },
                 2 );
-            if( r.mismatch ) { std::fprintf( stderr, "MISMATCH hay=%zu m=%zu\n", hay, m ); return 2; }
             slower += r.slower ? 1 : 0;
             std::printf( "%-6s %3zu %9.2f %9.2f %9.2f %8.2f %8.2f %3d%s\n", hayName( hay, buf ), m, r.ns[ 0 ], r.ns[ 1 ], r.ns[ 2 ], r.ns[ 1 ] / r.ns[ 0 ],
                          r.ns[ 2 ] / r.ns[ 0 ], r.attempts, r.slower ? "  SLOWER" : "" );
@@ -257,7 +418,6 @@ int main( int argc, char** argv )
         const std::vector<std::string_view> hays = haysFor( corpus, pool, hay, rng );
         const auto                          row  = [ & ]( const char* lit, std::size_t m, const CellResult& r )
         {
-            if( r.mismatch ) { std::fprintf( stderr, "MISMATCH literal hay=%zu %s\n", hay, lit ); std::exit( 2 ); }
             slower += r.slower ? 1 : 0;
             std::printf( "%-6s %3zu %-18s %9.2f %9.2f %8.2f %3d%s\n", hayName( hay, buf ), m, lit, r.ns[ 0 ], r.ns[ 1 ], r.ns[ 1 ] / r.ns[ 0 ], r.attempts,
                          r.slower ? "  SLOWER" : "" );

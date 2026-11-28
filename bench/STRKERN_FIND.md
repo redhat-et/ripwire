@@ -20,7 +20,8 @@ The setup:
 - **Needles.**
   - *Runtime* needles are 64 cuts of the corpus per length (1, 2, 3, 4, 8, 16), so their first bytes are as common as they are in real text.
   - *Literal* needles are one fixed literal per length, through the `Literal` overload, whose length is a compile-time constant.
-- **The operation.** The find-all walk a scan does: `find`, then `find` again from hit + 1, until npos. Every arm must return the same hits.
+- **The operation.** The find-all walk a scan does: `find`, then `find` again from hit + 1, until npos.
+- **Correctness.** Before a cell is timed, every arm's hit positions are compared with std's, haystack by haystack (untimed); a mismatch exits 2. A corpus with no file long enough for a cell's cut or needle exits 2 too, naming the size, before any cell is timed.
 - **Timing.**
   - Thread CPU time; under Rosetta, wall-clock time.
   - The arms alternate, and the figure is the best of 9 rounds, in ns per call.
