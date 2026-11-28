@@ -605,6 +605,12 @@ std::vector<pattern::GrammarRow> supportedPatternGrammars();
 // guesses). The ::TSLanguage spelling rides the global-scope forward declaration at the top of this header.
 const ::TSLanguage* sliceGrammarForFile( std::string_view path );
 
+// --dump-graph (#477): the language the CRAWL gave one file path — the same lowerExtensionOf + kLangTable rule (with the
+// .txt-as-reST admission) the crawl applied, so a node's lang= names what was parsed. lintrules.h langOfPath answers for
+// the lint table's CODE languages only and calls every data or document file Unknown. Lang::Unknown for an extension the
+// crawl has no row for.
+Lang crawlLangOfPath( std::string_view path );
+
 // §L3 applicability, in the pattern surface's own terms, counted per grammar OBJECT — the same
 // extension-based (never content-sniffed) convention computeGrammarDisclosure uses for --match, so
 // eligible_files= means the same thing on both verbs.

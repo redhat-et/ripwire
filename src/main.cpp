@@ -100,6 +100,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "mergescout.h"            // L1: --merge-scout=REF[,REF...] — read-only cross-branch overlap + landing order
 #include "landingplan.h"           // --stray-content --plan — composes crossref's sweep with mergescout's overlap oracle
 #include "lanes.h"                 // --plan-lanes=N --task / --plan-lanes --brief — the PRE-HOC lane plan (JSON on stdout)
+#include "dumpgraph.h"             // --dump-graph — the lossless file/import graph export for tool consumers (#477)
 #include "exemplar.h"              // A3-F5: shared --exemplar selection (ccx ceiling + fixture penalty + task→kind confidence)
 #include "didyoumean.h"            // §P12.1 / §B6 M8: the ONE near-miss suggester, now shared with the MCP refusal table
 #include "selectorrefuse.h"        // §B4.2: the ONE file:name selector not-found refusal — all six SYM-taking verbs
@@ -3236,7 +3237,8 @@ VerbPrecedence scanReportVerbPrecedence( const rw::Config& c )
         { "--for",              !c.forTask.empty(), true  }, { "--pack-task",     c.packTaskFlag,    true },
         { "--query",            !c.query.empty(),   true  },
         { "--lego",             !c.legoType.empty()       }, { "--exemplar",     !c.exemplar.empty()      },
-        { "--recall",           !c.recall.empty()         }, { "--deps",          c.deps                  },
+        { "--recall",           !c.recall.empty()         }, { "--dump-graph",    c.dumpGraph             },
+        { "--deps",              c.deps                   },
         { "--arch",             !c.archRules.empty()      },
         { "--ensemble",          c.ensemble               }, { "--context-ratio", c.contextRatio          },   // §F1: runMaintenanceViews arms 1-2
         { "--hotspots",          c.hotspots               },
@@ -3366,6 +3368,8 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
 // verb here is the whole change, and the reason it qualifies belongs beside its name.
 //
 //   --deps / --arch   the include-closure and architecture views: the INCLUDE graph, not the call graph.
+//   --dump-graph      #477: rw::dumpgraph::runDumpGraph reads resolveStructuralIncludeAdj( d.ing ), the same
+//                     include adjacency --deps counts; dumpgraph.h names no Graph type at all.
 //   --whereis         WHEREIS-NO-GRAPH: runCrossRef's arm reads d.ing (seed, def sites, near-miss), the
 //                     redaction tally and the repo's refs (crossref::computeWhereis), never d.g. Its MCP
 //                     twin answers from getIndex(), not from here.
@@ -3389,7 +3393,7 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
 // --grep is the standing counter-example: it looks like a text scan but binds `const Graph& g = d.g`
 // (verbs_grep.h), so it builds and reads the graph like any other graph verb.
 inline constexpr std::string_view kGraphUnreadWinners[] = {
-    "--deps", "--arch", "--whereis", "--stray-content", "--ensemble", "--context-ratio", "--hotspots",
+    "--deps", "--arch", "--dump-graph", "--whereis", "--stray-content", "--ensemble", "--context-ratio", "--hotspots",
 };
 
 bool graphUnreadByWinner( const rw::Config& c, const char* winner )
@@ -3516,6 +3520,7 @@ inline constexpr std::string_view kJsonVerbs[] =
     "--for", "--pack-task", "--callers", "--callees", "--impact", "--quality-delta", "--test-gate", "--metrics", "--defs",
     "--flags",        // the gate rows, Bash env reads (form/colon/default) included — a CI contract check's input
     "--plan-lanes",   // JSON-NATIVE: emits JSON with or without the flag, and says so (the redundancy note in main)
+    "--dump-graph",   // JSON-NATIVE (#477): the lossless graph export for tool consumers; --json is its documented spelling, so no note
 };
 
 // the flags that may ride along under --json without selecting a verb of their own: the map-shaping flags (a
@@ -3528,6 +3533,7 @@ inline constexpr std::string_view kJsonRideAlongFlags[] =
     "--cache", "--since", "--pin-census", "--scip", "--legend",
     "--anchor", "--no-route", "--adaptive", "--no-mention-boost", "--cochange-boost", "--no-doc-mention", "--signatures-only",
     "--auto-bodies", "--with-graph", "--scope", "--task", "--brief",
+    "--role",         // --dump-graph's edge family (cli.h validateDumpGraphRole refuses it anywhere else)
 };
 
 // the first flag set on this invocation that is NEITHER a JSON verb NOR a ride-along — the verb to name in the
@@ -5432,7 +5438,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
                 // The sentence is the allow-list (kJsonVerbs) spelled out; keep the two in step.
                 rw::emitTo( stderr, "ripwire: --json is not yet supported for {} — supported: the default map, "
                               "--for, --pack-task, --callers/--callees, --impact, --quality-delta, --test-gate, "
-                              "--metrics, --defs, --flags, and --plan-lanes which is JSON-native (e.g. ripwire <dir> --callers=SYM --json)\n", std::string_view( unsupported.data(), unsupported.size() ) );
+                              "--metrics, --defs, --flags, and --plan-lanes and --dump-graph which are JSON-native (e.g. ripwire <dir> --callers=SYM --json)\n", std::string_view( unsupported.data(), unsupported.size() ) );
             }
             return 1;
         }
@@ -5726,6 +5732,10 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         if( cfg.planLanesFlag )
         {
             return refuse( "--plan-lanes", "the carve, the at= stamp and the churn/hotspot lens are all per-repo; run it per root" );
+        }
+        if( cfg.dumpGraph )
+        {
+            return refuse( "--dump-graph", "node paths are relative to ONE root and at= stamps one repo; dump each root on its own" );
         }
         if( cfg.noteAddFlag || cfg.notesList )
         {
