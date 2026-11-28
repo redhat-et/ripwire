@@ -169,14 +169,7 @@ template <class FlagAt>
 inline void emitColumnarFlagColumn( std::FILE* out, std::string_view tag, std::size_t rowCount, FlagAt&& flagAt )
 {
     rw::emitTo( out, "<{}>", tag );
-    for( std::size_t i = 0; i < rowCount; ++i )
-    {
-        if( i )
-        {
-            std::fputc( ',', out );
-        }
-        std::fputc( flagAt( i ) ? '1' : '0', out );
-    }
+    rw::emitJoined( out, rowCount, ',', [ & ]( std::size_t i ) { std::fputc( flagAt( i ) ? '1' : '0', out ); } );
     rw::emitTo( out, "</{}>", tag );
 }
 

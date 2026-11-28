@@ -512,6 +512,7 @@ for _g in \
     donelegendcheck \
     dottedstringcheck \
     droppedpositivecheck \
+    dumpgraphcheck \
     duprowcheck \
     dupshortcheck \
     dynmapsimdcheck \

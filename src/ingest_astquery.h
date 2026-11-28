@@ -1336,6 +1336,12 @@ static std::string patternGrammarLabel( std::string_view querySub, std::string_v
 
 // --slice (lane/paper-slice): path -> grammar object, through the ONE crawl rule (lowerExtensionOf +
 // kLangTable) -- see the ingest.h declaration for why this lives here and not in slice.h.
+Lang crawlLangOfPath( std::string_view path )
+{
+    const LangEntry* const le = lookupLangOfCrawledFile( lowerExtensionOf( path ) );
+    return le == nullptr ? Lang::Unknown : le->lang;
+}
+
 const ::TSLanguage* sliceGrammarForFile( std::string_view path )
 {
     const LangEntry* le = lookupLang( lowerExtensionOf( path ) );
