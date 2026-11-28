@@ -14,7 +14,8 @@
 #       task bodies/callers/tests are OFF's and the tail is OFF's rows then more of the same order (the fold's bytes, re-spent);
 #       on a several-names task (a full bundle) everything outside <sigs> is OFF's byte for byte
 #   (C) name class: `where is \`NAME\` defined and who calls it` — ledger class=name; bodies, callers and tests byte-identical
-#       to OFF; the tail lists the same files in the same order with no sym=/tsym= (p_only= = shown=); every file OFF's <sigs>
+#       to OFF; the tail lists the same files in the same order with no sym=/tsym= (p_only= = shown=, and the default legend
+#       defines p_only=); every file OFF's <sigs>
 #       names is named in ON's; the <d> rows are pointer rows
 #   (D) tight-size arm: the name-class answer is at most 85 % of the OFF answer's bytes on this fixture (its whole tail fits; DEV: ~42 %), and an explicit
 #       other --token-budget (12000: the escape hatch the class legend names) is the full bundle again (no class=name, no fold=);
@@ -37,7 +38,9 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 unset RIPWIRE_PACK_CLASS
 
-TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+TMP="$( mktemp -d )" || { echo "mktemp failed"; exit 2; }
+[ -n "$TMP" ] && [ -d "$TMP" ] || { echo "mktemp gave no directory"; exit 2; }
+trap 'rm -rf "$TMP"' EXIT
 echo "packclasscheck: BIN=$BIN"
 
 # A fixture whose conceptual head is long (30 files, each two functions on the task's words) and whose named symbol has callers
@@ -115,10 +118,12 @@ tf_on, tf_off = re.findall(r'<t p="([^"]*)"', tl_on), re.findall(r'<t p="([^"]*)
 shown = re.search(r' shown="(\d+)"', tl_on); ponly = re.search(r' p_only="(\d+)"', tl_on)
 nrows, _ = sigs_rows(non); orows, _ = sigs_rows(noff)
 ptr = all(r.endswith('/>') and '<doc>' not in r for r in nrows)
+leg_c = ''.join(re.findall(r'(?s)<!--.*?-->', non))
+ponly_defined = not ponly or 'p_only' in leg_c   # the default (compact) legend defines every attribute it prints
 print('C-premise', len(tf_off), len(orows))
 print('C', 'ok' if cls and same_c and tf_on == tf_off and ' sym="' not in tl_on and ' tsym="' not in tl_on
-      and (not tf_on or (shown and ponly and shown.group(1) == ponly.group(1))) and set(files(orows)) <= set(files(nrows)) and ptr else 'bad',
-      cls, same_c, tf_on == tf_off, ptr)
+      and (not tf_on or (shown and ponly and shown.group(1) == ponly.group(1))) and set(files(orows)) <= set(files(nrows)) and ptr and ponly_defined else 'bad',
+      cls, same_c, tf_on == tf_off, ptr, 'p_only defined' if ponly_defined else 'p_only= printed but undefined in the legend')
 # (D)
 print('D-premise', len(noff.encode()))
 print('D', 'ok' if len(non.encode()) <= 0.85 * len(noff.encode()) and 'class=name' not in rd('name_tb.xml') and ' fold="' not in rd('name_tb.xml')
