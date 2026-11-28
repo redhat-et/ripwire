@@ -299,7 +299,7 @@ PushRun pageRankPushPersonalized( const OutEdgeCsr& edges, std::span<const std::
         if( run.edgeWalkCount >= walkBudget )
         {
             // The alert STAYS and is still the only thing that names WHICH site degraded on a dev build
-            // (non-negotiable #4 — a degrade path never becomes VERIFY( false )); the fact itself leaves in
+            // (non-negotiable #4 — a degrade path never becomes ASSUME( false )); the fact itself leaves in
             // the return value, where NDEBUG cannot delete it.
             DISCLOSE( run, PushRun::DisclosureWhy::WalkBudgetReached,
                       "personalized-rank push reached its edge-walk budget before the epsilon frontier" );

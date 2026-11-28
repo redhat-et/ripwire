@@ -50,7 +50,7 @@ enum class Mode : std::uint8_t
     On,
 };
 
-// The epsilon per SITE, pre-registered in DESIGN_STEP2_RANKPUSH.md §3 and relayed from the M2's covering
+// The epsilon per SITE, pre-registered before the measurement and relayed from the M2's covering
 // note: the largest epsilon with zero non-tie top-10 swaps on every dev call, divided by ten. The anchors
 // site is two orders of magnitude looser than the working-set site because its teleport is supported on
 // kAnchorCount = 20 nodes rather than on every symbol in the corpus.

@@ -23,7 +23,7 @@
 //     of the push at the epsilon actually recommended had ever been measured. The / 10 is a fidelity margin
 //     paid for in pushes: the ACL work bound is O(1/(eps*(1-alpha))), so / 10 on epsilon multiplies the work
 //     ceiling by ten.
-//  4. THE SWAP COUNT IS TIE-AWARE, by the rule written down in DESIGN_STEP2_RANKPUSH.md §3.2 before
+//  4. THE SWAP COUNT IS TIE-AWARE, by the rule written down and pre-registered before
 //     anything was measured: a position counts as a swap only when the reference's own gap there exceeds
 //     tau = 2 * tolerance / ranked. The kit's top10_same counted any difference, which on a reference that
 //     stops at an L1 residual of 1e-6 counts low-bit tie flips as disagreements.
