@@ -1755,6 +1755,19 @@ inline constexpr const char* kQdCountDriftLegend =
     "Markdown file's own tables, and in an ingest_scope=\"changed-files\" answer an array in an unchanged file: no row "
     "there is no verdict. ";
 
+// Emitted only when a defect-shape borrowed-verdict row is in the document (beside kQdDefectShapeLegend): the shape, where
+// its definition lives, and why the wrapped spelling is not one.
+inline constexpr const char* kQdBorrowedVerdictLegend =
+    "borrowed-verdict: a Bash test script that reports a verdict through `cmd && ok \"...\" || no \"...\"` on ONE physical "
+    "line. `||` binds to the whole `&&` chain, so the FAIL reporter fires when the PASS reporter ITSELF returns non-zero: a "
+    "failed write of the PASS line (a closed stdout, a full disk) prints FAIL for an arm that PASSED, in that arm's own "
+    "words. Fix: give the PASS reporter a contract it cannot break (`...; return 0`, so the `||` can only read the "
+    "condition), or spell the arm as an if/else or a bare `|| no \"...\"`. Report-only: whether a given chain misreports "
+    "depends on that reporter's return contract, which this check does not read. Not a row: the same chain spelled across "
+    "backslash-continued lines (the identical construct, left alone on purpose), the reverse polarity (`&& no ... || ok "
+    "...`, whose FAIL arm runs first), a chain inside a $( ) or a heredoc body, a PASS reporter the script never defines "
+    "and does not name like one, and a script outside a test path: no row there is no verdict. ";
+
 // Emitted only when a placeholder row is in the document: why every one of them carries origin="new-symbol",
 // including one that landed in a symbol that existed at the baseline.
 inline constexpr const char* kQdPlaceholderLegend =
@@ -2023,6 +2036,8 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::ZeroEvidence ); }, kQdZeroEvidenceLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::CountDrift ); }, kQdCountDriftLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, kQdBorrowedVerdictLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
