@@ -597,6 +597,7 @@ for _g in \
     forheadrrcheck \
     forinitslotscheck \
     forkeybodycheck \
+    forleadscheck \
     forlenscheck \
     forliteralcheck \
     formanifestcheck \
@@ -619,7 +620,6 @@ for _g in \
     forselfhookcheck \
     forsiblingdemotecheck \
     forsigspancheck \
-    forleadscheck \
     forsigxcheck \
     forsizetrimcheck \
     forsoftbudgetcheck \
