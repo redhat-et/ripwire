@@ -1049,6 +1049,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kBaseScopeScanCap` | `4096` | INDEXING | statements the unindexed scope scans read (not the index) |
+| `kMacroTemplateArgsMaxBytes` | `1024` | — | — |
 | `kMaxImportContainerDepth` | `256` | INDEXING | — |
 
 ### `src/ingest_rest.h`
@@ -1618,7 +1619,10 @@ Discloses: `partners_capped`, `tests_capped`, `untested_capped`
 | --- | --- | --- | --- |
 | `kMaxUntestedRows` | `25` | — | — |
 | `kSituBlastFilesShown` | `8` | OUTPUT | section [1] — blast-radius file rows; a raisable DEFAULT |
+| `kSituChangedCallerFiles` | `3` | OUTPUT | direct-caller files named per seed row |
+| `kSituChangedRowsShown` | `8` | OUTPUT | changed: rows; a raisable DEFAULT (--limit=N) |
 | `kSituCochangeProbeFiles` | `20` | — | section [3] — changed files probed for co-change (cut-fix E: disclosed) |
+| `kSituLastCommitFilesShown` | `3` | OUTPUT | last commit: files named before "+K" |
 | `kSituPartnerFileRowsShown` | `4` | OUTPUT | section [1] — decl/def partner rows |
 | `kSituPartnerRowsShown` | `8` | OUTPUT | section [3] — co-change partner rows; a raisable DEFAULT |
 | `kSituSiblingRowsShown` | `8` | — | section [1] — L-D lexical sibling rows; a raisable DEFAULT |

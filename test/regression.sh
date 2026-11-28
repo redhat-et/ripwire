@@ -635,6 +635,7 @@ for _g in \
     gateexitcheck \
     gdscriptcheck \
     gendocsmergecheck \
+    genericskipcheck \
     genrecallcheck \
     gitchildoptscheck \
     gitenvhermeticcheck \
@@ -1127,6 +1128,7 @@ for _g in \
     situbulkcheck \
     situdiffcheck \
     situhunkcheck \
+    situnamecheck \
     situshapecheck \
     skilldescbudgetcheck \
     skillevalcheck \
