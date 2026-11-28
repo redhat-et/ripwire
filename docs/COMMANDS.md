@@ -1892,7 +1892,9 @@ $ ./build/ripwire . --hotspots
 
 ### `--clones`
 
-**Answers:** token-normalized duplicate bodies
+**Answers:** token-normalized duplicate bodies which CAN span LANGUAGES: normalization keeps keywords and punctuation verbatim while erasing identifiers, numbers and strings, and the candidate pass filters on symbol kind alone with no language term.
+
+3 of 262,737 groups over five polyglot corpora (a floor). The row prints no language -- read it from p=. A crossing only means something where a link unit, a classpath or a declared FFI/ABI surface already BINDS the two sides; otherwise two bodies that rhyme.
 
 **Try it**
 
@@ -1918,6 +1920,10 @@ $ ./build/ripwire . --clones
 ```
 
 **Shaped by:** `--affected`, `--page-bytes`, `--limit`
+
+**Caveats (stated by the binary):**
+
+- 3 of 262,737 groups over five polyglot corpora (a floor).
 
 ### `--biggest-first`
 
@@ -3516,10 +3522,10 @@ $ ./build/ripwire . --slice-depth=3
 _Hold a LOCATION, not a name: the enclosing-definition chain at FILE:LINE (a compiler error, a diff hunk, a stack frame), outermost -> innermost._
 
 ```
-$ ./build/ripwire . --at=src/graph.h:15093
+$ ./build/ripwire . --at=src/pagerank.cpp:102
 <!-- ripwire at schema=ripwire.at/v1: enclosing-definition chain at p=:l=: sym= innermost, chain= outermost-first, <s n= t= l= el=> spans. root=: p= relative to it. -->
-<at schema="ripwire.at/v1" p="src/graph.h" l="15093" sym="rankGraphTeleport" chain="1" root=".">
-<s n="rankGraphTeleport" t="fn" l="15091" el="15119"/>
+<at schema="ripwire.at/v1" p="src/pagerank.cpp" l="102" sym="pageRankDouble" chain="1" root=".">
+<s n="pageRankDouble" t="fn" l="99" el="206"/>
 </at>
 ```
 
@@ -4102,10 +4108,10 @@ $ ./build/ripwire . --from-trace=-
 AddressSanitizer:DEADLYSIGNAL
 =================================================================
 ==41337==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000018 (pc 0x000102f4a1c8 bp 0x00016d2f1a40 sp 0x00016d2f19e0 T0)
-    #0 0x102f4a1c8 in rw::rankGraphTeleport(Graph const&, std::vector<float> const&, float) src/graph.h:15093
-    #1 0x102f3e884 in rw::rankGraph(Graph const&, float) src/graph.h:15136
-    #2 0x102e11f30 in runDefaultMap(MainDispatch const&) src/main.cpp:1930
-    #3 0x102e01a44 in main src/main.cpp:4835
+    #0 0x102f4a1c8 in rw::(anonymous namespace)::probabilityMass(std::span<double const, 18446744073709551615ul>) src/pagerank.cpp:79
+    #1 0x102f3e884 in rw::pageRankDouble(rw::sparseCsr<float> const&, std::span<double const, 18446744073709551615ul>, std::span<double const, 18446744073709551615ul>, std::span<double, 18446744073709551615ul>, rw::PageRankConfig) src/pagerank.cpp:102
+    #2 0x102e11f30 in runDefaultMap(MainDispatch const&) src/main.cpp:1931
+    #3 0x102e01a44 in main src/main.cpp:4887
     #4 0x1a2b3c0dc in start+0x9dc (dyld:arm64e+0x60dc)
 ==41337==ABORTING
 ```
@@ -4800,7 +4806,7 @@ _The session legend dictionary the MCP server serves as ripwire://legend-dict/fu
 
 ```
 $ ./build/ripwire . --legend-dict
-ripwire legend dictionary ripwire.dict/v1 dictv=7735f04112800391 entries=1344
+ripwire legend dictionary ripwire.dict/v1 dictv=72c1061350ecdfe9 entries=1344
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)
