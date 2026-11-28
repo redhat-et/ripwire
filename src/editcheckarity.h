@@ -32,6 +32,9 @@
 // a macro standing where parameters belong (`f( ARGS )`), an unreadable file, or a signature past kEditCheckSigCap is
 // UNREAD — the answer discloses it (arity_unknown=) and the definition stays a wildcard, so no caller is flagged against a
 // count nobody read, and incompatible="0" beside it is not a "compatible".
+// THE CALL SIDE (editCheckCallMayExpand): a call the count alone would flag is re-read at its site when its list may expand
+// past the count ingest took (a Go `f( g() )` with a multi-value g, a C/C++ ALL-CAPS macro argument) and some overload takes
+// more arguments than it passes: it is then not flagged.
 // RESIDUAL, stated: Go's indexed params counts a method's RECEIVER list (ingest_metrics.h countParams takes the first
 // parameter list), so a Go method's list is cross-checked on its receiver alone.
 
@@ -348,6 +351,44 @@ inline std::string signatureText( EditCheckSources& sources, const Symbol& s )
     return text;
 }
 }   // namespace arity_detail
+
+// THE CALL SIDE of the same layer: may this call's written argument list expand to MORE arguments than ingest counted?
+//   Go: `f( g() )`, the one argument a call: a multi-value g spreads into every parameter (Go spec, Calls).
+//   C/C++: an argument that is an ALL-CAPS identifier or macro call (`add( PAIR )`, `f( ARGS( x ) )`) may be a macro
+//   whose expansion carries commas.
+// Only a call some overload would accept with MORE arguments is asked (`roomAbove`); an unreadable call site answers false,
+// which keeps the counted verdict as it was. Called only on a call the count alone would flag, so it reads few files.
+inline bool editCheckCallMayExpand( EditCheckSources& sources, const Reference& r )
+{
+    using namespace arity_detail;
+    const ArityReader reader = langFacts( r.lang ).arityReader;
+    if( reader != ArityReader::Go && reader != ArityReader::C && reader != ArityReader::Cpp )
+    {
+        return false;
+    }
+    const EditCheckFileText& source = sources.text( r.fileId );
+    const std::string_view   body   = source.body;
+    std::size_t              open   = r.startByte;
+    while( open < body.size() && open - r.startByte < 512 && body[open] != '(' && body[open] != ';' && body[open] != '{' && body[open] != '\n' )
+    {
+        ++open;
+    }
+    if( !source.whole || open >= body.size() || body[open] != '(' )
+    {
+        return false;
+    }
+    const ParamEntries args = splitEntries( body, open );
+    if( !args.ok )
+    {
+        return false;
+    }
+    if( reader == ArityReader::Go )
+    {
+        const std::string_view a = args.entries.size() == 1 ? args.entries[0] : std::string_view();
+        return !a.empty() && a.back() == ')' && a.front() != '(' && a.find( '(' ) != std::string_view::npos;
+    }
+    return std::any_of( args.entries.begin(), args.entries.end(), []( std::string_view e ) { return isMacroEntry( e ); } );
+}
 
 // THE LANGUAGE LAYER's entry: the accepted range of one C/C++/Rust/Go definition, read off its signature text.
 inline EditCheckArity editCheckArityFromSignature( EditCheckSources& sources, const Symbol& s, std::uint16_t declMin )

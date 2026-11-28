@@ -860,6 +860,7 @@ struct EditCheckCalleeTest : CallSiteCalleeTest
 {
     EditCheckDeclDefaults       declDefaults;   // per overload: the fewest arguments a matching C/C++ declaration admits
     std::vector<EditCheckArity> arity;          // per overload: the argument counts a call may pass (editCheckArities)
+    EditCheckSpliced            spliced{};      // the preview's in-memory file, so a call site there is re-read from its bytes
 
     EditCheckCalleeTest( const IngestResult& input, const Symbol& focusSymbol, std::span<const NodeId> overloads, std::span<const ProvenSite> provenSites )
         : CallSiteCalleeTest( input, focusSymbol, overloads, provenSites ), declDefaults( editCheckDeclDefaults( input, overloads, {} ) ),
@@ -868,10 +869,11 @@ struct EditCheckCalleeTest : CallSiteCalleeTest
     }
 
     // the pre-apply preview: its spans index the spliced bytes, so both per-overload readings are re-read from them
-    void rereadFrom( const EditCheckSpliced& spliced )
+    void rereadFrom( const EditCheckSpliced& splicedFile )
     {
-        declDefaults = editCheckDeclDefaults( ing, overloadNodes, spliced );
-        arity        = editCheckArities( ing, overloadNodes, declDefaults, spliced );
+        declDefaults = editCheckDeclDefaults( ing, overloadNodes, splicedFile );
+        arity        = editCheckArities( ing, overloadNodes, declDefaults, splicedFile );
+        spliced      = splicedFile;
     }
 };
 
@@ -890,10 +892,19 @@ inline std::vector<char> editCheckIncompatibleFlags( const IngestResult& ing, st
 {
     // each overload's accepted RANGE (editCheckArities): a call is proven incompatible only when no range admits it
     ASSUME( callee.arity.size() == overloadNodes.size() );
+    // a call whose written list may expand past its count (a Go multi-value call argument, a C/C++ macro argument:
+    // editcheckarity.h editCheckCallMayExpand) is not counted when some overload would take more arguments than it passes
+    EditCheckSources sources( ing, callee.spliced );
     const auto provenIncompatible = [ & ]( const Reference& r ) -> bool
     {
-        return std::none_of( callee.arity.begin(), callee.arity.end(),
-                             [ & ]( const EditCheckArity& a ) { return editCheckArityRangeAccepts( a, r.argCount, r.memberCall && r.qualifier.empty() ); } );
+        const bool methodForm = r.memberCall && r.qualifier.empty();
+        if( std::any_of( callee.arity.begin(), callee.arity.end(),
+                         [ & ]( const EditCheckArity& a ) { return editCheckArityRangeAccepts( a, r.argCount, methodForm ); } ) )
+        {
+            return false;
+        }
+        const bool roomAbove = std::any_of( callee.arity.begin(), callee.arity.end(), [ & ]( const EditCheckArity& a ) { return a.max > r.argCount; } );
+        return !( roomAbove && editCheckCallMayExpand( sources, r ) );
     };
     std::vector<char> callerIncompatible( ing.symbols.size(), 0 );
     for( std::uint32_t refIndex = 0; refIndex < ing.references.size(); ++refIndex )
