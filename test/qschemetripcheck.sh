@@ -34,14 +34,23 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
-# 2026-11-28, lane borrowed-verdict (over lane/clones-crosslang-disclosure 99f8a99ab): RE-PINNED with UPDATE_GOLDEN=1.
+# 2026-11-28, lane borrowed-verdict merged with origin/main 763fb6cf9: RE-DERIVED with UPDATE_GOLDEN=1 on the MERGED
+#   sources rather than taken from either side, because both sides had re-pinned (this lane 406ec22c68...aec80ce7a9, main
+#   c3b283c28c...028f02458a) and a picked side can describe neither tree. This lane's own change:
 #   kQSnapCacheScheme 41 -> 42: a NINTH defect-shape facet (borrowed-verdict, defectshape.h) takes the site value's facet
 #   bits from three to four, so every site value in a v41 blob carries the old spelling and a head scan would read every
 #   existing site as added. The manifest text moved in serializeSnapshot's neighbourhood only through DefectSiteAt (its
 #   legacySite scalar became a legacySites array, one value per RETIRED facet mask, so a released defect-shape ack re-files
 #   to its current key instead of re-reporting) and through the scheme constant and its comment. kCacheVersion and
 #   kParserVer are UNTOUCHED, and so are their quality.h mirrors: nothing about extraction changed, only what a cached
-#   Snapshot's defect-shape records mean.
+#   Snapshot's defect-shape records mean. kParserVer and kIngestParserVerMirror are main's 354 (lane gskip-1), untouched
+#   here. Hash 32501a484c…f3bfbbb0d4.
+# 2026-11-27, lane gskip-1 (on main c42aca029): RE-PINNED with UPDATE_GOLDEN=1. kParserVer and kIngestParserVerMirror 352 -> 354
+#   (PLACEHOLDER, rich 355): a C# generic member call keeps its receiver (ingest_binds.h csharpThroughGenericName) and a C/C++ macro
+#   body's `name<..>(` is a call (ingest_relations.h macroTemplateArgsEnd). kCacheVersion and kQSnapCacheScheme unchanged. Hash 028f02458a…e7474d406a.
+# 2026-11-27, lane rust-turbofish-callers (CR follow-up to #811, on main 17543d674): RE-PINNED with UPDATE_GOLDEN=1. kParserVer and
+#   kIngestParserVerMirror 350 -> 352 (PLACEHOLDER, rich 353): the turbofish scan skips comments and takes an array type
+#   (ingest_names.h pastGenericArgs). kCacheVersion and kQSnapCacheScheme unchanged. Hash c3b283c28c…77bc80f2.
 # 2026-11-27, train m5-1126-4 merged with origin/main e00a29bfc (#819 ONE-PARSE merged): RE-DERIVED with UPDATE_GOLDEN=1 on
 #   the MERGED sources rather than taken from either side, because both sides had already re-pinned (the train
 #   406ec22c68...f091e15a6, main 232a5bc864...b818ce3b) and a picked side can describe neither tree. The derivation came back
