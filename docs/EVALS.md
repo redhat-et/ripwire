@@ -6423,6 +6423,7 @@ runaway guard not reachable in practice), false (disclosed in a way the check do
 | this project's `src/` at f814e59d1, after the 11-26 round (driver) | 326 | 17 | 12 | 1 | 4 | 71 % | [0.47, 0.87] |
 | this project at fe284b2af (product) | 337 | 18 | 12 | 1 | 5 | 67 % | [0.44, 0.84] |
 | this project at b1d4856d4, CR758 round-1 rule (product) | 340 | 19 | 12 | 1 | 6 | 63 % | [0.41, 0.81] |
+| this project at e6858bc38, CR758 round-2 rule (driver and product) | 341 | 20 | 12 | 2 | 6 | 60 % | [0.39, 0.78] |
 | envoy (non-test), both rounds | 4,313 | 4 | 2 | 0 | 2 | 50 % | [0.15, 0.85] |
 | dgl (non-test) | 265 | 0 | - | - | - | - | - |
 
@@ -6439,8 +6440,9 @@ and one is false (a doc-body ride-along on rows the answer already prints). The 
 The 4 false rows left after the round: the fold scope, the line's kept hits, the rollup's top directories, the doc-body
 ride-along. On envoy both false rows are protocol refusals that return an error. No seed was lost in the round (12 of 43 before
 and after). Main code added since brings two more false rows (a clone cache's retention count, and a co-change list's tail that
-only fills to a size from rows below the support floor), so the current share is 12 of 19. That is below the 80 % a gating facet
-needs, so the facet is report-only and its legend states the measured share ("about six rows in ten").
+only fills to a size from rows below the support floor), so the share at b1d4856d4 is 12 of 19 (12 of 20 after CR758
+round 2, below). That is below the 80 % a gating facet needs, so the facet is report-only and its legend states the measured
+share ("about six rows in ten").
 
 The 19 rows at b1d4856d4 (`src/`, file:line of the stop, its limit, the label):
 
@@ -6459,6 +6461,15 @@ namespace (a same-named `kCap` in a sibling namespace ties nothing). On this tre
 after); on envoy its 4 rows are unchanged. The caller-counts read became one forward pass per function: a function of 20,000
 consecutive calls scans in 0.13 s instead of 2.84 s (driver, best of 5); this tree's `src/` (0.51 s / 0.52 s) and envoy
 (0.67 s / 0.70 s) are unchanged within noise.
+
+**CR758 round 2** tightened five more reads: parentheses around a whole loop condition hide no conjunction; a parenthesized
+comparison is a conjunct only with `&&` (or the condition's edge) on both sides, so `( i < kCap ) == false` is none; a cut's
+grouped receiver (`( pick ? a : b ).substr`) is part of its identity; a count after a stop counts only the rows the stop kept,
+so only a keep takes a count from the statements after it; and a caller's count excuses a keep only when its unqualified call
+binds to that keep (lookup outward from the caller's namespace, one body of the name in the nearest namespace that has one).
+The count read surfaces one row on this tree, `docdrift.h:435` kMaxHexDigits, which an unrelated `++i` after the stop used to
+excuse: a u64 overflow guard on a hex literal's digits, labelled guard. The share is 12 of 20 (60 %); envoy's 4 rows and every
+seed row on the 56 seed and fix trees are unchanged (the same docdrift.h row is the only change on those trees).
 
 **What the measurement removed.** A bare number as the limit: 81 such sites on this tree; of the 13 hand read none was real (7
 line windows or grammar bounds, 6 runaway guards), so a number is not reported. A `std::min( x.size(), kMax )` clamp: 15 rows, most

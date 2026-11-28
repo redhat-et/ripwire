@@ -5208,6 +5208,12 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
             {
                 return false;
             }
+            // the extension mark decodes facets past the declared ones (to 14): such a record is corrupt, not a baseline site
+            const bool fileRecord = d.site == kDefectFilePresent || d.site == kDefectFileUnreadable;
+            if( !VALIDATE( fileRecord || static_cast<std::size_t>( defectFacetOf( d.site ) ) < defectshape::kFacetCount, "a cached defect site names a declared facet" ) )
+            {
+                return false;
+            }
             v.push_back( d );
         }
         return true;
