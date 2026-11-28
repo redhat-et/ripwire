@@ -3079,7 +3079,7 @@ private:
                     {
                         continue;
                     }
-                    if( bindArgs( wr.target, args ) == target )
+                    if( normTarget( bindArgs( wr.target, args ) ) == target )   // `>"$1/out"` bound to `.` is `./out`: one form with the reader
                     {
                         best     = &wr;
                         bestPos  = n.pos;

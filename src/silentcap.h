@@ -782,6 +782,12 @@ private:
             a = semis[0] + 1;
             b = semis[1] - 1;
         }
+        // `while( ( i < n && i < kCap ) )`: parentheses around the whole condition group nothing
+        while( a < b && is( a, "(" ) && matchClose( src_, toks_, a ) == b )
+        {
+            ++a;
+            --b;
+        }
         if( a > b )
         {
             return;
@@ -846,12 +852,15 @@ private:
             {
                 return true;   // the comparison stands at this level, under `&&` only
             }
-            if( inner > a && ( isIdent( inner - 1 ) || is( inner - 1, "!" ) || is( inner - 1, ">" ) ) )
+            // the group must be a whole conjunct: `&&` (or the condition's edge) on both sides. f( i < kCap ), !( i < kCap ),
+            // g<T>( … ) and `( i < kCap ) == false` are not
+            const std::size_t groupClose = matchClose( src_, toks_, inner );
+            if( ( inner > a && !is( inner - 1, "&&" ) ) || ( groupClose < b && !is( groupClose + 1, "&&" ) ) )
             {
-                return false;   // f( i < kCap ), !( i < kCap ), g<T>( … )
+                return false;
             }
             a = inner + 1;
-            b = matchClose( src_, toks_, inner ) - 1;
+            b = groupClose - 1;
         }
     }
 
@@ -1008,7 +1017,8 @@ private:
         std::size_t k = name;
         while( k >= sc_.open + 3 && ( is( k - 1, "." ) || is( k - 1, "->" ) || is( k - 1, "::" ) ) )
         {
-            std::size_t j = k - 2;
+            std::size_t j    = k - 2;
+            std::size_t open = 0;   // the opening bracket last walked back to
             // a call's or a subscript's closing bracket: back to its opening, then to the name before it
             for( int depth = 0; j > sc_.open && ( is( j, ")" ) || is( j, "]" ) ); )
             {
@@ -1021,10 +1031,15 @@ private:
                         break;
                     }
                 }
-                j = m - 1;
+                open = m;
+                j    = m - 1;
             }
             if( !isIdent( j ) || j <= sc_.open )
             {
+                if( open != 0 && is( open, "(" ) )
+                {
+                    k = open;   // a grouped receiver `( pick ? a : b ).substr`: no name before the group, so the group is the receiver
+                }
                 break;
             }
             k = j;
@@ -1323,7 +1338,8 @@ private:
         return n != k && ( text( n ) != r.cmp.counter || ( !r.cmp.counterIsSize && !isLocal( r.cmp.counter ) ) );
     }
 
-    // An if site: does a statement of its own block, before or after it, count beside it (countsBeside)?
+    // An if site: does a statement of its own block, before or after it, count beside it (countsBeside)? After it only for a
+    // keep: a stop jumps, so `if( out.size() >= kCap ) break; ++seen;` counts the kept rows, not the skipped ones.
     bool totalCountedBeside( const Raw& r ) const noexcept
     {
         int depth = 0;
@@ -1338,6 +1354,10 @@ private:
             {
                 return true;
             }
+        }
+        if( r.shape != CapShape::Keep )
+        {
+            return false;
         }
         depth = 0;
         for( std::size_t k = r.end + 1; k < sc_.close; ++k )   // on to the block's own closing
@@ -1668,7 +1688,8 @@ struct CapFileScan
     std::vector<CapFinding>  findings;
     std::vector<std::string> named;
     std::vector<std::string> asserted;
-    std::vector<std::string> counted;   // functions some caller counts beside (FnScan::countedCallees)
+    std::vector<std::string> counted;   // NAME \x1f CALLER-NAMESPACE: an unqualified call some caller counts beside (FnScan::countedCallees)
+    std::vector<std::string> defined;   // NAME \x1f NAMESPACE of every function body, one row per body (capCallBindsTo)
 };
 
 inline CapFileScan capScanCpp( std::string_view src, const std::vector<detail::Tok>& toks )
@@ -1680,9 +1701,10 @@ inline CapFileScan capScanCpp( std::string_view src, const std::vector<detail::T
     {
         cap::FnScan             scan( src, toks, sc );
         std::vector<CapFinding> found = scan.findings();
+        const std::string&      ns    = cap::namespaceAt( marks, sc.open );
         for( CapFinding& f : found )
         {
-            f.ns = cap::namespaceAt( marks, sc.open );
+            f.ns = ns;
         }
         // a constant the function names is named for every OTHER function's sites; its own sites were judged above
         std::vector<std::string> names;
@@ -1693,7 +1715,16 @@ inline CapFileScan capScanCpp( std::string_view src, const std::vector<detail::T
             out.named.push_back( std::string( fn ) + '\x1f' + std::move( n ) );
         }
         out.findings.insert( out.findings.end(), std::make_move_iterator( found.begin() ), std::make_move_iterator( found.end() ) );
-        scan.countedCallees( out.counted );
+        std::vector<std::string> callees;
+        scan.countedCallees( callees );
+        for( std::string& c : callees )
+        {
+            out.counted.push_back( std::move( c ) + '\x1f' + ns );
+        }
+        if( !fn.empty() )
+        {
+            out.defined.push_back( std::string( fn ) + '\x1f' + ns );
+        }
     }
     rw::sortutil::sortUnique( out.counted );
     for( std::size_t k = 0; k + 1 < toks.size(); ++k )
@@ -1729,10 +1760,12 @@ struct CapTreeNames
     std::vector<std::string> named;
     std::vector<std::string> asserted;
     std::vector<std::string> counted;
+    std::vector<std::string> defined;   // sorted, NOT unique: two bodies of one name in one namespace are two rows
 
     void add( CapFileScan& scan )
     {
         counted.insert( counted.end(), std::make_move_iterator( scan.counted.begin() ), std::make_move_iterator( scan.counted.end() ) );
+        defined.insert( defined.end(), std::make_move_iterator( scan.defined.begin() ), std::make_move_iterator( scan.defined.end() ) );
         named.insert( named.end(), std::make_move_iterator( scan.named.begin() ), std::make_move_iterator( scan.named.end() ) );
         asserted.insert( asserted.end(), std::make_move_iterator( scan.asserted.begin() ), std::make_move_iterator( scan.asserted.end() ) );
     }
@@ -1742,8 +1775,45 @@ struct CapTreeNames
         {
             rw::sortutil::sortUnique( *names );
         }
+        std::sort( defined.begin(), defined.end() );
     }
 };
+
+// Does an unqualified call `name( … )` made in namespace `from` bind to the one body of `name` in namespace `ns`? Lookup
+// goes outward from `from`; the nearest namespace that defines `name` decides. Two bodies there (overloads, two classes'
+// members) are callees the scanner cannot tell apart, so the call binds to neither.
+inline bool capCallBindsTo( const CapTreeNames& tree, std::string_view name, std::string_view from, std::string_view ns )
+{
+    for( std::string_view at = from;; )
+    {
+        const std::string key = std::string( name ) + '\x1f' + std::string( at );
+        const auto [lo, hi]  = std::equal_range( tree.defined.begin(), tree.defined.end(), key );
+        if( lo != hi )
+        {
+            return hi - lo == 1 && at == ns;
+        }
+        if( at.empty() )
+        {
+            return false;
+        }
+        const std::size_t cut = at.rfind( "::" );
+        at = cut == std::string_view::npos ? std::string_view{} : at.substr( 0, cut );
+    }
+}
+
+// Does some caller count beside a call that binds to the finding's own function (FnScan::countedCallees)?
+inline bool capCallerCounts( const CapFinding& f, const CapTreeNames& tree )
+{
+    const std::string key = f.function + '\x1f';
+    for( auto it = std::lower_bound( tree.counted.begin(), tree.counted.end(), key ); it != tree.counted.end() && it->starts_with( key ); ++it )
+    {
+        if( capCallBindsTo( tree, f.function, std::string_view( *it ).substr( key.size() ), f.ns ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 // A Silent finding's verdict against the tree: legend-tied when a static_assert names its limit, tree-names when a
 // function other than its own names it outside a silent stop. Other verdicts, and limits that are not names, stand.
@@ -1753,7 +1823,7 @@ inline CapVerdict capResolve( const CapFinding& f, const CapTreeNames& tree )
     {
         return f.verdict;
     }
-    if( !f.function.empty() && f.shape != CapShape::Loop && std::binary_search( tree.counted.begin(), tree.counted.end(), f.function ) )
+    if( !f.function.empty() && f.shape != CapShape::Loop && capCallerCounts( f, tree ) )
     {
         return CapVerdict::CallerCounts;
     }
