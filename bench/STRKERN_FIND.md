@@ -116,6 +116,7 @@ The AVX2 rows come from Rosetta 2 on the same loaded M2, with wall-clock timing.
 `pmovmskb` on arm64 and also translates libc's memchr, so these rows are not an x86 core's numbers, and they move from run to run
 (24 cells over the bar in this run, 13 in the run before it). The AVX2 dispatch is NEON's carried over block for block: a 32 B
 memchr cutoff and a 32-start literal cutoff, with the same `kCommonLeadBytes`. It is deliberately not tuned from Rosetta.
+Native x86 numbers: CI ubuntu Release shard 1 prints this table on every run (report-only).
 
 On x86-64 the bench prints its table and exits 0. CI runs it natively, report-only, on both ubuntu Release legs (gcc and clang),
 shard 1. STRKERN-X86-TUNE will tune the AVX2 cutoffs and the lead-byte handling from that native table, then make the x86 check a

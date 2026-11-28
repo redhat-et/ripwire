@@ -58,6 +58,37 @@
 // pattern, not a rounded sum, so no path can reassociate its way to a different answer; the NEON, AVX2
 // and scalar paths return identical values for identical input, which is precisely what
 // test/strkerncheck.sh asserts on 100k random buffers and on every byte of src/ and docs/.
+//
+// ── WHAT IT REPLACES, AND THE MEASURED find / std RATIO ──────────────────────────────────────────────
+//   Routine                                                    Replaces
+//   find, and find( hay, "::" ) (the Literal form)             std::string_view::find
+//   lineStarts, lineNumberAt                                   hand-built line tables, "1 + count( '\n' ) before offset"
+//   countByte                                                  std::count, `if( c == '\n' ) ++line` loops
+//   forEachByte                                                line splits and one-byte walks
+//   findAnyOf / findNotAnyOf / skipWhile (bytesetOf, kAscii*)  find_first_of / find_first_not_of / run loops
+//   findByte, findByteset, lowerFolded*                        memchr-style and lower-case compare loops
+//
+//   find / std time, lower = faster (bench/STRKERN_FIND.md, 2026-11-26 run; best of 9 rounds)
+//   NEON, M2 native                       8 B         64 B        4 KB        whole file
+//   runtime needle, m = 2..16             0.78-1.02   0.19-0.27   0.14-0.21   0.12-0.23
+//   literal "std::string_view"            0.80        0.16        0.07        0.08
+//   literal "::"                          1.01        0.89        0.73        0.61
+//   one byte (runtime m = 1, "(")         0.97        1.00-1.03   1.00-1.02   1.00-1.02
+//   rare first byte (]]>, <!--, #include) 0.96-1.00   0.96-1.00   1.01-1.03   0.97-1.00
+//
+//   x86-64 AVX2, native (CI ubuntu-24.04 runner, gcc-14; #816 run 46159412014)
+//   runtime needle, m = 2..16             1.00-1.77   0.35-0.44   0.20-0.26   0.22-0.31
+//   literal "std::string_view"            0.99        0.31        0.10        0.12
+//   literal "::"                          0.92        1.36        0.63        0.62
+//   one byte (runtime m = 1, "(")         1.04-1.51   1.01-1.31   0.95-1.00   0.97-1.01
+//   rare first byte (]]>, <!--, #include) 1.02-1.09   0.99-1.06   1.00        1.00-1.01
+//   Still > 10 % slower on x86 (18 cells): runtime needles on haystacks <= 8 B no longer than the haystack, a 16-byte needle
+//   on 16 B, one-byte runtime needles at 4-128 B, and "::" at 64-512 B.
+//
+// Source and re-run recipe: bench/STRKERN_FIND.md; bench/bench_strkern_find.cpp fails the run on arm64 if find is > 10 % slower
+// than std in any cell. x86-64 (AVX2) is report-only until STRKERN-X86-TUNE.
+// End to end (11 verbs on vscode/envoy, median of 5): neutral, best vscode --grep at 0.974 of the instructions; every site is
+// < 1.2 % of its verb, so the gain is one tested scan routine, not verb speed.
 
 #include <algorithm>      // std::min — countByte's 255-block lane bound
 #include <bit>            // std::countr_zero — the portable spelling of ctz; the scalar twins must compile on MSVC too
