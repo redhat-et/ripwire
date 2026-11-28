@@ -1015,6 +1015,7 @@ for _g in \
     recallbudgetcheck \
     recallbufcheck \
     recallevalcheck \
+    recalllinerunningcheck \
     recallparitycheck \
     recallpassagecheck \
     recallrankdepthcheck \
