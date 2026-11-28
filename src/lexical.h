@@ -20,10 +20,12 @@
 #include "infra/strkern.h"      // Byteset256 — the head set below is that type, not a second bitmap
 #include "infra/sortutil.h"      // deterministic sanitizer-clean score sorting for adaptive cuts
 #include "infra/namesplit.h"     // hasIdentifierShape — the ONE camel/snake predicate chooseForRanker shares with mention.h
+#include "forrouteswitch.h"       // routing::routingOn — the file-gap ground of confidence= (RIPWIRE_ROUTING=0 off)
 #include "infra/charconvcompat.h" // rw::parseFloating — envKnob's full-token finite parse of a RIPWIRE_* knob
 #include "infra/pctenc.h"        // appendPercentEncoded — a refused RIPWIRE_TERMMARGIN value echoed on one line
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <charconv>
@@ -885,6 +887,10 @@ struct LexMatchTfTable
             terms.nameDf.assign( uniqueCount, 0 );
             foldRowInto( terms.nameDf.data(), nameDf.data(), admitted );
         }
+        // the match-width rows are spent: free them here, or `std::move( fields )` at the caller (which only selects this
+        // overload) keeps a second S x matches matrix alive through evidence, margins and scoring (CodeRabbit #721)
+        std::vector<int>().swap( tf );
+        std::vector<int>().swap( nameDf );
         return terms;
     }
 
@@ -1092,12 +1098,30 @@ inline void addDocBodyFieldsFromPersistedStats( LexMatchTfTable& table, const In
     // query subtoken — no false negatives (dl above is already complete; tf for such a file is provably
     // zero), and a false positive just walks the cheap stats rows. Symbol ids are file-contiguous
     // (assigned in fileId,line,name order), so the test amortizes to one signature check per file.
-    const bool useFileSig      = ing.lexFileSig.size() == ing.files.size() * kLexFileSigWords;
+    // The query's own 512-bit signature, folded once (RANK-SPEED step 1): "some match hash's bit is set in the file's signature"
+    // is "some word of the two signatures shares a bit", so a file costs 8 ANDs instead of a walk of every match hash.
+    // `matchFilter`: the same idea one level down, a 4,096-bit set of the match hashes' bits 40-51 (no false negative, so
+    // the map probe below runs for every entry that can match and the sums are the ones it always made).
+    const bool                                   useFileSig = ing.lexFileSig.size() == ing.files.size() * kLexFileSigWords;
+    std::array<std::uint64_t, kLexFileSigWords>  querySig {};
+    std::array<std::uint64_t, 64>                matchFilter {};
+    const auto                                   filterBit = []( std::uint64_t h ) noexcept { return std::size_t( ( h >> 40 ) & 4095u ); };
+    for( const std::uint64_t h : matchHash )
+    {
+        querySig[ lexSigWord( h ) ] |= lexSigBit( h );
+        matchFilter[ filterBit( h ) >> 6 ] |= std::uint64_t( 1 ) << ( filterBit( h ) & 63u );
+    }
     const auto fileMayHoldTerm = [ & ]( std::uint32_t f )
     {
         const std::uint64_t* sig = ing.lexFileSig.data() + std::size_t( f ) * kLexFileSigWords;
-        return std::ranges::any_of( matchHash, [ sig ]( std::uint64_t h ) { return ( sig[ lexSigWord( h ) ] & lexSigBit( h ) ) != 0; } );
+        std::uint64_t        any = 0;
+        for( std::size_t w = 0; w < kLexFileSigWords; ++w )
+        {
+            any |= sig[ w ] & querySig[ w ];
+        }
+        return any != 0;
     };
+    const auto mayMatch = [ & ]( std::uint64_t h ) noexcept { return ( ( matchFilter[ filterBit( h ) >> 6 ] >> ( filterBit( h ) & 63u ) ) & 1u ) != 0; };
     std::uint32_t lastFileId       = kNoNode;
     bool          lastFileMayMatch = true;
     for( std::size_t i = 0; i < S; ++i )
@@ -1128,6 +1152,10 @@ inline void addDocBodyFieldsFromPersistedStats( LexMatchTfTable& table, const In
         {
             for( std::uint32_t e = rowBegin; e < rowEnd; ++e )
             {
+                if( !mayMatch( rowHash[e] ) )
+                {
+                    continue;   // no match hash has this entry's filter bit: the probe could only miss
+                }
                 if( const auto it = rowIndexOfHash.find( rowHash[e] ); it != rowIndexOfHash.end() )
                 {
                     addStoredTerm( i, it->second, ing.lexTokenTfs[e] );
@@ -2278,7 +2306,7 @@ inline std::string routeLower( std::string_view w )
     return out;
 }
 
-// ONE lowercase-name index over all symbols, built once per query (was: a routeLower(s.name) heap allocation
+// ONE lowercase-name index over all symbols (the entries for the query's words: buildLowerNameIndex), built once per query (was: a routeLower(s.name) heap allocation
 // per size-matched symbol per word — O(contentWords × symbols) allocations, millions on a 100k-symbol tree).
 // A single probe per word replaces the O(symbols) linear scan; the routed-vs-plain decision is unchanged, it
 // was and remains a pure "does this word name a symbol" membership test.
@@ -2353,39 +2381,54 @@ inline void noteWholeNameSpelling( HashMap<std::string, NameAnchor>& names, cons
 // spelling too: the source spells it `name`, and so does a query, so a plain word naming an Elixir function
 // is a whole-name hit (the route fires, the anchor names its defining file) rather than a carrier-only miss
 // (PR #81 review item 5). Each arity is a further definition of that spelling; extraDefs counts them.
-inline void noteWholeNameDef( HashMap<std::string, NameAnchor>& names, const Symbol& s )
+// Only a spelling that is one of `keys` enters: the index holds the entries its readers probe (buildLowerNameIndex).
+// The key test is strkern::lowerFoldedEquals, the A-Z fold routeLower applies, compared in place.
+inline void noteWholeNameDef( HashMap<std::string, NameAnchor>& names, const Symbol& s, std::span<const std::string> keys )
 {
-    noteWholeNameSpelling( names, s, s.name );
+    const auto noteIfKey = [ & ]( std::string_view spelling )
+    {
+        if( std::ranges::any_of( keys, [ spelling ]( const std::string& key ) { return strkern::lowerFoldedEquals( spelling, key ); } ) )
+        {
+            noteWholeNameSpelling( names, s, spelling );
+        }
+    };
+    noteIfKey( s.name );
     if( s.lang == Lang::Elixir )
     {
         if( const std::string_view base = elixirBaseName( s.name ); base.size() != s.name.size() )
         {
-            noteWholeNameSpelling( names, s, base );
+            noteIfKey( base );
         }
     }
 }
 
-// one symbol's name-subtokens bump their tokens' carrier counts — one carrier per symbol per DISTINCT
-// subtoken ("split_split" counts once). Entries this pass creates stay wholeName=false: they measure
-// commonness and must never satisfy the whole-name membership test.
-inline void countNameCarriers( HashMap<std::string, NameAnchor>& names, const std::vector<std::string>& parts )
+// one symbol's name-subtokens (subtokens' split and its 2+ byte rule) bump their tokens' carrier counts — one carrier per
+// symbol per DISTINCT subtoken ("split_split" counts once). Entries this pass creates stay wholeName=false: they measure
+// commonness and must never satisfy the whole-name membership test. Only `keys` are counted; `carried` is scratch, one
+// flag per key.
+inline void countNameCarriers( HashMap<std::string, NameAnchor>& names, std::string_view name, std::span<const std::string> keys,
+                               std::vector<char>& carried )
 {
-    for( std::size_t k = 0; k < parts.size(); ++k )
+    carried.assign( keys.size(), 0 );
+    forEachLexSubtoken( name, [ & ]( std::size_t tokStartByte, std::size_t tokEndByte )
     {
-        bool repeat = false;
-        for( std::size_t j = 0; j < k; ++j )
+        if( tokEndByte - tokStartByte < 2 )
         {
-            if( parts[ j ] == parts[ k ] )
-            {
-                repeat = true;
-                break;
-            }
+            return;   // the ≥2-byte drop subtokens applies
         }
-        if( repeat )
+        const std::string_view tok = name.substr( tokStartByte, tokEndByte - tokStartByte );
+        for( std::size_t k = 0; k < keys.size(); ++k )
+        {
+            carried[ k ] = carried[ k ] != 0 || strkern::lowerFoldedEquals( tok, keys[ k ] ) ? 1 : 0;
+        }
+    } );
+    for( std::size_t k = 0; k < keys.size(); ++k )
+    {
+        if( carried[ k ] == 0 )
         {
             continue;
         }
-        const auto [ at, inserted ] = names.try_emplace( parts[ k ], NameAnchor{ 0u, 0u, 1u, false } );
+        const auto [ at, inserted ] = names.try_emplace( keys[ k ], NameAnchor{ 0u, 0u, 1u, false } );
         if( !inserted )
         {
             ++at->second.carriers;
@@ -2393,21 +2436,36 @@ inline void countNameCarriers( HashMap<std::string, NameAnchor>& names, const st
     }
 }
 
-inline HashMap<std::string, NameAnchor> buildLowerNameIndex( const IngestResult& ing )
+// The lowercase-name index, for the routeLower'd words `lowerWords` its caller will probe it by. Each reader probes it by a
+// handful of query words and nothing else, and an entry depends only on its own key's events in NodeId order — a whole-name
+// definition (noteWholeNameDef) and one carrier per symbol whose distinct name subtokens hold the key (countNameCarriers) —
+// so building only the asked keys gives each the entry the whole-corpus index gave it, and a key no symbol names or carries
+// is absent from both. RANK-SPEED step 1: the whole-corpus build (a heap string and a hash insert per symbol name and per
+// name subtoken) was 0.15 s of a served vscode --for, and up to three of them ran per routed answer (M2, 2026-11-26).
+inline HashMap<std::string, NameAnchor> buildLowerNameIndex( const IngestResult& ing, const std::vector<std::string>& lowerWords )
 {
     HashMap<std::string, NameAnchor> names;
-    names.reserve( ing.symbols.size() );
-    std::vector<std::string> parts;
+    std::vector<std::string>         keys;   // distinct and non-empty: a repeated word is one key
+    for( const std::string& w : lowerWords )
+    {
+        if( !w.empty() && std::ranges::find( keys, w ) == keys.end() )
+        {
+            keys.push_back( w );
+        }
+    }
+    if( keys.empty() )
+    {
+        return names;
+    }
+    std::vector<char> carried;
     for( const Symbol& s : ing.symbols )
     {
         if( notLexRanked( s ) )
         {
             continue;   // a unit no lexical lens ranks names no route (model.h kRankFlagNotLexRanked)
         }
-        noteWholeNameDef( names, s );
-        parts.clear();
-        subtokens( s.name, parts );
-        countNameCarriers( names, parts );
+        noteWholeNameDef( names, s, keys );
+        countNameCarriers( names, s.name, keys, carried );
     }
     return names;
 }
@@ -2890,8 +2948,14 @@ inline RouteChoice chooseForRanker( const IngestResult& ing, std::string_view qu
     const std::uint32_t carrierCap = routeCarrierCap( ing );
     ImplausibleAnchor   imp;
 
-    // ONE lowercase-name index over all symbols, built once per query — see buildLowerNameIndex.
-    const HashMap<std::string, NameAnchor> lowerSymbolNames = buildLowerNameIndex( ing );
+    // ONE lowercase-name index, built once per query over the words it is probed by — see buildLowerNameIndex.
+    std::vector<std::string> lowerWords;
+    lowerWords.reserve( words.size() );
+    for( const std::string_view w : words )
+    {
+        lowerWords.push_back( routeLower( w ) );
+    }
+    const HashMap<std::string, NameAnchor> lowerSymbolNames = buildLowerNameIndex( ing, lowerWords );
     AnchorList                             anchors;
     std::vector<RouteAnchorDef>            anchorDefs;   // the same anchors, resolved (see collectRouteAnchorDef)
 
@@ -3143,7 +3207,43 @@ struct ForConfidence
     std::string note;       // the legend clause defining both (legend-coverage contract)
     const char* level = ""; // "high" | "low" — the JSON dialect's key value
     int         marginPct = 0;
+    int         fileGapPct = -1;   // the file_gap_pct= shown, whole percent, when the file-gap ground made the level high; else -1
 };
+
+// ── THE FILE-GAP GROUND (lane ROUTING, 11-25; switch forrouteswitch.h, RIPWIRE_ROUTING=0 off) ──────────────────────────────────
+// WHY. A many-term question (a commit message, a pasted paragraph) sums BM25 over many terms, so its head is smooth rank to rank:
+// on GA1 + GA3 DEV (181 --for rows) 122 heads had no 20 % ADJACENT step at all and read low, while 51 of them had the right file at
+// r=1. What does separate right from wrong there is how far the best row of ANOTHER file trails the top row: measured as a ranking
+// statistic over the head (AUC 0.71 for "the r=1 file is a gold file", against 0.64 for today's level), and as a ground beside the
+// cliff, "high" goes from 59 rows (73 % right) to 71 rows (73 % right), recall 0.46 -> 0.55 at the same precision. The threshold is
+// the cliff's own 20 % (kMinCliffDrop), not a tuned number: 0.15-0.25 move it by a few rows either way.
+// WHAT. The relative gap between the top score and the best score of a row in a different file, over the served head in rank order,
+// in percent and UNROUNDED (the threshold compares it as measured; only the shown value is rounded); -1 when the head holds no
+// second file (nothing to compare: no ground).
+inline constexpr double kForFileGapMinPct = 20.0;
+
+[[nodiscard]] inline double headFileGapPct( const std::vector<float>& rank, std::span<const NodeId> head, const std::vector<Symbol>& symbols ) noexcept
+{
+    if( head.empty() || head[0] >= rank.size() || head[0] >= symbols.size() || !( rank[ head[0] ] > 0.f ) )
+    {
+        return -1.0;
+    }
+    const double      top     = double( rank[ head[0] ] );
+    const std::uint32_t topFile = symbols[ head[0] ].fileId;
+    for( const NodeId id : head.subspan( 1 ) )
+    {
+        if( id < symbols.size() && id < rank.size() && symbols[id].fileId != topFile )
+        {
+            return 100.0 * ( top - double( std::max( rank[id], 0.f ) ) ) / top;
+        }
+    }
+    return -1.0;
+}
+
+// The legend clause of file_gap_pct= (present-only: the attribute rides only on a root the ground made high). No "--" (XML comment).
+inline constexpr std::string_view kForFileGapNote =
+    " [file_gap_pct= how far the best row of any other file trails r=1, %; at 20 or more it grounds confidence=high on its own]";
+inline constexpr std::string_view kForCompactFileGapClause = " [file_gap_pct=: other files trail r=1 by this %; >=20 grounds high]";
 
 // homonymDecline: true when isAdaptiveHomonymDecline fired on this same cut — confidence must not claim
 // "high" on a cliff driven by tie-break order rather than relevance (a decline plus a high-confidence
@@ -3153,12 +3253,16 @@ struct ForConfidence
 // anchorUnproven (subjectanchor.h): a name-exact route whose anchor is served from a test, doc or data file (CONFIDENCE-ANCHOR), or
 // whose ranked head is not the anchor (FRAME-HIGH-CONFIDENCE). The drop may be real, but it says the name matched, not that the answer
 // is here: low, and route= says why.
-inline ForConfidence deriveForConfidence( const rw::AdaptiveCut& cut, int servedTopN, bool homonymDecline, bool anchorUnproven = false )
+// fileGapPct (headFileGapPct; -1 = not measured): the FILE-GAP ground above — a head with no cliff is still high when the best row of
+// another file trails r=1 by kForFileGapMinPct or more. Never over a decline or an unproven anchor. Only when routing::routingOn().
+inline ForConfidence deriveForConfidence( const rw::AdaptiveCut& cut, int servedTopN, bool homonymDecline, bool anchorUnproven = false,
+                                          double fileGapPct = -1.0 )
 {
     ForConfidence out;
     const bool servedComplete = cut.positiveHits > 0 && cut.positiveHits <= std::size_t( servedTopN );
     const bool sharpHead = !cut.hitCeiling || servedComplete;
-    out.level = ( homonymDecline || anchorUnproven || !sharpHead ) ? "low" : "high";
+    const bool fileGround = !sharpHead && fileGapPct >= kForFileGapMinPct && routing::routingOn();
+    out.level = ( homonymDecline || anchorUnproven || !( sharpHead || fileGround ) ) ? "low" : "high";
     out.marginPct = cut.hitCeiling ? 0 : cut.dropPct;
     char attrBuf[ 48 ];
     rw::formatTo( attrBuf, sizeof( attrBuf ), " confidence=\"{}\" margin_pct=\"{}\"", out.level, out.marginPct );
@@ -3167,6 +3271,14 @@ inline ForConfidence deriveForConfidence( const rw::AdaptiveCut& cut, int served
     // this rides EVERY --for header and its bytes are charged under an explicit budget, so each word
     // competes with a sig row (the W3-S short-spelling precedent). The full mapping: the --for help text.
     out.note = kForConfidenceNote;
+    if( fileGround && !homonymDecline && !anchorUnproven )
+    {
+        // present-only: a root the cliff made high (or that stayed low) is byte-identical to the pre-ground one
+        out.fileGapPct = int( fileGapPct + 0.5 );   // shown rounded; the ground above compared the unrounded gap (CodeRabbit #753)
+        rw::formatTo( attrBuf, sizeof( attrBuf ), " file_gap_pct=\"{}\"", out.fileGapPct );
+        out.attrs += attrBuf;
+        out.note += kForFileGapNote;
+    }
     if( homonymDecline )
     {
         // present-only (fires only on the decline itself — byte-identical elsewhere): margin_pct above is

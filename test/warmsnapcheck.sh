@@ -25,12 +25,15 @@
 #
 # The observable is one stderr line under RIPWIRE_SNAPSHOT_STATS=1:
 #   ripwire: snapshot-stats tree=walked|replayed model=built|loaded graph=built|loaded why=<first refusal> model_why= graph_why= saved=0|1
+#            unsaved_why=<why a stage this run built was not stored: ok|racy|reparsed>
 #
 # ARMS
 #   V   vacuity guard: the second run on an unchanged tree must say graph=loaded AND tree=replayed. A build without
 #       the snapshot prints no such line, so "nothing was loaded, the two outputs are trivially equal" is a FAIL here,
 #       never a pass. V also pins the two placement contracts: nothing is written beside the blob the user named, and
 #       a run that serves the snapshot leaves that blob byte-identical.
+#   N   the earliest serving call: from a fresh cache on a tree older than the racy slack, call 1 (cold) records the
+#       crawl, the model and the graph, and call 2 is served; calls 1-4 all print the --no-cache bytes.
 #   I   identity: per verb, stdout of the loading run == stdout of a --no-cache run (which builds everything).
 #   S   a stale snapshot is REFUSED and the answer is the full build's: (S1) one file's content changed; (S2) the
 #       snapshot's version field differs; (S3) a flipped byte in its body; (S4) a snapshot truncated inside a field;
@@ -45,7 +48,14 @@
 #       plainly and once with its mtime put back; (d) a file added inside a new subdirectory; (e) a .gitignore changed;
 #       (f) a file added under a directory git reported ignored as a whole.
 #
+#   K   the key keeps apart what the count guards cannot: (KA0) premise — a test file that adds bindings only, so
+#       --ignore-tests leaves files/symbols/references equal; (KA1) a graph recorded without --ignore-tests is not
+#       served with it, (KA5) nor the reverse, each answer the full build's; (KA2-KA4) each view serves its own and
+#       both snapshots coexist; (KB) with RIPWIRE_BIN_OTHER set to the other build type of this tree, neither build
+#       serves the other's snapshot (why=producer). Without it KB prints SKIP.
+#
 #   RIPWIRE_BIN=./build/ripwire bash test/warmsnapcheck.sh
+#   RIPWIRE_BIN=./build/ripwire RIPWIRE_BIN_OTHER=./build-rel/ripwire bash test/warmsnapcheck.sh   # with arm KB
 #
 # Exits non-zero on any failure. Prints ALL PASS on success.
 
@@ -60,7 +70,7 @@ ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write th
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
-echo "warmsnapcheck: BIN=$BIN  TMP=$TMP"
+echo "warmsnapcheck: BIN=$BIN ($( "$BIN" --version 2>/dev/null | head -1 ))  TMP=$TMP"
 export XDG_CACHE_HOME="$TMP/xdg"; mkdir -p "$XDG_CACHE_HOME"   # the ignore-probe sidecar stays inside TMP
 # TMPDIR OUTRANKS XDG_CACHE_HOME in the cache-dir ladder (quality::cacheDirLadder), and this gate writes one
 # snapshot of the whole test corpus per configuration — about thirty of them across the arms below. Point TMPDIR at
@@ -204,6 +214,40 @@ envrun HOME="$HOME" PATH="$PATH" XDG_CACHE_HOME="$XDG_CACHE_HOME" GIT_EDITOR=tru
 # where the sidecar and the in-blob section both read one artifact and refused it as why=options. The stored key is
 # still compared inside (warmsnap.h openSnapshot) and still the only thing that could catch a name collision.
 if grep -q 'why=absent' "$TMP/v2.stats"; then ok "V2 ...and a new GIT_* variable resolves another snapshot entirely (why=absent)"; else no "V2 a new GIT_* variable did not refuse the snapshot: $( cat "$TMP/v2.stats" )"; fi
+
+# ── N: the EARLIEST serving call, from a fresh cache ─────────────────────────────────────────────
+# MEASURE-M5 (11-26, llvm-project): from an empty cache dir, calls 1, 2 AND 3 built the model and the graph, and only
+# call 4 was served — two 24-32 s calls an agent paid before its first served one. Call 1 parses every file because
+# there is no blob to hit, and "a run that parsed stores nothing" (the edit-loop rule S8b pins) kept it from recording
+# the model and the graph; on llvm, call 2 then re-parsed 5 files for reasons of the parse pool's own, so it recorded
+# nothing either. A run whose blob did not exist when it opened is not the run after an edit: it records.
+# So call 2 must serve, and every call must print the bytes a --no-cache build prints.
+# The tree is aged past the racy slack BEFORE call 1: that is the honest premise. A tree written within the slack is
+# refused by the racy rule, which is a different arm (S8).
+nsrv()
+{
+    local tag="$1" k; shift
+    local nd="$TMP/n.$tag" nc="$TMP/n.$tag.bin"
+    mkcorpus "$nd"; sleep 3                 # every signature older than the racy slack before call 1 starts
+    for k in 1 2 3 4; do run "$nc" "$nd" "$TMP/n.$tag.$k" "$@"; done
+    full "$nd" "$TMP/n.$tag.full" "$@"
+    if grep -q 'cache-stats reparsed=[1-9]' "$TMP/n.$tag.1.err" && has "$TMP/n.$tag.1" 'why=absent'; then
+        ok "N  [$tag] premise: call 1 is cold — no blob, every file parsed ($( grep -o 'cache-stats reparsed=[0-9]*' "$TMP/n.$tag.1.err" ))"
+    else no "N  [$tag] premise: call 1 is not a cold run: $( grep -o 'cache-stats reparsed=[0-9]*' "$TMP/n.$tag.1.err" ) $( cat "$TMP/n.$tag.1.stats" )"; fi
+    if has "$TMP/n.$tag.1" 'saved=1' && has "$TMP/n.$tag.1" 'unsaved_why=ok'; then ok "N  [$tag] call 1 recorded a snapshot and held nothing back (unsaved_why=ok)"
+    else no "N  [$tag] call 1 did not record all it built: $( cat "$TMP/n.$tag.1.stats" )"; fi
+    if has "$TMP/n.$tag.2" 'tree=replayed' && has "$TMP/n.$tag.2" 'model=loaded' && has "$TMP/n.$tag.2" 'graph=loaded'; then
+        ok "N  [$tag] call 2 is SERVED ($( sed 's/^ripwire: snapshot-stats //' "$TMP/n.$tag.2.stats" ))"
+    else no "N  [$tag] call 2 is not served — the first served call is later than the design allows: $( cat "$TMP/n.$tag.2.stats" )"; fi
+    if has "$TMP/n.$tag.2" 'saved=0'; then ok "N  [$tag] ...and writes nothing"; else no "N  [$tag] the serving call 2 rewrote the snapshot: $( cat "$TMP/n.$tag.2.stats" )"; fi
+    for k in 3 4; do
+        if has "$TMP/n.$tag.$k" 'model=loaded' && has "$TMP/n.$tag.$k" 'graph=loaded'; then ok "N  [$tag] call $k is served"
+        else no "N  [$tag] call $k is not served: $( cat "$TMP/n.$tag.$k.stats" )"; fi
+    done
+    for k in 1 2 3 4; do same "N  [$tag] call $k == built" "$TMP/n.$tag.$k" "$TMP/n.$tag.full"; done
+}
+nsrv map
+nsrv for --for="hello lib module"
 
 # ── I: identity, per verb ─────────────────────────────────────────────────────────────────────────
 ident()
@@ -364,12 +408,17 @@ else no "S8 the run after the edit did not re-parse: $( grep -o 'cache-stats.*' 
 S8NEWID="$( blobid "$TMP/s8.bin" )"
 if [ "$S8NEWID" != "$S8OLDID" ]; then ok "S8 the republished blob has a NEW identity ($S8OLDID -> $S8NEWID), so the old tree's snapshot is not reachable from it"
 else no "S8 the blob kept its identity through a re-parse ($S8NEWID): a stale snapshot would still be named by it"; fi
-if ! hasSnap "$TMP/s8.bin"; then ok "S8 ...and that run stored nothing: the edit is INSIDE the racy window, so no signature it could record can be vouched for"
-else no "S8 a run one moment after an edit recorded a snapshot ($( snapfile "$TMP/s8.bin" )) — the racy rule must refuse to store a tree it cannot stand behind"; fi
+# RECORD-FIRST (warm snapshot v12): the run that parsed records the MODEL and the GRAPH, keyed on content (the tree key),
+# under the NEW blob's name; the crawl's signatures are inside the racy window, so the TREE is held back (asserted on the
+# next run, which walks and is still served the graph).
+if hasSnap "$TMP/s8.bin" && has "$TMP/s8.out" 'saved=1'; then ok "S8 ...and that run recorded under the NEW blob's name (record-first): $( sed 's/^ripwire: snapshot-stats //' "$TMP/s8.out.stats" )"
+else no "S8 the run that parsed recorded nothing reachable from its blob: $( cat "$TMP/s8.out.stats" ) snapshot=$( snapfile "$TMP/s8.bin" )"; fi
 alone "$TMP/s8.bin" || no "S8 a file was written beside the blob by the run after the edit"
 sleep 2
 run "$TMP/s8.bin" "$S8" "$TMP/s8.next"
-if hasSnap "$TMP/s8.bin" && has "$TMP/s8.next" 'saved=1'; then ok "S8 the first run outside that window records, under the NEW blob's name"
+if has "$TMP/s8.next" 'tree=walked' && has "$TMP/s8.next" 'graph=loaded'; then ok "S8 the next run walks (the racy run held its TREE back) and is served the graph the racy run recorded"
+else no "S8 the run after the racy one: expected tree=walked graph=loaded, got $( cat "$TMP/s8.next.stats" )"; fi
+if hasSnap "$TMP/s8.bin" && has "$TMP/s8.next" 'saved=1'; then ok "S8 the first run outside that window records the crawl, under the NEW blob's name"
 else no "S8 nothing was recorded on the clean run after the edit: $( cat "$TMP/s8.next.stats" ) snapshot=$( snapfile "$TMP/s8.bin" )"; fi
 if [ ! -e "$S8OLDSNAP" ]; then ok "S8 ...and the snapshot named after the OLD blob is gone with it: one per configuration, the rest evicted"
 else no "S8 the snapshot named after the old blob survived ($S8OLDSNAP) — an edit loop would leave one orphan per edit"; fi
@@ -380,23 +429,23 @@ same "S8 the answer after the whole edit-and-re-record cycle == built" "$TMP/s8.
 if has "$TMP/s8.third" 'saved=0'; then ok "S8 ...and a steady warm run writes no snapshot: the file already says it all"
 else no "S8 a steady warm run rewrote the snapshot: $( cat "$TMP/s8.third.stats" )"; fi
 
-# S8b: a run that re-parses and is OUTSIDE the racy window DOES record — the crawl, under the name of the blob it has
-#      just republished, so the next run replays the walk instead of making it. What it deliberately does NOT record
-#      is the model and the graph (warmsnap_graph.h buildGraphRecorded and ingest.cpp recordWarmModel both stop on
-#      ing.reparsedFiles != 0: a run that parsed is followed, as a rule, by another edit, and must not pay to write
-#      what the next run refuses). The in-blob placement could not store even the crawl on such a run: recording
-#      meant a second whole-blob rewrite in a run that had already paid for one.
+# S8b: a run that re-parses and is OUTSIDE the racy window records EVERYTHING — the crawl, the model and the graph,
+#      under the name of the blob it has just republished — so the very next run is served (RECORD-FIRST, warm snapshot
+#      v12; until then warmsnap_graph.h buildGraphRecorded and ingest.cpp recordWarmModel stopped on
+#      ing.reparsedFiles != 0, and the second run after an edit rebuilt the model and the graph).
 printf 'package lib\n\nfunc Yello() int {\n\treturn 4\n}\n' >"$S8/gomod/lib/lib.go"
 sleep 2
 run "$TMP/s8.bin" "$S8" "$TMP/s8b.out"
 if grep -q 'cache-stats reparsed=[1-9]' "$TMP/s8b.out.err" && has "$TMP/s8b.out" 'saved=1' && hasSnap "$TMP/s8.bin"; then
     ok "S8b a re-parsing run records: $( grep -o 'cache-stats reparsed=[0-9]*' "$TMP/s8b.out.err" ), saved=1, and the snapshot is named after the blob it left behind"
 else no "S8b the re-parsing run stored nothing reachable from its own blob: $( cat "$TMP/s8b.out.stats" ), $( grep -o 'cache-stats reparsed=[0-9]*' "$TMP/s8b.out.err" ), snapshot=$( snapfile "$TMP/s8.bin" )"; fi
+if has "$TMP/s8b.out" 'unsaved_why=ok'; then ok "S8b ...and it held back nothing it built (unsaved_why=ok; RIPWIRE_NO_RECORD_FIRST=1 says reparsed, recordfirstcheck R2)"
+else no "S8b the re-parsing run held back part of what it built: $( cat "$TMP/s8b.out.stats" )"; fi
 run "$TMP/s8.bin" "$S8" "$TMP/s8b.next"; full "$S8" "$TMP/s8b.full"
 if has "$TMP/s8b.next" 'tree=replayed'; then ok "S8b ...so the very next run after the edit REPLAYS the crawl ($( sed 's/^ripwire: snapshot-stats //' "$TMP/s8b.next.stats" ))"
 else no "S8b the run after a re-parsing run walked the tree again: $( cat "$TMP/s8b.next.stats" )"; fi
-if has "$TMP/s8b.next" 'graph_why=no-section'; then ok "S8b ...and rebuilds the model and the graph, which a run that parsed deliberately did not store"
-else no "S8b the graph refusal on that run is not no-section: $( cat "$TMP/s8b.next.stats" )"; fi
+if has "$TMP/s8b.next" 'model=loaded' && has "$TMP/s8b.next" 'graph=loaded'; then ok "S8b ...and is served the model and the graph the re-parsing run recorded"
+else no "S8b the run after a re-parsing run rebuilt the model or the graph: $( cat "$TMP/s8b.next.stats" )"; fi
 same "S8b the answer one run after the edit == built" "$TMP/s8b.next" "$TMP/s8b.full"
 
 # S9: a SERVING run writes NOTHING — not the snapshot, not the blob. The in-blob placement could not have this arm at
@@ -520,6 +569,80 @@ if command -v git >/dev/null 2>&1; then
     moved "(f) a file added under a directory git reported ignored as a whole" "$LF" "$TMP/lf.bin" surfaced surfaced.c
 else
     no "L(e)/(f): git is not on PATH — the ignore arms cannot run"
+fi
+
+# ── K: the two inputs the snapshot's key once missed (lane C1-KEYFIX) ──────────────────────────────
+# (KA) --ignore-tests. main() drops the test files' symbols, references and bindings between the model and the graph
+#      (filter.h applyIgnoreTests), and the GRAPH section's own guard is three counts. A test file that contributes
+#      BINDINGS ONLY (`let x: Foo;`, `export default helper;`, `using namespace std;`, `extern int counter;`) leaves
+#      all three equal, so a graph resolved from one view was served to the other. The flag is now in the options key
+#      (warmsnap.h optionsKeyOf): each view is its own configuration, and both keep their snapshot.
+KA="$TMP/ka"; mkdir -p "$KA/src" "$KA/test"
+printf 'export class Foo { go() { return 1; } }\nexport class Bar { go() { return 2; } }\n' >"$KA/src/types.ts"
+printf 'import { Foo } from "./types";\nexport function run( f: Foo ) { return f.go(); }\n' >"$KA/src/use.ts"
+printf 'let x: Foo;\nexport default helper;\n' >"$KA/test/view.ts"
+printf 'using namespace std;\nextern int counter;\n' >"$KA/test/view.cpp"
+printf 'int kept( void ) { return 1; }\n' >"$KA/src/kept.cpp"
+# KA0, the premise: the flag removes bindings and NOTHING the count guard reads, else the arms below test nothing new
+kcounts(){ RIPWIRE_NO_WARMSNAP=1 RIPWIRE_STATS=1 "$BIN" "$KA" --no-cache "$@" 2>&1 >/dev/null | sed -nE 's/^\[mem\] family (files|symbols|references|bindings) size=([0-9]+).*/\1=\2/p' | tr '\n' ' '; }
+ka_all="$( kcounts )"; ka_view="$( kcounts --ignore-tests )"
+ka_b0="$( printf '%s' "$ka_all" | sed -n 's/.*bindings=\([0-9]*\).*/\1/p' )"; ka_b1="$( printf '%s' "$ka_view" | sed -n 's/.*bindings=\([0-9]*\).*/\1/p' )"
+if [ -z "$ka_b0" ] || [ -z "$ka_b1" ]; then no "KA0 VACUOUS: no family counts under RIPWIRE_STATS ('$ka_all' / '$ka_view')"
+elif [ "${ka_all% bindings=*}" != "${ka_view% bindings=*}" ] || [ "$ka_b0" -le "$ka_b1" ]; then no "KA0 the fixture is not bindings-only: all=[$ka_all] view=[$ka_view]"
+else ok "KA0 premise: --ignore-tests drops $(( ka_b0 - ka_b1 )) binding(s) and leaves files/symbols/references equal ($ka_view)"; fi
+# kprime CACHE [flag] — record the snapshot under one view, leave the racy window, and prove it serves (else vacuous)
+kprime(){ run "$1" "$KA" "$TMP/ka.p1" ${2:+"$2"}; sleep 2; run "$1" "$KA" "$TMP/ka.p2" ${2:+"$2"}; run "$1" "$KA" "$TMP/ka.p3" ${2:+"$2"}
+          has "$TMP/ka.p3" 'graph=loaded' || no "KA VACUOUS: the ${2:-flagless} view never served its own graph ($( cat "$TMP/ka.p3.stats" ))"; }
+for kv in "" --callers=go; do
+    kl="${kv:-the map}"
+    rm -f "$TMP/ka1.bin"; kprime "$TMP/ka1.bin"
+    run "$TMP/ka1.bin" "$KA" "$TMP/ka1.out" --ignore-tests ${kv:+"$kv"}; full "$KA" "$TMP/ka1.full" --ignore-tests ${kv:+"$kv"}
+    refused "KA1 ($kl) a graph recorded WITHOUT --ignore-tests is not served WITH it" "$TMP/ka1.out" 'graph=loaded'
+    same    "KA1 ($kl) ...and the answer == the full --ignore-tests build's" "$TMP/ka1.out" "$TMP/ka1.full"
+    run "$TMP/ka1.bin" "$KA" "$TMP/ka2.out" --ignore-tests ${kv:+"$kv"}
+    if has "$TMP/ka2.out" 'graph=loaded'; then ok "KA2 ($kl) the --ignore-tests view then serves its OWN graph"; else no "KA2 ($kl) the --ignore-tests view never serves: $( cat "$TMP/ka2.out.stats" )"; fi
+    same    "KA2 ($kl) ...and that answer == the full --ignore-tests build's" "$TMP/ka2.out" "$TMP/ka1.full"
+    if [ "$( snapcount "$TMP/ka1.bin" )" = 2 ]; then ok "KA3 ($kl) the two views keep one snapshot EACH (no refuse-and-rewrite when a caller alternates)"
+    else no "KA3 ($kl) the two views share $( snapcount "$TMP/ka1.bin" ) snapshot(s), not 2"; fi
+    run "$TMP/ka1.bin" "$KA" "$TMP/ka4.out" ${kv:+"$kv"}; full "$KA" "$TMP/ka4.full" ${kv:+"$kv"}
+    if has "$TMP/ka4.out" 'graph=loaded'; then ok "KA4 ($kl) ...and the flagless view still serves its own"; else no "KA4 ($kl) the flagless snapshot did not survive: $( cat "$TMP/ka4.out.stats" )"; fi
+    same    "KA4 ($kl) ...and that answer == the full flagless build's" "$TMP/ka4.out" "$TMP/ka4.full"
+    rm -f "$TMP/ka5.bin"; kprime "$TMP/ka5.bin" --ignore-tests
+    run "$TMP/ka5.bin" "$KA" "$TMP/ka5.out" ${kv:+"$kv"}
+    refused "KA5 ($kl) a graph recorded WITH --ignore-tests is not served without it" "$TMP/ka5.out" 'graph=loaded'
+    same    "KA5 ($kl) ...and the answer == the full flagless build's" "$TMP/ka5.out" "$TMP/ka4.full"
+done
+
+# (KB) the BUILD. The producer identity names the sources, so a dev and a Release build of one tree shared it and served
+#      each other's snapshot — whose floats (ranks, prior weights, CSR values) they computed under -ffast-math with
+#      different inlining and LTO. The header's build field now carries the build key (src/buildkey.h). The arm needs
+#      the other flavour of THIS tree: RIPWIRE_BIN_OTHER=<path>. Premise: the two `--version` lines differ in the build
+#      type and in nothing else, so a refusal can only be the build's (a binary of other sources is refused anyway).
+OTHER="${RIPWIRE_BIN_OTHER:-}"
+if [ -z "$OTHER" ]; then
+    printf '  SKIP  KB needs the other build flavour of this tree: RIPWIRE_BIN_OTHER=<path> (a Release binary beside a dev one)\n'
+elif [ ! -x "$OTHER" ]; then no "KB RIPWIRE_BIN_OTHER=$OTHER is not an executable"
+else
+    kver(){ "$1" --version 2>/dev/null | head -1; }
+    kb_a="$( kver "$BIN" )"; kb_b="$( kver "$OTHER" )"
+    kb_ta="$( printf '%s' "$kb_a" | sed -n 's/^[^(]*(\([^,]*\),.*/\1/p' )"; kb_tb="$( printf '%s' "$kb_b" | sed -n 's/^[^(]*(\([^,]*\),.*/\1/p' )"
+    if [ -z "$kb_ta" ] || [ "$kb_ta" = "$kb_tb" ] || [ "${kb_a/"($kb_ta,"/(T,}" != "${kb_b/"($kb_tb,"/(T,}" ]; then
+        no "KB premise: the two binaries must be one tree in two build types: '$kb_a' vs '$kb_b'"
+    else
+        ok "KB premise: one tree, two builds ($kb_ta / $kb_tb)"
+        for kdir in fwd rev; do
+            kr="$BIN"; ks="$OTHER"; [ "$kdir" = rev ] && { kr="$OTHER"; ks="$BIN"; }
+            kc="$TMP/kb-$kdir.bin"; rm -f "$kc"
+            for kp in 1 2 3; do RIPWIRE_SNAPSHOT_STATS=1 "$kr" "$W" --cache="$kc" >"$TMP/kb.p" 2>"$TMP/kb.p.err"; [ "$kp" = 1 ] && sleep 2; done
+            grep -q 'graph=loaded' "$TMP/kb.p.err" || no "KB ($kdir) VACUOUS: the recording build never served its own graph ($( grep snapshot-stats "$TMP/kb.p.err" ))"
+            RIPWIRE_SNAPSHOT_STATS=1 "$ks" "$W" --cache="$kc" >"$TMP/kb.out" 2>"$TMP/kb.out.err"
+            grep '^ripwire: snapshot-stats ' "$TMP/kb.out.err" >"$TMP/kb.out.stats" || : >"$TMP/kb.out.stats"
+            "$ks" "$W" --no-cache >"$TMP/kb.full" 2>/dev/null
+            refused "KB ($kdir: $( kver "$kr" | sed -n 's/^[^(]*(\([^,]*\),.*/\1/p' ) recorded) the other build does not load its graph" "$TMP/kb.out" 'graph=loaded'
+            if has "$TMP/kb.out" 'why=producer'; then ok "KB ($kdir) ...refused as another build's (why=producer)"; else no "KB ($kdir) not refused as another build's: $( cat "$TMP/kb.out.stats" )"; fi
+            same "KB ($kdir) ...and the answer == the serving build's own full build" "$TMP/kb.out" "$TMP/kb.full"
+        done
+    fi
 fi
 
 echo
