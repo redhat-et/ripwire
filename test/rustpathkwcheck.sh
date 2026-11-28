@@ -28,7 +28,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 FIX="test/rustpathkwfix"
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
@@ -44,9 +44,13 @@ callers(){
     local sym="$1" want="$2" prose="$3"; shift 3
     local out; out="$( run "$FIX" "--callers=$sym" --no-cache )"
     local got; got="$( cnt "$out" )"
-    [ "${got:-REFUSED}" = "$want" ] && ok "--callers=$sym count=$want — $prose" || no "--callers=$sym expected count=$want, got '${got:-REFUSED}' — $prose"
+    [ "${got:-REFUSED}" = "$want" ] \
+        && ok "--callers=$sym count=$want — $prose" \
+        || no "--callers=$sym expected count=$want, got '${got:-REFUSED}' — $prose"
     for n in "$@"; do
-        printf '%s' "$out" | grep -q "<s [^>]*n=\"$n\"" && ok "  $sym is called by $n" || no "  $sym is NOT called by $n: ${out#*-->}"
+        printf '%s' "$out" | grep -q "<s [^>]*n=\"$n\"" \
+            && ok "  $sym is called by $n" \
+            || no "  $sym is NOT called by $n: ${out#*-->}"
     done
 }
 
@@ -67,8 +71,12 @@ callers two/src/lib.rs:rootfn 0 "crate two's rootfn: crate one's crate::rootfn()
 callers only_in_a             0 "crate::only_in_a(): the root holds no only_in_a, module a's does not answer"
 callers paint                 0 "crate::paint(): Widget::paint is a method, never a module item"
 W="$( run "$FIX" --callees=caller_wrong_self --no-cache )"
-[ "$( cnt "$W" )" = 0 ] && ok "--callees=caller_wrong_self count=0 — self::rootfn() in b names b, not the root" || no "caller_wrong_self bound something: ${W#*-->}"
+[ "$( cnt "$W" )" = 0 ] \
+    && ok "--callees=caller_wrong_self count=0 — self::rootfn() in b names b, not the root" \
+    || no "caller_wrong_self bound something: ${W#*-->}"
 W="$( run "$FIX" --callees=caller_manifest_wrong --no-cache )"
-[ "$( cnt "$W" )" = 0 ] && ok "--callees=caller_manifest_wrong count=0 — crate::deep_item() names three.rs, not deep.rs" || no "caller_manifest_wrong bound something: ${W#*-->}"
+[ "$( cnt "$W" )" = 0 ] \
+    && ok "--callees=caller_manifest_wrong count=0 — crate::deep_item() names three.rs, not deep.rs" \
+    || no "caller_manifest_wrong bound something: ${W#*-->}"
 
 [ "$fail" = 0 ] && echo "ALL PASS" || { echo "rustpathkwcheck: FAILURES above"; exit 1; }
