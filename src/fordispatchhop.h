@@ -36,7 +36,12 @@
 #include "forcallerhop.h"    // appendCallerHopRow / CallerHopRowCtx — the caller hop's <s> row
 #include "forctorhop.h"     // ctor_detail::isCtorName — the language-gated constructor spelling
 #include "forfold.h"         // fold_detail::renderOneBody
+#include "infra/Diagnostics.h"  // DISCLOSE — the owner index's re-bucket path
+#include "infra/emit.h"      // emitTo — the owner index's stats line
+#include "infra/idkeyedmap.h"   // IdKeyedCsr — an owner leaf name -> its owners, keyed on the interned id
 #include "infra/namesplit.h" // namesplit::isIdentChar — the one identifier-byte test
+#include "infra/svector.h"   // rw::svector — the owner buckets
+#include "refnames.h"        // rw::InternedText / rw::RefNames — a reference name's pool
 #include "langfacts.h"       // langFacts( lang ).structuralTyping
 #include "graph.h"
 #include "memberowner.h"
@@ -205,66 +210,307 @@ inline bool runtimeRoot( Lang lang, std::string_view name ) noexcept
     }
 }
 
-// Does any production code name the candidate's type? A reference (call, type use, member type, base clause, qualifier) spelling
-// the owner's name from a non-test symbol in a non-test file is production evidence when it comes
-//   * from a file holding none of the owner's members (a registry, a main, a composition root), or
-//   * from INSIDE the owner's own files, by a non-member that production runs: a factory (`Store* MakePg() { return new Pg(); }`)
-//     with a non-test caller, a file-level registrar, `main`, a Go `init`, a C/C++ OS entry (`WinMain`, `DllMain`, …) — a type made where it is defined is still made. An
-//     uncalled helper (dead code, a debug dump) is not evidence: it is not known to run.
-// By name only, so a collision keeps a candidate shown (never the other way): a candidate whose type test code names and nothing
-// else does (ninja's VirtualFileSystem, defined in src/test.cc and used by *_test.cc only) is a test double, counted in test=; a
-// type nothing outside its own members names (a Rust unit struct built in place) keeps its row: no evidence, no demotion.
-inline bool ownerNamedByProduction( const IngestResult& ing, const Graph& g, NodeId cand )
+// DISPATCH-OWNER-CACHE — the two full-corpus scans the production test used to make PER CANDIDATE, made ONCE per answer.
+//
+// THE SHAPE THAT WAS QUADRATIC. The test below reads its candidate through exactly three fields — `c.scope`, the owner leaf
+// name derived from it, and `c.lang` — and yet walked `ing.symbols` AND `ing.references` whole for each one, while
+// `splitDispatchCands` calls it once per declined-site candidate. On llvm (1.4 M symbols, 12.5 M references) an
+// interface-dispatch site with dozens of candidates therefore paid dozens of whole-corpus passes, and the symbol pass was
+// itself O( symbols x |ownFiles| ): its dedup was a `std::ranges::find` over the growing list, INSIDE the loop.
+//
+// THE FIX IS LOOP INTERCHANGE, not a persistent index. The distinct ( scope, lang ) OWNERS of every candidate the answer can
+// ask about — dozens at most — are collected first; then ONE pass over `ing.symbols` buckets each owner's fileIds (dedup by
+// one hash insert on a packed ( owner, file ) key, not a linear find), and ONE pass over `ing.references` buckets the rows
+// whose `calleeName` or `qualifier` spells an owner's leaf name. Each candidate is then decided from its own bucket, and the
+// verdict is memoised on the owner, so a repeated owner across the answer's dispatch sites costs nothing.
+//   candidates x ( symbols + references )   ->   ( symbols + references ) + candidates x bucket
+//
+// It is deliberately NOT a name -> references index: `byName` maps names to DEFINITIONS, not to references, and a name index
+// over 12.5 M reference rows is not a free structure. These buckets hold the owners ONE answer asks about and die with it.
+//
+// The verdict is UNCHANGED, not approximated. The old loop returned true at the first row that proved production evidence and
+// otherwise OR-accumulated `testNames`, so its result never depended on the row order; the bucket holds the same rows in the
+// same ascending reference order and applies the same tests, so the bool is the one the scan computed.
+//
+// RIPWIRE_DISPATCH_OWNER_STATS=1 prints the visit counters the hoist is measured by (test/dispatchownercachecheck.sh).
+class DispatchOwnerIndex
 {
-    const Symbol& c = ing.symbols[ cand ];
-    if( c.scope.empty() )
+public:
+    // Built from the sites whose candidates the answer will ask about. A candidate from any OTHER site still answers
+    // correctly — namedByProduction re-buckets for it — so a caller cannot get a wrong verdict by passing too few sites.
+    DispatchOwnerIndex( const IngestResult& ing, const Graph& g, std::span<const std::uint32_t> sites ) : m_ing( ing ), m_g( g )
     {
-        return true;   // a free function: no type to ask about
+        if( ing.memoryStop.isSet() )
+        {
+            return;   // a cut index never asks the test: only POSITIVE evidence demotes there (splitDispatchCands says why)
+        }
+        for( const std::uint32_t site : sites )
+        {
+            for( const NodeId cand : dispatch_detail::siteCandidates( g, site ) )
+            {
+                registerOwner( cand );
+            }
+        }
+        build();
     }
-    const std::size_t      sep   = c.scope.find_last_of( ".:" );
-    const std::string_view owner = sep == std::string::npos ? std::string_view( c.scope ) : std::string_view( c.scope ).substr( sep + 1 );
-    std::vector<std::uint32_t> ownFiles;
-    for( const Symbol& s : ing.symbols )
+
+    // Does any production code name the candidate's type? A reference (call, type use, member type, base clause, qualifier)
+    // spelling the owner's name from a non-test symbol in a non-test file is production evidence when it comes
+    //   * from a file holding none of the owner's members (a registry, a main, a composition root), or
+    //   * from INSIDE the owner's own files, by a non-member that production runs: a factory (`Store* MakePg() { return new Pg(); }`)
+    //     with a non-test caller, a file-level registrar, `main`, a Go `init`, a C/C++ OS entry (`WinMain`, `DllMain`, …) — a type made where it is defined is still made. An
+    //     uncalled helper (dead code, a debug dump) is not evidence: it is not known to run.
+    // By name only, so a collision keeps a candidate shown (never the other way): a candidate whose type test code names and nothing
+    // else does (ninja's VirtualFileSystem, defined in src/test.cc and used by *_test.cc only) is a test double, counted in test=; a
+    // type nothing outside its own members names (a Rust unit struct built in place) keeps its row: no evidence, no demotion.
+    bool namedByProduction( NodeId cand )
     {
-        if( ( s.scope == c.scope || ( s.name == owner && s.lang == c.lang && ReceiverEvidence::classLike( s.kind ) ) ) && std::ranges::find( ownFiles, s.fileId ) == ownFiles.end() )
+        const std::uint32_t owner = registerOwner( cand );
+        if( owner == kNoOwner )
         {
-            ownFiles.push_back( s.fileId );
+            return true;   // a free function: no type to ask about
         }
+        if( m_bucketedOwners < m_owners.size() )
+        {
+            // a candidate from a site this index was not built from: re-bucket the whole owner set. Only the COST differs —
+            // the buckets a rebuild produces are the ones the constructor would have produced for the same owners.
+            DISCLOSE( Diagnostics::answerUnchanged, "a dispatch owner the index was not built from re-buckets; the buckets, and so the verdict, are the same either way" );
+            build();
+        }
+        if( m_verdict[ owner ] == kUndecided )
+        {
+            m_verdict[ owner ] = decide( owner ) ? char( 1 ) : char( 0 );
+            ++m_decided;
+        }
+        return m_verdict[ owner ] != char( 0 );
     }
-    bool testNames = false;
-    for( const Reference& r : ing.references )
+
+    // The visit counters the hoist is measured by, on stderr under RIPWIRE_DISPATCH_OWNER_STATS. Called where the answer's
+    // owner questions end, so the numbers cover every candidate the answer asked about.
+    void reportStats() const
     {
-        if( ( r.calleeName != owner && r.qualifier != owner ) || r.isDocLink || isSlotJoinRecord( r ) )   // a Value-role fact's qualifier is a scope char, not a type
+        if( std::getenv( "RIPWIRE_DISPATCH_OWNER_STATS" ) == nullptr )
         {
-            continue;
+            return;
         }
-        const bool inOwnFiles = std::ranges::find( ownFiles, r.fileId ) != ownFiles.end();
-        if( isTestPath( rootRelPath( ing, r.fileId ) ) || ( r.fromSymbol != kNoNode && isTestSymbol( ing, r.fromSymbol ) ) )
+        // the corpus sizes ride along, so the reader can see ONE pass rather than infer it: visits == size is the hoist
+        emitTo( stderr, "ripwire: dispatch owner facts: owners={} decided={} symbols={} symbol_visits={} references={} reference_visits={} bucket_rows={} caller_rows={}\n",
+                m_owners.size(), m_decided, m_ing.symbols.size(), m_symbolVisits, m_ing.references.size(), m_referenceVisits, m_bucketRows, m_callerRowCalls );
+    }
+
+private:
+    static constexpr std::uint32_t kNoOwner   = 0xFFFFFFFFu;
+    static constexpr char          kUndecided = char( 2 );
+
+    // One ( scope, lang ) owner: the candidate fields the test reads, and nothing else. The two views point into
+    // `ing.symbols`, which outlives the index.
+    struct OwnerKey
+    {
+        std::string_view scope;   // the candidate's full scope
+        std::string_view leaf;    // its last `.`/`:` segment: the type name a reference spells
+        Lang             lang = Lang::Unknown;
+    };
+
+    // `cand`'s owner, registering it on first sight; kNoOwner when the candidate has no type to ask about.
+    std::uint32_t registerOwner( NodeId cand )
+    {
+        const Symbol& c = m_ing.symbols[ cand ];
+        if( c.scope.empty() )
         {
-            testNames = testNames || !inOwnFiles;
-            continue;
+            return kNoOwner;
         }
-        if( !inOwnFiles || r.fromSymbol == kNoNode )
+        const std::string_view scope = c.scope;
+        const std::size_t      sep   = scope.find_last_of( ".:" );
+        const std::string_view leaf  = sep == std::string_view::npos ? scope : scope.substr( sep + 1 );
+        rw::svector<std::uint32_t, 2>& sameScope = m_ownersByScope[ scope ];
+        for( const std::uint32_t o : sameScope )
         {
-            return true;
+            if( m_owners[o].lang == c.lang )
+            {
+                return o;   // another candidate of the same type, or of a method of it
+            }
         }
-        // inside the owner's own files: only a non-member that production runs counts (the type's own members name it constantly)
-        const Symbol& from = ing.symbols[ r.fromSymbol ];
-        if( from.scope == c.scope || from.name == owner )
+        const std::uint32_t fresh = std::uint32_t( m_owners.size() );
+        m_owners.push_back( OwnerKey{ scope, leaf, c.lang } );
+        sameScope.push_back( fresh );
+        m_ownersByLeaf[ leaf ].push_back( fresh );
+        return fresh;
+    }
+
+    // The two passes, for every owner registered so far.
+    void build()
+    {
+        m_verdict.resize( m_owners.size(), kUndecided );
+        if( m_owners.empty() )
         {
-            continue;
+            m_bucketedOwners = 0;
+            return;
         }
-        const std::vector<NodeId> fromTarget{ r.fromSymbol };
-        const std::vector<NodeId> who = oneHopCallerRows( ing, g, fromTarget );
-        // a root the runtime runs (main, a Go init, a C/C++ OS entry; a file-level registrar is the kNoNode case above) has no callers; a factory has a
-        // non-test caller. Any OTHER caller-less function is dead code or a debug helper: not evidence production runs the type
-        if( runtimeRoot( from.lang, from.name ) || std::ranges::any_of( who, [ & ]( NodeId w ) { return !isTestSymbol( ing, w ); } ) )
+        bucketOwnFiles();
+        bucketReferenceRows();
+        m_bucketedOwners = m_owners.size();
+    }
+
+    // ONE pass over the symbols: each owner's files, which the old loop rebuilt per candidate with a linear dedup.
+    void bucketOwnFiles()
+    {
+        m_ownFiles.assign( m_owners.size(), {} );
+        m_ownFileSeen.clear();
+        for( const Symbol& s : m_ing.symbols )
         {
-            return true;
+            ++m_symbolVisits;
+            if( !s.scope.empty() )
+            {
+                if( const auto it = m_ownersByScope.find( std::string_view( s.scope ) ); it != m_ownersByScope.end() )
+                {
+                    for( const std::uint32_t o : it->second )
+                    {
+                        addOwnFile( o, s.fileId );
+                    }
+                }
+            }
+            if( !ReceiverEvidence::classLike( s.kind ) )
+            {
+                continue;
+            }
+            if( const auto it = m_ownersByLeaf.find( std::string_view( s.name ) ); it != m_ownersByLeaf.end() )
+            {
+                for( const std::uint32_t o : it->second )
+                {
+                    if( m_owners[o].lang == s.lang )
+                    {
+                        addOwnFile( o, s.fileId );
+                    }
+                }
+            }
         }
     }
-    return !testNames;   // named by nothing production runs: no evidence either way, so it stays a candidate
-}
+
+    // `fileId` into owner `o`'s file list unless it is already there. The dedup is one hash insert on a packed
+    // ( owner, file ) key — the linear `find` it replaces ran inside the symbol loop, which is what made that loop quadratic.
+    void addOwnFile( std::uint32_t o, std::uint32_t fileId )
+    {
+        if( m_ownFileSeen.insert( ( std::uint64_t( o ) << 32 ) | std::uint64_t( fileId ) ).second )
+        {
+            m_ownFiles[o].push_back( fileId );
+        }
+    }
+
+    // ONE pass over the references: the rows whose `calleeName` or `qualifier` spells an owner's leaf name, per owner, in
+    // ascending reference order (the order the old scan read them in).
+    void bucketReferenceRows()
+    {
+        m_rowsByOwner.assign( m_owners.size(), {} );
+        rw::IdKeyedCsr<rw::RefNames, std::uint32_t> byName;
+        bool                                        anyName = false;
+        for( std::uint32_t o = 0; o < std::uint32_t( m_owners.size() ); ++o )
+        {
+            if( const std::optional<rw::InternedText> name = rw::InternedText::ifInterned( m_owners[o].leaf ) )
+            {
+                byName.addUnique( 0, *name, o );
+                anyName = true;
+            }
+        }
+        byName.seal();
+        if( !anyName )
+        {
+            return;   // no reference can spell a name the pool never interned
+        }
+        for( std::uint32_t row = 0; row < std::uint32_t( m_ing.references.size() ); ++row )
+        {
+            ++m_referenceVisits;
+            const Reference& r = m_ing.references[ row ];
+            if( r.isDocLink || isSlotJoinRecord( r ) )   // a Value-role fact's qualifier is a scope char, not a type
+            {
+                continue;
+            }
+            for( const std::uint32_t o : byName.find( 0, r.calleeName ) )
+            {
+                m_rowsByOwner[o].push_back( row );
+            }
+            if( r.qualifier == r.calleeName )
+            {
+                continue;   // the old scan kept such a row ONCE, whichever of the two names the owner
+            }
+            for( const std::uint32_t o : byName.find( 0, r.qualifier ) )
+            {
+                m_rowsByOwner[o].push_back( row );
+            }
+        }
+    }
+
+    // The old scan's body, over owner `o`'s bucket instead of over every reference.
+    bool decide( std::uint32_t o )
+    {
+        const OwnerKey&                      key      = m_owners[o];
+        const rw::svector<std::uint32_t, 2>& ownFiles = m_ownFiles[o];
+        bool                                 testNames = false;
+        for( const std::uint32_t row : m_rowsByOwner[o] )
+        {
+            ++m_bucketRows;
+            const Reference& r          = m_ing.references[ row ];
+            const bool       inOwnFiles = std::ranges::find( ownFiles, r.fileId ) != ownFiles.end();
+            if( isTestPath( rootRelPath( m_ing, r.fileId ) ) || ( r.fromSymbol != kNoNode && isTestSymbol( m_ing, r.fromSymbol ) ) )
+            {
+                testNames = testNames || !inOwnFiles;
+                continue;
+            }
+            if( !inOwnFiles || r.fromSymbol == kNoNode )
+            {
+                return true;
+            }
+            // inside the owner's own files: only a non-member that production runs counts (the type's own members name it constantly)
+            const Symbol& from = m_ing.symbols[ r.fromSymbol ];
+            if( from.scope == key.scope || from.name == key.leaf )
+            {
+                continue;
+            }
+            if( runsInProduction( r.fromSymbol ) )
+            {
+                return true;
+            }
+        }
+        return !testNames;   // named by nothing production runs: no evidence either way, so it stays a candidate
+    }
+
+    // A root the runtime runs (main, a Go init, a C/C++ OS entry; a file-level registrar is decide()'s kNoNode case) has no
+    // callers; a factory has a non-test caller. Any OTHER caller-less function is dead code or a debug helper: not evidence
+    // production runs the type. Memoised on `from`, because one registrar or factory names several candidates' types and
+    // `oneHopCallerRows` zeroes a per-symbol `seen` vector on every call (callhierarchy.h) — 1.4 M bytes of it on llvm.
+    bool runsInProduction( NodeId from )
+    {
+        if( const auto it = m_runsInProduction.find( from ); it != m_runsInProduction.end() )
+        {
+            return it->second != char( 0 );
+        }
+        ++m_callerRowCalls;
+        const std::vector<NodeId> fromTarget{ from };
+        const std::vector<NodeId> who  = oneHopCallerRows( m_ing, m_g, fromTarget );
+        const Symbol&             f    = m_ing.symbols[ from ];
+        const bool                runs = runtimeRoot( f.lang, f.name ) || std::ranges::any_of( who, [ & ]( NodeId w ) { return !isTestSymbol( m_ing, w ); } );
+        m_runsInProduction.emplace( from, runs ? char( 1 ) : char( 0 ) );
+        return runs;
+    }
+
+    const IngestResult& m_ing;
+    const Graph&        m_g;
+
+    std::vector<OwnerKey>                                        m_owners;          // distinct ( scope, lang ), first-sight order
+    rw::HashMap<std::string_view, rw::svector<std::uint32_t, 2>>  m_ownersByScope;   // a scope -> its owners (one per language)
+    rw::HashMap<std::string_view, rw::svector<std::uint32_t, 2>>  m_ownersByLeaf;    // a leaf type name -> the owners spelling it
+    std::vector<rw::svector<std::uint32_t, 2>>                   m_ownFiles;        // owner -> its files (one or two, typically)
+    rw::HashSet<std::uint64_t>                                   m_ownFileSeen;     // ( owner << 32 | file ), the dedup
+    std::vector<std::vector<std::uint32_t>>                      m_rowsByOwner;     // owner -> the reference rows naming it
+    std::vector<char>                                            m_verdict;         // owner -> kUndecided / 0 / 1
+    rw::HashMap<NodeId, char>                                    m_runsInProduction;
+    std::size_t                                                  m_bucketedOwners = 0;
+
+    std::uint64_t m_symbolVisits    = 0;   // the counters, u64 and widened before any product (`long` is 32 bits on MSVC)
+    std::uint64_t m_referenceVisits = 0;
+    std::uint64_t m_bucketRows      = 0;
+    std::uint64_t m_callerRowCalls  = 0;
+    std::uint64_t m_decided         = 0;
+};
 
 // One declined site's candidates split: the production ones (shown) and the count of test doubles (a test-path/test-scope
 // definition, or a type only test code names). Used at decision time (a site with no production candidate carries nothing) and
@@ -280,13 +526,13 @@ struct DispatchCands
 // name order, so a late `main.cc` goes first). An absence on a partial index proves nothing, so only POSITIVE evidence demotes
 // there (the candidate's own definition sits on a test path); a type named only by tests stays a shown candidate. The answer's
 // `_memory_stop` already says the index is a floor.
-inline DispatchCands splitDispatchCands( const IngestResult& ing, const Graph& g, std::uint32_t site )
+inline DispatchCands splitDispatchCands( const IngestResult& ing, const Graph& g, std::uint32_t site, DispatchOwnerIndex& owners )
 {
     DispatchCands out;
     const bool    partialIndex = ing.memoryStop.isSet();
     for( const NodeId c : dispatch_detail::siteCandidates( g, site ) )
     {
-        if( isTestSymbol( ing, c ) || ( !partialIndex && !ownerNamedByProduction( ing, g, c ) ) )
+        if( isTestSymbol( ing, c ) || ( !partialIndex && !owners.namedByProduction( c ) ) )
         {
             ++out.tests;
         }
@@ -333,6 +579,9 @@ inline std::vector<std::uint32_t> forDispatchSites( const IngestResult& ing, con
             eligible.push_back( site );
         }
     }
+    // one owner index for the whole pass: the eligible sites' candidates are every candidate this pass asks about, so the two
+    // corpus passes happen once however many sites and candidates there are (DISPATCH-OWNER-CACHE)
+    DispatchOwnerIndex ownerIndex( ing, g, eligible );
     const auto sameList = [ & ]( std::uint32_t a, std::uint32_t b ) {
         return std::ranges::equal( dispatch_detail::siteCandidates( g, a ), dispatch_detail::siteCandidates( g, b ) );
     };
@@ -366,7 +615,7 @@ inline std::vector<std::uint32_t> forDispatchSites( const IngestResult& ing, con
         {
             continue;
         }
-        if( splitDispatchCands( ing, g, site ).prod.empty() )
+        if( splitDispatchCands( ing, g, site, ownerIndex ).prod.empty() )
         {
             continue;   // only test doubles: nothing production code runs to name, so no element and no clause
         }
@@ -377,6 +626,7 @@ inline std::vector<std::uint32_t> forDispatchSites( const IngestResult& ing, con
             break;
         }
     }
+    ownerIndex.reportStats();
     return out;
 }
 // The MCP `for` twin's body candidates (it has no auto <bodies> bundle): the r=1 row and every ranked-head row sharing its name and
@@ -670,11 +920,12 @@ inline DispatchHopRender renderForDispatchHop( const IngestResult& ing, const Gr
     const MemberOwners    owners( ing );
     const CallerHopRowCtx rc{ ing, owners, bodyIn.rootArg, esc };
     FileTextCache         text( ing );
+    DispatchOwnerIndex    ownerIndex( ing, g, sites );   // DISPATCH-OWNER-CACHE: one pair of corpus passes for every site here
     for( const std::uint32_t site : sites )
     {
         const Reference&              r     = ing.references[ g.declinedSiteRef[ site ] ];
         const std::span<const NodeId> cands = dispatch_detail::siteCandidates( g, site );
-        const DispatchCands    split = splitDispatchCands( ing, g, site );
+        const DispatchCands    split = splitDispatchCands( ing, g, site, ownerIndex );
         const auto&            prod  = split.prod;
         const std::size_t      tests = split.tests;
         if( prod.empty() )
@@ -768,6 +1019,7 @@ inline DispatchHopRender renderForDispatchHop( const IngestResult& ing, const Gr
         x += "</dispatch>";
         out.xml += x;
     }
+    ownerIndex.reportStats();
     return out;
 }
 

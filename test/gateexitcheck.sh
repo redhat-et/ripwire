@@ -327,6 +327,11 @@ FAILFAST = {
     "mcptwinclaimscheck.sh":    ( "python3 heredoc's rc captured into `rc` and re-exited; FORCED on the pre-fix binary (6 checks fail), rc read, not inferred", 1 ),
     "mcpmanifestcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit); FORCED by appending a bogus routing-sentence pin, rc read, not inferred", 1 ),
     "mcplisttrimcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit); FORCED on the pre-trim base binary 82ed4c8bf (ceiling arm (2) fails), rc 1 read, not inferred", 1 ),
+    # lane/quadratic-hoists: four counter gates, each a TRAILING python3 heredoc (sys.exit( fail )) whose rc the
+    # shell re-exits as 0/1. rc READ TWICE each, not inferred: against a binary built from the same source with
+    # that gate's hoist REVERTED and its counters kept (the arm it measures is the one that goes red), and
+    # against /usr/bin/true (every answer empty, so the premise arm fires first). rc 1 on all eight runs.
+    "dispatchownercachecheck.sh": ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arms A and B red at 585/45 symbol visits) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
     # type3clonecheck.sh was pinned here until 2026-08-11, when its PART 2 (clone grouping + duplication
     # %) gained a real accumulator (`p2fail`) so every drifted attribute is named in one run instead of
     # only the first. PART 1's cap_run arms are still fail-fast, but arm (B) now reaches the terminal

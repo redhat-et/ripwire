@@ -485,6 +485,7 @@ for _g in \
     diagnoticecheck \
     didyoumeancheck \
     dispatchordercheck \
+    dispatchownercachecheck \
     dmmcheck \
     docanchorcheck \
     docdemotecheck \
