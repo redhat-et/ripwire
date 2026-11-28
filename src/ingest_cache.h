@@ -171,7 +171,11 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 56;           // 56: lane c1-one-parse (ONE-PARSE, #729) — ONE blob family: every record is the rich one
+constexpr std::uint32_t kCacheVersion = 57;           // 57: lane asserted-signal (the M5's ingest slot) — queries/python/tags.scm records the `assert`
+                                                      //    STATEMENT as a call reference named `assert`, so an older blob of a .py file lacks those references.
+                                                      //    No record shape changes; the slot is taken because a lane holds no kParserVer number (the train may
+                                                      //    fold it into one). Above main's 56 (lane c1-one-parse), whose one-blob record shape this merged tree also carries.
+                                                      // 56: lane c1-one-parse (ONE-PARSE, #729) — ONE blob family: every record is the rich one
                                                       //    (each def's subtoken stats, every value-use row), and a ref record gains the
                                                       //    `valueUse` byte that marks the rows only the rich family reads, so a lean verb
                                                       //    takes its facts from the same record (dropRichOnlyFacts).
@@ -402,7 +406,32 @@ constexpr std::uint32_t kCacheVersion = 56;           // 56: lane c1-one-parse (
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 342;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 354;          // bump on any grammar/.scm/extraction change
+                                                      // 354 = 2026-11-27 (lane gskip-1, PLACEHOLDER: above main's 352 (#769, rich 353), the landing renumbers if a lane lands first;
+                                                      //   rich file tag 355): a C# generic member call `x.Get<T>()` keeps its receiver (ingest_binds.h
+                                                      //   memberOnlyReceiver reads through the generic_name), and a C/C++ function-like #define body's
+                                                      //   `name<..>(` is a call of `name` (ingest_relations.h macroTemplateArgsEnd). A v352 blob holds those
+                                                      //   C# refs receiverless and no ref for the macro sites. No record shape changes; kCacheVersion unchanged.
+                                                      // --- history: 352 ---
+                                                      // 352 = 2026-11-27 (lane rust-turbofish-callers CR follow-up, PLACEHOLDER: the train renumbers; rich file tag 353): the turbofish
+                                                      //   generic-argument scan (ingest_names.h pastGenericArgs) skips comments and allows `;` inside `[..]` (an array type), so a macro_rules!
+                                                      //   transcriber `f::<[u8; 4]>(` or `f::</* > */ u8>(` is read as a call of `f`. A v350 blob lacks those references. No record shape change.
+                                                      // 350 = 2026-11-26 (train m5-1126-5, the landing renumber of two PLACEHOLDERS): ONE number above BOTH lanes' bumps past main's
+                                                      //   342 (rich 343): lane rust-turbofish-callers' 344 (#769, rich 345) and lane objcxx-std-qualified's 348 (#778, rich 349).
+                                                      //   Rich file tag 351. kCacheVersion stays 57 (lane asserted-signal). Both lane notes are kept below as HISTORY; the tags they
+                                                      //   name are the tags of those placeholder numbers, never shipped.
+                                                      // --- history: lane objcxx-std-qualified carried 348 (placeholder) ---
+                                                      // 348 = 2026-11-26 (lane objcxx-std-qualified, PLACEHOLDER: drafts #769 holds 344 and the RESOLVER lane may
+                                                      //   take 346, so the landing train renumbers; rich file tag 349): an ObjC++ (.mm, Lang::ObjC) call written
+                                                      //   `std::X()` now carries its std-rooted qualifier (ingest_names.h objcxxStdQualifierBefore), so a v342
+                                                      //   blob holds the same ref UNQUALIFIED — an extraction change. kCacheVersion stays 55.
+                                                      // --- history: lane rust-turbofish-callers carried 344 (placeholder) ---
+                                                      // 344 = 2026-11-26 (lane rust-turbofish-callers, PLACEHOLDER: the train renumbers; above main's 342 and its
+                                                      //   rich 343; rich file tag 345): a Rust turbofish on a path function or a method (`W::f::<T>(x)`,
+                                                      //   `w.m::<T>(y)`, queries/rust/tags.scm) is captured as a call, and a `macro_rules!` transcriber's
+                                                      //   `f::<T>(` is read as a call of `f` (ingest_names.h readCallPath). A v342 blob holds no reference
+                                                      //   for those sites. No record shape changes; kCacheVersion unchanged.
+                                                      // --- history: 342 ---
                                                       // 342 = 2026-11-22 (IN9, the 0.7.0 train merged with origin/main b576a95e3). ONE number above BOTH
                                                       //   sides: the train's 340 (rich 341) and main's 337 (#715, rich 338). Rich file tag 343. kCacheVersion
                                                       //   stays 54. Both notes are kept below as HISTORY; the tags they name are the tags of those numbers.
@@ -3699,7 +3728,16 @@ struct ConstructHitsToSave
     const std::vector<std::uint8_t>&  known;
 };
 
-inline void saveCache( const std::string& path, std::string_view rootDir, const std::vector<std::string>& files,
+// What a saveCache call left on disk, for the run that records a warm snapshot from it (ingest.cpp recordWarmModel): the
+// cache-stats line a later run served from that snapshot replays says what a warm run over this blob would read.
+struct CacheSaveFacts
+{
+    bool        written    = false;   // the blob was published (renamed into place)
+    std::size_t entries    = 0;       // offset-table entries: this crawl's records and the ones carried over
+    std::size_t ownRecords = 0;       // this crawl's records: what a warm run of this configuration reads
+};
+
+inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootDir, const std::vector<std::string>& files,
                        const std::vector<std::uint64_t>& fileHash,
                        const std::vector<long long>& fileSize, const std::vector<long long>& fileMtime,
                        const std::vector<long long>& fileCtime,     // v14: the third stat-gate discriminator, per fileId
@@ -3718,7 +3756,7 @@ inline void saveCache( const std::string& path, std::string_view rootDir, const 
     {
         DISCLOSE( Diagnostics::answerUnchanged, "this answer is already computed in memory: only the next run starts cold",
                   "ingest: cache path is not a regular file (directory/device/fifo) — cache not written" );
-        return;
+        return {};
     }
 
     const std::size_t      F  = files.size();
@@ -3790,7 +3828,7 @@ inline void saveCache( const std::string& path, std::string_view rootDir, const 
                   "ingest: saveCache could not open temp file for write — cache left unchanged" );
         rw::emitTo( stderr, "ripwire: cache {}: cannot write ({}) — every run parses from source until this is fixed\n",
                       path.c_str(), std::strerror( openErr )  );   // 2026-09-06: Release kept no signal for this
-        return;
+        return {};
     }
     // C1 SAVE-STREAM (reports/mem-audit-fable-1111 §C1): the blob is no longer built whole in memory. `w` is a WINDOW: once it
     // holds kSaveWindowBytes at a record boundary it is written to the temp and cleared, `w.streamed` carrying the absolute offset
@@ -3812,7 +3850,8 @@ inline void saveCache( const std::string& path, std::string_view rootDir, const 
         w.b.clear();
     };
     CacheBlobIndex           index;
-    std::vector<CacheEntry>& table = index.table;
+    std::vector<CacheEntry>& table   = index.table;
+    std::size_t              carried = 0;   // records copied over from the previous blob (the superset contract)
     table.reserve( plan.size() );
 
     // A1 (team-index): kArtifactArch byte sits in the header right after parserVer so loadCache's guard
@@ -3847,6 +3886,7 @@ inline void saveCache( const std::string& path, std::string_view rootDir, const 
                 CacheEntry copied;
                 if( appendCarryRecord( w, prev.blob.fd, carry[ row.carryIndex ], carryBuf, copied ) )
                 {
+                    ++carried;
                     table.push_back( copied );
                 }
                 continue;
@@ -4031,7 +4071,7 @@ inline void saveCache( const std::string& path, std::string_view rootDir, const 
         DISCLOSE( Diagnostics::answerUnchanged, "this answer is already computed in memory: only the next run starts cold",
                   "ingest: saveCache write failed (short write or fclose error) — old cache preserved" );
         rw::emitTo( stderr, "ripwire: cache {}: write failed (short write; disk full?) — old cache kept, this run was parsed from source\n", path.c_str() );
-        return;
+        return {};
     }
     if( !temp.commit( path ) )
     {
@@ -4039,7 +4079,7 @@ inline void saveCache( const std::string& path, std::string_view rootDir, const 
         DISCLOSE( Diagnostics::answerUnchanged, "this answer is already computed in memory: only the next run starts cold", "ingest: saveCache rename(tmp -> cache) failed — old cache preserved" );
         rw::emitTo( stderr, "ripwire: cache {}: cannot replace ({}) — old cache kept, this run was parsed from source\n",
                       path.c_str(), std::strerror( errno ) );
-        return;
+        return {};
     }
 
     // A5 (cache-dir hygiene): --doctor measured ~11,914 ripwire-* blobs / 2.4 GB accumulating in the cache-ladder
@@ -4048,6 +4088,7 @@ inline void saveCache( const std::string& path, std::string_view rootDir, const 
     // policy + the concurrency-safety argument). `path` is the blob we just rename()'d into place, so it is
     // always the retained "keepPath" even if it happens to be the oldest survivor by mtime granularity.
     quality::sweepStaleCacheBlobsOnce( quality::cacheDirLadder(), path );
+    return CacheSaveFacts{ true, table.size(), table.size() - carried };
 }
 }   // namespace — ingest_cache.h section of ingest.cpp
 
