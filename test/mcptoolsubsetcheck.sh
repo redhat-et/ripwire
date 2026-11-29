@@ -20,8 +20,8 @@
 #             an empty value, and the flag without --mcp/--listen — each exits 1 with its reason on stderr.
 #   (H) [red] the --listen transport lists the same subset.
 #   (I) [red] `ripwire wrap` passes the flag into the server command it prints (claude, cursor, opencode), counts
-#             the listed verbs, says where it could not pass it (codex), refuses a bad spec, and without the flag
-#             (or with `full`) prints the unchanged recipe.
+#             the listed verbs, says where it could not pass it (codex), refuses a bad spec; the row defaults hold
+#             (claude no-edit, cursor core: test/wrapmcpcorecheck.sh owns the MCP-primary rows) and `full` beats them.
 #
 # Usage: bash test/mcptoolsubsetcheck.sh [BIN]      Exits non-zero on any failure.
 
@@ -191,7 +191,9 @@ wrap(){ ( cd "$WRAPDIR" && "$BIN" wrap "$@" 2>"$TMP/wrap.err" ); }
 wrap claude >"$TMP/w.default"; wrap claude --mcp-tools=full >"$TMP/w.full"; wrap claude --mcp-tools=core >"$TMP/w.core"
 # check LABEL CMD... — one verdict per arm, through if/else (a failed PASS write must never read as FAIL)
 check(){ local label="$1"; shift; if "$@"; then ok "$label"; else no "$label"; fi; }
-same_recipe(){ [ -s "$TMP/w.cursor.default" ] && cmp -s "$TMP/w.cursor.default" "$TMP/w.cursor.full"; }
+# cursor is MCP-primary (WRAP-MCP-CORE): its DEFAULT registers core; --mcp-tools=full (the OFF arm) is the unflagged server.
+cursor_default_core(){ grep -qF '"args": ["--mcp", "--mcp-tools=core"]' "$TMP/w.cursor.default" && grep -qF '(8 total)' "$TMP/w.cursor.default"; }
+cursor_full_plain(){ grep -qF '"args": ["--mcp"] }' "$TMP/w.cursor.full" && grep -qF '(33 total)' "$TMP/w.cursor.full"; }
 # claude is the one agent whose DEFAULT recipe is a subset: Claude Code must Read before it edits, so it registers the
 # server WITHOUT the three edit twins (--mcp-tools=no-edit); an explicit --mcp-tools=full gets the whole catalog back.
 claude_default_no_edit(){ grep -qE -- '^claude mcp add ripwire -- .* --mcp --mcp-tools=no-edit$' "$TMP/w.default" \
@@ -200,7 +202,8 @@ claude_full_has_edit(){ grep -qE -- '^claude mcp add ripwire -- .* --mcp$' "$TMP
                         && grep -qF '(33 total)' "$TMP/w.full" && grep -qE '^#   edit:' "$TMP/w.full"; }
 core_listing(){ grep -qF '(8 total)' "$TMP/w.core" && ! grep -qE '^#   edit:' "$TMP/w.core"; }
 wrap cursor >"$TMP/w.cursor.default"; wrap cursor --mcp-tools=full >"$TMP/w.cursor.full"
-check "(I) wrap cursor: --mcp-tools=full prints the unchanged recipe (no flag == full for an agent with no read-before-edit rule)" same_recipe
+check "(I) wrap cursor: the DEFAULT JSON args carry --mcp-tools=core and list 8 tools (MCP-primary row)" cursor_default_core
+check "(I) wrap cursor: --mcp-tools=full restores the unflagged [\"--mcp\"] server, 33 tools" cursor_full_plain
 check "(I) wrap claude: the DEFAULT server command carries --mcp-tools=no-edit and lists 30 tools, no edit group" claude_default_no_edit
 check "(I) wrap claude: --mcp-tools=full restores the unflagged command, 33 tools, the edit group" claude_full_has_edit
 check "(I) wrap claude: the server command carries --mcp-tools=core" grep -qE -- '^claude mcp add ripwire -- .* --mcp --mcp-tools=core$' "$TMP/w.core"
