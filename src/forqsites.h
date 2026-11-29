@@ -696,11 +696,24 @@ static_assert( kMaxSitesPerTok == 150 && kLegend.find( "150 lines or fewer" ) !=
 static_assert( kRareWordSites == 20 && kLegend.find( "20 lines or fewer" ) != std::string_view::npos, "the qs legend states the plain-word cap" );
 
 // The whole θ11 block for `task` ("" when the knob is off or no token fits): the legend comment, then the <qs> elements, no newline (G4).
-// Rule 1's cap fired: what the block covers, and what it does not. Its own comment rather than a clause in kLegend, because
-// kLegend rides on EVERY block and a cut that never fires may not cost the ordinary question a byte — the cap-disclosure
-// rule's "zero unless a cap actually bit" (mention.h CapDisclosure). It cannot be a root attribute: this block is composed
-// after the root tag has been emitted and is spliced into the rendered page (insertBlock), so the block's own bytes are the
-// channel it has. No "--" in it: it rides inside an XML comment, where a double hyphen is ill-formed (G4).
+// Rule 1's cap fired: what the block covers, and what it does not. A PER-ANSWER note carrying the real total, which is
+// where this cap parts company with the three above it — kBlockBytes, kMaxSitesPerTok and kRareWordSites emit no
+// attribute at all, stating their rule once in kLegend with a static_assert tying each sentence to its constant. That is
+// right for what THEY are: the two rarity caps are SELECTION RULES (a token on more than 150 lines is not a lead, a plain
+// word on more than 20 is prose), losing nothing the reader asked for, and kBlockBytes cuts the ORDERED TAIL, which rule 4
+// has already put last. This one cuts a PREFIX OF THE INPUT: what it drops is not the weakest candidate but merely the
+// latest, and since rule 4 orders by fewest sites a word past the cap can be the sharpest lead in the question. So it
+// reports, every time it bites, with the count it bit into.
+//
+// NOT a clause in kLegend as well: kLegend rides on EVERY block, and a cap that almost never fires may not cost the
+// ordinary question a byte — the cap-disclosure rule's "zero unless a cap actually bit" (mention.h CapDisclosure).
+// NOT a root attribute: this block is composed after the root tag has been emitted and is spliced into the rendered page
+// (insertBlock), so the block's own bytes are the channel it has.
+// NO static_assert on the digits, unlike the three siblings, because there is nothing for it to guard: the note is built
+// from kMaxQuestionTokens itself, so the number cannot drift from the constant. What their static_assert gives statically,
+// this cap gets behaviourally from forqsitescheck (Q15), which gates BOTH directions — the note must fire with a total
+// exceeding the cap it names, and must not fire on an ordinary question.
+// No "--" in it: it rides inside an XML comment, where a double hyphen is ill-formed (G4).
 [[nodiscard]] inline std::string questionTokensCutNote( std::size_t seenTotal )
 {
     return "<!-- qs_cut: this question spells " + std::to_string( seenTotal ) + " candidate words; the sites below are those of its FIRST "
