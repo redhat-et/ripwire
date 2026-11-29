@@ -576,11 +576,21 @@ inline bool memberEligible( const IngestResult& ing, const Symbol& s ) noexcept
     return true;
 }
 
-// A definition a family's member can BE: a class, a struct or an interface. A function whose name ends in the head word is a verb
-// phrase, not a sibling, so no rule reads one as a member.
-inline bool classKind( const Symbol& s ) noexcept
+// Every definition a family's member can BE — a class, a struct or an interface that memberEligible lets through — in symbol-id
+// order. A function whose name ends in the head word is a verb phrase, not a sibling, so no rule reads one as a member. Both keyed
+// tables below are projections of this ONE walk: affixCandidates by directory, classDefsByName by name.
+inline std::vector<NodeId> eligibleClassDefs( const IngestResult& ing )
 {
-    return s.kind == SymKind::Class || s.kind == SymKind::Struct || s.kind == SymKind::Interface;
+    std::vector<NodeId> defs;
+    for( const Symbol& s : ing.symbols )
+    {
+        const bool kind = s.kind == SymKind::Class || s.kind == SymKind::Struct || s.kind == SymKind::Interface;
+        if( kind && memberEligible( ing, s ) )
+        {
+            defs.push_back( s.id );
+        }
+    }
+    return defs;
 }
 
 // The order every (string key, definition) table of class-kind symbols is kept in: the string by the portable compare, then the
@@ -1094,12 +1104,9 @@ inline void scanMacroLines( std::uint32_t fileId, std::string_view txt, std::vec
 inline std::vector<std::pair<std::string_view, NodeId>> classDefsByName( const IngestResult& ing )
 {
     std::vector<std::pair<std::string_view, NodeId>> byName;
-    for( const Symbol& s : ing.symbols )
+    for( const NodeId d : eligibleClassDefs( ing ) )
     {
-        if( classKind( s ) && memberEligible( ing, s ) )
-        {
-            byName.emplace_back( s.name, s.id );
-        }
+        byName.emplace_back( ing.symbols[d].name, d );
     }
     std::ranges::sort( byName, keyedDefLess );
     return byName;
@@ -1304,12 +1311,9 @@ inline bool affixHasFiles( const IngestResult& ing, const ExemplarFamily& fam )
 inline std::vector<std::pair<std::string_view, NodeId>> affixCandidates( const IngestResult& ing, const ExemplarTask& t )
 {
     std::vector<std::pair<std::string_view, NodeId>> byDir;
-    for( const Symbol& s : ing.symbols )
+    for( const NodeId d : eligibleClassDefs( ing ) )
     {
-        if( !classKind( s ) || !memberEligible( ing, s ) )
-        {
-            continue;
-        }
+        const Symbol& s = ing.symbols[d];
         const std::vector<std::string> kw = keyWords( s.name );
         if( kw.size() >= 2 && kw.back() == t.head )
         {
