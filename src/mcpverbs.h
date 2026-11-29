@@ -31,7 +31,7 @@
 #include "forrowlines.h"   // MR1: rowlines::encodeRows — the CLI --for's row form, on the MCP `for` bundle
 #include "foractline.h"    // BR1: actline::insertActLine — the CLI --for's act line, on the MCP `for` bundle
 #include "forkeybody.h"    // PB1: keybody::keyBodyFor — the pack_task bundle's one key body (KB1's pick)
-#include "forqsites.h"     // θ11 (RIPWIRE_THETA11=1): the CLI --for's question-sites block, the same one inside this bundle's root
+#include "forqsites.h"     // θ11 (default on, RIPWIRE_THETA11=0 off): the CLI --for's question-sites block, the same one inside this bundle's root
 #include "tracelocus.h"    // L4: the shared --from-trace / MCP from_trace bundle assembler (fromTraceBundleText)
 #include "countfloor.h"     // count-floor: a row's callers=/implementors= floor marker and its follow-up (CLI and MCP share it)
 #include "grepcarrier.h"    // L4: a grep enclosing row's carrier reads/vals (CLI and MCP share it)
@@ -1008,6 +1008,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
          + declinedIfaceKeyJson( chRows.declinedIface )   // the CLI root's declined_iface= (callers direction only)
          + implsKeyJson( chRows.contractSeeds, chRows.implBodies )   // BODILESS-SEED: the CLI root's impls= (callers direction only)
          + stdMemberCallsSpelling( chRows.stdCalls, /*json=*/true )       // the CLI callees answer's <stdm> line (callees direction only; absent when none)
+         + unresolvedCallsSpelling( chRows.unresCalls, /*json=*/true )    // CALLEE-GAP: the CLI callees answer's <unres> line (callees direction only; absent when none)
          + symbolQueryNextField( referencingOnly, pwPrimary, rowTotal, page, sqName, chNextSelector )   // P3 (L7): the CLI root's next= (mcpattrparitycheck)
          + nextFieldJson( referencingOnly ? directRootAllNext( "--callers=", sqName, pwPrimary.end < rowTotal, rowTotal ) : std::string(),
                           "all_next" );   // BAND DC: the CLI root's all_next=, by the same rule (callers direction only)
@@ -3443,7 +3444,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // budget path). Gate: test/actlinecheck.sh (M).
     insertActLineMcp( budgetTokens > 0 ? std::size_t( budgetTokens ) : 0u );
     rw::rowlines::encodeRows( out, rows, rw::rowlines::SectionComments::AsLines );
-    // θ11 (forqsites.h, RIPWIRE_THETA11=1): the CLI's page-1 block, inside the root, unpriced, under budget_tokens too (its own 1,000 B);
+    // θ11 (forqsites.h; default on, RIPWIRE_THETA11=0 off): the CLI's page-1 block, inside the root, unpriced, under budget_tokens too (its own 1,000 B);
     // this bundle is the whole answer (the file and candidate pages returned above), and the index it reads is the one loaded above
     (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );
     return out;

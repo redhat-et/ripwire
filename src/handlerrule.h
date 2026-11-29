@@ -34,6 +34,8 @@
 #include "filter.h"             // isTestPath — a test's reader does not make posters
 #include "model.h"
 #include "resolve.h"            // trimWs
+#include "infra/emit.h"        // emitTo — the reader scan's stats line
+#include "layout.h"             // layout::RunningLine — the ascending line walk the reader scan shares with recall.h
 #include "infra/namesplit.h"   // isIdentChar
 #include "infra/sortutil.h"    // svLess — the explicit byte order for string searches (portablebuildcheck #6)
 #include "valuerefindex.h"      // ClassFamilies — owner class and written-base family
@@ -42,6 +44,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>   // std::getenv — RIPWIRE_HANDLER_READER_STATS, the reader-hoist counter
 #include <optional>
 #include <ranges>
 #include <span>
@@ -71,6 +74,30 @@ struct HandlerRule
     std::vector<HandlerReader>    readers;   // the functions outside tests that read attr (symbol order)
     std::vector<std::string_view> posters;   // the method names of the readers' classes (svLess order): the calls that post
 };
+
+// HANDLER-READERS-SET — the state one rule's reader walk carries across its files: the two SIDE-TABLES that replaced a
+// linear scan and a from-zero line count, what the walk collected, and the counters the hoist is measured by.
+struct ReaderScan
+{
+    rw::HashSet<NodeId>  seen;          // membership only; HandlerRule::readers keeps the order and the multiplicity
+    layout::RunningLine  line;          // one walk per file (restart()), one byte total across them
+    std::vector<NodeId>  readerClasses; // the readers' owner classes, in reader order
+    std::uint64_t        probes     = 0;   // the counters, u64: a product of an occurrence count and a reader count
+    std::uint64_t        readerCmps = 0;
+    std::uint64_t        textBytes  = 0;
+};
+
+// The counters, on stderr under RIPWIRE_HANDLER_READER_STATS (test/handlerreadersetcheck.sh). `reader_cmps == probes` is the
+// membership hoist (one unit of work per occurrence, whatever the reader list holds) and `line_bytes <= text_bytes` is the
+// line hoist (one walk over the scanned text, not one per reader).
+inline void reportReaderScan( const HandlerRule& rule, const ReaderScan& scan )
+{
+    if( std::getenv( "RIPWIRE_HANDLER_READER_STATS" ) != nullptr )
+    {
+        emitTo( stderr, "ripwire: handler reader facts: attr={} readers={} probes={} reader_cmps={} line_bytes={} text_bytes={}\n",
+                rule.attr, rule.readers.size(), scan.probes, scan.readerCmps, scan.line.bytesWalked(), scan.textBytes );
+    }
+}
 
 // One line of a function body: its text, indentation and 1-based file line.
 struct BodyLine
@@ -588,44 +615,70 @@ private:
         const auto hit   = std::ranges::find_if( m_fnsOfFile[ fileId ] | std::views::reverse, holds );
         return hit == ( m_fnsOfFile[ fileId ] | std::views::reverse ).end() ? kNoNode : *hit;
     }
+    // HANDLER-READERS-SET — what one file's `.attr` occurrences add to the rule. Its own function because the occurrence loop
+    // is where the two quadratic shapes lived and the hoist is local to it; collectReaders stays the per-rule orchestrator.
+    //
+    //   * the "have I got this reader already?" test was a LINEAR scan of `rule.readers`, so O( occurrences x readers ); it is
+    //     a hash probe on `scan.seen` now; and
+    //   * each new reader's line was `count( t.substr( 0, at ), '\n' )`, counted from byte 0, so O( readers x file ); the
+    //     occurrences arrive in ascending byte order (`find` walks forward), so `scan.line` counts the file ONCE.
+    //
+    // `rule.readers` STAYS THE ORDERED VECTOR IT IS — `scan.seen` is a membership side-table and nothing else. The row order
+    // and its multiplicity are observable (pathgaps.h prints the first rows in order, and reads each reader's line back out of
+    // the source), so a set in its place would be a behaviour change wearing a performance change's clothes.
+    void collectFileReaders( HandlerRule& rule, std::uint32_t f, std::string_view needle, ReaderScan& scan ) const
+    {
+        const std::string_view t( text( f ) );
+        scan.textBytes += t.size();
+        scan.line.restart();   // a new file's lines; the walked total keeps running across files
+        for( std::size_t at = t.find( needle ); at != std::string_view::npos; at = t.find( needle, at + 1 ) )
+        {
+            const std::size_t end  = at + needle.size();
+            std::size_t       next = end;
+            while( next < t.size() && t[ next ] == ' ' )
+            {
+                ++next;
+            }
+            const bool store = next < t.size() && t[ next ] == '=' && ( next + 1 >= t.size() || t[ next + 1 ] != '=' );
+            if( ( end < t.size() && namesplit::isIdentChar( t[ end ] ) ) || store )
+            {
+                continue;
+            }
+            const NodeId fn = functionAt( f, std::uint32_t( at ) );
+            if( fn == kNoNode || fn == rule.writer )
+            {
+                continue;
+            }
+            ++scan.probes;
+            ++scan.readerCmps;   // ONE unit of membership work per probe — the scan it replaces cost one per reader held
+            if( !scan.seen.insert( fn ).second )
+            {
+                continue;
+            }
+            rule.readers.push_back( HandlerReader{ fn, scan.line.lineAt( t, at ) } );
+            if( const NodeId owner = m_classes.ownerOf( fn ); owner != kNoNode )
+            {
+                scan.readerClasses.push_back( owner );
+            }
+        }
+    }
     // Readers of rule `rule`'s attribute (`.A` not assigned) in Python files outside test paths, read from the text, and every
     // method name their classes define (its posters). Per rule: another rule's readers do not post this rule's messages.
+    // The per-file occurrence walk, and the two hoists in it, are collectFileReaders above.
     void collectReaders( HandlerRule& rule ) const
     {
         const std::string needle = "." + rule.attr;
-        std::vector<NodeId> readerClasses;
+        ReaderScan        scan;
         for( std::uint32_t f = 0; f < m_ing.files.size(); ++f )
         {
             if( m_fnsOfFile[f].empty() || isTestPath( m_ing.files[f] ) )
             {
                 continue;
             }
-            const std::string_view t( text( f ) );
-            for( std::size_t at = t.find( needle ); at != std::string_view::npos; at = t.find( needle, at + 1 ) )
-            {
-                const std::size_t end  = at + needle.size();
-                std::size_t       next = end;
-                while( next < t.size() && t[ next ] == ' ' )
-                {
-                    ++next;
-                }
-                const bool store = next < t.size() && t[ next ] == '=' && ( next + 1 >= t.size() || t[ next + 1 ] != '=' );
-                if( ( end < t.size() && namesplit::isIdentChar( t[ end ] ) ) || store )
-                {
-                    continue;
-                }
-                const NodeId fn = functionAt( f, std::uint32_t( at ) );
-                if( fn == kNoNode || fn == rule.writer || std::ranges::contains( rule.readers, fn, &HandlerReader::fn ) )
-                {
-                    continue;
-                }
-                rule.readers.push_back( HandlerReader{ fn, std::uint32_t( 1 + std::ranges::count( t.substr( 0, at ), '\n' ) ) } );
-                if( const NodeId owner = m_classes.ownerOf( fn ); owner != kNoNode )
-                {
-                    readerClasses.push_back( owner );
-                }
-            }
+            collectFileReaders( rule, f, needle, scan );
         }
+        reportReaderScan( rule, scan );
+        std::vector<NodeId>& readerClasses = scan.readerClasses;
         std::ranges::sort( rule.readers, {}, &HandlerReader::fn );
         std::ranges::sort( readerClasses );
         for( const auto& [ name, defs ] : m_methodsByName )
