@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# quadmembershipscalecheck.sh — the LINEAR-MEMBERSHIP conversions of the 2026-11-28 super-linear audit are
-# linear in their own input, and answer exactly what the nested scans answered. Row 12 lands here first; a
-# later row adds its own arms to the same machinery.
+# quadmembershipscalecheck.sh — the two LINEAR-MEMBERSHIP conversions of the 2026-11-28 super-linear audit
+# (its rows 12 and 13) are linear in their own input, and answer exactly what the nested scans answered.
 #
-# THE DEFECT. A nested scan whose inner loop asked a MEMBERSHIP question over a container the file fills:
+# THE TWO DEFECTS. Both were a nested scan whose inner loop asked a MEMBERSHIP question over a container the
+# file fills:
 #
 #   row 12  src/ingest_jsimports.h captureJsRebindFacts — for every rebinding WRITE, scan ALL the file's
 #           declarations for the innermost one enclosing the write, then scan them ALL AGAIN for whether that
@@ -11,16 +11,22 @@
 #           handful of each; a MINIFIED BUNDLE has thousands. Measured on angular's in-tree 2.8 MB
 #           .github/actions/deploy-docs-site/main.js: 1,930 writes x 6,671 declarations = 20.4 M inner
 #           iterations, 3.0% of that run's retired instructions.
+#   row 13  src/ingest_binds.h bindsFinalize — the L3 clobber sweep asked "does this var have a recognizable
+#           fn binding anywhere in this file?" by scanning the whole positive list per candidate.
+#           fnUnk x fnPos. Measured on cpython's generated Python/executor_cases.c.h (1.04 MB, in tree):
+#           1,890 x 2,613 = 3.9 M inner iterations, 1.6% of that run's retired instructions.
 #
-# THE FIX. Row 12 groups the declarations by NAME once (both scans open on `d.name == w.name`) and reads
+# THE FIXES. Row 12 groups the declarations by NAME once (both scans open on `d.name == w.name`) and reads
 # one bucket per write — writes x decls became writes + decls. The bucket is a LIST in the walk's order, not
 # a set: the pick is the innermost enclosing declaration, an order-dependent choice whose ties are broken by
-# node start byte, so membership alone would be the wrong answer (arm A4 is that half).
+# node start byte, so membership alone would be the wrong answer (arm A4 is that half). Row 13 builds one
+# HashSet of the sweep's positives — there nothing reads WHICH positive answered, so a set is exactly the
+# question.
 #
 # WHY A NEW SCALING GATE. test/childwalkscalecheck.sh, padscalecheck.sh and preprocdeadscalecheck.sh all
 # measure tree-sitter CHILD WALKS over a flooded node list. Neither site here walks a tree: both are
 # post-walk resolutions over the FACTS one file produced, and no fixture that floods comments or children
-# reaches either. This fixture floods the fact list instead.
+# reaches either. These fixtures flood the fact lists instead.
 #
 # THE JS FIXTURE SPELLS ONE `let` PER NAME, DELIBERATELY. A single `let a0,a1,…,aN;` — the shape real
 # minified code uses — makes this same walk pay a SECOND, unrelated super-linear cost: the per-declarator
@@ -43,22 +49,25 @@
 #        A2/A3 cannot pass on a binary that simply dropped every edge); a written binding's call does not
 #        (A2); a write to a SHADOWING inner binding unbinds only that function (A3) and leaves the outer
 #        scope's own call alone (A4 — the order-dependent half of the pick); and exactly two rows survive (A5).
+#   (D)  row 13 ANSWERS — an unclobbered fn pointer still resolves (D1, the positive twin), an escaped one
+#        does not (D2), and exactly one row survives (D3).
 #   (B)  row 12 SHARE + RATIO on the JS fixture at N and 4N, calls on and off.
+#   (E)  row 13 SHARE + RATIO on the C fixture at N and 4N, positives present and absent.
 #   (F)  the two rules' own self-tests on fixed numbers — a "must not exceed" arm passes on unfixed code
 #        too, so each rule is shown able to say both yes and no, on this gate's own measured pairs.
-#   (G)  BYTE-IDENTITY vs RIPWIRE_REF_BIN — the fixture, both ways, and the answer corpus. The fix may not
-#        move one byte. SKIPPED and disclosed when RIPWIRE_REF_BIN is unset.
+#   (G)  BYTE-IDENTITY vs RIPWIRE_REF_BIN — both fixtures and both answer corpora. Neither fix may move one
+#        byte. SKIPPED and disclosed when RIPWIRE_REF_BIN is unset.
 #
 # MUTATION CONTROL. Run against a pre-change binary — RIPWIRE_BIN=<base>/ripwire bash
-# test/quadmembershipscalecheck.sh — and B must FAIL while A still passes (the fix is a rewrite of HOW a
-# lookup is done, not of what it answers). Proven on origin/main e94757295 against this branch's build,
-# 3 reps, medians, user CPU in centiseconds, load average 12-17 on 18 cores:
+# test/quadmembershipscalecheck.sh — and B and E must FAIL while A and D still pass (both fixes are
+# rewrites of HOW a lookup is done, not of what it answers). Proven on origin/main e94757295 against this
+# branch's build, 3 reps, medians, user CPU in centiseconds, load average 12-17 on 18 cores:
 #
-#            JS  N=6000       JS  4N=24000
-#   main     on 21 off 10     on 213 off 36
-#   fixed    on 11 off 10     on  41 off 36
-#   main:  SHARE 591% (cap 160%) RED;  RATIO 177/11 = 16.1x (cap 8x) RED.
-#   fixed: SHARE 113%           PASS; RATIO   5/1            PASS.
+#            JS  N=6000       JS  4N=24000      C  N=6000        C  4N=24000
+#   main     on 21 off 10     on 213 off 36     on  40 off 25    on 402 off 150
+#   fixed    on 11 off 10     on  41 off 36     on  25 off 25    on 145 off 146
+#   main:  SHARE 591% / 268% (cap 160%) RED;  RATIO 177/11 = 16.1x and 252/15 = 16.8x (cap 8x) RED.
+#   fixed: SHARE 113% /  99%            PASS; RATIO   5/1          and  0/0            PASS.
 #
 # User CPU, never wall: this host runs other jobs and has carried a load average between 10 and 110 on 18
 # cores, which moves wall clock by more than any ratio here.
@@ -117,22 +126,44 @@ case "$P2" in FAIL) ok "P2: a run that does not exit 0 reads FAIL, never a fast 
 # ===================================================================================================
 # THE FIXTURES
 # ===================================================================================================
-genJs(){ # genJs OUTDIR N on|off
-    mkdir -p "$1"
-    python3 - "$1" "$2" "$3" <<'PY'
+gen(){ # gen js|c OUTDIR N on|off
+    mkdir -p "$2"
+    python3 - "$1" "$2" "$3" "$4" <<'PY'
 import os, sys
-root, n, on = sys.argv[1], int( sys.argv[2] ), sys.argv[3] == "on"
-# n declarations of written AND called names, n writes, n calls. With on=False the calls name OTHER
-# identifiers of the same length, so `called` never holds a written name, every write is erased, and
-# captureJsRebindFacts returns before its two resolution loops — same bytes, same nodes, site off.
-# One `let` per name on purpose: see "THE JS FIXTURE SPELLS ONE `let` PER NAME" in the header.
-names = [ "ident_aaaa_%06d" % i for i in range( n ) ]
-other = [ "zzzzz_bbbb_%06d" % i for i in range( n ) ]
-out  = [ "let %s;" % s for s in names ]
-out += [ "function makeIt(){ return function(){ return 1; }; }" ]
-out += [ "%s();" % s for s in ( names if on else other ) ]
-out += [ "%s = makeIt();" % s for s in names ]
-open( os.path.join( root, "bundle.js" ), "w" ).write( "\n".join( out ) + "\n" )
+kind, root, n, on = sys.argv[1], sys.argv[2], int( sys.argv[3] ), sys.argv[4] == "on"
+PER_FN = 20
+if kind == "js":
+    # n declarations of written AND called names, n writes, n calls. With on=False the calls name OTHER
+    # identifiers of the same length, so `called` never holds a written name, every write is erased, and
+    # captureJsRebindFacts returns before its two resolution loops — same bytes, same nodes, site off.
+    # One `let` per name on purpose: see "THE JS FIXTURE SPELLS ONE `let` PER NAME" in the header.
+    names = [ "ident_aaaa_%06d" % i for i in range( n ) ]
+    other = [ "zzzzz_bbbb_%06d" % i for i in range( n ) ]
+    out  = [ "let %s;" % s for s in names ]
+    out += [ "function makeIt(){ return function(){ return 1; }; }" ]
+    out += [ "%s();" % s for s in ( names if on else other ) ]
+    out += [ "%s = makeIt();" % s for s in names ]
+    open( os.path.join( root, "bundle.js" ), "w" ).write( "\n".join( out ) + "\n" )
+else:
+    # n clobber candidates (q* assigned from an unknown call) and, with on, n recognizable fn-pointer
+    # bindings (p* = &a*) sharing NO name with the candidates, so the sweep scans every positive for every
+    # candidate. Both lists are file-wide (bindsFinalize runs per file) but spread over n/PER_FN small
+    # functions: one body thousands of statements wide is itself non-linear to ingest and would swamp the
+    # ratio. With on=False fnPos is empty and the sweep is skipped at its own `if`.
+    out  = [ "typedef void (*cb_t)(void);" ]
+    out += [ "void a%06d(void);" % i for i in range( n ) ]
+    out += [ "cb_t unknown_src(void);" ]
+    for f in range( ( n + PER_FN - 1 ) // PER_FN ):
+        out.append( "void driver%06d(void)" % f )
+        out.append( "{" )
+        for k in range( PER_FN ):
+            i = f * PER_FN + k
+            if i >= n:
+                break
+            out.append( "    cb_t p%06d = &a%06d;" % ( i, i ) if on else "    cb_t p%06d = (cb_t)0  ;" % i )
+            out.append( "    cb_t q%06d = (cb_t)0; q%06d = unknown_src(); q%06d();" % ( i, i, i ) )
+        out.append( "}" )
+    open( os.path.join( root, "amalgam.c" ), "w" ).write( "\n".join( out ) + "\n" )
 PY
 }
 
@@ -191,6 +222,38 @@ else
 fi
 
 # ===================================================================================================
+# (D) row 13 answers
+# ===================================================================================================
+echo "-- (D) row 13: a clobbered fn pointer still loses its edge, an unclobbered one keeps it"
+mkdir -p "$TMP/a13"
+# `&fn` escaping into indirect_mutate is the sweep's own input (fnUnk); both functions bind &alpha, so the
+# sweep's set is asked about BOTH names and must answer yes for fn and no for fn2 — the membership itself.
+cat > "$TMP/a13/m.c" <<'EOF'
+typedef void (*cb_t)(void);
+void alpha(void) { }
+void indirect_mutate( cb_t *p );
+void escaped(void) { cb_t fn = &alpha; indirect_mutate( &fn ); fn(); }
+void useDirect(void) { cb_t fn2 = &alpha; fn2(); }
+EOF
+D="$( rows "$TMP/a13" alpha )"
+dCallerIs(){ printf '%s' "$D" | grep -q "<s [^>]*n=\"$1\""; }
+if dCallerIs useDirect; then
+    ok "D1 (positive twin): an unclobbered fn pointer still resolves useDirect -> alpha"
+else
+    no "D1: the unclobbered fn pointer lost its edge to alpha — nothing below can mean what it says"; printf '%s\n' "$D" | head -c 600
+fi
+if dCallerIs escaped; then
+    no "D2: the escaped fn pointer still resolves escaped -> alpha — the sweep's tombstone is missing"; printf '%s\n' "$D" | head -c 600
+else
+    ok "D2: an escaped fn pointer no longer resolves escaped -> alpha"
+fi
+if printf '%s' "$D" | grep -q 'count="1"'; then
+    ok "D3: exactly one caller survives (count=\"1\")"
+else
+    no "D3: the surviving caller count is not 1"; printf '%s\n' "$D" | head -c 600
+fi
+
+# ===================================================================================================
 # THE TWO RULES
 # ===================================================================================================
 shareOk(){  # shareOk OFF_CS ON_CS -> 0 when the site adds at most SHARE_CAP_PCT-100 % to the ingest
@@ -201,14 +264,14 @@ ratioOk(){  # ratioOk DELTA_AT_N DELTA_AT_4N -> 0 when within RATIO_CAP x the fl
     [ "$2" -le $(( _base * RATIO_CAP )) ]
 }
 
-scaleArm(){ # scaleArm ROWLABEL js WHAT
+scaleArm(){ # scaleArm ROWLABEL js|c WHAT
     _label="$1"; _kind="$2"; _what="$3"
     _big=$(( N * 4 ))
     echo "-- ($_label) $_kind fixture at $N and $_big $_what, site on and off"
-    genJs "$TMP/${_kind}_s_on"  "$N"    on
-    genJs "$TMP/${_kind}_s_off" "$N"    off
-    genJs "$TMP/${_kind}_b_on"  "$_big" on
-    genJs "$TMP/${_kind}_b_off" "$_big" off
+    gen "$_kind" "$TMP/${_kind}_s_on"  "$N"    on
+    gen "$_kind" "$TMP/${_kind}_s_off" "$N"    off
+    gen "$_kind" "$TMP/${_kind}_b_on"  "$_big" on
+    gen "$_kind" "$TMP/${_kind}_b_off" "$_big" off
     _sOn=(); _sOff=(); _bOn=(); _bOff=()
     for (( _r = 0; _r < REPS; ++_r )); do
         _sOn+=(  "$( usercpu "$TMP/${_kind}_s_on"  )" ); _sOff+=( "$( usercpu "$TMP/${_kind}_s_off" )" )
@@ -238,6 +301,7 @@ scaleArm(){ # scaleArm ROWLABEL js WHAT
 }
 
 scaleArm B js "written+called names"
+scaleArm E c  "fn-pointer binds"
 
 # ===================================================================================================
 # (F) the rules' own self-tests — a bound that cannot say "no" proves nothing
@@ -252,10 +316,14 @@ sh_(){ shareOk "$1" "$2" && printf pass || printf fail; }
 ra_(){ ratioOk "$1" "$2" && printf pass || printf fail; }
 fcheck "share, fixed JS 4N (off 36, on 41 = 113%)"        "$( sh_  36  41 )"  pass
 fcheck "share, main  JS 4N (off 36, on 213 = 591%)"       "$( sh_  36 213 )"  fail
+fcheck "share, fixed C  4N (off 146, on 145 = 99%)"       "$( sh_ 146 145 )"  pass
+fcheck "share, main  C  4N (off 150, on 402 = 268%)"      "$( sh_ 150 402 )"  fail
 fcheck "ratio, fixed JS (delta 1 -> 5)"                   "$( ra_   1   5 )"  pass
 fcheck "ratio, main  JS (delta 11 -> 177 = 16.1x)"        "$( ra_  11 177 )"  fail
+fcheck "ratio, fixed C  (delta 0 -> 0)"                   "$( ra_   0   0 )"  pass
+fcheck "ratio, main  C  (delta 15 -> 252 = 16.8x)"        "$( ra_  15 252 )"  fail
 fcheck "ratio floor does not pass a huge delta (0 -> 81)" "$( ra_   0  81 )"  fail
-[ "$fn" = 5 ] || no "F: expected 5 rule self-tests, ran $fn"
+[ "$fn" = 9 ] || no "F: expected 9 rule self-tests, ran $fn"
 
 # ===================================================================================================
 # (G) byte identity against a pre-change binary
@@ -286,7 +354,9 @@ else
         identical "the row-12 fixture (site on)"  "$TMP/js_s_on"
         identical "the row-12 fixture (site off)" "$TMP/js_s_off"
         identical "the row-12 answer corpus"      "$TMP/a12"
-        [ "$gi" -ge 3 ] || no "G: expected at least 3 identity comparisons, ran $gi"
+        identical "the row-13 fixture (site on)"  "$TMP/c_s_on"
+        identical "the row-13 answer corpus"      "$TMP/a13"
+        [ "$gi" -ge 5 ] || no "G: expected at least 5 identity comparisons, ran $gi"
     fi
 fi
 
