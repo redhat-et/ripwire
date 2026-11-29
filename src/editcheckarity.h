@@ -406,12 +406,6 @@ struct EditCheckCallShape
     bool unread      = false;
 };
 
-inline bool editCheckCallMayContract( Lang l ) noexcept
-{
-    const ArityReader reader = langFacts( l ).arityReader;
-    return reader == ArityReader::C || reader == ArityReader::Cpp;
-}
-
 // Go: does the one argument END in a call — the ')' it ends with closes a '(' that something precedes (a callee expression)?
 inline bool goArgumentIsCall( std::string_view a ) noexcept
 {

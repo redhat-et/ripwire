@@ -174,6 +174,14 @@ struct EditCheckGroupKeys
     std::vector<std::vector<NodeId>>                   members;
 };
 
+// How the groups fold: `decls` is the post-hoc verb's identity rule (editCheckFoldDeclGroups) and the stale-pair fold after
+// it; `moved` is the C++ stale pair's git proof (editCheckStaleProofFor) — without it a C++ declaration never stale-pairs.
+struct EditCheckFold
+{
+    bool                decls = false;
+    EditCheckStaleProof moved;
+};
+
 inline bool editCheckDeclOnlyGroup( const IngestResult& ing, const std::vector<NodeId>& members )
 {
     return std::all_of( members.begin(), members.end(), [ & ]( NodeId m )
@@ -342,7 +350,7 @@ inline std::vector<NodeId> editCheckStaleDecls( const IngestResult& ing, std::sp
     return stale;
 }
 
-inline void editCheckFoldDeclGroups( const IngestResult& ing, EditCheckGroupKeys& gk, const EditCheckStaleProof& moved )
+inline void editCheckFoldDeclGroups( const IngestResult& ing, EditCheckGroupKeys& gk )
 {
     const std::size_t groupCount = gk.keys.size();
     if( groupCount < 2 )
@@ -362,11 +370,9 @@ inline void editCheckFoldDeclGroups( const IngestResult& ing, EditCheckGroupKeys
     }
     ENSURES( !kept.keys.empty() );   // a folded group always names a kept one as its target
     gk = std::move( kept );
-    editCheckFoldStaleDeclGroups( ing, gk, moved );
 }
 
-inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, bool foldDecls,
-                                              const EditCheckStaleProof& moved )
+inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, const EditCheckFold& fold )
 {
     EditCheckGroupKeys gk;
     for( NodeId m : matches )
@@ -386,9 +392,10 @@ inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Gra
         gk.keys.emplace_back( fileId, canon );
         gk.members.push_back( { m } );
     }
-    if( foldDecls )
+    if( fold.decls )
     {
-        editCheckFoldDeclGroups( ing, gk, moved );
+        editCheckFoldDeclGroups( ing, gk );
+        editCheckFoldStaleDeclGroups( ing, gk, fold.moved );
     }
     return gk;
 }
@@ -405,8 +412,8 @@ inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Gra
 // definitions — `unique` stays false and the refusal SAYS so beside that spelling, never offering it as the example.
 constexpr std::size_t kEditCheckSpellingsShown = 6;
 
-inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g, EditCheckGroup& group, const std::string& canon, bool foldDecls,
-                                        const EditCheckStaleProof& moved )
+inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g, EditCheckGroup& group, const std::string& canon,
+                                        const EditCheckFold& fold )
 {
     const Symbol&            s = ing.symbols[ group.focusNode ];
     std::vector<std::string> tries{ group.spelling };
@@ -418,7 +425,7 @@ inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g,
     for( const std::string& spelling : tries )
     {
         const std::vector<NodeId> again = resolveAllByNameQualified( ing, spelling );
-        const EditCheckGroupKeys  gk    = editCheckGroupKeys( ing, g, again, foldDecls, moved );
+        const EditCheckGroupKeys  gk    = editCheckGroupKeys( ing, g, again, fold );
         if( gk.keys.size() == 1 && std::find( gk.members[ 0 ].begin(), gk.members[ 0 ].end(), group.focusNode ) != gk.members[ 0 ].end() )
         {
             group.spelling = spelling;
@@ -428,13 +435,12 @@ inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g,
     }
 }
 
-// `foldDecls` is the post-hoc verb's identity rule (editCheckFoldDeclGroups); the pre-apply preview and the other
+// `fold.decls` is the post-hoc verb's identity rule (editCheckFoldDeclGroups); the pre-apply preview and the other
 // readers of these groups (the write verbs, --slice) keep one group per (file, scope), so their answers are unchanged.
-// `moved` is the C++ stale pair's git proof (editCheckStaleProofFor); without it a C++ declaration never stale-pairs.
-inline std::vector<EditCheckGroup> editCheckGroups( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, bool foldDecls = false,
-                                                    const EditCheckStaleProof& moved = {} )
+inline std::vector<EditCheckGroup> editCheckGroups( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches,
+                                                    const EditCheckFold& fold = {} )
 {
-    const EditCheckGroupKeys    gk = editCheckGroupKeys( ing, g, matches, foldDecls, moved );
+    const EditCheckGroupKeys    gk = editCheckGroupKeys( ing, g, matches, fold );
     const bool                  anyDefinition = !std::all_of( gk.members.begin(), gk.members.end(),
                                                               [ & ]( const std::vector<NodeId>& members ) { return editCheckDeclOnlyGroup( ing, members ); } );
     std::vector<EditCheckGroup> groups;
@@ -468,7 +474,7 @@ inline std::vector<EditCheckGroup> editCheckGroups( const IngestResult& ing, con
     {
         if( !groups[ groupIndex ].declOnly )
         {
-            editCheckRoundTripSpelling( ing, g, groups[ groupIndex ], gk.keys[ groupIndex ].second, foldDecls, moved );
+            editCheckRoundTripSpelling( ing, g, groups[ groupIndex ], gk.keys[ groupIndex ].second, fold );
             ++offered;
         }
     }
@@ -924,6 +930,37 @@ struct EditCheckCalleeTest : CallSiteCalleeTest
     }
 };
 
+// Is this counted call proven incompatible with every overload's accepted RANGE (editCheckArities)? A call whose written list
+// may expand past its count (a Go multi-value call argument, a C/C++ macro argument: editcheckarity.h editCheckCallShape) is
+// not counted when some overload would take more arguments than it passes, nor a C/C++ macro argument, which may also expand
+// to NOTHING, when some overload would take fewer. A call that question has to re-read and cannot (CodeRabbit #856) withholds
+// its flag and is counted in callee.callsUnread: calls_unread=, never a silent flag or a silent drop.
+inline bool editCheckProvenIncompatible( EditCheckCalleeTest& callee, EditCheckSources& sources, const Reference& r )
+{
+    const bool             methodForm = r.memberCall && r.qualifier.empty();
+    const std::string_view written    = editCheckWrittenReceiver( r );
+    if( std::any_of( callee.arity.begin(), callee.arity.end(),
+                     [ & ]( const EditCheckArity& a ) { return editCheckArityRangeAccepts( a, r.argCount, methodForm, written ); } ) )
+    {
+        return false;
+    }
+    const ArityReader reader    = langFacts( r.lang ).arityReader;   // only a C/C++ macro argument may contract
+    const bool        roomAbove = std::any_of( callee.arity.begin(), callee.arity.end(), [ & ]( const EditCheckArity& a ) { return a.max > r.argCount; } );
+    const bool        roomBelow = ( reader == ArityReader::C || reader == ArityReader::Cpp )
+                               && std::any_of( callee.arity.begin(), callee.arity.end(), [ & ]( const EditCheckArity& a ) { return a.min < r.argCount; } );
+    if( !roomAbove && !roomBelow )
+    {
+        return true;
+    }
+    const EditCheckCallShape shape = editCheckCallShape( sources, r );
+    if( shape.unread )
+    {
+        ++callee.callsUnread;
+        return false;
+    }
+    return !( ( roomAbove && shape.mayExpand ) || ( roomBelow && shape.mayContract ) );
+}
+
 // per-node flags for the seen callers whose call-site is incompatible with the CURRENT arity: a call site is
 // flagged only when its argument count is reliably counted AND NO overload could accept it (every overload
 // has a FIXED arity (arityExact!=0) that disagrees — a variadic/default-arg/implicit-receiver wildcard can
@@ -939,35 +976,7 @@ inline std::vector<char> editCheckIncompatibleFlags( const IngestResult& ing, st
 {
     // each overload's accepted RANGE (editCheckArities): a call is proven incompatible only when no range admits it
     ASSUME( callee.arity.size() == overloadNodes.size() );
-    // a call whose written list may expand past its count (a Go multi-value call argument, a C/C++ macro argument:
-    // editcheckarity.h editCheckCallShape) is not counted when some overload would take more arguments than it passes, nor a
-    // C/C++ macro argument, which may also expand to NOTHING, when some overload would take fewer. A call that question has to
-    // re-read and cannot (CodeRabbit #856) withholds its flag and is counted: calls_unread=, never a silent flag or a silent drop.
     EditCheckSources sources( ing, callee.spliced );
-    const auto provenIncompatible = [ & ]( const Reference& r ) -> bool
-    {
-        const bool             methodForm = r.memberCall && r.qualifier.empty();
-        const std::string_view written    = editCheckWrittenReceiver( r );
-        if( std::any_of( callee.arity.begin(), callee.arity.end(),
-                         [ & ]( const EditCheckArity& a ) { return editCheckArityRangeAccepts( a, r.argCount, methodForm, written ); } ) )
-        {
-            return false;
-        }
-        const bool roomAbove = std::any_of( callee.arity.begin(), callee.arity.end(), [ & ]( const EditCheckArity& a ) { return a.max > r.argCount; } );
-        const bool roomBelow = editCheckCallMayContract( r.lang )
-                            && std::any_of( callee.arity.begin(), callee.arity.end(), [ & ]( const EditCheckArity& a ) { return a.min < r.argCount; } );
-        if( !roomAbove && !roomBelow )
-        {
-            return true;
-        }
-        const EditCheckCallShape shape = editCheckCallShape( sources, r );
-        if( shape.unread )
-        {
-            ++callee.callsUnread;
-            return false;
-        }
-        return !( ( roomAbove && shape.mayExpand ) || ( roomBelow && shape.mayContract ) );
-    };
     std::vector<char> callerIncompatible( ing.symbols.size(), 0 );
     for( std::uint32_t refIndex = 0; refIndex < ing.references.size(); ++refIndex )
     {
@@ -981,7 +990,7 @@ inline std::vector<char> editCheckIncompatibleFlags( const IngestResult& ing, st
         {
             continue;
         }
-        if( provenIncompatible( r ) )
+        if( editCheckProvenIncompatible( callee, sources, r ) )
         {
             callerIncompatible[r.fromSymbol] = 1;
         }
