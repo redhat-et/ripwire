@@ -936,6 +936,9 @@ inline bool registryNamed( const ExemplarTask& t, std::string_view name )
                                 { return subtokenIs( name, w ); } );
 }
 
+// N4: one raw registration site — (macro, its first argument, the file and line of the line itself), before the argument is resolved.
+using MacroSite = std::tuple<std::string, std::string, std::uint32_t, std::uint32_t>;
+
 // N4: one (column-0 ALL-CAPS macro, the class its first argument names, one base of that class) row. A class the index binds to two
 // bases has two rows; a class it binds to none has one row with base == kNoNode, so the member still counts and only the base is missing.
 struct ExemplarMacroRow
@@ -954,7 +957,10 @@ struct ExemplarScan
     std::vector<std::pair<NodeId, ExemplarFamily>> registries; // (variable or function, its entries): the candidates named by some reading
     std::vector<std::pair<std::string, NodeId>> typed; // (type, instance) of C / C++ instances whose type holds some reading's head
     std::vector<std::tuple<std::string, NodeId, std::string>> attr; // (attribute, item, registered name) whose attribute holds some head
-    std::vector<ExemplarMacroRow> macros; // N4: the macro-registration rows, sorted by (macro, sym, base) — empty outside C and C++
+    std::vector<MacroSite> macroSites; // N4: the raw registration lines the file walk found — empty outside C and C++
+    std::vector<ExemplarMacroRow> macros; // N4: those sites resolved, sorted by (macro, sym, base). The file walk cannot build them:
+                                          // resolving a first argument's BASE needs the graph, which it has no access to, so
+                                          // renderForExemplarFamily fills this from macroSites (macroRowsOf) right after the walk
     std::uint32_t unread = 0; // files of the scan that could not be read
     std::uint32_t oversized = 0; // registry candidates (named for a reading or a registry word) over kExemplarBodyScanMaxLoc, not read
 };
@@ -1024,9 +1030,6 @@ inline void scanSymbol( FamilyFileText& fc, const std::vector<std::string_view>&
         out.registries.emplace_back( s.id, std::move( *fam ) );
     }
 }
-
-// N4: one raw registration site — (macro, its first argument, the file and line of the line itself), before the argument is resolved.
-using MacroSite = std::tuple<std::string, std::string, std::uint32_t, std::uint32_t>;
 
 // N4: a column-0 macro registration line — `REGISTER_FACTORY( FooFactory, Bar );` → ("REGISTER_FACTORY", "FooFactory"). The macro
 // name must be ONE all-caps identifier starting at byte 0 (an INDENTED call is a statement inside a body, not a file-scope
@@ -1155,10 +1158,9 @@ inline std::vector<ExemplarMacroRow> macroRowsOf( const IngestResult& ing, const
 }
 
 // One pass over the files and symbols for every reading: registry candidates, typed instances, attribute lines and macro sites.
-inline ExemplarScan scanExemplarFiles( const IngestResult& ing, const Graph& g, std::span<const ExemplarTask> readings )
+inline ExemplarScan scanExemplarFiles( const IngestResult& ing, std::span<const ExemplarTask> readings )
 {
     ExemplarScan out;
-    std::vector<MacroSite> macroSites;
     FamilyFileText fc { ing };
     std::vector<std::string_view> structNames;
     for( const Symbol& s : ing.symbols )
@@ -1190,11 +1192,10 @@ inline ExemplarScan scanExemplarFiles( const IngestResult& ing, const Graph& g, 
         // registration), and reads the same whole file the attribute pass reads for its own languages.
         if( langFacts( syms.front().lang ).xMacroRows && !isTestPath( rootRelPath( ing, f ) ) )
         {
-            scanMacroLines( f, fc.text( f ), macroSites );
+            scanMacroLines( f, fc.text( f ), out.macroSites );
         }
         i = end;
     }
-    out.macros = macroRowsOf( ing, g, macroSites );
     out.unread = fc.unread;
     return out;
 }
@@ -2754,6 +2755,18 @@ inline std::string scanSkipAttrs( std::uint32_t unread, std::uint32_t oversized 
 
 namespace exemplar_detail
 {
+// N4: the rule="macro" clause rides only a macro family's own legend — present-only, like the scan-skip and contract clauses.
+inline void eraseMacroClause( std::string& out, const ExemplarFamily& fam, bool compactLegend )
+{
+    eraseAbsentClause( out, compactLegend ? kExemplarCompactMacroClause : kExemplarMacroClause, fam.rule == ExemplarRule::Macro );
+}
+
+// N4: the base=/base_p= pair a macro family prints, "" for every other rule (so the family row stays one run of attributes).
+inline std::string baseAttrs( const ExemplarFamily& fam, const auto& e, const auto& loc )
+{
+    return fam.baseAt ? " base=\"" + e( fam.base ) + "\" base_p=\"" + loc( fam.baseFile, fam.baseLine ) + "\"" : std::string();
+}
+
 // The into= / <rows> legend text joins the block legend `out` (before its <touch_list>) only when the family prints into=.
 inline void addIntoLegend( std::string& out, const ExemplarFamily& fam, bool compactLegend )
 {
@@ -2811,17 +2824,14 @@ inline std::string forExemplarFamilyXml( const IngestResult& ing, const Exemplar
     const ExemplarContract contract = holders ? ExemplarContract {} : typicalContract( ing, fam );
     eraseAbsentClause( out, compactLegend ? kExemplarCompactContractClause : kExemplarContractClause, !contract.type.empty() ); // RESIDUAL-2: present-only
     eraseAbsentClause( out, compactLegend ? kExemplarCompactContractUnreadClause : kExemplarContractUnreadClause, contract.unread > 0 );
-    eraseAbsentClause( out, compactLegend ? kExemplarCompactMacroClause : kExemplarMacroClause, fam.rule == ExemplarRule::Macro ); // N4: present-only
+    exemplar_detail::eraseMacroClause( out, fam, compactLegend ); // N4: present-only
     exemplar_detail::addIntoLegend( out, fam, compactLegend );
     out += "<exemplar_family of=\"" + e( t.phrase ) + "\" rule=\"" + std::string( kExemplarRuleTags[std::size_t( fam.rule )] ) + "\" key=\"" + e( fam.key ) + "\"";
     if( fam.keyAt )
     {
         out += " key_p=\"" + loc( fam.keyFile, fam.keyLine ) + "\"";
     }
-    if( fam.baseAt )
-    {
-        out += " base=\"" + e( fam.base ) + "\" base_p=\"" + loc( fam.baseFile, fam.baseLine ) + "\""; // N4: rule=macro names the step AND the base
-    }
+    out += exemplar_detail::baseAttrs( fam, e, loc ); // N4: rule=macro names the step AND the base
     out += " matched=\"" + e( fam.matched ) + "\" scope=\"" + e( fam.scope ) + "\" n=\"" + std::to_string( fam.members.size() ) + "\"" + scanSkipAttrs( fam.unread, fam.oversized );
     if( holders )
     {
@@ -2858,7 +2868,8 @@ inline std::string renderForExemplarFamily( const IngestResult& ing, const Graph
     exemplar_detail::ExemplarScan scan;
     if( !readings.empty() )
     {
-        scan = exemplar_detail::scanExemplarFiles( ing, g, readings );
+        scan = exemplar_detail::scanExemplarFiles( ing, readings );
+        scan.macros = exemplar_detail::macroRowsOf( ing, g, scan.macroSites ); // N4: the sites the walk read, resolved against the graph
         for( const ExemplarTask& r : readings )
         {
             std::optional<ExemplarFamily> f = exemplarFamily( ing, g, r, scan );

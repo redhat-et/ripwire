@@ -29,7 +29,7 @@
 #        pointing at the macro's #define, or at some other member's file, would not be the line a new sibling copies.
 #   (m8) NO C FAMILY ELSEWHERE (negative) — a Python tree's add-a-new-X answer carries no rule="macro" and no base=: the pass is C
 #        and C++ only (langFacts xMacroRows). POSITIVE TWIN: (m1) on the C++ tree, same binary, same run.
-#   (m9) the macro answer is deterministic (the same bytes twice) and well formed.
+#   (m9) the macro answer is deterministic (the same bytes twice) and parses as XML, with no double hyphen in a legend comment.
 #
 # Usage: formacrofamilycheck.sh [BINARY] [ROOT]   — the BINARY FIRST (test/pargates.py passes (root, binary); a single gate is the
 # other way round, exactly like its sibling test/forexemplarcheck.sh).
@@ -203,9 +203,12 @@ PY
     then ok "(m6) $d: the macro answer's legend defines rule=\"macro\", base= and base_p="
     else no "(m6) $d: the macro answer's legend does not define its own attributes"; fi
 done
-if ! grep -q 'base_p=' "$TMP/p1.xml" && ! grep -q 'ALL-CAPS macro' "$TMP/p1.xml"; then
-    ok "(m6) the macro clause is present-only: a non-macro answer carries none of it"
-else no "(m6) a non-macro answer carries the macro clause or base_p="; fi
+# not a bare prohibition: the same answer must still carry its OWN rule's legend, so the file is a real answer and the two
+# absences below are evidence rather than an empty file passing
+if grep -q 'implementors of' "$TMP/p1.xml" && grep -q 'rule="base"' "$TMP/p1.xml" \
+   && ! grep -q 'base_p=' "$TMP/p1.xml" && ! grep -q 'ALL-CAPS macro' "$TMP/p1.xml"; then
+    ok "(m6) the macro clause is present-only: a non-macro answer keeps its own legend and carries none of the macro clause"
+else no "(m6) a non-macro answer lost its own legend, or carries the macro clause or base_p="; fi
 
 # ── (m7) KEY_P is the typical member's own registration line ───────────────────────────────────────────────────────────────────
 if python3 - "$TMP/wc.xml" <<'PY'
@@ -234,11 +237,17 @@ else no "(m8) py: a Python answer carried the macro rule"; fi
 # ── (m9) deterministic and well formed ────────────────────────────────────────────────────────────────────────────────────────
 run w "--for=add a new widget" >"$TMP/d1.xml"; run w "--for=add a new widget" >"$TMP/d2.xml"
 if cmp -s "$TMP/d1.xml" "$TMP/d2.xml"; then ok "(m9) w: the macro answer is byte-identical twice"; else no "(m9) w: the macro answer is not deterministic"; fi
-if command -v xmllint >/dev/null 2>&1; then
-    if xmllint --noout "$TMP/wc.xml" 2>/dev/null; then ok "(m9) w: the macro answer is well-formed XML"; else no "(m9) w: not well-formed XML"; fi
-else
-    ok "(m9) xmllint absent — well-formedness not checked here (test/forexemplarcheck.sh checks it too)"
-fi
+# python3 is a hard requirement of this gate, so the well-formedness arm never degrades into a PASS that checked nothing
+if python3 - "$TMP/wc.xml" <<'PYX'
+import re, sys, xml.etree.ElementTree as ET
+s = open( sys.argv[1], encoding = "utf8" ).read()
+ET.fromstring( s )
+for body in re.findall( r'<!--(.*?)-->', s, re.S ):
+    if "--" in body:
+        sys.exit( "a double hyphen inside a legend comment is not well formed" )
+PYX
+then ok "(m9) w: the macro answer parses as XML and no legend comment holds a double hyphen"
+else no "(m9) w: the macro answer is not well-formed XML"; fi
 
 [ "$fail" = 0 ] && echo "formacrofamilycheck: PASS" || echo "formacrofamilycheck: FAIL"
 [ "$fail" = 0 ]
