@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+# answergradecheck.sh — ANSWER-GRADE (src/answergrade.h, report-only) + CLASS-SIGNAL (src/questionclass.h): the set= grade on a
+# --for answer's callers hop and definitions blocks, and class="where-defined" on its root. Design of record: FABLE-NEXT-SET
+# P0-3 RESULT.md §2 (rules C1-C8, D1-D4, gate §2.6) and P0-4b (one positive class). COMMON_RULES GATE-CONTRACT items 1, 7.
+# ARMS (every arm is NEW: red on a binary without the grade — it refuses --answer-grade= as an unknown flag)
+#   (A0)  OFF arm: RIPWIRE_ANSWER_GRADE=0 and --answer-grade=off are byte-identical to each other on every fixture; ON minus the
+#         grade's attributes (set= why= amb= on <callers>/<sigs>/<reexports>, class= answer= grade= on the root) and its two legend
+#         clauses is byte-identical to OFF; and ON != OFF on the fixture set (FAIL when the switch changes nothing: a dead switch).
+#         FLAG OVER ENV both ways: RIPWIRE_ANSWER_GRADE=0 --answer-grade=on is ON; the flag refused off --for and on a bad value.
+#   (A1)  premise + positives: one uniquely named function with 2 direct callers per language (C, C++, Go, Python, TS, Rust) prints
+#         <callers … set="exact">; the count of exact blocks seen is printed per language and the arm FAILs on zero
+#   (A2)  adversarial: every wrong-exact shape (callbacks, token paste, macro bodies, virtual/interface/trait dispatch, unresolved
+#         bases, decorators, hooks through self, name-keyed lookups, config strings, fixture parameters, re-exports under a second
+#         name, namesakes, cut, zero, unindexed hits) prints set="floor" or "ranked" — never exact; the count seen is printed and the
+#         arm FAILs on zero; each one's expected why= kind is checked where the rule is specific
+#   (A3)  the external-qualifier namesake (Go `uniseg.StringWidth(` beside an in-tree StringWidth) stays exact
+#   (A4)  definitions: the name-exact <sigs> head of a unique name is exact; two definitions print floor why=defs:2
+#   (A5)  CLASS-SIGNAL: where-defined questions print class="where-defined" (and answer="defs" grade= when a definitions block is
+#         graded); who-calls, multi-hop, error-message and bare-key questions print NO class attribute (premise: both counts > 0)
+#   (A6)  legend: an answer carrying set= carries the set= clause once; one carrying class= the class clause once; OFF neither
+#   (A7)  well formed (xmllint) on every ON answer
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN -- build first (cmake --build build -j)"; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "answergradecheck: python3 required"; exit 2; }
+command -v xmllint >/dev/null 2>&1 || { echo "answergradecheck: xmllint required"; exit 2; }
+WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
+echo "answergradecheck: BIN=$BIN"
+unset RIPWIRE_ANSWER_GRADE
+python3 -I - "$BIN" "$WORK" <<'PY'
+import os, re, subprocess, sys
+BIN, WORK = sys.argv[1], sys.argv[2]
+fail = [0]
+def ok(m): print("  PASS  " + m)
+arm_fail = {}
+def no(m):
+    print("  FAIL  " + m); fail[0] = 1
+    k = m[1:m.index(")")] if m.startswith("(") else "?"
+    arm_fail[k] = arm_fail.get(k, 0) + 1
+
+def fixture(name, files):
+    d = os.path.join(WORK, name)
+    for p, t in files.items():
+        f = os.path.join(d, p); os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "w").write(t)
+    return d
+
+def run(repo, task, env_off=False, argv=(), extra_env=None, default_posture=False):
+    """the whole answer with its whole legend; default_posture: the shipped CLI page 1 (core legend, default paging, tiny shape)"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    if not default_posture: env["RIPWIRE_NO_CORE_LEGEND"] = "1"
+    os.makedirs(env["TMPDIR"], exist_ok=True); os.makedirs(env["HOME"], exist_ok=True)
+    if env_off: env["RIPWIRE_ANSWER_GRADE"] = "0"
+    if extra_env: env.update(extra_env)
+    page = [] if default_posture else ["--page-bytes=0"]
+    p = subprocess.run([BIN, repo, "--no-cache", "--no-verb-route"] + page + ["--for=" + task] + list(argv), cwd=repo, env=env,
+                       capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    return p.returncode, p.stdout.decode("utf8", "replace"), p.stderr.decode("utf8", "replace")
+
+SET_CLAUSES = ("; set=exact: in the indexed tree this block is the whole set", "; set=exact: the whole set in the indexed tree")
+def strip(ans):
+    """ON minus the grade: the block/root attributes and the legend clauses"""
+    a = re.sub(r'(<(?:callers|sigs|reexports)\b[^>]*?) set="[a-z]+"(?: why="[^"]*")?(?: amb="\d+")?', r"\1", ans)
+    a = re.sub(r'(<ctx\b[^>]*?) class="where-defined"(?: answer="defs" grade="[a-z]+")?', r"\1", a)
+    for full in (r"; set=exact: in the indexed tree this block is the whole set \(.*?\. set=ranked or no set=: a ranked search",
+                 r"; set=exact: the whole set in the indexed tree \(.*?\. set=ranked or none: a ranked search",
+                 r"; class=where-defined: the question reads as where is X defined \(a cue rule over its words\)\. answer=defs grade=: the definitions block and its set=",
+                 r"; class=where-defined: a where-is-X-defined question \(cue rule\)\. answer=defs grade= that block's set="):
+        a = re.sub(full, "", a)
+    return a
+
+def est(a):
+    """est_tokens= prices the page's own bytes and budget_bytes= caps them: the grade's bytes move both, nothing else may"""
+    return re.sub(r' (est_tokens|budget_bytes)="\d+"', r' \1="N"', a)
+
+def callers_set(ans):
+    m = re.search(r'<callers\b[^>]*>', ans)
+    if not m: return None, None
+    t = m.group(0); s = re.search(r' set="([a-z]+)"', t); w = re.search(r' why="([^"]*)"', t)
+    return (s.group(1) if s else "none"), (w.group(1) if w else "")
+
+# ── fixtures ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+POS = {
+ "C": ({"lib.c": "int pos_target(int x)\n{\n    return x + 1;\n}\n", "a.c": "int pos_target(int x);\nint use_a(void)\n{\n    return pos_target(1);\n}\n",
+        "b.c": "int pos_target(int x);\nint use_b(void)\n{\n    return pos_target(2);\n}\n"}, "pos_target"),
+ "C++": ({"lib.cpp": "int posTargetCc(int x)\n{\n    return x + 1;\n}\n", "a.cpp": "int posTargetCc(int x);\nint useA()\n{\n    return posTargetCc(1);\n}\n",
+          "b.cpp": "int posTargetCc(int x);\nint useB()\n{\n    return posTargetCc(2);\n}\n"}, "posTargetCc"),
+ "Go": ({"go.mod": "module example.com/fix\n\ngo 1.21\n", "lib/lib.go": "package lib\n\nfunc PosTarget(x int) int {\n\treturn x + 1\n}\n",
+         "lib/a.go": "package lib\n\nfunc UseA() int {\n\treturn PosTarget(1)\n}\n", "lib/b.go": "package lib\n\nfunc UseB() int {\n\treturn PosTarget(2)\n}\n"}, "PosTarget"),
+ "Python": ({"pkg/__init__.py": "", "pkg/lib.py": "def pos_target_py(x):\n    return x + 1\n",
+             "pkg/a.py": "from pkg.lib import pos_target_py\n\n\ndef use_a():\n    return pos_target_py(1)\n",
+             "pkg/b.py": "from pkg.lib import pos_target_py\n\n\ndef use_b():\n    return pos_target_py(2)\n"}, "pos_target_py"),
+ "TS": ({"src/lib.ts": "export function posTargetTs(x: number): number {\n  return x + 1;\n}\n",
+         "src/a.ts": "import { posTargetTs } from './lib';\n\nexport function useA(): number {\n  return posTargetTs(1);\n}\n",
+         "src/b.ts": "import { posTargetTs } from './lib';\n\nexport function useB(): number {\n  return posTargetTs(2);\n}\n"}, "posTargetTs"),
+ "Rust": ({"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub mod a;\n\npub fn pos_target_rs(x: i32) -> i32 {\n    x + 1\n}\n",
+           "src/a.rs": "use crate::pos_target_rs;\n\npub fn use_a() -> i32 {\n    pos_target_rs(1)\n}\n\npub fn use_b() -> i32 {\n    pos_target_rs(2)\n}\n"}, "pos_target_rs"),
+}
+
+def c_two(name, extra):   # a C function with two direct callers plus `extra` files
+    f = {"lib.c": "int %s(int x)\n{\n    return x + 1;\n}\n" % name, "a.c": "int %s(int x);\nint use_a(void)\n{\n    return %s(1);\n}\n" % (name, name),
+         "b.c": "int %s(int x);\nint use_b(void)\n{\n    return %s(2);\n}\n" % (name, name)}
+    f.update(extra); return f
+def py_two(name, lib, extra):
+    f = {"pkg/__init__.py": "", "pkg/lib.py": lib, "pkg/a.py": "from pkg.lib import %s\n\n\ndef use_a():\n    return %s(1)\n" % (name, name),
+         "pkg/b.py": "from pkg.lib import %s\n\n\ndef use_b():\n    return %s(2)\n" % (name, name)}
+    f.update(extra); return f
+def ts_two(name, lib, extra, call=None):
+    call = call or (name + "(1)")
+    f = {"src/lib.ts": lib, "src/a.ts": "import { %s } from './lib';\n\nexport function useA() {\n  return %s;\n}\n" % (name, call),
+         "src/b.ts": "import { %s } from './lib';\n\nexport function useB() {\n  return %s;\n}\n" % (name, call)}
+    f.update(extra); return f
+
+ADV = [
+ # (label, files, task, why-kinds any of which must appear, or None)
+ ("C callback in a struct initialiser", c_two("adv_exec", {"tab.c": "int adv_exec(int x);\nstruct cmd { int (*exec)(int); };\nstruct cmd tab = { .exec = adv_exec };\n"
+     "void reg(int (*f)(int));\nvoid setup(void)\n{\n    reg(adv_exec);\n}\n"}), "adv_exec", ("value-use", "mention")),
+ ("C ## token paste builds the name", c_two("do_paste", {"m.c": "#define CALL(n) do_##n(0)\nint do_paste(int x);\nint via(void)\n{\n    return CALL(paste);\n}\n"}), "do_paste", ("name-key",)),
+ ("C macro body calls it", c_two("adv_macro", {"m.c": "int adv_macro(int x);\n#define RUN() adv_macro(3)\nint via(void)\n{\n    return RUN();\n}\n"}), "adv_macro", ("macro", "mention")),
+ ("C++ virtual override called through the base", {"v.cpp": "struct Base {\n    virtual int vrun();\n};\nstruct D : Base {\n    int vrun() override;\n};\nint Base::vrun()\n{\n    return 0;\n}\n"
+     "int D::vrun()\n{\n    return 1;\n}\nint go(Base* b)\n{\n    return b->vrun();\n}\nint go2(D* d)\n{\n    return d->vrun();\n}\n"}, "who calls D::vrun", None),
+ ("C++ member of a class with an unindexed base", {"w.cpp": "#include <ext/base.h>\nclass W : public ext::Base {\npublic:\n    int hookIt();\n};\nint W::hookIt()\n{\n    return 1;\n}\n"
+     "int callA(W& w)\n{\n    return w.hookIt();\n}\nint callB(W& w)\n{\n    return w.hookIt();\n}\n"}, "W::hookIt", ("lang",)),
+ ("Go method called through an in-tree interface", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype Runner interface {\n\tRunIt() int\n}\n\ntype T struct{}\n\n"
+     "func (T) RunIt() int {\n\treturn 1\n}\n\nfunc Direct() int {\n\treturn T{}.RunIt()\n}\n\nfunc Direct2() int {\n\tvar t T\n\treturn t.RunIt()\n}\n\nfunc Through(r Runner) int {\n\treturn r.RunIt()\n}\n"}, "T.RunIt", None),
+ ("Go method named String", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "p/p.go": "package p\n\ntype T struct{}\n\nfunc (T) String() string {\n\treturn \"t\"\n}\n\n"
+     "func A() string {\n\tvar t T\n\treturn t.String()\n}\n\nfunc B() string {\n\tvar t T\n\treturn t.String()\n}\n"}, "String", ("lang",)),
+ ("Rust impl Trait for method", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub trait Shape {\n    fn area_of(&self) -> i32;\n}\n\npub struct Sq;\n\n"
+     "impl Shape for Sq {\n    fn area_of(&self) -> i32 {\n        4\n    }\n}\n\npub fn a(s: &Sq) -> i32 {\n    s.area_of()\n}\n\npub fn b(s: &Sq) -> i32 {\n    s.area_of()\n}\n"}, "Sq::area_of", None),
+ ("Rust fn named in a macro_rules! body", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub fn rs_mac(x: i32) -> i32 {\n    x\n}\n\n"
+     "macro_rules! go {\n    ($e:expr) => {\n        rs_mac($e)\n    };\n}\n\npub fn a() -> i32 {\n    rs_mac(1)\n}\n\npub fn b() -> i32 {\n    rs_mac(2)\n}\n\npub fn c() -> i32 {\n    go!(3)\n}\n"}, "rs_mac", ("mention", "macro")),
+ ("Rust attribute fn (#[test])", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "#[test]\npub fn rs_attr() {\n}\n\npub fn a() {\n    rs_attr()\n}\n\npub fn b() {\n    rs_attr()\n}\n"}, "rs_attr", ("lang",)),
+ ("Python getattr name-keyed lookup", py_two("do_thing", "def do_thing(x):\n    return x\n", {"pkg/disp.py": "import pkg.lib as lib\n\n\ndef dispatch(cmd):\n    return getattr(lib, 'do_' + cmd)(1)\n"}), "do_thing", ("name-key",)),
+ ("Python decorated def", py_two("deco_fn", "import functools\n\n\ndef reg(f):\n    return f\n\n\n@reg\ndef deco_fn(x):\n    return x\n", {}), "deco_fn", ("lang",)),
+ ("Python hook reached through self in a base class", {"pkg/__init__.py": "", "pkg/mw.py": "class Base:\n    def handle(self, r):\n        return self.process_hook(r)\n\n\nclass Mw(Base):\n"
+     "    def process_hook(self, r):\n        return r\n\n\ndef a(m):\n    return m.process_hook(1)\n\n\ndef b(m):\n    return m.process_hook(2)\n"}, "Mw.process_hook", None),
+ ("Python name in a config-file string", py_two("cfg_entry", "def cfg_entry(x):\n    return x\n", {"setup.cfg": "[options.entry_points]\nconsole_scripts =\n    tool = pkg.lib:cfg_entry\n"}), "cfg_entry", ("unindexed", "string-name")),
+ ("Python parameter named like the function", py_two("my_fixture", "def my_fixture():\n    return 1\n", {"pkg/test_x.py": "def test_x(my_fixture):\n    assert my_fixture == 1\n"}), "my_fixture", ("mention", "value-use")),
+ ("TS name-keyed o['on' + e]", ts_two("onClickTs", "export function onClickTs(x: number): number {\n  return x;\n}\n",
+     {"src/disp.ts": "import * as h from './lib';\n\nexport function fire(e: string) {\n  return (h as any)['on' + e](1);\n}\n"}), "onClickTs", ("name-key",)),
+ ("TS decorated method", {"src/c.ts": "function dec(t: any, k: string) {}\n\nexport class C {\n  @dec\n  decoM(): number {\n    return 1;\n  }\n}\n\nexport function a(c: C) {\n  return c.decoM();\n}\n\n"
+     "export function b(c: C) {\n  return c.decoM();\n}\n"}, "C.decoM", None),
+ ("TS object-literal method", {"src/o.ts": "export const obj = {\n  litM(x: number): number {\n    return x;\n  },\n};\n\nexport function a() {\n  return obj.litM(1);\n}\n\n"
+     "export function b() {\n  return obj.litM(2);\n}\n"}, "litM", None),
+ ("TS re-export under a second name", ts_two("renamedTs", "export function renamedTs(x: number): number {\n  return x;\n}\n",
+     {"src/index.ts": "export { renamedTs as other } from './lib';\n", "src/c.ts": "import { other } from './index';\n\nexport function useC() {\n  return other(3);\n}\n"}), "renamedTs", ("mention",)),
+ ("two definitions of the name", {"t.cpp": "struct A {\n    int twin();\n};\nstruct B {\n    int twin();\n};\nint A::twin()\n{\n    return 0;\n}\nint B::twin()\n{\n    return 1;\n}\n"
+     "int ua(A& a)\n{\n    return a.twin();\n}\nint ub(A& a)\n{\n    return a.twin();\n}\n"}, "who calls A::twin", ("defs",)),
+ ("17 callers (cut)", dict([("lib.c", "int many_fn(int x)\n{\n    return x;\n}\n")] + [("c%02d.c" % i, "int many_fn(int x);\nint caller_%02d(void)\n{\n    return many_fn(%d);\n}\n" % (i, i)) for i in range(17)]),
+     "many_fn", ("cut",)),
+ ("0 callers (zero)", {"lib.c": "int lonely_fn(int x)\n{\n    return x;\n}\n"}, "lonely_fn", ("zero",)),
+ ("a hit in an unindexed file", c_two("unix_fn", {"scripts/run.tcl": "proc go {} { unix_fn 1 }\n"}), "unix_fn", ("unindexed",)),
+]
+
+# ── (A0)-(A4), (A6), (A7) ───────────────────────────────────────────────────────────────────────────────────────────────────
+cases = []   # (label, repo, task)
+for lang, (files, task) in POS.items():
+    cases.append(("pos " + lang, fixture("pos-" + lang.replace("+", "p"), files), task))
+for i, (label, files, task, kinds) in enumerate(ADV):
+    cases.append(("adv " + label, fixture("adv-%02d" % i, files), task))
+extq = fixture("extq", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "util/util.go": "package util\n\nfunc StringWidth(s string) int {\n\treturn len(s)\n}\n",
+                        "util/a.go": "package util\n\nfunc A() int {\n\treturn StringWidth(\"a\")\n}\n",
+                        "tui/t.go": "package tui\n\nimport (\n\t\"example.com/fix/util\"\n\t\"github.com/rivo/uniseg\"\n)\n\nfunc B() int {\n\treturn util.StringWidth(\"b\") + uniseg.StringWidth(\"c\")\n}\n"})
+cases.append(("extq Go uniseg namesake", extq, "StringWidth"))
+defsfix = fixture("defs", c_two("only_def", {}))
+cases.append(("defs unique name", defsfix, "only_def"))
+twindefs = fixture("defs2", c_two("dup_def", {"other/d.c": "static int dup_def(int x)\n{\n    return x;\n}\n"}))
+cases.append(("defs two definitions", twindefs, "dup_def"))
+
+on = {}; differ = 0; dflt_differ = 0; seen = 0
+for label, repo, task in cases:
+    rc1, a_on, e1 = run(repo, task)
+    rc2, a_env, _ = run(repo, task, env_off=True)
+    rc3, a_arg, _ = run(repo, task, argv=("--answer-grade=off",))
+    rc4, a_over, _ = run(repo, task, env_off=True, argv=("--answer-grade=on",))
+    on[label] = a_on
+    if rc1 != 0 or not a_on.startswith("<ctx"):
+        no("(A0) %s: ON answer rc=%s, no <ctx> root (stderr %s)" % (label, rc1, e1.strip()[:160])); continue
+    seen += 1
+    if a_env != a_arg:
+        no("(A0) %s: RIPWIRE_ANSWER_GRADE=0 and --answer-grade=off differ" % label)
+    if est(strip(a_on)) != est(a_env):
+        no("(A0) %s: ON minus the grade attributes and clauses != OFF" % label)
+    if a_over != a_on:
+        no("(A0) %s: RIPWIRE_ANSWER_GRADE=0 --answer-grade=on is not the ON answer (flag over env)" % label)
+    differ += a_on != a_env
+    _, d_on, _ = run(repo, task, default_posture=True)
+    _, d_off, _ = run(repo, task, default_posture=True, argv=("--answer-grade=off",))
+    if est(strip(d_on)) != est(d_off):
+        no("(A0) %s: default posture (page 1, core legend): ON minus the grade != OFF" % label)
+    dflt_differ += d_on != d_off
+    x = subprocess.run(["xmllint", "--noout", "-"], input=a_on.encode(), capture_output=True)
+    if x.returncode != 0:
+        no("(A7) %s: not well formed: %s" % (label, x.stderr.decode()[:200]))
+    nset = len(re.findall(r'<(?:callers|sigs|reexports)\b[^>]* set="', a_on))
+    nclause = sum(a_on.count(c) for c in SET_CLAUSES)
+    if (nset > 0) != (nclause == 1) or nclause > 1:
+        no("(A6) %s: %d graded blocks but the set= clause rides %d times" % (label, nset, nclause))
+    if any(c in a_env for c in SET_CLAUSES) or "; class=where-defined:" in a_env or re.search(r'<(?:callers|sigs|reexports)\b[^>]* set="[a-z]', a_env):
+        no("(A6) %s: the OFF answer still carries a grade attribute or clause" % label)
+print("  (A0) fixtures %d answered %d, ON != OFF on %d (whole answer) and %d (default page 1)" % (len(cases), seen, differ, dflt_differ))
+if seen == 0 or differ == 0:
+    no("(A0) the switch changed nothing on the fixture set (premise)")
+elif not arm_fail.get("A0"):
+    ok("(A0) OFF == ON minus the grade on every fixture; env and argv OFF agree; the flag decides over the variable")
+
+per = {}
+for lang, (files, task) in POS.items():
+    s, w = callers_set(on.get("pos " + lang, ""))
+    if s == "exact":
+        per[lang] = per.get(lang, 0) + 1
+    else:
+        no("(A1) positive %s `%s`: callers set=%s why=%s (want exact)" % (lang, task, s, w))
+print("  (A1) exact blocks seen per language:", per)
+if sum(per.values()) == 0:
+    no("(A1) premise: no set=\"exact\" block seen on any positive fixture")
+elif len(per) == len(POS) and not arm_fail.get("A1"):
+    ok("(A1) a uniquely named function with 2 direct callers is exact in every language (%d)" % len(per))
+
+refused = 0; adv_seen = 0
+for label, files, task, kinds in ADV:
+    s, w = callers_set(on.get("adv " + label, ""))
+    if s is None:
+        sg = re.search(r'<sigs\b[^>]* set="([a-z]+)"', on.get("adv " + label, ""))
+        print("  note (A2) %s: no <callers> block (sigs set=%s): counted as refused" % (label, sg.group(1) if sg else "none"))
+        adv_seen += 1; refused += 1; continue
+    adv_seen += 1
+    if s == "exact":
+        no("(A2) adversarial `%s` (%s): set=exact" % (task, label)); continue
+    refused += 1
+    if kinds and s == "floor" and not any(re.search(r"(^|,)" + k + r"(:|,|$)", w) for k in kinds):
+        no("(A2) adversarial `%s` (%s): floor why=%s, want one of %s" % (task, label, w, ",".join(kinds)))
+print("  (A2) adversarial fixtures seen %d, refused %d" % (adv_seen, refused))
+if adv_seen == 0:
+    no("(A2) premise: no adversarial fixture answered")
+elif refused == adv_seen and not arm_fail.get("A2"):
+    ok("(A2) every adversarial fixture prints floor or ranked (%d/%d)" % (refused, adv_seen))
+
+s, w = callers_set(on.get("extq Go uniseg namesake", ""))
+(ok if s == "exact" else no)("(A3) Go external-qualifier namesake: callers set=%s why=%s (want exact)" % (s, w))
+
+d1 = re.search(r'<sigs\b[^>]* set="([a-z]+)"(?: why="([^"]*)")?', on.get("defs unique name", ""))
+d2 = re.search(r'<sigs\b[^>]* set="([a-z]+)"(?: why="([^"]*)")?', on.get("defs two definitions", ""))
+rows2 = on.get("defs two definitions", "").count("dup_def(")
+print("  (A4) two definitions: sigs set=%s why=%s, dup_def signatures printed %d" % (d2.group(1) if d2 else "none", d2.group(2) if d2 else "", rows2))
+if d2 and d2.group(1) == "exact" and rows2 < 2:
+    no("(A4) two definitions: set=exact but fewer than 2 definitions printed (D3)")
+
+# ── (A5) CLASS-SIGNAL ──────────────────────────────────────────────────────────────────────────────────────────────────────
+rx3 = fixture("rx3", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub mod inner;\npub mod b;\npub mod c;\npub use inner::Gadget;\n",
+                      "src/inner.rs": "pub struct Gadget {\n    pub w: i32,\n}\n", "src/b.rs": "pub struct Gadget {\n    pub b: i32,\n}\n",
+                      "src/c.rs": "pub struct Gadget {\n    pub c: i32,\n}\n"})
+rc, a3, _ = run(rx3, "where is Gadget defined")
+g3 = [t for t in re.findall(r'<(?:reexports|sigs)\b[^>]*>', a3) if ' set="' in t]
+print("  (A4) 3 definitions in tree, re-exported once: graded blocks", [re.sub(r"^<(\w+).*?( set=\"[a-z]+\"(?: why=\"[^\"]*\")?).*$", r"\1\2", t) for t in g3])
+if any(' set="exact"' in t and t.count("Gadget") < 3 and t.startswith("<reexports") for t in g3):
+    no("(A4) a re-export chain of 1 of 3 tree definitions printed set=exact (D3)")
+
+rx = fixture("rx", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub mod inner;\npub use inner::Widget;\n",
+                    "src/inner.rs": "pub struct Widget {\n    pub w: i32,\n}\n\npub fn make() -> Widget {\n    Widget { w: 1 }\n}\n"})
+WD = ["where is Widget defined", "Where is `Widget` defined?", "where are the Widget fields defined", "Where does Widget come from?"]
+NOT = ["who calls make", "What calls `make`?", "trace the call path from make to Widget", "Where is the error \"bad widget\" raised?",
+       "make", "how does make build a Widget", "what breaks if make changes"]
+wd_seen = not_seen = 0
+for q in WD:
+    rc, a, e = run(rx, q)
+    m = re.match(r"<ctx\b[^>]*>", a); root = m.group(0) if m else ""
+    if ' class="where-defined"' in root:
+        wd_seen += 1
+        g = re.search(r' answer="defs" grade="([a-z]+)"', root)
+        print("  (A5) %-45s class=where-defined %s" % (q, ("answer=defs grade=" + g.group(1)) if g else "(no definitions block graded)"))
+        if a.count("; class=where-defined:") != 1:
+            no("(A6) class= rides but its clause rides %d times: %s" % (a.count("; class=where-defined:"), q))
+    else:
+        no("(A5) where-defined question printed no class: %r (rc=%s %s)" % (q, rc, e.strip()[:120]))
+for q in NOT:
+    rc, a, e = run(rx, q)
+    m = re.match(r"<ctx\b[^>]*>", a)
+    if not m:
+        print("  note (A5) %r: no <ctx> root (rc=%s) — not counted" % (q, rc)); continue
+    not_seen += 1
+    if " class=" in m.group(0):
+        no("(A5) non-where-defined question printed a class attribute: %r" % q)
+print("  (A5) where-defined questions with class %d/%d; other questions seen %d" % (wd_seen, len(WD), not_seen))
+if wd_seen == 0 or not_seen == 0:
+    no("(A5) premise: a side of the class arm saw nothing")
+elif wd_seen == len(WD) and not arm_fail.get("A5"):
+    ok("(A5) class=where-defined on where-defined questions only")
+
+# refusals (house shape: exit 1, empty stdout, one stderr sentence)
+for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
+    p = subprocess.run([BIN, rx, "--for=make"] + argv, capture_output=True, stdin=subprocess.DEVNULL, cwd=rx,
+                       env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
+    (ok if p.returncode == 1 and not p.stdout and b"answer-grade" in p.stderr else no)("(A0) --answer-grade refused on %s (rc=%d)" % (what, p.returncode))
+p = subprocess.run([BIN, rx, "--answer-grade=off"], capture_output=True, stdin=subprocess.DEVNULL, cwd=rx,
+                   env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
+(ok if p.returncode == 1 and not p.stdout and b"answer-grade" in p.stderr else no)("(A0) --answer-grade refused without --for (rc=%d)" % p.returncode)
+sys.exit(fail[0])
+PY
+rc=$?
+[ $rc -eq 0 ] && echo "answergradecheck: PASS" || echo "answergradecheck: FAIL"
+exit $rc

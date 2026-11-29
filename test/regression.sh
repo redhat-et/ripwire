@@ -323,6 +323,7 @@ for _g in \
     anchorbodycheck \
     anchorcheck \
     anchorhonestycheck \
+    answergradecheck \
     archcheck \
     archhonestcheck \
     archmetricscheck \
