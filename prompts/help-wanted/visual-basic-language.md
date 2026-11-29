@@ -278,7 +278,8 @@ GDScript (`1ca964b89`) and Clojure (`3205e4c85`) show the current set.
   `csharpAttrIsTestMarker` in `src/ingest_names.h` (`Test`, `Fact` and `TestMethod` are the
   attributes VB writes as `<Fact>`); the `--match` wrapper row in `src/pattern.h`.
 - **Gates and docs that enumerate grammars:** `test/dependencypincheck.sh`, `test/ripwirepubliccheck.sh`,
-  `test/fuzz/run.sh` with `test/fuzz/seeds/<name>/valid`, `test/g1configcheck.sh`, the doctor grammar
+  `test/fuzz/seeds/<name>/valid` (`test/fuzz/run.sh` sweeps every `add_ripwire_fuzzer` line, and
+  `test/g1configcheck.sh` requires a seed for each), the doctor grammar
   count in `test/dartcheck.sh` and `test/elixircheck.sh` (both pin `27` today), a
   `test/gateexitcheck.sh` row; the `--help` language line in `src/cli.h` (then re-pin
   `test/printf_parity.manifest`), `README.md` and `docs/ARCHITECTURE.md`.
