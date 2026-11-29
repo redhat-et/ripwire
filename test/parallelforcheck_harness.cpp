@@ -121,6 +121,22 @@ std::vector<std::size_t> byAppend( std::size_t n, bool parallel )
     out.reserve( n );
     const auto push = [ & ]( std::size_t i )
     {
+        // DETERMINISTIC POISON. Appending in completion order is order-dependent only if the completions
+        // actually race, and they need not: arm Bp failed on ubuntu-24.04 clang in BOTH flavours with "an
+        // order-dependent lambda compared EQUAL at every size", because the workers finished in index order
+        // on every one of the eleven sizes. The same arm failed the same way on #821. A poison that has to
+        // WIN A RACE to poison is a racy fixture, not a control (CR_LENS class A).
+        //
+        // So item 0 is made to finish LAST by a bounded busy-wait: a parallel run appends it at the end
+        // while a serial run appends it first, and the two differ BY CONSTRUCTION for every n >= 2 whenever
+        // there is more than one worker -- which arm Bp already requires (it SKIPs at hw < 2). A busy-wait
+        // and not a sleep, so no scheduler decision is involved; ~2 ms once per call, 22 calls, and nothing
+        // here is timed, so this is not a perf-budget gate.
+        if( i == 0 )
+        {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds( 2 );
+            while( std::chrono::steady_clock::now() < until ) { }
+        }
         const std::lock_guard<std::mutex> held( lock );
         out.push_back( i );
     };
