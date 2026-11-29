@@ -1,0 +1,778 @@
+{
+ "meta": {
+  "source": "L4 live calibration (tmp/orch-1129/l4: analysis.json, tables.md, RESULT.md) and the L4 trace audit (tmp/orch-1129/l4-trace-audit: audit.json, RESULT.md)",
+  "model": "claude-sonnet-5 (Sonnet class), one model",
+  "pairs": 60,
+  "sessions": 120,
+  "profile": "cached: input 1, cache write 1.25, cache read 0.1, output 5 (per token, cached-equivalent tokens); flat: no cache discount",
+  "bytes_per_token": 2.36,
+  "prefix_session_tokens": 3648,
+  "prefix_session_cached": 7200,
+  "prefix_session_flat": 30200,
+  "l4_date": "2026-11-29",
+  "binary": "arm B = origin/main e94757295 + 16 skills + wrap block; audit re-runs on 9c53d4283"
+ },
+ "classes": {
+  "where-defined": {
+   "n": 9,
+   "strata": {
+    "small": 6,
+    "large": 3
+   },
+   "langs": {
+    "C": 2,
+    "Python": 3,
+    "TypeScript": 3,
+    "Rust": 1
+   },
+   "net_calls": {
+    "A": 2.889,
+    "B": 2.333
+   },
+   "net_avoided": {
+    "mean": 0.556,
+    "lo": -0.667,
+    "hi": 1.778
+   },
+   "req": {
+    "A": 3.667,
+    "B": 3.778,
+    "d": 0.111
+   },
+   "tok_cached": {
+    "A": 26359.472,
+    "B": 37570.772,
+    "d": 11211.3,
+    "lo": 6478.117,
+    "hi": 16392.911
+   },
+   "tok_flat": {
+    "A": 108645.778,
+    "B": 127729.111,
+    "d": 19083.333,
+    "lo": -13213.667,
+    "hi": 52202.111
+   },
+   "own": {
+    "cached": 15782.437,
+    "flat": 30113.569
+   },
+   "own_turn": {
+    "cached": 13112.117,
+    "flat": 24699.444
+   },
+   "own_carry": {
+    "cached": 2670.32,
+    "flat": 5414.124
+   },
+   "prefix": {
+    "tok": 3571,
+    "cached": 5447.35,
+    "flat": 13407.0
+   },
+   "first_rw_bytes": 5559.833,
+   "rw_bytes": 4368.889,
+   "adoption": 0.667,
+   "stop_rate": 0.5,
+   "follow_mean": 1.333,
+   "success": {
+    "any": 0.0,
+    "all": 0.0,
+    "wrong": 0.0
+   },
+   "audit": {
+    "adopted": 6,
+    "sessions": 9,
+    "b_mean_req": 3.778,
+    "rw_bytes": 6555.5,
+    "bytes_x_turns": 12617.5,
+    "follow_ups": {
+     "rw_new": 1,
+     "search": 4,
+     "read": 4
+    }
+   }
+  },
+  "who-calls": {
+   "n": 7,
+   "strata": {
+    "small": 6,
+    "large": 1
+   },
+   "langs": {
+    "Python": 2,
+    "C": 2,
+    "TypeScript": 2,
+    "Go": 1
+   },
+   "net_calls": {
+    "A": 4.429,
+    "B": 1.714
+   },
+   "net_avoided": {
+    "mean": 2.714,
+    "lo": 1.0,
+    "hi": 4.429
+   },
+   "req": {
+    "A": 4.857,
+    "B": 4.143,
+    "d": -0.714
+   },
+   "tok_cached": {
+    "A": 47753.05,
+    "B": 50397.414,
+    "d": 2644.364,
+    "lo": -9653.307,
+    "hi": 18339.25
+   },
+   "tok_flat": {
+    "A": 160562.714,
+    "B": 152471.857,
+    "d": -8090.857,
+    "lo": -104775.714,
+    "hi": 112208.0
+   },
+   "own": {
+    "cached": 29622.856,
+    "flat": 79932.4
+   },
+   "own_turn": {
+    "cached": 23184.121,
+    "flat": 62401.286
+   },
+   "own_carry": {
+    "cached": 6438.735,
+    "flat": 17531.114
+   },
+   "prefix": {
+    "tok": 3648,
+    "cached": 5706.514,
+    "flat": 15113.143
+   },
+   "first_rw_bytes": 5490.857,
+   "rw_bytes": 9615.714,
+   "adoption": 1.0,
+   "stop_rate": 0.571,
+   "follow_mean": 1.571,
+   "success": {
+    "any": 0.143,
+    "all": 0.0,
+    "wrong": -0.143
+   },
+   "audit": {
+    "adopted": 7,
+    "sessions": 7,
+    "b_mean_req": 4.143,
+    "rw_bytes": 9588,
+    "bytes_x_turns": 31444.857,
+    "follow_ups": {
+     "read": 6,
+     "rw_new": 5,
+     "search": 5
+    }
+   }
+  },
+  "blast-radius": {
+   "n": 6,
+   "strata": {
+    "small": 6
+   },
+   "langs": {
+    "Python": 2,
+    "TypeScript": 2,
+    "C": 2
+   },
+   "net_calls": {
+    "A": 16.5,
+    "B": 6
+   },
+   "net_avoided": {
+    "mean": 10.5,
+    "lo": 6.0,
+    "hi": 15.0
+   },
+   "req": {
+    "A": 15.333,
+    "B": 8.333,
+    "d": -7.0
+   },
+   "tok_cached": {
+    "A": 110973.417,
+    "B": 83213.383,
+    "d": -27760.033,
+    "lo": -68750.017,
+    "hi": 5445.792
+   },
+   "tok_flat": {
+    "A": 589101.667,
+    "B": 341030.167,
+    "d": -248071.5,
+    "lo": -492335.333,
+    "hi": -16181.667
+   },
+   "own": {
+    "cached": 40861.058,
+    "flat": 133236.23
+   },
+   "own_turn": {
+    "cached": 29660.454,
+    "flat": 92157.417
+   },
+   "own_carry": {
+    "cached": 11200.604,
+    "flat": 41078.814
+   },
+   "prefix": {
+    "tok": 3648,
+    "cached": 7235.2,
+    "flat": 30400.0
+   },
+   "first_rw_bytes": 4058.5,
+   "rw_bytes": 14555.5,
+   "adoption": 1.0,
+   "stop_rate": 0.0,
+   "follow_mean": 5.5,
+   "success": {
+    "any": 0.0,
+    "all": 0.167,
+    "wrong": 0.0
+   },
+   "audit": {
+    "adopted": 6,
+    "sessions": 6,
+    "b_mean_req": 8.333,
+    "rw_bytes": 14523.833,
+    "bytes_x_turns": 82300.833,
+    "follow_ups": {
+     "rw_new": 10,
+     "read": 19,
+     "search": 14
+    }
+   }
+  },
+  "how-it-works": {
+   "n": 8,
+   "strata": {
+    "small": 6,
+    "large": 2
+   },
+   "langs": {
+    "Python": 2,
+    "TypeScript": 2,
+    "C": 2,
+    "C++": 1,
+    "Go": 1
+   },
+   "net_calls": {
+    "A": 7.875,
+    "B": 5
+   },
+   "net_avoided": {
+    "mean": 2.875,
+    "lo": 0.5,
+    "hi": 5.375
+   },
+   "req": {
+    "A": 8.625,
+    "B": 7.625,
+    "d": -1.0
+   },
+   "tok_cached": {
+    "A": 65920.513,
+    "B": 74060.975,
+    "d": 8140.462,
+    "lo": -6919.956,
+    "hi": 21874.688
+   },
+   "tok_flat": {
+    "A": 304596.5,
+    "B": 313026.125,
+    "d": 8429.625,
+    "lo": -89931.375,
+    "hi": 101561.375
+   },
+   "own": {
+    "cached": 40917.647,
+    "flat": 120080.355
+   },
+   "own_turn": {
+    "cached": 27093.359,
+    "flat": 72674.688
+   },
+   "own_carry": {
+    "cached": 13824.288,
+    "flat": 47405.667
+   },
+   "prefix": {
+    "tok": 3170.125,
+    "cached": 5662.644,
+    "flat": 20170.0
+   },
+   "first_rw_bytes": 9761.625,
+   "rw_bytes": 18641.375,
+   "adoption": 1.0,
+   "stop_rate": 0.125,
+   "follow_mean": 4.75,
+   "success": {
+    "any": 0.0,
+    "all": 0.125,
+    "wrong": 0.0
+   },
+   "audit": {
+    "adopted": 8,
+    "sessions": 8,
+    "b_mean_req": 7.625,
+    "rw_bytes": 18618.625,
+    "bytes_x_turns": 93152.5,
+    "follow_ups": {
+     "read": 26,
+     "rw_new": 8,
+     "search": 12
+    }
+   }
+  },
+  "find-literal": {
+   "n": 6,
+   "strata": {
+    "small": 6
+   },
+   "langs": {
+    "Python": 2,
+    "C": 2,
+    "TypeScript": 2
+   },
+   "net_calls": {
+    "A": 4.667,
+    "B": 3
+   },
+   "net_avoided": {
+    "mean": 1.667,
+    "lo": -0.5,
+    "hi": 4.167
+   },
+   "req": {
+    "A": 4.167,
+    "B": 3.667,
+    "d": -0.5
+   },
+   "tok_cached": {
+    "A": 32736.017,
+    "B": 35052.058,
+    "d": 2316.042,
+    "lo": -7000.417,
+    "hi": 9332.008
+   },
+   "tok_flat": {
+    "A": 125751.5,
+    "B": 122588.5,
+    "d": -3163.0,
+    "lo": -69050.667,
+    "hi": 47020.0
+   },
+   "own": {
+    "cached": 7403.889,
+    "flat": 12869.206
+   },
+   "own_turn": {
+    "cached": 6283.825,
+    "flat": 10551.833
+   },
+   "own_carry": {
+    "cached": 1120.064,
+    "flat": 2317.373
+   },
+   "prefix": {
+    "tok": 3648,
+    "cached": 5532.8,
+    "flat": 13376.0
+   },
+   "first_rw_bytes": 5469,
+   "rw_bytes": 1823,
+   "adoption": 0.333,
+   "stop_rate": 0.0,
+   "follow_mean": 2,
+   "success": {
+    "any": 0.0,
+    "all": -0.167,
+    "wrong": 0.0
+   },
+   "audit": {
+    "adopted": 2,
+    "sessions": 6,
+    "b_mean_req": 3.667,
+    "rw_bytes": 5469,
+    "bytes_x_turns": 10938,
+    "follow_ups": {
+     "read": 4
+    }
+   }
+  },
+  "dead-code": {
+   "n": 6,
+   "strata": {
+    "small": 6
+   },
+   "langs": {
+    "C": 2,
+    "TypeScript": 2,
+    "Python": 2
+   },
+   "net_calls": {
+    "A": 7.167,
+    "B": 4
+   },
+   "net_avoided": {
+    "mean": 3.167,
+    "lo": 0.667,
+    "hi": 5.667
+   },
+   "req": {
+    "A": 8.167,
+    "B": 7.167,
+    "d": -1.0
+   },
+   "tok_cached": {
+    "A": 70165.833,
+    "B": 73240.867,
+    "d": 3075.033,
+    "lo": -18760.075,
+    "hi": 24404.6
+   },
+   "tok_flat": {
+    "A": 287325.833,
+    "B": 284578.667,
+    "d": -2747.167,
+    "lo": -130751.667,
+    "hi": 133286.833
+   },
+   "own": {
+    "cached": 31444.83,
+    "flat": 122343.429
+   },
+   "own_turn": {
+    "cached": 24865.183,
+    "flat": 94693.5
+   },
+   "own_carry": {
+    "cached": 6579.647,
+    "flat": 27649.929
+   },
+   "prefix": {
+    "tok": 3648,
+    "cached": 6809.6,
+    "flat": 26144.0
+   },
+   "first_rw_bytes": 6879.5,
+   "rw_bytes": 7828.333,
+   "adoption": 0.667,
+   "stop_rate": 0.25,
+   "follow_mean": 1.5,
+   "success": {
+    "any": 0.0,
+    "all": 0.0,
+    "wrong": 0.0
+   },
+   "audit": {
+    "adopted": 4,
+    "sessions": 6,
+    "b_mean_req": 7.167,
+    "rw_bytes": 11284.75,
+    "bytes_x_turns": 83856.5,
+    "follow_ups": {
+     "search": 4,
+     "rw_new": 9,
+     "read": 2
+    }
+   }
+  },
+  "change-risk": {
+   "n": 6,
+   "strata": {
+    "small": 6
+   },
+   "langs": {
+    "TypeScript": 2,
+    "C": 2,
+    "Python": 2
+   },
+   "net_calls": {
+    "A": 8.167,
+    "B": 3.5
+   },
+   "net_avoided": {
+    "mean": 4.667,
+    "lo": 2.5,
+    "hi": 7.0
+   },
+   "req": {
+    "A": 7.5,
+    "B": 5.333,
+    "d": -2.167
+   },
+   "tok_cached": {
+    "A": 57286.375,
+    "B": 59249.633,
+    "d": 1963.258,
+    "lo": -9316.867,
+    "hi": 12262.767
+   },
+   "tok_flat": {
+    "A": 254675.5,
+    "B": 202624.0,
+    "d": -52051.5,
+    "lo": -126609.667,
+    "hi": 14531.333
+   },
+   "own": {
+    "cached": 28166.656,
+    "flat": 72851.638
+   },
+   "own_turn": {
+    "cached": 20746.017,
+    "flat": 52161.667
+   },
+   "own_carry": {
+    "cached": 7420.639,
+    "flat": 20689.972
+   },
+   "prefix": {
+    "tok": 3648,
+    "cached": 6140.8,
+    "flat": 19456.0
+   },
+   "first_rw_bytes": 4794,
+   "rw_bytes": 10982.5,
+   "adoption": 1.0,
+   "stop_rate": 0.167,
+   "follow_mean": 2.5,
+   "success": {
+    "any": 0.0,
+    "all": 0.0,
+    "wrong": 0.0
+   },
+   "audit": {
+    "adopted": 6,
+    "sessions": 6,
+    "b_mean_req": 5.333,
+    "rw_bytes": 10952.833,
+    "bytes_x_turns": 37722.833,
+    "follow_ups": {
+     "rw_new": 4,
+     "read": 8,
+     "search": 7
+    }
+   }
+  },
+  "orient": {
+   "n": 6,
+   "strata": {
+    "small": 6
+   },
+   "langs": {
+    "Python": 2,
+    "C": 2,
+    "TypeScript": 2
+   },
+   "net_calls": {
+    "A": 10,
+    "B": 3.333
+   },
+   "net_avoided": {
+    "mean": 6.667,
+    "lo": 3.833,
+    "hi": 9.667
+   },
+   "req": {
+    "A": 7.167,
+    "B": 5.667,
+    "d": -1.5
+   },
+   "tok_cached": {
+    "A": 67257.925,
+    "B": 64365.258,
+    "d": -2892.667,
+    "lo": -14603.017,
+    "hi": 7220.692
+   },
+   "tok_flat": {
+    "A": 248221.833,
+    "B": 229335.333,
+    "d": -18886.5,
+    "lo": -87935.833,
+    "hi": 45790.167
+   },
+   "own": {
+    "cached": 38479.475,
+    "flat": 100711.506
+   },
+   "own_turn": {
+    "cached": 25455.192,
+    "flat": 58028.667
+   },
+   "own_carry": {
+    "cached": 13024.283,
+    "flat": 42682.839
+   },
+   "prefix": {
+    "tok": 3648,
+    "cached": 6262.4,
+    "flat": 20672.0
+   },
+   "first_rw_bytes": 14854.167,
+   "rw_bytes": 17968.833,
+   "adoption": 1.0,
+   "stop_rate": 0.167,
+   "follow_mean": 3.333,
+   "success": {
+    "any": 0.0,
+    "all": 0.0,
+    "wrong": 0.0
+   },
+   "audit": {
+    "adopted": 6,
+    "sessions": 6,
+    "b_mean_req": 5.667,
+    "rw_bytes": 17973.833,
+    "bytes_x_turns": 82785,
+    "follow_ups": {
+     "search": 13,
+     "read": 7,
+     "rw_new": 4
+    }
+   }
+  },
+  "add-feature": {
+   "n": 6,
+   "strata": {
+    "small": 6
+   },
+   "langs": {
+    "C++": 1,
+    "Rust": 1,
+    "Go": 1,
+    "TypeScript": 1,
+    "Python": 1,
+    "C": 1
+   },
+   "net_calls": {
+    "A": 21.5,
+    "B": 22
+   },
+   "net_avoided": {
+    "mean": -0.5,
+    "lo": -7.333,
+    "hi": 4.667
+   },
+   "req": {
+    "A": 21,
+    "B": 23.167,
+    "d": 2.167
+   },
+   "tok_cached": {
+    "A": 159829.267,
+    "B": 216895.475,
+    "d": 57066.208,
+    "lo": -25500.425,
+    "hi": 168974.742
+   },
+   "tok_flat": {
+    "A": 858795.167,
+    "B": 1272267.167,
+    "d": 413472.0,
+    "lo": -134367.5,
+    "hi": 1261313.167
+   },
+   "own": {
+    "cached": 38693.702,
+    "flat": 191946.056
+   },
+   "own_turn": {
+    "cached": 21201.467,
+    "flat": 65842.667
+   },
+   "own_carry": {
+    "cached": 17492.235,
+    "flat": 126103.39
+   },
+   "prefix": {
+    "tok": 3293.167,
+    "cached": 11741.575,
+    "flat": 79544.333
+   },
+   "first_rw_bytes": 12805,
+   "rw_bytes": 10018.5,
+   "adoption": 0.667,
+   "stop_rate": 0.0,
+   "follow_mean": 17.25,
+   "success": {
+    "any": 0.167,
+    "all": 0.167,
+    "wrong": -0.167
+   },
+   "audit": {
+    "adopted": 4,
+    "sessions": 6,
+    "b_mean_req": 31.833,
+    "rw_bytes": 15089.5,
+    "bytes_x_turns": 524663.25,
+    "follow_ups": {
+     "search": 38,
+     "read": 36,
+     "other_ret": 4,
+     "rw_new": 4
+    }
+   }
+  }
+ },
+ "changes": [
+  {
+   "change": "Batch the follow-up reads and greps into one parallel turn (a sentence in the wrap block)",
+   "label": "PRICED",
+   "affected": "every adopted session; blast-radius 26.7K, how-it-works 22.9K, orient 15.0K, change-risk 9.1K, who-calls 5.2K at the upper bound",
+   "per_session_cached": "8.0K blast-radius, 6.9K how-it-works, 4.5K orient, 2.7K change-risk, 1.5K who-calls at 30 % realisation",
+   "avg_over_sessions_cached": "5.8K at 30 % realisation (19.5K upper bound)",
+   "basis": "measured: 14 of 292 post-answer turns hold more than one tool call; priced: turns removed x measured turn cost"
+  },
+  {
+   "change": "Trim the prefix: drop the 15 non-router skill descriptions and cut the wrap block to about 1.5 KB",
+   "label": "PRICED",
+   "affected": "every session",
+   "per_session_cached": "4.0K (skills only) to 5.8K (skills + wrap block)",
+   "avg_over_sessions_cached": "same",
+   "basis": "measured: prefix cost 7.2K cached / 30.2K flat per session, Skill tool called in 1 of 60 sessions; untested: whether dropping the descriptions lowers adoption"
+  },
+  {
+   "change": "Route single-name where-defined questions to `--defs=NAME` (3011 B to 670 B mean, 3 re-runs)",
+   "label": "PRICED",
+   "affected": "where-defined sessions",
+   "per_session_cached": "1.4K to 3.8K",
+   "avg_over_sessions_cached": "0.2K to 0.6K",
+   "basis": "bytes re-run on 9c53d4283 (n=3), carried over the measured turns after the answer; does not remove the 11K L4 cost by itself"
+  },
+  {
+   "change": "`--for` first page for add-feature (edit) tasks at `--page-bytes=6000` instead of about 15 KB",
+   "label": "PRICED",
+   "affected": "add-feature sessions",
+   "per_session_cached": "10.6K",
+   "avg_over_sessions_cached": "1.1K",
+   "basis": "3 re-runs, coverage proxy unchanged on 2 of 3 tasks; n=3, weak"
+  },
+  {
+   "change": "Remove error turns: default `<dir>` to `.` and print the working `--graph-query` form",
+   "label": "MEASURED",
+   "affected": "8 error turns in 60 sessions",
+   "per_session_cached": "4K to 7K per affected session (43K worst)",
+   "avg_over_sessions_cached": "0.9K",
+   "basis": "counted in the traces"
+  },
+  {
+   "change": "blast-radius: `--impact` alone as the first call (callers + impact were both sent in 4 of 6 sessions)",
+   "label": "PRICED",
+   "affected": "blast-radius sessions",
+   "per_session_cached": "about 7K",
+   "avg_over_sessions_cached": "0.7K",
+   "basis": "bytes re-run (-18 % to -26 %) plus the measured turn cost"
+  }
+ ]
+}

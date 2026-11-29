@@ -1031,6 +1031,34 @@ ls /tmp/tsanlog.*     # one file per process that raced; none means no report
    you are looking for it). Update the one-line **Latest: 0.6.x** pointer near the top of README.md to
    match.
 
+**Before adding a row attribute.** A new attribute on a `<d>`, `<t>`, `<s>` or `<f>` row is paid on every
+row of every answer that carries it, and again on every later turn that carries the answer. Three checks come
+before the code (owner rule 2026-11-29; the MR1 round and the L4 session-token measurement, `docs/TOKEN_TABLE.md`):
+
+1. **Price a render-time version before any index change.** If the fact can be computed when the answer is
+   rendered (from the graph, the row's own text or a table already loaded), do that: it needs no `kCacheVersion`
+   or `kParserVer` bump, so no old cache is refused and no large-repo canary is owed. An index-time field is
+   justified only when the render-time version is measured to cost more (time or memory), and the PR says
+   which number showed it. `test/cacheidentitycheck.sh` and `qschemetripcheck` are the gates that fire when an
+   index change moves the cache identity.
+2. **Account the bytes to the byte, including the RANKSEQ `r=` elision.** `elideSequentialRanks`
+   (`src/forrowlines.h`) drops a row's `r=` only when `r=` is the row's LAST attribute, and only if every
+   `<d>`/`<t>` row carries a plain `r=`. A new attribute that is written after `r=` (or takes the last slot)
+   stops the elision on every row it touches: MR1's `defines=` cost 93 B for the attribute, 66 B for its legend
+   sentence and 4 B for one `r=` that could no longer be elided (+163 B in all; M5 round 1129e, 3(g)). Nobody
+   predicts that term; it appears only when you diff the answer byte for byte. Count the attribute, its legend
+   clause, and every `r=` that stays. `test/rowlinescheck.sh` pins the elision rule (arm L1 decodes the
+   answer back, byte for byte), so a change that silently defeats it moves that gate's byte lines.
+3. **Give the byte line in all three denominators, and an OFF arm.** State the change as bytes, as a percent of
+   page-1 bytes, as a percent of ripwire's own tokens in the session, and as a percent of the session (the
+   column layout of `docs/TOKEN_TABLE.md`; `docs/token_table_build.py` is the pricer), with the label MEASURED
+   (bytes counted on a named set), PRICED (the pricer over measured inputs) or MODEL. Ship a kill switch that is
+   the OFF arm of the gate, and make the gate FAIL when OFF and ON are byte-identical on the target fixtures
+   (an arm that cannot fail proves nothing). The legend must define the attribute in the answer that carries it:
+   `legendcoveragecheck`, `compactlegendcheck`, `corelegendcheck` and `legendrefcheck` fail otherwise. The price
+   of a new row attribute in session tokens is its bytes carried over the requests after the answer (2 to 5
+   later requests on average in the lookup classes, 33 in add-feature, L4 trace audit), not its bytes alone.
+
 **Before you ask for review.** These are the findings that most often send a change back for a second
 round. Each takes minutes to check; each miss costs a review round.
 
