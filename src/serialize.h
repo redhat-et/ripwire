@@ -9540,6 +9540,14 @@ inline WholeFileRender renderWholeFiles( const IngestResult& ing, const std::vec
     {
         return rootArg.empty() ? std::string_view( ing.files[ fileId ] ) : rw::sarif::rootRelativeUri( ing.files[ fileId ], rootPrefix );
     };
+    // SUPER-LINEAR AUDIT ROW 17 — MEASURED COLD, 2026-11-29 (lane/quad-serialize-finds). The find below is linear in fileOrder per
+    // node, so nodes x distinct files. The audit doubted this function was reachable at all ("no caller in the .h files"); it is —
+    // `--uses=renderWholeFiles` names exactly one call site, main.cpp's runDefaultMap, where the --expand serving-mode chooser prices
+    // the whole-file candidate, so this is live code and not a dead-code row. `nodes` is the resolved --expand set, and the widest one
+    // that still reaches here is 406 nodes over 249 distinct files (llvm-project, --expand=getName --pack-budget-bytes=2000000; at the
+    // default budget <bodies> is dropped and expandAutoServeScope never calls this) = 49,555 uint32 comparisons, MEASURED at 270e3
+    // instructions retired, 0.0013% of that verb. The loop right after reads each of those 249 files whole off disk, so a membership
+    // side-table could not pay for its own line here.
     std::vector<std::uint32_t> fileOrder;
     for( NodeId id : nodes )
     {
