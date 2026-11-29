@@ -1039,8 +1039,8 @@ before the code (owner rule 2026-11-29; the MR1 round and the L4 session-token m
    rendered (from the graph, the row's own text or a table already loaded), do that: it needs no `kCacheVersion`
    or `kParserVer` bump, so no old cache is refused and no large-repo canary is owed. An index-time field is
    justified only when the render-time version is measured to cost more (time or memory), and the PR says
-   which number showed it. `test/cacheidentitycheck.sh` and `qschemetripcheck` are the gates that fire when an
-   index change moves the cache identity.
+   which number showed it. `test/qschemetripcheck.sh` fires on such a bump (re-pin it); `test/cacheidentitycheck.sh` checks that
+   the new identity is disclosed.
 2. **Account the bytes to the byte, including the RANKSEQ `r=` elision.** `elideSequentialRanks`
    (`src/forrowlines.h`) drops a row's `r=` only when `r=` is the row's LAST attribute, and only if every
    `<d>`/`<t>` row carries a plain `r=`. A new attribute that is written after `r=` (or takes the last slot)

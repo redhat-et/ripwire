@@ -15,7 +15,8 @@
 #       say it plainly)
 #   (H) the three denominators are all present on every class row (page-1 bytes, ripwire tokens, session)
 #   (I) the caveats name the model, the small-repository mix and the small n
-#   (J) the pricer arithmetic: for every class, own turn + own carry equals the own cost, and the priced sum equals its terms
+#   (J) the pricer arithmetic: for every class, own turn + own carry equals the own cost, and the priced Δ in the table equals the sum of its four rendered terms (within 0.2K rounding)
+#   (K) the Result sentence follows the inputs: a copy whose where-defined calls CI is moved above 0 changes the sentence
 # Pure python over text; it never builds or runs the ripwire binary.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -45,7 +46,7 @@ else
     if [ $rc -eq 1 ]; then ok "(C) a hand-edited label fails --check (rc 1)"; else no "(C) hand-edited table gave rc=$rc, want 1"; fi
 fi
 
-# (D) labels from the CI; the fixtures rewrite where-defined's cached CI and success in a copy of the inputs
+# (D) labels from the CI; the fixtures rewrite orient's cached CI and success in a copy of the inputs
 mut(){ python3 - "$INP" "$1" "$2" "$3" "$4" "$5" <<'PY'
 import json, sys
 inp, out, lo, d, hi, succ = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6])
@@ -95,6 +96,28 @@ for n, c in j.items():
     assert abs(c['own_turn']['cached'] + c['own_carry']['cached'] - c['own']['cached']) < 2.0, n
     assert abs(c['own_turn']['flat'] + c['own_carry']['flat'] - c['own']['flat']) < 2.0, n
 PY
+
+# (J2) the rendered PRICED column equals the sum of the rendered terms
+python3 - "$OUT" <<'PY' && ok "(J2) the PRICED column equals the sum of its rendered terms on 9 classes" || no "(J2) a PRICED cell is not the sum of its terms"
+import re, sys
+n = 0
+def kv(x): return float(x.replace('K', '')) * 1000
+for ln in open(sys.argv[1], encoding='utf-8'):
+    m = re.match(r'\| (where-defined|who-calls|blast-radius|how-it-works|find-literal|dead-code|change-risk|orient|add-feature) \| ([+-]?[0-9.]+K) \| ([+-]?[0-9.]+K) \| ([+-]?[0-9.]+K) \| ([+-]?[0-9.]+K) \| ([+-]?[0-9.]+K) \| ([+-]?[0-9.]+K) \|', ln)
+    if m:
+        t, c, p, cr, _, tot = [kv(m.group(i)) for i in (2, 3, 4, 5, 6, 7)]
+        assert abs(t + c + p + cr - tot) < 250, ln
+        n += 1
+assert n == 9, n
+PY
+# (K)
+python3 - "$INP" "$TMP/k.json" <<'PY'
+import json, sys
+j = json.load(open(sys.argv[1])); j['classes']['where-defined']['net_avoided'].update(lo=0.2); json.dump(j, open(sys.argv[2], 'w'))
+PY
+python3 "$GEN" --inputs "$TMP/k.json" --out "$TMP/k.md" >/dev/null 2>&1; rc=$?
+r0=$( grep -m1 '^\*\*Result' "$OUT" ); r1=$( grep -m1 '^\*\*Result' "$TMP/k.md" 2>/dev/null )
+if [ $rc -eq 0 ] && [ -n "$r0" ] && [ -n "$r1" ] && [ "$r0" != "$r1" ]; then ok "(K) the Result sentence follows the inputs"; else no "(K) Result sentence unchanged by a changed CI (rc=$rc)"; fi
 
 [ $fail -eq 0 ] && echo "ALL PASS" || echo "FAILURES ABOVE"
 exit $fail

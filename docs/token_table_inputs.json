@@ -731,7 +731,7 @@
    "label": "PRICED",
    "affected": "every adopted session; blast-radius 26.7K, how-it-works 22.9K, orient 15.0K, change-risk 9.1K, who-calls 5.2K at the upper bound",
    "per_session_cached": "8.0K blast-radius, 6.9K how-it-works, 4.5K orient, 2.7K change-risk, 1.5K who-calls at 30 % realisation",
-   "avg_over_sessions_cached": "5.8K at 30 % realisation (19.5K upper bound)",
+   "avg_over_sessions_cached": "5.8K at 30 % realisation (19.5K upper bound); the average includes add-feature (19.5 post-answer retrieval turns per session), which is not listed in the per-session cell",
    "basis": "measured: 14 of 292 post-answer turns hold more than one tool call; priced: turns removed x measured turn cost"
   },
   {
@@ -755,12 +755,12 @@
    "label": "PRICED",
    "affected": "add-feature sessions",
    "per_session_cached": "10.6K",
-   "avg_over_sessions_cached": "1.1K",
+   "avg_over_sessions_cached": "0.7K (4 of 6 add-feature sessions called --for, over all 60 sessions)",
    "basis": "3 re-runs, coverage proxy unchanged on 2 of 3 tasks; n=3, weak"
   },
   {
    "change": "Remove error turns: default `<dir>` to `.` and print the working `--graph-query` form",
-   "label": "MEASURED",
+   "label": "MEASURED cost, PRICED saving",
    "affected": "8 error turns in 60 sessions",
    "per_session_cached": "4K to 7K per affected session (43K worst)",
    "avg_over_sessions_cached": "0.9K",
@@ -771,7 +771,7 @@
    "label": "PRICED",
    "affected": "blast-radius sessions",
    "per_session_cached": "about 7K",
-   "avg_over_sessions_cached": "0.7K",
+   "avg_over_sessions_cached": "0.5K (4 of 6 blast-radius sessions sent both calls, over all 60 sessions)",
    "basis": "bytes re-run (-18 % to -26 %) plus the measured turn cost"
   }
  ]

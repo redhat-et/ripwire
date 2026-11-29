@@ -1,6 +1,6 @@
 # ripwire documentation
 
-Twenty-six entries, each written for one reader. Start with the row that matches why you are here.
+Twenty-seven entries, each written for one reader. Start with the row that matches why you are here.
 
 | File | Who it is for | What it answers |
 | --- | --- | --- |
@@ -11,7 +11,6 @@ Twenty-six entries, each written for one reader. Start with the row that matches
 | **[`QUALITY_PANEL.md`](QUALITY_PANEL.md)** | Anyone weighing `--quality-panel`, or adding an evidence family | What each of the six independent evidence families looks at, measured on this repository's own source; how agreement is counted rather than blended; the churn caveat (churn is a file measurement inherited by the row); the `nest=` profile deep-dive; and what the panel is deliberately not calibrated to claim. |
 | **[`EVALS.md`](EVALS.md)** | Anyone checking whether the tool is oversold | Every published number with its instrument, corpus and pinning file — plus the honest counterexamples, and the claims this project deliberately does *not* publish. |
 | **[`LIMITS.md`](LIMITS.md)** | Anyone tuning what an agent can find, or adding a cap | Every compile-time cap in `src/` — value, site, and whether its file discloses a truncation when it fires. A cap is a routing decision, so this exists to stop one being set where nobody can see it. **Generated** by `limits_build.py`, gated by `test/limitstablecheck.sh`. |
-| **[`TOKEN_TABLE.md`](TOKEN_TABLE.md)** | Anyone asking whether ripwire saves session tokens | Per question class, measured on 60 paired live sessions: calls avoided, the change in session tokens with its interval and a MEASURED / unresolved label, and the priced split (ripwire's own call, the prefix, the carried answer). Generated from `token_table_inputs.json` by `token_table_build.py`; `test/tokentablecheck.sh` gates it. |
 | **[`TOKEN_TABLE.md`](TOKEN_TABLE.md)** | Anyone asking whether ripwire saves session tokens | Per question class, measured on 60 paired live sessions: calls avoided, the change in session tokens with its interval and a MEASURED / unresolved label, and the priced split (ripwire's own call, the prefix, the carried answer). Generated from `token_table_inputs.json` by `token_table_build.py`; `test/tokentablecheck.sh` gates it. |
 | **[`TUNING.md`](TUNING.md)** | Anyone about to retune a cap | What each cap actually COSTS, measured: 23 of 107 tunable caps move any real invocation at all and 84 move nothing, so most of them should be left alone. Measured by patching a scratch copy of the tree so caps read an env var — production keeps its `constexpr`. **Generated** by `bench/capsweep/capsweep.py emit`, gated by `test/capsweepcheck.sh`. |
 | **[`METHODOLOGY.md`](METHODOLOGY.md)** | Anyone building something similar | The process, as transferable method: write the gate before the code, capture-audit your own output, the sibling-completeness rule — the defect class where a fix lands on one member of a family and never on the rest — and the six principles (§9) that reconcile a complete one-shot answer with a bounded one. |

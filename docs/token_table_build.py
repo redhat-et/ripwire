@@ -12,7 +12,7 @@
 #   priced = own_turn + own_carry + prefix - net_calls_avoided * c_A
 #     own_turn    the request that issues each ripwire call (context re-read + output), measured per session
 #     own_carry   the answer's own tokens, bytes / 2.36, carried over every later request: tokens x (1.25 + 0.1 x R)
-#     prefix      the skills + wrap block in the first request, carried the same way (+3.6K tokens per session)
+#     prefix      the skills + wrap block in the first request, carried the same way (about +3.6K tokens in the first request)
 #     c_A         the no-ripwire arm's mean cost per request (its session tokens / its requests)
 #   Extra turns are inside own_turn: a ripwire call is one more request. The residual (measured - priced) is shown
 #   per class and is NOT hidden: it is what the four terms do not explain at this n.
@@ -121,10 +121,22 @@ def render(inp):
     w.append('**What this is.** %d paired sessions (%d sessions) with and without ripwire, on %s, measured on %s. Per class the table gives the '
              'calls ripwire avoided, the change in session tokens, and a label that says how far the number can be trusted.\n'
              % (m['pairs'], m['sessions'], m['model'], m['l4_date']))
-    w.append('**Result.** Calls fall in 8 of 9 classes, but session tokens do not follow in the same classes. In 7 of 9 classes the mean session '
-             'costs more tokens with ripwire than without; the intervals are wide, and only where-defined is resolved: it costs. On the flat '
-             '(no-cache-discount) profile only blast-radius resolves as a saving, the class where the no-ripwire arm spends the most calls. '
-             'No class resolves as "pays" on the cached profile.\n')
+    n_calls_res = [x for x in rows if cl[x]['net_avoided']['lo'] > 0]
+    n_calls_pt = [x for x in rows if cl[x]['net_avoided']['mean'] > 0]
+    up = [x for x in rows if cl[x]['tok_cached']['d'] > 0]
+    res_up = [x for x in rows if cl[x]['tok_cached']['lo'] > 0]
+    res_dn = [x for x in rows if cl[x]['tok_cached']['hi'] < 0]
+    flat_dn = [x for x in rows if cl[x]['tok_flat']['hi'] < 0]
+    most = max(rows, key=lambda x: cl[x]['net_avoided']['mean'])
+    w.append('**Result.** Net calls avoided: the CI excludes 0 in %d of %d classes (%s); the point estimate is above 0 in %d of %d. '
+             'Session tokens do not follow: the cached-profile Δ point estimate is above 0 (more tokens with ripwire) in %d of %d classes, '
+             'and its CI excludes 0 in %s (%s). On the cached profile %s. On the flat (no-cache-discount) profile %s.\n'
+             % (len(n_calls_res), len(rows), ', '.join(n_calls_res), len(n_calls_pt), len(rows), len(up), len(rows),
+                ('%d class%s' % (len(res_up), '' if len(res_up) == 1 else 'es')) if res_up else 'no class',
+                ', '.join(res_up) + ': it costs' if res_up else 'none',
+                'no class resolves as a saving' if not res_dn else '%d resolve as a saving: %s' % (len(res_dn), ', '.join(res_dn)),
+                'no class resolves as a saving' if not flat_dn else '%d resolves as a saving: %s%s' % (len(flat_dn), ', '.join(flat_dn),
+                    ' (also the class with the most calls avoided, %+.1f)' % cl[most]['net_avoided']['mean'] if flat_dn == [most] else '')))
 
     w.append('## 1. Measured, per class\n')
     w.append('Δ = with ripwire minus without, per session, cached-equivalent tokens (profile: %s). Intervals are 95 %% bootstrap CIs over the pairs. '
@@ -145,7 +157,7 @@ def render(inp):
             k(f['d']), interval(f['lo'], f['hi'], lambda v: k(v)),
             pct(dn['page1']), pct(dn['ripwire']), pct(dn['session']), token_verdict(c)))
     w.append('')
-    w.append('The three percentages are the same Δ over three denominators: the first answer\'s page-1 size (bytes / %.2f, as tokens), '
+    w.append('The three percentages are the same Δ over three denominators: the first answer\'s page-1 size (characters / %.2f, as tokens, averaged over the sessions that called ripwire, while Δ is over all pairs: adoption is below 1 in where-defined, find-literal, dead-code and add-feature), '
              'ripwire\'s own tokens in that session (its calls: turn + carried answer), and the no-ripwire session. '
              'A percentage inherits the label of its Δ: where the CI spans 0 the percentage is not established either.\n' % beta)
     w.append('where-defined **costs**: +%s per session on the cached profile (%s of the session, CI %s), with %+.1f calls avoided (unresolved). '
@@ -168,8 +180,8 @@ def render(inp):
             x, k(p['own_turn'], False), k(p['own_carry'], False), k(p['prefix'], False), k(p['credit']), k(p['c_a'], False),
             k(p['total']), k(c['tok_cached']['d']), k(c['tok_cached']['d'] - p['total']), c['req']['d']))
     w.append('')
-    w.append('Reading: the avoided calls are credited at the no-ripwire arm\'s average turn, so a class pays only when it avoids many calls '
-             '(blast-radius, orient). The prefix alone is %s to %s per session in these classes (%d tokens added to the first request, carried '
+    w.append('Reading: the avoided calls are credited at the no-ripwire arm\'s average turn, so the priced Δ is most negative where many calls are avoided '
+             '(blast-radius, orient). The prefix alone is %s to %s per session in these classes (%d tokens added to the first request in the median pair, class means 3170 to 3648, carried '
              'over every later one); the 16 skill descriptions and the wrap block are the whole of it. The residuals reach %s, so the equation '
              'orders the classes but does not predict one class\'s number: use section 1 for a measured figure.\n'
              % (k(min(priced(cl[x])['prefix'] for x in rows), False), k(max(priced(cl[x])['prefix'] for x in rows), False), m['prefix_session_tokens'],
@@ -188,15 +200,16 @@ def render(inp):
     w.append('- **One model.** Every session ran %s. Another model may call tools differently.' % m['model'])
     small = sum(cl[x]['strata'].get('small', 0) for x in rows)
     allp = sum(cl[x]['n'] for x in rows)
-    w.append('- **Mostly small repositories.** %d of %d pairs are small repositories; large repositories have 1 to 3 pairs in a class. The blast-radius and '
-             'orient gains are not shown to transfer to where-defined, and none is shown for repositories of llvm size.' % (small, allp))
+    w.append('- **Mostly small repositories.** %d of %d pairs are small repositories; the %d large-repository pairs are in %s, and the other classes are small-repository only. '
+             'The blast-radius and orient gains are not shown to transfer to where-defined, and none is shown for repositories of llvm size.'
+             % (small, allp, allp - small, ', '.join('%s %d' % (x, cl[x]['strata']['large']) for x in rows if cl[x]['strata'].get('large'))))
     w.append('- **Small n.** %d to %d pairs per class. A class whose interval spans 0 is "unresolved at n": more pairs would be needed to say which way it goes '
-             '(L4 estimates the pairs needed to resolve a class on the cached profile at 28 to 146, so a rerun at this n cannot settle where-defined, find-literal or dead-code).'
+             '(L4 estimates 28 to 146 pairs would be needed to resolve each of the eight classes that are unresolved on the cached profile; where-defined is resolved at n=9; more pairs alone are not expected to make where-defined, find-literal or dead-code pay).'
              % (min(cl[x]['n'] for x in rows), max(cl[x]['n'] for x in rows)))
     w.append('- **Success is not graded as a saving.** Success (any gold item, all gold items, wrong answers) is not lower in any class beyond noise, '
              'but the base rate of wrong answers is high in dead-code, change-risk and how-it-works on both arms: ripwire did not fix accuracy there.')
-    w.append('- **Calls avoided are NET** (retrieval plus work calls, no-ripwire arm minus ripwire arm). Gross retrieval avoided is an upper bound on it. '
-             'This replaces the 2026-11-27 draft, which assumed 3.28 calls avoided for every class; that assumption is retired.')
+    w.append('- **Calls avoided are NET** (retrieval plus work calls, no-ripwire arm minus ripwire arm). Gross retrieval avoided differs from it by up to 1.3 calls '
+             'in either direction. This replaces the 2026-11-27 draft, which assumed 3.28 calls avoided per class (2.27 for single-file dead-code); that assumption is retired.')
     w.append('- **The profiles.** Cached = %s. Flat = no cache discount; real serving sits between them.' % m['profile'])
     w.append('- **Source.** %s. The prefix is measured as %d tokens added to the first request (%s cached / %s flat per session).'
              % (m['source'], m['prefix_session_tokens'], k(m['prefix_session_cached'], False), k(m['prefix_session_flat'], False)))
