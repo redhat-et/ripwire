@@ -576,6 +576,20 @@ inline bool memberEligible( const IngestResult& ing, const Symbol& s ) noexcept
     return true;
 }
 
+// A definition a family's member can BE: a class, a struct or an interface. A function whose name ends in the head word is a verb
+// phrase, not a sibling, so no rule reads one as a member.
+inline bool classKind( const Symbol& s ) noexcept
+{
+    return s.kind == SymKind::Class || s.kind == SymKind::Struct || s.kind == SymKind::Interface;
+}
+
+// The order every (string key, definition) table of class-kind symbols is kept in: the string by the portable compare, then the
+// id, so one key is a contiguous run and the order never depends on the platform's char signedness (affixCandidates, classDefsByName).
+inline bool keyedDefLess( const std::pair<std::string_view, NodeId>& a, const std::pair<std::string_view, NodeId>& b ) noexcept
+{
+    return sortutil::svLess( a.first, b.first ) || ( a.first == b.first && a.second < b.second );
+}
+
 // Typical first: nearest the family's median size, then name, then place (a total order).
 inline void orderTypical( const IngestResult& ing, std::vector<ExemplarMember>& ms )
 {
@@ -1082,14 +1096,12 @@ inline std::vector<std::pair<std::string_view, NodeId>> classDefsByName( const I
     std::vector<std::pair<std::string_view, NodeId>> byName;
     for( const Symbol& s : ing.symbols )
     {
-        const bool kind = s.kind == SymKind::Class || s.kind == SymKind::Struct || s.kind == SymKind::Interface;
-        if( kind && memberEligible( ing, s ) )
+        if( classKind( s ) && memberEligible( ing, s ) )
         {
             byName.emplace_back( s.name, s.id );
         }
     }
-    std::ranges::sort( byName, []( const auto& a, const auto& b )
-                       { return sortutil::svLess( a.first, b.first ) || ( a.first == b.first && a.second < b.second ); } );
+    std::ranges::sort( byName, keyedDefLess );
     return byName;
 }
 
@@ -1294,18 +1306,17 @@ inline std::vector<std::pair<std::string_view, NodeId>> affixCandidates( const I
     std::vector<std::pair<std::string_view, NodeId>> byDir;
     for( const Symbol& s : ing.symbols )
     {
-        const bool kind = s.kind == SymKind::Class || s.kind == SymKind::Struct || s.kind == SymKind::Interface;
-        if( kind && memberEligible( ing, s ) )
+        if( !classKind( s ) || !memberEligible( ing, s ) )
         {
-            const std::vector<std::string> kw = keyWords( s.name );
-            if( kw.size() >= 2 && kw.back() == t.head )
-            {
-                byDir.emplace_back( includerDir( rootRelPath( ing, s.fileId ) ), s.id );
-            }
+            continue;
+        }
+        const std::vector<std::string> kw = keyWords( s.name );
+        if( kw.size() >= 2 && kw.back() == t.head )
+        {
+            byDir.emplace_back( includerDir( rootRelPath( ing, s.fileId ) ), s.id );
         }
     }
-    std::ranges::sort( byDir, []( const auto& a, const auto& b )
-                       { return sortutil::svLess( a.first, b.first ) || ( a.first == b.first && a.second < b.second ); } );
+    std::ranges::sort( byDir, keyedDefLess );
     return byDir;
 }
 
