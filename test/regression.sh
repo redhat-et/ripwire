@@ -600,6 +600,7 @@ for _g in \
     forkeybodycheck \
     forlenscheck \
     forliteralcheck \
+    formacrodefinescheck \
     formanifestcheck \
     formatgatecheck \
     formaxtokenscheck \
