@@ -70,6 +70,7 @@
 #include <limits>       // std::numeric_limits<std::size_t>::max() — "no count cap" sentinel (evictOldCacheFamily)
 #include <thread>       // QD-SPAWN-DIET: the early HEAD archive's worker (infra/rootworker.h)
 #include <mutex>        // Phase-M: serialize concurrent ingest() (prefetch worker vs request thread)
+#include <bit>          // std::bit_width — a lower_bound's probe count, the unit row 3's cost counter charges per site
 #include <optional>     // L2 — computeStaleAcks' per-kind dispatch: nullopt = "not stale"
 #include <sstream>
 #include <string>
@@ -1297,27 +1298,92 @@ struct ConstructCounts
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefault; // the failure-default subset of `mask` (→ failureDefaultBySym): it names the row's facet
 };
 
+// ── THE PER-FILE DEF-SPAN INDEX (row 3 of the super-linear audit, 2026-11-28) ─────────────────────────
+// The innermost def whose span holds a byte offset, asked once per FINDING by three callers: the error-mask
+// and placeholder tallies (constructCountsBySym) and every defect site (defectSitesOf). The original walked
+// EVERY def of the file for ONE point, so the cost was (findings in a file) x (defs of that file) — the
+// audit's 50K-def file with 10K hits paid ~5e8 span tests for 10K answers, and a generated file is exactly
+// where both counts are large at once.
+//
+// This is the same question asked of the file's defs ONCE: ascending by sigStartByte, each carrying the
+// running maximum endByte of every def at or before it. A query binary-searches to the last def that starts
+// at or before the point and walks BACKWARDS, stopping the moment that running maximum cannot reach the
+// point — no earlier def can hold it either. Disjoint siblings stop after one step; a nest costs as many
+// steps as it is deep.
+//
+// EXACTLY the old answer, tie-break included. The old loop ran its bucket in ASCENDING ID order and kept a
+// strictly smaller span, so among defs of equal span the LOWEST id won. This walk meets ids in another
+// order, so it compares (span, id) as a pair and reproduces that winner rather than inheriting it from the
+// iteration order.
+//
+// FLOOR, stated: the stop rule PRUNES, it does not bound. A file whose defs all start at byte 0 is walked
+// end to end exactly as before — this buys the shape real source has (disjoint or properly nested), not a
+// worst-case guarantee.
+struct DefSpanAt
+{
+    std::uint32_t start  = 0;         // the def's sigStartByte
+    std::uint32_t end    = 0;         // its endByte (exclusive, as the old comparison read it)
+    std::uint32_t maxEnd = 0;         // the greatest endByte of any def of this file at or before this one
+    NodeId        id     = kNoNode;   // the def itself
+};
+
+using DefSpansByFile = std::vector<std::vector<DefSpanAt>>;
+
+// The index over one SymbolsByFile bucket set. Built from the caller's OWN byFile, because the three callers
+// select different defs (constructCountsBySym takes every body-carrying symbol, defectSitesOf excludes
+// ModuleScope) and an index built from the wrong filter would answer a different question.
+inline DefSpansByFile defSpansByFile( const IngestResult& ing, const SymbolsByFile& byFile )
+{
+    DefSpansByFile out( byFile.size() );
+    for( std::size_t f = 0; f < byFile.size(); ++f )
+    {
+        std::vector<DefSpanAt>& spans = out[f];
+        spans.reserve( byFile[f].size() );
+        for( NodeId i : byFile[f] )
+        {
+            const Symbol& s = ing.symbols[i];
+            spans.push_back( { s.sigStartByte, s.endByte, 0, i } );
+        }
+        std::ranges::sort( spans, []( const DefSpanAt& a, const DefSpanAt& b ) { return a.start != b.start ? a.start < b.start : a.id < b.id; } );
+        std::uint32_t running = 0;
+        for( DefSpanAt& d : spans )
+        {
+            running  = std::max( running, d.end );
+            d.maxEnd = running;
+        }
+    }
+    return out;
+}
+
 // The innermost def whose span holds `startByte` in file `fileId`, or kNoNode. Smallest enclosing def wins
 // (a nested lambda/method inside a method), so a count lands on the innermost owning symbol.
-inline NodeId enclosingDefOf( const IngestResult& ing, const SymbolsByFile& byFile, std::uint32_t fileId, std::uint32_t startByte )
+inline NodeId enclosingDefOf( const DefSpansByFile& spansByFile, std::uint32_t fileId, std::uint32_t startByte )
 {
-    if( fileId >= byFile.size() )
+    if( fileId >= spansByFile.size() )
     {
         return kNoNode;
     }
-    NodeId        owner   = kNoNode;
-    std::uint32_t bestLen = UINT32_MAX;
-    qualityScanCounters().defectOwnerDefs += byFile[ fileId ].size();   // row 3's instrument: def spans tested for this one point
-    for( NodeId i : byFile[ fileId ] )
+    const std::vector<DefSpanAt>& spans = spansByFile[ fileId ];
+    NodeId                        owner   = kNoNode;
+    std::uint32_t                 bestLen = UINT32_MAX;
+    std::size_t                   k       = std::size_t( std::ranges::upper_bound( spans, startByte, {}, &DefSpanAt::start ) - spans.begin() );
+    while( k > 0 )
     {
-        const Symbol& s = ing.symbols[i];
-        if( startByte >= s.sigStartByte && startByte < s.endByte && s.endByte - s.sigStartByte < bestLen )
+        --k;
+        const DefSpanAt& d = spans[k];
+        ++qualityScanCounters().defectOwnerDefs;   // row 3's instrument: one def span tested for this one point
+        if( d.maxEnd <= startByte )
         {
-            bestLen = s.endByte - s.sigStartByte;
-            owner   = i;
+            break;   // no def of this file at or before `d` reaches the point, so none of them holds it
+        }
+        const std::uint32_t len = d.end - d.start;
+        if( startByte < d.end && ( len < bestLen || ( len == bestLen && d.id < owner ) ) )
+        {
+            bestLen = len;
+            owner   = d.id;
         }
     }
-    ENSURES( owner == kNoNode || owner < ing.symbols.size(), "an owner is a def id taken from byFile, which indexes ing.symbols" );
+    ENSURES( owner == kNoNode || bestLen != UINT32_MAX, "an owner and its span length are set together, from a def of this file's own bucket" );
     return owner;
 }
 
@@ -1348,6 +1414,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     // per-file symbol id list (only real-body defs can enclose a masking block). `symbols[i].id == i`, so
     // the shared bucket-and-sort's `s.id` is the same value the hand-written loop pushed as `i`.
     const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte; } );
+    const DefSpansByFile spans = defSpansByFile( ing, byFile );   // row 3: the file's defs once, not once per hit
     // RIPWIRE_TEST_FAILURE_DEFAULT_SITES=1: list each failure-default hit an owning symbol holds on stderr, the whole-tree
     // sweep the facet's precision read is drawn from. Test-only; no output and no cost on any normal run.
     const bool listSites = std::getenv( "RIPWIRE_TEST_FAILURE_DEFAULT_SITES" ) != nullptr;
@@ -1356,7 +1423,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     const auto keyOf = [ & ]( NodeId owner ) { return pathQualifiedKey( relForHash( ing.files[ing.symbols[owner].fileId], root ), ing.symbols[owner] ); };
     for( const ErrorMaskHit& h : hits.mask )
     {
-        const NodeId owner = enclosingDefOf( ing, byFile, h.fileId, h.startByte );
+        const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
         if( owner == kNoNode )
         {
             continue;
@@ -1369,7 +1436,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     }
     for( const ErrorMaskHit& h : hits.placeholder )
     {
-        const NodeId owner = enclosingDefOf( ing, byFile, h.fileId, h.startByte );
+        const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
         if( owner != kNoNode )
         {
             ++counts.placeholder[ keyOf( owner ) ];
@@ -7292,6 +7359,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
 {
     std::vector<DefectSiteAt> out;
     const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
+    const DefSpansByFile           spans      = defSpansByFile( ing, byFile );   // row 3: the file's defs once, not once per site
     const std::vector<std::string> ownMacros  = macroOverride == nullptr ? cFamilyMacroNames( ing ) : std::vector<std::string>{};
     const std::vector<std::string>& treeMacros = macroOverride == nullptr ? ownMacros : *macroOverride;
     const DefectTreeTables          tables     = cFamilyDefectTables( ing, root, fileInBaseline );
@@ -7367,13 +7435,37 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
         {
             std::erase_if( sites, []( const defectshape::Site& st ) { return st.facet == defectshape::Facet::UnhandledArm; } );
         }
+        // ROW 3's OTHER HALF — the line number of each site WITHOUT re-counting newlines from the top of the
+        // file. The old form was `std::count( src.begin(), src.begin() + st.startByte, '\n' )` per site, so a
+        // file paid (sites) x (mean offset) BYTE READS for its line numbers: the audit's 2 MB file with 10K
+        // sites read ~2e10 bytes to answer 10K questions, and this side runs on every --quality-delta while
+        // the baseline side is cached. One pass over the file collects its newline offsets, and each site
+        // binary-searches them. The answer is the same number by definition: the count of newline offsets
+        // STRICTLY BELOW the site's offset is what lower_bound's distance is, and what std::count counted.
+        // `sites` is a CONCATENATION (a drift or unhandled-arm pass appends to a scanner's list), so it is
+        // NOT monotonic in startByte — the table is what makes that safe, where a running counter over one
+        // forward pass would silently mis-number every appended site.
+        //
+        // THE COUNTER'S UNIT (test/qualityrescanlinearcheck.sh reads it) is "positions examined to answer a
+        // line-number question", on both sides of the fix: it was the BYTES one std::count walked per site,
+        // and it is now the file's bytes walked ONCE to build the table plus each site's binary-search
+        // probes. Same unit, so the gate's 4x-input / 8x-work rule compares like with like.
+        std::vector<std::uint32_t> newlineAt;
+        if( !sites.empty() )
+        {
+            for( std::size_t b = src.find( '\n' ); b != std::string_view::npos; b = src.find( '\n', b + 1 ) )
+            {
+                newlineAt.push_back( static_cast<std::uint32_t>( b ) );
+            }
+            qualityScanCounters().defectLineBytes += src.size();   // the one pass that replaces every per-site rescan
+        }
         for( const defectshape::Site& st : sites )
         {
             ASSUME( st.startByte < src.size(), "a scanner reports a site at a byte of the file it scanned" );
-            const NodeId        owner  = enclosingDefOf( ing, byFile, f, st.startByte );
+            const NodeId        owner  = enclosingDefOf( spans, f, st.startByte );
             const std::uint64_t anchor = owner == kNoNode ? fileAnchor : qualityKey( ing, owner, root );
-            qualityScanCounters().defectLineBytes += st.startByte;   // row 3's instrument: bytes this one site's line count rescans
-            const std::uint32_t line   = static_cast<std::uint32_t>( 1 + std::count( src.begin(), src.begin() + st.startByte, '\n' ) );
+            qualityScanCounters().defectLineBytes += std::bit_width( newlineAt.size() );   // this site's binary-search probes
+            const std::uint32_t line   = static_cast<std::uint32_t>( 1 + ( std::ranges::lower_bound( newlineAt, st.startByte ) - newlineAt.begin() ) );
             out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) } );
         }
     }
