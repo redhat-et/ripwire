@@ -61,8 +61,24 @@ inline void editCheckBlankComments( std::string& text )
     }
 }
 
+// The '}' closing the braced block that opens at `open`, npos when it never closes.
+inline std::size_t editCheckBracedEnd( std::string_view text, std::size_t open ) noexcept
+{
+    int depth = 0;
+    for( std::size_t k = open; k < text.size(); ++k )
+    {
+        depth += ( text[k] == '{' ) ? 1 : ( text[k] == '}' ) ? -1 : 0;
+        if( depth == 0 )
+        {
+            return k;
+        }
+    }
+    return std::string_view::npos;
+}
+
 // Past a generic parameter list opening at `i` (Rust `<…>`, Go `[…]`), at the next non-blank byte; `i` itself when none opens
-// there, npos when it never closes. A `->` inside Rust generics (`F: Fn() -> T`) closes nothing.
+// there, npos when it never closes. A `->` inside Rust generics (`F: Fn() -> T`) closes nothing, and neither does a comparison
+// inside a Rust const-expression argument (`T: Trait<{ 2 > 1 }>`): a braced block is skipped whole (CodeRabbit #856).
 inline std::size_t editCheckSkipGenerics( std::string_view text, std::size_t i ) noexcept
 {
     if( i == std::string_view::npos || ( text[i] != '<' && text[i] != '[' ) )
@@ -73,6 +89,16 @@ inline std::size_t editCheckSkipGenerics( std::string_view text, std::size_t i )
     int        depth = 0;
     for( ; i < text.size(); ++i )
     {
+        if( close == '>' && text[i] == '{' )
+        {
+            const std::size_t end = editCheckBracedEnd( text, i );
+            if( end == std::string_view::npos )
+            {
+                return std::string_view::npos;
+            }
+            i = end;   // the block's '}': nothing inside it nests an angle
+            continue;
+        }
         const bool arrow = close == '>' && i > 0 && text[ i - 1 ] == '-';
         depth += ( text[i] == open ) ? 1 : ( text[i] == close && !arrow ) ? -1 : 0;
         if( depth == 0 )

@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <deque>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -268,7 +269,7 @@ inline std::vector<std::size_t> editCheckDeclFoldTargets( const IngestResult& in
 // definition's own declarations left at the old parameter list — one symbol, answered at the definition, and the answer
 // names the declaration (editCheckStaleDecls, decl_pair=). Two definition groups, or a declaration that pairs with none,
 // keep every group: distinct contracts, still refused.
-inline void editCheckFoldStaleDeclGroups( const IngestResult& ing, EditCheckGroupKeys& gk )
+inline void editCheckFoldStaleDeclGroups( const IngestResult& ing, EditCheckGroupKeys& gk, const EditCheckStaleProof& moved )
 {
     std::size_t defGroup = gk.keys.size();
     for( std::size_t groupIndex = 0; groupIndex < gk.keys.size(); ++groupIndex )
@@ -293,7 +294,7 @@ inline void editCheckFoldStaleDeclGroups( const IngestResult& ing, EditCheckGrou
         for( NodeId decl : gk.members[ groupIndex ] )
         {
             const bool paired = groupIndex == defGroup
-                             || std::any_of( defs.begin(), defs.end(), [ & ]( NodeId def ) { return editCheckStalePair( ing, sources, decl, def ); } );
+                             || std::any_of( defs.begin(), defs.end(), [ & ]( NodeId def ) { return editCheckStalePair( ing, sources, decl, def, moved ); } );
             if( !paired )
             {
                 return;
@@ -308,19 +309,32 @@ inline void editCheckFoldStaleDeclGroups( const IngestResult& ing, EditCheckGrou
 
 // The declarations that stale-pair with a member of the overload set (the bare-name fold above, and the qualified spelling
 // alike): what decl_pair= / decl_params= name. Ascending node id; empty for every symbol whose declarations match it.
-inline std::vector<NodeId> editCheckStaleDecls( const IngestResult& ing, std::span<const NodeId> overloadNodes )
+// CodeRabbit #856: the preview's spans index the spliced bytes, so its signatures are read from them (`spliced`, empty on the
+// post-hoc verb); and a declaration that DECLARES a member of the set under the identity rule (a header declaring the whole
+// overload set `scale( int )` / `scale( int, int )`) is that member's own, never another member's stale one.
+inline std::vector<NodeId> editCheckStaleDecls( const IngestResult& ing, std::span<const NodeId> overloadNodes, const EditCheckSpliced& spliced,
+                                                const EditCheckStaleProof& moved )
 {
     std::vector<NodeId> stale;
     if( overloadNodes.empty() || !langCompatible( ing.symbols[ overloadNodes[0] ].lang, Lang::C ) )
     {
         return stale;
     }
-    EditCheckSources sources( ing, EditCheckSpliced{} );
-    const std::string_view name = ing.symbols[ overloadNodes[0] ].name;
+    EditCheckSources       sources( ing, spliced );
+    const std::string_view name     = ing.symbols[ overloadNodes[0] ].name;
+    const auto             declares = [ & ]( NodeId cand )
+    {
+        return std::any_of( overloadNodes.begin(), overloadNodes.end(), [ & ]( NodeId def )
+        {
+            return editCheckTieCandidate( ing.symbols[ cand ], ing.symbols[ def ] )
+                && editCheckTieDeclaration( ing, sources, cand, def, editCheckSignatureOf( sources, ing.symbols[ def ] ) ).tie == EditCheckTie::Declares;
+        } );
+    };
     for( NodeId cand = 0; cand < ing.symbols.size(); ++cand )
     {
         if( ing.symbols[ cand ].name == name
-            && std::any_of( overloadNodes.begin(), overloadNodes.end(), [ & ]( NodeId def ) { return editCheckStalePair( ing, sources, cand, def ); } ) )
+            && std::any_of( overloadNodes.begin(), overloadNodes.end(), [ & ]( NodeId def ) { return editCheckStalePair( ing, sources, cand, def, moved ); } )
+            && !declares( cand ) )
         {
             stale.push_back( cand );
         }
@@ -328,7 +342,7 @@ inline std::vector<NodeId> editCheckStaleDecls( const IngestResult& ing, std::sp
     return stale;
 }
 
-inline void editCheckFoldDeclGroups( const IngestResult& ing, EditCheckGroupKeys& gk )
+inline void editCheckFoldDeclGroups( const IngestResult& ing, EditCheckGroupKeys& gk, const EditCheckStaleProof& moved )
 {
     const std::size_t groupCount = gk.keys.size();
     if( groupCount < 2 )
@@ -348,10 +362,11 @@ inline void editCheckFoldDeclGroups( const IngestResult& ing, EditCheckGroupKeys
     }
     ENSURES( !kept.keys.empty() );   // a folded group always names a kept one as its target
     gk = std::move( kept );
-    editCheckFoldStaleDeclGroups( ing, gk );
+    editCheckFoldStaleDeclGroups( ing, gk, moved );
 }
 
-inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, bool foldDecls )
+inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, bool foldDecls,
+                                              const EditCheckStaleProof& moved )
 {
     EditCheckGroupKeys gk;
     for( NodeId m : matches )
@@ -373,7 +388,7 @@ inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Gra
     }
     if( foldDecls )
     {
-        editCheckFoldDeclGroups( ing, gk );
+        editCheckFoldDeclGroups( ing, gk, moved );
     }
     return gk;
 }
@@ -390,7 +405,8 @@ inline EditCheckGroupKeys editCheckGroupKeys( const IngestResult& ing, const Gra
 // definitions — `unique` stays false and the refusal SAYS so beside that spelling, never offering it as the example.
 constexpr std::size_t kEditCheckSpellingsShown = 6;
 
-inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g, EditCheckGroup& group, const std::string& canon, bool foldDecls )
+inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g, EditCheckGroup& group, const std::string& canon, bool foldDecls,
+                                        const EditCheckStaleProof& moved )
 {
     const Symbol&            s = ing.symbols[ group.focusNode ];
     std::vector<std::string> tries{ group.spelling };
@@ -402,7 +418,7 @@ inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g,
     for( const std::string& spelling : tries )
     {
         const std::vector<NodeId> again = resolveAllByNameQualified( ing, spelling );
-        const EditCheckGroupKeys  gk    = editCheckGroupKeys( ing, g, again, foldDecls );
+        const EditCheckGroupKeys  gk    = editCheckGroupKeys( ing, g, again, foldDecls, moved );
         if( gk.keys.size() == 1 && std::find( gk.members[ 0 ].begin(), gk.members[ 0 ].end(), group.focusNode ) != gk.members[ 0 ].end() )
         {
             group.spelling = spelling;
@@ -414,9 +430,11 @@ inline void editCheckRoundTripSpelling( const IngestResult& ing, const Graph& g,
 
 // `foldDecls` is the post-hoc verb's identity rule (editCheckFoldDeclGroups); the pre-apply preview and the other
 // readers of these groups (the write verbs, --slice) keep one group per (file, scope), so their answers are unchanged.
-inline std::vector<EditCheckGroup> editCheckGroups( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, bool foldDecls = false )
+// `moved` is the C++ stale pair's git proof (editCheckStaleProofFor); without it a C++ declaration never stale-pairs.
+inline std::vector<EditCheckGroup> editCheckGroups( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, bool foldDecls = false,
+                                                    const EditCheckStaleProof& moved = {} )
 {
-    const EditCheckGroupKeys    gk = editCheckGroupKeys( ing, g, matches, foldDecls );
+    const EditCheckGroupKeys    gk = editCheckGroupKeys( ing, g, matches, foldDecls, moved );
     const bool                  anyDefinition = !std::all_of( gk.members.begin(), gk.members.end(),
                                                               [ & ]( const std::vector<NodeId>& members ) { return editCheckDeclOnlyGroup( ing, members ); } );
     std::vector<EditCheckGroup> groups;
@@ -450,7 +468,7 @@ inline std::vector<EditCheckGroup> editCheckGroups( const IngestResult& ing, con
     {
         if( !groups[ groupIndex ].declOnly )
         {
-            editCheckRoundTripSpelling( ing, g, groups[ groupIndex ], gk.keys[ groupIndex ].second, foldDecls );
+            editCheckRoundTripSpelling( ing, g, groups[ groupIndex ], gk.keys[ groupIndex ].second, foldDecls, moved );
             ++offered;
         }
     }
@@ -563,6 +581,34 @@ inline std::string editCheckAmbiguousMessage( std::string_view spec, std::span<c
 // would give the same answer today — canonicalId degrades exactly when the scope is empty, so (fileId,
 // canonId) equality and (path, scope, name) equality coincide — but that is a claim about a function in
 // another header, i.e. the same kind of seam rule the publicness fold inside deliberately refuses to rest on.
+// THE C++ STALE PAIR'S PROOF (editcheckdecl.h editCheckStalePair, CodeRabbit #856): the definition moved off the declaration's
+// list since HEAD — HEAD's parameter count under the definition's own baseline key (the MAX over that site's overloads, the same
+// key and fold editCheckContractVsHead reads) is the declaration's, and the tree's definition no longer has it. The HEAD
+// snapshot is read once, on the first C++ pair that asks (the same qsnap cache editCheckContractVsHead hits); no git HEAD
+// proves nothing.
+inline EditCheckStaleProof editCheckStaleProofFor( std::string root, std::size_t maxFileBytes, std::vector<std::string> excludes )
+{
+    struct Head
+    {
+        bool              read = false;
+        bool              ok   = false;
+        quality::Snapshot snap;
+    };
+    auto head = std::make_shared<Head>();
+    return [ root = std::move( root ), maxFileBytes, excludes = std::move( excludes ), head ]( const IngestResult& ing, NodeId def, std::uint16_t declParams )
+    {
+        if( !head->read )
+        {
+            auto [ snap, ok ] = quality::computeHeadSnapshot( root, nullptr, maxFileBytes, excludes );
+            head->snap = std::move( snap );
+            head->ok   = ok;
+            head->read = true;
+        }
+        const auto at = head->ok ? head->snap.paramsBySym.find( quality::qualityKey( ing, def, root ) ) : head->snap.paramsBySym.end();
+        return at != head->snap.paramsBySym.end() && at->second == declParams && ing.symbols[ def ].params != declParams;
+    };
+}
+
 inline EditCheckContract editCheckContractVsHead( const IngestResult& ing, const Graph& g, const std::string& root,
                                                   std::size_t maxFileBytes, const std::vector<std::string>& excludes,
                                                   NodeId focus, std::span<const NodeId> overloadNodes )
@@ -861,6 +907,7 @@ struct EditCheckCalleeTest : CallSiteCalleeTest
     EditCheckDeclDefaults       declDefaults;   // per overload: the fewest arguments a matching C/C++ declaration admits
     std::vector<EditCheckArity> arity;          // per overload: the argument counts a call may pass (editCheckArities)
     EditCheckSpliced            spliced{};      // the preview's in-memory file, so a call site there is re-read from its bytes
+    std::size_t                 callsUnread = 0;   // calls the count alone would flag whose list could not be re-read: withheld (calls_unread=)
 
     EditCheckCalleeTest( const IngestResult& input, const Symbol& focusSymbol, std::span<const NodeId> overloads, std::span<const ProvenSite> provenSites )
         : CallSiteCalleeTest( input, focusSymbol, overloads, provenSites ), declDefaults( editCheckDeclDefaults( input, overloads, {} ) ),
@@ -893,18 +940,33 @@ inline std::vector<char> editCheckIncompatibleFlags( const IngestResult& ing, st
     // each overload's accepted RANGE (editCheckArities): a call is proven incompatible only when no range admits it
     ASSUME( callee.arity.size() == overloadNodes.size() );
     // a call whose written list may expand past its count (a Go multi-value call argument, a C/C++ macro argument:
-    // editcheckarity.h editCheckCallMayExpand) is not counted when some overload would take more arguments than it passes
+    // editcheckarity.h editCheckCallShape) is not counted when some overload would take more arguments than it passes, nor a
+    // C/C++ macro argument, which may also expand to NOTHING, when some overload would take fewer. A call that question has to
+    // re-read and cannot (CodeRabbit #856) withholds its flag and is counted: calls_unread=, never a silent flag or a silent drop.
     EditCheckSources sources( ing, callee.spliced );
     const auto provenIncompatible = [ & ]( const Reference& r ) -> bool
     {
-        const bool methodForm = r.memberCall && r.qualifier.empty();
+        const bool             methodForm = r.memberCall && r.qualifier.empty();
+        const std::string_view written    = editCheckWrittenReceiver( r );
         if( std::any_of( callee.arity.begin(), callee.arity.end(),
-                         [ & ]( const EditCheckArity& a ) { return editCheckArityRangeAccepts( a, r.argCount, methodForm ); } ) )
+                         [ & ]( const EditCheckArity& a ) { return editCheckArityRangeAccepts( a, r.argCount, methodForm, written ); } ) )
         {
             return false;
         }
         const bool roomAbove = std::any_of( callee.arity.begin(), callee.arity.end(), [ & ]( const EditCheckArity& a ) { return a.max > r.argCount; } );
-        return !( roomAbove && editCheckCallMayExpand( sources, r ) );
+        const bool roomBelow = editCheckCallMayContract( r.lang )
+                            && std::any_of( callee.arity.begin(), callee.arity.end(), [ & ]( const EditCheckArity& a ) { return a.min < r.argCount; } );
+        if( !roomAbove && !roomBelow )
+        {
+            return true;
+        }
+        const EditCheckCallShape shape = editCheckCallShape( sources, r );
+        if( shape.unread )
+        {
+            ++callee.callsUnread;
+            return false;
+        }
+        return !( ( roomAbove && shape.mayExpand ) || ( roomBelow && shape.mayContract ) );
     };
     std::vector<char> callerIncompatible( ing.symbols.size(), 0 );
     for( std::uint32_t refIndex = 0; refIndex < ing.references.size(); ++refIndex )
@@ -1316,9 +1378,14 @@ inline constexpr std::string_view kEditCheckArityUnknownLegend =
     "arity_unknown=N: N definitions in the folded set whose parameter list could not be read (a macro where parameters belong, "
     "a list that does not match the indexed parameter count, an unreadable or oversized signature): they are wildcards, so "
     "incompatible= says nothing about their callers — not compatible, UNKNOWN. ";
+inline constexpr std::string_view kEditCheckCallsUnreadLegend =
+    "calls_unread=N: N call sites the argument count alone would flag, whose written list had to be re-read (a macro or "
+    "multi-value argument may change the count) and could not be (the name and its '(' on different lines, an unreadable "
+    "file): their flags are WITHHELD, so incompatible= is a floor — open those calls before trusting a clean answer. ";
 inline constexpr std::string_view kEditCheckDeclPairLegend =
-    "decl_pair=FILE:LINE: a C/C++ declaration of this definition (same name and scope, its file included by the definition's) "
-    "whose parameter list still differs from it — decl_params= is the declaration's count; a caller that sees only that "
+    "decl_pair=FILE:LINE: a C/C++ declaration of this definition (same name and scope, its file included by the definition's; "
+    "for C++, git HEAD's definition still had the declaration's count, so the edit moved it: an unmoved C++ list may be "
+    "another overload) whose parameter list still differs from it — decl_params= is the declaration's count; a caller that sees only that "
     "declaration compiles against the old list. It is merged into this contract: the bare name answers here instead of "
     "refusing. decl_pairs=N: N such declarations (decl_pair= names the first). ";
 // The EDIT-CHECK-ARITY facts one answer carries beside incompatible=: how many overloads have no readable arity
@@ -1326,6 +1393,7 @@ inline constexpr std::string_view kEditCheckDeclPairLegend =
 struct EditCheckArityFacts
 {
     std::size_t   unread     = 0;
+    std::size_t   callsUnread = 0;   // calls whose flag was withheld (calls_unread=)
     std::size_t   staleCount = 0;
     std::string   declAt;          // "path:line" of the first stale declaration (raw, escaped on emit)
     std::uint16_t declParams = 0;
@@ -1333,6 +1401,7 @@ struct EditCheckArityFacts
     std::string legend() const
     {
         return std::string( unread > 0 ? kEditCheckArityUnknownLegend : std::string_view() )
+             + std::string( callsUnread > 0 ? kEditCheckCallsUnreadLegend : std::string_view() )
              + std::string( staleCount > 0 ? kEditCheckDeclPairLegend : std::string_view() );
     }
 
@@ -1340,6 +1409,7 @@ struct EditCheckArityFacts
     std::string attrs( Escape&& ex ) const
     {
         std::string out = unread > 0 ? " arity_unknown=\"" + std::to_string( unread ) + "\"" : std::string();
+        out += callsUnread > 0 ? " calls_unread=\"" + std::to_string( callsUnread ) + "\"" : std::string();
         if( staleCount > 0 )
         {
             out += " decl_pair=\"" + ex( declAt ) + "\" decl_params=\"" + std::to_string( declParams ) + "\"";
@@ -1350,15 +1420,16 @@ struct EditCheckArityFacts
 };
 
 template <class PathRel>
-inline EditCheckArityFacts editCheckArityFacts( const IngestResult& ing, std::span<const EditCheckArity> arity, std::span<const NodeId> overloadNodes,
-                                                PathRel&& pathRel )
+inline EditCheckArityFacts editCheckArityFacts( const IngestResult& ing, const EditCheckCalleeTest& callee, std::span<const NodeId> overloadNodes,
+                                                PathRel&& pathRel, const EditCheckStaleProof& moved )
 {
     EditCheckArityFacts       facts;
-    const std::vector<NodeId> stale = editCheckStaleDecls( ing, overloadNodes );
-    for( const EditCheckArity& a : arity )
+    const std::vector<NodeId> stale = editCheckStaleDecls( ing, overloadNodes, callee.spliced, moved );
+    for( const EditCheckArity& a : callee.arity )
     {
         facts.unread += a.unread ? 1u : 0u;
     }
+    facts.callsUnread = callee.callsUnread;
     facts.staleCount = stale.size();
     if( !stale.empty() )
     {
@@ -1519,7 +1590,7 @@ struct EditCheckVerdictFacts
     std::size_t      defs             = 0;
     std::size_t      unprovenDefs     = 0;
     std::size_t      declinedCalls    = 0;
-    std::size_t      arityUnknown     = 0;      // EDIT-CHECK-ARITY: overloads whose arity was not read (arity_unknown=)
+    std::size_t      arityUnknown     = 0;      // EDIT-CHECK-ARITY: overloads whose arity was not read (arity_unknown=), plus withheld calls (calls_unread=)
     std::size_t      staleDecls       = 0;      // EDIT-CHECK-ARITY: declarations left at the old list (decl_pair=)
     bool             defsUnmeasured   = false;
     bool             defaultsFromDecl = false;
@@ -1660,9 +1731,9 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     // idea #11: the VERDICT-ONLY answer (editCheckVerdictOnlyText). Placed after every verdict number is fixed, like the
     // window above: it cannot move a count. Fix round 1 (ruling 5): it is a CANDIDATE — the full document is still built, and
     // the verdict line ships only when it pays against it (foldPays, at the end of this function).
-    const EditCheckArityFacts arityFacts = editCheckArityFacts( ing, callee.arity, overloadNodes, ecPathRel );
+    const EditCheckArityFacts arityFacts = editCheckArityFacts( ing, callee, overloadNodes, ecPathRel, editCheckStaleProofFor( root, maxFileBytes, excludes ) );
     const EditCheckVerdictFacts verdictFacts{ page, preview, verdict.status, incompatibleCount, overloadNodes.size(), unprovenDefs, declinedCalls,
-                                              arityFacts.unread, arityFacts.staleCount,
+                                              arityFacts.unread + arityFacts.callsUnread, arityFacts.staleCount,
                                               contract.defsUnmeasured, callee.declDefaults.fromDecl, notesDegraded,
                                               renderNoteChildren( ni, symbolNoteTarget( ni, ing, fsym ), esc ).empty()
                                                   && renderNoteChildren( ni, fileNoteTarget( ni, ing.files[ fsym.fileId ] ), esc ).empty(),

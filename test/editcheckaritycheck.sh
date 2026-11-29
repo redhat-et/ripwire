@@ -22,6 +22,10 @@
 #   X  a call whose written list may expand past its count is not flagged: Go `must( pair() )` (a multi-value call spreads
 #      into every parameter), C `add( PAIR )` with `#define PAIR 1, 2`. Each sits beside its positive twin, `must( 3 )` and
 #      `add( 3 )`, which is flagged (TRAIN V pre-CR review).
+#   K  CodeRabbit #856 round 1, each beside its twin: K1 a Rust const-expression generic argument; K2 a C macro argument that
+#      expands to nothing; K3 a call that cannot be re-read (withheld, calls_unread=); K4 a Go method expression vs a method
+#      call; K5 a Go call through a parenthesized function value; K6 an unmoved C++ second overload (refused, no decl_pair=);
+#      K7 a C++ overload set declared in full (no decl_pair=); K8 the preview's stale pair read from the spliced bytes.
 #
 # Operates on private temp git repos. Needs git and python3.
 set -u
@@ -335,6 +339,118 @@ EOF
 commit "$X"
 expect "Go X (multi-value call argument)" "$X" "main.go:must" "xuseShort" "xuseSpread"
 expect "C X (macro argument)" "$X" "add.c:add" "xuse_short" "xuse_macro"
+
+# ── CR #856 round 1: the edge cases CodeRabbit found, each beside its positive twin ───────────────────────────────
+# K1  Rust: a const-expression generic argument `Tr<{ 2 > 1 }>` closes no angle — the list after it is read (not arity_unknown=)
+# K2  C: a macro argument that expands to NO tokens (`none( EMPTY )` against `none( void )`) is not flagged; `none( 1 )` is
+# K3  C: a call whose list cannot be re-read (the name and its '(' on two lines) withholds the flag and says so (calls_unread=)
+# K4  Go: a method expression `V.Put( v )` passes the receiver — [min+1, max+1]; a method call `v.Put( … )` keeps [min, max]
+# K5  Go: a call through a parenthesized function value `must( (*p)() )` may spread like `must( pair() )`; `must( (3) )` may not
+# K6  C++: a header `int area( int )` beside an includer's `int area( int, int )` that git did NOT move is a second overload, not a
+#     stale declaration: the bare name stays refused and lib.cpp:area names no decl_pair=
+# K7  C++: an overload set declared in full (`scale( int )`, `scale( int, int )`, both defined) names no decl_pair=
+# K8  the pre-apply preview reads the stale pair from the spliced bytes: its decl_pair= is the post-apply answer's
+K="$TMP/k"; mkdir -p "$K/rs/src" "$K/c" "$K/go" "$K/cpp1" "$K/cpp2" "$K/pv"
+cat >"$K/rs/src/lib.rs" <<'EOF'
+pub trait Tr<const B: bool> {}
+pub fn cg<T: Tr<{ 2 > 1 }>>(t: T, a: i32) -> i32 {
+    a
+}
+pub fn kuse_short<T: Tr<true>>(t: T) -> i32 {
+    cg(t)
+}
+pub fn kuse_ok<T: Tr<true>>(t: T) -> i32 {
+    cg(t, 1)
+}
+EOF
+cat >"$K/c/k.c" <<'EOF'
+#define EMPTY
+#define PAIR 1, 2
+int none( void )
+{
+    return 0;
+}
+int add( int a, int b )
+{
+    return a + b;
+}
+int kuse_empty( void ) { return none( EMPTY ); }
+int kuse_one( void ) { return none( 1 ); }
+int kuse_split( void ) { return add
+    ( PAIR ); }
+int kuse_short( void ) { return add( 3 ); }
+EOF
+printf 'module example.com/k\n\ngo 1.21\n' >"$K/go/go.mod"
+cat >"$K/go/k.go" <<'EOF'
+package main
+
+type V struct{}
+
+func (v V) Put(n int) int {
+	return n
+}
+
+func pair() (int, error) {
+	return 1, nil
+}
+
+func must(v int, err error) int {
+	return v
+}
+
+func kuseExprShort(v V) int {
+	return V.Put(v)
+}
+
+func kuseExprOk(v V) int {
+	return V.Put(v, 1)
+}
+
+func kuseCallLong(v V) int {
+	return v.Put(1, 2)
+}
+
+func kuseCallOk(v V) int {
+	return v.Put(1)
+}
+
+func kusePtrFn() int {
+	pp := pair
+	p := &pp
+	return must((*p)())
+}
+
+func kuseParen() int {
+	return must((3))
+}
+EOF
+printf 'int area( int x );\n' >"$K/cpp1/lib.h"
+printf '#include "lib.h"\nint area( int x, int y )\n{\n    return x * y;\n}\nint kuse_area() { return area( 1, 2 ); }\n' >"$K/cpp1/lib.cpp"
+printf 'int scale( int x );\nint scale( int x, int y );\n' >"$K/cpp2/lib.h"
+printf '#include "lib.h"\nint scale( int x )\n{\n    return x;\n}\nint scale( int x, int y )\n{\n    return x * y;\n}\nint kuse_scale() { return scale( 1 ) + scale( 1, 2 ); }\n' >"$K/cpp2/lib.cpp"
+printf 'struct S\n{\n    int get( int a ) const;\n};\n' >"$K/pv/lib.h"
+printf '#include "lib.h"\nint S::get( int a )\n{\n    return a;\n}\nint kuse_get( const S& s ) { return s.get( 1 ); }\n' >"$K/pv/lib.cpp"
+printf 'int S::get( int a, int b ) const\n{\n    return a + b;\n}\n' >"$K/pv.payload"
+for d in rs c go cpp1 cpp2 pv; do commit "$K/$d"; done
+expect "Rust K1 (const-expression generic argument)" "$K/rs" "src/lib.rs:cg" "kuse_short" "kuse_ok"
+out="$( ec "$BIN" "$K/rs" "src/lib.rs:cg" )"
+if [ -z "$( attr "$out" arity_unknown )" ]; then ok "Rust K1: the list after Tr<{ 2 > 1 }> is read (no arity_unknown=)"; else no "Rust K1: arity_unknown=$( attr "$out" arity_unknown ) — the generic list end was misread"; fi
+expect "C K2 (a macro argument may expand to nothing)" "$K/c" "k.c:none" "kuse_one" "kuse_empty"
+expect "C K3 (a call that cannot be re-read)" "$K/c" "k.c:add" "kuse_short" "kuse_split"
+out="$( ec "$BIN" "$K/c" "k.c:add" )"
+if [ "$( attr "$out" calls_unread )" = 1 ]; then ok "C K3: calls_unread=1 discloses the withheld flag"; else no "C K3: calls_unread='$( attr "$out" calls_unread )', want 1"; fi
+if printf '%s' "$out" | python3 -c 'import re,sys; d=sys.stdin.read(); l=re.match(r"\A(?:\s*<!--.*?-->)+",d,re.S); sys.exit(0 if l and "calls_unread=" in l.group(0) else 1)'; then ok "C K3: calls_unread= defined in the legend"; else no "C K3: calls_unread= not defined in the legend"; fi
+expect "Go K4 (method expression vs method call)" "$K/go" "k.go:Put" "kuseExprShort,kuseCallLong" "kuseExprOk,kuseCallOk"
+expect "Go K5 (a parenthesized function value)" "$K/go" "k.go:must" "kuseParen" "kusePtrFn"
+ec "$BIN" "$K/cpp1" area >/dev/null
+if [ "$( rc )" = 1 ] && grep -q ambiguous "$TMP/err"; then ok "C++ K6: an unmoved second overload keeps the bare name refused (exit 1 ambiguous)"; else no "C++ K6: bare area rc=$( rc ) — a possible overload was folded into the definition"; fi
+out="$( ec "$BIN" "$K/cpp1" "lib.cpp:area" )"
+if [ "$( rc )" = 0 ] && [ -z "$( attr "$out" decl_pair )" ]; then ok "C++ K6: lib.cpp:area names no decl_pair="; else no "C++ K6: lib.cpp:area rc=$( rc ) decl_pair='$( attr "$out" decl_pair )'"; fi
+out="$( ec "$BIN" "$K/cpp2" "lib.cpp:scale" )"
+if [ "$( rc )" = 0 ] && [ -z "$( attr "$out" decl_pair )" ]; then ok "C++ K7: an overload set declared in full names no decl_pair="; else no "C++ K7: lib.cpp:scale rc=$( rc ) decl_pair='$( attr "$out" decl_pair )' decl_pairs='$( attr "$out" decl_pairs )'"; fi
+pv="$( cd "$K/pv" && "$BIN" . --no-cache --edit-check=lib.cpp:get --edit-payload="$K/pv.payload" --dry-run 2>"$TMP/err" )"
+if [ "$( attr "$pv" preview )" = 1 ] && [ "$( attr "$pv" decl_pair )" = "lib.h:3" ] && [ "$( attr "$pv" decl_params )" = 1 ]; then ok "K8: the preview's decl_pair=lib.h:3 decl_params=1 is read from the spliced bytes"
+else no "K8: preview=$( attr "$pv" preview ) decl_pair='$( attr "$pv" decl_pair )' decl_params='$( attr "$pv" decl_params )', want lib.h:3 / 1: $( head -c 200 "$TMP/err" )"; fi
 
 if [ "$seen" -eq 0 ]; then no "no check ran"; fi
 echo "editcheckaritycheck: $seen checks"

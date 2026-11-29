@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -258,7 +259,14 @@ inline EditCheckTieResult editCheckTieDeclaration( const IngestResult& ing, Edit
 // of the identity rule holds: same name and innermost scope, both C-family, F external or in D's file, F's file is D's or
 // #includes it directly; and for a C++ definition the full scope chain and member qualifiers are both read and equal
 // (a C definition has no namespace, and a C file's macros can make the chain unreadable for no reason that matters here).
-inline bool editCheckStalePair( const IngestResult& ing, EditCheckSources& sources, NodeId decl, NodeId def )
+// A C++ pair needs one proof more (CodeRabbit #856): C++ OVERLOADS, so `int scale( int );` beside an includer's
+// `int scale( int, int )` may be a second function defined outside the index, and nothing in the tree tells the two apart.
+// `moved` (editcheck.h editCheckStaleProofFor) asks git: the definition at HEAD still spelled the declaration's count and
+// the tree's no longer does. No baseline, or a definition git did not move: no pair (the groups stay two contracts). C has
+// no overloading, so a differing list in a header the definition includes IS that header left behind.
+using EditCheckStaleProof = std::function<bool( const IngestResult& ing, NodeId def, std::uint16_t declParams )>;
+
+inline bool editCheckStalePair( const IngestResult& ing, EditCheckSources& sources, NodeId decl, NodeId def, const EditCheckStaleProof& moved )
 {
     const Symbol& d = ing.symbols[ decl ];
     const Symbol& f = ing.symbols[ def ];
@@ -271,7 +279,7 @@ inline bool editCheckStalePair( const IngestResult& ing, EditCheckSources& sourc
     {
         const EditCheckSignature declSig = editCheckSignatureOf( sources, d );
         const EditCheckSignature defSig  = editCheckSignatureOf( sources, f );
-        if( !declSig.chain || !defSig.chain || *declSig.chain != *defSig.chain || declSig.quals != defSig.quals )
+        if( !declSig.chain || !defSig.chain || *declSig.chain != *defSig.chain || declSig.quals != defSig.quals || !moved || !moved( ing, def, d.params ) )
         {
             return false;
         }

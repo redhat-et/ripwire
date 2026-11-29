@@ -1393,9 +1393,18 @@ inline std::vector<HeadFoldFile> headFoldFiles( const std::vector<std::string>& 
         {
             it = files.insert( files.end(), HeadFoldFile{ p, attrOf( rowsPtr[k], "r" ), {} } );
         }
-        if( const std::string_view n = attrOf( rowsPtr[k], "n" ); !n.empty() && std::ranges::find( it->names, n ) == it->names.end() )
+        const std::string_view n = attrOf( rowsPtr[k], "n" );
+        // a <d> row names one symbol in n=; a touch-tier <t p= sym= r=/> row, kept verbatim, names its symbols in sym= (CodeRabbit #856)
+        std::string_view names = n.empty() ? attrOf( rowsPtr[k], "sym" ) : n;
+        while( !names.empty() )
         {
-            it->names.push_back( n );
+            const std::size_t      comma = n.empty() ? names.find( ',' ) : std::string_view::npos;
+            const std::string_view name  = names.substr( 0, comma );
+            if( !name.empty() && std::ranges::find( it->names, name ) == it->names.end() )
+            {
+                it->names.push_back( name );
+            }
+            names = comma == std::string_view::npos ? std::string_view() : names.substr( comma + 1 );
         }
     }
     return files;
@@ -1502,13 +1511,16 @@ inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task 
     return true;
 }
 
-// The fold, at the point the tail is about to be cut: returns the bytes the tail may spend on top (what the fold freed, for the
-// conceptual class only; 0 for every other class, which keeps its bytes). `folded` reports whether the head was rebuilt.
+// The fold, at the point the tail is about to be cut: returns the bytes the tail may spend on top (what the fold freed, NET of the
+// folded legend reading it adds — kPackTaskFoldLegendBytes, the bound packTaskFoldHead's admission charged — for the conceptual
+// class only; 0 for every other class, which keeps its bytes). `folded` reports whether the head was rebuilt. CodeRabbit #856: the
+// gross saving paid the legend twice, and what the tail left of it reflowed into <callers>; the caller spends this on tail rows only.
 inline std::size_t packTaskFoldForTail( PackHead& head, PackTaskClass asked, std::string_view task, bool& folded )
 {
     const std::size_t before = head.sigsStr.size();
     folded = asked != PackTaskClass::Off && packTaskFoldHead( head, asked == PackTaskClass::Name, task );
-    return folded && asked == PackTaskClass::Concept && head.sigsStr.size() < before ? before - head.sigsStr.size() : 0;
+    const std::size_t freed = folded && head.sigsStr.size() < before ? before - head.sigsStr.size() : 0;
+    return asked == PackTaskClass::Concept && freed > kPackTaskFoldLegendBytes ? freed - kPackTaskFoldLegendBytes : 0;
 }
 
 // The name class's tail: every row p= only (its sym=/tsym= shed). p_only= then counts every shown row — the tail's own disclosure
@@ -2795,6 +2807,7 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
                 tail = computeFileTail( ing, rank, lr.evidence, head.shownIds, in.rootArg, task );
             }
         }
+        const std::size_t beforeGrant = remaining;
         remaining += packTaskFoldForTail( head, asked, task, headFolded );   // PACK-TASK-BY-CLASS: the fold (a conceptual tail gets its bytes)
         tailShown = packTaskTailRowsToFit( tail, remaining, esc );
         tailStr   = renderFileTailXml( tail, tailShown, esc );
@@ -2811,6 +2824,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
         tailTotal = tail.total;
         // the shell alone may not fit a budget the sections above spent: it is still emitted (the element is the disclosure)
         remaining  = remaining > tailStr.size() ? remaining - tailStr.size() : 0;
+        // the fold's grant buys tail rows only: what the tail leaves of it is not re-spent by the reflow lap below (CodeRabbit #856)
+        remaining  = std::min( remaining, beforeGrant > tailStr.size() ? beforeGrant - tailStr.size() : std::size_t( 0 ) );
         if( tailShown < tail.paths.size() )
         {
             remaining = 0;   // the tail took what it could; nothing is left to reflow

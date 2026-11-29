@@ -22,6 +22,7 @@
 #   (e) a parentless HEAD (root commit, shallow boundary) prints no last commit: line.
 #   (i) a git log that FAILS (PATH shim: exit 1) prints `last commit: unread (git log exit 1)`; only a parsed parentless
 #       HEAD omits the line (pre-CR review #3).
+#   (j) a subject past the 60-byte cut never ends inside an escape (59 letters, a quote: CodeRabbit #856).
 #   (h) --help=all's --limit cap list names the changed: row cap at situ.h kSituChangedRowsShown (TRAIN V: #833 added
 #       the cap; the list named only the blast-radius and co-change caps).
 # Every arm counts what it saw and FAILS on zero (a gate that saw no rows proves nothing).
@@ -204,6 +205,25 @@ printf '#!/bin/sh\nfor a in "$@"; do case "$a" in --first-parent) exit 1;; esac;
 if [ "$irc" != 0 ] || ! grep -q '^  changed: ' "$TMP/i.txt"; then no "(i) the shimmed run exited $irc or printed no changed: block (the shim broke more than git log)"
 elif grep -qF 'last commit: unread (git log exit 1)' "$TMP/i.txt"; then ok "(i) a failing git log is disclosed: last commit: unread (git log exit 1)"
 else no "(i) a failing git log left no unread disclosure: $( grep -m1 'last commit' "$TMP/i.txt" || echo 'no last commit line' )"; fi
+
+# ── (j) a subject past the cut never ends inside an escape: 59 letters, a quote, more letters (CodeRabbit #856) ────────
+printf 'def solo_j():\n    return 1\n' > "$FX/app/extra_j.py"
+gitq "$FX" add app/extra_j.py && gitq "$FX" commit -q -m "$( printf 'a%.0s' $( seq 59 ) )\"bc" || no "(j) could not commit the long subject"
+situ "$FX" --situ > "$TMP/j.txt" || no "(j) ripwire --situ exited non-zero"
+jv="$( grep -m1 '^  last commit: ' "$TMP/j.txt" | python3 -c '
+import re, sys
+line = sys.stdin.read()
+m = re.match(r"  last commit: [0-9a-f]+ \"(.*)\" — ", line)
+if not m: print("no-line"); sys.exit()
+s = m.group(1)
+if not s.endswith("…"): print("uncut " + s); sys.exit()
+head = s[: -len("…")]
+trail = len(head) - len(head.rstrip("\\"))
+print(("ok " if trail % 2 == 0 and len(head.encode()) <= 60 else "bad ") + str(len(head.encode())) + " " + head[-4:])' )"
+case "$jv" in
+  ok*) ok "(j) the cut subject ends on a whole escape: $jv" ;;
+  *)   no "(j) the cut subject splits an escape or overruns 60 bytes: $jv" ;;
+esac
 
 # ── (h) --help's --limit cap list names the changed: row cap, at situ.h's value ───────────────────────────────
 capChanged="$( sed -n 's/.*kSituChangedRowsShown *= *\([0-9][0-9]*\).*/\1/p' "$ROOT/src/situ.h" | head -1 )"

@@ -4541,7 +4541,8 @@ std::optional<int> runEditCheck( const MainDispatch& d )
 
     // the C/C++ declaration/definition fold is the post-hoc verb's (editcheck.h editCheckFoldDeclGroups); the preview
     // below splices over ONE definition span, so it keeps one group per (file, scope) and refuses as before
-    const std::vector<EditCheckGroup> groups = editCheckGroups( ing, d.g, matches, /*foldDecls=*/!editPreviewRequested( cfg ) );
+    const std::vector<EditCheckGroup> groups = editCheckGroups( ing, d.g, matches, /*foldDecls=*/!editPreviewRequested( cfg ),
+                                                                editCheckStaleProofFor( d.root, cfg.maxFileBytes, cfg.excludes ) );
     if( groups.size() > 1 )
     {
         rw::emitTo( stderr, "ripwire: --edit-check: {}\n",

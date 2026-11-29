@@ -1283,28 +1283,33 @@ inline std::string situLastCommitUnreadReason( const GitCommandLines& r )
     return r.lines.empty() ? "git log printed nothing" : "";
 }
 
-// The subject as it prints inside quotes: '"' and '\\' escaped, cut to kSituLastCommitSubjectBytes on a UTF-8 boundary.
+// The subject as it prints inside quotes: '"' and '\\' escaped, cut to kSituLastCommitSubjectBytes. The cut is taken between
+// whole source characters, so it never splits a UTF-8 sequence or an escape (`\\"` is one character: CodeRabbit #856).
 inline std::string situLastCommitQuotedSubject( std::string_view subject )
 {
     std::string quoted;
-    for( const char c : subject )
+    std::size_t lastWhole = 0;   // quoted's size at the last character boundary that fits the cut
+    bool        over      = false;
+    for( std::size_t i = 0; i < subject.size(); ++i )
     {
+        const char c = subject[i];
+        if( ( static_cast<unsigned char>( c ) & 0xC0 ) != 0x80 && quoted.size() <= kSituLastCommitSubjectBytes )
+        {
+            lastWhole = quoted.size();   // a character starts here: everything before it is whole
+        }
         if( c == '"' || c == '\\' )
         {
             quoted += '\\';
         }
         quoted += c;
+        over = over || quoted.size() > kSituLastCommitSubjectBytes;
     }
-    if( quoted.size() <= kSituLastCommitSubjectBytes )
+    if( !over )
     {
         return quoted;
     }
-    std::size_t cut = kSituLastCommitSubjectBytes;
-    while( cut > 0 && ( static_cast<unsigned char>( quoted[cut] ) & 0xC0 ) == 0x80 )
-    {
-        --cut;   // never split a UTF-8 sequence
-    }
-    return quoted.substr( 0, cut ) + "…";
+    quoted.resize( lastWhole );
+    return quoted + "…";
 }
 
 inline SituLastCommit situLastCommit( const std::string& root )

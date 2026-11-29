@@ -23,6 +23,8 @@
 #   (E) the classes that keep the full bundle: two names, a long question, a path question, --json (ON == OFF byte for byte)
 #   (F) the off switch: RIPWIRE_PACK_CLASS=0 prints no fold=, no class=, and the head past 12 rows
 #   (W) every XML answer above is well-formed (the class's legend and ledger clauses ride comments: no "--")
+#   (G) on a 60-file conceptual head whose OFF tail fits whole, the fold's re-spend stays in the tail and nets its legend:
+#       bodies/callers/tests = OFF byte for byte, tail = OFF's rows then more (CodeRabbit #856)
 #
 # Usage: test/packclasscheck.sh [BIN]   (default build/ripwire)
 set -u
@@ -169,6 +171,33 @@ for arm in A B C D E F W; do
         no "($arm) $( grep "^$arm " "$TMP/verdict.txt" )"
     fi
 done
+
+# (G) the conceptual re-spend stays in the tail and nets the fold's legend (CodeRabbit #856): on a 60-file head whose OFF tail fits
+#     whole, the bytes the fold frees once bought the folded legend twice and leaked their unspent part into <callers>, and the
+#     delivered re-cut then printed FEWER tail rows than OFF. ON's bodies/callers/tests must be OFF's byte for byte and its tail
+#     OFF's rows then more (the (B) contract, on a fixture where the tail has room to spare).
+FX60="$TMP/fx60"; mkdir -p "$FX60/ledger" "$FX60/tests"
+sed -n '/^python3 - "\$FX" <<.EOF.$/,/^EOF$/p' "$ROOT/test/packclasscheck.sh" | sed '1d;$d' | sed 's/range(30)/range(60)/' > "$TMP/gen60.py"
+python3 "$TMP/gen60.py" "$FX60" || no "(G) could not write the 60-file fixture"
+"$BIN" "$FX60" --pack-task="$CONC" > "$TMP/g_on.xml" 2>/dev/null || no "(G) --pack-task (60 files, on) exited non-zero"
+RIPWIRE_PACK_CLASS=0 "$BIN" "$FX60" --pack-task="$CONC" > "$TMP/g_off.xml" 2>/dev/null || no "(G) --pack-task (60 files, off) exited non-zero"
+gv="$( python3 - "$TMP/g_on.xml" "$TMP/g_off.xml" <<'EOF'
+import re, sys
+docs = [open(p, encoding='utf-8').read() for p in sys.argv[1:3]]
+strip = lambda d: re.sub(r'<!--.*?-->', '', d, flags=re.S)
+sec = lambda d, t: (re.search(r'<' + t + r'(?: [^>]*)?>.*?</' + t + '>', strip(d), re.S) or [''])[0]
+on, off = docs
+t_on, t_off = (re.findall(r'<t p="[^"]*"[^>]*/>', sec(d, 'tail')) for d in docs)
+folded = ' fold="' in sec(on, 'sigs')
+same = {t: sec(on, t) == sec(off, t) for t in ('bodies', 'callers', 'tests')}
+print(len(t_off), 'ok' if folded and all(same.values()) and t_on[:len(t_off)] == t_off else 'bad', 'folded=%s' % folded, same, 'tail on/off=%d/%d' % (len(t_on), len(t_off)))
+EOF
+)"
+case "$gv" in
+  0\ *|'') no "(G) premise: OFF printed no tail rows ($gv)" ;;
+  *\ ok\ *) ok "(G) 60 files: the conceptual fold re-spends on the tail only — bodies/callers/tests = OFF, tail = OFF rows + more ($gv)" ;;
+  *) no "(G) $gv" ;;
+esac
 
 [ $fail -eq 0 ] && { echo "packclasscheck: PASS"; exit 0; }
 echo "packclasscheck: FAIL"; exit 1

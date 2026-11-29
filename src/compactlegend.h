@@ -1006,6 +1006,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "decl_pair", "decl_pair=FILE:LINE: a C/C++ declaration of SYM whose parameter list differs, merged into this contract (callers seeing only it compile against the old list)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     { "decl_params", "decl_params=N: decl_pair='s parameter count", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     { "decl_pairs", "decl_pairs=N: N such declarations (decl_pair= names the first)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // CodeRabbit #856: present-only — calls the count would flag whose list could not be re-read (a macro or multi-value argument)
+    { "calls_unread", "calls_unread=N: N call sites the count would flag but whose list could not be re-read: flag withheld, incompatible= a floor", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // exemplar: src/verbs_for.h + src/exemplar.h selectExemplar/pickWinnerOfKind
     { "candidates", "candidates=N: instances of kind= under the ccx ceiling the pick was ranked from", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },
     { "low_confidence", "low_confidence=1: weak task-to-kind match, fell back to fn unless off_task=1; pass a kind (fn|method|class...)", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },

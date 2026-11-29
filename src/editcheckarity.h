@@ -74,10 +74,31 @@ struct EditCheckArity
     EditCheckReceiver receiver = EditCheckReceiver::None;
     bool              known    = false;   // false: a wildcard — accepts every call
     bool              unread   = false;   // a C/C++/Rust/Go list this layer could not read: disclosed as arity_unknown=
+    std::string       recvType;           // GoMethod: the receiver's type name (`T` of `func (t *T) M`), "" when unread
 };
 
-// Does a call passing `argCount` arguments, in the method form or not (see EditCheckReceiver), fit this range?
-inline bool editCheckArityRangeAccepts( const EditCheckArity& a, std::uint16_t argCount, bool methodForm ) noexcept
+// The operand written right before a member call's name, as the call wrote it: `v` of `v.Put( 1 )`, `V` of `V.Put( v, 1 )`,
+// `T` of `pkg.T.M( t )`; "" when the receiver is no plain name (`(*T).M( t )`, `f().M()`) or the call is no member call.
+inline std::string_view editCheckWrittenReceiver( const Reference& r ) noexcept
+{
+    if( !r.memberCall )
+    {
+        return {};
+    }
+    const std::string& path = r.memberPath();
+    if( !path.empty() )
+    {
+        const std::size_t dot = path.rfind( '.' );
+        return std::string_view( path ).substr( dot == std::string::npos ? 0 : dot + 1 );
+    }
+    return r.memberRoot.empty() ? std::string_view() : std::string_view( r.memberRoot.str() );
+}
+
+// Does a call passing `argCount` arguments, in the method form or not (see EditCheckReceiver), fit this range? `written` is
+// the call's receiver operand (editCheckWrittenReceiver): for a Go method it tells a method EXPRESSION `T.M( t, … )`, whose
+// operand is the receiver's type and which passes the receiver as one argument more ([min+1, max+1]), from a method call
+// `t.M( … )` ([min, max]). An operand neither reading can be sure of (none, `(*T)`, a qualifier) keeps the union [min, max+1].
+inline bool editCheckArityRangeAccepts( const EditCheckArity& a, std::uint16_t argCount, bool methodForm, std::string_view written = {} ) noexcept
 {
     if( !a.known || ( a.receiver == EditCheckReceiver::FreeFunction && methodForm ) )
     {
@@ -89,9 +110,12 @@ inline bool editCheckArityRangeAccepts( const EditCheckArity& a, std::uint16_t a
         lo = lo > 0 ? lo - 1 : 0;
         hi = ( hi == kEditCheckNoMaxArity || hi == 0 ) ? hi : hi - 1;
     }
-    if( a.receiver == EditCheckReceiver::GoMethod && hi != kEditCheckNoMaxArity )
+    if( a.receiver == EditCheckReceiver::GoMethod )
     {
-        ++hi;
+        const bool classified = methodForm && !written.empty() && !a.recvType.empty();
+        const bool expression = classified && written == a.recvType;   // `T.M( t, … )`: the receiver is the first argument
+        lo += expression ? 1u : 0u;
+        hi += ( hi != kEditCheckNoMaxArity && ( expression || !classified ) ) ? 1u : 0u;
     }
     return lo <= argCount && argCount <= hi;
 }
@@ -234,6 +258,18 @@ inline bool goMethod( std::string_view text, std::size_t nameAt, std::size_t& re
     return recvOpen != std::string_view::npos && recvOpen < nameAt && text[ recvOpen ] == '(';
 }
 
+// Go: the type NAME of a receiver entry — `T` of `t *T`, `*T`, `T`, `t T[K]`; "" when it is no plain name.
+inline std::string goReceiverType( std::string_view e )
+{
+    e = trimView( goNamedEntry( e ) ? e.substr( e.find_first_of( " \t\r\n" ) ) : e );
+    while( !e.empty() && ( e.front() == '*' || e.front() == ' ' || e.front() == '\t' ) )
+    {
+        e.remove_prefix( 1 );
+    }
+    e = trimView( e.substr( 0, e.find( '[' ) ) );
+    return isIdentifier( e ) ? std::string( e ) : std::string();
+}
+
 inline std::uint32_t variadicEntries( const std::vector<std::string_view>& entries ) noexcept
 {
     return std::uint32_t( std::count_if( entries.begin(), entries.end(), []( std::string_view e ) { return e.find( "..." ) != std::string_view::npos; } ) );
@@ -330,7 +366,9 @@ inline EditCheckArity goArity( const ArityInput& in )
     {
         return unreadArity();
     }
-    return rangeOf( std::uint32_t( e.size() ), variadic, variadic > 0, method ? EditCheckReceiver::GoMethod : EditCheckReceiver::None );
+    EditCheckArity a = rangeOf( std::uint32_t( e.size() ), variadic, variadic > 0, method ? EditCheckReceiver::GoMethod : EditCheckReceiver::None );
+    a.recvType = method && recv.ok && recv.entries.size() == 1 ? goReceiverType( recv.entries[0] ) : std::string();
+    return a;
 }
 
 // The signature text of `s` (definition: up to its body; declaration: the whole span), "" when it cannot be read whole.
@@ -352,19 +390,54 @@ inline std::string signatureText( EditCheckSources& sources, const Symbol& s )
 }
 }   // namespace arity_detail
 
-// THE CALL SIDE of the same layer: may this call's written argument list expand to MORE arguments than ingest counted?
-//   Go: `f( g() )`, the one argument a call: a multi-value g spreads into every parameter (Go spec, Calls).
-//   C/C++: an argument that is an ALL-CAPS identifier or macro call (`add( PAIR )`, `f( ARGS( x ) )`) may be a macro
-//   whose expansion carries commas.
-// Only a call some overload would accept with MORE arguments is asked (`roomAbove`); an unreadable call site answers false,
-// which keeps the counted verdict as it was. Called only on a call the count alone would flag, so it reads few files.
-inline bool editCheckCallMayExpand( EditCheckSources& sources, const Reference& r )
+// THE CALL SIDE of the same layer: may this call's written argument list stand for MORE (or, C/C++, FEWER) arguments than
+// ingest counted?
+//   Go: `f( g() )`, the one argument a call: a multi-value g spreads into every parameter (Go spec, Calls) — `pair()` and a
+//   call through a parenthesized function value `(*p)()` alike; a parenthesized expression `(3)` is no call.
+//   C/C++: an argument that is an ALL-CAPS identifier or macro call (`add( PAIR )`, `f( ARGS( x ) )`) may be a macro whose
+//   expansion carries commas — or no tokens at all (`#define EMPTY`, `none( EMPTY )` is `none()`: CodeRabbit #856).
+// Asked only of a call some overload would accept with more (or, C/C++, fewer) arguments, so it reads few files. `unread`: the
+// call's list could not be re-read (no '(' on the name's line, an unreadable file) — the caller withholds that flag and
+// discloses it (editcheck.h calls_unread=), since the count alone cannot rule the expansion out (CodeRabbit #856).
+struct EditCheckCallShape
+{
+    bool mayExpand   = false;
+    bool mayContract = false;
+    bool unread      = false;
+};
+
+inline bool editCheckCallMayContract( Lang l ) noexcept
+{
+    const ArityReader reader = langFacts( l ).arityReader;
+    return reader == ArityReader::C || reader == ArityReader::Cpp;
+}
+
+// Go: does the one argument END in a call — the ')' it ends with closes a '(' that something precedes (a callee expression)?
+inline bool goArgumentIsCall( std::string_view a ) noexcept
+{
+    if( a.empty() || a.back() != ')' )
+    {
+        return false;
+    }
+    int depth = 0;
+    for( std::size_t k = a.size(); k-- > 0; )
+    {
+        depth += ( a[k] == ')' ) ? 1 : ( a[k] == '(' ) ? -1 : 0;
+        if( depth == 0 )
+        {
+            return k > 0;   // `pair()`, `(*p)()`, `x.f()`: a callee before the list; `(3)`: a parenthesized expression
+        }
+    }
+    return false;
+}
+
+inline EditCheckCallShape editCheckCallShape( EditCheckSources& sources, const Reference& r )
 {
     using namespace arity_detail;
     const ArityReader reader = langFacts( r.lang ).arityReader;
     if( reader != ArityReader::Go && reader != ArityReader::C && reader != ArityReader::Cpp )
     {
-        return false;
+        return {};
     }
     const EditCheckFileText& source = sources.text( r.fileId );
     const std::string_view   body   = source.body;
@@ -375,19 +448,19 @@ inline bool editCheckCallMayExpand( EditCheckSources& sources, const Reference& 
     }
     if( !source.whole || open >= body.size() || body[open] != '(' )
     {
-        return false;
+        return { .unread = true };
     }
     const ParamEntries args = splitEntries( body, open );
     if( !args.ok )
     {
-        return false;
+        return { .unread = true };
     }
     if( reader == ArityReader::Go )
     {
-        const std::string_view a = args.entries.size() == 1 ? args.entries[0] : std::string_view();
-        return !a.empty() && a.back() == ')' && a.front() != '(' && a.find( '(' ) != std::string_view::npos;
+        return { .mayExpand = args.entries.size() == 1 && goArgumentIsCall( args.entries[0] ) };
     }
-    return std::any_of( args.entries.begin(), args.entries.end(), []( std::string_view e ) { return isMacroEntry( e ); } );
+    const bool macro = std::any_of( args.entries.begin(), args.entries.end(), []( std::string_view e ) { return isMacroEntry( e ); } );
+    return { .mayExpand = macro, .mayContract = macro };
 }
 
 // THE LANGUAGE LAYER's entry: the accepted range of one C/C++/Rust/Go definition, read off its signature text.
