@@ -42,7 +42,7 @@ WRAPDIR="$TMP/wrapcwd"; mkdir -p "$WRAPDIR"   # no ./skills here, so the skill s
 wrap(){ local b="$1"; shift; ( cd "$WRAPDIR" && "$b" wrap "$@" --force 2>"$TMP/wrap.err" ); }
 
 # The MCP-primary row, read from the binary's own listing: a row added later is held without editing this gate.
-"$BIN" wrap >"$TMP/list.txt" 2>&1
+"$BIN" wrap >"$TMP/list.txt" 2>&1 || no "(premise) ripwire wrap (the agent listing) exited $?"
 MCP_AGENTS="$( sed -n 's/^  MCP config:  //p' "$TMP/list.txt" )"
 ALL_AGENTS="$( sed -n -e 's/^  CLI-first:   //p' -e 's/^  MCP config:  //p' -e 's/^  repo-map:    //p' "$TMP/list.txt" | tr '\n' ' ' )"
 echo "MCP-primary: $MCP_AGENTS | all: $ALL_AGENTS"
@@ -110,8 +110,8 @@ echo "  [$FIRST] recipe args: $ARGS"
 INIT='{"jsonrpc":"2.0","id":1,"method":"initialize"}'
 LIST='{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
 # shellcheck disable=SC2086
-printf '%s\n%s\n' "$INIT" "$LIST" | "$BIN" "$FIX" $ARGS 2>/dev/null >"$TMP/core.out"
-printf '%s\n%s\n' "$INIT" "$LIST" | "$BIN" "$FIX" --mcp 2>/dev/null >"$TMP/full.out"
+printf '%s\n%s\n' "$INIT" "$LIST" | "$BIN" "$FIX" $ARGS 2>/dev/null >"$TMP/core.out" || no "(D) the server under the recipe args exited $?"
+printf '%s\n%s\n' "$INIT" "$LIST" | "$BIN" "$FIX" --mcp 2>/dev/null >"$TMP/full.out" || no "(D) the full server exited $?"
 python3 - "$TMP/core.out" "$TMP/full.out" <<'PY' | report
 import json, sys
 want = sorted("explore batch from_trace impact uses fetch_body edit_check quality_delta".split())
@@ -131,7 +131,7 @@ echo; echo "=== (E) selection premise: each dropped family through what core lis
 # A batch-served family: the sub-query must answer ok="1" on the server the recipe registers.
 n_served=0; n_out=0
 batch_q(){ printf '%s\n%s\n' "$INIT" "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"batch\",\"arguments\":{\"queries\":[$1]}}}" \
-           | "$BIN" "$FIX" $ARGS 2>/dev/null | tail -1; }
+           | "$BIN" "$FIX" $ARGS 2>/dev/null | tail -1; }   # status: judged by the JSON-RPC reply; a refusal is in-band and the server exits 0 at EOF
 served(){ # $1 = task label, $2 = sub-query JSON object, $3 = verb
     local r; r="$( batch_q "$2" )"
     if printf '%s' "$r" | python3 -c 'import json,sys; t=json.load(sys.stdin)["result"]["content"][0]["text"]; v=sys.argv[1]; sys.exit(0 if ("verb=\"%s\"" % v) in t and "ok=\"1\"" in t else 1)' "$3" 2>/dev/null
@@ -149,7 +149,7 @@ served "best function to imitate (--exemplar)"     '{"verb":"exemplar","kind":"f
 NOTE_LINE="$( grep -F 'out of reach under core:' "$TMP/on.$FIRST" )"
 unserved(){ # $1 = task label, $2 = tool, $3 = arguments JSON
     local r; r="$( printf '%s\n%s\n' "$INIT" "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" \
-                   | "$BIN" "$FIX" $ARGS 2>/dev/null | tail -1 )"
+                   | "$BIN" "$FIX" $ARGS 2>/dev/null | tail -1 )"   # status: judged by the JSON-RPC reply (the refusal is in-band)
     local refused=0 named=0
     printf '%s' "$r" | grep -qF 'is not enabled on this server' && refused=1
     printf '%s' "${NOTE_LINE#*out of reach under core:}" | grep -qE "(^|[^a-z_])$2([^a-z_]|\$)" && named=1

@@ -153,8 +153,8 @@ echo "=== 2c. every MCP-capable agent with no row default still lists the FULL s
 # register `core` by default (WRAP-MCP-CORE, test/wrapmcpcorecheck.sh), so their full-catalog twin is --mcp-tools=full.
 FULL_COUNT="$( wc -l <"$TMP/full_verbs" | tr -d ' ' )"
 for _agent in codex cursor windsurf gemini opencode openclaw hermes; do
-    case "$_agent" in cursor|windsurf|gemini) _out="$( "$BIN" wrap "$_agent" --mcp-tools=full 2>&1 )";;
-                      *) _out="$( "$BIN" wrap "$_agent" 2>&1 )";; esac
+    case "$_agent" in cursor|windsurf|gemini) _out="$( "$BIN" wrap "$_agent" --mcp-tools=full 2>&1 )" || no "wrap $_agent --mcp-tools=full exited $?";;
+                      *) _out="$( "$BIN" wrap "$_agent" 2>&1 )" || no "wrap $_agent exited $?";; esac
     _miss=""
     while IFS= read -r verb; do
         [ -n "$verb" ] || continue
