@@ -7,12 +7,13 @@
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
 #include "forliteral.h" // MF1-LIT: a task naming a literal gets its byte-exact sites and owner bodies, appended
-#include "forqsites.h"  // θ11 (RIPWIRE_THETA11=1): the question's own sites, inside page 1's root
+#include "forqsites.h"  // θ11 (default on, RIPWIRE_THETA11=0 off): the question's own sites, inside page 1's root
 #include "forpage.h"    // L-W: the --for --limit=N file page, coverage=, the thin rule and the widening next=
 #include "foranswerfirst.h" // ITEM R: a finished --for answer serves its ANSWER first (a permutation)
 #include "forsigx.h"        // SIGX (TL1 M1): the sigs rows past rank 10 keep l e n p r on page 1; the rest follows the rows
 #include "forrowlines.h"    // ROWLINES + RANKSEQ (FMT2): the sigs/tail rows of the bytes written are lines in one CDATA
 #include "foractline.h"     // BR1: the act line — the page's top undelivered ranges, read in one turn
+#include "fortinyshape.h"   // THETA6 (default on; RIPWIRE_TINY_SHAPE=0 off): the named-location tiny shape
 #include "forbodyptr.h"     // NB1 --bodies=pointer: the first page's bodies are skip rows (l= e= next=), the page ending where it ended
 #include "forkeybody.h"     // KB1: the key-symbol body right after the answer block, on page 1 (page 1 does not count it)
 #include "forpages.h"       // AF1: the answer-first --for answer, served in pages (page= pages= withheld_bytes= next=)
@@ -945,7 +946,35 @@ inline void spliceTailTermsClause( std::string& header, bool compact, bool prese
     const std::string_view tailClause = compact ? kForCompactLegendTail : rw::kForFileTailLegend;
     rw::spliceClauseAfter( header, tailClause, presentOnlyClause( present, compact, rw::kForCompactFileTailTermsLegend, rw::kForFileTailTermsLegend ) );
 }
-inline constexpr std::string_view kForCompactLegendTailCodeFirst = "; t order: code files first, then doc files (a code question)";
+// TAIL-CLAUSE: does a <t> row this answer PRINTS name a file's module scope (sym=/tsym= list item <file-scope>)? The header's
+// modScopePresent walks the <d>/<hops> row head only; an owner ranked past it reaches the document as a tail pointer row.
+// The name is ingest_model.h kModuleScopeName (ingest-TU-only, so spelled here; affectedcheck (8g) pins the two together).
+inline constexpr std::string_view kForTailOwnerName = "<file-scope>";
+inline bool fileTailNamesModuleScope( const rw::FileTail& t, std::size_t shown )
+{
+    const auto names = []( std::string_view list )
+    {
+        for( std::size_t at = 0; at <= list.size(); )
+        {
+            const std::size_t end = std::min( list.find( ',', at ), list.size() );
+            if( list.substr( at, end - at ) == kForTailOwnerName )
+            {
+                return true;
+            }
+            at = end + 1;
+        }
+        return false;
+    };
+    for( std::size_t i = 0; i < shown && i < t.syms.size(); ++i )
+    {
+        if( names( t.syms[i] ) || ( i < t.termSyms.size() && names( t.termSyms[i] ) ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+inline constexpr std::string_view kForCompactLegendTailCodeFirst ="; t order: code files first, then doc files (a code question)";
 inline constexpr std::string_view kForCompactLegendTailWide =
     "; t page rows go on to file-page row 160 (code question: 160 code rows, docs within row 160); past page 0 (code question: "
     "past 40 code rows, a doc past row 40) listed last, head files skipped; past 120 of those p= only, p_only= counts them";
@@ -1121,7 +1150,16 @@ inline void appendCompactForLegend( std::string& h, const ForLensHeaderParts& p,
             h += clause;
         }
     }
-    // the data notes, numbers kept — see compactForNote
+    // extraNotes is a DEFINITION clause (kForDegradedBundleNote is its only value), so it rides with the
+    // clauses above and BEFORE the data notes. The order is a contract, not a preference: forpages.h's
+    // coreSchema holds the data notes out of the core-legend cut by walking back from the end of this
+    // comment over " [label: text]" runs (coreNoteTailAt), so a clause appended AFTER them ends the scan
+    // on prose and the whole note run falls inside the 1 KiB cut again. Measured on the shape that found
+    // it (CodeRabbit on #839, RIPWIRE_FAULT_CHARGE_BUFFER=1 . --for=parseConfig --adaptive): the tail read
+    // "[adaptive: kept 5 of 40 …] [floor: kept 0 of 5]; reason=degraded: … est_tokens is omitted".
+    // corelegendcheck (C11) pins the order on a degraded run; (C11n) is its negative control.
+    h.append( extraNotes );
+    // the data notes, numbers kept — see compactForNote. LAST in this comment, by the contract above.
     h += compactForNote( p.adaptiveNote );
     h += compactForNote( p.mentionNote );
     h += compactForNote( p.boostNote );
@@ -1129,7 +1167,6 @@ inline void appendCompactForLegend( std::string& h, const ForLensHeaderParts& p,
     h += compactForNote( p.expandNote );
     h += compactForNote( p.docMentionNote );
     h += compactForNote( p.floorNote );
-    h.append( extraNotes );
     h += " -->";
     // M10: at= folded into the SAME trailing comment as root= (one wrapper, not two) — the
     // weak=/dropped_positive=/est_tokens= splice below still targets the LAST comment's closing "-->"
@@ -5180,6 +5217,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         std::string       tailStr        = renderForFileTailXml( forFileTailShown, cfg.tokenBudget, bundleBudget, tailSpentBytes, &tailShownRows );
         std::vector<std::string> tailPrinted = rw::emittedTailPaths( forFileTailShown, tailShownRows );   // FOR-DOC-BODY: the <t> rows this answer prints
         bool tailTermNames = rw::fileTailTermNamesShown( forFileTailShown, tailShownRows );   // TAIL-SYM-TERMS: its clause rides only then
+        bool tailModScope  = fileTailNamesModuleScope( forFileTailShown, tailShownRows );   // TAIL-CLAUSE: a printed <t> row names an owner
 
         // ── round C (owner decision 2026-10-14, RESERVE SECTIONS FIRST): the rows past the soft target's cut fill what the
         // trailing sections left of T. The sections above were funded as if the rows stopped at the cut (sigsFundedBytes), so
@@ -5220,6 +5258,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
                 tailStr     = renderForFileTailXml( refilledTail, cfg.tokenBudget, bundleBudget, tailSpentBytes, &tailShownRows );
                 tailPrinted = rw::emittedTailPaths( refilledTail, tailShownRows );
                 tailTermNames = rw::fileTailTermNamesShown( refilledTail, tailShownRows );
+                tailModScope  = fileTailNamesModuleScope( refilledTail, tailShownRows );
                 return true;
             }
             forSigsCut         = firstCut;
@@ -5394,6 +5433,13 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         {
             headerParts.callerHopPresent = true;   // the ranked clause rides beside the element it defines
             headerParts.callerHopRanked  = true;
+            headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
+        }
+        // TAIL-CLAUSE (#60 8f): the module-scope clause rides on every owner the document prints — the row head decided it before
+        // the header, and a tail pointer row naming <file-scope> is in the answer too
+        if( tailModScope && !headerParts.modScopePresent )
+        {
+            headerParts.modScopePresent = true;
             headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
         }
         // SIZE-1 (size-trim): present-only on the FINAL rows. layer=/implementors=/<field> were decided from the ranked set before
@@ -5581,7 +5627,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         }
         // FOR-SCAN-ONCE (search.h GrepScanBatch): the literal block's candidates are expected from here, so the short key's scan, if it runs,
         // reads the corpus for them too, and the block's own scans share one read; closed after the block (the held collections go with it)
-        // θ11 (forqsites.h, RIPWIRE_THETA11=1): the question's tokens are expected too, so the block below shares the batch's one read
+        // θ11 (forqsites.h; default on, RIPWIRE_THETA11=0 off): the question's tokens are expected too, so the block below shares the batch's one read
         const bool qsitesWanted = mode.ledger != nullptr && !cfg.json && !cfg.columnar && !cfg.candidates && rw::qsites::thetaElevenOn();
         auto [ qsSubstr, qsWords ] = qsitesWanted ? rw::qsites::batchExpectations( cfg.forTask ) : std::pair<std::vector<std::string>, std::vector<std::string>>{};
         std::vector<std::string> forExpected = literalAnchorBlockOn( d ) ? rw::forLiteralScanPlan( ing, cfg.forTask ) : std::vector<std::string>{};
@@ -5890,22 +5936,27 @@ inline void forBodyPointers( const MainDispatch& d, std::string& page )
         (void)rw::bodyptr::pointEditBodies( page, d.ing, root, d.cfg.forTask );
     }
 }
+// A SPELLED --legend rides each page's next= (θ5, CR #740): page 1 of a spelled posture keeps the whole legend and is cut there,
+// so a continuation without it would be cut under the core-legend refill and skip the rows between the two cuts. It is named
+// RESOLVED (cfg.legend: last, compact and dict page the same --for answer), so --legend=dict stays byte-identical to
+// --legend=compact (legenddefaultcheck D1). A defaulted posture adds nothing, so the default next= is unchanged; a budget's shed
+// next= re-asks a whole answer and keeps none. The tiny shape's <more next=> re-asks page 1 the same way (CodeRabbit on #742).
+inline std::string forPageCall( const rw::Config& cfg )
+{
+    std::string call = forUnbudgetedCall( cfg );
+    if( !cfg.legendDefaulted && !cfg.legend.empty() )
+    {
+        call += " " + rw::nextFlag( "--legend=", cfg.legend );
+    }
+    return call;
+}
 inline bool serveForPage( const rw::Config& cfg, std::string& doc )
 {
     if( !forPagingApplies( cfg ) )
     {
         return true;
     }
-    // A SPELLED --legend rides each page's next= (θ5, CR #740): page 1 of a spelled posture keeps the whole legend and is cut there,
-    // so a continuation without it would be cut under the core-legend refill and skip the rows between the two cuts. It is named
-    // RESOLVED (cfg.legend: last, compact and dict page the same --for answer), so --legend=dict stays byte-identical to
-    // --legend=compact (legenddefaultcheck D1). A defaulted posture adds nothing, so the default next= is unchanged; a budget's shed
-    // next= re-asks a whole answer and keeps none.
-    std::string call = forUnbudgetedCall( cfg );
-    if( !cfg.legendDefaulted && !cfg.legend.empty() )
-    {
-        call += " " + rw::nextFlag( "--legend=", cfg.legend );
-    }
+    const std::string call = forPageCall( cfg );
     const rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ) };
     const rw::forpages::PageResult res = rw::forpages::pageAnswer( doc, ask );
     const bool exists = res.outcome == rw::forpages::PageResult::Outcome::Paged || cfg.forPage == 1;
@@ -5937,11 +5988,38 @@ inline void noteWholeAnswerOverCeiling( const rw::Config& cfg, std::size_t answe
 // legend, so the two postures stay byte permutations of each other (forpagescheck P6). It needs the finished answer, so this posture
 // is rendered into a buffer here; nullopt: not this posture, or no buffer to render into, or a capture that failed (the caller then
 // renders it straight through, as the answer-first path does — and the failed render's notices are not replayed, or each would
-// print twice).
+// print twice). θ11 (forqsites.h) needs the same capture: its sites ride the posture's ledger, so the capture is taken when the act
+// line OR the question-sites block is on, and only the act line's insertion is gated on actLineOn() (with both off: nullopt, as before).
+// THETA6 (fortinyshape.h): whether this call may take the tiny shape at all — the shape on (the default; RIPWIRE_TINY_SHAPE=0 off), page 1 of the default page, and nothing
+// else asked for a shape. An explicit --page-bytes turns it off: that is how the shape's <more next=> returns the full page 1. The
+// shape's rows are lines, so the element row form (--rows=elements, or RIPWIRE_NO_ROWLINES) keeps the full answer (CodeRabbit on #742).
+// An explicit --pack-budget-bytes= asks for a body budget, a shape of its own: the full answer it shapes (bodiesshowncheck arm 1).
+inline bool forTinyShapeEligible( const rw::Config& cfg )
+{
+    return rw::tinyshape::tinyShapeOn() && cfg.pageBytesSpec.empty() && cfg.forPage == 1 && cfg.tokenBudget == 0 && cfg.maxTokens == 0
+        && cfg.detail == 0 && !cfg.signaturesOnly && !cfg.autoBodies && cfg.sections.empty() && !cfg.compress && !cfg.withGraph
+        && !cfg.packBudgetExplicit && rw::rowlines::rowLinesOn( cfg.rowsSpec );
+}
+
+// The tiny answer for the raw render `doc`, or nullopt (not eligible, or the detector did not fire). Its <more next=> keeps the line
+// rows this call was answered in: an eligible call is in lines, so when the bare call would answer in elements (RIPWIRE_NO_ROWLINES
+// set, overridden by an explicit --rows=lines) the continuation names --rows=lines (CodeRabbit on #742); otherwise it adds nothing.
+// A spelled --legend rides it as on every page's next= (forPageCall).
+inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::string_view doc )
+{
+    if( !forTinyShapeEligible( cfg ) )
+    {
+        return std::nullopt;
+    }
+    const std::string_view rows = rw::rowlines::rowLinesOn() ? "" : " --rows=lines";
+    return rw::tinyshape::tinyAnswer( doc, cfg.forTask, forPageCall( cfg ) + std::string( rows ) + " --page-bytes=" + std::to_string( cfg.forPageBytes ) );
+}
+
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    if( cfg.legendAnswerFirst || !rw::actline::actLineOn() || cfg.json || cfg.columnar || cfg.candidates )
+    const bool        act = rw::actline::actLineOn();
+    if( cfg.legendAnswerFirst || !( act || rw::qsites::thetaElevenOn() ) || cfg.json || cfg.columnar || cfg.candidates )
     {
         return std::nullopt;
     }
@@ -5954,7 +6032,10 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
     std::string doc = r.out->bytes;
     if( capturedWhole( r.out ) )
     {
-        (void)rw::actline::insertActLine( doc, 0, &r.ledger );
+        if( act )
+        {
+            (void)rw::actline::insertActLine( doc, 0, &r.ledger );
+        }
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
@@ -6000,6 +6081,12 @@ std::optional<int> runForLens( const MainDispatch& d )
         {
             std::string doc = r.out->bytes;
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );   // BR1 (foractline.h): into the raw render, as every path does — first
+            if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
+            {
+                rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
+                std::fwrite( tiny->data(), 1, tiny->size(), stdout );
+                return r.rc;
+            }
             // AF4 T-B: a who-calls question leads with its <callers by="subject"> block (foranswerfirst.h rowBlockOrder)
             (void)rw::answerfirst::answerFirst( doc, forAnswerFirstAsk( d.cfg, doc ) );
             // SIGX (TL1 M1, forsigx.h): after the permutation and before paging, so every page size windows the same document
@@ -6027,8 +6114,8 @@ std::optional<int> runForLens( const MainDispatch& d )
             }
             forBodyPointers( d, doc );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
+            rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
-            rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
             return r.rc;
         }

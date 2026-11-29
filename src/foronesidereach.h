@@ -28,6 +28,8 @@
 // est_tokens= is re-priced over the rewritten bytes (serialize.h repriceRootAfterCut, signed); <syms> is outside the price.
 // RIPWIRE_NO_ONE_SIDE_REACH=1 turns it off (byte identity and the gate's twins).
 #include "forfilesyms.h" // filesyms_detail::FileLookup / DeclHome / leafName / unescapeXmlAttr / bodylessHeaderDecl (attrOf: serialize.h)
+#include "infra/Diagnostics.h" // DISCLOSE/EXPECTS vocabulary (addShortestPathNodes' side-table note)
+#include "infra/emit.h"       // emitTo — addShortestPathNodes' stats line
 #include "infra/sortutil.h"   // sortUnique
 #include "graph.h" // shortestPathAny, expandCallers
 #include "lexical.h" // splitRouteWords, isRouteStopword, routeLower, detail::graphSubjectTrimWord
@@ -368,6 +370,51 @@ inline bool seedIsKept( const Sides& s, const Row& r )
     return false;
 }
 
+// ONESIDE-SEEN-BITMAP — the counters the dedup hoist is measured by, on stderr under RIPWIRE_ONESIDE_SEEN_STATS
+// (test/onesideseenbitmapcheck.sh). `comparisons == probes` is the hoist: ONE byte read per edge, whatever the level holds.
+struct SeenScan
+{
+    std::uint64_t probes      = 0;   // u64: a product of an edge count and a level width
+    std::uint64_t comparisons = 0;
+};
+
+// One level's successors: the nodes one hop nearer the sink, in edge order, each once.
+//
+// ONESIDE-SEEN-BITMAP — the dedup is a byte per node, not a scan of the level being built. A hub with thousands of
+// same-distance callees is the input: `!std::ranges::contains( next, v )` walked the whole partial level for every edge, so
+// the walk cost O( edges x level width ). `seen` is a membership side-table and nothing more — `next` stays the ordered
+// vector whose order the rows carry, so the answer is the one the scan produced. The caller owns `seen` so it is allocated
+// ONCE per walk, not per level (a per-level allocation would trade the scan for a whole-graph zero-fill).
+//
+// One hop nearer is `toSink[u] - 1`, compared on u's side: every node in `level` is reached (toSink[u] < kUnreached) and the loop
+// runs only while toSink[u] > 0, so the subtraction cannot wrap. The old `toSink[v] + 1 == toSink[u]` wrapped to 0 for a callee
+// the walk never reached (toSink[v] == kUnreached) — no wrong row, since 0 never equals a hop count > 0, but an unsigned
+// overflow the ASan build aborts on (foronesidecheck (a2), (u)).
+inline std::vector<NodeId> nextLevelNodes( const Graph& g, std::span<const NodeId> level, const std::vector<std::uint32_t>& toSink,
+                                           std::vector<char>& seen, SeenScan& scan )
+{
+    std::vector<NodeId> next;
+    for( const NodeId u : level )
+    {
+        for( std::uint32_t k = g.outOff[u]; k < g.outOff[u + 1] && toSink[u] > 0; ++k )
+        {
+            const NodeId v = g.outTargets[k];
+            if( toSink[v] != toSink[u] - 1 )
+            {
+                continue;
+            }
+            ++scan.probes;
+            ++scan.comparisons;   // ONE byte read — the scan it replaces cost one comparison per node already in `next`
+            if( seen[v] == 0 )
+            {
+                seen[v] = 1;
+                next.push_back( v );
+            }
+        }
+    }
+    return next;
+}
+
 // Every node of a shortest path from `from` to the sink set whose hop distances are `toSink` (each step one hop nearer).
 inline void addShortestPathNodes( const Graph& g, std::span<const NodeId> from, const std::vector<std::uint32_t>& toSink, std::vector<NodeId>& out )
 {
@@ -379,25 +426,21 @@ inline void addShortestPathNodes( const Graph& g, std::span<const NodeId> from, 
             level.push_back( id );
         }
     }
+    std::vector<char> seen( toSink.size(), 0 );   // sized by the distance table the successor test already indexes with `v`
+    SeenScan          scan;
     while( !level.empty() )
     {
         out.insert( out.end(), level.begin(), level.end() );
-        std::vector<NodeId> next;
-        // One hop nearer is `toSink[u] - 1`, compared on u's side: every node in `level` is reached (toSink[u] < kUnreached) and the loop
-        // runs only while toSink[u] > 0, so the subtraction cannot wrap. The old `toSink[v] + 1 == toSink[u]` wrapped to 0 for a callee
-        // the walk never reached (toSink[v] == kUnreached) — no wrong row, since 0 never equals a hop count > 0, but an unsigned
-        // overflow the ASan build aborts on (foronesidecheck (a2), (u)).
-        for( const NodeId u : level )
+        std::vector<NodeId> next = nextLevelNodes( g, level, toSink, seen, scan );
+        for( const NodeId v : next )
         {
-            for( std::uint32_t k = g.outOff[u]; k < g.outOff[u + 1] && toSink[u] > 0; ++k )
-            {
-                if( const NodeId v = g.outTargets[k]; toSink[v] == toSink[u] - 1 && !std::ranges::contains( next, v ) )
-                {
-                    next.push_back( v );
-                }
-            }
+            seen[v] = 0;   // the dedup is per level, as the scan of `next` was: the next level marks its own
         }
         level = std::move( next );
+    }
+    if( std::getenv( "RIPWIRE_ONESIDE_SEEN_STATS" ) != nullptr )
+    {
+        emitTo( stderr, "ripwire: one-side seen facts: nodes={} path_nodes={} probes={} comparisons={}\n", toSink.size(), out.size(), scan.probes, scan.comparisons );
     }
 }
 
