@@ -1130,6 +1130,7 @@ for _g in \
     sincewindowcheck \
     singledefcheck \
     sitesatshortcheck \
+    sitetextcheck \
     situbulkcheck \
     situdiffcheck \
     situhunkcheck \
