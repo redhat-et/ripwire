@@ -35,8 +35,8 @@
 // THE CALL SIDE (editCheckCallMayExpand): a call the count alone would flag is re-read at its site when its list may expand
 // past the count ingest took (a Go `f( g() )` with a multi-value g, a C/C++ ALL-CAPS macro argument) and some overload takes
 // more arguments than it passes: it is then not flagged.
-// RESIDUAL, stated: Go's indexed params counts a method's RECEIVER list (ingest_metrics.h countParams takes the first
-// parameter list), so a Go method's list is cross-checked on its receiver alone.
+// Go's indexed params counts the PARAMETER list's declarations for a method too (ingest_metrics.h countParams skips the
+// receiver field, GO-RECEIVER-PARAMS), so a method's list is cross-checked like a function's.
 
 #include "model.h"
 #include "langfacts.h"          // langFacts(l).arityReader: which reader below a language takes
@@ -353,14 +353,14 @@ inline EditCheckArity rustArity( const ArityInput& in )
     return rangeOf( std::uint32_t( e.size() ), variadic, variadic > 0, self ? EditCheckReceiver::RustSelf : EditCheckReceiver::FreeFunction );
 }
 
-// The cross-check: a method's indexed params is its RECEIVER list's (the header's RESIDUAL), a function's its own.
+// The cross-check: the indexed params counts the parameter list's declarations, method or function (the receiver is no parameter).
 inline EditCheckArity goArity( const ArityInput& in )
 {
     const std::vector<std::string_view>& e        = in.list.entries;
     std::size_t                          recvOpen = 0;
     const bool                           method   = goMethod( in.text, in.open, recvOpen );
     const ParamEntries                   recv     = method ? splitEntries( in.text, recvOpen ) : ParamEntries{};
-    const std::uint32_t                  checked  = method ? ( recv.ok ? goDeclarations( recv.entries ) : 0u ) : goDeclarations( e );
+    const std::uint32_t                  checked  = goDeclarations( e );
     const std::uint32_t                  variadic = variadicEntries( e );
     if( in.list.defaulted > 0 || checked != in.sym.params || variadic > 1 )
     {
