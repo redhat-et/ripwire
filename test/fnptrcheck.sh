@@ -113,7 +113,14 @@ EOF
 echo "fnptrcheck: BIN=$BIN  CORPUS=$FIX (generated)"
 
 verb(){ "$BIN" "$FIX" "$1" --no-cache 2>/dev/null; }
-rows(){ verb "$1" | tr '>' '\n'; }   # one element per line so a row's own attributes can be grepped together
+# One element per line, so a row's own attributes can be grepped together — MINUS <unres>, because every arm in this
+# gate asks whether an EDGE exists and <unres> is explicitly not one. CALLEE-GAP (#826) added
+# `<unres n= calls=>`: the names a call spelled that the resolver could NOT bind, and its own legend ends "not a
+# reach claim". Measured on this fixture: `--callees=reassigned` prints `count="0"` — no edge, the tombstone held —
+# and `<unres n="fn" calls="1"/>`, so a bare grep for n="fn" over the whole answer reported an edge that the answer
+# had just denied having. Two arms (reassigned/escaped vs the global fn) failed that way, on the gate's reading, not
+# on the resolver's behaviour. An arm that ever wants to assert ON <unres> must read `verb` directly, not `rows`.
+rows(){ verb "$1" | tr '>' '\n' | grep -v '^<unres '; }
 
 # ── (a) `void (*fn)() = &alpha; fn();` → edge useDirect → alpha, and NOT to the same-named global fn. ──
 UD="$( rows --callees=useDirect )"
