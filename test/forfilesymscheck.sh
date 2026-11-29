@@ -250,6 +250,13 @@ cat > "$TMP/lead.py" <<'PY'
 import re, sys
 path, mode = sys.argv[1], sys.argv[2]
 s = open( path, encoding = "utf8" ).read()
+# PAGE1-LEADS (src/forleads.h): same strip as in check.py, and for the same reason — the <lead> digest copies
+# this block's rows onto page 1 as <t p= sym=/> pointer rows, exists only because this block does, and the
+# dedupe arms below ((m1), (m2), (m3)) ask whether the ANSWER names a row elsewhere ON ITS OWN. A pointer back
+# to this very block is not that. TWO scripts need it because the arms are split across two: check.py drives
+# the per-language arms and this one drives the fixture modes through fxrun, which is why stripping in check.py
+# alone left (m2) ts/js and (m3) graph/callers red. Inert with RIPWIRE_NO_LEADS=1.
+s = re.sub( r'<!-- lead:.*?-->\s*<lead>.*?</lead>', '', s, flags = re.S )
 def say( good, arm, text ): print( ( "PASS" if good else "FAIL" ), "(%s) %s: %s" % ( arm, mode, text ) )
 m = re.search( r'<!-- syms:.*?--><syms ([^>]*)>(.*?)</syms>', s, re.S )
 rows = [ dict( re.findall( r'(\w+)="([^"]*)"', r ) ) for r in re.findall( r'<y [^>]*/>', m.group( 2 ) ) ] if m else []
