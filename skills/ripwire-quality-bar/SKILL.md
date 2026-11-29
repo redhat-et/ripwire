@@ -1,10 +1,9 @@
 ---
 name: ripwire-quality-bar
 description: >
-  QUALITY of code YOU just wrote, before commit/'done' or cleanup: --quality-delta lists what got WORSE
-  in 13 kinds; exit 2 if old code did (new-symbol rows never gate, except defect-shape format-arity, a
-  new function at the ceiling and a tangled new one); each shape's fix. Merge safety → change-check.
-  Even a single-line leaf fix runs it.
+  Code QUALITY of what YOU just wrote, before commit or 'done', or a cleanup: --quality-delta lists what
+  got WORSE, and the fix a measured shape (humps/deep, tangle) calls for. Merge safety → change-check.
+  Even a one-line fix runs it.
 allowed-tools: Bash, Read
 ---
 

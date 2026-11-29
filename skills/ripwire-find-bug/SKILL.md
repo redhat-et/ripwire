@@ -2,8 +2,7 @@
 name: ripwire-find-bug
 description: >
   A SYMPTOM — crash, exception, wrong output, failing test, error string — and no idea which code is
-  responsible: ranks candidates; maps a stack trace or sanitizer output onto frames innermost-first; 'it
-  worked yesterday' / 'my last edit broke it' → --situ. One clear hit plus one focused read is enough.
+  responsible: ranks candidates; a stack trace maps onto frames; 'my last edit broke it' → --situ.
 allowed-tools: Bash, Read
 ---
 

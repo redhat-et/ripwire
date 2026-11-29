@@ -348,6 +348,13 @@ inline void wrapPrintHookNotes( std::FILE* out, const std::string_view agent )
 // sessions, 2.1.209) the agent Read the file before editing in 37 of 37 cases where a delivered body sat in the edited file, and
 // Claude Code's Edit tool states it needs a prior Read; the line now says where the edit text comes from and that a ranged Read
 // of l..e is enough when a Read is needed.
+// PREFIX-DIET (2026-11-29): the slim ranged-read pair. Same route as kEditLinesRangedRead below (delivered body -> Edit's
+// old_string; a ranged Read of l..e when Edit needs one, which covers a file outside the working directory; never a whole-file
+// Read; --edit-check), in 40 % of the bytes; "listed ranges in ONE turn" moved to the blurb's own after-an-answer line. The skip-read pair (other agents) is not in the Claude Code prefix L4 measured and is shared by both arms.
+inline constexpr std::string_view kEditLinesRangedReadSlim[ 2 ] = {
+    "- To edit a symbol: a body ripwire delivered (`--expand=SYM --legend=compact`, or a body in a `--for` answer) is the verbatim text of lines `l`..`e`: Edit's old_string can come from it; if Edit needs a prior Read, Read only `l`..`e`.",
+    "  Read only listed ranges (offset/limit, `path:L-E`), never a whole file. `--edit-check=SYM --legend=compact` before a contract change, and after the edit.",
+};
 inline constexpr std::string_view kEditLinesSkipRead[ 2 ] = {
     "- Apply a whole-symbol edit without a whole-file Read: `--replace-symbol-body=SYM` plus `--edit-payload=FILE|-`",
     "  (or insert-before/after); the receipt carries region, blob_sha, edit_check, tests_to_run + ONE next= — no re-read after it; `--edit-check=SYM --legend=compact` is for a contract question WITHOUT an edit in hand. Read listed ranges in ONE turn (parallel, ranged; a page's `<act read=>` lists its top ones); search only for what ripwire marks missing.",
@@ -359,8 +366,9 @@ inline constexpr std::string_view kEditLinesRangedRead[ 2 ] = {
 
 // The parallel-agents line of the blurb, named because wrapPrintBlurb appends AgentTarget::subagentBrief to exactly this line (a
 // sentence on an existing line, not a 21st line: the body sits at the ceiling of its size band, see below).
-inline constexpr std::string_view kPlanLanesLine =
+inline constexpr std::string_view kPlanLanesLineFull =
     "- One task: `--pack-task=\"<task>\" --legend=compact`; before parallel agents: `--plan-lanes=N --task=\"<goal>\"`, then read `lanes[].execution`.";
+inline constexpr std::string_view kPlanLanesLine = "- Before parallel agents: `--plan-lanes=N --task=\"<goal>\"`, then read `lanes[].execution`.";
 
 // THE LOCATOR ROUTE (lane LC1, 2026-11-22, owner ruling 185). In Claude Code every tool result stays in the main conversation and
 // is re-sent with each later request, so a ~7K-token --for answer read there rides every request after it; the ripwire-locator
@@ -371,7 +379,8 @@ inline constexpr std::string_view kPlanLanesLine =
 // told to delegate would nest a locator. No token saving is shown here; that is the R5 arm's measurement.
 // RIPWIRE_NO_LOCATOR_ROUTE (any value) drops it, leaving the previous bytes exactly: the A/B handle (the RIPWIRE_NO_ACTLINE
 // precedent). The SessionStart primer re-prints this block, so the switch reaches it too. test/locatoragentcheck.sh (E)-(G).
-inline constexpr std::string_view kOrientAnchorLine = "  signatures. Paste symbol/file names from the issue verbatim; named mentions get anchored.";
+inline constexpr std::string_view kOrientAnchorLineFull = "  signatures. Paste symbol/file names from the issue verbatim; named mentions get anchored.";
+inline constexpr std::string_view kOrientAnchorLine     = "  signatures; paste symbol/file names from the issue verbatim.";
 inline constexpr std::string_view kLocatorRouteSentence =
     " Main thread: for a code lookup, delegate to the `ripwire-locator` subagent (when installed) and ask it for edit ranges; run a full `--for` here only when you need the whole map.";
 [[nodiscard]] inline bool locatorRouteOn() noexcept { return std::getenv( "RIPWIRE_NO_LOCATOR_ROUTE" ) == nullptr; }
@@ -388,18 +397,17 @@ inline constexpr std::string_view kLocatorRouteSentence =
 // bidding against it. Last, because actionable content at the END of a long context measures up to
 // +30% stronger (the same finding behind `--order=important-last`). Keep it last if you extend this.
 //
-// The body sits at the CEILING of wrapverbscheck.sh's 10-20 line band. That is deliberate, not an
-// oversight: the next line added here has to displace one, which is the point of a size contract on a
-// block whose whole value is that a human will paste it whole.
-inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBeforeEdit = false )
+// This is the PRE-DIET text (main 9c53d4283, 20 body lines, 3,934 B for Claude Code), kept byte-for-byte as the OFF arm of
+// the prefix diet: RIPWIRE_PREFIX_FULL (any value) prints it. See wrapUseWhenBlurbLines below for the default.
+inline std::vector<std::string_view> wrapUseWhenBlurbLinesFull( const bool readBeforeEdit = false )
 {
     const std::string_view( &editLines )[ 2 ] = readBeforeEdit ? kEditLinesRangedRead : kEditLinesSkipRead;
     return {
         "## ripwire — deterministic codebase maps (on PATH as `ripwire`)",
         "Reach for it BEFORE blind grep + whole-file reads. First call ~1s cold; after that warm, ~0.1s.",
         "- Orient on a task: `ripwire <dir> --for=\"<task in words>\"` — ranked, quality-annotated",
-        kOrientAnchorLine,
-        kPlanLanesLine,
+        kOrientAnchorLineFull,
+        kPlanLanesLineFull,
         "- Have a stack trace / build error: `ripwire <dir> --from-trace=FILE --legend=compact` (`-` = stdin) —",
         "  paste the error, don't paraphrase it into a query.",
         "- Who calls X: `--callers=SYM --legend=compact`. \"Is it safe to change X?\" needs the full blast radius:",
@@ -428,6 +436,57 @@ inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBefor
     };
 }
 
+// THE PREFIX DIET (lane PREFIX-DIET, 2026-11-29). This block rides in EVERY session's context, whether or not the agent ever
+// calls ripwire. L4 (tmp/orch-1129/l4, 60 Claude Code session pairs) measured the whole ripwire prefix (this block + the skill
+// descriptions) at +3,648 tokens on the first request of every session, the same order as the whole per-session saving. It also
+// measured where ripwire pays (net calls avoided: blast-radius 10.5, orient 6.7, change-risk 4.7) and where it does not
+// (where-defined 0.6, find-literal 1.7: one grep is cheaper), and that agents act on THIS block's commands: the Skill tool
+// was invoked in 1 of 54 ripwire sessions. So the slim block keeps every line that routes the paying classes (--for to orient,
+// --callers/--impact/--uses for "is it safe to change X", --edit-check / --quality-delta / --test-gate for change risk), the
+// subagent brief and the locator route, and drops what the skills already carry: the legend-dictionary paragraph (skills/
+// ripwire-router), the --from-trace line (ripwire-find-bug), the cold/warm timing, the LongCodeBench citation, and the "rank with
+// --for/--grep before you open a file" prohibition, which pushed a 3-5 KB --for onto the where-defined lookups grep wins.
+// Three lines are new, each from the L4 trace audit (tmp/orch-1129/l4-trace-audit/RESULT.md): --impact ALONE for "is it safe to
+// change X" (B sent --callers + --impact in 4 of 6 blast-radius sessions); --defs=NAME for a single-name definition (3,011 ->
+// 670 B mean on its re-runs, same files and symbols); and ONE batched turn for an answer's follow-up Reads/greps (only 14 of 292
+// post-answer turns held more than one tool call).
+// RIPWIRE_PREFIX_FULL (any value) prints the pre-diet text instead (wrapUseWhenBlurbLinesFull): the kill switch and OFF arm.
+// test/prefixbudgetcheck.sh pins this block's byte budget and the paying classes' trigger words.
+//
+// The closing "defaults to break" lines are stated as PROHIBITIONS, and stated LAST, both on purpose.
+// An affirmative verb catalog competes badly with an existing habit — an agent that already knows how
+// to open a file does not weigh a list of alternatives; a prohibition interrupts the habit instead of
+// bidding against it. Last, because actionable content at the END of a long context measures up to
+// +30% stronger (the same finding behind `--order=important-last`). Keep it last if you extend this.
+// wrapverbscheck.sh holds the body to a 10-20 line band.
+[[nodiscard]] inline bool prefixFullOn() noexcept { return std::getenv( "RIPWIRE_PREFIX_FULL" ) != nullptr; }
+inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBeforeEdit = false )
+{
+    if( prefixFullOn() )
+    {
+        return wrapUseWhenBlurbLinesFull( readBeforeEdit );
+    }
+    const std::string_view( &editLines )[ 2 ] = readBeforeEdit ? kEditLinesRangedReadSlim : kEditLinesSkipRead;
+    return {
+        "## ripwire — deterministic codebase maps (on PATH as `ripwire`)",
+        "Reach for it BEFORE blind grep + whole-file reads; add `--legend=full` when a definition is unclear.",
+        "- Orient on a task, \"how does X work / where is Y\": `ripwire <dir> --for=\"<task in words>\"` — ranked, quality-annotated",
+        kOrientAnchorLine,
+        kPlanLanesLine,
+        "- \"Is it safe to change X / what breaks?\": `--impact=SYM --legend=compact` alone (the transitive blast radius); one hop: `--callers=SYM --legend=compact`; every read/write site: `--uses=SYM --legend=compact`.",
+        "- Where one name is defined: `--defs=NAME --legend=compact`.",
+        "- After an answer: run every Read it names in ONE turn of parallel calls, not one per turn; search only for what it marks missing.",
+        editLines[ 0 ],
+        editLines[ 1 ],
+        "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact`.",
+        "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact` (tests to run).",
+        "- A zero means \"none found\", never \"none exists\"; counts marked counts_floor are floors.",
+        "Defaults to break (less context is more accurate, not just cheaper):",
+        "- Do NOT read a whole file to understand one symbol: `--expand=SYM --legend=compact` gives the body + callee sigs.",
+        "- Do NOT fan reads across several files to learn one thing: `--pack-task=\"<task>\" --legend=compact` is one call.",
+    };
+}
+
 // Print the pasteable context-wiring block for one agent: a comment fence naming the client's own
 // rules file, the shared body as plain lines (they land in a markdown-ish context file, so no `#`
 // prefix — a leading `#` would turn prose into headings on paste), and a closing comment fence.
@@ -447,10 +506,10 @@ inline void wrapPrintBlurb( std::FILE* out, const std::string_view agent )
     const bool locatorRoute    = routesSubagents && locatorRouteOn();
     for( const std::string_view line : wrapUseWhenBlurbLines( blurbRow->readBeforeEdit ) )
     {
-        const bool             briefHere = line == kPlanLanesLine && routesSubagents;
+        const bool             briefHere = ( line == kPlanLanesLine || line == kPlanLanesLineFull ) && routesSubagents;
         const std::string_view lead      = briefHere ? kSubagentBriefLead : std::string_view{};
         const std::string_view brief     = briefHere ? blurbRow->subagentBrief : std::string_view{};
-        const std::string_view locator   = ( line == kOrientAnchorLine && locatorRoute ) ? kLocatorRouteSentence : std::string_view{};
+        const std::string_view locator   = ( ( line == kOrientAnchorLine || line == kOrientAnchorLineFull ) && locatorRoute ) ? kLocatorRouteSentence : std::string_view{};
         rw::emitTo( out, "{}{}{}{}\n", line, locator, lead, brief );
     }
     rw::emitRaw( out, "# --- end paste ---\n" );

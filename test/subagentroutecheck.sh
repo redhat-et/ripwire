@@ -336,10 +336,10 @@ kb="$( printf '%s' "$BLOCK" | wc -c | tr -d ' ' )"
 [ "$kb" -ge 100 ] && [ "$kb" -le 350 ] \
     && ok "the block is $kb B (cap 350: it is pasted into every brief)" \
     || no "the block is $kb B, outside 100..350"
-case "$line" in '- One task:'*'--plan-lanes=N'*) ok "it rides on the parallel-agents line (no new line)";; *) no "it is not on the parallel-agents line";; esac
+case "$line" in '- Before parallel agents:'*'--plan-lanes=N'*) ok "it rides on the parallel-agents line (no new line)";; *) no "it is not on the parallel-agents line";; esac
 bl="$( wc -l <"$TMP/blurb_claude" | tr -d ' ' )"
-[ "$bl" = 20 ] \
-    && ok "the paste block is still 20 lines" \
+[ "$bl" = 16 ] \
+    && ok "the paste block is still 16 lines (the prefix diet's count; RIPWIRE_PREFIX_FULL prints the old 20)" \
     || no "the paste block is $bl lines"
 others=0
 for a in codex cursor windsurf gemini opencode openclaw hermes aider; do
@@ -349,8 +349,8 @@ for a in codex cursor windsurf gemini opencode openclaw hermes aider; do
     others=$(( others + 1 ))
 done
 if [ "$others" = 8 ] && [ "$fail" = 0 ]; then ok "none of the other 8 agents' paste blocks carries it"; fi
-sed 's/ When you delegate to subagents.*$//' "$TMP/blurb_claude" | grep -F -- '- One task:' >"$TMP/l_claude"
-grep -F -- '- One task:' "$TMP/blurb_gemini" >"$TMP/l_gemini"
+sed 's/ When you delegate to subagents.*$//' "$TMP/blurb_claude" | grep -F -- '- Before parallel agents:' >"$TMP/l_claude"
+grep -F -- '- Before parallel agents:' "$TMP/blurb_gemini" >"$TMP/l_gemini"
 [ -s "$TMP/l_gemini" ] && cmp -s "$TMP/l_claude" "$TMP/l_gemini" \
     && ok "with the block removed, claude's line is the shared line byte for byte" \
     || no "claude's parallel-agents line differs from the shared one beyond the block"

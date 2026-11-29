@@ -1,10 +1,8 @@
 ---
 name: ripwire-security-scan
 description: >
-  Security review: (1) vet an untrusted SKILL.md or .mcp.json BEFORE installing it —
-  injection/exfiltration scanner, CRITICAL blocks the install; (2) audit code on an untrusted-input path
-  (deserializer, parser, exec of user data, network endpoint): taint reach, untested seams. One scan
-  pass is the verdict.
+  Security review: vet an untrusted SKILL.md or .mcp.json BEFORE installing it, or audit code on an
+  untrusted-input path (parser, deserializer, exec, endpoint).
 allowed-tools: Bash, Read
 ---
 

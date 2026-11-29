@@ -1,9 +1,7 @@
 ---
 name: ripwire-router
 description: >
-  Start HERE when unsure which ripwire skill fits, or asked 'how do I use ripwire / where do I start':
-  maps the moment to one skill, plus the two reflexes that leak most — --exemplar before you write,
-  --quality-delta before done.
+  Start HERE when unsure which ripwire skill fits, or 'how do I use ripwire?': the moment → skill map.
 allowed-tools: Bash, Read
 ---
 
