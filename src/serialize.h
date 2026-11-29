@@ -10870,6 +10870,19 @@ inline void writeLegoImplRow( XmlWriter& w, const IngestResult& ing, NodeId id, 
 // §P3: the bundle embeddings pass withPaths=true as well — the bundle form of a verb must never carry less
 // identity than its standalone form, and without p= this repo's two different `Circle`s render as one
 // duplicated row. They also pass an implementors map pre-scoped to the task (legoImplementorsOnSurface).
+//
+// SUPER-LINEAR AUDIT ROW 15 — MEASURED COLD, 2026-11-29 (lane/quad-serialize-finds). The contract scan in the per-iface loop below
+// (`for( const Symbol& m : ing.symbols )`, under isContractExtracted) walks the WHOLE corpus once per KEPT row, so its shape is
+// keep x ing.symbols.size(). The audit named "a --lego with a large --top" as the driver; there is no such driver — topN is a LITERAL
+// at every call site (1 for the targeted --lego=TYPE, 12 for the ranked --for bundle: verbs_for.h, mcpverbs.h), no flag reaches it,
+// so the product is capped at 12 scans per packLego call. MEASURED on llvm-project (377,399 symbols; one answer makes 24 of these
+// scans = 12 ifaces x the two renders a --for does, and the same 24 under the MCP `for` verb): one set of 24 costs 76.8e6
+// instructions retired on the CLI and 78.7e6 under the MCP server, which is 0.38% of a warm CLI --for and 0.85% (0.76-0.92% over the
+// sample envelope) of a warm MCP `for` with the index already resident — the tightest denominator there is. Under the 1% bar, so the
+// scan is left alone rather than indexed. Should that cap ever rise, the fix is to bucket the Method symbols by fileId ONCE per call
+// and walk this file's bucket only; buckets filled in ascending id keep the emit order the `++shown > maxMethods` cut depends on, so
+// the answer stays byte-identical. This note lives here and not at the scan because the tangle kind reads Symbol::loc, which counts
+// PHYSICAL lines: ten comment lines inside the body move this function's tangle score and gate qd-range.
 inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector<std::vector<NodeId>>& implementors,
                       const std::vector<float>& rank, int topN,
                       RedactCounts* redact,                       // §B0/W3-N1: REQUIRED — the <m> contract sigs are emitted text
