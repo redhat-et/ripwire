@@ -4785,13 +4785,13 @@ docs/EVALS.md]]>
 
 ### `--answer-grade=on|off`
 
-**Answers:** (with --for) the report-only set= grade on the callers and definitions blocks (on, the default): set="exact" the block is the whole set in the indexed tree, set="floor" why= amb= at least these, set="ranked" a ranked search;
+**Answers:** (with --for) the report-only set= grade on the callers and definitions blocks, on by default.
 
-the root's class="where-defined" answer= grade= when the question asks where a name is defined. off prints none of them, the rest byte for byte the same. The flag decides over RIPWIRE_ANSWER_GRADE=0 in both directions.
+set="exact": the block is the whole set in the indexed tree; set="floor" why= unproven=: at least these; set="ranked": a ranked search. The root's class="where-defined" answer= grade= when the question asks where a name is defined. off prints none of them, the rest byte for byte the same. The flag decides over RIPWIRE_ANSWER_GRADE=0 in both directions.
 
 **Caveats (stated by the binary):**
 
-- (with --for) the report-only set= grade on the callers and definitions blocks (on, the default): set="exact" the block is the whole set in the indexed tree, set="floor" why= amb= at least these, set="ranked" a ranked search;
+- set="floor" why= unproven=: at least these;
 
 ### `--no-verb-route`
 

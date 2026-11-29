@@ -4,7 +4,7 @@
 # P0-3 RESULT.md §2 (rules C1-C8, D1-D4, gate §2.6) and P0-4b (one positive class). COMMON_RULES GATE-CONTRACT items 1, 7.
 # ARMS (every arm is NEW: red on a binary without the grade — it refuses --answer-grade= as an unknown flag)
 #   (A0)  OFF arm: RIPWIRE_ANSWER_GRADE=0 and --answer-grade=off are byte-identical to each other on every fixture; ON minus the
-#         grade's attributes (set= why= amb= on <callers>/<sigs>/<reexports>, class= answer= grade= on the root) and its two legend
+#         grade's attributes (set= why= unproven= on <callers>/<sigs>/<reexports>, class= answer= grade= on the root) and its two legend
 #         clauses is byte-identical to OFF; and ON != OFF on the fixture set (FAIL when the switch changes nothing: a dead switch).
 #         FLAG OVER ENV both ways: RIPWIRE_ANSWER_GRADE=0 --answer-grade=on is ON; the flag refused off --for and on a bad value.
 #   (A1)  premise + positives: one uniquely named function with 2 direct callers per language (C, C++, Go, Python, TS, Rust) prints
@@ -63,7 +63,7 @@ def run(repo, task, env_off=False, argv=(), extra_env=None, default_posture=Fals
 SET_CLAUSES = ("; set=exact: in the indexed tree this block is the whole set", "; set=exact: the whole set in the indexed tree")
 def strip(ans):
     """ON minus the grade: the block/root attributes and the legend clauses"""
-    a = re.sub(r'(<(?:callers|sigs|reexports)\b[^>]*?) set="[a-z]+"(?: why="[^"]*")?(?: amb="\d+")?', r"\1", ans)
+    a = re.sub(r'(<(?:callers|sigs|reexports)\b[^>]*?) set="[a-z]+"(?: why="[^"]*")?(?: unproven="\d+")?', r"\1", ans)
     a = re.sub(r'(<ctx\b[^>]*?) class="where-defined"(?: answer="defs" grade="[a-z]+")?', r"\1", a)
     for full in (r"; set=exact: in the indexed tree this block is the whole set \(.*?\. set=ranked or no set=: a ranked search",
                  r"; set=exact: the whole set in the indexed tree \(.*?\. set=ranked or none: a ranked search",
