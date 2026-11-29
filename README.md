@@ -105,9 +105,9 @@ measurements are in [docs/EVALS.md](docs/EVALS.md).*
 </details>
 
 <details>
-<summary><b>Fifty years of software-engineering results, and research from last month.</b> 49 repositories and 79 papers folded — McCabe (1976) through to <b>seven published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
+<summary><b>Fifty years of software-engineering results, and research from last month.</b> 50 repositories and 85 papers folded — McCabe (1976) through to <b>two published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
 
-Beside those sits a labelled survey of **237 tools** that contributed nothing and says so. The two
+Beside those sits a labelled survey of **240 tools** that contributed nothing and says so. The two
 sets are disjoint by construction, so they add rather than nest — a tool that gave a lesson is never
 counted twice.
 
@@ -116,8 +116,8 @@ make the quality lens trustworthy: McCabe on complexity (1976), Halstead on volu
 Jones on term specificity (1972), Nagappan & Ball on churn. Fifty years of replication means those
 are not opinions, and a tool that measures your code should be built on the ones that survived.
 
-The recent work is what makes it *current*: **seventeen of the folded papers are from 2026, seven
-published in the last two months and three in the last thirty days** (dates as of 2026-09-08; every
+The recent work is what makes it *current*: **nineteen of the folded papers are from 2026, two
+published in the last two months and none in the last thirty days** (dates as of 2026-11-26; every
 row carries its arXiv id, so the claim is checkable rather than atmospheric). Retrieval for coding
 agents, context-compression cost, placebo-controlled localization — that literature is months old,
 not decades, and several rows were folded within weeks of the paper appearing.
@@ -181,7 +181,9 @@ agent's context every session, whether or not it calls them.
 ### How ripwire compares
 
 Six tools on one machine (Apple M5 Pro, 18 cores, 48 GB), one tool at a time, default settings, measured 2026-11-22:
-ripwire 0.7.0, codegraph 1.6.2, cbm 0.12.1, graphify 0.9.108, graft 0.29.0, crg 2.4.0. **Bold** = the best value in a
+ripwire 0.7.0, codegraph 1.6.2, cbm 0.12.1, graphify 0.9.108, graft 0.29.0, crg 2.4.0. ripwire's column is a
+profile-guided release build (`scripts/pgobuild.sh`, what CI ships), not the default `cmake --build build` (LTO on,
+PGO off) that PGO beats by 6-16% cold. **Bold** = the best value in a
 row. How each number was measured: [docs/EVALS.md §2b](docs/EVALS.md#2b-the-070-comparison-tables-measured-2026-11-22).
 
 #### Speed
@@ -1560,7 +1562,8 @@ four-fact grep re-derivation lives in [`docs/EVALS.md` §5](docs/EVALS.md).
 wall-clock cannot.** Parse and query retire **3.2–3.5 instructions per cycle**; the graph phases
 stream at 32–35 L1D MPKI and still hold IPC above 3.1 (guardrail G2 doing its visible job); and a
 warm run replaces the dominant phase's 8.74 B instructions with a 52.3 M-instruction cache load,
-**≈167× fewer**. Two opt-in builds go faster still — PGO by **14–25% cold** — with **byte-identical**
+**≈167× fewer**. Two opt-in builds go faster still — PGO by **6–16% cold over the default build** (14–25% against an
+LTO-off baseline) — with **byte-identical**
 output on every one.
 
 </details>
@@ -1599,7 +1602,7 @@ via `PL2_CACHE_MISS_LD`).
 </details>
 
 <details>
-<summary>The two opt-in faster builds — LTO on by default, PGO at 14–25% cold, and why the output stays byte-identical</summary>
+<summary>The two opt-in faster builds — LTO on by default, PGO at 6–16% cold over that default, and why the output stays byte-identical</summary>
 
 **Every number on this page is the DEFAULT build — and there is a faster one you can opt into.** A
 clang optimization-remarks pass over `src/` (`-DRIPWIRE_OPT_REMARKS=ON`; the whole triage is in
@@ -1666,11 +1669,11 @@ timing-only, and `pmccheck`'s inactive arm now proves that was truly the case.
 ## Standing on the whole field
 
 <details>
-<summary>49 repositories, 79 papers and a 237-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
+<summary>50 repositories, 85 papers and a 240-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
 
 Almost none of the ideas here are new; the combination and the constraints are. Lessons folded from
-**49 repositories and 79 papers** into one deterministic executable, alongside a labelled
-survey of 237 tools that folded nothing and are catalogued separately — the two sets are disjoint,
+**50 repositories and 85 papers** into one deterministic executable, alongside a labelled
+survey of 240 tools that folded nothing and are catalogued separately — the two sets are disjoint,
 so they add rather than nest. The row-by-row ledger, each with the lesson taken and where it lives, is
 [`docs/LINEAGE.md`](docs/LINEAGE.md). Those three counts are derived from that document's own tables
 by `test/readmedriftcheck.sh`, which fails if this sentence and those tables disagree.
@@ -1823,9 +1826,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>912 gate scripts</b> (counts snapshot 2026-11-23), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>948 gate scripts</b> (counts snapshot 2026-11-27), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **912 gate scripts** at the counts snapshot 2026-11-23 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **948 gate scripts** at the counts snapshot 2026-11-27 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1834,7 +1837,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-11-23 the tool had 469 compile-time caps and 10 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2026-11-27 the tool had 485 compile-time caps and 10 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names

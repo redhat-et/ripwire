@@ -2,6 +2,7 @@
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
+#include "gitstampstore.h"  // C1-STAMP: the stored answers to the small git questions a served --for asks
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 #include <format>            // gitWalkCutSentence
 
@@ -49,6 +50,7 @@
 #include <limits.h>    // PATH_MAX (hasEnclosingGitRepo realpath buffer)
 #include "infra/pipefields.h"  // PipeFieldReader — the record walk's deadline-keeping read
 #include "infra/os.h"  // rw::os::stat — the zero-popen .git walk-up pre-check; popen/pclose/realpath/localtime_r
+#include "gitrootfacts.h"  // gitDiscoveryView — the .git walk-up (hasEnclosingGitRepo) and the toplevel memo's freshness key
 
 namespace rw
 {
@@ -745,6 +747,25 @@ inline GitCommandLines gitCommandLines( const std::string& cmd )
     out.abandoned = gitWalksAbandoned();   // the rest of the stream was never read; pclose ends the child at its next write
     out.status    = os::pclose( pipe );
     return out;
+}
+
+// C1-STAMP (gitstampstore.h): the line reader for the few questions a STAMP record may answer. `dir` is the directory the
+// question is about, `isRecordable` judges git's answer, and only a well-formed success is ever recorded. Unless
+// gitstampcache.h armed the table for this root — a one-shot --for — this is gitCommandLines( cmd ) and nothing else.
+template <class IsRecordable>
+inline GitCommandLines gitCommandLinesStamped( std::string_view dir, const std::string& cmd, IsRecordable&& isRecordable )
+{
+    if( std::optional<gitstampstore::Answer> hit = gitstampstore::lookup( dir, cmd ) )
+    {
+        GitCommandLines served;
+        served.isStarted = true;
+        served.status    = hit->status;
+        served.lines     = std::move( hit->lines );
+        return served;
+    }
+    GitCommandLines res = gitCommandLines( cmd );
+    gitstampstore::offer( dir, cmd, res.isStarted && !res.abandoned && !res.timedOut && isRecordable( res ), res.status, res.lines );
+    return res;
 }
 
 // ── the ONE git-log record frame (audit finding #4): every --name-only consumer reads through here ──
@@ -1703,19 +1724,33 @@ inline GitLogWalk forEachGitLogRecord( const std::string& root, const std::strin
 // The repo TOPLEVEL enclosing `absDir` (absolute and already realpath'd), or empty when `absDir` is not inside
 // a git repo at all. realpath'd on the way out so it compares byte-for-byte with a realpath'd file path — on
 // this platform `/tmp` is a symlink to `/private/tmp`, and an unresolved toplevel would fail every prefix test
-// it exists for. MEMOIZED per directory: a directory's toplevel cannot change under a running process, and up
-// to six miners in this file each build their own index in one run.
+// it exists for. MEMOIZED per directory, because up to six miners in this file each build their own index in one run
+// — but a directory's toplevel CAN change under a long-lived MCP or LSP server (`git init` in the root or in a
+// subdirectory of an outer repo, a `.git` removed, a gitfile rewritten, core.worktree edited), so each answer keeps the
+// GitDiscoveryView it was computed under (gitrootfacts.h, a realpath and two stats per level) and git is asked again
+// whenever the view no longer matches. A root git provably cannot see answers "" with no git child at all.
+struct GitToplevelMemo
+{
+    std::string      top;
+    GitDiscoveryView view;
+};
+
 inline std::string gitRepoToplevel( const std::string& absDir )
 {
-    static std::mutex                        toplevelMutex;
-    static HashMap<std::string, std::string> toplevelByProbeDir;
+    static std::mutex                            toplevelMutex;
+    static HashMap<std::string, GitToplevelMemo> toplevelByProbeDir;
 
+    GitDiscoveryView view = gitDiscoveryView( absDir );
+    if( view.provesNoRepo() )
+    {
+        return {};
+    }
     {
         const std::lock_guard<std::mutex> lock{ toplevelMutex };
         const auto                        it = toplevelByProbeDir.find( absDir );
-        if( it != toplevelByProbeDir.end() )
+        if( it != toplevelByProbeDir.end() && it->second.view == view )
         {
-            return it->second;
+            return it->second.top;
         }
     }
 
@@ -1724,7 +1759,8 @@ inline std::string gitRepoToplevel( const std::string& absDir )
         // the ONE git command in this file without `-c core.quotepath=false`, deliberately: that flag governs
         // how git renders PATHSPEC OUTPUT, and `rev-parse --show-toplevel` prints the directory verbatim —
         // measured on a root spelled "répo dïr", which comes back raw and joins correctly.
-        const GitCommandLines probe = gitCommandLines( gitCmd( " -C " ) + shSingleQuote( absDir ) + " rev-parse --show-toplevel 2>/dev/null" );
+        const GitCommandLines probe = gitCommandLinesStamped( absDir, gitCmd( " -C " ) + shSingleQuote( absDir ) + " rev-parse --show-toplevel 2>/dev/null",
+                                                              []( const GitCommandLines& r ) { return r.status == 0 && !r.lines.empty() && r.lines.front().starts_with( '/' ); } );
         if( probe.isStarted && probe.status == 0 && !probe.lines.empty() )
         {
             char resolved[ PATH_MAX ];
@@ -1733,7 +1769,7 @@ inline std::string gitRepoToplevel( const std::string& absDir )
     }
 
     const std::lock_guard<std::mutex> lock{ toplevelMutex };
-    toplevelByProbeDir[ absDir ] = top;
+    toplevelByProbeDir[ absDir ] = GitToplevelMemo{ top, std::move( view ) };
     return top;
 }
 
@@ -2455,9 +2491,11 @@ inline void recordCommitFileSet( std::vector<std::uint32_t>& cur, std::size_t ma
     cur.clear();
 }
 
-// `outCensus` is optional and left alone when null; every caller that passes nothing is byte-identical.
+// `outCensus` is optional and left alone when null; every caller that passes nothing is byte-identical. `outHistory` (optional) receives
+// THIS walk's own WHOSE HISTORY census — the process sink keeps only the maximum over every walk, which a long-lived server never resets.
 inline std::vector<std::vector<std::uint32_t>> gitLogFileSets( const std::string& root, const IngestResult& ing, const std::string& windowArgs, std::size_t maxFiles,
-                                                               std::uint32_t onlyRoot = UINT32_MAX, CommitWindowCensus* outCensus = nullptr )
+                                                               std::uint32_t onlyRoot = UINT32_MAX, CommitWindowCensus* outCensus = nullptr,
+                                                               GitHistoryCensus* outHistory = nullptr )
 {
     std::vector<std::vector<std::uint32_t>> sets;
 
@@ -2467,7 +2505,7 @@ inline std::vector<std::vector<std::uint32_t>> gitLogFileSets( const std::string
 
     std::vector<std::uint32_t> cur;
     const auto flush = [ & ]() { recordCommitFileSet( cur, maxFiles, sets, outCensus ); };
-    forEachGitLogRecord( root, windowArgs, [ & ]( const GitLogRecord& rec )
+    const GitLogWalk walk = forEachGitLogRecord( root, windowArgs, [ & ]( const GitLogRecord& rec )
     {
         for( const std::string& p : rec.paths )
         {
@@ -2479,6 +2517,10 @@ inline std::vector<std::vector<std::uint32_t>> gitLogFileSets( const std::string
         }
         flush();
     } );
+    if( outHistory )
+    {
+        *outHistory = walk.census;
+    }
     return sets;
 }
 
@@ -2486,11 +2528,12 @@ inline std::vector<std::vector<std::uint32_t>> gitLogFileSets( const std::string
 // `scope`: nullptr (default) reproduces the pre-flag behavior byte-for-byte — `--since=<since>` (a fixed
 // default date) is used exactly as before; a non-null *inactive* scope ALSO falls back to `<since>`; a
 // non-null *active* scope overrides `since` with the resolved --since=REV|DATE window (sinceLogArgs).
+// `outCensus` (optional) receives what the window held and what the maxFiles cut dropped, for a caller that discloses it.
 inline std::vector<std::vector<std::uint32_t>> gitCommitFileSets( const std::string& root, const IngestResult& ing, const char* since, std::size_t maxFiles, const SinceScope* scope = nullptr,
-                                                                  std::uint32_t onlyRoot = UINT32_MAX )
+                                                                  std::uint32_t onlyRoot = UINT32_MAX, CommitWindowCensus* outCensus = nullptr )
 {
     PROFILE_SCOPE_DESCRIBE( "gitmine: gitCommitFileSets (git log --name-only popen)" );
-    return gitLogFileSets( root, ing, historyWindowArgs( root, scope, since ), maxFiles, onlyRoot );
+    return gitLogFileSets( root, ing, historyWindowArgs( root, scope, since ), maxFiles, onlyRoot, outCensus );
 }
 
 // B3 (co-change prior boost): per-commit changed-file sets over the LAST `commitCount` commits reachable
@@ -2500,10 +2543,11 @@ inline std::vector<std::vector<std::uint32_t>> gitCommitFileSets( const std::str
 // checkouts (a repo pinned to a 2024 base commit has nothing inside a wall-clock window measured in 2026,
 // which is exactly the LocBench-eval shape). Degrades to empty on no-git / no-history, like every miner here.
 inline std::vector<std::vector<std::uint32_t>> gitRecentCommitFileSets( const std::string& root, const IngestResult& ing, std::uint32_t commitCount, std::size_t maxFiles,
-                                                                        std::uint32_t onlyRoot = UINT32_MAX, CommitWindowCensus* outCensus = nullptr )
+                                                                        std::uint32_t onlyRoot = UINT32_MAX, CommitWindowCensus* outCensus = nullptr,
+                                                                        GitHistoryCensus* outHistory = nullptr )
 {
     PROFILE_SCOPE_DESCRIBE( "gitmine: gitRecentCommitFileSets (co-change boost window)" );
-    return gitLogFileSets( root, ing, "-" + std::to_string( commitCount ) + " ", maxFiles, onlyRoot, outCensus );
+    return gitLogFileSets( root, ing, "-" + std::to_string( commitCount ) + " ", maxFiles, onlyRoot, outCensus, outHistory );
 }
 
 // git's approxidate for "<months> months ago" is calendar-month subtraction from the current local time
@@ -2583,11 +2627,18 @@ inline std::string gitWindowBoundarySha( const std::string& root, const std::str
     PROFILE_SCOPE_DESCRIBE( "gitmine: gitWindowBoundarySha (cheap window-drift probe)" );
     // G3: the shared reader, not a private `char buf[128]` + fgets accumulate. `| tail -1` already reduces
     // the output to one line, so `.back()` is that line; gitCommandLines has already stripped its CR/LF tail.
-    const std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
-                          + " log --no-ext-diff --no-textconv --since=" + shSingleQuote( defaultWindowSince( root, coSince ) )   // F1: the probe must resolve the window it guards, by the same rule
-                          + ( gitWalkMaxCommits() == 0 ? std::string{} : " -n " + std::to_string( gitWalkMaxCommits() + 1 ) )   // the walk it guards never reads past this
-                          + " --format=%H 2>/dev/null | tail -1";
-    const GitCommandLines res = gitCommandLines( cmd );
+    const std::string since = defaultWindowSince( root, coSince );   // F1: the probe must resolve the window it guards, by the same rule
+    const std::string cmd   = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
+                            + " log --no-ext-diff --no-textconv --since=" + shSingleQuote( since )
+                            + ( gitWalkMaxCommits() == 0 ? std::string{} : " -n " + std::to_string( gitWalkMaxCommits() + 1 ) )   // the walk it guards never reads past this
+                            + " --format=%H 2>/dev/null | tail -1";
+    // C1-STAMP: recorded only for a HEAD-anchored window ("@<epoch>": a pure function of the history the record keys), and
+    // only when it names a commit — `| tail -1` exits 0 whatever git did, so an empty answer is never trusted to be one.
+    const bool            isAnchored = since.starts_with( '@' );
+    const GitCommandLines res        = gitCommandLinesStamped( root, cmd, [ isAnchored ]( const GitCommandLines& r )
+    {
+        return isAnchored && !r.lines.empty() && isBareCommitSha( r.lines.back() );
+    } );
     if( !res.isStarted || res.lines.empty() )
     {
         return {};
@@ -2707,7 +2758,10 @@ inline std::int64_t gitHeadCommitEpoch( const std::string& root )
     // G3: the shared reader. `log -1 --format=%ct` prints exactly one line, so the first is the whole
     // answer; gitCommandLines strips the CR/LF tail, and the trailing-space strip is kept for the value.
     const std::string     cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " log --no-ext-diff --no-textconv -1 --format=%ct HEAD 2>/dev/null";
-    const GitCommandLines res = gitCommandLines( cmd );
+    const GitCommandLines res = gitCommandLinesStamped( root, cmd, []( const GitCommandLines& r )
+    {
+        return r.status == 0 && r.lines.size() == 1 && std::strtoll( r.lines.front().c_str(), nullptr, 10 ) > 0;
+    } );
     if( !res.isStarted || res.lines.empty() )
     {
         return 0;
@@ -3516,6 +3570,21 @@ public:
         return a < fb.size() && fb[a];
     }
 
+    // a DIRECT edge either way (no closure, no bare-name fallback): the corroborated tail's include/import link
+    bool hasDirectEdge( std::uint32_t a, std::uint32_t b ) const
+    {
+        const auto has = [ & ]( std::uint32_t from, std::uint32_t to )
+        {
+            if( from >= adj_.size() )
+            {
+                return false;
+            }
+            const auto row = adj_[from];
+            return std::find( row.begin(), row.end(), to ) != row.end();
+        };
+        return has( a, b ) || has( b, a );
+    }
+
 private:
     // §P9.1 residue — the cross-directory-`-I` fallback the class header explains. SUPPRESS-only.
     bool namesBaseNameOf( std::uint32_t includer, std::uint32_t other ) const
@@ -3780,8 +3849,15 @@ inline bool coPairDependencyCapable( const IngestResult& ing, std::uint32_t a, s
 //   degRev  = conf(partner => probed): the other direction, over the PARTNER's own commit count.
 //             The pair form's symmetric deg= is max(deg, degRev) — see coConfidence above.
 //   recur   = how many of `subWindows` sub-windows contain a joint commit (Clio recurrence).
+// Why a partner is listed (why=): support = kCoSupportFloor or more shared commits; confidence / link = a 2-commit partner of a
+// ONE-seed question that the corroborated tail admitted (situ.h coCorroboratedTail), and on which evidence.
+enum class CoWhy : std::uint8_t { Support, Confidence, Link };
+inline constexpr std::string_view coWhyName( CoWhy w ) noexcept
+{
+    return w == CoWhy::Confidence ? "confidence" : w == CoWhy::Link ? "link" : "support";
+}
 struct CoPartner { std::uint32_t fileId; std::uint32_t together; double deg; double degRev; std::uint32_t recur; bool surprising; bool depCapable;
-                   std::uint32_t noEdgeLangs = 0; };   // arch-honest: non-zero = a side's language draws no file edge, so surprising= is unknown (coPairVerdict)
+                   std::uint32_t noEdgeLangs = 0; CoWhy why = CoWhy::Support; };   // arch-honest: non-zero = a side's language draws no file edge, so surprising= is unknown (coPairVerdict)
 
 // The row's verdict attribute, rendered ONCE for all four emitters (--cochange repo-wide `<pair>`, its
 // per-file `<f>`, --pr-context's `<partner>`, and — via the JSON pair below — the MCP verb). Three states,
@@ -3823,6 +3899,11 @@ inline std::string coPairNoEdgeKeyJson( const CoPartner& p )
     return p.depCapable && p.noEdgeLangs != 0 ? ",\"no_file_edges\":\"" + noFileEdgeLangTags( p.noEdgeLangs ) + "\"" : std::string();
 }
 
+// THE SUPPORT FLOOR — the shared commits a partner needs before it is reported. Every partner list says it (floor="3":
+// --cochange=FILE's root, --situ's [3] header, <partners>, and their JSON twins), beside each row's own count (together=):
+// a row's percentage alone cannot tell 2 of 3 commits from 200 of 300 (bench/cochange; owner ruling 2026-11-26).
+inline constexpr std::uint32_t kCoSupportFloor = 3;
+
 // Partners of `fileSubstr`: files that historically change in the same commit. deg = fraction of the
 // file's commits the partner also appears in; surprising = no transitive static #include either way (A4-F22:
 // a one-hop-indirect include like A.cpp→A.h→B.h counts as a dependency, so is NOT surprising). Shared by the
@@ -3836,9 +3917,11 @@ inline std::string coPairNoEdgeKeyJson( const CoPartner& p )
 // git, no I/O. Callers that probe one file (the CLI --cochange / MCP verb) use the git-driven wrapper below.
 // `outSubWindows` (optional): the recurrence denominator this call actually used, for the emitter's
 // `sub_windows=` disclosure. Nobody may publish recur= without it — see kCoRecurSubWindows above.
+// `minSupport`: kCoSupportFloor, or kCoTailSupport when a one-seed caller collects the tail's candidates (situ.h).
 inline std::vector<CoPartner> cochangePartners( const IngestResult& ing, std::string_view fileSubstr, std::uint32_t& outCommits,
                                                 const std::vector<std::vector<std::uint32_t>>& sets, std::uint32_t* outSubWindows = nullptr,
-                                                CoCouplingCache* couplingCache = nullptr )   // multi-probe callers share one (see CoCouplingCache)
+                                                CoCouplingCache* couplingCache = nullptr,   // multi-probe callers share one (see CoCouplingCache)
+                                                std::uint32_t minSupport = kCoSupportFloor )
 {
     outCommits = 0;
     if( outSubWindows )
@@ -3893,10 +3976,9 @@ inline std::vector<CoPartner> cochangePartners( const IngestResult& ing, std::st
     // Built at most once per ingest when the caller passes `couplingCache`; a one-off local cache otherwise.
     std::optional<CoCouplingCache> localCache;
     CoCouplingCache&               cache = couplingCache ? *couplingCache : localCache.emplace( ing );
-    constexpr std::uint32_t kSupport = 3;
     for( const auto& [other, n] : together )
     {
-        if( n >= kSupport )
+        if( n >= minSupport )
         {
             // §A9.3: surprising= is gated on BOTH sides being dependency-capable — see coPairDependencyCapable.
             const bool isDepCapable = coPairDependencyCapable( ing, fid, other );
@@ -3912,13 +3994,27 @@ inline std::vector<CoPartner> cochangePartners( const IngestResult& ing, std::st
     return res;
 }
 
+// ── THE CORROBORATED TAIL — a ONE-seed question's list, filled to kCoTailFillTo with 2-commit partners something corroborates ──
+// MEASURED (bench/cochange; decision_rule_4repo, 2026-11-26): lowering the floor to 2 for one seed raised Hit@10 on ripwire,
+// kubernetes, django and fastify, and cut the share of listed partners that were real on three of them — a bare 2-commit
+// partner is mostly noise. So the floor stays kCoSupportFloor and a 2-commit partner joins only when (C) it moved in at least
+// kCoTailMinConfidence of the seed's commits, or (S) the code links the files (CoSeedLinks). The tail ranks below every
+// support row (confidence desc, path asc) and only FILLS: it never displaces a support row, and adds nothing once the list
+// holds kCoTailFillTo rows. Several seeds get no tail: their merge already supplies the corroboration. Each row says why=.
+// The tail itself (CoSeedLinks, coCorroboratedTail) is in situ.h: its test-of rule is testmap.h's, and testmap.h includes this file.
+inline constexpr std::uint32_t kCoTailSupport         = 2;
+inline constexpr double        kCoTailMinConfidence   = 0.5;
+inline constexpr std::size_t   kCoTailFillTo          = 10;
+inline constexpr std::size_t   kCoTailSameDirMaxFiles = 20;
+
 // git-driven form: mine the co-change file-sets for THIS one probe, then delegate to the precomputed overload.
 // The single-probe callers (CLI --cochange, MCP `cochange`) keep this signature. Multi-probe callers
 // (--situ / --pr-context) must hoist gitCommitFileSets("18 months ago", 30, scope) out of their loop and use
 // the overload above instead — see A4-P10.
+// `minSupport`: --cochange=FILE and the MCP verb pass kCoTailSupport and hand the result to situ.h coCorroboratedTail.
 inline std::vector<CoPartner> cochangePartners( const std::string& root, const IngestResult& ing, std::string_view fileSubstr, std::uint32_t& outCommits, const SinceScope* scope = nullptr,
                                                 std::uint32_t onlyRoot = UINT32_MAX,   // multi-root §5: mine ONLY within that root
-                                                std::uint32_t* outSubWindows = nullptr )
+                                                std::uint32_t* outSubWindows = nullptr, std::uint32_t minSupport = kCoSupportFloor )
 {
     PROFILE_SCOPE_DESCRIBE( "gitmine: cochangePartners (--cochange)" );
     outCommits = 0;
@@ -3931,7 +4027,7 @@ inline std::vector<CoPartner> cochangePartners( const std::string& root, const I
         return {}; // unknown file → no git call, as before
     }
     const auto sets = gitCommitFileSets( root, ing, "18 months ago", 30, scope, onlyRoot );
-    return cochangePartners( ing, fileSubstr, outCommits, sets, outSubWindows );
+    return cochangePartners( ing, fileSubstr, outCommits, sets, outSubWindows, nullptr, minSupport );
 }
 
 // B3: cheap "could there be ANY git history above this root?" pre-check — a stat() walk up the directory
@@ -3940,12 +4036,13 @@ inline std::vector<CoPartner> cochangePartners( const std::string& root, const I
 // paths pay literally zero added cost. A hit does NOT guarantee usable history (a fresh or depth-1 clone
 // has none) — the support>=3 threshold in applyCoChangeBoost is the real inertness gate; this is only the
 // no-subprocess fast path. Pure filesystem reads; never spawns anything.
-inline bool hasEnclosingGitRepo( const std::string& root )
+// The directory whose `.git` bounds `root`, by the filesystem alone (realpath'd, walking up), or "" when there is none.
+inline std::string enclosingGitWorkTree( const std::string& root )
 {
     char resolved[ PATH_MAX ];
     if( !os::realpath( root.c_str(), resolved ) )
     {
-        return false; // unresolvable root → treat as no repo (degrade)
+        return {}; // unresolvable root → treat as no repo (degrade)
     }
     std::string dir{ resolved };   // brace-init: dir( resolved ) parses as a function declarator (vexing-parse lookalike) and would pollute the symbol map
 
@@ -3955,7 +4052,7 @@ inline bool hasEnclosingGitRepo( const std::string& root )
         os::stat_t st;
         if( os::stat( ( dir + "/.git" ).c_str(), &st ) == 0 )
         {
-            return true;
+            return dir;
         }
         if( dir == "/" )
         {
@@ -3968,7 +4065,13 @@ inline bool hasEnclosingGitRepo( const std::string& root )
         }
         dir.resize( slash == 0 ? 1 : slash );   // parent dir; "/" is its own parent → loop exit above
     }
-    return false;
+    return {};
+}
+
+inline bool hasEnclosingGitRepo( const std::string& root )
+{
+    const GitDiscoveryView view = gitDiscoveryView( root );   // the ONE walk-up (gitrootfacts.h); an unresolvable root has no marks → no repo (degrade)
+    return view.hasDotGit();
 }
 
 // ── co-change prior boost on the --for lens rank (B3) ───────────────────────────────────────────────
@@ -3999,7 +4102,7 @@ inline bool hasEnclosingGitRepo( const std::string& root )
 inline constexpr std::uint32_t kCoBoostCommitWindow      = 500;    // last-N-commits mining window (matches the eval's --history-depth=500 deepening)
 inline constexpr std::size_t   kCoBoostMaxFilesPerCommit = 30;     // same bulk-commit cap as the other co-change miners here
 inline constexpr std::uint32_t kCoBoostSeedCount         = 3;      // seeds = the top-3 positively-scored symbols' files
-inline constexpr std::uint32_t kCoBoostSupport           = 3;      // a partner must share >= 3 commits with a seed file (cochangePartners' kSupport)
+inline constexpr std::uint32_t kCoBoostSupport           = kCoSupportFloor;   // a partner must share >= 3 commits with a seed file (cochangePartners' floor)
 inline constexpr std::size_t   kCoBoostMaxPartnerFiles   = 8;      // strongest partners only, by (deg desc, path asc)
 inline constexpr std::size_t   kCoBoostMaxSymbolsPerFile = 3;      // per partner file: its top-3 symbols by (lens score desc, id asc)
 inline constexpr float         kCoBoostFrac              = 0.25f;  // boost = frac · deg · seedFloor — scale-free (relative to the rank's own scores)

@@ -32,7 +32,7 @@ namespace rw::warmsnap
 // Not stored: files / crawlRoot / crawlRootPrefixes / skippedOversize (the TREE section's), reparsedFiles (0: nothing was
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots (derived on first use), and the five
 // multi-root vectors (a multi-root merge does not use the snapshot).
-static_assert( sizeof( IngestResult ) == 1208 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+static_assert( sizeof( IngestResult ) == 1232 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 
@@ -198,6 +198,13 @@ struct BlobFacts
     // extracted to nothing; it is served only while both are still true (bridgeDocsStillEmpty).
     std::vector<std::string> bridgeBlobs;
 };
+
+// The blob facts a recorded model carries: what this run's load read, or, on a run that opened with no blob
+// (Session::coldBlob), what the next run's load reads from the blob this run just published: one record per crawled file.
+inline BlobFacts recordedBlobFacts( const Session& s, std::uint64_t recordsRead, std::uint64_t blobEntries, std::size_t files )
+{
+    return s.coldBlob ? BlobFacts{ files, files, {} } : BlobFacts{ recordsRead, blobEntries, {} };
+}
 
 inline bool bridgeDocsStillEmpty( const std::vector<std::string>& bridgeBlobs )
 {
@@ -403,11 +410,10 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
     o.vec( ing.lexFileSig );
 }
 
-inline std::string writeModel( const IngestResult& ing, const BlobFacts& blob )
+// The MODEL section, into `o` (a streaming Out on a recording run: warmsnap.h recordSection).
+inline void writeModel( Out& o, const IngestResult& ing, const BlobFacts& blob )
 {
     PROFILE_SCOPE_DESCRIBE( "warmsnap: serialize the model section" );
-    Out o;
-    o.bytes.reserve( ing.references.size() * 14 + ing.bindings.size() * 16 + ing.symbols.size() * ( sizeof( SymRow ) + 48 ) + ( 1u << 20 ) );
     o.u64( blob.cachedRecords );
     o.u64( blob.blobEntries );
     o.strs( blob.bridgeBlobs );
@@ -420,6 +426,7 @@ inline std::string writeModel( const IngestResult& ing, const BlobFacts& blob )
     writeSymbolFamily( o, ing.fields );
     o.vec( ing.aliasTargets );
     o.vec( ing.fnLocalScopes );
+    o.vec( ing.tangleBlocks );   // QD-TANGLE BLOCK FACTS (model.h TangleBlockFacts)
     o.vec( ing.cloneKeys );
 
     const RowNameIds names = numberNames( o, ing );
@@ -427,7 +434,6 @@ inline std::string writeModel( const IngestResult& ing, const BlobFacts& blob )
     writeBindRows( o, ing, names );
     writeSideFamilies( o, ing );
     o.u64( 0x454e'444d'4f44'454cull );
-    return std::move( o.bytes );
 }
 
 inline bool readSymbolFamily( In& in, std::vector<Symbol>& family, std::size_t fileCount )
@@ -724,6 +730,7 @@ inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& b
     }
     in.vec( ing.aliasTargets );
     in.vec( ing.fnLocalScopes );
+    in.vec( ing.tangleBlocks );   // QD-TANGLE BLOCK FACTS (model.h TangleBlockFacts)
     in.vec( ing.cloneKeys );
 
     if( !readRowStreams( in, ing, fileCount ) )
@@ -739,6 +746,8 @@ inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& b
                      && ( ing.cloneKeys.empty() || ing.cloneKeys.size() == symbolCount )
                      && std::ranges::all_of( ing.aliasTargets, [ & ]( const AliasTarget& t ) { return t.id < symbolCount; } )
                      && std::ranges::all_of( ing.fnLocalScopes, [ & ]( const FnLocalScope& f ) { return f.id < symbolCount; } )
+                     && std::ranges::all_of( ing.tangleBlocks, [ & ]( const TangleBlockFacts& f ) { return f.id < symbolCount; } )
+                     && std::ranges::is_sorted( ing.tangleBlocks, {}, &TangleBlockFacts::id )
                      && std::ranges::all_of( ing.routeUses, [ & ]( const RouteUse& u ) { return symOk( u.fromSymbol ) && u.fileId < fileCount; } )
                      && std::ranges::all_of( ing.includes, [ & ]( const Include& i ) { return i.fileId < fileCount; } )
                      && ( !ing.hasLexStats || ( ing.lexTokenRowOffsets.size() == symbolCount + 1 && ing.lexDocBodyDl.size() == symbolCount

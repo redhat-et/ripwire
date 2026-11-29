@@ -1024,14 +1024,17 @@ for i in range(n):
     def site32(cls, rel):                                                 # a u32 slot `rel` bytes ahead; p does not move
         sites.setdefault(cls, (p + rel, struct.unpack_from("<I", blob, p + rel)[0]))
     s(); skip(4 * 8 + 6 * 4 + 9 * 4)                                      # path, hash/size/mtime/ctime, FileHealth (6 u32 since v44), head family counts (8 u32 since v49, 9 since v51)
-    for _ in range(u32()):                                                # defs (LEAN family: no subtoken rows)
+    dict_count = u32(); skip(8 * dict_count)                              # cache v56 (ONE-PARSE): every record carries the subtoken dictionary
+    idx_w = 1 if dict_count <= 0x100 else 2 if dict_count <= 0x10000 else 4   # ingest_cache.h lexDictIndexWidth
+    for _ in range(u32()):                                                # defs (every def carries its subtoken rows since v56)
         site32("def.ppAlt", 9 * 4); site32("def.params", 13 * 4)
         if "def.paramsMin" not in pmin and struct.unpack_from("<I", blob, p + 13 * 4)[0] >= 1:   # B2.2 pair rule: a def with params >= 1
             pmin["def.paramsMin"] = (p + 14 * 4, struct.unpack_from("<I", blob, p + 14 * 4)[0], struct.unpack_from("<I", blob, p + 13 * 4)[0])
-        skip(16 * 4 + 8 + 2 * 4); site("def.kind"); site("def.lang"); s(); s(); skip(8)   # #150: +1 u8 (scopeRootsStd); cache v26: +2 u32 (fnScopeStart/End) before kind; cache v33: +1 u32 (paramsMin) after params; cache v54: steer u8 + deepDispatch u32 + nestArmCut u8 after maxNest
+        skip(17 * 4 + 9 + 2 * 4); site("def.kind"); site("def.lang"); s(); s(); skip(8)   # #150: +1 u8 (scopeRootsStd); cache v26: +2 u32 (fnScopeStart/End) before kind; cache v33: +1 u32 (paramsMin) after params; cache v54: steer u8 + deepDispatch u32 + nestArmCut u8 after maxNest; cache v55: maxBlock10 u32 + cross u8 after nestArmCut
         has_key = blob[p]; skip(1 + (8 if has_key else 0))               # cache v50: clone-key presence u8, then the u64 key when 1
+        skip(4); tok = u32(); tf_w = u8(); skip(tok * (idx_w + tf_w))   # cache v56: dlWeighted u32, tokenCount u32, tfWidth u8, then the rows
     for _ in range(u32()):                                                # refs
-        skip(4); site("ref.lang"); s(); skip(2); s(); site("ref.recv"); s(); skip(1); s(); s(); site("ref.role"); site32("ref.argCount", 4); skip(12); s(); s(); s(); s(); skip(1); site("ref.forwarded"); site("ref.trailingLambda")   # line, argCount, argCountKnown, viaArrow, #150's qualifierRootsStd, FE-A's memberCall u8 + memberRoot str, FE-B's memberPath + memberCtor + memberVia strs, memberFactory u8, fcall-forward's forwarded u8, #155's trailingLambda u8
+        skip(4); site("ref.lang"); s(); skip(2); s(); site("ref.recv"); s(); skip(1); s(); s(); site("ref.role"); site32("ref.argCount", 4); skip(12); s(); s(); s(); s(); skip(1); site("ref.forwarded"); site("ref.trailingLambda"); skip(1)   # cache v56: + valueUse u8 before the baseBind tail; line, argCount, argCountKnown, viaArrow, #150's qualifierRootsStd, FE-A's memberCall u8 + memberRoot str, FE-B's memberPath + memberCtor + memberVia strs, memberFactory u8, fcall-forward's forwarded u8, #155's trailingLambda u8
     for _ in range(u32()):                                                # includes
         site("include.isAngle"); skip(2 + 4 + 1); s()
     for _ in range(u32()):                                                # binds
@@ -1323,12 +1326,17 @@ fi
 # PART 5 — qchurn blob (deserializeRawCommitStream) — the co-change/churn history memo behind --for
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 # Same reader family as Part 2 (readQSnapBlob + qsnapGet), a different layout: magic "QCHN"(4), scheme(4),
-# fnv(key)(8), then a u32 commit count, and per commit an i64 epoch and a u32 path count ahead of its
+# fnv(key)(8), the walk's budget cut(4), the walk's WHOSE-HISTORY census (bot commits, agent commits, exact moves:
+# three u32s, scheme 6 / #777), then a u32 commit count, and per commit an i64 epoch and a u32 path count ahead of its
 # length-prefixed paths. Both counts used to size a reserve before any byte of the records was read: 2^32-1
 # commits is ~128 GiB and 2^32-1 paths ~96 GiB, and Linux answered either with an uncaught std::bad_alloc
 # (SIGABRT on every --for until the blob was evicted). A rejected blob is a SILENT miss by this memo's contract
 # (a stale key is the ordinary case), so the proof that the reader refused it rather than trusting it is that
 # the recompute rewrote the blob byte-identical to the good one.
+# The census sizes no allocation, but it is a disclosure: every visited commit is one stream record (a skipped bot
+# commit is kept as a record with no path), so bot + agent commits can never exceed the commit count. A blob that
+# claims more would put an impossible bots/agents count in the header of every warm answer; qchurn_census_over_commits
+# claims one more bot commit than the blob holds commits, and must be refused like the huge counts.
 echo
 echo "=== Part 5: qchurn blob huge counts (--for) ==="
 if command -v git >/dev/null 2>&1 && [ -n "${QREPO:-}" ] && [ -d "$QREPO" ]; then
@@ -1350,7 +1358,8 @@ def fnv1a64(data):
     for c in data:
         h = ((h ^ c) * 1099511628211) & ((1 << 64) - 1)
     return h
-QCHURN_COUNT_OFF = 20   # magic(4) + scheme(4) + fnv(key)(8) + the budget cut(4): the key check must pass for the count to be read at all
+QCHURN_CENSUS_OFF = 20  # magic(4) + scheme(4) + fnv(key)(8) + the budget cut(4): the key check must pass for anything after it to be read
+QCHURN_COUNT_OFF = QCHURN_CENSUS_OFF + 12   # + the census: bot commits(4), agent commits(4), exact moves(4)
 # Verify the layout on the good blob before aiming a row at it: walking commits and paths from QCHURN_COUNT_OFF must
 # land exactly on the trailer. A header that grew a field would make that walk miss, and the rows would then be
 # refused by an earlier guard while passing — so a miss fails the arm instead.
@@ -1368,9 +1377,12 @@ if off != len(good) - 8:
     print("qchurn layout: walking the good blob from offset %d does not land on its trailer" % QCHURN_COUNT_OFF)
     sys.exit(3)
 header = good[:QCHURN_COUNT_OFF]
+(good_commits,) = struct.unpack_from("<I", good, QCHURN_COUNT_OFF)
 rows = {
-    "qchurn_huge_commit_count": header + struct.pack("<I", 0xFFFFFFFF),
-    "qchurn_huge_path_count":   header + struct.pack("<I", 1) + struct.pack("<q", 0) + struct.pack("<I", 0xFFFFFFFF),
+    "qchurn_huge_commit_count":   header + struct.pack("<I", 0xFFFFFFFF),
+    "qchurn_huge_path_count":     header + struct.pack("<I", 1) + struct.pack("<q", 0) + struct.pack("<I", 0xFFFFFFFF),
+    # the good blob's own records, its census raised to one bot commit more than it holds commits
+    "qchurn_census_over_commits": good[:QCHURN_CENSUS_OFF] + struct.pack("<I", good_commits + 1) + good[QCHURN_CENSUS_OFF + 4:len(good) - 8],
 }
 for name, body in rows.items():
     open(sys.argv[2] + "/" + name + ".bin", "wb").write(body + struct.pack("<Q", fnv1a64(body)))
@@ -1392,7 +1404,7 @@ PYEOF3
         }
         # The unbounded row is a CORRECTNESS row: it proves the blob is refused and rewritten, and it is named so,
         # because on an overcommitting allocator it cannot see the allocation. Only the bounded and ASan legs can.
-        for name in qchurn_huge_commit_count qchurn_huge_path_count; do
+        for name in qchurn_huge_commit_count qchurn_huge_path_count qchurn_census_over_commits; do
             [ -f "$MUTDIR/$name.bin" ] || { no "[$name] no mutant was built — nothing to judge"; continue; }
             cp "$MUTDIR/$name.bin" "$CBLOB"
             crun "$BIN" >"$TMP/c_$name.out" 2>"$TMP/c_$name.err"; rc=$?
