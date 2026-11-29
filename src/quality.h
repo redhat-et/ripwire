@@ -31,6 +31,7 @@
 #include "lintrules.h"          // findQualityConstructs — the built-in error-masking rule table (GitClear +47% kind) + the placeholder shapes
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "countdrift.h"         // the defect-shape kind's eight scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift)
+#include "reach_cpp.h"          // COSTLY-REACH part 1: the shared reach module (summaries, call facts, binder, one pass), RW_REACH_DUMP only
 #include "arch.h"               // fnv1a64
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
@@ -7146,6 +7147,23 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     }
 }
 
+// COSTLY-REACH part 1 (reach.h): RW_REACH_DUMP=<path> builds the shared reach module over this side's C/C++ files and dumps
+// it. It writes no snapshot record, so every answer is byte-identical with the variable unset (and set: the dump is a file).
+inline void dumpReachOnRequest( const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline )
+{
+    const char* reachDump = std::getenv( "RW_REACH_DUMP" );
+    if( reachDump == nullptr || *reachDump == '\0' )
+    {
+        return;
+    }
+    const auto keep = [ & ]( std::uint32_t f )
+    {
+        const DefectScan scan = defectScanOf( relForHash( ing.files[f], root ) );
+        return fileIsInBaseline( fileInBaseline, f ) && ( scan == DefectScan::Cpp || scan == DefectScan::C );
+    };
+    reach::cpp::dumpTreeCpp( ing, g, root, reachDump, keep, [ & ]( std::uint32_t f ) { return docparse::detail::readWholeFile( diskPath( ing, f ) ); } );
+}
+
 // `scope` (qd-memory-degrade): the kinds this snapshot will be compared for. A pass that feeds only unselected kinds is
 // not run and its records stay empty — the dead set without dead-code, the clone groups without either clone kind, the
 // construct counts without error-masking or placeholder, the defect sites without defect-shape, the body hashes without
@@ -7208,6 +7226,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     {
         addDeadSet( snap, ing, g, root, fileInBaseline );   // sorted below with the rest; its order of insertion never reaches a reader
     }
+    dumpReachOnRequest( ing, g, root, fileInBaseline );
     addKindPasses( snap, ing, root, fileInBaseline, scope, passes );
 
     dropNonBaselineKeys( snap, ing, root, fileInBaseline );   // IDENTITY BASIS membership, on the two key-built maps

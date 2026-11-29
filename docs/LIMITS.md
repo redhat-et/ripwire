@@ -1460,6 +1460,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kMaxQueryNesting` | `256` | BOUNDARY | — |
 
+### `src/reach.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxParams` | `7` | — | — |
+
 ### `src/readability.h`
 
 Discloses: **none**
