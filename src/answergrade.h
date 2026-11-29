@@ -1,0 +1,1542 @@
+#pragma once
+// answergrade.h — T5 ANSWER-GRADE, report-only: does a --for block hold the WHOLE set, or only a floor of it?
+//
+// WHY. The root's confidence= grades the RANKING, and on DEV it does not predict a Complete answer (45 % "high" vs 38 %
+// Complete; 169 of 243 answers say "low", a who-calls answer with an exact caller set among them). "low" on a right answer
+// tells an agent to keep searching. What an agent can act on is a grade of the SET a block prints: this block is every
+// caller (or every definition) the indexed tree holds, or it is at least these and N sites are unproven.
+//
+// WHAT. One block attribute, on two blocks only (FABLE-NEXT-SET P0-3 RESULT.md §2, the design of record):
+//   <callers … set="exact">                     the callers hop (forcallerhop.h): one function, every token of its name in the
+//                                               indexed tree proven to be a definition, an import or a proven call of it
+//   <callers … set="floor" why="K:N,…" amb="S">  the same function, but some family failed: why= names each (fixed vocabulary
+//                                               below), amb= sums their counts
+//   <callers by="rank" … set="ranked">          not one function by the callers verb's own resolution, or the ranked seed
+//   <reexports set=…> / <sigs set=…>            the definitions block: the re-export chain, or the name-exact route's <sigs> head
+// and, when the question reads as where-defined (questionclass.h), the root carries class="where-defined" and, when a
+// definitions block was graded, answer="defs" grade= (that block's set). No other block and no other byte changes: report-only.
+// The word is "exact" (for the indexed tree), never "complete": a call built at run time with no token of the name, a framework
+// outside the tree calling in, a `##` token paste — none leaves a trace the closure can read, and the legend says so.
+//
+// THE RULES (callers; the first failing family is the reason, every failing cheap family is listed):
+//   C1 ranked  forCallerHopTargets on the verb's own resolution of of= is empty, or by="rank"
+//   C2 defs:K  a non-declaration definition of the leaf name anywhere in the tree is outside the target group
+//   C3 zero / cut  total=0 (never exact: that would be a dead-code claim), or shown < total
+//   C4 by-name:N  N first-hop rows (hidden ones too) reach the function by name only
+//   C7 degraded  a target's file, or a file holding a counted token, parsed with errors
+//   C8 lang    an implicit-call kind (constructors, operators, dunders, decorated defs, trait impls, Go interface-shaped
+//              names …, gap table §3)
+//   hook       a <selfhooks> block rides the answer (a base class reaches an override through self)
+//   — only when every family above holds, the closure (they read the whole tree):
+//   C5 declined:N value-use:N macro:N name-key:N type:N mention:N  the callers verb's own declined calls, value references,
+//              macro see-through rows and name-keyed lookups, then every whole-word code token of the leaf that is not a
+//              definition's signature, an import, a call from a proven caller, or (Go, Python) a call bound by an explicit
+//              qualifier to a package outside the tree (fzf `uniseg.StringWidth(` beside the in-tree StringWidth)
+//   C6 unindexed:N string-name:N  a hit in a non-doc file the graph did not index (or a config/data file), or a string literal
+//              that is a bare identifier or dotted path ending in the leaf
+// Sites come from resolver state and the literal scan, never from the uses verb (its external-qualifier credit is a known bug).
+//
+// THE SWITCH. On by default. RIPWIRE_ANSWER_GRADE=0 turns it off; --answer-grade=on|off decides over the variable both ways
+// (score harnesses strip RIPWIRE_*). Off, the answer is byte-identical to before.
+#include "answergradeswitch.h" // answerGradeOn / kOn / kOff — the switch, shared with cli.h
+#include "callhierarchy.h"   // callHierarchyRows / oneHopCallerRows — the callers verb's own rows and residues
+#include "defattrib.h"       // defGroupsOf / defMarkOfEdge
+#include "docparse.h"        // detail::readWholeFile
+#include "filter.h"          // pathTierOf
+#include "forliteral.h"      // lit_detail::lineAt — a line from its first byte
+#include "forcallerhop.h"    // forCallerHopTargets — rule C1
+#include "graph.h"           // resolveAllByNameQualified / edgeIndex
+#include "infra/namesplit.h" // isIdentChar
+#include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
+#include "mapinventory.h"    // isInventoryCodeSymbol
+#include "model.h"
+#include "questionclass.h"   // T4: questionIsWhereDefined
+#include "search.h"          // grepCollect / grepCollectAux
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <iterator>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace rw::answergrade
+{
+
+// The closure reads at most this many hit files (each parsed for its comment/string spans): a name in more files than this
+// has more mentions than any caller set the hop shows (16 rows), and every hit past the cap counts as an unproven mention.
+inline constexpr std::size_t kClosureFileCap = 64;
+
+enum class SetGrade : unsigned char { Exact, Floor, Ranked };
+
+struct Why
+{
+    std::string_view kind;
+    std::size_t      n = 0;   // 0: a kind with no count (cut, zero, lang, hook)
+};
+
+struct Grade
+{
+    SetGrade         set = SetGrade::Ranked;
+    std::vector<Why> why;
+
+    void add( std::string_view kind, std::size_t n = 0 )
+    {
+        for( Why& w : why )
+        {
+            if( w.kind == kind )
+            {
+                w.n += n;
+                return;
+            }
+        }
+        why.push_back( Why{ kind, n } );
+    }
+};
+
+inline std::string_view setName( SetGrade s ) noexcept
+{
+    return s == SetGrade::Exact ? "exact" : s == SetGrade::Floor ? "floor" : "ranked";
+}
+
+// ` set="exact"` | ` set="floor" why="k:N,k" amb="S"` (amb= only when some kind counts sites) | ` set="ranked"`
+inline std::string gradeAttrs( const Grade& gr )
+{
+    std::string out = " set=\"" + std::string( setName( gr.set ) ) + "\"";
+    if( gr.set != SetGrade::Floor || gr.why.empty() )
+    {
+        return out;
+    }
+    std::string why;
+    std::size_t amb = 0;
+    for( const Why& w : gr.why )
+    {
+        why += why.empty() ? "" : ",";
+        why += w.kind;
+        if( w.n > 0 )
+        {
+            why += ":" + std::to_string( w.n );
+            amb += w.n;
+        }
+    }
+    out += " why=\"" + why + "\"";
+    if( amb > 0 )
+    {
+        out += " amb=\"" + std::to_string( amb ) + "\"";
+    }
+    return out;
+}
+
+// The legend: one clause for set=/why=/amb=, one for the root's class=/answer=/grade=, each present-only. No "--" (they ride
+// inside an XML comment). Never the word "complete". Each clause holds no inner "; ": the default page 1's core legend cuts the
+// schema comment at a "; " boundary (forpages.h coreSchema), so a clause is kept whole or not at all — never half a definition.
+inline constexpr std::string_view kSetLegend =
+    "; set=exact: in the indexed tree this block is the whole set (one definition, every site of the name proven, calls built by name, "
+    "made by a framework or from outside the tree not seen). set=floor why=K:N amb=: at least these, N sites of kind K unproven, "
+    "amb= their sum. set=ranked or no set=: a ranked search";
+inline constexpr std::string_view kCompactSetLegend =
+    "; set=exact: the whole set in the indexed tree (one definition, every site of the name proven, by-name, framework and outside calls "
+    "unseen). set=floor why=K:N amb=: at least these, N sites of kind K unproven. set=ranked or none: a ranked search";
+inline constexpr std::string_view kClassLegend =
+    "; class=where-defined: the question reads as where is X defined (a cue rule over its words). answer=defs grade=: the definitions "
+    "block and its set=";
+inline constexpr std::string_view kCompactClassLegend = "; class=where-defined: a where-is-X-defined question (cue rule). answer=defs grade= that block's set=";
+
+namespace detail
+{
+using rw::qclass::detail::afterLeadingSpace;   // `^\s*` off — the one left trim, shared with the class rule
+
+inline bool isWordByte( char c ) noexcept
+{
+    return rw::namesplit::isIdentChar( c );
+}
+
+// the value of attribute `key` in the open tag `tag` (XML-unescaped), or nullopt
+inline std::optional<std::string> tagAttr( std::string_view tag, std::string_view key )
+{
+    const std::string needle = " " + std::string( key ) + "=\"";
+    const std::size_t at     = tag.find( needle );
+    if( at == std::string_view::npos )
+    {
+        return std::nullopt;
+    }
+    const std::size_t from = at + needle.size();
+    const std::size_t to   = tag.find( '"', from );
+    if( to == std::string_view::npos )
+    {
+        return std::nullopt;
+    }
+    std::string out;
+    const std::string_view raw = tag.substr( from, to - from );
+    for( std::size_t i = 0; i < raw.size(); ++i )
+    {
+        if( raw[i] == '&' )
+        {
+            static constexpr std::pair<std::string_view, char> kEnt[] = { { "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' } };
+            bool done = false;
+            for( const auto& [ ent, ch ] : kEnt )
+            {
+                if( raw.substr( i ).starts_with( ent ) )
+                {
+                    out += ch;
+                    i += ent.size() - 1;
+                    done = true;
+                    break;
+                }
+            }
+            if( done )
+            {
+                continue;
+            }
+        }
+        out += raw[i];
+    }
+    return out;
+}
+inline std::size_t tagNum( std::string_view tag, std::string_view key, std::size_t fallback )
+{
+    const std::optional<std::string> v = tagAttr( tag, key );
+    if( !v || v->empty() || v->size() > 12 || !std::ranges::all_of( *v, []( char c ) { return c >= '0' && c <= '9'; } ) )
+    {
+        return fallback;
+    }
+    return std::size_t( std::stoull( *v ) );
+}
+
+// The last segment of a selector: `A::b`, `A.b`, `A#b`, `p->b` → b (the route's segment rule, plus C's arrow)
+inline std::string_view leafOf( std::string_view sel ) noexcept
+{
+    return rw::namesplit::afterLast( rw::forroute::lastSegment( sel ), "->" );
+}
+
+// The tree-wide definition groups of a leaf name, any scope or kind (code symbols only: no doc heading, no JSON key)
+struct LeafDefs
+{
+    std::vector<NodeId> matches;
+    DefGroups           groups;
+    std::size_t         bodied = 0;
+
+    // is every bodied group's membership inside `printed`?
+    std::size_t bodiedOutside( std::span<const NodeId> printed ) const
+    {
+        std::vector<char> in( groups.size(), 0 );
+        for( std::size_t i = 0; i < matches.size(); ++i )
+        {
+            if( std::ranges::find( printed, matches[i] ) != printed.end() )
+            {
+                in[ groups.ofMatch[i] ] = 1;
+            }
+        }
+        std::size_t out = 0;
+        for( std::size_t k = 0; k < groups.size(); ++k )
+        {
+            out += ( !groups.bodyless[k] && !in[k] ) ? 1 : 0;
+        }
+        return out;
+    }
+};
+inline LeafDefs leafDefs( const IngestResult& ing, std::string_view leaf )
+{
+    LeafDefs out;
+    if( leaf.empty() )
+    {
+        return out;
+    }
+    out.matches = resolveAllByNameQualified( ing, leaf );
+    std::erase_if( out.matches, [ & ]( NodeId n ) { return !isInventoryCodeSymbol( ing.symbols[n] ); } );
+    if( out.matches.empty() )
+    {
+        return out;
+    }
+    out.groups = defGroupsOf( ing, out.matches );
+    for( std::size_t k = 0; k < out.groups.size(); ++k )
+    {
+        out.bodied += out.groups.bodyless[k] ? 0 : 1;
+    }
+    return out;
+}
+
+// The lines of text just above byte `at` (contiguous, nearest first), each trimmed of leading whitespace — decorators and attributes
+inline std::vector<std::string_view> linesAbove( std::string_view text, std::size_t at, std::size_t most )
+{
+    std::vector<std::string_view> out;
+    std::size_t lineStart = text.rfind( '\n', at == 0 ? 0 : at - 1 );
+    lineStart             = lineStart == std::string_view::npos ? 0 : lineStart + 1;
+    while( lineStart > 0 && out.size() < most )
+    {
+        const std::size_t prevEnd   = lineStart - 1;   // the '\n'
+        const std::size_t prevStart0 = prevEnd == 0 ? std::string_view::npos : text.rfind( '\n', prevEnd - 1 );
+        const std::size_t prevStart = prevStart0 == std::string_view::npos ? 0 : prevStart0 + 1;
+        std::string_view  line      = text.substr( prevStart, prevEnd - prevStart );
+        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) )
+        {
+            line.remove_prefix( 1 );
+        }
+        out.push_back( line );
+        lineStart = prevStart;
+    }
+    return out;
+}
+// a decorator / attribute name: `@functools.wraps(f)` → functools.wraps; `#[inline(always)]` → inline
+inline std::string_view headName( std::string_view s ) noexcept
+{
+    std::size_t e = 0;
+    while( e < s.size() && ( isWordByte( s[e] ) || s[e] == '.' || s[e] == ':' ) )
+    {
+        ++e;
+    }
+    return s.substr( 0, e );
+}
+
+// The decorators (Python, TS/JS: `@x`) written on a definition: the lines above it, and any inside its signature span
+inline std::vector<std::string_view> decoratorsOf( std::string_view text, const Symbol& s )
+{
+    std::vector<std::string_view> out;
+    for( const std::string_view line : linesAbove( text, s.sigStartByte, 8 ) )
+    {
+        if( !line.starts_with( '@' ) )
+        {
+            break;
+        }
+        out.push_back( headName( line.substr( 1 ) ) );
+    }
+    if( s.sigStartByte < s.sigEndByte && s.sigEndByte <= text.size() )
+    {
+        std::string_view sig = text.substr( s.sigStartByte, s.sigEndByte - s.sigStartByte );
+        while( true )
+        {
+            sig = afterLeadingSpace( sig );
+            if( !sig.starts_with( '@' ) )
+            {
+                break;
+            }
+            out.push_back( headName( sig.substr( 1 ) ) );
+            const std::size_t nl = sig.find( '\n' );
+            if( nl == std::string_view::npos )
+            {
+                break;
+            }
+            sig.remove_prefix( nl + 1 );
+        }
+    }
+    return out;
+}
+
+// The class whose span holds `s` in its file (innermost), or kNoNode
+inline NodeId enclosingClass( const IngestResult& ing, const Symbol& s )
+{
+    NodeId best = kNoNode;
+    for( const Symbol& c : ing.symbols )
+    {
+        if( c.fileId != s.fileId || c.id == s.id || !( c.kind == SymKind::Class || c.kind == SymKind::Struct || c.kind == SymKind::Interface ) )
+        {
+            continue;
+        }
+        if( c.sigStartByte <= s.sigStartByte && s.sigStartByte < c.endByte
+            && ( best == kNoNode || ing.symbols[best].sigStartByte <= c.sigStartByte ) )
+        {
+            best = c.id;
+        }
+    }
+    return best;
+}
+// does class `cls` extend a base the index does not define? (an unresolved base can call an override implicitly)
+inline bool hasUnresolvedBase( const IngestResult& ing, NodeId cls )
+{
+    if( cls == kNoNode )
+    {
+        return false;
+    }
+    for( const Reference& r : ing.references )
+    {
+        if( r.fromSymbol != cls || !( r.isInherit || r.role == RefRole::Extends ) )
+        {
+            continue;
+        }
+        const std::vector<NodeId> base = resolveAllByNameQualified( ing, r.calleeName.str() );
+        const bool isType = std::ranges::any_of( base, [ & ]( NodeId b )
+        {
+            const SymKind k = ing.symbols[b].kind;
+            return b != cls && ( k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface );
+        } );
+        if( !isType && r.calleeName.str() != "object" )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the line holding byte `at`, without its newline: forliteral's lineAt from that line's first byte
+inline std::string_view lineAround( std::string_view text, std::size_t at ) noexcept
+{
+    const std::size_t prevNewline = at == 0 ? std::string_view::npos : text.rfind( '\n', at - 1 );
+    return rw::lit_detail::lineAt( text, prevNewline + 1 );   // npos + 1 wraps to 0: the first line
+}
+
+// C8 per language (the gap table, RESULT.md §2.1 C8 / §3): a caller set the closure cannot see.
+// C / C++ / ObjC: main, a constructor, a member of a class with an unresolved base
+inline bool implicitCFamily( const IngestResult& ing, const Symbol& s )
+{
+    const std::string_view scopeLeaf = leafOf( s.scope );
+    if( s.name == "main" || ( !scopeLeaf.empty() && scopeLeaf == s.name ) )
+    {
+        return true;
+    }
+    return !s.scope.empty() && hasUnresolvedBase( ing, enclosingClass( ing, s ) );
+}
+// Python: a dunder, any decorator outside the quiet set (property, a framework hook, a registrar), a member of an unresolved base
+inline bool implicitPython( const IngestResult& ing, const Symbol& s, std::string_view text )
+{
+    const std::string_view n = s.name;
+    if( n.size() > 4 && n.starts_with( "__" ) && n.ends_with( "__" ) )
+    {
+        return true;
+    }
+    static constexpr std::string_view kQuiet[] = { "staticmethod", "classmethod", "functools.wraps", "wraps", "overload", "typing.overload",
+                                                   "lru_cache", "functools.lru_cache", "cache", "functools.cache", "contextmanager",
+                                                   "contextlib.contextmanager" };
+    const std::vector<std::string_view> decorators = decoratorsOf( text, s );
+    const bool loud = std::ranges::any_of( decorators, [ & ]( std::string_view d ) { return std::ranges::find( kQuiet, d ) == std::end( kQuiet ); } );
+    return loud || hasUnresolvedBase( ing, enclosingClass( ing, s ) );
+}
+// a TS/JS `get x()` / `set x()` accessor: called by a property read (modifiers skipped)
+inline bool tsAccessor( const Symbol& s, std::string_view text )
+{
+    if( s.sigStartByte >= s.sigEndByte || s.sigEndByte > text.size() )
+    {
+        return false;
+    }
+    std::string_view sig = afterLeadingSpace( text.substr( s.sigStartByte, s.sigEndByte - s.sigStartByte ) );
+    for( const std::string_view mod : { "public ", "private ", "protected ", "static ", "async ", "override ", "readonly " } )
+    {
+        sig = sig.starts_with( mod ) ? afterLeadingSpace( sig.substr( mod.size() ) ) : sig;
+    }
+    return sig.starts_with( "get " ) || sig.starts_with( "set " );
+}
+// TS / JS: the constructor, a decorated member, an accessor, an object-literal method, a member of an unresolved base
+inline bool implicitTs( const IngestResult& ing, const Symbol& s, std::string_view text )
+{
+    if( s.name == "constructor" || !decoratorsOf( text, s ).empty() || tsAccessor( s, text ) )
+    {
+        return true;
+    }
+    if( s.kind != SymKind::Method )
+    {
+        return false;
+    }
+    const NodeId cls = enclosingClass( ing, s );
+    return cls == kNoNode || hasUnresolvedBase( ing, cls );
+}
+// the indent (spaces/tabs) a line starts with
+inline std::size_t indentOf( std::string_view line ) noexcept
+{
+    return line.size() - rw::lintdetail::ltrim( line ).size();
+}
+// Rust: the fn sits inside `impl Trait for X` — the nearest impl header above it at a smaller indent (another outer item first: no)
+inline bool rustInTraitImpl( std::string_view text, std::size_t sigStart )
+{
+    const std::size_t indent = indentOf( lineAround( text, sigStart ) );
+    if( indent == 0 )
+    {
+        return false;
+    }
+    const std::size_t lineStart0 = sigStart == 0 ? std::string_view::npos : text.rfind( '\n', sigStart - 1 );
+    for( std::size_t cur = lineStart0 == std::string_view::npos ? 0 : lineStart0 + 1; cur > 0; )
+    {
+        const std::string_view line = lineAround( text, cur - 1 );
+        cur                         = std::size_t( line.data() - text.data() );
+        const std::size_t      ind  = indentOf( line );
+        const std::string_view body = line.substr( ind );
+        if( ind >= indent )
+        {
+            continue;
+        }
+        if( body.starts_with( "impl" ) || body.starts_with( "unsafe impl" ) )
+        {
+            return body.substr( 0, body.find( '{' ) ).find( " for " ) != std::string_view::npos;
+        }
+        const bool item = body.find_first_not_of( "}) \t\r" ) != std::string_view::npos && !body.starts_with( "//" ) && !body.starts_with( "#[" )
+                       && !body.starts_with( "where" );
+        if( item )
+        {
+            return false;   // another item at the outer indent: not inside an impl
+        }
+    }
+    return false;
+}
+// Rust: an attribute outside the quiet set (#[test], a proc-macro attribute), or a fn of an `impl Trait for`
+inline bool implicitRust( const Symbol& s, std::string_view text )
+{
+    static constexpr std::string_view kQuietAttr[] = { "inline", "must_use", "allow", "cfg", "doc", "deprecated", "track_caller", "cold" };
+    for( const std::string_view line : linesAbove( text, s.sigStartByte, 8 ) )
+    {
+        if( !line.starts_with( "#[" ) )
+        {
+            break;
+        }
+        if( std::ranges::find( kQuietAttr, headName( line.substr( 2 ) ) ) == std::end( kQuietAttr ) )
+        {
+            return true;
+        }
+    }
+    return rustInTraitImpl( text, s.sigStartByte );
+}
+// Go: init, main, the test-runner prefixes, and methods named like the std interface set
+inline bool implicitGo( const Symbol& s )
+{
+    const std::string_view n = s.name;
+    for( const std::string_view runner : { "Test", "Benchmark", "Example", "Fuzz" } )
+    {
+        if( n.starts_with( runner ) )
+        {
+            return true;
+        }
+    }
+    if( n == "init" || n == "main" )
+    {
+        return true;
+    }
+    static constexpr std::string_view kIface[] = { "String", "Error", "Read", "Write", "Close", "ServeHTTP", "Len", "Less", "Swap", "Scan",
+                                                   "Value", "Format", "Unwrap", "Is", "As" };
+    const bool method = s.kind == SymKind::Method || !s.scope.empty();
+    return method && ( std::ranges::find( kIface, n ) != std::end( kIface ) || n.starts_with( "Marshal" ) || n.starts_with( "Unmarshal" ) );
+}
+// C8: an implicit-call kind. Operators and destructors in any language; a language the gap table has no row for is never exact.
+inline bool implicitCallKind( const IngestResult& ing, const Symbol& s, std::string_view text )
+{
+    const std::string_view n = s.name;
+    if( n.empty() || n.starts_with( "operator" ) || n.starts_with( '~' ) )
+    {
+        return true;
+    }
+    switch( s.lang )
+    {
+        case Lang::Cpp:
+        case Lang::C:
+        case Lang::ObjC:
+            return implicitCFamily( ing, s );
+        case Lang::Python:
+            return implicitPython( ing, s, text );
+        case Lang::TypeScript:
+        case Lang::JavaScript:
+            return implicitTs( ing, s, text );
+        case Lang::Rust:
+            return implicitRust( s, text );
+        case Lang::Go:
+            return implicitGo( s );
+        default:
+            return true;
+    }
+}
+
+// the identifier written right before `.leaf` / `::leaf` at byte `at` (empty when the token is not qualified)
+inline std::string_view qualifierBefore( std::string_view text, std::size_t at ) noexcept
+{
+    std::size_t e = at;
+    if( e >= 1 && text[e - 1] == '.' )
+    {
+        e -= 1;
+    }
+    else if( e >= 2 && text[e - 1] == ':' && text[e - 2] == ':' )
+    {
+        e -= 2;
+    }
+    else
+    {
+        return {};
+    }
+    std::size_t b = e;
+    while( b > 0 && isWordByte( text[b - 1] ) )
+    {
+        --b;
+    }
+    return text.substr( b, e - b );
+}
+
+// does an indexed path name `seg` as a directory or a file stem? (an in-tree module or package of that name)
+inline bool treeNames( const IngestResult& ing, std::string_view seg )
+{
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        const std::string_view p = rootRelPath( ing, f );
+        for( std::size_t b = 0; b <= p.size(); )
+        {
+            std::size_t e = p.find( '/', b );
+            e             = e == std::string_view::npos ? p.size() : e;
+            std::string_view part = p.substr( b, e - b );
+            if( e == p.size() )
+            {
+                part = part.substr( 0, part.find( '.' ) );
+            }
+            if( part == seg )
+            {
+                return true;
+            }
+            b = e + 1;
+        }
+    }
+    return false;
+}
+
+// (iv): a call of the leaf written `Q.leaf(` is bound OUTSIDE the tree when Q is an import of a module the tree does not hold.
+// Python: a file-scope import binding of Q whose module's first segment no indexed path names. Go: an import path ending in /Q
+// (or aliased Q) that is not under the module go.mod declares. Every other language: not proven here (the site counts).
+struct ExternalQualifier
+{
+    const IngestResult& ing;
+    std::string         goModule;   // the root go.mod's module path, "" when none was read
+
+    bool proven( std::uint32_t fileId, std::string_view fileText, std::string_view q ) const
+    {
+        if( q.empty() )
+        {
+            return false;
+        }
+        switch( langOfPath( rootRelPath( ing, fileId ) ) )
+        {
+            case Lang::Python:
+                return pythonImportIsExternal( fileId, q );
+            case Lang::Go:
+                return !goModule.empty() && goImportIsExternal( fileText, q );
+            default:
+                return false;
+        }
+    }
+    bool pythonImportIsExternal( std::uint32_t fileId, std::string_view q ) const
+    {
+        for( const Binding& b : ing.bindings )
+        {
+            if( b.fileId != fileId || b.kind != LocalBindKind::Import || b.fromSymbol != kNoNode || b.var != q )
+            {
+                continue;
+            }
+            const std::string_view mod = b.typeName.str();
+            if( mod.empty() || mod.starts_with( '.' ) )
+            {
+                return false;
+            }
+            return !treeNames( ing, mod.substr( 0, mod.find( '.' ) ) );
+        }
+        return false;
+    }
+    bool goImportIsExternal( std::string_view fileText, std::string_view q ) const
+    {
+        // every quoted import path in the file: "a/b/Q" or an aliased `Q "a/b/c"`
+        for( std::size_t at = fileText.find( '"' ); at != std::string_view::npos; )
+        {
+            const std::size_t end = fileText.find( '"', at + 1 );
+            if( end == std::string_view::npos )
+            {
+                break;
+            }
+            const std::string_view path = fileText.substr( at + 1, end - at - 1 );
+            const std::size_t      ls   = fileText.rfind( '\n', at );
+            std::string_view       head = afterLeadingSpace( fileText.substr( ls == std::string_view::npos ? 0 : ls + 1, at - ( ls == std::string_view::npos ? 0 : ls + 1 ) ) );
+            if( head.starts_with( "import" ) )
+            {
+                head = afterLeadingSpace( head.substr( 6 ) );
+            }
+            while( !head.empty() && ( head.back() == ' ' || head.back() == '\t' ) )
+            {
+                head.remove_suffix( 1 );
+            }
+            const std::string_view last  = path.substr( path.rfind( '/' ) == std::string_view::npos ? 0 : path.rfind( '/' ) + 1 );
+            const bool             names = head.empty() ? last == q : head == q;
+            if( names && path.find_first_of( " \t\n" ) == std::string_view::npos && !path.empty() )
+            {
+                return !( path == goModule || path.starts_with( goModule + "/" ) );
+            }
+            at = fileText.find( '"', end + 1 );
+        }
+        return false;
+    }
+    static Lang langOfPath( std::string_view p ) noexcept
+    {
+        if( p.ends_with( ".py" ) || p.ends_with( ".pyi" ) )
+        {
+            return Lang::Python;
+        }
+        return p.ends_with( ".go" ) ? Lang::Go : Lang::Unknown;
+    }
+};
+
+inline std::string readGoModule( std::string_view rootDir )
+{
+    if( rootDir.empty() )
+    {
+        return {};
+    }
+    const std::optional<std::string> mod = docparse::detail::readWholeFile( std::string( rootDir ) + "/go.mod" );
+    if( !mod )
+    {
+        return {};
+    }
+    for( std::size_t at = 0; at < mod->size(); )
+    {
+        std::size_t e = mod->find( '\n', at );
+        e             = e == std::string::npos ? mod->size() : e;
+        std::string_view line = afterLeadingSpace( std::string_view( *mod ).substr( at, e - at ) );
+        if( line.starts_with( "module " ) )
+        {
+            line                = afterLeadingSpace( line.substr( 7 ) );
+            const std::size_t w = line.find_first_of( " \t\r" );   // the path ends at the first blank (a trailing comment, a CR)
+            return std::string( line.substr( 0, w == std::string_view::npos ? line.size() : w ) );
+        }
+        at = e + 1;
+    }
+    return {};
+}
+
+// a string literal around byte `at` (same line) that is a bare identifier or a dotted path ending in the leaf at [at, at+len)
+inline bool stringNamesLeaf( std::string_view text, std::size_t at, std::size_t len ) noexcept
+{
+    const std::size_t end = at + len;
+    if( end >= text.size() )
+    {
+        return false;
+    }
+    const char close = text[end];
+    if( close != '"' && close != '\'' && close != '`' )
+    {
+        return false;
+    }
+    std::size_t b = at;
+    while( b > 0 )
+    {
+        const char c = text[b - 1];
+        if( c == close )
+        {
+            return true;
+        }
+        if( !( isWordByte( c ) || c == '.' || c == ':' || c == '/' ) )
+        {
+            return false;
+        }
+        --b;
+    }
+    return false;
+}
+
+// a C/C++ preprocessor directive line holds `at` (a #define body names it: the call is built by the macro)
+inline bool inDirective( std::string_view text, std::size_t at ) noexcept
+{
+    std::size_t ls = text.rfind( '\n', at == 0 ? 0 : at - 1 );
+    // follow backslash continuations up to the directive's first line
+    while( true )
+    {
+        const std::size_t start = ls == std::string_view::npos ? 0 : ls + 1;
+        if( afterLeadingSpace( text.substr( start, at - start ) ).starts_with( '#' ) )
+        {
+            return true;
+        }
+        if( start < 2 || text[start - 2] != '\\' )
+        {
+            return false;
+        }
+        ls = text.rfind( '\n', start - 2 );
+        at = start;
+    }
+}
+
+
+// (ii) an import / export statement holds the token at `at`: its own line, or the line opening the `(`/`{` list it sits in, starts
+// with an import keyword. Returns 0 (not an import), 1 (an import or export binding of the name), 2 (renamed: `name as other` —
+// calls go through the second name, which this scan does not follow)
+enum class ImportToken : std::uint8_t { No, Binding, Renamed };
+inline bool importKeywordLine( std::string_view line ) noexcept
+{
+    line = afterLeadingSpace( line );
+    for( const std::string_view k : { "import ", "from ", "use ", "pub use ", "pub(crate) use ", "export {", "export *", "export type {" } )
+    {
+        if( line.starts_with( k ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+inline ImportToken importTokenAt( std::string_view text, std::size_t at, std::size_t len ) noexcept
+{
+    bool binding = importKeywordLine( lineAround( text, at ) );
+    if( !binding )
+    {
+        // the unmatched `(` / `{` before the token, within a short window: a multi-line import list
+        int         depth = 0;
+        std::size_t most  = std::min<std::size_t>( at, 4096 );
+        for( std::size_t k = 1; k <= most; ++k )
+        {
+            const char c = text[at - k];
+            if( c == ')' || c == '}' )
+            {
+                ++depth;
+            }
+            else if( c == '(' || c == '{' )
+            {
+                if( depth == 0 )
+                {
+                    binding = importKeywordLine( lineAround( text, at - k ) );
+                    break;
+                }
+                --depth;
+            }
+            else if( c == ';' )
+            {
+                break;
+            }
+        }
+    }
+    if( !binding )
+    {
+        return ImportToken::No;
+    }
+    std::size_t k = at + len;
+    while( k < text.size() && ( text[k] == ' ' || text[k] == '\t' ) )
+    {
+        ++k;
+    }
+    if( k > at + len && text.substr( k ).starts_with( "as" ) && k + 2 < text.size() && ( text[k + 2] == ' ' || text[k + 2] == '\t' ) )
+    {
+        return ImportToken::Renamed;
+    }
+    return ImportToken::Binding;
+}
+
+// the languages whose preprocessor can build a name by `##` token pasting (a case list, not a predicate chain)
+constexpr bool pastesNames( Lang lang ) noexcept
+{
+    switch( lang )
+    {
+        case Lang::C:
+        case Lang::Cpp:
+        case Lang::ObjC:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// C/C++: `##` token pastes whose literal fragment (≥ 3 bytes, next to the paste) is a prefix or suffix of the leaf — a macro that can
+// build the name (`do_##n` and `do_paste`). The paste leaves no token of the name, so the literal scan never sees the call.
+inline std::size_t pasteBuildsLeaf( const IngestResult& ing, std::string_view leaf )
+{
+    constexpr std::size_t kMinFragment = 3;
+    std::size_t           n            = 0;
+    const GrepCollection  found        = grepCollect( ing, "##" );
+    std::uint32_t         lastFile     = UINT32_MAX;
+    std::optional<std::string> text;
+    for( const GrepRawHit& h : found.raw )
+    {
+        if( h.fileId != lastFile )
+        {
+            lastFile = h.fileId;
+            text     = docparse::detail::readWholeFile( diskPath( ing, h.fileId ) );
+        }
+        if( !text )
+        {
+            continue;
+        }
+        const std::string_view line = lineAround( *text, h.byteOffset );
+        for( std::size_t at = line.find( "##" ); at != std::string_view::npos; at = line.find( "##", at + 2 ) )
+        {
+            std::size_t b = at;
+            while( b > 0 && line[b - 1] == ' ' )
+            {
+                --b;
+            }
+            std::size_t bs = b;
+            while( bs > 0 && isWordByte( line[bs - 1] ) )
+            {
+                --bs;
+            }
+            std::size_t e = at + 2;
+            while( e < line.size() && line[e] == ' ' )
+            {
+                ++e;
+            }
+            std::size_t ee = e;
+            while( ee < line.size() && isWordByte( line[ee] ) )
+            {
+                ++ee;
+            }
+            const std::string_view before = line.substr( bs, b - bs );
+            const std::string_view after  = line.substr( e, ee - e );
+            if( ( before.size() >= kMinFragment && before.size() < leaf.size() && leaf.starts_with( before ) )
+                || ( after.size() >= kMinFragment && after.size() < leaf.size() && leaf.ends_with( after ) ) )
+            {
+                ++n;
+            }
+        }
+    }
+    return n;
+}
+
+
+inline bool isQuoteByte( char c ) noexcept
+{
+    return c == '"' || c == '\'' || c == '`';
+}
+// the leaf's head segment `seg` at `at` opens a template: `"seg" + …`, `f"seg{…`, `` `seg${… ``
+inline bool headTemplateAt( std::string_view t, std::size_t at, std::size_t len ) noexcept
+{
+    if( at == 0 || !isQuoteByte( t[at - 1] ) )
+    {
+        return false;
+    }
+    const char  q = t[at - 1];
+    std::size_t e = at + len;
+    if( e < t.size() && t[e] == '{' && q != '`' )
+    {
+        return true;   // f"seg{x}" (the f prefix is not checked: a "seg{" literal is a format either way)
+    }
+    if( e + 1 < t.size() && t[e] == '$' && t[e + 1] == '{' && q == '`' )
+    {
+        return true;
+    }
+    if( e >= t.size() || t[e] != q )
+    {
+        return false;
+    }
+    e = t.find_first_not_of( " \t", e + 1 );
+    return e != std::string_view::npos && t[e] == '+';
+}
+// the leaf's tail segment `seg` at `at` closes a template: `… + "seg"`, `{x}seg"`, `${x}seg``
+inline bool tailTemplateAt( std::string_view t, std::size_t at, std::size_t len ) noexcept
+{
+    const std::size_t e = at + len;
+    if( e >= t.size() || !isQuoteByte( t[e] ) || at == 0 )
+    {
+        return false;
+    }
+    if( t[at - 1] == '}' )
+    {
+        return true;
+    }
+    if( t[at - 1] != t[e] || at < 2 )
+    {
+        return false;
+    }
+    const std::size_t b = t.find_last_not_of( " \t", at - 2 );
+    return b != std::string_view::npos && t[b] == '+';
+}
+// the leaf's word-boundary cuts (`do_|thing`, `on|Click|Ts`), both sides at least `minSide` bytes
+inline std::vector<std::size_t> segmentCuts( std::string_view leaf, std::size_t minSide )
+{
+    auto isUpper = []( char c ) { return c >= 'A' && c <= 'Z'; };
+    auto isLower = []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ); };
+    std::vector<std::size_t> cuts;
+    for( std::size_t k = minSide; k + minSide <= leaf.size(); ++k )
+    {
+        if( leaf[k - 1] == '_' || leaf[k] == '_' || ( isLower( leaf[k - 1] ) && isUpper( leaf[k] ) ) )
+        {
+            cuts.push_back( k );
+        }
+    }
+    return cuts;
+}
+// how many non-doc hits of `seg` build a template, as its head or its tail (one literal scan)
+inline std::size_t templateSites( const IngestResult& ing, std::string_view seg, bool head )
+{
+    const GrepCollection       found    = grepCollect( ing, std::string( seg ) );
+    std::uint32_t              lastFile = UINT32_MAX;
+    std::optional<std::string> text;
+    std::size_t                n = 0;
+    for( const GrepRawHit& h : found.raw )
+    {
+        if( h.fileId != lastFile )
+        {
+            lastFile    = h.fileId;
+            const bool doc = pathTierOf( rootRelPath( ing, h.fileId ) ) == PathTier::Doc;
+            text        = doc ? std::nullopt : docparse::detail::readWholeFile( diskPath( ing, h.fileId ) );
+        }
+        if( text && h.byteOffset + seg.size() <= text->size() )
+        {
+            n += ( head ? headTemplateAt( *text, h.byteOffset, seg.size() ) : tailTemplateAt( *text, h.byteOffset, seg.size() ) ) ? 1 : 0;
+        }
+    }
+    return n;
+}
+// Python / TS / JS (and any language): a string template that can build the leaf at run time — a quoted name segment joined by `+`
+// (`"do_" + cmd`, `x + "_handler"`), or the literal head of an f-string / template literal (`f"do_{x}"`, `` `on${e}` ``). The
+// segments are the leaf's own word boundaries, at least 2 bytes. One literal scan per segment.
+inline std::size_t templateBuildsLeaf( const IngestResult& ing, std::string_view leaf )
+{
+    constexpr std::size_t kMinSegment = 2;
+    std::size_t           n           = 0;
+    for( const std::size_t k : segmentCuts( leaf, kMinSegment ) )
+    {
+        n += templateSites( ing, leaf.substr( 0, k ), true ) + templateSites( ing, leaf.substr( k ), false );
+    }
+    return n;
+}
+
+}   // namespace detail
+
+namespace detail
+{
+
+// does some first-hop edge from `from` into the targets bind by more than the name? (FirstHopProof's reading)
+inline bool provenEdgeInto( const Graph& g, NodeId from, std::span<const NodeId> targets )
+{
+    return from != kNoNode && std::ranges::any_of( targets, [ & ]( NodeId t )
+    {
+        const std::size_t e = edgeIndex( g, from, t );
+        return e != SIZE_MAX && defMarkOfEdge( g, e ) != DefMark::Name;
+    } );
+}
+
+// C4: the first-hop rows (hidden ones too) that reach the function by name only
+inline std::size_t byNameFirstHop( const Graph& g, std::span<const NodeId> first, std::span<const NodeId> targets )
+{
+    return std::size_t( std::ranges::count_if( first, [ & ]( NodeId r ) { return !provenEdgeInto( g, r, targets ); } ) );
+}
+
+// C7 and C8 over the definitions: a target's file parsed with errors / a bodied definition of an implicit-call kind
+struct DefinitionFacts
+{
+    bool degraded = false;
+    bool implicit = false;
+};
+inline DefinitionFacts definitionFacts( const IngestResult& ing, std::span<const NodeId> targets )
+{
+    DefinitionFacts out;
+    for( const NodeId t : targets )
+    {
+        const Symbol& s = ing.symbols[t];
+        out.degraded    = out.degraded || fileParseDegraded( ing, s.fileId );
+        if( !out.implicit && s.sigEndByte > s.sigStartByte )   // the bodied definition(s): their shape decides the kind
+        {
+            out.implicit = implicitCallKind( ing, s, docparse::detail::readWholeFile( diskPath( ing, s.fileId ) ).value_or( std::string() ) );
+        }
+    }
+    return out;
+}
+
+// The families that read no source beyond the definitions (C2 C3 C4 C7 C8 hook). The closure runs only when all of them hold.
+inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, std::string_view tag, std::span<const NodeId> targets,
+                           std::span<const NodeId> first, bool selfHook )
+{
+    const LeafDefs ld = leafDefs( ing, ing.symbols[targets.front()].name );
+    if( ld.bodiedOutside( targets ) > 0 )
+    {
+        gr.add( "defs", ld.bodied );   // C2
+    }
+    const std::size_t shown = tagNum( tag, "shown", 0 );
+    const std::size_t total = tagNum( tag, "total", 0 );
+    if( total == 0 )
+    {
+        gr.add( "zero" );   // C3: never exact, that would be a dead-code claim
+    }
+    else if( shown < total )
+    {
+        gr.add( "cut" );
+    }
+    if( const std::size_t n = byNameFirstHop( g, first, targets ); n > 0 )
+    {
+        gr.add( "by-name", n );
+    }
+    const DefinitionFacts facts = definitionFacts( ing, targets );
+    if( facts.degraded )
+    {
+        gr.add( "degraded" );
+    }
+    if( facts.implicit )
+    {
+        gr.add( "lang" );
+    }
+    if( selfHook )
+    {
+        gr.add( "hook" );
+    }
+}
+
+// C5 from resolver state: the callers verb's own residues over the same selector, then the templates that can build the name
+inline void resolverResidues( Grade& gr, const IngestResult& ing, const Graph& g, std::string_view of, std::size_t firstHopRows, std::string_view leaf, Lang lang )
+{
+    const CallHierarchyRows ch = callHierarchyRows( ing, g, of, /*wantCallers=*/true );
+    if( const std::size_t n = ch.declinedCalls + ch.declinedIface; n > 0 )
+    {
+        gr.add( "declined", n );
+    }
+    if( const std::size_t n = ch.valueRefs.rows.size(); n > 0 || ch.valueRefs.slotCallers )
+    {
+        gr.add( "value-use", std::max<std::size_t>( n, 1 ) );
+    }
+    if( const std::size_t n = ch.valueRefs.patternSites.size() + ch.valueRefs.patternWideSites.size(); n > 0 )
+    {
+        gr.add( "name-key", n );
+    }
+    if( ch.rows.size() > firstHopRows )
+    {
+        gr.add( "macro", ch.rows.size() - firstHopRows );   // macro see-through rows
+    }
+    const std::size_t built   = pastesNames( lang ) ? pasteBuildsLeaf( ing, leaf ) : templateBuildsLeaf( ing, leaf );
+    if( built > 0 )
+    {
+        gr.add( "name-key", built );
+    }
+}
+
+// The references that name the leaf, sorted by (file, line, byte), each usable once by the literal scan
+struct LeafRefs
+{
+    struct Ref
+    {
+        std::uint32_t fileId, line, startByte, index;
+    };
+    std::vector<Ref>  refs;
+    std::vector<char> used;
+
+    LeafRefs( const IngestResult& ing, std::string_view leaf )
+    {
+        for( std::uint32_t i = 0; i < ing.references.size(); ++i )
+        {
+            const Reference& r = ing.references[i];
+            if( !r.isDocLink && r.calleeName == leaf )
+            {
+                refs.push_back( Ref{ r.fileId, r.line, r.startByte, i } );
+            }
+        }
+        std::ranges::sort( refs, []( const Ref& a, const Ref& b ) { return std::tie( a.fileId, a.line, a.startByte ) < std::tie( b.fileId, b.line, b.startByte ); } );
+        used.assign( refs.size(), 0 );
+    }
+    // an import statement's token: its reference (if any) is consumed with it
+    void consumeAt( std::uint32_t f, std::uint32_t line, std::size_t at )
+    {
+        for( std::size_t k = 0; k < refs.size(); ++k )
+        {
+            used[k] = used[k] || ( refs[k].fileId == f && refs[k].line == line && refs[k].startByte == at );
+        }
+    }
+    // the unused reference on this line nearest at or before byte `at` (else the first after it), consumed; SIZE_MAX: none
+    std::size_t take( std::uint32_t f, std::uint32_t line, std::size_t at )
+    {
+        std::size_t pick = SIZE_MAX;
+        for( std::size_t k = 0; k < refs.size(); ++k )
+        {
+            if( refs[k].fileId != f || refs[k].line != line || used[k] )
+            {
+                continue;
+            }
+            const bool nearer = pick == SIZE_MAX || refs[pick].startByte > at || ( refs[k].startByte <= at && refs[k].startByte >= refs[pick].startByte );
+            pick              = nearer ? k : pick;
+        }
+        if( pick != SIZE_MAX )
+        {
+            used[pick] = 1;
+        }
+        return pick == SIZE_MAX ? SIZE_MAX : refs[pick].index;
+    }
+};
+
+inline bool isDataFile( std::string_view rel )
+{
+    const std::string e = docparse::lowerExtOf( rel );
+    return e == ".json" || e == ".yaml" || e == ".yml" || e == ".toml" || e == ".cfg" || e == ".ini" || e == ".xml";
+}
+
+// The literal closure (C5/C6 over every whole-word code token of the leaf in the indexed tree): what each token proves
+struct LiteralClosure
+{
+    const IngestResult&     ing;
+    const Graph&            g;
+    std::span<const NodeId> targets;
+    std::string_view        leaf;
+    ExternalQualifier       ext;
+    LeafRefs                refs;
+    std::vector<NodeId>     named;   // symbols named the leaf: their signature spans are definition tokens
+    Grade&                  gr;
+
+    LiteralClosure( Grade& grade, const IngestResult& i, const Graph& gg, std::span<const NodeId> t, std::string_view l, std::string_view rootDir )
+        : ing( i ), g( gg ), targets( t ), leaf( l ), ext{ i, readGoModule( rootDir ) }, refs( i, l ), gr( grade )
+    {
+        std::ranges::copy( ing.symbols | std::views::filter( [ & ]( const Symbol& s ) { return s.name == leaf; } )
+                               | std::views::transform( &Symbol::id ), std::back_inserter( named ) );
+    }
+
+    bool definitionToken( std::uint32_t f, std::size_t at ) const
+    {
+        return std::ranges::any_of( named, [ & ]( NodeId id )
+        {
+            const Symbol& s = ing.symbols[id];
+            return s.fileId == f && s.sigStartByte <= at && at < std::max( s.sigEndByte, s.sigStartByte + 1 );
+        } );
+    }
+
+    // a code token with a resolver reference: its role decides (ii) / (iii) / (iv) or the refusing kind
+    void referenceToken( const Reference& r, std::uint32_t f, std::string_view text, std::size_t at )
+    {
+        switch( r.role )
+        {
+            case RefRole::Import:
+                return;   // (ii) an import / export binding
+            case RefRole::Call:
+                if( r.fromSymbol != kNoNode && ing.symbols[r.fromSymbol].kind == SymKind::Macro )
+                {
+                    gr.add( "macro", 1 );   // a macro body calls it: the macro's own callers are the real ones (macro_rules!)
+                }
+                else if( !provenEdgeInto( g, r.fromSymbol, targets ) && !ext.proven( f, text, qualifierBefore( text, at ) ) )
+                {
+                    gr.add( "declined", 1 );
+                }
+                return;
+            case RefRole::Macro:
+                gr.add( "macro", 1 );
+                return;
+            case RefRole::Type:
+            case RefRole::Extends:
+                gr.add( "type", 1 );
+                return;
+            case RefRole::Inert:
+                gr.add( "mention", 1 );
+                return;
+            default:
+                gr.add( "value-use", 1 );   // read, write, value, through, subscript, pattern
+                return;
+        }
+    }
+
+    // a code token (not comment, string or signature): an import statement, else the nearest reference on its line, else a mention
+    void codeToken( std::uint32_t f, std::uint32_t lineNo, std::string_view text, std::size_t at )
+    {
+        if( const ImportToken imp = importTokenAt( text, at, leaf.size() ); imp != ImportToken::No )
+        {
+            refs.consumeAt( f, lineNo, at );
+            if( imp == ImportToken::Renamed )
+            {
+                gr.add( "mention", 1 );
+            }
+            return;
+        }
+        const std::size_t ri = refs.take( f, lineNo, at );
+        if( ri == SIZE_MAX )
+        {
+            gr.add( inDirective( text, at ) ? "macro" : "mention", 1 );
+            return;
+        }
+        referenceToken( ing.references[ri], f, text, at );
+    }
+
+    // one whole-word token at `at` of file `f`
+    void token( std::uint32_t f, std::uint32_t lineNo, std::string_view text, const SpanTierMap& tiers, std::size_t at )
+    {
+        if( fileParseDegraded( ing, f ) )
+        {
+            gr.add( "degraded" );
+        }
+        if( isDataFile( rootRelPath( ing, f ) ) )
+        {
+            gr.add( "unindexed", 1 );   // a config/data file names it: a build or a loader may call it
+            return;
+        }
+        const SpanTier tier = spanTierAt( tiers, std::uint32_t( at ) );
+        if( tier == SpanTier::String && stringNamesLeaf( text, at, leaf.size() ) )
+        {
+            gr.add( "string-name", 1 );
+        }
+        if( tier == SpanTier::Code && !definitionToken( f, at ) )
+        {
+            codeToken( f, lineNo, text, at );
+        }
+    }
+
+    // every whole-word occurrence on the line holding byte `hitAt`
+    void scanLine( std::uint32_t f, std::uint32_t lineNo, std::string_view text, const SpanTierMap& tiers, std::size_t hitAt )
+    {
+        const std::string_view l    = lineAround( text, hitAt );
+        const std::size_t      base = std::size_t( l.data() - text.data() );
+        for( std::size_t k = l.find( leaf ); k != std::string_view::npos; k = l.find( leaf, k + 1 ) )
+        {
+            const std::size_t at = base + k;
+            if( ( at == 0 || !isWordByte( text[at - 1] ) ) && ( at + leaf.size() >= text.size() || !isWordByte( text[at + leaf.size()] ) ) )
+            {
+                token( f, lineNo, text, tiers, at );
+            }
+        }
+    }
+
+    // the scan: the hit files (docs dropped), the first kClosureFileCap of them parsed for spans, each hit line once; every hit
+    // past the cap is an unproven mention
+    void run()
+    {
+        const GrepCollection       found = grepCollect( ing, std::string( leaf ) );
+        std::vector<std::uint32_t> files;
+        for( const GrepRawHit& h : found.raw )
+        {
+            files.push_back( h.fileId );
+        }
+        std::ranges::sort( files );
+        files.erase( std::unique( files.begin(), files.end() ), files.end() );
+        std::erase_if( files, [ & ]( std::uint32_t f ) { return pathTierOf( rootRelPath( ing, f ) ) == PathTier::Doc; } );
+        const std::size_t        parsed = std::min( files.size(), kClosureFileCap );
+        std::vector<std::string> paths;
+        for( std::size_t i = 0; i < parsed; ++i )
+        {
+            paths.push_back( diskPath( ing, files[i] ) );
+        }
+        const SpanTierBatch tiers = spanTiersOfFiles( std::span<const std::string>( paths ), true );
+        for( std::size_t fi = 0; fi < files.size(); ++fi )
+        {
+            const std::uint32_t f    = files[fi];
+            auto                ofF  = [ & ]( const GrepRawHit& h ) { return h.fileId == f; };
+            if( fi >= parsed )
+            {
+                gr.add( "mention", std::size_t( std::ranges::count_if( found.raw, ofF ) ) );
+                continue;
+            }
+            const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
+            if( !text )
+            {
+                gr.add( "mention", 1 );
+                continue;
+            }
+            std::uint32_t doneLine = UINT32_MAX;   // grep yields a row per occurrence: each line is scanned once
+            for( const GrepRawHit& h : found.raw )
+            {
+                if( ofF( h ) && h.line != doneLine )
+                {
+                    doneLine = h.line;
+                    scanLine( f, h.line, *text, tiers.perFile[fi], h.byteOffset );
+                }
+            }
+        }
+    }
+};
+
+// C6: hits in the files the graph did not index (unsupported extensions the crawl kept as text), docs excluded
+inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view leaf )
+{
+    const GrepAuxCollection aux = grepCollectAux( ing.crawlSkips, std::string( leaf ), false, kDefaultMaxFileBytes, kGrepScanStackBytes, ing.skippedOversize );
+    std::size_t             n   = 0;
+    for( const GrepAuxHit& h : aux.hits )
+    {
+        const std::string_view l = h.text;
+        bool                   whole = false;
+        for( std::size_t at = l.find( leaf ); at != std::string_view::npos && !whole; at = l.find( leaf, at + 1 ) )
+        {
+            whole = ( at == 0 || !isWordByte( l[at - 1] ) ) && ( at + leaf.size() >= l.size() || !isWordByte( l[at + leaf.size()] ) );
+        }
+        n += ( whole && pathTierOf( h.path ) != PathTier::Doc ) ? 1 : 0;
+    }
+    if( n > 0 || aux.degraded )
+    {
+        gr.add( "unindexed", std::max<std::size_t>( n, 1 ) );
+    }
+}
+
+}   // namespace detail
+
+// The caller hop's grade (rules C1-C8 above), as named steps. `callersXml` is the rendered <callers> element; `selfHookXml` the
+// answer's <selfhooks> ("" when none); `rootDir` the single-root run's root ("" under multi-root: Go's go.mod is not read).
+inline Grade gradeCallers( const IngestResult& ing, const Graph& g, std::string_view callersXml, std::string_view selfHookXml, std::string_view rootDir )
+{
+    using namespace detail;
+    Grade             gr;
+    const std::size_t tagEnd = callersXml.find( '>' );
+    if( !callersXml.starts_with( "<callers " ) || tagEnd == std::string_view::npos )
+    {
+        return gr;
+    }
+    const std::string_view           tag = callersXml.substr( 0, tagEnd );
+    const std::optional<std::string> by  = tagAttr( tag, "by" );
+    const std::optional<std::string> of  = tagAttr( tag, "of" );
+    // C1: one function by the callers verb's own resolution of of= (else the ranked seed)
+    const std::vector<NodeId> targets = ( by && *by == "rank" ) || !of || of->empty() ? std::vector<NodeId>()
+                                                                                       : forCallerHopTargets( ing, g, resolveAllByNameQualified( ing, *of ) );
+    if( targets.empty() )
+    {
+        return gr;
+    }
+    gr.set                          = SetGrade::Floor;
+    const std::vector<NodeId> first = oneHopCallerRows( ing, g, targets );
+    cheapFamilies( gr, ing, g, tag, targets, first, !selfHookXml.empty() );
+    if( !gr.why.empty() )
+    {
+        return gr;   // a cheap family failed: the closure is not read
+    }
+    const Symbol& t0 = ing.symbols[targets.front()];
+    resolverResidues( gr, ing, g, *of, first.size(), t0.name, t0.lang );
+    LiteralClosure( gr, ing, g, targets, t0.name, rootDir ).run();
+    unindexedHits( gr, ing, t0.name );
+    gr.set = gr.why.empty() ? SetGrade::Exact : SetGrade::Floor;
+    return gr;
+}
+
+// The name-exact route's definitions block (<sigs> head): D1 the route bound a source definition (not a file route),
+// D3 every non-declaration definition of the leaf is a printed row, D4 <sigs> not capped. nullopt: not bound (no set=).
+inline std::optional<Grade> gradeNameExactDefs( const IngestResult& ing, std::string_view routeNote, std::span<const NodeId> printed, std::string_view sigsXml )
+{
+    using namespace detail;
+    constexpr std::string_view kOpen = "name-exact(";
+    if( !routeNote.starts_with( kOpen ) || routeNote.find( "no source definition" ) != std::string_view::npos )
+    {
+        return std::nullopt;
+    }
+    // the subject: up to the ')' that closes the route tag (a subject may hold "->" but no ')' before the tag closes)
+    const std::size_t close = routeNote.find( ')', kOpen.size() );
+    if( close == std::string_view::npos )
+    {
+        return std::nullopt;
+    }
+    const std::string_view x = routeNote.substr( kOpen.size(), close - kOpen.size() );
+    if( x.find( '/' ) != std::string_view::npos )
+    {
+        return std::nullopt;   // a file route
+    }
+    for( const std::string_view e : { ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".go", ".rs", ".rb", ".java" } )
+    {
+        if( x.ends_with( e ) )
+        {
+            return std::nullopt;
+        }
+    }
+    const LeafDefs ld = leafDefs( ing, leafOf( x ) );
+    if( ld.bodied == 0 )
+    {
+        return std::nullopt;
+    }
+    Grade gr;
+    gr.set = SetGrade::Floor;
+    if( ld.bodiedOutside( printed ) > 0 )
+    {
+        gr.add( "defs", ld.bodied );
+    }
+    const std::size_t tagEnd = sigsXml.find( '>' );
+    if( tagEnd != std::string_view::npos && sigsXml.substr( 0, tagEnd ).find( " capped=\"1\"" ) != std::string_view::npos )
+    {
+        gr.add( "cut" );
+    }
+    if( gr.why.empty() )
+    {
+        gr.set = SetGrade::Exact;
+    }
+    return gr;
+}
+
+// The <reexports> block: D1 a chain with a <def> row, D2 no hedged hop (cands=, unresolved=, external=, and — tighter than the
+// spec's list, each also a hedge its own legend names — glob=1, q_by=, q_unmatched=1, a capped walk), D3 every non-declaration
+// definition of each printed name is printed. nullopt: no chain (a held marker, or only the spelled import's rows).
+inline std::optional<Grade> gradeReexports( const IngestResult& ing, std::string_view xml )
+{
+    using namespace detail;
+    if( !xml.starts_with( "<reexports>" ) )
+    {
+        return std::nullopt;
+    }
+    std::vector<std::pair<std::string, std::size_t>> names;   // printed def name, rows
+    std::size_t                                      hedged = 0;
+    for( std::size_t at = xml.find( "<def " ); at != std::string_view::npos; at = xml.find( "<def ", at + 1 ) )
+    {
+        const std::size_t e = xml.find( "/>", at );
+        if( e == std::string_view::npos )
+        {
+            break;
+        }
+        const std::optional<std::string> n = tagAttr( xml.substr( at, e - at ), "n" );
+        if( !n )
+        {
+            continue;
+        }
+        auto it = std::ranges::find( names, *n, &std::pair<std::string, std::size_t>::first );
+        if( it == names.end() )
+        {
+            names.emplace_back( *n, 1 );
+        }
+        else
+        {
+            ++it->second;
+        }
+    }
+    if( names.empty() )
+    {
+        return std::nullopt;
+    }
+    for( const std::string_view h : { " cands=\"", " unresolved=\"", " external=\"", " glob=\"1\"", " q_by=\"", " q_unmatched=\"1\"", " capped=\"1\"" } )
+    {
+        for( std::size_t at = xml.find( h ); at != std::string_view::npos; at = xml.find( h, at + 1 ) )
+        {
+            ++hedged;
+        }
+    }
+    Grade gr;
+    gr.set = SetGrade::Floor;
+    if( hedged > 0 )
+    {
+        gr.add( "chain", hedged );
+    }
+    std::size_t defsK = 0;
+    for( const auto& [ n, rows ] : names )
+    {
+        const LeafDefs ld = leafDefs( ing, n );
+        if( ld.bodied > rows )
+        {
+            defsK += ld.bodied;
+        }
+    }
+    if( defsK > 0 )
+    {
+        gr.add( "defs", defsK );
+    }
+    if( gr.why.empty() )
+    {
+        gr.set = SetGrade::Exact;
+    }
+    return gr;
+}
+
+// Add `attrs` to the first open tag `<tagName …>` of `doc`, before its close (`>` or `/>`) so the existing attribute order is
+// untouched. Returns the bytes added (0: no such tag, or nothing to add).
+inline std::size_t addToOpenTag( std::string& doc, std::string_view tagName, std::string_view attrs )
+{
+    if( attrs.empty() )
+    {
+        return 0;
+    }
+    const std::string open = "<" + std::string( tagName );
+    for( std::size_t at = doc.find( open ); at != std::string::npos; at = doc.find( open, at + 1 ) )
+    {
+        const std::size_t after = at + open.size();
+        if( after < doc.size() && doc[after] != ' ' && doc[after] != '>' && doc[after] != '/' )
+        {
+            continue;   // a longer name (`<callers_x`)
+        }
+        const std::size_t tagEnd = doc.find( '>', after );
+        if( tagEnd == std::string::npos )
+        {
+            return 0;
+        }
+        doc.insert( doc[tagEnd - 1] == '/' ? tagEnd - 1 : tagEnd, attrs );
+        return attrs.size();
+    }
+    return 0;
+}
+
+// The root's attributes: class="where-defined" when the question reads so; answer="defs" grade= the definitions blocks' set
+// (the lowest of them: floor if any is floor) when that class rides and a definitions block was graded.
+inline std::string rootAttrs( std::string_view task, std::span<const Grade> defsGrades )
+{
+    if( !rw::qclass::questionIsWhereDefined( task ) )
+    {
+        return {};
+    }
+    std::string out = " class=\"where-defined\"";
+    if( defsGrades.empty() )
+    {
+        return out;
+    }
+    SetGrade low = SetGrade::Exact;
+    for( const Grade& gr : defsGrades )
+    {
+        low = std::max( low, gr.set );
+    }
+    return out + " answer=\"defs\" grade=\"" + std::string( setName( low ) ) + "\"";
+}
+
+}   // namespace rw::answergrade

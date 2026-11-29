@@ -42,6 +42,7 @@
 #include "regindex.h"       // registrar: <reg> rows joining a registry key to its registrations
 #include "epmanifest.h"     // ep-manifest: the manifest entry-point groups that register a shown row
 #include "listedin.h"       // manifest-noncode: the build/package/registry manifest lines that list a shown file (creation tasks)
+#include "answergrade.h"     // ANSWER-GRADE: the report-only set= grade on the callers hop and the definitions blocks, class= on the root
 #include "forreexport.h"    // ALIAS-IMPORT: the re-export hop rows of a definition the task names
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
@@ -912,6 +913,115 @@ inline std::string hopClauses( const ForLensHeaderParts& p, bool compact )
     out += presentOnlyClause( p.dispatchHopPresent, compact, rw::kForCompactDispatchHopLegend, rw::kForDispatchHopLegend );
     out += presentOnlyClause( p.selfHookPresent, compact, rw::kForCompactSelfHookLegend, rw::kForSelfHookLegend );
     return out;
+}
+
+// ANSWER-GRADE (answergrade.h): what the grade reads at the one point every block of the answer is rendered and the root is
+// not priced yet.
+struct AnswerGradeParts
+{
+    const rw::IngestResult&        ing;
+    const rw::Graph&               g;
+    const rw::Config&              cfg;
+    const ForLensHeaderParts&      header;
+    std::string_view               routeNote;     // the route note as computed: name-exact(X)… on the name-exact route
+    const std::vector<rw::NodeId>* printedSigs;   // the rows <sigs> printed (nullptr: <sigs> was not pre-rendered)
+    std::string_view               selfHookXml;
+    std::string_view               rootArg;
+};
+// Grade the callers hop, the name-exact <sigs> head and the re-export chain, and decide the root's class= answer= grade= and the
+// clauses that define them, in this answer's dialect. Nothing is spliced here: the marks ride the ledger to applyAnswerGrade.
+inline rw::answergrade::AnswerGradeMarks computeAnswerGrade( const AnswerGradeParts& p, std::string_view callersXml, std::string_view sigsXml,
+                                                             std::string_view reexportsXml )
+{
+    namespace ag = rw::answergrade;
+    ag::AnswerGradeMarks   marks;
+    std::vector<ag::Grade> defs;
+    if( !callersXml.empty() )
+    {
+        marks.callers = ag::gradeAttrs( ag::gradeCallers( p.ing, p.g, callersXml, p.selfHookXml, p.rootArg ) );
+    }
+    if( p.printedSigs != nullptr && p.routeNote.starts_with( "name-exact(" ) && sigsXml.starts_with( "<sigs" ) )
+    {
+        if( const std::optional<ag::Grade> gr = ag::gradeNameExactDefs( p.ing, p.routeNote, *p.printedSigs, sigsXml ) )
+        {
+            marks.sigs = ag::gradeAttrs( *gr );
+            defs.push_back( *gr );
+        }
+    }
+    if( const std::optional<ag::Grade> gr = ag::gradeReexports( p.ing, reexportsXml ) )
+    {
+        marks.reexports = ag::gradeAttrs( *gr );
+        defs.push_back( *gr );
+    }
+    marks.root         = ag::rootAttrs( p.cfg.forTask, defs );
+    const bool compact = p.header.compactLegend;
+    if( !marks.callers.empty() || !marks.sigs.empty() || !marks.reexports.empty() )
+    {
+        marks.clauses += compact ? ag::kCompactSetLegend : ag::kSetLegend;
+    }
+    if( !marks.root.empty() )
+    {
+        marks.clauses += compact ? ag::kCompactClassLegend : ag::kClassLegend;
+    }
+    return marks;
+}
+
+// The served page, graded: each mark on the first open tag of its block on THIS page (a block paged elsewhere carries its mark
+// there), the clauses LAST among the first comment's definitions — before its data-note run (forpages.h coreNoteTailAt, the
+// order contract beside forLensHeader's extraNotes) — unless `withClauses` is false (the default page 1's 1 KiB core legend,
+// whose definitions stop at paging and acting: the clauses are one pointer away, in the full legend). Run AFTER paging, so the
+// page plan, the core legend and every row are the ungraded answer's. The bytes added are then priced: est_tokens= at the markup
+// rate and, when the root states the page cap, budget_bytes= by the same bytes, so it still caps every byte the page serves.
+inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGradeMarks& marks, bool withClauses )
+{
+    namespace ag = rw::answergrade;
+    if( !doc.starts_with( "<ctx" ) )
+    {
+        return;
+    }
+    const std::size_t before = doc.size();
+    const std::size_t blocks = ag::addToOpenTag( doc, "callers", marks.callers ) + ag::addToOpenTag( doc, "sigs", marks.sigs )
+                             + ag::addToOpenTag( doc, "reexports", marks.reexports );
+    const std::size_t root   = ag::addToOpenTag( doc, "ctx", marks.root );
+    if( withClauses && blocks + root > 0 && !marks.clauses.empty() )
+    {
+        const std::size_t open  = doc.find( "<!--" );
+        const std::size_t close = open == std::string::npos ? std::string::npos : doc.find( " -->", open );
+        if( close != std::string::npos )
+        {
+            doc.insert( open + rw::forpages::detail::coreNoteTailAt( std::string_view( doc ).substr( open, close - open ) ),
+                        root > 0 && blocks == 0 ? marks.clauses.substr( marks.clauses.find( "; class=" ) ) : marks.clauses );
+        }
+    }
+    const std::size_t added = doc.size() - before;
+    if( added == 0 )
+    {
+        return;
+    }
+    const std::size_t rootEnd = doc.find( '>' );
+    auto bump = [ & ]( std::string_view key, std::size_t by )
+    {
+        const std::string needle = " " + std::string( key ) + "=\"";
+        const std::size_t at     = doc.find( needle );
+        if( at == std::string::npos || at > rootEnd )
+        {
+            return;
+        }
+        const std::size_t v   = at + needle.size();
+        const std::size_t end = doc.find( '"', v );
+        std::size_t       n   = 0;
+        for( std::size_t k = v; k < end; ++k )
+        {
+            if( doc[k] < '0' || doc[k] > '9' )
+            {
+                return;   // not a plain count: left as stated
+            }
+            n = n * 10 + std::size_t( doc[k] - '0' );
+        }
+        doc.replace( v, end - v, std::to_string( n + by ) );
+    };
+    bump( "budget_bytes", added );
+    bump( "est_tokens", rw::tokensForEmittedBytes( added, rw::kBytesPerTokenDefault ) );
 }
 // FOR-SLOTS (slots=) and OWNER-CTOR-HOP (ctor_l=/ctor_calls=): the two <sigs>-row splices' clauses, then ep-manifest's <ep> clause (epmanifest.h), each present-only, in that order
 inline std::string peerRowClauses( const ForLensHeaderParts& p, bool compact )
@@ -5467,6 +5577,19 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             rw::spliceClauseAfter( headerStr, headerParts.compactLegend ? kForCompactLegendFacts : std::string_view(),
                                    headerParts.compactLegend ? rw::kForCompactSameAsLegend : rw::kForSameAsLegend );
         }
+        // ALIAS-IMPORT (forreexport.h): rendered here, before the root is priced, so ANSWER-GRADE can grade it and say so on the
+        // root; emitted where it always was (after the decl rows), from these bytes. XML only.
+        std::string reexportsOut = ( !cfg.json && !cfg.columnar && !cfg.candidates && !d.multiRoot && rw::forReexportOn() )
+                                       ? rw::renderForReexports( ing, cfg.forTask, /*held=*/forHeldBlocksBudget( cfg ) > 0 ) : std::string();
+        // ANSWER-GRADE (answergrade.h, report-only): set= on the callers hop and the definitions blocks, class= answer= grade= on
+        // the root, and their present-only clauses — decided here, where the blocks render, and applied to the served page after
+        // paging (applyAnswerGrade). Off (RIPWIRE_ANSWER_GRADE=0 / --answer-grade=off) every byte is as before.
+        rw::answergrade::AnswerGradeMarks gradeMarks;
+        if( mode.ledger != nullptr && rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) )
+        {
+            gradeMarks = computeAnswerGrade( AnswerGradeParts{ ing, g, cfg, headerParts, routeNoteRaw, sigsPreRendered ? &shownSigIds : nullptr,
+                                                               selfHookXml, flRootArg }, callerHop.xml, sigsStr, reexportsOut );
+        }
         // PR #135: the priced root this header will carry — every late splice and the est_tokens fixpoint, in
         // finishForLensHeaderPriced (above runForLens, with each splice's rationale).
         const ForLensRootFinish rootFinish{
@@ -5512,6 +5635,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             mode.ledger->docsAfterCodeRanks = forSigsCut.docsAfterCodeRanks;   // lane DA1: a rows:N shed recounts docs_after_code= by them
             mode.ledger->pastTargetRanks    = forSigsCut.pastTargetRanks;      // lane HN1: and past_target= / files_first= by these
             mode.ledger->filesFirstRanks    = forSigsCut.filesFirstRanks;
+            mode.ledger->answerGrade        = std::move( gradeMarks );   // ANSWER-GRADE: after fillForAnswerLedger, which rebuilds the ledger
         }
 
         StdoutCapture forAnswerBytes( forFileSymsWanted( d ) );   // K-WRONGSYM: the bytes below are read back by appendForFileSyms
@@ -5623,8 +5747,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // ALIAS-IMPORT (forreexport.h): the `pub use` / `export … from` hops to a definition the task names; "" when none. XML only, like the block above.
         if( !cfg.json && !cfg.columnar && !cfg.candidates && !d.multiRoot && rw::forReexportOn() )
         {
-            const std::string reexports = rw::renderForReexports( ing, cfg.forTask, /*held=*/forHeldBlocksBudget( cfg ) > 0 );   // CR pre-pass 42b: held under --token-budget
-            std::fwrite( reexports.data(), 1, reexports.size(), stdout );
+            // CR pre-pass 42b: held under --token-budget; rendered before the root was priced (ANSWER-GRADE grades it there)
+            std::fwrite( reexportsOut.data(), 1, reexportsOut.size(), stdout );
         }
         // FOR-SCAN-ONCE (search.h GrepScanBatch): the literal block's candidates are expected from here, so the short key's scan, if it runs,
         // reads the corpus for them too, and the block's own scans share one read; closed after the block (the held collections go with it)
@@ -6020,6 +6144,13 @@ inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::stri
     return rw::tinyshape::tinyAnswer( doc, cfg.forTask, forPageCall( cfg ) + std::string( rows ) + " --page-bytes=" + std::to_string( cfg.forPageBytes ) );
 }
 
+// ANSWER-GRADE: whether the served page defines the grade in place. The default posture's page 1 carries the 1 KiB core legend
+// (paging and acting only), so there the clauses are one pointer away (--legend=last), like every other non-paging definition.
+inline bool forGradeClauses( const rw::Config& cfg )
+{
+    return !( cfg.forPage <= 1 && rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ) );
+}
+
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
@@ -6088,6 +6219,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );   // BR1 (foractline.h): into the raw render, as every path does — first
             if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
             {
+                applyAnswerGrade( *tiny, r.ledger.answerGrade, forGradeClauses( d.cfg ) );   // ANSWER-GRADE: after the shape
                 rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
                 std::fwrite( tiny->data(), 1, tiny->size(), stdout );
                 return r.rc;
@@ -6109,6 +6241,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             {
                 forBodyPointers( d, *early );
                 (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
+                applyAnswerGrade( *early, r.ledger.answerGrade, forGradeClauses( d.cfg ) );
                 rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
                 std::fwrite( early->data(), 1, early->size(), stdout );
                 return r.rc;
@@ -6120,6 +6253,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             }
             forBodyPointers( d, doc );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
+            applyAnswerGrade( doc, r.ledger.answerGrade, forGradeClauses( d.cfg ) );   // ANSWER-GRADE: after paging, so no row moves
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
