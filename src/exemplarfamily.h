@@ -20,11 +20,19 @@
 //                   `{ "key", value },`, `"key" => value,` or `m[key] = value;` (three or more, at least half its lines);
 //   (c) typed     — typed instances of one struct type in C or C++ (htop `const MeterClass CpuMeter_class = {`);
 //   (d) attribute — items carrying one attribute macro or decorator (Rust `#[function("..")]`, Python / TS `@register_x`);
-//   (e) affix     — three or more classes in one directory whose names end with the head word.
+//   (e) affix     — three or more classes in one directory whose names end with the head word;
+//   (f) macro      — N4: the classes one column-0 ALL-CAPS macro REGISTERS (its first arguments), with the base they share
+//                   (envoy `REGISTER_FACTORY( FooFilterFactory, .. )` over `class FooFilterFactory : public
+//                   Common::UnifiedFactoryBase<..>`). Every new X in such a repo does TWO things — derive from the base and
+//                   register with the macro — and no other rule names the second, so this one prints base= beside key=.
+//                   Its key NAMES the registration step, never X itself, so it never earns the key-names-X point: see below.
 // A candidate counts only when the head word is in its key (the base / registry / type / attribute / affix name, or the scope's
 // path). Score = the task words in the key and scope, plus one when the key names X itself (it ends with the head, or with the head
-// and a kind or registry word: `MeterClass`, `kCodecRegistry`; not an affix key, the head by construction). The highest score wins; the cascade order (a)..(e) breaks a tie,
-// then the larger family. The rows are where existing siblings live, read off the index and the files: not a guarantee.
+// and a kind or registry word: `MeterClass`, `kCodecRegistry`; not an affix key, the head by construction, and not a macro key, the
+// registration step — a macro family earns that one when its base RESOLVES instead). The highest score wins; the cascade order
+// (a)..(f) breaks a tie — before it, a macro family that TIES wins, because it names the base the tied family names AND the
+// registration step it does not (cascadeRank) — then the larger family. The rows are where existing siblings live, read off the
+// index and the files: not a guarantee.
 #include "docparse.h" // detail::readWholeFile
 #include "filter.h" // isTestPath
 #include "graph.h"
@@ -67,12 +75,13 @@ enum class ExemplarRule : std::uint8_t
     Registry,
     Typed,
     Attribute,
-    Affix
+    Affix,
+    Macro
 };
 
 inline constexpr std::array kExemplarRuleTags = { std::string_view( "base" ), std::string_view( "registry" ), std::string_view( "typed" ), std::string_view( "attribute" ),
-                                                  std::string_view( "affix" ) }; // indexed by ExemplarRule
-inline constexpr std::size_t kExemplarRuleCount = 5;
+                                                  std::string_view( "affix" ), std::string_view( "macro" ) }; // indexed by ExemplarRule
+inline constexpr std::size_t kExemplarRuleCount = 6;
 static_assert( enumCountIsExact<ExemplarRule, kExemplarRuleCount>(), "kExemplarRuleCount must equal the ExemplarRule count — raise it with the append" );
 static_assert( kExemplarRuleTags.size() == kExemplarRuleCount, "one kExemplarRuleTags row per ExemplarRule value (the extent is deduced from the rows)" );
 
@@ -93,6 +102,8 @@ struct ExemplarMember
     std::uint32_t loc = 0; // the member's own size in lines (0: not read)
     std::string alt; // a second name the repo spells it by (an attribute's registered name: `#[function("upper(..)")]` → upper)
     NodeId sym = kNoNode; // the member's own definition (kNoNode: a registry entry, a row, no definition of its own)
+    std::uint32_t siteFile = 0; // N4, rule=macro only: this member's own registration line (siteLine 0: none) — appended, so the
+    std::uint32_t siteLine = 0; // positional initializers above stay as they were
 };
 
 // E3a-INTO: when the members are holders of X (`ServerSettingsImpl`, `MergeTreeSettingsImpl` for a new setting; `CompilerOptions`
@@ -117,6 +128,10 @@ struct ExemplarFamily
     std::uint32_t keyFile = 0; // where key= is defined (base and registry only: keyAt)
     std::uint32_t keyLine = 0;
     bool keyAt = false;
+    std::string base; // N4, rule=macro only: the base the members share (the modal one; "" = none the index binds)
+    std::uint32_t baseFile = 0; // where base= is defined (base= non-empty: baseAt)
+    std::uint32_t baseLine = 0;
+    bool baseAt = false;
     std::string scope; // the directory the members were scoped to ("" = the root)
     std::size_t score = 0; // task words in the key and scope, +1 when the key names X
     std::string matched; // those task words, space-joined: why this family won (the words of of= it holds)
@@ -503,23 +518,38 @@ inline std::size_t matchedWords( const ExemplarTask& t, std::string_view keyName
     return n;
 }
 
+// The words that name MACHINERY rather than a kind of thing: a key ending in one of them (`MeterClass`, `kCodecRegistry`,
+// `REGISTER_FACTORY`) is named for what it does, so the word before it is the kind. File-scope since N4: the macro rule reads it to
+// tell a registration macro from a macro that registers some OTHER kind (`INITIALIZE_PASS` registers passes).
+inline constexpr std::array<std::string_view, 12> kExemplarKindWords { "class", "base", "interface", "trait", "type", "impl", "kind", "registry", "factory", "table", "map", "list" };
+
 // The key names X itself: its last word is the head (`Dialect`, `#[function]`), or the head and a kind or registry word
 // (`MeterClass`, `RouterBase`, `kCodecRegistry`).
 inline bool keyNamesHead( const ExemplarTask& t, std::string_view key )
 {
-    static constexpr std::array<std::string_view, 12> kKindWords { "class", "base", "interface", "trait", "type", "impl", "kind", "registry", "factory", "table", "map", "list" };
     const std::vector<std::string> kw = keyWords( key );
     if( kw.empty() )
     {
         return false;
     }
-    return kw.back() == t.head || ( kw.size() >= 2 && std::ranges::contains( kKindWords, kw.back() ) && kw[kw.size() - 2] == t.head );
+    return kw.back() == t.head || ( kw.size() >= 2 && std::ranges::contains( kExemplarKindWords, kw.back() ) && kw[kw.size() - 2] == t.head );
 }
 
-// The higher score first; the cascade order (a)..(e) breaks a tie, then the larger family, then the key (a total order).
+// N4: the order a TIE is broken by — the cascade order (a)..(f) as written, except that a macro family goes FIRST. Its key names the
+// registration step, so it never earns the key-names-X point and on every row measured it TIED the base family rather than beating
+// it: with (a)..(f) in declaration order the macro rule won 0 of 20 add-a-new-X rows, the tie always going to rule=base. A macro family that
+// ties names the base the tied family names AND the registration step it does not, so a tie is the one case where it is the fuller
+// answer; it never overturns a family that scores higher.
+inline constexpr std::uint8_t cascadeRank( ExemplarRule r ) noexcept
+{
+    return r == ExemplarRule::Macro ? 0 : std::uint8_t( std::uint8_t( r ) + 1 );
+}
+
+// The higher score first; the tie order above breaks a tie, then the larger family, then the key (a total order).
 inline bool familyBetter( const ExemplarFamily& a, const ExemplarFamily& b )
 {
-    return std::tuple( b.score, a.rule, b.members.size(), std::string_view( a.key ) ) < std::tuple( a.score, b.rule, a.members.size(), std::string_view( b.key ) );
+    return std::tuple( b.score, cascadeRank( a.rule ), b.members.size(), std::string_view( a.key ) )
+           < std::tuple( a.score, cascadeRank( b.rule ), a.members.size(), std::string_view( b.key ) );
 }
 
 // Test code is no member: a test path (filter.h isTestPath), an in-file test scope, or a test-helper directory (`testing/`, `fake/`,
@@ -799,7 +829,13 @@ inline void consider( const IngestResult& ing, const ExemplarTask& t, std::optio
     }
     fam.scope = scopeMembers( ing, fam.members );
     bool headIn = false;
-    fam.score = matchedWords( t, fam.key, fam.scope, headIn, fam.matched ) + ( fam.rule != ExemplarRule::Affix && keyNamesHead( t, fam.key ) ? 1 : 0 ); // an affix key is the head by construction
+    // The head-word term: the key names X itself. An affix key is the head by construction, so it earns nothing; a MACRO key is the
+    // registration STEP (REGISTER_FACTORY, INITIALIZE_PASS) and can never hold X, so its term is its base RESOLVING instead — the
+    // evidence that the first arguments of one macro really are a family and not a list of unrelated names (N4).
+    const bool namesX = fam.rule == ExemplarRule::Affix ? false
+                        : fam.rule == ExemplarRule::Macro ? !fam.base.empty()
+                                                          : keyNamesHead( t, fam.key );
+    fam.score = matchedWords( t, fam.key, fam.scope, headIn, fam.matched ) + ( namesX ? 1 : 0 );
     fam.score += holderNamedByTask( t, fam ) ? 1 : 0; // E3a-INTO: holders of X, one named by a word of the task (`option for the compiler`)
     if( fam.members.size() >= kExemplarFamilyMin && headIn && ( !best || familyBetter( fam, *best ) ) )
     {
@@ -900,6 +936,17 @@ inline bool registryNamed( const ExemplarTask& t, std::string_view name )
                                 { return subtokenIs( name, w ); } );
 }
 
+// N4: one (column-0 ALL-CAPS macro, the class its first argument names, one base of that class) row. A class the index binds to two
+// bases has two rows; a class it binds to none has one row with base == kNoNode, so the member still counts and only the base is missing.
+struct ExemplarMacroRow
+{
+    std::string macro;
+    NodeId sym = kNoNode; // the registered class's own definition
+    NodeId base = kNoNode; // one base the index binds it to (kNoNode: none)
+    std::uint32_t siteFile = 0; // the registration line itself
+    std::uint32_t siteLine = 0;
+};
+
 // What the files say, read ONCE for every reading of the task (HOISTING: the readings of one task differ only in the words they filter
 // by, so the symbols and the file text are walked one time, not once per reading; each rule below filters this by its reading).
 struct ExemplarScan
@@ -907,6 +954,7 @@ struct ExemplarScan
     std::vector<std::pair<NodeId, ExemplarFamily>> registries; // (variable or function, its entries): the candidates named by some reading
     std::vector<std::pair<std::string, NodeId>> typed; // (type, instance) of C / C++ instances whose type holds some reading's head
     std::vector<std::tuple<std::string, NodeId, std::string>> attr; // (attribute, item, registered name) whose attribute holds some head
+    std::vector<ExemplarMacroRow> macros; // N4: the macro-registration rows, sorted by (macro, sym, base) — empty outside C and C++
     std::uint32_t unread = 0; // files of the scan that could not be read
     std::uint32_t oversized = 0; // registry candidates (named for a reading or a registry word) over kExemplarBodyScanMaxLoc, not read
 };
@@ -977,10 +1025,140 @@ inline void scanSymbol( FamilyFileText& fc, const std::vector<std::string_view>&
     }
 }
 
-// One pass over the files and symbols for every reading: registry candidates, typed instances and attribute lines.
-inline ExemplarScan scanExemplarFiles( const IngestResult& ing, std::span<const ExemplarTask> readings )
+// N4: one raw registration site — (macro, its first argument, the file and line of the line itself), before the argument is resolved.
+using MacroSite = std::tuple<std::string, std::string, std::uint32_t, std::uint32_t>;
+
+// N4: a column-0 macro registration line — `REGISTER_FACTORY( FooFactory, Bar );` → ("REGISTER_FACTORY", "FooFactory"). The macro
+// name must be ONE all-caps identifier starting at byte 0 (an INDENTED call is a statement inside a body, not a file-scope
+// registration, and a `#define` line starts with '#'), three bytes or more, IMMEDIATELY followed by '(' (a space before it is a
+// call written as prose, and no repo registers that way), and its first argument one identifier. Anything else is no site,
+// returned as two empty views.
+inline std::pair<std::string_view, std::string_view> macroSiteOf( std::string_view line ) noexcept
+{
+    std::size_t e = 0;
+    while( e < line.size() && ( ( line[e] >= 'A' && line[e] <= 'Z' ) || ( e > 0 && ( line[e] == '_' || ( line[e] >= '0' && line[e] <= '9' ) ) ) ) )
+    {
+        ++e;
+    }
+    if( e < 3 || e >= line.size() || line[e] != '(' )
+    {
+        return {};
+    }
+    std::string_view rest = line.substr( e + 1 );
+    while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) )
+    {
+        rest.remove_prefix( 1 );
+    }
+    const std::string_view arg = rest.substr( 0, std::size_t( std::ranges::find_if_not( rest, isIdentChar ) - rest.begin() ) );
+    if( arg.empty() || ( arg.front() >= '0' && arg.front() <= '9' ) )
+    {
+        return {};
+    }
+    return { line.substr( 0, e ), arg };
+}
+
+// N4: every column-0 macro registration line of one file, appended to `sites`.
+inline void scanMacroLines( std::uint32_t fileId, std::string_view txt, std::vector<MacroSite>& sites )
+{
+    std::uint32_t ln = 1;
+    for( std::size_t p = 0; p < txt.size(); ++ln )
+    {
+        const std::size_t nl = std::min( txt.find( '\n', p ), txt.size() );
+        const auto [macro, arg] = macroSiteOf( txt.substr( p, nl - p ) );
+        if( !macro.empty() )
+        {
+            sites.emplace_back( std::string( macro ), std::string( arg ), fileId, ln );
+        }
+        p = nl + 1;
+    }
+}
+
+// N4: the macro rows of the raw sites — each first argument resolved to the class-kind definition it names and to every base the
+// index binds that class to. A name several definitions carry resolves to the one in the registration's OWN file (a registration
+// sits beside the class it registers), else to the single definition when only one carries the name; a name defined in several
+// other files is ambiguous and drops the site, because a guessed definition carries a guessed base and base= is half the answer.
+inline std::vector<ExemplarMacroRow> macroRowsOf( const IngestResult& ing, const Graph& g, const std::vector<MacroSite>& sites )
+{
+    std::vector<ExemplarMacroRow> rows;
+    if( sites.empty() )
+    {
+        return rows; // no C or C++ file in the tree carried one: the pass costs nothing beyond the lines already read
+    }
+    std::vector<std::pair<std::string_view, NodeId>> byName; // every class-kind definition, by name
+    for( const Symbol& s : ing.symbols )
+    {
+        const bool kind = s.kind == SymKind::Class || s.kind == SymKind::Struct || s.kind == SymKind::Interface;
+        if( kind && memberEligible( ing, s ) )
+        {
+            byName.emplace_back( s.name, s.id );
+        }
+    }
+    std::ranges::sort( byName, []( const auto& a, const auto& b )
+                       { return sortutil::svLess( a.first, b.first ) || ( a.first == b.first && a.second < b.second ); } );
+    std::vector<std::pair<NodeId, NodeId>> baseOf; // (derived, base): the implementors map inverted
+    for( std::size_t b = 0; b < g.implementors.size() && b < ing.symbols.size(); ++b )
+    {
+        for( const NodeId d : g.implementors[b] )
+        {
+            baseOf.emplace_back( d, NodeId( b ) );
+        }
+    }
+    std::ranges::sort( baseOf );
+    const auto nameOf = []( const std::pair<std::string_view, NodeId>& x ) noexcept
+    { return x.first; };
+    for( const auto& [macro, arg, fileId, line] : sites )
+    {
+        const auto lo = std::ranges::lower_bound( byName, std::string_view( arg ), sortutil::svLess, nameOf );
+        const auto hi = std::ranges::upper_bound( byName, std::string_view( arg ), sortutil::svLess, nameOf );
+        NodeId pick = kNoNode;
+        for( auto it = lo; it != hi; ++it )
+        {
+            if( ing.symbols[it->second].fileId == fileId )
+            {
+                pick = it->second; // the class the registration sits beside
+                break;
+            }
+        }
+        if( pick == kNoNode && hi - lo == 1 )
+        {
+            pick = lo->second;
+        }
+        if( pick == kNoNode )
+        {
+            continue;
+        }
+        const ExemplarMacroRow row { macro, pick, kNoNode, fileId, line };
+        const std::size_t was = rows.size();
+        for( auto it = std::ranges::lower_bound( baseOf, std::pair( pick, NodeId( 0 ) ) ); it != baseOf.end() && it->first == pick; ++it )
+        {
+            rows.push_back( ExemplarMacroRow { row.macro, pick, it->second, fileId, line } );
+        }
+        if( rows.size() == was )
+        {
+            rows.push_back( row ); // the member counts; only its base is missing (base == kNoNode)
+        }
+    }
+    // (macro, sym, base) once each, keeping the FIRST site: a class registered twice is one member, and key_p= is one line. The
+    // crawl sorts paths before it assigns file ids (the determinism contract), so the file id IS the path order.
+    std::ranges::sort( rows, []( const ExemplarMacroRow& a, const ExemplarMacroRow& b )
+                       {
+        if( a.macro != b.macro )
+        {
+            return sortutil::svLess( a.macro, b.macro );
+        }
+        return std::tuple( a.sym, a.base, a.siteFile, a.siteLine ) < std::tuple( b.sym, b.base, b.siteFile, b.siteLine ); } );
+    rows.erase( std::ranges::unique( rows, []( const ExemplarMacroRow& a, const ExemplarMacroRow& b )
+                                     { return a.macro == b.macro && a.sym == b.sym && a.base == b.base; } )
+                    .begin(),
+                rows.end() );
+    return rows;
+}
+
+// One pass over the files and symbols for every reading: registry candidates, typed instances, attribute lines and macro sites.
+inline ExemplarScan scanExemplarFiles( const IngestResult& ing, const Graph& g, std::span<const ExemplarTask> readings )
 {
     ExemplarScan out;
+    std::vector<MacroSite> macroSites;
     FamilyFileText fc { ing };
     std::vector<std::string_view> structNames;
     for( const Symbol& s : ing.symbols )
@@ -1008,8 +1186,15 @@ inline ExemplarScan scanExemplarFiles( const IngestResult& ing, std::span<const 
         {
             scanAttributeLines( ing, syms, fc.text( f ), readings, out );
         }
+        // N4: the macro pass is C and C++ only (langFacts xMacroRows — elsewhere an UPPER-CASE call at column 0 is not a
+        // registration), and reads the same whole file the attribute pass reads for its own languages.
+        if( langFacts( syms.front().lang ).xMacroRows && !isTestPath( rootRelPath( ing, f ) ) )
+        {
+            scanMacroLines( f, fc.text( f ), macroSites );
+        }
         i = end;
     }
+    out.macros = macroRowsOf( ing, g, macroSites );
     out.unread = fc.unread;
     return out;
 }
@@ -1134,6 +1319,78 @@ inline void familiesByAffix( const IngestResult& ing, const ExemplarTask& t, std
         run = end;
     }
 }
+
+// (f) macro: N4 — the classes one column-0 ALL-CAPS macro registers, keyed by the macro, with the base its members share. EVERY
+// macro of the scan is a candidate, and the head-word gate and the score pick among them exactly as they do for the other rules.
+// It is NOT "the macro invoked in the most files": measured on llvm-project, that selector picks LLVM_LIBC_FUNCTION (1,480 files,
+// first arguments that are functions, a base for 1 of 65 members) over INITIALIZE_PASS (386 files, 175 of 271 members under
+// MachineFunctionPass) — file count ranks per-file boilerplate above the registration macro.
+// A candidate needs a macro that names no OTHER kind than X (see otherKind below), sites in kExemplarFamilyMin different files (one
+// or two is a local idiom, not a repo-wide registration) and a base that kExemplarFamilyMin of its members share (no shared base:
+// the first arguments are a list of names, not a family).
+inline void familiesByMacro( const IngestResult& ing, const ExemplarScan& scan, const ExemplarTask& t, std::optional<ExemplarFamily>& best )
+{
+    for( auto run = scan.macros.begin(); run != scan.macros.end(); )
+    {
+        const auto end = std::find_if( run, scan.macros.end(), [&]( const ExemplarMacroRow& x )
+                                       { return x.macro != run->macro; } );
+        std::vector<std::uint32_t> siteFiles;
+        std::vector<std::pair<NodeId, NodeId>> byBase; // (base, member): the members under each base, base != kNoNode
+        std::pair<std::uint32_t, std::uint32_t> firstSite { UINT32_MAX, 0 }; // key_p=: the first registration line in file order
+        for( auto it = run; it != end; ++it )
+        {
+            siteFiles.push_back( it->siteFile );
+            firstSite = std::min( firstSite, std::pair( it->siteFile, it->siteLine ) );
+            if( it->base != kNoNode )
+            {
+                byBase.emplace_back( it->base, it->sym );
+            }
+        }
+        std::ranges::sort( siteFiles );
+        const std::size_t files = std::size_t( std::ranges::unique( siteFiles ).begin() - siteFiles.begin() );
+        std::ranges::sort( byBase );
+        NodeId modal = kNoNode; // the base the most members share; a tie keeps the lower id (byBase is sorted, so the first run wins)
+        std::size_t modalOf = 0;
+        for( auto b = byBase.begin(); b != byBase.end(); )
+        {
+            const auto bEnd = std::find_if( b, byBase.end(), [&]( const auto& x )
+                                            { return x.first != b->first; } );
+            if( std::size_t( bEnd - b ) > modalOf )
+            {
+                modal = b->first;
+                modalOf = std::size_t( bEnd - b );
+            }
+            b = bEnd;
+        }
+        // The macro must not name a kind OTHER than X. `INITIALIZE_PASS` registers PASSES, so on `add a new target` it is no
+        // candidate, however many of its members sit under llvm/lib/Target — measured: without this it replaced the right answer on
+        // that row, the only picked-Wrong the rule produced. A key whose last word is machinery (REGISTER_FACTORY, DECLARE_FACTORY,
+        // *_REGISTRY, *_TABLE: kExemplarKindWords) names no kind at all, so it is a candidate for any X.
+        const std::vector<std::string> keyKw = keyWords( run->macro );
+        const bool otherKind = keyKw.empty() || !( keyKw.back() == t.head || std::ranges::contains( kExemplarKindWords, keyKw.back() ) );
+        if( otherKind || files < kExemplarFamilyMin || modalOf < kExemplarFamilyMin )
+        {
+            run = end;
+            continue;
+        }
+        const Symbol& base = ing.symbols[modal];
+        ExemplarFamily fam { .rule = ExemplarRule::Macro, .key = run->macro, .keyFile = firstSite.first, .keyLine = firstSite.second, .keyAt = true,
+                             .base = base.name, .baseFile = base.fileId, .baseLine = base.line, .baseAt = true };
+        NodeId last = kNoNode; // the rows are sorted by (macro, sym, base), so a member's rows are one contiguous run
+        for( auto it = run; it != end; ++it )
+        {
+            if( it->sym != last )
+            {
+                fam.add( ing.symbols[it->sym] );
+                fam.members.back().siteFile = it->siteFile; // the member's own registration line, for key_p= once the typical one is known
+                fam.members.back().siteLine = it->siteLine;
+                last = it->sym;
+            }
+        }
+        consider( ing, t, best, std::move( fam ) );
+        run = end;
+    }
+}
 } // namespace exemplar_detail
 
 // The family of the task's X, or nothing: no rule yields 3 or more members whose key holds the head word. `scan`: the files read once
@@ -1147,9 +1404,17 @@ inline std::optional<ExemplarFamily> exemplarFamily( const IngestResult& ing, co
     familiesByTyped( ing, scan, t, best );
     familiesByAttribute( ing, scan, t, best );
     familiesByAffix( ing, t, best );
+    familiesByMacro( ing, scan, t, best );
     if( best && best->rule != ExemplarRule::Registry )
     {
         orderTypical( ing, best->members ); // registry entries keep their listing order: they have no size of their own
+    }
+    // N4: key_p= of a macro family is the TYPICAL member's own registration line — the line a new sibling copies — which is known
+    // only after the scope narrowed the members and orderTypical put the typical one first.
+    if( best && best->rule == ExemplarRule::Macro && !best->members.empty() && best->members.front().siteLine != 0 )
+    {
+        best->keyFile = best->members.front().siteFile;
+        best->keyLine = best->members.front().siteLine;
     }
     return best;
 }
@@ -2087,7 +2352,8 @@ inline constexpr std::string_view kForExemplarFamilyLegend =
     "scope=\"dir\" on a <touch>: the file sits in the typical member's directory and names fewer than half of the family but at least half of the members in that directory (share= counts those), listed after the family-wide rows. "
     "Test, docs, vendored, generated, frozen and baseline files are not read. "
     "<asserts> (Go) the interfaces the typical member asserts, copied as text from Go source (not index edges: Go implements edges are not extracted): the `var _ I = &T{}` / `(*T)(nil)` lines of its own file, or for a registry entry of its package directory beside the registry, which the Go compiler checks; type= the type asserting the most, p= its first such line, n= the interfaces it asserts (shown=/capped=\"1\" when fewer are printed), the text those interfaces as written: the contract a new sibling implements. "
-    "floor=\"1\" unread=K on <asserts>: K Go files where that row is read (the typical member's file or its package directory) could not be read or are over 4 MiB, so n= counts only the others and an interface may be missing; n=\"0\" with no type=: none found in the files that could be read. The "
+    "floor=\"1\" unread=K on <asserts>: K Go files where that row is read (the typical member's file or its package directory) could not be read or are over 4 MiB, so n= counts only the others and an interface may be missing; n=\"0\" with no type=: none found in the files that could be read. "
+    "rule=\"macro\" (C, C++): the members are the classes one ALL-CAPS macro REGISTERS — its first argument at column 0, read off the source lines, in three or more files, its own name ending in the head word of of= or in a machinery word (REGISTER_FACTORY, *_REGISTRY; a macro named for ANOTHER kind, like INITIALIZE_PASS, is no candidate). A new one does TWO things, so the row names both: key= that macro, key_p= the TYPICAL member's own registration line (the first <m>'s, the line a new sibling copies, not the macro's #define), base= the base the most members derive from and base_p= where it is defined (three or more members share it, or no family resolves). A macro key NAMES the registration step, never of= itself, so it earns no key-names-of= point (its base resolving is that point instead) and can only ever TIE another family; a tie is printed as the macro family, which names that family's base as well as the step. The "
     "answer above is unchanged, and these bytes are not in est_tokens -->";
 // The --legend=compact posture (the CLI default); the long text rides --legend=full and the MCP tool. Both define every attribute printed.
 inline constexpr std::string_view kForExemplarFamilyCompactLegend =
@@ -2101,7 +2367,8 @@ inline constexpr std::string_view kForExemplarFamilyCompactLegend =
     "scope=\"dir\" <touch>: a file in the typical member's dir naming half of that dir's members (share= over them), not half the family. "
     "Tests, docs, "
     "vendored, generated, frozen, baseline files unread. <asserts> (Go) the typical member's `var _ I = &T{}` lines as text (its file, a registry entry's package dir; not index edges): type= the asserting type, p= its first line, n= interfaces (shown=/capped=\"1\": cut), text the interfaces. "
-    "<asserts> floor=\"1\" unread=K: K Go files of that file or package dir unreadable or over 4 MiB, n= a floor (n=\"0\" no type=: none in the rest). -->";
+    "<asserts> floor=\"1\" unread=K: K Go files of that file or package dir unreadable or over 4 MiB, n= a floor (n=\"0\" no type=: none in the rest). "
+    "rule=\"macro\" (C, C++): the members are the classes one ALL-CAPS macro registers — its first argument at column 0, read off the source lines, in 3+ files, its name ending in of='s head word or a machinery word (a macro named for ANOTHER kind is no candidate); key= that macro, key_p= the typical member's own registration line (the first <m>'s, not the #define), base= the base 3+ members share, base_p= where base= is defined. A macro key names the registration STEP, never of=, so it earns no key-names-of= point (its base resolving is that point) and can only TIE another family; a tie prints as the macro family, naming that family's base and the step. -->";
 // E3a-INTO: the legend of into= and <rows>, spliced in before <touch_list> only when the family prints into= (familyLegend), so a family
 // that is not one of holders keeps its legend bytes.
 inline constexpr std::string_view kForExemplarIntoLegend =
@@ -2469,6 +2736,16 @@ inline constexpr std::string_view kExemplarCompactContractUnreadClause =
 static_assert( kForExemplarFamilyLegend.contains( kExemplarContractUnreadClause ) && kForExemplarFamilyCompactLegend.contains( kExemplarCompactContractUnreadClause ),
                "the contract-unread clauses are spelled as the family legends carry them" );
 
+// N4: the rule="macro" reading — key=/key_p=/base=/base_p= and why matched= counts the scope alone. Present-only, and placed at the
+// END of both legends on purpose: the legend pieces src/forlegendentries.h registers run between the clauses ABOVE it, so a clause
+// appended after the last of them leaves every registered entry's text, and so dictv=, byte-identical.
+inline constexpr std::string_view kExemplarMacroClause =
+    "rule=\"macro\" (C, C++): the members are the classes one ALL-CAPS macro REGISTERS — its first argument at column 0, read off the source lines, in three or more files, its own name ending in the head word of of= or in a machinery word (REGISTER_FACTORY, *_REGISTRY; a macro named for ANOTHER kind, like INITIALIZE_PASS, is no candidate). A new one does TWO things, so the row names both: key= that macro, key_p= the TYPICAL member's own registration line (the first <m>'s, the line a new sibling copies, not the macro's #define), base= the base the most members derive from and base_p= where it is defined (three or more members share it, or no family resolves). A macro key NAMES the registration step, never of= itself, so it earns no key-names-of= point (its base resolving is that point instead) and can only ever TIE another family; a tie is printed as the macro family, which names that family's base as well as the step. ";
+inline constexpr std::string_view kExemplarCompactMacroClause =
+    "rule=\"macro\" (C, C++): the members are the classes one ALL-CAPS macro registers — its first argument at column 0, read off the source lines, in 3+ files, its name ending in of='s head word or a machinery word (a macro named for ANOTHER kind is no candidate); key= that macro, key_p= the typical member's own registration line (the first <m>'s, not the #define), base= the base 3+ members share, base_p= where base= is defined. A macro key names the registration STEP, never of=, so it earns no key-names-of= point (its base resolving is that point) and can only TIE another family; a tie prints as the macro family, naming that family's base and the step. ";
+static_assert( kForExemplarFamilyLegend.contains( kExemplarMacroClause ) && kForExemplarFamilyCompactLegend.contains( kExemplarCompactMacroClause ),
+               "the macro clauses are spelled as the family legends carry them" );
+
 inline std::string scanSkipAttrs( std::uint32_t unread, std::uint32_t oversized )
 {
     return ( unread > 0 ? " unread=\"" + std::to_string( unread ) + "\"" : std::string() )
@@ -2534,11 +2811,16 @@ inline std::string forExemplarFamilyXml( const IngestResult& ing, const Exemplar
     const ExemplarContract contract = holders ? ExemplarContract {} : typicalContract( ing, fam );
     eraseAbsentClause( out, compactLegend ? kExemplarCompactContractClause : kExemplarContractClause, !contract.type.empty() ); // RESIDUAL-2: present-only
     eraseAbsentClause( out, compactLegend ? kExemplarCompactContractUnreadClause : kExemplarContractUnreadClause, contract.unread > 0 );
+    eraseAbsentClause( out, compactLegend ? kExemplarCompactMacroClause : kExemplarMacroClause, fam.rule == ExemplarRule::Macro ); // N4: present-only
     exemplar_detail::addIntoLegend( out, fam, compactLegend );
     out += "<exemplar_family of=\"" + e( t.phrase ) + "\" rule=\"" + std::string( kExemplarRuleTags[std::size_t( fam.rule )] ) + "\" key=\"" + e( fam.key ) + "\"";
     if( fam.keyAt )
     {
         out += " key_p=\"" + loc( fam.keyFile, fam.keyLine ) + "\"";
+    }
+    if( fam.baseAt )
+    {
+        out += " base=\"" + e( fam.base ) + "\" base_p=\"" + loc( fam.baseFile, fam.baseLine ) + "\""; // N4: rule=macro names the step AND the base
     }
     out += " matched=\"" + e( fam.matched ) + "\" scope=\"" + e( fam.scope ) + "\" n=\"" + std::to_string( fam.members.size() ) + "\"" + scanSkipAttrs( fam.unread, fam.oversized );
     if( holders )
@@ -2576,7 +2858,7 @@ inline std::string renderForExemplarFamily( const IngestResult& ing, const Graph
     exemplar_detail::ExemplarScan scan;
     if( !readings.empty() )
     {
-        scan = exemplar_detail::scanExemplarFiles( ing, readings );
+        scan = exemplar_detail::scanExemplarFiles( ing, g, readings );
         for( const ExemplarTask& r : readings )
         {
             std::optional<ExemplarFamily> f = exemplarFamily( ing, g, r, scan );
