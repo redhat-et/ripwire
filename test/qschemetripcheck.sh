@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-11-29, lane cap-decay-1a (CAP-DECAY CD-1a, stacked on lane/costly-reach-1 727354de4): RE-PINNED with UPDATE_GOLDEN=1.
+#   computeSnapshot gains one call, capdecay::cpp::dumpOnRequest( ing, g, root, fileInBaseline ), beside dumpReachOnRequest: it
+#   writes a diagnostic file only when RW_CAPDECAY_DUMP is set and adds no Snapshot record, so what a cached Snapshot means is
+#   unchanged. kQSnapCacheScheme, kCacheVersion and kParserVer unchanged. Hash 0f7ca72a5f…8f6d5871.
 # 2026-11-29, lane costly-reach-1 (COSTLY-REACH part 1, on main 9c53d4283): RE-PINNED with UPDATE_GOLDEN=1. computeSnapshot
 #   gains one call, dumpReachOnRequest( ing, g, root, fileInBaseline ), beside addDeadSet: it writes a diagnostic file only when
 #   RW_REACH_DUMP is set and adds no Snapshot record, so what a cached Snapshot means is unchanged. kQSnapCacheScheme,

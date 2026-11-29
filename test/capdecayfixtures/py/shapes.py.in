@@ -1,0 +1,72 @@
+# SYNTHETIC (DESIGN §8.4): no real Python site is claimed. The Python CapLang row is status Off until the generic reader
+# lands; test/capdecaycheck.sh asserts this file yields no cap and no reader, and counts it as seen.
+MAX_TERMS = 64
+TOP_N = 10
+
+
+def capped_terms(text):
+    return text.split()[:MAX_TERMS]
+
+
+def p1_seen_list(text):            # P: membership over a list the loop grows
+    seen = []
+    for a in text.split():
+        if a not in seen:
+            seen.append(a)
+    return seen
+
+
+def p2_nested(text):               # P: nested loop over two derivations
+    words = text.split()
+    return sum(1 for a in words for b in text.split() if a == b)
+
+
+def p3_scan_per_token(text, corpus):   # P: a corpus scan per token
+    import re
+    return [re.findall(t, corpus) for t in text.split()]
+
+
+def p4_concat(text):               # P: s += over the root
+    s = ""
+    for w in text.split():
+        s += w
+    return s
+
+
+def p5_resplit(text):              # P: the cap bypassed by text.split() again
+    return len(capped_terms(text)) + len(p1_seen_list(text))
+
+
+def p6_limit_len(text):            # P: the limit argument is len( x )
+    toks = text.split()
+    return toks[:len(toks)]
+
+
+def l1_display(rows, total):       # L: rows[:TOP_N] printed with total
+    print(rows[:TOP_N], total)
+
+
+def l2_join(text):                 # L: linear join
+    return "".join(text.split())
+
+
+def l3_set(text):                  # L: seen as a set
+    seen = set()
+    for a in text.split():
+        if a not in seen:
+            seen.add(a)
+    return seen
+
+
+def l4_helper(text):               # L: reader on capped_terms( text )
+    t = capped_terms(text)
+    return [(a, b) for a in t for b in t]
+
+
+def l5_heap(text):                 # L: heapq.nsmallest
+    import heapq
+    return heapq.nsmallest(TOP_N, text.split())
+
+
+def l6_scalar(text):               # L: min( len(x), K ) on a scalar path
+    return min(len(text), MAX_TERMS)

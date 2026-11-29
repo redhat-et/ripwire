@@ -1,0 +1,42 @@
+// P3-field: the G2 shape. The cap's lineage climbs to the pinned field Opts::question in runCapped, which also calls
+// runSites; runSites reads the field again and hands it to a D7 reader. Row: seenScan, order N^2, root Field(Opts.question).
+#include "common.h"
+
+struct Opts
+{
+    std::string question;
+};
+
+std::size_t seenScan( std::string_view q )
+{
+    const std::vector<std::string> raw = splitWords( q );
+    std::vector<std::string>       seen;
+    std::size_t                    n = 0;
+    for( const std::string& r : raw )
+    {
+        if( std::ranges::find( seen, r ) != seen.end() )
+        {
+            continue;
+        }
+        seen.emplace_back( r );
+        ++n;
+    }
+    return n;
+}
+
+std::size_t cappedScore( std::string_view q )
+{
+    const std::vector<std::string> toks = splitWords( q );
+    const Kept                     k    = keepDistinct( toks, kMaxTerms );
+    return tally( k.kept );
+}
+
+std::size_t runSites( const Opts& o )
+{
+    return seenScan( o.question );
+}
+
+std::size_t runCapped( const Opts& o )
+{
+    return cappedScore( o.question ) + runSites( o );
+}

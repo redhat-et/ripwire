@@ -1,0 +1,74 @@
+// common.h — the helpers every shape shares: a splitter whose result grows with its input (a proven `grows`), an out-parameter
+// filler, the capped dedupe (form A: maxKept bounds a collection the body grows), and a sink. Never built.
+#pragma once
+#include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+inline constexpr std::size_t kMaxTerms = 64;
+inline constexpr std::size_t kRowCap   = 20;
+inline constexpr std::size_t kLcsMax   = 512;
+inline constexpr std::size_t kMaxEdit  = 3;
+inline constexpr std::size_t kOwnCap   = 32;
+
+struct Kept
+{
+    std::vector<std::string> kept;
+    bool                     cut = false;
+};
+
+inline std::vector<std::string> splitWords( std::string_view q )
+{
+    std::vector<std::string> words;
+    std::size_t              start = 0;
+    for( std::size_t k = 0; k <= q.size(); ++k )
+    {
+        if( k == q.size() || q[k] == ' ' )
+        {
+            words.push_back( std::string( q.substr( start, k - start ) ) );
+            start = k + 1;
+        }
+    }
+    return words;
+}
+
+inline void wordsInto( std::string_view q, std::vector<std::string>& out )
+{
+    for( std::size_t k = 0; k < q.size(); ++k )
+    {
+        out.push_back( std::string( 1, q[k] ) );
+    }
+}
+
+inline Kept keepDistinct( const std::vector<std::string>& toks, std::size_t maxKept )
+{
+    Kept out;
+    for( std::size_t i = 0; i < toks.size(); ++i )
+    {
+        if( std::find( out.kept.begin(), out.kept.end(), toks[i] ) != out.kept.end() )
+        {
+            continue;
+        }
+        if( out.kept.size() < maxKept )
+        {
+            out.kept.push_back( toks[i] );
+        }
+        else
+        {
+            out.cut = true;
+        }
+    }
+    return out;
+}
+
+inline std::size_t tally( const std::vector<std::string>& v )
+{
+    std::size_t n = 0;
+    for( const std::string& s : v )
+    {
+        n += s.size();
+    }
+    return n;
+}

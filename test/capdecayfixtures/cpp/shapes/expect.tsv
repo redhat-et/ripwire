@@ -1,0 +1,21 @@
+# id	kind	fn	want (space-separated key=value that the dump line must carry; a fixture row with no driver proof is P? and counts in no bar)
+P1	row	pairsOf	class=nest order=N^2 cap=kMaxTerms
+P2	row	distinctKeys	class=d7 order=N^2 cap=kMaxTerms
+P3	row	seenScan	class=d7 order=N^2 cap=kMaxTerms root=Field(Opts.question)
+P4	row	dupScan	class=scan-root order=N^2 cap=kMaxTerms
+P6	row	keepDistinct	class=d7 order=N^2 cap=kMaxTerms
+P6	limit	recallTerms	callee=keepDistinct self_size=1
+L1	cap	fillRows	class=display const=kRowCap
+L3	reader	countSpaces	class=linear row=0
+L4	norow	readsCapped	-
+L6	nocap	boundedDistance	-
+L6	nocap	editCaller	-
+L7	nocap	literalLimit	-
+L8	cap	lcsTable	form=B const=kLcsMax
+L8	norow	lcsTable	-
+L9	cap	ownCap	form=B const=kOwnCap
+L9	norow	ownCap	-
+L10	norow	viaHelper	-
+FP1	norow	findUsed	-
+FP4	norow	countUsed	-
+HS	norow	hashSeen	-

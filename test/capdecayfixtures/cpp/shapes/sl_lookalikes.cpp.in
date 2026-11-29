@@ -1,0 +1,179 @@
+// The C++ look-alikes (DESIGN §8.2 L1-L10 and the M5 false-positive shapes 1 and 4). None may print a row.
+#include "common.h"
+
+struct RowList
+{
+    std::vector<std::string> rows;
+    std::size_t              shown = 0;
+};
+
+// L1: a display cap — a local row list counted beside a total, sinks only.
+std::size_t fillRows( const std::vector<std::string>& index )
+{
+    RowList out;
+    for( const std::string& s : index )
+    {
+        out.rows.push_back( s );
+    }
+    out.shown = std::min( out.rows.size(), kRowCap );
+    return 0;
+}
+
+// L3: a linear whole-read of the same root.
+std::size_t countSpaces( std::string_view task )
+{
+    std::size_t n = 0;
+    for( const char c : task )
+    {
+        n += c == ' ' ? 1 : 0;
+    }
+    return n;
+}
+
+// L4 / L5: readers of the capped result go through the cap.
+std::size_t readsCapped( std::string_view task )
+{
+    const std::vector<std::string> toks = splitWords( task );
+    const Kept                     k    = keepDistinct( toks, kMaxTerms );
+    std::size_t                    n    = 0;
+    for( const std::string& a : k.kept )
+    {
+        for( const std::string& b : k.kept )
+        {
+            n += a == b ? 1 : 0;
+        }
+    }
+    return n + countSpaces( task );
+}
+
+// L6: a scalar bound (an edit distance), no collection: no cap site.
+std::size_t boundedDistance( std::string_view a, std::string_view b, std::size_t maxEdit )
+{
+    std::size_t d = 0;
+    for( std::size_t i = 0; i < a.size() && i < b.size(); ++i )
+    {
+        d += a[i] != b[i] ? 1 : 0;
+        if( d > maxEdit )
+        {
+            return d;
+        }
+    }
+    return d;
+}
+
+std::size_t editCaller( std::string_view a, std::string_view b )
+{
+    return boundedDistance( a, b, kMaxEdit );
+}
+
+// L7: a literal limit has no N.
+std::size_t literalLimit( std::string_view task )
+{
+    return keepDistinct( splitWords( task ), 12 ).kept.size();
+}
+
+// L8: the reader sits behind its own clamp.
+std::size_t lcsTable( std::string_view task )
+{
+    const std::vector<std::string> toks = splitWords( task );
+    const std::size_t              n    = std::min( toks.size(), kLcsMax );
+    std::size_t                    cells = 0;
+    for( std::size_t i = 0; i < n; ++i )
+    {
+        for( std::size_t j = 0; j < n; ++j )
+        {
+            cells += toks[i] == toks[j] ? 1 : 0;
+        }
+    }
+    return cells;
+}
+
+// L9: a reader that gets its own cap (the #867 fix's kMaxQuestionTokens).
+std::size_t ownCap( std::string_view task )
+{
+    std::vector<std::string> own = splitWords( task );
+    own.resize( std::min( own.size(), kOwnCap ) );
+    std::size_t n = 0;
+    for( const std::string& a : own )
+    {
+        for( const std::string& b : own )
+        {
+            n += a == b ? 1 : 0;
+        }
+    }
+    return n;
+}
+
+// L10: through the cap via a helper (capsOut).
+std::vector<std::string> cappedTokens( std::string_view s )
+{
+    std::vector<std::string> v = splitWords( s );
+    v.resize( std::min( v.size(), kMaxTerms ) );
+    return v;
+}
+
+std::size_t viaHelper( std::string_view task )
+{
+    const std::vector<std::string> t = cappedTokens( task );
+    std::size_t                    n = 0;
+    for( const std::string& x : t )
+    {
+        for( const std::string& y : t )
+        {
+            n += x == y ? 1 : 0;
+        }
+    }
+    return n;
+}
+
+// FP shape 1: a find whose iterator is used is a lookup, not a membership test.
+std::size_t findUsed( const std::vector<std::string>& words )
+{
+    std::vector<std::string> keys{ "a", "b" };
+    std::size_t              n = 0;
+    for( const std::string& w : words )
+    {
+        const auto it = std::find( keys.begin(), keys.end(), w );
+        keys.push_back( w );
+        n += it == keys.begin() ? 1 : 0;
+    }
+    return n;
+}
+
+// FP shape 4: count is multiplicity.
+std::size_t countUsed( const std::vector<std::string>& words )
+{
+    std::vector<std::string> keys;
+    std::size_t              n = 0;
+    for( const std::string& w : words )
+    {
+        n += std::size_t( std::count( keys.begin(), keys.end(), w ) );
+        keys.push_back( w );
+    }
+    return n;
+}
+
+// A hash set is no scan (the G2 head shape).
+std::size_t hashSeen( const std::vector<std::string>& words )
+{
+    std::vector<std::string> seen;
+    std::size_t              n = 0;
+    for( const std::string& w : words )
+    {
+        if( std::ranges::binary_search( seen, w ) )
+        {
+            continue;
+        }
+        seen.push_back( w );
+        ++n;
+    }
+    return n;
+}
+
+// The root that ties the look-alikes to one input cap (readsCapped's kMaxTerms).
+std::size_t answerLook( std::string_view task )
+{
+    const std::vector<std::string> toks = splitWords( task );
+    return readsCapped( task ) + literalLimit( task ) + lcsTable( task ) + ownCap( task ) + viaHelper( task ) + findUsed( toks ) + countUsed( toks )
+         + hashSeen( toks ) + fillRows( toks ) + editCaller( task, task );
+}

@@ -1,0 +1,77 @@
+// gold-chain.cpp — the call chain of src/verbs_for.h and src/subjectanchor.h at 9c53d4283, reduced to the calls the #867
+// lineage walks (DESIGN §8.1): runForLensPosture reads Config::forTask and hands it to computeLensRanking (whose
+// lexicalScoresTiered path goes through kMaxUniqueQueryTerms) and to runForLensPass (whose questionSitesBlock path re-tokenizes
+// it); computeLensRanking hands `task` to chooseSubjectRoute, which reaches chooseForRanker -> buildLowerNameIndex. Copied
+// next to the frozen lexical.h / forqsites.h of each gold arm by test/capdecaycheck.sh; never built.
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "forqsites.h"
+#include "lexical.h"
+
+namespace rw
+{
+struct Config
+{
+    std::string forTask;
+    bool        candidates = false;
+};
+
+struct MainDispatch
+{
+    const IngestResult& ing;
+    const Graph&        g;
+    Config              cfg;
+    std::string         root;
+};
+
+struct SubjectRoute
+{
+    RouteChoice route;
+    std::string rankQuery;
+};
+
+struct LensRanking
+{
+    std::vector<float> scores;
+};
+
+inline SubjectRoute chooseSubjectRouteUnchecked( const IngestResult& ing, const Graph& g, std::string_view task, bool servesBodiesAndCallers )
+{
+    SubjectRoute out;
+    out.route = chooseForRanker( ing, task );
+    return out;
+}
+
+inline SubjectRoute chooseSubjectRoute( const IngestResult& ing, const Graph& g, std::string_view task, bool servesBodiesAndCallers )
+{
+    SubjectRoute out = chooseSubjectRouteUnchecked( ing, g, task, servesBodiesAndCallers );
+    return out;
+}
+
+LensRanking computeLensRanking( const MainDispatch& d, std::string_view task, bool compactCandidate )
+{
+    const IngestResult& ing          = d.ing;
+    const Graph&        g            = d.g;
+    SubjectRoute        subjectRoute = chooseSubjectRoute( ing, g, task, !compactCandidate );
+    LensRanking         out;
+    out.scores = lexicalScoresTiered( ing, g.outOff, g.outTargets, task, 0, nullptr, nullptr, 0, 0, {}, nullptr, nullptr );
+    return out;
+}
+
+std::optional<int> runForLensPass( const MainDispatch& d, LensRanking lr )
+{
+    const Config&     cfg   = d.cfg;
+    const std::string block = qsites::questionSitesBlock( d.ing, cfg.forTask, d.root );
+    return block.empty() && lr.scores.empty() ? std::optional<int>() : std::optional<int>( 0 );
+}
+
+std::optional<int> runForLensPosture( const MainDispatch& d )
+{
+    const Config& cfg = d.cfg;
+    LensRanking   lr  = computeLensRanking( d, cfg.forTask, cfg.candidates );
+    return runForLensPass( d, std::move( lr ) );
+}
+}   // namespace rw

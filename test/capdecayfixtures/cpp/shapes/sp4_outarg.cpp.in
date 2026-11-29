@@ -1,0 +1,21 @@
+// P4-outarg: an out-parameter fill (wordsInto grows `toks` from `task`, T2), then a scan of the root's own tokens per
+// element of them. Row: dupScan, order N^2.
+#include "common.h"
+
+std::size_t dupScan( const std::vector<std::string>& toks )
+{
+    std::size_t n = 0;
+    for( const std::string& t : toks )
+    {
+        n += std::any_of( toks.begin(), toks.end(), [ & ]( const std::string& u ) { return u == t; } ) ? 1 : 0;
+    }
+    return n;
+}
+
+std::size_t answerOut( std::string_view task )
+{
+    std::vector<std::string> toks;
+    wordsInto( task, toks );
+    const Kept k = keepDistinct( toks, kMaxTerms );
+    return tally( k.kept ) + dupScan( toks );
+}

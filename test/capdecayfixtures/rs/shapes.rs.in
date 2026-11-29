@@ -1,0 +1,17 @@
+// SYNTHETIC (DESIGN §8.4): no real Rust site is claimed; the Rust CapLang row is status Off. Asserted to yield no cap or reader.
+const MAX_TERMS: usize = 64;
+const TOP_N: usize = 10;
+
+pub fn capped_terms(text: &str) -> Vec<&str> { text.split_whitespace().take(MAX_TERMS).collect() }
+pub fn p1_contains(text: &str) -> Vec<&str> { let mut seen = Vec::new(); for a in text.split_whitespace() { if !seen.contains(&a) { seen.push(a); } } seen }
+pub fn p2_nested(text: &str) -> usize { let w: Vec<&str> = text.split_whitespace().collect(); let mut n = 0; for a in &w { for b in text.split_whitespace() { if *a == b { n += 1; } } } n }
+pub fn p3_any(text: &str) -> usize { let mut seen: Vec<&str> = Vec::new(); let mut n = 0; for a in text.split_whitespace() { if !seen.iter().any(|s| *s == a) { seen.push(a); n += 1; } } n }
+pub fn p4_concat(text: &str) -> String { let mut s = String::new(); for w in text.split_whitespace() { s.push_str(w); } s }
+pub fn p5_resplit(text: &str) -> usize { capped_terms(text).len() + p1_contains(text).len() }
+pub fn p6_truncate_len(text: &str) -> Vec<&str> { let mut t: Vec<&str> = text.split_whitespace().collect(); let n = t.len(); t.truncate(n); t }
+pub fn l1_display(rows: &[String], total: usize) { println!("{:?} {}", &rows[..TOP_N.min(rows.len())], total); }
+pub fn l2_set(text: &str) -> std::collections::HashSet<&str> { text.split_whitespace().collect() }
+pub fn l3_helper(text: &str) -> usize { let t = capped_terms(text); let mut n = 0; for a in &t { for b in &t { if a == b { n += 1; } } } n }
+pub fn l4_join(text: &str) -> String { text.split_whitespace().collect::<Vec<_>>().join("") }
+pub fn l5_scalar(text: &str) -> usize { text.len().min(MAX_TERMS) }
+pub fn l6_take(text: &str) -> Vec<&str> { text.split_whitespace().take(TOP_N).collect() }

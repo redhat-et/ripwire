@@ -1,0 +1,27 @@
+// P1-nest: two nested loops over the root, beside a path that goes through kMaxTerms. Row: pairsOf, order N^2, T2 (splitWords).
+#include "common.h"
+
+std::size_t scoreCapped( const std::vector<std::string>& toks )
+{
+    const Kept k = keepDistinct( toks, kMaxTerms );
+    return tally( k.kept );
+}
+
+std::size_t pairsOf( const std::vector<std::string>& words )
+{
+    std::size_t n = 0;
+    for( const std::string& a : words )
+    {
+        for( const std::string& b : words )
+        {
+            n += a == b ? 1 : 0;
+        }
+    }
+    return n;
+}
+
+std::size_t answerNest( std::string_view task )
+{
+    const std::vector<std::string> toks = splitWords( task );
+    return scoreCapped( toks ) + pairsOf( toks );
+}

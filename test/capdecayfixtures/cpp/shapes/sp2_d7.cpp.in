@@ -1,0 +1,34 @@
+// P2-d7: the G1 shape. route() re-derives the task's words and fills `lower` from them; distinctKeys scans `keys` and grows
+// it in one loop. Row: distinctKeys, order N^2, T2.
+#include "common.h"
+
+std::vector<std::string> distinctKeys( const std::vector<std::string>& lowerWords )
+{
+    std::vector<std::string> keys;
+    for( const std::string& w : lowerWords )
+    {
+        if( !w.empty() && std::find( keys.begin(), keys.end(), w ) == keys.end() )
+        {
+            keys.push_back( w );
+        }
+    }
+    return keys;
+}
+
+std::size_t route( std::string_view query )
+{
+    const std::vector<std::string> words = splitWords( query );
+    std::vector<std::string>       lower;
+    for( const std::string& w : words )
+    {
+        lower.push_back( w );
+    }
+    return distinctKeys( lower ).size();
+}
+
+std::size_t answerD7( std::string_view task )
+{
+    const std::vector<std::string> toks = splitWords( task );
+    const Kept                     k    = keepDistinct( toks, kMaxTerms );
+    return tally( k.kept ) + route( task );
+}

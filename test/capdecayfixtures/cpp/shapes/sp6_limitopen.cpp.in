@@ -1,0 +1,15 @@
+// P6-limit-open: the recall.h:1026 shape. The same dedupe the cap bounds is called with the operand's own size as its limit,
+// so its scan over `out.kept` is bounded by nothing. A `limit` line with self_size=1, and a row in keepDistinct (limit=open).
+#include "common.h"
+
+std::size_t recallTerms( const std::vector<std::string>& queryToks )
+{
+    return keepDistinct( queryToks, queryToks.size() ).kept.size();
+}
+
+std::size_t answerOpen( std::string_view task )
+{
+    const std::vector<std::string> toks = splitWords( task );
+    const Kept                     k    = keepDistinct( toks, kMaxTerms );
+    return tally( k.kept ) + recallTerms( toks );
+}

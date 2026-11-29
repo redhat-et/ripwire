@@ -1,0 +1,17 @@
+// SYNTHETIC (DESIGN §8.4): no real TS site is claimed; the TS CapLang row is status Off. Asserted to yield no cap or reader.
+const MAX_TERMS = 64;
+const TOP_N = 10;
+
+export function cappedTerms(text: string): string[] { return text.split(" ").slice(0, MAX_TERMS); }
+export function p1Includes(text: string): string[] { const seen: string[] = []; for (const a of text.split(" ")) { if (!seen.includes(a)) { seen.push(a); } } return seen; }
+export function p2Nested(text: string): number { const w = text.split(" "); let n = 0; for (const a of w) { for (const b of text.split(" ")) { n += a === b ? 1 : 0; } } return n; }
+export function p3Filter(text: string): string[] { const seen: string[] = []; return text.split(" ").filter((x) => { const f = !seen.includes(x); seen.push(x); return f; }); }
+export function p4Regex(text: string, corpus: string): number { let n = 0; for (const t of text.split(" ")) { n += (corpus.match(new RegExp(t, "g")) || []).length; } return n; }
+export function p5Resplit(text: string): number { return cappedTerms(text).length + p1Includes(text).length; }
+export function p6LimitLength(text: string): string[] { const t = text.split(" "); return t.slice(0, t.length); }
+export function l1Display(rows: string[], total: number): void { console.log(rows.slice(0, TOP_N), total); }
+export function l2Set(text: string): Set<string> { const s = new Set<string>(); for (const a of text.split(" ")) { s.add(a); } return s; }
+export function l3Helper(text: string): number { const t = cappedTerms(text); let n = 0; for (const a of t) { for (const b of t) { n += a === b ? 1 : 0; } } return n; }
+export function l4Join(text: string): string { return text.split(" ").join(""); }
+export function l5Scalar(text: string): number { return Math.min(text.length, MAX_TERMS); }
+export function l6Sort(text: string): string[] { return text.split(" ").sort().slice(0, TOP_N); }

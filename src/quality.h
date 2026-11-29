@@ -32,6 +32,7 @@
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "countdrift.h"         // the defect-shape kind's eight scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift)
 #include "reach_cpp.h"          // COSTLY-REACH part 1: the shared reach module (summaries, call facts, binder, one pass), RW_REACH_DUMP only
+#include "capdecay_cpp.h"        // CAP-DECAY CD-1a: every input cap's root and the other readers of it, RW_CAPDECAY_DUMP only
 #include "arch.h"               // fnv1a64
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
@@ -7227,6 +7228,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
         addDeadSet( snap, ing, g, root, fileInBaseline );   // sorted below with the rest; its order of insertion never reaches a reader
     }
     dumpReachOnRequest( ing, g, root, fileInBaseline );
+    capdecay::cpp::dumpOnRequest( ing, g, root, fileInBaseline );   // CAP-DECAY CD-1a: a diagnostic file, no snapshot record
     addKindPasses( snap, ing, root, fileInBaseline, scope, passes );
 
     dropNonBaselineKeys( snap, ing, root, fileInBaseline );   // IDENTITY BASIS membership, on the two key-built maps

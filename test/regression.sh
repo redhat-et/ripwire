@@ -378,6 +378,7 @@ for _g in \
     candheadcheck \
     candidatescheck \
     canoncheck \
+    capdecaycheck \
     capdisclosemapcheck \
     capdisclosurecheck \
     cappedbodycheck \
