@@ -8,6 +8,7 @@
 #include "epmanifest.h"       // D1: collectManifestsAbove — the entry-point targets a setup.cfg / pyproject.toml names (unindexed by the crawl)
 #include "forunused.h"        // forUnusedOn: --dead-code=PATH names the table only when the table is on
 #include "infra/sortutil.h"   // svLess: the explicit byte order the test-only name vetting sorts by (portablebuildcheck #6)
+#include "significance.h"     // SIG-0: RIPWIRE_QD_EVIDENCE=dump — the per-row evidence side dump (stderr), no answer change
 
 // verbs_quality.h — the quality family, moved VERBATIM from main.cpp in the 2026-08-29 split:
 // the delta-basis plumbing (noBaselineFatalMessage, loadRefPairDelta, resolveDeltaBasis),
@@ -3614,6 +3615,8 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     {
         emitQualityDeltaXml( report );
     }
+    // SIG-0: RIPWIRE_QD_EVIDENCE=dump writes the answer's rows with their evidence on stderr, after the answer; off, it returns at once
+    significance::dumpEvidenceWhenAsked( stderr, basis.regs, judgedIndex, refPair ? refs.target().g : d.g, basis.deltaRoot, d.root );
     return report.exitCode();
 }
 
