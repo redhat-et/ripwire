@@ -51,16 +51,44 @@
 namespace rw::leads
 {
 
-// The digest's row cap. Not a tuning knob: forrankordercheck arm (3) bounds what page 1 may carry, so if the
-// digest does not fit, THIS comes down and the arm stays where it is (owner: a cap is a blow-up guard, and a
-// default is never tuned down for tokens without a measurement).
-inline constexpr std::size_t kLeadDigestRows = 6;
+// The digest's row cap, MEASURED — not a tuning knob, and not arm (3)'s bound as first assumed.
+//
+// Two budgets apply and the tighter one is not the obvious one. forrankordercheck arm (3) bounds page-1
+// additions and caught both #852 and #851, so it was priced first: at SIX rows the digest is 333 B and arm (3)
+// still PASSES. What binds instead is foranswerfirst.h's guard, which guarantees that tail row kGuardTailRows
+// still ends inside the page stop. The digest sits before <tail>, so every row shifts that end later, linearly
+// at about 47 B per row on this corpus:
+//
+//     rows   tail row 24 ends at   foranswerfirstcheck (G1)
+//      2            11,921          PASS   (the stop is 12,000)
+//      3            11,970          PASS
+//      4            12,020          FAIL
+//      6            12,110          FAIL
+//
+// So THREE. The guard's guarantee is the constraint and it is not relaxed to fit the digest: the cap comes down
+// instead, which is the house rule for a cap (a blow-up guard, never tuned to make room for a new default).
+//
+// This is also why the insert stays AFTER the permutation. Moving it before, so the guard would see the bytes
+// while choosing promotions, was measured and is WRONG: (G1) still reported row 24 at 12,110, and estchargecheck
+// and forsigxcheck (S6b) both broke again — the charge identity needs the later position. A cap that fits is the
+// honest answer; teaching the guard to budget for the digest would be a change to the guard, not to this lane.
+//
+// A better version of this would take the rows that FIT rather than a fixed three, by asking the guard for its
+// remaining headroom. That needs a reader of the floor the guard computed, which does not exist yet; three is
+// measured and safe on this corpus, and a corpus whose rows are longer could still push row 24 out.
+inline constexpr std::size_t kLeadDigestRows = 3;
 
 // One short clause, glued in front of <lead> so declaredBlock pairs them. It defines the BLOCK, not its
 // attributes: p= and sym= are already defined for <t> rows on page 1, which is why the digest uses that form.
 inline constexpr std::string_view kLeadLegend =
-    "<!-- lead: the cause-K leads <syms> names in full later — definitions of the shown files this answer does not "
-    "name, as <t p= sym=/> pointer rows. A pointer, not a reach claim; <syms> keeps the rules and the by= that chose them. -->";
+    // NO ANGLE-BRACKETED ELEMENT NAMES IN THIS CLAUSE. Writing "<syms>" here puts an element-shaped string into a
+    // COMMENT, and anything matching elements by text then matches the comment first: a plain `<syms\b.*?</syms>`
+    // scan read 15,600 B instead of the block's 438, because it started inside this clause. Caught by this lane's
+    // own gate arm (L3). Same family as the `]]>`-in-a-directory-name fixture — the answer must not contain
+    // strings that look like its own markup. So the block is named WITHOUT brackets throughout.
+    "<!-- lead: the cause-K leads the syms block names in full later — definitions of the shown files this answer "
+    "does not name, as t p= sym= pointer rows. A pointer, not a reach claim; the syms block keeps the rules and "
+    "the by= that chose them. -->";
 
 // Write the lead digest into `doc`, a finished answer-first --for answer, before paging. Returns whether it did.
 inline bool insertLeadDigest( std::string& doc, const ForAnswerLedger* = nullptr )

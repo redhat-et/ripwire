@@ -598,6 +598,7 @@ for _g in \
     forheadrrcheck \
     forinitslotscheck \
     forkeybodycheck \
+    forleadscheck \
     forlenscheck \
     forliteralcheck \
     formanifestcheck \
