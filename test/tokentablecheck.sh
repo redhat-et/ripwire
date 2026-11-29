@@ -77,7 +77,7 @@ python3 "$GEN" --inputs "$TMP/miss.json" --out "$TMP/f.md" >/dev/null 2>"$TMP/f.
 if [ $rc -eq 1 ] && grep -q 'dead-code' "$TMP/f.err"; then ok "(F) a missing class fails and names it"; else no "(F) missing class rc=$rc"; fi
 
 # (G), (H), (I)
-grep -q '^where-defined \*\*costs\*\*' "$OUT" && grep -q '^| where-defined | 9 | .* | costs |$' "$OUT" && ok "(G) where-defined is stated as a cost, in the sentence and the row" || no "(G) where-defined is not stated as costs"
+if grep -q '^where-defined \*\*costs\*\*' "$OUT" && grep -q '^| where-defined | 9 | .* | costs |$' "$OUT"; then ok "(G) where-defined is stated as a cost, in the sentence and the row"; else no "(G) where-defined is not stated as costs"; fi
 bad=0; seen=0
 while IFS= read -r line; do
     seen=$(( seen + 1 ))
@@ -88,7 +88,7 @@ if [ "$seen" -eq 9 ] && [ "$bad" -eq 0 ]; then ok "(H) all $seen class rows carr
 if grep -q 'One model' "$OUT" && grep -q 'Mostly small repositories' "$OUT" && grep -q 'Small n' "$OUT"; then ok "(I) the caveats name the model, the repository mix and n"; else no "(I) a caveat is missing"; fi
 
 # (J)
-python3 - "$INP" <<'PY' && ok "(J) pricer terms add up on 9 classes" || no "(J) pricer arithmetic"
+python3 - "$INP" <<'PY'
 import json, sys
 j = json.load(open(sys.argv[1]))['classes']
 assert len(j) == 9, len(j)
@@ -96,9 +96,10 @@ for n, c in j.items():
     assert abs(c['own_turn']['cached'] + c['own_carry']['cached'] - c['own']['cached']) < 2.0, n
     assert abs(c['own_turn']['flat'] + c['own_carry']['flat'] - c['own']['flat']) < 2.0, n
 PY
+if [ $? -eq 0 ]; then ok "(J) pricer terms add up on 9 classes"; else no "(J) pricer arithmetic"; fi
 
 # (J2) the rendered PRICED column equals the sum of the rendered terms
-python3 - "$OUT" <<'PY' && ok "(J2) the PRICED column equals the sum of its rendered terms on 9 classes" || no "(J2) a PRICED cell is not the sum of its terms"
+python3 - "$OUT" <<'PY'
 import re, sys
 n = 0
 def kv(x): return float(x.replace('K', '')) * 1000
@@ -110,6 +111,7 @@ for ln in open(sys.argv[1], encoding='utf-8'):
         n += 1
 assert n == 9, n
 PY
+if [ $? -eq 0 ]; then ok "(J2) the PRICED column equals the sum of its rendered terms on 9 classes"; else no "(J2) a PRICED cell is not the sum of its terms"; fi
 # (K)
 python3 - "$INP" "$TMP/k.json" <<'PY'
 import json, sys
