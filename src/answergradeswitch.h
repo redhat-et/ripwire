@@ -32,7 +32,7 @@ inline constexpr std::string_view kOff = "off";
 // after-paging channel. Empty strings: nothing to add.
 struct AnswerGradeMarks
 {
-    std::string callers;     // ` set=… why=… amb=…` for the <callers> hop's open tag
+    std::string callers;     // ` set=… why=… unproven=…` for the <callers> hop's open tag
     std::string sigs;        // the name-exact route's <sigs> head
     std::string reexports;   // the <reexports> chain
     std::string root;        // ` class="where-defined"` [answer="defs" grade=…] for the <ctx> root

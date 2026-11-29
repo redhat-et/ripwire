@@ -89,9 +89,14 @@ m = re.search(r'<callers [^>]*>.*?</callers>', t, re.S)
 print(m.group(0) if m else "")
 PY
 }
-strip(){ python3 - "$1" <<'PY'
+# ANSWER-GRADE (src/answergrade.h): the arms below pin the hop's rows, counts and byte isolation, not the report-only grade, so they
+# read the answer MINUS it (test/lib/ungrade.py: the --answer-grade=off bytes); P4 still reads the graded answer (set= defined).
+# Proof: this gate passes with RIPWIRE_ANSWER_GRADE=0 too.
+UG="$ROOT/test/lib/ungrade.py"
+strip(){ python3 - "$1" "$ROOT/test/lib" <<'PY'
 import re, sys
-t = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+sys.path.insert(0, sys.argv[2]); from ungrade import ungrade
+t = ungrade(open(sys.argv[1], encoding="utf-8", errors="replace").read())
 t = re.sub(r'<callers [^>]*>.*?</callers>', '', t, flags=re.S)
 t = re.sub(r'; callers of=:.*?next=(?: lists)? the (?:whole caller )?radius', '', t, flags=re.S)
 t = re.sub(r' est_tokens="\d+"', '', t)
@@ -110,7 +115,7 @@ case "$H1" in
 esac
 printf '%s' "$H1" | grep -q 'n="run_client" p="client.c:8" sites_at="13"'; verdict $? "(P1b) run_client is a caller row" "(P1b) no run_client caller row: [$H1]"
 printf '%s' "$H1" | grep -q '<s t="fn" n="main" p="main.c:3" d="2"/>'; verdict $? "(P1c) main is the d=2 row" "(P1c) main is not a d=2 row: [$H1]"
-printf '%s' "$H1" | grep -q '<callers of="start_server" shown="2" total="2" capped="0" d2="1" shown_d2="1" d2_capped="0" next="--impact=start_server">'; verdict $? "(P1d) the element's counts and next=" "(P1d) the element's open tag: [${H1%%>*}>]"
+printf '%s' "$H1" | python3 "$UG" | grep -q '<callers of="start_server" shown="2" total="2" capped="0" d2="1" shown_d2="1" d2_capped="0" next="--impact=start_server">'; verdict $? "(P1d) the element's counts and next=" "(P1d) the element's open tag: [${H1%%>*}>]"
 ! printf '%s' "$H1" | grep -q 'n="listen_socket"'; verdict $? "(P1e) no callee in the caller rows" "(P1e) a CALLEE (listen_socket) rode as a caller"
 # placement: after the tail, before the bodies
 python3 - "$TMP/p1" <<'PY'
@@ -122,7 +127,7 @@ verdict $? "(P1f) <callers> sits after <tail> and before <bodies>" "(P1f) <calle
 # ── P2: the fan ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 run "$FC" --for=fan_target >"$TMP/p2"
 H2="$( hop "$TMP/p2" )"
-printf '%s' "$H2" | grep -q '<callers of="fan_target" shown="16" total="20" capped="1" next="--impact=fan_target">'; verdict $? "(P2) 20 callers: shown=16 total=20 capped=1, next= serves the rest" "(P2) the fan's open tag: [${H2%%>*}>]"
+printf '%s' "$H2" | python3 "$UG" | grep -q '<callers of="fan_target" shown="16" total="20" capped="1" next="--impact=fan_target">'; verdict $? "(P2) 20 callers: shown=16 total=20 capped=1, next= serves the rest" "(P2) the fan's open tag: [${H2%%>*}>]"
 n2="$( printf '%s' "$H2" | grep -o '<s ' | wc -l | tr -d ' ' )"
 [ "$n2" = "16" ]; verdict $? "(P2b) exactly 16 rows printed" "(P2b) $n2 rows printed, expected 16"
 
@@ -144,9 +149,13 @@ printf '%s' "$H8" | grep -q 'n="dispatch_jobs" p="worker.py:6" via="name" sites_
 # ── P4: legend coverage, both dialects ───────────────────────────────────────────────────────────────────────────────────────
 run "$FC" --for=start_server --legend=full >"$TMP/p4f"
 for f in "$TMP/p1" "$TMP/p4f"; do
-    python3 - "$f" <<'PY'
+    python3 - "$f" "$ROOT/test/lib" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
+# ANSWER-GRADE: a page carrying the 1 KiB core legend (θ5: its definitions stop at paging and acting) defines the report-only grade
+# one pointer away (CLAUDE.md G4), so there this arm judges the hop minus it; the full legend (p4f) is judged as served, grade included
+if "FULL LEGEND (every definition)" in t:
+    sys.path.insert(0, sys.argv[2]); from ungrade import ungrade; t = ungrade(t)
 leg = " ".join(re.findall(r'<!--(.*?)-->', t, re.S))
 m = re.search(r'(; callers of=:.*?)(?:;|$)', leg, re.S)
 if not m or "<callers " not in t: sys.exit(1)
