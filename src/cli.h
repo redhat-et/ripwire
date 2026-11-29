@@ -6232,7 +6232,6 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
-            // qsites= (theta11, forqsitesswitch.h) names whether page 1 carries the question-sites block; both are per-environment postures.
             rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
                         kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
                         rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::actline::defaultActName(),
