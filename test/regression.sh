@@ -1234,6 +1234,7 @@ for _g in \
     verifycheck \
     versioncheck \
     versionlabelcheck \
+    vrdeclscanlinearcheck \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \
