@@ -1,4 +1,4 @@
-### Added — `--for`'s `<exemplar_family>` reads the registration itself: a `rule="macro"` step for macro-registered families
+### Added — `--for`'s `<exemplar_family>` reads the registration itself: a `rule="macro"` step for macro-registered families (#878)
 
 `ripwire <envoy> --for="add a new Envoy extension"` answered `rule="base" key="BootstrapExtension"` — four bootstrap-extension classes, 1,959 B — and named **neither** of the two things a new Envoy extension does: derive from a factory base, and register itself with a macro. `UnifiedFactoryBase` and `REGISTER_FACTORY` each occurred **zero** times in the whole unpaged answer (42,650 B at `--page-bytes=0`), so it was a gap in the picker, not a paging loss. A sixth rule reads the registration: the classes one column-0 ALL-CAPS macro registers, keyed by that macro, carrying the base its members share.
 
