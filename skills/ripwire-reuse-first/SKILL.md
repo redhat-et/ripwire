@@ -3,7 +3,7 @@ name: ripwire-reuse-first
 description: >
   About to write ONE symbol (even a one-liner) or add a dependency: reuse before you reinvent — the
   building block that already exists, the house pattern to imitate, the duplicate you'd recreate
-  (--exemplar). A whole feature → before-you-build.
+  (--exemplar). A whole feature → before-you-build. One --exemplar or --grep call at most.
 allowed-tools: Bash, Read
 ---
 

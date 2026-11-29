@@ -28,7 +28,7 @@ no() { echo "  FAIL $*"; fail=1; }
 
 # Ceilings. The pre-diet prefix (main 9c53d4283) was 5,442 B of ripwire listing lines + a 3,934 B block = 9,376 B (L4 trace
 # audit: 2.57 B per token, so 3,648 tokens). The ceilings sit about 2 % over the diet text: room for a word, not a paragraph.
-LISTING_MAX=4150
+LISTING_MAX=4450
 BLOCK_MAX=2600
 FULL_BLOCK_SHA=c955907c28c97bfafa38234c6df5e4f8eb6412e66141df64d11f7b1e3e4de820
 FULL_BLOCK_BYTES=3934

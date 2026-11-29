@@ -2,7 +2,8 @@
 name: ripwire-layers
 description: >
   Architecture HEALTH and ENFORCEMENT — 'is this a dependency mess / enforce module boundaries in CI?':
-  cycles, the godfile, propagation cost, --arch rules with a baseline gate. Overview → orient.
+  cycles, the godfile, propagation cost, --arch rules with a baseline gate. Overview → orient. One pass
+  answers it.
 allowed-tools: Bash, Read
 ---
 

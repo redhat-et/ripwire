@@ -16,6 +16,7 @@
 #include "infra/os.h"  // rw::os::access — wrapCommandToken (2026-09-06); wrapScanSkillDir names a skills folder it cannot enter
 #include <algorithm>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <cerrno>
 #include <cstring>    // std::strerror — the unreadable-folder WARN
@@ -352,7 +353,7 @@ inline void wrapPrintHookNotes( std::FILE* out, const std::string_view agent )
 // old_string; a ranged Read of l..e when Edit needs one, which covers a file outside the working directory; never a whole-file
 // Read; --edit-check), in 40 % of the bytes; "listed ranges in ONE turn" moved to the blurb's own after-an-answer line. The skip-read pair (other agents) is not in the Claude Code prefix L4 measured and is shared by both arms.
 inline constexpr std::string_view kEditLinesRangedReadSlim[ 2 ] = {
-    "- To edit a symbol: a body ripwire delivered (`--expand=SYM --legend=compact`, or a body in a `--for` answer) is the verbatim text of lines `l`..`e`: Edit's old_string can come from it; if Edit needs a prior Read, Read only `l`..`e`.",
+    "- To edit a symbol: a body ripwire delivered (`--expand=SYM --legend=compact`, or a body in a `--for` answer) is the verbatim text of lines `l`..`e`: your native Edit's old_string can come from it; if Edit needs a prior Read, Read only `l`..`e`.",
     "  Read only listed ranges (offset/limit, `path:L-E`), never a whole file. `--edit-check=SYM --legend=compact` before a contract change, and after the edit.",
 };
 inline constexpr std::string_view kEditLinesSkipRead[ 2 ] = {
@@ -397,12 +398,12 @@ inline constexpr std::string_view kLocatorRouteSentence =
 // bidding against it. Last, because actionable content at the END of a long context measures up to
 // +30% stronger (the same finding behind `--order=important-last`). Keep it last if you extend this.
 //
-// This is the PRE-DIET text (main 9c53d4283, 20 body lines, 3,934 B for Claude Code), kept byte-for-byte as the OFF arm of
-// the prefix diet: RIPWIRE_PREFIX_FULL (any value) prints it. See wrapUseWhenBlurbLines below for the default.
-inline std::vector<std::string_view> wrapUseWhenBlurbLinesFull( const bool readBeforeEdit = false )
-{
-    const std::string_view( &editLines )[ 2 ] = readBeforeEdit ? kEditLinesRangedRead : kEditLinesSkipRead;
-    return {
+// Both texts are DATA (one line per entry), read by the one function wrapUseWhenBlurbLines below: kBlurbLinesFull is the
+// PRE-DIET text (main 9c53d4283, 20 body lines, 3,934 B for Claude Code), kept byte-for-byte as the OFF arm of the prefix diet
+// (RIPWIRE_PREFIX_FULL, any value); kBlurbLinesDiet is the default. kBlurbEditSlot marks where each text takes the agent's
+// edit-routing pair (the table column readBeforeEdit picks it); the slot strings are never printed.
+inline constexpr std::string_view kBlurbEditSlot[ 2 ] = { "<edit-routing slot 1>", "<edit-routing slot 2>" };
+inline constexpr std::string_view kBlurbLinesFull[] = {
         "## ripwire — deterministic codebase maps (on PATH as `ripwire`)",
         "Reach for it BEFORE blind grep + whole-file reads. First call ~1s cold; after that warm, ~0.1s.",
         "- Orient on a task: `ripwire <dir> --for=\"<task in words>\"` — ranked, quality-annotated",
@@ -412,8 +413,8 @@ inline std::vector<std::string_view> wrapUseWhenBlurbLinesFull( const bool readB
         "  paste the error, don't paraphrase it into a query.",
         "- Who calls X: `--callers=SYM --legend=compact`. \"Is it safe to change X?\" needs the full blast radius:",
         "  `--impact=SYM --legend=compact` (transitive) plus `--uses=SYM --legend=compact` (every read/write/import site).",
-        editLines[ 0 ],
-        editLines[ 1 ],
+        kBlurbEditSlot[ 0 ],
+        kBlurbEditSlot[ 1 ],
         "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact` — duplicates are born on small tasks.",
         "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact`.",
         "- Trust notes: counts marked counts_floor are floors, not totals; a zero means \"none found\", never \"none exists\".",
@@ -433,8 +434,7 @@ inline std::vector<std::string_view> wrapUseWhenBlurbLinesFull( const bool readB
         "- Do NOT open a file you have not located first: rank with `--for`/`--grep`, then read what it names.",
         "- Do NOT read a whole file to understand one symbol: `--expand=SYM --legend=compact` gives the body + callee sigs.",
         "- Do NOT fan reads across several files to learn one thing: `--pack-task=\"<task>\" --legend=compact` is one call.",
-    };
-}
+};
 
 // THE PREFIX DIET (lane PREFIX-DIET, 2026-11-29). This block rides in EVERY session's context, whether or not the agent ever
 // calls ripwire. L4 (tmp/orch-1129/l4, 60 Claude Code session pairs) measured the whole ripwire prefix (this block + the skill
@@ -460,14 +460,7 @@ inline std::vector<std::string_view> wrapUseWhenBlurbLinesFull( const bool readB
 // +30% stronger (the same finding behind `--order=important-last`). Keep it last if you extend this.
 // wrapverbscheck.sh holds the body to a 10-20 line band.
 [[nodiscard]] inline bool prefixFullOn() noexcept { return std::getenv( "RIPWIRE_PREFIX_FULL" ) != nullptr; }
-inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBeforeEdit = false )
-{
-    if( prefixFullOn() )
-    {
-        return wrapUseWhenBlurbLinesFull( readBeforeEdit );
-    }
-    const std::string_view( &editLines )[ 2 ] = readBeforeEdit ? kEditLinesRangedReadSlim : kEditLinesSkipRead;
-    return {
+inline constexpr std::string_view kBlurbLinesDiet[] = {
         "## ripwire — deterministic codebase maps (on PATH as `ripwire`)",
         "Reach for it BEFORE blind grep + whole-file reads; add `--legend=full` when a definition is unclear.",
         "- Orient on a task, \"how does X work / where is Y\": `ripwire <dir> --for=\"<task in words>\"` — ranked, quality-annotated",
@@ -476,15 +469,28 @@ inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBefor
         "- \"Is it safe to change X / what breaks?\": `--impact=SYM --legend=compact` alone (the transitive blast radius); one hop: `--callers=SYM --legend=compact`; every read/write site: `--uses=SYM --legend=compact`.",
         "- Where one name is defined: `--defs=NAME --legend=compact`.",
         "- After an answer: run every Read it names in ONE turn of parallel calls, not one per turn; search only for what it marks missing.",
-        editLines[ 0 ],
-        editLines[ 1 ],
+        kBlurbEditSlot[ 0 ],
+        kBlurbEditSlot[ 1 ],
         "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact`.",
         "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact` (tests to run).",
         "- A zero means \"none found\", never \"none exists\"; counts marked counts_floor are floors.",
         "Defaults to break (less context is more accurate, not just cheaper):",
         "- Do NOT read a whole file to understand one symbol: `--expand=SYM --legend=compact` gives the body + callee sigs.",
         "- Do NOT fan reads across several files to learn one thing: `--pack-task=\"<task>\" --legend=compact` is one call.",
-    };
+};
+
+inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBeforeEdit = false )
+{
+    const bool                              full  = prefixFullOn();
+    const std::span<const std::string_view> lines = full ? std::span<const std::string_view>( kBlurbLinesFull ) : std::span<const std::string_view>( kBlurbLinesDiet );
+    const std::string_view( &editLines )[ 2 ] = !readBeforeEdit ? kEditLinesSkipRead : ( full ? kEditLinesRangedRead : kEditLinesRangedReadSlim );
+    std::vector<std::string_view> out;
+    out.reserve( lines.size() );
+    for( const std::string_view line : lines )
+    {
+        out.push_back( line == kBlurbEditSlot[ 0 ] ? editLines[ 0 ] : ( line == kBlurbEditSlot[ 1 ] ? editLines[ 1 ] : line ) );
+    }
+    return out;
 }
 
 // Print the pasteable context-wiring block for one agent: a comment fence naming the client's own

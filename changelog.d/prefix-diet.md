@@ -6,10 +6,10 @@ asks you to paste into CLAUDE.md. A 60-pair live run (Claude Code, Sonnet-class,
 +3,648 tokens on the first request of every session, the same order as the whole per-session saving. It also found that
 agents act on the CLAUDE.md block's commands (the Skill tool was invoked in 1 of 60 sessions).
 
-- **The skill descriptions** keep their routing words and boundaries and drop the rest: the 16 lines go from 5,442 B to
-  4,059 B. The lexical routing eval (`--eval-skills`, frozen split) moves from 63.8 % to 60.0 % hit@1 (floor 52.0 %), sep-auc
-  0.889 to 0.874 (floor 0.83).
-- **The CLAUDE.md block** goes from 3,934 B to about 2,400 B. It keeps every line that routes the classes where ripwire was
+- **The skill descriptions** keep their routing words, their boundaries and their one-sentence stop rules, and drop the
+  rest: the 16 lines go from 5,442 B to 4,357 B. The lexical routing eval (`--eval-skills`, frozen test split) moves from
+  63.8 % to 60.0 % hit@1 (floor 52.0 %) and sep-auc from 0.889 to 0.887 (floor 0.83).
+- **The CLAUDE.md block** goes from 3,934 B to 2,467 B. It keeps every line that routes the classes where ripwire was
   measured to pay (`--for` to orient; `--impact`, `--callers`, `--uses` for "is it safe to change X"; `--edit-check`,
   `--quality-delta`, `--test-gate`), the subagent brief and the locator route. It drops what the skills already carry (the
   legend-dictionary paragraph, the `--from-trace` line, timings, a citation) and the "rank with `--for`/`--grep` before you

@@ -4,6 +4,7 @@ description: >
   Maintenance risk in code you did NOT write — inheriting a module, planning a refactor, a suspected god
   object, 'what's gnarly / where's the rot / safe to touch?': hotspots, dead or inactive code,
   switches/defaults, clones, a function's real shape, bus factor, co-change. YOUR new code → quality-bar.
+  A single-lens question is a single call.
 allowed-tools: Bash, Read
 ---
 
