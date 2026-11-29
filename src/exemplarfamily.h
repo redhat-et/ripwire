@@ -21,7 +21,9 @@
 //   (c) typed     — typed instances of one struct type in C or C++ (htop `const MeterClass CpuMeter_class = {`);
 //   (d) attribute — items carrying one attribute macro or decorator (Rust `#[function("..")]`, Python / TS `@register_x`);
 //   (e) affix     — three or more classes in one directory whose names end with the head word;
-//   (f) macro      — N4: the classes one column-0 ALL-CAPS macro REGISTERS (its first arguments), with the base they share
+//   (f) macro      — N4: the classes one column-0 ALL-CAPS macro REGISTERS (its first arguments, found through the INDEX: every
+//                   candidate site is a call-shaped reference to an ALL-CAPS name, so only the files holding one are read),
+//                   with the base they share
 //                   (envoy `REGISTER_FACTORY( FooFilterFactory, .. )` over `class FooFilterFactory : public
 //                   Common::UnifiedFactoryBase<..>`). Every new X in such a repo does TWO things — derive from the base and
 //                   register with the macro — and no other rule names the second, so this one prints base= beside key=.
@@ -1084,20 +1086,67 @@ inline std::pair<std::string_view, std::string_view> macroSiteOf( std::string_vi
     return { line.substr( 0, e ), arg };
 }
 
-// N4: every column-0 macro registration line of one file, appended to `sites`.
-inline void scanMacroLines( std::uint32_t fileId, std::string_view txt, std::vector<MacroSite>& sites )
+// N4-INDEX: a reference that COULD be a column-0 macro registration — a call-shaped use of an ALL-CAPS name in C or C++,
+// outside test code. The index already holds the file and byte of every one the parse saw, so the pass reads only the files
+// these name instead of every C and C++ file in the tree, and parses only the line each one starts.
+// role=Macro is the C-family RE-TAG of a call whose name uniquely names an indexed `#define` (model.h), so a registration
+// macro the corpus does not itself `#define` — a vendored or excluded header's, and every fixture that writes the call without
+// the macro — stays role=Call. BOTH roles count, or such a tree would silently lose its family.
+inline bool macroRefCandidate( const IngestResult& ing, const Reference& r ) noexcept
 {
-    std::uint32_t ln = 1;
-    for( std::size_t p = 0; p < txt.size(); ++ln )
+    if( ( r.role != RefRole::Call && r.role != RefRole::Macro ) || r.isInherit || r.isDocLink || r.isCompose )
     {
-        const std::size_t nl = std::min( txt.find( '\n', p ), txt.size() );
-        const auto [macro, arg] = macroSiteOf( txt.substr( p, nl - p ) );
+        return false;
+    }
+    if( !langFacts( r.lang ).xMacroRows || r.fileId >= ing.files.size() || isTestPath( rootRelPath( ing, r.fileId ) ) )
+    {
+        return false;
+    }
+    const std::string_view name = r.calleeName;
+    if( name.size() < 3 || name.front() < 'A' || name.front() > 'Z' )
+    {
+        return false;
+    }
+    return std::ranges::all_of( name, []( char c ) noexcept
+                                { return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; } );
+}
+
+// N4-INDEX: the sites `offsets` names in one file, parsed from the file's own bytes. The byte at each offset must START a line
+// (an indented call is a statement inside a body, not a file-scope registration), and the line from there on is handed to
+// macroSiteOf unchanged — the first-argument parse is the same bytes it always was, only the lines reaching it are fewer.
+inline void scanMacroSitesIn( std::uint32_t fileId, std::string_view txt, std::span<const std::uint32_t> offsets, std::vector<MacroSite>& sites )
+{
+    for( const std::uint32_t at : offsets )
+    {
+        if( at >= txt.size() || ( at > 0 && txt[at - 1] != '\n' ) )
+        {
+            continue;
+        }
+        const std::size_t nl = std::min( txt.find( '\n', at ), txt.size() );
+        const auto [macro, arg] = macroSiteOf( txt.substr( at, nl - at ) );
         if( !macro.empty() )
         {
-            sites.emplace_back( std::string( macro ), std::string( arg ), fileId, ln );
+            // the line number is recomputed from the bytes, not taken from the reference: one source for every row's p=
+            sites.emplace_back( std::string( macro ), std::string( arg ),
+                                fileId, std::uint32_t( std::ranges::count( txt.substr( 0, at ), '\n' ) ) + 1 );
         }
-        p = nl + 1;
     }
+}
+
+// N4-INDEX: (fileId, byte) of every candidate reference, sorted and once each — the files to read and the lines to parse.
+inline std::vector<std::pair<std::uint32_t, std::uint32_t>> macroRefSites( const IngestResult& ing )
+{
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> at;
+    for( const Reference& r : ing.references )
+    {
+        if( macroRefCandidate( ing, r ) )
+        {
+            at.emplace_back( r.fileId, r.startByte );
+        }
+    }
+    std::ranges::sort( at );
+    at.erase( std::ranges::unique( at ).begin(), at.end() ); // one parse per byte, however many references name it
+    return at;
 }
 
 // N4: every class-kind definition a macro's first argument could name, sorted by (name, id) so one name is a contiguous run.
@@ -1196,6 +1245,9 @@ inline ExemplarScan scanExemplarFiles( const IngestResult& ing, std::span<const 
 {
     ExemplarScan out;
     FamilyFileText fc { ing };
+    // N4-INDEX: the registration sites, from the index. Empty outside C and C++, and empty on a tree whose parse saw no
+    // call-shaped ALL-CAPS name — in both cases the macro pass reads nothing at all.
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>> macroAt = macroRefSites( ing );
     std::vector<std::string_view> structNames;
     for( const Symbol& s : ing.symbols )
     {
@@ -1222,11 +1274,19 @@ inline ExemplarScan scanExemplarFiles( const IngestResult& ing, std::span<const 
         {
             scanAttributeLines( ing, syms, fc.text( f ), readings, out );
         }
-        // N4: the macro pass is C and C++ only (langFacts xMacroRows — elsewhere an UPPER-CASE call at column 0 is not a
-        // registration), and reads the same whole file the attribute pass reads for its own languages.
-        if( langFacts( syms.front().lang ).xMacroRows && !isTestPath( rootRelPath( ing, f ) ) )
+        // N4-INDEX: only a file the index named a candidate site in is read, and only those lines are parsed. The C/C++ and
+        // test-path tests live in macroRefCandidate, so a file with no candidate reference costs one binary search.
+        const auto lo = std::ranges::lower_bound( macroAt, std::pair( f, std::uint32_t( 0 ) ) );
+        const auto hi = std::ranges::upper_bound( macroAt, std::pair( f, UINT32_MAX ) );
+        if( lo != hi )
         {
-            scanMacroLines( f, fc.text( f ), out.macroSites );
+            std::vector<std::uint32_t> offsets;
+            offsets.reserve( std::size_t( hi - lo ) );
+            for( auto it = lo; it != hi; ++it )
+            {
+                offsets.push_back( it->second );
+            }
+            scanMacroSitesIn( f, fc.text( f ), offsets, out.macroSites );
         }
         i = end;
     }

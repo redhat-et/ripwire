@@ -30,6 +30,19 @@
 #   (m8) NO C FAMILY ELSEWHERE (negative) — a Python tree's add-a-new-X answer carries no rule="macro" and no base=: the pass is C
 #        and C++ only (langFacts xMacroRows). POSITIVE TWIN: (m1) on the C++ tree, same binary, same run.
 #   (m9) the macro answer is deterministic (the same bytes twice) and parses as XML, with no double hyphen in a legend comment.
+#  (m10) INDEX SITES — the sites come from the index (a call-shaped reference to an ALL-CAPS name), so only the files holding
+#        one are read and only their recorded lines are parsed. These are the shapes that derivation must still see, each one
+#        a miss mode named before it was tested, and the whole arm is red on a binary without the rule:
+#          * a sibling argument that is itself a MACRO (`MAKE_TAG( gamma )`) or a comma-bearing TEMPLATE (`Tmpl<int, long>`)
+#            does not disturb the first-argument parse — the line is still handed to macroSiteOf byte for byte;
+#          * a registration-only .cc whose class lives in a HEADER is still a member (the envoy config.h/config.cc shape),
+#            which is the case that would be lost if a file with no class of its own were skipped;
+#          * a class registered through a `#define`d ALIAS of the macro is a member of the ALIAS, not of the macro it expands
+#            to, and the macro's name INSIDE the `#define` body is no site at all, because it is not at column 0.
+#  (m11) AMBIGUITY (negative) — a first argument that TWO other files define is dropped, not guessed: base= would otherwise be
+#        a guessed base, and base= is half the answer. POSITIVE TWIN: the three unambiguous members of the same fixture.
+#  (m12) RUST (negative) — a Rust tree whose every file calls an ALL-CAPS macro at column 0 gets no macro family: the pass is
+#        C and C++ only, so no Rust RefRole::Macro row can enter it. POSITIVE TWIN: (m1) on the C++ tree.
 #
 # Usage: formacrofamilycheck.sh [BINARY] [ROOT]   — the BINARY FIRST (test/pargates.py passes (root, binary); a single gate is the
 # other way round, exactly like its sibling test/forexemplarcheck.sh).
@@ -41,7 +54,9 @@ BIN="${1:-$ROOT/build/ripwire}"
 [ -e "$BIN" ] && BIN="$( cd "$( dirname "$BIN" )" && pwd )/$( basename "$BIN" )"
 echo "formacrofamilycheck: BIN=$BIN"
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; return 0; }
+# a lost PASS line must not be silent: a failed write sets the accumulator, exactly as test/forexemplarcheck.sh does
+# (test/gateexitcheck.sh arm (G1) fails a gate whose ok() swallows its own write failure)
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
@@ -146,6 +161,65 @@ for h in json xml csv; do
     printf 'from .base import Handler\n\n\nclass %sHandler(Handler):\n    def handle(self):\n        return 1\n' "$H" > "$F/py/app/handlers/$h.py"
 done
 
+# (m10) ix: the index-path shapes. alpha is plain; gamma's SECOND argument is a macro and delta's is a comma-bearing template;
+# eps is registered from a .cc whose class lives in eps.h (the envoy config.h/config.cc shape); beta is registered through a
+# `#define`d ALIAS, so it belongs to REG_ALIAS, and the REGISTER_WIDGET_FACTORY inside that #define body is not at column 0.
+mkdir -p "$F/ix/src/widgets"
+cp "$F/w/src/widgets/base.h" "$F/ix/src/widgets/base.h"
+cp "$F/w/src/widgets/alpha.cc" "$F/ix/src/widgets/alpha.cc"
+cat > "$F/ix/src/widgets/beta.cc" <<'CPP'
+#include "base.h"
+
+class BetaWidgetFactory : public WidgetBase {
+public:
+    int make() override { return 1; }
+};
+
+#define REG_ALIAS( T ) REGISTER_WIDGET_FACTORY( T, "aliased" )
+REG_ALIAS( BetaWidgetFactory );
+CPP
+cat > "$F/ix/src/widgets/gamma.cc" <<'CPP'
+#include "base.h"
+
+class GammaWidgetFactory : public WidgetBase {
+public:
+    int make() override { return 1; }
+};
+
+REGISTER_WIDGET_FACTORY( GammaWidgetFactory, MAKE_TAG( gamma ) );
+CPP
+cat > "$F/ix/src/widgets/delta.cc" <<'CPP'
+#include "base.h"
+
+template <class A, class B> struct Tmpl { int v; };
+
+class DeltaWidgetFactory : public WidgetBase {
+public:
+    int make() override { return 1; }
+};
+
+REGISTER_WIDGET_FACTORY( DeltaWidgetFactory, Tmpl<int, long> );
+CPP
+printf '#include "base.h"\n\nclass EpsWidgetFactory : public WidgetBase {\npublic:\n    int make() override;\n};\n' > "$F/ix/src/widgets/eps.h"
+printf '#include "eps.h"\n\nint EpsWidgetFactory::make() { return 1; }\n\nREGISTER_WIDGET_FACTORY( EpsWidgetFactory, "eps" );\n' > "$F/ix/src/widgets/eps.cc"
+
+# (m11) amb: DupWidgetFactory is defined in two files, neither the registration's own, so the site is ambiguous.
+mkdir -p "$F/amb/src/widgets" "$F/amb/src/a" "$F/amb/src/b" "$F/amb/src/reg"
+cp "$F/w/src/widgets/base.h" "$F/amb/src/widgets/base.h"
+for s in a b; do
+    printf '#include "../widgets/base.h"\n\nclass DupWidgetFactory : public WidgetBase {\npublic:\n    int make() override { return 1; }\n};\n' > "$F/amb/src/$s/dup.h"
+done
+printf 'REGISTER_WIDGET_FACTORY( DupWidgetFactory, "dup" );\n' > "$F/amb/src/reg/dup.cc"
+cp "$F/w/src/widgets/alpha.cc" "$F/w/src/widgets/beta.cc" "$F/w/src/widgets/gamma.cc" "$F/amb/src/widgets/"
+
+# (m12) rs: a Rust tree that calls an ALL-CAPS macro at column 0 in every file, beside a real trait family.
+mkdir -p "$F/rs/src/widgets"
+printf 'pub trait WidgetBase {\n    fn make(&self) -> u32;\n}\n' > "$F/rs/src/widgets/base.rs"
+for s in alpha beta gamma; do
+    S="$( printf '%s' "$s" | awk '{ print toupper( substr( $0, 1, 1 ) ) substr( $0, 2 ) }' )"
+    printf 'use crate::widgets::base::WidgetBase;\n\npub struct %sWidget;\n\nimpl WidgetBase for %sWidget {\n    fn make(&self) -> u32 { 1 }\n}\n\nREGISTER_WIDGET_FACTORY!( %sWidget );\n' "$S" "$S" "$S" > "$F/rs/src/widgets/$s.rs"
+done
+
 run(){ local fx="$1"; shift; ( cd "$F/$fx" || exit 1; "$BIN" "$F/$fx" --no-cache "$@" 2>/dev/null </dev/null ); }
 block(){ grep -o '<exemplar_family .*</exemplar_family>' "$1" | head -1; }
 
@@ -233,6 +307,33 @@ fam m8 py "add a new handler" base Handler "" 3
 if run py "--for=add a new handler" >"$TMP/py.xml" && ! grep -q 'rule="macro"' "$TMP/py.xml" && ! grep -q 'base_p=' "$TMP/py.xml"; then
     ok "(m8) py: no macro family and no macro legend outside C and C++ (the twin m1 fires on the C++ tree)"
 else no "(m8) py: a Python answer carried the macro rule"; fi
+
+# ── (m10) the index-derived sites still see every shape named above ───────────────────────────────────────────────────────────
+fam m10 ix "add a new widget" macro REGISTER_WIDGET_FACTORY WidgetBase 4
+if run ix "--for=add a new widget" >"$TMP/ix.xml"; then
+    mem="$( grep -o '<m n="[^"]*"' "$TMP/ix.xml" | sed 's/.*n="//;s/"//' | sort | tr '\n' ' ' )"
+    if [ "$mem" = "AlphaWidgetFactory DeltaWidgetFactory EpsWidgetFactory GammaWidgetFactory " ]; then
+        ok "(m10) ix: a macro-valued and a comma-bearing-template sibling argument, and a registration-only .cc, all keep their member"
+    else no "(m10) ix: members are [$mem], want Alpha Delta Eps Gamma"; fi
+    if printf '%s' "$mem" | grep -q 'BetaWidgetFactory'; then
+        no "(m10) ix: a class registered through a #defined ALIAS was counted a member of the macro it expands to"
+    else ok "(m10) ix: the aliased registration belongs to the alias, and the macro inside the #define body is no site"; fi
+else no "(m10) ix: ripwire failed"; fi
+
+# ── (m11) an ambiguous first argument is dropped, not guessed, and its unambiguous siblings are not ───────────────────────────
+fam m11 amb "add a new widget" macro REGISTER_WIDGET_FACTORY WidgetBase 3
+if run amb "--for=add a new widget" >"$TMP/amb.xml"; then
+    mem="$( grep -o '<m n="[^"]*"' "$TMP/amb.xml" | sed 's/.*n="//;s/"//' | sort | tr '\n' ' ' )"
+    if [ "$mem" = "AlphaWidgetFactory BetaWidgetFactory GammaWidgetFactory " ]; then
+        ok "(m11) amb: the three unambiguous members are in, and the two-definition name is dropped rather than guessed"
+    else no "(m11) amb: members are [$mem], want Alpha Beta Gamma and no Dup"; fi
+else no "(m11) amb: ripwire failed"; fi
+
+# ── (m12) the pass does not run on Rust, however the macro is written ─────────────────────────────────────────────────────────
+fam m12 rs "add a new widget" base WidgetBase "" 3
+if run rs "--for=add a new widget" >"$TMP/rs.xml" && ! grep -q 'rule="macro"' "$TMP/rs.xml" && ! grep -q 'base_p=' "$TMP/rs.xml"; then
+    ok "(m12) rs: an ALL-CAPS column-0 macro call in every Rust file yields no macro family (the twin m1 fires on C++)"
+else no "(m12) rs: a Rust answer carried the macro rule"; fi
 
 # ── (m9) deterministic and well formed ────────────────────────────────────────────────────────────────────────────────────────
 run w "--for=add a new widget" >"$TMP/d1.xml"; run w "--for=add a new widget" >"$TMP/d2.xml"
