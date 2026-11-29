@@ -29,6 +29,7 @@
 #include <cmath>         // HTML-CUT: std::log / std::llround — the window scorer's fixed-point idf
 #include <cstdio>
 #include <cstdint>
+#include <cstdlib>       // std::getenv — RIPWIRE_RECALL_LINE_STATS, the line-hoist counter
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -1191,6 +1192,25 @@ inline std::optional<std::string> recallDocText( const IngestResult& ing, std::u
     return docparse::detail::readWholeFile( diskPath( ing, fileId ) );
 }
 
+// RECALL-LINE-RUNNING — the counter the line hoist below is measured by, on stderr under RIPWIRE_RECALL_LINE_STATS
+// (test/recalllinerunningcheck.sh). `line_bytes` is the bytes the line walk read for the WHOLE document; for an ascending
+// walk it can never exceed `doc_bytes`, and that inequality is the hoist.
+inline void reportRecallLineStats( std::uint32_t fileId, std::size_t picks, std::size_t docBytes, std::uint64_t lineBytes )
+{
+    if( std::getenv( "RIPWIRE_RECALL_LINE_STATS" ) != nullptr )
+    {
+        emitTo( stderr, "ripwire: recall line facts: file={} picks={} doc_bytes={} line_bytes={}\n", fileId, picks, docBytes, lineBytes );
+    }
+}
+
+// RECALL-LINE-RUNNING — the two line numbers each unit carries are counted ONCE over the document, not from byte 0 per pick.
+//
+// `layout::lineOf` counts newlines from byte 0, and the unit loop called it TWICE per pick with picks uncapped, so a
+// generated page with thousands of headings cost O( picks x doc ). But `picks` is in BYTE ORDER — recallDocUnits tiles a
+// document heading by heading (a unit ends where the next one's heading starts, and the extracted trim only moves an end
+// BACK) — so the offsets asked for, a unit's startByte then its last included byte then the next unit's startByte, only ever
+// move forward. `layout::RunningLine` resumes where the last question ended: O( doc ) for the whole document, and it checks
+// the ascending precondition rather than assuming it (an earlier offset counts from zero and says so).
 inline std::optional<RecallSectionBody> buildSectionGranularBody(
         const IngestResult& ing, const std::vector<float>& scores, std::uint32_t fileId, RedactCounts* redact,
         const std::vector<std::string>& queryToks )
@@ -1241,6 +1261,7 @@ inline std::optional<RecallSectionBody> buildSectionGranularBody(
     out.wholeBytes   = text->size();
     out.rankOrder    = std::move( rankOrder );
     out.units.reserve( picks.size() );
+    layout::RunningLine lineWalk;   // RECALL-LINE-RUNNING: one walk of the document for every unit's two line numbers
     for( const RecallUnitSpan& p : picks )
     {
         std::string slice = text->substr( p.startByte, p.endByte - p.startByte );
@@ -1256,12 +1277,13 @@ inline std::optional<RecallSectionBody> buildSectionGranularBody(
         RecallSectionUnit unit;
         unit.bodyOffset = std::uint32_t( out.body.size() );
         unit.bodyLength = std::uint32_t( slice.size() );
-        unit.lineLo     = layout::lineOf( *text, p.startByte );
-        unit.lineHi     = layout::lineOf( *text, p.endByte - 1 );   // last INCLUDED byte — endByte is exclusive
+        unit.lineLo     = lineWalk.lineAt( *text, p.startByte );
+        unit.lineHi     = lineWalk.lineAt( *text, p.endByte - 1 );   // last INCLUDED byte — endByte is exclusive
         unit.symIndex   = p.symIndex;   // the heading; the file node for a preamble unit
         out.body += slice;
         out.units.push_back( unit );
     }
+    reportRecallLineStats( fileId, picks.size(), text->size(), lineWalk.bytesWalked() );
     return out;
 }
 

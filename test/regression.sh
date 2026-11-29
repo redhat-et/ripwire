@@ -485,6 +485,7 @@ for _g in \
     diagnoticecheck \
     didyoumeancheck \
     dispatchordercheck \
+    dispatchownercachecheck \
     dmmcheck \
     docanchorcheck \
     docdemotecheck \
@@ -667,6 +668,7 @@ for _g in \
     guardedwalkcheck \
     guardmsgcheck \
     gvassemblycheck \
+    handlerreadersetcheck \
     handlerrulecheck \
     handoffwindowcheck \
     hasacheck \
@@ -884,6 +886,7 @@ for _g in \
     numericrefusecheck \
     objcfieldcheck \
     objcsniffcheck \
+    onesideseenbitmapcheck \
     opencodewrapcheck \
     optremarkscheck \
     optremarkshotcheck \
@@ -1014,6 +1017,7 @@ for _g in \
     recallbudgetcheck \
     recallbufcheck \
     recallevalcheck \
+    recalllinerunningcheck \
     recallparitycheck \
     recallpassagecheck \
     recallrankdepthcheck \
