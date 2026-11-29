@@ -23,6 +23,7 @@
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "forrowsform.h" // rw::rowlines::kRowsLines / defaultRowsName — --rows= and the rows= of --version
 #include "foractlineswitch.h" // rw::actline::defaultActName — the act= of --version
+#include "forqsitesswitch.h" // rw::qsites::defaultQsitesName — the qsites= of --version
 #include "fortinyshapeswitch.h" // rw::tinyshape::defaultTinyName — the tiny= of --version
 #include "forpagebudgetswitch.h" // rw::pagebudget::defaultPageBudgetName — the pagebudget= of --version
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
@@ -1270,7 +1271,9 @@ inline constexpr char kHelpHead[] =
         "                               a call site, never an edge or a count= row (16 at most, file-first: shown_dc=, dc_next=).\n"
         "                               A windowed answer (has_more=\"1\") names in all_next= the ONE call that lists every caller, in columnar form\n"
         "    --callees=SYM              what SYM calls (1-hop out-edges). file:name disambiguates like --callers; each call it makes that the\n"
-        "                               resolver declined to bind is a <dc n= l= via=\"declined\"> row, never an edge or a count= row\n"
+        "                               resolver declined to bind is a <dc n= l= via=\"declined\"> row, never an edge or a count= row;\n"
+        "                               a call of an in-tree name that kept no edge and no <dc> (every def ruled out: another language, the written\n"
+        "                               qualifier) is named once on the <unres n= calls= more=> line\n"
         "    --uses=SYM                 show every place SYM is used, not just called — reads, writes, imports, extends\n"
         "                               the statically resolvable use-sites of SYM (role=call|macro|read|write|import|extends|type, file:line); external=\"1\" if SYM has no in-corpus def.\n"
         "                               file:name or a \"::\" spelling narrows defs= AND the role=\"call\" sites (kept only where the call RESOLVES to a chosen def —\n"
@@ -6221,12 +6224,16 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // THIS environment (lines; elements under RIPWIRE_NO_ROWLINES), so an experiment records it without an answer byte.
             // act= (BR1, foractline.h) names whether a --for page carries its act line in THIS environment (off under RIPWIRE_NO_ACTLINE).
             // act= sits BEFORE rows=: test/rowlinescheck.sh (R4) reads ", rows=lines, built_from=" as one run.
+            // qsites= (θ11, forqsitesswitch.h) names whether page 1 of a --for answer carries the question-sites block in THIS
+            // environment: on by default, off under RIPWIRE_THETA11=0 (test/forqsitescheck.sh (V)).
             // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, tiny={}, pagebudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel, kRipwireBuildType,
-                        kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(),
-                        rw::actline::defaultActName(), rw::rowlines::defaultRowsName(), kRipwireGitStamp );
+            // qsites= (theta11, forqsitesswitch.h) names whether page 1 carries the question-sites block; both are per-environment postures.
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
+                        kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
+                        rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::actline::defaultActName(),
+                        rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }
 
