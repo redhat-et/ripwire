@@ -448,9 +448,9 @@ out="$( ec "$BIN" "$K/cpp1" "lib.cpp:area" )"
 if [ "$( rc )" = 0 ] && [ -z "$( attr "$out" decl_pair )" ]; then ok "C++ K6: lib.cpp:area names no decl_pair="; else no "C++ K6: lib.cpp:area rc=$( rc ) decl_pair='$( attr "$out" decl_pair )'"; fi
 out="$( ec "$BIN" "$K/cpp2" "lib.cpp:scale" )"
 if [ "$( rc )" = 0 ] && [ -z "$( attr "$out" decl_pair )" ]; then ok "C++ K7: an overload set declared in full names no decl_pair="; else no "C++ K7: lib.cpp:scale rc=$( rc ) decl_pair='$( attr "$out" decl_pair )' decl_pairs='$( attr "$out" decl_pairs )'"; fi
-pv="$( cd "$K/pv" && "$BIN" . --no-cache --edit-check=lib.cpp:get --edit-payload="$K/pv.payload" --dry-run 2>"$TMP/err" )"
-if [ "$( attr "$pv" preview )" = 1 ] && [ "$( attr "$pv" decl_pair )" = "lib.h:3" ] && [ "$( attr "$pv" decl_params )" = 1 ]; then ok "K8: the preview's decl_pair=lib.h:3 decl_params=1 is read from the spliced bytes"
-else no "K8: preview=$( attr "$pv" preview ) decl_pair='$( attr "$pv" decl_pair )' decl_params='$( attr "$pv" decl_params )', want lib.h:3 / 1: $( head -c 200 "$TMP/err" )"; fi
+pv="$( cd "$K/pv" && "$BIN" . --no-cache --edit-check=lib.cpp:get --edit-payload="$K/pv.payload" --dry-run 2>"$TMP/err" )"; pvrc=$?
+if [ "$pvrc" = 0 ] && [ "$( attr "$pv" preview )" = 1 ] && [ "$( attr "$pv" decl_pair )" = "lib.h:3" ] && [ "$( attr "$pv" decl_params )" = 1 ]; then ok "K8: the preview's decl_pair=lib.h:3 decl_params=1 is read from the spliced bytes"
+else no "K8: rc=$pvrc preview=$( attr "$pv" preview ) decl_pair='$( attr "$pv" decl_pair )' decl_params='$( attr "$pv" decl_params )', want lib.h:3 / 1: $( head -c 200 "$TMP/err" )"; fi
 
 if [ "$seen" -eq 0 ]; then no "no check ran"; fi
 echo "editcheckaritycheck: $seen checks"
