@@ -2170,9 +2170,11 @@ fi
 #   (t_zmeta: the file is matched as a whole path, not a substring); a case whose only passing arm is `"")` claims
 #   emptiness (n_zcase), while a classifier whose `*)` arm passes still has no evidence (t_zcasewild). CR758 round 2: a
 #   function's writer bound to `.` (`>"$1/out"` called as `emit .`) is the file a `./out` check reads (t_zbind).
+#   CR758 round 3: the call's argument keeps its `./` until it is bound, so `emit ./out` into `>"prefix$1"` writes
+#   prefix./out (t_zbindpre), while `emit .` into `>"$1/out"` still writes the `out` a bare check reads (t_zbindout).
 fx_init zev
 mkdir -p "$WORK/zev/test"
-for f in t_zabs t_zcmp t_zredir t_zmeta t_zcasewild t_zbind n_ztwin n_ztwinfile n_zempty n_zva n_zcase n_zdot; do
+for f in t_zabs t_zcmp t_zredir t_zmeta t_zcasewild t_zbind t_zbindpre t_zbindout n_ztwin n_ztwinfile n_zempty n_zva n_zcase n_zdot; do
     printf '%s' "$VHDR" >"$WORK/zev/test/$f.sh"
 done
 fx_commit zev
@@ -2237,6 +2239,19 @@ emit() { "$BIN" --list >"$1/out" 2>/dev/null || no "the list run failed"; }
 emit .
 grep -q 'bad' ./out && no "bad present" || ok "bad absent"
 EOF
+# CR758 round 3 (defectshape.h 3082): the shell writes prefix./out, so the argument keeps `./` until it is bound; normalising
+# it first looked for prefixout and lost the writer (red on 39c162490).
+cat >>"$WORK/zev/test/t_zbindpre.sh" <<'EOF'
+emit() { "$BIN" --list >"prefix$1" 2>/dev/null || no "the list run failed"; }
+emit ./out
+grep -q 'bad' prefix./out && no "bad present" || ok "bad absent"
+EOF
+# CR758 round 3: normalised after binding, `emit .` into "$1/out" is `out`, the file a bare check reads.
+cat >>"$WORK/zev/test/t_zbindout.sh" <<'EOF'
+emit() { "$BIN" --list >"$1/out" 2>/dev/null || no "the list run failed"; }
+emit .
+grep -q 'bad' out && no "bad present" || ok "bad absent"
+EOF
 # CR758: the run writes `out`, the twin reads `./out`: one file, so the presence grep is the absence grep's twin
 cat >>"$WORK/zev/test/n_zdot.sh" <<'EOF'
 "$BIN" --list >out 2>/dev/null || no "the list run failed"
@@ -2245,7 +2260,7 @@ grep -q 'bad' out && no "bad present" || ok "bad absent"
 EOF
 fx_run zev
 L="zero-evidence"
-for f in t_zabs t_zcmp t_zredir t_zmeta t_zcasewild t_zbind; do
+for f in t_zabs t_zcmp t_zredir t_zmeta t_zcasewild t_zbind t_zbindpre t_zbindout; do
     ds_has_p "$L" zero-evidence "test/$f.sh" minor
 done
 zpairs=0
@@ -2390,6 +2405,8 @@ fi
 #   own namespace does: nsTiedStop, kept). CR758 round 2 (each red on e6858bc38): parentheses around the whole loop
 #   condition hide no conjunction (wrapLoop); `( i < kEqCap ) == false` is no conjunct (eqLoop, negative); a count after a
 #   stop's break counts only the kept rows (skipStop); a count beside b::bindKeep excuses no a::bindKeep (bindKeep).
+#   CR758 round 3 (red on 39c162490): a comma after the cap comparison discards it (commaLoop, negative); the same loop
+#   with && in place of the comma still stops at the cap (noCommaLoop, kept).
 #   Then scut (a cut's identity is the whole cut expression) and sack (--ack-only with a facet name selects that facet exactly).
 fx_init scap
 mkdir -p "$WORK/scap/src"
@@ -2419,6 +2436,8 @@ inline constexpr std::size_t kWrapCap = 3;
 inline constexpr std::size_t kEqCap = 3;
 inline constexpr std::size_t kSkipCap = 3;
 inline constexpr std::size_t kBindCap = 3;
+inline constexpr std::size_t kCommaCap = 3;
+inline constexpr std::size_t kNoCommaCap = 3;
 namespace a { inline constexpr std::size_t kNsCap = 3; }
 namespace b { inline constexpr std::size_t kNsCap = 4; static_assert( kNsCap > 0, "the b cap" ); }
 namespace c { inline constexpr std::size_t kNsTied = 3; static_assert( kNsTied == 3, "the legend says three" ); }
@@ -2459,6 +2478,8 @@ std::vector<int> eqLoop( const std::vector<int>& in ) { return in; }
 std::vector<int> skipStop( const std::vector<int>& in, std::size_t& seen ) { (void)seen; return in; }
 namespace a { void bindKeep( std::vector<int>& rows, int v ) { (void)rows; (void)v; } }
 namespace b { void bindKeep( std::vector<int>& rows, int v ); void bindCaller( std::vector<int>& rows, int v, std::size_t& seen ) { (void)rows; (void)v; (void)seen; } }
+std::vector<int> commaLoop( const std::vector<int>& in, bool enabled ) { (void)enabled; return in; }
+std::vector<int> noCommaLoop( const std::vector<int>& in, bool enabled ) { (void)enabled; return in; }
 EOF
 } >"$WORK/scap/src/caps.cpp"
 fx_commit scap
@@ -2852,6 +2873,28 @@ void bindCaller( std::vector<int>& rows, int v, std::size_t& seen )
     bindKeep( rows, v );
 }
 }
+std::vector<int> commaLoop( const std::vector<int>& in, bool enabled )
+{
+    std::vector<int> out;
+    std::size_t      i = 0;
+    while( ( i < kCommaCap, i < in.size() && enabled ) )
+    {
+        out.push_back( in[i] );
+        ++i;
+    }
+    return out;
+}
+std::vector<int> noCommaLoop( const std::vector<int>& in, bool enabled )
+{
+    std::vector<int> out;
+    std::size_t      i = 0;
+    while( ( i < kNoCommaCap && i < in.size() && enabled ) )
+    {
+        out.push_back( in[i] );
+        ++i;
+    }
+    return out;
+}
 EOF
 } >"$WORK/scap/src/caps.cpp"
 fx_run scap
@@ -2888,8 +2931,10 @@ spair sinkStop      "a two-argument DISCLOSE( sink, why ) beside the stop sets t
 spair nsTiedStop    "a static_assert in its own namespace ties kNsTied"
 # CR758 round 2: red on the round-1 rule (e6858bc38)
 spair eqLoop        "( i < kEqCap ) == false is no conjunct: the loop runs on at i == kEqCap (CR758 849)"
-[ "$spairs" = 18 ] && ok "$L: all $spairs negative functions print 0 silent-cap rows beside a firing twin" \
-    || no "$L: $spairs of 18 negative functions passed beside a firing twin (want all; zero means nothing was judged)"
+# CR758 round 3: red on the round-2 rule (39c162490)
+spair commaLoop     "the comma discards i < kCommaCap: the loop tests only i < in.size() && enabled (CR758 837)"
+[ "$spairs" = 19 ] && ok "$L: all $spairs negative functions print 0 silent-cap rows beside a firing twin" \
+    || no "$L: $spairs of 19 negative functions passed beside a firing twin (want all; zero means nothing was judged)"
 # CR758 round 1 positives: each a stop the pre-fix rule called disclosed (red on 20a0ccc9f) or one the fix must keep
 ds_has "$L" silent-cap fixedKeep  minor    # a `T x[ N ]` array stays a fixed extent (402 keeps it)
 ds_has "$L" silent-cap traceStop  minor    # a one-argument DISCLOSE( msg ) is a debug trace that ships nothing (1078)
@@ -2898,6 +2943,7 @@ ds_has "$L" silent-cap nestRow    minor    # ++odd sits in a nested block: it co
 # CR758 round 2 positives, each red on the round-1 rule (e6858bc38)
 ds_has "$L" silent-cap wrapLoop   minor    # parentheses around the whole condition hide no conjunction (799)
 ds_has "$L" silent-cap skipStop   minor    # ++seen runs after the break: it counts the kept rows, not the skipped ones (1352)
+ds_has "$L" silent-cap noCommaLoop minor   # CR758 round 3: with no comma the cap is still a conjunct of the loop (837 keeps it)
 bindrow="$( ds_rows | grep 'defect="silent-cap"' | grep -E ' sym="[^"]*bindKeep"' )"
 if [ "$QD_OK" = 1 ] && [ -n "$bindrow" ] && printf '%s' "$bindrow" | grep -q 'kBindCap'; then ok "$L: a::bindKeep keeps its row: b::bindCaller's count is for b's bindKeep, not a's (1758)"
 else no "$L: a::bindKeep printed no silent-cap row on kBindCap, so a count beside b::bindKeep excused a::bindKeep: ${bindrow:-<no row>}"; fi

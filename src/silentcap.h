@@ -838,6 +838,11 @@ private:
                 {
                     return false;
                 }
+                // `( i < kCap, more() )`: a comma after the comparison discards its value; one before it does not
+                if( depth == 0 && is( k, "," ) && k > c.last )
+                {
+                    return false;
+                }
                 if( depth == 0 && is( k, "(" ) && k < c.first )
                 {
                     const std::size_t close = matchClose( src_, toks_, k );
@@ -958,8 +963,9 @@ private:
         return false;
     }
 
-    // A cut: X.substr( A, kLimit ) or std::min( X.size(), kLimit ) with a named constant — the text or the list past the
-    // constant is dropped where it is made. Not a cut: a substr compared at once (a prefix test).
+    // A cut: X.substr( A, kLimit ) with a named constant — the text past the constant is dropped where it is made. Not a
+    // cut: a substr compared at once (a prefix test). A size clamp std::min( C.size(), kLimit ) is a stated miss: it left
+    // the rule before the measured rounds, so findings() dispatches substr alone.
     void cutSite( std::size_t name, std::size_t close )
     {
         const std::vector<ArgRange> args = splitArgs( src_, toks_, name + 1, close );
@@ -967,35 +973,17 @@ private:
         {
             return;
         }
-        const bool isSubstr = is( name, "substr" );
-        if( isSubstr && ( !( is( name - 1, "." ) || is( name - 1, "->" ) ) || is( close + 1, "==" ) || is( close + 1, "!=" ) || is( close + 1, "." ) ) )
+        if( !( is( name - 1, "." ) || is( name - 1, "->" ) ) || is( close + 1, "==" ) || is( close + 1, "!=" ) || is( close + 1, "." ) )
         {
             return;
         }
-        Compare     c;
-        std::size_t other = 0;
+        Compare c;
         limitOf( args[1].first, args[1].last, c );
-        if( c.limitKind != CapLimit::Named && !isSubstr )
-        {
-            other = 1;
-            limitOf( args[0].first, args[0].last, c );
-        }
         if( c.limitKind != CapLimit::Named || !c.alias.empty() )
         {
             return;
         }
-        if( !isSubstr )
-        {
-            // the clamped operand is a size: C.size() / C.length()
-            const ArgRange& o = args[other];
-            if( o.last < o.first + 4 || !isIdent( o.first ) || !( is( o.last - 2, "size" ) || is( o.last - 2, "length" ) ) || !is( o.last - 1, "(" ) || !is( o.last, ")" ) )
-            {
-                return;
-            }
-            c.counter       = std::string( text( o.last - 4 ) );
-            c.counterIsSize = true;
-        }
-        else if( name >= 2 && isIdent( name - 2 ) )
+        if( name >= 2 && isIdent( name - 2 ) )
         {
             c.counter       = std::string( text( name - 2 ) );
             c.counterIsSize = true;
