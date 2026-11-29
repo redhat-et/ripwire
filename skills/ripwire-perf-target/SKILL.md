@@ -1,10 +1,8 @@
 ---
 name: ripwire-perf-target
 description: >
-  A MEASURED performance problem: start from a benchmark, flame graph, perf sample or profiler run,
-  locate the hot symbol the profile names, test structural hypotheses (memory-bound → cache-line data
-  layout). Static metrics are change-risk signals, not runtime heat. Inspect only the symbols the
-  profile names.
+  A MEASURED performance problem: from a benchmark, flame graph or profiler run, locate the hot symbol the
+  profile names and test layout hypotheses (memory-bound → cache-line data layout).
 allowed-tools: Bash, Read
 ---
 
