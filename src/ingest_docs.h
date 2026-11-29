@@ -264,10 +264,75 @@ inline void scanBacktickMentions( std::string_view line, std::size_t lineStart, 
     }
 }
 
+// ── THE MARKDOWN DOC-PASS COST COUNTERS ─────────────────────────────────────────────────────────────────
+// RIPWIRE_STATS `[mem] md_docs stem=<stem> headings=H anchors=A slug_builds=S scope_steps=P`, one line per
+// markdown FILE on stderr and nothing at all when the variable is unset, so stdout, stderr and rc of every
+// ordinary run are byte-unchanged (memstats.h's contract). Two super-linear rows of the 2026-11-28 static
+// audit are measured here, and nothing else in extractMarkdown is:
+//   slug_builds — every mdSlugOf() the (5c) anchor pass runs. The pass used to rebuild a heading's slug for
+//                 every pending anchor (anchors x headings per file, with the allocation inside the inner
+//                 loop); it now builds the per-file slug index ONCE, so this is <= headings per file.
+//   scope_steps — every heading-level comparison the (2) hierarchy pass makes looking for a parent. The
+//                 backward prefix rescan cost N^2/2 on a flat run of N same-level siblings; the level stack
+//                 costs one push and at most one pop each, so this is <= 2 x headings per file.
+// Both are PRODUCTS of counts on the pre-fix shape, so they are u64 and widened before any multiply (`long`
+// is 32 bits on MSVC and this repo targets clang-cl and cl.exe). Gates: test/mdanchorscalecheck.sh and
+// test/mdscopescalecheck.sh — 4x the input may cost at most 8x the counter.
+struct MdDocCost
+{
+    std::uint64_t headings   = 0;
+    std::uint64_t anchors    = 0;
+    std::uint64_t slugBuilds = 0;
+    std::uint64_t scopeSteps = 0;
+};
+
+void emitMdDocCost( std::string_view stem, const MdDocCost& cost )
+{
+    if( !memstats::enabled() )
+    {
+        return;
+    }
+    rw::emitTo( stderr, "[mem] md_docs stem={} headings={} anchors={} slug_builds={} scope_steps={}\n", stem, cost.headings, cost.anchors, cost.slugBuilds,
+                cost.scopeSteps );
+}
+
+// (5c) anchors: [x](#slug) → the heading whose GitHub slug matches, in THIS file. ANCHOR-SLUG-MAP (audit row 7):
+// one FIRST-WINS `slug -> heading` index per FILE, then one lookup per anchor — not mdSlugOf( h.name ) rebuilt,
+// with its allocation, for every (anchor, heading) pair. try_emplace in walk order reproduces the old inner
+// loop's tie-break exactly: that loop `break`s at the first heading whose slug matches, so the first insertion is
+// the one that must stand (test/mdanchorscalecheck.sh A1 pins both file orders). The caller skips an empty anchor
+// list, so a doc without one builds nothing. Dangling anchors drop, like a wikilink with no target; GitHub's
+// -1/-2 collision suffixes are not modelled (infra/mdslug.h says so).
+void pushMdAnchorRefs( std::uint32_t fileId, const std::vector<mdtier::MdHeading>& headings,
+                       const std::vector<std::pair<std::uint32_t, std::string>>& pendingAnchors, std::vector<RawRef>& refs, MdDocCost& cost )
+{
+    HashMap<std::string, std::uint32_t> slugToHeading;
+    slugToHeading.reserve( headings.size() );
+    for( std::size_t i = 0; i < headings.size(); ++i )
+    {
+        ++cost.slugBuilds;
+        slugToHeading.try_emplace( mdtier::mdSlugOf( headings[ i ].name ), std::uint32_t( i ) );
+    }
+    for( const auto& [ refByte, slug ] : pendingAnchors )
+    {
+        const auto hit = slugToHeading.find( slug );
+        if( hit == slugToHeading.end() )
+        {
+            continue;
+        }
+        RawRef r;
+        r.fileId = fileId; r.startByte = refByte; r.lang = Lang::Markdown; r.isInherit = false;
+        r.name = headings[ hit->second ].name;
+        refs.push_back( std::move( r ) );
+    }
+}
+
 void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_view stem, TSNode root,
                       std::vector<RawDef>& defs, std::vector<RawRef>& refs )
 {
     using mdtier::MdHeading;
+
+    MdDocCost cost;
 
     pushDocFileNode( fileId, src, stem, defs );
 
@@ -300,6 +365,7 @@ void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_vi
         std::string scope;
         for( std::size_t p = i; p > 0; --p )   // p-- in the condition wraps at 0 under -fsanitize=integer (G1)
         {
+            ++cost.scopeSteps;
             if( walk.headings[ p - 1 ].level < h.level )
             {
                 scope = walk.headings[ p - 1 ].name;
@@ -509,21 +575,15 @@ void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_vi
     }
 
     // (5c) anchors: [x](#slug) → the heading whose GitHub slug matches, in THIS file (first match wins on
-    // a collision — GitHub's -1/-2 suffixes are not modelled). Dangling anchors drop, like wikilinks.
-    for( const auto& [ refByte, slug ] : pendingAnchors )
+    // a collision). pushMdAnchorRefs above holds the rule and the per-file slug index it reads.
+    if( !pendingAnchors.empty() )
     {
-        for( const MdHeading& h : walk.headings )
-        {
-            if( mdtier::mdSlugOf( h.name ) == slug )
-            {
-                RawRef r;
-                r.fileId = fileId; r.startByte = refByte; r.lang = Lang::Markdown; r.isInherit = false;
-                r.name = h.name;
-                refs.push_back( std::move( r ) );
-                break;
-            }
-        }
+        pushMdAnchorRefs( fileId, walk.headings, pendingAnchors, refs, cost );
     }
+
+    cost.headings = walk.headings.size();
+    cost.anchors  = pendingAnchors.size();
+    emitMdDocCost( stem, cost );
 }
 
 }   // namespace — ingest_docs.h section of ingest.cpp
