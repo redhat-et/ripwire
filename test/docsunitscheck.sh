@@ -227,7 +227,9 @@ for v in "--for=parseWidgetConfig" "--callers=parseWidgetConfig" "--defs=parseWi
 done
 if [ -s "$TMP/h_u___for_parseWidgetConfig" ]; then
     # the FIRST row inside <sigs>, not any later one: two trees that agree on a wrong order would still pass the cmp above
-    arm "H twin: --for serves the code definition first (the first <sigs> row)" grep -qE '<sigs><d [^>]*n="parseWidgetConfig" p="src/widget.py"' "$TMP/h_u___for_parseWidgetConfig"
+    # ANSWER-GRADE: the name-exact <sigs> head carries the report-only set= grade; the pin reads the answer minus it (test/lib/ungrade.py)
+    arm "H twin: --for serves the code definition first (the first <sigs> row)" grep -qE '<sigs><d [^>]*n="parseWidgetConfig" p="src/widget.py"' \
+        < <( python3 "$ROOT/test/lib/ungrade.py" <"$TMP/h_u___for_parseWidgetConfig" )
 fi
 if recall "$TMP/hu" "parseWidgetConfig" "$TMP/h_r"; then
     s="$( sep_of "$TMP/h_r" site/guide.html )"

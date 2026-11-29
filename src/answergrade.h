@@ -9,8 +9,8 @@
 // WHAT. One block attribute, on two blocks only (FABLE-NEXT-SET P0-3 RESULT.md §2, the design of record):
 //   <callers … set="exact">                     the callers hop (forcallerhop.h): one function, every token of its name in the
 //                                               indexed tree proven to be a definition, an import or a proven call of it
-//   <callers … set="floor" why="K:N,…" amb="S">  the same function, but some family failed: why= names each (fixed vocabulary
-//                                               below), amb= sums their counts
+//   <callers … set="floor" why="K:N,…" unproven="S">  the same function, but some family failed: why= names each (fixed
+//                                               vocabulary below), unproven= sums their counts (not the map's amb=)
 //   <callers by="rank" … set="ranked">          not one function by the callers verb's own resolution, or the ranked seed
 //   <reexports set=…> / <sigs set=…>            the definitions block: the re-export chain, or the name-exact route's <sigs> head
 // and, when the question reads as where-defined (questionclass.h), the root carries class="where-defined" and, when a
@@ -54,6 +54,7 @@
 #include "search.h"          // grepCollect / grepCollectAux
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -106,7 +107,7 @@ inline std::string_view setName( SetGrade s ) noexcept
     return s == SetGrade::Exact ? "exact" : s == SetGrade::Floor ? "floor" : "ranked";
 }
 
-// ` set="exact"` | ` set="floor" why="k:N,k" amb="S"` (amb= only when some kind counts sites) | ` set="ranked"`
+// ` set="exact"` | ` set="floor" why="k:N,k" unproven="S"` (unproven= only when some kind counts sites) | ` set="ranked"`
 inline std::string gradeAttrs( const Grade& gr )
 {
     std::string out = " set=\"" + std::string( setName( gr.set ) ) + "\"";
@@ -115,7 +116,7 @@ inline std::string gradeAttrs( const Grade& gr )
         return out;
     }
     std::string why;
-    std::size_t amb = 0;
+    std::size_t unproven = 0;
     for( const Why& w : gr.why )
     {
         why += why.empty() ? "" : ",";
@@ -123,27 +124,27 @@ inline std::string gradeAttrs( const Grade& gr )
         if( w.n > 0 )
         {
             why += ":" + std::to_string( w.n );
-            amb += w.n;
+            unproven += w.n;
         }
     }
     out += " why=\"" + why + "\"";
-    if( amb > 0 )
+    if( unproven > 0 )
     {
-        out += " amb=\"" + std::to_string( amb ) + "\"";
+        out += " unproven=\"" + std::to_string( unproven ) + "\"";
     }
     return out;
 }
 
-// The legend: one clause for set=/why=/amb=, one for the root's class=/answer=/grade=, each present-only. No "--" (they ride
+// The legend: one clause for set=/why=/unproven=, one for the root's class=/answer=/grade=, each present-only. No "--" (they ride
 // inside an XML comment). Never the word "complete". Each clause holds no inner "; ": the default page 1's core legend cuts the
 // schema comment at a "; " boundary (forpages.h coreSchema), so a clause is kept whole or not at all — never half a definition.
 inline constexpr std::string_view kSetLegend =
     "; set=exact: in the indexed tree this block is the whole set (one definition, every site of the name proven, calls built by name, "
-    "made by a framework or from outside the tree not seen). set=floor why=K:N amb=: at least these, N sites of kind K unproven, "
-    "amb= their sum. set=ranked or no set=: a ranked search";
+    "made by a framework or from outside the tree not seen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven, "
+    "unproven= their sum. set=ranked or no set=: a ranked search";
 inline constexpr std::string_view kCompactSetLegend =
     "; set=exact: the whole set in the indexed tree (one definition, every site of the name proven, by-name, framework and outside calls "
-    "unseen). set=floor why=K:N amb=: at least these, N sites of kind K unproven. set=ranked or none: a ranked search";
+    "unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven. set=ranked or none: a ranked search";
 inline constexpr std::string_view kClassLegend =
     "; class=where-defined: the question reads as where is X defined (a cue rule over its words). answer=defs grade=: the definitions "
     "block and its set=";
@@ -207,7 +208,9 @@ inline std::size_t tagNum( std::string_view tag, std::string_view key, std::size
     {
         return fallback;
     }
-    return std::size_t( std::stoull( *v ) );
+    std::size_t n = 0;
+    (void)std::from_chars( v->data(), v->data() + v->size(), n );   // ≤ 12 digits, all checked above: cannot fail or overflow
+    return n;
 }
 
 // The last segment of a selector: `A::b`, `A.b`, `A#b`, `p->b` → b (the route's segment rule, plus C's arrow)
