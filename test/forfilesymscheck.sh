@@ -167,7 +167,17 @@ lastrow(){ python3 -c 'import re,sys; s=open(sys.argv[2],encoding="utf8",errors=
 cat > "$TMP/check.py" <<'PY'
 import re, sys, xml.dom.minidom as M
 path, lang, offpath = sys.argv[1], sys.argv[2], sys.argv[3]
-s = open( path, encoding = "utf8" ).read().rstrip( "\n" ); off = open( offpath, encoding = "utf8" ).read().rstrip( "\n" ) if offpath != "-" else ""
+s = open( path, encoding = "utf8" ).read().rstrip( "\n" )
+# PAGE1-LEADS (src/forleads.h): drop the <lead> digest before ANY arm reads the answer. It is a COPY of this
+# block's rows, emitted on page 1 as <t p= sym=/> pointer rows so an agent that reads only page 1 sees the
+# cause-K leads at all, and it exists ONLY because this block does (RIPWIRE_NO_FILE_SYMS=1 removes both).
+# Every dedupe arm here -- (d1), (e1), (m2), (m3) -- asks whether the ANSWER already names a row elsewhere ON
+# ITS OWN; a pointer back to this very block is not that, and (e1)'s "answer minus block" must drop it too or
+# losslessness compares an answer carrying the digest against one that cannot have it. Stripped ONCE here
+# rather than in each arm, because four arms computing their own view of "the answer" is four places for the
+# same omission to hide. Inert when the digest is off: with RIPWIRE_NO_LEADS=1 this matches nothing and every
+# arm reads exactly as it did before.
+s = re.sub( r'<!-- lead:.*?-->\s*<lead>.*?</lead>', '', s, flags = re.S ); off = open( offpath, encoding = "utf8" ).read().rstrip( "\n" ) if offpath != "-" else ""
 def say( good, arm, text ): print( ( "PASS" if good else "FAIL" ), "(%s) %s: %s" % ( arm, lang, text ) )
 # AF1 (2026-11-18): answer-first — the block is the last ROW element; only the trailing DOCUMENT legend (comments) may follow it
 m = re.search( r'(<!-- (?:ripwire for )?syms:(?:(?!-->).)*-->)(<syms [^>]*>.*?</syms>)(?=(?:<!--(?:(?!-->).)*-->)*</ctx>\s*$)', s, re.S )
