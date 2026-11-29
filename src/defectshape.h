@@ -2030,14 +2030,11 @@ struct Judgment
     std::vector<Reach>   reach;
 };
 
-inline std::string normTarget( std::string_view w )
+// A word as the shell spells it: unquoted, `${X}` as `$X`. A call's argument stays in this form until it is bound into a
+// writer's target, so `emit ./out` into `"prefix$1"` is `prefix./out`, not `prefixout`.
+inline std::string normShWord( std::string_view w )
 {
-    std::string u = sh::detail::unq( w );
-    // `./out` and `out` name one file (the writer `>out`, the check `[ -s ./out ]`); `./out.meta` stays its own name
-    while( u.size() > 2 && u.starts_with( "./" ) )
-    {
-        u.erase( 0, 2 );
-    }
+    const std::string u = sh::detail::unq( w );
     std::string out;
     for( std::size_t i = 0; i < u.size(); ++i )
     {
@@ -2055,6 +2052,18 @@ inline std::string normTarget( std::string_view w )
         out.push_back( u[i] );
     }
     return out;
+}
+
+// A file name: normShWord, and `./out` and `out` name one file (the writer `>out`, the check `[ -s ./out ]`);
+// `./out.meta` stays its own name.
+inline std::string normTarget( std::string_view w )
+{
+    std::string u = normShWord( w );
+    while( u.size() > 2 && u.starts_with( "./" ) )
+    {
+        u.erase( 0, 2 );
+    }
+    return u;
 }
 
 inline bool isStdoutRedir( const sh::Redir& r )
@@ -3120,7 +3129,7 @@ private:
                 {
                     if( !n.words[a].text.empty() && !isFdWord( n, n.words[a].text ) )
                     {
-                        args.push_back( normTarget( n.words[a].text ) );
+                        args.push_back( normShWord( n.words[a].text ) );   // `./` kept: it is part of the bound name
                     }
                 }
                 for( const Writer& wr : writers_ )
@@ -3129,7 +3138,7 @@ private:
                     {
                         continue;
                     }
-                    if( normTarget( bindArgs( wr.target, args ) ) == target )   // `>"$1/out"` bound to `.` is `./out`: one form with the reader
+                    if( normTarget( bindArgs( wr.target, args ) ) == target )   // normalised after binding: `>"$1/out"` bound to `.` is `./out`, i.e. `out`
                     {
                         best     = &wr;
                         bestPos  = n.pos;

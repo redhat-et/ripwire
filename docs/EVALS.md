@@ -6502,8 +6502,12 @@ its eleven trace tests and the stated misses are in the legend (`--quality-delta
 in `src/silentcap.h`): the product, `ripwire . --quality-delta --no-cache`, run on a copy of this tree without `third_party/`
 committed as one change over a one-file seed commit, so every site is new and every silent-cap row prints; and a standalone
 driver that compiles `src/silentcap.h` and prints every finding with its verdict (lane tooling, not in this repository). The two
-print the same 19 sites on this tree at b1d4856d4 (and the same 18 at fe284b2af), so the driver stands in for the product on
-the seed replay and on the two outside trees. The seeds are the 45 "disclose this cap" CodeRabbit items harvested for CR-QD-3;
+print the same 19 sites on this tree at b1d4856d4 (and the same 18 at fe284b2af). Both resolve names across the WHOLE tree: the
+product run holds every file in its one change, and the driver reads every C++ file it is given. So the driver stands in for a
+whole-tree product run on the seed replay and on the two outside trees, which the driver read whole (all of `src/` at each seed
+commit; every non-test file of envoy and dgl). A degraded `--quality-delta=A..B` run holds only the changed files and resolves
+a limit against their names alone, so it can report more sites: a cap whose limit is named only in an unchanged file (a
+`static_assert` in an untouched header) stays silent there and prints, where a whole-tree run resolves it away. The seeds are the 45 "disclose this cap" CodeRabbit items harvested for CR-QD-3;
 the driver ran over `src/` at each seed's reviewed commit and at its fix commit. Outside trees: envoy at 744a11b5b (4,313
 non-test `.h`/`.cc`/`.cpp` files) and dgl (265 non-test files; its revision was not recorded, and it has no cap site of any
 verdict). The labels of the current rows are pinned in the table under **Precision**; rows of the earlier rounds are named in
