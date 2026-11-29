@@ -62,7 +62,12 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 echo "reexportcheck: $( "$BIN" --version 2>/dev/null )"
 
 ask(){ ( cd "$FIX" || exit 1; HOME="$TMP" "$BIN" "$FIX" --no-cache "$@" </dev/null 2>/dev/null ); }
-block(){ grep -o '<reexports>.*</reexports>' "$1"; }
+# ANSWER-GRADE (src/answergrade.h): the pins below read the answer MINUS the report-only grade (test/lib/ungrade.py: set= why=
+# unproven= on the block's open tag, the root's class= answer= grade=, their clauses and est_tokens= share): the --answer-grade=off
+# bytes, so each pin stays on its own subject. Proof: this gate passes with RIPWIRE_ANSWER_GRADE=0 too.
+UG="$ROOT/test/lib/ungrade.py"
+ungraded(){ python3 "$UG" <"$1"; }
+block(){ ungraded "$1" | grep -o '<reexports>.*</reexports>'; }
 has(){ local f="$1" what="$2" pat="$3"; if block "$f" | grep -qF -- "$pat"; then ok "$what"; else no "$what (missing: $pat)"; fi; }
 hasnt(){ local f="$1" what="$2" pat="$3"; if block "$f" | grep -qF -- "$pat"; then no "$what (present: $pat)"; else ok "$what"; fi; }
 
@@ -103,19 +108,19 @@ has  "$TMP/c2.xml" "C1 TS star cycle one row"           'total="1"'
 # N2: a task-file token ending at a break the skip loop did not eat (`)`, `]`) once spun forever (S1 kysely-02 timed out at 900 s)
 ( cd "$FIX" && HOME="$TMP" perl -e 'my $p = fork; if( !$p ) { open STDIN, "<", "/dev/null"; open STDOUT, ">", shift @ARGV; open STDERR, ">", "/dev/null"; exec @ARGV; exit 127 } $SIG{ALRM} = sub { kill 9, $p; waitpid( $p, 0 ); exit 124 }; alarm 120; waitpid( $p, 0 ); exit( $? >> 8 )' "$TMP/n2.xml" "$BIN" "$FIX" --no-cache "--for=where Boom (in main.rs) [see lib.rs] is defined)." )   # the child is KILLED at 120 s, never orphaned
 n2rc=$?
-if [ "$n2rc" = 0 ] && grep -q '<reexports>' "$TMP/n2.xml"; then ok "N2 a task with ) and ] terminates"; else no "N2 a task with ) and ] did not finish in 120 s (or printed no block)"; fi
+if [ "$n2rc" = 0 ] && ungraded "$TMP/n2.xml" | grep -q '<reexports>'; then ok "N2 a task with ) and ] terminates"; else no "N2 a task with ) and ] did not finish in 120 s (or printed no block)"; fi
 # N3 (the WHEN gate): a code-shaped name with re-exports, but a task that does not ask where it comes from and names no file
 # on its chain, prints nothing; the same name with only a task-named directory on the chain (no cue word) prints the block
 ask "--for=how does Boom work at runtime" >"$TMP/n3.xml"
-if grep -q '<reexports>' "$TMP/n3.xml"; then no "N3 uncued task, no task-named file: no block"; else ok "N3 uncued task, no task-named file: no block"; fi
+if ungraded "$TMP/n3.xml" | grep -q '<reexports>'; then no "N3 uncued task, no task-named file: no block"; else ok "N3 uncued task, no task-named file: no block"; fi
 ask "--for=Boom in the app_main example" >"$TMP/n4.xml"
 has  "$TMP/n4.xml" "N3 uncued task whose chain reaches a task-named directory" '<u p="app_main/src/main.rs" l="1"'
 ask "--for=where Shape from @fix/m is defined" >"$TMP/p1.xml"
 has  "$TMP/p1.xml" "P1 a from-module keeps the def in its package"   '<def n="Shape" p="ts/m/impl.ts"'
 ask "--for=where Boom from @fix/ts is defined" >"$TMP/p2.xml"
-if grep -q '<reexports>' "$TMP/p2.xml"; then no "P1 a def outside the named package prints nothing"; else ok "P1 a def outside the named package prints nothing"; fi
+if ungraded "$TMP/p2.xml" | grep -q '<reexports>'; then no "P1 a def outside the named package prints nothing"; else ok "P1 a def outside the named package prints nothing"; fi
 ask "--for=add a new built-in filter command" >"$TMP/n1.xml"
-if grep -q '<reexports>' "$TMP/n1.xml"; then no "N1 no code-shaped name: no block"; else ok "N1 no code-shaped name: no block"; fi
+if ungraded "$TMP/n1.xml" | grep -q '<reexports>'; then no "N1 no code-shaped name: no block"; else ok "N1 no code-shaped name: no block"; fi
 ask --json "--for=where Boom used in main.rs is defined" >"$TMP/n2.json"
 if grep -q 'reexports' "$TMP/n2.json"; then no "N1 --json carries no block"; else ok "N1 --json carries no block"; fi
 ( cd "$FIX" || exit 1; RIPWIRE_NO_REEXPORT_HOPS=1 HOME="$TMP" "$BIN" "$FIX" --no-cache "--for=where Boom used in main.rs is defined" </dev/null 2>/dev/null ) >"$TMP/off.xml"
@@ -123,6 +128,7 @@ if grep -q 'reexports' "$TMP/n2.json"; then no "N1 --json carries no block"; els
 # trailing document legend, so "exactly the block" is the block plus those notes wherever they now sit. They are read off the
 # legend-first twin (inside its <reexports>), each removed once; nothing else may differ.
 ask --legend=first "--for=where Boom used in main.rs is defined" >"$TMP/r1.first.xml"
+python3 "$UG" "$TMP/off.xml" "$TMP/r1.xml" "$TMP/r1.first.xml"   # N1 compares the answers byte for byte: ungraded, as above
 python3 - "$TMP/r1.xml" "$TMP/r1.first.xml" >"$TMP/r1.stripped" <<'PY_N1'
 import re, sys
 s, first = ( open( p, encoding="utf-8" ).read() for p in sys.argv[ 1:3 ] )
@@ -149,7 +155,7 @@ ask2 "--for=where Widget is defined" >"$TMP/f2.xml"
 has   "$TMP/f2.xml" "F2 the lib's Widget is the def"                                '<def n="Widget" p="c/src/lib.rs"'
 hasnt "$TMP/f2.xml" "F2 main.rs is a binary crate: its private Widget is no def"    'c/src/main.rs'
 ask2 "--for=where Gizmo is defined" >"$TMP/f2b.xml"
-if grep -q '<reexports>' "$TMP/f2b.xml"; then no "F2 a src/bin/** type is no module of the lib: no block"; else ok "F2 a src/bin/** type is no module of the lib: no block"; fi
+if ungraded "$TMP/f2b.xml" | grep -q '<reexports>'; then no "F2 a src/bin/** type is no module of the lib: no block"; else ok "F2 a src/bin/** type is no module of the lib: no block"; fi
 ask2 "--for=where Thing is defined" >"$TMP/f3.xml"
 has   "$TMP/f3.xml" "F3 a path through a use-imported name resolves through the import" '<rx p="c/src/x/y.rs" l="2" use="inner::Thing" at="c::x::y::Thing"/>'
 hasnt "$TMP/f3.xml" "F3 never the same-named workspace crate's Thing"               '<def n="Thing" p="inner/src/lib.rs"'

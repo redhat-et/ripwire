@@ -164,7 +164,12 @@ class Other:
     pass"
 
 ask(){ ( cd "$FIX" || exit 1; HOME="$TMP" "$BIN" "$FIX" --no-cache "$@" </dev/null 2>/dev/null ); }
-block(){ grep -o '<reexports>.*</reexports>' "$1"; }
+# ANSWER-GRADE (src/answergrade.h): the pins below read the answer MINUS the report-only grade (test/lib/ungrade.py: set= why=
+# unproven= on the block's open tag, the root's class= answer= grade=, their clauses and est_tokens= share): the --answer-grade=off
+# bytes, so each pin stays on its own subject. Proof: this gate passes with RIPWIRE_ANSWER_GRADE=0 too.
+UG="$ROOT/test/lib/ungrade.py"
+ungraded(){ python3 "$UG" <"$1"; }
+block(){ ungraded "$1" | grep -o '<reexports>.*</reexports>'; }
 has(){ if block "$1" | grep -qF -- "$3"; then ok "$2"; else no "$2 (missing: $3)"; fi; }
 hasnt(){ if block "$1" | grep -qF -- "$3"; then no "$2 (present: $3)"; else ok "$2"; fi; }
 count(){ block "$1" | grep -oF -- "$2" | wc -l | tr -d ' '; }
