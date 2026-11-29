@@ -58,8 +58,11 @@
 #        answer without --rows= is in elements there (its <sigs> holds <d> rows), and the --rows=lines one is in lines
 #   (Y)  THE CONTINUATION KEEPS A SPELLED LEGEND (CodeRabbit on #742): --legend=compact is tiny and its <more next=> returns the
 #        knob-off --legend=compact answer byte for byte; non-vacuous: that answer differs from the knob-off default one
-#   (Z)  THE QUESTION-SITES BLOCK RIDES THE TINY ANSWER (CodeRabbit on #742): under RIPWIRE_THETA11=1 the tiny answer carries the
-#        knob-off answer's <!-- qs: block; non-vacuous: the knob-off answer has it and the default (θ11 unset) answer does not
+#   (Z)  THE QUESTION-SITES BLOCK RIDES THE TINY ANSWER (CodeRabbit on #742). θ11 is ON BY DEFAULT since lane/theta11-default-on,
+#        so the knob worth varying is RIPWIRE_THETA11=0, not =1. The DEFAULT tiny answer must carry the tiny-off answer's
+#        <!-- qs: block, and the RIPWIRE_THETA11=0 twin must NOT -- which checks both directions, where the =1 form checked one.
+#        This arm reported ITSELF vacuous the moment θ11 went default-on ("qs in the default tiny answer True"): its old premise
+#        was that θ11 is opt-in, so =1 added something. Re-pointed rather than relaxed; the gate's own vacuity guard found it.
 #   (S)  SAME-NAME COMPLETION: a function defined in 12 files is listed once per file past row 8 (the knob-off <sigs> holds >= 9
 #        same-name rows, counted, FAIL on fewer); every tiny line names the method; <= 16 lines
 set -u
@@ -375,13 +378,18 @@ elif 'shape="tiny"' not in y_on.split(">", 1)[0] or not m: no("(Y) --legend=comp
 else:
     call = shlex.split(m.group(1).replace("&apos;", "'").replace("&quot;", '"').replace("&amp;", "&"))
     (ok if run(BIN, call) == y_off else no)("(Y) the more next= (%s) returns the knob-off --legend=compact answer" % m.group(1))
-# (Z) the question-sites block rides the tiny answer
-T11 = {"RIPWIRE_THETA11": "1"}
-z_off, z_on = run(BIN, ["--for=" + NAMED], "0", None, T11), run(BIN, ["--for=" + NAMED], None, None, T11)
-qs = re.search(r"<!-- qs:.*?(?=</ctx>)", z_off, re.S)
-if not qs or "<!-- qs:" in on[NAMED]: no("(Z) vacuous: knob-off qs block under THETA11 %s, qs in the default tiny answer %s" % (bool(qs), "<!-- qs:" in on[NAMED]))
-elif 'shape="tiny"' not in z_on.split(">", 1)[0]: no("(Z) the named question is not tiny under RIPWIRE_THETA11=1")
-else: (ok if qs.group(0).strip("\n") in z_on else no)("(Z) the tiny answer under RIPWIRE_THETA11=1 carries the knob-off qs block (%d B)" % len(qs.group(0)))
+# (Z) the question-sites block rides the tiny answer. θ11 is on by DEFAULT, so RIPWIRE_THETA11=0 is the live knob.
+T11OFF = {"RIPWIRE_THETA11": "0"}
+z_full, z_tiny = run(BIN, ["--for=" + NAMED], "0"), on[NAMED]                    # tiny OFF (the full answer), and the default tiny one
+z_t11off = run(BIN, ["--for=" + NAMED], None, None, T11OFF)                      # tiny, with θ11 off
+# The qs comment ends at its own "-->". The older spelling, r"<!-- qs:.*?(?=</ctx>)", runs to </ctx> and so
+# swallows whatever follows — in the full answer that is the DOCUMENT legend (measured: 1,981 B captured vs the
+# 507 B block, the tiny one an exact prefix of it), making an identical block look different. It only ever worked
+# while qs happened to be the last thing before </ctx>: a tail-shape assumption, the #839 defect shape again.
+qs = re.search(r"<!-- qs:.*?-->", z_full, re.S)
+if not qs or "<!-- qs:" in z_t11off: no("(Z) vacuous: qs in the tiny-off answer %s, qs STILL in the tiny answer under RIPWIRE_THETA11=0 %s" % (bool(qs), "<!-- qs:" in z_t11off))
+elif 'shape="tiny"' not in z_tiny.split(">", 1)[0]: no("(Z) the named question is not tiny by default")
+else: (ok if qs.group(0).strip("\n") in z_tiny else no)("(Z) the default tiny answer carries the tiny-off qs block, and RIPWIRE_THETA11=0 drops it (%d B)" % len(qs.group(0)))
 # (S)
 SAMEQ = "area_of_shape"   # the bare-symbol form NL1 asks (a backticked sentence over 12 same-name defs resolves none)
 a_off, a_on = run(BIN, ["--for=" + SAMEQ], "0"), run(BIN, ["--for=" + SAMEQ])
