@@ -23,6 +23,7 @@
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "forrowsform.h" // rw::rowlines::kRowsLines / defaultRowsName — --rows= and the rows= of --version
 #include "foractlineswitch.h" // rw::actline::defaultActName — the act= of --version
+#include "forleadsswitch.h"   // rw::leads::defaultLeadsName — the leads= of --version
 #include "forqsitesswitch.h" // rw::qsites::defaultQsitesName — the qsites= of --version
 #include "fortinyshapeswitch.h" // rw::tinyshape::defaultTinyName — the tiny= of --version
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
@@ -6222,9 +6223,9 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // environment: on by default, off under RIPWIRE_THETA11=0 (test/forqsitescheck.sh (V)).
             // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, leads={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
                         kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
-                        rw::tinyshape::defaultTinyName(), rw::actline::defaultActName(), rw::rowlines::defaultRowsName(), kRipwireGitStamp );
+                        rw::tinyshape::defaultTinyName(), rw::leads::defaultLeadsName(), rw::actline::defaultActName(), rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }
 

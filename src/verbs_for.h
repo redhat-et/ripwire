@@ -29,6 +29,7 @@
 #include "exemplarfamily.h"   // EXEMPLAR-STAIRS: an add-a-new-X task's sibling family, before </ctx>
 #include "formanifest.h"     // MANIFEST-ROW: the manifest lines a task names, before </ctx>
 #include "forfilesyms.h"  // K-WRONGSYM: unnamed symbols of the shown files, before </ctx>
+#include "forleads.h"     // PAGE1-LEADS: page 1 names the cause-K leads in a <lead> digest
 #include "foronesidereach.h"  // ONE-SIDE-REACH: rows that reach one of two named endpoints become tail pointers (read off the captured answer)
 #include "forsiblingdemote.h"  // SIBLING-DEMOTE: deep same-file sibling rows become tail pointers (read off the answer after ONE-SIDE-REACH)
 #include "fordecltwin.h"  // DECL-TWIN: a one-line Owner.member declaration row with a bodied twin becomes a pointer (after SIBLING-DEMOTE)
@@ -5906,6 +5907,10 @@ inline int runForLensFitted( const MainDispatch& d )
         DISCLOSE( sink, ForBudgetFit::DisclosureWhy::NoRoot, "runForLensFitted: no <ctx> root in the unbudgeted answer" );
     }
     std::string out = fittedAnswerFirst( d, u, fit, ask );   // `printed` is u's whole capture: checked non-null above
+    // PAGE1-LEADS (forleads.h): the BUDGETED path carries the digest too, or a budget the answer fits does not
+    // return it byte for byte — forsigxcheck (S6b), which is a contract about the answer and not a pin on its
+    // shape. θ11's appendQuestionSites is the sibling that already covers every path; this follows it.
+    (void)rw::leads::insertLeadDigest( out );
     rw::qsites::appendQuestionSites( out, u.ledger, 1 );      // θ11: its own 1,000 B beside the budget, as on the default path
     std::fwrite( out.data(), 1, out.size(), stdout );
     return u.rc;
@@ -6036,6 +6041,9 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
         {
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );
         }
+        // PAGE1-LEADS: the legend-first posture carries it too, or --legend=first stops being a permutation of
+        // the --page-bytes=0 answer — forpagescheck (P6). Dialect parity, CR_LENS class AE.
+        (void)rw::leads::insertLeadDigest( doc );
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
@@ -6099,6 +6107,13 @@ std::optional<int> runForLens( const MainDispatch& d )
             {
                 const std::string_view keyRoot = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
                 (void)rw::keybody::insertKeyBodies( doc, d.ing, d.cfg.forTask, keyRoot, d.redactPtr, &r.ledger );
+            }
+            // PAGE1-LEADS (forleads.h): after the permutation, SIGX and KB1, before ES and paging, so every page size
+            // windows the SAME document — KB1's reason, and here also what keeps forpagescheck (P2)/(P11) true: the block
+            // is ADDED before paging, so the paged and unpaged answers carry it alike and the pages still join.
+            if( rw::leads::leadsOn() )
+            {
+                (void)rw::leads::insertLeadDigest( doc, &r.ledger );
             }
             if( std::optional<std::string> early = forEarlyStopPage( d, doc ) )   // RT2 ES: a proven leading block ends page 1
             {
