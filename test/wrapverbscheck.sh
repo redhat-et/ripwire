@@ -144,15 +144,17 @@ else
 fi
 
 echo
-echo "=== 2c. every MCP-capable NON-claude agent still lists the FULL server's verbs (edit twins included) ==="
+echo "=== 2c. every MCP-capable agent with no row default still lists the FULL server's verbs (edit twins included) ==="
 
 # fix1 N3: only claude had its verb list held to a server. Dropping insert_after_symbol from codex's "# edit:" line
 # stayed green because the per-row switch (wrapListingFor) was never asserted for the other rows. Each of these
 # agents registers the unflagged server, so its recipe must name every verb the FULL tools/list serves and say
-# "(N total)" with that N. aider has no MCP surface and is excluded.
+# "(N total)" with that N. aider has no MCP surface and is excluded. The MCP-primary rows (cursor, windsurf, gemini)
+# register `core` by default (WRAP-MCP-CORE, test/wrapmcpcorecheck.sh), so their full-catalog twin is --mcp-tools=full.
 FULL_COUNT="$( wc -l <"$TMP/full_verbs" | tr -d ' ' )"
 for _agent in codex cursor windsurf gemini opencode openclaw hermes; do
-    _out="$( "$BIN" wrap "$_agent" 2>&1 )"
+    case "$_agent" in cursor|windsurf|gemini) _out="$( "$BIN" wrap "$_agent" --mcp-tools=full 2>&1 )";;
+                      *) _out="$( "$BIN" wrap "$_agent" 2>&1 )";; esac
     _miss=""
     while IFS= read -r verb; do
         [ -n "$verb" ] || continue

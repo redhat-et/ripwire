@@ -281,10 +281,15 @@ To list fewer tools, add `--mcp-tools=` to the server's arguments: a comma list 
 profile (explore, batch, from_trace, impact, uses, fetch_body, edit_check, quality_delta, the loop the server's own
 instructions teach). A client that loads every tool schema at session start then pays for 8 schemas instead of 33
 (`tools/list` measured at 13,834 bytes instead of 46,368). A call to a tool that is not listed is refused with the
-flag that enables it. The list is not access control: `batch` sub-queries still reach hidden verbs. `ripwire wrap AGENT --mcp-tools=core` writes the flag
-into the recipe it prints. The default stays the full catalog, except in `ripwire wrap claude`'s recipe, which passes
-`--mcp-tools=no-edit` (every tool but the three edit twins: Claude Code must Read before it edits, so it takes a symbol's
-line range from ripwire, Reads that range, and uses its native Edit; `--mcp-tools=full` restores them).
+flag that enables it. The list is not access control: `batch` sub-queries still reach the hidden verbs batch serves. `ripwire wrap AGENT --mcp-tools=core` writes the flag
+into the recipe it prints. The server's own default stays the full catalog. Two recipes pass a subset by default.
+`ripwire wrap claude` passes `--mcp-tools=no-edit` (every tool but the three edit twins: Claude Code must Read before it
+edits, so it takes a symbol's line range from ripwire, Reads that range, and uses its native Edit). `ripwire wrap cursor`,
+`windsurf` and `gemini`, whose recipe is the MCP server alone, pass `--mcp-tools=core`, because their client pays the
+listed schemas in every request. Their recipe prints one comment line naming which dropped tools `batch` still answers
+(grep, for, callers, callees, analyze and the other batch-served reads) and which are out of reach under `core`
+(for example memory_recall, situational_awareness, affected, connect, flags, doc_drift and the edit twins).
+`--mcp-tools=full` on `ripwire wrap` gives the full server in every recipe.
 
 For a socket instead of standard input and output, run `ripwire --listen=HOST:PORT`. A non-loopback
 bind requires `--mcp-token`. The three edit verbs are disabled on a remote bind unless you pass

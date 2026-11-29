@@ -15,7 +15,7 @@ allowed-tools: Bash, Read
 
 ```
 ripwire wrap claude      # → claude mcp add ripwire -- ripwire --mcp --mcp-tools=no-edit
-ripwire wrap cursor      # → JSON mcpServers stanza for .cursor/mcp.json (also: windsurf, gemini)
+ripwire wrap cursor      # → JSON mcpServers stanza for .cursor/mcp.json, args --mcp --mcp-tools=core (also: windsurf, gemini)
 ripwire wrap codex       # → TOML stanza for ~/.codex/config.toml
 ripwire wrap --all       # → auto-detect installed agents, one config each
 ```

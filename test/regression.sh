@@ -1243,6 +1243,7 @@ for _g in \
     withgraphcheck \
     withprofilecheck \
     worktreeleakcheck \
+    wrapmcpcorecheck \
     wrapperprefixcheck \
     wrapverbscheck \
     writetargetcheck \

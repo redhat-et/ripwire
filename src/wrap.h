@@ -78,6 +78,7 @@ struct WrapListing
     std::vector<std::string> verbLines;
     std::string              toolsArg;
     bool                     toolsGiven = false;   // the user typed --mcp-tools=…; their list (even `full`) beats a row's default
+    std::string_view         rowProfile;           // the row's default profile that wrapListingFor applied ("" = the asked list stands)
 };
 
 // ── THE AGENT REGISTRY ───────────────────────────────────────────────────────────────────────────
@@ -626,19 +627,63 @@ inline void wrapPrintToolsArgNote( const AgentTarget* row, std::string_view tool
 }
 
 // The listing a recipe prints for ONE agent. A row marked readBeforeEdit registers the server WITHOUT the three edit twins
-// (the `no-edit` profile) unless the user asked for a list of their own: `--mcp-tools=full` is an explicit request for
+// (the `no-edit` profile), and an MCP-primary row registers `core` (below), unless the user asked for a list of their own: `--mcp-tools=full` is an explicit request for
 // the whole catalog and gets it. Only where the flag can actually be written (wrapWritesToolsArg) — an agent whose form
 // cannot carry it is left alone rather than handed a NOTE about a flag nobody typed.
 inline constexpr std::string_view kReadBeforeEditToolsProfile = "no-edit";
+// WRAP-MCP-CORE (owner 11-28): a row whose PRIMARY route is the MCP server (cursor, windsurf, gemini) has no CLI line in
+// its recipe, so the server's tools/list rides in every request of every session. Those rows register `core` (8 tools,
+// the loop the server's instructions teach); the batch tool still answers the batch-served reads core does not list,
+// and wrapPrintCoreReachLine says which are out of reach. `--mcp-tools=full` on wrap is the OFF arm: the unflagged server.
+// test/wrapmcpcorecheck.sh holds it.
+inline constexpr std::string_view kMcpPrimaryToolsProfile = "core";
+
+// The profile a row registers when the user typed no --mcp-tools ("" = the full, unflagged server). Columns decide.
+inline constexpr std::string_view wrapRowDefaultProfile( const AgentTarget& row ) noexcept
+{
+    if( row.readBeforeEdit )
+    {
+        return kReadBeforeEditToolsProfile;
+    }
+    return row.primary == WrapPrimary::Mcp ? kMcpPrimaryToolsProfile : std::string_view{};
+}
 
 inline WrapListing wrapListingFor( const AgentTarget* row, const WrapListing& asked )
 {
-    if( row == nullptr || !row->readBeforeEdit || asked.toolsGiven || !wrapWritesToolsArg( *row ) )
+    if( row == nullptr || asked.toolsGiven || !wrapWritesToolsArg( *row ) )
     {
         return asked;
     }
-    return { wrapVerbGroupLines( mcpToolSpecTokenMask( kReadBeforeEditToolsProfile ) ),
-             "--mcp-tools=" + std::string( kReadBeforeEditToolsProfile ), false };
+    const std::string_view profile = wrapRowDefaultProfile( *row );
+    if( profile.empty() )
+    {
+        return asked;
+    }
+    return { wrapVerbGroupLines( mcpToolSpecTokenMask( profile ) ), "--mcp-tools=" + std::string( profile ), false, profile };
+}
+
+// The one comment line an MCP-primary recipe prints under a row-default subset: which of the tools it leaves out the
+// batch tool still answers as sub-queries (kBatchServedVerbs), which are out of reach on that server, and the flag that
+// lists every tool. Derived from the tables, so a verb that joins or leaves batch moves this line with it.
+inline void wrapPrintCoreReachLine( std::string_view profile )
+{
+    const McpToolMask mask      = mcpToolSpecTokenMask( profile );
+    const bool        batchOn   = ( ( mask >> mcpToolIndex( "batch" ) ) & 1u ) != 0;
+    std::string       served;
+    std::string       outOfReach;
+    for( const McpVerbInfo& v : kMcpVerbTable )
+    {
+        if( ( ( mask >> mcpToolIndex( v.name ) ) & 1u ) != 0 )
+        {
+            continue;
+        }
+        const bool   viaBatch = batchOn && std::ranges::find( kBatchServedVerbs, std::string_view( v.name ) ) != std::end( kBatchServedVerbs );
+        std::string& list     = viaBatch ? served : outOfReach;
+        list += ( list.empty() ? "" : ", " ) + std::string( v.name );
+    }
+    rw::emitTo( stdout, "# tools: the `{}` profile, {} of {}; batch answers {} as sub-queries; out of reach under {}: {}; --mcp-tools=full lists every tool\n",
+                profile, std::popcount( mask ), kMcpVerbCount, served.empty() ? std::string( "none of the rest" ) : served, profile,
+                outOfReach.empty() ? std::string( "none" ) : outOfReach );
 }
 
 // Agent configuration: name, config directory path (using ~ for home), and a lambda to
@@ -937,7 +982,7 @@ inline void wrapEmitCliFirst( const AgentTarget& row, const std::string& token,
 // Emit the configuration recipe for a single agent (shared by runWrap and --all logic)
 inline void wrapEmitAgent( const std::string_view agent, const WrapListing& asked, const std::string_view executablePath ) noexcept
 {
-    const WrapListing listing = wrapListingFor( agentTarget( agent ), asked );   // a read-before-edit agent's default is the no-edit server
+    const WrapListing listing = wrapListingFor( agentTarget( agent ), asked );   // read-before-edit -> no-edit, MCP-primary -> core
 
     const std::string token = wrapCommandToken( executablePath );   // 2026-09-06: "ripwire", or this binary's absolute path when PATH has none
 
@@ -986,6 +1031,10 @@ inline void wrapEmitAgent( const std::string_view agent, const WrapListing& aske
         for( const std::string& line : listing.verbLines )
         {
             rw::emitTo( stdout, "{}\n", line.c_str() );
+        }
+        if( !listing.rowProfile.empty() )
+        {
+            wrapPrintCoreReachLine( listing.rowProfile );   // the row chose the subset, so the recipe says what it costs
         }
     }
 
