@@ -236,7 +236,9 @@ else no "(m8) py: a Python answer carried the macro rule"; fi
 
 # ── (m9) deterministic and well formed ────────────────────────────────────────────────────────────────────────────────────────
 run w "--for=add a new widget" >"$TMP/d1.xml"; run w "--for=add a new widget" >"$TMP/d2.xml"
-if cmp -s "$TMP/d1.xml" "$TMP/d2.xml"; then ok "(m9) w: the macro answer is byte-identical twice"; else no "(m9) w: the macro answer is not deterministic"; fi
+# two EMPTY files also compare equal, so the run must have produced a macro answer before the comparison means anything
+if grep -q 'rule="macro"' "$TMP/d1.xml" && cmp -s "$TMP/d1.xml" "$TMP/d2.xml"; then ok "(m9) w: the macro answer is byte-identical twice"
+else no "(m9) w: the macro answer is missing or not deterministic"; fi
 # python3 is a hard requirement of this gate, so the well-formedness arm never degrades into a PASS that checked nothing
 if python3 - "$TMP/wc.xml" <<'PYX'
 import re, sys, xml.etree.ElementTree as ET

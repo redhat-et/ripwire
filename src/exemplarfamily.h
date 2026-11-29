@@ -1076,18 +1076,10 @@ inline void scanMacroLines( std::uint32_t fileId, std::string_view txt, std::vec
     }
 }
 
-// N4: the macro rows of the raw sites — each first argument resolved to the class-kind definition it names and to every base the
-// index binds that class to. A name several definitions carry resolves to the one in the registration's OWN file (a registration
-// sits beside the class it registers), else to the single definition when only one carries the name; a name defined in several
-// other files is ambiguous and drops the site, because a guessed definition carries a guessed base and base= is half the answer.
-inline std::vector<ExemplarMacroRow> macroRowsOf( const IngestResult& ing, const Graph& g, const std::vector<MacroSite>& sites )
+// N4: every class-kind definition a macro's first argument could name, sorted by (name, id) so one name is a contiguous run.
+inline std::vector<std::pair<std::string_view, NodeId>> classDefsByName( const IngestResult& ing )
 {
-    std::vector<ExemplarMacroRow> rows;
-    if( sites.empty() )
-    {
-        return rows; // no C or C++ file in the tree carried one: the pass costs nothing beyond the lines already read
-    }
-    std::vector<std::pair<std::string_view, NodeId>> byName; // every class-kind definition, by name
+    std::vector<std::pair<std::string_view, NodeId>> byName;
     for( const Symbol& s : ing.symbols )
     {
         const bool kind = s.kind == SymKind::Class || s.kind == SymKind::Struct || s.kind == SymKind::Interface;
@@ -1098,7 +1090,13 @@ inline std::vector<ExemplarMacroRow> macroRowsOf( const IngestResult& ing, const
     }
     std::ranges::sort( byName, []( const auto& a, const auto& b )
                        { return sortutil::svLess( a.first, b.first ) || ( a.first == b.first && a.second < b.second ); } );
-    std::vector<std::pair<NodeId, NodeId>> baseOf; // (derived, base): the implementors map inverted
+    return byName;
+}
+
+// N4: the implementors map inverted — (derived, base) pairs, sorted, so one class's bases are a contiguous run.
+inline std::vector<std::pair<NodeId, NodeId>> basesByDerived( const IngestResult& ing, const Graph& g )
+{
+    std::vector<std::pair<NodeId, NodeId>> baseOf;
     for( std::size_t b = 0; b < g.implementors.size() && b < ing.symbols.size(); ++b )
     {
         for( const NodeId d : g.implementors[b] )
@@ -1107,8 +1105,25 @@ inline std::vector<ExemplarMacroRow> macroRowsOf( const IngestResult& ing, const
         }
     }
     std::ranges::sort( baseOf );
+    return baseOf;
+}
+
+// N4: the macro rows of the raw sites — each first argument resolved to the class-kind definition it names and to every base the
+// index binds that class to (classDefsByName, basesByDerived above).
+inline std::vector<ExemplarMacroRow> macroRowsOf( const IngestResult& ing, const Graph& g, const std::vector<MacroSite>& sites )
+{
+    std::vector<ExemplarMacroRow> rows;
+    if( sites.empty() )
+    {
+        return rows; // no C or C++ file in the tree carried one: the pass costs nothing beyond the lines already read
+    }
+    const std::vector<std::pair<std::string_view, NodeId>> byName = classDefsByName( ing );
+    const std::vector<std::pair<NodeId, NodeId>> baseOf = basesByDerived( ing, g );
     const auto nameOf = []( const std::pair<std::string_view, NodeId>& x ) noexcept
     { return x.first; };
+    // A name several definitions carry resolves to the one in the registration's OWN file (a registration sits beside the class it
+    // registers), else to the single definition when only one carries the name; a name defined in several other files is ambiguous
+    // and drops the site, because a guessed definition carries a guessed base and base= is half the answer.
     for( const auto& [macro, arg, fileId, line] : sites )
     {
         const auto lo = std::ranges::lower_bound( byName, std::string_view( arg ), sortutil::svLess, nameOf );
