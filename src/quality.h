@@ -11662,6 +11662,21 @@ template<class ExistedFn, class StampFn>
 inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarRowContext& cx, const std::vector<SimilarKeyRun>& runs,
                                    ExistedFn&& existedAtBaseline, StampFn&& stampLoc )
 {
+    // ── ROW 9 of the super-linear audit (2026-11-28) ──────────────────────────────────────────────────
+    // The probe below asked "has the params kind already reported this key?" with a find_if over EVERY
+    // regression row of EVERY kind collected so far, once per similar-argument key: runs x total regs, so
+    // thousands of each on a big delta. `regs` stays the ordered truth (the emitted row order IS this
+    // vector, and the probe DEREFERENCES its hit to stamp similar= onto it); this is a membership
+    // side-table over it, key -> the FIRST params row holding that key, which is exactly the row find_if's
+    // first match returned. `emplace` never overwrites, so a duplicate key keeps the first row, as before.
+    HashMap<std::uint64_t, std::uint32_t> paramsRowAt;
+    for( std::size_t i = 0; i < regs.size(); ++i )
+    {
+        if( regs[i].kind == "params" )
+        {
+            paramsRowAt.emplace( regs[i].key, static_cast<std::uint32_t>( i ) );
+        }
+    }
     for( const SimilarKeyRun& r : runs )
     {
         const auto          baseIt = cx.base.paramsBySym.find( r.key );
@@ -11672,14 +11687,14 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
             continue;
         }
         const std::string similar = std::to_string( r.run );
-        const auto        row     = std::ranges::find_if( regs, [ & ]( const Regression& have ) { return have.kind == "params" && have.key == r.key; } );
-        // row 9's instrument: rows of EVERY kind this one probe walked
-        qualityScanCounters().similarRowCmp += std::uint64_t( row == regs.end() ? regs.size() : std::size_t( row - regs.begin() ) + 1 );
-        if( row != regs.end() )
+        const auto        row     = paramsRowAt.find( r.key );
+        ++qualityScanCounters().similarRowCmp;   // row 9's instrument: existing rows compared for this one key
+        if( row != paramsRowAt.end() )
         {
-            row->facet = similar;
+            regs[ row->second ].facet = similar;
             continue;
         }
+        paramsRowAt.emplace( r.key, static_cast<std::uint32_t>( regs.size() ) );
         regs.push_back( { "params", cx.g.canonId[ r.at ], was, r.maxParams, r.key, /*isMinor=*/true, similar, isNew, isNew && cx.moved.isMoved( r.at ) } );
         stampLoc( r.at );
     }
