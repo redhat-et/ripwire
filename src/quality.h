@@ -11763,7 +11763,36 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         defectshape::Facet facet  = defectshape::Facet::FormatArity;
         const DefectSiteAt* first = nullptr;
     };
-    std::vector<Credited> credited;
+    // ── ROW 8 of the super-linear audit (2026-11-28) ──────────────────────────────────────────────────
+    // `credited` is the ORDERED TRUTH and stays a vector: the row loop below reads it in insertion order,
+    // and the probe DEREFERENCES what it finds (`seen->first = &at`, the row's earliest new site). So the
+    // hash structure is a pure membership SIDE-TABLE over it — anchor -> the indexes of that anchor's
+    // entries — never a replacement for it. Swapping the container out from under an ordered consumer is
+    // the mistake the sibling lane's row 3556 recorded; this does not.
+    // The probe was a linear find_if over a GROWING vector, so a tree with N distinct new (anchor, facet)
+    // rows paid N^2/2 compares: 4,000 new sites measured 7,998,000, and 16,000 measured 127,992,000.
+    // Exactness: the key is the anchor ITSELF (an exact 64-bit compare inside the bucket, not a hash
+    // match), and the facet is compared exactly against each candidate entry. A list holds at most one
+    // entry per facet, so it is bounded by the facet count, not by the tree.
+    std::vector<Credited>                                 credited;
+    HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 4>> creditedAt;
+    const auto creditedIndexOf = [ & ]( std::uint64_t anchor, defectshape::Facet f ) -> std::uint32_t
+    {
+        const auto at = creditedAt.find( anchor );
+        if( at == creditedAt.end() )
+        {
+            return UINT32_MAX;
+        }
+        for( const std::uint32_t idx : at->second )
+        {
+            ++qualityScanCounters().defectCreditCmp;   // row 8's instrument: one credited entry compared
+            if( credited[ idx ].facet == f )
+            {
+                return idx;
+            }
+        }
+        return UINT32_MAX;
+    };
     for( std::size_t k = 0; k < nowSites.size(); )
     {
         const DefectSiteKey key = nowSites[k].key;
@@ -11787,17 +11816,16 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
             continue;
         }
         ex->second -= std::min( ex->second, headA - baseA );
-        const defectshape::Facet f = defectFacetOf( key.site );
-        const auto seen = std::find_if( credited.begin(), credited.end(), [ & ]( const Credited& c ) { return c.anchor == key.anchor && c.facet == f; } );
-        // row 8's instrument: entries this one probe walked (to the match, or the whole growing vector)
-        qualityScanCounters().defectCreditCmp += std::uint64_t( seen == credited.end() ? credited.size() : std::size_t( seen - credited.begin() ) + 1 );
-        if( seen == credited.end() )
+        const defectshape::Facet f    = defectFacetOf( key.site );
+        const std::uint32_t      seen = creditedIndexOf( key.anchor, f );
+        if( seen == UINT32_MAX )
         {
+            creditedAt[ key.anchor ].push_back( static_cast<std::uint32_t>( credited.size() ) );
             credited.push_back( { key.anchor, f, &at } );
         }
-        else if( defectshape::facetNamesSite( f ) && at.line < seen->first->line )
+        else if( defectshape::facetNamesSite( f ) && at.line < credited[ seen ].first->line )
         {
-            seen->first = &at;   // the row names its earliest new site (p= is the site's line); key order is not line order
+            credited[ seen ].first = &at;   // the row names its earliest new site (p= is the site's line); key order is not line order
         }
     }
     for( const Credited& c : credited )
