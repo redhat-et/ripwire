@@ -6578,6 +6578,13 @@ inline constexpr std::size_t kSigFoldTextMinBytes = 40;
 // SIZE-3a: the n= a repeat of `text` names, or "" to print the text: the first earlier row that printed it, unless another earlier
 // row with that n= printed a different text (an overload, or a same-named function in another file: same_as= names its source by
 // n=, so the reader could take the wrong signature; CodeRabbit 4505000660). `printed` is every row that printed its text, in order.
+// SUPER-LINEAR AUDIT ROW 18 — MEASURED COLD, 2026-11-29 (lane/quad-serialize-finds). Both walks are linear in `printed` and the caller
+// below runs one per row, so the shape is rows^2 string compares. `printed` is the budgeted sig rows: 40 by default, 137 at the widest
+// reachable (llvm-project --for --pack-top-n=200 --token-budget=20000000 — forTopN does read --pack-top-n, but adaptiveCut and
+// relevanceFloorCut clamp it back), which is 14,478 compares, MEASURED at 1.6e6 instructions retired, 0.0079% of that verb. A hash from
+// text to its first n= would serve the find_if, but NOT the any_of: the ambiguity test keys on src->second, the n= of the FIRST earlier
+// row carrying this text, so `printed` stays the ordered truth and any index would need a second side-table from n= to "did a different
+// text print under it". Not worth either at 137 rows.
 inline std::string_view sameAsSourceOf( const std::vector<std::pair<std::string, std::string_view>>& printed, std::string_view text )
 {
     const auto src = std::ranges::find_if( printed, [ & ]( const auto& row ) { return row.first == text; } );
