@@ -437,6 +437,7 @@ for _g in \
     contextratiocheck \
     coplintcheck \
     corelegendcheck \
+    costlyreachcheck \
     countfloorcheck \
     cppbenchcheck \
     cppextqualcheck \
