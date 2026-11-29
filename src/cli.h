@@ -23,6 +23,8 @@
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "forrowsform.h" // rw::rowlines::kRowsLines / defaultRowsName — --rows= and the rows= of --version
 #include "foractlineswitch.h" // rw::actline::defaultActName — the act= of --version
+#include "forqsitesswitch.h" // rw::qsites::defaultQsitesName — the qsites= of --version
+#include "fortinyshapeswitch.h" // rw::tinyshape::defaultTinyName — the tiny= of --version
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
 #include "infra/os.h"   // rw::os::normalize_path_arg — path-valued arguments take the program's path spelling at intake
 #include "rootguard.h"  // rw::noProjectRootReason — #350 layer 1: a run with no root, from a home/system directory
@@ -152,10 +154,10 @@ struct Config
                                                            // corpus
     std::string_view cacheFile;                            // --cache=PATH: incremental index (re-parse only changed)
     std::string_view indexOut;                             // --index-out=BASE: CI generate-and-exit. Cold-parses the tree
-                                                           // TWICE — lean then rich — writing BASE.lean.ripwirecache +
-                                                           // BASE.rich.ripwirecache (both families: --for/--exemplar/--metrics
-                                                           // are RICH and would stay cold on a lean-only artifact), then exits 0
-                                                           // WITHOUT emitting a map. Sugar over --cache (force-rebuild both paths).
+                                                           // ONCE and writes the one parse blob (format 56: every verb reads
+                                                           // it) as BASE.lean.ripwirecache + BASE.rich.ripwirecache, the two
+                                                           // names a committed artifact has always used, then exits 0 WITHOUT
+                                                           // emitting a map. Sugar over --cache (force-rebuild).
     bool             noCache = false;                      // --no-cache: disable the warm-by-default per-root TMPDIR cache
     bool             noIgnore = false;                     // --no-ignore (§N6-C): crawl gitignored paths too — the pre-2026-09-03
                                                            // walk. Default OFF: a git root's own ignore rules shape the corpus and
@@ -1268,7 +1270,9 @@ inline constexpr char kHelpHead[] =
         "                               a call site, never an edge or a count= row (16 at most, file-first: shown_dc=, dc_next=).\n"
         "                               A windowed answer (has_more=\"1\") names in all_next= the ONE call that lists every caller, in columnar form\n"
         "    --callees=SYM              what SYM calls (1-hop out-edges). file:name disambiguates like --callers; each call it makes that the\n"
-        "                               resolver declined to bind is a <dc n= l= via=\"declined\"> row, never an edge or a count= row\n"
+        "                               resolver declined to bind is a <dc n= l= via=\"declined\"> row, never an edge or a count= row;\n"
+        "                               a call of an in-tree name that kept no edge and no <dc> (every def ruled out: another language, the written\n"
+        "                               qualifier) is named once on the <unres n= calls= more=> line\n"
         "    --uses=SYM                 show every place SYM is used, not just called — reads, writes, imports, extends\n"
         "                               the statically resolvable use-sites of SYM (role=call|macro|read|write|import|extends|type, file:line); external=\"1\" if SYM has no in-corpus def.\n"
         "                               file:name or a \"::\" spelling narrows defs= AND the role=\"call\" sites (kept only where the call RESOLVES to a chosen def —\n"
@@ -1637,6 +1641,12 @@ inline constexpr char kHelpHead[] =
         "                               A function whose extent failed a containment check is LEFT OUT of ccx=/score=/top= and\n"
         "                               counted: extent_suspect_syms= on its row, unranked_extent_suspect= for a file with none left\n"
         "    --clones                   token-normalized duplicate bodies\n"
+        "                               which CAN span LANGUAGES: normalization keeps keywords and punctuation verbatim\n"
+        "                               while erasing identifiers, numbers and strings, and the candidate pass filters on\n"
+        "                               symbol kind alone with no language term. 3 of 262,737 groups over five polyglot\n"
+        "                               corpora (a floor). The row prints no language -- read it from p=. A crossing only\n"
+        "                               means something where a link unit, a classpath or a declared FFI/ABI surface\n"
+        "                               already BINDS the two sides; otherwise two bodies that rhyme.\n"
         "    --biggest-first            order functions by Halstead volume, token entropy and length, largest first\n"
         "                               per-function lens, LARGEST Halstead volume/token-count/length first (a size proxy, not a\n"
         "                               readability order — see WITHDRAWN below): vol= Halstead volume V (N*log2(eta)),\n"
@@ -1935,7 +1945,7 @@ inline constexpr char kHelpHead[] =
         "                               not a moved body, not test code, ceiling= on the row) and a new one at tangle 6 or more (not moved, not test code); exit 0 means\n"
         "                               no unacked, in-scope row gated over the kinds the answer ran, not \"clean\": minor rows and the other new-symbol rows still print. Clone kinds classify by member set (new-symbol only if EVERY member is new); short-horizon-churn is preexisting\n"
         "                               by construction. LIMIT: origin is canonId (path::scope::name) identity; a function RENAMED or MOVED with its body unchanged (whitespace and its own name aside: one body that left its key, matched to one new key) keeps its identity and the move reports nothing (and a file rename git recorded keeps each symbol in it under its own name, twins and changed bodies included), while one whose body also changed reads as new and gates only as a new function does (a defect-shape format-arity row, the ceiling, or tangle 6 or more);\n"
-        "                               a function over the ccx or line bar whose body moved with a small edit (a clone-sketch match to a body that left its key) reads origin=\"moved\" and never gates.\n"
+        "                               a function over the ccx or line bar, or one tangle can rate at 6 or more, whose body moved with a small edit (a clone-sketch match to a body that left its key) reads origin=\"moved\" and never gates.\n"
         "                               error-masking = a NEW empty/pass/comment-only handler, or log-only (a broad handler whose body only logs and never names the error) or rethrow-only (the sole\n"
         "                               handler re-throws it unchanged); those two gate only where their precision was measured (Python) and are sev=\"minor\" in every other language.\n"
         "                               Empty counts Go's `if err != nil {}` on a call's err and Rust's `if let Err(..) = f() {}` / `Err(..) => {}` or `=> ()`, and gates like Python's `except: pass`;\n"
@@ -1950,7 +1960,10 @@ inline constexpr char kHelpHead[] =
         "                               vacuous-assert (Bash test scripts) and unchecked-status (a dropped pclose/rename/write/system/fflush/close/waitpid status in C/C++; Python\n"
         "                               subprocess.run without check=, subprocess.call, os.system; the row carries call=) and unhandled-arm (a C/C++ switch with no\n"
         "                               default: that leaves an in-tree enum's enumerator out, a shell case with no *) arm whose result is read, a Python if/elif\n"
-        "                               or match ending a value-returning function with no else; the row carries why=) — report-only, always sev=\"minor\".\n"
+        "                               or match ending a value-returning function with no else; the row carries why=) and zero-evidence (a Bash test script's arm\n"
+        "                               that passes when its runs exit 0 and print nothing - an absence grep, a cmp of two answers - with no twin arm on that\n"
+        "                               evidence) and count-drift (a count word whose list of names in Markdown or a C/C++ string disagrees with\n"
+        "                               itself or with the tree's string array of those names; the row carries why=) — report-only, always sev=\"minor\".\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
         "                               Test-fixture dirs + doc sections are exempt from dead-code/churn; churn needs COMMITTED thrash evidence (rewritten across recent commits AND again by this diff), never the current edit alone\n"
         // §B7.2 (CA4): the strict-sha staleness rule and — the part that matters — the fact that this verb
@@ -2009,7 +2022,7 @@ inline constexpr char kHelpHead[] =
         "                               change silently accepts the rest — how a ratchet turns into a rubber stamp. Prefer\n"
         "                               the facet: --ack-only=contract-change acks the deliberate arity changes WITHOUT the\n"
         "                               never-gating api-surface new-symbol rows; a defect-shape facet (format-arity,\n"
-        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
+        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
         "                               than falling back to acking everything. Whatever you leave unacked stays visible.\n"
         "    --scope=GLOB[,GLOB...]     (with --quality-delta/--quality-ack) file findings by OWNERSHIP when one tree has several writers\n"
         "                               (with --quality-delta/--quality-ack) OWNERSHIP partition for a working tree that has\n"
@@ -3103,9 +3116,9 @@ inline constexpr char kHelpTail[] =
         "    --cache=PATH               incremental cache at PATH (re-parse only changed files)\n"
         "    --index-out=BASE           cold-parse the tree, write the committable index artifact, and exit without a map\n"
         "                               CI generate-and-exit: cold-parse the tree and write the committable index artifact,\n"
-        "                               then exit 0 with NO map on stdout. Writes BOTH families — BASE.lean.ripwirecache (map/\n"
-        "                               nav/--pr-context) and BASE.rich.ripwirecache (--for/--exemplar/--metrics/--uses are RICH,\n"
-        "                               a lean-only artifact leaves them cold). Consume in a PR job with --cache=BASE.lean.ripwirecache\n"
+        "                               then exit 0 with NO map on stdout. Writes BASE.lean.ripwirecache and BASE.rich.ripwirecache,\n"
+        "                               ONE parse blob under both names (it serves every verb: map/nav/--pr-context and the rich\n"
+        "                               --for/--exemplar/--metrics/--uses alike). Consume in a PR job with --cache=BASE.lean.ripwirecache\n"
         "                               (or .rich.). --exclude shapes the crawl and therefore the blob content. Same-architecture\n"
         "                               speed cache: consumed on a different arch it self-heals to a full cold parse (correct, slower).\n"
         "                               NOT byte-identical run-to-run (the header stamps the blob write time); the contract is\n"
@@ -4321,6 +4334,13 @@ inline void validatePagingHonored( Config& c ) noexcept
     {
         return;
     }
+    // CL1 (batchpage.h): `--batch=F --offset=K` continues a batch paged under the output ceiling by whole <q> sub-answers (the
+    // root's next=). --batch outranks every other verb in dispatch, so the window is the batch's; --limit stays refused, since
+    // the output ceiling is the batch's page size and a sub-query that wants a page spells it on its own line (§A5a above).
+    if( !c.batchFile.empty() && c.pageLimit <= 0 )
+    {
+        return;
+    }
 
     // §B11.6: name the MODE first when one is what disabled paging — the honoring list below is otherwise
     // read as self-contradicting, and the remedy ("drop the mode flag") is not derivable from it.
@@ -5289,25 +5309,40 @@ inline bool rowPagedVerbAsked( const Config& c ) noexcept
     return c.forTask.empty() && c.expand.empty() && !lintPagedVerbAsked( c ) && ( !c.grep.empty() || c.clones );
 }
 
+// CL1 (batchpage.h): --batch pages by whole <q> sub-answers under the output ceiling, continued by --offset=K; --page-bytes=0
+// is the whole batch. --batch outranks every other verb in dispatch, so it is asked whatever else is on the command line.
+inline bool batchPagedVerbAsked( const Config& c ) noexcept
+{
+    return !c.batchFile.empty() && !c.mcp && !c.lsp && c.listen.empty();
+}
+
+// A whole-only verb's --page-bytes refusal: N > 0 is a second paging grammar beside the verb's own unit (`bytesWhy`), and
+// N == 0 beside the verb's own page size or window is two answers to one question (`sizeWhy`); nullptr when neither applies.
+[[nodiscard]] constexpr const char* wholeOnlyRefusal( std::size_t bytes, bool sizeGiven, const char* bytesWhy, const char* sizeWhy ) noexcept
+{
+    return bytes != 0 ? bytesWhy : ( sizeGiven ? sizeWhy : nullptr );
+}
+
 // PG1: wholeOnlyConflict's --grep / --clones arm — N == 0 alone, and not beside --limit=N (their own page size).
 [[nodiscard]] inline const char* rowPagedWholeConflict( const Config& c, std::size_t bytes ) noexcept
 {
-    if( bytes != 0 )
-    {
-        return c.clones ? "takes 0 only beside --clones (the whole answer): --clones pages by clone groups — follow the root's next= (--offset=K), or --limit=N"
-                        : "takes 0 only beside --grep (the whole answer): --grep pages by matches — follow the root's next= (--offset=K), or --limit=N";
-    }
-    if( c.pageLimit > 0 )
-    {
-        return c.clones ? "=0 (the whole answer) does not combine with --limit=N, --clones' own page size — pass one"
-                        : "=0 (the whole answer) does not combine with --limit=N, --grep's own page size — pass one";
-    }
-    return nullptr;
+    return c.clones ? wholeOnlyRefusal( bytes, c.pageLimit > 0,
+                                        "takes 0 only beside --clones (the whole answer): --clones pages by clone groups — follow the root's next= (--offset=K), or --limit=N",
+                                        "=0 (the whole answer) does not combine with --limit=N, --clones' own page size — pass one" )
+                    : wholeOnlyRefusal( bytes, c.pageLimit > 0,
+                                        "takes 0 only beside --grep (the whole answer): --grep pages by matches — follow the root's next= (--offset=K), or --limit=N",
+                                        "=0 (the whole answer) does not combine with --limit=N, --grep's own page size — pass one" );
 }
 
-// Why --page-bytes=N cannot shape a --lint / --expand run, or nullptr when it can (N == 0 alone, without the verb's own size).
+// Why --page-bytes=N cannot shape a --batch / --lint / --expand run, or nullptr when it can (N == 0 alone, without the verb's own size).
 [[nodiscard]] inline const char* wholeOnlyConflict( const Config& c, std::size_t bytes ) noexcept
 {
+    if( batchPagedVerbAsked( c ) )   // CL1 (batchpage.h): N == 0 alone, and not beside --offset=K, one page of the batch
+    {
+        return wholeOnlyRefusal( bytes, c.pageOffset > 0,
+                                 "takes 0 only beside --batch (the whole answer): --batch pages by whole <q> sub-answers — follow the root's next= (--offset=K)",
+                                 "=0 (the whole answer) does not combine with --offset=K, one page of the batch — pass one" );
+    }
     if( lintPagedVerbAsked( c ) )
     {
         if( bytes != 0 )         { return "takes 0 only beside --lint (the whole answer): --lint pages by findings — follow the root's next= (--offset=K), or --limit=N"; }
@@ -5350,7 +5385,8 @@ inline void validatePageBytes( Config& c ) noexcept
         c.ok = false;
         return;
     }
-    const char* why = lintPagedVerbAsked( c ) || expandPagedVerbAsked( c ) || rowPagedVerbAsked( c ) ? wholeOnlyConflict( c, bytes ) : pageBytesConflict( c );
+    const bool  ownUnit = batchPagedVerbAsked( c ) || lintPagedVerbAsked( c ) || expandPagedVerbAsked( c ) || rowPagedVerbAsked( c );
+    const char* why     = ownUnit ? wholeOnlyConflict( c, bytes ) : pageBytesConflict( c );
     if( why != nullptr )
     {
         rw::emitTo( stderr, "ripwire: --page-bytes{}{}\n", why[0] == '=' ? "" : " ", why );
@@ -6182,9 +6218,13 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // THIS environment (lines; elements under RIPWIRE_NO_ROWLINES), so an experiment records it without an answer byte.
             // act= (BR1, foractline.h) names whether a --for page carries its act line in THIS environment (off under RIPWIRE_NO_ACTLINE).
             // act= sits BEFORE rows=: test/rowlinescheck.sh (R4) reads ", rows=lines, built_from=" as one run.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel, kRipwireBuildType,
-                        kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::actline::defaultActName(), rw::rowlines::defaultRowsName(),
-                        kRipwireGitStamp );
+            // qsites= (θ11, forqsitesswitch.h) names whether page 1 of a --for answer carries the question-sites block in THIS
+            // environment: on by default, off under RIPWIRE_THETA11=0 (test/forqsitescheck.sh (V)).
+            // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
+            // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
+                        kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
+                        rw::tinyshape::defaultTinyName(), rw::actline::defaultActName(), rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }
 
