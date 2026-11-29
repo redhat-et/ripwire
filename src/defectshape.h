@@ -2058,12 +2058,13 @@ inline std::string normShWord( std::string_view w )
 // `./out.meta` stays its own name.
 inline std::string normTarget( std::string_view w )
 {
-    std::string u = normShWord( w );
-    while( u.size() > 2 && u.starts_with( "./" ) )
+    const std::string u    = normShWord( w );
+    std::size_t       skip = 0;
+    while( u.size() - skip > 2 && u.compare( skip, 2, "./" ) == 0 )
     {
-        u.erase( 0, 2 );
+        skip += 2;
     }
-    return u;
+    return u.substr( skip );
 }
 
 inline bool isStdoutRedir( const sh::Redir& r )
