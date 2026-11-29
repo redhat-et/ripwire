@@ -10547,7 +10547,12 @@ inline std::size_t healDefectSites( Snapshot& base, const IdentityAliases& al )
     // ADD, NEVER OVERWRITE, per `to` anchor: two alias sources that converge on one current anchor (a scheme alias and a
     // rename alias, CodeRabbit on #383) must not both copy their sites under it — the baseline check above only sees
     // anchors the baseline already held, not ones this loop filled. The first alias in `from` order fills; the rest skip.
-    std::vector<std::uint64_t> filledTo;
+    // ROW 10 of the super-linear audit (2026-11-28): this was a std::vector walked by std::find once per
+    // alias, so a rename wave paid aliases^2 — the audit's 20K-file rename is the bite, an ordinary PR's
+    // handful of renames is not. `filledTo` is a PURE MEMBERSHIP test here: nothing reads its order, nothing
+    // dereferences what find returned, and the fill order is `al.toCurrent`'s, which this does not touch. So
+    // unlike rows 8 and 9 the container itself can go, and a HashSet is the whole fix.
+    HashSet<std::uint64_t> filledTo;
     for( const auto& [ from, to ] : al.toCurrent )
     {
         const auto lo = rw::sortutil::lowerBound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ from, 0 } );
@@ -10560,14 +10565,12 @@ inline std::size_t healDefectSites( Snapshot& base, const IdentityAliases& al )
         {
             continue;   // nothing to copy: an alias with no recorded sites must not claim the anchor
         }
-        const auto filled = std::find( filledTo.begin(), filledTo.end(), to );
-        // row 10's instrument: already-filled targets this one alias walked
-        qualityScanCounters().healFilledCmp += std::uint64_t( filled == filledTo.end() ? filledTo.size() : std::size_t( filled - filledTo.begin() ) + 1 );
-        if( filled != filledTo.end() )
+        ++qualityScanCounters().healFilledCmp;   // row 10's instrument: already-filled targets compared for this one alias
+        if( filledTo.contains( to ) )
         {
             continue;
         }
-        filledTo.push_back( to );
+        filledTo.insert( to );
         for( auto it = lo; it != base.defectSites.end() && it->anchor == from; ++it )
         {
             addSites.push_back( { to, it->site } );
