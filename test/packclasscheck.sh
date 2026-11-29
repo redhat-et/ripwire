@@ -130,11 +130,13 @@ print('D', 'ok' if len(non.encode()) <= 0.85 * len(noff.encode()) and 'class=nam
       and rd('name_6k.xml') == non else 'bad', len(non.encode()), len(noff.encode()))
 # (E)
 neg = [('two', rd('two_on.xml')), ('long', rd('long_on.xml')), ('path', rd('path_on.xml'))]
-# the compact legend's comment names class=name (it says what a name-class row omits): the class is the printed attribute, so look outside comments
-nocom = lambda d: re.sub(r'<!--.*?-->', '', d, flags=re.S)
+# the compact legend's comment also names class=name (it says what a name-class row omits), so a bare substring is not the class:
+# the class is the ledger clause packTaskClassLedger() appends, which begins " | class=name:" (CodeRabbit #856: look for that, not for
+# a comment-stripped copy, which would let a Name answer's ledger go unseen)
+named = lambda d: ' | class=name:' in d
 print('E-premise', sum(1 for _, d in neg if d.startswith('<ctx')))
-print('E', 'ok' if all('class=name' not in nocom(d) for _, d in neg) and rd('json_on.json') == rd('json_off.json') else 'bad',
-      [n for n, d in neg if 'class=name' in nocom(d)])
+print('E', 'ok' if all(not named(d) for _, d in neg) and rd('json_on.json') == rd('json_off.json') else 'bad',
+      [n for n, d in neg if named(d)])
 # (W) every XML answer parses (a legend or ledger clause rides a comment, where "--" is not allowed)
 import xml.etree.ElementTree as ET
 xs = sorted(n for n in os.listdir(T) if n.endswith('.xml'))

@@ -30,6 +30,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 BASE="${BASE_BIN:-}"
+[ -n "$BASE" ] && [ "${BASE#/}" = "$BASE" ] && BASE="$ROOT/$BASE"   # the arms cd into fixtures: a relative base binary must be absolute first (CodeRabbit #856)
 fail=0; seen=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; seen=$(( seen + 1 )); return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; seen=$(( seen + 1 )); }
