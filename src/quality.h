@@ -3968,6 +3968,8 @@ constexpr std::uint32_t kIngestParserVerMirror    = 436;  // MUST equal ingest.c
                                                           //   from an item-position brace macro body (src/ingest_rustmacroargs.h ITEMS).
                                                           // 390 = 2026-12-15, lane lostfix-gpu-073 (placeholder above 388; rich 391): CUDA launch in a macro
                                                           //   body (#1002 G6), CUDA-marked C++ headers on tree_sitter_cuda (#1007 G2), Metal qualifier mask (#1007).
+                                                          // 396 = 2026-12-15, lane go-receiver-params-073 (placeholder; rich 397; #889's 356 ported): a Go method's
+                                                          //   params= skips its receiver list (ingest_metrics.h countParams).
                                                           // 388 = 2026-12-12, lane exportmacro (placeholder above 386; rich 389): class-head export
                                                           //   macros blanked for a re-parse (src/classheadmacro.h).
                                                           // 386 = 2026-12-10, train C: ONE bump above 384 (rich 387) for Clojure qualified / when-first binding heads
