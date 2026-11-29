@@ -36,6 +36,7 @@
 #include "argtypepick.h"         // B2.3: ArgTypeOverloadPick — a C++ call's same-arity overloads picked by the arguments' declared types; cppFullChainOf
 #include "infra/profileScope.h"  // PROFILE_SCOPE self-profiling — gated by PROFILE_ENABLED (off unless -DRIPWIRE_PROFILE=ON)
 #include "memstats.h"      // M0 MEM-STATS: RIPWIRE_STATS footprint readings at buildGraph's tables-built, resolve-done and end
+#include "verbfs_qmetrics_seam.h"   // VERB-FS QMETRICS: computeQMetrics / computeImpure may be answered from a per-index record (src/verbfs_qmetrics.h)
 
 #include <algorithm>
 #include <array>
@@ -237,6 +238,13 @@ struct Graph
     // ( caller, kStdMemberNames flat index ), sorted after the resolve loop: the callees answer's <stdm> line.
     std::size_t                                    stdMemberDeclinedCalls = 0;
     std::vector<std::pair<NodeId, std::uint16_t>>  stdMemberDeclines;
+    // CALLEE-GAP: one entry per call the resolver left with NO edge and NO decline record although its name has an in-tree
+    // definition — disposition Unresolved (every definition filtered: another language, a known-indirect call, a local or
+    // closure, a refused ES import) or QualifiedExternal (the written Rust qualifier ruled every definition out) on a path not
+    // provably outside the tree — as
+    // ( caller, ing.references index ), sorted after the resolve loop. Read by unresolvedCallsMadeBy: the callees answer's
+    // <unres> line, which names these calls so a callee the graph could not bind is not silently absent. 8 B per such call.
+    std::vector<std::pair<NodeId, std::uint32_t>>  unresolvedSites;
     // lane fcall-forward fix 1: the ing.references indices (ascending) of the FORWARDED call references (model.h
     // Reference::forwarded) whose call the resolve loop kept — bound, proven, to a function or method. Every other forwarded
     // reference stands for no call the code makes, so the use-site index skips it too (verbs_navigate.h collectUseSites).
@@ -1491,7 +1499,7 @@ inline bool cppCandidateScopeIsStd( const Symbol& sym, bool namespaceMember, Nam
 // true whenever the def's FULL enclosing-namespace chain roots at std regardless of how many levels sit
 // between (`std::ranges::contains`, `std::__1::ranges::contains`). The three IMMEDIATE-scope tests are kept
 // as a floor alongside `scopeRootsStd`, never replaced by it: they still catch a def whose enclosing-chain
-// walk cannot run (ObjC++'s stated floor below) the same way they always did. The call side is symmetric:
+// walk cannot run (an ObjC++ def, whose grammar has no namespace_definition) the same way they always did. The call side is symmetric:
 // `namesStd(r.qualifier)` is #134's original IMMEDIATE-qualifier test (`std::move`, `::std::move` and
 // `std::__1::move` arrive as "std", "std" and "__1"), widened by Reference::qualifierRootsStd, which reads
 // the call's ENTIRE written chain (ingest_names.h cppQualifiedChainRootsStd) so `std::ranges::move` — whose
@@ -1515,10 +1523,11 @@ inline bool cppCandidateScopeIsStd( const Symbol& sym, bool namespaceMember, Nam
 //     own TRAPS section): the call's written qualifier is "sr" or empty, neither of which names std at all, so
 //     it never reaches this guard — test/stdqualcheck.sh §8's alias arm and §11's `using namespace` control
 //     pin that it stays on today's ladder, unchanged, not silently refused;
-//   * ObjC++ (Lang::ObjC, .mm): tree-sitter-objc parses `std::move( x )` as an ERROR node spelling `std::` beside
-//     a bare `move( x )` call (measured), and ingest sets no qualifier for Lang::ObjC, so the reference arrives
-//     unqualified and the guard cannot see it (the Phase-5 veto still refuses table names such as move). The
-//     Lang::ObjC arm below is live the day extraction supplies a qualifier;
+//   * ObjC++ (Lang::ObjC, .mm) is CLOSED for a std-rooted chain (lane objcxx-std-qualified): tree-sitter-objc parses
+//     `std::move( x )` as an ERROR node spelling `std::` beside a bare `move( x )` call, and ingest_names.h
+//     objcxxStdQualifierBefore reads the chain back (only when its nearest `::` lies in error recovery), so the
+//     Lang::ObjC arm below is live. A NON-std ObjC++ chain (`vendor::f()`) still arrives unqualified — a floor,
+//     harmless to this guard (std-only by design), pinned by stdqualcheck §16's vendor:: controls;
 //   * Lang::C is unaffected by construction: C has no `::`, and ingest sets a call qualifier for Lang::Cpp only.
 //     CUDA (.cu/.cuh) and Metal (.metal) ARE Lang::Cpp, so they take this guard exactly as .cpp does.
 //   * LANGUAGE NEUTRALITY (checked, not fixed here): Rust's own qualified-call guard
@@ -7000,13 +7009,22 @@ inline BuiltinMethodGate buildBuiltinMethodGate( const IngestResult& ing, const 
 // Counts one call reference's disposition when its resolve-loop iteration ENDS — on every exit, each `continue`
 // included — so no exit needs a counter of its own, only the assignment naming what happened. A reference that
 // leaves naming nothing is counted Unaccounted, and the conservation line cannot balance silently.
+// CALLEE-GAP: an Unresolved exit also records its site (Graph::unresolvedSites), the same one place; the QualifiedExternal exit
+// records its own, only where the written path is not provably outside the tree (buildGraph's Rust scope guard).
 struct DispositionTally
 {
     const CallDisposition& disposition;
     CallDispositionCounts& counts;
+    std::vector<std::pair<NodeId, std::uint32_t>>& unresolvedSites;
+    NodeId                 caller;
+    std::size_t            site;
     ~DispositionTally()
     {
         ++counts[ std::size_t( disposition ) ];
+        if( disposition == CallDisposition::Unresolved && caller != kNoNode )
+        {
+            unresolvedSites.emplace_back( caller, std::uint32_t( site ) );
+        }
     }
 };
 
@@ -12630,7 +12648,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         // From here on every exit names its disposition and the tally counts it when the iteration ends,
         // whichever `continue` ends it. An exit that names nothing is counted Unaccounted (DispositionTally).
         CallDisposition        disposition = CallDisposition::Unaccounted;
-        const DispositionTally tally{ disposition, subscript ? subscriptDispositions : g.callDispositions };
+        const DispositionTally tally{ disposition, subscript ? subscriptDispositions : g.callDispositions, g.unresolvedSites, r.fromSymbol, siteIndex };
         if( r.fromSymbol == kNoNode )
         {
             disposition = CallDisposition::FileScope;   // no caller node for an edge; the use-site index still lists the site
@@ -13782,6 +13800,13 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         if( !keepRustQualifiedCandidates( ing, chaCones, r, alreadyPinned, cand ) && bindingTier.empty() )
         {
             disposition = CallDisposition::QualifiedExternal;                   // qualified-external → no edge
+            // CALLEE-GAP: a path the layout cannot place outside the tree (an in-tree module or package whose `pub use` re-export
+            // the guard does not read: zed's `language_model::read_credentials`) is an in-tree call with no edge — the callees
+            // answer's <unres> line names it. `HashSet::new()` through `use std::…`, `env_logger::try_init()` stay unrecorded.
+            if( !recvEv.types.rustPathProvablyOutside( r.fileId, r.startByte, std::string( rustWrittenQualifierOf( r ) ) + "::" + r.calleeName ) )
+            {
+                g.unresolvedSites.emplace_back( r.fromSymbol, std::uint32_t( siteIndex ) );
+            }
             continue;
         }
 
@@ -14613,6 +14638,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                     narrower.identity.levelsQueued );
     }
     std::sort( g.stdMemberDeclines.begin(), g.stdMemberDeclines.end() );   // grouped by caller: stdMemberCallsMadeBy's equal_range
+    std::sort( g.unresolvedSites.begin(), g.unresolvedSites.end() );       // grouped by caller, then site: unresolvedCallsMadeBy's equal_range
     // A reference that left the loop naming no disposition is a resolver bug behind a correct-looking map: the
     // edges are right and the census's conservation line is not. Every plain build says so, census or not.
     if( g.callDispositions[ std::size_t( CallDisposition::Unaccounted ) ] > 0 )
@@ -18234,18 +18260,25 @@ inline bool isImpureName( const std::string& n ) noexcept
 // newly become impure, so push them and stop when the worklist drains — same result (every symbol
 // reachable backward from an impure seed ends up impure), touching only the edges that matter instead
 // of an O(S) sweep per round.
-inline std::vector<char> computeImpure( const IngestResult& ing, const Graph& g )
+// The seed half: a reference whose enclosing symbol is impure at the source (a CALL of a side-effecting intrinsic; ABS-3: a
+// var read named "free" is not one). computeImpureComputed collects these in reference order; VERB-FS QMETRICS
+// (src/verbfs_qmetrics.h) collects the same sequence in fixed blocks, and it is also what that record's key covers.
+inline bool isImpureSeed( const Reference& r, std::size_t symbolCount ) noexcept
 {
-    PROFILE_SCOPE_DESCRIBE( "computeImpure: purity fixpoint (worklist over in-edge CSR)" );
-    const std::size_t S = ing.symbols.size();
-    std::vector<char> impure( S, 0 );
+    return r.role == RefRole::Call && r.fromSymbol != kNoNode && r.fromSymbol < symbolCount && isImpureName( r.calleeName );
+}
+
+// The propagation half: every seed site's symbol marked, then impurity pushed callee -> caller over the in-edge CSR.
+// `seedSites` is in reference order and repeats a symbol once per seed site; the first site of each symbol enqueues it.
+inline std::vector<char> propagateImpure( std::size_t symbolCount, const Graph& g, std::span<const NodeId> seedSites )
+{
+    const std::size_t   S = symbolCount;
+    std::vector<char>   impure( S, 0 );
     std::vector<NodeId> worklist;                                       // seed: direct side-effecting calls
-    for( const Reference& r : ing.references )
+    for( const NodeId from : seedSites )
     {
-        if( r.role == RefRole::Call && r.fromSymbol != kNoNode && r.fromSymbol < S && isImpureName( r.calleeName ) )
-        { // ABS-3: only CALL sites seed impurity (not a var read named "free")
-            if( !impure[ r.fromSymbol ] ) { impure[ r.fromSymbol ] = 1; worklist.push_back( r.fromSymbol ); }
-        }
+        EXPECTS( from < S, "a seed site names a symbol of this index (isImpureSeed)" );
+        if( !impure[ from ] ) { impure[ from ] = 1; worklist.push_back( from ); }
     }
 
     const auto* inRo = g.inEdges.rowOffsets();
@@ -18268,6 +18301,29 @@ inline std::vector<char> computeImpure( const IngestResult& ing, const Graph& g 
     return impure;
 }
 
+// The whole fixpoint, as it always ran: the seed sites in reference order, then the propagation.
+inline std::vector<char> computeImpureComputed( const IngestResult& ing, const Graph& g )
+{
+    PROFILE_SCOPE_DESCRIBE( "computeImpure: purity fixpoint (worklist over in-edge CSR)" );
+    const std::size_t   S = ing.symbols.size();
+    std::vector<NodeId> seedSites;
+    for( const Reference& r : ing.references )
+    {
+        if( isImpureSeed( r, S ) )
+        {
+            seedSites.push_back( r.fromSymbol );
+        }
+    }
+    return propagateImpure( S, g, seedSites );
+}
+
+// VERB-FS QMETRICS: on the primary index of a cached single-root run the mask is answered from a per-index record whose key
+// digests every input above (src/verbfs_qmetrics.h); everywhere else, and on any miss, it is computed as it always was.
+inline std::vector<char> computeImpure( const IngestResult& ing, const Graph& g )
+{
+    return verbfs::servedOrComputed( verbfs::derivedSeams().impure, &computeImpureComputed, ing, g );
+}
+
 // ── Q-compute: evidence-validated per-symbol metrics, surfaced on --metrics ONLY (descriptive facts,
 //    never gates — the steering thesis). All are DETERMINISTIC pure functions of the ingested tree + graph:
 //    every input (out-edge CSR, composeEdges, references, files) is already in a fixed order, and the one
@@ -18281,6 +18337,10 @@ inline std::vector<char> computeImpure( const IngestResult& ing, const Graph& g 
 //   tested[i] — Q2: 1 iff symbol i is transitively reachable from ANY test-path symbol over the resolved
 //               out-edge call graph. This is the same coverage set --exercises and --seams use. Dynamic
 //               dispatch, unbound callbacks and subprocess-driven shell tests remain outside the graph.
+//   asserted[i] — 1 iff tested[i] AND at least one test that reaches i ASSERTS: its own body, or a test-scoped
+//               helper it calls, makes a call from its language's assertion vocabulary (langfacts.h assertionCalls).
+//               Reached is not checked (arXiv 2610.33708); 0 = none found, never none exists. No emitter reads
+//               it yet: the map/--metrics/--for rows are serialize.h's and verbs_for.h's (lane asserted-signal).
 //   lcom4[i]  — Q4 class cohesion (LCOM4 = # connected components of the method graph, edge = two methods
 //               CALL each other OR SHARE a field). Emitted ONLY for Class/Struct/Interface WITH ≥1 method
 //               (kLcom4NA = "not applicable" for free functions / method-less types — we NEVER fabricate 1).
@@ -18292,6 +18352,7 @@ struct QMetrics
 {
     std::vector<std::uint32_t> cbo;          // distinct in-repo dependency targets per symbol
     std::vector<std::uint8_t>  tested;       // 1 = transitively reachable from a test-path symbol, else 0
+    std::vector<std::uint8_t>  asserted;     // 1 = tested AND an ASSERTING test reaches it (testSymbolForwardReach), else 0
     std::vector<std::uint32_t> lcom4;        // # connected components (class-kinds w/ methods); kLcom4NA otherwise
     std::vector<std::uint32_t> callerCount;  // |direct callers| (in-edge CSR) — the symbol-level half of change-amplification
 };
@@ -18300,6 +18361,12 @@ inline constexpr std::uint32_t kLcom4NA = 0xFFFFFFFFu;   // LCOM4 not applicable
 // Defined with the other reachability helpers below. QMetrics uses the same traversal as --exercises and
 // --seams so every surface answers the same question about whether an indexed test reaches a symbol.
 inline std::vector<char> forwardReach( const Graph& g, const std::vector<NodeId>& seeds );
+
+// ASSERTED (lane asserted-signal): the mask's VALUE carries a second fact. 0 = no indexed test reaches the node; 1 = one does, and
+// none of the tests that reach it asserts anything (none found); 2 = at least one reaching test asserts (assertingTestSymbols
+// below). Every reader that asks only "is it reached" tests the mask for non-zero, so it reads exactly what it read before.
+inline constexpr char kReachedByTest      = 1;
+inline constexpr char kReachedByAssertion = 2;
 
 // A6 (tested/untested partition): the isTestSymbol-seeded forwardReach computeQMetrics' tested[] column
 // runs, factored out so a caller that wants ONLY this lens (--safe-delete, --impact, --callers) is not
@@ -18316,6 +18383,12 @@ inline std::vector<char> testSymbolForwardReach( const IngestResult& ing, const 
 inline bool isTestedByReach( const IngestResult& ing, const std::vector<char>& testReach, NodeId n ) noexcept
 {
     return n < testReach.size() && testReach[n] != 0 && !isTestSymbol( ing, n );
+}
+
+// asserted=1's predicate: tested, and an asserting test is among the tests that reach it (the mask's value 2, above).
+inline bool isAssertedByReach( const IngestResult& ing, const std::vector<char>& testReach, NodeId n ) noexcept
+{
+    return isTestedByReach( ing, testReach, n ) && testReach[n] == kReachedByAssertion;
 }
 
 // IMPACT-TEST-TIER: the transitive radius in THREE tiers, not two. isTestedByReach never counts a test symbol (a test is a
@@ -18351,14 +18424,14 @@ inline RadiusTiers radiusTiers( const IngestResult& ing, const std::vector<char>
 
 // The per-row half of the same three tiers on an --impact XML row (CLI and MCP twin): tested="1" on a covered production row,
 // test="1" on a test definition (radius_tests= counts them), nothing on an untested production row. The two never co-occur:
-// isTestedByReach excludes a test symbol.
+// isTestedByReach excludes a test symbol. asserted="1" rides only beside tested="1" (isAssertedByReach).
 inline const char* radiusTierRowAttrXml( const IngestResult& ing, const std::vector<char>& testReach, NodeId n ) noexcept
 {
     if( isTestSymbol( ing, n ) )
     {
         return " test=\"1\"";
     }
-    return isTestedByReach( ing, testReach, n ) ? " tested=\"1\"" : "";
+    return isAssertedByReach( ing, testReach, n ) ? " tested=\"1\" asserted=\"1\"" : isTestedByReach( ing, testReach, n ) ? " tested=\"1\"" : "";
 }
 
 // cut-fix C (2026-09-23): the RELEVANCE WEIGHT the navigation lists rank by before a cap (filter.h rankBeforeCap) — a
@@ -18411,16 +18484,25 @@ struct UnionFind
     }
 };
 
-inline QMetrics computeQMetrics( const IngestResult& ing, const Graph& g )
+// QMetrics' four columns, each sized to the index. The two halves below fill them: the DIRECT columns (callerCount, cbo) are
+// CSR row lengths and one pass over composeEdges; the DERIVED ones (tested, lcom4) are the whole-index work — a forward
+// reach from every test symbol and a union-find per class — which VERB-FS QMETRICS keeps per index (src/verbfs_qmetrics.h).
+inline QMetrics sizedQMetrics( std::size_t symbolCount )
 {
-    PROFILE_SCOPE_DESCRIBE( "computeQMetrics: cbo/tested/lcom4/callers" );
-    const std::size_t S = ing.symbols.size();
     QMetrics q;
-    q.cbo.assign( S, 0u );
-    q.tested.assign( S, 0u );
-    q.lcom4.assign( S, kLcom4NA );
-    q.callerCount.assign( S, 0u );
+    q.cbo.assign( symbolCount, 0u );
+    q.tested.assign( symbolCount, 0u );
+    q.asserted.assign( symbolCount, 0u );
+    q.lcom4.assign( symbolCount, kLcom4NA );
+    q.callerCount.assign( symbolCount, 0u );
+    return q;
+}
 
+// The direct columns: callerCount (the amp half) and cbo.
+inline void fillQMetricsDirect( const IngestResult& ing, const Graph& g, QMetrics& q )
+{
+    const std::size_t S = ing.symbols.size();
+    EXPECTS( q.cbo.size() == S && q.callerCount.size() == S, "q was sized for this index (sizedQMetrics)" );
     // ── caller count (amp half) + CBO callee half: both are direct reads of the CSRs (deduped by construction).
     const auto* inRo = g.inEdges.rowOffsets();
     for( std::size_t i = 0; i < S; ++i )
@@ -18454,7 +18536,13 @@ inline QMetrics computeQMetrics( const IngestResult& ing, const Graph& g )
             ++q.cbo[owner];
         }
     }
+}
 
+// The derived columns tested= and asserted= (one reach: testSymbolForwardReach's mask value carries both).
+inline void fillQMetricsTested( const IngestResult& ing, const Graph& g, QMetrics& q )
+{
+    const std::size_t S = ing.symbols.size();
+    EXPECTS( q.tested.size() == S && q.asserted.size() == S, "q was sized for this index (sizedQMetrics)" );
     // ── tested=: the same transitive test-seed reach used by --exercises and --seams. A direct-reference
     //    pass silently marked outer() but not outer()->leaf(), contradicting those verbs and the documented
     //    "a test reaches it" contract. Test symbols are seeds, not production coverage rows themselves.
@@ -18469,12 +18557,16 @@ inline QMetrics computeQMetrics( const IngestResult& ing, const Graph& g )
     const std::vector<char> testReach = testSymbolForwardReach( ing, g );
     for( NodeId i = 0; i < NodeId( S ); ++i )
     {
-        if( isTestedByReach( ing, testReach, i ) )
-        {
-            q.tested[i] = 1u;
-        }
+        q.tested[i]   = isTestedByReach( ing, testReach, i ) ? 1u : 0u;
+        q.asserted[i] = isAssertedByReach( ing, testReach, i ) ? 1u : 0u;   // lane asserted-signal: only ever beside tested
     }
+}
 
+// The derived column lcom4=.
+inline void fillQMetricsLcom4( const IngestResult& ing, const Graph& g, QMetrics& q )
+{
+    const std::size_t S = ing.symbols.size();
+    EXPECTS( q.lcom4.size() == S, "q was sized for this index (sizedQMetrics)" );
     // ── LCOM4: per class-kind symbol, components of its method graph. Group methods by their enclosing class
     //    (method's scope == class name AND same file — scope is the class name, matched to a class symbol in
     //    the same file to avoid cross-file same-name collisions). Then union methods that call each other or
@@ -18617,7 +18709,25 @@ inline QMetrics computeQMetrics( const IngestResult& ing, const Graph& g )
             q.lcom4[ cid ] = comps;
         }
     }
+}
+
+// The whole computation, as it always ran.
+inline QMetrics computeQMetricsComputed( const IngestResult& ing, const Graph& g )
+{
+    PROFILE_SCOPE_DESCRIBE( "computeQMetrics: cbo/tested/lcom4/callers" );
+    QMetrics q = sizedQMetrics( ing.symbols.size() );
+    fillQMetricsDirect( ing, g, q );
+    fillQMetricsTested( ing, g, q );
+    fillQMetricsLcom4( ing, g, q );
     return q;
+}
+
+// VERB-FS QMETRICS: on the primary index of a cached single-root run the derived columns are answered from a per-index
+// record whose key digests every input fillQMetricsTested and fillQMetricsLcom4 read (src/verbfs_qmetrics.h), and the direct
+// columns are filled as here; everywhere else, and on any miss, the whole computation runs as it always did.
+inline QMetrics computeQMetrics( const IngestResult& ing, const Graph& g )
+{
+    return verbfs::servedOrComputed( verbfs::derivedSeams().qmetrics, &computeQMetricsComputed, ing, g );
 }
 
 // resolve #include/import targets to repo file ids → the DIRECT (1-hop) file→file dependency graph
@@ -20072,16 +20182,18 @@ inline std::string depthRunAttrXml( std::span<const NodeId> show, const std::vec
 // symbols transitively reachable FROM `seeds` via OUT-edges (everything the seeds call, transitively) — the
 // forward dual of transitiveCallers. Returns a per-node mask (seeds included). Used by --seams as testReach:
 // a cross-module edge u→v is exercised by a test iff testReach[u] (a test transitively reaches the caller).
-inline std::vector<char> forwardReach( const Graph& g, const std::vector<NodeId>& seeds )
+// The traversal forwardReach and testSymbolForwardReach share: every node reachable from `seeds` over OUT-edges that `seen` does
+// not already hold is set to `mark`. A node already held is not re-entered: after every call `seen` is closed under out-edges, so its
+// whole forward closure is held too. That is what lets testSymbolForwardReach mark the asserting tests' reach first and the rest after.
+inline void forwardReachMark( const Graph& g, std::span<const NodeId> seeds, std::vector<char>& seen, char mark )
 {
-    const std::size_t   N = g.wOutDeg.size();
-    std::vector<char>   seen( N, 0 );
+    const std::size_t   N = seen.size();
     std::vector<NodeId> q;
     for( NodeId s : seeds )
     {
         if( s < N && !seen[s] )
         {
-            seen[s] = 1;
+            seen[s] = mark;
             q.push_back( s );
         }
     }
@@ -20089,16 +20201,21 @@ inline std::vector<char> forwardReach( const Graph& g, const std::vector<NodeId>
     {
         const NodeId u = q[ head ];
         for( std::uint32_t k = g.outOff[u]; k < g.outOff[u + 1]; ++k )
-        { const NodeId v = g.outTargets[k]; if( v < N && !seen[v] ) { seen[v] = 1; q.push_back( v ); } }
+        { const NodeId v = g.outTargets[k]; if( v < N && !seen[v] ) { seen[v] = mark; q.push_back( v ); } }
     }
+}
+
+inline std::vector<char> forwardReach( const Graph& g, const std::vector<NodeId>& seeds )
+{
+    std::vector<char> seen( g.wOutDeg.size(), 0 );
+    forwardReachMark( g, seeds, seen, 1 );
     return seen;
 }
 
-// The "collect every symbol a predicate marks a seed, then forwardReach from them" shape, shared by
-// testSymbolForwardReach below (isTestSymbol) and situ.h's testSeedForwardReach (isTestPath) — two
-// DIFFERENT predicates over the SAME traversal shape (the L8 comment on computeQMetrics's tested[] loop
-// explains why the predicates must stay different), so the loop that collects seeds and calls forwardReach
-// belongs in ONE place rather than two near-identical copies (--quality-delta's duplication kind).
+// The "collect every symbol a predicate marks a seed, then forwardReach from them" shape, read by situ.h's
+// testSeedForwardReach (isTestPath). testSymbolForwardReach below (isTestSymbol) collected its seeds here too
+// until lane asserted-signal split them into asserting and other tests; the two predicates must still stay
+// different (the L8 comment on computeQMetrics's tested[] loop explains why).
 template<class Pred>
 inline std::vector<char> seedForwardReachIf( const IngestResult& ing, const Graph& g, Pred&& isSeed )
 {
@@ -20114,10 +20231,103 @@ inline std::vector<char> seedForwardReachIf( const IngestResult& ing, const Grap
     return forwardReach( g, seeds );
 }
 
-// See the forward declaration above for why this is factored out of computeQMetrics.
+// ASSERTED: the receiver an assertion vocabulary row names (langfacts.h AssertionCall::receiver), as the call site wrote it: the
+// member chain's root (Go `assert.Equal`, JS `assert.strictEqual`), else the receiver variable, else the language's own instance
+// receiver for a call on it (Python `self.fail`), else the explicit qualifier (C# `Assert.Equal`, Java `Assert.assertTrue`).
+inline std::string_view assertionReceiverOf( const Reference& r ) noexcept
+{
+    if( !r.memberRoot.empty() )
+    {
+        return r.memberRoot.str();
+    }
+    if( !r.recvVar.empty() )
+    {
+        return r.recvVar.str();
+    }
+    return r.recv == RecvKind::ThisObj ? langFacts( r.lang ).instanceReceiver : std::string_view( r.qualifier.str() );
+}
+
+// ASSERTED: which test symbols ASSERT. Scope (stated, test/assertedcheck.sh): a test asserts when its OWN body makes a call (or a
+// macro site, Rust `assert_eq!`) from its language's assertion vocabulary, or when it calls, over test symbols only and
+// transitively, a test-scoped helper whose own body does. An assertion in production code on the path never counts: the check
+// must be the test's. Name-based, like every call edge: a framework call the extractor records under another name, or a helper
+// outside the test partition, is a miss, so a 0 reads "none found". One pass over the references, one over the in-edges.
+// NEVER A FILE SCOPE (isAssertionUnit): an anonymous test callback (Jest/Vitest/Mocha `test( …, () => … )`, RSpec `it`, busted
+// `it`, clojure.test `deftest`) has no symbol of its own, so its calls belong to the file's module scope, which then stands in for
+// EVERY example in the file. Counting its assertions would mark a row an asserting sibling example reaches but the reaching one
+// never checks: an over-claim. So a module scope never asserts, here or through a helper; its rows stay tested=1 without asserted
+// (none found), the floor the readings name. A NAMED test function in those languages still counts.
+inline bool isAssertionUnit( const IngestResult& ing, const std::vector<char>& isTest, NodeId n ) noexcept
+{
+    return n < isTest.size() && isTest[n] && ing.symbols[n].kind != SymKind::ModuleScope;
+}
+
+// A call (or macro) site from its language's assertion vocabulary (langfacts.h assertionCalls); an IX-1 slot record never is one.
+inline bool isAssertionSite( const Reference& r ) noexcept
+{
+    return ( r.role == RefRole::Call || r.role == RefRole::Macro ) && !isSlotJoinRecord( r )
+        && langFacts( r.lang ).isAssertionCall( r.calleeName.str(), assertionReceiverOf( r ) );
+}
+
+inline std::vector<char> assertingTestSymbols( const IngestResult& ing, const Graph& g, const std::vector<char>& isTest )
+{
+    const std::size_t   S = isTest.size();
+    std::vector<char>   asserts( S, 0 );
+    std::vector<NodeId> q;
+    for( const Reference& r : ing.references )
+    {
+        const NodeId from = r.fromSymbol;
+        if( isAssertionUnit( ing, isTest, from ) && !asserts[from] && isAssertionSite( r ) )
+        {
+            asserts[from] = 1;
+            q.push_back( from );
+        }
+    }
+    const std::uint32_t* inRo = g.inEdges.rowOffsets();
+    const auto*          inCi = g.inEdges.colIndices();
+    if( inRo == nullptr || g.inEdges.rows() < S )
+    {
+        return asserts;   // no in-edge CSR: the own-body reading alone (a floor of the helper scope)
+    }
+    for( std::size_t head = 0; head < q.size(); ++head )   // the helper half: a test that calls an asserting test symbol asserts
+    {
+        const NodeId v = q[ head ];
+        for( std::uint32_t k = inRo[v]; k < inRo[v + 1]; ++k )
+        {
+            const NodeId u = NodeId( inCi[k] );
+            if( isAssertionUnit( ing, isTest, u ) && !asserts[u] )
+            {
+                asserts[u] = 1;
+                q.push_back( u );
+            }
+        }
+    }
+    return asserts;
+}
+
+// See the forward declaration above for why this is factored out of computeQMetrics. The asserting tests' reach is marked first
+// (kReachedByAssertion), then every other test's reach fills what is left (kReachedByTest): one traversal's worth of edges.
 inline std::vector<char> testSymbolForwardReach( const IngestResult& ing, const Graph& g )
 {
-    return seedForwardReachIf( ing, g, [ & ]( NodeId i ) { return isTestSymbol( ing, i ); } );
+    const std::size_t S = ing.symbols.size();
+    std::vector<char> isTest( S, 0 );
+    for( NodeId i = 0; i < NodeId( S ); ++i )
+    {
+        isTest[i] = isTestSymbol( ing, i ) ? 1 : 0;
+    }
+    const std::vector<char> asserts = assertingTestSymbols( ing, g, isTest );
+    std::vector<NodeId>     asserting, rest;
+    for( NodeId i = 0; i < NodeId( S ); ++i )
+    {
+        if( isTest[i] )
+        {
+            ( asserts[i] ? asserting : rest ).push_back( i );
+        }
+    }
+    std::vector<char> reach( g.wOutDeg.size(), 0 );
+    forwardReachMark( g, asserting, reach, kReachedByAssertion );
+    forwardReachMark( g, rest, reach, kReachedByTest );
+    return reach;
 }
 
 // ---- minimal connecting subgraph (--connect=A,B,C): metric-closure 2-approx Steiner ------------------------
@@ -21525,6 +21735,60 @@ inline StdMemberCallsMade stdMemberCallsMadeBy( const Graph& g, std::span<const 
     }
     ENSURES( out.names.empty() == ( out.calls == 0 ), "a named call and a listed name come together" );
     DASSERT( out.calls <= declinedCallsMadeBy( g, sources ), "every listed call is one of the declines the sources made" );
+    return out;
+}
+
+// CALLEE-GAP: the callees answer's <unres> line — the calls `sources` made that kept NO edge and NO decline record although
+// the called name has an in-tree definition (Graph::unresolvedSites). Distinct CALLED names in the order the body first
+// makes them (file, then line, then source order), at most kUnresolvedNamesCap, more = the distinct names past it, calls =
+// every such call. The one gap --callees otherwise left silent: graph_unresolved= counted it for the whole corpus, no row
+// named it here (BRIEF-SHAPE-AUDIT 11-25; cpython's PyErr_Occurred, zed's re-exported language_model::read_credentials).
+inline constexpr std::size_t kUnresolvedNamesCap = 8;
+struct UnresolvedCallsMade
+{
+    std::vector<std::string_view> names;   // shown, first-call order
+    std::size_t                   more  = 0;
+    std::size_t                   calls = 0;
+};
+inline UnresolvedCallsMade unresolvedCallsMadeBy( const IngestResult& ing, const Graph& g, std::span<const NodeId> sources )
+{
+    UnresolvedCallsMade out;
+    if( g.unresolvedSites.empty() )
+    {
+        return out;
+    }
+    EXPECTS( std::is_sorted( g.unresolvedSites.begin(), g.unresolvedSites.end() ), "buildGraph sorts the sites after its resolve loop" );
+    std::vector<std::uint32_t> refs;
+    for( const NodeId s : sources )
+    {
+        const auto lo = std::lower_bound( g.unresolvedSites.begin(), g.unresolvedSites.end(), std::pair<NodeId, std::uint32_t>( s, 0 ) );
+        for( auto it = lo; it != g.unresolvedSites.end() && it->first == s; ++it )
+        {
+            ASSUME( it->second < ing.references.size(), "the resolve loop records an ing.references index" );
+            refs.push_back( it->second );
+        }
+    }
+    out.calls = refs.size();
+    std::sort( refs.begin(), refs.end(), [ & ]( std::uint32_t a, std::uint32_t b )
+    {
+        const Reference& ra = ing.references[ a ];
+        const Reference& rb = ing.references[ b ];
+        if( ra.fileId != rb.fileId ) { return ra.fileId < rb.fileId; }
+        return ra.line != rb.line ? ra.line < rb.line : a < b;
+    } );
+    std::vector<std::string_view> seen;
+    for( const std::uint32_t ref : refs )
+    {
+        const std::string_view name = ing.references[ ref ].calleeName;
+        if( std::find( seen.begin(), seen.end(), name ) == seen.end() )
+        {
+            seen.push_back( name );
+        }
+    }
+    const std::size_t shown = std::min( seen.size(), kUnresolvedNamesCap );
+    out.names.assign( seen.begin(), seen.begin() + std::ptrdiff_t( shown ) );
+    out.more = seen.size() - shown;
+    ENSURES( out.names.empty() == ( out.calls == 0 ), "a recorded call and a listed name come together" );
     return out;
 }
 
