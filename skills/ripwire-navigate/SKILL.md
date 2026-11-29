@@ -38,6 +38,8 @@ question; if it is not the one you meant, re-ask with that name alone in backtic
 
 Run the one verb that fits, then stop; read source only for the rows that matter. `counts_floor="1"` = a floor, not a
 total. `amb="K"` = K calls resolved by name to several definitions — read the source when the target matters.
+On a `--for` callers block, `set="exact"` = every caller in the indexed tree: stop there; `set="floor" why=` = at least
+these, `why=` the unproven kinds (`--answer-grade=off` drops the grade).
 Name-based edges miss dynamic dispatch, callbacks and macros: a high-rank symbol with no edges can be a dispatch hub.
 
 ## Reference files
