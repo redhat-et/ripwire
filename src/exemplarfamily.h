@@ -1111,13 +1111,24 @@ inline bool macroRefCandidate( const IngestResult& ing, const Reference& r ) noe
                                 { return ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_'; } );
 }
 
+// N4-INDEX: the candidate bytes `macroAt` records for ONE file — a contiguous run of the sorted (fileId, byte) pairs.
+inline std::span<const std::pair<std::uint32_t, std::uint32_t>> macroSitesOfFile( const std::vector<std::pair<std::uint32_t, std::uint32_t>>& macroAt,
+                                                                                 std::uint32_t fileId )
+{
+    const auto lo = std::ranges::lower_bound( macroAt, std::pair( fileId, std::uint32_t( 0 ) ) );
+    const auto hi = std::ranges::upper_bound( macroAt, std::pair( fileId, UINT32_MAX ) );
+    return { lo, hi };
+}
+
 // N4-INDEX: the sites `offsets` names in one file, parsed from the file's own bytes. The byte at each offset must START a line
 // (an indented call is a statement inside a body, not a file-scope registration), and the line from there on is handed to
 // macroSiteOf unchanged — the first-argument parse is the same bytes it always was, only the lines reaching it are fewer.
-inline void scanMacroSitesIn( std::uint32_t fileId, std::string_view txt, std::span<const std::uint32_t> offsets, std::vector<MacroSite>& sites )
+inline void scanMacroSitesIn( std::uint32_t fileId, std::string_view txt, std::span<const std::pair<std::uint32_t, std::uint32_t>> offsets,
+                              std::vector<MacroSite>& sites )
 {
-    for( const std::uint32_t at : offsets )
+    for( const auto& [siteFile, at] : offsets )
     {
+        DASSERT( siteFile == fileId, "macroSitesOfFile returns the run of ONE file, so every offset here is a byte of txt" );
         if( at >= txt.size() || ( at > 0 && txt[at - 1] != '\n' ) )
         {
             continue;
@@ -1144,8 +1155,7 @@ inline std::vector<std::pair<std::uint32_t, std::uint32_t>> macroRefSites( const
             at.emplace_back( r.fileId, r.startByte );
         }
     }
-    std::ranges::sort( at );
-    at.erase( std::ranges::unique( at ).begin(), at.end() ); // one parse per byte, however many references name it
+    sortutil::sortUnique( at ); // one parse per byte, however many references name it
     return at;
 }
 
@@ -1276,17 +1286,9 @@ inline ExemplarScan scanExemplarFiles( const IngestResult& ing, std::span<const 
         }
         // N4-INDEX: only a file the index named a candidate site in is read, and only those lines are parsed. The C/C++ and
         // test-path tests live in macroRefCandidate, so a file with no candidate reference costs one binary search.
-        const auto lo = std::ranges::lower_bound( macroAt, std::pair( f, std::uint32_t( 0 ) ) );
-        const auto hi = std::ranges::upper_bound( macroAt, std::pair( f, UINT32_MAX ) );
-        if( lo != hi )
+        if( const auto sites = macroSitesOfFile( macroAt, f ); !sites.empty() )
         {
-            std::vector<std::uint32_t> offsets;
-            offsets.reserve( std::size_t( hi - lo ) );
-            for( auto it = lo; it != hi; ++it )
-            {
-                offsets.push_back( it->second );
-            }
-            scanMacroSitesIn( f, fc.text( f ), offsets, out.macroSites );
+            scanMacroSitesIn( f, fc.text( f ), sites, out.macroSites );
         }
         i = end;
     }
