@@ -31,6 +31,7 @@
 
 #include "clones.h"
 #include "infra/tablelookup.h"
+#include "langfacts.h"
 #include "docparse.h"
 #include "forfold.h"
 #include "forliteral.h"
@@ -158,7 +159,14 @@ inline MacroDefinedNames macroDefinedItemNames( const std::string& src, std::siz
     return out;
 }
 
-// Is this shown symbol a Rust `macro_rules!` definition — the one kind of row defines= rides?
+// Is this shown symbol a `macro_rules!`-style definition — the one kind of row defines= rides?
+//
+// The test is LangFacts::bangMacros rather than a direct per-language comparison, and it is the right one on the merits
+// rather than only to clear langidentitycheck's shared-file ratchet: bangMacros names the languages whose macro is
+// spelled `name!(..)`, and whose definition therefore owns a TRANSCRIBER token tree, as against a C-family `#define`
+// whose body is a replacement list with no items to find. callhierarchy.h asks the same question the other way round for
+// the same reason. Rust is the only language that sets it today, and kItemKeywords above spells Rust's item keywords, so
+// a second bangMacros language needs that table extended before its rows can carry defines=.
 inline bool macroDefinesRow( const IngestResult& ing, NodeId id ) noexcept
 {
     if( id >= ing.symbols.size() )
@@ -166,7 +174,7 @@ inline bool macroDefinesRow( const IngestResult& ing, NodeId id ) noexcept
         return false;
     }
     const Symbol& s = ing.symbols[id];
-    return s.kind == SymKind::Macro && s.lang == Lang::Rust && s.endByte > s.sigStartByte;
+    return s.kind == SymKind::Macro && langFacts( s.lang ).bangMacros && s.endByte > s.sigStartByte;
 }
 
 // THE SPLICE: ` defines="…"[ defines_more="N"]` on each shown Rust macro row the header comment admits, over the shared
