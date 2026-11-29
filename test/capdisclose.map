@@ -24,6 +24,15 @@ kAliasHopSigBytes	sink:cut,truncateUtf8WithEllipsis
 kCMakeMaxCallLines	pending:#565 a read bound on one CMake call: past 16 lines the call still names its target (its first argument), but an IMPORTED / ALIAS keyword there is unseen and the row prints; stated in docs/LIMITS.md, no attribute says it fired
 kCallPathSeeds	none:K4 keep-guard seed window: which seeds the guard tries, no answer row is cut (LARGE-PARTIAL Stage 0 audit)
 kCloneKeyTokenBits	none:a saturating key field width, re-verified: a wider key changes no row (Stage 0 audit)
+# kCoreLegendBytes is read by hand, not from --draft: the draft proposes pending because coreSchema names no
+# capped/cut/shown identifier -- the core page discloses this cut in BAND instead, by appending kFullLegendPointer
+# ("FULL LEGEND (every definition): this call with the legend=last flag") to the comment it just trimmed. What this
+# row enforces is the mention: it reds when coreSchema stops naming the pointer at all (measured, by rewriting every
+# mention in that function: "1 of 1 cap site(s) sit in a function that never mentions kFullLegendPointer"). It does
+# NOT red on an append dropped while the sizing arithmetic keeps the name -- as every sink row, it holds the
+# disclosure in place rather than proving it fires. The bytes are proved where they are served: corelegendcheck (C1)
+# requires the pointer in the served page's first comment, with (C1n) failing that same page once it is removed.
+kCoreLegendBytes	sink:kFullLegendPointer
 kDeadExportedRowsShown	sink:shown,walkSkipped
 kDispatchArmMaxRows	none:a tangle shape test, not a cut: a dispatch arm of at most 40 lines reads alone, so its depth is exempt from the score; no row or answer is cut (QD-TANGLE, train ge2)
 kEvidenceCap	pending:B43 disclosed elsewhere: pageTailOf emits shown= capped= for every pageWindow (verbs_navigate.h); the cap is used through a window, so the lint finds no cap site to tie
@@ -122,6 +131,7 @@ kLineStartReach	none:the snap window of a line-start search, not a cut (Stage 0 
 kLintDefaultPayloadBytes	sink:saturatedRules,lintDefaultShown
 kLitHubFanIn	none:a rank threshold, not a cut (Stage 0 audit)
 kMacroArgNestingDepth	sink:discloseMacroArgNesting
+kMacroTemplateArgsMaxBytes	sink:discloseMacroTemplateArgsCap
 kManifestFileRows	sink:capped
 kManifestLineMax	sink:cut
 kManifestRowsPerFile	sink:capped
@@ -130,6 +140,7 @@ kMaxLinesUp	none:shape windows (two locals share the name), not a cut (Stage 0 a
 kOneSideMaxEndpointDefs	none:a rule gate deciding whether the one-side rule applies, not a cut (Stage 0 audit)
 kOneSideRootPathMaxHops	none:a classification threshold, not a cut (Stage 0 audit)
 kOwnerNearRows	none:the K3 window; the demotion it bounds is disclosed (Stage 0 audit)
+kPageCapPercent	none:a SHARE, not a compared bound: it sets PageAsk.capPercent, which pageAnswer resolves to ask.capBytes; the cut compares capBytes (forpages.h capPlan) and is disclosed by budget_bytes= page= pages= withheld_bytes= next= (pagebudgetcheck C P)
 kPathDeclinedLastCands	none:a precision gate on a declined path, not a cut (Stage 0 audit)
 kPathFromReachMaxNodes	sink:floorScore
 kPathRouteCandsCeiling	none:saturating, and disclosed by the literal route_cands_capped=1 the lint cannot see (fired once in 140 large-repo calls, cpython-02) (Stage 0 audit)
@@ -227,3 +238,7 @@ kRoutedCarriedPageFloorBytes	none:RL1 a RESERVE, not a cut (verbs_forroute.h run
 kRoutedFitTries	none:RL1 a bound on how often the routed verb is re-rendered with a smaller row limit (fitRoutedVerb); when it is spent the question is NOT ROUTED and the --for answer is served byte for byte, so no row is cut by it
 kMcpCarriedFilePageFirstLimit	none:MR1 the FIRST row limit a routed MCP answer renders its carried file page at (mcpFittedFilePage), an upper start the fit scales DOWN by measured bytes; the cut it leads to is the file page's own window (has_more="1" next_offset=K, `for` limit=L offset=K), disclosed on the page root and proved lossless by mcpforroutepagecheck (L2)
 kActRows	legend
+kTinyRows	sink:shown
+kEdgeCap	sink:shown
+kSpreadEdgeMax	none:a shape test, not a cut: a named symbol with more cross-file edges than this, a caller among them, gets the full page; under it every edge is listed (shown=total) (THETA6-FINISH)
+kMaxChainSegments	none:a lexical read bound on one ObjC++ call's `::` chain (ingest_names.h objcxxStdQualifierBefore): past 16 segments the chain is not read as std-rooted and the call keeps the unqualified reference it had before #778, so no answer row is cut

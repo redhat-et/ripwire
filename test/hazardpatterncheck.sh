@@ -392,8 +392,14 @@ def ec_names(f):
 
 
 def status_names(f):
+    # Names that hold a std::filesystem::file_status, which the noexcept overloads of exists/is_* take.
+    # TWO spellings, because only matching the explicit type is auto-blind: `const auto st = it->symlink_status( ec )`
+    # is just as much a file_status as `file_status st = ...`, and arm C flagged two such sites in whereelse.h as
+    # throwing calls when the overload they reach is noexcept. Matching the declared type alone made the arm depend on
+    # how the author spelled the variable, not on what it holds.
     text, _ = code_of(f)
-    return set(re.findall(r"\bfile_status\s*&?\s*([A-Za-z_]\w*)", text))
+    return ( set(re.findall(r"\bfile_status\s*&?\s*([A-Za-z_]\w*)", text))
+             | set(re.findall(r"\bauto\s*&?\s*([A-Za-z_]\w*)\s*=[^;]*?(?:\.|->|\b)(?:status|symlink_status)\s*\(", text)) )
 
 
 fsCalls = 0
@@ -543,6 +549,7 @@ infra/os_win32.cpp	realpath	malloc	1	Windows body of os::realpath( path, nullptr
 infra/profileScope.h	alloc	new	1	profiling build only: pushed into RecordArena::m_blocks, deleted by ~RecordArena
 infra/profileScope.h	create	new	1	profiling build only: registered in m_threads, deleted when the thread retires
 infra/profileScope.h	registry	new	1	profiling build only: the registry core is leaked on purpose so retire() is safe during static destruction
+valuerefindex.h	buildBase	new	1	handed in the same statement to NarrowBase::index, a std::unique_ptr; ValueRefIndex( const Narrowed& ) is private, so std::make_unique cannot reach it
 infra/svector.h	grow	new	1	the spilled buffer is owned by the svector: delete[] on every regrow, clear and destruction
 ingest_astquery.h	astQueryGrouped	ts_parser_parse_string	1	the tree is deleted by hand in the same block after the walk
 ingest_astquery.h	astQueryGrouped	ts_query_cursor_new	1	deleted by hand after the file loop; the per-file catch keeps a throw from leaving the loop early

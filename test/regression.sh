@@ -307,11 +307,13 @@ for _g in \
     affectedfoldcheck \
     affectedgroupcheck \
     affectedpathcheck \
+    agentloopaccountingcheck \
     agentloopclaudecheck \
     agentloopcodexcheck \
     agentloopeditsuitecheck \
     agentloopfollowupcheck \
     agentloopgradercheck \
+    agentloophistorycheck \
     agentlooplockcheck \
     agentloopopencodecheck \
     agentsurfacecheck \
@@ -324,11 +326,13 @@ for _g in \
     archcheck \
     archhonestcheck \
     archmetricscheck \
+    archunqualifiedcheck \
     argvdiffcheck \
     arisefollowupcheck \
     ariseshimcheck \
     aritycheck \
     artifactcheck \
+    assertedcheck \
     astqueryregexcheck \
     astrocheck \
     atcheck \
@@ -358,6 +362,7 @@ for _g in \
     buildtypestampcheck \
     builtinbindcheck \
     bundleidcheck \
+    c1stampcheck \
     cachefuzzcheck \
     cachehashcheck \
     cacheidentitycheck \
@@ -401,9 +406,12 @@ for _g in \
     cloneoperandcheck \
     clonepersistcheck \
     clsrecvcheck \
+    cochangebacktestcheck \
     cochangeboostcheck \
     cochangecliocheck \
+    cochangefloorcheck \
     cochangesurprisecheck \
+    cochangetailcheck \
     codexinstallhonestycheck \
     codexplugincheck \
     codexwrapcheck \
@@ -471,11 +479,13 @@ for _g in \
     deplangscheck \
     depsnographcheck \
     depsprecisecheck \
+    depsrereadcheck \
     det-gate \
     detailcheck \
     diagnoticecheck \
     didyoumeancheck \
     dispatchordercheck \
+    dispatchownercachecheck \
     dmmcheck \
     docanchorcheck \
     docdemotecheck \
@@ -498,6 +508,7 @@ for _g in \
     editcheckcheck \
     editcheckdeclcheck \
     editchecknotecheck \
+    editcheckstampcheck \
     edithandlehintcheck \
     editpayloadbinarycheck \
     editplancheck \
@@ -505,6 +516,7 @@ for _g in \
     editplanrecheckcheck \
     editplanrollbackmsgcheck \
     editpreviewcheck \
+    editpreviewwarmcheck \
     editroundtripcheck \
     edittargetfileabscheck \
     eliximportcheck \
@@ -624,6 +636,7 @@ for _g in \
     gateexitcheck \
     gdscriptcheck \
     gendocsmergecheck \
+    genericskipcheck \
     genrecallcheck \
     gitchildoptscheck \
     gitenvhermeticcheck \
@@ -655,6 +668,7 @@ for _g in \
     guardedwalkcheck \
     guardmsgcheck \
     gvassemblycheck \
+    handlerreadersetcheck \
     handlerrulecheck \
     handoffwindowcheck \
     hasacheck \
@@ -667,6 +681,7 @@ for _g in \
     helpbudgetcheck \
     helptaskdeadlinecheck \
     hermesinstallcheck \
+    historyhonestycheck \
     historyoraclecheck \
     historywalkcheck \
     honestlexcheck \
@@ -807,6 +822,7 @@ for _g in \
     mcprobustcheck \
     mcpslicecheck \
     mcpstalecheck \
+    mcpstampcheck \
     mcpstdiolinecapcheck \
     mcpstrictschemacheck \
     mcptoolprunecheck \
@@ -831,6 +847,7 @@ for _g in \
     mergescoutlonglinecheck \
     metalcheck \
     meterdisclosurecheck \
+    metriclegendcheck \
     metricscheck \
     modifierguardcheck \
     moduleconstcheck \
@@ -855,9 +872,11 @@ for _g in \
     nextaposcheck \
     nextverbcheck \
     noaliascheck \
+    nocacheevictcheck \
     nodekindcheck \
     nongitqmetricscheck \
     nonlocalstatecheck \
+    norepogitcheck \
     notecanoncheck \
     notescheck \
     notesdegradecheck \
@@ -867,6 +886,7 @@ for _g in \
     numericrefusecheck \
     objcfieldcheck \
     objcsniffcheck \
+    onesideseenbitmapcheck \
     opencodewrapcheck \
     optremarkscheck \
     optremarkshotcheck \
@@ -881,11 +901,13 @@ for _g in \
     packcallersharecheck \
     packkeybodycheck \
     packlocatecheck \
+    packpartnerscheck \
     packtailsharecheck \
     packtaskcheck \
     packtaskmonotoncheck \
     packtaskquotacheck \
     padscalecheck \
+    pagebudgetcheck \
     pagelegendcheck \
     paginationcheck \
     pagingsweepcheck \
@@ -955,6 +977,7 @@ for _g in \
     qdtestdeadcheck \
     qdtype3oncecheck \
     qextractionkeycheck \
+    qmetricscheck \
     qoriginoraclecheck \
     qrevtokencheck \
     qrowlocatorcheck \
@@ -978,6 +1001,7 @@ for _g in \
     qualnamecheck \
     qualnewcheck \
     qualnscallcheck \
+    querycachereusecheck \
     querycheck \
     queryfilescancheck \
     queuehopcheck \
@@ -994,6 +1018,7 @@ for _g in \
     recallbudgetcheck \
     recallbufcheck \
     recallevalcheck \
+    recalllinerunningcheck \
     recallparitycheck \
     recallpassagecheck \
     recallrankdepthcheck \
@@ -1006,6 +1031,7 @@ for _g in \
     receiverevidencecheck \
     receiverfixescheck \
     recentscopecheck \
+    recordfirstcheck \
     redactcheck \
     redactfixcheck \
     reexportcheck \
@@ -1069,6 +1095,7 @@ for _g in \
     rustmacropathcheck \
     rustqualcheck \
     rustrootscheck \
+    rustturbofishcheck \
     safedeletecheck \
     sarifcheck \
     savecachecheck \
@@ -1090,6 +1117,7 @@ for _g in \
     shadowcheck \
     shallowhistorycheck \
     shapingflagcheck \
+    shardapartcheck \
     shellgateindexcheck \
     shellnestcheck \
     showcasecapturecheck \
@@ -1102,8 +1130,10 @@ for _g in \
     sincewindowcheck \
     singledefcheck \
     sitesatshortcheck \
+    situbulkcheck \
     situdiffcheck \
     situhunkcheck \
+    situnamecheck \
     situshapecheck \
     skilldescbudgetcheck \
     skillevalcheck \
@@ -1112,6 +1142,7 @@ for _g in \
     skilllangdriftcheck \
     skillroutingjudgedcheck \
     skillscanreadcheck \
+    skillshapecheck \
     skilltruthcheck \
     skipclassifycheck \
     skippedcheck \
@@ -1120,13 +1151,16 @@ for _g in \
     slicediffcheck \
     sliceflowcheck \
     sliceflowsenscheck \
+    slotbasecheck \
     slotjoincheck \
+    slotregcheck \
     snapdeterminismcheck \
     spectimingcheck \
     staleackcheck \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    straynographcheck \
     strkerncheck \
     structlayoutcheck \
     subagentprimercheck \
@@ -1163,6 +1197,7 @@ for _g in \
     tiebreakcontentcheck \
     tiercallerscheck \
     timsortcheck \
+    tinyshapecheck \
     tokenbudgetcheck \
     tomllangcheck \
     toolcallroutecheck \
@@ -1181,6 +1216,7 @@ for _g in \
     type3clonecheck \
     typerefcheck \
     unreachablecheck \
+    unrescalleescheck \
     unresolvedcheck \
     usescheck \
     usesliteralcheck \
@@ -1193,6 +1229,7 @@ for _g in \
     vendorpatchcheck \
     verbdefrowscheck \
     verbfixcheck \
+    verbfscheck \
     verifycheck \
     versioncheck \
     versionlabelcheck \
@@ -1202,6 +1239,7 @@ for _g in \
     warmpeakcheck \
     warmsnapcheck \
     weaksignalcheck \
+    whereisnographcheck \
     withgraphcheck \
     withprofilecheck \
     worktreeleakcheck \

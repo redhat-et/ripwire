@@ -296,6 +296,7 @@ FAILFAST = {
     "routingcheck.sh":         ( "its arms accumulate inside one exec'd python3 heredoc (fail, sys.exit(fail)), so the heredoc's rc IS the script's. rc READ, not inferred: run against main d847bd3f3 (no file_gap_pct=, no edit-form default: 7 arms red) it exits 1 (2026-11-25)", 1 ),
     "tailsymtermscheck.sh":    ( "its arms accumulate inside one TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's. rc READ, not inferred: run against the pre-lane main binary (no tsym=, 7 arms fail) and against /usr/bin/true (every run empty), it exits 1 both times (2026-11-14)", 1 ),
     "bodilessseedcheck.sh":    ( "its arms accumulate inside one embedded Python block (sys.exit(1 if nfail)), the script's last command. rc READ, not inferred: run against main d624cff5f (no impls=, 16 arms red) and a stub binary that exits 3, it exits 1 both times (2026-11-14)", 1 ),
+    "tinyshapecheck.sh":       ( "its arms accumulate inside one embedded Python block (bad, sys.exit(1 if bad else 0)), the script's last command, so the shell exits on its status. rc READ, not inferred: run against the lane's previous binary e10002a37 (4 arms red) and against /usr/bin/true (every call fails), it exits 1 both times (2026-11-24)", 1 ),
     "tiercallerscheck.sh":     ( "its arms accumulate inside one embedded Python block (fail[0], sys.exit(fail[0])), the script's last command, so the shell exits on its status. rc READ, not inferred: run against the parent lane binary 36bbc660b (lane/impact-test-tier, 13 arms red) it exits 1 (2026-11-15)", 1 ),
     "impactfirstwindowcheck.sh": ( "its arms accumulate inside one embedded Python block (fail[0], sys.exit(fail[0])), the script's last command, so the shell exits on its status. rc READ, not inferred: run against the pre-lane base binary 2f5561c26 (arms 1 and 4 red) and against /usr/bin/true (every answer empty), it exits 1 both times (2026-11-19)", 1 ),
     "impacttesttiercheck.sh":  ( "its arms accumulate inside one embedded Python block (fail[0], sys.exit(fail[0])), the script's last command, so the shell exits on its status. rc READ, not inferred: run against the pre-lane main binary 67b08d46b (10 arms red) it exits 1 (2026-11-15)", 1 ),
@@ -307,6 +308,9 @@ FAILFAST = {
     "gdscriptcheck.sh":        ( "set -e and Python assertions; same shape as elixircheck. rc READ, not inferred: run against the pre-GDScript baseline binary (which indexes no .gd, so the fixture yields zero symbols) it exits 1", 1 ),
     "clojurecheck.sh":         ( "set -e and Python assertions; forced an empty output with RIPWIRE_BIN=/usr/bin/true, observed xmllint exit 1", 1 ),
     "agentloopcodexcheck.sh":  ( "trailing Python assertions make the interpreter rc the gate rc",     1 ),
+    "agentloopaccountingcheck.sh": ( "its arms accumulate inside one TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's, after a fail-fast `exit 2` when BIN does not run. rc READ, not inferred: run against main 5f4b50415's bench/agentloop (9 of 10 arms red) and e28cb7893's (4 of 10 red) it exits 1 both times (2026-11-26)", 1 ),
+    "norepogitcheck.sh":       ( "its arms accumulate inside one TRAILING python3 heredoc (fails, sys.exit(1 if fails)); its rc IS the script's. rc READ, not inferred: run against main f18bba967 (5 FAIL arms + the summary line), rc 1 (train m5-1126-5, #783)", 1 ),
+    "agentloophistorycheck.sh":  ( "its arms accumulate inside one TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's, after a fail-fast `exit 2` when BIN does not run. rc READ, not inferred: run against main 5f4b50415's bench/agentloop (6 of 6 arms red) it exits 1 (2026-11-26)", 1 ),
     "clonebandcheck.sh":        ( "every check is `echo FAIL; exit 2` at the site",                      2 ),
     "clonelexcheck.sh":         ( "single terminal if/else on the harness binary, `exit 2` on failure",  2 ),
     "communitylabelcheck.sh":   ( "verdict is a TRAILING python3 heredoc; its rc IS the script's",       1 ),
@@ -322,7 +326,16 @@ FAILFAST = {
     "nextaposcheck.sh":         ( "python3 heredoc's rc captured into `rc` and re-exited as 0/1; FORCED on the main binary (19 FAIL lines), rc 1 read, not inferred", 1 ),
     "mcptwinclaimscheck.sh":    ( "python3 heredoc's rc captured into `rc` and re-exited; FORCED on the pre-fix binary (6 checks fail), rc read, not inferred", 1 ),
     "mcpmanifestcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit); FORCED by appending a bogus routing-sentence pin, rc read, not inferred", 1 ),
+    "pagebudgetcheck.sh":        ( "verdict is a TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's. rc READ, not inferred: run against two intermediate lane binaries (SIZE-PAGE final5: 5 arms red; final6: (P) red), rc 1 both times", 1 ),
     "mcplisttrimcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit); FORCED on the pre-trim base binary 82ed4c8bf (ceiling arm (2) fails), rc 1 read, not inferred", 1 ),
+    # lane/quadratic-hoists: four counter gates, each a TRAILING python3 heredoc (sys.exit( fail )) whose rc the
+    # shell re-exits as 0/1. rc READ TWICE each, not inferred: against a binary built from the same source with
+    # that gate's hoist REVERTED and its counters kept (the arm it measures is the one that goes red), and
+    # against /usr/bin/true (every answer empty, so the premise arm fires first). rc 1 on all eight runs.
+    "dispatchownercachecheck.sh": ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arms A and B red at 585/45 symbol visits) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
+    "recalllinerunningcheck.sh":  ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arm A red at 47 679 799 line bytes against 118 999) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
+    "handlerreadersetcheck.sh":   ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arms A and B red at 5 610 reader comparisons against 181 probes) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
+    "onesideseenbitmapcheck.sh":  ( "verdict is a TRAILING python3 heredoc (sys.exit( fail )) the shell re-exits; FORCED on the unhoisted-with-counters binary (arm A red at 3 239 comparisons for 160 edges) and on /usr/bin/true, rc 1 both times (2026-11-28)", 1 ),
     # type3clonecheck.sh was pinned here until 2026-08-11, when its PART 2 (clone grouping + duplication
     # %) gained a real accumulator (`p2fail`) so every drifted attribute is named in one run instead of
     # only the first. PART 1's cap_run arms are still fail-fast, but arm (B) now reaches the terminal

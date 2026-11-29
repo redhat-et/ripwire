@@ -131,6 +131,7 @@ kMinValueNameLen	BOUNDARY
 kNameCandidateCap	OUTPUT
 kNoticeByteCap	OUTPUT
 kOtherDefCap	OUTPUT
+kPageCapPercent	OUTPUT
 kPathRouteRefuseCandsThreshold	BOUNDARY
 kRadixThreshold	BOUNDARY
 kRegexMaxGroupDepth	BOUNDARY
@@ -144,6 +145,9 @@ kSibliftMaxSib	OUTPUT
 kSideDepthStd	INDEXING
 kSideDepthUses	INDEXING
 kSituBlastFilesShown	OUTPUT
+kSituChangedCallerFiles	OUTPUT
+kSituChangedRowsShown	OUTPUT
+kSituLastCommitFilesShown	OUTPUT
 kSituPartnerFileRowsShown	OUTPUT
 kSituPartnerRowsShown	OUTPUT
 kSkillScanFindingCap	INDEXING
@@ -156,6 +160,7 @@ kTypeMentionMatchBudget	INDEXING
 kUnitComplexityLowRiskMax	BOUNDARY
 kUnitInterfacingLowRiskMax	BOUNDARY
 kUnitSizeLowRiskMax	BOUNDARY
+kUnresolvedNamesCap	OUTPUT
 kVrMaxDepth	INDEXING
 kWalkCap	INDEXING
 kWhereisHits	OUTPUT

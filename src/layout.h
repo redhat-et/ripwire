@@ -1,5 +1,6 @@
 #pragma once
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
+#include "infra/Diagnostics.h" // DISCLOSE — RunningLine's from-zero fallback
 #include "infra/sortutil.h"   // sortUnique
 #include "infra/platform.h" // infra::platform::{add,sub,mul}Overflow — the checked constant-expression arithmetic
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
@@ -192,6 +193,53 @@ inline std::uint32_t lineOf( std::string_view src, std::size_t at )
     }
     return line;
 }
+
+// The line a byte sits on, for a WALK of ASCENDING offsets — the running twin of lineOf, in ONE place because two walks need
+// it (recall.h's section units, handlerrule.h's `.attr` occurrences) and a second copy of a line counter is a second place
+// for an off-by-one to live.
+//
+// lineOf counts newlines from byte 0 on every call, so asking it once per element of an ordered scan is O( elements x text ):
+// a generated document with thousands of headings, or a common attribute name in a large repo, is the input that makes that
+// the dominant cost. This type resumes where the last question ended, so a whole walk costs O( text ).
+//
+// The ascending precondition is CHECKED, not assumed: a running counter asked for an EARLIER offset would silently return a
+// wrong line, so that one question falls back to the from-zero count — the number lineOf itself returns, so the answer is the
+// same and only the cost differs — and says so. `bytesWalked()` is what a counter gate measures: for an ascending walk it
+// can never exceed the text.
+class RunningLine
+{
+public:
+    // The 1-based line holding byte `at` of `src`. `at` past the end reads as the end, as lineOf does.
+    std::uint32_t lineAt( std::string_view src, std::size_t at )
+    {
+        if( at < m_at )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "an ascending line walk was asked for an earlier offset, so that line is counted from byte 0 — the line lineOf itself returns" );
+            m_walked += std::min( at, src.size() );
+            return lineOf( src, at );
+        }
+        const std::size_t end = std::min( at, src.size() );
+        for( std::size_t i = m_at; i < end; ++i )
+        {
+            m_line += src[i] == '\n' ? 1u : 0u;
+        }
+        m_walked += end - m_at;
+        m_at = end;
+        return m_line;
+    }
+    // A new text to walk. The byte total keeps running: it prices the whole walk, which is what the gate bounds.
+    void restart() noexcept
+    {
+        m_at   = 0;
+        m_line = 1;
+    }
+    std::uint64_t bytesWalked() const noexcept { return m_walked; }
+
+private:
+    std::size_t   m_at     = 0;   // bytes already counted; `m_line` is the line holding byte m_at
+    std::uint32_t m_line   = 1;
+    std::uint64_t m_walked = 0;   // u64: a product of an element count and a text size
+};
 
 // Advance past the comment / string / character literal starting at src[i]; returns i unchanged when
 // src[i] opens none of them. The ONE skip routine every scan below shares, so a `//` inside a string or a
