@@ -3102,8 +3102,13 @@ inline std::uint32_t svTfPortCount( TSNode bodyDecl ) noexcept
 
 // a named parameter node (skip `self`/`this`-only? no — count as written, deterministic). Anonymous separators
 // (',', '(', ')') are unnamed → excluded by ts_node_is_named.
+// GO-RECEIVER-PARAMS: a Go method_declaration holds TWO parameter_lists, the `receiver` field `(b *Box)` first and the
+// `parameters` field second; the receiver is not an argument a call passes, so the def's own `receiver` field is skipped
+// and the search goes on to the real list. Only a def node with a `receiver` FIELD has one (Go's method_declaration);
+// every other grammar's first list is unchanged. Gate: test/goreceiverparamscheck.sh.
 inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept — allocates (see cc_walk)
 {
+    const TSNode receiver = fieldChild( defNode, NodeField::Receiver );   // null for every def but a Go method
     // bounded pre-order search for the FIRST parameter list inside the def; then count its named children.
     struct PF { TSNode n; std::uint16_t depth; };
     std::vector<PF> stack;
@@ -3121,6 +3126,10 @@ inline std::uint16_t countParams( TSNode defNode )   // A4-F25: NOT noexcept —
         if( f.depth > 12 )
         {
             continue; // params live near the signature; bound the search
+        }
+        if( !ts_node_is_null( receiver ) && ts_node_eq( f.n, receiver ) )
+        {
+            continue; // the method receiver is not a parameter: skip it and its subtree
         }
         const char* t = ts_node_type( f.n );
         if( kindIs( t, "function_body_declaration" ) || kindIs( t, "task_body_declaration" ) )   // SystemVerilog only

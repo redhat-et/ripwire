@@ -472,6 +472,12 @@ constexpr std::uint32_t kParserVer    = 440;          // bump on any grammar/.sc
                                                       //   CUDA marker parses under tree_sitter_cuda (ingest_crawl.h rerouteByContent); (c) #1007 metal-parse: a
                                                       //   Metal source's error-bearing first parse is re-parsed with MSL qualifiers masked (src/metalmask.h).
                                                       //   kCacheVersion unchanged. Caches written by 388 hold the old extraction.
+                                                      // 396 = 2026-12-15 (lane go-receiver-params-073, port of #889 b196504f6 which held 356; PLACEHOLDER above main's 388
+                                                      //   (rich 389) and the open reservations 390 fn-value-073, 392 #166, 394 #489, 398 train-073a; the landing renumbers;
+                                                      //   rich file tag 397): a Go method's params= no longer counts its RECEIVER list (ingest_metrics.h countParams skips
+                                                      //   the def's `receiver` field), so a v388 blob holds every Go method's parameter count one list too early. No record
+                                                      //   shape change; kCacheVersion unchanged (64). Gate: test/goreceiverparamscheck.sh.
+                                                      // --- history: 388 ---
                                                       // 388 = 2026-12-12, lane sprint073r3/exportmacro (PLACEHOLDER above 386; the landing renumbers if another
                                                       //   lane lands first; rich file tag 389): a C-family class head carrying an export macro (`class LIB_API Name {`)
                                                       //   is re-parsed with the macro blanked (src/classheadmacro.h, ingest_sidecap.h adoptClassHeadMacroReparse) —

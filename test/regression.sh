@@ -701,6 +701,7 @@ for _g in \
     goinstcheck \
     gointerfacecheck \
     gokindcheck \
+    goreceiverparamscheck \
     goscopecheck \
     gpuaffectedcheck \
     graphformendpointscheck \
