@@ -1212,6 +1212,14 @@ Discloses: `capped`
 | `kMaxEditDistance` | `3` | BOUNDARY | the read verbs' bandwidth (didyoumean.h::didYouMean) |
 | `kReceiptRegionBudgetBytes` | `2048` | — | — |
 
+### `src/mcpindex.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxWatchedDirs` | `16384` | — | — |
+
 ### `src/mcpjson.h`
 
 Discloses: **none**
