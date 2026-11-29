@@ -230,17 +230,17 @@ PushRun pageRankPushPersonalized( const OutEdgeCsr& edges, std::span<const std::
     std::fill( estimate.begin(), estimate.end(), 0.0 );
     if( nodeCount == 0 || seed.empty() )
     {
-        return {};   // nothing seeded ⇒ nothing reached. A zero here means "none found", never "none exists".
+        return {}; // nothing seeded ⇒ nothing reached. A zero here means "none found", never "none exists".
     }
 
     // Allocate all scratch once; the push loop below performs no dynamic allocation. The queue is a ring of
     // nodeCount + 1 slots, and that is exact rather than generous: `inQueue` keeps a node from being enqueued
     // twice at a time, so at most nodeCount entries are ever live, and one slot separates full from empty.
-    std::vector<double>        residual( nodeCount, 0.0 );
-    std::vector<char>          inQueue( nodeCount, 0 );
+    std::vector<double> residual( nodeCount, 0.0 );
+    std::vector<char> inQueue( nodeCount, 0 );
     std::vector<std::uint32_t> queue( nodeCount + 1, 0u );
-    const std::size_t          queueCapacity = queue.size();
-    std::size_t                queueHead = 0, queueTail = 0;
+    const std::size_t queueCapacity = queue.size();
+    std::size_t queueHead = 0, queueTail = 0;
 
     const std::size_t walkBudget = config.maxEdgeWalks > 0
                                        ? config.maxEdgeWalks
@@ -249,44 +249,44 @@ PushRun pageRankPushPersonalized( const OutEdgeCsr& edges, std::span<const std::
     // The enqueue rule, named ONCE: a node joins the queue when it is not already on it and its residual has
     // reached the ACL frontier for its own unweighted out-degree. Both the seeding pass and the edge walk go
     // through this, so there is one condition to read and one to be wrong.
-    const auto enqueueIfReady = [ & ]( std::uint32_t node ) noexcept
+    const auto enqueueIfReady = [&]( std::uint32_t node ) noexcept
     {
-        const std::uint32_t degree    = edges.offsets[node + 1] - edges.offsets[node];
-        const double        threshold = config.epsilon * double( degree > 0u ? degree : 1u );
+        const std::uint32_t degree = edges.offsets[node + 1] - edges.offsets[node];
+        const double threshold = config.epsilon * double( degree > 0u ? degree : 1u );
         if( inQueue[node] == 0 && residual[node] >= threshold )
         {
-            inQueue[node]    = 1;
+            inQueue[node] = 1;
             queue[queueTail] = node;
-            queueTail        = ( queueTail + 1 ) % queueCapacity;
+            queueTail = ( queueTail + 1 ) % queueCapacity;
         }
     };
     // Seeds first, then the queue, both in the caller's ascending node order, so the walk order is a
     // property of the seed set and the CSR and of nothing else.
-    for( const auto& [ seedNode, seedMass ] : seed )
+    for( const auto& [seedNode, seedMass] : seed )
     {
         ASSUME( seedNode < nodeCount );
         residual[seedNode] += seedMass;
     }
-    for( const auto& [ seedNode, seedMass ] : seed )
+    for( const auto& [seedNode, seedMass] : seed )
     {
         (void)seedMass;
         enqueueIfReady( seedNode );
     }
 
-    PushRun run{};
+    PushRun run {};
     while( queueHead != queueTail )
     {
         const std::uint32_t node = queue[queueHead];
-        queueHead                = ( queueHead + 1 ) % queueCapacity;
-        inQueue[node]            = 0;
-        const double mass        = residual[node];
-        residual[node]           = 0.0;
+        queueHead = ( queueHead + 1 ) % queueCapacity;
+        inQueue[node] = 0;
+        const double mass = residual[node];
+        residual[node] = 0.0;
         estimate[node] += mass;
         ++run.pushCount;
         const double divisor = edges.degree[node];
         if( !( divisor > 0.0 ) )
         {
-            continue;   // dangling: the exact kernel sends that mass back through the teleport, which IS the seed
+            continue; // dangling: the exact kernel sends that mass back through the teleport, which IS the seed
         }
         const double spread = config.alpha * mass;
         for( std::uint32_t edgeIndex = edges.offsets[node]; edgeIndex < edges.offsets[node + 1]; ++edgeIndex )

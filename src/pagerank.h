@@ -75,8 +75,8 @@ PageRankRun pageRankDouble( const sparseCsr<float>& inEdges, std::span<const dou
 struct PushConfig
 {
     double alpha = 0.85;
-    double epsilon = 3e-6;          // push u while residual[u] >= epsilon * max(unweighted outdegree(u), 1)
-    std::size_t maxEdgeWalks = 0;   // 0 ⇒ the ACL bound, ceil(1/(epsilon*(1-alpha))) + N: a blow-up guard that cannot bind in practice
+    double epsilon = 3e-6; // push u while residual[u] >= epsilon * max(unweighted outdegree(u), 1)
+    std::size_t maxEdgeWalks = 0; // 0 ⇒ the ACL bound, ceil(1/(epsilon*(1-alpha))) + N: a blow-up guard that cannot bind in practice
 };
 
 // What the push DID, returned rather than logged — the PageRankRun pattern above, for the same reason.
@@ -108,8 +108,8 @@ struct OutEdgeCsr
 {
     std::span<const std::uint32_t> offsets;
     std::span<const std::uint32_t> targets;
-    std::span<const float>         values;
-    std::span<const double>        degree;
+    std::span<const float> values;
+    std::span<const double> degree;
 };
 
 // `seed` is (node, mass) ascending by node, Sigma = 1. `estimate` is caller-owned output of `degree.size()`
