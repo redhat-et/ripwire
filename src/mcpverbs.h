@@ -4049,6 +4049,10 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         {
             continue; // type edge / doc mention / a forwarded call buildGraph dropped (model.h forwardCounts, the CLI --uses' rule) — not a use-site
         }
+        if( externalCallSkipped( r, refIndex, ix.g.externalCallSites ) )
+        {
+            continue; // USES-EXTERNAL-CREDIT: a qualified call the resolver proved bound outside the tree (the CLI --uses' rule)
+        }
         if( r.lang == Lang::Markdown )
         {
             continue; // markdown wikilink — not a code use-site

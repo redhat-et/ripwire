@@ -93,7 +93,9 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 14;                       // bump on ANY layout change in the header or the three sections
+inline constexpr std::uint32_t kVersion = 16;                       // bump on ANY layout change in the header or the three sections
+                                                                    // 16: lane uses-external-credit (PLACEHOLDER above main's 14, 15 left to in-flight lanes; the
+                                                                    //     train renumbers) — the GRAPH section carries Graph::externalCallSites after keptForwards
                                                                     // 7: lane tangle-rule — the MODEL section carries IngestResult::tangleBlocks (after fnLocalScopes)
                                                                     // 8-10: reserved (M2 slot table 11-26: #752, #754, M2 C1 stages)
                                                                     // 11: lane deps-reread — each GRAPH dependency row carries its file's settled StatSig

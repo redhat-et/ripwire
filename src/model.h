@@ -1606,6 +1606,15 @@ inline bool forwardCounts( const Reference& r, std::uint32_t refIndex, std::span
     return !r.forwarded || std::ranges::binary_search( keptForwards, refIndex );
 }
 
+// USES-EXTERNAL-CREDIT: a call the resolver refused because its written qualifier proves an OUTSIDE target (`uniseg.StringWidth( s )` beside an
+// in-tree StringWidth) is no use-site of the in-tree namesake: --callers lists no such call, and --uses (CLI and MCP) and the LSP
+// references read the same verdict. `externalCallSites` is Graph::externalCallSites (ascending ing.references indices); a reader
+// with no graph passes none and every call stays name-matched.
+inline bool externalCallSkipped( const Reference& r, std::uint32_t refIndex, std::span<const std::uint32_t> externalCallSites ) noexcept
+{
+    return r.role == RefRole::Call && std::ranges::binary_search( externalCallSites, refIndex );
+}
+
 // A Ruby call whose RECEIVER the code builds (parser version 132, test/rubytypedrecvcheck.sh): `c = Client.new` then `c.get`,
 // `let( :user ) { create( :user ) }` then `user.activate!`, `User.find_by( … ).activate!`. ingest_binds.h reads the shape
 // by Ruby's own local rule and writes the type into the reference's OWN fields (FE-B on #373: it used to ride recvVar as an

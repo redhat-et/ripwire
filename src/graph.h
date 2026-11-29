@@ -249,6 +249,12 @@ struct Graph
     // Reference::forwarded) whose call the resolve loop kept — bound, proven, to a function or method. Every other forwarded
     // reference stands for no call the code makes, so the use-site index skips it too (verbs_navigate.h collectUseSites).
     std::vector<std::uint32_t> keptForwards;
+    // USES-EXTERNAL-CREDIT: the ing.references indices (ascending) of the call references the resolve loop refused because the
+    // WRITTEN QUALIFIER proves an outside target: FE-A's member-call verdict (`uniseg.StringWidth( s )` through a Go import outside
+    // the module, `_.camelCase( s )` through a JS/TS alias of an outside module, `JSON.parse( s )`) and a Rust QualifiedExternal
+    // path the crate layout places outside (`serde_json::from_str`; the rest of QualifiedExternal is unresolvedSites). --callers
+    // lists none of them, so the use-site index skips them too (model.h externalCallSkipped). 4 B per such call.
+    std::vector<std::uint32_t> externalCallSites;
     // PROVEN-SITE-KEEPS-NAMESAKES: the proven call sites a by-name site test would misplace, sorted by ( ref, target ). A row's call
     // sites (sites_at=, the --for hop's site, --edit-check's sites) are matched by the callee's NAME (editcheck.h CallSiteCalleeTest),
     // and a caller with edges to two definitions of one name had each row list every call of that name: envoy's onConnectionClose
@@ -11014,6 +11020,21 @@ inline std::string_view canonicalCallQualifier( const Reference& r, const CallSc
     return inCallerBody || !callerScopesMayDeclare( r, named, at ) ? named.scope : std::string_view( r.qualifier );
 }
 
+// USES-EXTERNAL-CREDIT (Graph::externalCallSites): record the resolve loop's call site `siteIndex` when `provedOutside` — its
+// written qualifier PROVES an outside target. buildGraph calls this from exactly the two verdicts that read that proof off the
+// qualifier: FE-A's member-call rule (a Go import path outside the module, a JS/TS alias of an outside module or a global object)
+// and a Rust path the crate layout places outside. Every other external= verdict (a builtin, a builtin-method gate, Python's
+// import table) is left to the name match: Python's import table marks a src-layout package like flask's own `import flask`
+// outside the tree. The loop visits sites in ascending order, so the list stays sorted; a site seen twice is kept once.
+inline void noteExternalCallSite( Graph& g, const IngestResult& ing, std::size_t siteIndex, bool provedOutside )
+{
+    EXPECTS( siteIndex < ing.references.size(), "the resolve loop's own reference" );
+    if( provedOutside && ing.references[ siteIndex ].role == RefRole::Call && ( g.externalCallSites.empty() || g.externalCallSites.back() != siteIndex ) )
+    {
+        g.externalCallSites.push_back( std::uint32_t( siteIndex ) );
+    }
+}
+
 inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = nullptr, bool census = false )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph: resolve refs + build CSR" );
@@ -13439,7 +13460,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         {
             switch( recvEv.types.rustBareNarrow( r, falseEdges.decide( r, *baseIds, feKept ), *baseIds, feKept, [ & ] { return falseEdges.isLocalOfCaller( r ); } ) )   // + a Rust bare call's `use`
             {
-                case FalseEdgeRules::Verdict::External: disposition = vetoExternal( r ); continue;
+                case FalseEdgeRules::Verdict::External:
+                    noteExternalCallSite( g, ing, siteIndex, r.memberCall );   // USES-EXTERNAL-CREDIT: `pkg.f()` through an outside import (or a JS global)
+                    disposition = vetoExternal( r );
+                    continue;
                 case FalseEdgeRules::Verdict::Local:    ++g.unresolvedOut[ r.fromSymbol ]; disposition = CallDisposition::Unresolved; continue;
                 case FalseEdgeRules::Verdict::Narrow:
                     ASSUME( !feKept.empty(), "Narrow is returned only while a candidate of the call's language survives" );
@@ -13803,10 +13827,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             // CALLEE-GAP: a path the layout cannot place outside the tree (an in-tree module or package whose `pub use` re-export
             // the guard does not read: zed's `language_model::read_credentials`) is an in-tree call with no edge — the callees
             // answer's <unres> line names it. `HashSet::new()` through `use std::…`, `env_logger::try_init()` stay unrecorded.
-            if( !recvEv.types.rustPathProvablyOutside( r.fileId, r.startByte, std::string( rustWrittenQualifierOf( r ) ) + "::" + r.calleeName ) )
+            const bool provablyOutside = recvEv.types.rustPathProvablyOutside( r.fileId, r.startByte, std::string( rustWrittenQualifierOf( r ) ) + "::" + r.calleeName );
+            if( !provablyOutside )
             {
                 g.unresolvedSites.emplace_back( r.fromSymbol, std::uint32_t( siteIndex ) );
             }
+            noteExternalCallSite( g, ing, siteIndex, provablyOutside );   // USES-EXTERNAL-CREDIT: the written path is provably outside the tree
             continue;
         }
 
