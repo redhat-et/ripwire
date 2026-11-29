@@ -392,8 +392,14 @@ def ec_names(f):
 
 
 def status_names(f):
+    # Names that hold a std::filesystem::file_status, which the noexcept overloads of exists/is_* take.
+    # TWO spellings, because only matching the explicit type is auto-blind: `const auto st = it->symlink_status( ec )`
+    # is just as much a file_status as `file_status st = ...`, and arm C flagged two such sites in whereelse.h as
+    # throwing calls when the overload they reach is noexcept. Matching the declared type alone made the arm depend on
+    # how the author spelled the variable, not on what it holds.
     text, _ = code_of(f)
-    return set(re.findall(r"\bfile_status\s*&?\s*([A-Za-z_]\w*)", text))
+    return ( set(re.findall(r"\bfile_status\s*&?\s*([A-Za-z_]\w*)", text))
+             | set(re.findall(r"\bauto\s*&?\s*([A-Za-z_]\w*)\s*=[^;]*?(?:\.|->|\b)(?:status|symlink_status)\s*\(", text)) )
 
 
 fsCalls = 0
