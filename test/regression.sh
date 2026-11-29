@@ -835,6 +835,7 @@ for _g in \
     mcpwatchercheck \
     mdanchorscalecheck \
     mdembedcheck \
+    mdscopescalecheck \
     mdsectioncheck \
     memceilingcheck \
     memguardcheck \

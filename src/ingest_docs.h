@@ -296,6 +296,67 @@ void emitMdDocCost( std::string_view stem, const MdDocCost& cost )
                 cost.scopeSteps );
 }
 
+// (2) one Section per markdown heading, over the MERGED ATX+setext list: endByte = the next same-or-higher
+// heading's start (else EOF), and scope = the nearest EARLIER heading of a strictly shallower level, so the
+// canonical id stays path::Parent::Child. Each heading's endByte is written back for the containment scan the
+// caller runs afterwards.
+//
+// HEADING-LEVEL-STACK (audit row 11): `open` holds the headings that may still be a parent, outermost first and
+// so at strictly increasing levels — the shape src/ingest_docpass.h pushHtmlUnitDefs already uses for HTML
+// units, kept rather than invented a second time. Popping everything at this heading's level or deeper leaves
+// the nearest earlier strictly-shallower heading on top, the same answer the backward prefix rescan gave, at one
+// push and at most one pop per heading instead of N^2/2 compares on a flat run of N siblings
+// (test/mdscopescalecheck.sh A2/A4 pin the equivalence, S1/S2 the cost).
+//
+// The FORWARD span scan is a different loop and a different cost: it stops at the next same-or-higher heading, so
+// a flat run breaks it immediately and only the <= 6 headings of a deepening chain (level 1..6) can walk far. It
+// is not that row and is left as it was.
+void pushMdSectionDefs( std::uint32_t fileId, std::string_view src, std::vector<mdtier::MdHeading>& headings, std::vector<RawDef>& defs, MdDocCost& cost )
+{
+    std::vector<std::size_t> open;   // headings whose section may still enclose the next one, outermost first
+    open.reserve( headings.size() );
+    for( std::size_t i = 0; i < headings.size(); ++i )
+    {
+        mdtier::MdHeading& h       = headings[ i ];
+        std::uint32_t      spanEnd = std::uint32_t( src.size() );
+        for( std::size_t j = i + 1; j < headings.size(); ++j )
+        {
+            if( headings[ j ].level <= h.level )
+            {
+                spanEnd = headings[ j ].startByte;
+                break;
+            }
+        }
+        h.endByte = spanEnd;
+
+        while( !open.empty() && headings[ open.back() ].level >= h.level )
+        {
+            ++cost.scopeSteps;
+            open.pop_back();   // a sibling, or something deeper: it encloses nothing from here on
+        }
+        ++cost.scopeSteps;     // the compare that ends the search: the top is the parent, or there is none
+        std::string scope;
+        if( !open.empty() )
+        {
+            scope = headings[ open.back() ].name;
+        }
+        open.push_back( i );
+
+        RawDef d;
+        d.fileId    = fileId;
+        d.line      = h.line;
+        d.startByte = h.startByte;
+        d.endByte   = spanEnd;
+        d.nameByte  = h.nameByte;
+        d.bodyByte  = h.sigEnd;    // signature = the heading construct; [bodyByte, endByte) = the section body
+        d.kind      = SymKind::Section;
+        d.lang      = Lang::Markdown;
+        d.name      = h.name;
+        d.scope     = std::move( scope );
+        defs.push_back( std::move( d ) );
+    }
+}
+
 // (5c) anchors: [x](#slug) → the heading whose GitHub slug matches, in THIS file. ANCHOR-SLUG-MAP (audit row 7):
 // one FIRST-WINS `slug -> heading` index per FILE, then one lookup per anchor — not mdSlugOf( h.name ) rebuilt,
 // with its allocation, for every (anchor, heading) pair. try_emplace in walk order reproduces the old inner
@@ -330,9 +391,7 @@ void pushMdAnchorRefs( std::uint32_t fileId, const std::vector<mdtier::MdHeading
 void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_view stem, TSNode root,
                       std::vector<RawDef>& defs, std::vector<RawRef>& refs )
 {
-    using mdtier::MdHeading;
-
-    MdDocCost cost;
+    MdDocCost cost;   // the RIPWIRE_STATS `[mem] md_docs` line, emitted once at the end of this file's pass
 
     pushDocFileNode( fileId, src, stem, defs );
 
@@ -346,46 +405,7 @@ void extractMarkdown( std::uint32_t fileId, std::string_view src, std::string_vi
         ASSUME( walk.headings[ i - 1 ].startByte <= walk.headings[ i ].startByte );
     }
 
-    // (2) section spans + hierarchy over the MERGED heading list: endByte = next same-or-higher heading's
-    // start (else EOF); scope = nearest earlier heading with a strictly shallower level.
-    for( std::size_t i = 0; i < walk.headings.size(); ++i )
-    {
-        MdHeading&    h       = walk.headings[ i ];
-        std::uint32_t spanEnd = std::uint32_t( src.size() );
-        for( std::size_t j = i + 1; j < walk.headings.size(); ++j )
-        {
-            if( walk.headings[ j ].level <= h.level )
-            {
-                spanEnd = walk.headings[ j ].startByte;
-                break;
-            }
-        }
-        h.endByte = spanEnd;
-
-        std::string scope;
-        for( std::size_t p = i; p > 0; --p )   // p-- in the condition wraps at 0 under -fsanitize=integer (G1)
-        {
-            ++cost.scopeSteps;
-            if( walk.headings[ p - 1 ].level < h.level )
-            {
-                scope = walk.headings[ p - 1 ].name;
-                break;
-            }
-        }
-
-        RawDef d;
-        d.fileId    = fileId;
-        d.line      = h.line;
-        d.startByte = h.startByte;
-        d.endByte   = spanEnd;
-        d.nameByte  = h.nameByte;
-        d.bodyByte  = h.sigEnd;    // signature = the heading construct; [bodyByte, endByte) = the section body
-        d.kind      = SymKind::Section;
-        d.lang      = Lang::Markdown;
-        d.name      = h.name;
-        d.scope     = std::move( scope );
-        defs.push_back( std::move( d ) );
-    }
+    pushMdSectionDefs( fileId, src, walk.headings, defs, cost );
 
     // opaque-range membership for the line scan below. Ranges arrive in byte order and never nest (every
     // opaque node type is a leaf block for the walk), so a linear cursor suffices.
