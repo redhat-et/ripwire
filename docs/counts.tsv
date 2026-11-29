@@ -2,23 +2,23 @@
 # docs/LIMITS.md, docs/TUNING.md, the deck). Generated, do not edit: `python3 docs/counts_snapshot.py refresh`
 # re-takes it from the tree; `check` compares it with the tree. A feature PR leaves it alone, which is what keeps
 # two open PRs that each add a gate or a cap from conflicting on a total.
-taken	2026-11-27
-gates.scripts	948
+taken	2026-11-29
+gates.scripts	958
 limits.boundary	46
-limits.caps	485
-limits.constants	495
-limits.disclosing	306
-limits.files	167
+limits.caps	492
+limits.constants	502
+limits.disclosing	310
+limits.files	169
 limits.indexing	56
-limits.output	46
+limits.output	51
 limits.parameters	10
-limits.silent	179
+limits.silent	182
 tuning.constexpr_live	12
-tuning.declarations	351
+tuning.declarations	357
 tuning.duplicated	`kRowCap`
 tuning.gone	1
 tuning.gone_shown	`kSituTestRowsShown`
-tuning.names	350
+tuning.names	356
 tuning.tunable_live	111
-tuning.unswept	227
-tuning.unswept_shown	`kActRows`, `kAliasHopDepth`, `kAliasPeelDepth`, `kAliasTargetCap`, `kBackHopWidth`, `kBaseScopeScanCap`, +221 more
+tuning.unswept	233
+tuning.unswept_shown	`kActRows`, `kAliasHopDepth`, `kAliasPeelDepth`, `kAliasTargetCap`, `kBackHopWidth`, `kBaseScopeScanCap`, +227 more
