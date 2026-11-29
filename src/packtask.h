@@ -36,7 +36,6 @@
 #include "forroute.h"      // PACK-TASK-BY-CLASS: rule E's backtick reader + kindOf/asksPath, the name class's detector
 
 #include <algorithm>
-#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
@@ -1447,7 +1446,10 @@ inline void recountFoldedSet( std::string& tag, std::string_view attr, std::size
 [[nodiscard]] inline std::uint32_t foldRankOf( std::string_view r ) noexcept
 {
     std::uint32_t v = 0;
-    std::from_chars( r.data(), r.data() + r.size(), v );
+    for( const char c : r.substr( 0, r.find_first_not_of( "0123456789" ) ) )   // the leading digits of an r= value ("" reads as 0)
+    {
+        v = v * 10 + static_cast<std::uint32_t>( c - '0' );
+    }
     return v;
 }
 
