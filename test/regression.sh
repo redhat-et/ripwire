@@ -809,6 +809,7 @@ for _g in \
     mcpframehonestycheck \
     mcpgrepdegradedcheck \
     mcphandlecheck \
+    mcphandletablecheck \
     mcpincrementalcheck \
     mcplisttrimcheck \
     mcpmanifestcheck \
