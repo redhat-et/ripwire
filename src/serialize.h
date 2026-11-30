@@ -21,6 +21,7 @@
 #include "resolve.h"     // S6-C: canonicalId() — the `id=` canonical symbol string (shared with the resolver)
 #include "redact.h"      // deterministic secret redaction of emitted body content (opt-out --no-redact)
 #include "docparse.h"     // docparse::detail::readWholeFile — --pack-top-n reads each served file through the one whole-file reader
+#include "filetext.h"    // rw::IndexRevisionText — THE per-answer file reader: one read per file, revision-checked before any offset is sliced
 #include "infra/sortutil.h"    // numeric-key radix helpers for rank/file score order
 #include "infra/jsonesc.h"     // F9: jsonesc::utf8SeqLen — the canonical UTF-8-sequence-length core (was duplicated here)
 #include "infra/strkern.h"     // S5: appendCleanRun — the run-copy skip that replaces escapeXml's per-byte switch
@@ -965,6 +966,20 @@ inline constexpr std::string_view kForSigsNextBudgetNote =
 // next_offset= is the resume index #362's budgeted candidate page will consume; NOTHING consumes it today — the for lens's own
 // offset= pages the FILE-grain widening list, a different list — so the clause says so rather than implying a resume exists
 // (rv-knob-honesty-068 N2). No consumer is added in this lane.
+// REVISION-WITNESS (card REVISION-GATE): rides only on an answer that omitted text for a file whose bytes moved under
+// the run. It is NOT a cut reading, and that is exactly why it needs its own words: shown=/total= subtract a row with no
+// signature to print, so the omission is invisible in the pair, and a reader who saw only capped="1" would read "the
+// budget dropped it". No "--" (G4: it rides inside an XML comment).
+// The attribute itself, one spelling for the three tags that can carry it (<sigs>, <bodies>, <outline>). Written out at
+// each of them it was 13 lines x 3 of identical buffer-and-guard, which --quality-delta correctly read as verbosity on
+// two functions already far over bar. "" at zero: absent means nothing was omitted, never "nothing exists".
+inline std::string textUnreadAttr( std::size_t files )
+{
+    return rw::countAbsentAtZero( " text_unread=\"", files, "\"" );
+}
+inline constexpr std::string_view kForTextUnreadNote =
+    " [sigs text_unread=N: N files changed on disk between the index read and this answer's read, so no signature could be "
+    "cut from them; names, lines and metrics are the indexed revision]";
 inline constexpr std::string_view kForSigsNextOffsetNote =
     " [sigs next_offset=: the candidate index the cut starts at; no consumer yet (the for offset pages files; next= re-runs the list)]";
 // The clauses a <sigs> cut report owes, concatenated in a fixed order ("" when it owes none) — defined below SigsCutReport
@@ -6190,6 +6205,9 @@ struct SigsCutReport
     std::size_t shown       = 0;
     std::size_t total       = 0;
     std::size_t docsDropped = 0;
+    std::size_t textUnread  = 0;   // OUT (REVISION-WITNESS): files read whose bytes were no longer the indexed revision, so
+                                   //   their rows could carry no signature. text_unread=; 0 ⇒ absent. Not a cut: see
+                                   //   kForTextUnreadNote for why it cannot be read off shown=/total=.
     bool        isCapped    = false;
     std::size_t docsAfterCode = 0;     // reorderDocsAfterCode's moved count: docs_after_code= (0 ⇒ absent)
     std::vector<std::uint32_t> docsAfterCodeRanks;   // OUT: the r= those moved doc rows are shown with, ascending (the --for budget
@@ -6468,6 +6486,10 @@ inline std::string sigsCutReportLegend( const SigsCutReport& cut )
     {
         notes += kForDocsDroppedNote;
     }
+    if( cut.textUnread > 0 )   // REVISION-WITNESS: the omission's own reading, present only when it happened
+    {
+        notes += kForTextUnreadNote;
+    }
     if( cut.docsAfterCode > 0 )   // the docs reorder's reading (reorderDocsAfterCode; the --for and MCP `for` splices)
     {
         notes += kForDocsAfterCodeNote;
@@ -6507,6 +6529,11 @@ inline std::string sigsOpenTag( const SigsCutReport& cut )
     if( cut.docsDropped > 0 )
     {
         rw::formatTo( nb, sizeof( nb ), " docs_dropped=\"{}\"", cut.docsDropped );
+        tag += nb;
+    }
+    if( cut.textUnread > 0 )   // REVISION-WITNESS: uncharged, like docs_after_code= — a disclosure never costs a row
+    {
+        rw::formatTo( nb, sizeof( nb ), " text_unread=\"{}\"", cut.textUnread );
         tag += nb;
     }
     if( cut.docsAfterCode > 0 )   // the docs reorder (reorderDocsAfterCode): uncharged, like e= — a disclosure never costs a row
@@ -6742,6 +6769,11 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
         budgetBytes = SIZE_MAX;
     }
 
+    // REVISION-WITNESS (card REVISION-GATE): files this call read whose bytes were no longer the revision the index
+    // drew its offsets from, so no signature could be cut from them. It is NOT a budget cut and must not read as one:
+    // `total=` below subtracts a row with no signature to print, so without this counter those rows would be gone from
+    // both numbers and the answer would be silently shorter. Emitted as text_unread= on <sigs>, absent when zero.
+    std::size_t textRevMoved = 0;
     const std::size_t S = ing.symbols.size();
     // R-E: same convention serialize()'s pathRel uses — fileNoteTarget() below is UNAFFECTED (D5: it takes
     // the raw ing.files[] spelling and relativizes it against the NoteIndex's OWN root for the LOOKUP key,
@@ -6878,6 +6910,10 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
                 src.append( buf, n );
             }
             std::fclose( in );
+            // REVISION-WITNESS: the bytes just read must still be the revision the index took its offsets from, or every
+            // span sliced below addresses a region of a file that no longer exists. Cleared when they are not, which lands
+            // on this site's own "file gone" degrade (src/filetext.h states why clearing is the mechanical answer).
+            rw::keepIfIndexRevision( ing, f, src, &textRevMoved );
 
             std::vector<NodeId>& syms = buckets[f];
             std::sort( syms.begin(), syms.end(), [ & ]( NodeId a, NodeId b )
@@ -7103,6 +7139,8 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
         sigsCutRecordPastTargetRanks( cut, entries );   // forbudget-soft: after the docs reorder renumbered them
         sigsCutRecordFilesFirstRanks( cut, entries, filesFirstGlobal );   // lane HN1: likewise
         sigsCutAttachContinuation( cut, cutNext, cutNextInv, cutNextTokens );   // nothing unless capped and asked for
+        cut.textUnread = textRevMoved;   // REVISION-WITNESS: a property of the FILES this call read, not of the ladder, so
+                                         //   it is set here rather than recorded by one of the sigsCutRecord* steps above
         if( cutOut )
         {
             *cutOut = cut;
@@ -7224,6 +7262,7 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
                     text.append( buf, n );
                 }
                 std::fclose( in );
+                rw::keepIfIndexRevision( ing, f, text, &textRevMoved );   // REVISION-WITNESS: see the sibling reader above
                 // the file's wrapper opens at its first visit, as it did when it led its own file-major block
                 SigFileBlock blk;
                 blk.head = "<f p=\"";  blk.head += escapeXml( pathRel( f ), esc );  blk.head += "\"";
@@ -7343,16 +7382,19 @@ inline void packSignatures( std::FILE* out, const IngestResult& ing, const std::
     // shape and carries no total=); counting the whole ranking here made capped="1" ride every default call.
     ASSUME( shownRows <= visitedRows && visitedRows <= keep );
     const std::size_t totalRows = keep - ( visitedRows - shownRows );
+    // REVISION-WITNESS: text_unread= rides whenever a file moved under the run, cut listing or not, because the rows it
+    // cost are invisible in the pair above (a row with no signature is subtracted from total=, so shown==total holds and
+    // the block stays bare). Absent when zero — nothing was omitted, and an absent attribute costs no bytes.
+    std::string sigsOpen = "<sigs";
     if( shownRows < totalRows )
     {
-        char open[ 96 ];
-        rw::formatTo( open, sizeof( open ), "<sigs shown=\"{}\" total=\"{}\" capped=\"1\">", shownRows, totalRows );
-        w.write( open );
+        char nb[ 96 ];
+        rw::formatTo( nb, sizeof( nb ), " shown=\"{}\" total=\"{}\" capped=\"1\"", shownRows, totalRows );
+        sigsOpen += nb;
     }
-    else
-    {
-        w.write( "<sigs>" );
-    }
+    sigsOpen += textUnreadAttr( textRevMoved );
+    sigsOpen += ">";
+    w.write( sigsOpen );
     // extent honesty: the reading rides whenever the corpus holds a flagged definition — a superset of what these
     // rows can carry (defining an absent attribute costs bytes, never truth).
     if( std::any_of( ing.symbols.begin(), ing.symbols.end(), []( const Symbol& sym ) { return sym.extentSuspect != 0; } ) )
@@ -7473,30 +7515,13 @@ inline void packCandidates( std::FILE* out, const IngestResult& ing, const std::
 
     // Per-file content cache: emit in RANK order (r=1..K) but read each needed file at most once. A top-K
     // spanning F files does F file reads, not K.
-    HashMap<std::uint32_t, std::string> contents;
-    const auto contentOf = [ & ]( std::uint32_t fid ) -> const std::string&
-    {
-        const auto it = contents.find( fid );
-        if( it != contents.end() )
-        {
-            return it->second;
-        }
-        std::string s;
-        if( fid < ing.files.size() )
-        {
-            if( std::FILE* in = std::fopen( diskPath( ing, fid ).c_str(), "rb" ) )
-            {
-                char b[4096];
-                std::size_t n;
-                while( ( n = std::fread( b, 1, sizeof( b ), in ) ) > 0 )
-                {
-                    s.append( b, n );
-                }
-                std::fclose( in );
-            }
-        }
-        return contents.emplace( fid, std::move( s ) ).first->second;
-    };
+    // REVISION-WITNESS: the one per-answer reader (src/filetext.h). It reads each file once, re-checks the crawl's own
+    // root boundary at read time (§SEC1), tells a failed read from an empty file, and -- the reason this stopped being a
+    // hand-rolled fopen loop -- compares the bytes against the content hash the index recorded before any offset is
+    // sliced out of them. A file that changed since indexing reads as "" here, so its text is OMITTED rather than taken
+    // from a region of a revision that no longer exists, and texts.changedFiles() is what the answer discloses.
+    rw::IndexRevisionText texts( ing );
+    const auto            contentOf = [ & ]( std::uint32_t fid ) -> const std::string& { return texts.contentOf( fid ); };
 
     XmlWriter         w( out );
     std::vector<char> esc;
@@ -8700,30 +8725,13 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     };
 
     // file content cache: each file read once, reused for both the bodies and their callees' signatures.
-    HashMap<std::uint32_t, std::string> contents;
-    const auto contentOf = [ & ]( std::uint32_t fid ) -> const std::string&
-    {
-        const auto it = contents.find( fid );
-        if( it != contents.end() )
-        {
-            return it->second;
-        }
-        std::string s;
-        if( fid < ing.files.size() )
-        {
-            if( std::FILE* in = std::fopen( diskPath( ing, fid ).c_str(), "rb" ) )
-            {
-                char b[4096];
-                std::size_t n;
-                while( ( n = std::fread( b, 1, sizeof( b ), in ) ) > 0 )
-                {
-                    s.append( b, n );
-                }
-                std::fclose( in );
-            }
-        }
-        return contents.emplace( fid, std::move( s ) ).first->second;
-    };
+    // REVISION-WITNESS: the one per-answer reader (src/filetext.h). It reads each file once, re-checks the crawl's own
+    // root boundary at read time (§SEC1), tells a failed read from an empty file, and -- the reason this stopped being a
+    // hand-rolled fopen loop -- compares the bytes against the content hash the index recorded before any offset is
+    // sliced out of them. A file that changed since indexing reads as "" here, so its text is OMITTED rather than taken
+    // from a region of a revision that no longer exists, and texts.changedFiles() is what the answer discloses.
+    rw::IndexRevisionText texts( ing );
+    const auto            contentOf = [ & ]( std::uint32_t fid ) -> const std::string& { return texts.contentOf( fid ); };
 
     // THE SELECTION ORDER (lane/cutfix-bodies, 2026-09-23): RANK FIRST, then grouped by file for emission.
     // Every caller hands `nodes` in its own priority order — --for and --pack-task in rank order, --expand in
@@ -8810,9 +8818,10 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         const std::uint32_t slot = fileSlotOf.find( f )->second;
         ASSUME( slot < fileOrder.size(), "the pre-pass registered every non-module-scope request's file" );
 
-        // re-fetch the content EVERY iteration: `contents` is a flat HashMap (values stored
-        // contiguously), so the cross-file callee-signature contentOf() below can reallocate the
-        // table and dangle any reference held across it — never cache `src` past an insert.
+        // re-fetch the content EVERY iteration. The dangling hazard this guarded against is gone — the reader is
+        // filetext.h's now, and it holds each file's bytes in a heap Entry, so a reference handed out survives every
+        // later read (the old flat HashMap stored its values contiguously and rehashing moved them). The re-fetch is
+        // kept because it is also how a file whose revision moved reads as "" per row rather than once per answer.
         const std::string* unitText = extractedTextOfUnit( ing, s );
         const std::string& src      = unitText ? *unitText : contentOf( f );
         // WRAPPER PREFIX (declwrap.h): the body starts at the declaration — `export`, a decorator, `template<…>`, an
@@ -9066,9 +9075,13 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     }
     // capped="1" also when every requested body is present but one was TRUNCATED: "1 = cut", and a cut body is
     // a cut (METHODOLOGY §9 #3 — never capped="0" on a truncated item). Its own <b truncated="1"> says which.
-    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}>",
+    // REVISION-WITNESS: files whose bytes were no longer the indexed revision, so their bodies were omitted. Without it
+    // the omission arrives as bodyless= / capped="1", which both read as "nothing there" or "the budget cut it" — two
+    // reasons that are not this one. Absent at zero, the same rule bodyless= follows.
+    const std::string revAttr = textUnreadAttr( texts.changedFiles() );
+    rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}{}>",
                    shownCount, requestedCount, ( shownCount + bodylessCount < requestedCount || anyTruncated ) ? 1 : 0,
-                   rw::cstr( bodylessAttr ), compress ? " compress=\"1\"" : "" );
+                   rw::cstr( bodylessAttr ), revAttr, compress ? " compress=\"1\"" : "" );
     // §L10: sibs=/inc=/<calls> are only ever emitted when withFileContext is on (--expand's own call sites),
     // so the legend that defines them rides the SAME gate — every other packBodies caller (--for auto-body,
     // --pack-task, --detail, --around, MCP exemplar) stays byte-identical, as withFileContext's own contract
@@ -9374,30 +9387,13 @@ inline void packHops( std::FILE* out, const IngestResult& ing, const std::vector
 
     // callee-signature file cache: each callee's file read once, shared across every row (the <h> rows'
     // own files are never read — there is no body to take from them).
-    HashMap<std::uint32_t, std::string> contents;
-    const auto contentOf = [ & ]( std::uint32_t fid ) -> const std::string&
-    {
-        const auto it = contents.find( fid );
-        if( it != contents.end() )
-        {
-            return it->second;
-        }
-        std::string s;
-        if( fid < ing.files.size() )
-        {
-            if( std::FILE* in = std::fopen( diskPath( ing, fid ).c_str(), "rb" ) )
-            {
-                char        b[ 4096 ];
-                std::size_t n;
-                while( ( n = std::fread( b, 1, sizeof( b ), in ) ) > 0 )
-                {
-                    s.append( b, n );
-                }
-                std::fclose( in );
-            }
-        }
-        return contents.emplace( fid, std::move( s ) ).first->second;
-    };
+    // REVISION-WITNESS: the one per-answer reader (src/filetext.h). It reads each file once, re-checks the crawl's own
+    // root boundary at read time (§SEC1), tells a failed read from an empty file, and -- the reason this stopped being a
+    // hand-rolled fopen loop -- compares the bytes against the content hash the index recorded before any offset is
+    // sliced out of them. A file that changed since indexing reads as "" here, so its text is OMITTED rather than taken
+    // from a region of a revision that no longer exists, and texts.changedFiles() is what the answer discloses.
+    rw::IndexRevisionText texts( ing );
+    const auto            contentOf = [ & ]( std::uint32_t fid ) -> const std::string& { return texts.contentOf( fid ); };
 
     // owner-hop: the leading owner rows first (THE QUESTION'S OWNER ROWS above; nothing when `owners` is null), then the
     // ranked rows exactly as before, from the node the owners end at, on the budget and via charge the owners leave them
@@ -9589,6 +9585,10 @@ inline WholeFileRender renderWholeFiles( const IngestResult& ing, const std::vec
             body.append( buf, n );
         }
         std::fclose( in );
+        // REVISION-WITNESS: a whole-file serve is the one surface whose text is NOT sliced at index offsets, but the
+        // answer still labels it with the index's line numbers and symbol spans, so a file that moved under the run is
+        // the same mix. It takes the fallback below, which is what "vanished since ingest" already did.
+        rw::keepIfIndexRevision( ing, f, body, nullptr );
         if( body.empty() )
         {
             return WholeFileRender{};   // vanished/empty since ingest => same fallback
@@ -9687,30 +9687,13 @@ inline std::size_t estimateExpandBodyTokens( const IngestResult& ing, const std:
     }
 
     // per-file content cache (each def's file read once), mirroring packBodies' contentOf.
-    HashMap<std::uint32_t, std::string> contents;
-    const auto contentOf = [ & ]( std::uint32_t fid ) -> const std::string&
-    {
-        const auto it = contents.find( fid );
-        if( it != contents.end() )
-        {
-            return it->second;
-        }
-        std::string s;
-        if( fid < ing.files.size() )
-        {
-            if( std::FILE* in = std::fopen( diskPath( ing, fid ).c_str(), "rb" ) )
-            {
-                char b[4096];
-                std::size_t n;
-                while( ( n = std::fread( b, 1, sizeof( b ), in ) ) > 0 )
-                {
-                    s.append( b, n );
-                }
-                std::fclose( in );
-            }
-        }
-        return contents.emplace( fid, std::move( s ) ).first->second;
-    };
+    // REVISION-WITNESS: the one per-answer reader (src/filetext.h). It reads each file once, re-checks the crawl's own
+    // root boundary at read time (§SEC1), tells a failed read from an empty file, and -- the reason this stopped being a
+    // hand-rolled fopen loop -- compares the bytes against the content hash the index recorded before any offset is
+    // sliced out of them. A file that changed since indexing reads as "" here, so its text is OMITTED rather than taken
+    // from a region of a revision that no longer exists, and texts.changedFiles() is what the answer discloses.
+    rw::IndexRevisionText texts( ing );
+    const auto            contentOf = [ & ]( std::uint32_t fid ) -> const std::string& { return texts.contentOf( fid ); };
 
     // <bodies>…</bodies> envelope + a small per-body markup allowance (<b t= l= p= n=>…</b>), at the
     // mid-band markup rate — informational, so a few bytes of drift between body variants is immaterial.
@@ -9899,6 +9882,7 @@ inline void packOutline( std::FILE* out, const IngestResult& ing, const std::vec
     std::vector<PackedBodyPiece> pieces;   // packBodies' piece type: one <o>, before the grouping
     std::vector<NodeId>          spentTail;   // met after the budget was spent: named once, last (spentTailComment)
     std::size_t                  requestedCount = 0, shownCount = 0;
+    std::size_t                  textRevMoved   = 0;   // REVISION-WITNESS: files read whose bytes left the indexed revision
     for( NodeId id : nodes )
     {
         if( id >= ing.symbols.size() || ing.symbols[id].kind == SymKind::ModuleScope )
@@ -9927,6 +9911,7 @@ inline void packOutline( std::FILE* out, const IngestResult& ing, const std::vec
                 }
                 std::fclose( in );
             }
+            rw::keepIfIndexRevision( ing, f, src, &textRevMoved );   // REVISION-WITNESS: outlineSkeleton walks index spans
             it = contents.emplace( f, std::move( src ) ).first;
         }
         const std::string sk = outlineSkeleton( it->second, s, compress, redact );
@@ -9952,16 +9937,18 @@ inline void packOutline( std::FILE* out, const IngestResult& ing, const std::vec
     }
     std::stable_sort( pieces.begin(), pieces.end(), []( const PackedBodyPiece& x, const PackedBodyPiece& y ) { return x.fileSlot < y.fileSlot; } );
 
+    // REVISION-WITNESS: an outline skeleton is cut at index spans, so a file that moved under the run yields none and
+    // the row drops out — arriving as capped="1", which says "the budget cut it". text_unread= names the real reason.
+    std::string outlineOpen = "<outline";
     if( shownCount < requestedCount )
     {
-        char open[ 96 ];
-        rw::formatTo( open, sizeof( open ), "<outline shown=\"{}\" total=\"{}\" capped=\"1\">", shownCount, requestedCount );
-        w.write( open );
+        char nb[ 96 ];
+        rw::formatTo( nb, sizeof( nb ), " shown=\"{}\" total=\"{}\" capped=\"1\"", shownCount, requestedCount );
+        outlineOpen += nb;
     }
-    else
-    {
-        w.write( "<outline>" );
-    }
+    outlineOpen += textUnreadAttr( textRevMoved );
+    outlineOpen += ">";
+    w.write( outlineOpen );
     for( const PackedBodyPiece& p : pieces )
     {
         w.write( p.xml );
@@ -11062,6 +11049,9 @@ inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector
                     }
                     std::fclose( in );
                 }
+                // REVISION-WITNESS: the method contract below is cut at each method's index span; an edited file shows
+                // no contract (the span tests fail on an empty buffer) rather than a foreign slice of one.
+                rw::keepIfIndexRevision( ing, isym.fileId, src, nullptr );
             }
             const int maxMethods = ( focusId != kNoNode ) ? 64 : 6;   // targeted verb = full contract; --for = a taste
             int shown = 0;
@@ -12699,6 +12689,8 @@ inline std::size_t collectJsonSigEntries( const IngestResult& ing, const std::ve
             src.append( buf, n );
         }
         std::fclose( in );
+        // REVISION-WITNESS: the JSON dialect slices the same index spans the XML one does — see packSignatures.
+        rw::keepIfIndexRevision( ing, f, src, nullptr );
 
         std::vector<NodeId>& syms = buckets[f];
         std::sort( syms.begin(), syms.end(), [ & ]( NodeId a, NodeId b )

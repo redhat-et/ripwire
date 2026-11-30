@@ -423,6 +423,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // Read anywhere it fired on a <def bodyless="1"> row too — a 107 B reading of an attribute that answer does not carry — and
     // a C function's tied declaration row now carries bodyless="1" on every --callers/--uses/--impact answer.
     { "bodyless",          "bodyless=N of total=: requested symbols with NO body by construction (t=modscope), never in shown=, never raising capped=", true, "bodies" },
+    { "text_unread",       "text_unread=N: N files changed on disk between the index read and this answer's read, so their TEXT was omitted (a signature, a body); names, lines and metrics are the indexed revision. Not a budget cut and never implied by capped=", false, "bodies" },
     // --uses=Owner.field's member form (fielduses.h appends kUsesFieldLegend to that answer alone). owner_candidates= is a
     // row attribute that exists only beside member=, so one head term defines the whole form.
     { "member",            "member=Owner.field: rows use that field; pinned=/amb_sites= rows with one owner/with owner_candidates=K; owners_of_name= fields so named" },
@@ -973,8 +974,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "sig", "s sig=: this row's signature, <=160 B; pair 1 only", true, "s", MapHeaderRead::No, {}, "path" },
     { "hop_nosite", "hop_nosite=N: N hops whose caller has no call naming the callee (inherit/impl/link, alias, constructor): no site=", false, "path", MapHeaderRead::No, {}, "path" },
     { "hop_nosite", "hop_nosite=N: N hops whose caller has no call naming the callee (inherit/impl/link, alias, constructor): no site=", false, "connect", MapHeaderRead::No, {}, "connect" },
-    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its length changed since indexing (then site= too)", false, "path", MapHeaderRead::No, {}, "path" },
-    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its length changed since indexing (then site= too)", false, "connect", MapHeaderRead::No, {}, "connect" },
+    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its content changed since indexing (then site= too)", false, "path", MapHeaderRead::No, {}, "path" },
+    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its content changed since indexing (then site= too)", false, "connect", MapHeaderRead::No, {}, "connect" },
     { "hop_notext", "hop_notext=N: call= withheld on N hops whose site text does not spell the callee (macro-expanded/generated)", false, "path", MapHeaderRead::No, {}, "path" },
     { "hop_notext", "hop_notext=N: call= withheld on N hops whose site text does not spell the callee (macro-expanded/generated)", false, "connect", MapHeaderRead::No, {}, "connect" },
     { "hop_redacted", "hop_redacted=N: call= withheld on N hops whose callee name sits in or against a redacted credential", false, "path", MapHeaderRead::No, {}, "path" },

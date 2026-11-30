@@ -417,4 +417,25 @@ inline Rendered renderToString( Emit&& emit )
     return out;
 }
 
+// A COUNT WHOSE ABSENCE IS THE CONFIDENT CASE — the one spelling of the house rule that a zero is written by NOT
+// writing it (METHODOLOGY §3: "absent means nothing was skipped"; a printed 0 invites "none exists", which no count
+// here can claim). `prefix` and `suffix` are the only thing the dialects differ in: an attribute reads
+// ` text_unread="3"`, a prose clause reads ` graph_unindexed=3 (files no grammar could read)`. What a zero MEANS is
+// not theirs to differ about, which is why that decision is here and not at either call site.
+//
+// It was two call sites before this function, each with its own fixed buffer and its own worst-case arithmetic to
+// re-check; --quality-delta read the second one as a 41-token clone of the first and gated on it, correctly. No buffer
+// now, so neither site has an arithmetic to get wrong and no truncation can drop a closing quote.
+inline std::string countAbsentAtZero( std::string_view prefix, std::size_t n, std::string_view suffix = {} )
+{
+    if( n == 0 )
+    {
+        return {};
+    }
+    std::string out( prefix );
+    out += std::to_string( n );
+    out += suffix;
+    return out;
+}
+
 }   // namespace rw

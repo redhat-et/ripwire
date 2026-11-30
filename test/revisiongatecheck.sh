@@ -60,14 +60,27 @@
 #   one read, so per file there is one revision and the cache's stat gate never splices a second.
 #   0 of 300 trials mixed. Arm (b) asserts this, and it is the standing proof the card asked for.
 #
-#   SERVED SOURCE TEXT — a signature string, a body, a whole-file serve — is NOT. ingest() records
-#   each symbol's BYTE OFFSETS; the emit path then RE-READS the file from disk (src/serialize.h, the
-#   `contentOf` lambda, at both its call sites: packCandidates and packBodies; also clones.h
-#   readCloneSourceFile) and slices those recorded offsets out of the bytes it has just read. The only
-#   guard is a BOUNDS check (`a >= b || b > src.size()`), never an IDENTITY check: nothing compares the
-#   bytes it read against the content hash the parse recorded. If the file changed between the two
-#   reads, the old offsets address a different region of the new file, and that region is served as the
-#   named symbol's text. Arm (d) asserts this and FAILS on main.
+#   SERVED SOURCE TEXT — a signature string, a body, a whole-file serve — WAS NOT, and this is the seam
+#   the card found. ingest() records each symbol's BYTE OFFSETS; the emit path then RE-READS the file
+#   from disk and slices those recorded offsets out of the bytes it has just read. The only guard was a
+#   BOUNDS check (`a >= b || b > src.size()`), never an IDENTITY check: nothing compared the bytes it
+#   read against the content hash the parse recorded. If the file changed between the two reads, the old
+#   offsets addressed a different region of the new file, and that region was served as the named
+#   symbol's text, bounds-clean, undisclosed, exit 0. MEASURED ON ONE MACHINE, ONE GATE, TWO BINARIES
+#   (2026-11-30, 25 trials per class): main served both revisions' text in 3 of 25 `signature` trials
+#   and 4 of 25 `delete` trials, and sliced a body at a foreign revision's offsets in 6 of 25; with the
+#   fix, 0, 0 and 0. The RATE is load-dependent and this gate never asserts one — the earlier capture of
+#   the same seam read 14 of 25. The RELATION is what both runs agree on.
+#
+#   WHAT CLOSED IT. ingest now publishes a per-file content hash it was already computing on the default
+#   path (IngestResult::fileContentHash, unconditional since --no-cache left it 0 — which is why the
+#   escape hatch reproduced the seam MORE often, 78 of 120 against 30 of 120), the warm snapshot carries
+#   it (warmsnap kVersion 15), and rw::indexRevisionMatches / keepIfIndexRevision in src/filetext.h is
+#   the one place a re-read buffer is compared against it. A buffer that fails is CLEARED, which lands on
+#   each site's own "file gone" degrade, and the count is disclosed as text_unread= on <sigs>, <bodies>
+#   and <outline>. Five hand-rolled `contentOf` lambdas (serialize.h packCandidates / packBodies /
+#   packHops / estimateExpandBodyTokens, eval.h's gold pool) became that one reader in the same change.
+#   Arm (d) PASSES, and it is no longer opt-in.
 #
 # Two captured answers. The first is an ordinary `--for` answer — the tool's primary surface, not a
 # corner verb — on the `delete` class (A: zz_doomed then zz_keeper; B: zz_keeper then zz_born):
@@ -94,19 +107,18 @@
 # are revision B's padding; and reason= priced revision B's file size. Three facts, two revisions, one
 # answer.
 #
-# ── WHY ARM (d) IS OPT-IN ────────────────────────────────────────────────────────────────────────────
+# ── ARM (d) WAS OPT-IN FOR ONE COMMIT, AND IS NOT NOW ────────────────────────────────────────────────
 #
-# Because it is RED on main, and this card reports a product bug of this shape before a fix is chosen
-# rather than landing one. A red gate in regression.sh teaches everyone to ignore the suite, which is
-# the exact failure mode this card exists to avoid. So:
+# It landed guarded behind REVGATE_BODY_ARM=1 because it was RED on main and the card reported the
+# product bug before a fix was chosen. A red gate in regression.sh teaches everyone to ignore the suite,
+# which is the exact failure mode this card exists to avoid. The fix the header proposed is the fix that
+# landed, so the guard is gone and the arm runs on every invocation. The arm itself needed NO change —
+# it asserted the relation, not an outcome, and an omitted-and-disclosed text classifies as NONE, which
+# it counts and reports without failing. That is why its verdict flipped on a product change alone.
 #
-#     REVGATE_BODY_ARM=1 bash test/revisiongatecheck.sh      # + arm (d), which FAILS on main
-#
-# When the seam is fixed — the honest shape is for the emit-time read to compare its bytes against the
-# content hash the parse recorded, and to omit the text with a disclosure rather than slice at offsets
-# it cannot vouch for — DELETE the opt-in and the `[ "$BODY_ARM" = 1 ]` guard. The arm itself needs no
-# change: it already asserts the invariant, and an omitted-and-disclosed text classifies as NONE, which
-# the arm counts and reports without failing for a class whose text may legitimately be dropped.
+# The arm's A/B counts now sum to less than the trial count on purpose: a trial whose file moved under
+# the run serves no text for it, which is NONE, and NONE is the fixed behaviour. A future regression
+# would show up as a non-zero mixed count, not as a change in that sum.
 #
 # ── ARM (c): THE --doctor cache-revision ROW ─────────────────────────────────────────────────────────
 #
@@ -150,7 +162,6 @@
 #   bash test/revisiongatecheck.sh
 #   RIPWIRE_BIN=asan/ripwire bash test/revisiongatecheck.sh
 #   REVGATE_TRIALS=10 bash test/revisiongatecheck.sh       # fewer trials per class (CI shards)
-#   REVGATE_BODY_ARM=1 bash test/revisiongatecheck.sh      # + the served-text seam (RED on main)
 #
 # Exits non-zero on any failure. Prints PASS/FAIL per check and ALL PASS on success.
 
@@ -167,8 +178,7 @@ note(){ printf '  NOTE  %s\n' "$*"; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
 
 TRIALS="${REVGATE_TRIALS:-30}"          # the card's proposal: 30 per edit class
-BODY_ARM="${REVGATE_BODY_ARM:-0}"
-echo "revisiongatecheck: BIN=$BIN  TMP=$TMP  trials_per_class=$TRIALS  served_text_arm=$BODY_ARM"
+echo "revisiongatecheck: BIN=$BIN  TMP=$TMP  trials_per_class=$TRIALS"
 
 # ── the predicate, in one place ───────────────────────────────────────────────────────────────────────
 # A marker is looked for in one of two POSITIONS, because the two positions are the two surfaces this
@@ -391,88 +401,86 @@ else
     no "(c4) --no-cache does not report state=\"disabled\" ($( grep -o '<c n="cache-revision"[^>]*>' "$TMP/doc4" || echo absent ))"
 fi
 
-# ── arm (d): SERVED SOURCE TEXT is single-revision. RED on main — see the header. ─────────────────────
-if [ "$BODY_ARM" = 1 ]; then
-    td_trials=0; td_mixed=0
-    # `move` is absent on purpose: a move changes no symbol's own source text, so the class plants no
-    # text-level witness. It is a fact-level class only, and arm (b) covers it.
-    for cls in rename add-caller signature delete; do
-        stage_class "$cls"
-        IFS="$( printf '\t' )" read -r MA MB <<EOF
+# ── arm (d): SERVED SOURCE TEXT is single-revision. Was RED on main — see the header. ─────────────────────
+td_trials=0; td_mixed=0
+# `move` is absent on purpose: a move changes no symbol's own source text, so the class plants no
+# text-level witness. It is a fact-level class only, and arm (b) covers it.
+for cls in rename add-caller signature delete; do
+    stage_class "$cls"
+    IFS="$( printf '\t' )" read -r MA MB <<EOF
 $( text_markers "$cls" )
 EOF
-        set -- "$CORP" --cache="$CACHE" --for="zz symbols under test" --legend=compact
-        reset_to_A; "$BIN" "$@" >/dev/null 2>&1
-        cA=0; cB=0; cM=0; cN=0; cV=0; t=1
-        while [ "$t" -le "$TRIALS" ]; do
-            reset_to_A
-            "$BIN" "$@" >/dev/null 2>&1
-            trial "$TMP/ans" "$@"
-            if [ "$( flips_of )" -eq 0 ]; then cV=$(( cV + 1 )); t=$(( t + 1 )); continue; fi
-            case "$( classify text "$TMP/ans" "$MA" "$MB" )" in
-              A) cA=$(( cA + 1 )) ;; B) cB=$(( cB + 1 )) ;;
-              MIXED) cM=$(( cM + 1 )) ;; NONE) cN=$(( cN + 1 )) ;;
-            esac
-            td_trials=$(( td_trials + 1 )); t=$(( t + 1 ))
-        done
-        td_mixed=$(( td_mixed + cM ))
-        n=$(( cA + cB + cM + cN ))
-        [ "$cV" -eq 0 ] || note "(d) $cls: $cV of $TRIALS trials were VOID (no rename landed inside the run) and are excluded"
-        if [ "$n" -eq 0 ]; then
-            no "(d) $cls: every one of $TRIALS trials was VOID — the arm proved nothing"
-        elif [ "$cM" -ne 0 ]; then
-            no "(d) $cls: $cM of $n answers served both revisions' source text for one file — serialize.h contentOf re-reads the file at emit time and slices it at the parse's byte offsets, bounds-checked only"
-        elif [ $(( cA + cB )) -eq 0 ]; then
-            no "(d) $cls: no trial served either revision's source text ($n trials) — the arm did not exercise the invariant"
-        else
-            ok "(d) $cls: $n answers, each serving one revision's text (A=$cA B=$cB), 0 mixed"
-        fi
-    done
-    note "(d) served text: $td_trials trials, $td_mixed mixed"
-
-    # (d-offsets) the same invariant, staged so the OFFSET SHIFT is unmissable: the leading function
-    # grows from 400 padding lines to 4,000, so revision A's recorded span for target_sym addresses
-    # revision B's padding. A body carrying padding text under n="target_sym" belongs to no revision of
-    # that symbol — revision A's body and revision B's body each carry their own REV_x_TARGET marker and
-    # no padding at all. This is the strongest staging of the seam and the one the header captures.
-    BW="$TMP/bw"; mkdir -p "$BW/c"; BC="$TMP/b.bin"
-    i=1; while [ "$i" -le 200 ]; do printf 'int g%d( int x ) { return x + %d; }\n' "$i" "$i" > "$BW/c/q$i.c"; i=$(( i + 1 )); done
-    mkbody() {   # mkbody PADLINES TAG OUT
-        { printf 'int filler_one( int x )\n{\n'
-          j=0; while [ "$j" -lt "$1" ]; do printf '    x += %d; /* filler padding line %d aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */\n' "$(( j % 97 ))" "$j"; j=$(( j + 1 )); done
-          printf '    return x;\n}\nint target_sym( int q )\n{\n'
-          j=0; while [ "$j" -lt 40 ]; do printf '    q += %d; /* REV_%s_TARGET body line %d */\n' "$j" "$2" "$j"; j=$(( j + 1 )); done
-          printf '    return q;\n}\n'
-        } > "$3"
-    }
-    mkbody 400 A "$TMP/bodyA.c"; mkbody 4000 B "$TMP/bodyB.c"
-    cM=0; cOK=0; cN=0; t=1
+    set -- "$CORP" --cache="$CACHE" --for="zz symbols under test" --legend=compact
+    reset_to_A; "$BIN" "$@" >/dev/null 2>&1
+    cA=0; cB=0; cM=0; cN=0; cV=0; t=1
     while [ "$t" -le "$TRIALS" ]; do
-        cp "$TMP/bodyA.c" "$BW/c/t.c"
-        "$BIN" "$BW/c" --cache="$BC" --expand=target_sym >/dev/null 2>&1
-        "$BIN" "$BW/c" --cache="$BC" --expand=target_sym > "$TMP/bans" 2>/dev/null &
-        pid=$!
-        (   while kill -0 "$pid" 2>/dev/null; do
-                cp "$TMP/bodyB.c" "$TMP/fb"; mv "$TMP/fb" "$BW/c/t.c"
-                cp "$TMP/bodyA.c" "$TMP/fa"; mv "$TMP/fa" "$BW/c/t.c"
-            done ) 2>/dev/null &
-        mpid=$!
-        wait "$pid" 2>/dev/null || true
-        kill "$mpid" 2>/dev/null || true; wait "$mpid" 2>/dev/null || true
-        if   grep -q 'n="target_sym"' "$TMP/bans" && grep -q 'filler padding line' "$TMP/bans"; then cM=$(( cM + 1 ))
-        elif grep -q 'REV_A_TARGET\|REV_B_TARGET' "$TMP/bans"; then                                 cOK=$(( cOK + 1 ))
-        else                                                                                        cN=$(( cN + 1 ))
-        fi
-        t=$(( t + 1 ))
+        reset_to_A
+        "$BIN" "$@" >/dev/null 2>&1
+        trial "$TMP/ans" "$@"
+        if [ "$( flips_of )" -eq 0 ]; then cV=$(( cV + 1 )); t=$(( t + 1 )); continue; fi
+        case "$( classify text "$TMP/ans" "$MA" "$MB" )" in
+          A) cA=$(( cA + 1 )) ;; B) cB=$(( cB + 1 )) ;;
+          MIXED) cM=$(( cM + 1 )) ;; NONE) cN=$(( cN + 1 )) ;;
+        esac
+        td_trials=$(( td_trials + 1 )); t=$(( t + 1 ))
     done
-    n=$(( cM + cOK + cN ))
-    if [ "$cM" -ne 0 ]; then
-        no "(d-offsets) $cM of $n answers served a body labelled n=\"target_sym\" built from another revision's padding — the recorded span was sliced out of bytes the parse never saw"
-    elif [ "$cOK" -eq 0 ]; then
-        no "(d-offsets) no trial served a target_sym body at all ($n trials) — the arm did not exercise the invariant"
+    td_mixed=$(( td_mixed + cM ))
+    n=$(( cA + cB + cM + cN ))
+    [ "$cV" -eq 0 ] || note "(d) $cls: $cV of $TRIALS trials were VOID (no rename landed inside the run) and are excluded"
+    if [ "$n" -eq 0 ]; then
+        no "(d) $cls: every one of $TRIALS trials was VOID — the arm proved nothing"
+    elif [ "$cM" -ne 0 ]; then
+        no "(d) $cls: $cM of $n answers served both revisions' source text for one file — serialize.h contentOf re-reads the file at emit time and slices it at the parse's byte offsets, bounds-checked only"
+    elif [ $(( cA + cB )) -eq 0 ]; then
+        no "(d) $cls: no trial served either revision's source text ($n trials) — the arm did not exercise the invariant"
     else
-        ok "(d-offsets) $n answers, each body belonging to one revision of target_sym ($cOK), 0 sliced at a foreign revision's offsets"
+        ok "(d) $cls: $n answers, each serving one revision's text (A=$cA B=$cB), 0 mixed"
     fi
+done
+note "(d) served text: $td_trials trials, $td_mixed mixed"
+
+# (d-offsets) the same invariant, staged so the OFFSET SHIFT is unmissable: the leading function
+# grows from 400 padding lines to 4,000, so revision A's recorded span for target_sym addresses
+# revision B's padding. A body carrying padding text under n="target_sym" belongs to no revision of
+# that symbol — revision A's body and revision B's body each carry their own REV_x_TARGET marker and
+# no padding at all. This is the strongest staging of the seam and the one the header captures.
+BW="$TMP/bw"; mkdir -p "$BW/c"; BC="$TMP/b.bin"
+i=1; while [ "$i" -le 200 ]; do printf 'int g%d( int x ) { return x + %d; }\n' "$i" "$i" > "$BW/c/q$i.c"; i=$(( i + 1 )); done
+mkbody() {   # mkbody PADLINES TAG OUT
+    { printf 'int filler_one( int x )\n{\n'
+      j=0; while [ "$j" -lt "$1" ]; do printf '    x += %d; /* filler padding line %d aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa */\n' "$(( j % 97 ))" "$j"; j=$(( j + 1 )); done
+      printf '    return x;\n}\nint target_sym( int q )\n{\n'
+      j=0; while [ "$j" -lt 40 ]; do printf '    q += %d; /* REV_%s_TARGET body line %d */\n' "$j" "$2" "$j"; j=$(( j + 1 )); done
+      printf '    return q;\n}\n'
+    } > "$3"
+}
+mkbody 400 A "$TMP/bodyA.c"; mkbody 4000 B "$TMP/bodyB.c"
+cM=0; cOK=0; cN=0; t=1
+while [ "$t" -le "$TRIALS" ]; do
+    cp "$TMP/bodyA.c" "$BW/c/t.c"
+    "$BIN" "$BW/c" --cache="$BC" --expand=target_sym >/dev/null 2>&1
+    "$BIN" "$BW/c" --cache="$BC" --expand=target_sym > "$TMP/bans" 2>/dev/null &
+    pid=$!
+    (   while kill -0 "$pid" 2>/dev/null; do
+            cp "$TMP/bodyB.c" "$TMP/fb"; mv "$TMP/fb" "$BW/c/t.c"
+            cp "$TMP/bodyA.c" "$TMP/fa"; mv "$TMP/fa" "$BW/c/t.c"
+        done ) 2>/dev/null &
+    mpid=$!
+    wait "$pid" 2>/dev/null || true
+    kill "$mpid" 2>/dev/null || true; wait "$mpid" 2>/dev/null || true
+    if   grep -q 'n="target_sym"' "$TMP/bans" && grep -q 'filler padding line' "$TMP/bans"; then cM=$(( cM + 1 ))
+    elif grep -q 'REV_A_TARGET\|REV_B_TARGET' "$TMP/bans"; then                                 cOK=$(( cOK + 1 ))
+    else                                                                                        cN=$(( cN + 1 ))
+    fi
+    t=$(( t + 1 ))
+done
+n=$(( cM + cOK + cN ))
+if [ "$cM" -ne 0 ]; then
+    no "(d-offsets) $cM of $n answers served a body labelled n=\"target_sym\" built from another revision's padding — the recorded span was sliced out of bytes the parse never saw"
+elif [ "$cOK" -eq 0 ]; then
+    no "(d-offsets) no trial served a target_sym body at all ($n trials) — the arm did not exercise the invariant"
+else
+    ok "(d-offsets) $n answers, each body belonging to one revision of target_sym ($cOK), 0 sliced at a foreign revision's offsets"
 fi
 
 echo

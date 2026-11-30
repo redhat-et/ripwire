@@ -34,6 +34,7 @@
 #include "mention.h"       // PB1: taskNamesIndexedFile — the head round robin's verdict, as --for takes it
 #include "situ.h"          // <partners>: mergeSeedPartners — --situ's own merge of co-change partners across seeds
 #include "forroute.h"      // PACK-TASK-BY-CLASS: rule E's backtick reader + kindOf/asksPath, the name class's detector
+#include "filetext.h"    // rw::keepIfIndexRevision — index offsets are only sliced out of the indexed revision
 
 #include <algorithm>
 #include <cstdio>
@@ -830,6 +831,9 @@ inline const std::string& d1ReadSrcCached( const IngestResult& ing, std::uint32_
         }
         std::fclose( in );
     }
+    // REVISION-WITNESS (src/filetext.h): resolveD1Signature below cuts this at the symbol's INDEX span, so bytes that
+    // are no longer the indexed revision are cleared and the d1 row degrades to name+p+rel — the documented "" path.
+    rw::keepIfIndexRevision( ing, fileId, body, nullptr );
     return cache.emplace( fileId, std::move( body ) ).first->second;
 }
 

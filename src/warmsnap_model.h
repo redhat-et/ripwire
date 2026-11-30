@@ -32,7 +32,7 @@ namespace rw::warmsnap
 // Not stored: files / crawlRoot / crawlRootPrefixes / skippedOversize (the TREE section's), reparsedFiles (0: nothing was
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots (derived on first use), and the five
 // multi-root vectors (a multi-root merge does not use the snapshot).
-static_assert( sizeof( IngestResult ) == 1232 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+static_assert( sizeof( IngestResult ) == 1256 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 
@@ -421,6 +421,10 @@ inline void writeModel( Out& o, const IngestResult& ing, const BlobFacts& blob )
     writeCrawlSkips( o, ing.crawlSkips );
     o.vec( ing.fileHealth );
     o.vec( ing.nestRefusedFile );
+    // REVISION-WITNESS (card REVISION-GATE): the per-file content hashes. A snapshot-restored run serves text out of a
+    // FRESH read of each file, so it needs the same witness a parsing run has; without it the check would silently fall
+    // back to the parsed LENGTH on exactly the path that does the least work to earn the offsets it is about to slice.
+    o.vec( ing.fileContentHash );
 
     writeSymbolFamily( o, ing.symbols );
     writeSymbolFamily( o, ing.fields );
@@ -723,6 +727,7 @@ inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& b
     readCrawlSkips( in, ing.crawlSkips );
     in.vec( ing.fileHealth );
     in.vec( ing.nestRefusedFile );
+    in.vec( ing.fileContentHash );   // REVISION-WITNESS: see writeModel
 
     if( !readSymbolFamily( in, ing.symbols, fileCount ) || !readSymbolFamily( in, ing.fields, fileCount ) )
     {
@@ -743,6 +748,7 @@ inline bool readModel( std::string_view section, IngestResult& ing, BlobFacts& b
     const auto        symOk       = [ & ]( NodeId id ) noexcept { return id == kNoNode || id < symbolCount; };
     const std::uint64_t endMark = in.u64();
     const bool shaped = in.ok && endMark == 0x454e'444d'4f44'454cull && in.p == in.e && ing.fileHealth.size() == fileCount && ing.nestRefusedFile.size() == fileCount
+                     && ( ing.fileContentHash.empty() || ing.fileContentHash.size() == fileCount )
                      && ( ing.cloneKeys.empty() || ing.cloneKeys.size() == symbolCount )
                      && std::ranges::all_of( ing.aliasTargets, [ & ]( const AliasTarget& t ) { return t.id < symbolCount; } )
                      && std::ranges::all_of( ing.fnLocalScopes, [ & ]( const FnLocalScope& f ) { return f.id < symbolCount; } )

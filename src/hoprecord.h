@@ -17,7 +17,7 @@
 // and sites="N" counts the others. Per-edge stored sites (option B, Graph::outSite) are a follow-on.
 //
 // Honesty (CR lens 4): a call= or sig= is never guessed and never printed empty. A file that cannot be read, or whose length
-// changed since indexing (FileTextCache::stale: a length compare, no content hash is stored), withholds it (hop_unread=), and a
+// changed since indexing (FileTextCache::stale: a CONTENT compare against the hash ingest records), withholds it (hop_unread=), and a
 // length change withholds site= too; a site whose text does not spell the callee (a macro-expanded or generated call)
 // withholds call= (hop_notext=); an edge with no call naming the callee in its caller (an inherit/impl/link edge, an alias,
 // a constructor reached by another name) prints no site= (hop_nosite=). Under a budget the renderer sheds sig=, then
@@ -84,7 +84,7 @@ struct HopWant
 enum class HopGap : std::uint8_t
 {
     None,
-    Unread,   // the file could not be read, or its length changed since indexing
+    Unread,   // the file could not be read, or its content changed since indexing (REVISION-WITNESS: a hash, not a length)
     NoText,   // the site's text does not spell the callee (macro-expanded, generated)
     Redacted, // the callee's name sits in or against a redacted span: no call text can print without a cut through it
 };
@@ -902,7 +902,7 @@ inline std::string hopLegend( const HopTally& f, std::string_view row, HopShed s
     }
     if( f.unread > 0 )
     {
-        out += "hop_unread=N: call= or sig= withheld on N hops: the file could not be read or its length changed since indexing (then site= too). ";
+        out += "hop_unread=N: call= or sig= withheld on N hops: the file could not be read or its content changed since indexing (then site= too). ";
     }
     if( f.notext > 0 )
     {
