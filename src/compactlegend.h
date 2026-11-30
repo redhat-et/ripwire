@@ -1516,6 +1516,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "alias_namesakes", "alias_namesakes=K: K definitions share a listed alias's name and reach none of of=; their sites are name-matched in too (a hedge)", true, "uses", MapHeaderRead::No, {}, "uses" },
     { "alias_sites_held", "alias_sites_held=N: N sites written through an alias of of= are not in the columnar rows (the XML form lists them, via=alias)", true, "uses", MapHeaderRead::No, {}, "uses" },
     { "alias_unread", "alias_unread=N: N alias declarations could not be read, so whether they reach of= is unknown (count= a floor)", true, "uses", MapHeaderRead::No, {}, "uses" },
+    // USES-TEXT-TIER (usestext.h): the <tm> rows and their four root attributes, all present-only — a selector no comment or
+    // string names carries none of them, so a bare answer's dictionary is unchanged. tier= is element-qualified on <tm>: the
+    // word reads here as a SPAN tier (the grep verb's own vocabulary), which is not what tier= means anywhere else.
+    { "text_mentions", "text_mentions=N: N lines a COMMENT or STRING span names of= on and no u row does: text, not a use — in no role= and no count=", false, "uses", MapHeaderRead::No, {}, "uses" },
+    { "tier", "<tm tier=comment|string p=FILE:LINE/>: the span the name sits in; a code hit is never one", true, "tm", MapHeaderRead::No, {}, "uses" },
+    { "shown_tm", "shown_tm=N: the tm rows printed, tm_capped=1 the rest cut; tm_next= lists every one", false, "uses", MapHeaderRead::No, {}, "uses" },
+    { "tm_unproven", "tm_unproven=N: sites the span pass never classified (its budget, no grammar, a degraded parse): neither served nor denied", false, "uses", MapHeaderRead::No, {}, "uses" },
     { "run", "test run=: the command that runs that test file (run_unknown=1: none derivable)", true, "test", MapHeaderRead::No, {}, "pr-context" },
     // …and the fixture states compactlegendcheck (UG) reaches: every XML flag of the universe, every instance.
     // hotspots: src/verbs_report.h (the <hotspots> root emit)

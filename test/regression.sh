@@ -1223,6 +1223,7 @@ for _g in \
     usescheck \
     usesliteralcheck \
     usesselectorcheck \
+    usestextcheck \
     usesunarmedcheck \
     usingdeclcheck \
     utf8scrubcheck \
