@@ -1,0 +1,5 @@
+### Changed — `--for` pointer rows in `<sigs>` keep the line range of the row they replace
+
+A `--for` answer prints some lower-ranked rows of `<sigs>` as pointers: a same-file sibling past answer row 10, a declaration whose definition is already listed (`ptr="twin"`), and a row that reaches only one end of a two-endpoint question (`ptr="side"`). These pointers used to name the file and the symbol but no lines. They now keep the `l=` and `e=` of the row they replace: `<t p="src/a.py" sym="f" l="120" e="164"/>`, and in the default row-line form `src/a.py 120-164 f` (a space before the range, because `path:120-164 name` with no signature is already a short definition row). The answer carries one new legend clause defining that line, only when such a line is on the page, or on page 1 when `<sigs>` goes on to a later page. A pointer whose row had no end line is unchanged, as is every other row.
+
+To turn it off, set `RIPWIRE_READ_NARROW_A=0`: every answer is then byte-identical to the one served before this change (gate `test/readnarrowacheck.sh`).
