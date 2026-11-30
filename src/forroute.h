@@ -189,15 +189,16 @@ template <class OkAt>
         return at < lq.size() && okAt( at );
     } );
 }
-// Does any cue occur in `lq` at all?
-[[nodiscard]] inline bool hasAnyCue( std::string_view lq, std::span<const std::string_view> cues )
-{
-    return std::ranges::any_of( cues, [ & ]( std::string_view cue ) { return lq.find( cue ) != std::string_view::npos; } );
-}
 // `word` with \b after it, and also before it when `before` (`hops?\b` and `depends? on` are unanchored on the left).
 [[nodiscard]] inline bool hasBoundedWord( std::string_view lq, std::string_view word, bool before )
 {
     return occursWhere( lq, word, [ & ]( std::size_t at ) { return ( !before || isBoundary( lq, at ) ) && isBoundary( lq, at + word.size() ); } );
+}
+// Does any cue occur in `lq` at all? `wholeWord` (S2's word lists): only as a whole word, \b on both sides, so "defines" is not read
+// inside "undefined" nor "hop" inside "shop".
+[[nodiscard]] inline bool hasAnyCue( std::string_view lq, std::span<const std::string_view> cues, bool wholeWord = false )
+{
+    return std::ranges::any_of( cues, [ & ]( std::string_view cue ) { return wholeWord ? hasBoundedWord( lq, cue, true ) : lq.find( cue ) != std::string_view::npos; } );
 }
 // `\bcall(s|ed|ers?)?\b`: a \b before "call" and after one of its suffixes (the empty one included).
 [[nodiscard]] inline bool hasCallWord( std::string_view lq )
@@ -664,7 +665,7 @@ struct QuestionSubject
     std::string      symbol;            // the bound symbol's selector; "" when none bound
     std::string      literal;           // a quoted text, when the subject is one (no symbol)
     std::string_view cue;               // QSUBJECT's first class cue: where-defined | who-calls | radius | dead | literal | ""
-    bool             reexport = false;  // the subject came from an import statement
+    bool             reexport = false;  // the subject came from an import statement, or the file the question scopes it to only uses it
     bool             qualified = false; // the subject is spelled with a qualifier (`Owner.name`, `mod::name`, `pkg.name`)
     bool             graphForm = false; // a #635 graph form reads the question (its block answers it on the --for page)
     std::vector<std::string> negatives; // the names the question excludes ("as opposed to the `X` method")
@@ -678,19 +679,6 @@ inline constexpr std::string_view kDefinitionWords[] = { "defined", "define", "d
 // The words that ask for the import or re-export chain rather than the definition alone.
 inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imported", "importing", "re-export", "re-exports", "re-exported",
                                                        "reexport", "reexports", "reexported", "hop", "hops" };
-// Does one of `words` occur in `lq` as a whole word (\b on both sides)? hasAnyCue's twin for words, where a bare substring would
-// read "defines" inside "undefined" or "hop" inside "shop".
-[[nodiscard]] inline bool hasAnyBoundedWord( std::string_view lq, std::span<const std::string_view> words )
-{
-    for( const std::string_view w : words )
-    {
-        if( hasBoundedWord( lq, w, true ) )
-        {
-            return true;
-        }
-    }
-    return false;
-}
 // The question quotes `literal` in double quotes (straight or curly), outside backticks: the text is the thing asked for.
 [[nodiscard]] inline bool quotesExactly( std::string_view q, std::string_view literal )
 {
@@ -712,11 +700,11 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
 [[nodiscard]] inline std::optional<RouteDecision> whereDefinedRule( std::string_view lq, RouteKind kind, const QuestionSubject& s )
 {
     const bool whereCue = s.cue == "where-defined" || s.cue.empty();   // "where `X` is defined" reads no cue: no other cue leads
-    if( s.symbol.empty() || !whereCue || !hasAnyBoundedWord( lq, kDefinitionWords ) )
+    if( s.symbol.empty() || !whereCue || !hasAnyCue( lq, kDefinitionWords, /*wholeWord=*/true ) )
     {
         return std::nullopt;
     }
-    if( s.reexport || hasAnyBoundedWord( lq, kReexportWords ) )
+    if( s.reexport || hasAnyCue( lq, kReexportWords, /*wholeWord=*/true ) )
     {
         return RouteDecision{};
     }
