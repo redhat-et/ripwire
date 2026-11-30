@@ -97,11 +97,18 @@ fx_copy(){   # SRC DST → a fresh copy of a fixture (its working-tree edit incl
 ds_rows(){ printf '%s' "$QD_OUT" | tr '>' '\n' | grep '<r kind="defect-shape" '; }                       # every defect-shape row
 ds_row(){  ds_rows | grep "defect=\"$1\"" | grep " sym=\"$2\""; }                                           # FACET SYM
 ds_row_p(){ ds_rows | grep "defect=\"$1\"" | grep " p=\"$2:"; }                                             # FACET PATH (a file-anchored row)
-# DS_NONE_SKIP=FACET (set by a section, empty by default): the "any facet" absences below leave that facet's rows out. The
-# vacuous-assert sections set it to zero-evidence: their negatives read the run's status, and a twinless absence on a
-# checked run is a zero-evidence row by design (§4e judges that facet with its own arms).
+# DS_NONE_SKIP="FACET [FACET...]" (set by a section, empty by default): the "any facet" absences below leave those facets'
+# rows out. The vacuous-assert sections name two. zero-evidence: their negatives read the run's status, and a twinless
+# absence on a checked run is a zero-evidence row by design (§4e judges that facet with its own arms). borrowed-verdict:
+# those fixtures report through `… && ok "…" || no "…"` on one line, which is that facet's whole shape, so its row there is
+# a sibling doing its job (test/borrowedverdictcheck.sh judges it with its own arms, positives and mutation twins).
 DS_NONE_SKIP=""
-ds_skip(){ if [ -n "$DS_NONE_SKIP" ]; then grep -v "defect=\"$DS_NONE_SKIP\""; else cat; fi; }
+ds_skip(){
+    if [ -z "$DS_NONE_SKIP" ]; then cat; return; fi
+    local pats=() f
+    for f in $DS_NONE_SKIP; do pats+=( -e "defect=\"$f\"" ); done
+    grep -v "${pats[@]}"
+}
 ds_any_sym(){ ds_rows | grep " sym=\"$1\"" | ds_skip; }
 ds_any_p(){ ds_rows | grep " p=\"$1:" | ds_skip; }
 ds_judge(){  # LABEL ROW WANT
@@ -1161,7 +1168,7 @@ gating_split "$L" 0
 #   outside a test path, a presence test on a variable derived from the capture, a requirement inside a
 #   { …; } group, and an elif chain. A capture
 #   derived from another capture (TAG="$( printf '%s' "$OUT" | grep -o … )") is followed back to its run.
-DS_NONE_SKIP=zero-evidence   # §4 and §4b: their negatives claim a read status, not a twin (see the harness)
+DS_NONE_SKIP="zero-evidence borrowed-verdict"   # §4 and §4b: their negatives claim a read status, not a twin, and report on one line (see the harness)
 fx_init vac
 mkdir -p "$WORK/vac/test" "$WORK/vac/scripts"
 VHDR="$( cat <<'EOF'

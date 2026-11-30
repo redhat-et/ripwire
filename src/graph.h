@@ -21565,6 +21565,34 @@ inline std::uint32_t internDeclinedList( Graph& g, HashMap<std::uint64_t, rw::Sm
 // may be missing. Calls that named the same candidate list share one stored list (internDeclinedList), so each distinct
 // list is scanned until its first target and then adds every call that named it — on a sparse llvm-project tree at most
 // 62 K candidate loads per answer, where one list per call scanned 27.9 M.
+//
+// AUDIT ROW H3-B (DECLINED-MASK), MEASURED 2026-11-29 — NOT ACTED ON, AND THE MEASUREMENT IS WHY. A static audit
+// proposed replacing the per-call `isTarget` allocation and the per-list scan with a once-per-graph declined-candidate
+// mask, estimating 10-150 ms per answer on llvm-project. Measured with a throwaway in-function probe over a WARM,
+// cache-pinned FULL llvm-project tree (55,612 .cpp/.h files, 1,399,403 graph nodes), per ANSWER:
+//
+//   --grep=<literal>     52 calls (one per enclosing use-row, countfloor.h) — 52 allocations totalling 72,768,956 B of
+//                        zeroed std::vector<char> (1,399,403 B each), 1,132,716 list headers read (21,783 per call,
+//                        EXACT: the outer loop always runs over every list) and at most 20,042,880 candidate slots in
+//                        scope (385,440 per call, an UPPER BOUND — the inner loop breaks at a list's first target)
+//   --safe-delete=SYM    2 calls, 2,798,806 B
+//   --callers / --impact 1 call / 2 calls
+//   --for "which files are unused", --dead-code, --uses   ZERO calls on this tree
+//
+// Those counts are exact and repeated byte-for-byte across runs. What this host could NOT settle is the audit's own
+// rule, which is a FRACTION OF THAT VERB'S WALL: the in-function time against the run's wall read 11.80 ms of 1,420 ms
+// (0.83%) over the tightest 7-rep series and 22.74 ms of 1,930 ms (1.18%) on another, straddling the 1% bar — and every
+// reading was taken on a machine shared with other builds whose load average moved between about 6 and 74 on 18 cores,
+// so neither side of the bar is supported. --safe-delete, the other named driver, is 0.022-0.027% and is not close.
+// A -DRIPWIRE_PROFILE=ON build's PROFILE_SCOPE here on a quiet host, or an instruction count, is the instrument that
+// would decide it; a wall fraction from a loaded host is not.
+//
+// Two things to price before building the mask, neither of which the audit's note did. First, the super-linear term the
+// row was seeded for is ALREADY GONE: internDeclinedList above collapsed one list per call into one per distinct
+// candidate sequence, which is what turned 27.9 M candidate loads into the per-call figures above. Second, this reader
+// takes a `const Graph&`: a once-per-graph mask means a new Graph field, so every run pays N bytes and a build-time pass
+// over the whole candidate array (20.0 M entries here) — including the majority of answers that, as the zero rows above
+// show, never call this function at all. That is a trade for the owner, against a cost measured at roughly 1% of one verb.
 inline std::size_t declinedCallsNaming( const Graph& g, std::span<const NodeId> targets )
 {
     if( g.declinedListCallCount.empty() || targets.empty() )

@@ -1261,15 +1261,64 @@ struct SituLastCommit
     std::string              sha7;
     std::string              subject;
     std::vector<std::string> paths;
+    std::string              unread;   // why git log gave no answer ("" for a parentless HEAD: nothing to name)
     bool                     ok = false;
 };
+
+// Why a git log read gave no answer, named for the "last commit: unread (REASON)" line ("" when it did answer).
+inline std::string situLastCommitUnreadReason( const GitCommandLines& r )
+{
+    if( !r.isStarted )
+    {
+        return "git did not start";
+    }
+    if( r.abandoned )
+    {
+        return "the read was abandoned";
+    }
+    if( r.status != 0 )
+    {
+        return "git log exit " + std::to_string( decodedExitCode( r.status ) );
+    }
+    return r.lines.empty() ? "git log printed nothing" : "";
+}
+
+// The subject as it prints inside quotes: '"' and '\\' escaped, cut to kSituLastCommitSubjectBytes. The cut is taken between
+// whole source characters, so it never splits a UTF-8 sequence or an escape (`\\"` is one character: CodeRabbit #856).
+inline std::string situLastCommitQuotedSubject( std::string_view subject )
+{
+    std::string quoted;
+    std::size_t lastWhole = 0;   // quoted's size at the last character boundary that fits the cut
+    bool        over      = false;
+    for( std::size_t i = 0; i < subject.size(); ++i )
+    {
+        const char c = subject[i];
+        if( ( static_cast<unsigned char>( c ) & 0xC0 ) != 0x80 && quoted.size() <= kSituLastCommitSubjectBytes )
+        {
+            lastWhole = quoted.size();   // a character starts here: everything before it is whole
+        }
+        if( c == '"' || c == '\\' )
+        {
+            quoted += '\\';
+        }
+        quoted += c;
+        over = over || quoted.size() > kSituLastCommitSubjectBytes;
+    }
+    if( !over )
+    {
+        return quoted;
+    }
+    quoted.resize( lastWhole );
+    return quoted + "…";
+}
 
 inline SituLastCommit situLastCommit( const std::string& root )
 {
     SituLastCommit  out;
     const auto      r = gitCommandLines( gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
                                          + " log -1 -m --first-parent --relative --no-ext-diff --no-textconv --no-color --format=%h%x09%P%x09%s --name-only HEAD 2>/dev/null" );
-    if( !r.isStarted || r.status != 0 || r.abandoned || r.lines.empty() )
+    out.unread = situLastCommitUnreadReason( r );
+    if( !out.unread.empty() )
     {
         return out;
     }
@@ -1281,20 +1330,8 @@ inline SituLastCommit situLastCommit( const std::string& root )
         return out;
     }
     out.sha7    = head.substr( 0, t1 );
-    out.subject = head.substr( t2 + 1 );
-    if( out.subject.size() > kSituLastCommitSubjectBytes )
-    {
-        std::size_t cut = kSituLastCommitSubjectBytes;
-        while( cut > 0 && ( static_cast<unsigned char>( out.subject[cut] ) & 0xC0 ) == 0x80 )
-        {
-            --cut;   // never split a UTF-8 sequence
-        }
-        out.subject = out.subject.substr( 0, cut ) + "…";
-    }
-    for( std::size_t i = 1; i < r.lines.size(); ++i )
-    {
-        out.paths.push_back( r.lines[i] );
-    }
+    out.subject = situLastCommitQuotedSubject( std::string_view( head ).substr( t2 + 1 ) );
+    out.paths.assign( r.lines.begin() + 1, r.lines.end() );
     out.ok = true;
     return out;
 }
@@ -1304,6 +1341,10 @@ inline void writeSituLastCommitLine( std::FILE* out, const std::string& root )
     const SituLastCommit lc = situLastCommit( root );
     if( !lc.ok )
     {
+        if( !lc.unread.empty() )   // a failed read is said, never left looking like a parentless HEAD
+        {
+            rw::emitTo( out, "  last commit: unread ({}); a change already committed is not named here (both: --pr-context=HEAD~1)\n", lc.unread );
+        }
         return;
     }
     std::string files;
