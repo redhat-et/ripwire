@@ -29,6 +29,10 @@
 #   (Q14) ACT LINE OFF, --legend=first (CodeRabbit review 6061457213, verbs_for.h runForLensLegendFirstAct): with
 #         RIPWIRE_NO_ACTLINE=1 the legend-first answer still carries the block (the posture used to skip its capture, so the block
 #         was lost); with RIPWIRE_THETA11=0 as well it is that answer less its block, and (BASE_BIN set) the old binary's byte for byte
+#   (Q15) RULE 1'S INPUT BLOW-UP CAP (src/forqsites.h kMaxQuestionTokens, the twin of forblowupcheck (E)): a question
+#         spelling more than 128 candidate words is scanned for its FIRST 128 only, and the block SAYS so — one qs_cut
+#         comment carrying the question's own total, which must exceed the 128 it names. NEGATIVE: the ordinary question
+#         (Q1 reads the same answer) carries no qs_cut, so the note cannot be a per-answer tax on a cap that never fired.
 #   (Q13) WORD-BOUNDED BEFORE THE CAP: a line of 4,000,003 `z` holds ~4 M substring matches of `zzz` (the scan's match cap) and no
 #         whole-word one; the whole-word site on the next line is still found (the cap counts only whole-word sites)
 set -u
@@ -107,6 +111,10 @@ CP="$WORK/cap"; mkdir -p "$CP/src"
 python3 -c "import sys; open(sys.argv[1], 'w').write('/* ' + 'z' * 4000003 + ' */\\nint zzz = 1;\\n')" "$CP/src/big.c"
 printf 'int f( void ) { return zzz; }\n' >"$CP/src/f.c"
 ( cd "$CP" && "$BIN" "$CP" --no-cache '--for=why is `zzz` wrong' 2>/dev/null ) >"$WORK/cap.xml"
+# Q15: a question whose rule-1 token count exceeds kMaxQuestionTokens, against the main fixture (its own words first, so the
+# scanned prefix still holds a real site and the block prints elements as well as the note)
+Q15Q="$( python3 -c "print('why does my_special_fn return the wrong value with ' + ' '.join('qtok%04d' % i for i in range(300)))" )"
+rw "$Q15Q" >"$WORK/qcut.xml"
 python3 - "$WORK" "$FX" "$BIN" "$POS" <<'PY' || fail=1
 import json, os, re, subprocess, sys
 W, FX, BIN, POS = sys.argv[1:5]; bad = 0
@@ -268,6 +276,19 @@ else:
         P(f'(Q14) RIPWIRE_NO_ACTLINE=1 --legend=first carries the {len(rows)} <qs> elements inside the root; with =0 too it is that answer less its block'
           + ('' if base is None else f' and the old binary\'s byte for byte ({len(nao)} B)'))
     else: F(f'(Q14) both off: twin={twin} base={"unset" if base is None else base == nao}')
+# Q15 rule 1's cap: disclosed on the pathological question, silent on the ordinary one
+qc = rd('qcut.xml')
+CUT = re.compile(r'<!-- qs_cut: this question spells (\d+) candidate words; the sites below are those of its FIRST (\d+) '
+                 r'in question order only, so what is listed here is no complete account of where its words occur -->')
+m = CUT.search(qc)
+if not m: F('(Q15) a 300-candidate-word question carries no qs_cut note: %r' % (re.search(r'<!-- qs[^>]*-->', qc) or '<no qs block>'))
+elif int(m.group(2)) != 128: F('(Q15) the note names a cap of %s, not the 128 kMaxQuestionTokens declares' % m.group(2))
+elif int(m.group(1)) <= int(m.group(2)): F('(Q15) the note total %s does not exceed the cap %s — the fixture no longer crosses it' % m.groups())
+elif len(rows_of(qc)) == 0: F('(Q15) the capped question printed no <qs> element at all, so the arm reads nothing about the cut')
+elif 'qs_cut' in on or 'qs_cut' in neg_on: F('(Q15) an ordinary question discloses a cut that never fired')
+elif qc.count('qs_cut') != 1: F('(Q15) %d qs_cut notes in one block' % qc.count('qs_cut'))
+else: P('(Q15) rule 1 scanned 128 of %s candidate words and said so in one qs_cut note (%d <qs> elements); the ordinary question is silent'
+        % (m.group(1), len(rows_of(qc))))
 sys.exit(bad)
 PY
 [ "$fail" = 0 ] && echo "forqsitescheck: PASS" || echo "forqsitescheck: FAIL"

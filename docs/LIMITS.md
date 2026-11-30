@@ -720,6 +720,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kMaxQuestionTokens` | `128` | — | rule 1: tokens scanned, in question order; the rest are disclosed, not scanned |
 | `kMaxSitesPerTok` | `150` | — | a token with more lines than this is not a lead |
 
 ### `src/forreadercallers.h`

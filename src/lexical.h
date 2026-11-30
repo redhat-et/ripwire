@@ -2377,17 +2377,88 @@ inline void noteWholeNameSpelling( HashMap<std::string, NameAnchor>& names, cons
     }
 }
 
+// ── THE KEY PROBE (RANK-SPEED, input blow-up) ────────────────────────────────────────────────────────
+// The two passes below both answer "is this spelling one of the query's words?". They used to answer it by SCANNING the key
+// list — O(symbols x keys), with a `carried.assign( keys.size() )` per symbol on top. That is nothing for the handful of
+// words a question spells, and quadratic on a PASTE: a --for task is agent-supplied text (see kMaxUniqueQueryTerms above for
+// what an agent pastes and what it cost), its DISTINCT-word dedupe here was a linear find per word, and a 16,384-word task
+// measured 1,867 ms of pure key bookkeeping on a ONE-FUNCTION corpus — superlinear, 49x for 16x the input.
+//
+// One hash probe per key, per symbol name and per name-subtoken answers the same question, so the build is linear in the
+// corpus and in the paste. The ENTRIES ARE IDENTICAL, which is the only reason this is a data-structure change and not a
+// behaviour one: the keys are already routeLower'd, so `strkern::lowerFoldedEquals( spelling, key )` is exactly
+// `routeLower( spelling ) == key`; a repeated word was one key before and is one key now; and the carriers pass visits the
+// slots one name marked in ASCENDING KEY ORDER, which is the order the per-key scan inserted them in. Nothing is capped and
+// nothing is dropped here — a cap on the probed words would flip the route (chooseForRanker's `allNames` is a predicate over
+// EVERY content word), and that would be an answer change bought for work this already removes.
+struct LowerNameKeys
+{
+    std::vector<std::string>            keys;        // distinct and non-empty, first-seen order
+    HashMap<std::string, std::uint32_t> slotOfKey;    // the key FOLDED -> its slot in `keys`; first spelling wins, as any_of did
+    std::vector<char>                   carried;     // one flag per key; cleared through `touched`, never by a full assign
+    std::vector<std::uint32_t>          touched;     // the slots ONE name marked, so clearing costs what it set
+    std::string                         fold;        // the reused A-Z fold buffer: no allocation per symbol name
+
+    // routeLower's A-Z fold of `spelling`, into the REUSED buffer — so a probe costs no allocation at all, and folds ONCE
+    // PER PROBE where the scan folded once per (probe, key) pair. Half the win is here and not in the hash.
+    void foldInto( std::string_view spelling )
+    {
+        fold.assign( spelling );
+        for( char& c : fold )
+        {
+            c = c >= 'A' && c <= 'Z' ? char( c - 'A' + 'a' ) : c;
+        }
+    }
+
+    // `key` takes the next free slot unless some key already folds to it (first spelling wins, as the any_of scan's first
+    // match did). BOTH SIDES ARE FOLDED HERE rather than assumed folded: the compare this replaces is
+    // strkern::lowerFoldedEquals, a case-folded equality, so an index keyed on raw bytes would quietly match a different
+    // set of names. Every caller does pass routeLower'd words today (chooseForRanker, and subjectanchor.h's
+    // subjectDroppedClause / subjectAnchoredPlainWord), which is why this is byte-identical and not merely close —
+    // folding on the way in is what keeps it true for the next caller too.
+    void addKey( const std::string& key )
+    {
+        foldInto( key );
+        if( slotOfKey.try_emplace( fold, std::uint32_t( keys.size() ) ).second )
+        {
+            keys.push_back( key );
+        }
+    }
+
+    // does some key fold the same way `spelling` does? (the whole-name pass asks only this)
+    bool holdsKey( std::string_view spelling )
+    {
+        foldInto( spelling );
+        return slotOfKey.contains( fold );
+    }
+
+    // `spelling` names a key: mark that key carried by the name being walked, ONCE however many of its subtokens spell it
+    // ("split_split" counts one). Nothing when no key spells it. The flags live here, so the marking does too — a slot
+    // handed back to the caller to mark would be a sentinel for every probe that misses, and most probes miss.
+    void markCarrier( std::string_view spelling )
+    {
+        foldInto( spelling );
+        const auto at = slotOfKey.find( fold );
+        if( at == slotOfKey.end() || carried[ at->second ] != 0 )
+        {
+            return;
+        }
+        carried[ at->second ] = 1;
+        touched.push_back( at->second );
+    }
+};
+
 // one symbol's whole name enters the index — and, for an Elixir callable indexed as `name/N`, its arity-less
 // spelling too: the source spells it `name`, and so does a query, so a plain word naming an Elixir function
 // is a whole-name hit (the route fires, the anchor names its defining file) rather than a carrier-only miss
 // (PR #81 review item 5). Each arity is a further definition of that spelling; extraDefs counts them.
 // Only a spelling that is one of `keys` enters: the index holds the entries its readers probe (buildLowerNameIndex).
 // The key test is strkern::lowerFoldedEquals, the A-Z fold routeLower applies, compared in place.
-inline void noteWholeNameDef( HashMap<std::string, NameAnchor>& names, const Symbol& s, std::span<const std::string> keys )
+inline void noteWholeNameDef( HashMap<std::string, NameAnchor>& names, const Symbol& s, LowerNameKeys& keys )
 {
     const auto noteIfKey = [ & ]( std::string_view spelling )
     {
-        if( std::ranges::any_of( keys, [ spelling ]( const std::string& key ) { return strkern::lowerFoldedEquals( spelling, key ); } ) )
+        if( keys.holdsKey( spelling ) )
         {
             noteWholeNameSpelling( names, s, spelling );
         }
@@ -2404,35 +2475,28 @@ inline void noteWholeNameDef( HashMap<std::string, NameAnchor>& names, const Sym
 
 // one symbol's name-subtokens (subtokens' split and its 2+ byte rule) bump their tokens' carrier counts — one carrier per
 // symbol per DISTINCT subtoken ("split_split" counts once). Entries this pass creates stay wholeName=false: they measure
-// commonness and must never satisfy the whole-name membership test. Only `keys` are counted; `carried` is scratch, one
-// flag per key.
-inline void countNameCarriers( HashMap<std::string, NameAnchor>& names, std::string_view name, std::span<const std::string> keys,
-                               std::vector<char>& carried )
+// commonness and must never satisfy the whole-name membership test. Only `keys` are counted; `keys.carried` is scratch,
+// one flag per key, and `keys.touched` names the ones THIS symbol set so clearing them costs what it set.
+inline void countNameCarriers( HashMap<std::string, NameAnchor>& names, std::string_view name, LowerNameKeys& keys )
 {
-    carried.assign( keys.size(), 0 );
+    keys.touched.clear();
     forEachLexSubtoken( name, [ & ]( std::size_t tokStartByte, std::size_t tokEndByte )
     {
         if( tokEndByte - tokStartByte < 2 )
         {
             return;   // the ≥2-byte drop subtokens applies
         }
-        const std::string_view tok = name.substr( tokStartByte, tokEndByte - tokStartByte );
-        for( std::size_t k = 0; k < keys.size(); ++k )
-        {
-            carried[ k ] = carried[ k ] != 0 || strkern::lowerFoldedEquals( tok, keys[ k ] ) ? 1 : 0;
-        }
+        keys.markCarrier( name.substr( tokStartByte, tokEndByte - tokStartByte ) );
     } );
-    for( std::size_t k = 0; k < keys.size(); ++k )
+    std::ranges::sort( keys.touched );   // ascending slot IS key order: what the per-key scan visited them in
+    for( const std::uint32_t slot : keys.touched )
     {
-        if( carried[ k ] == 0 )
-        {
-            continue;
-        }
-        const auto [ at, inserted ] = names.try_emplace( keys[ k ], NameAnchor{ 0u, 0u, 1u, false } );
+        const auto [ at, inserted ] = names.try_emplace( keys.keys[ slot ], NameAnchor{ 0u, 0u, 1u, false } );
         if( !inserted )
         {
             ++at->second.carriers;
         }
+        keys.carried[ slot ] = 0;
     }
 }
 
@@ -2445,19 +2509,19 @@ inline void countNameCarriers( HashMap<std::string, NameAnchor>& names, std::str
 inline HashMap<std::string, NameAnchor> buildLowerNameIndex( const IngestResult& ing, const std::vector<std::string>& lowerWords )
 {
     HashMap<std::string, NameAnchor> names;
-    std::vector<std::string>         keys;   // distinct and non-empty: a repeated word is one key
+    LowerNameKeys                    keys;   // distinct and non-empty: a repeated word is one key (one hash, not a scan)
     for( const std::string& w : lowerWords )
     {
-        if( !w.empty() && std::ranges::find( keys, w ) == keys.end() )
+        if( !w.empty() )
         {
-            keys.push_back( w );
+            keys.addKey( w );
         }
     }
-    if( keys.empty() )
+    if( keys.keys.empty() )
     {
         return names;
     }
-    std::vector<char> carried;
+    keys.carried.assign( keys.keys.size(), 0 );
     for( const Symbol& s : ing.symbols )
     {
         if( notLexRanked( s ) )
@@ -2465,7 +2529,7 @@ inline HashMap<std::string, NameAnchor> buildLowerNameIndex( const IngestResult&
             continue;   // a unit no lexical lens ranks names no route (model.h kRankFlagNotLexRanked)
         }
         noteWholeNameDef( names, s, keys );
-        countNameCarriers( names, s.name, keys, carried );
+        countNameCarriers( names, s.name, keys );
     }
     return names;
 }
