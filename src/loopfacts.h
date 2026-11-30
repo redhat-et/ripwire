@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "defectshape.h"   // the C-family lexer (lexCpp), the token type and Span
+#include "infra/sortutil.h"   // sortUnique, findSorted
+#include "infra/tablelookup.h"   // isOneOf, findByField
 #include "model.h"         // Lang, HashMap
 #include "order.h"         // the order lattice, tiers, why= text
 #include "silentcap.h"     // isConstName: what a named constant looks like (one rule with silent-cap)
@@ -184,18 +186,17 @@ inline bool isConstName( std::string_view w ) noexcept
     return defectshape::detail::cap::isConstName( w );
 }
 
-inline bool contains( std::span<const std::string_view> list, std::string_view w ) noexcept
+// The file prefilter: does `src` hold any of `needles` (a table's few spellings)?
+inline bool holdsAnyNeedle( std::string_view src, std::span<const std::string_view> needles ) noexcept
 {
-    return std::find( list.begin(), list.end(), w ) != list.end();
+    return std::any_of( needles.begin(), needles.end(), [ src ]( std::string_view n ) { return src.find( n ) != std::string_view::npos; } );
 }
 
 // Words that end an expression or open a statement: never a type before a declared name.
 inline bool isStatementWord( std::string_view w ) noexcept
 {
-    static constexpr std::array<std::string_view, 22> kWords = { "return", "else",     "case",  "goto",     "throw",  "new",       "delete", "co_return",
-                                                                 "co_yield", "sizeof", "operator", "using", "namespace", "typedef", "do",   "if",     "for",
-                                                                 "while",  "switch",   "break",  "continue", "default" };
-    return std::find( kWords.begin(), kWords.end(), w ) != kWords.end();
+    return rw::isOneOf( w, { "return", "else", "case", "goto", "throw", "new", "delete", "co_return", "co_yield", "sizeof", "operator", "using",
+                             "namespace", "typedef", "do", "if", "for", "while", "switch", "break", "continue", "default" } );
 }
 
 // One function's loop, as the reader found it.
@@ -282,10 +283,10 @@ private:
 
     // ── tokens ──
     std::string_view text( std::size_t k ) const noexcept { return k < toks_.size() ? tokText( src_, toks_[k] ) : std::string_view{}; }
-    bool is( std::size_t k, std::string_view s ) const noexcept { return k < toks_.size() && tokIs( src_, toks_[k], s ); }
+    bool is( std::size_t k, std::string_view s ) const noexcept { return defectshape::detail::tokAt( src_, toks_, k, s ); }
     bool isIdent( std::size_t k ) const noexcept { return k < toks_.size() && toks_[k].kind == TokKind::Ident; }
-    bool isOpen( std::size_t k ) const noexcept { return is( k, "(" ) || is( k, "[" ) || is( k, "{" ); }
-    bool isClose( std::size_t k ) const noexcept { return is( k, ")" ) || is( k, "]" ) || is( k, "}" ); }
+    bool isOpen( std::size_t k ) const noexcept { return defectshape::detail::opensBracket( text( k ) ); }
+    bool isClose( std::size_t k ) const noexcept { return defectshape::detail::closesBracket( text( k ) ); }
     std::size_t partner( std::size_t k ) const noexcept { return k < match_.size() ? match_[k] : npos; }
 
     void matchBrackets()
@@ -573,8 +574,7 @@ private:
     }
     const detail::Decl* paramDecl( std::string_view name ) const noexcept
     {
-        const auto it = std::find_if( params_.begin(), params_.end(), [ & ]( const detail::Decl& d ) { return d.name == name; } );
-        return it == params_.end() ? nullptr : &*it;
+        return rw::findByField( params_, &detail::Decl::name, name );
     }
 
     bool isMemberName( std::string_view w ) const noexcept
@@ -639,20 +639,15 @@ private:
 
     std::string joined( std::size_t a, std::size_t b, std::size_t cap = 160 ) const
     {
-        std::string s;
-        for( std::size_t k = a; k < b && k < toks_.size(); ++k )
+        // the last token to keep: the one whose end first passes `cap` characters (single-space joins)
+        std::size_t width = 0;
+        std::size_t last  = npos;
+        for( std::size_t k = a; k < b && k < toks_.size() && width <= cap; ++k )
         {
-            if( !s.empty() )
-            {
-                s.push_back( ' ' );
-            }
-            s.append( text( k ) );
-            if( s.size() > cap )
-            {
-                break;
-            }
+            width += ( k > a ? 1 : 0 ) + text( k ).size();
+            last = k;
         }
-        return s;
+        return last == npos ? std::string{} : defectshape::detail::joinTokens( src_, toks_, a, last );
     }
 
     // The root path of the expression at [a, b): its first identifier and at most one member segment (`ing.symbols`,
@@ -1079,7 +1074,7 @@ private:
         // a bound: the identifier compared with the loop's counter (`i < n`)
         for( std::size_t i = a; i + 1 < b; ++i )
         {
-            if( ( is( i, "<" ) || is( i, "<=" ) ) && isIdent( i - 1 ) && detail::contains( L.bound, text( i - 1 ) ) && isIdent( i + 1 ) && !is( i + 2, "(" )
+            if( ( is( i, "<" ) || is( i, "<=" ) ) && isIdent( i - 1 ) && rw::isOneOf( text( i - 1 ), L.bound ) && isIdent( i + 1 ) && !is( i + 2, "(" )
                 && !is( i + 2, "." ) && !is( i + 2, "->" ) && !is( i + 2, "[" ) )
             {
                 const std::string_view n = text( i + 1 );
@@ -1163,11 +1158,11 @@ private:
                     const std::string p = rootPath( rs, k - 1 );
                     if( !p.empty() )
                     {
-                        if( detail::contains( lang_.appenders, text( k ) ) )
+                        if( rw::isOneOf( text( k ), lang_.appenders ) )
                         {
                             L.appended.push_back( p );
                         }
-                        else if( detail::contains( lang_.mutators, text( k ) ) )
+                        else if( rw::isOneOf( text( k ), lang_.mutators ) )
                         {
                             L.written.push_back( p );
                             const std::string_view m = text( k );
@@ -1208,28 +1203,18 @@ private:
                 }
             }
         }
-        sortUnique( L.locals );
-        sortUnique( L.bound );
-        sortUnique( L.appended );
-        sortUnique( L.written );
-        sortUnique( L.reset );
-        sortUnique( L.drained );
+        rw::sortutil::sortUnique( L.locals );
+        rw::sortutil::sortUnique( L.bound );
+        rw::sortutil::sortUnique( L.appended );
+        rw::sortutil::sortUnique( L.written );
+        rw::sortutil::sortUnique( L.reset );
+        rw::sortutil::sortUnique( L.drained );
     }
-    static void sortUnique( std::vector<std::string>& v )
+    // a sorted name list (std::string or std::string_view elements), searched by lower_bound
+    template<class Names>
+    static bool holds( const Names& sorted, std::string_view w ) noexcept
     {
-        std::sort( v.begin(), v.end() );
-        v.erase( std::unique( v.begin(), v.end() ), v.end() );
-    }
-    static void sortUnique( std::vector<std::string_view>& v )
-    {
-        std::sort( v.begin(), v.end() );
-        v.erase( std::unique( v.begin(), v.end() ), v.end() );
-    }
-    static bool holds( const std::vector<std::string_view>& sorted, std::string_view w ) noexcept { return std::binary_search( sorted.begin(), sorted.end(), w ); }
-    static bool holds( const std::vector<std::string>& sorted, std::string_view w ) noexcept
-    {
-        const auto it = std::lower_bound( sorted.begin(), sorted.end(), w, []( const std::string& a, std::string_view b ) { return std::string_view( a ) < b; } );
-        return it != sorted.end() && *it == w;
+        return rw::sortutil::findSorted( sorted, w ) != nullptr;
     }
 
     // The first token of the receiver ending just before the `.`/`->` at `dot`.
@@ -1272,7 +1257,7 @@ private:
         {
             return;
         }
-        if( stopsAtConstant( L ) || equalRun( L ) || carriedCursor( L ) )
+        if( stopsAtConstant( L ) || equalRun( L ) || carriedCursor( L ) || mergeCursor( L ) )
         {
             L.scaling = false;
         }
@@ -1346,6 +1331,55 @@ private:
             }
         }
         return false;
+    }
+    // A merge cursor: a `while` whose counter is declared outside every enclosing loop, only moved forward inside them and
+    // never reset (`std::size_t b = 0; for( … ) { while( b < spans.size() && spans[b].end <= at ) ++b; … }`). Its trips
+    // total at most the container's size over the whole walk: not scaling.
+    bool mergeCursor( const Loop& L ) const
+    {
+        if( L.callback || L.parent < 0 || L.shape != HeadShape::While )
+        {
+            return false;
+        }
+        std::size_t c = npos;
+        for( std::size_t i = L.hOpen + 1; i + 1 < L.hClose && c == npos; ++i )
+        {
+            if( isIdent( i ) && ( is( i + 1, "<" ) || is( i + 1, "!=" ) ) )
+            {
+                c = i;
+            }
+        }
+        if( c == npos )
+        {
+            return false;
+        }
+        const std::string_view    name = text( c );
+        const detail::Decl* const d    = localDecl( name, L.head );
+        if( d == nullptr )
+        {
+            return false;
+        }
+        bool moved = false;
+        for( std::size_t k = L.body0 + 1; k < L.body1 && !moved; ++k )
+        {
+            moved = is( k, name ) && ( is( k - 1, "++" ) || is( k + 1, "++" ) || is( k + 1, "+=" ) );
+        }
+        for( int p = L.parent; p >= 0 && moved; p = loops_[ static_cast<std::size_t>( p ) ].parent )
+        {
+            const Loop& P = loops_[ static_cast<std::size_t>( p ) ];
+            if( d->at > P.head && d->at < P.body1 )
+            {
+                return false;   // declared inside an enclosing loop: fresh on each of its trips
+            }
+            for( std::size_t k = P.head; k < P.body1; ++k )
+            {
+                if( is( k, name ) && ( is( k + 1, "=" ) || is( k - 1, "--" ) || is( k + 1, "--" ) || is( k + 1, "-=" ) ) )
+                {
+                    return false;   // reset or moved back on an enclosing trip
+                }
+            }
+        }
+        return moved;
     }
     // D4 case 2: inside the body, at the loop's own level, `if( … <limit> … ) break / return` against a counter the loop
     // grows or a size it reads.
@@ -1895,8 +1929,7 @@ inline std::vector<LoopSite> scanFile( const LoopLang& lang, std::string_view sr
     {
         return out;
     }
-    if( !lang.needles.empty()
-        && std::none_of( lang.needles.begin(), lang.needles.end(), [ & ]( std::string_view n ) { return src.find( n ) != std::string_view::npos; } ) )
+    if( !lang.needles.empty() && !detail::holdsAnyNeedle( src, lang.needles ) )
     {
         return out;
     }

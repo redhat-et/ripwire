@@ -5835,6 +5835,35 @@ inline void validateAgent( Config& c ) noexcept
     }
 }
 
+// qd-superlinear — --quality-off= is the super-linear kind's kill switch: a closed list (the kind, or one language's table),
+// and only beside a verb that computes the kind. A misspelled name would leave the kind on with exit 0, so it is refused.
+inline void validateQualityOff( Config& c ) noexcept
+{
+    if( c.qualityOff.empty() )
+    {
+        return;
+    }
+    static constexpr std::array<std::string_view, 7> kOffNames = { "super-linear",    "super-linear:cpp", "super-linear:c", "super-linear:py",
+                                                                   "super-linear:ts", "super-linear:js",  "super-linear:rs" };
+    for( std::string_view list = c.qualityOff; !list.empty(); )
+    {
+        const std::size_t      comma = list.find( ',' );
+        const std::string_view token = list.substr( 0, comma );
+        if( std::find( kOffNames.begin(), kOffNames.end(), token ) == kOffNames.end() )
+        {
+            rw::emitTo( stderr, "ripwire: --quality-off= names super-linear or super-linear:<lang> (cpp, c, py, ts, js, rs), comma-separated; got '{}'\n", token );
+            c.ok = false;
+            return;
+        }
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
+    }
+    if( c.ok && !c.qualityDelta && !c.qualityBaseline && c.qualityDeltaRange.empty() )
+    {
+        rw::emitRaw( stderr, "ripwire: --quality-off= turns a --quality-delta kind off — pass it with --quality-delta or --quality-baseline\n" );
+        c.ok = false;
+    }
+}
+
 inline void validateConfig( Config& c ) noexcept
 {
     if( c.rootPath.empty() && !c.mcp && !c.lsp && !c.scanSkills && c.scanSkillFile.empty() )   // scan / --mcp / --lsp may run without a path
@@ -6131,31 +6160,7 @@ inline void validateConfig( Config& c ) noexcept
         c.ok = false;
     }
 
-    // qd-superlinear — --quality-off= is the super-linear kind's kill switch: a closed list (the kind, or one language's table),
-    // and only beside a verb that computes the kind. A misspelled name would leave the kind on with exit 0, so it is refused.
-    if( !c.qualityOff.empty() )
-    {
-        static constexpr std::array<std::string_view, 7> kOffNames = { "super-linear",    "super-linear:cpp", "super-linear:c", "super-linear:py",
-                                                                       "super-linear:ts", "super-linear:js",  "super-linear:rs" };
-        std::string_view list = c.qualityOff;
-        while( !list.empty() )
-        {
-            const std::size_t      comma = list.find( ',' );
-            const std::string_view token = list.substr( 0, comma );
-            if( std::find( kOffNames.begin(), kOffNames.end(), token ) == kOffNames.end() )
-            {
-                rw::emitTo( stderr, "ripwire: --quality-off= names super-linear or super-linear:<lang> (cpp, c, py, ts, js, rs), comma-separated; got '{}'\n", token );
-                c.ok = false;
-                break;
-            }
-            list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
-        }
-        if( c.ok && !c.qualityDelta && !c.qualityBaseline && c.qualityDeltaRange.empty() )
-        {
-            rw::emitRaw( stderr, "ripwire: --quality-off= turns a --quality-delta kind off — pass it with --quality-delta or --quality-baseline\n" );
-            c.ok = false;
-        }
-    }
+    validateQualityOff( c );
 
     // qd-memory-degrade — --quality-kinds selects kinds of the RANGE form only: the working-tree form (and its MCP twin) has
     // no selector yet, so there it would be a silently ignored flag. Beside --quality-ack it would accept a partial report as

@@ -1494,9 +1494,11 @@ inline std::uint64_t defectLegacySiteValue( defectshape::Facet f, std::string_vi
 // included (a multiset). fnv1a64 over the bytes: no wrapping multiply of our own (-fsanitize=integer).
 // Ledgers: the line format is unchanged; an ack written by an earlier build of this lane (key = anchor + facet)
 // matches no row, so its row re-reports and the ack is listed stale (finding-gone). No released build wrote one.
-inline std::uint64_t defectRowKey( std::uint64_t anchor, defectshape::Facet f, const std::vector<std::uint64_t>& siteVals )
+// A row identity from site values: the namespace (a facet name, a kind name), a NUL, the anchor and each site value as eight
+// little-endian bytes, hashed. The defect-shape and super-linear keys both spell it.
+inline std::uint64_t siteSetRowKey( std::string_view ns, std::uint64_t anchor, std::span<const std::uint64_t> siteVals )
 {
-    std::string id( defectshape::facetName( f ) );
+    std::string id( ns );
     id.push_back( '\0' );
     const auto put = [ &id ]( std::uint64_t v )
     {
@@ -1511,6 +1513,10 @@ inline std::uint64_t defectRowKey( std::uint64_t anchor, defectshape::Facet f, c
         put( v );
     }
     return fnv1a64( id );
+}
+inline std::uint64_t defectRowKey( std::uint64_t anchor, defectshape::Facet f, const std::vector<std::uint64_t>& siteVals )
+{
+    return siteSetRowKey( defectshape::facetName( f ), anchor, siteVals );
 }
 
 // The anchor's real sites of facet `f` in a key-sorted record list (records of one anchor are contiguous and
@@ -7387,21 +7393,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
 // A super-linear ROW's identity (the ack key): the anchor and its site set, ascending, in the kind's own namespace.
 inline std::uint64_t superLinearRowKey( std::uint64_t anchor, std::span<const std::uint64_t> siteVals )
 {
-    std::string id( "super-linear" );
-    id.push_back( '\0' );
-    const auto put = [ &id ]( std::uint64_t v )
-    {
-        for( int b = 0; b < 8; ++b )
-        {
-            id.push_back( static_cast<char>( ( v >> ( 8 * b ) ) & 0xFFu ) );
-        }
-    };
-    put( anchor );
-    for( std::uint64_t v : siteVals )
-    {
-        put( v );
-    }
-    return fnv1a64( id );
+    return siteSetRowKey( "super-linear", anchor, siteVals );
 }
 
 // The dead set of a snapshot: every dead-code candidate the --dead-code verb's rule leaves dead, keyed like every per-symbol
@@ -7867,6 +7859,19 @@ inline void writeMoveSketchLines( std::ostream& f, const gtl::btree_map<std::uin
 }
 
 // The defect-shape records of a baseline sidecar: "defect <anchor> <site>", both hex, one per record.
+// The super-linear sidecar lines: `superlinearon 1` when the kind ran with every table on (a sidecar pinned with a table off
+// would read that table's sites as new), then one `superlinear <anchor> <site>` per site.
+inline void writeSuperLinearLines( std::ostream& f, const Snapshot& s )
+{
+    if( s.superLinearKnown && superLinearOffKey().empty() )
+    {
+        f << "superlinearon 1\n";
+    }
+    for( const DefectSiteKey& d : s.superLinearSites )
+    {
+        f << "superlinear " << std::hex << d.anchor << ' ' << d.site << std::dec << '\n';
+    }
+}
 inline void writeDefectSiteLines( std::ostream& f, const std::vector<DefectSiteKey>& sites )
 {
     for( const DefectSiteKey& d : sites )
@@ -8000,14 +8005,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
         f << "api " << std::hex << h << std::dec << '\n';
     }
     writeDefectSiteLines( f, s.defectSites );
-    if( s.superLinearKnown && superLinearOffKey().empty() )   // a sidecar pinned with a table off would read that table's sites as new
-    {
-        f << "superlinearon 1\n";
-    }
-    for( const DefectSiteKey& d : s.superLinearSites )
-    {
-        f << "superlinear " << std::hex << d.anchor << ' ' << d.site << std::dec << '\n';
-    }
+    writeSuperLinearLines( f, s );
     // Was an unconditional `return true`: a stream that failed to flush still reported a written baseline.
     // The descriptor answers for the bytes, so a full disk is now a failure the caller can report.
     return rw::pathguard::writeAllAndClose( fd, f.str() );
