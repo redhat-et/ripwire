@@ -485,6 +485,7 @@ for _g in \
     detailcheck \
     diagnoticecheck \
     didyoumeancheck \
+    dirdefaultcheck \
     dispatchordercheck \
     dispatchownercachecheck \
     dmmcheck \
