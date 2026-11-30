@@ -1552,6 +1552,14 @@ Discloses: **none**
 | `kMaxDepth` | `64` | — | — |
 | `kMaxRustUseTreeDepth` | `32` | — | — |
 
+### `src/resolveworker.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxResolveWorkers` | `256` | — | — |
+
 ### `src/search.h`
 
 Discloses: `hits_capped`
