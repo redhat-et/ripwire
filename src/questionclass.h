@@ -338,24 +338,33 @@ inline bool hasSymbol( std::string_view q ) noexcept
     }
     return false;
 }
-// `\b(error|string|message|text)\b.*\b(raised|produced)\b` (. stops at a newline)
-inline bool errorRaised( std::string_view l ) noexcept
+// the line `text[ls, end)`: the earliest end of a cue word on it, then an outcome word at or after that end
+inline bool errorRaisedOnLine( std::string_view text, std::size_t ls ) noexcept
 {
+    std::size_t from = std::string_view::npos;
     for( const std::string_view a : { "error", "string", "message", "text" } )
     {
-        for( std::size_t at = wordAt( l, a ); at != std::string_view::npos; at = wordAt( l, a, at + 1 ) )
+        if( const std::size_t at = wordAt( text, a, ls ); at != std::string_view::npos )
         {
-            const std::size_t from = at + a.size();
-            const std::size_t nl   = l.find( '\n', from );
-            const std::string_view rest = l.substr( 0, nl == std::string_view::npos ? l.size() : nl );
-            for( const std::string_view b : { "raised", "produced" } )
-            {
-                if( wordAt( rest, b, from ) != std::string_view::npos )
-                {
-                    return true;
-                }
-            }
+            from = std::min( from, at + a.size() );
         }
+    }
+    return from != std::string_view::npos
+        && ( wordAt( text, "raised", from ) != std::string_view::npos || wordAt( text, "produced", from ) != std::string_view::npos );
+}
+// `\b(error|string|message|text)\b.*\b(raised|produced)\b` (. stops at a newline). One pass per line: the earliest end of a cue word
+// on the line is the only start that matters (any later cue's outcome follows it too), so a line of repeated cue words with no
+// outcome word is read once, never once per cue (CodeRabbit #866).
+inline bool errorRaised( std::string_view l ) noexcept
+{
+    for( std::size_t ls = 0; ls <= l.size(); )
+    {
+        const std::size_t nl = std::min( l.find( '\n', ls ), l.size() );
+        if( errorRaisedOnLine( l.substr( 0, nl ), ls ) )   // absolute offsets: \b sees the '\n' before the line
+        {
+            return true;
+        }
+        ls = nl + 1;
     }
     return false;
 }
@@ -492,13 +501,11 @@ inline bool whichRuns( std::string_view l ) noexcept
         {
             return false;
         }
-        const std::size_t from = at + 6;
-        for( std::size_t k = from; k <= from + 40 && k <= l.size(); ++k )
+        // `.{0,40}` counts CHARACTERS (Python str), not bytes: the gap walks UTF-8 code points (a continuation byte 10xxxxxx joins
+        // the one before it), up to 40 of them and never across a newline (CodeRabbit #866: 25 x `é` is 26 characters, 51 bytes)
+        std::size_t k = at + 6;
+        for( std::size_t chars = 0;; ++chars )
         {
-            if( k > from && l[k - 1] == '\n' )
-            {
-                break;
-            }
             for( const std::string_view w : { "runs", "handles", "performs", "finally" } )
             {
                 if( boundary( l, k ) && l.substr( k ).starts_with( w ) && boundary( l, k + w.size() ) )
@@ -506,8 +513,16 @@ inline bool whichRuns( std::string_view l ) noexcept
                     return true;
                 }
             }
+            if( chars == 40 || k >= l.size() || l[k] == '\n' )
+            {
+                return false;
+            }
+            ++k;
+            while( k < l.size() && ( static_cast<unsigned char>( l[k] ) & 0xC0u ) == 0x80u )
+            {
+                ++k;
+            }
         }
-        return false;
     } );
 }
 // a chain / mechanism question: each hop, call path, common caller, "actually runs", which … runs
