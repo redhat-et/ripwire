@@ -250,6 +250,10 @@ mcp = set(j)
 mcp.discard("hits"); mcp.add("hits") if "total" in mcp else None
 alias = {"total": "hits"}
 mcp = { alias.get(k, k) for k in mcp }
+# GREP-SLIM (#850, CLI first): the CLI root's enc_cut= counts the plain <enc> rows the CLI leaves out. The MCP JSON serves every
+# enclosing row (nothing is cut, so the count would be 0), which is the member's stated scope; MCP parity follows later and then
+# this exemption goes.
+cli.discard("enc_cut")
 missing = cli - mcp
 print("OK" if not missing else "the MCP JSON is missing the CLI's " + ",".join(sorted(missing)))
 PY
