@@ -468,8 +468,7 @@ fprobeFor()
         --slice-flow=)   printf '%s' '--slice-flow=back' ;;
         --agent=)        printf '%s' '--agent=codex' ;;
         --export=)       printf '%s' '--export=cc.json' ;;
-        --quality-panel=) printf '%s' '--quality-panel=default' ;;
-        --quality-off=)  printf '%s' '--quality-off=super-linear' ;;   # a closed kind list: a bogus name refuses before any knob
+        --quality-panel=) printf '%s' '--quality-panel=default' ;;  --quality-off=) printf '%s' '--quality-off=super-linear' ;;   # --quality-off= is a closed kind list: a bogus name refuses before any knob
         --limit=)        printf '%s' '--limit=3' ;;
         --offset=)       printf '%s' '--offset=1' ;;
         --max-file-size=) printf '%s' '--max-file-size=1M' ;;  --max-memory=) printf '%s' '--max-memory=8G' ;;
