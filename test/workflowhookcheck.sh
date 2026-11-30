@@ -180,7 +180,7 @@ grep -q 'RIPWIRE_WORKFLOW_HOOK=0' "$TMP/inst.out" && ok "the installer discloses
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
 [ "$IRC" = 0 ] && [ "$WF" = 1 ] && ok "re-run: still exactly one entry" || no "re-run: rc $IRC, $WF entries"
 "$JQ" '.hooks.SessionStart[0].hooks[0].command = "/opt/homebrew/share/ripwire/hooks/ripwire-workflow.sh"' "$CFG/settings.json" >"$TMP/s2" \
-    && mv "$TMP/s2" "$CFG/settings.json"
+    && mv "$TMP/s2" "$CFG/settings.json" || no "fixture: could not rewrite the registered command"
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
 CMD="$( "$JQ" -r '.hooks.SessionStart[0].hooks[0].command' "$CFG/settings.json" )"
 [ "$WF" = 1 ] && [ "$CMD" = "$ROOT/hooks/ripwire-workflow.sh" ] && ok "another copy's registration is refreshed, not duplicated" \

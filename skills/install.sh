@@ -328,6 +328,32 @@ merge_event_hook()
 subagent_start_names(){ event_names SubagentStart "$@"; }
 merge_subagent_start(){ merge_event_hook SubagentStart "*" "$@"; }
 
+# claude_hook_cmd SCRIPT WHAT — the hook command for hooks/SCRIPT beside this checkout (made executable, quoted by hook_cmd),
+# in $hookCmdOut; false, with the reason on stderr, when the script is missing or its path cannot be quoted.
+claude_hook_cmd()
+{
+    _hookScript="$( dirname "$src" )/hooks/$1"
+    [ -f "$_hookScript" ] || {
+        echo "skills/install.sh: hooks/$1 is missing beside $src; $2 not registered." >&2
+        return 1
+    }
+    chmod +x "$_hookScript" 2>/dev/null || true
+    hookCmdOut="$( hook_cmd "$_hookScript" )"
+}
+
+# register_event_hook EVENT MATCHER SETTINGS SCRIPT CMD WHAT DISCLOSURE — an opt-in single-entry hook: print DISCLOSURE (what
+# will be written, the off switch, what is counted) the first time, when no entry names SCRIPT yet; then merge_event_hook.
+register_event_hook()
+{
+    if event_names "$1" "$3" "$4"; then
+        _hookWas="already registered in $3 — command refreshed to $5."
+    else
+        _hookWas="registered in $3."
+        printf '%s\n' "$7"
+    fi
+    merge_event_hook "$1" "$2" "$3" "$4" "$5" "$6" "$_hookWas"
+}
+
 # ── install_claude_subagent_route SETTINGS HOOKCMD — register `ripwire-nudge.sh --subagent-start` as a SubagentStart
 # hook (lane HK2, 2026-11-21). Claude Code's Explore and Plan subagents do not load CLAUDE.md, so the routing a user
 # pasted there never reaches the agent that searches the codebase; this entry puts a short factual note into those two
@@ -417,29 +443,16 @@ install_claude_legend_seen()
 # refreshed in place; otherwise exactly one entry is added. Never touches another event.
 install_claude_subagent_primer()
 {
-    primerScript="$( dirname "$src" )/hooks/ripwire-subagent-primer.sh"
-    [ -f "$primerScript" ] || {
-        echo "skills/install.sh: hooks/ripwire-subagent-primer.sh is missing beside $src; subagent primer not registered." >&2
-        return 1
-    }
-    chmod +x "$primerScript" 2>/dev/null || true
-    primerCmd="$( hook_cmd "$primerScript" )" || return 1
-
-    if subagent_start_names "$1" "ripwire-subagent-primer.sh"; then
-        primerWas="already registered in $1 — command refreshed to $primerCmd."
-    else
-        primerWas="registered in $1."
-        echo "skills/install.sh --hook-subagent-primer will add this OPT-IN, advisory-only entry to $1:"
-        echo "  hooks.SubagentStart += [{ matcher: \"*\", hooks: [{ type: \"command\", command: \"$primerCmd\" }] }]"
-        echo "  behavior: adds ~660 B of context to each new subagent (orient with --for first; after the last edit, commit,"
-        echo "            --quality-delta=BASE..HEAD, --test-gate). Cannot block a subagent; silent outside a git work tree or without ripwire."
-        echo "  switch:   RIPWIRE_SUBAGENT_PRIMER=0 (or subagent_primer=off in ~/.ripwire/meter.conf) turns it off;"
-        echo "            =auto randomizes per subagent for the registered A/B."
-        echo "  counting: one row per subagent start in ~/.ripwire/subagent_primer.jsonl (session id, agent id and type,"
-        echo "            arm, delivered) — never the brief or any text. RIPWIRE_SUBAGENT_METER=0 opts out of counting."
-    fi
-
-    merge_subagent_start "$1" "ripwire-subagent-primer.sh" "$primerCmd" "subagent primer hook" "$primerWas"
+    claude_hook_cmd ripwire-subagent-primer.sh "subagent primer" || return 1
+    register_event_hook SubagentStart "*" "$1" ripwire-subagent-primer.sh "$hookCmdOut" "subagent primer hook" \
+"skills/install.sh --hook-subagent-primer will add this OPT-IN, advisory-only entry to $1:
+  hooks.SubagentStart += [{ matcher: \"*\", hooks: [{ type: \"command\", command: \"$hookCmdOut\" }] }]
+  behavior: adds ~660 B of context to each new subagent (orient with --for first; after the last edit, commit,
+            --quality-delta=BASE..HEAD, --test-gate). Cannot block a subagent; silent outside a git work tree or without ripwire.
+  switch:   RIPWIRE_SUBAGENT_PRIMER=0 (or subagent_primer=off in ~/.ripwire/meter.conf) turns it off;
+            =auto randomizes per subagent for the registered A/B.
+  counting: one row per subagent start in ~/.ripwire/subagent_primer.jsonl (session id, agent id and type,
+            arm, delivered) — never the brief or any text. RIPWIRE_SUBAGENT_METER=0 opts out of counting."
 }
 
 # ── install_claude_workflow SETTINGS — register hooks/ripwire-workflow.sh (lane WORKFLOW-W3B, 2026-11-30).
@@ -449,34 +462,25 @@ install_claude_subagent_primer()
 # data-capture disclosure, which this hook does not need. Idempotent the way install_claude_subagent_primer is.
 install_claude_workflow()
 {
-    wfScript="$( dirname "$src" )/hooks/ripwire-workflow.sh"
-    [ -f "$wfScript" ] && [ -f "$( dirname "$src" )/hooks/ripwire-workflow.md" ] || {
-        echo "skills/install.sh: hooks/ripwire-workflow.sh or its text ripwire-workflow.md is missing beside $src; workflow hook not registered." >&2
+    [ -f "$( dirname "$src" )/hooks/ripwire-workflow.md" ] || {
+        echo "skills/install.sh: hooks/ripwire-workflow.md (the workflow text) is missing beside $src; workflow hook not registered." >&2
         return 1
     }
-    chmod +x "$wfScript" 2>/dev/null || true
-    wfCmd="$( hook_cmd "$wfScript" )" || return 1
-
-    if event_names SessionStart "$1" "ripwire-workflow.sh"; then
-        wfWas="already registered in $1 — command refreshed to $wfCmd."
-    else
-        wfWas="registered in $1."
-        echo "skills/install.sh --hook-workflow will add this OPT-IN, advisory-only entry to $1:"
-        echo "  hooks.SessionStart += [{ matcher: \"startup|clear|compact\", hooks: [{ type: \"command\", command: \"$wfCmd\" }] }]"
-        echo "  behavior: adds the ripwire workflow text (hooks/ripwire-workflow.md, the README's block, about 1.3 KB) to the"
-        echo "            context of each new, cleared or compacted session. Cannot block anything; silent outside a git work"
-        echo "            tree and without ripwire on PATH."
-        echo "  switch:   RIPWIRE_WORKFLOW_HOOK=0 turns it off."
-        echo "  counting: none. It writes no row and no file."
-        echo "  remove:   delete the SessionStart entry whose command ends in \"ripwire-workflow.sh\" from $1."
-    fi
-
-    merge_event_hook SessionStart "startup|clear|compact" "$1" "ripwire-workflow.sh" "$wfCmd" "workflow hook" "$wfWas"
+    claude_hook_cmd ripwire-workflow.sh "workflow hook" || return 1
+    register_event_hook SessionStart "startup|clear|compact" "$1" ripwire-workflow.sh "$hookCmdOut" "workflow hook" \
+"skills/install.sh --hook-workflow will add this OPT-IN, advisory-only entry to $1:
+  hooks.SessionStart += [{ matcher: \"startup|clear|compact\", hooks: [{ type: \"command\", command: \"$hookCmdOut\" }] }]
+  behavior: adds the ripwire workflow text (hooks/ripwire-workflow.md, the README's block, about 1.3 KB) to the
+            context of each new, cleared or compacted session. Cannot block anything; silent outside a git work
+            tree and without ripwire on PATH.
+  switch:   RIPWIRE_WORKFLOW_HOOK=0 turns it off.
+  counting: none. It writes no row and no file.
+  remove:   delete the SessionStart entry whose command ends in \"ripwire-workflow.sh\" from $1."
 }
 
-# install_claude_single_hook FLAG FN — the settings file of a single-hook opt-in (--hook-subagent-primer, --hook-workflow):
-# jq found, a first-time file created owner-only, a symlinked one written through; then FN SETTINGS registers the entry.
-install_claude_single_hook()
+# claude_settings_for FLAG — the settings file a Claude hook-only install merges into, in $settings: jq found (FLAG names the
+# install in the refusal), a first-time file created owner-only, a symlinked one written through. Exits on failure.
+claude_settings_for()
 {
     settings="$( abs_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CLAUDE_CONFIG_DIR:-}" )/settings.json" || exit 2
     find_jq
@@ -484,7 +488,6 @@ install_claude_single_hook()
     mkdir -p "$( dirname "$settings" )"
     [ -f "$settings" ] || ( umask 077; echo '{}' >"$settings" )
     settings="$( resolve_link "$settings" )" || exit 1
-    "$2" "$settings" || exit 1
 }
 
 # ── --hook: register hooks/ripwire-nudge.sh as a PreToolUse hook in ~/.claude/settings.json ──
@@ -581,12 +584,7 @@ install_claude_hook()
 # settings.json — the default rides on a hook install, not on every run. One function per client.
 install_claude_legend_seen_hook()
 {
-    settings="$( abs_root "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CLAUDE_CONFIG_DIR:-}" )/settings.json" || exit 2
-    find_jq
-    [ -n "$jqBin" ] || { echo "skills/install.sh --hook-legend-seen needs jq on PATH to safely merge $settings (not found)." >&2; exit 1; }
-    mkdir -p "$( dirname "$settings" )"
-    [ -f "$settings" ] || ( umask 077; echo '{}' >"$settings" )
-    settings="$( resolve_link "$settings" )" || exit 1
+    claude_settings_for --hook-legend-seen
     install_claude_legend_seen "$settings" || exit 1
 }
 
@@ -777,8 +775,14 @@ if [ "$wantSubagentPrimer" -eq 1 ] || [ "$wantWorkflow" -eq 1 ]; then
                 elif [ "$legendSeenOnly" -eq 1 ]; then
                     install_claude_legend_seen_hook
                 fi
-                [ "$wantSubagentPrimer" -eq 0 ] || install_claude_single_hook --hook-subagent-primer install_claude_subagent_primer
-                [ "$wantWorkflow" -eq 0 ] || install_claude_single_hook --hook-workflow install_claude_workflow ;;
+                if [ "$wantSubagentPrimer" -eq 1 ]; then
+                    claude_settings_for --hook-subagent-primer
+                    install_claude_subagent_primer "$settings" || exit 1
+                fi
+                if [ "$wantWorkflow" -eq 1 ]; then
+                    claude_settings_for --hook-workflow
+                    install_claude_workflow "$settings" || exit 1
+                fi ;;
         *) [ "$wantSubagentPrimer" -eq 0 ] || echo "skills/install.sh: --hook-subagent-primer is a Claude Code hook (SubagentStart); it takes --claude (the default) only" >&2
            [ "$wantWorkflow" -eq 0 ] || echo "skills/install.sh: --hook-workflow is a Claude Code hook (SessionStart); it takes --claude (the default) only" >&2
            exit 2 ;;
