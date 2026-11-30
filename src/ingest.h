@@ -498,6 +498,38 @@ CacheIdentity cacheIdentity() noexcept;
 // invocation (docs/EVALS.md, "card A3"), which is why no equivalent may be emitted on the map.
 const char* cacheArtifactVerdict( const std::string& path );
 
+// ── the REVISION a cache blob's facts were extracted from (card REVISION-GATE) ────────────────────────
+//
+// WHAT THIS NAMES, and what no output could name before. `cacheArtifactVerdict` above answers "can this
+// binary open that artifact"; it says nothing about WHICH revision of the tree the facts inside it
+// describe. The blob's offset table carries one `contentHash` per record — the content hash of the file
+// its facts were extracted from — and `digest` is a hash over the whole table's (pathHash, contentHash)
+// pairs in their on-disk (ascending pathHash) order, and over nothing else. Two blobs carry the same
+// digest exactly when they hold facts for the same paths at the same contents, so the number is a NAME
+// for the revision the cached facts came from. --doctor's cache-revision row prints it.
+//
+// WHY NOT `cacheBlobIdentity` (ingest_cache.h), which is already a digest of this blob. That one is the
+// trailer's tableSum: it covers the header (which carries the write stamp) and every record's recSum, so
+// it moves on any REWRITE of the blob, content-identical or not. That is exactly right for naming the
+// artifact a warm snapshot was derived from, and exactly wrong for naming a revision — a re-save that
+// changed nothing would report a new revision. This digest holds still across such a re-save, which is
+// the property test/revisiongatecheck.sh arm (c2) asserts.
+//
+// NOT A FRESHNESS VERDICT, for the same reason the verdict above is not: it names the revision the FACTS
+// came from, never a claim that the tree still stands at it. Per-file freshness is decided at ingest time
+// on every invocation (the stat gate + the racy rule, test/statgatecheck.sh).
+//
+// `ok == false` ⇒ there is no blob at `path` this build can read (absent, another format, another parser
+// number, truncated, corrupt); `digest`/`records` are then 0 and mean nothing. A blob whose digest is
+// genuinely 0 (0 of 2^64 values) is reported like any other — `ok` is what says whether it was read.
+struct CacheFactsRevision
+{
+    std::uint64_t digest  = 0;   // hash over the offset table's (pathHash, contentHash) pairs
+    std::uint32_t records = 0;   // per-file records the blob holds — the files that digest covers
+    bool          ok      = false;
+};
+CacheFactsRevision cacheFactsRevision( const std::string& path );
+
 // ---- shared AST-query pass (powers --match structural search + --lint) ----
 // Re-parse the already-crawled files in parallel and run one or more tree-sitter queries over each tree.
 // Each spec's query is compiled against every grammar it is VALID for (others are skipped), so a

@@ -1609,6 +1609,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "types", "types=N: layout types recorded (only those registered in src/model.h); omitted on state=disagree", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "type", "type=: the first layout type whose two records differ (state=disagree)", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "unit0", "unit0=/unit1=/present0=/present1=/size0=/size1=/align0=/align1=: the two disagreeing records' values", true, "c", MapHeaderRead::No, {}, "doctor" },   // also defines unit1= present0= present1= size0= size1= align0= align1=
+    { "facts_rev", "facts_rev=/records=: which revision the cached facts came from (a digest of the artifact's per-file path+content hashes) and how many file records it covers; not a freshness verdict", true, "c", MapHeaderRead::No, {}, "doctor" },   // also defines records=
     // quality-panel: src/qualitypanel.h writePanelReport (+ kPanelLegend)
     { "preset", "preset=: strict (5 stable families, cut 2), default (6, cut 2), lenient (6, cut 1); selects, never weights", false, "quality_panel", MapHeaderRead::No, {}, "quality-panel" },
     { "families", "families=6: evidence families: structural lexical confusion historical colocation state", false, "quality_panel", MapHeaderRead::No, {}, "quality-panel" },

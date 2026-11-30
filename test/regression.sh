@@ -1060,6 +1060,7 @@ for _g in \
     restdocscheck \
     retrievalqualitycheck \
     reusefirstworkflowcheck \
+    revisiongatecheck \
     ripwirepubliccheck \
     rootrelcheck \
     rootrelemitcheck \
