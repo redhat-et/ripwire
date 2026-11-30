@@ -19,12 +19,13 @@ namespace rw::loopfacts
 
 inline constexpr std::array<const LoopLang*, 4> kLoopLangs = { &cpp::kCpp, &py::kPython, &ts::kTypeScript, &rs::kRust };
 
-// The table of language `l`, or null: no rows for it.
+// The table of language `l`, or null: no rows for it. Every table names a second language (its own when it has none), so an
+// unknown language matches no table.
 inline constexpr const LoopLang* loopLangOf( Lang l ) noexcept
 {
     for( const LoopLang* t : kLoopLangs )
     {
-        if( t->lang == l || ( t->alsoLang == l && l != Lang::Unknown ) )
+        if( t->lang == l || t->alsoLang == l )
         {
             return t;
         }
