@@ -3,7 +3,8 @@
 // through answergrade.h (the grader, which reads the index).
 #pragma once
 
-#include <cstdlib>
+#include "switchspec.h"   // flagOverEnvOn — the decision every --NAME=on|off report switch shares
+
 #include <string>
 #include <string_view>
 
@@ -18,12 +19,7 @@ inline constexpr std::string_view kOff = "off";
 // RIPWIRE_ANSWER_GRADE ("0" = off), else on.
 [[nodiscard]] inline bool answerGradeOn( std::string_view spec = {} ) noexcept
 {
-    if( !spec.empty() )
-    {
-        return spec == kOn;
-    }
-    const char* const env = std::getenv( "RIPWIRE_ANSWER_GRADE" );
-    return env == nullptr || std::string_view( env ) != "0";
+    return flagOverEnvOn( spec, "RIPWIRE_ANSWER_GRADE" );
 }
 
 // What the grade decided for one answer, computed where its blocks render and applied to the page as SERVED (verbs_for.h

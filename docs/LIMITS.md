@@ -324,6 +324,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kMaxDepth` | `24` | — | each hop (a word, a variable, a stage, a call) adds one |
 
+### `src/defsigswitch.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kDefSigMaxBytes` | `90` | — | — |
+
 ### `src/defslookup.h`
 
 Discloses: `alts_capped`, `to_capped`
