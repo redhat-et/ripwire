@@ -56,7 +56,10 @@ which reads the agent's own Claude Code transcripts — the only instrument in t
 the tool inputs and the tool *results*. Its unit is a **delivered row** (`path:L-E`), and it adds two
 columns this ledger cannot produce: the fraction of an answer's row bytes never cited, and, with
 `--gold`, a known-item form of "the gold row was delivered and never cited". Design and the honest
-limits are in `DESIGN_DELIVERY_IN_CONTEXT_METER.md`; the gate is `test/deliverymetercheck.sh`.
+limits it does NOT claim are recorded in the script's own header, and the gate is
+`test/deliverymetercheck.sh`. In short: it does not reproduce the paper's 51-80% (that needs a
+relevance judge, which is deliberately dropped), it does not measure whether a used row HELPED
+(citation and outcome come apart), and it replaces no number here -- §5's `terminal%` stands as it is.
 
 **Nothing about this ledger changed for it.** The schema is still v4, no field was added, no row
 content is new, and §5's `terminal%` stands exactly as it is. A live column was considered and

@@ -140,8 +140,11 @@ def result_text(entry):
 
 
 # ══ DELIVERED-VS-USED ════════════════════════════════════════════════════════════════════════════════
-# Designed in DESIGN_DELIVERY_IN_CONTEXT_METER.md (research finding 5, arXiv:2611.01718 "Delivered, Not
-# Used"). Gate: test/deliverymetercheck.sh, written BEFORE this code.
+# Research finding 5 of the 2026-11-29 agent-papers scan, from arXiv:2611.01718 "Delivered, Not Used:
+# Evaluating Agent Memory at Its Point of Use" (Xu/Li/Xu, CUHK). Its design note is a LOCAL working
+# document, not committed -- this repo keeps plan and design docs untracked at the root -- so the
+# reasoning that decides the behaviour lives here, in this header and beside each rule it governs.
+# Gate: test/deliverymetercheck.sh, written BEFORE this code.
 #
 # THE UNIT CHANGES. Above, the unit is a tool CALL and the verdict is an absence: was a native
 # retrieval call seen in the next SWEEP_LOOKAHEAD calls. That is a substitution proxy and it cannot tell
@@ -743,7 +746,7 @@ def main():
     ap.add_argument("--gold", default=None,
                     help="known-item gold set (JSONL: query + gold path:L-E) for the column-A readout")
     ap.add_argument("--delivery", action="store_true",
-                    help="delivered-vs-used columns (DESIGN_DELIVERY_IN_CONTEXT_METER.md)")
+                    help="delivered-vs-used columns: which delivered rows the agent then cited")
     args = ap.parse_args()
 
     try:

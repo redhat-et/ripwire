@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # deliverymetercheck.sh — gate for the DELIVERED-VS-USED columns in bench/tokenaudit/loop_ledger.py,
-# designed in DESIGN_DELIVERY_IN_CONTEXT_METER.md (research finding 5, arXiv:2611.01718).
+# research finding 5 of the 2026-11-29 agent-papers scan (arXiv:2611.01718). The design note is a
+# LOCAL working document and not committed, so each arm below states the property it pins.
 #
 # WHY THIS GATE EXISTS AT ALL, AND WHY IT IS WRITTEN FIRST. The old substitution meter records whether a
 # native Read/Grep FOLLOWED a ripwire call. That is a substitution proxy: it cannot tell a used answer
