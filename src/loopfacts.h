@@ -219,6 +219,8 @@ struct Loop
     std::vector<std::string_view>  locals;          // names declared inside the body
     std::vector<std::string>       appended;        // paths the body appends to (push_back, insert, +=, …)
     std::vector<std::string>       written;         // paths the body assigns, clears or otherwise rewrites
+    std::vector<std::string>       reset;           // paths the body empties or refills whole (clear, assign): a fresh piece each trip
+    std::vector<std::string>       drained;         // paths the body pops or erases from
     std::string                    headText;
 };
 
@@ -1046,9 +1048,20 @@ private:
             if( ( is( i, "size" ) || is( i, "length" ) || is( i, "end" ) ) && is( i + 1, "(" ) && i >= 2 && ( is( i - 1, "." ) || is( i - 1, "->" ) ) )
             {
                 std::size_t s = i - 2;
-                while( s > a && ( is( s - 1, "." ) || is( s - 1, "->" ) ) && isIdent( s - 2 ) )
+                while( s > a && ( is( s - 1, "." ) || is( s - 1, "->" ) ) )
                 {
-                    s -= 2;
+                    if( isIdent( s - 2 ) )
+                    {
+                        s -= 2;
+                    }
+                    else if( is( s - 2, "]" ) && partner( s - 2 ) != npos && partner( s - 2 ) > a && isIdent( partner( s - 2 ) - 1 ) )
+                    {
+                        s = partner( s - 2 ) - 1;   // `defs_[d].all.size()`: the subscript stays in the driver, so its item is seen
+                    }
+                    else
+                    {
+                        break;
+                    }
                 }
                 const std::string p = rootPath( s, i - 1 );
                 if( !p.empty() && !isConstName( rootOf( p ) ) )
@@ -1157,6 +1170,15 @@ private:
                         else if( detail::contains( lang_.mutators, text( k ) ) )
                         {
                             L.written.push_back( p );
+                            const std::string_view m = text( k );
+                            if( m == "clear" || m == "assign" )
+                            {
+                                L.reset.push_back( p );
+                            }
+                            else if( m == "pop_back" || m == "pop_front" || m == "erase" )
+                            {
+                                L.drained.push_back( p );
+                            }
                         }
                     }
                 }
@@ -1190,6 +1212,8 @@ private:
         sortUnique( L.bound );
         sortUnique( L.appended );
         sortUnique( L.written );
+        sortUnique( L.reset );
+        sortUnique( L.drained );
     }
     static void sortUnique( std::vector<std::string>& v )
     {
@@ -1248,10 +1272,80 @@ private:
         {
             return;
         }
-        if( stopsAtConstant( L ) )
+        if( stopsAtConstant( L ) || equalRun( L ) || carriedCursor( L ) )
         {
             L.scaling = false;
         }
+    }
+    // A walk that starts at a binary search and stops when the key changes (`for( it = lower_bound( … ); … && it->k == k; ++it )`)
+    // visits one key's run, not the container.
+    bool equalRun( const Loop& L ) const
+    {
+        if( L.callback || L.shape != HeadShape::CFor )
+        {
+            return false;
+        }
+        bool searched = false, equal = false;
+        for( std::size_t i = L.hOpen + 1; i < L.hClose; ++i )
+        {
+            searched = searched || is( i, "lower_bound" ) || is( i, "upper_bound" ) || is( i, "equal_range" );
+            equal    = equal || is( i, "==" );
+        }
+        return searched && equal;
+    }
+    // A cursor carried from an enclosing loop: the inner loop's counter starts at an enclosing loop's counter, and that loop's
+    // body moves its counter itself (`for( i = 0; i < n; ) { end = i; while( end < n && … ) ++end; i = end; }`). The two walk
+    // the container once between them.
+    bool carriedCursor( const Loop& L ) const
+    {
+        if( L.callback || L.parent < 0 || L.shape == HeadShape::RangeColon )
+        {
+            return false;
+        }
+        std::size_t initA = npos, initB = npos;
+        if( L.shape == HeadShape::CFor )
+        {
+            initA = L.hOpen + 1;
+            initB = initA;
+            while( initB < L.hClose && !is( initB, ";" ) )
+            {
+                ++initB;
+            }
+        }
+        else
+        {
+            for( std::size_t i = L.hOpen + 1; i + 1 < L.hClose && initA == npos; ++i )
+            {
+                if( isIdent( i ) && ( is( i + 1, "<" ) || is( i + 1, "<=" ) || is( i + 1, "!=" ) ) )
+                {
+                    if( const detail::Decl* d = localDecl( text( i ), L.head ); d != nullptr && ( is( d->at + 1, "=" ) || is( d->at + 1, "{" ) ) )
+                    {
+                        initA = d->at + 2;
+                        initB = initA;
+                        while( initB < fClose_ && !is( initB, ";" ) )
+                        {
+                            ++initB;
+                        }
+                    }
+                }
+            }
+        }
+        if( initA == npos )
+        {
+            return false;
+        }
+        for( int p = L.parent; p >= 0; p = loops_[ static_cast<std::size_t>( p ) ].parent )
+        {
+            const Loop& P = loops_[ static_cast<std::size_t>( p ) ];
+            for( std::size_t i = initA; i < initB; ++i )
+            {
+                if( isIdent( i ) && holds( P.bound, text( i ) ) && holds( P.written, text( i ) ) )
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
     // D4 case 2: inside the body, at the loop's own level, `if( … <limit> … ) break / return` against a counter the loop
     // grows or a size it reads.
@@ -1268,6 +1362,8 @@ private:
             for( std::size_t i = k + 2; i < close; ++i )
             {
                 limit   = limit || ( isIdent( i ) && isConstName( text( i ) ) && !is( i + 1, "(" ) )
+                       || ( isIdent( i ) && !is( i - 1, "." ) && !is( i - 1, "->" ) && !is( i + 1, "(" ) && !is( i + 1, "." ) && !is( i + 1, "->" )
+                            && ( is( i - 1, ">=" ) || is( i - 1, ">" ) || is( i - 1, "==" ) ) && paramDecl( text( i ) ) != nullptr )   // `out.size() >= cap`
                        || ( toks_[i].kind == TokKind::Number && ( is( i - 1, ">=" ) || is( i - 1, ">" ) || is( i - 1, "==" ) || is( i + 1, "<=" ) || is( i + 1, "<" ) ) );
                 counted = counted || is( i, "size" ) || ( isIdent( i ) && ( is( i - 1, "++" ) || is( i + 1, "++" ) ) )
                        || ( isIdent( i ) && holds( L.written, text( i ) ) );
@@ -1294,6 +1390,24 @@ private:
             if( namesItemOf( loops_[ static_cast<std::size_t>( p ) ], a, b ) )
             {
                 return p;
+            }
+        }
+        if( L.callback || L.shape == HeadShape::RangeColon )
+        {
+            return -1;
+        }
+        // `for( k = off[list]; k < off[list + 1]; ++k )` with `list` the enclosing item: the bounds are that item's slice
+        for( std::size_t i = L.hOpen + 1; i < L.hClose; ++i )
+        {
+            if( is( i, "[" ) && partner( i ) != npos && partner( i ) < L.hClose )
+            {
+                for( int p = L.parent; p >= 0; p = loops_[ static_cast<std::size_t>( p ) ].parent )
+                {
+                    if( namesItemOf( loops_[ static_cast<std::size_t>( p ) ], i + 1, partner( i ) ) )
+                    {
+                        return p;
+                    }
+                }
             }
         }
         return -1;
@@ -1344,6 +1458,14 @@ private:
             return Rel::Item;
         }
         const auto has = [ & ]( const std::vector<std::string>& v ) { return holds( v, path ) || holds( v, rootOf( path ) ); };
+        if( L.whileWorklist && !L.driverPath.empty() && path == L.driverPath )
+        {
+            return Rel::Invariant;   // the list the loop drains, scanned whole on each trip (a sort of the work list)
+        }
+        if( has( L.reset ) )
+        {
+            return Rel::Item;        // emptied or refilled each trip: each trip's piece is its own
+        }
         if( has( L.written ) && !has( L.appended ) )
         {
             return Rel::Written;
@@ -1371,7 +1493,8 @@ private:
         for( std::size_t i = 0; i < loops_.size(); ++i )
         {
             const Loop& L = loops_[i];
-            if( L.scaling && L.parent >= 0 )
+            const bool drains = L.whileWorklist && holds( L.drained, L.driverPath ) && !holds( L.appended, L.driverPath );   // pops <= pushes
+            if( L.scaling && L.parent >= 0 && !drains )
             {
                 Op op;
                 op.at = L.head;
