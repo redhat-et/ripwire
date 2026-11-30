@@ -1049,13 +1049,26 @@ inline void captureJsRebindFacts( TSNode root, Lang lang, std::uint32_t fileId, 
         }
     } );
 
-    HashMap<std::string, char> recorded;   // "<declaration start>#name": one record per written binding
+    // Both resolutions below open on `d.name == w.name`, so the declarations are grouped by NAME once and each write reads
+    // its own name's bucket instead of rescanning the file's whole declaration list twice: writes x decls became
+    // writes + decls (quad-ingest row 12; a real in-tree minified bundle, angular's 2.8 MB
+    // .github/actions/deploy-docs-site/main.js, scanned 1,930 x 6,671 = 20.4 M times, 3.1% of that run's instructions).
+    // The bucket keeps the WALK's order, which is what decides the innermost-span pick's ties below — a set would lose it.
+    HashMap<std::string_view, rw::SmallVec<const Decl*, 4>> declsByName;   // keys view decls' own names; decls is final here
+    declsByName.reserve( decls.size() );
+    for( const Decl& d : decls ) { declsByName[ std::string_view( d.name ) ].push_back( &d ); }
+
+    const rw::SmallVec<const Decl*, 4> noDecls{};   // the bucket of a written name the file declares nowhere (an implicit global)
+    HashMap<std::string, char>        recorded;  // "<declaration start>#name": one record per written binding
     for( const Write& w : writes )
     {
-        const Decl* best = nullptr;
-        for( const Decl& d : decls )
+        const auto                         byName = declsByName.find( std::string_view( w.name ) );
+        const rw::SmallVec<const Decl*, 4>& named  = byName == declsByName.end() ? noDecls : byName->second;
+        const Decl*                        best   = nullptr;
+        for( const Decl* cand : named )
         {
-            if( d.name != w.name || w.at < d.start || w.at >= d.end ) { continue; }
+            const Decl& d = *cand;
+            if( w.at < d.start || w.at >= d.end ) { continue; }
             if( best == nullptr || d.end - d.start < best->end - best->start
                 || ( d.end - d.start == best->end - best->start && ts_node_start_byte( d.node ) < ts_node_start_byte( best->node ) ) ) { best = &d; }
         }
@@ -1063,8 +1076,8 @@ inline void captureJsRebindFacts( TSNode root, Lang lang, std::uint32_t fileId, 
         // pinned: the declaration already bound a definition (`let { Eng } = require( 'a' )`, `class Eng`, a parameter, a `for` head,
         // an import) — as opposed to `var x;` / `let x;` / an undeclared name, which hold nothing the write could replace
         const bool pinned = best != nullptr
-            && std::any_of( decls.begin(), decls.end(), [ & ]( const Decl& d )
-                            { return d.name == w.name && d.start == best->start && d.end == best->end && d.initialized; } );
+            && std::any_of( named.begin(), named.end(), [ & ]( const Decl* d )
+                            { return d->start == best->start && d->end == best->end && d->initialized; } );
         // `Eng = require( 'b' ).Eng` over `let Eng;` is the declare-then-assign idiom: the spelling names what it named. Over a
         // pinned declaration the spelling is not the proof — the new value may be another module's: a write, as any other
         if( w.keeping && !pinned ) { continue; }
