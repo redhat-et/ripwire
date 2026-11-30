@@ -877,6 +877,7 @@ for _g in \
     noaliascheck \
     nocacheevictcheck \
     nodekindcheck \
+    nographverbscheck \
     nongitqmetricscheck \
     nonlocalstatecheck \
     norepogitcheck \
