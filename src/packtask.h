@@ -1082,17 +1082,61 @@ inline MonotoneRoll monotoneRoll( bool sectionCapped, std::size_t granted, std::
 //
 // This is one section's turn at that lap. A section STILL capped after its top-up passes nothing on — the
 // first lap's conservative rule again, for the first lap's reason.
+// ── THE CAPPED-BLOCK PAIR, shared by <partners> and <reads> ──────────────────────────────────────────────────
+// Both blocks have the same budget shape and only their RENDERER differs: a percentage cap out of what the
+// quota'd sections left, charged by monotoneRoll (their candidate sets never depend on budgetTokens, so the kept
+// count is monotone), then one top-up lap. Written once because the second copy measured 106 B and 114 B of clone
+// against the first — the same duplication kind --quality-delta reports on anyone else's second copy.
+// The block a lap acts on, by reference: its budget and section to write, its row count to judge the cut by, its
+// cap, and the guard that says whether it exists at all (a <partners> block with no repository, a <reads> block
+// with no row). One struct rather than seven parameters, so each block's wrapper below is ONE expression and the
+// two wrappers are not clones of each other.
+struct CappedBlockRef
+{
+    std::size_t&     budget;
+    PackTaskSection& section;
+    std::size_t      rowCount;
+    std::size_t      capPct;
+    bool             enabled;
+};
+
+template<class RenderFn>
+inline std::size_t grantCappedBlock( CappedBlockRef b, std::size_t remaining, std::size_t quotaBase, RenderFn&& render )
+{
+    if( !b.enabled )
+    {
+        return remaining;
+    }
+    b.budget                = std::min( remaining, quotaBase * b.capPct / 100 );
+    b.section               = render( b.budget );
+    const MonotoneRoll roll = monotoneRoll( b.section.kept < b.rowCount, b.budget, b.section.xml.size() );
+    return remaining > roll.charge ? remaining - roll.charge : 0;
+}
+
+// THE reflow rule, for every section in this file: top up a section the first lap cut, once, and pass on what is
+// left. reflowListSection (above) is now a call to this with its own renderer — it was the first spelling of the
+// rule and the second one measured 81 B of clone against it, so there is one.
+template<class RenderFn>
+inline std::size_t reflowCappedBlock( CappedBlockRef b, std::size_t reflow, RenderFn&& render )
+{
+    if( reflow == 0 || !b.enabled || b.rowCount == 0 || b.section.kept >= b.rowCount )
+    {
+        return reflow;
+    }
+    b.budget += reflow;
+    b.section = render( b.budget );
+    return b.section.kept < b.rowCount || b.budget <= b.section.xml.size() ? 0 : b.budget - b.section.xml.size();
+}
+
 inline std::size_t reflowListSection( PackTaskSection& section, std::string_view tag, std::string_view extraAttr,
                                       const std::vector<std::string>& entries, std::size_t& budget,
                                       std::size_t wrapReserve, std::size_t reflow )
 {
-    if( reflow == 0 || section.kept >= entries.size() )
-    {
-        return reflow;
-    }
-    budget += reflow;
-    section = packTaskListSection( tag, extraAttr, entries, budget, wrapReserve );
-    return section.kept < entries.size() || budget <= section.xml.size() ? 0 : budget - section.xml.size();
+    // THE RULE ITSELF IS reflowCappedBlock's, just above: this was the first spelling of it and the capped blocks'
+    // was the second, which measured 81 B of clone against it. One rule, three sections. `enabled` is always true
+    // here — a quota'd list section exists whether or not it has rows, and the rowCount test covers the empty case.
+    return reflowCappedBlock( CappedBlockRef{ budget, section, entries.size(), 0, /*enabled=*/true }, reflow,
+                              [ & ]( std::size_t b ) { return packTaskListSection( tag, extraAttr, entries, b, wrapReserve ); } );
 }
 
 // ── PB1 (PT1 design D1, owner-approved 2026-11-19): the ranking section is --for's head ─────────────────────────────────
@@ -2359,55 +2403,26 @@ struct PackPartnersBlock
     PackTaskSection          section;   // "" unless data.mined
 };
 
-// ── THE CAPPED-BLOCK PAIR, shared by <partners> and <reads> ──────────────────────────────────────────────────
-// Both blocks have the same budget shape and only their RENDERER differs: a percentage cap out of what the
-// quota'd sections left, charged by monotoneRoll (their candidate sets never depend on budgetTokens, so the kept
-// count is monotone), then one top-up lap. Written once because the second copy measured 106 B and 114 B of clone
-// against the first — the same duplication kind --quality-delta reports on anyone else's second copy.
-template<class RenderFn>
-inline std::size_t grantCappedBlock( std::size_t& budget, PackTaskSection& section, std::size_t rowCount,
-                                     std::size_t capPct, std::size_t remaining, std::size_t quotaBase, RenderFn&& render )
-{
-    budget                  = std::min( remaining, quotaBase * capPct / 100 );
-    section                 = render( budget );
-    const MonotoneRoll roll = monotoneRoll( section.kept < rowCount, budget, section.xml.size() );
-    return remaining > roll.charge ? remaining - roll.charge : 0;
-}
-
-// The reflow lap's rule, reflowListSection's: top up a block the first lap cut, once, and pass on what is left.
-template<class RenderFn>
-inline std::size_t reflowCappedBlock( std::size_t& budget, PackTaskSection& section, std::size_t rowCount,
-                                      std::size_t reflow, RenderFn&& render )
-{
-    if( reflow == 0 || rowCount == 0 || section.kept >= rowCount )
-    {
-        return reflow;
-    }
-    budget += reflow;
-    section = render( budget );
-    return section.kept < rowCount || budget <= section.xml.size() ? 0 : budget - section.xml.size();
-}
-
 // The first lap: up to the cap, out of `remaining`. Returns what is left.
+inline CappedBlockRef partnersRef( PackPartnersBlock& b ) noexcept
+{
+    return CappedBlockRef{ b.budget, b.section, b.rows.size(), kPackTaskPartnersCapPct, b.data.mined };
+}
+inline PackTaskSection packPartnersSection( const PackPartnersBlock& b, std::size_t budget )
+{
+    return packTaskPartnersSection( b.data, b.rows, budget );
+}
+
 inline std::size_t grantPackPartners( PackPartnersBlock& b, std::size_t remaining, std::size_t quotaBase )
 {
-    if( !b.data.mined )
-    {
-        return remaining;
-    }
-    return grantCappedBlock( b.budget, b.section, b.rows.size(), kPackTaskPartnersCapPct, remaining, quotaBase,
-                             [ & ]( std::size_t budget ) { return packTaskPartnersSection( b.data, b.rows, budget ); } );
+    return grantCappedBlock( partnersRef( b ), remaining, quotaBase,
+                             [ & ]( std::size_t budget ) { return packPartnersSection( b, budget ); } );
 }
 
 // The reflow lap's turn, over this block's own cut. Returns what it passes on.
 inline std::size_t reflowPackPartners( PackPartnersBlock& b, std::size_t reflow )
 {
-    if( !b.data.mined )
-    {
-        return reflow;
-    }
-    return reflowCappedBlock( b.budget, b.section, b.rows.size(), reflow,
-                              [ & ]( std::size_t budget ) { return packTaskPartnersSection( b.data, b.rows, budget ); } );
+    return reflowCappedBlock( partnersRef( b ), reflow, [ & ]( std::size_t budget ) { return packPartnersSection( b, budget ); } );
 }
 
 // The ledger clause (the other sections' "kept K of T" wording) and, when there is no block, the root's partners_none=.
@@ -2478,20 +2493,19 @@ inline PackTaskSection packReadsSection( const PackReadsBlock& b, std::size_t bu
 }
 
 // The two laps, both through the shared capped-block pair above.
+inline CappedBlockRef readsRef( PackReadsBlock& b ) noexcept
+{
+    return CappedBlockRef{ b.budget, b.section, b.rows.size(), kPackTaskReadsCapPct, !b.rows.empty() };
+}
+
 inline std::size_t grantPackReads( PackReadsBlock& b, std::size_t remaining, std::size_t quotaBase )
 {
-    if( b.rows.empty() )
-    {
-        return remaining;
-    }
-    return grantCappedBlock( b.budget, b.section, b.rows.size(), kPackTaskReadsCapPct, remaining, quotaBase,
-                             [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
+    return grantCappedBlock( readsRef( b ), remaining, quotaBase, [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
 }
 
 inline std::size_t reflowPackReads( PackReadsBlock& b, std::size_t reflow )
 {
-    return reflowCappedBlock( b.budget, b.section, b.rows.size(), reflow,
-                              [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
+    return reflowCappedBlock( readsRef( b ), reflow, [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
 }
 
 // The group's state, read off what the section actually did — never off a grep of the rendered bytes (E1's
@@ -2565,6 +2579,48 @@ inline rw::CovState packSiteGroupState( const PackCoverageFacts& f ) noexcept
     }
     const bool shown = f.bodiesKept > 0 || std::find( f.shownIds.begin(), f.shownIds.end(), f.keyId ) != f.shownIds.end();
     return shown ? rw::CovState::Present : rw::CovState::BudgetCut;
+}
+
+// CHARGE WHAT THE DIALECT DELIVERS, and nothing else — the floor the section shares are divided under. Under the
+// FULL posture the prose clauses are the delivered definition; under COMPACT the compactlegend table rows are
+// (the prose is not emitted there at all); under --json neither is, because the caller prints the JSON tail and
+// the XML legend reaches no reader. Charging a dialect for bytes it does not carry is trap #8 read backwards, and
+// it is not free: MEASURED on packtaskmonotoncheck's own fixture, a flat 713 B charge under --json moved the
+// bodies cliff onto that gate's ladder (bodies_kept 1 at token-budget 1600, 0 at 2000 — a bigger budget serving
+// fewer bodies). `anyReason` is charged unconditionally because the verdict the reason lists come from is not
+// settled until the sections are: an over-charge of one row is the direction a budget floor may be wrong in.
+inline std::size_t coverageClauseFloorBytes( bool compactLegend, bool jsonDialect, bool hasReadsCells ) noexcept
+{
+    if( jsonDialect )
+    {
+        return 0;
+    }
+    if( compactLegend )
+    {
+        return rw::coverageCompactRowBytes( /*anyReason=*/true, hasReadsCells );
+    }
+    return rw::kCoverageVerdictLegend.size() + rw::kCoverageReasonLegend.size()
+         + ( hasReadsCells ? rw::kCoverageReadsLegend.size() : 0u );
+}
+
+// The clauses THIS answer owes, or none under the compact posture (see coverageClauseFloorBytes: the table rows
+// are the definition there, and emitting prose the layer strips only spends the ceiling it describes).
+inline std::string coverageClauseFor( bool compactLegend, const rw::CoverageVerdict& v, const PackReadsBlock& reads )
+{
+    return compactLegend ? std::string()
+                         : rw::coverageLegendFor( v, reads.section.kept > 0, reads.scan.unnamedSites > 0 );
+}
+
+// The root's coverage attributes: the verdict, plus the `reads` group's own floor beside the verdict it qualifies
+// (reads_unnamed= — read sites the key body has that no indexed definition could be named for). Present-only.
+inline std::string coverageRootAttrsFor( const rw::CoverageVerdict& v, std::uint32_t unnamedSites )
+{
+    std::string a = rw::coverageRootAttrs( v );
+    if( unnamedSites > 0 )
+    {
+        a += " reads_unnamed=\"" + std::to_string( unnamedSites ) + "\"";
+    }
+    return a;
 }
 
 inline rw::CoverageVerdict packCoverageVerdict( const PackCoverageFacts& f )
@@ -2713,21 +2769,10 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // here, to the floor the section shares are divided under, and never to the ceiling. `anyReason` is charged
     // unconditionally because the verdict the reason lists come from is not settled until the sections are: an
     // over-charge of one row is the direction a budget floor is allowed to be wrong in.
-    // CHARGE WHAT THE DIALECT DELIVERS, and nothing else. Under the FULL posture the prose clauses are the
-    // delivered definition; under COMPACT the table rows are (compactlegend.h coverageCompactRowBytes, summed
-    // from the table itself, since the prose is not emitted there at all); under --json neither is delivered —
-    // the caller prints the JSON tail and the XML legend reaches no reader — so nothing is charged. Charging a
-    // dialect for bytes it does not carry is trap #8 read backwards, and it is not free: it shifts every
-    // section's share, and MEASURED on packtaskmonotoncheck's own fixture a flat 713 B charge under --json moved
-    // the bodies cliff onto that gate's ladder (bodies_kept 1 at token-budget 1600, 0 at 2000 — a bigger budget
-    // serving fewer bodies). `anyReason` is charged unconditionally because the verdict the reason lists come
-    // from is not settled until the sections are: an over-charge of one row is the direction a budget floor is
-    // allowed to be wrong in.
-    const std::size_t coverageClauseFloor = jsonOut != nullptr ? 0u
-                                          : in.compactLegend
-                                          ? rw::coverageCompactRowBytes( /*anyReason=*/true, !reads.scan.cells.empty() )
-                                          : rw::kCoverageVerdictLegend.size() + rw::kCoverageReasonLegend.size()
-                                            + ( reads.scan.cells.empty() ? 0u : rw::kCoverageReadsLegend.size() );
+    // COVERAGE-GROUPS: the legend clause this answer's DIALECT will deliver, charged here like every other
+    // user-length header part (W3FIX M1) — see coverageClauseFloorBytes for which dialect pays what, and why.
+    const std::size_t coverageClauseFloor = coverageClauseFloorBytes( in.compactLegend, jsonOut != nullptr,
+                                                                      !reads.scan.cells.empty() );
     const std::size_t headerFloor = kPackTaskHeaderReserve + rootOpenStr.size() + taskNote.size()
                                   + mentionNote.size() + boostNote.size() + sibliftNote.size() + expandNote.size() + docMentionNote.size()
                                   + ( pathFromNote.empty() ? 0 : pathFromNote.size() + 8 ) + in.trailingSectionBytes
@@ -3218,13 +3263,7 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     droppedPositiveAttr += lr.capAttrs;
     notePackReads( reads, report );                              // the ledger's reads clause (its three not-found readings)
     notePackPartners( partners, report, droppedPositiveAttr );   // the ledger's partners clause, or the root's partners_none=
-    droppedPositiveAttr += rw::coverageRootAttrs( covVerdict );   // COVERAGE-GROUPS: the verdict, computed once above
-    if( reads.scan.unnamedSites > 0 )
-    {
-        // The `reads` group's own floor, on the root beside the verdict it qualifies: read sites this body has
-        // that no indexed definition could be named for (see ReadCellScan::unnamedSites). Present-only.
-        droppedPositiveAttr += " reads_unnamed=\"" + std::to_string( reads.scan.unnamedSites ) + "\"";
-    }
+    droppedPositiveAttr += coverageRootAttrsFor( covVerdict, reads.scan.unnamedSites );   // COVERAGE-GROUPS: the verdict (computed once above) and the reads floor
     if( renderFaults.failedMask != 0 )
     {
         // Not a budget fact: these sections' renders FAILED. Marked on the root (and on the section element itself),
@@ -3248,23 +3287,15 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // that: packtaskcheck's bundle was both malformed and non-deterministic (two runs, two sha256s).
     const std::string runClauseStr = rw::runHintClauseIfRows( tests.kept, rw::runsAreRootRelative( ing, in.rootArg ) )   // the ONE gate: the section's own kept count
                                    + std::string( packTaskPartnersLegend( partners.data ) );                               // rows-gated the same way
-    // COVERAGE-GROUPS: the clauses this answer owes, gated on what it actually carries (coverageLegendFor) — and
-    // NOT EMITTED AT ALL under the compact posture, which is the CLI default. MEASURED on a two-file fixture: the
-    // compact layer strips every prose comment and substitutes its own terse rows (compactlegend.h's
-    // kCompactCompletenessTerms registrations for these attributes), so the prose reaches no reader there; it only
-    // inflated the pre-compaction byte count the ceiling is charged against, which is trap #8 exactly. Under
-    // compact, G4 is met by those table rows, and test/coveragegroupscheck.sh arm 9 checks each attribute's
-    // definition in the posture that carries it.
-    //
-    // It also removed a 1-token est_tokens= divergence this clause had started provoking between a default
-    // --pack-task and its explicit-6000 twin. That divergence is NOT this lane's: the soft-target legend sentence
-    // is 36 B longer than the hard one, the compact layer strips both, and compactlegend.h's compactRepricedTokens
-    // subtracts a FLOOR of removed tokens from the un-compacted price — so two answers that deliver identical
-    // bytes can be priced one token apart. MEASURED on origin/main (74471daed) over 26 root-path lengths: the
-    // default and explicit-6000 documents differ on 6 of them. packclasscheck arm D pins the parity, so it is a
-    // latent flake there, and not emitting prose nobody receives simply stops this lane from landing on it.
-    const std::string covClauseStr = in.compactLegend ? std::string()
-                                   : rw::coverageLegendFor( covVerdict, reads.section.kept > 0, reads.scan.unnamedSites > 0 );
+    // COVERAGE-GROUPS: the clauses this answer owes, or none under compact (coverageClauseFor). Not emitting
+    // prose the compact layer strips also removed a 1-token est_tokens= divergence this clause had started
+    // provoking between a default --pack-task and its explicit-6000 twin. That divergence is NOT this lane's: the
+    // soft-target legend sentence is 36 B longer than the hard one, the compact layer strips both, and
+    // compactlegend.h's compactRepricedTokens subtracts a FLOOR of removed tokens from the un-compacted price, so
+    // two answers that deliver identical bytes can be priced one token apart. MEASURED on origin/main
+    // (74471daed) over 26 root-path lengths: the default and explicit-6000 documents differ on 6 of them.
+    // packclasscheck arm D pins that parity, so it is a latent flake there, and this lane simply stops landing on it.
+    const std::string covClauseStr = coverageClauseFor( in.compactLegend, covVerdict, reads );
     const PackTaskHeaderParts headerParts{ task, rootOpenStr, taskNote, mentionNote, boostNote,
                                             docMentionNote, sibliftNote, expandNote, report, droppedPositiveAttr, in.rootArg,
                                             runClauseStr, /*softBudget=*/in.softTarget && !in.innerBundle, pathFromNote, legendBody, covClauseStr };
