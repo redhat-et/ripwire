@@ -990,10 +990,11 @@ private:
     // or a bound variable names the driver; anything else leaves the loop unread (not scaling: a stated miss).
     void driverFromCondition( Loop& L, std::size_t a, std::size_t b ) const
     {
-        if( !conditionCapped( a, b ) && !driverFromSize( L, a, b ) )
+        if( conditionCapped( a, b ) || driverFromSize( L, a, b ) )
         {
-            driverFromBound( L, a, b );
+            return;
         }
+        driverFromBound( L, a, b );
     }
     // `i < kMax`, `i < 64`, `kMax > i`, `std::min( x.size(), kCap )`: the condition stops at a constant.
     bool conditionCapped( std::size_t a, std::size_t b ) const
