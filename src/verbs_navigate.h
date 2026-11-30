@@ -515,7 +515,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // Callees keep expand on the original selector; nextFlag retains quoting and the 120-byte contract.
         const std::string chHintCall = rw::nextFlag( wantCallers ? "--uses=" : "--expand=", chNextSelector );
         const std::string chNextAttr = ( chNextIsPage
-            ? rw::nextAttrXml( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, cfg.columnar ) )
+            ? rw::nextAttrXml( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, cfg.columnar )
+                               + ( wantCallers ? reportSwitchNext( cfg ) : std::string() ) )   // I6: a spelled --answer-grade= continues
                 + rw::nextAttrXml( chHintCall, rw::callHierarchyHintAttr( wantCallers ) )
             : rw::nextAttrXml( chHintCall ) )
             + rw::nextAttrXml( chAllNext, "all_next" );   // BAND DC: a windowing root names the complete call
@@ -3092,7 +3093,8 @@ std::optional<int> runDefs( const MainDispatch& d )
                              : " shown=\"" + std::to_string( end - begin ) + "\" offset=\"" + std::to_string( begin ) + "\"";
             if( end < L.defs() )
             {
-                next = nextFlag( "--defs=", L.spec ) + " --offset=" + std::to_string( end ) + ( cfg.pageLimit > 0 ? " --limit=" + std::to_string( cfg.pageLimit ) : std::string() );
+                next = nextFlag( "--defs=", L.spec ) + " --offset=" + std::to_string( end ) + ( cfg.pageLimit > 0 ? " --limit=" + std::to_string( cfg.pageLimit ) : std::string() )
+                       + reportSwitchNext( cfg, /*sigs=*/true );   // I6: a spelled --answer-grade= / --def-sigs= continues
             }
         }
         if( cfg.json )

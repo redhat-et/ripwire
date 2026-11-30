@@ -312,7 +312,7 @@ if not qx or 'confidence="high"' not in q_off: no("(Q) vacuous: %d callers under
 else: (ok if q_on == q_off else no)("(Q) a caller path holding ]]> (%s) -> the full answer" % qx[0])
 # (U) the tiny <sigs total=> is the full page's: its own <sigs total=>, else the count of its ranked <d> rows (THETA6-FLIP: total= had been
 # read past the <sigs> open tag, off another element)
-m = re.search(r'<sigs shown="(\d+)" total="(\d+)"[^>]*>', on[NAMED])   # S3: set= may follow; so = re.search(r"<sigs[^>]*>", off[NAMED])
+m = re.search(r'<sigs shown="(\d+)" total="(\d+)"[^>]*>', on[NAMED]); so = re.search(r"<sigs[^>]*>", off[NAMED])   # S3: set= may follow total=
 want = (re.search(r' total="(\d+)"', so.group(0)) or [None, None])[1] if so else None
 if want is None:
     sec = re.search(r"<sigs[^>]*>(.*?)</sigs>", off[NAMED], re.S); body = sec.group(1) if sec else ""
