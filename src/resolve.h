@@ -9481,6 +9481,7 @@ struct Narrower
     }
     bool guardedConeOwns( std::string_view cls, std::string_view owner, NodeId def, const HashMap<std::string, std::vector<std::string>>& chaUp ) const
     {
+        PROFILE_SCOPE_DESCRIBE( "buildGraph/3c: guarded cone ownership (guardedConeOwns)" );
         keepGuardedCone( cls, chaUp );
         const ClassIdentity& ids = baseGuard->ids;
         guardKey.assign( owner );
