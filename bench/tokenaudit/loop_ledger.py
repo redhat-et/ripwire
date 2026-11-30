@@ -44,6 +44,7 @@ import hashlib
 import glob
 import json
 import os
+import posixpath
 import re
 import statistics
 import sys
@@ -200,11 +201,16 @@ def _is_ripwire_call(name, inp):
 
 
 def _path_key(path):
-    """A path reduced to its comparable form: forward slashes, no `./`, no leading or trailing `/`."""
-    q = path.replace("\\", "/")
-    while q.startswith("./"):
-        q = q[2:]
-    return q.strip("/")
+    """A path reduced to its comparable COMPONENT form: forward slashes, `.`/`..` resolved, no leading
+    or trailing separator.
+
+    `posixpath.normpath` does the collapsing, which also handles `a/./b` and `a/../b` that a
+    prefix-stripping loop does not. `bench/substitution_report.py` has its own `norm_path`, but for a
+    different question -- comparability by SUBSTRING, where this needs comparability by component --
+    and the two bench scripts are deliberately standalone, so neither imports the other."""
+    if not path:
+        return ""
+    return posixpath.normpath(path.replace("\\", "/")).strip("/")
 
 
 def _same_file(a, b):
@@ -360,46 +366,67 @@ def delivered_inventory(answer, session_seen=None):
     return rows, repeats
 
 
+def _cite_read(rows, fp, inp, used, wholefile):
+    """A Read: a RANGED one citing every row its span overlaps; a bare one deciding nothing.
+
+    A Read with no offset/limit covers the whole file and so overlaps every row in it. Counting that
+    as a citation would make `cited` satisfied by almost anything, so those rows go to `wholefile` and
+    are folded into neither used nor uncited."""
+    off, lim = inp.get("offset"), inp.get("limit")
+    ranged = isinstance(off, int) or isinstance(lim, int)
+    lo = off if isinstance(off, int) else 1
+    hi = lo + (lim if isinstance(lim, int) else 2000) - 1
+    for i, r in enumerate(rows):
+        if not _same_file(r["path"], fp):
+            continue
+        if not ranged:
+            wholefile.add(i)
+        elif not (hi < r["lo"] or lo > r["hi"]):
+            used.add(i)
+
+
+def _cite_edit(rows, fp, inp, used, wholefile):
+    """An Edit: cited when its `old_string` hashes match the row's delivered body hashes.
+
+    Hashes on both sides, never source text (owner ruling 2026-11-30). An edit that names no text
+    decides nothing and goes to `wholefile`."""
+    old = inp.get("old_string")
+    cand = {_hash(l) for l in old.splitlines() if l.strip()} if isinstance(old, str) else set()
+    for i, r in enumerate(rows):
+        if not _same_file(r["path"], fp):
+            continue
+        if cand and r["lines"] and cand & set(r["lines"]):
+            used.add(i)                                # placement proven, by hash
+        elif not cand:
+            wholefile.add(i)
+
+
+def _cite_ripwire(rows, cmd, used):
+    """A later ripwire call that names a row's symbol cites that row."""
+    for i, r in enumerate(rows):
+        if r["name"] and re.search(r"(^|[=\s'\"])%s($|[\s'\"])" % re.escape(r["name"]), cmd):
+            used.add(i)
+
+
 def cite_rows(rows, following):
     """Mark each row cited / whole-file from the calls inside the credit window.
 
     `following` is [(tool_name, input_dict)] in order. Returns (used, wholefile): two sets of row
-    indices. A row in `wholefile` is undecidable and belongs to neither used nor uncited."""
+    indices. A row in `wholefile` is undecidable and belongs to neither used nor uncited. One helper
+    per citation signal -- see _cite_read / _cite_edit / _cite_ripwire."""
     used, wholefile = set(), set()
     for name, inp in following:
         if not isinstance(inp, dict):
             continue
         fp = inp.get("file_path") or inp.get("notebook_path") or ""
-        base = os.path.basename(fp) if fp else ""
-        if name in READ_TOOLS and base:
-            off, lim = inp.get("offset"), inp.get("limit")
-            if not isinstance(off, int) and not isinstance(lim, int):
-                for i, r in enumerate(rows):          # a bare Read: undecidable, never a citation
-                    if _same_file(r["path"], fp):
-                        wholefile.add(i)
-                continue
-            lo = off if isinstance(off, int) else 1
-            hi = lo + (lim if isinstance(lim, int) else 2000) - 1
-            for i, r in enumerate(rows):
-                if _same_file(r["path"], fp) and not (hi < r["lo"] or lo > r["hi"]):
-                    used.add(i)
-        elif name in EDIT_TOOLS and base:
-            old = inp.get("old_string")
-            cand = {_hash(l) for l in old.splitlines() if l.strip()} if isinstance(old, str) else set()
-            for i, r in enumerate(rows):
-                if not _same_file(r["path"], fp):
-                    continue
-                if cand and r["lines"] and cand & set(r["lines"]):
-                    used.add(i)                        # placement proven, by hash, no text stored
-                elif not cand:
-                    wholefile.add(i)                   # an edit naming no text: undecidable
+        if name in READ_TOOLS and fp:
+            _cite_read(rows, fp, inp, used, wholefile)
+        elif name in EDIT_TOOLS and fp:
+            _cite_edit(rows, fp, inp, used, wholefile)
         elif name == "Bash":
             cmd = inp.get("command") or ""
-            if not RIPWIRE_WORD.search(cmd):
-                continue
-            for i, r in enumerate(rows):               # a ripwire call naming the row's symbol
-                if r["name"] and re.search(r"(^|[=\s'\"])%s($|[\s'\"])" % re.escape(r["name"]), cmd):
-                    used.add(i)
+            if RIPWIRE_WORD.search(cmd):
+                _cite_ripwire(rows, cmd, used)
     return used, wholefile - used
 
 
@@ -625,6 +652,60 @@ def session_answers(raw, receipts, gold):
     return [answer_record(a, used_keys, gold) for a in pend]
 
 
+def print_delivery(dsec):
+    """The human-readable delivered-vs-used block.
+
+    Lifted out of main() because it is presentation, not accounting, and because main() is already the
+    file's longest function -- `--quality-delta` gated on its complexity, verbosity and tangle when
+    this lived inline. stdout stays aggregates-only here: no path, no session id, no tool argument.
+    The row inventory goes to --json, never through this function."""
+    frac = dsec["uncited_fraction"]
+    sys.stdout.write(
+        "delivered-vs-used (unit: %s; credit window %d calls)\n"
+        "  answers                  %7d   (with rows %d, scored %d, decidable %d)\n"
+        "  delivered rows           %7d%s\n"
+        "  used rows                %7d\n"
+        "  whole-file (excluded)    %7d\n"
+        "  redelivered rows         %7d\n"
+        "  uncited bytes            %7d   of %d delivered\n"
+        "  uncited fraction         %7s%s\n"
+        "  receipts                 whole=%d truncated=%d interrupted=%d unseen=%d\n"
+        "  saturation               max decile share %s%s\n"
+        "  old instrument           %7d non-terminal ripwire calls\n\n"
+        % (dsec["unit"], dsec["credit_window_calls"],
+           dsec["answers"], dsec["answers_with_rows"], dsec["answers_scored"],
+           dsec["decidable_answers"],
+           dsec["delivered_rows"],
+           "   FLOOR: an incomplete receipt is in this set" if dsec["delivered_rows_floor"] else "",
+           dsec["used_rows"], dsec["wholefile_rows"], dsec["redelivered_rows"],
+           dsec["uncited_bytes"], dsec["delivered_bytes"],
+           "n/a" if frac is None else "%.1f%%" % (100.0 * frac),
+           "" if dsec["decidable_answers"] else
+           "   NO DECIDABLE ANSWER: no window named a delivered file, so this is an absence of"
+           " evidence, not a used-rate",
+           dsec["recv"]["whole"], dsec["recv"]["truncated"],
+           dsec["recv"]["interrupted"], dsec["recv"]["unseen"],
+           dsec["saturation_decile_max_share"],
+           "   RED: >90% of answers in one decile -- read this as near-tautological, not a finding"
+           if dsec["saturation_red"] else "",
+           dsec["old_nonterminal"]))
+    if "gold_delivered" not in dsec:
+        return
+    grate = dsec["gold_uncited_rate"]
+    sys.stdout.write(
+        "column A -- known-item (one gold symbol per query; NOT the paper's relevance judge)\n"
+        "  gold queries seen        %7d\n"
+        "  gold row delivered       %7d\n"
+        "    cited                  %7d\n"
+        "    never cited            %7d   <- the case the OLD instrument scores as a WIN\n"
+        "    undecidable            %7d   (covered only by a whole-file read)\n"
+        "  uncited rate             %7s\n\n"
+        % (dsec["gold_queries_seen"], dsec["gold_delivered"],
+           dsec["gold_delivered_cited"], dsec["gold_delivered_uncited"],
+           dsec["gold_delivered_undecidable"],
+           "n/a" if grate is None else "%.1f%%" % (100.0 * grate)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("project_dir")
@@ -794,52 +875,9 @@ def main():
     if args.delivery:
         dsec = delivery_section(answers)
         dsec["malformed_lines"] = malformed_total
-        # the OLD verdict, printed beside the new columns so the two instruments are read together
+        # the OLD verdict, carried beside the new columns so the two instruments are read together
         dsec["old_nonterminal"] = nonterm
-        frac = dsec["uncited_fraction"]
-        sys.stdout.write(
-            "delivered-vs-used (unit: %s; credit window %d calls)\n"
-            "  answers                  %7d   (with rows %d, scored %d, decidable %d)\n"
-            "  delivered rows           %7d%s\n"
-            "  used rows                %7d\n"
-            "  whole-file (excluded)    %7d\n"
-            "  redelivered rows         %7d\n"
-            "  uncited bytes            %7d   of %d delivered\n"
-            "  uncited fraction         %7s%s\n"
-            "  receipts                 whole=%d truncated=%d interrupted=%d unseen=%d\n"
-            "  saturation               max decile share %s%s\n"
-            "  old instrument           %7d non-terminal ripwire calls\n\n"
-            % (dsec["unit"], dsec["credit_window_calls"],
-               dsec["answers"], dsec["answers_with_rows"], dsec["answers_scored"],
-               dsec["decidable_answers"],
-               dsec["delivered_rows"],
-               "   FLOOR: an incomplete receipt is in this set" if dsec["delivered_rows_floor"] else "",
-               dsec["used_rows"], dsec["wholefile_rows"], dsec["redelivered_rows"],
-               dsec["uncited_bytes"], dsec["delivered_bytes"],
-               "n/a" if frac is None else "%.1f%%" % (100.0 * frac),
-               "" if dsec["decidable_answers"] else
-               "   NO DECIDABLE ANSWER: no window named a delivered file, so this is an absence of"
-               " evidence, not a used-rate",
-               dsec["recv"]["whole"], dsec["recv"]["truncated"],
-               dsec["recv"]["interrupted"], dsec["recv"]["unseen"],
-               dsec["saturation_decile_max_share"],
-               "   RED: >90% of answers in one decile -- read this as near-tautological, not a finding"
-               if dsec["saturation_red"] else "",
-               dsec["old_nonterminal"]))
-        if "gold_delivered" in dsec:
-            grate = dsec["gold_uncited_rate"]
-            sys.stdout.write(
-                "column A -- known-item (one gold symbol per query; NOT the paper's relevance judge)\n"
-                "  gold queries seen        %7d\n"
-                "  gold row delivered       %7d\n"
-                "    cited                  %7d\n"
-                "    never cited            %7d   <- the case the OLD instrument scores as a WIN\n"
-                "    undecidable            %7d   (covered only by a whole-file read)\n"
-                "  uncited rate             %7s\n\n"
-                % (dsec["gold_queries_seen"], dsec["gold_delivered"],
-                   dsec["gold_delivered_cited"], dsec["gold_delivered_uncited"],
-                   dsec["gold_delivered_undecidable"],
-                   "n/a" if grate is None else "%.1f%%" % (100.0 * grate)))
+        print_delivery(dsec)
         # stdout stays aggregates-only, like the rest of this script: the row INVENTORY contains file
         # paths, so it is written to --json (a local artifact the gate reads) and never printed.
         report = dict(report)
@@ -848,7 +886,6 @@ def main():
         file_report["delivery"] = dict(dsec)
         inv = [r for a in answers for r in a["inventory"]]
         file_report["delivery"]["inventory_sample"] = inv[:64]
-
     json.dump(report, sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")
     if args.json:
