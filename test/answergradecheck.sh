@@ -36,6 +36,7 @@
 #         why=regex on a regex, why=tier:N when comment hits are held back
 #   (G5)  TINY page: a where-defined question in backticks about a unique name prints shape="tiny" <sigs … set="exact"> and the root's
 #         answer="defs" grade="exact"; a name with 20 definitions never prints exact on a tiny page (premise: the positive count > 0)
+#   (G6)  INVARIANTS I6: on every graded verb call, each paging next= under a spelled --answer-grade=off|on carries it (premise: one seen)
 #   (G0)  CLASS who-calls: cue AND subject — a who-calls question whose callers hop bound one function prints class="who-calls"
 #         answer="callers" grade=; a who-calls question with no bound subject prints no class (premise: both counts > 0)
 set -u
@@ -423,12 +424,19 @@ def root_set(a, tag):
     s_ = re.search(r' set="([a-z]+)"', m.group(0)); w = re.search(r' why="([^"]*)"', m.group(0))
     return (s_.group(1) if s_ else "none"), (w.group(1) if w else "")
 v_off_seen = v_differ = 0
+carried = [0, 0]   # (G6) paging next= seen under a spelled --answer-grade=, and how many carry it
 def verb_off(label, repo, argv):
     global v_off_seen, v_differ
     rc, on_, _ = verb(repo, argv)
     _, env_, _ = verb(repo, argv, env_off=True)
     _, arg_, _ = verb(repo, argv + ["--answer-grade=off"])
     _, over_, _ = verb(repo, argv + ["--answer-grade=on"], env_off=True)
+    # (G6) INVARIANTS I6: a spelled --answer-grade= rides the verb's page next= (count every paging next= seen, and those carrying
+    # the spelling); the carried flag is then dropped so the OFF and flag-over-env identities compare the rest byte for byte
+    for spelled, txt in (("off", arg_), ("on", over_)):
+        for n in re.findall(r'next="([^"]*--offset=[^"]*)"', txt):
+            carried[0] += 1; carried[1] += ("--answer-grade=" + spelled) in n
+    arg_ = arg_.replace(" --answer-grade=off", ""); over_ = over_.replace(" --answer-grade=on", "")
     v_off_seen += 1; v_differ += on_ != arg_
     if env_ != arg_: no("(G1) %s: RIPWIRE_ANSWER_GRADE=0 and --answer-grade=off differ" % label)
     if over_ != on_: no("(G1) %s: --answer-grade=on over RIPWIRE_ANSWER_GRADE=0 is not the ON answer" % label)
@@ -527,6 +535,12 @@ for label, repo, argv in gcases:
     if s_ == ws and (wk is None or re.search(r"(^|,)" + wk + r"(:|,|$)", w)): a11 += 1
     else: no("(G4) grep %s: set=%s why=%s, want %s %s" % (label, s_, w, ws, wk or ""))
 if a11 == len(gcases): ok("(G4) grep set= maps complete= (%d cases)" % a11)
+
+# (G6) INVARIANTS I6: continuations carry a spelled --answer-grade= (counted inside verb_off over every graded verb call above)
+print("  (G6) paging next= under a spelled --answer-grade=: %d seen, %d carry it" % (carried[0], carried[1]))
+if carried[0] == 0: no("(G6) premise: no paging next= seen under a spelled --answer-grade= (no cut page among the verb calls)")
+elif carried[1] != carried[0]: no("(G6) %d of %d paging next= drop the spelled --answer-grade=" % (carried[0] - carried[1], carried[0]))
+else: ok("(G6) a spelled --answer-grade= rides every paging next= of the callers, defs and grep verbs")
 
 # (G5) tiny page
 rc, t1, _ = run(defsfix, "Where is `only_def` defined?", default_posture=True)
