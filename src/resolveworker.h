@@ -89,10 +89,34 @@ struct ResolveStats
     }
 };
 
+// A per-symbol counter array over the ONE symbol-id span a worker's references name. A worker owns whole FILES
+// and symbol ids are assigned in file order (the crawl is sorted before ids are assigned), so the spans are
+// tight and nearly disjoint: the whole SET then costs about one array over the symbols rather than one array
+// per worker — on llvm-project the difference between ~25 MiB and ~430 MiB of zero-filled counters. Dense
+// inside the span and unaskable outside it: the span is derived from the very references the worker resolves,
+// so a symbol it counts is in it by construction.
+struct SymSpanCounts
+{
+    std::uint32_t              base = 0;
+    std::vector<std::uint32_t> count;
+
+    void cover( std::uint32_t lo, std::uint32_t hi )   // inclusive; lo > hi is an empty span
+    {
+        base = lo;
+        count.assign( hi >= lo ? std::size_t( hi - lo ) + 1 : std::size_t( 0 ), 0u );
+    }
+    bool holds( std::uint32_t id ) const noexcept { return id >= base && std::size_t( id - base ) < count.size(); }
+    std::uint32_t& operator[]( std::uint32_t id ) noexcept
+    {
+        EXPECTS( holds( id ), "a worker counts only the symbols its own references name" );
+        return count[ id - base ];
+    }
+};
+
 struct ResolveOut
 {
-    // ── per-symbol counters, sized N; integer, so the sum is order-independent ──────────────────────────────
-    std::vector<std::uint32_t> unresolvedOut, declinedOut, ambOut, locPinOut;
+    // ── per-symbol counters over this worker's symbol span; integer, so the sum is order-independent ────────
+    SymSpanCounts              unresolvedOut, declinedOut, ambOut, locPinOut;
     CallDispositionCounts      callDispositions {};
     CallDispositionCounts      subscriptDispositions {};   // a proven subscript's tally: outside the census's call population
     std::size_t                externalCalls = 0, inertDeclinedCalls = 0, gateDeclinedCalls = 0, stdMemberDeclinedCalls = 0;
@@ -102,30 +126,55 @@ struct ResolveOut
     std::vector<std::pair<NodeId, std::uint32_t>> stdMemberDeclines;   // the same
     std::vector<std::uint32_t>                   keptForwards;         // ascending: the loop walks the references in order
     std::vector<ProvenSite>                      provenSites;
-    // ── the tier-3 / gate declines: one record each, its candidates in `declinedCand` ───────────────────────
+    // ── the tier-3 / gate declines: one record each, naming a list in this worker's OWN interned pool ───────
+    //    The pool is deduplicated exactly as the Graph's is (internCandidateList, which Graph::internDeclinedList
+    //    also uses), because a corpus like llvm-project declines 1.48 M calls over far fewer distinct lists and
+    //    18 verbatim copies of every one of them is a gigabyte the worker never reads. The MERGE still interns
+    //    each decline's list into the Graph in reference order, so the Graph's numbering is the serial loop's.
     struct Decline
     {
-        std::uint32_t    candFirst = 0, candLast = 0;   // [first, last) in declinedCand
-        NodeId           caller    = kNoNode;
-        std::uint32_t    ref       = 0;                 // the site's index in ing.references
-        DeclinedSiteKind kind      = DeclinedSiteKind::Ladder;
+        std::uint32_t    list   = 0;         // this worker's pool index
+        NodeId           caller = kNoNode;
+        std::uint32_t    ref    = 0;         // the site's index in ing.references
+        DeclinedSiteKind kind   = DeclinedSiteKind::Ladder;
     };
-    std::vector<NodeId>                               declinedCand;
+    std::vector<NodeId>                               declinedCand;        // the distinct lists, back to back
+    std::vector<std::uint32_t>                        declinedListOff{ 0 };   // list k = declinedCand[ off[k], off[k+1] )
+    HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 1>> declinedListsByHash;   // this worker's dedup index
     std::vector<Decline>                              declines;
     std::vector<std::pair<std::uint32_t, std::string>> declinedBound;   // ( index into `declines`, the generic bound's text )
-    // ── the gate's "a definition a declined call could have meant": a bitmap OR-ed at the merge ─────────────
-    std::vector<std::uint8_t> gateDeclinedTarget;
+
+    std::span<const NodeId> candidatesOf( const Decline& d ) const noexcept
+    {
+        const std::uint32_t lo = declinedListOff[ d.list ];
+        return std::span<const NodeId>( declinedCand.data() + lo, declinedListOff[ d.list + 1 ] - lo );
+    }
+    // ── the gate's "a definition a declined call could have meant": the ids, listed here and SET at the merge.
+    //    A list, not a bitmap: a per-worker bitmap over every symbol is N bytes the worker itself never reads.
+    std::vector<NodeId>       gateDeclinedTargets;
     PinCensus                 census;   // S6-C rows, appended with their name-pool and target-CSR offsets rebased
     bool                      anyImplSite = false;   // lane L6: some site committed an edge by one-implementor dispatch
     HashMap<std::uint64_t, EdgeAcc> acc;             // this range's edges; keys are disjoint across workers (see above)
     ResolveStats              stats;                 // RIPWIRE_STATS, copied off the worker's objects when its range ends
 
-    void sizeCounters( std::size_t n )
+    // the symbol-id span the references [first, last) name, so the four counter arrays cover exactly it
+    void coverSymbols( const IngestResult& ing, std::size_t first, std::size_t last )
     {
-        unresolvedOut.assign( n, 0 );
-        declinedOut.assign( n, 0 );
-        ambOut.assign( n, 0 );
-        locPinOut.assign( n, 0 );
+        std::uint32_t lo = 0xFFFFFFFFu, hi = 0;
+        for( std::size_t i = first; i < last; ++i )
+        {
+            const NodeId from = ing.references[ i ].fromSymbol;
+            if( from == kNoNode )
+            {
+                continue;   // a file-scope reference: no caller node, so no counter
+            }
+            lo = std::min( lo, from );
+            hi = std::max( hi, from );
+        }
+        unresolvedOut.cover( lo, hi );
+        declinedOut.cover( lo, hi );
+        ambOut.cover( lo, hi );
+        locPinOut.cover( lo, hi );
     }
 };
 
@@ -222,6 +271,50 @@ struct ResolveRefs
     const RubyClassObjects&   rubyClasses;
     const RubyTopSelf&        rubyTop;
 };
+
+// ── Issue #74: the one taxonomy both JavaTypeCandidate give-up exits use ────────────────────────────
+// A `Type::method` site that fails its receiver proof, and a proven receiver whose type declares no such
+// member, are the same kind of refusal — and the vocabulary is the resolver's own (see the Elixir note in
+// the resolve loop): a spelling some in-repo definition carries is `unresolved=` (an in-tree def was found
+// and dropped); a spelling NO definition carries at all is undefined, which has no header surface because
+// it is dominated by genuine externals. `String::valueOf` and `System.out::println` are that second case,
+// and counting them into `unresolved=` would claim ripwire missed an internal definition of `valueOf`.
+inline CallDisposition javaCandidateRefused( SymSpanCounts& unresolvedOut, const Reference& r, bool nameHasInRepoDef )
+{
+    if( !nameHasInRepoDef )
+    {
+        return CallDisposition::Undefined;
+    }
+    ++unresolvedOut[ r.fromSymbol ];   // RESOLVE-WORKERS: this worker's own counter array, summed at the merge
+    return CallDisposition::Unresolved;
+}
+
+// One candidate list interned into this worker's ( pool, off, byHash ): the index of an equal list already there,
+// else a new one appended. The hash is the flat containers' own byte hash and a bucket hit is CONFIRMED with
+// memcmp, so two unequal lists never share an index. Graph::internDeclinedList does the same for the Graph's pool
+// and adds what only the Graph needs — the per-list call count the callers answers read, and the uint32-offset
+// ceiling with its disclosure — which is why this is the smaller function and not a call into that one.
+inline std::uint32_t internCandidateList( std::vector<NodeId>& pool, std::vector<std::uint32_t>& off,
+                                          HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 1>>& byHash,
+                                          std::span<const NodeId> cand )
+{
+    EXPECTS( !off.empty(), "the offsets carry their leading zero" );
+    const std::uint64_t             hash   = ankerl::unordered_dense::detail::wyhash::hash( cand.data(), cand.size_bytes() );
+    rw::SmallVec<std::uint32_t, 1>& bucket = byHash[ hash ];
+    for( const std::uint32_t listIndex : bucket )
+    {
+        const std::uint32_t at = off[ listIndex ];
+        if( off[ listIndex + 1 ] - at == cand.size() && std::memcmp( pool.data() + at, cand.data(), cand.size_bytes() ) == 0 )
+        {
+            return listIndex;
+        }
+    }
+    const auto fresh = std::uint32_t( off.size() - 1 );
+    bucket.push_back( fresh );
+    pool.insert( pool.end(), cand.begin(), cand.end() );
+    off.push_back( std::uint32_t( pool.size() ) );
+    return fresh;
+}
 
 struct ResolveWorker;
 
@@ -320,13 +413,12 @@ struct ResolveWorker : ResolveRefs
     auto recordDecline( const Reference& r, std::span<const NodeId> declinedCand, DeclinedSiteKind kind )
     {
         EXPECTS( siteIndex < ing.references.size(), "the resolve loop's own reference" );
-        EXPECTS( r.fromSymbol < out.declinedOut.size(), "a declined call has a caller" );
+        EXPECTS( out.declinedOut.holds( r.fromSymbol ), "a declined call has a caller this worker counts" );
         ++out.declinedOut[ r.fromSymbol ];
-        // the candidate LIST verbatim, not an interned number: mergeResolveOut interns in reference order, so the
-        // Graph's list numbering is the serial loop's whatever the worker count (see ResolveOut).
-        const auto first = std::uint32_t( out.declinedCand.size() );
-        out.declinedCand.insert( out.declinedCand.end(), declinedCand.begin(), declinedCand.end() );
-        out.declines.push_back( { first, std::uint32_t( out.declinedCand.size() ), r.fromSymbol, std::uint32_t( siteIndex ), kind } );
+        // the candidate list into this worker's own pool, not an interned GRAPH number: mergeResolveOut interns into
+        // the Graph in reference order, so the Graph's numbering is the serial loop's whatever the worker count.
+        const std::uint32_t list = internCandidateList( out.declinedCand, out.declinedListOff, out.declinedListsByHash, declinedCand );
+        out.declines.push_back( { list, r.fromSymbol, std::uint32_t( siteIndex ), kind } );
     }
     std::vector<NodeId>      bindingTier;   // A4-R5 reused FFI-alias fallback candidate buffer
     std::string              bindKey;       // A4-R5 reused "<fileId>#var" key buffer for the ctypes-handle gate
@@ -2824,11 +2916,7 @@ struct ResolveWorker : ResolveRefs
                     std::sort( gateRefused.begin(), gateRefused.end() );   // one sequence per set, as internDeclinedList keys it
                     ++out.gateDeclinedCalls;
                     recordDecline( r, gateRefused, DeclinedSiteKind::Builtin );
-                    out.gateDeclinedTarget.resize( N, 0 );   // no-op after the first decline
-                    for( const NodeId c : gateRefused )
-                    {
-                        out.gateDeclinedTarget[ c ] = 1;
-                    }
+                    out.gateDeclinedTargets.insert( out.gateDeclinedTargets.end(), gateRefused.begin(), gateRefused.end() );   // set at the merge
                     disposition = CallDisposition::Declined;
                     continue;
                 }
@@ -2864,11 +2952,7 @@ struct ResolveWorker : ResolveRefs
                     std::sort( gateRefused.begin(), gateRefused.end() );   // one sequence per set, as internDeclinedList keys it
                     ++out.stdMemberDeclinedCalls;
                     recordDecline( r, gateRefused, DeclinedSiteKind::Std );
-                    out.gateDeclinedTarget.resize( N, 0 );   // no-op after the first decline: a definition a declined call could have meant is not dead
-                    for( const NodeId c : gateRefused )
-                    {
-                        out.gateDeclinedTarget[ c ] = 1;
-                    }
+                    out.gateDeclinedTargets.insert( out.gateDeclinedTargets.end(), gateRefused.begin(), gateRefused.end() );   // a definition a declined call could have meant is not dead
                     out.stdMemberDeclines.emplace_back( r.fromSymbol, stdIndex );
                     disposition = CallDisposition::Declined;
                     continue;
@@ -3291,7 +3375,6 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         declineRows += o.declines.size();
         censusRows += o.census.rows();
     }
-    acc.reserve( std::max( acc.bucket_count(), edgeKeys ) );
     g.declinedSiteList.reserve( declineRows );
     g.declinedSiteCaller.reserve( declineRows );
     g.declinedSiteRef.reserve( declineRows );
@@ -3299,12 +3382,13 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
     for( ResolveOut& o : outs )
     {
         // counters: integer sums, so the order they are added in cannot change the total
-        for( std::size_t s = 0; s < o.unresolvedOut.size(); ++s )
+        for( std::size_t i = 0; i < o.unresolvedOut.count.size(); ++i )
         {
-            g.unresolvedOut[ s ] += o.unresolvedOut[ s ];
-            g.declinedOut[ s ]   += o.declinedOut[ s ];
-            g.ambOut[ s ]        += o.ambOut[ s ];
-            g.locPinOut[ s ]     += o.locPinOut[ s ];
+            const std::size_t s = o.unresolvedOut.base + i;
+            g.unresolvedOut[ s ] += o.unresolvedOut.count[ i ];
+            g.declinedOut[ s ]   += o.declinedOut.count[ i ];
+            g.ambOut[ s ]        += o.ambOut.count[ i ];
+            g.locPinOut[ s ]     += o.locPinOut.count[ i ];
         }
         for( std::size_t d = 0; d < g.callDispositions.size(); ++d )
         {
@@ -3325,8 +3409,7 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         const auto boundBase = std::uint32_t( g.declinedSiteRef.size() );
         for( const ResolveOut::Decline& d : o.declines )
         {
-            const std::span<const NodeId> cand( o.declinedCand.data() + d.candFirst, d.candLast - d.candFirst );
-            g.declinedSiteList.push_back( internDeclinedList( g, declinedListsByHash, cand ) );
+            g.declinedSiteList.push_back( internDeclinedList( g, declinedListsByHash, o.candidatesOf( d ) ) );
             g.declinedSiteCaller.push_back( d.caller );
             g.declinedSiteRef.push_back( d.ref );
             g.declinedSiteKind.push_back( d.kind );
@@ -3335,19 +3418,49 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         {
             g.declinedSiteBound.emplace_back( boundBase + localIndex, std::move( bound ) );
         }
-        if( !o.gateDeclinedTarget.empty() )
+        if( !o.gateDeclinedTargets.empty() )
         {
-            g.gateDeclinedTarget.resize( N, 0 );
-            for( std::size_t c = 0; c < o.gateDeclinedTarget.size(); ++c )
+            g.gateDeclinedTarget.resize( N, 0 );   // no-op after the first worker that declined one
+            for( const NodeId c : o.gateDeclinedTargets )
             {
-                g.gateDeclinedTarget[ c ] = std::uint8_t( g.gateDeclinedTarget[ c ] | o.gateDeclinedTarget[ c ] );
+                g.gateDeclinedTarget[ c ] = 1;
             }
         }
         if( census )
         {
             appendCensusRows( g.pinCensus, o.census );
         }
-        // the edges: one worker owns every key whose `from` is a symbol of its files, so this is a move, never a sum
+        // G1c, per worker: this buffer is merged, so release it NOW rather than at the end of the loop. Every
+        // worker's rows are alive at once otherwise, on top of the Graph copy they were just inserted into.
+        releaseStorage( o.inertDeclinedCaller );
+        releaseStorage( o.unresolvedSites );
+        releaseStorage( o.stdMemberDeclines );
+        releaseStorage( o.keptForwards );
+        releaseStorage( o.provenSites );
+        releaseStorage( o.declinedCand );
+        releaseStorage( o.declinedListOff );
+        releaseStorage( o.declinedListsByHash );
+        releaseStorage( o.declines );
+        releaseStorage( o.declinedBound );
+        releaseStorage( o.gateDeclinedTargets );
+        releaseStorage( o.census );
+        releaseStorage( o.unresolvedOut.count );
+        releaseStorage( o.declinedOut.count );
+        releaseStorage( o.ambOut.count );
+        releaseStorage( o.locPinOut.count );
+        // the edges: one worker owns every key whose `from` is a symbol of its files, so this is a move, never a sum.
+        // The FIRST worker's table becomes the destination outright — at one worker that is the serial accumulator
+        // itself, bucket count included, and at N it saves re-hashing the largest single share of the keys.
+        if( acc.empty() )
+        {
+            acc   = std::move( o.acc );
+            o.acc = {};
+            if( outs.size() > 1 )
+            {
+                acc.reserve( edgeKeys );   // grown ONCE to hold every worker's share. Skipped at one worker, where this
+            }                              // table IS the serial accumulator and its bucket count is the serial one.
+            continue;
+        }
         for( auto& [ key, edge ] : o.acc )
         {
             const auto [ at, fresh ] = acc.try_emplace( key, edge );
@@ -3365,6 +3478,10 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
         releaseStorage( o.acc );
     }
     ENSURES( g.pinCensus.rows() == ( census ? censusRows : std::size_t( 0 ) ), "every census row the workers recorded is merged" );
+    if( memstats::enabled() )
+    {
+        rw::emitTo( stderr, "[mem] resolve_merge edge_keys={} declines={} census_rows={}\n", edgeKeys, declineRows, censusRows );
+    }
     std::sort( g.stdMemberDeclines.begin(), g.stdMemberDeclines.end() );   // grouped by caller: stdMemberCallsMadeBy's equal_range
     std::sort( g.unresolvedSites.begin(), g.unresolvedSites.end() );       // grouped by caller, then site: unresolvedCallsMadeBy's equal_range
     // A reference that left the loop naming no disposition is a resolver bug behind a correct-looking map: the

@@ -2841,22 +2841,8 @@ inline HashMap<std::string, rw::SmallVec<NodeId, 2>> buildJavaTypeMembers( const
     return members;
 }
 
-// ── Issue #74: the one taxonomy both JavaTypeCandidate give-up exits use ────────────────────────────
-// A `Type::method` site that fails its receiver proof, and a proven receiver whose type declares no such
-// member, are the same kind of refusal — and the vocabulary is the resolver's own (see the Elixir note in
-// the resolve loop): a spelling some in-repo definition carries is `unresolved=` (an in-tree def was found
-// and dropped); a spelling NO definition carries at all is undefined, which has no header surface because
-// it is dominated by genuine externals. `String::valueOf` and `System.out::println` are that second case,
-// and counting them into `unresolved=` would claim ripwire missed an internal definition of `valueOf`.
-inline CallDisposition javaCandidateRefused( std::vector<std::uint32_t>& unresolvedOut, const Reference& r, bool nameHasInRepoDef )
-{
-    if( !nameHasInRepoDef )
-    {
-        return CallDisposition::Undefined;
-    }
-    ++unresolvedOut[ r.fromSymbol ];   // RESOLVE-WORKERS: this worker's own counter array, summed at the merge
-    return CallDisposition::Unresolved;
-}
+// Issue #74's shared give-up taxonomy (javaCandidateRefused) moved into resolveworker.h with the loop's own
+// counter arrays, which is the only thing it writes.
 
 // ── Phase 5 external-name veto tables (docs/EVALS.md "Phase 5", mechanism 1; src/externalnames.h) ─────
 // Three small evidence tables the veto in buildGraph's resolve loop consults AFTER every receiver rule has
@@ -11944,15 +11930,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         rw::emitTo( stderr, "[mem] resolve_workers n={} refs={} widest={} narrowest={}\n", workerCount, ing.references.size(), widest, narrowest );
     }
     std::vector<ResolveOut>        outs( workerCount );
-    for( ResolveOut& o : outs )
-    {
-        o.sizeCounters( N );
-    }
     const auto runResolveRange = [ & ]( std::size_t w ) noexcept
     {
         // One worker's own objects, on its own stack: built here rather than hoisted, because the Narrowers must
         // already hold this worker's varType overlay, and because everything dies at the range's end — which is
         // what step 3z used to have to do by hand.
+        outs[ w ].coverSymbols( ing, refRanges[ w ], refRanges[ w + 1 ] );   // its counter arrays, over its own symbol span
         HashMap<std::string, FlatRecvType> wVarTypeAdds;
         const ExternalVeto       wExternalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
         const Narrower           wNarrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes, &wVarTypeAdds );
