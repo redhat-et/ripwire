@@ -211,6 +211,22 @@ inline bool tokIs( std::string_view src, const Tok& t, std::string_view s ) noex
     return tokText( src, t ) == s;
 }
 
+// Token `k` of `toks` is the text `s`; false past the end. The bounds-checked form every token scanner spells.
+inline bool tokAt( std::string_view src, const std::vector<Tok>& toks, std::size_t k, std::string_view s ) noexcept
+{
+    return k < toks.size() && tokIs( src, toks[k], s );
+}
+
+// An opening / closing bracket of any of the three kinds.
+inline bool opensBracket( std::string_view t ) noexcept
+{
+    return t == "(" || t == "[" || t == "{";
+}
+inline bool closesBracket( std::string_view t ) noexcept
+{
+    return t == ")" || t == "]" || t == "}";
+}
+
 // The longest punctuator at `i` from a small fixed table (longest first), else one byte.
 inline std::uint32_t punctLen( std::string_view s, std::size_t i ) noexcept
 {

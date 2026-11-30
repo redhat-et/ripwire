@@ -303,7 +303,7 @@ public:
     }
 
 private:
-    bool             is( std::size_t k, std::string_view s ) const noexcept { return k < toks_.size() && tokIs( src_, toks_[k], s ); }
+    bool             is( std::size_t k, std::string_view s ) const noexcept { return tokAt( src_, toks_, k, s ); }
     std::string_view text( std::size_t k ) const noexcept { return tokText( src_, toks_[k] ); }
     TokKind          kindAt( std::size_t k ) const noexcept { return k < toks_.size() ? toks_[k].kind : TokKind::Punct; }
     bool             isIdent( std::size_t k ) const noexcept { return kindAt( k ) == TokKind::Ident; }
@@ -1272,8 +1272,8 @@ private:
         return false;
     }
 
-    bool opens( std::size_t k ) const noexcept { return is( k, "(" ) || is( k, "[" ) || is( k, "{" ); }
-    bool closes( std::size_t k ) const noexcept { return is( k, ")" ) || is( k, "]" ) || is( k, "}" ); }
+    bool opens( std::size_t k ) const noexcept { return k < toks_.size() && opensBracket( text( k ) ); }
+    bool closes( std::size_t k ) const noexcept { return k < toks_.size() && closesBracket( text( k ) ); }
 
     // Is the DISCLOSE at `k` the form that sets a field a reader sees, DISCLOSE( sink, why ): two or more top-level
     // arguments? A one-argument DISCLOSE( msg ) is a debug trace that ships nothing (CLAUDE.md non-negotiable 4), so it
