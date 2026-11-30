@@ -91,6 +91,7 @@ kForLiteralMessageWords	none:a shape threshold of the literal test, not a cut (S
 kForLiteralTierFiles	sink:floor
 kForLiteralWholeBodyLines	sink:cut,shownRowCount
 kForLiteralWholeContent	none:a shape threshold of the literal test, not a cut (Stage 0 audit)
+kForMacroDefinesCap	sink:more
 kForOwnerHopRows	sink:capCut,firstCapCut
 kForPageSpliceReserve	sink:forCut,shownIds
 kForPageSymNameCount	pending:B43 disclosed elsewhere: n= (the tail callers are unverified)
