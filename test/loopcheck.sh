@@ -25,7 +25,7 @@
 # usage: bash test/loopcheck.sh [path/to/ripwire]      RIPWIRE_BASE_BIN=/path/to/base/ripwire adds the base arms
 set -u
 ROOT=$( cd "$( dirname "$0" )/.." && pwd )
-BIN=${1:-$ROOT/build/ripwire}
+BIN=${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
 FIX=$ROOT/test/loopfixtures
 TMP=$( mktemp -d "${TMPDIR:-/tmp}/loopcheck.XXXXXX" )
@@ -46,7 +46,7 @@ mkrepo()   # mkrepo DIR SRCDIR...
     git -C "$dir" add SEED.md
     git -C "$dir" -c user.name=t -c user.email=t@t commit -q -m seed
     local s
-    for s in "$@"; do cp -R "$s" "$dir/"; done
+    for s in "$@"; do cp -R "${s%/}" "$dir/"; done
     git -C "$dir" add -A
     git -C "$dir" -c user.name=t -c user.email=t@t commit -q -m change
 }

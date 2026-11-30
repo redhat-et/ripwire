@@ -803,6 +803,7 @@ for _g in \
     locatoragentcheck \
     lookupstopcheck \
     lookupwidencheck \
+    loopcheck \
     loopconservationcheck \
     lpincheck \
     lstiercapcheck \
