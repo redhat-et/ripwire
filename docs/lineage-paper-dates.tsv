@@ -3,7 +3,9 @@
 # published 2026-06-19), so counting IDs overstates recency. readmedriftcheck.sh arm (H)
 # joins this against docs/LINEAGE.md's own 2026 rows and re-derives the README's counts.
 # Adding a 2026 paper to LINEAGE without adding its date here FAILS arm (H2) by design.
-# Dates from the arXiv API <published> field, fetched 2026-09-08.
+# Dates from the arXiv API <published> field, fetched 2026-09-08; 2608.13568 fetched 2026-11-29.
+# 2608.13568 is the standing example of why the stem cannot be trusted: the id says 2608 (August)
+# and <published> says 2026-06-29. Its own abstract page agrees with the API, not with the stem.
 #
 #arxiv_id	published
 2602.23368	2025-12-19
@@ -20,6 +22,7 @@
 2608.01507	2026-08-02
 2608.02967	2026-08-04
 2608.05141	2026-08-05
+2608.13568	2026-06-29
 2608.16370	2026-08-17
 2608.22063	2026-08-22
 2609.00854	2026-09-01
