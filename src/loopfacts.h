@@ -1451,16 +1451,17 @@ private:
     // ── operations (D6) and their order (D5) ──
     enum class Rel : std::uint8_t { Item, Written, Grows, Invariant };
 
-    Rel relationOf( const Loop& L, std::size_t a, std::size_t b, std::string_view path ) const
+    Rel relationOf( const Loop& L, std::size_t a, std::size_t b, std::string_view path, bool wholePass = false ) const
     {
         if( namesItemOf( L, a, b ) )
         {
             return Rel::Item;
         }
         const auto has = [ & ]( const std::vector<std::string>& v ) { return holds( v, path ) || holds( v, rootOf( path ) ); };
-        if( L.whileWorklist && !L.driverPath.empty() && path == L.driverPath )
+        if( wholePass && L.whileWorklist && !L.driverPath.empty() && path == L.driverPath )
         {
-            return Rel::Invariant;   // the list the loop drains, scanned whole on each trip (a sort of the work list)
+            return Rel::Invariant;   // the list the loop drains, passed over whole on each trip (a sort of the work list); a
+                                     // search of it stops at its first hit, so a tokenizer's `rest.find( … )` stays out
         }
         if( has( L.reset ) )
         {
@@ -1793,7 +1794,7 @@ private:
             {
                 continue;
             }
-            const Rel rel = op.rebuild ? ( holds( L.locals, op.path ) ? Rel::Item : Rel::Grows ) : relationOf( L, op.a, op.b, op.path );
+            const Rel rel = op.rebuild ? ( holds( L.locals, op.path ) ? Rel::Item : Rel::Grows ) : relationOf( L, op.a, op.b, op.path, op.cls == OpCls::Sort || op.cls == OpCls::WholePass || op.cls == OpCls::Count );
             if( rel == Rel::Item || rel == Rel::Written )
             {
                 continue;
