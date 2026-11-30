@@ -113,6 +113,8 @@ PY
     # (C) the kill switch, argv and env, the kind and the language
     qd "$repo" "$TMP/$lang.off.xml" --quality-kinds=super-linear --quality-off=super-linear
     ( cd "$repo" && RIPWIRE_QUALITY_OFF=super-linear HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear ) >"$TMP/$lang.env.xml" 2>/dev/null
+    qd "$repo" "$TMP/$lang.offlang.xml" --quality-kinds=super-linear "--quality-off=super-linear:$lang"
+    qd "$repo" "$TMP/$lang.offother.xml" --quality-kinds=super-linear "--quality-off=super-linear:rs"
     for _r in off offlang offother; do
         [ "$( cat "$TMP/$lang.$_r.xml.rc" )" = 0 ] || no "(C) $lang the $_r run exited $( cat "$TMP/$lang.$_r.xml.rc" ) (a crash prints no row: never a pass)"
     done
@@ -120,8 +122,6 @@ PY
     n_off=$( rows "$TMP/$lang.off.xml" | grep -c . ); n_on=$( rows "$TMP/$lang.xml" | grep -c . )
     [ "$n_on" -gt 0 ] && [ "$n_off" = 0 ] && ok "(C) $lang --quality-off=super-linear: $n_on rows ON, 0 OFF" || no "(C) $lang --quality-off=super-linear: $n_on ON, $n_off OFF"
     cmp -s "$TMP/$lang.off.xml" "$TMP/$lang.env.xml" && ok "(C) $lang argv OFF == RIPWIRE_QUALITY_OFF=super-linear, byte for byte" || no "(C) $lang argv OFF differs from the env OFF"
-    qd "$repo" "$TMP/$lang.offlang.xml" --quality-kinds=super-linear "--quality-off=super-linear:$lang"
-    qd "$repo" "$TMP/$lang.offother.xml" --quality-kinds=super-linear "--quality-off=super-linear:rs"
     n_lang=$( rows "$TMP/$lang.offlang.xml" | grep -c . )
     [ "$n_lang" = 0 ] && ok "(C) $lang --quality-off=super-linear:$lang: 0 rows" || no "(C) $lang --quality-off=super-linear:$lang still prints $n_lang rows"
     cmp -s "$TMP/$lang.xml" "$TMP/$lang.offother.xml" && ok "(C) $lang --quality-off=super-linear:rs leaves the $lang rows byte-identical" || no "(C) $lang another language's OFF moved the $lang document"
