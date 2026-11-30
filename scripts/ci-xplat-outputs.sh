@@ -68,6 +68,16 @@ TASK="compute the perimeter of a polygon"
 # 20,000 and at 100,000, `churn=` is present and byte-identical to the unbounded run. So this is a STRENGTHENING,
 # not a relaxation: it replaces a cut that moves with load by one that cannot move, and keeps the data.
 # The assertion below is what stops it degrading silently when this repository outgrows the number.
+# AND THE CLOCK BUDGET MUST BE LIFTED TOO, OR THE COMMIT BOUND CHANGES NOTHING (2026-11-30, #897).
+# The two budgets are INDEPENDENT (src/gitmine.h: GitWalkCut::Commits vs GitWalkCut::Time), and the commit cap
+# set below is already the compiled-in default (kGitWalkMaxCommits = 200'000). So exporting it alone is a no-op:
+# on this repository, ~10 K commits, the cap never binds and the 20 s clock (kGitWalkMaxSeconds) always does.
+# Measured after the commit cap landed: this script still produced `history_unread=1 ... after the newest 9996
+# commits` in one run and `... 9981` in the other, i.e. exactly the defect the cap was meant to remove, with the
+# cap in force. `0` is "no limit" in gitWalkBudgetValue's own words; a full walk of a 10 K-commit history costs
+# about a second by the rate table in gitmine.h (kubernetes' 142 K commits in 9.8 s), so there is no wall-clock
+# reason to bound it here, and every reason not to: this script's whole job is byte identity between two runs.
+export RIPWIRE_GIT_WALK_SECONDS="${RIPWIRE_GIT_WALK_SECONDS:-0}"
 export RIPWIRE_GIT_WALK_COMMITS="${RIPWIRE_GIT_WALK_COMMITS:-200000}"
 if _xplat_commits="$( git rev-list --count HEAD 2>/dev/null )" && [ -n "$_xplat_commits" ]; then
     if [ "$RIPWIRE_GIT_WALK_COMMITS" -le "$_xplat_commits" ]; then
