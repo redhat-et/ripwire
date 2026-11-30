@@ -220,11 +220,11 @@ inline bool tokAt( std::string_view src, const std::vector<Tok>& toks, std::size
 // An opening / closing bracket of any of the three kinds.
 inline bool opensBracket( std::string_view t ) noexcept
 {
-    return t == "(" || t == "[" || t == "{";
+    return rw::isOneOf( t, { "(", "[", "{" } );
 }
 inline bool closesBracket( std::string_view t ) noexcept
 {
-    return t == ")" || t == "]" || t == "}";
+    return rw::isOneOf( t, { ")", "]", "}" } );
 }
 
 // The longest punctuator at `i` from a small fixed table (longest first), else one byte.
