@@ -396,6 +396,7 @@ for _g in \
     churndecaycheck \
     churnjoincheck \
     churnjsonstampcheck \
+    classbudgetcheck \
     claudeconfigdircheck \
     clicheck \
     clojurecheck \

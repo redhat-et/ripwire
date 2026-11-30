@@ -82,6 +82,12 @@ struct PageAsk
     bool                                    legendPointer = false;
     bool                                    pointBodies   = false;
     std::function<void( std::string& )>     bodyPointers;
+    // Step 3a: when page 1 still has to cut rows (classPlan sets `rowsCut`, and `todayEnd`, where today's page 1 ends), the caller may
+    // reorder the whole answer once (`leadForCut`: a who-calls lookup leads with its small subject callers block, foranswerfirst.h
+    // leadSmallSubjectCallers) and the plan is redone on it — on every page, so each one windows the same document.
+    std::function<bool( std::string&, std::size_t )> leadForCut;
+    bool                                    rowsCut       = false;
+    std::size_t                             todayEnd      = 0;
 };
 
 struct PageResult
@@ -96,6 +102,7 @@ struct PageResult
     Outcome     outcome = Outcome::NotApplicable;
     std::size_t pages   = 1;
     bool        pointBodies = false;   // CLASS-BUDGET step 2: the caller rewrites this first page's bodies to pointer rows (it was planned so)
+    std::size_t classCapBytes = 0;     // CLASS-BUDGET: the cap page 1 was planned to (0: no class cap); what the caller adds after paging fits under it
 };
 
 namespace detail
@@ -686,7 +693,7 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
 
 // θ5: a WHOLE default answer (one page) carries the core legend too; nothing is withheld, so there is nothing to refill.
 // CLASS-BUDGET step 1 (`pointer`): the pointer to the full legend instead.
-inline void coreWhole( std::string& doc, const Stream& st, bool pointer )
+inline void wholeLegendAs( std::string& doc, const Stream& st, bool pointer )
 {
     const std::size_t      legendAt = st.blocks[ st.streamBlocks - 1 ].end;
     const std::string_view legend   = std::string_view( doc ).substr( legendAt, st.closeAt - legendAt );
@@ -732,7 +739,7 @@ struct PagePlan
     std::string w( st.view );
     if( ask.coreLegend )
     {
-        coreWhole( w, st, ask.legendPointer );
+        wholeLegendAs( w, st, ask.legendPointer );
     }
     if( ask.pointBodies && ask.bodyPointers )
     {
@@ -801,9 +808,9 @@ struct PagePlan
 {
     if( ask.coreLegend )
     {
-        coreWhole( doc, st, ask.legendPointer );
+        wholeLegendAs( doc, st, ask.legendPointer );
     }
-    return { .outcome = PageResult::Outcome::Whole, .pages = pages, .pointBodies = ask.pointBodies };
+    return { .outcome = PageResult::Outcome::Whole, .pages = pages, .pointBodies = ask.pointBodies, .classCapBytes = ask.classCap ? ask.capBytes : 0 };
 }
 } // namespace detail
 
@@ -856,7 +863,8 @@ namespace detail
 // (measured: any share below lost θ5's refill rows, RESUME step 9). Below 100 % (a measurement arm) the cap cuts.
 // CLASS-BUDGET (forpagebudgetswitch.h): page 1 within its question class's cap (asked.capBytes, stated by budget_bytes=). Today's plan is
 // the start; while page 1 as served is over the cap it degrades in order — (1) the core legend to its pointer, (2) the bodies to pointer
-// rows, (3) rows from the end at a row boundary (capPlan: never later than today's page 1 ends, so every cut row is on page 2). A page
+// rows, (3) rows from the end at a row boundary (capPlan: never later than today's page 1 ends, so every cut row is on page 2; first, a
+// who-calls lookup may lead with its answer block, PageAsk::leadForCut). A page
 // already within the cap is today's page with the cap stated. An answer served whole is paged only when the steps do not bring it under.
 [[nodiscard]] inline std::pair<PagePlan, PageAsk> classPlan( Stream& st, const PageAsk& asked )
 {
@@ -868,6 +876,7 @@ namespace detail
     PagePlan plan     = planPages( st, ask );   // today's page 1
     ask.capBytes      = asked.capBytes;
     const bool whole  = plan.ends.size() == 1 || plan.wholeFirst;
+    ask.todayEnd      = whole ? st.closeAt : st.cuts[ plan.ends.front() ].at;
     const auto fits   = [ & ]
     {
         return ( whole ? deliveredWhole( st, ask ) : deliveredFirstPage( st, ask, plan.ends ) + ask.reserveBytes ) <= ask.capBytes;
@@ -888,6 +897,7 @@ namespace detail
         st.gone = shedFor( st, plan.ends );
         return { std::move( plan ), ask };
     }
+    ask.rowsCut = true;
     plan = capPlan( st, ask, std::move( plan ) );   // (3)
     if( plan.ends.size() > 1 && !plan.wholeFirst )
     {
@@ -926,6 +936,24 @@ namespace detail
     }
     return { std::move( plan ), ask };
 }
+
+// The plan of `doc` (budgetedPlan). CLASS-BUDGET step 3a: when page 1 has to cut rows, the caller's leadForCut may reorder the whole
+// answer once; the plan is then made again on the reordered answer, which `doc` and `st` now hold.
+[[nodiscard]] inline std::pair<PagePlan, PageAsk> answerPlan( std::string& doc, std::optional<Stream>& st, const PageAsk& asked )
+{
+    std::pair<PagePlan, PageAsk> planned = budgetedPlan( *st, asked );
+    if( !planned.second.rowsCut || !asked.leadForCut ) { return planned; }
+    std::string led = doc;
+    if( !asked.leadForCut( led, planned.second.todayEnd ) ) { return planned; }
+    doc.swap( led );
+    if( std::optional<Stream> reread = readStream( doc ) )
+    {
+        st = std::move( reread );
+        return budgetedPlan( *st, asked );
+    }
+    doc.swap( led );   // the reordered answer is not a stream this pass reads: the plan as it was (st still views `doc`'s bytes)
+    return planned;
+}
 }   // namespace detail
 
 // Cut one finished answer-first --for document to the asked page, in place. See the header.
@@ -933,7 +961,7 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
 {
     std::optional<detail::Stream> st = asked.pageBytes == 0 ? std::nullopt : detail::readStream( doc );
     if( !st ) { return {}; }
-    const auto [ plan, ask ] = detail::budgetedPlan( *st, asked );
+    const auto [ plan, ask ] = detail::answerPlan( doc, st, asked );
     const std::vector<std::size_t>& ends  = plan.ends;
     const std::size_t               pages = ends.size();
     if( ask.page == 0 || ask.page > pages || ( pages == 1 && ask.page != 1 ) ) { return { PageResult::Outcome::PastLast, pages }; }
@@ -944,7 +972,8 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
     if( ask.page == 1 && out.size() >= doc.size() ) { return detail::servedWhole( doc, *st, ask, pages ); }   // paging saves nothing on page 1
     detail::pricePage( out );
     doc.swap( out );
-    return { .outcome = PageResult::Outcome::Paged, .pages = pages, .pointBodies = ask.page == 1 && ask.pointBodies };
+    return { .outcome = PageResult::Outcome::Paged, .pages = pages, .pointBodies = ask.page == 1 && ask.pointBodies,
+             .classCapBytes = ask.classCap ? ask.capBytes : 0 };
 }
 
 }   // namespace rw::forpages

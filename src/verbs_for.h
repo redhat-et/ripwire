@@ -5814,7 +5814,7 @@ inline rw::answerfirst::AnswerFirstAsk forAnswerFirstAsk( const rw::Config& cfg,
              .tailSameDir = rw::answerfirst::tailSameDirOn() };
 }
 
-inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes );   // QSUBJECT: below, with the page serve points
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t classCapBytes = 0 );   // QSUBJECT: below, with the page serve points
 
 // The budgeted answer (the fit's, or `u`'s whole capture when it had no root; the caller checked it is whole) in the posture's order.
 inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRender& u, const rw::ForBudgetFitResult& fit, const rw::ForBudgetAsk& ask )
@@ -5942,15 +5942,10 @@ inline bool forPagingApplies( const rw::Config& cfg ) noexcept
 // NB1 (forbodyptr.h, ruling 162): under --bodies=pointer (or RIPWIRE_BODY_POINTERS) the first page served is rewritten to the pointer
 // form, AFTER paging cut it with its bodies in — so it ends at the row it ended at — and before the row lines encode it.
 // θ17 (forbodyptr.h pointEditBodies, default OFF: RIPWIRE_BODIES_EDIT): only an edit task's bodies in its top file become pointer rows.
-// The root a pointer row's p= is printed relative to.
-inline std::string_view forBodyRoot( const MainDispatch& d ) noexcept
-{
-    return d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
-}
 // CLASS-BUDGET (forpagebudgetswitch.h): `classPointed` — the page budget planned page 1 with its bodies as pointer rows (degrade step 2).
 inline void forBodyPointers( const MainDispatch& d, std::string& page, bool classPointed = false )
 {
-    const std::string_view root = forBodyRoot( d );
+    const std::string_view root = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
     if( d.cfg.forPage == 1 && ( classPointed || rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) ) )
     {
         (void)rw::bodyptr::pointBodies( page, d.ing, root );
@@ -5991,8 +5986,9 @@ inline std::size_t forClassCapBytes( const rw::Config& cfg )
 // not exist (the refusal is on stderr); `pointBodies`: the class budget planned page 1 with pointer bodies (forBodyPointers applies them).
 struct ServedForPage
 {
-    bool exists      = true;
-    bool pointBodies = false;
+    bool        exists      = true;
+    bool        pointBodies = false;
+    std::size_t capBytes    = 0;   // CLASS-BUDGET: page 1's class cap (0: none) — every report-only attribute added after paging fits under it
 };
 inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0 )
 {
@@ -6011,7 +6007,13 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
         ask.capBytes     = classCap;
         ask.capPercent   = 0;
         ask.classCap     = true;
-        ask.bodyPointers = [ &d ]( std::string& page ) { (void)rw::bodyptr::pointBodies( page, d.ing, forBodyRoot( d ) ); };
+        // every page plans page 1 the same way, so the pointer rows apply whatever page is asked (forBodyPointers serves page 1 only)
+        const std::string_view root = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? cfg.roots[0] : std::string_view();
+        ask.bodyPointers = [ &d, root ]( std::string& page ) { (void)rw::bodyptr::pointBodies( page, d.ing, root ); };
+        if( rw::lookupgate::lookupClass( cfg.forTask ) == rw::lookupgate::Lookup::WhoCalls )
+        {
+            ask.leadForCut = []( std::string& whole, std::size_t within ) { return rw::answerfirst::leadSmallSubjectCallers( whole, within ); };
+        }
     }
     const rw::forpages::PageResult res = rw::forpages::pageAnswer( doc, ask );
     const bool exists = res.outcome == rw::forpages::PageResult::Outcome::Paged || cfg.forPage == 1;
@@ -6020,7 +6022,7 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
         rw::emitTo( stderr, "ripwire: --page-bytes={}:{}: this answer has {} page{} at that size — the root's next= names each one\n",
                     cfg.forPageBytes, cfg.forPage, res.pages, res.pages == 1 ? "" : "s" );
     }
-    return { .exists = exists, .pointBodies = res.pointBodies };
+    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? res.classCapBytes : 0 };
 }
 
 // CL1 (outputceiling.h): --page-bytes=0 is the caller's explicit request for the WHOLE answer (LT1: on every paged verb — --for here,
@@ -6100,7 +6102,8 @@ inline std::size_t forSubjectClauseAt( std::string_view doc ) noexcept
 // answer fits still returns the unbudgeted answer byte for byte (TOKEN-BUDGET-MONOTONE), and one that had to shed spends nothing on
 // them. Later pages and the JSON / columnar / candidates forms carry none. Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing
 // bound: the answer byte for byte.
-inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes )
+// CLASS-BUDGET: `classCapBytes` is page 1's class cap (serveForPage); the subject fits under it too, stated or not.
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t classCapBytes )
 {
     const rw::Config& cfg = d.cfg;
     if( cfg.forPage != 1 || !doc.starts_with( "<ctx" ) || !rw::qsubject::questionSubjectOn( cfg.qsubjectSpec ) )
@@ -6124,6 +6127,10 @@ inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t
     if( !cap.empty() && std::from_chars( cap.data(), cap.data() + cap.size(), capBytes ).ec == std::errc() && served.size() + reserveBytes > capBytes )
     {
         return;   // no room under the page's own cap: the page as before
+    }
+    if( classCapBytes > 0 && served.size() + reserveBytes > classCapBytes )
+    {
+        return;   // no room under the class cap
     }
     doc = std::move( served );
 }
@@ -6232,7 +6239,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             }
             forBodyPointers( d, doc, served.pointBodies );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
-            forSubjectInto( doc, d, sitesBytes );   // QSUBJECT (report-only): after paging, so no row moves
+            forSubjectInto( doc, d, sitesBytes, served.capBytes );   // QSUBJECT (report-only): after paging, so no row moves
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
