@@ -18,6 +18,7 @@
 #include "forkeybody.h"     // KB1: the key-symbol body right after the answer block, on page 1 (page 1 does not count it)
 #include "forpages.h"       // AF1: the answer-first --for answer, served in pages (page= pages= withheld_bytes= next=)
 #include "forpagebudgetswitch.h"   // SIZE-PAGE: the page budget knob (RIPWIRE_PAGE_BUDGET)
+#include "lookupgate.h"            // CLASS-BUDGET: lookupClass, the question class that keys page 1's cap
 #include "forbudgetfit.h" // TOKEN-BUDGET-MONOTONE: a budget sheds the unbudgeted answer, it never re-decides its posture
 #include "forowner.h"   // the question's owner (owner-hop's found set) and the one owner body of an explanatory question
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
@@ -6172,10 +6173,16 @@ inline bool forPagingApplies( const rw::Config& cfg ) noexcept
 // NB1 (forbodyptr.h, ruling 162): under --bodies=pointer (or RIPWIRE_BODY_POINTERS) the first page served is rewritten to the pointer
 // form, AFTER paging cut it with its bodies in — so it ends at the row it ended at — and before the row lines encode it.
 // θ17 (forbodyptr.h pointEditBodies, default OFF: RIPWIRE_BODIES_EDIT): only an edit task's bodies in its top file become pointer rows.
-inline void forBodyPointers( const MainDispatch& d, std::string& page )
+// The root a pointer row's p= is printed relative to.
+inline std::string_view forBodyRoot( const MainDispatch& d ) noexcept
 {
-    const std::string_view root = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
-    if( d.cfg.forPage == 1 && rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) )
+    return d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
+}
+// CLASS-BUDGET (forpagebudgetswitch.h): `classPointed` — the page budget planned page 1 with its bodies as pointer rows (degrade step 2).
+inline void forBodyPointers( const MainDispatch& d, std::string& page, bool classPointed = false )
+{
+    const std::string_view root = forBodyRoot( d );
+    if( d.cfg.forPage == 1 && ( classPointed || rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) ) )
     {
         (void)rw::bodyptr::pointBodies( page, d.ing, root );
     }
@@ -6200,18 +6207,45 @@ inline std::string forPageCall( const rw::Config& cfg )
     }
     return call;
 }
-// SIZE-PAGE (forpagebudgetswitch.h): page 1 is cut so everything it serves — plus `reserveBytes`, what the caller appends after paging
-// (the question-sites block) — fits the page budget, and the root states the cap (budget_bytes=).
-inline bool serveForPage( const rw::Config& cfg, std::string& doc, std::size_t reserveBytes = 0 )
+// CLASS-BUDGET (forpagebudgetswitch.h): the cap page 1 of THIS call is held to by its question's class (lookupgate.h, the question's
+// words only, so every next= page reads the same one); 0 when the class budget does not apply. It applies to the defaulted CLI posture
+// (the core legend: θ5) at the default page size — the size every default page's next= spells — and nowhere else: a spelled --legend
+// or another --page-bytes keeps today's page.
+inline std::size_t forClassCapBytes( const rw::Config& cfg )
 {
+    if( !rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ) || cfg.forPageBytes != rw::forpages::kForPageBytesDefault )
+    {
+        return 0;
+    }
+    return rw::pagebudget::classCapBytes( rw::lookupgate::isLookup( cfg.forTask ) );
+}
+// SIZE-PAGE (forpagebudgetswitch.h): page 1 is cut so everything it serves — plus `reserveBytes`, what the caller appends after paging
+// (the question-sites block) — fits the page budget, and the root states the cap (budget_bytes=). `exists` false: the asked page does
+// not exist (the refusal is on stderr); `pointBodies`: the class budget planned page 1 with pointer bodies (forBodyPointers applies them).
+struct ServedForPage
+{
+    bool exists      = true;
+    bool pointBodies = false;
+};
+inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0 )
+{
+    const rw::Config& cfg = d.cfg;
     if( !forPagingApplies( cfg ) )
     {
-        return true;
+        return {};
     }
-    const std::string                    call = forPageCall( cfg );
-    const rw::pagebudget::PageBudgetKnob knob = rw::pagebudget::pageBudgetKnob();   // SIZE-PAGE: every page plans with page 1's reserve: one plan
-    const rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ),
-                                     .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes };
+    const std::string                    call     = forPageCall( cfg );
+    const rw::pagebudget::PageBudgetKnob knob     = rw::pagebudget::pageBudgetKnob();   // SIZE-PAGE: every page plans with page 1's reserve: one plan
+    const std::size_t                    classCap = forClassCapBytes( cfg );
+    rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ),
+                               .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes };
+    if( classCap > 0 )
+    {
+        ask.capBytes     = classCap;
+        ask.capPercent   = 0;
+        ask.classCap     = true;
+        ask.bodyPointers = [ &d ]( std::string& page ) { (void)rw::bodyptr::pointBodies( page, d.ing, forBodyRoot( d ) ); };
+    }
     const rw::forpages::PageResult res = rw::forpages::pageAnswer( doc, ask );
     const bool exists = res.outcome == rw::forpages::PageResult::Outcome::Paged || cfg.forPage == 1;
     if( !exists )
@@ -6219,7 +6253,7 @@ inline bool serveForPage( const rw::Config& cfg, std::string& doc, std::size_t r
         rw::emitTo( stderr, "ripwire: --page-bytes={}:{}: this answer has {} page{} at that size — the root's next= names each one\n",
                     cfg.forPageBytes, cfg.forPage, res.pages, res.pages == 1 ? "" : "s" );
     }
-    return exists;
+    return { .exists = exists, .pointBodies = res.pointBodies };
 }
 
 // CL1 (outputceiling.h): --page-bytes=0 is the caller's explicit request for the WHOLE answer (LT1: on every paged verb — --for here,
@@ -6591,11 +6625,12 @@ std::optional<int> runForLens( const MainDispatch& d )
                 return r.rc;
             }
             const std::size_t sitesBytes = forSitesBytes( r.ledger );
-            if( !serveForPage( d.cfg, doc, sitesBytes ) )
+            const ServedForPage served = serveForPage( d, doc, sitesBytes );
+            if( !served.exists )
             {
                 return 1;
             }
-            forBodyPointers( d, doc );
+            forBodyPointers( d, doc, served.pointBodies );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
             applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after paging, so no row moves
             forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ) );   // QSUBJECT (report-only): after paging, so no row moves

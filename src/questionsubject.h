@@ -84,6 +84,7 @@ struct TextSubject
     std::string_view         why;         // which step chose (the rule's own labels: first-after-cue, import-sole, rule-E-last, …)
     bool                     viaImport = false;
     bool                     multi     = false;   // the question asks for every definition / copy
+    std::size_t              plainCount = 0;      // plain (not imported, negated or scope) name candidates the text holds
     std::vector<std::string> negatives;           // names the question excludes ("as opposed to `X`")
 };
 
@@ -1199,7 +1200,8 @@ inline void bindScopeAndOwner( std::string_view low, const std::vector<Candidate
         }
     }
     const Cue cue = firstCue( low );
-    out.cue       = cue.name;
+    out.cue        = cue.name;
+    out.plainCount = plain.size();
     out.multi     = asksMulti( low );
     out.literal   = lits.empty() ? std::string() : std::string( q.substr( lits.front().textAt, lits.front().text.size() ) );   // the question's own words
     const Pick pick = pickPrimary( cands, plain, imps, cue );
