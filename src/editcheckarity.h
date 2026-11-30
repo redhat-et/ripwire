@@ -271,19 +271,14 @@ inline std::string goReceiverType( std::string_view e )
 }
 
 // Is the entry's OWN declarator variadic (Go `xs ...T`, C `...`, C++ `Args... args`)? Only a `...` outside every nested
-// (), [], {} and <> counts, and outside a string or character literal, before a default's '=': an ellipsis in another
-// parameter's type (`cb func(...int)`) or in a default value (`= "..."`) is not this list's tail (CodeRabbit #856).
+// (), [], {} and <> and before a default's '=' counts: an ellipsis in another parameter's type (`cb func(...int)`) or in a
+// default value (`= "..."`, read no further than its '=') is not this list's tail (CodeRabbit #856).
 inline bool variadicEntry( std::string_view e ) noexcept
 {
     int depth = 0;
     for( std::size_t i = 0; i < e.size(); ++i )
     {
         const char c = e[i];
-        if( c == '"' || c == '\'' )
-        {
-            for( ++i; i < e.size() && e[i] != c; i += ( e[i] == '\\' ) ? 2 : 1 ) {}
-            continue;
-        }
         if( depth == 0 && ( c == '=' || e.substr( i, 3 ) == "..." ) )
         {
             return c != '=';

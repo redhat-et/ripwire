@@ -200,9 +200,10 @@ case "$gv" in
 esac
 
 # (H) a budget-CUT head that folds says shown= = the rows it prints (CodeRabbit #856 follow-up): 40 long-signature files cut the
-#     conceptual head to shown=31 of 40, the fold prints 12 <d> rows + one <t> per further file, and shown= must be that printed
-#     count (it stayed 31). (I) each folded <t> row's sym= names exactly the symbols OFF's rows past rank 12 name in that file
-#     (the fold's "sym= its folded rows' names" contract, which #856 found dropping a touch-tier row's names).
+#     conceptual head below total=40 (capped=1); the fold prints 12 <d> rows + one <t> per further file not named above, and
+#     shown= must be that printed count (on 74471daed it kept the cut's count). (I) each folded <t> row's sym= names exactly the
+#     symbols OFF's rows past rank 12 name in that file (the fold's "sym= its folded rows' names" contract, which #856 found
+#     dropping a touch-tier row's names).
 FXL="$TMP/fxl"; mkdir -p "$FXL/ledger"
 python3 - "$FXL" <<'EOF' || no "(H) could not write the long-signature fixture"
 import sys
@@ -225,7 +226,8 @@ def head(d):
 (tag_on, rows_on), (tag_off, rows_off) = head(docs[0]), head(docs[1])
 a = lambda r, k: (re.search(r'(?<![A-Za-z0-9_])' + k + r'="([^"]*)"', r) or [None, None])[1]
 shown, fold = a(tag_on, 'shown'), a(tag_on, 'fold')
-h = 'ok' if shown and fold and int(shown) == len(rows_on) else 'bad'
+cut = a(tag_on, 'capped') == '1' and shown and a(tag_on, 'total') and int(shown) < int(a(tag_on, 'total'))
+h = 'ok' if cut and fold and int(shown) == len(rows_on) else 'bad'
 past = {}
 for r in rows_off[12:]:
     past.setdefault(a(r, 'p'), []).append(a(r, 'n'))
@@ -238,8 +240,9 @@ EOF
 )"
 case "$hv" in
   0\ *|'') no "(H) premise: the cut head printed no folded rows ($hv)" ;;
-  *) case "$hv" in *\ ok\ *\ *) ok "(H) a cut head that folds: shown= = the rows printed ($hv)" ;; *) no "(H) $hv" ;; esac
-     case "$hv" in *\ ?*\ ok\ *) ok "(I) each folded row's sym= names its file's folded rows ($hv)" ;; *) no "(I) $hv" ;; esac ;;
+  *) read -r _ hok iok _ <<< "$hv"
+     if [ "$hok" = ok ]; then ok "(H) a cut head that folds: shown= = the rows printed ($hv)"; else no "(H) $hv"; fi
+     if [ "$iok" = ok ]; then ok "(I) each folded row's sym= names its file's folded rows ($hv)"; else no "(I) $hv"; fi ;;
 esac
 
 [ $fail -eq 0 ] && { echo "packclasscheck: PASS"; exit 0; }
