@@ -34,6 +34,18 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-11-30, lane quad-quality-rescans merged with origin/main 6cbc5cec5: RE-PINNED with UPDATE_GOLDEN=1. Only ONE
+#   side had moved the pin since the merge base 40425ccea — main, 65f64fca68 -> 91316a50c4 — and this lane still carried the
+#   base value while having already moved watched text, which is why qschemetripcheck was red on #868 before this merge. The
+#   merge therefore keeps main's side and the re-derivation is this lane's own debt, not a merge resolution. Exactly TWO of
+#   the 35 manifest functions differ from main, both from this lane and both INSTRUMENT-OR-REFACTOR ONLY:
+#   defectSitesOf — a site's line number was `std::count( src.begin(), src.begin() + st.startByte, '\n' )` per site and is
+#   now one pass collecting the file's newline offsets plus a `lower_bound` per site, which is the same number by definition
+#   (the count of newline offsets strictly below the offset IS lower_bound's distance), plus the defect_line_bytes counter;
+#   rustDropImplMethodIds — one `++qualityScanCounters().rustDropDefs` line and nothing else. Neither changes what a cached
+#   Snapshot represents: no dead-set, clone-identity or blob-shape move, so kQSnapCacheScheme is UNTOUCHED at main's 42
+#   (lane borrowed-verdict's), kDefectFacetMask still 15 and kLegacyFacetMasks still { 3, 7 }. kCacheVersion 57, kParserVer
+#   354 and their quality.h mirrors are main's, untouched here. Hash 7554eb3b37…5307c9120.
 # 2026-12-02, lane api-surface-more (stacked on lane/api-surface-langs 3ab4b3965): kQSnapCacheScheme 44 -> 45, no re-pin needed (the
 #   watched text did not move). Ruby, PHP, Lua, Elixir, Dart, GDScript and Clojure rows of LangFacts::api now read a surface, so a
 #   v44 blob's publicApi set lacks their definitions. Hash unchanged.
