@@ -38,6 +38,7 @@
 
 #include "editcheck.h"     // CallSiteAt / callSitesOf — the site pass this text is printed for
 #include "forfilepage.h"   // filepage::FileText / loadFileText — the one read-a-file-with-its-line-table helper
+#include "infra/envnumber.h" // readEnvNumber — the one env-variable reader
 #include "infra/jsonesc.h" // jsonesc::utf8SeqLen — the cut backs off only over a valid sequence
 #include "model.h"
 #include "redact.h"        // redactInPlace — a quoted source line is redacted like any served body
@@ -47,7 +48,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <optional>
 #include <span>
 #include <string>
@@ -64,10 +64,7 @@ inline constexpr std::size_t kSiteTextLineMaxBytes = 100;
 // The measurement arm's switch: RW_SITE_TEXT=1 exactly (any other value, or unset, is OFF). Read once per process.
 inline bool siteTextOn() noexcept
 {
-    static const bool on = [] {
-        const char* v = std::getenv( "RW_SITE_TEXT" );
-        return v != nullptr && std::string_view( v ) == "1";
-    }();
+    static const bool on = readEnvNumber( "RW_SITE_TEXT" ).text == "1";   // exactly "1": unset, "0" or any other text is OFF
     return on;
 }
 
