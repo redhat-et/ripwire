@@ -152,14 +152,15 @@ for s, e, a in rows( off ):
     p = a.get( "p", "" ); p = p.rsplit( ":", 1 )[0] if ":" in p and p.rsplit( ":", 1 )[1].isdigit() else p
     # AF4 T-C: the pointer carries its kind (ptr="side"); the legend is compared apart from the rows: its PLACE is the order's
     # (legend-first: before the first pointer; answer-first: lifted into the trailing legend), not the rule's
-    exp += [ off[at:s], '<t p="%s" sym="%s"%s ptr="side"/>' % ( p, a["n"], ' r="%s"' % a["r"] if "r" in a else "" ) ]; at = e; first = False
+    rng = ' l="%s" e="%s"' % ( a["l"], a["e"] ) if "l" in a and "e" in a else ""   # READ-NARROW-A: the pointer keeps its row's range
+    exp += [ off[at:s], '<t p="%s" sym="%s"%s%s ptr="side"/>' % ( p, a["n"], rng, ' r="%s"' % a["r"] if "r" in a else "" ) ]; at = e; first = False
 exp = "".join( exp ) + off[at:]
 est = lambda s: re.sub( r' est_tokens="\d+"', "", s, count = 1 )
 nocom = lambda s: re.sub( r"<!--.*?-->", "", est( s ), flags = re.S )
 coms = lambda s: sorted( re.findall( r"<!--.*?-->", re.sub( r"<!\[CDATA\[.*?\]\]>", "", s, flags = re.S ), re.S ) )
 print( ( "PASS" if not first and nocom( exp ) == nocom( on ) and coms( on ) == sorted( coms( off ) + [ LEG ] ) else "FAIL" ) + " expected-rewrite" )
 t = mask( on )
-print( "ptr " + ",".join( re.findall( r'<t p="[^"]*" sym="([^",]*)"(?: r="\d+")? ptr="side"/>', t ) ) )
+print( "ptr " + ",".join( re.findall( r'<t p="[^"]*" sym="([^",]*)"(?: l="\d+" e="\d+")?(?: r="\d+")? ptr="side"/>', t ) ) )
 print( "rows " + ",".join( a.get( "n", "" ) for _, _, a in rows( on ) ) )
 PY
 
