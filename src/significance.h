@@ -28,6 +28,7 @@
 #include "graph.h"       // fanInFromInEdges, seedForwardReachIf
 #include "ingest.h"      // isMinifiedHealth
 #include "infra/emit.h"  // emitTo / emitRaw
+#include "infra/enumcount.h"  // enumCountIsExact — kCauseCount / kTierCount proved exact beside their enums
 #include "btree.hpp"     // gtl btree_map — the path index (house rule: never std::map)
 
 #include <algorithm>
@@ -109,11 +110,22 @@ inline FileRole fileRoleOf( std::string_view rel, const FileHealth* health, cons
 }
 
 // ── the per-row evidence: 4 bytes, transient ─────────────────────────────────────────────────────────────────────────────
+// Both name tables are INDEXED by their enum (the dump's cause=/base=/would= fields), so neither extent may be a literal:
+// an appended enumerator would read one past the end. Each is sized by its enum's count, the count is proved exact beside
+// the enum (infra/enumcount.h asks the compiler whether count-1 names an enumerator and count does not), and the table's
+// DEDUCED size is asserted against it, so an append that misses a name is a compile error rather than a read past the end.
 enum class Cause : std::uint8_t { None = 0, Role, Idiom, Unsure, Margin, SmallFixed, SmallAuthored, LengthOnly, ReachNone };
-inline constexpr std::array<std::string_view, 9> kCauseNames = { "none", "role", "idiom", "unsure", "margin", "small:fixed", "small:authored",
-                                                                 "length-only", "reach:none" };
+inline constexpr std::size_t kCauseCount = static_cast<std::size_t>( Cause::ReachNone ) + 1;
+static_assert( enumCountIsExact<Cause, kCauseCount>(), "kCauseCount must name the LAST Cause — move it with the append" );
+inline constexpr auto kCauseNames = std::to_array<std::string_view>( { "none", "role", "idiom", "unsure", "margin", "small:fixed", "small:authored",
+                                                                       "length-only", "reach:none" } );
+static_assert( kCauseNames.size() == kCauseCount, "kCauseNames is indexed by Cause — one name per enumerator" );
+
 enum class Tier : std::uint8_t { Gate = 0, Show, Report, Fold };
-inline constexpr std::array<std::string_view, 4> kTierNames = { "gate", "show", "report", "fold" };
+inline constexpr std::size_t kTierCount = static_cast<std::size_t>( Tier::Fold ) + 1;
+static_assert( enumCountIsExact<Tier, kTierCount>(), "kTierCount must name the LAST Tier — move it with the append" );
+inline constexpr auto kTierNames = std::to_array<std::string_view>( { "gate", "show", "report", "fold" } );
+static_assert( kTierNames.size() == kTierCount, "kTierNames is indexed by Tier — one name per enumerator" );
 
 struct RowEvidence
 {
@@ -329,9 +341,13 @@ struct RowFacts
     RoleMask      memberRoleSet = 0;       // clones: the roles of every member (0 = no member paths)
 };
 
+// `evidence` is spelled out rather than abbreviated to `ev`: in this codebase `ev` names a Symbol's ESSENTIAL complexity, and
+// essentialcxcheck's no-ranking arm reads a member access spelled `ev` anywhere outside the emitters as "Symbol::ev is read
+// here". A member abbreviated that way would both read as the wrong quantity and blind that gate to a real Symbol::ev read in
+// this file, which is the one thing SIG-0 must never do.
 struct RowJudgement
 {
-    RowEvidence ev;
+    RowEvidence evidence;
     RowFacts    facts;
     Tier        base     = Tier::Show;
     Tier        wouldBe  = Tier::Show;
@@ -436,9 +452,9 @@ inline std::uint8_t magnitudeOf( const quality::Regression& r, const RowFacts& f
 }
 
 // THE RULE (DESIGN 3.2), first match wins, demote-only: the cause and the tier it WOULD give. Computed, never applied in SIG-0.
-inline std::pair<Cause, Tier> ruleStepOf( const quality::Regression& r, const RowEvidence& ev, const KindSignals* ks ) noexcept
+inline std::pair<Cause, Tier> ruleStepOf( const quality::Regression& r, const RowEvidence& evidence, const KindSignals* ks ) noexcept
 {
-    if( ev.exposure == 0 )
+    if( evidence.exposure == 0 )
     {
         return { Cause::Role, Tier::Fold };
     }
@@ -446,15 +462,15 @@ inline std::pair<Cause, Tier> ruleStepOf( const quality::Regression& r, const Ro
     {
         return { Cause::Idiom, Tier::Fold };
     }
-    if( ev.certainty == 0 )
+    if( evidence.certainty == 0 )
     {
         return { Cause::Unsure, Tier::Report };
     }
-    if( ev.magnitude == 0 )
+    if( evidence.magnitude == 0 )
     {
         return { r.kind == "tangle" ? Cause::LengthOnly : Cause::Margin, Tier::Report };
     }
-    if( ks != nullptr && ks->usesReach && ev.magnitude == 1 && ev.exposure == 1 )
+    if( ks != nullptr && ks->usesReach && evidence.magnitude == 1 && evidence.exposure == 1 )
     {
         return { Cause::ReachNone, Tier::Report };
     }
@@ -472,11 +488,11 @@ inline RowJudgement judgeRow( const quality::Regression& r, EvidenceContext& cx 
         j.facts.rose = tangleRoseOf( r.why );
     }
     auto [ exposure, foldRole ] = exposureOf( r, j.facts, foldRolesOf( r, ks ) );
-    j.ev.exposure               = exposure;
-    j.ev.magnitude              = magnitudeOf( r, j.facts );
-    j.ev.certainty              = 1;   // no named fallback is wired into a row yet (DESIGN 2.3's C0 facts are later lanes')
-    const auto [ cause, tier ]  = ruleStepOf( r, j.ev, ks );
-    j.ev.cause                  = static_cast<std::uint8_t>( cause );
+    j.evidence.exposure         = exposure;
+    j.evidence.magnitude        = magnitudeOf( r, j.facts );
+    j.evidence.certainty        = 1;   // no named fallback is wired into a row yet (DESIGN 2.3's C0 facts are later lanes')
+    const auto [ cause, tier ]  = ruleStepOf( r, j.evidence, ks );
+    j.evidence.cause            = static_cast<std::uint8_t>( cause );
     j.wouldBe                   = cause == Cause::None ? j.base : tier;
     j.because                   = cause == Cause::None  ? std::string()
                                 : cause == Cause::Role  ? "role:" + foldRole
@@ -533,9 +549,9 @@ inline void dumpEvidenceWhenAsked( std::FILE* out, const std::vector<quality::Re
         appendField( line, "origin", r.isNewSymbol ? ( r.isMoved ? "moved" : "new-symbol" ) : "preexisting" );
         appendField( line, "sev", r.isMinor ? "minor" : "major" );
         appendField( line, "base", kTierNames[ static_cast<std::size_t>( j.base ) ] );
-        appendField( line, "M", std::to_string( j.ev.magnitude ) );
-        appendField( line, "X", std::to_string( j.ev.exposure ) );
-        appendField( line, "C", std::to_string( j.ev.certainty ) );
+        appendField( line, "M", std::to_string( j.evidence.magnitude ) );
+        appendField( line, "X", std::to_string( j.evidence.exposure ) );
+        appendField( line, "C", std::to_string( j.evidence.certainty ) );
         appendField( line, "cause", j.because.empty() ? std::string( "none" ) : j.because );
         appendField( line, "would", kTierNames[ static_cast<std::size_t>( j.wouldBe ) ] );
         appendField( line, "role", roleName( j.facts.role ) );
