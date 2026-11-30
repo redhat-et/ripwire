@@ -39,6 +39,8 @@ Run the one verb that fits, then stop; read source only for the rows that matter
 total. `amb="K"` = K calls resolved by name to several definitions — read the source when the target matters.
 On a `--for` callers block, `set="exact"` = every caller in the indexed tree: stop there; `set="floor" why=` = at least
 these, `why=` the unproven kinds (`--answer-grade=off` drops the grade).
+`--callers`, `--defs` and `--grep` carry the same `set=` on their own answers; a `--defs` row's `sig=` is the signature, so
+the row alone says what the definition takes (`--def-sigs=off` drops it).
 Name-based edges miss dynamic dispatch, callbacks and macros: a high-rank symbol with no edges can be a dispatch hub.
 
 ## Reference files

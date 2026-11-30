@@ -48,6 +48,7 @@
 #include "filter.h"          // pathTierOf
 #include "forliteral.h"      // lit_detail::lineAt — a line from its first byte
 #include "forcallerhop.h"    // forCallerHopTargets — rule C1
+#include "fortinyshape.h"    // S3 GRADE-REACH: tinyshape::detail::namedSymbols — the tiny page's named symbol
 #include "graph.h"           // resolveAllByNameQualified / edgeIndex
 #include "infra/namesplit.h" // isIdentChar
 #include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
@@ -58,6 +59,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <system_error>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -80,6 +82,13 @@ namespace rw::answergrade
 inline constexpr std::size_t kClosureFileCap = 64;   // hit files the closure classifies; past it the grade is set="floor" why="unscanned:N"
 
 enum class SetGrade : unsigned char { Exact, Floor, Ranked };
+
+// The window a callers block printed: shown= rows of total= (the --for hop's attributes; the verb's own page and count=).
+struct CallerWindow
+{
+    std::size_t shown = 0;
+    std::size_t total = 0;
+};
 
 struct Why
 {
@@ -153,6 +162,22 @@ inline constexpr std::string_view kClassLegend =
     "; class=where-defined: the question reads as where is X defined (a cue rule over its words). answer=defs grade=: the definitions "
     "block and its set=";
 inline constexpr std::string_view kCompactClassLegend = "; class=where-defined: a where-is-X-defined question (cue rule). answer=defs grade= that block's set=";
+// S3 GRADE-REACH: class=who-calls (the cue and a bound callers hop) and its answer=/grade=, present-only like the where-defined clause
+inline constexpr std::string_view kWhoCallsLegend =
+    "; class=who-calls: the question reads as who calls X (a cue rule over its words) and the callers block bound one function. "
+    "answer=callers grade=: that block and its set=";
+inline constexpr std::string_view kCompactWhoCallsLegend = "; class=who-calls: a who-calls-X question (cue rule) whose callers block bound one function. answer=callers grade= that block's set=";
+// The verbs' clauses (S3 GRADE-REACH), each a sentence of the verb's own legend: present only when its set= rides. A verb answer
+// that is not one function (callers) or binds no definition (defs) carries no set= at all, so no "ranked" reading is defined here.
+inline constexpr std::string_view kCallersSetLegend =
+    "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside "
+    "calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven. ";
+inline constexpr std::string_view kDefsSetLegend =
+    "set=exact: every parsed definition the name binds is a row here. set=floor why=: at least these, cut (a window of defs=), defs:K (K "
+    "same-named definitions untied, unproven_defs=). ";
+inline constexpr std::string_view kGrepSetLegend =
+    "set=exact: complete=1 restated, every occurrence in the indexed tree is a row here. set=floor why=: at least these; why= names what "
+    "withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back). ";
 
 namespace detail
 {
@@ -1090,7 +1115,7 @@ inline DefinitionFacts definitionFacts( const IngestResult& ing, std::span<const
 }
 
 // The families that read no source beyond the definitions (C2 C3 C4 C7 C8 hook). The closure runs only when all of them hold.
-inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, std::string_view tag, std::span<const NodeId> targets,
+inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, CallerWindow window, std::span<const NodeId> targets,
                            std::span<const NodeId> first, bool selfHook )
 {
     const LeafDefs ld = leafDefs( ing, ing.symbols[targets.front()].name );
@@ -1098,8 +1123,7 @@ inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, s
     {
         gr.add( "defs", outside );   // C2: the definitions outside the target group, each an unproven site
     }
-    const std::size_t shown = tagNum( tag, "shown", 0 );
-    const std::size_t total = tagNum( tag, "total", 0 );
+    const auto [ shown, total ] = window;
     if( total == 0 )
     {
         gr.add( "zero" );   // C3: never exact, that would be a dead-code claim
@@ -1467,40 +1491,54 @@ inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view 
 
 }   // namespace detail
 
-// The caller hop's grade (rules C1-C8 above), as named steps. `callersXml` is the rendered <callers> element; `selfHookXml` the
-// answer's <selfhooks> ("" when none); `rootDir` the single-root run's root ("" under multi-root: Go's go.mod is not read).
-inline Grade gradeCallers( const IngestResult& ing, const Graph& g, std::string_view callersXml, std::string_view selfHookXml, std::string_view rootDir )
+// The grade of one function's caller set (rules C1-C8 above), as named steps. `candidates` is the selector's resolution (C1: one
+// function by forCallerHopTargets, else ranked), `of` the selector as the callers verb reads it, `window` what the block printed,
+// `selfHook` whether a <selfhooks> block rides the answer, `rootDir` the single-root run's root ("" under multi-root: Go's go.mod
+// is not read). The --for hop (gradeCallers) and the callers verb (S3 GRADE-REACH, verbs_navigate.h) both grade through it.
+inline Grade gradeCallerSet( const IngestResult& ing, const Graph& g, std::span<const NodeId> candidates, std::string_view of, CallerWindow window,
+                             bool selfHook, std::string_view rootDir )
 {
     using namespace detail;
-    Grade             gr;
-    const std::size_t tagEnd = callersXml.find( '>' );
-    if( !callersXml.starts_with( "<callers " ) || tagEnd == std::string_view::npos )
-    {
-        return gr;
-    }
-    const std::string_view           tag = callersXml.substr( 0, tagEnd );
-    const std::optional<std::string> by  = tagAttr( tag, "by" );
-    const std::optional<std::string> of  = tagAttr( tag, "of" );
-    // C1: one function by the callers verb's own resolution of of= (else the ranked seed)
-    const std::vector<NodeId> targets = ( by && *by == "rank" ) || !of || of->empty() ? std::vector<NodeId>()
-                                                                                       : forCallerHopTargets( ing, g, resolveAllByNameQualified( ing, *of ) );
+    Grade                     gr;
+    const std::vector<NodeId> targets = forCallerHopTargets( ing, g, candidates );
     if( targets.empty() )
     {
         return gr;
     }
     gr.set                          = SetGrade::Floor;
     const std::vector<NodeId> first = oneHopCallerRows( ing, g, targets );
-    cheapFamilies( gr, ing, g, tag, targets, first, !selfHookXml.empty() );
+    cheapFamilies( gr, ing, g, window, targets, first, selfHook );
     if( !gr.why.empty() )
     {
         return gr;   // a cheap family failed: the closure is not read
     }
     const Symbol& t0 = ing.symbols[targets.front()];
-    resolverResidues( gr, ing, g, *of, first.size(), t0.name, t0.lang );
+    resolverResidues( gr, ing, g, of, first.size(), t0.name, t0.lang );
     LiteralClosure( gr, ing, g, targets, t0.name, rootDir ).run();
     unindexedHits( gr, ing, t0.name );
     gr.set = gr.why.empty() ? SetGrade::Exact : SetGrade::Floor;
     return gr;
+}
+
+// The --for caller hop's grade: `callersXml` is the rendered <callers> element; `selfHookXml` the answer's <selfhooks> ("" when
+// none). C1: one function by the callers verb's own resolution of of= (a by="rank" seed is ranked).
+inline Grade gradeCallers( const IngestResult& ing, const Graph& g, std::string_view callersXml, std::string_view selfHookXml, std::string_view rootDir )
+{
+    using namespace detail;
+    const std::size_t tagEnd = callersXml.find( '>' );
+    if( !callersXml.starts_with( "<callers " ) || tagEnd == std::string_view::npos )
+    {
+        return {};
+    }
+    const std::string_view           tag = callersXml.substr( 0, tagEnd );
+    const std::optional<std::string> by  = tagAttr( tag, "by" );
+    const std::optional<std::string> of  = tagAttr( tag, "of" );
+    if( ( by && *by == "rank" ) || !of || of->empty() )
+    {
+        return {};
+    }
+    return gradeCallerSet( ing, g, resolveAllByNameQualified( ing, *of ), *of, CallerWindow{ tagNum( tag, "shown", 0 ), tagNum( tag, "total", 0 ) },
+                           !selfHookXml.empty(), rootDir );
 }
 
 // The name-exact route's definitions block (<sigs> head): D1 the route bound a source definition (not a file route),
@@ -1519,7 +1557,12 @@ inline std::optional<Grade> gradeNameExactDefs( const IngestResult& ing, std::st
     {
         return std::nullopt;
     }
-    const std::string_view x = routeNote.substr( kOpen.size(), close - kOpen.size() );
+    // S3 GRADE-REACH: a subject the question wrote in backticks (`X`, `X()`) is the name X — the route note keeps the spelling as typed
+    std::string_view x = routeNote.substr( kOpen.size(), close - kOpen.size() );
+    if( x.size() > 2 && x.front() == '`' && x.back() == '`' )
+    {
+        x = rw::forroute::detail::trimCallSuffix( x.substr( 1, x.size() - 2 ) );
+    }
     if( x.find( '/' ) != std::string_view::npos )
     {
         return std::nullopt;   // a file route
@@ -1625,6 +1668,169 @@ inline std::optional<Grade> gradeReexports( const IngestResult& ing, std::string
     return gr;
 }
 
+// S3 GRADE-REACH — the sets the tiny page and the verbs print.
+
+// One row a page lists by its location: the path as the row prints it (root-relative on a single-root run) and the definition's line.
+struct ListedRow
+{
+    std::string path;
+    std::size_t line = 0;
+};
+
+// The tiny page's definitions (fortinyshape.h): the rows it lists against every definition of the named leaf, any scope (D3 of the
+// name-exact head: every non-declaration definition of the leaf is a listed row). A tiny page lists rows, never a cut of one row's
+// definitions, so D4 is D3 here. nullopt: no bodied definition of the leaf (nothing to grade).
+inline std::optional<Grade> gradeListedDefs( const IngestResult& ing, std::string_view leaf, std::span<const ListedRow> rows )
+{
+    using namespace detail;
+    const LeafDefs ld = leafDefs( ing, leafOf( leaf ) );
+    if( ld.bodied == 0 )
+    {
+        return std::nullopt;
+    }
+    std::vector<NodeId> printed;
+    for( const NodeId m : ld.matches )
+    {
+        const Symbol&          s   = ing.symbols[m];
+        const std::string_view rel = rootRelPath( ing, s.fileId );
+        if( std::ranges::any_of( rows, [ & ]( const ListedRow& r ) { return r.line == s.line && r.path == rel; } ) )
+        {
+            printed.push_back( m );
+        }
+    }
+    Grade gr;
+    gr.set = SetGrade::Floor;
+    if( ld.bodiedOutside( printed ) > 0 )
+    {
+        gr.add( "defs", ld.bodied );
+    }
+    if( gr.why.empty() )
+    {
+        gr.set = SetGrade::Exact;
+    }
+    return gr;
+}
+
+// The tiny page (fortinyshape.h tinyAnswer): its <sigs> CDATA lines `P:L-E N[ | SIG]` and the question's named symbol (the first
+// listed row whose name's last segment a named symbol shares — the tiny detector's own match). nullopt: no tiny <sigs>, or no
+// listed row names a named symbol, or the leaf has no bodied definition.
+inline std::optional<Grade> gradeTinyPage( const IngestResult& ing, std::string_view task, std::string_view tinyDoc )
+{
+    constexpr std::string_view kOpen = "<sigs shown=\"";
+    const std::size_t          at    = tinyDoc.find( kOpen );
+    const std::size_t          cdata = at == std::string_view::npos ? at : tinyDoc.find( "<![CDATA[", at );
+    const std::size_t          end   = cdata == std::string_view::npos ? cdata : tinyDoc.find( "]]>", cdata );
+    if( end == std::string_view::npos )
+    {
+        return std::nullopt;
+    }
+    const std::vector<std::string> syms = rw::tinyshape::detail::namedSymbols( task );
+    std::vector<ListedRow>         rows;
+    std::string                    named;
+    for( std::string_view text = tinyDoc.substr( cdata + 9, end - cdata - 9 ); !text.empty(); )
+    {
+        const std::size_t      nl   = text.find( '\n' );
+        const std::string_view line = text.substr( 0, nl );
+        text                        = nl == std::string_view::npos ? std::string_view() : text.substr( nl + 1 );
+        const std::size_t      sp   = line.find( ' ' );
+        const std::string_view loc  = line.substr( 0, sp );
+        const std::size_t      colon = loc.rfind( ':' );
+        if( sp == std::string_view::npos || colon == std::string_view::npos )
+        {
+            continue;
+        }
+        std::size_t       l    = 0;
+        const std::string_view digits = loc.substr( colon + 1, loc.find( '-', colon ) - colon - 1 );
+        if( std::from_chars( digits.data(), digits.data() + digits.size(), l ).ec != std::errc() )
+        {
+            continue;
+        }
+        rows.push_back( ListedRow{ std::string( loc.substr( 0, colon ) ), l } );
+        const std::string_view name = line.substr( sp + 1, line.find( " | ", sp + 1 ) - sp - 1 );
+        const std::string_view seg  = rw::forroute::lastSegment( name );
+        if( named.empty() && !seg.empty() )
+        {
+            for( const std::string& sym : syms )
+            {
+                if( rw::forroute::lastSegment( sym ) == seg )
+                {
+                    named = sym;
+                    break;
+                }
+            }
+        }
+    }
+    if( named.empty() )
+    {
+        return std::nullopt;
+    }
+    return gradeListedDefs( ing, named, rows );
+}
+
+// The defs verb's <name> block: the definitions the name binds as typed (the shared resolver, lookupDefs). Exact unless the block
+// is a window of them (cut) or same-named definitions the resolver found and could not tie (defs:K, unproven_defs=). nullopt: the
+// name binds no code definition (defs="0": the refusal's ground, no set to grade).
+inline std::optional<Grade> gradeDefsBlock( std::size_t defs, std::size_t shown, std::size_t offset, std::size_t unprovenDefs )
+{
+    if( defs == 0 )
+    {
+        return std::nullopt;
+    }
+    Grade gr;
+    gr.set = SetGrade::Floor;
+    if( shown < defs || offset > 0 )
+    {
+        gr.add( "cut" );
+    }
+    if( unprovenDefs > 0 )
+    {
+        gr.add( "defs", unprovenDefs );
+    }
+    if( gr.why.empty() )
+    {
+        gr.set = SetGrade::Exact;
+    }
+    return gr;
+}
+
+// The grep verb's listing: complete="1" mapped. Exact exactly when the verb claims complete= (its four conditions, verbs_grep.h
+// T1); otherwise floor, why= naming each condition that withheld the claim: regex (a regex scan never claims), short (an indexed
+// file unread, a degraded worker, a memory stop, an oversize file unread), cut (the page is a window of the hits), tier:N (N comment
+// or string hits held back by the span tiers).
+struct GrepClaim
+{
+    bool        regex      = false;
+    bool        scanClean  = true;
+    bool        windowWhole = true;
+    std::size_t heldBack   = 0;
+};
+inline Grade gradeGrepListing( const GrepClaim& c )
+{
+    Grade gr;
+    gr.set = SetGrade::Floor;
+    if( c.regex )
+    {
+        gr.add( "regex" );
+    }
+    else if( !c.scanClean )
+    {
+        gr.add( "short" );
+    }
+    if( !c.windowWhole )
+    {
+        gr.add( "cut" );
+    }
+    if( c.heldBack > 0 )
+    {
+        gr.add( "tier", c.heldBack );
+    }
+    if( gr.why.empty() )
+    {
+        gr.set = SetGrade::Exact;
+    }
+    return gr;
+}
+
 // The first `needle` in `doc` outside a `<![CDATA[ … ]]>` body (npos: none) — where a comment the page itself wrote opens, never the
 // same text quoted inside a printed source body.
 inline std::size_t findOutsideCdata( std::string_view doc, std::string_view needle ) noexcept
@@ -1704,11 +1910,18 @@ inline std::size_t addToOpenTag( std::string& doc, std::string_view tagName, std
 }
 
 // The root's attributes: class="where-defined" when the question reads so; answer="defs" grade= the definitions blocks' set
-// (the lowest of them: floor if any is floor) when that class rides and a definitions block was graded.
-inline std::string rootAttrs( std::string_view task, std::span<const Grade> defsGrades )
+// (the lowest of them: floor if any is floor) when that class rides and a definitions block was graded. S3 GRADE-REACH opens
+// class="who-calls" behind the gate CUE AND SUBJECT: the class rule reads who-calls (questionclass.h classifyV2) and the answer's
+// callers hop bound one function (its grade is not ranked: `callers`, nullptr when the answer has no hop). The cue alone held
+// 11 of 54 on DEV (STAGE0 §1.4), cue and subject 9 of 9; answer="callers" grade= that hop's set.
+inline std::string rootAttrs( std::string_view task, std::span<const Grade> defsGrades, const Grade* callers = nullptr )
 {
     if( !rw::qclass::questionIsWhereDefined( task ) )
     {
+        if( callers != nullptr && callers->set != SetGrade::Ranked && rw::qclass::classifyV2( task ) == rw::qclass::QClass::WhoCalls )
+        {
+            return " class=\"who-calls\" answer=\"callers\" grade=\"" + std::string( setName( callers->set ) ) + "\"";
+        }
         return {};
     }
     std::string out = " class=\"where-defined\"";
@@ -1722,6 +1935,26 @@ inline std::string rootAttrs( std::string_view task, std::span<const Grade> defs
         low = std::max( low, gr.set );
     }
     return out + " answer=\"defs\" grade=\"" + std::string( setName( low ) ) + "\"";
+}
+
+// The legend clauses that define `marks` in the answer's dialect: the set= clause when a block carries set=, then the root's class
+// clause (who-calls or where-defined) when the root carries class=.
+inline std::string gradeClauses( const AnswerGradeMarks& marks, bool compact )
+{
+    std::string clauses;
+    if( !marks.callers.empty() || !marks.sigs.empty() || !marks.reexports.empty() )
+    {
+        clauses += compact ? kCompactSetLegend : kSetLegend;
+    }
+    if( marks.root.starts_with( " class=\"who-calls\"" ) )
+    {
+        clauses += compact ? kCompactWhoCallsLegend : kWhoCallsLegend;   // S3 GRADE-REACH: cue AND subject
+    }
+    else if( !marks.root.empty() )
+    {
+        clauses += compact ? kCompactClassLegend : kClassLegend;
+    }
+    return clauses;
 }
 
 }   // namespace rw::answergrade

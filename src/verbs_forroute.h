@@ -116,7 +116,8 @@ inline MainDispatch routeDispatch( const MainDispatch& d, const rw::Config& c )
 
 // The bare verb call for `kind` on `spelling`, rendered as its own run would (full dialect: compacted by the caller).
 // RL1: `limit` > 0 is the verb's own --limit (its window: has_more= / next_offset=); 0 is the bare call.
-inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteKind kind, const std::string& spelling, int limit = 0 )
+// `served`: the render is the answer printed (S3 GRADE-REACH: it carries its set= grade); false for a render only read by code.
+inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteKind kind, const std::string& spelling, int limit = 0, bool served = true )
 {
     rw::Config c = d.cfg;
     c.forTask    = {};
@@ -129,7 +130,8 @@ inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteK
         case rw::forroute::RouteKind::Transitive:   c.impactSym = spelling; break;
         case rw::forroute::RouteKind::None:         return {};
     }
-    const MainDispatch vd = routeDispatch( d, c );
+    MainDispatch vd = routeDispatch( d, c );
+    vd.gradeSet     = served && d.gradeSet;   // S3 GRADE-REACH: a routed verb's answer that is served carries its set= grade
     return renderRouteCaptured( [ & ]
     {
         switch( kind )
@@ -331,7 +333,7 @@ std::optional<std::string> forEarlyStopPage( const MainDispatch& d, const std::s
     const std::string_view open  = block.substr( 0, block.find( '>' ) );
     using rw::partialwarn::detail::attrOf;
     const std::string subject( attrOf( open, "of" ) );
-    const RouteRender verb = subject.empty() ? RouteRender{} : renderRoutedVerb( d, rw::forroute::RouteKind::WhoCalls, subject );
+    const RouteRender verb = subject.empty() ? RouteRender{} : renderRoutedVerb( d, rw::forroute::RouteKind::WhoCalls, subject, 0, /*served=*/false );
     if( routedVerbRefused( verb ) )
     {
         return std::nullopt;

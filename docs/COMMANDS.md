@@ -50,7 +50,7 @@ Two limits apply to nearly everything here and are not repeated in every section
 
 **security — scan skill files for injection / exfiltration patterns (exit 2 = CRITICAL, 1 = WARN,** — [`--scan-skill`](#--scan-skillfile) · [`--scan-skills`](#--scan-skillsdir) · [`--force`](#--force)
 
-**knobs / modes** — [`--rank-by`](#--rank-bypagerankauthorityhubrrfchurnchurn-decay) · [`--in`](#--indir) · [`--format`](#--formatxmlcolumnarrows) · [`--format`](#--formatcandidates) · [`--legend`](#--legendfullcompactdictlastfirst) · [`--page-bytes`](#--page-bytesnk) · [`--rows`](#--rowslineselements) · [`--bodies`](#--bodiesinlinepointer) · [`--answer-grade`](#--answer-gradeonoff) · [`--no-verb-route`](#--no-verb-route) · [`--legend-dict`](#--legend-dictcorekey) · [`--legend-have`](#--legend-havehavehave) · [`--legend-seen`](#--legend-seenfile) · [`--json`](#--json) · [`--limit`](#--limitn---offsetm) · [`--exclude`](#--excludesubstr) · [`--map-diff`](#--map-diff) · [`--cache`](#--cachepath) · [`--index-out`](#--index-outbase) · [`--no-cache`](#--no-cache) · [`--no-ignore`](#--no-ignore) · [`--max-file-size`](#--max-file-sizenkmg) · [`--max-memory`](#--max-memorynkmg) · [`--refetch`](#--refetch) · [`--scip`](#--scipindexscip) · [`--pin-census`](#--pin-censusfile) · [`--mcp`](#--mcp) · [`--mcp-legend`](#--mcp-legendwhen) · [`--mcp-tools`](#--mcp-toolslist) · [`--lsp`](#--lsp) · [`--lsp-langmap`](#--lsp-langmapfile) · [`--listen`](#--listenhostport) · [`--mcp-token`](#--mcp-tokent) · [`--allow-remote-edits`](#--allow-remote-edits) · [`--eval-stray`](#--eval-strayfile) · [`--eval`](#--eval) · [`--eval-retrieval`](#--eval-retrieval) · [`--eval-mined`](#--eval-minedfile) · [`--eval-skills`](#--eval-skillsfile) · [`-h`](#-h---help) · [`-v`](#-v---version)
+**knobs / modes** — [`--rank-by`](#--rank-bypagerankauthorityhubrrfchurnchurn-decay) · [`--in`](#--indir) · [`--format`](#--formatxmlcolumnarrows) · [`--format`](#--formatcandidates) · [`--legend`](#--legendfullcompactdictlastfirst) · [`--page-bytes`](#--page-bytesnk) · [`--rows`](#--rowslineselements) · [`--bodies`](#--bodiesinlinepointer) · [`--answer-grade`](#--answer-gradeonoff) · [`--def-sigs`](#--def-sigsonoff) · [`--no-verb-route`](#--no-verb-route) · [`--legend-dict`](#--legend-dictcorekey) · [`--legend-have`](#--legend-havehavehave) · [`--legend-seen`](#--legend-seenfile) · [`--json`](#--json) · [`--limit`](#--limitn---offsetm) · [`--exclude`](#--excludesubstr) · [`--map-diff`](#--map-diff) · [`--cache`](#--cachepath) · [`--index-out`](#--index-outbase) · [`--no-cache`](#--no-cache) · [`--no-ignore`](#--no-ignore) · [`--max-file-size`](#--max-file-sizenkmg) · [`--max-memory`](#--max-memorynkmg) · [`--refetch`](#--refetch) · [`--scip`](#--scipindexscip) · [`--pin-census`](#--pin-censusfile) · [`--mcp`](#--mcp) · [`--mcp-legend`](#--mcp-legendwhen) · [`--mcp-tools`](#--mcp-toolslist) · [`--lsp`](#--lsp) · [`--lsp-langmap`](#--lsp-langmapfile) · [`--listen`](#--listenhostport) · [`--mcp-token`](#--mcp-tokent) · [`--allow-remote-edits`](#--allow-remote-edits) · [`--eval-stray`](#--eval-strayfile) · [`--eval`](#--eval) · [`--eval-retrieval`](#--eval-retrieval) · [`--eval-mined`](#--eval-minedfile) · [`--eval-skills`](#--eval-skillsfile) · [`-h`](#-h---help) · [`-v`](#-v---version)
 
 ---
 
@@ -995,7 +995,7 @@ $ ./build/ripwire . --defs=main,rankGraphTeleport
 ... [10 more line(s); run it to see the whole thing]
 ```
 
-**Shaped by:** `--limit`
+**Shaped by:** `--answer-grade`, `--def-sigs`, `--limit`
 
 ### `--connect=A,B,C`
 
@@ -4785,9 +4785,9 @@ docs/EVALS.md]]>
 
 ### `--answer-grade=on|off`
 
-**Answers:** (with --for) the report-only set= grade on the callers and definitions blocks, on by default.
+**Answers:** (with --for, --callers, --defs or --grep) the report-only set= grade, on by default: on a --for answer's callers and definitions blocks and its tiny page, on the callers verb's root, each defs <name>, and the grep root (complete="1" is set="exact").
 
-set="exact": the block is the whole set in the indexed tree; set="floor" why= unproven=: at least these; set="ranked": a ranked search. The root's class="where-defined" answer= grade= when the question asks where a name is defined. off prints none of them, the rest byte for byte the same. The flag decides over RIPWIRE_ANSWER_GRADE=0 in both directions.
+set="exact": the block is the whole set in the indexed tree; set="floor" why= unproven=: at least these; set="ranked": a ranked search. The root's class="where-defined" or class="who-calls" answer= grade= when the question asks where a name is defined, or who calls a function the answer bound. off prints none of them, the rest byte for byte the same. The flag decides over RIPWIRE_ANSWER_GRADE=0 in both directions.
 
 **Try it**
 
@@ -4815,6 +4815,12 @@ $ ./build/ripwire . --for="who calls rankGraphTeleport" --answer-grade=off
 **Caveats (stated by the binary):**
 
 - set="floor" why= unproven=: at least these;
+
+### `--def-sigs=on|off`
+
+**Answers:** (with --defs or --for) the signature line, on by default: sig= on each --defs row, and " | SIG" after a named definition's line on a where-defined question's tiny page;
+
+the signature up to its body, whitespace folded, cut with an ellipsis past 90 bytes. off prints neither, the rest byte for byte the same. The flag decides over RIPWIRE_DEF_SIGS=0 in both directions.
 
 ### `--no-verb-route`
 

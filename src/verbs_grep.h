@@ -1210,6 +1210,14 @@ int emitGrepReport( const MainDispatch& d )
     const bool windowWhole    = grepPage.begin == 0 && grepPage.end == hitCount;
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
     const char* const completeAttr = ( scanExhaustive && windowWhole && nothingHeldBack ) ? " complete=\"1\"" : "";
+    // S3 GRADE-REACH (answergrade.h gradeGrepListing): complete= mapped to set= on the served answer — exact exactly when complete="1"
+    // prints, else floor naming the conditions that withheld it; its one-sentence legend rides as its own comment before the root.
+    const std::string grepGrade = !d.gradeSet || cfg.json ? std::string()
+                                : rw::answergrade::gradeAttrs( rw::answergrade::gradeGrepListing(
+                                      { .regex       = cfg.grepRegex,
+                                        .scanClean   = found.cleanScan() && !ing.memoryStop.isSet() && aux.oversizeUnread == 0,
+                                        .windowWhole = windowWhole,
+                                        .heldBack    = tierReport.suppressedComment + tierReport.suppressedString } ) );
     char              grab[ 192 ];
     // G1 (2026-08-15 harvest, report-memgraph §F6): a single-root run's `ing.files` carry the crawl root's
     // OWN spelling (a leading "./" for a relative root, the full absolute path for an absolute one — see
@@ -1422,13 +1430,17 @@ int emitGrepReport( const MainDispatch& d )
     const std::string grepNext = grepRootNext( cfg, pat, grepPage.end < hitCount || auxPage.end < aux.hits.size() || ( hitsCapped != 0 && grepPage.end > grepPage.begin ), pageEnd,
                                                [ & ] { return rw::grepCarrierNext( ing, hits, encRows, encCarriers ); },
                                                [ & ] { return hits.empty() ? std::string() : std::string( pathFor( hits[ 0 ].fileId ) ) + ":" + std::to_string( hits[ 0 ].line ); } );
-    rw::emitTo( stdout, "<grep pattern=\"{}\"{}{}{} files=\"{}\" hits=\"{}\"{} hits_capped=\"{}\"{}{}{}{}{}{}{}>",
+    if( !grepGrade.empty() )
+    {
+        rw::emitTo( stdout, "<!-- {}-->", rw::answergrade::kGrepSetLegend );
+    }
+    rw::emitTo( stdout, "<grep pattern=\"{}\"{}{}{} files=\"{}\" hits=\"{}\"{} hits_capped=\"{}\"{}{}{}{}{}{}{}{}>",
                  ex( pat ).c_str(), schemaAttr, rootAttr.c_str(), termsAttr.c_str(), filesMatched, hitCount,
                  pageDisclosureChained( grab, sizeof( grab ), grepPage.end - grepPage.begin, hitCount, grepPage.end,
                                         cfg.pageLimit, cfg.pageOffset,
                                         /*collectionCapped=*/ hitsCapped != 0,   // H8: the cap hits_capped= names floors the root
                                         auxPage.end < aux.hits.size(), pageEnd ),   // ruling 192: has_more= spans the unindexed list too
-                 hitsCapped, completeAttr, tierAttr.c_str(), corpusAttr.c_str(), auxAttr.c_str(), regexSkipAttr.c_str(),
+                 hitsCapped, completeAttr, grepGrade, tierAttr.c_str(), corpusAttr.c_str(), auxAttr.c_str(), regexSkipAttr.c_str(),
                  ( scanShortAttr + encCutAttr ).c_str(), rw::nextAttrXml( grepNext ).c_str() );
     rw::emitTo( stdout, "{}", renderHistoryUnread( DiscloseAs::LegendComment ) );   // K51: its own definition, behind the root it marks
     // G1 (2026-08-15 harvest): hits GROUP by file under <f p="…">, root-relative when this is a single-root
