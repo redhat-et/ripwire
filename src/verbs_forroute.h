@@ -638,8 +638,10 @@ inline std::size_t carriedPageNeed( const RouteRender& page, std::size_t pageByt
 // RL1: the routed document without its carried page (assembleRoutedHead), and whether KB1's key group was placed in it.
 struct RoutedHead
 {
-    std::string doc;
-    bool        keyMoved = false;
+    std::string                 doc;
+    bool                        keyMoved = false;
+    rw::qsubject::SubjectReport subject;          // QSUBJECT (report-only): what <route/> reports the question asks about (routeSubjectInto)
+    std::size_t                 pageBytes = 0;    // the page the counted stream must still fit with it (--page-bytes)
 };
 
 // RL1: the head windowed down to `room` counted bytes (fitRoutedVerb). ra.verb becomes the render served: its stderr and exit
@@ -701,32 +703,36 @@ inline std::optional<RouteRender> carryRoutedPage( const MainDispatch& d, Routed
     return left == 0 ? std::nullopt : std::optional<RouteRender>( renderCarriedPage( d, left ) );
 }
 
-// QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: the question's subject on the routed answer's <route/> element, defined
-// after the route clause of the head's legend (questionsubject.h subjectClause; the 1 KiB core legend points to it). The route was chosen, and
-// the head and page fitted, without it: it is added last, and only when the counted stream still fits the page (--page-bytes).
-inline void routeSubjectInto( const MainDispatch& d, std::string& doc )
+// QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: the question's subject, read for <route/> (empty off, past page 1, or when
+// nothing bound).
+inline rw::qsubject::SubjectReport routeSubjectFor( const MainDispatch& d )
 {
+    const bool on = d.cfg.forPage == 1 && rw::qsubject::questionSubjectOn( d.cfg.qsubjectSpec );
+    return on ? rw::qsubject::subjectReportFor( d.ing, d.cfg.forTask, true ) : rw::qsubject::SubjectReport{};
+}
+
+// QSUBJECT: the head's subject on its <route/> element, defined after the route clause of the head's legend (the 1 KiB core legend
+// points to it). The route was chosen, and the head and page fitted, without it: it is added last, and only when the counted stream
+// still fits the page.
+inline void routeSubjectInto( RoutedHead& h )
+{
+    std::string&      doc   = h.doc;
     const std::size_t route = doc.find( "<route " );
     const std::size_t close = route == std::string::npos ? route : doc.find( "/>", route );
-    if( close == std::string::npos || d.cfg.forPage != 1 || !rw::qsubject::questionSubjectOn( d.cfg.qsubjectSpec ) )
+    if( close == std::string::npos || h.subject.attrs.empty() || routedCount( doc ).stream + h.subject.attrs.size() > h.pageBytes )
     {
         return;
     }
-    const rw::qsubject::SubjectReport report = rw::qsubject::subjectReportFor( d.ing, d.cfg.forTask, true );
-    if( report.attrs.empty() || routedCount( doc ).stream + report.attrs.size() > d.cfg.forPageBytes )
-    {
-        return;
-    }
-    doc.insert( close, report.attrs );
+    doc.insert( close, h.subject.attrs );
     if( doc.find( kRouteClauseAnchor ) != std::string::npos )
     {
-        rw::spliceClauseAfter( doc, kRouteClauseAnchor, report.clause );
+        rw::spliceClauseAfter( doc, kRouteClauseAnchor, h.subject.clause );
     }
 }
 
 // Write the routed answer: the head, `page` as its last child when it rendered as a --for answer (else the route stops claiming
 // one: page1= is dropped), then the stderr of what was served. Returns the verb's exit code.
-inline int writeRouted( const MainDispatch& d, const RoutedAnswer& ra, RoutedHead& h, const RouteRender* page )
+inline int writeRouted( const RoutedAnswer& ra, RoutedHead& h, const RouteRender* page )
 {
     const bool hasPage = page != nullptr && page->captured && page->rc == 0 && rw::findCompactRoot( page->out ).tag == "ctx";
     if( hasPage )
@@ -737,7 +743,7 @@ inline int writeRouted( const MainDispatch& d, const RoutedAnswer& ra, RoutedHea
     {
         h.doc.erase( at, std::string_view( " page1=\"1\"" ).size() );
     }
-    routeSubjectInto( d, h.doc );
+    routeSubjectInto( h );
     std::fwrite( h.doc.data(), 1, h.doc.size(), stdout );
     std::fwrite( ra.verb.err.data(), 1, ra.verb.err.size(), stderr );
     if( hasPage )
@@ -772,13 +778,15 @@ std::optional<int> runForVerbRoute( const MainDispatch& d )
     }
     // RL1: the answer is held to the page (the header). W2's evidence (ra->w) stays the one read from the verb's default window.
     RoutedHead h;
-    h.doc = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
+    h.doc       = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
+    h.subject   = routeSubjectFor( d );
+    h.pageBytes = d.cfg.forPageBytes;
     if( !ra->wantPage )
     {
-        return fitRoutedHead( d, *ra, h, d.cfg.forPageBytes ) ? std::optional<int>( writeRouted( d, *ra, h, nullptr ) ) : std::nullopt;
+        return fitRoutedHead( d, *ra, h, d.cfg.forPageBytes ) ? std::optional<int>( writeRouted( *ra, h, nullptr ) ) : std::nullopt;
     }
     const std::optional<RouteRender> page = carryRoutedPage( d, *ra, h );
-    return page ? std::optional<int>( writeRouted( d, *ra, h, &*page ) ) : std::nullopt;   // nullopt: the --for answer, its own page 1
+    return page ? std::optional<int>( writeRouted( *ra, h, &*page ) ) : std::nullopt;   // nullopt: the --for answer, its own page 1
 }
 
 }   // namespace — verbs_forroute.h section of main.cpp
