@@ -5191,8 +5191,7 @@ inline std::string superLinearOffKey()
     {
         collect( env );
     }
-    std::sort( names.begin(), names.end() );
-    names.erase( std::unique( names.begin(), names.end() ), names.end() );
+    rw::sortutil::sortUnique( names, rw::sortutil::svLess );
     std::string key;
     for( const std::string_view n : names )
     {
