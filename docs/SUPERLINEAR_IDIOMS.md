@@ -16,6 +16,10 @@ plus one for each enclosing loop that scales and whose trip does not hand the op
 - a loop over a named constant, a literal list or an initializer list does not scale;
 - a loop stopped at a named constant (`i < kMax`, `std::min( n, kCap )`, a `break` or `return` at a limit, a cut prefix such as
   `substr( 0, k )`) does not scale;
+- a walk that starts at a binary search (in the head or in a local it starts from) and stops when the key changes visits one
+  key's run; a cursor carried from an enclosing loop, or declared outside every enclosing loop and only moved forward (a merge
+  walk), totals one pass;
+- a loop under `if( X.empty() )` that fills X runs once (a lazy fill);
 - an operation in a `return`, or followed by `break` / `return`, runs once.
 
 k >= 2 is a row. One sort (N log N) is never a row. `why=` spells the order (`N^2`, `N^2 log N`, `N^3`, `N^3 log N`, `N^4+`),

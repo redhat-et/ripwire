@@ -109,7 +109,7 @@ print('%s (B) %s report-only: %d rows, none gating, none with fix=' % ('PASS' if
 PY
     cat "$TMP/$lang.verdict"
     fails=$(( fails + $( grep -c '^FAIL' "$TMP/$lang.verdict" ) ))
-    [ "$( cat "$TMP/$lang.xml.rc" )" = 0 ] && ok "(B) $lang exit 0 (report-only rows never move it)" || no "(B) $lang exit $( cat "$TMP/$lang.xml.rc" ), want 0"
+    if [ "$( cat "$TMP/$lang.xml.rc" )" = 0 ]; then ok "(B) $lang exit 0 (report-only rows never move it)"; else no "(B) $lang exit $( cat "$TMP/$lang.xml.rc" ), want 0"; fi
 
     # (C) the kill switch, argv and env, the kind and the language
     qd "$repo" "$TMP/$lang.off.xml" --quality-kinds=super-linear --quality-off=super-linear
@@ -121,22 +121,21 @@ PY
     done
     grep -q '<quality-delta ' "$TMP/$lang.env.xml" || no "(C) $lang the RIPWIRE_QUALITY_OFF run printed no quality-delta document"
     n_off=$( rows "$TMP/$lang.off.xml" | grep -c . ); n_on=$( rows "$TMP/$lang.xml" | grep -c . )
-    [ "$n_on" -gt 0 ] && [ "$n_off" = 0 ] && ok "(C) $lang --quality-off=super-linear: $n_on rows ON, 0 OFF" || no "(C) $lang --quality-off=super-linear: $n_on ON, $n_off OFF"
-    cmp -s "$TMP/$lang.off.xml" "$TMP/$lang.env.xml" && ok "(C) $lang argv OFF == RIPWIRE_QUALITY_OFF=super-linear, byte for byte" || no "(C) $lang argv OFF differs from the env OFF"
+    if [ "$n_on" -gt 0 ] && [ "$n_off" = 0 ]; then ok "(C) $lang --quality-off=super-linear: $n_on rows ON, 0 OFF"; else no "(C) $lang --quality-off=super-linear: $n_on ON, $n_off OFF"; fi
+    if cmp -s "$TMP/$lang.off.xml" "$TMP/$lang.env.xml"; then ok "(C) $lang argv OFF == RIPWIRE_QUALITY_OFF=super-linear, byte for byte"; else no "(C) $lang argv OFF differs from the env OFF"; fi
     n_lang=$( rows "$TMP/$lang.offlang.xml" | grep -c . )
-    [ "$n_lang" = 0 ] && ok "(C) $lang --quality-off=super-linear:$lang: 0 rows" || no "(C) $lang --quality-off=super-linear:$lang still prints $n_lang rows"
-    cmp -s "$TMP/$lang.xml" "$TMP/$lang.offother.xml" && ok "(C) $lang --quality-off=super-linear:rs leaves the $lang rows byte-identical" || no "(C) $lang another language's OFF moved the $lang document"
+    if [ "$n_lang" = 0 ]; then ok "(C) $lang --quality-off=super-linear:$lang: 0 rows"; else no "(C) $lang --quality-off=super-linear:$lang still prints $n_lang rows"; fi
+    if cmp -s "$TMP/$lang.xml" "$TMP/$lang.offother.xml"; then ok "(C) $lang --quality-off=super-linear:rs leaves the $lang rows byte-identical"; else no "(C) $lang another language's OFF moved the $lang document"; fi
     if [ -n "${RIPWIRE_BASE_BIN:-}" ] && [ -x "${RIPWIRE_BASE_BIN}" ]; then
         qd "$repo" "$TMP/$lang.allon.json" --json --quality-off=super-linear
         ( cd "$repo" && HOME="$TMP/home" "$RIPWIRE_BASE_BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --json ) >"$TMP/$lang.base.json" 2>/dev/null
-        cmp -s "$TMP/$lang.allon.json" "$TMP/$lang.base.json" && ok "(C) $lang OFF --json (all kinds) is byte-identical to RIPWIRE_BASE_BIN" || no "(C) $lang OFF --json differs from RIPWIRE_BASE_BIN"
+        if cmp -s "$TMP/$lang.allon.json" "$TMP/$lang.base.json"; then ok "(C) $lang OFF --json (all kinds) is byte-identical to RIPWIRE_BASE_BIN"; else no "(C) $lang OFF --json differs from RIPWIRE_BASE_BIN"; fi
         grep -q 'super-linear' "$TMP/$lang.base.json" && no "(D) $lang the base binary prints super-linear" || ok "(D) $lang red on base: the base binary prints no super-linear row"
     else
         echo "INFO (C)(D) $lang base arms skipped: RIPWIRE_BASE_BIN not set"
     fi
 done
-grep -q 'PASS (A) cpp positive P5 ' "$TMP/cpp.verdict" && grep -q 'PASS (A) cpp look-alike L13 ' "$TMP/cpp.verdict" \
-    && ok "(D) red on base: the pre-#868 defectSitesOf (P5) has its row, the fixed twin (L13) none" || no "(D) P5 / L13 pair"
+if grep -q 'PASS (A) cpp positive P5 ' "$TMP/cpp.verdict" && grep -q 'PASS (A) cpp look-alike L13 ' "$TMP/cpp.verdict"; then ok "(D) red on base: the pre-#868 defectSitesOf (P5) has its row, the fixed twin (L13) none"; else no "(D) P5 / L13 pair"; fi
 
 # ── (E) scaling ──────────────────────────────────────────────────────────────────────────────────────────────────
 gen()   # gen SHAPE N DIR
@@ -219,25 +218,28 @@ cache_home=$TMP/cachehome; mkdir -p "$cache_home"
 ( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear --quality-off=super-linear ) >"$TMP/cache.off.xml" 2>/dev/null
 ( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear ) >"$TMP/cache.on.xml" 2>/dev/null
 n_cache=$( rows "$TMP/cache.on.xml" | grep -c . ); n_nocache=$( rows "$TMP/cpp.xml" | grep -c . )
-[ "$n_nocache" -gt 0 ] && [ "$n_cache" = "$n_nocache" ] && ok "(G) cached OFF then ON: $n_cache rows, as the uncached run" || no "(G) cached OFF then ON: $n_cache rows, uncached $n_nocache"
+if [ "$n_nocache" -gt 0 ] && [ "$n_cache" = "$n_nocache" ]; then ok "(G) cached OFF then ON: $n_cache rows, as the uncached run"; else no "(G) cached OFF then ON: $n_cache rows, uncached $n_nocache"; fi
 pin=$TMP/pinrepo
 mkrepo "$pin" "$FIX/TEMPLATE"
 ( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-baseline --no-cache ) >/dev/null 2>&1
-grep -q '^superlinearon 1$' "$pin/.ripwire_quality_baseline" 2>/dev/null && ok "(G) a pinned sidecar records superlinearon 1" || no "(G) the pinned sidecar has no superlinearon line"
+if grep -q '^superlinearon 1$' "$pin/.ripwire_quality_baseline" 2>/dev/null; then ok "(G) a pinned sidecar records superlinearon 1"; else no "(G) the pinned sidecar has no superlinearon line"; fi
 cp -R "$FIX/cpp/P1" "$pin/P1"
 ( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.on.xml" 2>/dev/null
 n_pin=$( rows "$TMP/pin.on.xml" | grep -c . )
-[ "$n_pin" -gt 0 ] && ok "(G) a new site against the pinned sidecar prints its row ($n_pin)" || no "(G) no row for a new site against the pinned sidecar"
+if [ "$n_pin" -gt 0 ]; then ok "(G) a new site against the pinned sidecar prints its row ($n_pin)"; else no "(G) no row for a new site against the pinned sidecar"; fi
 grep -v '^superlinearon ' "$pin/.ripwire_quality_baseline" >"$TMP/old.sidecar" && cp "$TMP/old.sidecar" "$pin/.ripwire_quality_baseline"
 ( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.old.xml" 2>/dev/null
 n_old=$( rows "$TMP/pin.old.xml" | grep -c . )
-grep -q '<quality-delta ' "$TMP/pin.old.xml" && [ "$n_old" = 0 ] && ok "(G) a sidecar without superlinearon (written before the kind) judges no row" \
-    || no "(G) a pre-kind sidecar printed $n_old super-linear rows (every existing site would read as new)"
+if grep -q '<quality-delta ' "$TMP/pin.old.xml" && [ "$n_old" = 0 ]; then
+    ok "(G) a sidecar without superlinearon (written before the kind) judges no row"
+else
+    no "(G) a pre-kind sidecar printed $n_old super-linear rows (every existing site would read as new)"
+fi
 
 # ── (H) the kill switch refuses an unknown name ──────────────────────────────────────────────────────────────────
 ( cd "$TMP/repo_cpp" && HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --quality-off=superlinear ) >/dev/null 2>"$TMP/bad.err"
 rc_bad=$?
-[ "$rc_bad" = 1 ] && grep -q 'quality-off' "$TMP/bad.err" && ok "(H) --quality-off=superlinear (a typo) is refused, exit 1" || no "(H) a misspelled --quality-off= name: exit $rc_bad"
+if [ "$rc_bad" = 1 ] && grep -q 'quality-off' "$TMP/bad.err"; then ok "(H) --quality-off=superlinear (a typo) is refused, exit 1"; else no "(H) a misspelled --quality-off= name: exit $rc_bad"; fi
 
 # ── (F) self-check ───────────────────────────────────────────────────────────────────────────────────────────────
 mkdir -p "$TMP/self/src"
