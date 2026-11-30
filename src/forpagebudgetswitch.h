@@ -50,4 +50,38 @@ struct PageBudgetKnob
 // The posture this process serves, as --version discloses it (pagebudget=).
 [[nodiscard]] inline std::string_view defaultPageBudgetName() noexcept { return pageBudgetOn() ? "on" : "off"; }
 
+// CLASS-BUDGET (0.7.1 terminality chain; design tmp/orch-1130/class-page/REPORT.txt §1-§2): at the knob's DEFAULT, page 1 of a paged
+// default `--for` answer is capped by its QUESTION'S CLASS instead of by today's page 1 — every byte it serves (root, rows, legend, the
+// question-sites block) within a lookup cap or an exploratory cap. The class is lookupgate.h lookupClass (a terminal lookup about a
+// subject the question names; everything else is exploratory), read from the question's words, so every next= page re-derives it.
+// A page over its cap DEGRADES in a fixed order, each step only while it is still over (forpages.h budgetedPlan): (1) the core legend
+// leaves page 1 behind kFullLegendPointer, (2) bodies become pointer rows (forbodyptr.h), (3) rows are cut from the end at a row
+// boundary onto page 2 (the root's next=). Page 1 never holds a row today's page 1 does not.
+// MEASURED (EMULATED on 130 graded DEV rows, the pre-registered pass rule's optimum): lookup 7 KB keeps every item at -56.5 % page-1
+// bytes; exploratory 10 KB loses 2 Complete (-35 % bytes); 6-8 KB exploratory loses 7-13 Complete.
+inline constexpr std::size_t kLookupCapBytes      = 7000;
+inline constexpr std::size_t kExploratoryCapBytes = 10000;
+
+// ON by default (ship-ON rule: the sealed verdict runs on the lane branch). RIPWIRE_CLASS_BUDGET=0 turns it off: every answer is then
+// byte-identical to the one served before the class budget existed (test/classbudgetcheck.sh (O)). Any other value, or unset, is on.
+// It applies only where the page budget is at its default (an arm or RIPWIRE_PAGE_BUDGET=0 keeps its own meaning).
+[[nodiscard]] inline bool classBudgetOn() noexcept
+{
+    const EnvNumber knob = readEnvNumber( "RIPWIRE_CLASS_BUDGET" );
+    return !knob.isZero();
+}
+// The cap page 1 of `lookup`'s class is held to; 0 when the class budget does not apply (off, or the page budget is not at its default).
+[[nodiscard]] inline std::size_t classCapBytes( bool lookup ) noexcept
+{
+    const PageBudgetKnob knob = pageBudgetKnob();
+    const bool atDefault = knob.on && knob.bytes == 0 && knob.percent == kPageCapPercent;
+    if( !atDefault || !classBudgetOn() )
+    {
+        return 0;
+    }
+    return lookup ? kLookupCapBytes : kExploratoryCapBytes;
+}
+// The posture this process serves, as --version discloses it (classbudget=): on only where it applies.
+[[nodiscard]] inline std::string_view defaultClassBudgetName() noexcept { return classCapBytes( false ) > 0 ? "on" : "off"; }
+
 }   // namespace rw::pagebudget
