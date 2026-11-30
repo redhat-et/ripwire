@@ -44,6 +44,8 @@
 #include <cstdint>
 #include <charconv>      // std::from_chars — collectFileClassEvidence reads the fileId back out of a "<fileId>#name" key
 #include <deque>         // resolveAllByWrittenSpelling's per-answer source cache (stable references)
+#include <exception>     // std::exception_ptr — runResolvePool carries a worker's throw across the join
+#include <thread>        // std::thread — the resolve pool (resolveworker.h runResolvePool)
 #include <cstring>       // std::memcmp — internDeclinedList confirms a bucket hit against the stored list
 #include <span>          // std::span — transitiveCallers' seed seam takes any contiguous NodeId range
 #include <string>
@@ -2846,13 +2848,13 @@ inline HashMap<std::string, rw::SmallVec<NodeId, 2>> buildJavaTypeMembers( const
 // and dropped); a spelling NO definition carries at all is undefined, which has no header surface because
 // it is dominated by genuine externals. `String::valueOf` and `System.out::println` are that second case,
 // and counting them into `unresolved=` would claim ripwire missed an internal definition of `valueOf`.
-inline CallDisposition javaCandidateRefused( Graph& g, const Reference& r, bool nameHasInRepoDef )
+inline CallDisposition javaCandidateRefused( std::vector<std::uint32_t>& unresolvedOut, const Reference& r, bool nameHasInRepoDef )
 {
     if( !nameHasInRepoDef )
     {
         return CallDisposition::Undefined;
     }
-    ++g.unresolvedOut[ r.fromSymbol ];
+    ++unresolvedOut[ r.fromSymbol ];   // RESOLVE-WORKERS: this worker's own counter array, summed at the merge
     return CallDisposition::Unresolved;
 }
 
@@ -5527,10 +5529,18 @@ inline void buildRubySelfReach( const IngestResult& ing, const HashMap<std::stri
 struct RubyTopSelf
 {
     enum class Kind : std::uint8_t { None, Main, View };
+    // RESOLVE-WORKERS (FreeDeclReach::Tables' shape): both tables are built once and shared. This object has no
+    // scratch of its own; it needs a per-worker shell only because it holds a RubySelfReach, which has.
+    struct Tables
+    {
+        std::vector<Kind> byFile;        // per file: what self is outside any class
+        HashSet<NodeId>   viewMethods;   // the defs a view answers besides main's: helper modules', helper_methods'
+    };
     const IngestResult&   ing;
     const RubySelfReach&  reach;
-    std::vector<Kind>     byFile;        // per file: what self is outside any class
-    HashSet<NodeId> viewMethods;   // the defs a view answers besides main's: helper modules', helper_methods'
+    Tables&               tbl;
+    std::vector<Kind>&    byFile      = tbl.byFile;
+    HashSet<NodeId>&      viewMethods = tbl.viewMethods;
 
     // the self a Ruby call outside any class runs against in r's file, as a key no class shares; nullptr when not known
     const std::string* selfOf( const Reference& r ) const
@@ -5589,9 +5599,10 @@ inline RubyTopSelf::Kind rubyTopSelfKindOf( std::string_view path ) noexcept
 
 // RubyTopSelf over one graph: each file's top-level self by extension, and the defs a view answers — every method of a
 // helper file's modules, and each def a `helper_method` declaration names in its own class or module.
-inline RubyTopSelf buildRubyTopSelf( const IngestResult& ing, const RubySelfReach& reach )
+// RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
+inline void buildRubyTopSelf( const IngestResult& ing, const RubySelfReach& reach, RubyTopSelf::Tables& tables )
 {
-    RubyTopSelf top{ .ing = ing, .reach = reach };
+    RubyTopSelf top{ .ing = ing, .reach = reach, .tbl = tables };
     top.byFile.reserve( ing.files.size() );
     for( const std::string& path : ing.files )
     {
@@ -5613,7 +5624,7 @@ inline RubyTopSelf buildRubyTopSelf( const IngestResult& ing, const RubySelfReac
             top.viewMethods.insert( s.id );
         }
     }
-    return top;
+    // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
 // RUBY TYPED RECEIVERS (test/rubytypedrecvcheck.sh; parser version 132 types them — model.h rubyTypedRecvOf).
@@ -11507,7 +11518,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     RubyClassObjects::Tables       rubyClassTables;   // a receiver that is a class
     buildRubyClassObjects( ing, rubyTypes, rubyBases, rubyClassTables );
     const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
-    const RubyTopSelf              rubyTop   = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
+    RubyTopSelf::Tables            rubyTopTables;   // a task file's or a template's self outside any class
+    buildRubyTopSelf( ing, rubyReach, rubyTopTables );
+    const RubyTopSelf              rubyTop{ .ing = ing, .reach = rubyReach, .tbl = rubyTopTables };
     const std::vector<std::string> specializationsWithBases = sortedSpecializationNames( chaUp );   // resolve.h: what a C++ specialization inherits
     ClassIdentity      classIds = buildClassIdentity( ing, chaUp );   // Rule 2's class identity: nesting, owners, real inheritance (resolve.h)
     // FE-B (receiverevidence.h): the receiver-evidence tables, the per-edge hedge sets and the reused per-call buffers.
@@ -11899,30 +11912,82 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     const Narrower::BaseWalkGuard baseWalkGuard{ classIds, g.implementors, g.implementorBound, chaUp, Narrower::baseClauseQualifiers( ing ) };
     narrower.baseGuard = &baseWalkGuard;
     g.rubyMainMixins = rubyMainObjectMixins( ing, rubyBases );
-    // ── THE RESOLVE WORKER (resolveworker.h) ────────────────────────────────────────────────────────
-    // Every piece of state the resolve loop writes, and every rule it runs, live in ONE named unit from
-    // here on. ResolveRefs is its input list: 63 of buildGraph's locals, named instead of captured. The
-    // worker owns the rest — the 13 objects that used to sit loose here (javaNarrower, elixirResolver,
-    // chaCones, argTypePick, importClass, aliasWalk, stdWritten, ifaceTier …), the per-reference scratch
-    // buffers, and the cross-reference memos. It outlives the loop: step 3z below releases its tables.
-    ResolveWorker worker( ResolveRefs {
-        .ing = ing, .g = g, .acc = acc, .scip = scip, .census = census, .N = N,
-        .byName = byName, .canonByName = canonByName, .canonFamilyByName = canonFamilyByName, .classNames = classNames,
-        .memberFields = memberFields, .varType = varType, .paramsMinOf = paramsMinOf, .symFileId = symFileId,
-        .fileDir = fileDir, .symLang = symLang, .symKind = symKind, .reachOutside = reachOutside,
-        .multiRoot = multiRoot, .fileIncludes = fileIncludes, .rule3Includes = rule3Includes, .cppQualScopes = cppQualScopes,
-        .freeDeclReach = freeDeclReach, .rule3AltBody = rule3AltBody, .rule3AltAny = rule3AltAny,
-        .anyCppDefinition = anyCppDefinition, .arrowOperators = arrowOperators, .typeAliasTargets = typeAliasTargets,
-        .stdQualifiedDecls = stdQualifiedDecls, .stdNamespaceDecls = stdNamespaceDecls, .stdElemFields = stdElemFields,
-        .narrower = narrower, .scopedRecvDecls = scopedRecvDecls, .recvEv = recvEv, .fieldNarrow = fieldNarrow,
-        .classIds = classIds, .chaUp = chaUp, .chaDown = chaDown, .chaUpDeclared = chaUpDeclared,
-        .specializationsWithBases = specializationsWithBases, .usingReexports = usingReexports,
-        .implementorsOpen = implementorsOpen, .callResultAt = callResultAt, .returnTypesAt = returnTypesAt,
-        .externalVeto = externalVeto, .extVeto = extVeto, .builtinGate = builtinGate, .falseEdges = falseEdges,
-        .jsImports = jsImports, .pyImportPins = pyImportPins, .pyScopes = pyScopes, .fnBinds = fnBinds,
-        .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias,
-        .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
-        .rubyUp = rubyUp, .rubyReach = rubyReach, .rubyTypes = rubyTypes, .rubyClasses = rubyClasses, .rubyTop = rubyTop } );
+    // ── THE RESOLVE WORKERS (resolveworker.h) ───────────────────────────────────────────────────────
+    // Every piece of state the resolve loop writes, and every rule it runs, live in ONE named unit —
+    // ResolveRefs is its input list: 65 of buildGraph's locals, named instead of captured; the worker owns
+    // the rest (javaNarrower, elixirResolver, chaCones, argTypePick, importClass, aliasWalk, stdWritten,
+    // ifaceTier …), the per-reference scratch buffers, and the cross-reference memos.
+    //
+    // N of them now, one per range of ing.references (resolveRanges). Each worker builds its OWN set of the
+    // objects whose scratch cannot be shared, over the tables every worker reads — the split commit before
+    // this one is what makes those shells cheap. Nothing in here is reachable from another worker: the only
+    // shared things it writes are a varType value whose key names a symbol of its own file, a localType fact
+    // of the same, and its own ResolveOut. mergeResolveOut folds the outputs in worker-index order, which is
+    // reference order, so the answer is the serial answer for ANY worker count.
+    const MdLinkPins mdLinks = bindMarkdownLinks( ing );   // a pure function of ing: built once, shared
+    const bool anyMarkdownLink = std::ranges::any_of( ing.references, []( const Reference& r )
+                                                      { return langFacts( r.lang ).linkSections && !r.isDocLink; } );
+    const std::vector<std::size_t> refRanges = resolveRanges( ing, resolvePoolWorkers( ing ) );
+    const std::size_t              workerCount = refRanges.size() - 1;
+    if( memstats::enabled() )
+    {
+        // the split, stated: how many ranges, over how many references, and the widest and narrowest of them — the
+        // spread is the pool's load balance, which is a throughput question and never a correctness one (the ranges
+        // are cut on file boundaries, so an unequal cut is the only thing an equal-reference target can give).
+        std::size_t widest = 0, narrowest = ing.references.size();
+        for( std::size_t w = 0; w < workerCount; ++w )
+        {
+            const std::size_t span = refRanges[ w + 1 ] - refRanges[ w ];
+            widest    = std::max( widest, span );
+            narrowest = std::min( narrowest, span );
+        }
+        rw::emitTo( stderr, "[mem] resolve_workers n={} refs={} widest={} narrowest={}\n", workerCount, ing.references.size(), widest, narrowest );
+    }
+    std::vector<ResolveOut>        outs( workerCount );
+    for( ResolveOut& o : outs )
+    {
+        o.sizeCounters( N );
+    }
+    const auto runResolveRange = [ & ]( std::size_t w ) noexcept
+    {
+        // One worker's own objects, on its own stack: built here rather than hoisted, because the Narrowers must
+        // already hold this worker's varType overlay, and because everything dies at the range's end — which is
+        // what step 3z used to have to do by hand.
+        HashMap<std::string, FlatRecvType> wVarTypeAdds;
+        const ExternalVeto       wExternalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
+        const Narrower           wNarrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes, &wVarTypeAdds );
+        wNarrower.baseGuard = &baseWalkGuard;   // the same guard: it is read-only from here on
+        ReceiverEvidence         wRecvEv( ing, chaUp, classNames, recvTables );
+        const BuiltinMethodGate  wBuiltinGate{ ing, wExternalVeto, extVeto, includeAdj, jsImports, builtinGateTables };
+        const FalseEdgeRules     wFalseEdges{ ing, classNames, wExternalVeto, extVeto, includeAdj, falseEdgeTables };
+        const RubySelfReach      wRubyReach{ .chaUp = rubyUp, .chaDown = rubyCha.merged ? rubyCha.down : chaDown, .tbl = rubyReachTables };
+        const RubyTypedReceivers wRubyTypes{ .reach = wRubyReach, .up = rubyUp, .narrower = wNarrower, .tbl = rubyTypesTables };
+        const RubyClassObjects   wRubyClasses{ .typed = wRubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
+        const RubyTopSelf        wRubyTop{ .ing = ing, .reach = wRubyReach, .tbl = rubyTopTables };
+        const ReachOutside       wReachOutside( reachOutsideTables, reachMarkCount );
+        FreeDeclReach            wFreeDeclReach{ .tbl = freeDeclTables };
+        ResolveWorker worker( ResolveRefs {
+            .ing = ing, .g = g, .out = outs[ w ], .scip = scip, .census = census, .N = N,
+            .byName = byName, .canonByName = canonByName, .canonFamilyByName = canonFamilyByName, .classNames = classNames,
+            .memberFields = memberFields, .varType = varType, .paramsMinOf = paramsMinOf, .symFileId = symFileId,
+            .fileDir = fileDir, .symLang = symLang, .symKind = symKind, .reachOutside = wReachOutside,
+            .multiRoot = multiRoot, .fileIncludes = fileIncludes, .rule3Includes = rule3Includes, .cppQualScopes = cppQualScopes,
+            .freeDeclReach = wFreeDeclReach, .rule3AltBody = rule3AltBody, .rule3AltAny = rule3AltAny,
+            .anyCppDefinition = anyCppDefinition, .arrowOperators = arrowOperators, .typeAliasTargets = typeAliasTargets,
+            .stdQualifiedDecls = stdQualifiedDecls, .stdNamespaceDecls = stdNamespaceDecls, .stdElemFields = stdElemFields,
+            .narrower = wNarrower, .scopedRecvDecls = scopedRecvDecls, .varTypeAdds = wVarTypeAdds, .recvEv = wRecvEv, .fieldNarrow = fieldNarrow,
+            .classIds = classIds, .chaUp = chaUp, .chaDown = chaDown, .chaUpDeclared = chaUpDeclared,
+            .specializationsWithBases = specializationsWithBases, .usingReexports = usingReexports,
+            .implementorsOpen = implementorsOpen, .callResultAt = callResultAt, .returnTypesAt = returnTypesAt,
+            .externalVeto = wExternalVeto, .extVeto = extVeto, .builtinGate = wBuiltinGate, .falseEdges = wFalseEdges,
+            .jsImports = jsImports, .pyImportPins = pyImportPins, .pyScopes = pyScopes, .fnBinds = fnBinds,
+            .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias,
+            .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
+            .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
+            .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop } );
+        worker.resolveRange( refRanges[ w ], refRanges[ w + 1 ] );
+        worker.collectStats();
+    };
 
     // M0 MEM-STATS: the side-table plateau (the headline peak's base), and how full the tables sized at declaration are —
     // size / bucket count, where a bucket is 8 zero-filled bytes the reserve touched whether or not an entry ever lands in it
@@ -11934,7 +11999,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                     fieldNarrow.localShadowSpans.size(), fieldNarrow.localShadowSpans.bucket_count(), jsImports.targets.size(),
                     jsImports.targets.bucket_count(), jsImports.shadows.size(), jsImports.shadows.bucket_count(), acc.bucket_count() );
     }
-    worker.resolveAll();
+    runResolvePool( workerCount, runResolveRange );
+    bool anyImplSite = false;
+    mergeResolveOut( g, acc, outs, N, census, anyImplSite );
+    reportResolveStats( outs );
 
     memstats::mark( "graph-resolved" );   // M0: the resolve loop done, every side table still alive (card G1c)
     if( memstats::enabled() )
@@ -11958,21 +12026,15 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         releaseStorage( canonFamilyByName );
         releaseStorage( classNames );
         releaseStorage( memberFields );
-        releaseStorage( worker.javaTypeMembers );
         releaseStorage( chaUp );
         releaseStorage( chaDown );
         releaseStorage( chaUpDeclared );
-        releaseStorage( worker.chaCones );
         releaseStorage( fileIncludes );
         releaseStorage( rule3Closure );
         releaseStorage( cppQualScopes );
         releaseStorage( qualifierVerdicts );
         releaseStorage( falseEdgeTables );
         releaseStorage( builtinGateTables );
-        releaseStorage( worker.langCandMemo );
-        releaseStorage( worker.declinedListsByHash );
-        releaseStorage( worker.rule3Memo );
-        releaseStorage( worker.rule3MemoMember );
         releaseStorage( symFileId );
     }
     {
@@ -12036,7 +12098,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         rw::emitTo( stderr, "[mem] edge marks edges={} split={} binding={} import={} final-segment={} impl-only={} proven={} link={} anchor-miss={} name-only={}\n",
                     edges.size(), perBit[ 0 ], perBit[ 1 ], perBit[ 2 ], perBit[ 3 ], perBit[ 4 ], perBit[ 5 ], perBit[ 6 ], perBit[ 7 ], nameOnlyRows );
     }
-    if( scip || ( anyMarks & kEdgeMarksProv ) != 0 || worker.anyImplSite )
+    if( scip || ( anyMarks & kEdgeMarksProv ) != 0 || anyImplSite )
     {
         g.outProv.assign( edges.size(), 0u );
     }

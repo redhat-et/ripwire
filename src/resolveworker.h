@@ -42,6 +42,93 @@ inline bool sameWorkspaceRoot( const IngestResult& ing, bool multiRoot, NodeId c
 }
 
 
+// ResolveOut — everything the resolve loop APPENDS TO or COUNTS, one per worker. The loop used to write these
+// straight into the Graph; a parallel loop cannot, so each worker fills its own and `mergeResolveOut` folds the
+// set into the Graph afterwards.
+//
+// WHAT MAKES THE MERGED ORDER FIXED BY CONSTRUCTION, independently of which worker finished when:
+//   * every worker resolves ONE ascending range of ing.references (resolveRanges below cuts the ranges on FILE
+//     boundaries), so worker w's rows are in reference order and worker w's last reference precedes worker w+1's
+//     first. Concatenating the buffers in WORKER-INDEX order is therefore the serial loop's row order, exactly —
+//     not "the order that happened to come out", and not a sort that has to break ties;
+//   * the counters are integers, so their sum does not depend on the order they are added in;
+//   * `declinedCand` carries each decline's candidate list VERBATIM instead of an interned list number, and
+//     mergeResolveOut interns the lists itself, in reference order, into the one Graph pool. The numbering is
+//     the serial loop's numbering, so declinedListCallCount and the uint32-offset ceiling behave identically;
+//   * the edge accumulator is NOT in here. Its key is ( r.fromSymbol, target ) and `fromSymbol` is a symbol of
+//     the reference's own FILE, so no two workers ever touch one key: each worker's `acc` entries are moved into
+//     the shared table at the merge and no float is ever summed across a worker boundary (float addition is not
+//     associative, and a reduction that leaned on it would be exactly the thread-timing dependence CLAUDE.md's
+//     non-negotiable 2 forbids — byte-identity on five corpora would be evidence about schedules, not a property).
+// The RIPWIRE_STATS `[mem]` counters a worker's own objects carry, copied out of them when its range ends so the
+// report does not need the worker alive. Every field is a COUNT, so the report's totals are plain sums.
+struct ResolveStats
+{
+    std::size_t elementCalls = 0, elementPushes = 0, elements = 0, depthCut = 0, arrowCalls = 0, arrowVisits = 0;
+    std::size_t gwCalls = 0, gwWalks = 0, gwCones = 0, gwMeant = 0, gwAnswered = 0, meantAsks = 0;
+    std::size_t ownedAsks = 0, plausibleReads = 0, baseEdgePairs = 0, chainAsks = 0, chainPasses = 0;
+    std::size_t coneAsks = 0, coneBuilds = 0, methodAsks = 0, methodWalks = 0, methodKept = 0;
+    std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
+    std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
+    std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
+
+    void add( const ResolveStats& o ) noexcept
+    {
+        elementCalls += o.elementCalls; elementPushes += o.elementPushes; elements += o.elements; depthCut += o.depthCut;
+        arrowCalls += o.arrowCalls;     arrowVisits += o.arrowVisits;
+        gwCalls += o.gwCalls;           gwWalks += o.gwWalks;       gwCones += o.gwCones;   gwMeant += o.gwMeant;
+        gwAnswered += o.gwAnswered;     meantAsks += o.meantAsks;
+        ownedAsks += o.ownedAsks;       plausibleReads += o.plausibleReads;                 baseEdgePairs += o.baseEdgePairs;
+        chainAsks += o.chainAsks;       chainPasses += o.chainPasses;
+        coneAsks += o.coneAsks;         coneBuilds += o.coneBuilds; methodAsks += o.methodAsks;
+        methodWalks += o.methodWalks;   methodKept += o.methodKept;
+        globAsks += o.globAsks;         globAnswers += o.globAnswers;   globReads += o.globReads;   globVerdicts += o.globVerdicts;
+        canonAsks += o.canonAsks;       canonKeyed += o.canonKeyed; inheritedAsks += o.inheritedAsks; inheritedWalks += o.inheritedWalks;
+        clauseAsks += o.clauseAsks;     clauseReads += o.clauseReads;   levelsQueued += o.levelsQueued;
+        reachAsks += o.reachAsks;       reachKept += o.reachKept;
+    }
+};
+
+struct ResolveOut
+{
+    // ── per-symbol counters, sized N; integer, so the sum is order-independent ──────────────────────────────
+    std::vector<std::uint32_t> unresolvedOut, declinedOut, ambOut, locPinOut;
+    CallDispositionCounts      callDispositions {};
+    CallDispositionCounts      subscriptDispositions {};   // a proven subscript's tally: outside the census's call population
+    std::size_t                externalCalls = 0, inertDeclinedCalls = 0, gateDeclinedCalls = 0, stdMemberDeclinedCalls = 0;
+    // ── rows in reference order ─────────────────────────────────────────────────────────────────────────────
+    std::vector<NodeId>                          inertDeclinedCaller;
+    std::vector<std::pair<NodeId, std::uint32_t>> unresolvedSites;     // re-sorted after the merge, as before
+    std::vector<std::pair<NodeId, std::uint32_t>> stdMemberDeclines;   // the same
+    std::vector<std::uint32_t>                   keptForwards;         // ascending: the loop walks the references in order
+    std::vector<ProvenSite>                      provenSites;
+    // ── the tier-3 / gate declines: one record each, its candidates in `declinedCand` ───────────────────────
+    struct Decline
+    {
+        std::uint32_t    candFirst = 0, candLast = 0;   // [first, last) in declinedCand
+        NodeId           caller    = kNoNode;
+        std::uint32_t    ref       = 0;                 // the site's index in ing.references
+        DeclinedSiteKind kind      = DeclinedSiteKind::Ladder;
+    };
+    std::vector<NodeId>                               declinedCand;
+    std::vector<Decline>                              declines;
+    std::vector<std::pair<std::uint32_t, std::string>> declinedBound;   // ( index into `declines`, the generic bound's text )
+    // ── the gate's "a definition a declined call could have meant": a bitmap OR-ed at the merge ─────────────
+    std::vector<std::uint8_t> gateDeclinedTarget;
+    PinCensus                 census;   // S6-C rows, appended with their name-pool and target-CSR offsets rebased
+    bool                      anyImplSite = false;   // lane L6: some site committed an edge by one-implementor dispatch
+    HashMap<std::uint64_t, EdgeAcc> acc;             // this range's edges; keys are disjoint across workers (see above)
+    ResolveStats              stats;                 // RIPWIRE_STATS, copied off the worker's objects when its range ends
+
+    void sizeCounters( std::size_t n )
+    {
+        unresolvedOut.assign( n, 0 );
+        declinedOut.assign( n, 0 );
+        ambOut.assign( n, 0 );
+        locPinOut.assign( n, 0 );
+    }
+};
+
 // ResolveRefs — the resolve loop's INPUTS, named. Every member is a buildGraph local that the loop, or
 // one of the rules below, reads. Before this struct they were implicit `[&]` captures spread over 33
 // lambdas, and nothing anywhere said which of buildGraph's ~160 locals the loop could reach.
@@ -51,10 +138,10 @@ inline bool sameWorkspaceRoot( const IngestResult& ing, bool multiRoot, NodeId c
 // own use, not buildGraph's declaration: the FOUR non-const members below are the only ones it writes.
 struct ResolveRefs
 {
-    // ── the model, the answer under construction, and the edge accumulator ───────────────────────────
+    // ── the model, the answer under construction, and this worker's output buffers ───────────────────
     const IngestResult&              ing;
-    Graph&                           g;          // written: counters, census rows, decline records, CSR inputs
-    HashMap<std::uint64_t, EdgeAcc>& acc;        // written: one entry per (from, to), flattened after the loop
+    const Graph&                     g;          // READ ONLY from here on: the implementors map and localityKeyAt
+    ResolveOut&                      out;        // every append and every count the loop makes (mergeResolveOut folds them in)
     const ScipOverlay*               scip;
     bool                             census;
     std::size_t                      N;
@@ -91,6 +178,10 @@ struct ResolveRefs
     // ── the receiver rules' tables ──────────────────────────────────────────────────────────────────
     const Narrower&          narrower;
     ScopedRecvDecls&         scopedRecvDecls;   // written: (L) call-result typing fills an `auto` declaration's type
+    // (L) call-result typing's own overlay on the shared flat varType table — written here, read through
+    // Narrower::flatRecvTypeOf. It belongs to the CALLER because this worker's Narrowers are built before the worker
+    // is and already hold its address (see buildGraph's per-worker block).
+    HashMap<std::string, FlatRecvType>& varTypeAdds;
     ReceiverEvidence&        recvEv;            // written: the typed-receiver facts the loop's own decisions feed back
     const FieldNarrowTables& fieldNarrow;
     const ClassIdentity&     classIds;
@@ -119,6 +210,10 @@ struct ResolveRefs
     const HashMap<std::string, rw::SmallVec<NodeId, 2>>& externCAlias;
     const HashMap<std::string, char>&                    ctypesHandle;
     bool                                                 ffiActive;
+
+    // ── markdown cross-file links: a pure function of `ing`, so built ONCE and shared by every worker ──
+    const MdLinkPins&         mdLinks;           // empty unless the tree holds a cross-file markdown link
+    bool                      anyMarkdownLink;   // does any reference of a link-section language want them
 
     // ── Ruby's own lookup (resolve.h RubyBaseScope and friends) ─────────────────────────────────────
     const ChaUpNames&         rubyUp;
@@ -158,14 +253,13 @@ struct ResolveWorker : ResolveRefs
 {
     explicit ResolveWorker( const ResolveRefs& refs )
         : ResolveRefs( refs ),
-          javaNarrower( javaTypeMembers, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports ),
+          javaNarrower( javaTypeMembers, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, nullptr, &varTypeAdds ),
           elixirResolver( ing ),
           chaCones( chaUp, chaDown ),
           argTypePick( ing, scopedRecvDecls ),
           stdWritten( ing, narrower, fieldNarrow.localNameSet, stdQualifiedDecls, recvEv, fieldTypeInFn, addNamedFn, ownerIsClassFn, anyCppDefinition ),
           ifaceTier( ing, recvEv, g.implementors, g.implementorBound, implementorsOpen )
     {
-        declinedListsByHash.reserve( 4096 );
         // LADDER-HOIST: sized and filled here, where recvEv.ownerClass and classNames are final
         ownerClassBit.assign( recvEv.ownerClass.size(), 0 );
         for( std::size_t s = 0; s < ownerClassBit.size(); ++s )
@@ -208,16 +302,15 @@ struct ResolveWorker : ResolveRefs
     std::vector<NodeId>     gateRefused;   // reused: a gated call's targets refused for want of evidence (the list a decline records)
     auto vetoExternal( const Reference& ref ) -> CallDisposition
     {
-        ++g.externalCalls;
+        ++out.externalCalls;
         if( census )
         {
-            g.pinCensus.addRow( ref.fromSymbol, ref.calleeName, PinMech::External, 0, 0, 0, ref.line );   // no target: a refusal
+            out.census.addRow( ref.fromSymbol, ref.calleeName, PinMech::External, 0, 0, 0, ref.line );   // no target: a refusal
         }
         return CallDisposition::External;   // the site's disposition, named by the one function that counts external=
     }
     std::vector<NodeId>      cand, tier;
     std::vector<NodeId>      modAttrNamesakes;   // PY-MOD-CALL-SITES: an unproven module attribute's candidates, reused
-    HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 1>> declinedListsByHash;   // tier-3 declines: list hash → list numbers (internDeclinedList)
     // Every decline site goes through here: the caller's count (declinedOut, the header's declined=), the candidate list
     // (internDeclinedList, the callers answers' declined_calls=) and ONE site record (Graph::declinedSite*) — so the rows a
     // callers or callees answer prints are exactly the calls its declined_calls= counts.
@@ -227,17 +320,16 @@ struct ResolveWorker : ResolveRefs
     auto recordDecline( const Reference& r, std::span<const NodeId> declinedCand, DeclinedSiteKind kind )
     {
         EXPECTS( siteIndex < ing.references.size(), "the resolve loop's own reference" );
-        EXPECTS( r.fromSymbol < g.declinedOut.size(), "a declined call has a caller" );
-        ++g.declinedOut[ r.fromSymbol ];
-        g.declinedSiteList.push_back( internDeclinedList( g, declinedListsByHash, declinedCand ) );
-        g.declinedSiteCaller.push_back( r.fromSymbol );
-        g.declinedSiteRef.push_back( std::uint32_t( siteIndex ) );
-        g.declinedSiteKind.push_back( kind );
+        EXPECTS( r.fromSymbol < out.declinedOut.size(), "a declined call has a caller" );
+        ++out.declinedOut[ r.fromSymbol ];
+        // the candidate LIST verbatim, not an interned number: mergeResolveOut interns in reference order, so the
+        // Graph's list numbering is the serial loop's whatever the worker count (see ResolveOut).
+        const auto first = std::uint32_t( out.declinedCand.size() );
+        out.declinedCand.insert( out.declinedCand.end(), declinedCand.begin(), declinedCand.end() );
+        out.declines.push_back( { first, std::uint32_t( out.declinedCand.size() ), r.fromSymbol, std::uint32_t( siteIndex ), kind } );
     }
     std::vector<NodeId>      bindingTier;   // A4-R5 reused FFI-alias fallback candidate buffer
     std::string              bindKey;       // A4-R5 reused "<fileId>#var" key buffer for the ctypes-handle gate
-    bool                     anyImplSite = false;   // lane L6: some site committed an edge by one-implementor dispatch — outProv is
-                                                    // allocated then even when a site of another kind later took every such edge
     std::vector<NodeId>      rule3Out;   // reused Rule-3 output buffer (candidates from the single included file)
     Rule3FileMemo            rule3Memo;  // Rule 3's answer per (caller file, byName entry): one walk per name per file, not per call
     Rule3FileMemo            rule3MemoMember;   // the same for a member call, which reads the includer-directory closure (EXTQUAL-FIX1)
@@ -278,14 +370,23 @@ struct ResolveWorker : ResolveRefs
             }
             return;
         }
+        // RESOLVE-WORKERS: the flat table is shared, so an INSERT goes to this worker's own overlay (Narrower reads
+        // base-then-overlay through flatRecvTypeOf, and a key lives in exactly one of them). An UPDATE of a key the
+        // base already holds stays in the base: it is an in-place write to one value, and `crKey` names a symbol of
+        // this worker's own file, so no other worker reads or writes that slot.
         const auto vit = varType.find( crKey );
-        if( vit == varType.end() )
+        if( vit != varType.end() )
         {
-            varType.try_emplace( crKey, FlatRecvType{ rt.typeName, false, arrowOnly } );
+            if( vit->second.type == cr.typeName && !classNames.contains( cr.typeName ) )
+            {
+                vit->second = FlatRecvType{ rt.typeName, false, arrowOnly };
+            }
+            return;
         }
-        else if( vit->second.type == cr.typeName && !classNames.contains( cr.typeName ) )
+        const auto [ oit, fresh ] = varTypeAdds.try_emplace( crKey, FlatRecvType{ rt.typeName, false, arrowOnly } );
+        if( !fresh && oit->second.type == cr.typeName && !classNames.contains( cr.typeName ) )
         {
-            vit->second = FlatRecvType{ rt.typeName, false, arrowOnly };
+            oit->second = FlatRecvType{ rt.typeName, false, arrowOnly };
         }
     }
     // is the call at `site` one of two nested same-named calls sharing its start byte (`h.get().get()`, review B1)? Then its
@@ -972,26 +1073,17 @@ struct ResolveWorker : ResolveRefs
     HashMap<NodeId, bool> preludeBindMemo;   // can a bare call name this namesake of a prelude name (preludeSite)
 
     // -- THE RESOLVE LOOP --------------------------------------------------------------------------------
-    // Every reference in ing.references, in index order, through the rules above. Carved verbatim out of
-    // buildGraph; the body is re-indented by four and otherwise unchanged.
-    void resolveAll()
+    // The references [first, last) of ing.references, in index order, through the rules above. Carved verbatim out
+    // of buildGraph; the body is unchanged but for the range the `for` walks. One worker over [0, references) is
+    // the serial loop; N workers over the ranges resolveRanges() cuts is the same work, and the same ORDER, split.
+    void resolveRange( std::size_t first, std::size_t last )
     {
         PROFILE_SCOPE_DESCRIBE( "buildGraph/3: resolve loop (per reference)" );
         const CanonicalScopes canonScopes { canonByName, canonFamilyByName, specializationsWithBases, narrower, chaUp, ing.symbols };
         const CallScopeLookup callScopes { recvEv.types, ing.symbols, canonScopes, classIds, falseEdges, byName, {} };   // QUAL-NS-CALL-BIND
-        const MdLinkPins                mdLinks    = bindMarkdownLinks( ing );   // empty unless the tree holds a cross-file markdown link
         const std::vector<NodeId>&     mdLinkPin  = mdLinks.pin;
         const std::vector<char>&       mdSlugMiss = mdLinks.slugMiss;
-        bool anyMarkdownLink = false;
-        for( const Reference& r : ing.references )
-        {
-            if( langFacts( r.lang ).linkSections && !r.isDocLink )
-            {
-                anyMarkdownLink = true;
-                break;
-            }
-        }
-        for( siteIndex = 0; siteIndex < ing.references.size(); ++siteIndex )
+        for( siteIndex = first; siteIndex < last; ++siteIndex )
         {
             const Reference& site = ing.references[ siteIndex ];
             // An element access is a call only where its receiver's class is proven (subscriptOperatorProven above); the
@@ -1020,7 +1112,7 @@ struct ResolveWorker : ResolveRefs
             // From here on every exit names its disposition and the tally counts it when the iteration ends,
             // whichever `continue` ends it. An exit that names nothing is counted Unaccounted (DispositionTally).
             CallDisposition        disposition = CallDisposition::Unaccounted;
-            const DispositionTally tally{ disposition, subscript ? subscriptDispositions : g.callDispositions, g.unresolvedSites, r.fromSymbol, siteIndex };
+            const DispositionTally tally{ disposition, subscript ? out.subscriptDispositions : out.callDispositions, out.unresolvedSites, r.fromSymbol, siteIndex };
             if( r.fromSymbol == kNoNode )
             {
                 disposition = CallDisposition::FileScope;   // no caller node for an edge; the use-site index still lists the site
@@ -1030,9 +1122,9 @@ struct ResolveWorker : ResolveRefs
             {
                 // The syntax is a call candidate, but quoted AST cannot execute it. Count the declined
                 // site on its caller; do not intern target candidates, since it could reach none of them.
-                ++g.declinedOut[ r.fromSymbol ];
-                ++g.inertDeclinedCalls;
-                g.inertDeclinedCaller.push_back( r.fromSymbol );   // no declinedSite* record: no candidate list, no decline site
+                ++out.declinedOut[ r.fromSymbol ];
+                ++out.inertDeclinedCalls;
+                out.inertDeclinedCaller.push_back( r.fromSymbol );   // no declinedSite* record: no candidate list, no decline site
                 disposition = CallDisposition::Declined;
                 continue;
             }
@@ -1159,7 +1251,7 @@ struct ResolveWorker : ResolveRefs
                 // (L) fix round 2 / 3 (D3, D6): `import ext.Util; … Util::open` (or `import ext.*;` alone) names the outside Util
                 if( javaProvenType.empty() || recvEv.types.jvmHides( r.fileId, r.startByte, r.recvVar.substr( 0, std::min( r.recvVar.str().find( '.' ), r.recvVar.size() ) ) ) )
                 {
-                    disposition = javaCandidateRefused( g, r, it != byName.end() );
+                    disposition = javaCandidateRefused( out.unresolvedOut, r, it != byName.end() );
                     continue;
                 }
             }
@@ -1243,7 +1335,7 @@ struct ResolveWorker : ResolveRefs
                     }
                     if( anySameRootDef )
                     {
-                        ++g.unresolvedOut[ r.fromSymbol ];
+                        ++out.unresolvedOut[ r.fromSymbol ];
                         disposition = CallDisposition::Unresolved;
                     }
                     else
@@ -1371,7 +1463,7 @@ struct ResolveWorker : ResolveRefs
             // (unresolved=), like a shadowed import below (jsCallThroughWrittenBinding).
             if( !scipPinned && !jsImports.rebinds.empty() && langFacts( r.lang ).writtenBindingUndecided && jsCallThroughWrittenBinding( jsImports, r ) )
             {
-                ++g.unresolvedOut[ r.fromSymbol ];
+                ++out.unresolvedOut[ r.fromSymbol ];
                 disposition = CallDisposition::Unresolved;
                 continue;
             }
@@ -1419,7 +1511,7 @@ struct ResolveWorker : ResolveRefs
                     if( shadowed || bound.outcome == JsImportOutcome::Refused
                         || ( bound.outcome == JsImportOutcome::Unlisted && bound.renamed ) )
                     {
-                        ++g.unresolvedOut[ r.fromSymbol ];
+                        ++out.unresolvedOut[ r.fromSymbol ];
                         disposition = CallDisposition::Unresolved;
                         continue;
                     }
@@ -1456,7 +1548,7 @@ struct ResolveWorker : ResolveRefs
                     }
                     if( cand.empty() )
                     {
-                        ++g.unresolvedOut[r.fromSymbol];   // a KNOWN-indirect call the tool refuses to guess at
+                        ++out.unresolvedOut[r.fromSymbol];   // a KNOWN-indirect call the tool refuses to guess at
                         disposition = CallDisposition::Unresolved;
                         continue;
                     }
@@ -1478,7 +1570,7 @@ struct ResolveWorker : ResolveRefs
                 narrowed = narrowTo( javaNarrower.methodOnTypeOrBases( javaProvenType, r, chaUp ), r, cand );
                 if( !narrowed )
                 {
-                    disposition = javaCandidateRefused( g, r, it != byName.end() );
+                    disposition = javaCandidateRefused( out.unresolvedOut, r, it != byName.end() );
                     continue;
                 }
             }
@@ -1703,7 +1795,7 @@ struct ResolveWorker : ResolveRefs
                     recordDecline( r, std::span<const NodeId>( ifaceCand.data(), ifaceCand.size() ), DeclinedSiteKind::Iface );
                     if( !bound.empty() )
                     {
-                        g.declinedSiteBound.emplace_back( std::uint32_t( g.declinedSiteRef.size() - 1 ), std::string( bound ) );
+                        out.declinedBound.emplace_back( std::uint32_t( out.declines.size() - 1 ), std::string( bound ) );
                     }
                     disposition = CallDisposition::Declined;
                     continue;
@@ -1812,7 +1904,7 @@ struct ResolveWorker : ResolveRefs
                 switch( recvEv.types.rustBareNarrow( r, falseEdges.decide( r, *baseIds, feKept ), *baseIds, feKept, [ & ] { return falseEdges.isLocalOfCaller( r ); } ) )   // + a Rust bare call's `use`
                 {
                     case FalseEdgeRules::Verdict::External: disposition = vetoExternal( r ); continue;
-                    case FalseEdgeRules::Verdict::Local:    ++g.unresolvedOut[ r.fromSymbol ]; disposition = CallDisposition::Unresolved; continue;
+                    case FalseEdgeRules::Verdict::Local:    ++out.unresolvedOut[ r.fromSymbol ]; disposition = CallDisposition::Unresolved; continue;
                     case FalseEdgeRules::Verdict::Narrow:
                         ASSUME( !feKept.empty(), "Narrow is returned only while a candidate of the call's language survives" );
                         baseIds = &feKept;
@@ -2177,7 +2269,7 @@ struct ResolveWorker : ResolveRefs
                 // answer's <unres> line names it. `HashSet::new()` through `use std::…`, `env_logger::try_init()` stay unrecorded.
                 if( !recvEv.types.rustPathProvablyOutside( r.fileId, r.startByte, std::string( rustWrittenQualifierOf( r ) ) + "::" + r.calleeName ) )
                 {
-                    g.unresolvedSites.emplace_back( r.fromSymbol, std::uint32_t( siteIndex ) );
+                    out.unresolvedSites.emplace_back( r.fromSymbol, std::uint32_t( siteIndex ) );
                 }
                 continue;
             }
@@ -2362,7 +2454,7 @@ struct ResolveWorker : ResolveRefs
                             }
                             if( anySameRootDef )
                             {
-                                ++g.unresolvedOut[r.fromSymbol];
+                                ++out.unresolvedOut[r.fromSymbol];
                                 disposition = CallDisposition::Unresolved;
                             }
                             else
@@ -2414,7 +2506,7 @@ struct ResolveWorker : ResolveRefs
                             recordDecline( r, stdWritten.declineList( cand ), DeclinedSiteKind::Ladder );
                             if( stdIndex != StdMemberGate::kNotStd && !stdReceiverKeeps( stdRecv, r.fromSymbol, cand ) )
                             {
-                                g.stdMemberDeclines.emplace_back( r.fromSymbol, stdIndex );   // the <stdm> line names it too
+                                out.stdMemberDeclines.emplace_back( r.fromSymbol, stdIndex );   // the <stdm> line names it too
                             }
                             disposition = CallDisposition::Declined;
                             continue;
@@ -2730,12 +2822,12 @@ struct ResolveWorker : ResolveRefs
                         continue;
                     }
                     std::sort( gateRefused.begin(), gateRefused.end() );   // one sequence per set, as internDeclinedList keys it
-                    ++g.gateDeclinedCalls;
+                    ++out.gateDeclinedCalls;
                     recordDecline( r, gateRefused, DeclinedSiteKind::Builtin );
-                    g.gateDeclinedTarget.resize( N, 0 );   // no-op after the first decline
+                    out.gateDeclinedTarget.resize( N, 0 );   // no-op after the first decline
                     for( const NodeId c : gateRefused )
                     {
-                        g.gateDeclinedTarget[ c ] = 1;
+                        out.gateDeclinedTarget[ c ] = 1;
                     }
                     disposition = CallDisposition::Declined;
                     continue;
@@ -2770,14 +2862,14 @@ struct ResolveWorker : ResolveRefs
                 if( !gateRefused.empty() && byName >= StdMemberGate::kMinInTreeCandidates )
                 {
                     std::sort( gateRefused.begin(), gateRefused.end() );   // one sequence per set, as internDeclinedList keys it
-                    ++g.stdMemberDeclinedCalls;
+                    ++out.stdMemberDeclinedCalls;
                     recordDecline( r, gateRefused, DeclinedSiteKind::Std );
-                    g.gateDeclinedTarget.resize( N, 0 );   // no-op after the first decline: a definition a declined call could have meant is not dead
+                    out.gateDeclinedTarget.resize( N, 0 );   // no-op after the first decline: a definition a declined call could have meant is not dead
                     for( const NodeId c : gateRefused )
                     {
-                        g.gateDeclinedTarget[ c ] = 1;
+                        out.gateDeclinedTarget[ c ] = 1;
                     }
-                    g.stdMemberDeclines.emplace_back( r.fromSymbol, stdIndex );
+                    out.stdMemberDeclines.emplace_back( r.fromSymbol, stdIndex );
                     disposition = CallDisposition::Declined;
                     continue;
                 }
@@ -2845,7 +2937,7 @@ struct ResolveWorker : ResolveRefs
                 }
                 if( pickTargets > 1 )
                 {
-                    ++g.ambOut[r.fromSymbol];
+                    ++out.ambOut[r.fromSymbol];
                     splitPick = true;
                 }
             }
@@ -2855,7 +2947,7 @@ struct ResolveWorker : ResolveRefs
             // confident edge. The precise prov="binding" label rides outProv=2 below (serialize.h emits it).
             if( bindingPinned )
             {
-                ++g.ambOut[r.fromSymbol];
+                ++out.ambOut[r.fromSymbol];
             }
 
             // aider-style per-ref confidence: tier × deboosts. overcommon = name defined in ≥16 places
@@ -2879,14 +2971,14 @@ struct ResolveWorker : ResolveRefs
             if( nReal == 0 )
             {
                 // a recursion, not an edge — but a PROVEN one is still a site of the caller alone, never of its namesakes
-                noteProvenSite( g.provenSites, !nameOnly, it == byName.end() ? 0u : it->second.size(), std::uint32_t( siteIndex ), tier );
+                noteProvenSite( out.provenSites, !nameOnly, it == byName.end() ? 0u : it->second.size(), std::uint32_t( siteIndex ), tier );
                 disposition = CallDisposition::Self;   // the tier held only the caller itself: a recursion, not an edge
                 continue;
             }
             // ---- the Phase-4 disclosure marker (shipped): the census's `locality` label, by the same predicate ---
             if( isLocalityPin( scipPinned, bindingPinned, nReal, censusLocality ) )
             {
-                ++g.locPinOut[ r.fromSymbol ];
+                ++out.locPinOut[ r.fromSymbol ];
             }
             // ---- the census row (eval-only; costs one branch on every other run) ---------------------------
             // Recorded HERE and nowhere else: this is the exact point where the resolver has finished deciding
@@ -2900,12 +2992,12 @@ struct ResolveWorker : ResolveRefs
                 // no include graph — is exactly the mislabel this census exists to prevent.
                 const PinDecision d = classifyPin( scipPinned, bindingPinned, importPinned, nReal, canonical,
                                                    narrowed && !importPinned, censusCone, censusArity, censusLocality );
-                g.pinCensus.addRow( r.fromSymbol, r.calleeName, d.mech, d.flags, censusPreS6c, nReal, r.line );
+                out.census.addRow( r.fromSymbol, r.calleeName, d.mech, d.flags, censusPreS6c, nReal, r.line );
                 for( NodeId to : tier )
                 {
                     if( to != r.fromSymbol )
                     {
-                        g.pinCensus.tgtIds.push_back( to );
+                        out.census.tgtIds.push_back( to );
                     }
                 }
             }
@@ -2941,7 +3033,7 @@ struct ResolveWorker : ResolveRefs
                 {
                     continue;
                 }
-                EdgeAcc&   e     = acc[ hashutil::packPair( r.fromSymbol, to ) ];
+                EdgeAcc&   e     = out.acc[ hashutil::packPair( r.fromSymbol, to ) ];
                 const bool fresh = e.nref == 0;
                 e.confSum += classic( to ) ? base : 0.f;
                 e.nref    += 1;
@@ -2960,7 +3052,7 @@ struct ResolveWorker : ResolveRefs
                 }
                 // lane L6 via="impl": the first site sets ImplOnly when it is a one-implementor dispatch; a site of any other kind, before
                 // or after, leaves it clear for good
-                anyImplSite = anyImplSite || ifaceImpl;
+                out.anyImplSite = out.anyImplSite || ifaceImpl;
                 const std::uint8_t implOnly = ( fresh && ifaceImpl ) ? kEdgeMarkImplOnly : 0u;
                 e.marks = std::uint8_t( ( ( e.marks | marks ) & ( ifaceImpl ? 0xFFu : std::uint8_t( ~kEdgeMarkImplOnly ) ) ) | implOnly );
             }
@@ -2982,45 +3074,38 @@ struct ResolveWorker : ResolveRefs
                     }
                 }
             }
-            noteProvenSite( g.provenSites, !nameOnly, it == byName.end() ? 0u : it->second.size(), std::uint32_t( siteIndex ), tier );
+            noteProvenSite( out.provenSites, !nameOnly, it == byName.end() ? 0u : it->second.size(), std::uint32_t( siteIndex ), tier );
             if( r.forwarded )
             {
-                g.keptForwards.push_back( std::uint32_t( siteIndex ) );   // ascending: the loop walks the references in order
+                out.keptForwards.push_back( std::uint32_t( siteIndex ) );   // ascending: the loop walks the references in order
             }
             disposition = CallDisposition::Bound;
         }
-        if( memstats::enabled() )
-        {
-            rw::emitTo( stderr, "[mem] alias_walk calls={} pushes={} elements={} depth_cut={}\n", aliasWalk.elementCalls, aliasWalk.elementPushes, aliasWalk.elements,
-                        aliasWalk.depthCut.walks );
-            rw::emitTo( stderr, "[mem] arrow_walk calls={} visits={}\n", aliasWalk.arrowCalls, aliasWalk.arrowVisits );
-            const Narrower::GuardedWalkStats& gw = narrower.guardedWalkStats;
-            rw::emitTo( stderr, "[mem] guarded_walk calls={} walks={} cones={} meant_asks={} meant={}\n", gw.calls, gw.walks, gw.cones, narrower.meantAsks, gw.meant );
-            rw::emitTo( stderr, "[mem] guarded_answer asks={} kept={}\n", gw.calls, gw.answered );
-            rw::emitTo( stderr, "[mem] plausible owned_asks={} reads={}\n", narrower.identity.ownedAsks, narrower.identity.plausibleReads );
-            rw::emitTo( stderr, "[mem] base_edges pairs={}\n", narrower.baseEdgePairs );
-            rw::emitTo( stderr, "[mem] arg_type_chain asks={} passes={}\n", argTypePick.chainAsks, argTypePick.chainPasses );
-            rw::emitTo( stderr, "[mem] recv_cone asks={} builds={}\n", recvEv.coneAsks, recvEv.coneBuilds );
-            rw::emitTo( stderr, "[mem] recv_method asks={} walks={} kept={}\n", recvEv.methodAsks, recvEv.methodWalks, recvEv.methodAnswers.size() );
-            rw::emitTo( stderr, "[mem] rust_glob asks={} answers={} reads={} verdicts={}\n", recvEv.types.rustGlobAsks, recvEv.types.rustGlobAnswers, recvEv.types.rustGlobReads, recvEv.types.rustGlobVerdicts );
-            rw::emitTo( stderr, "[mem] reach_by_name asks={} kept={}\n", reachOutside.asks, reachOutside.kept );
-            rw::emitTo( stderr, "[mem] canon_split asks={} keyed={}\n", narrower.identity.canonSplit.asks, narrower.identity.canonSplit.keyed );
-            rw::emitTo( stderr, "[mem] inherited asks={} walks={}\n", narrower.identity.inheritedAsks, narrower.identity.inheritedWalks );
-            rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", narrower.identity.clauseAsks, narrower.identity.clauseReads,
-                        narrower.identity.levelsQueued );
-        }
-        std::sort( g.stdMemberDeclines.begin(), g.stdMemberDeclines.end() );   // grouped by caller: stdMemberCallsMadeBy's equal_range
-        std::sort( g.unresolvedSites.begin(), g.unresolvedSites.end() );       // grouped by caller, then site: unresolvedCallsMadeBy's equal_range
-        // A reference that left the loop naming no disposition is a resolver bug behind a correct-looking map: the
-        // edges are right and the census's conservation line is not. Every plain build says so, census or not.
-        if( g.callDispositions[ std::size_t( CallDisposition::Unaccounted ) ] > 0 )
-        {
-            DISCLOSE( "buildGraph: a call reference left the resolve loop without a disposition (pincensus.h CallDisposition)" );
-        }
-        if( census )
-        {
-            g.pinCensus.dispositions = g.callDispositions;   // the census writes the conservation line from its own copy
-        }
+    }
+    // RIPWIRE_STATS: copy this worker's counters off its own objects into its output buffer, so the report can sum
+    // them after the workers are gone. Called once, when the range ends.
+    void collectStats()
+    {
+        ResolveStats& t = out.stats;
+        t.elementCalls = aliasWalk.elementCalls;  t.elementPushes = aliasWalk.elementPushes;
+        t.elements     = aliasWalk.elements;      t.depthCut      = aliasWalk.depthCut.walks;
+        t.arrowCalls   = aliasWalk.arrowCalls;    t.arrowVisits   = aliasWalk.arrowVisits;
+        const Narrower::GuardedWalkStats& gw = narrower.guardedWalkStats;
+        t.gwCalls = gw.calls;  t.gwWalks = gw.walks;  t.gwCones = gw.cones;  t.gwMeant = gw.meant;  t.gwAnswered = gw.answered;
+        t.meantAsks      = narrower.meantAsks;
+        t.ownedAsks      = narrower.identity.ownedAsks;
+        t.plausibleReads = narrower.identity.plausibleReads;
+        t.baseEdgePairs  = narrower.baseEdgePairs;
+        t.chainAsks      = argTypePick.chainAsks;   t.chainPasses = argTypePick.chainPasses;
+        t.coneAsks       = recvEv.coneAsks;         t.coneBuilds  = recvEv.coneBuilds;
+        t.methodAsks     = recvEv.methodAsks;       t.methodWalks = recvEv.methodWalks;  t.methodKept = recvEv.methodAnswers.size();
+        t.globAsks       = recvEv.types.rustGlobAsks;    t.globAnswers  = recvEv.types.rustGlobAnswers;
+        t.globReads      = recvEv.types.rustGlobReads;   t.globVerdicts = recvEv.types.rustGlobVerdicts;
+        t.canonAsks      = narrower.identity.canonSplit.asks;   t.canonKeyed = narrower.identity.canonSplit.keyed;
+        t.inheritedAsks  = narrower.identity.inheritedAsks;     t.inheritedWalks = narrower.identity.inheritedWalks;
+        t.clauseAsks     = narrower.identity.clauseAsks;        t.clauseReads = narrower.identity.clauseReads;
+        t.levelsQueued   = narrower.identity.levelsQueued;
+        t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
     }
 };
 
@@ -3030,5 +3115,299 @@ inline void RwAddNamed::operator()( StdMemberGate::Receiver& out, const Referenc
     w->addNamed( out, ref, callerScope, viaArrow );
 }
 inline std::string_view RwOwnerIsClass::operator()( NodeId c ) const { return w->ownerIsClass( c ); }
+
+
+// ── THE RESOLVE WORKERS: how the reference range is cut, and how the pieces come back together ─────────────────────
+//
+// resolveRanges cuts [0, references) into `workers` ranges. TWO properties, both load-bearing:
+//
+//  1. NO FILE STRADDLES A CUT. ing.references is in ( fileId, startByte, name, role, isInherit ) order, so each
+//     file's references are one contiguous ascending run (ingest_model.h states that rule for its own reason —
+//     editpreview.h splices a re-parsed file at the fileId seam — and it is what makes this cut legal). The loop's
+//     only loop-carried state is (L) call-result typing: a resolved call types a local, and a later call ON that
+//     local reads the type. Every one of those writes is keyed by a symbol of the reference's OWN FILE —
+//     ReceiverEvidence::localType by factScope( binding ), scopedRecvDecls and varType by "<fromSymbol>#var", and
+//     the binding itself is found at ( r.fileId, r.startByte ) — so a whole-file range keeps every such write and
+//     every matching read inside ONE worker. The writes are in-place rewrites of facts that already exist, and the
+//     one INSERT (varType, a C++ `auto` declaration) goes to the worker's own overlay, so no two workers write one
+//     container slot. Cut a file in half and that stops being true, which is why the cut is on files, not on a
+//     round number of references.
+//  2. THE RANGES ARE ASCENDING AND CONTIGUOUS, and assigned statically. So worker w's rows precede worker w+1's,
+//     and concatenating the ResolveOut buffers in worker-index order reproduces the serial loop's row order by
+//     construction — no sort, no tie-break, and nothing that depends on which worker finished first. A dynamic
+//     work queue would balance better and would make the merge order depend on the schedule; this does not.
+//
+// The cut aims for an equal number of REFERENCES per worker (the best per-file cost proxy available before the
+// loop runs), so a skewed corpus leaves some imbalance — that is a throughput question, never a correctness one.
+inline std::vector<std::size_t> resolveRanges( const IngestResult& ing, std::size_t workers )
+{
+    EXPECTS( workers >= 1, "at least one resolve worker" );
+    const std::size_t refCount = ing.references.size();
+    std::vector<std::size_t> cuts;
+    cuts.reserve( workers + 1 );
+    cuts.push_back( 0 );
+    std::size_t placed = 0;
+    for( std::size_t w = 1; w < workers; ++w )
+    {
+        const std::size_t want = refCount * w / workers;
+        std::size_t       at   = std::max( want, placed );
+        // walk forward to the next FILE boundary, so the file `want` lands inside stays whole
+        while( at < refCount && at > 0 && ing.references[ at ].fileId == ing.references[ at - 1 ].fileId )
+        {
+            ++at;
+        }
+        if( at > placed && at < refCount )
+        {
+            cuts.push_back( at );
+            placed = at;
+        }
+    }
+    cuts.push_back( refCount );
+    ENSURES( std::ranges::is_sorted( cuts ) && cuts.front() == 0 && cuts.back() == refCount, "the ranges tile [0, references) in order" );
+    return cuts;
+}
+
+// The resolve pool's worker count. One per core, or RIPWIRE_RESOLVE_THREADS=<n> workers (1 <= n <=
+// kMaxResolveWorkers) — the same knob shape, and the same reason, as ingest_parsepool.h's RIPWIRE_PARSE_THREADS:
+// test/resolveworkercheck.sh proves a one-worker run and a many-worker run of one tree write the same bytes, and
+// only a run that picks its worker count can show it. n may exceed the cores, so a small CI runner still
+// interleaves several workers. A value that is not a whole number in range is refused with one stderr line.
+inline constexpr unsigned kMaxResolveWorkers = 256;
+inline unsigned resolveThreadsRequested()
+{
+    const unsigned hw = std::max( std::thread::hardware_concurrency(), 1u );
+    const char* const text = std::getenv( "RIPWIRE_RESOLVE_THREADS" );
+    if( text == nullptr || *text == '\0' )
+    {
+        return hw;
+    }
+    const char* const end = text + std::strlen( text );
+    unsigned          n   = 0;
+    const auto [ ptr, ec ] = std::from_chars( text, end, n );
+    if( VALIDATE( ec == std::errc{} && ptr == end && n >= 1 && n <= kMaxResolveWorkers, "RIPWIRE_RESOLVE_THREADS is a whole number in 1..256" ) )
+    {
+        return n;
+    }
+    rw::emitTo( stderr, "ripwire: ignoring RIPWIRE_RESOLVE_THREADS=\"{}\" (not a whole number in 1..{}) — one worker per core\n", text, kMaxResolveWorkers );
+    return hw;
+}
+// … capped by the work there is to split. A worker costs a Narrower, a ReceiverEvidence shell, a stamp set sized by
+// the symbol count and a counter array per symbol, so a tree with a handful of references pays for them and gains
+// nothing. kMinRefsPerResolveWorker is a floor on the work, not a tuned threshold: below it the ONE-worker path is
+// the serial loop with no thread created at all.
+inline constexpr std::size_t kMinRefsPerResolveWorker = 20000;
+inline std::size_t resolvePoolWorkers( const IngestResult& ing )
+{
+    const std::size_t byWork = std::max<std::size_t>( 1, ing.references.size() / kMinRefsPerResolveWorker );
+    return std::min<std::size_t>( resolveThreadsRequested(), byWork );
+}
+
+// Run `body( w )` for every worker index. ONE worker runs inline — no thread is created, so a small tree and a
+// --no-graph verb behave exactly as before. N workers run on N-1 threads plus this one; a throw escaping a worker
+// would be std::terminate (CONTRIBUTING §3), so each body is wrapped and the FIRST escaping exception in worker
+// order is rethrown after the join — deterministic, and the same failure the serial loop would have raised.
+template <class Fn>
+inline void runResolvePool( std::size_t workers, Fn&& body )
+{
+    EXPECTS( workers >= 1, "at least one resolve worker" );
+    if( workers == 1 )
+    {
+        body( std::size_t( 0 ) );
+        return;
+    }
+    PROFILE_SCOPE_DESCRIBE( "buildGraph/3: resolve pool (workers run + join)" );
+    std::vector<std::exception_ptr> failed( workers );
+    std::vector<std::thread>        pool;
+    pool.reserve( workers - 1 );
+    const auto guarded = [ & ]( std::size_t w ) noexcept
+    {
+        try
+        {
+            body( w );
+        }
+        catch( ... )
+        {
+            failed[ w ] = std::current_exception();   // rethrown below, in worker order
+        }
+    };
+    for( std::size_t w = 1; w < workers; ++w )
+    {
+        pool.emplace_back( [ &guarded, w ]() noexcept { guarded( w ); } );
+    }
+    guarded( 0 );
+    for( std::thread& th : pool )
+    {
+        th.join();
+    }
+    for( const std::exception_ptr& e : failed )
+    {
+        if( e )
+        {
+            std::rethrow_exception( e );
+        }
+    }
+}
+
+// PinCensus rows of `src` appended to `dst`, with the name-pool offsets and the target CSR rebased. The rows keep
+// their order, so the merged census is the serial census (test/pincensuscheck.sh reads the rows, not their origin).
+inline void appendCensusRows( PinCensus& dst, const PinCensus& src )
+{
+    const auto nameBase = std::uint32_t( dst.namePool.size() );
+    const auto tgtBase  = std::uint32_t( dst.tgtIds.size() );
+    for( std::size_t i = 0; i < src.rows(); ++i )
+    {
+        dst.fromSym.push_back( src.fromSym[ i ] );
+        dst.nameOff.push_back( nameBase + src.nameOff[ i ] );
+        dst.tgtStart.push_back( tgtBase + src.tgtStart[ i ] );
+        dst.mech.push_back( src.mech[ i ] );
+        dst.flags.push_back( src.flags[ i ] );
+        dst.preTier.push_back( src.preTier[ i ] );
+        dst.postReal.push_back( src.postReal[ i ] );
+        dst.line.push_back( src.line[ i ] );
+    }
+    for( std::size_t i = 0; i < src.oraRows(); ++i )
+    {
+        dst.oraFrom.push_back( src.oraFrom[ i ] );
+        dst.oraNameOff.push_back( nameBase + src.oraNameOff[ i ] );
+        dst.oraStart.push_back( std::uint32_t( dst.oraTo.size() ) + src.oraStart[ i ] );
+        dst.oraSentinel.push_back( src.oraSentinel[ i ] );
+    }
+    dst.tgtIds.insert( dst.tgtIds.end(), src.tgtIds.begin(), src.tgtIds.end() );
+    dst.oraTo.insert( dst.oraTo.end(), src.oraTo.begin(), src.oraTo.end() );
+    dst.namePool.append( src.namePool );
+}
+
+// Fold the workers' ResolveOut buffers into the Graph and the edge accumulator — IN WORKER-INDEX ORDER, which is
+// reference order (see resolveRanges). Byte-for-byte what the serial loop wrote, for any worker count.
+inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std::span<ResolveOut> outs, std::size_t N, bool census, bool& anyImplSite )
+{
+    PROFILE_SCOPE_DESCRIBE( "buildGraph/3m: merge the workers' output" );
+    HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 1>> declinedListsByHash;   // internDeclinedList's bucket index
+    declinedListsByHash.reserve( 4096 );
+    std::size_t edgeKeys = 0, declineRows = 0, censusRows = 0;
+    for( const ResolveOut& o : outs )
+    {
+        edgeKeys += o.acc.size();
+        declineRows += o.declines.size();
+        censusRows += o.census.rows();
+    }
+    acc.reserve( std::max( acc.bucket_count(), edgeKeys ) );
+    g.declinedSiteList.reserve( declineRows );
+    g.declinedSiteCaller.reserve( declineRows );
+    g.declinedSiteRef.reserve( declineRows );
+    g.declinedSiteKind.reserve( declineRows );
+    for( ResolveOut& o : outs )
+    {
+        // counters: integer sums, so the order they are added in cannot change the total
+        for( std::size_t s = 0; s < o.unresolvedOut.size(); ++s )
+        {
+            g.unresolvedOut[ s ] += o.unresolvedOut[ s ];
+            g.declinedOut[ s ]   += o.declinedOut[ s ];
+            g.ambOut[ s ]        += o.ambOut[ s ];
+            g.locPinOut[ s ]     += o.locPinOut[ s ];
+        }
+        for( std::size_t d = 0; d < g.callDispositions.size(); ++d )
+        {
+            g.callDispositions[ d ] += o.callDispositions[ d ];
+        }
+        g.externalCalls          += o.externalCalls;
+        g.inertDeclinedCalls     += o.inertDeclinedCalls;
+        g.gateDeclinedCalls      += o.gateDeclinedCalls;
+        g.stdMemberDeclinedCalls += o.stdMemberDeclinedCalls;
+        anyImplSite = anyImplSite || o.anyImplSite;
+        // rows, in reference order
+        g.inertDeclinedCaller.insert( g.inertDeclinedCaller.end(), o.inertDeclinedCaller.begin(), o.inertDeclinedCaller.end() );
+        g.unresolvedSites.insert( g.unresolvedSites.end(), o.unresolvedSites.begin(), o.unresolvedSites.end() );
+        g.stdMemberDeclines.insert( g.stdMemberDeclines.end(), o.stdMemberDeclines.begin(), o.stdMemberDeclines.end() );
+        g.keptForwards.insert( g.keptForwards.end(), o.keptForwards.begin(), o.keptForwards.end() );
+        g.provenSites.insert( g.provenSites.end(), o.provenSites.begin(), o.provenSites.end() );
+        // the declines: interned HERE, in reference order, so the list numbering is the serial loop's
+        const auto boundBase = std::uint32_t( g.declinedSiteRef.size() );
+        for( const ResolveOut::Decline& d : o.declines )
+        {
+            const std::span<const NodeId> cand( o.declinedCand.data() + d.candFirst, d.candLast - d.candFirst );
+            g.declinedSiteList.push_back( internDeclinedList( g, declinedListsByHash, cand ) );
+            g.declinedSiteCaller.push_back( d.caller );
+            g.declinedSiteRef.push_back( d.ref );
+            g.declinedSiteKind.push_back( d.kind );
+        }
+        for( auto& [ localIndex, bound ] : o.declinedBound )
+        {
+            g.declinedSiteBound.emplace_back( boundBase + localIndex, std::move( bound ) );
+        }
+        if( !o.gateDeclinedTarget.empty() )
+        {
+            g.gateDeclinedTarget.resize( N, 0 );
+            for( std::size_t c = 0; c < o.gateDeclinedTarget.size(); ++c )
+            {
+                g.gateDeclinedTarget[ c ] = std::uint8_t( g.gateDeclinedTarget[ c ] | o.gateDeclinedTarget[ c ] );
+            }
+        }
+        if( census )
+        {
+            appendCensusRows( g.pinCensus, o.census );
+        }
+        // the edges: one worker owns every key whose `from` is a symbol of its files, so this is a move, never a sum
+        for( auto& [ key, edge ] : o.acc )
+        {
+            const auto [ at, fresh ] = acc.try_emplace( key, edge );
+            // `fresh` always: the key's `from` is a symbol of this worker's own file (resolveRanges, property 1), so no
+            // second worker holds it. DASSERT, not ASSUME: an ASSUME would let the optimizer delete the fold below, and
+            // a dropped edge is a wrong answer. The fold is in worker order, so even the impossible path is ordered.
+            DASSERT( fresh, "no (from, to) key is written by two resolve workers" );
+            if( !fresh )
+            {
+                at->second.confSum += edge.confSum;
+                at->second.nref    += edge.nref;
+                at->second.marks    = std::uint8_t( at->second.marks | edge.marks );
+            }
+        }
+        releaseStorage( o.acc );
+    }
+    ENSURES( g.pinCensus.rows() == ( census ? censusRows : std::size_t( 0 ) ), "every census row the workers recorded is merged" );
+    std::sort( g.stdMemberDeclines.begin(), g.stdMemberDeclines.end() );   // grouped by caller: stdMemberCallsMadeBy's equal_range
+    std::sort( g.unresolvedSites.begin(), g.unresolvedSites.end() );       // grouped by caller, then site: unresolvedCallsMadeBy's equal_range
+    // A reference that left the loop naming no disposition is a resolver bug behind a correct-looking map: the
+    // edges are right and the census's conservation line is not. Every plain build says so, census or not.
+    if( g.callDispositions[ std::size_t( CallDisposition::Unaccounted ) ] > 0 )
+    {
+        DISCLOSE( "buildGraph: a call reference left the resolve loop without a disposition (pincensus.h CallDisposition)" );
+    }
+    if( census )
+    {
+        g.pinCensus.dispositions = g.callDispositions;   // the census writes the conservation line from its own copy
+    }
+}
+
+// RIPWIRE_STATS `[mem]` for the resolve loop. Every number is a SUM over the workers, so a one-worker and an
+// N-worker run report the same ASKS; the work counters (builds, walks, reads) rise with the worker count exactly
+// as a split memo must — §11.1 of the profile audit measured that cost before this was written, and
+// test/resolveworkercheck.sh pins the ask totals as equal and the build totals as the same or higher.
+inline void reportResolveStats( std::span<const ResolveOut> outs )
+{
+    if( !memstats::enabled() )
+    {
+        return;
+    }
+    ResolveStats t;
+    for( const ResolveOut& o : outs )
+    {
+        t.add( o.stats );
+    }
+    rw::emitTo( stderr, "[mem] alias_walk calls={} pushes={} elements={} depth_cut={}\n", t.elementCalls, t.elementPushes, t.elements, t.depthCut );
+    rw::emitTo( stderr, "[mem] arrow_walk calls={} visits={}\n", t.arrowCalls, t.arrowVisits );
+    rw::emitTo( stderr, "[mem] guarded_walk calls={} walks={} cones={} meant_asks={} meant={}\n", t.gwCalls, t.gwWalks, t.gwCones, t.meantAsks, t.gwMeant );
+    rw::emitTo( stderr, "[mem] guarded_answer asks={} kept={}\n", t.gwCalls, t.gwAnswered );
+    rw::emitTo( stderr, "[mem] plausible owned_asks={} reads={}\n", t.ownedAsks, t.plausibleReads );
+    rw::emitTo( stderr, "[mem] base_edges pairs={}\n", t.baseEdgePairs );
+    rw::emitTo( stderr, "[mem] arg_type_chain asks={} passes={}\n", t.chainAsks, t.chainPasses );
+    rw::emitTo( stderr, "[mem] recv_cone asks={} builds={}\n", t.coneAsks, t.coneBuilds );
+    rw::emitTo( stderr, "[mem] recv_method asks={} walks={} kept={}\n", t.methodAsks, t.methodWalks, t.methodKept );
+    rw::emitTo( stderr, "[mem] rust_glob asks={} answers={} reads={} verdicts={}\n", t.globAsks, t.globAnswers, t.globReads, t.globVerdicts );
+    rw::emitTo( stderr, "[mem] reach_by_name asks={} kept={}\n", t.reachAsks, t.reachKept );
+    rw::emitTo( stderr, "[mem] canon_split asks={} keyed={}\n", t.canonAsks, t.canonKeyed );
+    rw::emitTo( stderr, "[mem] inherited asks={} walks={}\n", t.inheritedAsks, t.inheritedWalks );
+    rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
+}
 
 }   // namespace rw
