@@ -39,7 +39,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 : "$BIN"   # unused -- this gate exercises a standalone Python script, like routingreportcheck.sh
 SCRIPT="$ROOT/bench/tokenaudit/loop_ledger.py"
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; return 0; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -f "$SCRIPT" ] || { echo "no $SCRIPT"; exit 2; }
@@ -277,7 +277,8 @@ D="$TMP/z"; build "$D" Z
 if run_json "$D" "$TMP/z.json"; then
     dr="$( jget "$TMP/z.json" delivered_rows )"
     frac="$( jget "$TMP/z.json" uncited_fraction )"
-    [ "$dr" = "0" ] && ok "Z: an answer with no rows reports delivered_rows=0" || no "Z: delivered_rows=$dr"
+    [ "$dr" = "0" ] && ok "Z: an answer with no rows reports delivered_rows=0" \
+        || no "Z: delivered_rows=$dr"
     case "$frac" in
         MISSING|None|null|n/a) ok "Z2: delivered==0 makes the fraction n/a -- the lower-is-better guard holds" ;;
         0|0.0|0.00) no "Z2: delivered==0 reported 0% -- an answer that delivers NOTHING must not score clean" ;;
@@ -393,7 +394,8 @@ if run_gold "$D" "$TMP/g1.json"; then
     gd="$( jget "$TMP/g1.json" gold_delivered )"
     gc="$( jget "$TMP/g1.json" gold_delivered_cited )"
     gu="$( jget "$TMP/g1.json" gold_delivered_uncited )"
-    [ "$gd" = "1" ] && ok "G1: the gold row is recognised as delivered" || no "G1: gold_delivered=$gd, want 1"
+    [ "$gd" = "1" ] && ok "G1: the gold row is recognised as delivered" \
+        || no "G1: gold_delivered=$gd, want 1"
     [ "$gc" = "1" ] && [ "$gu" = "0" ] && ok "G1b: a gold row read at its own range counts as cited" \
         || no "G1b: cited=$gc uncited=$gu, want 1/0"
 else
