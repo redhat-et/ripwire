@@ -969,10 +969,11 @@ inline rw::answergrade::AnswerGradeMarks computeAnswerGrade( const AnswerGradePa
 // Where the answer's legend comment opens: the compact dialect's `<!-- ripwire for schema=ripwire.for/v1` (appendCompactForLegend)
 // or the full one's `<!-- ripwire lens for ` (forLensHeader), whichever comes first — NOT the document's first comment, which on
 // an answer-first page can be a block's own data note (`<!-- ripwire for decl_rows: …`, forcallerhopcheck P4). npos: neither.
+// The same text quoted inside a printed body (a CDATA section: ripwire's own source spells both) is not the comment.
 inline std::size_t forLegendCommentAt( std::string_view doc ) noexcept
 {
-    const std::size_t compact = doc.find( "<!-- ripwire for schema=ripwire.for/v1" );
-    const std::size_t full    = doc.find( "<!-- ripwire lens for " );
+    const std::size_t compact = rw::answergrade::findOutsideCdata( doc, "<!-- ripwire for schema=ripwire.for/v1" );
+    const std::size_t full    = rw::answergrade::findOutsideCdata( doc, "<!-- ripwire lens for " );
     return std::min( compact, full );
 }
 
@@ -5928,6 +5929,14 @@ struct ForBudgetFit
     }
 };
 
+// ANSWER-GRADE: a spelled --answer-grade= rides every continuation (a page's next=, a shed unit's next=), so a page asked ungraded
+// (or graded over RIPWIRE_ANSWER_GRADE=0) continues the same way; unspelled, the environment decides there too and nothing is added.
+// Kept out of forUnbudgetedCall, whose bare form also decides whether a --for is BARE (verbs_forroute.h): the grade shapes no row.
+inline std::string forGradeNextFlag( const rw::Config& cfg )
+{
+    return cfg.answerGradeSpec.empty() ? std::string() : " " + rw::nextFlag( "--answer-grade=", cfg.answerGradeSpec );
+}
+
 // The same --for call without its budget: what a shed unit's next= re-asks (the posture flags it was answered under, the ranking's).
 inline std::string forUnbudgetedCall( const rw::Config& cfg )
 {
@@ -6051,7 +6060,7 @@ inline int runForLensFitted( const MainDispatch& d )
     const MainDispatch pd{ posture, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
     ForBudgetFit       sink;
-    const std::string  unbudgeted = forUnbudgetedCall( cfg );
+    const std::string  unbudgeted = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg );   // a spelled --answer-grade= continues too
     rw::ForBudgetAsk   ask{ .targetTokens  = std::size_t( cfg.tokenBudget ),
                             .ceilingTokens = cfg.detail > 0 && cfg.maxTokens > 0 ? std::size_t( cfg.maxTokens ) : 0u,
                             .continuation  = unbudgeted };
@@ -6130,7 +6139,7 @@ inline void forBodyPointers( const MainDispatch& d, std::string& page )
 // next= re-asks a whole answer and keeps none. The tiny shape's <more next=> re-asks page 1 the same way (CodeRabbit on #742).
 inline std::string forPageCall( const rw::Config& cfg )
 {
-    std::string call = forUnbudgetedCall( cfg );
+    std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg );
     if( !cfg.legendDefaulted && !cfg.legend.empty() )
     {
         call += " " + rw::nextFlag( "--legend=", cfg.legend );

@@ -159,7 +159,7 @@ Discloses: `capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kClosureFileCap` | `64` | — | — |
+| `kClosureFileCap` | `64` | — | hit files the closure classifies; past it the grade is set="floor" why="unscanned:N" |
 
 ### `src/argtypepick.h`
 
