@@ -20,6 +20,9 @@ RSEQ_CLAUSE = b"<!-- sigs rseq=1: a row with no r= has the previous row's r= plu
 ROWS_CLAUSE = (b"<!-- sigs/tail rows are lines: 'P SYMS' is <t p=P sym=SYMS/> (a space between), then tab-separated k=v are its other attributes; "
                b"'P:L-E N k=v.. | SIG' is <d p=P l=L e=E n=N k=v..>SIG</d>; values are unescaped; a line starting with &lt; is the row verbatim; "
                b"est_tokens= may price the element form: an upper bound -->")
+# READ-NARROW-A (src/forreadnarrowswitch.h): the clause a page carries after ROWS_CLAUSE when a pointer line holds its range
+RANGED_CLAUSE = b"<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->"
+P_RANGE = re.compile(rb"([0-9]+)-([0-9]+) ")
 NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_.:-]*")
 D_HEAD = re.compile(rb"(.+?):([0-9]+)(?:-([0-9]+))? (\S+)")
 D_ATTR = re.compile(rb" ([A-Za-z_][A-Za-z0-9_.:-]*)=(?:\"([^\"]*)\"|([^\s\"]\S*|))(?= |$)")
@@ -32,7 +35,8 @@ def tag(name, attrs, selfclose): return b"<" + name + b"".join(b" " + a + b'="' 
 
 def parse_pointer(line):
     f = line.split(b"\t"); p, sp, sym = f[0].partition(b" ")
-    attrs = [(b"p", esc_attr(p))] + ([(b"sym", esc_attr(sym))] if sp else [])
+    r = P_RANGE.match(sym) if sp else None   # READ-NARROW-A: 'P L-E SYMS' is <t p= sym= l= e=/>
+    attrs = [(b"p", esc_attr(p))] + ([(b"sym", esc_attr(sym[r.end():] if r else sym))] if sp else []) + ([(b"l", r.group(1)), (b"e", r.group(2))] if r else [])
     for x in f[1:]:
         a, _, v = x.partition(b"="); attrs.append((a, esc_attr(v)))
     return tag(b"t", attrs, True)
@@ -125,7 +129,7 @@ def decode(b):
     k = b.rfind(b"</ctx>")
     if k >= 0:
         head = b[:k]
-        for c in (ROWS_CLAUSE, RSEQ_CLAUSE):
+        for c in (RANGED_CLAUSE, ROWS_CLAUSE, RSEQ_CLAUSE):
             if head.endswith(c): head = head[:-len(c)]
         b = head + b[k:]
     for name, s, e, c in reversed(top_sections(b)):

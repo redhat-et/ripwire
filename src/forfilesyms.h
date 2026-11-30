@@ -39,6 +39,7 @@
 // est_tokens, after every byte of the ordinary answer: no auto-served body pays for it. XML only: --json, columnar, --candidates and multi-root answers carry none.
 #include "filetext.h" // FileTextCache — by="init" reads a head's file for the declaration of its name
 #include "filter.h" // isTestSymbol — the test/fixture mark on a row
+#include "forreadnarrowswitch.h" // rw::readnarrow::readNarrowAOn — READ-NARROW-A: a pointer keeps its row's l= e=
 #include "fortailterms.h" // kForFileTailTermsLegend — the tail's tsym= clause, masked with the attribute it defines
 #include "infra/Diagnostics.h" // DISCLOSE — by="init"'s window cut (InitWindowCut)
 #include "infra/namesplit.h" // namesplit::isIdentChar — the one identifier-byte test
@@ -308,10 +309,13 @@ struct TailPointerSpan
     std::size_t at = 0, end = 0;
     std::string_view p, sym, rank;
     std::string_view kind;   // AF4 T-C: ptr= on the pointer ("twin" DECL-TWIN, "side" ONE-SIDE-REACH; "" SIBLING-DEMOTE, the common kind)
+    std::string_view line, endLine;   // READ-NARROW-A: the replaced row's l= and e= ("" when it had none)
 };
-// `text` with each span (in text order) rewritten in place as <t p= sym= r= ptr=/> (r= only when the row had one, ptr= only when the
-// span names a kind), `legend` before the first; "" when `spans` is empty. ONE-SIDE-REACH (foronesidereach.h), SIBLING-DEMOTE
-// (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print through it.
+// `text` with each span (in text order) rewritten in place as <t p= sym= l= e= r= ptr=/> (l= e= only when the row had both and
+// READ-NARROW-A is on, r= only when the row had one, ptr= only when the span names a kind), `legend` before the first; "" when
+// `spans` is empty. ONE-SIDE-REACH (foronesidereach.h), SIBLING-DEMOTE (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print
+// through it. l= e= sit before r= so RANKSEQ (forrowlines.h) still elides a sequential rank, and the line form spells them
+// `P L-E SYMS` (forrowlines.h pointerLine).
 // AF4 T-C: the KIND is on the row (ptr=), not read from which legend comment precedes it. Each legend used to label the pointers
 // after it by POSITION, so it could not move: lifted to the trailing legend every <t> read as every kind (AF1's deviation from
 // AF2's spec, results/AF1_ANSWERFIRST_1118/READOUT.md §6). With ptr= the legends define by attribute and may move.
@@ -319,6 +323,7 @@ inline std::string tailPointerText( std::string_view text, std::span<const TailP
 {
     std::string out;
     std::size_t from = 0;
+    const bool ranged = rw::readnarrow::readNarrowAOn();
     for( const TailPointerSpan& s : spans )
     {
         out.append( text.substr( from, s.at - from ) );
@@ -327,6 +332,7 @@ inline std::string tailPointerText( std::string_view text, std::span<const TailP
         out += s.p;
         out += "\" sym=\"";
         out += s.sym;
+        out += ranged && !s.line.empty() && !s.endLine.empty() ? "\" l=\"" + std::string( s.line ) + "\" e=\"" + std::string( s.endLine ) : std::string();
         out += s.rank.empty() ? std::string() : "\" r=\"" + std::string( s.rank );
         out += s.kind.empty() ? std::string() : "\" ptr=\"" + std::string( s.kind );
         out += "\"/>";
