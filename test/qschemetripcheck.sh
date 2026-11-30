@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-11-30, lane qd-superlinear-s1 (stacked on #758 af1ffa1be): RE-PINNED with UPDATE_GOLDEN=1. kQSnapCacheScheme 42 -> 43: the
+#   snapshot blob gains the superLinearKnown byte, and the qsnap key folds loopLangsSchemeFold() + superLinearOffKey() so a
+#   loop-table change or a --quality-off=super-linear run never reads a stale snapshot. kParserVer and kCacheVersion unchanged. Hash 5020a941ff…0c7e54fd.
 # 2026-11-27, lane gskip-1 (on main c42aca029): RE-PINNED with UPDATE_GOLDEN=1. kParserVer and kIngestParserVerMirror 352 -> 354
 #   (PLACEHOLDER, rich 355): a C# generic member call keeps its receiver (ingest_binds.h csharpThroughGenericName) and a C/C++ macro
 #   body's `name<..>(` is a call (ingest_relations.h macroTemplateArgsEnd). kCacheVersion and kQSnapCacheScheme unchanged. Hash 028f02458a…e7474d406a.
