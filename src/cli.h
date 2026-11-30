@@ -5486,6 +5486,7 @@ inline void validateForClosedModifiers( Config& c ) noexcept
     validateForClosedModifier( c, c.rowsSpec, { "rows", rw::rowlines::kRowsLines, rw::rowlines::kRowsElements, rw::rowlines::kRowsElements, "rows" } );
     validateForClosedModifier( c, c.bodiesSpec, { "bodies", rw::bodyptr::kBodiesInline, rw::bodyptr::kBodiesPointer, rw::bodyptr::kBodiesPointer, "bodies" } );
     validateForClosedModifier( c, c.qsubjectSpec, { "qsubject", rw::qsubject::kOn, rw::qsubject::kOff, rw::qsubject::kOff, "subject=", rw::qsubject::kReport } );
+    rw::qsubject::typedSpec() = c.ok ? c.qsubjectSpec : std::string_view();   // S2: the posture for readers that see no Config
 }
 
 inline void validateModifierGuards( Config& c ) noexcept
