@@ -1,0 +1,20 @@
+seed	outcome	p	why
+Q2A-7th	fixed	src/ingest_valuerefs.h:1752	N^2: m_fwdSites x fileDecls; ranges::find scans fileDecls each trip (T2)
+R7	fixed	src/ingest_docs.h:290	N^2: walk.headings x walk.headings; an inner loop walks walk.headings each trip (T2); +1 more new site here
+R12	fixed	src/ingest_jsimports.h:1056	N^2: writes x decls; an inner loop walks decls each trip (T2); +1 more new site here
+R3	fixed	src/quality.h:7186	N^2: sites x src; std::count counts over src from its start (T2)
+R8	fixed	src/quality.h:11791	N^2: nowSites x credited (grows in the loop); an inner loop walks credited each trip (T2)
+R9	fixed	src/quality.h:11675	N^2: runs x regs (grows in the loop); an inner loop walks regs each trip (T2)
+R10	fixed	src/quality.h:10325	N^2: al.toCurrent x filledTo (grows in the loop); std::find scans filledTo each trip (T1)
+R11	fixed	src/ingest_docs.h:355	N^2: walk.headings x walk.headings; an inner loop walks walk.headings each trip (T2)
+R13	fixed	src/ingest_binds.h:8095	N^2: fnUnk x fnPos; an inner loop walks fnPos each trip (T2)
+T867b	fixed	src/lexical.h:2451	N^2: lowerWords x keys (grows in the loop); ranges::find scans keys each trip (T2)
+A1-dispatch	fixed	src/fordispatchhop.h:229	N^2: ing.symbols x ownFiles (grows in the loop); ranges::find scans ownFiles each trip (T1)
+A1-handler	fixed	src/handlerrule.h:618	N^2: m_ing.files x rule.readers (grows in the loop); ranges::contains scans rule.readers each trip (T1)
+A1-oneside	fixed	src/foronesidereach.h:394	N^2: level x next (grows in the loop); ranges::contains scans next each trip (T2)
+R5	COLD	src/quality.h:2496	N^3: ing.symbols x dropBlocks x ing.symbols; an inner loop walks ing.symbols each trip (T2); +1 more new site here
+R14	COLD	src/ingest_rustslots.h:203	N^2: f.pending x f.bound; ranges::count counts over f.bound from its start (T2); +1 more new site here
+R15	COLD	src/serialize.h:11040	N^2: keep x ing.symbols; an inner loop walks ing.symbols each trip (T2)
+R16	COLD	src/mcpverbs.h:6020	N^2: nameMatches x distinctHandles (grows in the loop); std::find scans distinctHandles each trip (T2)
+R17	COLD	src/serialize.h:9551	N^2: nodes x fileOrder (grows in the loop); std::find scans fileOrder each trip (T2); +1 more new site here
+R4	unreachable	src/quality.h:2099	N^2: cands x vacated; an inner loop walks vacated each trip (T2); +1 more new site here
