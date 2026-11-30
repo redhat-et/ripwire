@@ -401,6 +401,7 @@ for _g in \
     classbudgetcheck \
     claudeconfigdircheck \
     clicheck \
+    clierrorreplaycheck \
     clojurecheck \
     clonebandcheck \
     clonecachecheck \

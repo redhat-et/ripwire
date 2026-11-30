@@ -3813,7 +3813,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--callers=",     &Config::callers         , EmptyValue::Refuse, "a symbol name",                          "--callers=parseArgs" },
     { "--callees=",     &Config::callees         , EmptyValue::Refuse, "a symbol name",                          "--callees=parseArgs" },
     { "--uses=",        &Config::usesSym         , EmptyValue::Refuse, "a symbol name",                          "--uses=parseArgs" },
-    { "--graph-query=", &Config::graphQuery      , EmptyValue::Refuse, "a graph-query expression",               "--graph-query='callers(parseArgs)'" },
+    { "--graph-query=", &Config::graphQuery      , EmptyValue::Refuse, "a graph-query expression",               "--graph-query='callers(name(\"parseArgs\"))'" },
 
     // skills, batch, cross-branch
     { "--scan-skill=",  &Config::scanSkillFile   , EmptyValue::Refuse, "a skill file path (any file, not just .md)", "--scan-skill=skills/ripwire-orient/SKILL.md" },

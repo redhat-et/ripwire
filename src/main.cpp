@@ -71,6 +71,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "arch.h"
 #include "search.h"
 #include "query.h"
+#include "queryrepair.h"   // CLI-ERRORS: query::reportGraphQueryRefusal — a refused --graph-query names its nearest valid form
 #include "pattern.h"               // R2: the pattern surface's compiler + disclosures (the matcher runs inside the ingest walk)
 #include "verify.h"                // G4 verify-a-claim: the --verify closed claim grammar + verdict/limit vocabularies (runVerify below)
 #include "forpage.h"               // forWidenNext — the ONE spelling of the --for widening page
