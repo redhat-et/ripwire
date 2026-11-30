@@ -1001,6 +1001,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // 2026-10-01: present-only — rides only a C/C++ definition whose declaration's defaults widened its accepted arity
     { "defaults_from", "defaults_from=decl: a C/C++ declaration of this definition (same types) has defaults; calls within them are never flagged", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     { "defaults_untied", "defaults_untied=N: N same-name C/C++ declarations with possible defaults could not be tied (not applied); a flag may be one", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // EDIT-CHECK-ARITY (2026-11-27): present-only — an unread C/C++/Rust/Go parameter list, a C/C++ declaration left at the old list
+    { "arity_unknown", "arity_unknown=N: N definitions whose parameter list could not be read; incompatible= says nothing of their callers (unknown, not compatible)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "decl_pair", "decl_pair=FILE:LINE: a C/C++ declaration of SYM whose parameter list differs, merged into this contract (callers seeing only it compile against the old list)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "decl_params", "decl_params=N: decl_pair='s parameter count", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "decl_pairs", "decl_pairs=N: N such declarations (decl_pair= names the first)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // CodeRabbit #856: present-only — calls the count would flag whose list could not be re-read (a macro or multi-value argument)
+    { "calls_unread", "calls_unread=N: N call sites the count would flag but whose list could not be re-read: flag withheld, incompatible= a floor", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // exemplar: src/verbs_for.h + src/exemplar.h selectExemplar/pickWinnerOfKind
     { "candidates", "candidates=N: instances of kind= under the ccx ceiling the pick was ranked from", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },
     { "low_confidence", "low_confidence=1: weak task-to-kind match, fell back to fn unless off_task=1; pass a kind (fn|method|class...)", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },
@@ -1268,6 +1275,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "pattern_meta", "pattern_meta=: regex-shaped pieces of this LITERAL pattern, matched as text; complete=1 and hits= speak of that literal reading only (a zero may mean a regex was meant); next= is then the regex verb on it", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_files_scanned", "unindexed_files_scanned=N: off-index text files also scanned; outside complete=", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_hits", "unindexed_hits=N: hits in off-index files, NOT in hits=/total=; listed in the trailing unindexed element", false, "grep", MapHeaderRead::No, {}, "grep" },
+    // GREP-SLIM (verbs_grep.h grepSlimOn): the plain <enc> rows the answer leaves out, named and counted.
+    { "enc_cut", "enc_cut=N: N plain enc rows (an in= name's callers/defs/cx) not printed; the callers verb counts one", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "callers", "callers=N: 1-hop distinct callers of this name, all same-named defs (a FLOOR)", true, "enc", MapHeaderRead::No, {}, "grep" },
     { "cx", "cx=N: cyclomatic complexity, max over same-named defs; absent when 0", true, "enc", MapHeaderRead::No, {}, "grep" },
     // count-floor (src/countfloor.h): the row's own floor marker, emitted only beside evidence of a miss for THAT row.
@@ -1360,6 +1369,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "bots_skipped", "partners bots_skipped=N: bot commits left out", true, "partners", MapHeaderRead::No, {}, "pack-task" },
     { "bots_included", "partners bots_included=N: bot commits kept (include-bots)", true, "partners", MapHeaderRead::No, {}, "pack-task" },
     { "agent_commits", "partners agent_commits=N: kept commits an agent co-authored", true, "partners", MapHeaderRead::No, {}, "pack-task" },
+    // pack-task <sigs fold=>: src/packtask.h packTaskFoldHead (PACK-TASK-BY-CLASS: the ranking's rows past rank 12, one row per file)
+    { "fold", "sigs fold=N: rows past rank 12, printed as one <t p= sym= r=/> per file the first 12 do not name (r= its first rank; class=name rows carry no sym=); next= the for call with every row", true, "sigs", MapHeaderRead::No, {}, "pack-task" },
+    // pack-task <tail p_only=>: the name class's tail (src/packtask.h), every row p= only
+    { "p_only", "tail p_only=N: rows printed p= only, their sym=/tsym= shed (class=name)", true, "tail", MapHeaderRead::No, {}, "pack-task" },
     { "renames", "partners renames=N: exact moves followed, not co-change", true, "partners", MapHeaderRead::No, {}, "pack-task" },
     { "partners_none", "partners_none=: why no <partners>: no_git, no_history (no window commit touched an indexed file), shallow, multi_root, no_seed", false, {}, MapHeaderRead::No, {}, "pack-task" },
     // pr-context: src/prcontext.h (prAnchorAttr, prDirectionAttr, root tail format, per-file impact/cochange/owners, no-ref-work)

@@ -505,6 +505,7 @@ for _g in \
     dynmapsimdcheck \
     edgemarkcheck \
     editcheckanswercheck \
+    editcheckaritycheck \
     editcheckcheck \
     editcheckdeclcheck \
     editchecknotecheck \
@@ -667,6 +668,7 @@ for _g in \
     grepignorecheck \
     grepscancheck \
     grepseamcheck \
+    grepslimcheck \
     greptiercheck \
     guardedwalkcheck \
     guardmsgcheck \
@@ -905,6 +907,7 @@ for _g in \
     ownerhopcheck \
     ownerscheck \
     packcallersharecheck \
+    packclasscheck \
     packkeybodycheck \
     packlocatecheck \
     packpartnerscheck \
@@ -977,6 +980,7 @@ for _g in \
     qddialscheck \
     qdentryceilingcheck \
     qdgitrenamehealcheck \
+    qdkindcountcheck \
     qdmonstercheck \
     qdrangecheck \
     qdrefpaircheck \
