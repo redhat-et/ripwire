@@ -18,7 +18,7 @@
 #   (D) skills/install.sh installs it for Claude into ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents, idempotently, under a temp
 #       HOME; keeps a user's own file at that path; installs nothing for --codex or an explicit PATH; a checkout without the
 #       agent file still installs its skills with rc 0 (a release staged before this file existed)
-#   (E) `ripwire wrap claude` carries the delegation sentence once, on the orient line, still 20 lines; no other agent's
+#   (E) `ripwire wrap claude` carries the delegation sentence once, on the orient line, 16 lines (prefix diet); no other agent's
 #       recipe names the locator; RIPWIRE_NO_LOCATOR_ROUTE=1 (the A/B handle) prints the default output with exactly that
 #       sentence removed, byte for byte, and nothing else changed
 #   (F) the SessionStart primer (hooks/ripwire-nudge.sh --session-start, which re-prints the wrap block) carries it, and
@@ -155,9 +155,9 @@ RIPWIRE_NO_LOCATOR_ROUTE=1 "$BIN" wrap claude --force >"$TMP/w_off" 2>/dev/null
 body <"$TMP/w_on" >"$TMP/b_on"
 c="$( grep -cF -- "$SENTENCE" "$TMP/b_on" )"
 if [ "$c" = 1 ]; then ok "the paste block carries the sentence once"; else no "the sentence appears $c times in the paste block"; fi
-if grep -F -- "$SENTENCE" "$TMP/b_on" | grep -q '^  signatures\. Paste symbol/file names'; then ok "it rides on the orient line (no new line)"; else no "it is not on the orient line"; fi
+if grep -F -- "$SENTENCE" "$TMP/b_on" | grep -q '^  signatures; paste symbol/file names'; then ok "it rides on the orient line (no new line)"; else no "it is not on the orient line"; fi
 bl="$( wc -l <"$TMP/b_on" | tr -d ' ' )"
-if [ "$bl" = 20 ]; then ok "the paste block is still 20 lines"; else no "the paste block is $bl lines"; fi
+if [ "$bl" = 16 ]; then ok "the paste block is 16 lines (the prefix diet's block)"; else no "the paste block is $bl lines"; fi
 sb="$( printf '%s' "$SENTENCE" | wc -c | tr -d ' ' )"
 if [ "$sb" -le 220 ]; then ok "the sentence is $sb B (cap 220: it rides every main-thread request)"; else no "the sentence is $sb B, over 220"; fi
 leaked=""
@@ -167,7 +167,7 @@ for a in codex cursor windsurf gemini opencode openclaw hermes aider; do
     if grep -q 'ripwire-locator' "$TMP/b_$a"; then leaked="$leaked $a"; fi
 done
 if [ -z "$leaked" ]; then ok "none of the other 8 agents' paste blocks names the locator"; else no "leaked or empty:$leaked"; fi
-offOrient="$( grep -c '^  signatures\. Paste symbol/file names' "$TMP/w_off" )"
+offOrient="$( grep -c '^  signatures; paste symbol/file names' "$TMP/w_off" )"
 offLocator="$( grep -c 'ripwire-locator' "$TMP/w_off" )"
 if [ "$offOrient" = 1 ] && [ "$offLocator" = 0 ]; then
     ok "RIPWIRE_NO_LOCATOR_ROUTE=1: the orient line is printed and no locator text anywhere in wrap claude"
