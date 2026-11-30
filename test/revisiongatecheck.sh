@@ -143,7 +143,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"          # allow a repo-relative RIPWIRE_BIN
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0
-ok(){   printf '  PASS  %s\n' "$*"; return 0; }
+ok(){   printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){   printf '  FAIL  %s\n' "$*"; fail=1; }
 note(){ printf '  NOTE  %s\n' "$*"; }
 
@@ -238,6 +238,9 @@ fact_markers() {
       signature)  printf 'zz_arity_one\tzz_arity_three\n' ;;
       delete)     printf 'zz_doomed\tzz_born\n' ;;
       move)       printf 'zz_at_t1\tzz_at_t2\n' ;;
+      # an unmatched class would print nothing, the markers would read empty, and every trial would
+      # classify as NONE — which `move` is allowed to be, so that class would pass VACUOUSLY. Refuse.
+      *) echo "internal: no fact markers for edit class $1" >&2; exit 2 ;;
     esac
 }
 # the text arm's markers are the same names, except `signature`, whose mix shows in the ARITY itself.

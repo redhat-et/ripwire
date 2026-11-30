@@ -451,8 +451,9 @@ inline const char* doctorLegendComment()
                        "freshness verdict: it says where the facts came from, never that the tree still stands there (every "
                        "invocation re-validates each file at ingest time). state=\"no-blob\" means no artifact this binary can read "
                        "is at that path, and index-cache's lean=/rich= says which rejection; state=\"disabled\" is the no-cache flag, "
-                       "where nothing was consulted at all, which is neither. Only a NAMED artifact is ok=\"0\" when unreadable (a "
-                       "missing automatic blob is the ordinary cold start). "
+                       "where nothing was consulted at all, which is neither, and neither state reads a revision, so neither carries "
+                       "facts_rev=. Only a NAMED artifact is ok=\"0\" when unreadable (a missing automatic blob is the ordinary cold "
+                       "start, and carries no hint= because hint= on this verb is failure-only). "
                        "NB no flag below is spelled with its leading dashes: an XML comment may not contain a "
                        "double hyphen, and this legend is one comment. -->";
 }
@@ -863,8 +864,11 @@ inline DoctorCacheRevision doctorCacheRevisionRow( const rw::Config& cfg, std::v
         // The third state the honesty contract requires, exactly as index-cache's source= makes it: no
         // artifact was consulted at all, which is neither a revision nor a missing blob. Collapsing it
         // into no-blob would claim a lookup happened and found nothing.
+        // No hint= here, and none on the ok="1" no-blob below: hint= is a FAILURE-ONLY attribute on
+        // this verb (§P11, test/doctorcheck.sh asserts an all-green run carries none), so what a
+        // passing row has to say belongs in doctorLegendComment, where both states are spelled out.
         out.ok    = true;
-        out.attrs = "state=\"disabled\" checked=\"0\" hint=\"the no-cache flag: no artifact was consulted, so no revision was read\"";
+        out.attrs = "state=\"disabled\" checked=\"0\"";
         return out;
     }
 
@@ -878,8 +882,11 @@ inline DoctorCacheRevision doctorCacheRevisionRow( const rw::Config& cfg, std::v
         // user NAMED (a stated expectation not met) — a missing AUTO blob is the ordinary cold start,
         // and failing there would report every fresh checkout as sick, the same rule index-cache uses.
         out.ok    = !named;
-        out.attrs = "state=\"no-blob\" checked=\"0\" records=\"0\""
-                    " hint=\"no artifact this binary can read at that path — index-cache's lean=/rich= says which rejection\"";
+        out.attrs = "state=\"no-blob\" checked=\"0\" records=\"0\"";
+        if( !out.ok )
+        {
+            out.attrs += " hint=\"no artifact this binary can read at that path — index-cache's lean=/rich= says which rejection\"";
+        }
         return out;
     }
 
