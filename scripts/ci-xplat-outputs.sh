@@ -10,7 +10,8 @@
 # Three copies of the same fixture, each run through the same five verbs (map, --for, --callers, --impact, --expand):
 #   repo-*   test/fixture inside the checkout: git present, so --for's churn=/amp= and at= come from real history
 #            (both CI checkouts are full-history, fetch-depth 0, of the same commit; the churn window is anchored to
-#            HEAD's commit date, not the wall clock, so the two runs agree whenever they run).
+#            HEAD's commit date, not the wall clock). The window being anchored is NOT on its own enough for two runs
+#            to agree — see the RIPWIRE_GIT_WALK_COMMITS note below, which is the bound that actually makes them.
 #   tree-*   an LF copy outside any git work tree: the same answers with no git at all.
 #   crlf-*   a CRLF copy of tree/ (every "\n" rewritten "\r\n"), made the same way on both platforms. It is how a
 #            Windows clone with core.autocrlf=true (the Git for Windows default) reads the fixture.
@@ -48,6 +49,35 @@ done
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
 
 TASK="compute the perimeter of a polygon"
+
+# THE GIT WALK IS BOUNDED BY A COMMIT COUNT HERE, NOT BY ITS CLOCK (2026-11-30). The header above was right that the
+# churn WINDOW is anchored to HEAD's commit date, and wrong that this alone makes two runs agree: the window decides
+# which commits COUNT, while a separate wall-clock budget decides how far the walk GETS. Measured on a loaded runner,
+# the walk reached 9,927 commits in one run and 9,941 in the other — out of 9,942, i.e. cut just short both times, at
+# DIFFERENT points. So `churn=`/`amp=` differed and one side carried the `history_unread=1` clause the other did not:
+# a byte diff in a check whose whole job is byte identity, with no platform difference behind it. It reddened
+# `windows-package` and `xplat-diff` on an unrelated train PR, where it reads as that PR's fault.
+#
+# RIPWIRE_GIT_WALK_COMMITS is the tool's own answer, in the words of the legend that discloses it: it "bounds the walk
+# by a commit count instead, which cuts at the same commit on every machine and is served as a floor".
+#
+# THE VALUE MUST EXCEED THE REPOSITORY'S COMMIT COUNT, and that is the whole subtlety. A bound BELOW it is perfectly
+# deterministic and useless here: measured at 5,000 on this 9,942-commit repo, the answer carries `history_unread=1`
+# and NO `churn=` at all, so the diff would pass while comparing nothing about the git miner — one of the five
+# subsystems this script exists to compare. A bound ABOVE it cuts at "every commit" on both platforms: measured at
+# 20,000 and at 100,000, `churn=` is present and byte-identical to the unbounded run. So this is a STRENGTHENING,
+# not a relaxation: it replaces a cut that moves with load by one that cannot move, and keeps the data.
+# The assertion below is what stops it degrading silently when this repository outgrows the number.
+export RIPWIRE_GIT_WALK_COMMITS="${RIPWIRE_GIT_WALK_COMMITS:-200000}"
+if _xplat_commits="$( git rev-list --count HEAD 2>/dev/null )" && [ -n "$_xplat_commits" ]; then
+    if [ "$RIPWIRE_GIT_WALK_COMMITS" -le "$_xplat_commits" ]; then
+        echo "ci-xplat-outputs: RIPWIRE_GIT_WALK_COMMITS=$RIPWIRE_GIT_WALK_COMMITS does not exceed this repository's" \
+             "$_xplat_commits commits, so the walk would be cut and churn=/amp= would drop out of every answer — the" \
+             "diff would then compare nothing about the git miner. Raise it above the commit count." >&2
+        exit 2
+    fi
+fi
+
 # run NAME ROOT [ARGS...] — cwd is the caller's.
 run()
 {

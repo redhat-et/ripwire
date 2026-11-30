@@ -30,7 +30,7 @@
 #include "cloneidiom.h"         // idiom-class demotion — the closed 3-idiom shape classifier that turns an idiom-COLLISION clone group into a minor row instead of a gating one
 #include "lintrules.h"          // findQualityConstructs — the built-in error-masking rule table (GitClear +47% kind) + the placeholder shapes
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
-#include "countdrift.h"         // the defect-shape kind's eight scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift)
+#include "countdrift.h"         // the defect-shape kind's nine scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
 #include "arch.h"               // fnv1a64
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
@@ -1411,9 +1411,11 @@ inline std::uint64_t defectFileAnchor( std::string_view relPath )
     return pathQualifiedKey( relPath, "<file>", "" );
 }
 
-// A site value's low three bits are its facet (eight facets, the room is full; QD-UNCHECKED-STATUS widened two bits to
-// three, so every site value moved once: kQSnapCacheScheme 37).
-inline constexpr std::uint64_t kDefectFacetMask = 7;
+// A site value's low FOUR bits are its facet (sixteen facets, nine used; QD-UNCHECKED-STATUS widened two bits to three at
+// kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42). Every widening moves every site
+// value whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site, so each one
+// is a SCHEME: kLegacyFacetMasks below keeps the retired spellings for the ack migration.
+inline constexpr std::uint64_t kDefectFacetMask = 15;
 static_assert( defectshape::kFacetCount <= kDefectFacetMask + 1, "every facet fits the site value's facet bits" );
 
 inline defectshape::Facet defectFacetOf( std::uint64_t site ) noexcept
@@ -1438,29 +1440,43 @@ inline std::uint64_t defectSiteValue( defectshape::Facet f, std::string_view tex
     return v;
 }
 
-// CR712-ACK-KEY-MASK — the site value as the two-bit facet scheme spelled it (v0.6.10 and before: four facets, `& ~3`).
-// QD-UNCHECKED-STATUS widened the facet bits to three, which moved every site value whose hash had bit 2 set, and with it the
-// defectRowKey of every row holding such a site: a released ack of a format-arity row stopped matching and the row gated
-// again. addDefectFacetSchemeAliases re-files such an ack to the current key; this is the old value it needs. A facet the
-// two-bit scheme never had (unchecked-status, unhandled-arm) has none (0).
-// The two-bit scheme's facet mask: facets 0..kLegacyFacetMask (format-arity, utf8-cut, dedup-first, vacuous-assert) had a site value.
-inline constexpr std::uint64_t kLegacyFacetMask = 3;
+// CR712-ACK-KEY-MASK — the site value as a RETIRED facet scheme spelled it. Widening the facet bits moves every site value
+// whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site: a released ack of a
+// format-arity row stops matching and the row gates again. addDefectFacetSchemeAliases re-files such an ack to the current key;
+// these are the old values it needs. A facet a scheme never had (unchecked-status under the two-bit mask) has none (0) there.
+//   mask 3 — the two-bit scheme, v0.6.10 and before: four facets (format-arity, utf8-cut, dedup-first, vacuous-assert).
+//   mask 7 — the three-bit scheme, kQSnapCacheScheme 37..41: eight facets, up to count-drift.
+// Oldest first, so a ledger that skipped a release still finds its row (each retired key maps straight to the CURRENT one).
+inline constexpr std::array<std::uint64_t, 2> kLegacyFacetMasks = { 3, 7 };
+inline constexpr std::size_t                  kLegacyFacetSchemes = kLegacyFacetMasks.size();
+static_assert( kLegacyFacetMasks.back() < kDefectFacetMask, "a retired facet mask is narrower than the current one" );
 
-inline std::uint64_t defectLegacySiteValue( defectshape::Facet f, std::string_view text )
+inline std::uint64_t defectLegacySiteValue( defectshape::Facet f, std::string_view text, std::uint64_t mask )
 {
-    if( static_cast<std::uint64_t>( f ) > kLegacyFacetMask )
+    if( static_cast<std::uint64_t>( f ) > mask )
     {
         return 0;
     }
     std::string id( defectshape::facetName( f ) );
     id.push_back( '\0' );
     id.append( text );
-    std::uint64_t h = fnv1a64( id ) & ~kLegacyFacetMask;
+    std::uint64_t h = fnv1a64( id ) & ~mask;
     if( h == 0 )
     {
-        h = kLegacyFacetMask + 1;
+        h = mask + 1;
     }
     return h | static_cast<std::uint64_t>( f );
+}
+
+// One site's value under every retired scheme, in kLegacyFacetMasks order.
+inline std::array<std::uint64_t, kLegacyFacetSchemes> defectLegacySiteValues( defectshape::Facet f, std::string_view text )
+{
+    std::array<std::uint64_t, kLegacyFacetSchemes> out = {};
+    for( std::size_t i = 0; i < kLegacyFacetSchemes; ++i )
+    {
+        out[i] = defectLegacySiteValue( f, text, kLegacyFacetMasks[i] );
+    }
+    return out;
 }
 
 // A defect-shape ROW's identity — the ack key: the anchor, the facet AND the identities of the anchor's sites of
@@ -1517,7 +1533,8 @@ struct DefectSiteAt
     std::uint32_t    line   = 0;
     std::string_view call;   // unchecked-status: the call whose status is dropped (defectshape's static spelling)
     std::string      why;    // unhandled-arm: what the classifier leaves without an outcome (defectshape's Site::why)
-    std::uint64_t    legacySite = 0;   // CR712-ACK-KEY-MASK: the site's value in the two-bit scheme (defectLegacySiteValue), 0 = none
+    std::array<std::uint64_t, kLegacyFacetSchemes> legacySites = {};   // CR712-ACK-KEY-MASK: this site's value under each RETIRED facet
+                                                                       // scheme, in kLegacyFacetMasks order; 0 = that scheme had no such facet
 };
 
 
@@ -1737,10 +1754,46 @@ inline std::vector<NodeId> pythonDispatchClasses( const Graph& g, NodeId base )
     return classes;
 }
 
+// One base's requests, as a half-open range of pythonDispatchRequests' output: that vector is sortUnique'd by
+// (base, name), so the requests sharing requests[ first ].first are exactly the run starting there.
+inline std::size_t pythonDispatchRunEnd( std::span<const std::pair<NodeId, std::string_view>> requests, std::size_t first )
+{
+    EXPECTS( first < requests.size(), "a run starts at a request this vector holds" );
+    const NodeId base     = requests[ first ].first;
+    std::size_t  afterRun = first + 1;
+    while( afterRun < requests.size() && requests[ afterRun ].first == base )
+    {
+        ++afterRun;
+    }
+    return afterRun;
+}
+
 // Python self/cls dispatch can reach a subclass override even when the call graph pins the base
 // definition. Keep possible targets out of the deletion-candidate set; do not invent call edges.
 // Evidence is bounded to an enclosing class, a receiver parameter, and the indexed inheritance graph.
 // This is conservative liveness, not a model of Python's MRO, descriptors, or monkey-patching.
+//
+// Q2-C (2026-11-29) — ONE CLOSURE WALK PER BASE, NEVER PER (base, name). The loop below used to call
+// pythonDispatchClasses inside the per-request loop, so a base asked for K distinct method names walked
+// its whole implementor closure K times and heap-allocated K ImplementorRow vectors for one answer.
+// MEASURED on django (2,937 .py files), warm `--quality-delta` with a throwaway in-function
+// steady_clock probe: 22,160 (base, name) requests drove 686,840 class visits and 175 ms of a 2,750 ms
+// answer — 6.4% of the verb's wall. cpython: 46,868 requests, 1,182,636 visits, 105 ms of 8,730 ms (1.2%).
+// The same probe over this grouped form, SAME request counts: django 22,160 requests collapse to 6,234
+// closure walks and 44,458 class visits (15.4x fewer); cpython 46,868 to 10,308 walks and 175,446 visits
+// (6.7x fewer). The class-visit count is the gate's quantity because it is exact and load-independent;
+// the wall readings on that host moved with an unrelated load and are not published as a delta.
+//
+// NO GROUPING MAP IS NEEDED: pythonDispatchRequests already returns its pairs sortUnique'd by
+// (base, name), so every request for one base is ALREADY a contiguous run. The run is found by scanning
+// forward, the closure is walked once for it, and each class's methods are answered against the whole
+// run by binary search — the run's names are sorted under the SAME total order (rw::sortutil::svLess is
+// operator<'s order; see infra/sortutil.h), which the DASSERT below states rather than assumes silently.
+//
+// ORDER AND MULTIPLICITY ARE UNCHANGED, not merely close. sortUnique makes the run's names DISTINCT and a
+// method carries exactly one name, so a method still reaches `result` once per (class, method) pair it
+// matched — the same count the per-name loop pushed. Only the push ORDER changes (class-major instead of
+// name-major), and the sortUnique on `result` below is the whole of what any reader of this function sees.
 inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, const Graph& g )
 {
     const PythonScopes scopes = pythonMethodOwners( ing );
@@ -1759,19 +1812,30 @@ inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, c
         }
     }
     const PythonReceivers receivers = pythonReceiverParameters( ing );
+    using Request = std::pair<NodeId, std::string_view>;
+    const std::vector<Request> requests = pythonDispatchRequests( ing, scopes, receivers );
+    const auto                 byName   = []( const Request& row, std::string_view want ) { return rw::sortutil::svLess( row.second, want ); };
     std::vector<NodeId> result;
-    for( const auto& [ base, name ] : pythonDispatchRequests( ing, scopes, receivers ) )
+    DASSERT( std::ranges::is_sorted( requests, []( const Request& a, const Request& b )
+             { return a.first != b.first ? a.first < b.first : rw::sortutil::svLess( a.second, b.second ); } ),
+             "pythonDispatchRequests sortUnique'd by (base, name), so one base's requests are CONTIGUOUS and its names SORTED — "
+             "the run scan reads the first fact and the binary search below the second" );
+    for( std::size_t first = 0, afterRun = 0; first < requests.size(); first = afterRun )
     {
-        for( NodeId id : pythonDispatchClasses( g, base ) )
+        afterRun = pythonDispatchRunEnd( requests, first );
+        const std::span<const Request> run( requests.data() + first, afterRun - first );
+        for( const NodeId id : pythonDispatchClasses( g, requests[ first ].first ) )   // ONE closure walk for every name this base was asked for
         {
             const auto it = methods.find( id );
             if( it == methods.end() )
             {
                 continue;
             }
-            for( NodeId method : it->second )
+            for( const NodeId method : it->second )
             {
-                if( ing.symbols[method].name == name )
+                const std::string_view methodName = ing.symbols[ method ].name;
+                const auto             hit        = std::lower_bound( run.begin(), run.end(), methodName, byName );
+                if( hit != run.end() && hit->second == methodName )
                 {
                     result.push_back( method );
                 }
@@ -4857,7 +4921,12 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // count-drift, adds sites in Markdown and in C/C++ string literals (a count word whose list disagrees with itself or with the
 // tree's name array), so a v40 blob holds none of them and a head scan would read every existing one as added. Markdown
 // files now also leave a presence record. Bumped 40 -> 41.
-constexpr std::uint32_t kQSnapCacheScheme = 41;
+// v42 (2026-11-28, lane borrowed-verdict) — no blob shape change; every defect-shape SITE VALUE moved. The facet takes FOUR low
+// bits, not three (a ninth facet, borrowed-verdict: a Bash test script's `cmd && ok "..." || no "..."` on one line), so a v41
+// blob's site values carry the three-bit facet bits and a head scan would read every existing site as added. The retired
+// three-bit spelling joins the two-bit one in kLegacyFacetMasks, so a released defect-shape ack re-files to its current key
+// instead of re-reporting (CR712-ACK-KEY-MASK). Bumped 41 -> 42. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 42;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -6922,7 +6991,7 @@ inline bool cloneGroupHeldAcrossRenames( const CloneGroup& cg, const std::vector
 // Every defect-shape site in the tree, anchored on the innermost enclosing definition (byte-span containment,
 // the same rule error-masking counts by) or on the file. Languages: C++ (format-arity, utf8-cut,
 // dedup-first, unchecked-status, unhandled-arm), C (unchecked-status, unhandled-arm), Python (format-arity,
-// unchecked-status, unhandled-arm), Bash (unhandled-arm; vacuous-assert and zero-evidence under a test-script path); count-drift in
+// unchecked-status, unhandled-arm), Bash (unhandled-arm; vacuous-assert, zero-evidence and borrowed-verdict under a test-script path); count-drift in
 // Markdown and in C/C++ string literals, against the tree's name arrays (cFamilyDefectTables). Each scanned file also
 // leaves its presence record; a file that does not read leaves the unreadable record instead and contributes
 // no site (a partial read is evidence of nothing, forEachSymbolBody's rule) — the delta then judges no current
@@ -7079,7 +7148,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
             const NodeId        owner  = enclosingDefOf( ing, byFile, f, st.startByte );
             const std::uint64_t anchor = owner == kNoNode ? fileAnchor : qualityKey( ing, owner, root );
             const std::uint32_t line   = static_cast<std::uint32_t>( 1 + std::count( src.begin(), src.begin() + st.startByte, '\n' ) );
-            out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValue( st.facet, st.text ) } );
+            out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) } );
         }
     }
     std::stable_sort( out.begin(), out.end(), []( const DefectSiteAt& a, const DefectSiteAt& b ) { return a.key < b.key; } );
@@ -8580,7 +8649,7 @@ struct Regression
     std::string   facet;          // B10.2 — optional classification facet (attribute NAME chosen by the kind in main.cpp):
                                   //   short-horizon-churn: "self" | "ambient"; api-surface: "new-symbol" | "contract-change";
                                   //   defect-shape: "format-arity" | "utf8-cut" | "dedup-first" | "vacuous-assert" | "unchecked-status" |
-                                  //   "unhandled-arm" | "zero-evidence" | "count-drift". Empty = no facet.
+                                  //   "unhandled-arm" | "zero-evidence" | "count-drift" | "borrowed-verdict". Empty = no facet.
     bool          isNewSymbol = false;// r26 ORIGIN axis: true = the finding exists ONLY because the code is new (emitted origin="new-symbol",
                                   //   counted in new-symbol=, never gates); false = preexisting-worse. See the ORIGIN block in computeDelta.
     bool          isMoved     = false;// MOVED-BODY: a new-symbol row whose body this diff REMOVED from another name or file (emitted
@@ -8664,7 +8733,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "short-horizon-churn",        "churn"   },   // self / ambient
     { "api-surface",                "surface" },   // new-symbol / contract-change
     { "duplication",                "idiom"   },   // the recognized clone-body shape (cloneidiom.h)
-    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift
+    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
     { "params",                     "similar" },   // QD-SWAP-1117: the longest run of adjacent same-typed parameters (similarargs.h)
     { "complexity",                 "monster" },   // QD-MONSTER-GROWTH: "1" when isMonsterGrowth made (or would make) the row major
@@ -10032,17 +10101,17 @@ inline void addSchemeAliases( IdentityAliases& al, const IngestResult& ing, cons
     std::sort( al.schemeAmbiguousKeys.begin(), al.schemeAmbiguousKeys.end() );
 }
 
-// One (anchor, facet) row's key under the two-bit site values and under the current ones, from that anchor's sites;
-// {0, 0} when it has no site of the facet the two-bit scheme knew (a file record carries no legacySite, so it never counts).
-inline std::pair<std::uint64_t, std::uint64_t> defectRowKeysBothSchemes( std::span<const DefectSiteAt> anchorSites, defectshape::Facet f )
+// One (anchor, facet) row's key under retired scheme `scheme`'s site values and under the current ones, from that anchor's
+// sites; {0, 0} when it has no site of a facet that scheme knew (a file record carries no legacy value, so it never counts).
+inline std::pair<std::uint64_t, std::uint64_t> defectRowKeysBothSchemes( std::span<const DefectSiteAt> anchorSites, defectshape::Facet f, std::size_t scheme )
 {
     std::vector<std::uint64_t> now, old;
     for( const DefectSiteAt& d : anchorSites )
     {
-        if( d.legacySite != 0 && defectFacetOf( d.key.site ) == f )
+        if( d.legacySites[scheme] != 0 && defectFacetOf( d.key.site ) == f )
         {
             now.push_back( d.key.site );
-            old.push_back( d.legacySite );
+            old.push_back( d.legacySites[scheme] );
         }
     }
     if( now.empty() )
@@ -10055,11 +10124,12 @@ inline std::pair<std::uint64_t, std::uint64_t> defectRowKeysBothSchemes( std::sp
     return { defectRowKey( anchor, f, old ), defectRowKey( anchor, f, now ) };
 }
 
-// CR712-ACK-KEY-MASK — the defect-shape half of the SCHEME migration: for every current (anchor, facet) row whose key under the
-// two-bit site values (defectLegacySiteValue) differs from its key now, legacy key -> current key, fed into the same toCurrent
-// map addSchemeAliases fills, so remapAckIdentity re-files a released ack (acks_rekeyed_by_scheme=), computeStaleAcks reads it at
-// its current key, and --quality-ack writes it back healed. It scans the tree's defect sites once, and only when the ledger
-// holds a defect-shape ack. Add, never overwrite (a rename alias keeps precedence).
+// CR712-ACK-KEY-MASK — the defect-shape half of the SCHEME migration: for every current (anchor, facet) row whose key under a
+// RETIRED scheme's site values (defectLegacySiteValue) differs from its key now, legacy key -> current key, fed into the same
+// toCurrent map addSchemeAliases fills, so remapAckIdentity re-files a released ack (acks_rekeyed_by_scheme=), computeStaleAcks
+// reads it at its current key, and --quality-ack writes it back healed. Every retired mask in kLegacyFacetMasks is walked, so a
+// ledger that skipped a release heals in one step. It scans the tree's defect sites once, and only when the ledger holds a
+// defect-shape ack. Add, never overwrite (a rename alias keeps precedence, and the OLDEST scheme wins a collision).
 inline void addDefectFacetSchemeAliases( IdentityAliases& al, const gtl::btree_map<std::string, AckRecord>& acks, const IngestResult& ing,
                                          std::string_view root )
 {
@@ -10067,17 +10137,19 @@ inline void addDefectFacetSchemeAliases( IdentityAliases& al, const gtl::btree_m
     {
         return;
     }
-    constexpr std::size_t           kTwoBitFacets = kLegacyFacetMask + 1;   // every facet the two-bit scheme had
-    const std::vector<DefectSiteAt> sites         = defectSitesOf( ing, root, nullptr );   // sorted by (anchor, site)
+    const std::vector<DefectSiteAt> sites = defectSitesOf( ing, root, nullptr );   // sorted by (anchor, site)
     for( auto it = sites.begin(); it != sites.end(); )
     {
         const auto end = std::find_if( it, sites.end(), [ & ]( const DefectSiteAt& d ) { return d.key.anchor != it->key.anchor; } );
-        for( std::size_t f = 0; f < kTwoBitFacets; ++f )
+        for( std::size_t scheme = 0; scheme < kLegacyFacetSchemes; ++scheme )
         {
-            const auto [ oldKey, newKey ] = defectRowKeysBothSchemes( { it, end }, static_cast<defectshape::Facet>( f ) );
-            if( oldKey != newKey && al.toCurrent.emplace( oldKey, newKey ).second )
+            for( std::size_t f = 0; f <= kLegacyFacetMasks[scheme]; ++f )   // every facet that scheme could spell
             {
-                al.schemeKeys.push_back( oldKey );
+                const auto [ oldKey, newKey ] = defectRowKeysBothSchemes( { it, end }, static_cast<defectshape::Facet>( f ), scheme );
+                if( oldKey != newKey && al.toCurrent.emplace( oldKey, newKey ).second )
+                {
+                    al.schemeKeys.push_back( oldKey );
+                }
             }
         }
         it = end;
@@ -10661,7 +10733,7 @@ inline IdentityHealing healIdentity( Snapshot& base, gtl::btree_map<std::string,
     if( treeWideRescues )
     {
         addSchemeAliases( h.aliases, ing, g, corpusRoot );
-        addDefectFacetSchemeAliases( h.aliases, acks, ing, corpusRoot );   // CR712-ACK-KEY-MASK: two-bit-era defect-shape acks
+        addDefectFacetSchemeAliases( h.aliases, acks, ing, corpusRoot );   // CR712-ACK-KEY-MASK: retired-facet-mask defect-shape acks
     }
     h.baselineKeysMoved = remapSnapshotIdentity( base, h.aliases );
 
