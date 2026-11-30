@@ -6578,6 +6578,13 @@ inline constexpr std::size_t kSigFoldTextMinBytes = 40;
 // SIZE-3a: the n= a repeat of `text` names, or "" to print the text: the first earlier row that printed it, unless another earlier
 // row with that n= printed a different text (an overload, or a same-named function in another file: same_as= names its source by
 // n=, so the reader could take the wrong signature; CodeRabbit 4505000660). `printed` is every row that printed its text, in order.
+// SUPER-LINEAR AUDIT ROW 18 — MEASURED COLD, 2026-11-29 (lane/quad-serialize-finds). Both walks are linear in `printed` and the caller
+// below runs one per row, so the shape is rows^2 string compares. `printed` is the budgeted sig rows: 40 by default, 137 at the widest
+// reachable (llvm-project --for --pack-top-n=200 --token-budget=20000000 — forTopN does read --pack-top-n, but adaptiveCut and
+// relevanceFloorCut clamp it back), which is 14,478 compares, MEASURED at 1.6e6 instructions retired, 0.0079% of that verb. A hash from
+// text to its first n= would serve the find_if, but NOT the any_of: the ambiguity test keys on src->second, the n= of the FIRST earlier
+// row carrying this text, so `printed` stays the ordered truth and any index would need a second side-table from n= to "did a different
+// text print under it". Not worth either at 137 rows.
 inline std::string_view sameAsSourceOf( const std::vector<std::pair<std::string, std::string_view>>& printed, std::string_view text )
 {
     const auto src = std::ranges::find_if( printed, [ & ]( const auto& row ) { return row.first == text; } );
@@ -9540,6 +9547,14 @@ inline WholeFileRender renderWholeFiles( const IngestResult& ing, const std::vec
     {
         return rootArg.empty() ? std::string_view( ing.files[ fileId ] ) : rw::sarif::rootRelativeUri( ing.files[ fileId ], rootPrefix );
     };
+    // SUPER-LINEAR AUDIT ROW 17 — MEASURED COLD, 2026-11-29 (lane/quad-serialize-finds). The find below is linear in fileOrder per
+    // node, so nodes x distinct files. The audit doubted this function was reachable at all ("no caller in the .h files"); it is —
+    // `--uses=renderWholeFiles` names exactly one call site, main.cpp's runDefaultMap, where the --expand serving-mode chooser prices
+    // the whole-file candidate, so this is live code and not a dead-code row. `nodes` is the resolved --expand set, and the widest one
+    // that still reaches here is 406 nodes over 249 distinct files (llvm-project, --expand=getName --pack-budget-bytes=2000000; at the
+    // default budget <bodies> is dropped and expandAutoServeScope never calls this) = 49,555 uint32 comparisons, MEASURED at 270e3
+    // instructions retired, 0.0013% of that verb. The loop right after reads each of those 249 files whole off disk, so a membership
+    // side-table could not pay for its own line here.
     std::vector<std::uint32_t> fileOrder;
     for( NodeId id : nodes )
     {
@@ -10870,6 +10885,19 @@ inline void writeLegoImplRow( XmlWriter& w, const IngestResult& ing, NodeId id, 
 // §P3: the bundle embeddings pass withPaths=true as well — the bundle form of a verb must never carry less
 // identity than its standalone form, and without p= this repo's two different `Circle`s render as one
 // duplicated row. They also pass an implementors map pre-scoped to the task (legoImplementorsOnSurface).
+//
+// SUPER-LINEAR AUDIT ROW 15 — MEASURED COLD, 2026-11-29 (lane/quad-serialize-finds). The contract scan in the per-iface loop below
+// (`for( const Symbol& m : ing.symbols )`, under isContractExtracted) walks the WHOLE corpus once per KEPT row, so its shape is
+// keep x ing.symbols.size(). The audit named "a --lego with a large --top" as the driver; there is no such driver — topN is a LITERAL
+// at every call site (1 for the targeted --lego=TYPE, 12 for the ranked --for bundle: verbs_for.h, mcpverbs.h), no flag reaches it,
+// so the product is capped at 12 scans per packLego call. MEASURED on llvm-project (377,399 symbols; one answer makes 24 of these
+// scans = 12 ifaces x the two renders a --for does, and the same 24 under the MCP `for` verb): one set of 24 costs 76.8e6
+// instructions retired on the CLI and 78.7e6 under the MCP server, which is 0.38% of a warm CLI --for and 0.85% (0.76-0.92% over the
+// sample envelope) of a warm MCP `for` with the index already resident — the tightest denominator there is. Under the 1% bar, so the
+// scan is left alone rather than indexed. Should that cap ever rise, the fix is to bucket the Method symbols by fileId ONCE per call
+// and walk this file's bucket only; buckets filled in ascending id keep the emit order the `++shown > maxMethods` cut depends on, so
+// the answer stays byte-identical. This note lives here and not at the scan because the tangle kind reads Symbol::loc, which counts
+// PHYSICAL lines: ten comment lines inside the body move this function's tangle score and gate qd-range.
 inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector<std::vector<NodeId>>& implementors,
                       const std::vector<float>& rank, int topN,
                       RedactCounts* redact,                       // §B0/W3-N1: REQUIRED — the <m> contract sigs are emitted text

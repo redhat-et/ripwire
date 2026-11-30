@@ -986,6 +986,7 @@ for _g in \
     qsnapcachecheck \
     qsnapprefetchcheck \
     qsnapproducercheck \
+    quadmembershipscalecheck \
     qualendpointcheck \
     qualifiedresolvecheck \
     qualitycheck \
