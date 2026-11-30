@@ -66,7 +66,8 @@ PLAIN="$TMP/plain"; mkdir -p "$PLAIN"
 
 echo "(A) one text, byte for byte"
 nmark="$( grep -cxF -- "$MARK" "$README" )"
-[ "$nmark" = 1 ] && ok "README holds exactly one marked workflow block" || no "README holds $nmark marked workflow blocks (want 1)"
+[ "$nmark" = 1 ] \
+    && ok "README holds exactly one marked workflow block" || no "README holds $nmark marked workflow blocks (want 1)"
 # The block: the marker line, then a ```text fence, then every line up to the closing ``` fence.
 awk -v m="$MARK" '
     st == 0 && $0 == m { st = 1; next }
@@ -113,7 +114,8 @@ delivered(){ printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.additionalConte
 echo "(B) the hook speaks on SessionStart"
 hook "$( payload "$REPO" )" "$HPATH"
 ON_OUT="$HOUT"
-[ "$( printf '%s' "$HOUT" | "$JQ" -s 'length' 2>/dev/null )" = 1 ] && ok "one JSON object" || no "not one JSON object: $( printf '%s' "$HOUT" | head -c 160 )"
+[ "$( printf '%s' "$HOUT" | "$JQ" -s 'length' 2>/dev/null )" = 1 ] \
+    && ok "one JSON object" || no "not one JSON object: $( printf '%s' "$HOUT" | head -c 160 )"
 [ "$( printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.hookEventName' 2>/dev/null )" = SessionStart ] \
     && ok "hookEventName SessionStart" || no "hookEventName missing or wrong"
 printf '%s' "$HOUT" | grep -q 'permissionDecision\|"decision"' && no "a context hook must not carry a decision" || ok "no decision field"
@@ -133,9 +135,12 @@ hook "$( payload "$PLAIN" )" "$HPATH";                           offarm "outside
 hook "$( payload "$REPO/.git" )" "$HPATH";                       offarm "inside .git"
 hook "$( payload "$REPO" )" "$NORW";                             offarm "no ripwire on PATH"
 hook "$( payload "$REPO" SessionEnd )" "$HPATH";                 offarm "another event (SessionEnd)"
-hook '{not json' "$HPATH";                                       [ "$HRC" = 0 ] && ok "malformed input: rc 0" || no "malformed input: rc $HRC"
+hook '{not json' "$HPATH"
+[ "$HRC" = 0 ] \
+    && ok "malformed input: rc 0" || no "malformed input: rc $HRC"
 hook "$( payload "$REPO" )" "$HPATH" RIPWIRE_WORKFLOW_HOOK=1
-[ "$HOUT" = "$ON_OUT" ] && ok "RIPWIRE_WORKFLOW_HOOK=1 speaks, byte-identical to the default" || no "RIPWIRE_WORKFLOW_HOOK=1 differs from the default"
+[ "$HOUT" = "$ON_OUT" ] \
+    && ok "RIPWIRE_WORKFLOW_HOOK=1 speaks, byte-identical to the default" || no "RIPWIRE_WORKFLOW_HOOK=1 differs from the default"
 [ "$off" -ge 7 ] && [ -n "$ON_OUT" ] && [ "$ON_OUT" != "$( printf '%s' "$( payload "$REPO" )" | env HOME="$FHOME" PATH="$HPATH" RIPWIRE_WORKFLOW_HOOK=0 "$BASHBIN" "$HOOK" )" ] \
     && ok "premise: ON output differs from OFF ($off OFF arms seen silent)" || no "premise: ON == OFF, or only $off OFF arms seen"
 EVIL="$TMP/repo\"; echo pwned; \$(touch $TMP/owned)"
@@ -170,15 +175,18 @@ inst "$CFG" --hook; reg "$CFG/settings.json"
 CFG="$TMP/cfg-wf"; mkdir -p "$CFG"
 printf '{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/x/other.sh"}]}]}}\n' >"$CFG/settings.json"
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
-[ "$IRC" = 0 ] && [ "$WF" = 1 ] && ok "--hook-workflow: rc 0, one workflow entry" || no "--hook-workflow: rc $IRC, $WF workflow entries"
-grep -q 'RIPWIRE_WORKFLOW_HOOK=0' "$TMP/inst.out" && ok "the installer discloses the entry and its off switch" || no "no disclosure: $( head -c 200 "$TMP/inst.out" )"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "--hook-workflow: rc 0, one workflow entry" || no "--hook-workflow: rc $IRC, $WF workflow entries"
+grep -q 'RIPWIRE_WORKFLOW_HOOK=0' "$TMP/inst.out" \
+    && ok "the installer discloses the entry and its off switch" || no "no disclosure: $( head -c 200 "$TMP/inst.out" )"
 "$JQ" -e '(.hooks.SessionStart | length) == 1 and .hooks.SessionStart[0].matcher == "startup|clear|compact"
           and .hooks.PreToolUse[0].hooks[0].command == "/x/other.sh" and .theme == "dark"
           and ([.hooks | keys[] | select(. != "SessionStart" and . != "PreToolUse")] | length) == 0' "$CFG/settings.json" >/dev/null \
     && ok "SessionStart only (matcher startup|clear|compact); other hooks and keys kept; no other event registered" \
     || no "settings after --hook-workflow: $( head -c 300 "$CFG/settings.json" )"
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
-[ "$IRC" = 0 ] && [ "$WF" = 1 ] && ok "re-run: still exactly one entry" || no "re-run: rc $IRC, $WF entries"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "re-run: still exactly one entry" || no "re-run: rc $IRC, $WF entries"
 "$JQ" '.hooks.SessionStart[0].hooks[0].command = "/opt/homebrew/share/ripwire/hooks/ripwire-workflow.sh"' "$CFG/settings.json" >"$TMP/s2" \
     && mv "$TMP/s2" "$CFG/settings.json" || no "fixture: could not rewrite the registered command"
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
@@ -187,7 +195,8 @@ CMD="$( "$JQ" -r '.hooks.SessionStart[0].hooks[0].command' "$CFG/settings.json" 
     || no "refresh: $WF entries, command $CMD"
 # Claude Code runs the command string through a shell, with the payload on stdin.
 HOUT="$( printf '%s' "$( payload "$REPO" )" | env HOME="$FHOME" PATH="$HPATH" bash -c "$CMD" )"
-delivered; cmp -s "$TMP/ctx" "$TEXT" && ok "the registered command prints the text" || no "the registered command did not print the text"
+delivered; cmp -s "$TMP/ctx" "$TEXT" \
+    && ok "the registered command prints the text" || no "the registered command did not print the text"
 CFG="$TMP/cfg-both"; mkdir -p "$CFG"
 inst "$CFG" --hook --hook-workflow; reg "$CFG/settings.json"
 nudge="$( "$JQ" '[.hooks.PreToolUse[]?.hooks[]? | select(.command | endswith("/hooks/ripwire-nudge.sh"))] | length' "$CFG/settings.json" )"
@@ -197,7 +206,8 @@ CFG="$TMP/cfg-codex"; mkdir -p "$CFG"
 env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" AGENTS_HOME="$TMP/agents" CODEX_HOME="$TMP/codex" PATH="$HPATH" \
     bash "$ROOT/skills/install.sh" --codex --hook-workflow >"$TMP/inst.out" 2>&1; IRC=$?
 reg "$CFG/settings.json"
-[ "$IRC" = 2 ] && [ "$WF" = 0 ] && ok "--codex --hook-workflow: refused (rc 2), nothing registered" || no "--codex --hook-workflow: rc $IRC, $WF entries"
+[ "$IRC" = 2 ] && [ "$WF" = 0 ] \
+    && ok "--codex --hook-workflow: refused (rc 2), nothing registered" || no "--codex --hook-workflow: rc $IRC, $WF entries"
 [ "$inspected" -gt 0 ] && [ "$wfseen" -gt 0 ] \
     && ok "premise: $inspected hook registrations inspected, $wfseen of them workflow entries in the ON arms" \
     || no "premise: $inspected registrations inspected, $wfseen workflow entries: the OFF arms above prove nothing"
@@ -205,7 +215,8 @@ reg "$CFG/settings.json"
 echo "(E) the commands the text names run"
 grep -o '`ripwire \.[^`]*`' "$TEXT" | sed -E 's/^`ripwire \.//; s/`$//; s/^ *//; s/=.*//' | sort -u >"$TMP/verbs"
 nv="$( grep -c '' "$TMP/verbs" )"
-[ "$nv" -gt 0 ] && ok "premise: $nv distinct command forms named in the text" || no "premise: no \`ripwire .\` command found in the text"
+[ "$nv" -gt 0 ] \
+    && ok "premise: $nv distinct command forms named in the text" || no "premise: no \`ripwire .\` command found in the text"
 while IFS= read -r v; do
     case "$v" in
         "")              args=() ;;
