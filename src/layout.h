@@ -1,6 +1,7 @@
 #pragma once
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/Diagnostics.h" // DISCLOSE — RunningLine's from-zero fallback
+#include "infra/strkern.h" // strkern::lineNumberAt — a definition's line from its byte offset
 #include "infra/sortutil.h"   // sortUnique
 #include "infra/platform.h" // infra::platform::{add,sub,mul}Overflow — the checked constant-expression arithmetic
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
@@ -181,17 +182,10 @@ inline std::string flattenSpace( std::string_view s, std::size_t cap )
     return out;
 }
 
+// The 1-based line of byte offset `at` — the helper recall and --for's literal pages share; the count is strkern's.
 inline std::uint32_t lineOf( std::string_view src, std::size_t at )
 {
-    std::uint32_t line = 1;
-    for( std::size_t i = 0; i < at && i < src.size(); ++i )
-    {
-        if( src[i] == '\n' )
-        {
-            ++line;
-        }
-    }
-    return line;
+    return strkern::lineNumberAt( src, at );
 }
 
 // The line a byte sits on, for a WALK of ASCENDING offsets — the running twin of lineOf, in ONE place because two walks need
