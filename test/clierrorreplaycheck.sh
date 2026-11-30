@@ -140,7 +140,7 @@ done
 [ "$b_n" -gt 0 ] || no "(B) premise: zero non-git refusals checked"
 
 # a quoted value is retyped so it pastes: the --for sentence stays one word
-( cd "$PLAIN" && "$BIN" --for="dead code in utils" >/dev/null 2>"$TMP/q.err" )
+( cd "$PLAIN" && "$BIN" --for="dead code in utils" >/dev/null 2>"$TMP/q.err" )   # status: only the stderr suggestion is judged here; the arm below checks its text
 if [ "$( cat "$TMP/q.err" )" = "ripwire: no <dir> given — the directory to map comes first: ripwire . --for='dead code in utils'" ]; then
     ok "(B) a spaced value is single-quoted in the corrected command"
 else
@@ -277,8 +277,8 @@ for e in "${grep_alt[@]}"; do
         no "(H) --grep='$e': exit $hrc, root: $( printf '%s' "$root" | head -c 300 )"
     fi
 done
-( cd "$REPO" && "$BIN" . --grep='class HTTPException|HTTPException =|function HTTPException' --legend=full >"$TMP/hf.out" 2>/dev/null )
-( cd "$REPO" && "$BIN" . --grep='class HTTPException|HTTPException =|function HTTPException' >"$TMP/hd.out" 2>/dev/null )
+( cd "$REPO" && "$BIN" . --grep='class HTTPException|HTTPException =|function HTTPException' --legend=full >"$TMP/hf.out" 2>/dev/null )   # status: the answer root is the verdict; a refusal leaves none and arm H FAILs
+( cd "$REPO" && "$BIN" . --grep='class HTTPException|HTTPException =|function HTTPException' >"$TMP/hd.out" 2>/dev/null )   # status: the answer root is the verdict; a refusal leaves none and arm H FAILs
 if grep -qF 'literal_hits= (present only' "$TMP/hf.out" && grep -qF 'literal_hits=0:' "$TMP/hd.out"; then
     h_n=$(( h_n + 1 )); ok "(H) the full and the default legends define literal_hits="
 else

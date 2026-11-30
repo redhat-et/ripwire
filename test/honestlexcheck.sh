@@ -166,10 +166,16 @@ EOF
 printf 'hlxq hlxq\n' > "$R/q.scm"
 g() { ( cd "$R" && "$BIN" "$R" --no-cache "$@" 2>/dev/null ); }
 root() { grep -o '<grep [^>]*>' | head -1; }
+# RE-PIN (CLI-ERRORS GREP-WHY, 2026-11-30): a literal a|b that matches NOTHING as a literal answers as its regex reading (literal_hits="0",
+# never complete=); the literal-hint path (pattern_meta=, next= the regex verb) is pinned on hlxp|hlxr, which p.c holds literally.
+printf 'int hlxpr = hlxp|hlxr;\n' > "$R/p.c"
 o="$( g --grep='hlxa|hlxb' | root )"
-if printf '%s' "$o" | grep -q 'pattern_meta="|"'; then ok "B1 a|b literal → pattern_meta=|"; else no "B1 $o"; fi
+if printf '%s' "$o" | grep -q 'literal_hits="0"' && printf '%s' "$o" | grep -q 'hits="2"'; then ok "B1 a|b with no literal hit → its regex reading (literal_hits=0, both words hit)"; else no "B1 $o"; fi
+if printf '%s' "$o" | grep -q 'complete='; then no "B2 the regex reading claims complete=: $o"; else ok "B2 the regex reading never claims complete="; fi
+o="$( g --grep='hlxp|hlxr' | root )"   # status: the answer root/legend text is the verdict; a refusal prints none and the arm FAILs
+if printf '%s' "$o" | grep -q 'pattern_meta="|"' && ! printf '%s' "$o" | grep -q 'literal_hits='; then ok "B1b a|b with a literal hit stays literal → pattern_meta=|"; else no "B1b $o"; fi
 # RE-PIN (NEXT-APOS-FINISH, 2026-11-15): next= pins read the raw ' (was &apos;): nextverb.h appendNextValueXml leaves ' raw in a "-delimited attribute
-if printf '%s' "$o" | grep -q "next=\"--regex='hlxa|hlxb'\""; then ok "B2 its next= is the regex verb on the pattern"; else no "B2 $o"; fi
+if printf '%s' "$o" | grep -q "next=\"--regex='hlxp|hlxr'\""; then ok "B2b its next= is the regex verb on the pattern"; else no "B2b $o"; fi
 o="$( g --regex='hlxa|hlxb' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B3 a regex answer carries pattern_meta: $o"; else ok "B3 a --regex answer carries no pattern_meta"; fi
 if printf '%s' "$o" | grep -q 'hits="2"'; then ok "B4 the named regex finds the two lines"; else no "B4 $o"; fi
@@ -215,15 +221,17 @@ done
 # alternation between two words (it read as no alternation: a silent literal zero), and a subscript after a non-ASCII name is a subscript
 printf 'hlxcaf\xc3\xa9 hlxtea\nhlxn\xc3\xa9[i-1]\n' > "$R/u.py"
 o="$( g --grep=$'hlxcaf\xc3\xa9|hlxtea' --grep-in=any | root )"
-if printf '%s' "$o" | grep -q 'pattern_meta="|"'; then ok "B35 an alternation whose word ends in a non-ASCII byte → pattern_meta=|"; else no "B35 $o"; fi
+if printf '%s' "$o" | grep -q 'literal_hits="0"'; then ok "B35 an alternation whose word ends in a non-ASCII byte reads as an alternation (regex reading, literal_hits=0)"; else no "B35 $o"; fi
 o="$( g --grep=$'hlxn\xc3\xa9[i-1]' --grep-in=any | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B36 a subscript after a non-ASCII name read as a bracket class: $o"; else ok "B36 a subscript after a non-ASCII name is no bracket class"; fi
 # (N1) the compact legend and the dict say complete=/hits= speak of the LITERAL reading only.
 if g --grep='hlxa' --legend=compact | grep -q 'of the literal reading only'; then ok "B33 the compact grep legend ties complete= to the literal reading"; else no "B33 compact grep legend lacks the literal-reading clause"; fi
 if ( cd "$R" && "$BIN" "$R" --legend-dict 2>/dev/null ) | grep 'pattern_meta=:' | grep -q 'literal reading only'; then ok "B34 the pattern_meta dict entry ties complete=/hits= to the literal reading"; else no "B34 dict entry lacks the clause"; fi
 
-o="$( g --grep='hlxa|hlxb' --legend=full )"
+o="$( g --grep='hlxp|hlxr' --legend=full )"   # status: the answer root/legend text is the verdict; a refusal prints none and the arm FAILs
 if printf '%s' "$o" | grep -q 'pattern_meta= (present only'; then ok "B15 the full legend defines pattern_meta= when it rides"; else no "B15 legend clause missing"; fi
+o="$( g --grep='hlxa|hlxb' --legend=full )"   # status: the answer root/legend text is the verdict; a refusal prints none and the arm FAILs
+if printf '%s' "$o" | grep -q 'literal_hits= (present only'; then ok "B15b the full legend defines literal_hits= when it rides"; else no "B15b literal_hits clause missing"; fi
 o="$( g --grep='hlxa' --legend=full )"
 if printf '%s' "$o" | grep -q 'pattern_meta= (present only'; then no "B16 the pattern_meta clause rides without the attribute"; else ok "B16 the clause is present-only"; fi
 

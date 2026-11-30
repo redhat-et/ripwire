@@ -32,6 +32,7 @@
 #include "infra/shquote.h"   // rw::shSingleQuote — the suggestion prints as a flag the user pastes
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cstring>
 #include <span>
@@ -226,7 +227,12 @@ inline long repairThreshold( std::string_view lit )
     {
         return -1;
     }
-    return std::stol( std::string( lit ) ) + bump;
+    long value = 0;
+    if( std::from_chars( lit.data(), lit.data() + lit.size(), value ).ec != std::errc{} )   // <= 9 digits, checked above
+    {
+        return -1;
+    }
+    return value + bump;
 }
 
 inline bool isRepairFilter( const std::string& op )
