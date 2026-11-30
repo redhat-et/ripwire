@@ -14,6 +14,7 @@
 #include "mcpindex.h"
 #include "memguard.h"        // #350: quality_baseline refuses an ingest the memory guard cut
 #include "nextverb.h"       // P3 (L7): next= on the MCP impact root (CLI parity)
+#include "usestext.h"       // USES-TEXT-TIER: the <tm> rows of the `uses` verb — one collector, both dialects (CLI parity)
 #include "handoffwindow.h"  // BAND DC: directRootAllNext — all_next= on a windowing callers / impact answer (CLI parity)
 #include "gitmine.h"       // B3: gitRecentCommitFileSets + applyCoChangeBoost — the `for` verb's co-change prior (same boost as CLI --for)
 #include "ownersview.h"    // §P6.4: countUniformOwnership/ownershipRowsToPrint — shared with main.cpp's --owners CLI path
@@ -4095,6 +4096,18 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     // VERB-DEF-ROWS: the CLI --uses' <def> rows, the same helper (root-relative exactly when the rows below are)
     const std::string  usDefPrefix = ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string();
     const UsesDefTable usDefs      = usesDefTable( ing, defs, usDefPrefix );
+    // USES-TEXT-TIER (usestext.h): the CLI --uses' <tm> rows, through the SAME collector and the same claimed
+    // set (every use-site, not this page's), so the two dialects cannot diverge — which is the whole of
+    // test/mcpclidiffcheck.sh's LENS1 contract and the reason this is not left to a follow-up. Present-only
+    // here as there: a symbol no comment or string names adds nothing to this payload either.
+    std::vector<UsesTextClaimed> usClaimed;
+    usClaimed.reserve( sites.size() );
+    for( const UseSite& u : sites )
+    {
+        usClaimed.push_back( UsesTextClaimed{ u.fileId, u.line } );
+    }
+    const UsesTextFacts usText     = collectUsesTextMentions( ing, sym, usClaimed );
+    const std::string   usTextAttr = usesTextAttrXml( usText );
 
     rw::MemoryStream stream;
     std::FILE* const mem = stream.open();
@@ -4116,6 +4129,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
+                    + usesTextLegend( usText )   // USES-TEXT-TIER: exactly when a <tm> row rides, as the CLI
                     + usDefs.legend ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
@@ -4128,13 +4142,14 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const bool         usSingleRoot = ing.realPaths.empty();
     const std::string  usRootPrefix = usSingleRoot ? sarif::rootPrefixOf( root ) : std::string();
     const std::string  usRootAttr   = usSingleRoot ? ( " root=\"" + ex( root ) + "\"" ) : std::string();
-    rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}>",
+    rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}>",
                   ex( symbol ).c_str(), defs.size(), external ? 1 : 0, sites.size(), unindexedRolesAttrXml( usUnindexed ),
                   memberDeclScanAttrXml( usDeclCapped ), usRootAttr.c_str(), upage,
                   graphCountFloorAttrXml( ix.g ).c_str(),
                   ( valueRefsDepthAttrXml( ing, usDepthCut, VrRender{ usSingleRoot, usRootPrefix } )
                     + declinedLiteralCallsAttrXml( declinedLiteralCalls ) ).c_str(),   // of= echoes the selector as TYPED (an @-seed stays an @-seed)
-                  usDefs.listedAttr );   // VERB-DEF-ROWS: a cut table says so, as on the CLI
+                  usDefs.listedAttr,   // VERB-DEF-ROWS: a cut table says so, as on the CLI
+                  usTextAttr.c_str() );   // USES-TEXT-TIER: absent when no comment or string names it, as on the CLI
     rw::emitRaw( mem, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows, as on the CLI
     for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
     {
@@ -4147,6 +4162,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         }
         rw::emitRaw( mem, "/>" );
     }
+    // USES-TEXT-TIER: after every <u> row, as on the CLI — proven edges first and whole, then the text mentions.
+    rw::emitRaw( mem, usesTextRowsXml( ing, usText, VrRender{ usSingleRoot, usRootPrefix } ).c_str() );
     rw::emitRaw( mem, "</uses>" );
     return mcpAnswerText( stream );
 }

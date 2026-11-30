@@ -41,9 +41,12 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 CORPUS="$ROOT/test/usestextfix"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; return 0; }
+# ok() must ACCUMULATE a failed write of its own PASS line, or a lost line is silent and the gate still exits 0;
+# and a verdict may not be reported through `… && ok … || no …` on one line, because a failed write of the PASS
+# line then prints FAIL for an arm that passed. Both are test/gateexitcheck.sh (G1)/(G2) — the house forms.
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
-say(){ [ "$1" = 0 ] && ok "$2" || no "$3"; }
+say(){ if [ "$1" = 0 ]; then ok "$2"; else no "$3"; fi; }
 
 [ -x "$BIN" ]    || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 [ -d "$CORPUS" ] || { echo "no test/usestextfix dir — fixture missing"; exit 2; }
