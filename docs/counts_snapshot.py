@@ -245,14 +245,20 @@ def main( argv ):
     if bounded:
         over = overDrift( snap, live )
         if over or extra:
-            print( 'counts_snapshot: the snapshot taken %s lags the tree past the bound: %s — run: python3 docs/counts_snapshot.py refresh '
-                   '(in this PR; a refresh conflicts with no feature PR)' % ( snap[ 'taken' ], '; '.join( over + [ '%s no longer published' % k for k in extra ] ) ) )
+            print( 'counts_snapshot: the snapshot taken %s lags the tree past the bound: %s — a MAINTAINER must run '
+                   'python3 docs/counts_snapshot.py refresh on a tree that IS main, in a PR of its own. Do NOT refresh in a feature '
+                   'PR: each refresh counts the tree it runs in, so two feature PRs produce DIFFERENT totals, git merges them '
+                   'without a conflict, and the published number becomes whichever landed last counting only its own additions '
+                   '(measured 2026-11-29: gates.scripts 959 vs 958, limits.caps 493 vs 492 from two branches). A feature PR that '
+                   'adds a gate or a cap leaves this file alone and is red here until that refresh lands.'
+                   % ( snap[ 'taken' ], '; '.join( over + [ '%s no longer published' % k for k in extra ] ) ) )
             return 1
         print( 'counts_snapshot: the snapshot taken %s is within the drift bound (%s); %d of %d totals differ from the live tree'
                % ( snap[ 'taken' ], ', '.join( '%s ≤ %d' % kv for kv in sorted( MAX_DRIFT.items() ) ), len( stale ), len( live ) ) )
         return 0
     if stale or extra:
-        print( 'counts_snapshot: the snapshot taken %s is STALE against the tree: %s — run: python3 docs/counts_snapshot.py refresh'
+        print( 'counts_snapshot: the snapshot taken %s is STALE against the tree: %s — a MAINTAINER refreshes it '
+               '(python3 docs/counts_snapshot.py refresh) on a tree that IS main, in a PR of its own; a feature PR leaves it alone'
                % ( snap[ 'taken' ], '; '.join( stale + [ '%s no longer published' % k for k in extra ] ) ) )
         return 1
     print( 'counts_snapshot: all %d totals taken %s equal the live tree' % ( len( live ), snap[ 'taken' ] ) )
