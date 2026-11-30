@@ -4885,9 +4885,74 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // count-drift values read as other sites and it holds no silent-cap site. Bumped 41 -> 42.
 // v43 (2026-11-29, lane QD-SUPERLINEAR S1) — the blob gained the super-linear kind's site records (after defect-shape's), and
 // the key folds every super-linear table's (language, status, revision) (looplang.h loopLangsSchemeFold), so a table lane
-// that turns its language on moves the cached baseline by editing its own table. Bumped 42 -> 43.
+// that turns its language on moves the cached baseline by editing its own table; it folds the kill switch's super-linear
+// names too (superLinearOffKey), so a baseline cached with a table off is never read by a run with it on. Bumped 42 -> 43.
 constexpr std::uint32_t kQSnapCacheScheme = 43;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
+
+// The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
+// `super-linear` (the kind) or `super-linear:<lang>` (one language's table, lang as langTag spells it). Off, the kind
+// computes no site on either side, so its answer is the one a build without it gave.
+inline std::string& qualityOffArgv()
+{
+    static std::string spec;   // set once per verb from --quality-off= (setQualityOff), read by the site pass
+    return spec;
+}
+inline void setQualityOff( std::string_view spec )
+{
+    qualityOffArgv().assign( spec );
+}
+inline bool qualityOffNames( std::string_view name )
+{
+    const auto listed = [ name ]( std::string_view list )
+    {
+        while( !list.empty() )
+        {
+            const std::size_t      comma = list.find( ',' );
+            const std::string_view token = list.substr( 0, comma );
+            if( token == name )
+            {
+                return true;
+            }
+            list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
+        }
+        return false;
+    };
+    const char* env = std::getenv( "RIPWIRE_QUALITY_OFF" );
+    return listed( qualityOffArgv() ) || ( env != nullptr && listed( env ) );
+}
+// The part of the kill switch a cached snapshot depends on: every listed token that names the kind or one of its tables,
+// sorted and deduplicated, so a baseline computed with a table off is never read back by a run with it on.
+inline std::string superLinearOffKey()
+{
+    std::vector<std::string_view> names;
+    const auto collect = [ &names ]( std::string_view list )
+    {
+        while( !list.empty() )
+        {
+            const std::size_t      comma = list.find( ',' );
+            const std::string_view token = list.substr( 0, comma );
+            if( token == "super-linear" || token.starts_with( "super-linear:" ) )
+            {
+                names.push_back( token );
+            }
+            list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
+        }
+    };
+    collect( qualityOffArgv() );
+    if( const char* env = std::getenv( "RIPWIRE_QUALITY_OFF" ); env != nullptr )
+    {
+        collect( env );
+    }
+    std::sort( names.begin(), names.end() );
+    names.erase( std::unique( names.begin(), names.end() ), names.end() );
+    std::string key;
+    for( const std::string_view n : names )
+    {
+        key.append( key.empty() ? "" : "," ).append( n );
+    }
+    return key;
+}
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
 // so a qsnap-format bump renames every file → old-scheme blobs are simply never named again. It also folds the
@@ -4895,7 +4960,7 @@ constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 // v14: and the PRODUCER identity, because a Snapshot's dead set depends on call resolution (producerIdentity).
 inline std::string qsnapExclHex( const std::vector<std::string>& excludes, std::size_t maxFileBytes = kDefaultMaxFileBytes )
 {
-    return exclConfigHex( excludes, "qsnap" + std::to_string( kQSnapCacheScheme ) + '.' + std::to_string( loopfacts::loopLangsSchemeFold() ) + '\x1f' + std::string( producerIdentity() ),
+    return exclConfigHex( excludes, "qsnap" + std::to_string( kQSnapCacheScheme ) + '.' + std::to_string( loopfacts::loopLangsSchemeFold() ) + '.' + superLinearOffKey() + '\x1f' + std::string( producerIdentity() ),
                           maxFileBytes );
 }
 
@@ -7202,37 +7267,6 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
 // One site per costed operation (or inner loop) whose order is N^2 or more inside one function (loopfacts.h, order.h).
 // Its own kind, ack namespace and snapshot records (Snapshot::superLinearSites); report-only in stage 1, never gating.
 //
-// The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
-// `super-linear` (the kind) or `super-linear:<lang>` (one language's table, lang as langTag spells it). Off, the kind
-// computes no site on either side, so its answer is the one a build without it gave.
-inline std::string& qualityOffArgv()
-{
-    static std::string spec;   // set once per verb from --quality-off= (setQualityOff), read by the site pass
-    return spec;
-}
-inline void setQualityOff( std::string_view spec )
-{
-    qualityOffArgv().assign( spec );
-}
-inline bool qualityOffNames( std::string_view name )
-{
-    const auto listed = [ name ]( std::string_view list )
-    {
-        while( !list.empty() )
-        {
-            const std::size_t      comma = list.find( ',' );
-            const std::string_view token = list.substr( 0, comma );
-            if( token == name )
-            {
-                return true;
-            }
-            list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
-        }
-        return false;
-    };
-    const char* env = std::getenv( "RIPWIRE_QUALITY_OFF" );
-    return listed( qualityOffArgv() ) || ( env != nullptr && listed( env ) );
-}
 
 // A site's identity: the kind and its text (the order token, the operation, the loop heads that multiply it). Never one of
 // the two reserved file-record values (0, 1).

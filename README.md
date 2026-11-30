@@ -14,7 +14,7 @@
 <p align="center"><a href="https://trendshift.io/repositories/217924?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-217924"><img src="https://trendshift.io/api/badge/trendshift/repositories/217924/weekly?language=C%2B%2B" alt="Trendshift: C++ Repository of the Week badge for redhat-et/ripwire" width="250" height="55"></a></p>
 
 Ranked, deterministic call graph: what to touch, what it breaks, which tests to run. On the edit: blast
-radius, tests that reach it, thirteen quality kinds reporting only what got worse, forgotten co-changes, fields
+radius, tests that reach it, fourteen quality kinds reporting only what got worse, forgotten co-changes, fields
 read and written, names that resolve more than one way.
 
 **Just want to use it?** Install it with the one line below, then start each coding session by telling your agent to
@@ -957,7 +957,7 @@ firing on the same function is corroboration rather than one metric counted twic
 That matters most for code an agent wrote. Empty-catch error masking is **+47%** more common in
 AI-authored commits, a function rewritten again inside two weeks **+15%** more likely, and reuse is
 *declining* as AI's share of commits grows (GitClear, *AI Copilot Code Quality*, 2026). Ten of
-`--quality-delta`'s 13 kinds each target one measured mode like those (the eleventh, `placeholder`,
+`--quality-delta`'s 14 kinds each target one measured mode like those (the eleventh, `placeholder`,
 lists the stubs and TODOs a change adds, and never gates; the twelfth, `defect-shape`, catches four
 defect shapes review kept finding by hand —
 new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled new function,
@@ -966,7 +966,8 @@ is how a 1,000-line function starts; the thirteenth, `tangle`, scores a long fun
 steering locals, with length only amplifying them, so a long orchestrator of named steps stays quiet, and gates an
 unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or grew while over it; a moved body that keeps
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
-tied with another candidate, gates as a new function does), and it reports **only what your
+tied with another candidate, gates as a new function does; the fourteenth, `super-linear`, names work a loop repeats
+over a container that can grow — a scan inside a loop over the same list, N^2 or worse — and never gates), and it reports **only what your
 change made worse** — then `--exemplar` shows the pattern in your own repo to copy, and `--test-gate`
 names the tests that must run before "done."
 

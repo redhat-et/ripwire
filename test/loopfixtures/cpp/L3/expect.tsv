@@ -1,0 +1,2 @@
+order	class	note
+-	capped	src/mcpverbs.h:7026 batch dedup: a break at a limit
