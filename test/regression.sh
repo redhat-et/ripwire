@@ -1013,6 +1013,7 @@ for _g in \
     querycachereusecheck \
     querycheck \
     queryfilescancheck \
+    questionsubjectcheck \
     queuehopcheck \
     racymtimecheck \
     radixsimdcheck \

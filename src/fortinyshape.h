@@ -347,6 +347,8 @@ struct EdgeSet
 }
 
 // The question's named symbols, as rule E reads a backtick span, plus its bare code-shaped words.
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 [[nodiscard]] inline std::vector<std::string> namedSymbols( std::string_view q )
 {
     std::vector<std::string> out;
