@@ -1507,6 +1507,11 @@ inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task 
     recountFoldedSet( tag, "docs_after_code", h.cut.docsAfterCode, h.cut.docsAfterCodeRanks, shownRanks );
     recountFoldedSet( tag, "past_target", h.cut.pastTarget, h.cut.pastTargetRanks, shownRanks );
     recountFoldedSet( tag, "files_first", h.cut.filesFirst, h.cut.filesFirstRanks, shownRanks );
+    if( !attrOf( tag, "shown" ).empty() )
+    {
+        h.cut.shown = kept + folded.size();   // a cut head's shown= is the rows it PRINTS (CodeRabbit #856): the fold printed these
+        setOpenTagAttr( tag, "shown", std::to_string( h.cut.shown ) );
+    }
     h.sigsStr = tag + h.lead + rowsOut + "</sigs>";
     return true;
 }
