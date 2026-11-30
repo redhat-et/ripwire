@@ -16,6 +16,11 @@
 #   W        --callers wins over --hotspots: the graph IS built and --callers' own answer is printed.
 #   M        --hotspots --pin-census: a modifier that reads the graph forces the build, stdout unchanged.
 #   N        --grep still builds the graph: the table is selective, not a blanket skip.
+#   S        the WARM snapshot: a skipped run must not poison it. A run that builds no graph stores
+#            none, so the next graph verb builds its own rather than serving an empty one; and a
+#            skipped run must not DROP a graph an earlier verb stored. Unlike P and W2, this arm is
+#            green on the parent commit too — it is the safety property the skip must not break,
+#            not a detector for the change. Its absence is how a skip ships a wrong answer at exit 0.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -119,6 +124,34 @@ if [ "$( ends grep )" != "1" ]; then
     no "N: --grep printed graph-end x$( ends grep ) (want 1) — the skip list has over-reached"
 else
     ok "N: --grep still builds the graph (it reads d.g), so the skip list is selective"
+fi
+
+# ---- S: the warm snapshot — a skipped run neither serves an absent graph nor drops a stored one ----
+# These runs are deliberately NOT --no-cache: the cache and the snapshot are the thing under test.
+runc(){ local cache="$1" tag="$2"; shift 2
+    mkdir -p "$TMP/$cache"
+    XDG_CACHE_HOME="$TMP/$cache" TMPDIR="$TMP/$cache" RIPWIRE_STATS=1 "$BIN" "$REPO" "$@" \
+        >"$TMP/$tag.out" 2>"$TMP/$tag.err"
+    printf '%s' "$?" >"$TMP/$tag.rc"
+}
+runc sref s_ref_callers  --callers=storeCount          # the answer a clean cache gives
+runc sref s_ref_hotspots --hotspots
+runc s1   s1_hot         --hotspots                    # a skipped run writes the snapshot FIRST
+runc s1   s1_callers     --callers=storeCount          # ... then a graph verb must build its own
+if ! cmp -s "$TMP/s1_callers.out" "$TMP/s_ref_callers.out"; then
+    no "S1: --callers after a graph-skipping --hotspots differs from a clean-cache --callers — an absent graph was served"
+else
+    ok "S1: a skipped run stores no graph, and the next graph verb builds its own (--callers answer unchanged)"
+fi
+runc s2   s2_callers     --callers=storeCount          # a graph verb stores a graph FIRST
+runc s2   s2_hot         --hotspots                    # ... a skipped run must not drop it
+runc s2   s2_callers2    --callers=storeCount
+if ! cmp -s "$TMP/s2_hot.out" "$TMP/s_ref_hotspots.out"; then
+    no "S2: --hotspots on a graph-bearing snapshot differs from a clean-cache --hotspots"
+elif ! cmp -s "$TMP/s2_callers2.out" "$TMP/s_ref_callers.out"; then
+    no "S2: --callers after a skipped run differs from a clean-cache --callers — the skip dropped the stored graph"
+else
+    ok "S2: a skipped run leaves a stored graph intact (--hotspots and the later --callers both unchanged)"
 fi
 
 [ "$fail" = "0" ] && { echo "PASS nographverbscheck"; exit 0; } || { echo "FAIL nographverbscheck"; exit 1; }
