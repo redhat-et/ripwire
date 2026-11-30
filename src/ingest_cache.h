@@ -406,7 +406,12 @@ constexpr std::uint32_t kCacheVersion = 57;           // 57: lane asserted-signa
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 354;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 356;          // bump on any grammar/.scm/extraction change
+                                                      // 356 = 2026-11-29 (lane go-receiver-params, PLACEHOLDER: above main's 354 (rich 355), the landing renumbers if a lane lands first;
+                                                      //   rich file tag 357): a Go method's params= no longer counts its RECEIVER list (ingest_metrics.h countParams skips the def's
+                                                      //   `receiver` field), so a v354 blob holds every Go method's parameter count one list too early. No record shape change;
+                                                      //   kCacheVersion unchanged. Gate: test/goreceiverparamscheck.sh.
+                                                      // --- history: 354 ---
                                                       // 354 = 2026-11-27 (lane gskip-1, PLACEHOLDER: above main's 352 (#769, rich 353), the landing renumbers if a lane lands first;
                                                       //   rich file tag 355): a C# generic member call `x.Get<T>()` keeps its receiver (ingest_binds.h
                                                       //   memberOnlyReceiver reads through the generic_name), and a C/C++ function-like #define body's
