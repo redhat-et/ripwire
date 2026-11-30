@@ -725,6 +725,8 @@ inline bool subjectCallersCueLeads( std::string_view task, std::string_view subj
     return ask.asks && !ask.change;
 }
 
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 inline SubjectReading subjectReading( const IngestResult& ing, std::string_view task )
 {
     using namespace subject_detail;

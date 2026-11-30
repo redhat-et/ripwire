@@ -19,7 +19,8 @@ Split checkout: pass every root (`ripwire dir1 dir2 --impact=SYM`).
 
 Who calls `X`, where it is used, what breaks if it changes (any depth): `ripwire <dir> --for="<question, X in
 backticks>"` answers with `--callers` / `--uses` / `--impact`; `warn="1"` = a likely miss, the ranked page rides along;
-`--no-verb-route` = the ranked answer instead.
+`--no-verb-route` = the ranked answer instead. `subject=` on the root (or on `<route>`) = the name it read from your
+question; if it is not the one you meant, re-ask with that name alone in backticks (`--qsubject=off` drops it).
 
 | Anything else | Run |
 |---|---|
