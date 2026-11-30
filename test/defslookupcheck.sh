@@ -44,12 +44,12 @@ grep -q 'sel_proven=' "$TMP/a.xml" && no "a sel= was not proven: $( grep -o '<d 
 
 echo "-- (B) a C prototype and its definition are one group"
 run --defs=work >"$TMP/b.xml" 2>/dev/null
-if grep -q '<name q="work" defs="1">' "$TMP/b.xml" && grep -q 'p="src/work.c:2"' "$TMP/b.xml"; then ok "work: one group, the bodied definition"; else no "work not one group: $( grep -o '<name.*' "$TMP/b.xml" | head -c 300 )"; fi
+if grep -q '<name q="work" defs="1"[ >]' "$TMP/b.xml" && grep -q 'p="src/work.c:2"' "$TMP/b.xml"; then ok "work: one group, the bodied definition"; else no "work not one group: $( grep -o '<name.*' "$TMP/b.xml" | head -c 300 )"; fi
 
 echo "-- (B2) two same-named methods in ONE file: the bare file:name binds both, so it proves neither (F15)"
 run --defs=go >"$TMP/b2.xml" 2>/dev/null
 selsb2="$( grep -o 'sel="[^"]*"' "$TMP/b2.xml" | sed 's/sel="//; s/"$//' )"
-if grep -q '<name q="go" defs="2">' "$TMP/b2.xml" && [ "$( printf '%s\n' "$selsb2" | sort -u | wc -l | tr -d ' ' )" = 2 ] && ! printf '%s\n' "$selsb2" | grep -qx 'src/pair.ts:go' && ! grep -q 'sel_proven=' "$TMP/b2.xml"; then ok "go: 2 rows, 2 DIFFERENT proven sels (Owner-qualified), never the bare file:name that binds both"; else no "go: $( grep -o '<d [^>]*>' "$TMP/b2.xml" )"; fi
+if grep -q '<name q="go" defs="2"[ >]' "$TMP/b2.xml" && [ "$( printf '%s\n' "$selsb2" | sort -u | wc -l | tr -d ' ' )" = 2 ] && ! printf '%s\n' "$selsb2" | grep -qx 'src/pair.ts:go' && ! grep -q 'sel_proven=' "$TMP/b2.xml"; then ok "go: 2 rows, 2 DIFFERENT proven sels (Owner-qualified), never the bare file:name that binds both"; else no "go: $( grep -o '<d [^>]*>' "$TMP/b2.xml" )"; fi
 run --callers=src/pair.ts:go >"$TMP/b2c.xml" 2>/dev/null
 # RE-PIN 2026-11-18 (lane v1-verbdef, VERB-DEF-ROWS): --callers prints its <def> table on a one-group answer too, so "a table
 # rides" is no longer the multi-group proxy here; the count of DISTINCT ix= values is (test/verbdefrowscheck.sh).
@@ -138,7 +138,7 @@ echo "-- (P4) an untied C prototype is no second candidate: --path prints no <al
 run --path=orphan,helperA >"$TMP/p4.xml" 2>/dev/null
 if grep -q 'from_defs="2"' "$TMP/p4.xml" && ! grep -q '<alts' "$TMP/p4.xml"; then ok "P4: orphan = a definition + an untied header prototype -> from_defs=2 yet no <alts> (0 bytes)"; else no "P4: $( grep -o '<alts.*</alts>' "$TMP/p4.xml" | head -c 300 ) $( grep -o 'from_defs="[0-9]*"' "$TMP/p4.xml" )"; fi
 run --defs=orphan >"$TMP/p4d.xml" 2>/dev/null
-if grep -q '<name q="orphan" defs="2">' "$TMP/p4d.xml" && grep -q 'decl_only="1"' "$TMP/p4d.xml"; then ok "P4 control: --defs=orphan still lists both groups (the verb answering 'which definitions' is complete), the header decl_only"; else no "P4 control: $( grep -o '<name.*' "$TMP/p4d.xml" | head -c 300 )"; fi
+if grep -q '<name q="orphan" defs="2"[ >]' "$TMP/p4d.xml" && grep -q 'decl_only="1"' "$TMP/p4d.xml"; then ok "P4 control: --defs=orphan still lists both groups (the verb answering 'which definitions' is complete), the header decl_only"; else no "P4 control: $( grep -o '<name.*' "$TMP/p4d.xml" | head -c 300 )"; fi
 
 run --path=twin,helperA >"$TMP/p4b.xml" 2>/dev/null
 altsb="$( grep -o '<alts .*</alts>' "$TMP/p4b.xml" )"
