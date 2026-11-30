@@ -1212,18 +1212,18 @@ private:
                 }
             }
         }
-        rw::sortutil::sortUnique( L.locals );
-        rw::sortutil::sortUnique( L.bound );
-        rw::sortutil::sortUnique( L.appended );
-        rw::sortutil::sortUnique( L.written );
-        rw::sortutil::sortUnique( L.reset );
-        rw::sortutil::sortUnique( L.drained );
+        rw::sortutil::sortUnique( L.locals, rw::sortutil::svLess );
+        rw::sortutil::sortUnique( L.bound, rw::sortutil::svLess );
+        rw::sortutil::sortUnique( L.appended, rw::sortutil::svLess );
+        rw::sortutil::sortUnique( L.written, rw::sortutil::svLess );
+        rw::sortutil::sortUnique( L.reset, rw::sortutil::svLess );
+        rw::sortutil::sortUnique( L.drained, rw::sortutil::svLess );
     }
-    // a sorted name list (std::string or std::string_view elements), searched by lower_bound
+    // a sorted name list (std::string or std::string_view elements, svLess order), searched by lower_bound
     template<class Names>
     static bool holds( const Names& sorted, std::string_view w ) noexcept
     {
-        return rw::sortutil::findSorted( sorted, w ) != nullptr;
+        return rw::sortutil::findSorted( sorted, w, rw::sortutil::svLess ) != nullptr;
     }
 
     // The first token of the receiver ending just before the `.`/`->` at `dot`.
