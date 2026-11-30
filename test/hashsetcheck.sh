@@ -69,22 +69,45 @@ for top in sys.argv[ 1: ]:
 ' "$@"
 }
 classify(){   # stdin: "file:line name" → prints violations, counts registered (a row is the file's basename AND the name)
-    reg=0; bad=0
-    while read -r at name; do
-        f="${at%:*}"; f="${f##*/}"
-        if printf '%s\n' "$pairs" | grep -qx "$f $name"; then reg=$(( reg + 1 )); else bad=$(( bad + 1 )); echo "$at $name"; fi
-    done
-    echo "REG $reg BAD $bad"
+    # One process for the whole stream, deliberately. This used to be a `while read` loop whose body ran
+    # `printf '%s\n' "$pairs" | grep -qx "$f $name"` once per site, and under the `set -o pipefail` below that shape
+    # cannot be trusted: bash's printf builtin flushes a multi-line %s in SEVERAL write(2) calls (measured on
+    # ubuntu-24.04 / bash 5.2.21: a 350-byte registry went out as 122 + 127 + 66 + 36 bytes), grep -qx exits on the
+    # first match, and printf's NEXT write then hits a pipe with no reader -> SIGPIPE -> PIPESTATUS [141 0] -> pipefail
+    # makes the `if` false although grep MATCHED. A registered site was then counted as a violation: main went red on
+    # `src/resolve.h:5628 lazyPairsOut` in CI run 46338629330 with P reporting 18 of 19 sites registered. Reproduced
+    # at 6 FAILs per 300 runs of this gate under load in that container, the flagged site differing every time; the
+    # only site never hit was the one whose registry row lands in printf's LAST write. Same mechanism as the
+    # harness-side note in test/pargates.py ("a gate's stdout is a FILE, never a pipe"). The classification is a pure
+    # lookup, so it belongs in the scan's own language: no pipe per site, no fork per site, nothing to race.
+    RW_PAIRS="$pairs" python3 -c '
+import os, sys
+sys.stdin.reconfigure( errors = "replace" )
+pairs = set( os.environ[ "RW_PAIRS" ].split( "\n" ) )
+reg = bad = 0
+for line in sys.stdin.read().splitlines():
+    at, _, name = line.partition( " " )
+    f = at.rsplit( ":", 1 )[ 0 ].rsplit( "/", 1 )[ -1 ]   # ${at%:*} then ${f##*/}
+    if f + " " + name in pairs:
+        reg += 1
+    else:
+        bad += 1
+        print( line )
+print( "REG %d BAD %d" % ( reg, bad ) )
+'
 }
 
 set -o pipefail   # CodeRabbit 4550333700: a scan that dies mid-tree fails its pipeline, not only classify's tail
+# From here on, nothing may test the status of a `printf|echo ... | grep -q` pipeline: see classify() for the
+# SIGPIPE race that costs. Captures are written to a file and grepped from it -- a regular file cannot SIGPIPE.
 # ---- D ----
 mkdir -p "$TMP/plant"
 printf 'void f()\n{\n    HashMap<std::uint32_t, char> seen;\n    HashMap<NodeId, bool> procMacroMemo;\n    HashMap<std::uint32_t,\n            char> split;\n}\n' >"$TMP/plant/p.h"
 printf 'void g()\n{\n    HashMap<NodeId, bool> procMacroMemo;\n}\n' >"$TMP/plant/graph.h"
 d="$( scan "$TMP/plant" | classify )" || no "D: the scan pipeline over the plant failed (exit $?)"
-if printf '%s\n' "$d" | grep -q 'p.h:3 seen' && printf '%s\n' "$d" | grep -q 'p.h:4 procMacroMemo' && printf '%s\n' "$d" | grep -q 'p.h:5 split' \
-   && printf '%s\n' "$d" | grep -q '^REG 1 BAD 3$'; then
+printf '%s\n' "$d" >"$TMP/d.out"
+if grep -q 'p.h:3 seen' "$TMP/d.out" && grep -q 'p.h:4 procMacroMemo' "$TMP/d.out" && grep -q 'p.h:5 split' "$TMP/d.out" \
+   && grep -q '^REG 1 BAD 3$' "$TMP/d.out"; then
     ok "D: planted membership-only maps are flagged (one line, split across lines, a registered name reused in another file); graph.h's procMacroMemo is not"
 else
     no "D: the detector missed the planted site: $( printf '%s' "$d" | tr '\n' ';' )"
@@ -98,7 +121,8 @@ if cat "$TMP/unread/b.h" >/dev/null 2>&1; then
     echo "  SKIP  E: chmod 000 leaves b.h readable here (root?): the partial scan cannot be staged"
 else
     e="$( scan "$TMP/unread" 2>/dev/null | classify )"; erc=$?
-    if printf '%s\n' "$e" | grep -q 'a.h:1 early' && [ "$erc" -ne 0 ]; then ok "E: an unreadable file fails the scan pipeline (exit $erc; premise: a.h's site was printed first)"
+    printf '%s\n' "$e" >"$TMP/e.out"
+    if grep -q 'a.h:1 early' "$TMP/e.out" && [ "$erc" -ne 0 ]; then ok "E: an unreadable file fails the scan pipeline (exit $erc; premise: a.h's site was printed first)"
     else no "E: a partial scan exited $erc (want non-zero) or printed no a.h site: $( printf '%s' "$e" | tr '\n' ';' )"; fi
 fi
 chmod 644 "$TMP/unread/b.h"
