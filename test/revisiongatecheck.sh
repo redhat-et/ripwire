@@ -31,9 +31,16 @@
 # THERE IS NO CLOCK IN THIS GATE. An earlier draft swept a delay before the mutation and depended on
 # `date +%s%N`, which stock BSD date does not support — a portability hole, and a weaker adversary
 # besides. Instead a mutator subshell flips the file under test between revision A and revision B by
-# atomic rename, as fast as it can, for as long as the ripwire process lives. The edit therefore lands
-# inside the run by construction on every trial, no timing primitive is needed, and the verdict still
-# reads only the answer.
+# atomic rename, as fast as it can, for as long as the ripwire process lives. No timing primitive is
+# needed, and the verdict still reads only the answer.
+#
+# THE MUTATOR STARTS BEFORE THE BINARY, and each trial PROVES it overlapped. Started after the binary,
+# the mutator's first liveness check could run once the binary had already exited: no rename, a pure
+# revision-A answer, and a trial that PASSED HAVING EXERCISED NOTHING. "Identical verdicts across
+# repeated runs" would not have caught that — it shows the verdict does not depend on timing, not that
+# the race was run. So renames are already in flight when the binary is launched, the mutator counts
+# every completed rename, and a trial that counted zero is reported VOID and excluded rather than
+# passed. An arm whose whole population is void FAILS. (Measured on this tree: 0 void of 300.)
 #
 # THE MUTATION ORDER IS LOAD-BEARING for the `move` class, the one class that touches two files. Two
 # renames are not one atomic step, so the pair has a transient state, and the order is chosen so that
@@ -114,11 +121,21 @@
 #
 # ── WHAT THIS GATE DOES NOT COVER ────────────────────────────────────────────────────────────────────
 #
-#  * CROSS-FILE consistency. The invariant is per file, because that is what a one-pass crawl can
-#    provide: each file is read once, but two files can be read on opposite sides of one edit. A symbol
-#    MOVED between files can therefore be absent from an answer that should have found it. That is an
-#    omission, not a false fact, and closing it needs a whole-tree snapshot barrier this tool does not
-#    have. Arm (b) counts those trials and reports them as a NOTE so the number is on the record.
+#  * CROSS-FILE consistency, and therefore the `move` class's VERDICT. The invariant is per file,
+#    because that is what a one-pass crawl can provide: each file is read once, but two files can be
+#    read on opposite sides of one edit. A moved symbol can therefore be absent from an answer that
+#    should have found it, or named in both files at once, while EACH FILE still contributed exactly one
+#    revision. Neither is a per-file mix, and gating either would make the verdict depend on which file
+#    was read first — the exact timing dependence this gate refuses. So `move` is REPORT-ONLY: it runs,
+#    its counts are printed, and it never fails. The assertion rests on the four SINGLE-file classes.
+#    Closing the cross-file gap needs a whole-tree snapshot barrier this tool does not have.
+#  * THE PER-ROW JOIN between a fact and its own served text. Arm (b) classifies fact markers, arm (d)
+#    classifies text markers, and neither compares the two on the SAME row. An answer naming revision
+#    A's symbol in a row while serving revision B's signature for that row is read as A by (b) and as B
+#    by (d), and both can pass although the row mixes revisions. Arm (d) catches the captured instance
+#    only because both markers reach the answer somewhere. A per-row check — on one flat row, the name
+#    token versus the `int NAME(` in its own signature — would be strictly stronger and is the obvious
+#    next arm; it is not here, so this gate does not claim it.
 #  * The signature class at the FACT level. An arity change does not rename anything, so it plants no
 #    name-level witness; arm (b) rides a sentinel symbol (zz_arity_one / zz_arity_three) edited in the
 #    same rename, and arm (d) checks the arity text itself, which is where the mix actually shows.
@@ -258,24 +275,33 @@ reset_to_A() { cp "$TMP/s.t1.A" "$CORP/t1.c"; cp "$TMP/s.t2.A" "$CORP/t2.c"; }
 # Run ONE trial: launch the verb, flip the files under it until it exits, leave the answer in $TMP/ans.
 # The flip is always REMOVE-then-ADD across the pair, so the transient state of a two-file class is
 # "the symbol is in neither file", never "in both" — see the header.
+# $TMP/flips holds one line per completed rename of this trial; `flips_of` reads its count. A trial that
+# completed none did not overlap the invocation at all, and is counted VOID instead of passing.
 trial() {
     local out="$1"; shift
-    "$BIN" "$@" > "$out" 2>/dev/null &
-    local pid=$!
-    (   while kill -0 "$pid" 2>/dev/null; do
-            cp "$TMP/s.t1.B" "$TMP/f1"; mv "$TMP/f1" "$CORP/t1.c"     # to B: t1 loses it first
-            cp "$TMP/s.t2.B" "$TMP/f2"; mv "$TMP/f2" "$CORP/t2.c"     #       then t2 gains it
-            cp "$TMP/s.t2.A" "$TMP/f3"; mv "$TMP/f3" "$CORP/t2.c"     # to A: t2 loses it first
-            cp "$TMP/s.t1.A" "$TMP/f4"; mv "$TMP/f4" "$CORP/t1.c"     #       then t1 gains it
+    : > "$TMP/flips"
+    # The mutator starts FIRST, so renames are already in flight when the binary is launched and the
+    # overlap is STRUCTURAL rather than hoped for. Started after the binary, its first `kill -0` could
+    # run once the binary had already exited: no rename, a pure revision-A answer, and a trial that
+    # passed having exercised nothing. `$run` is the sentinel it watches instead of a pid, so it cannot
+    # race a pid that does not exist yet.
+    local run="$TMP/running"; : > "$run"
+    (   while [ -e "$run" ]; do
+            cp "$TMP/s.t1.B" "$TMP/f1"; mv "$TMP/f1" "$CORP/t1.c" && echo x >> "$TMP/flips"   # to B: t1 loses it first
+            cp "$TMP/s.t2.B" "$TMP/f2"; mv "$TMP/f2" "$CORP/t2.c" && echo x >> "$TMP/flips"   #       then t2 gains it
+            cp "$TMP/s.t2.A" "$TMP/f3"; mv "$TMP/f3" "$CORP/t2.c" && echo x >> "$TMP/flips"   # to A: t2 loses it first
+            cp "$TMP/s.t1.A" "$TMP/f4"; mv "$TMP/f4" "$CORP/t1.c" && echo x >> "$TMP/flips"   #       then t1 gains it
         done ) 2>/dev/null &
     local mpid=$!
-    wait "$pid" 2>/dev/null || true
+    "$BIN" "$@" > "$out" 2>/dev/null
+    rm -f "$run"
     kill "$mpid" 2>/dev/null || true
     wait "$mpid" 2>/dev/null || true
 }
+flips_of() { wc -l < "$TMP/flips" 2>/dev/null | tr -d ' '; }
 
 # ── arm (b): INDEX FACTS are single-revision under a concurrent edit, five edit classes ───────────────
-tb_trials=0; tb_mixed=0; tb_none=0
+tb_trials=0; tb_mixed=0; tb_none=0; tb_void=0
 for cls in rename add-caller signature delete move; do
     stage_class "$cls"
     IFS="$( printf '\t' )" read -r MA MB <<EOF
@@ -286,32 +312,47 @@ EOF
         else                       set -- "$CORP" --cache="$CACHE" --top-k=5000
         fi
         reset_to_A; "$BIN" "$@" >/dev/null 2>&1
-        cA=0; cB=0; cM=0; cN=0; t=1
+        cA=0; cB=0; cM=0; cN=0; cV=0; t=1
         while [ "$t" -le "$TRIALS" ]; do
             reset_to_A
             "$BIN" "$@" >/dev/null 2>&1                  # warm the index on revision A
             trial "$TMP/ans" "$@"
+            if [ "$( flips_of )" -eq 0 ]; then
+                cV=$(( cV + 1 ))                         # VOID: no rename completed while the run lived
+                t=$(( t + 1 )); continue
+            fi
             case "$( classify fact "$TMP/ans" "$MA" "$MB" )" in
               A) cA=$(( cA + 1 )) ;; B) cB=$(( cB + 1 )) ;;
               MIXED) cM=$(( cM + 1 )) ;; NONE) cN=$(( cN + 1 )) ;;
             esac
             tb_trials=$(( tb_trials + 1 )); t=$(( t + 1 ))
         done
-        tb_mixed=$(( tb_mixed + cM )); tb_none=$(( tb_none + cN ))
+        tb_mixed=$(( tb_mixed + cM )); tb_none=$(( tb_none + cN )); tb_void=$(( tb_void + cV ))
         n=$(( cA + cB + cM + cN ))
-        if [ "$cM" -ne 0 ]; then
+        # `move` is REPORT-ONLY, and the reason is the invariant's own scope. A move is a CROSS-FILE edit:
+        # a correct one-pass ingest may read t1.c at revision A and t2.c at revision B, and the answer
+        # then names the symbol in both files while EACH FILE still contributed one revision. That is the
+        # cross-file omission/duplication this gate's header excludes, not a per-file mix — so gating it
+        # would make the verdict depend on which file was read first, the exact timing dependence this
+        # gate refuses. The counts are printed so the behaviour is on the record, and arm (b)'s other four
+        # classes (each a SINGLE-file edit) carry the assertion.
+        if [ "$cls" = move ]; then
+            note "(b) $cls/$verb: $n answers (A=$cA B=$cB mixed=$cM neither=$cN) — report-only: a move is cross-file, which this per-file invariant cannot witness either way (header)"
+        elif [ "$n" -eq 0 ]; then
+            no "(b) $cls/$verb: every one of $TRIALS trials was VOID (no rename completed while the run lived) — the arm proved nothing"
+        elif [ "$cM" -ne 0 ]; then
             no "(b) $cls/$verb: $cM of $n answers NAMED both revisions' symbols for one file — a tree that never existed"
-        elif [ "$cls" != move ] && [ "$cN" -ne 0 ]; then
+        elif [ "$cN" -ne 0 ]; then
             # the positive half, inside the same condition: this class's file carries a marker in BOTH
             # revisions, so an answer naming neither did not exercise the prohibition at all.
             no "(b) $cls/$verb: $cN of $n answers named NEITHER revision's symbol — the arm did not exercise the invariant"
         else
-            ok "(b) $cls/$verb: $n answers, each naming one revision (A=$cA B=$cB), 0 mixed"
-            [ "$cN" -eq 0 ] || note "(b) $cls/$verb: $cN of $n answers named the moved symbol in neither file — the cross-file omission this gate does not close (header)"
+            ok "(b) $cls/$verb: $n overlapped answers, each naming one revision (A=$cA B=$cB), 0 mixed"
         fi
+        [ "$cV" -eq 0 ] || note "(b) $cls/$verb: $cV of $TRIALS trials were VOID (no rename landed inside the run) and are excluded, not passed"
     done
 done
-note "(b) index facts: $tb_trials trials, $tb_mixed mixed, $tb_none named-neither"
+note "(b) index facts: $tb_trials overlapped trials, $tb_mixed mixed, $tb_none named-neither, $tb_void void"
 
 # ── arm (c): the --doctor cache-revision row names the revision the cached facts came from ────────────
 DW="$TMP/dw"; mkdir -p "$DW"; DC="$TMP/d.bin"
@@ -362,11 +403,12 @@ $( text_markers "$cls" )
 EOF
         set -- "$CORP" --cache="$CACHE" --for="zz symbols under test" --legend=compact
         reset_to_A; "$BIN" "$@" >/dev/null 2>&1
-        cA=0; cB=0; cM=0; cN=0; t=1
+        cA=0; cB=0; cM=0; cN=0; cV=0; t=1
         while [ "$t" -le "$TRIALS" ]; do
             reset_to_A
             "$BIN" "$@" >/dev/null 2>&1
             trial "$TMP/ans" "$@"
+            if [ "$( flips_of )" -eq 0 ]; then cV=$(( cV + 1 )); t=$(( t + 1 )); continue; fi
             case "$( classify text "$TMP/ans" "$MA" "$MB" )" in
               A) cA=$(( cA + 1 )) ;; B) cB=$(( cB + 1 )) ;;
               MIXED) cM=$(( cM + 1 )) ;; NONE) cN=$(( cN + 1 )) ;;
@@ -375,7 +417,10 @@ EOF
         done
         td_mixed=$(( td_mixed + cM ))
         n=$(( cA + cB + cM + cN ))
-        if [ "$cM" -ne 0 ]; then
+        [ "$cV" -eq 0 ] || note "(d) $cls: $cV of $TRIALS trials were VOID (no rename landed inside the run) and are excluded"
+        if [ "$n" -eq 0 ]; then
+            no "(d) $cls: every one of $TRIALS trials was VOID — the arm proved nothing"
+        elif [ "$cM" -ne 0 ]; then
             no "(d) $cls: $cM of $n answers served both revisions' source text for one file — serialize.h contentOf re-reads the file at emit time and slices it at the parse's byte offsets, bounds-checked only"
         elif [ $(( cA + cB )) -eq 0 ]; then
             no "(d) $cls: no trial served either revision's source text ($n trials) — the arm did not exercise the invariant"

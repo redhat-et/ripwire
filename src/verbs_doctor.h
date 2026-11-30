@@ -452,7 +452,7 @@ inline const char* doctorLegendComment()
                        "invocation re-validates each file at ingest time). state=\"no-blob\" means no artifact this binary can read "
                        "is at that path, and index-cache's lean=/rich= says which rejection; state=\"disabled\" is the no-cache flag, "
                        "where nothing was consulted at all, which is neither, and neither state reads a revision, so neither carries "
-                       "facts_rev=. Only a NAMED artifact is ok=\"0\" when unreadable (a missing automatic blob is the ordinary cold "
+                       "facts_rev= or records=. Only a NAMED artifact is ok=\"0\" when unreadable (a missing automatic blob is the ordinary cold "
                        "start, and carries no hint= because hint= on this verb is failure-only). "
                        "NB no flag below is spelled with its leading dashes: an XML comment may not contain a "
                        "double hyphen, and this legend is one comment. -->";
@@ -882,7 +882,14 @@ inline DoctorCacheRevision doctorCacheRevisionRow( const rw::Config& cfg, std::v
         // user NAMED (a stated expectation not met) — a missing AUTO blob is the ordinary cold start,
         // and failing there would report every fresh checkout as sick, the same rule index-cache uses.
         out.ok    = !named;
-        out.attrs = "state=\"no-blob\" checked=\"0\" records=\"0\"";
+        // No records= here. The compact legend defines records= on the reading selected by facts_rev=
+        // (src/compactlegend.h), so a records= on a row carrying no facts_rev= would be an attribute no
+        // legend defines — and a count of the records of an artifact that does not exist tells a reader
+        // nothing anyway. state=/checked= ARE declared volatile: an artifact appearing between two runs
+        // takes this row from no-blob/0 to agree/1, and a determinism comparison strips only the
+        // attributes the row itself names (the declaration index-cache's volatile="lean,rich" makes, for
+        // the same reason).
+        out.attrs = "state=\"no-blob\" checked=\"0\" volatile=\"state,checked\"";
         if( !out.ok )
         {
             out.attrs += " hint=\"no artifact this binary can read at that path — index-cache's lean=/rich= says which rejection\"";
@@ -900,14 +907,14 @@ inline DoctorCacheRevision doctorCacheRevisionRow( const rw::Config& cfg, std::v
     out.ok    = true;
     out.attrs = "state=\"agree\" checked=\"1\" facts_rev=\"" + std::string( hex )
               + "\" records=\"" + std::to_string( rev.records ) + "\"";
-    // The same declaration cache-dir and index-cache make, for the same reason: on an AUTO blob these two
-    // fields read a per-user artifact any concurrent ripwire process rewrites, so two runs of this
-    // deterministic binary may legitimately disagree on exactly these and on nothing else. A NAMED blob
-    // is the caller's own file and is left out of the declaration.
-    if( !named )
-    {
-        out.attrs += " volatile=\"facts_rev,records\"";
-    }
+    // The same declaration cache-dir and index-cache make, for the same reason, and unconditional as
+    // index-cache's volatile="lean,rich" is: these fields read an artifact any concurrent ripwire
+    // process may rewrite — a per-user automatic blob always, a NAMED blob whenever another run shares
+    // it — so two runs of this deterministic binary may legitimately disagree on exactly these and on
+    // nothing else. state= and checked= are named too, because an artifact that appears or disappears
+    // between two runs moves this row between agree and no-blob, and a determinism comparison strips
+    // only what the row declares.
+    out.attrs += " volatile=\"state,checked,facts_rev,records\"";
     static_cast<void>( esc );   // no corpus-derived text on this row: a hex digest and two counts
     return out;
 }
