@@ -569,9 +569,9 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                                                          : rw::patternCalleesXml( ing, rw::PatternIndex( ing, rw::ValueRefIndex( ing ) ), chRows.valueRefs.patternSites, chVr ) )
                        + rw::slotCalleesXml( ing, chRows.valueRefs.slotSites, chVr )   // IX-1: calls through a struct field (callees only)
                        + ( wantCallers ? rw::renderDottedStrings( ing, matches ) : std::string() ), tag );   // STRING-IMPORT: strings naming a target; never a caller row or a count
-        if( rw::siteTextOn() )
+        if( rw::siteTextActive() )
         {
-            rw::reportRedactions( stderr, d.redactCounts );   // SITE-TEXT: a printed site line is a redacting seam
+            rw::reportRedactions( stderr, d.redactCounts );   // SITE-TEXT: a printed site line is a redacting seam (bare verb only)
         }
         return 0;
     }

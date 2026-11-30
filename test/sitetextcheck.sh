@@ -23,6 +23,12 @@
 #        root says src_rows_more="3"; a page with 5 such rows carries no src_rows_more=
 #   (O)  OFF: unset and RW_SITE_TEXT=0 are byte-identical to each other, carry no src_more= and no CDATA on an <s> row,
 #        equal the ON answer with the text stripped, and differ from ON (an OFF arm that cannot fail proves nothing)
+#   (S)  hostile lines (tgt4): Latin-1 -> '?' and an inner CR -> space, each with src_scrubbed="1"; a "]]>" round-trips with
+#        no src_scrubbed=; a 132 B line of stray continuation bytes is cut at 100 B (not backed off to the ASCII prefix);
+#        a redaction marker the cap would split is cut before the marker
+#   (D)  --no-redact prints the secret verbatim; a --for answer that builds a callers block is byte-identical ON and OFF,
+#        stdout and stderr (the text and its redaction report ride the bare verb only)
+#   (B)  with RIPWIRE_BASE_BIN (a binary without the feature) the OFF answers equal it byte for byte; skipped, and said, without
 #   (N)  determinism and well-formedness of the ON answer
 set -u
 BIN="${RIPWIRE_BIN:-${1:-./build/ripwire}}"
@@ -69,20 +75,70 @@ w("pkg/many.py", src.encode())
 w("pkg/main.py", b"from pkg.lib import tgt2\n\ndef plain_one():\n    return tgt2('plain')  \n\n"
   b"def five_calls():\n    tgt2(1)\n    tgt2(2)\n    tgt2(3)\n    tgt2(4)\n    tgt2(5)\n\n"
   b"def secret_one():\n    return tgt2('AKIAABCDEFGHIJKLMNOP')\n")
+# tgt4: hostile bytes (S)
+w("pkg/hostile.py", b"from pkg.lib import tgt4\n\n"
+  b"def latin_one():\n    return tgt4('caf\xe9')\n\n"
+  b"def cr_one():\n    return tgt4(1) ;\r x = 2\n\n"
+  b"def cdata_one():\n    return tgt4(']]>')\n\n"
+  b"def latlong_one():\n    return tgt4('" + b"\xa9" * 120 + b"')\n\n"
+  b"def redcut_one():\n    return tgt4('" + b"a" * 74 + b" AKIAABCDEFGHIJKLMNOP')\n")
+open(os.path.join(F, "pkg/lib.py"), "ab").write(b"\ndef tgt4(*a):\n    return a\n")
 PY
 
 # One document per switch: the three callers answers concatenated (tgt, tgt2, tgt3), each run checked for its exit status.
 run(){ for t in tgt tgt2 tgt3; do ( cd "$F" && env "$@" "$BIN" . --no-cache --callers=$t --legend=compact < /dev/null ) || echo "RUNFAIL $t rc=$?" >&2; done; }
 run RW_SITE_TEXT=1 > "$TMP/on.xml" 2> "$TMP/on.err"
-run RW_SITE_TEXT=1 > "$TMP/on2.xml" 2>/dev/null
+run RW_SITE_TEXT=1 > "$TMP/on2.xml" 2> "$TMP/on2.err"
 run > "$TMP/off.xml" 2> "$TMP/off.err"
-run RW_SITE_TEXT=0 > "$TMP/off0.xml" 2>/dev/null
+run RW_SITE_TEXT=0 > "$TMP/off0.xml" 2> "$TMP/off0.err"
 ( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt3 --legend=compact < /dev/null ) > "$TMP/cap.xml" 2>/dev/null || no "the tgt3 ON run failed"
 ( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt --legend=compact < /dev/null ) > "$TMP/five.xml" 2>/dev/null || no "the tgt ON run failed"
 ( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt2 --legend=compact < /dev/null ) > "$TMP/two.xml" 2>/dev/null || no "the tgt2 ON run failed"
 echo "effective switch: ON arm RW_SITE_TEXT=1, OFF arms unset and RW_SITE_TEXT=0"
-grep -q RUNFAIL "$TMP/on.err" && no "an ON run failed: $(grep RUNFAIL "$TMP/on.err" | head -3)"
-grep -q RUNFAIL "$TMP/off.err" && no "an OFF run failed: $(grep RUNFAIL "$TMP/off.err" | head -3)"
+for e in on on2 off off0; do grep -q RUNFAIL "$TMP/$e.err" && no "a $e run failed: $(grep RUNFAIL "$TMP/$e.err" | head -3)"; done
+
+# (S) hostile lines, (D) --no-redact and the --for path, (B) the base binary
+one(){ ( cd "$F" && env "$@" < /dev/null ) || echo "RUNFAIL $* rc=$?" >&2; }
+one RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt4 --legend=compact > "$TMP/s4.xml" 2> "$TMP/s4.err"
+one "$BIN" . --no-cache --callers=tgt4 --legend=compact > "$TMP/s4off.xml" 2> "$TMP/s4off.err"
+one RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt2 --no-redact --legend=compact > "$TMP/nored.xml" 2> "$TMP/nored.err"
+one RW_SITE_TEXT=1 "$BIN" . --no-cache --for='Who calls `tgt2`?' > "$TMP/for-on.xml" 2> "$TMP/for-on.err"
+one "$BIN" . --no-cache --for='Who calls `tgt2`?' > "$TMP/for-off.xml" 2> "$TMP/for-off.err"
+for e in s4 s4off nored for-on for-off; do grep -q RUNFAIL "$TMP/$e.err" && no "the $e run failed: $(grep RUNFAIL "$TMP/$e.err" | head -2)"; done
+python3 - "$TMP" <<'PY' > "$TMP/arms2.txt"
+import sys, re, os
+T = sys.argv[1]; rd = lambda n: open(os.path.join(T, n), "rb").read()
+out = []; P = lambda ok, msg: out.append(("PASS" if ok else "FAIL") + " " + msg)
+ROW = re.compile(rb'<s t="[^"]*" n="([^"]*)" p="[^"]*"([^>]*?)(/>|><!\[CDATA\[(.*?)\]\]></s>)', re.S)
+s4 = {m.group(1): m for m in ROW.finditer(rd("s4.xml"))}
+txt = lambda m: m.group(4).replace(b"]]]]><![CDATA[>", b"]]>").partition(b": ")[2] if m and m.group(4) is not None else None
+scr = lambda m: m is not None and b' src_scrubbed="1"' in m.group(2)
+P(len(s4) == 5 and all(m.group(4) is not None for m in s4.values()), f"S premise: {len(s4)} tgt4 rows, all printing a line (want 5)")
+l = s4.get(b"latin_one"); P(txt(l) == b"return tgt4('caf?')" and scr(l), f"S Latin-1 byte -> '?' with src_scrubbed=1: {txt(l)!r} scrubbed={scr(l)}")
+c = s4.get(b"cr_one"); P(txt(c) == b"return tgt4(1) ;  x = 2" and scr(c) and b"\r" not in (c.group(4) if c else b"\r"), f"S inner CR -> space with src_scrubbed=1: {txt(c)!r} scrubbed={scr(c)}")
+d = s4.get(b"cdata_one"); P(txt(d) == b"return tgt4(']]>')" and not scr(d), f"S ']]>' round-trips, no src_scrubbed=: {txt(d)!r} scrubbed={scr(d)}")
+g = s4.get(b"latlong_one"); gt = txt(g) or b""
+P(gt.endswith("\u2026".encode()) and gt[:-3] == b"return tgt4('" + b"?" * 87 and scr(g), f"S stray continuation bytes cut at 100 B, not backed off: {len(gt[:-3]) if gt else None} B before the ellipsis (want 100)")
+r = s4.get(b"redcut_one"); rt = txt(r) or b""
+# the redactor prints a key as its kept prefix + "…" + "[REDACTED:aws-key]"; the marker starts at byte 95, so the 100 B cap falls inside it
+P(rt == b"return tgt4('" + b"a" * 74 + b" AKIA" + "\u2026".encode() * 2 and b"AKIAABCDEFGHIJKLMNOP" not in rd("s4.xml") and b"[REDAC" not in rt,
+  f"S a redaction marker the cap would split is cut before it (no partial marker, no secret): {rt[-14:]!r}")
+off4 = rd("s4off.xml")
+strip = lambda b: re.sub(rb' src_rows_more="\d+"', b"", re.sub(rb'( src_more="\d+")?( src_scrubbed="1")?(><!\[CDATA\[.*?\]\]></s>|/>)', b"/>", b, flags=re.S))
+P(strip(rd("s4.xml")) == off4 and off4 != rd("s4.xml"), "S ON minus its text == OFF on the hostile answer, and differs from it")
+nr = rd("nored.xml"); P(b"AKIAABCDEFGHIJKLMNOP" in nr and b"[REDACTED" not in nr, "D --no-redact prints the secret line verbatim")
+fo, ff = rd("for-on.xml"), rd("for-off.xml")
+P(len(fo) > 0 and fo == ff and rd("for-on.err") == rd("for-off.err") and b"<callers" in fo and b"sites_at=" in fo,
+  f"D --for builds a callers block ({fo.count(b'<callers')}) and is byte-identical ON/OFF on stdout ({len(fo)} B) and stderr")
+print("\n".join(out))
+PY
+cat "$TMP/arms2.txt"; grep -q '^PASS' "$TMP/arms2.txt" || no "the (S)/(D) checker printed no PASS line"; grep -q '^FAIL' "$TMP/arms2.txt" && fail=1
+if [ -n "${RIPWIRE_BASE_BIN:-}" ] && [ -x "$RIPWIRE_BASE_BIN" ]; then
+    ( for t in tgt tgt2 tgt3; do ( cd "$F" && "$RIPWIRE_BASE_BIN" . --no-cache --callers=$t --legend=compact < /dev/null ) || echo "RUNFAIL base $t"; done ) > "$TMP/base.xml" 2> "$TMP/base.err"
+    if ! grep -q RUNFAIL "$TMP/base.xml" && cmp -s "$TMP/base.xml" "$TMP/off.xml"; then ok "B OFF == RIPWIRE_BASE_BIN byte for byte ($(wc -c < "$TMP/off.xml") B)"; else no "B OFF differs from RIPWIRE_BASE_BIN (or it failed)"; fi
+else
+    echo "  SKIP  B no RIPWIRE_BASE_BIN: OFF vs a binary without the feature is checked by fire321 + md5 instead"
+fi
 
 python3 - "$F" "$TMP/on.xml" "$TMP/off.xml" "$TMP/off0.xml" "$TMP/on2.xml" "$TMP/cap.xml" "$TMP/five.xml" <<'PY' > "$TMP/arms.txt"
 import sys, re, os
@@ -181,7 +237,7 @@ cat "$TMP/arms.txt"
 grep -q '^PASS' "$TMP/arms.txt" || no "the arm checker printed no PASS line"
 grep -q '^FAIL' "$TMP/arms.txt" && fail=1
 if command -v xmllint > /dev/null; then
-    for x in five two cap; do
+    for x in five two cap s4; do
         if xmllint --noout "$TMP/$x.xml" 2> "$TMP/xl.err"; then ok "N ON answer $x is well-formed (xmllint)"; else no "N xmllint $x: $(head -c 300 "$TMP/xl.err")"; fi
     done
 else

@@ -6770,7 +6770,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // The nine navigate verbs, in the SAME order the old runNavigateVerbs if-chain evaluated them. The order
     // is behaviour, not layout: a run passing two of these flags gets exactly one answer, and which one is
     // decided here. test/dispatchordercheck.sh pins every seam below.
-    if( std::optional<int> handled = runCallHierarchy( dsp ) )
+    if( std::optional<int> handled = [ & ] { rw::SiteTextBareScope bare; return runCallHierarchy( dsp ); }() )   // SITE-TEXT: the bare verb only
     {
         return *handled;
     }

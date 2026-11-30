@@ -8,17 +8,22 @@
 // session, nearly all of it the extra turn. This header prints the line itself, render-time: each site's file is read when
 // the row is written (packBodies' rule: the index keeps no source text), so no cache format changes.
 //
-// THE SHAPE (only under RW_SITE_TEXT=1; OFF the row closes "/>" exactly as before, byte for byte):
+// THE SHAPE (only under RW_SITE_TEXT=1, and only on the bare callers verb — main.cpp's dispatch opens a SiteTextBareScope, so a
+// callers document --for builds or captures (verbs_for.h, verbs_forroute.h) is unchanged; OFF the row closes "/>" exactly as
+// before, byte for byte):
 //   <s ... sites_at="1241 1245" src_more="N"><![CDATA[1241: self._timer.update()
 //   1245: other/file.py:88: ...]]></s>
 // One line per printed site, `TOKEN: text`, TOKEN being that site's own sites_at= token (a bare line in p='s file, else
 // file:line), lines joined by '\n'. The text is the file line with its line end and its leading/trailing blanks removed
 // (resolve.h trimWs: space, tab, CR), redacted like every served body unless --no-redact, every other byte as the file
-// holds it (inner tabs included; XML-illegal C0 bytes and invalid UTF-8 are scrubbed by appendCdataSafe, as in bodies).
+// holds it (inner tabs included). Three changes are disclosed by src_scrubbed="1" on the row: an inner CR becomes a space
+// (a raw CR would read as a second line), and appendCdataSafe's XML-illegal C0 byte -> space and invalid UTF-8 -> '?', as in
+// bodies (serialize.h xmlScrubIsLossy). A "]]>" in the line is split by the CDATA encoding, which round-trips, so it is not one.
 //   * at most kSiteTextPerRow printed lines a row, in sites_at= order, on the first kSiteTextRowsPerPage rows of the page that
 //     have sites; the root says how many later rows with sites print none: src_rows_more="N" (absent at 0);
-//   * a line longer than kSiteTextLineMaxBytes is cut to that many bytes (never mid-codepoint) and ends in "…", so a printed
-//     line longer than the cap is exactly a cut one;
+//   * a line longer than kSiteTextLineMaxBytes (file bytes after the trim and redaction, before the CDATA encoding) is cut
+//     there and ends in "…" — backed off to the start of a valid codepoint the cap would split, and to the start of a
+//     redaction marker it would split — so a decoded line longer than the cap is exactly a cut one;
 //   * a site whose line is blank (a whitespace-only line) or whose file cannot be read is not printed;
 //   * src_more="N" (absent at 0): N of the row's sites have no printed line, for any of the three reasons above — so the
 //     printed lines plus src_more= always equal the row's site count (sites_total= when the 16-token list was cut).
@@ -33,6 +38,7 @@
 
 #include "editcheck.h"     // CallSiteAt / callSitesOf — the site pass this text is printed for
 #include "forfilepage.h"   // filepage::FileText / loadFileText — the one read-a-file-with-its-line-table helper
+#include "infra/jsonesc.h" // jsonesc::utf8SeqLen — the cut backs off only over a valid sequence
 #include "model.h"
 #include "redact.h"        // redactInPlace — a quoted source line is redacted like any served body
 #include "resolve.h"       // trimWs — the one blank-trimmer
@@ -65,8 +71,76 @@ inline bool siteTextOn() noexcept
     return on;
 }
 
-// One raw file line (without its '\n') as the row prints it: trimmed, redacted, capped. nullopt when it is blank.
-inline std::optional<std::string> siteTextLine( std::string_view raw, RedactCounts* redact )
+// True while the BARE callers verb runs (main.cpp's dispatch), false for a callers document --for builds or captures.
+inline bool& siteTextBareCall() noexcept
+{
+    thread_local bool bare = false;
+    return bare;
+}
+
+class SiteTextBareScope
+{
+public:
+    SiteTextBareScope() noexcept : m_prev( siteTextBareCall() ) { siteTextBareCall() = true; }
+    ~SiteTextBareScope() { siteTextBareCall() = m_prev; }
+    SiteTextBareScope( const SiteTextBareScope& )            = delete;
+    SiteTextBareScope& operator=( const SiteTextBareScope& ) = delete;
+
+private:
+    bool m_prev;
+};
+
+// The switch AND the bare verb: what every SITE-TEXT emission and its redaction report test.
+inline bool siteTextActive() noexcept
+{
+    return siteTextOn() && siteTextBareCall();
+}
+
+// Where a line of `text` (longer than `cap`) is cut: at `cap`, backed off to the start of a VALID UTF-8 sequence that spans it
+// (at most 3 bytes; stray continuation bytes, e.g. a Latin-1 run, are cut at the cap and the scrub prints them as '?'), then to
+// the start of a "[REDACTED:" marker the cut would split.
+inline std::size_t siteTextCut( std::string_view text, std::size_t cap )
+{
+    EXPECTS( cap < text.size(), "only a line longer than the cap is cut" );
+    std::size_t cut = cap;
+    for( std::size_t k = 1; k <= 3 && k <= cap; ++k )
+    {
+        const std::size_t   at = cap - k;
+        const unsigned char c  = static_cast<unsigned char>( text[at] );
+        if( ( c & 0xC0 ) == 0x80 )
+        {
+            continue;   // a continuation byte: its lead, if any, is further back
+        }
+        const int len = jsonesc::utf8SeqLen( text.data(), at, text.size() );
+        if( c >= 0xC0 && len > 0 && at + std::size_t( len ) > cap )
+        {
+            cut = at;
+        }
+        break;
+    }
+    // a marker that STARTS before the cut and has not closed by it (searched in the whole line: the part before the cut may
+    // hold only "[REDA")
+    for( std::size_t open = text.find( "[REDACTED:" ); open != std::string_view::npos && open < cut; open = text.find( "[REDACTED:", open + 1 ) )
+    {
+        const std::size_t close = text.find( ']', open );
+        if( close == std::string_view::npos || close >= cut )
+        {
+            cut = open;
+            break;
+        }
+    }
+    return cut;
+}
+
+// One site line as the row prints it, and whether printing it changed a byte the reader cannot recover (src_scrubbed=).
+struct SiteTextLine
+{
+    std::string text;
+    bool        scrubbed;
+};
+
+// One raw file line (without its '\n'): redacted, trimmed, inner CR -> space, capped. nullopt when it is blank.
+inline std::optional<SiteTextLine> siteTextLine( std::string_view raw, RedactCounts* redact )
 {
     if( trimWs( raw ).empty() )
     {
@@ -74,18 +148,22 @@ inline std::optional<std::string> siteTextLine( std::string_view raw, RedactCoun
     }
     std::string line( raw );
     redactInPlace( line, redact );   // before the trim and the cut: the rules read the whole line, as a body's do
-    std::string text( trimWs( line ) );
-    if( text.size() > kSiteTextLineMaxBytes )
+    SiteTextLine out{ std::string( trimWs( line ) ), false };
+    for( char& c : out.text )
     {
-        std::size_t cut = kSiteTextLineMaxBytes;
-        while( cut > 0 && ( static_cast<unsigned char>( text[cut] ) & 0xC0 ) == 0x80 )
+        if( c == '\r' )
         {
-            --cut;   // never split a codepoint
+            c            = ' ';    // a raw CR inside the line would read as a line break
+            out.scrubbed = true;
         }
-        text.resize( cut );
-        text += "\xE2\x80\xA6";   // "…": the cut is marked on the line it cut
     }
-    return text;
+    if( out.text.size() > kSiteTextLineMaxBytes )
+    {
+        out.text.resize( siteTextCut( out.text, kSiteTextLineMaxBytes ) );
+        out.text += "\xE2\x80\xA6";   // "…": the cut is marked on the line it cut
+    }
+    out.scrubbed = out.scrubbed || xmlScrubIsLossy( out.text );
+    return out;
 }
 
 // The files a page's site lines come from, each read once (a page's rows mostly share none, so the cache is small).
@@ -147,18 +225,19 @@ private:
 inline std::string siteTextRowClose( std::span<const CallSiteAt> mine, std::span<const std::string> tokens, SiteTextFiles& files,
                                      RedactCounts* redact )
 {
-    if( !siteTextOn() || mine.empty() || !files.takeRow() )
+    if( !siteTextActive() || mine.empty() || !files.takeRow() )
     {
         return "/>";   // OFF, no site, or past the page's kSiteTextRowsPerPage rows (src_rows_more= on the root says so)
     }
     EXPECTS( tokens.size() == std::min( mine.size(), kCallSitesPerRowCap ), "one token per listed site" );
     static_assert( kSiteTextPerRow <= kCallSitesPerRowCap, "a printed line's token is always a listed one" );
     std::string body;
-    std::size_t printed = 0;
+    std::size_t printed  = 0;
+    bool        scrubbed = false;
     for( std::size_t i = 0; i < mine.size() && printed < kSiteTextPerRow; ++i )
     {
         const std::optional<std::string_view> raw  = files.line( mine[i].fileId, mine[i].line );
-        const std::optional<std::string>      text = raw ? siteTextLine( *raw, redact ) : std::nullopt;
+        const std::optional<SiteTextLine>     text = raw ? siteTextLine( *raw, redact ) : std::nullopt;
         if( !text )
         {
             continue;   // blank or unreadable: counted in src_more= below
@@ -169,7 +248,8 @@ inline std::string siteTextRowClose( std::span<const CallSiteAt> mine, std::span
         }
         appendCdataSafe( tokens[i], body );
         body += ": ";
-        appendCdataSafe( *text, body );
+        appendCdataSafe( text->text, body );
+        scrubbed = scrubbed || text->scrubbed || xmlScrubIsLossy( tokens[i] );
         ++printed;
     }
     const std::size_t more = mine.size() - printed;
@@ -178,7 +258,7 @@ inline std::string siteTextRowClose( std::span<const CallSiteAt> mine, std::span
     {
         return out + "/>";
     }
-    out += "><![CDATA[";
+    out += scrubbed ? " src_scrubbed=\"1\"><![CDATA[" : "><![CDATA[";
     out += body;
     out += "]]></s>";
     ENSURES( printed <= kSiteTextPerRow && printed + more == mine.size(), "printed lines plus src_more= are the row's sites" );
@@ -189,7 +269,7 @@ inline std::string siteTextRowClose( std::span<const CallSiteAt> mine, std::span
 // the rows with sites past the first kSiteTextRowsPerPage, which print no line. "" when OFF or none is past the cap.
 inline std::string siteTextRootAttrXml( std::span<const std::vector<std::string>> tokens )
 {
-    if( !siteTextOn() )
+    if( !siteTextActive() )
     {
         return {};
     }
