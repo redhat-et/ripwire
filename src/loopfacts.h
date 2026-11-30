@@ -186,12 +186,6 @@ inline bool isConstName( std::string_view w ) noexcept
     return defectshape::detail::cap::isConstName( w );
 }
 
-// The file prefilter: does `src` hold any of `needles` (a table's few spellings)?
-inline bool holdsAnyNeedle( std::string_view src, std::span<const std::string_view> needles ) noexcept
-{
-    return std::any_of( needles.begin(), needles.end(), [ src ]( std::string_view n ) { return src.find( n ) != std::string_view::npos; } );
-}
-
 // Words that end an expression or open a statement: never a type before a declared name.
 inline bool isStatementWord( std::string_view w ) noexcept
 {
@@ -572,10 +566,6 @@ private:
         }
         return best;
     }
-    const detail::Decl* paramDecl( std::string_view name ) const noexcept
-    {
-        return rw::findByField( params_, &detail::Decl::name, name );
-    }
 
     bool isMemberName( std::string_view w ) const noexcept
     {
@@ -591,7 +581,7 @@ private:
         {
             return d->cls;
         }
-        if( const detail::Decl* p = paramDecl( name ) )
+        if( const detail::Decl* p = rw::findByField( params_, &detail::Decl::name, name ) )
         {
             return p->cls;
         }
@@ -1000,12 +990,20 @@ private:
     // or a bound variable names the driver; anything else leaves the loop unread (not scaling: a stated miss).
     void driverFromCondition( Loop& L, std::size_t a, std::size_t b ) const
     {
+        if( !conditionCapped( a, b ) && !driverFromSize( L, a, b ) )
+        {
+            driverFromBound( L, a, b );
+        }
+    }
+    // `i < kMax`, `i < 64`, `kMax > i`, `std::min( x.size(), kCap )`: the condition stops at a constant.
+    bool conditionCapped( std::size_t a, std::size_t b ) const
+    {
         for( std::size_t i = a; i < b; ++i )
         {
             const bool below = is( i, "<" ) || is( i, "<=" ), above = is( i, ">" ) || is( i, ">=" );
             if( ( below && capAt( i + 1 ) ) || ( above && i > a && capAt( i - 1 ) ) )
             {
-                return;   // capped: `i < kMax`, `i < 64`, `kMax > i`
+                return true;   // capped: `i < kMax`, `i < 64`, `kMax > i`
             }
             if( is( i, "min" ) && is( i + 1, "(" ) && partner( i + 1 ) != npos )
             {
@@ -1013,11 +1011,16 @@ private:
                 {
                     if( isLimitToken( j ) && ( is( j - 1, "," ) || is( j - 1, "(" ) ) )
                     {
-                        return;   // std::min( x.size(), kCap )
+                        return true;   // std::min( x.size(), kCap )
                     }
                 }
             }
         }
+        return false;
+    }
+    // `!X.empty()` (a worklist over X), `X.size()`, `X.length()`, `X.end()`: the container the condition reads.
+    bool driverFromSize( Loop& L, std::size_t a, std::size_t b ) const
+    {
         for( std::size_t i = a; i < b; ++i )
         {
             if( is( i, "!" ) && isIdent( i + 1 ) )
@@ -1037,7 +1040,7 @@ private:
                     L.driverLabel = p;
                     L.scaling = true;
                     L.whileWorklist = L.shape == HeadShape::While || L.shape == HeadShape::DoWhile;
-                    return;
+                    return true;
                 }
             }
             if( ( is( i, "size" ) || is( i, "length" ) || is( i, "end" ) ) && is( i + 1, "(" ) && i >= 2 && ( is( i - 1, "." ) || is( i - 1, "->" ) ) )
@@ -1067,10 +1070,15 @@ private:
                     L.driverLabel = p;
                     L.scaling = true;
                     L.whileWorklist = ( L.shape == HeadShape::While || L.shape == HeadShape::DoWhile ) && is( i, "size" );
-                    return;
+                    return true;
                 }
             }
         }
+        return false;
+    }
+    // The identifier compared with the loop's own counter.
+    void driverFromBound( Loop& L, std::size_t a, std::size_t b ) const
+    {
         // a bound: the identifier compared with the loop's counter (`i < n`)
         for( std::size_t i = a; i + 1 < b; ++i )
         {
@@ -1402,7 +1410,7 @@ private:
             {
                 limit   = limit || ( isIdent( i ) && isConstName( text( i ) ) && !is( i + 1, "(" ) )
                        || ( isIdent( i ) && !is( i - 1, "." ) && !is( i - 1, "->" ) && !is( i + 1, "(" ) && !is( i + 1, "." ) && !is( i + 1, "->" )
-                            && ( is( i - 1, ">=" ) || is( i - 1, ">" ) || is( i - 1, "==" ) ) && paramDecl( text( i ) ) != nullptr )   // `out.size() >= cap`
+                            && ( is( i - 1, ">=" ) || is( i - 1, ">" ) || is( i - 1, "==" ) ) && rw::findByField( params_, &detail::Decl::name, text( i ) ) != nullptr )   // `out.size() >= cap`
                        || ( toks_[i].kind == TokKind::Number && ( is( i - 1, ">=" ) || is( i - 1, ">" ) || is( i - 1, "==" ) || is( i + 1, "<=" ) || is( i + 1, "<" ) ) );
                 counted = counted || is( i, "size" ) || ( isIdent( i ) && ( is( i - 1, "++" ) || is( i + 1, "++" ) ) )
                        || ( isIdent( i ) && holds( L.written, text( i ) ) );
@@ -1476,7 +1484,7 @@ private:
             return order::DriverClass::Whole;
         }
         const bool twoSeg = path.find( '.' ) != std::string_view::npos;
-        if( paramDecl( root ) != nullptr )
+        if( rw::findByField( params_, &detail::Decl::name, root ) != nullptr )
         {
             return twoSeg ? order::DriverClass::Whole : order::DriverClass::Param;
         }
@@ -1929,7 +1937,7 @@ inline std::vector<LoopSite> scanFile( const LoopLang& lang, std::string_view sr
     {
         return out;
     }
-    if( !lang.needles.empty() && !detail::holdsAnyNeedle( src, lang.needles ) )
+    if( !lang.needles.empty() && !defectshape::detail::holdsAnyOf( src, lang.needles ) )
     {
         return out;
     }

@@ -113,7 +113,10 @@ check( all( t.get( "description", "" ).strip() for t in tools ), "(1) every tool
 # verb, so its opt-out rides the item too): measured 40,030 -> 40,065 B, descriptions unchanged. Ceiling = measured + 30 B.
 # MR1 (2026-11-21, owner ruling 168): +73 B over the 40,073 B base 36a95d732 — `for` gains the `rows` string (the CLI --rows= twin):
 # schemas 20,391 -> 20,464 B, descriptions unchanged; measured 40,146 B. Ceiling = measured + 30 B (mcpmanifestcheck's figure).
-CEILING = 40176
+# qd-superlinear S1 (2026-11-30): +14 B, every byte attributed — quality_delta counts 14 kinds and names the fourteenth
+#   (", super-linear"): measured 40,170 B at base af1ffa1be -> 40,184 B, schemas unchanged at 20,464 B, the 33 first sentences
+#   unchanged. Ceiling = measured + 30 B, the same margin.
+CEILING = 40214
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 print( "  INFO  manifest %d B (ensure_ascii metric), wire line %d B, descriptions %d B"
        % ( manifest, len( first.encode( "utf-8" ) ), sum( len( t[ "description" ].encode( "utf-8" ) ) for t in tools ) ) )
