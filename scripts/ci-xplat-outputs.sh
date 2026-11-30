@@ -77,6 +77,15 @@ TASK="compute the perimeter of a polygon"
 # cap in force. `0` is "no limit" in gitWalkBudgetValue's own words; a full walk of a 10 K-commit history costs
 # about a second by the rate table in gitmine.h (kubernetes' 142 K commits in 9.8 s), so there is no wall-clock
 # reason to bound it here, and every reason not to: this script's whole job is byte identity between two runs.
+# AND THE CLOCK CUT CANNOT BE REPRODUCED LOCALLY, SO DO NOT "VERIFY" THIS CHANGE THAT WAY. This repository's
+# ~10 K commits walk in UNDER A SECOND on a dev machine (gitmine.h's rate table: kubernetes' 142 K in 9.8 s),
+# the seconds budget is an integer, and 0 already means no limit -- so the smallest value that could cut, 1,
+# does not, and no local run ever discloses the cut. Two byte-identical local runs are therefore CONSISTENT
+# WITH this fix and equally consistent with its absence; they are not evidence either way. The evidence is a
+# CI pair with `history_unread=1 ... after the newest N commits` at DIFFERING N, with the commit cap already
+# in force. (The env plumbing itself is checkable locally: RIPWIRE_GIT_WALK_COMMITS=100 does disclose a cut,
+# and both budgets are read by the same gitWalkBudgetValue.) Two sessions in a row drew the wrong conclusion
+# from a passing local or single-run check here; the defect only exists under load.
 export RIPWIRE_GIT_WALK_SECONDS="${RIPWIRE_GIT_WALK_SECONDS:-0}"
 export RIPWIRE_GIT_WALK_COMMITS="${RIPWIRE_GIT_WALK_COMMITS:-200000}"
 if _xplat_commits="$( git rev-list --count HEAD 2>/dev/null )" && [ -n "$_xplat_commits" ]; then
