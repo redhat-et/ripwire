@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 namespace rw::order
 {
@@ -32,17 +33,19 @@ inline constexpr bool isRow( Order o ) noexcept
     return o.k >= 2;
 }
 
-inline constexpr std::string_view orderToken( Order o ) noexcept
+// The index of an order's token in kOrderTokens: the listing's order rank (N^2 lowest, N^4+ highest).
+inline constexpr std::size_t orderIndex( Order o ) noexcept
 {
     if( o.k >= 4 )
     {
-        return kOrderTokens[4];
+        return 4;
     }
-    if( o.k == 3 )
-    {
-        return o.log ? kOrderTokens[3] : kOrderTokens[2];
-    }
-    return o.log ? kOrderTokens[1] : kOrderTokens[0];
+    return ( o.k == 3 ? 2 : 0 ) + ( o.log ? 1 : 0 );
+}
+
+inline constexpr std::string_view orderToken( Order o ) noexcept
+{
+    return kOrderTokens[ orderIndex( o ) ];
 }
 
 // What a driver is (D3), for the tier. Whole: a member, or a field of an object the function did not derive from a loop
@@ -83,6 +86,32 @@ inline constexpr Tier tierOf( std::span<const DriverClass> drivers ) noexcept
 inline constexpr std::string_view tierName( Tier t ) noexcept
 {
     return t == Tier::T1 ? "T1" : t == Tier::T2 ? "T2" : "T3";
+}
+
+// SL-RANK: how large the containers a site multiplies are likely to be. Small: a small-set noun (words, kinds) or a
+// test/bench file; Whole: the inner operand is the whole input (a member, a repo root, or the loop's own container twice).
+enum class SizeBand : std::uint8_t
+{
+    Small,
+    Plain,
+    Whole,
+};
+
+// A site's place in the kind's listing. Reorder only: the key never drops or rewords a row.
+struct RankKey
+{
+    bool     byteOp = false;   // the operation reads a byte buffer from its start or moves a whole buffer
+    Tier     tier   = Tier::T2;
+    SizeBand band   = SizeBand::Plain;
+    Order    order;
+};
+
+// True when `a` lists ahead of `b`: a byte-buffer operation first, then T1 before T2, then the larger band, then the
+// higher order.
+inline constexpr bool rankLess( const RankKey& a, const RankKey& b ) noexcept
+{
+    // Each descending field takes b's value on the left: one lexicographic comparison, ascending tier only.
+    return std::tuple( b.byteOp, a.tier, b.band, orderIndex( b.order ) ) < std::tuple( a.byteOp, b.tier, a.band, orderIndex( a.order ) );
 }
 
 // A driver as the row names it: the container expression's last two path segments, and its class.

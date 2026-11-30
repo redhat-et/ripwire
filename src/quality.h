@@ -7804,13 +7804,11 @@ inline std::uint64_t superLinearSiteValue( std::string_view text )
     return h <= kDefectFileUnreadable ? h + 2 : h;
 }
 
-// One current-side site: the record, the shape (the text without its order token, for the was= probe), and its order rank
-// (the index of its token in order::kOrderTokens) and tier.
+// One current-side site: the record and its listing key (order, tier, size band with the file path folded in, byte-op flag).
 struct SuperLinearSiteAt
 {
-    DefectSiteAt  at;
-    std::uint8_t  rank = 0;
-    std::uint8_t  tier = 0;
+    DefectSiteAt    at;
+    order::RankKey  listKey;
 };
 
 // Every super-linear site of the baseline files (all files when null), sorted by (anchor, site). Files of a language with
@@ -7834,6 +7832,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         const std::string_view          rel  = relForHash( ing.files[f], root );
         const Lang                      lang = langOfPath( rel );
         const loopfacts::LoopLang* const table = loopfacts::loopLangOf( lang );
+        const bool                      smallFile = pathTierOf( rel ) == PathTier::TestOrBench;   // SL-RANK: a test/bench file's sites band Small
         if( table == nullptr || table->status == loopfacts::Status::Off )
         {
             continue;
@@ -7885,11 +7884,13 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
             }
             const auto          lineIt = std::upper_bound( lineStarts.begin(), lineStarts.end(), st.startByte );
             const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineStarts.begin() );
-            const std::string_view tok = order::orderToken( st.order );
             SuperLinearSiteAt   rec;
-            rec.at    = { { qualityKey( ing, owner, root ), superLinearSiteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
-            rec.rank  = static_cast<std::uint8_t>( std::find( order::kOrderTokens.begin(), order::kOrderTokens.end(), tok ) - order::kOrderTokens.begin() );
-            rec.tier  = static_cast<std::uint8_t>( st.tier );
+            rec.at      = { { qualityKey( ing, owner, root ), superLinearSiteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
+            rec.listKey = st.rank;
+            if( smallFile )
+            {
+                rec.listKey.band = order::SizeBand::Small;
+            }
             out.push_back( std::move( rec ) );
         }
     }
@@ -9597,6 +9598,9 @@ struct Regression
     // other kind (CouplingFinding::attrs, qcoupling.h).
     std::vector<std::pair<std::string_view, std::string>> attrs;
     std::uint8_t unitRank = 0;   // QD-COUPLING: the order within the kind (0 new-cycle, 1 class, 2 file, 3 dir, 4 module); 0 on every other kind
+    // SL-RANK — a kind's own listing order, 1-based (super-linear rows by order::rankLess, then path and line); 0 = the
+    // kind lists by sym, as every other kind does. The final sort reads it between kind and sym.
+    std::uint32_t listOrder = 0;
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -13083,6 +13087,7 @@ inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestRe
         }
         k += nN;
     }
+    std::vector<std::pair<std::size_t, order::RankKey>> listed;   // SL-RANK: each row's index in regs and its site's key
     for( std::size_t a = 0; a < now.size(); )
     {
         const std::uint64_t anchor = now[a].at.key.anchor;
@@ -13113,7 +13118,8 @@ inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestRe
                 for( std::size_t i = k; i < r; ++i )
                 {
                     const SuperLinearSiteAt& c = now[i];
-                    if( best == nullptr || std::tie( c.rank, best->tier, best->at.line ) > std::tie( best->rank, c.tier, c.at.line ) )
+                    if( best == nullptr || std::tuple( order::orderIndex( c.listKey.order ), best->listKey.tier, best->at.line )
+                                               > std::tuple( order::orderIndex( best->listKey.order ), c.listKey.tier, c.at.line ) )
                     {
                         best = &c;   // the highest order, then the stronger tier (T1 before T2), then the earliest line
                     }
@@ -13146,6 +13152,20 @@ inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestRe
         regs.back().line = best->at.line;
         regs.back().call = std::string( best->at.call );
         regs.back().why  = std::move( why );
+        listed.push_back( { regs.size() - 1, best->listKey } );
+    }
+    // SL-RANK: the kind lists by its sites' keys (byte op, tier, size band, order), then path and line. Reorder only.
+    std::stable_sort( listed.begin(), listed.end(), [ &regs ]( const auto& x, const auto& y )
+    {
+        if( order::rankLess( x.second, y.second ) || order::rankLess( y.second, x.second ) )
+        {
+            return order::rankLess( x.second, y.second );
+        }
+        return std::tie( regs[x.first].path, regs[x.first].line ) < std::tie( regs[y.first].path, regs[y.first].line );
+    } );
+    for( std::size_t i = 0; i < listed.size(); ++i )
+    {
+        regs[ listed[i].first ].listOrder = static_cast<std::uint32_t>( i + 1 );
     }
 }
 
@@ -13731,13 +13751,13 @@ inline void demoteShrinkOnlyClones( std::vector<Regression>& regs, const std::ve
 }
 
 // Display order: by kind, then (QD-COUPLING) the unit within the kind — class, file, dir, module; 0 on every other kind —
-// then by symbol. Two coupling rows of one type name (two files each defining it) order by file; any other tie stays a tie.
+// then (SL-RANK) the kind's own listing order (super-linear's rank key; 0 on every other kind), then by symbol. Two coupling rows of one type name (two files each defining it) order by file; any other tie stays a tie.
 inline bool regressionDisplayLess( const Regression& a, const Regression& b )
 {
     const bool             sameCouplingName = a.kind == "coupling" && b.kind == "coupling" && a.sym == b.sym;
     const std::string_view aFile            = sameCouplingName ? std::string_view( a.path ) : std::string_view();
     const std::string_view bFile            = sameCouplingName ? std::string_view( b.path ) : std::string_view();
-    return std::tie( a.kind, a.unitRank, a.sym, aFile ) < std::tie( b.kind, b.unitRank, b.sym, bFile );
+    return std::tie( a.kind, a.unitRank, a.listOrder, a.sym, aFile ) < std::tie( b.kind, b.unitRank, b.listOrder, b.sym, bFile );
 }
 
 inline bool betterCloneRow( const Regression& row, const Regression& best )

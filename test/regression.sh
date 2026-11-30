@@ -1207,6 +1207,7 @@ for _g in \
     slotbasecheck \
     slotjoincheck \
     slotregcheck \
+    slrankcheck \
     snapdeterminismcheck \
     spectimingcheck \
     staleackcheck \
