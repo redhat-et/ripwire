@@ -454,9 +454,11 @@ if [ "$pvrc" = 0 ] && [ "$( attr "$pv" preview )" = 1 ] && [ "$( attr "$pv" decl
 else no "K8: rc=$pvrc preview=$( attr "$pv" preview ) decl_pair='$( attr "$pv" decl_pair )' decl_params='$( attr "$pv" decl_params )', want lib.h:3 / 1: $( head -c 200 "$TMP/err" )"; fi
 
 # ── CR #856 follow-up: the two outside-diff findings of review 6100927745 ───────────────────────────────────────
-# K9  C++: a default value spelling a template argument list (`Pair<int, int> p = Pair<int, int>{}`) is ONE parameter — the list
-#     is read (no arity_unknown=) and `take()` is flagged; its twin `cmp( int, bool b = 1 < 2, int y = 3 )` still splits at the
-#     comma after a comparison (`cmp()` flagged, `cmp( 1, true )` not)
+# K9  C++: a default value spelling a template argument list (`Pair<int, int> p = Pair<int, int>{}`, `Fn<void(int, int)> f =
+#     Fn<void(int, int)>{}`) is ONE parameter — the list is read (no arity_unknown=) and `take()` / `cbk()` are flagged; its twins
+#     still split after a comparison: one a later '=' stops (`cmp( int, bool b = 1 < 2, int y = 3 )`), one the list's ')' stops
+#     (`cmp2( int, bool b = 1 < 2 )`), one a declarator name after the balanced '>' stops (`fnd( int, bool b = 3 < 4,
+#     IP<( 5 > 2 ), 1> q = {} )`): `cmp()` / `cmp2()` / `fnd()` flagged, one argument not
 # K10 a `...` that is not the list's own tail counts no variadic: a default `"..."` (C++ `fmt()` flagged, `fmt( 1 )` not) and an
 #     ellipsis inside another parameter's type (Go `run( cb func(...int), n int )`: `run( cb )` flagged, `run( cb, 1 )` not)
 K9="$TMP/k9"; mkdir -p "$K9/cpp" "$K9/go"
@@ -480,6 +482,26 @@ int fmt( int n, const char* s = "..." )
 }
 int kuse_fmt_none() { return fmt(); }
 int kuse_fmt_one() { return fmt( 1 ); }
+template <typename F> struct Fn { int v; };
+int cbk( int x, Fn<void(int, int)> f = Fn<void(int, int)>{} )
+{
+    return x + f.v;
+}
+int kuse_cbk_none() { return cbk(); }
+int kuse_cbk_one() { return cbk( 1 ); }
+int cmp2( int x, bool b = 1 < 2 )
+{
+    return x + b;
+}
+int kuse_cmp2_none() { return cmp2(); }
+int kuse_cmp2_one() { return cmp2( 1 ); }
+template <bool B, int N> struct IP { int v; };
+int fnd( int x, bool b = 3 < 4, IP<( 5 > 2 ), 1> q = {} )
+{
+    return x + b + q.v;
+}
+int kuse_fnd_none() { return fnd(); }
+int kuse_fnd_one() { return fnd( 1 ); }
 EOF
 printf 'module example.com/k9\n\ngo 1.21\n' >"$K9/go/go.mod"
 cat >"$K9/go/k.go" <<'EOF'
@@ -498,12 +520,18 @@ func kuseRunOk(cb func(...int)) int {
 }
 EOF
 for d in cpp go; do commit "$K9/$d"; done
-expect "C++ K9 (a default's template argument list)" "$K9/cpp" "k.cpp:take" "kuse_none" "kuse_one"
-out="$( ec "$BIN" "$K9/cpp" "k.cpp:take" )"
-if [ -z "$( attr "$out" arity_unknown )" ]; then ok "C++ K9: the list holding Pair<int, int>{} is read (no arity_unknown=)"; else no "C++ K9: arity_unknown=$( attr "$out" arity_unknown ) — a template comma in a default split the list"; fi
-expect "C++ K9 twin (a comparison in a default still splits)" "$K9/cpp" "k.cpp:cmp" "kuse_cmp_none" "kuse_cmp_two"
-expect "C++ K10 (a default \"...\" is no variadic tail)" "$K9/cpp" "k.cpp:fmt" "kuse_fmt_none" "kuse_fmt_one"
-expect "Go K10 (an ellipsis in another parameter's type)" "$K9/go" "k.go:run" "kuseRunShort" "kuseRunOk"
+expect "C++ K9 (a default's template argument list)" "$K9/cpp" "k.cpp:take" "kuse_none" "kuse_one" base-misses
+expect "C++ K9 (a default's template argument list holding parens)" "$K9/cpp" "k.cpp:cbk" "kuse_cbk_none" "kuse_cbk_one"
+for sel in take cbk; do
+    out="$( ec "$BIN" "$K9/cpp" "k.cpp:$sel" )"
+    if [ "$( rc )" = 0 ] && [ -n "$( attr "$out" sym )" ] && [ -z "$( attr "$out" arity_unknown )" ]; then ok "C++ K9: $sel's list is read (no arity_unknown=)"
+    else no "C++ K9: $sel rc=$( rc ) sym='$( attr "$out" sym )' arity_unknown='$( attr "$out" arity_unknown )' — a template comma in a default split the list"; fi
+done
+expect "C++ K9 twin (a comparison a later '=' stops)" "$K9/cpp" "k.cpp:cmp" "kuse_cmp_none" "kuse_cmp_two"
+expect "C++ K9 twin (a comparison the list's ')' stops)" "$K9/cpp" "k.cpp:cmp2" "kuse_cmp2_none" "kuse_cmp2_one"
+expect "C++ K9 twin (a comparison a declarator name stops)" "$K9/cpp" "k.cpp:fnd" "kuse_fnd_none" "kuse_fnd_one"
+expect "C++ K10 (a default \"...\" is no variadic tail)" "$K9/cpp" "k.cpp:fmt" "kuse_fmt_none" "kuse_fmt_one" base-misses
+expect "Go K10 (an ellipsis in another parameter's type)" "$K9/go" "k.go:run" "kuseRunShort" "kuseRunOk" base-misses
 
 if [ "$seen" -eq 0 ]; then no "no check ran"; fi
 echo "editcheckaritycheck: $seen checks"

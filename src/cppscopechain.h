@@ -611,7 +611,8 @@ inline std::vector<std::string> editCheckTypeTokens( std::string_view param )
 }
 
 // The raw parameters between the '(' at `open` and its matching ')' (at `closeAt`), each with whether it carries a
-// default. Split at depth-0 commas; '<'/'>' nest only in a TYPE, never after its '=' (a default value may compare).
+// default. Split at depth-0 commas; '<'/'>' nest only in a TYPE, never after its '=' (a default value may compare), except a
+// default's template argument list that editCheckDefaultTemplateClose reads whole.
 struct EditCheckRawParams
 {
     std::vector<std::string_view> text;
@@ -622,8 +623,11 @@ struct EditCheckRawParams
 
 // In a default value, the '>' that closes a template argument list opening at the '<' at `lt` (`Pair<int,int>{}`), npos when
 // that '<' reads as a comparison: it must follow a name, and every byte up to its balanced '>' must be one a type list holds
-// (names, digits, blanks, `::`, ',', '*', '&', balanced '(' ')' and nested '<' '>'). `x < y, int z = 1` meets the '=' first
-// and stays a comparison, so its comma still splits (CodeRabbit #856).
+// (names, digits, blanks, `::`, ',', '*', '&', balanced '(' ')' and nested '<' '>'), and the byte after that '>' must continue a
+// template-id (`{`, `(`, `::`, ',', ')', '>' or the end), not start a declarator name. `x < y, int z = 1` meets the '=' first,
+// `bool b = x < y )` the unbalanced ')', and `bool b = 3 < 4, IP<( 5 > 2 ), 1> q` closes before the name `q`: each stays a
+// comparison, so its comma still splits (CodeRabbit #856). A list holding any other byte (`IP<-1>`, `A<N + 1>`) is no
+// template here either: the old split then reads it, and a list it cannot match is arity_unknown=, disclosed.
 inline std::size_t editCheckDefaultTemplateClose( std::string_view text, std::size_t lt ) noexcept
 {
     std::size_t before = lt;
@@ -651,7 +655,9 @@ inline std::size_t editCheckDefaultTemplateClose( std::string_view text, std::si
         }
         if( angle == 0 )
         {
-            return paren == 0 ? i : std::string_view::npos;
+            const std::size_t next = text.find_first_not_of( " \t\r\n", i + 1 );
+            const bool continues   = next == std::string_view::npos || std::string_view( "{(:,)>" ).find( text[ next ] ) != std::string_view::npos;
+            return paren == 0 && continues ? i : std::string_view::npos;
         }
     }
     return std::string_view::npos;
