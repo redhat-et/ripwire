@@ -1480,7 +1480,7 @@ inline constexpr const char* kQdLegendCore =
     "(LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), "
     "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), "
     "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), "
-    "coupling, super-linear (work a loop repeats over a growing container; report-only). "
+    "coupling, super-linear (report-only). "
     "THREE independent axes, in this "
     "order: (1) acked findings are suppressed entirely (acked= counts them); (2) ORIGIN — a finding on a "
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
