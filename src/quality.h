@@ -30,6 +30,7 @@
 #include "cloneidiom.h"         // idiom-class demotion — the closed 3-idiom shape classifier that turns an idiom-COLLISION clone group into a minor row instead of a gating one
 #include "lintrules.h"          // findQualityConstructs — the built-in error-masking rule table (GitClear +47% kind) + the placeholder shapes
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
+#include "looplang.h"           // the super-linear kind: the generic loop reader (loopfacts.h) and the per-language tables
 #include "silentcap.h"          // the defect-shape facet silent-cap (its cap scan and the tree's two name sets)
 #include "countdrift.h"         // the defect-shape kind's eight per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift)
 #include "arch.h"               // fnv1a64
@@ -364,6 +365,7 @@ struct Snapshot
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
     std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see isPublicApi)
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
+    std::vector<DefectSiteKey>             superLinearSites; // the super-linear kind — sorted (anchor, site) records, one per site of order N^2 or more (superLinearSiteValue), no file records
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
     // re-filed this baseline across (healIdentity). Read only by the clone-group hold, which re-spells a moved member at its old path.
     gtl::btree_map<std::string, std::vector<std::string>> renamedFrom;
@@ -460,7 +462,7 @@ inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResul
     }
 }
 
-// ─── THE THIRTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
+// ─── THE FOURTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
 // --quality-kinds=K[,K] runs a subset of the kinds (the replay a degraded --quality-delta=A..B hands back), and the
 // degraded range form runs the subset its changed files can decide. Each kind stays a separately reported, separately
 // skippable unit: the mask decides which passes run and which rows are kept, never how a row is computed — a kind that
@@ -468,12 +470,12 @@ inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResul
 // of them (kinds_skipped=, the refusal, the help) is spelled in.
 inline constexpr std::string_view kQualityKindNames[] = {
     "api-surface", "complexity", "dead-code", "defect-shape", "duplication", "error-masking", "nesting",
-    "new-clone-of-reused-helper", "params", "placeholder", "short-horizon-churn", "tangle", "verbosity",
+    "new-clone-of-reused-helper", "params", "placeholder", "short-horizon-churn", "super-linear", "tangle", "verbosity",
 };
 using KindMask = std::uint16_t;
 inline constexpr KindMask kAllKinds = KindMask( ( 1u << std::size( kQualityKindNames ) ) - 1u );
-static_assert( std::size( kQualityKindNames ) == 13 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
-// the kind's bit, or 0 for a name that is not one of the thirteen
+static_assert( std::size( kQualityKindNames ) == 14 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
+// the kind's bit, or 0 for a name that is not one of the fourteen
 inline constexpr KindMask kindBit( std::string_view kind ) noexcept
 {
     const auto* const at = std::find( std::begin( kQualityKindNames ), std::end( kQualityKindNames ), kind );
@@ -4881,7 +4883,10 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // moved. A ninth facet, silent-cap, adds sites in C++ (a stop at a constant limit that leaves no trace), and the facet bits
 // gained the extension mark (defectFacetBits): count-drift is spelled 7 + 0 in six bits, not 7 in three, so a v41 blob's
 // count-drift values read as other sites and it holds no silent-cap site. Bumped 41 -> 42.
-constexpr std::uint32_t kQSnapCacheScheme = 42;
+// v43 (2026-11-29, lane QD-SUPERLINEAR S1) — the blob gained the super-linear kind's site records (after defect-shape's), and
+// the key folds every super-linear table's (language, status, revision) (looplang.h loopLangsSchemeFold), so a table lane
+// that turns its language on moves the cached baseline by editing its own table. Bumped 42 -> 43.
+constexpr std::uint32_t kQSnapCacheScheme = 43;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -4890,7 +4895,8 @@ constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 // v14: and the PRODUCER identity, because a Snapshot's dead set depends on call resolution (producerIdentity).
 inline std::string qsnapExclHex( const std::vector<std::string>& excludes, std::size_t maxFileBytes = kDefaultMaxFileBytes )
 {
-    return exclConfigHex( excludes, "qsnap" + std::to_string( kQSnapCacheScheme ) + '\x1f' + std::string( producerIdentity() ), maxFileBytes );
+    return exclConfigHex( excludes, "qsnap" + std::to_string( kQSnapCacheScheme ) + '.' + std::to_string( loopfacts::loopLangsSchemeFold() ) + '\x1f' + std::string( producerIdentity() ),
+                          maxFileBytes );
 }
 
 // a distinct "qsnap" family prefix so the ingest and Snapshot families never collide and evict independently.
@@ -5025,11 +5031,14 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     putVec( s.cloneGroups );
     putVec( s.dead );
     putVec( s.publicApi );
-    qsnapPut( buf, std::uint32_t( s.defectSites.size() ) );   // v18: the defect-shape (anchor, site) records, in sorted order
-    for( const DefectSiteKey& d : s.defectSites )
+    for( const std::vector<DefectSiteKey>* v : { &s.defectSites, &s.superLinearSites } )   // v18: defect-shape's (anchor, site) records; v43: super-linear's
     {
-        qsnapPut( buf, d.anchor );
-        qsnapPut( buf, d.site );
+        qsnapPut( buf, std::uint32_t( v->size() ) );
+        for( const DefectSiteKey& d : *v )
+        {
+            qsnapPut( buf, d.anchor );
+            qsnapPut( buf, d.site );
+        }
     }
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
@@ -5219,8 +5228,26 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         return true;
     };
 
+    const auto getSuperLinearSites = [ & ]( std::vector<DefectSiteKey>& v ) -> bool
+    {
+        std::uint32_t n = 0;
+        if( !qsnapGet( p, end, n ) || !qsnapCountFits( p, end, n, 2 * sizeof( std::uint64_t ) ) )
+        {
+            return false;
+        }
+        v.resize( n );
+        for( DefectSiteKey& d : v )
+        {
+            if( !qsnapGet( p, end, d.anchor ) || !qsnapGet( p, end, d.site ) )
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getTangleKnown() || !getHashMap( s.tangleCapBySym ) || !getTangleCapKnown() || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
-        || !getDefectSites( s.defectSites ) )
+        || !getDefectSites( s.defectSites ) || !getSuperLinearSites( s.superLinearSites ) )
     {
         return false;
     }
@@ -5229,6 +5256,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
     std::sort( s.dead.begin(),        s.dead.end() );
     std::sort( s.publicApi.begin(),   s.publicApi.end() );
     std::sort( s.defectSites.begin(), s.defectSites.end() );   // computeDelta merges these in key order
+    std::sort( s.superLinearSites.begin(), s.superLinearSites.end() );
     out = std::move( s );
     return true;
 }
@@ -7170,6 +7198,157 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
     return out;
 }
 
+// ─── the super-linear kind (the fourteenth) ──────────────────────────────────────────────────────────────────────────
+// One site per costed operation (or inner loop) whose order is N^2 or more inside one function (loopfacts.h, order.h).
+// Its own kind, ack namespace and snapshot records (Snapshot::superLinearSites); report-only in stage 1, never gating.
+//
+// The kill switch is a value list (stage-1 addendum 3): --quality-off= and RIPWIRE_QUALITY_OFF name what to turn off,
+// `super-linear` (the kind) or `super-linear:<lang>` (one language's table, lang as langTag spells it). Off, the kind
+// computes no site on either side, so its answer is the one a build without it gave.
+inline std::string& qualityOffArgv()
+{
+    static std::string spec;   // set once per verb from --quality-off= (setQualityOff), read by the site pass
+    return spec;
+}
+inline void setQualityOff( std::string_view spec )
+{
+    qualityOffArgv().assign( spec );
+}
+inline bool qualityOffNames( std::string_view name )
+{
+    const auto listed = [ name ]( std::string_view list )
+    {
+        while( !list.empty() )
+        {
+            const std::size_t      comma = list.find( ',' );
+            const std::string_view token = list.substr( 0, comma );
+            if( token == name )
+            {
+                return true;
+            }
+            list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
+        }
+        return false;
+    };
+    const char* env = std::getenv( "RIPWIRE_QUALITY_OFF" );
+    return listed( qualityOffArgv() ) || ( env != nullptr && listed( env ) );
+}
+
+// A site's identity: the kind and its text (the order token, the operation, the loop heads that multiply it). Never one of
+// the two reserved file-record values (0, 1).
+inline std::uint64_t superLinearSiteValue( std::string_view text )
+{
+    std::string id( "super-linear" );
+    id.push_back( '\0' );
+    id.append( text );
+    const std::uint64_t h = fnv1a64( id );
+    return h <= kDefectFileUnreadable ? h + 2 : h;
+}
+
+// One current-side site: the record, the shape (the text without its order token, for the was= probe), and its order rank
+// (the index of its token in order::kOrderTokens) and tier.
+struct SuperLinearSiteAt
+{
+    DefectSiteAt  at;
+    std::string   shape;
+    std::uint8_t  rank = 0;
+    std::uint8_t  tier = 0;
+};
+
+// Every super-linear site of the baseline files (all files when null), sorted by (anchor, site). Files of a language with
+// no table, or whose table is off, are not read.
+inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline )
+{
+    std::vector<SuperLinearSiteAt> out;
+    if( qualityOffNames( "super-linear" ) )
+    {
+        return out;
+    }
+    const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        if( !fileIsInBaseline( fileInBaseline, f ) || f >= byFile.size() || byFile[f].empty() )
+        {
+            continue;
+        }
+        const std::string_view          rel  = relForHash( ing.files[f], root );
+        const Lang                      lang = langOfPath( rel );
+        const loopfacts::LoopLang* const table = loopfacts::loopLangOf( lang );
+        if( table == nullptr || table->status == loopfacts::Status::Off || qualityOffNames( std::string( "super-linear:" ) + langTag( lang ) ) )
+        {
+            continue;
+        }
+        const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
+        if( !bytes )
+        {
+            continue;   // an unreadable file holds no site on this side; the other side reads it the same way
+        }
+        const std::string_view          src = *bytes;
+        std::vector<defectshape::Span>  fnSpans;
+        for( NodeId i : byFile[f] )
+        {
+            const Symbol& s = ing.symbols[i];
+            if( ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && s.endByte <= src.size() )
+            {
+                fnSpans.push_back( { s.sigStartByte, s.endByte } );
+            }
+        }
+        loopfacts::ScanStats              stats;
+        const std::vector<loopfacts::LoopSite> sites = loopfacts::scanFile( *table, src, fnSpans, stats );
+        std::vector<std::uint32_t>        lineStarts;   // one table per file: a site's line is a binary search, not a count from byte 0
+        for( const loopfacts::LoopSite& st : sites )
+        {
+            const NodeId owner = enclosingDefOf( ing, byFile, f, st.startByte );
+            if( owner == kNoNode )
+            {
+                continue;   // a loop at file scope: no definition to anchor it on (stated miss)
+            }
+            if( lineStarts.empty() )
+            {
+                lineStarts.push_back( 0 );
+                for( std::uint32_t b = 0; b < src.size(); ++b )
+                {
+                    if( src[b] == '\n' )
+                    {
+                        lineStarts.push_back( b + 1 );
+                    }
+                }
+            }
+            const auto          lineIt = std::upper_bound( lineStarts.begin(), lineStarts.end(), st.startByte );
+            const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineStarts.begin() );
+            const std::string_view tok = order::orderToken( st.order );
+            SuperLinearSiteAt   rec;
+            rec.at    = { { qualityKey( ing, owner, root ), superLinearSiteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
+            rec.shape = st.text.substr( std::min( st.text.size(), tok.size() + 1 ) );
+            rec.rank  = static_cast<std::uint8_t>( std::find( order::kOrderTokens.begin(), order::kOrderTokens.end(), tok ) - order::kOrderTokens.begin() );
+            rec.tier  = static_cast<std::uint8_t>( st.tier );
+            out.push_back( std::move( rec ) );
+        }
+    }
+    std::stable_sort( out.begin(), out.end(), []( const SuperLinearSiteAt& a, const SuperLinearSiteAt& b ) { return a.at.key < b.at.key; } );
+    return out;
+}
+
+// A super-linear ROW's identity (the ack key): the anchor and its site set, ascending, in the kind's own namespace.
+inline std::uint64_t superLinearRowKey( std::uint64_t anchor, std::span<const std::uint64_t> siteVals )
+{
+    std::string id( "super-linear" );
+    id.push_back( '\0' );
+    const auto put = [ &id ]( std::uint64_t v )
+    {
+        for( int b = 0; b < 8; ++b )
+        {
+            id.push_back( static_cast<char>( ( v >> ( 8 * b ) ) & 0xFFu ) );
+        }
+    };
+    put( anchor );
+    for( std::uint64_t v : siteVals )
+    {
+        put( v );
+    }
+    return fnv1a64( id );
+}
+
 // The dead set of a snapshot: every dead-code candidate the --dead-code verb's rule leaves dead, keyed like every per-symbol
 // record. Its own pass (and its four evidence structures) so a snapshot computed for kinds without dead-code skips it.
 inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline )
@@ -7221,6 +7400,14 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
         const std::vector<DefectSiteAt> sites = defectSitesOf( ing, root, fileInBaseline, scope.macroOverride );
         snap.defectSites.resize( sites.size() );
         std::ranges::transform( sites, snap.defectSites.begin(), &DefectSiteAt::key );
+    }
+    // the super-linear baseline: every site of order N^2 or more, keyed like a defect site (anchor + identity)
+    if( kindSelected( scope.kinds, "super-linear" ) )
+    {
+        for( const SuperLinearSiteAt& st : superLinearSitesOf( ing, root, fileInBaseline ) )
+        {
+            snap.superLinearSites.push_back( st.at.key );
+        }
     }
     // §D#4 short-horizon-churn baseline: per-canonId RAW-body hash so the delta detects a rewrite that moved no
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
@@ -7757,6 +7944,10 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
         f << "api " << std::hex << h << std::dec << '\n';
     }
     writeDefectSiteLines( f, s.defectSites );
+    for( const DefectSiteKey& d : s.superLinearSites )
+    {
+        f << "superlinear " << std::hex << d.anchor << ' ' << d.site << std::dec << '\n';
+    }
     // Was an unconditional `return true`: a stream that failed to flush still reported a written baseline.
     // The descriptor answers for the bytes, so a full disk is now a failure the caller can report.
     return rw::pathguard::writeAllAndClose( fd, f.str() );
@@ -8027,6 +8218,19 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
                 out.defectSites.push_back( d );
             }
         }
+        else if( kind == "superlinear" )
+        {
+            DefectSiteKey d;
+            is >> std::hex >> d.anchor >> d.site >> std::dec;
+            if( is.fail() )
+            {
+                DISCLOSE( stats, BaselineReadStats::DisclosureWhy::MalformedLine );
+            }
+            else
+            {
+                out.superLinearSites.push_back( d );
+            }
+        }
         else if( kind == "producer" )
         {
             readProducerRecord( is, stats );
@@ -8055,6 +8259,7 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
     std::sort( out.dead.begin(),        out.dead.end() );
     std::sort( out.publicApi.begin(),   out.publicApi.end() );
     std::sort( out.defectSites.begin(), out.defectSites.end() );
+    std::sort( out.superLinearSites.begin(), out.superLinearSites.end() );
     return true;
 }
 
@@ -11000,6 +11205,30 @@ inline std::optional<StaleAckWhy> staleForDefectShape( std::uint64_t key, const 
     return StaleAckWhy::FindingGone;
 }
 
+// super-linear: the ack key is superLinearRowKey( anchor, the anchor's site set ); a key no current anchor's set produces is
+// finding-gone (the defect-shape rule: the anchor cannot be recovered from the mixed key).
+inline std::optional<StaleAckWhy> staleForSuperLinear( std::uint64_t key, const Snapshot& snap )
+{
+    const std::vector<DefectSiteKey>& sites = snap.superLinearSites;   // sorted by (anchor, site)
+    std::vector<std::uint64_t>        vals;
+    for( std::size_t a = 0; a < sites.size(); )
+    {
+        vals.clear();
+        std::size_t e = a;
+        while( e < sites.size() && sites[e].anchor == sites[a].anchor )
+        {
+            vals.push_back( sites[e].site );
+            ++e;
+        }
+        if( superLinearRowKey( sites[a].anchor, vals ) == key )
+        {
+            return std::nullopt;
+        }
+        a = e;
+    }
+    return StaleAckWhy::FindingGone;
+}
+
 // Which oracle answers whether an ack of kind `base` is stale — one dispatch per finding kind. An unrecognized
 // kind (a future addition, or a hand-edited line) answers nullopt: left unclassified, never guessed.
 inline std::optional<StaleAckWhy> staleWhyForKind( std::string_view base, std::uint64_t key, const Snapshot& snap )
@@ -11040,6 +11269,10 @@ inline std::optional<StaleAckWhy> staleWhyForKind( std::string_view base, std::u
     else if( base == "defect-shape" )
     {
         why = staleForDefectShape( key, snap );
+    }
+    else if( base == "super-linear" )
+    {
+        why = staleForSuperLinear( key, snap );
     }
     return why;
 }
@@ -11708,6 +11941,122 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         }
         regs.back().call = atSite ? std::string( c.first->call ) : std::string();
         regs.back().why  = c.first->why;
+    }
+}
+
+// The super-linear kind's delta pass: per anchor, a site the baseline anchor does not hold as often (and the tree does not
+// hold as often either: a site that moved between definitions is not new) makes ONE row, naming the highest-order new site
+// (p= its line, call= its operation, why= its order, drivers and tier). A rise (2 -> 3) is a new site value, so it prints,
+// and why= adds the order the baseline held for the same shape (D16 case 2). Report-only: never gating (isMinor).
+template<class ExistedFn>
+inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root,
+                                   ExistedFn&& existedAtBaseline )
+{
+    const std::vector<SuperLinearSiteAt> now = superLinearSitesOf( ing, root, nullptr );
+    if( now.empty() )
+    {
+        return;
+    }
+    std::vector<std::uint64_t> baseVals, nowVals;
+    for( const DefectSiteKey& d : base.superLinearSites )
+    {
+        baseVals.push_back( d.site );
+    }
+    for( const SuperLinearSiteAt& d : now )
+    {
+        nowVals.push_back( d.at.key.site );
+    }
+    std::sort( baseVals.begin(), baseVals.end() );
+    std::sort( nowVals.begin(), nowVals.end() );
+    const auto countIn = []( const auto& v, const auto& x )
+    {
+        const auto r = std::equal_range( v.begin(), v.end(), x );
+        return static_cast<std::uint32_t>( r.second - r.first );
+    };
+    HashMap<std::uint64_t, std::uint32_t> excess;   // per identity: how many more the tree holds now than at the baseline
+    excess.reserve( now.size() );
+    for( std::size_t k = 0; k < nowVals.size(); )
+    {
+        const std::uint32_t nN = countIn( nowVals, nowVals[k] );
+        const std::uint32_t nB = countIn( baseVals, nowVals[k] );
+        if( nN > nB )
+        {
+            excess[ nowVals[k] ] = nN - nB;
+        }
+        k += nN;
+    }
+    for( std::size_t a = 0; a < now.size(); )
+    {
+        const std::uint64_t anchor = now[a].at.key.anchor;
+        std::size_t         e      = a;
+        while( e < now.size() && now[e].at.key.anchor == anchor )
+        {
+            ++e;
+        }
+        const SuperLinearSiteAt* best   = nullptr;
+        std::uint32_t            nNew   = 0;
+        std::vector<std::uint64_t> vals;
+        for( std::size_t k = a; k < e; )
+        {
+            const DefectSiteKey key = now[k].at.key;
+            std::size_t         r   = k;
+            while( r < e && now[r].at.key == key )
+            {
+                vals.push_back( key.site );
+                ++r;
+            }
+            const std::uint32_t headA = static_cast<std::uint32_t>( r - k );
+            const std::uint32_t baseA = countIn( base.superLinearSites, key );
+            const auto          ex    = excess.find( key.site );
+            if( headA > baseA && ex != excess.end() && ex->second > 0 )
+            {
+                ex->second -= std::min( ex->second, headA - baseA );
+                ++nNew;
+                for( std::size_t i = k; i < r; ++i )
+                {
+                    const SuperLinearSiteAt& c = now[i];
+                    if( best == nullptr || std::tie( c.rank, best->tier, best->at.line ) > std::tie( best->rank, c.tier, c.at.line ) )
+                    {
+                        best = &c;   // the highest order, then the stronger tier (T1 before T2), then the earliest line
+                    }
+                }
+            }
+            k = r;
+        }
+        a = e;
+        if( best == nullptr )
+        {
+            continue;
+        }
+        std::uint32_t was = 0;
+        const auto    lo  = std::lower_bound( base.superLinearSites.begin(), base.superLinearSites.end(), DefectSiteKey{ anchor, 0 } );
+        for( auto it = lo; it != base.superLinearSites.end() && it->anchor == anchor; ++it )
+        {
+            ++was;
+        }
+        std::string why = best->at.why;
+        for( std::size_t t = 0; t < best->rank; ++t )   // D16 case 2: the same shape at a lower order in the baseline anchor
+        {
+            const std::uint64_t lower = superLinearSiteValue( std::string( order::kOrderTokens[t] ) + ' ' + best->shape );
+            if( std::binary_search( base.superLinearSites.begin(), base.superLinearSites.end(), DefectSiteKey{ anchor, lower } ) )
+            {
+                why.append( " (was " ).append( order::kOrderTokens[t] ).append( ")" );
+                break;
+            }
+        }
+        if( nNew > 1 )
+        {
+            why.append( "; +" ).append( std::to_string( nNew - 1 ) ).append( " more new site" ).append( nNew > 2 ? "s" : "" ).append( " here" );
+        }
+        const NodeId      owner = best->at.owner;
+        const std::string rel( relForHash( ing.files[ best->at.fileId ], root ) );
+        const std::string sym = ( owner < g.canonId.size() && !g.canonId[owner].empty() ) ? g.canonId[owner] : rel;
+        regs.push_back( { "super-linear", sym, was, static_cast<std::uint32_t>( vals.size() ), superLinearRowKey( anchor, vals ), /*isMinor=*/true, {},
+                          !existedAtBaseline( anchor ) } );
+        regs.back().path = rel;
+        regs.back().line = best->at.line;
+        regs.back().call = std::string( best->at.call );
+        regs.back().why  = std::move( why );
     }
 }
 
@@ -13135,6 +13484,10 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     if( kindSelected( scope.kinds, "defect-shape" ) )
     {
         appendDefectShapeRows( regs, ing, g, base, root, existedAtBaseline, stampLoc, scope.macroOverride, extras != nullptr ? &extras->shellCut : nullptr );   // the twelfth kind (see its doc)
+    }
+    if( kindSelected( scope.kinds, "super-linear" ) )
+    {
+        appendSuperLinearRows( regs, ing, g, base, root, existedAtBaseline );   // the fourteenth kind (see its doc)
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {
