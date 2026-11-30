@@ -2845,6 +2845,8 @@ inline GraphFormScan scanCallersForm( const GraphSubjectWords& w )   // callers 
 // and B` asks for their common callers; `A reach(es) B` is a path whose FROM span runs back from `reach` to the previous clause
 // word or sentence stop ("How does `ApplicationRef.tick()` reach `refreshView`"). Every slot still needs a code-like candidate, so a
 // sentence that only uses the words ("which tests reach the cache", "a chain from start to finish") reads nothing.
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 inline std::optional<GraphSubject> parseGraphSubject( std::string_view task )
 {
     using namespace detail;
@@ -2928,6 +2930,8 @@ inline std::vector<std::string> parseGraphSubjectPathFrom( std::string_view task
     return {};
 }
 
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 inline RouteChoice chooseForRanker( const IngestResult& ing, std::string_view query )
 {
     const std::vector<std::string_view> words = splitRouteWords( query );
