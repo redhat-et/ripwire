@@ -436,6 +436,14 @@ enum class SectionComments
     return sec && ( sec->elementsOnly || comments == SectionComments::AsLines );
 }
 
+// READ-NARROW-A: `line`, the line `row` is served as, is a pointer line that spells its range (pointerLine's `P L-E SYMS`); a row
+// served verbatim defines itself.
+[[nodiscard]] inline bool rangedPointerLine( const Row& row, std::string_view line ) noexcept
+{
+    const bool rangedTag = row.tag && row.tag->name == "t" && row.tag->attrs.size() > 3 && row.tag->attrs[ 2 ].name == "l";
+    return rangedTag && !line.starts_with( '<' );
+}
+
 // One top-level <sigs>/<tail> block re-emitted into `out` (verbatim when neither form applies to it).
 inline void encodeSection( std::string_view doc, const answerfirst::Block& b, std::string& out, Applied& applied,
                            SectionComments comments = SectionComments::Keep )
@@ -444,12 +452,12 @@ inline void encodeSection( std::string_view doc, const answerfirst::Block& b, st
     const bool rankSeq = sec && b.name == "sigs" && sec->open.find( " rseq=\"" ) == std::string_view::npos && elideSequentialRanks( sec->rows );
     const bool linable = linableSection( sec, comments );
     std::string body;
-    bool        rangedLine = false;   // READ-NARROW-A: a <t> line spells its range (`P L-E SYMS`); a verbatim row defines itself
+    bool        rangedLine = false;   // READ-NARROW-A: a pointer line spells its range (kRangedPointerClause defines it)
     for( std::size_t i = 0; linable && i < sec->rows.size(); ++i )
     {
         const Row&        row  = sec->rows[ i ];
         const std::string line = lineOf( row );
-        rangedLine = rangedLine || ( row.tag && row.tag->name == "t" && row.tag->attrs.size() > 3 && row.tag->attrs[ 2 ].name == "l" && !line.starts_with( '<' ) );
+        rangedLine = rangedLine || rangedPointerLine( row, line );
         body.append( i > 0 ? "\n" : "" ).append( line );
     }
     // a verbatim row holding a newline would split into two lines, and "]]>" would end the CDATA: such a section keeps its elements
