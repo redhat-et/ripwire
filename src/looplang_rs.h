@@ -9,7 +9,7 @@ namespace rw::loopfacts::rs
 {
 
 inline constexpr LoopLang kRust{
-    .lang = Lang::Rust, .status = Status::Off, .lex = LexMode::Brace,
+    .lang = Lang::Rust, .alsoLang = Lang::Rust, .status = Status::Off, .lex = LexMode::Brace,
     .lexFacts = { .lineComment = "//", .nestedBlockComments = true, .rawStrings = true, .lifetimes = true }, .blocks = Blocks::Brace,
     .lambda = LambdaForm::Pipe, .paths = { .selfWord = "self" }, .decl = DeclForm::NameColonType, .revision = 0,
 };

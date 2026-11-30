@@ -9,7 +9,7 @@ namespace rw::loopfacts::py
 {
 
 inline constexpr LoopLang kPython{
-    .lang = Lang::Python, .status = Status::Off, .lex = LexMode::Python, .lexFacts = { .lineComment = "#" }, .blocks = Blocks::Indent,
+    .lang = Lang::Python, .alsoLang = Lang::Python, .status = Status::Off, .lex = LexMode::Python, .lexFacts = { .lineComment = "#" }, .blocks = Blocks::Indent,
     .lambda = LambdaForm::PyLambda, .comp = CompForm::Bracketed, .paths = { .selfWord = "self" }, .decl = DeclForm::AssignOnly, .revision = 0,
 };
 
