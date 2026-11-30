@@ -330,6 +330,7 @@ FAILFAST = {
     "nextaposcheck.sh":         ( "python3 heredoc's rc captured into `rc` and re-exited as 0/1; FORCED on the main binary (19 FAIL lines), rc 1 read, not inferred", 1 ),
     "mcptwinclaimscheck.sh":    ( "python3 heredoc's rc captured into `rc` and re-exited; FORCED on the pre-fix binary (6 checks fail), rc read, not inferred", 1 ),
     "mcpmanifestcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit); FORCED by appending a bogus routing-sentence pin, rc read, not inferred", 1 ),
+    "classbudgetcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's. rc READ, not inferred: run against the parent build f3c42a41f (no class budget: 31 arms red) and the lane's pre-step-3a build c12e8fe50 ((L) + (S) red), rc 1 both times (2026-11-30)", 1 ),
     "pagebudgetcheck.sh":        ( "verdict is a TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's. rc READ, not inferred: run against two intermediate lane binaries (SIZE-PAGE final5: 5 arms red; final6: (P) red), rc 1 both times", 1 ),
     "mcplisttrimcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit); FORCED on the pre-trim base binary 82ed4c8bf (ceiling arm (2) fails), rc 1 read, not inferred", 1 ),
     # lane/quadratic-hoists: four counter gates, each a TRAILING python3 heredoc (sys.exit( fail )) whose rc the

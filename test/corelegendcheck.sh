@@ -48,6 +48,7 @@
 set -u
 export RIPWIRE_NO_ROWLINES=1   # (C5)/(C9) read rows as elements; (C1)/(C3)/(C6) also read the line form (env -u below)
 unset RIPWIRE_NO_CORE_LEGEND
+export RIPWIRE_CLASS_BUDGET=0   # CLASS-BUDGET off: this gate pins the core legend page 1 (test/classbudgetcheck.sh pins its pointer step)
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"

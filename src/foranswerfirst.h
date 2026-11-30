@@ -779,6 +779,37 @@ inline bool tailSameDirInPlace( std::string& doc )
     return true;
 }
 
+// CLASS-BUDGET step 3a (forpages.h classPlan, PageAsk::leadForCut): a who-calls lookup whose page 1 must still cut rows under its
+// class cap leads with its small subject callers block (the shape above, with the graph_verb note right before it), so the cut takes
+// rows from the end of the answer and not the answer itself. MEASURED (dev-130 ld-cockroach-08, "callers of kvserver
+// NewReplicaEvalContext"): at the 7,000 B lookup cap, <sigs> (5,141 B) filled page 1 and the 1,252 B block, with R1-R4, went to page
+// 2. Order only, every byte kept. `within`: the block must end by this byte (today's page 1), so the rows it passes stay on page 1-2.
+inline bool leadSmallSubjectCallers( std::string& doc, std::size_t within )
+{
+    const std::string_view        view = doc;
+    const std::optional<RootBody> rb   = rootBody( view );
+    if( !rb ) { return false; }
+    const std::vector<Block> blocks = topLevelBlocks( view, rb->openEnd + 1, rb->closeAt );
+    const auto first = std::ranges::find_if( blocks, []( const Block& b ) { return !b.comment; } );
+    if( first == blocks.end() ) { return false; }
+    for( auto it = first + 1; it != blocks.end(); ++it )
+    {
+        if( it->comment || it->end > within || !smallSubjectCallers( view.substr( it->begin, it->end - it->begin ), it->name ) ) { continue; }
+        const auto        note = it - 1;
+        const std::size_t from = note->comment && note > first && view.substr( note->begin ).starts_with( "<!-- ripwire for graph_verb" ) ? note->begin : it->begin;
+        std::string out;
+        out.reserve( doc.size() );
+        out.append( view.substr( 0, first->begin ) );
+        out.append( view.substr( from, it->end - from ) );
+        out.append( view.substr( first->begin, from - first->begin ) );
+        out.append( view.substr( it->end ) );
+        if( out.size() != doc.size() ) { return false; }
+        doc.swap( out );
+        return true;
+    }
+    return false;
+}
+
 // The order knobs a caller hands answerFirst (each read from argv or the A/B environment by the caller, never here).
 struct AnswerFirstAsk
 {
