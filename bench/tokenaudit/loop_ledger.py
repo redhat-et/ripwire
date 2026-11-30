@@ -470,10 +470,15 @@ def answer_query(cmd):
 
 
 def load_gold(path):
-    """{query: (basename, lo, hi)} from a JSONL known-item set: {"query":..., "gold":"path:L-E"}.
+    """{query: (path, lo, hi)} from a JSONL known-item set: {"query":..., "gold":"path:L-E"}.
+
+    `path` of None is "no gold set given" and yields an empty map, so the caller needs no branch and
+    column A stays ABSENT rather than becoming a measurement over an empty set.
 
     A malformed line is skipped and counted, never fatal -- the same posture load() takes."""
     gold, bad = {}, 0
+    if not path:
+        return gold, bad
     with open(path, errors="replace") as f:
         for line in f:
             line = line.strip()
@@ -631,12 +636,14 @@ def answer_record(a, used_keys, gold):
     }
 
 
-def session_answers(raw, receipts, gold):
+def session_answers(raw, receipts, gold, wanted=True):
     """One record per ripwire answer in a session, with delivered-vs-used resolved.
 
     TWO passes, because the unit is session-wide. A row is DELIVERED once -- in the answer that first
     delivered it -- and is USED if ANY window in the session cited it, so a repeat delivery
     contributes citation evidence rather than a second delivered unit."""
+    if not wanted:
+        return []
     rip_at = [i for i, r in enumerate(raw) if _is_ripwire_call(r[0], r[1])]
     rip_set = set(rip_at)
     seen, pend = {}, []
@@ -706,12 +713,14 @@ def print_delivery(dsec):
            "n/a" if grate is None else "%.1f%%" % (100.0 * grate)))
 
 
-def attach_delivery(report, answers, malformed_lines, nonterminal):
+def attach_delivery(report, answers, malformed_lines, nonterminal, wanted=True):
     """Build and print the delivery section, and return (stdout_report, file_report).
 
     The two reports differ in one field on purpose: the row INVENTORY names files, so it goes to the
     --json artifact a gate or a local analysis reads and never to stdout, which stays aggregates-only
     like the rest of this script."""
+    if not wanted:
+        return report, report
     dsec = delivery_section(answers)
     dsec["malformed_lines"] = malformed_lines
     # the OLD verdict, carried beside the new columns so the two instruments are read together
@@ -752,9 +761,7 @@ def main():
     sessions = {}
     answers = []            # one record per ripwire answer, for the delivery section
     malformed_total = 0
-    gold, gold_bad = ({}, 0)
-    if args.gold:
-        gold, gold_bad = load_gold(args.gold)
+    gold, gold_bad = load_gold(args.gold)
 
     for path in files:
         # calls: ordered [(family, tool_use_id)]; results: tool_use_id -> tokens
@@ -800,7 +807,7 @@ def main():
                         for b in content:
                             if isinstance(b, dict) and b.get("type") == "tool_result":
                                 ids.append(b.get("tool_use_id"))
-                    if ids and args.delivery:
+                    if ids:
                         info = receipt_info(e)
                         for i in ids:
                             receipts[i] = info
@@ -828,8 +835,7 @@ def main():
                 nonterminal += 1
 
         # ── the delivery pass: one record per ripwire ANSWER (see DELIVERED-VS-USED above) ──────
-        if args.delivery:
-            answers.extend(session_answers(raw, receipts, gold))
+        answers.extend(session_answers(raw, receipts, gold, args.delivery))
 
         malformed_total += malformed
 
@@ -891,9 +897,7 @@ def main():
             report["tool_result_share_of_billed_tokens"] = round(
                 (tot["ripwire"] + tot["native"] + tot["other"]) / billed, 4)
 
-    file_report = report
-    if args.delivery:
-        report, file_report = attach_delivery(report, answers, malformed_total, nonterm)
+    report, file_report = attach_delivery(report, answers, malformed_total, nonterm, args.delivery)
     json.dump(report, sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")
     if args.json:
