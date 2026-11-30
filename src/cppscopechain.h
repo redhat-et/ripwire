@@ -626,8 +626,8 @@ struct EditCheckRawParams
 // (names, digits, blanks, `::`, ',', '*', '&', balanced '(' ')' and nested '<' '>'), and the byte after that '>' must continue a
 // template-id (`{`, `(`, `::`, ',', ')', '>' or the end), not start a declarator name. `x < y, int z = 1` meets the '=' first,
 // `bool b = x < y )` the unbalanced ')', and `bool b = 3 < 4, IP<( 5 > 2 ), 1> q` closes before the name `q`: each stays a
-// comparison, so its comma still splits (CodeRabbit #856). A list holding any other byte (`IP<-1>`, `A<N + 1>`) is no
-// template here either: the old split then reads it, and a list it cannot match is arity_unknown=, disclosed.
+// comparison, so its comma still splits (CodeRabbit #856). Angles holding any other byte (`IP<-1, 2>{}`) are no template here
+// either: their comma splits as before, and the list that then disagrees with ingest's count is arity_unknown=, disclosed.
 inline std::size_t editCheckDefaultTemplateClose( std::string_view text, std::size_t lt ) noexcept
 {
     std::size_t before = lt;
