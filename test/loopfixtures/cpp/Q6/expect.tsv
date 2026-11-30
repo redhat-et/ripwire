@@ -1,0 +1,2 @@
+order	class	note
+?	conditional-reach	the M5 FP shape 6 (renderWholeFiles): reached only behind a budget guard; stage 2 reads the reach (reported, not scored)

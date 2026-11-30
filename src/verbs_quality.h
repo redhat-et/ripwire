@@ -1456,7 +1456,7 @@ std::optional<int> refuseForeignAckSelection( const rw::Config& cfg, const rw::q
 // this prose either: several gates grep the header counters (regressions=, gating=, stale=) and a
 // quoted example here would be matched ahead of the real one.
 
-// Always. The verb, the fourteen kinds, the three axes, the exit predicate, and the two counters that are
+// Always. The verb, the fifteen kinds, the three axes, the exit predicate, and the two counters that are
 // printed even at zero. Every row in the document — finding rows and stale-ack rows alike — carries
 // kind=, so it is defined here rather than in either conditional row dictionary.
 // P8 (L7): the bar= literals in emitRow mirror quality.h's constants — pinned here so a moved bar cannot drift the row
@@ -1476,11 +1476,11 @@ inline const char* qdBarAttrOf( std::string_view kind ) noexcept
 inline constexpr const char* kQdLegendCore =
     "<!-- ripwire quality-delta: only what a change made WORSE against the floor baseline= names below. "
     "Descriptive: weigh and fix the real ones, do not game the number (a wrong abstraction beats a low "
-    "score). FOURTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
+    "score). FIFTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
     "(LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), "
     "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), "
     "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), "
-    "coupling. "
+    "coupling, super-linear (work a loop repeats over a growing container; report-only). "
     "THREE independent axes, in this "
     "order: (1) acked findings are suppressed entirely (acked= counts them); (2) ORIGIN — a finding on a "
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
@@ -1795,6 +1795,21 @@ inline constexpr const char* kQdZeroEvidenceLegend =
     "reached only through a helper's parameterized path ($TMP/$1.out), a verdict echoed by a helper (say $(hasnt ...)), and a "
     "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. One line, "
     "one row: when the arm also chains `&& ok ... || no ...`, this row stands for the line and no borrowed-verdict row is added. ";
+
+// Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
+// the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
+inline constexpr const char* kQdSuperLinearLegend =
+    "super-linear (report-only, never gates): work inside a loop that grows faster than linearly in a container the code "
+    "can grow - a scan (find, count, erase, contains, an insert at the front, a copy or a substring of the whole) or an inner "
+    "loop, repeated on each trip of an enclosing loop over the same or a growing container. The order is N^k: k is the "
+    "operation's own cost plus each enclosing loop whose trip does not hand it a fresh piece; one sort (N log N) is never a "
+    "row. why= is the order token (N^2, N^2 log N, N^3, N^3 log N, N^4+), the containers outer to inner (\"grows in the "
+    "loop\" when the loop appends to it), then what repeats; call= the repeated operation (loop: an inner loop, or the "
+    "callback algorithm it names). A row names a shape, not a measured cost: a container that stays small keeps it cheap. "
+    "Fix: hoist the invariant work out of the loop, index the container once before it (a hash set or map), or walk the "
+    "smaller side; or ack the row with why the input stays small. Stage 1 reads one function's own loops in C and C++: a "
+    "loop in a caller, a callee's own cost, and a site whose every container is a parameter (its size is the caller's) "
+    "are not rows. ";
 
 // Emitted only when a defect-shape silent-cap row is in the document (beside kQdDefectShapeLegend): the stop shapes, what
 // counts as a trace, and the floors. The measured precision is stated: 12 of 17 rows on this project's own tree are real
@@ -2147,7 +2162,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
-    { []( const rw::quality::Regression& r ) { return !r.call.empty(); },                               kQdUncheckedStatusLegend },
+    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != "super-linear"; },  kQdUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnhandledArm ); }, kQdUnhandledArmLegend },
     { []( const rw::quality::Regression& r )
@@ -2160,6 +2175,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, kQdSilentCapLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "coupling"; },                          kQdCouplingLegend },
 };
@@ -3721,6 +3737,7 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     {
         return std::nullopt;
     }
+    quality::setQualityOff( cfg.qualityOff );   // the super-linear kill switch, read by the site pass on both sides
     // D1 fix (HIGH): resolve BOTH sidecars against the analyzed ROOT, not the process CWD —
     // see quality::rootQualifiedSidecar's comment for why a bare relative filename is unsafe here
     // (a foreign cwd's sidecar could be silently rewritten, or even deleted by the stale-baseline

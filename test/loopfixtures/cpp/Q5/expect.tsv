@@ -1,0 +1,2 @@
+order	class	note
+?	literal-bounded	the M5 FP shape 5 (packLego): every caller passes a literal; stage 2 reads the callers (reported, not scored)

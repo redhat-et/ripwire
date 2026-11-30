@@ -1,0 +1,15 @@
+The ten synthetic arms every language table must carry (test/loopfixtures/<lang>/<id>/, one function per directory, the
+site's line marked with a SITE comment, expect.tsv = one line `order<TAB>class<TAB>note`; order is an order token, `-` for
+no row, `?` for a site stage 2 decides, reported and not scored). test/loopcheck.sh walks every language directory except
+this one, and fails a language with zero positives or zero look-alikes.
+
+ 1. growing membership   a search of a list the loop appends to (find / contains / includes / `in`)        N^2
+ 2. prefix scan          a count or search from the start of a text up to the item's offset                N^2
+ 3. loops as operations  an inner loop over a whole container (a member, a local) per outer item          N^2
+ 4. sort in a loop       the whole work list sorted on every trip of the loop that drains it              N^2 log N
+ 5. three deep           a membership search inside two loops over the same container                     N^3
+ 6. item                 the search is over the loop's own item (a different piece each trip)             -
+ 7. constant driver      the loop walks a named constant table or a literal list                          -
+ 8. capped               the loop stops at a named constant (i < kMax, a break at a limit, a cut prefix)  -
+ 9. exit-coupled         the operation is in a return, or followed by break / return                      -
+10. hash or tree lookup  a hash lookup per item (O(1)) or a tree lookup (log N; N log N is never a row)   -

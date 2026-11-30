@@ -1,0 +1,2 @@
+order	class	note
+-	hash-lookup	synthetic: a hash set membership per item is linear

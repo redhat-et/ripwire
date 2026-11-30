@@ -1,0 +1,2 @@
+order	class	note
+-	constant-bound	src/quality.h:2906 rename chain bounded by kRenameMaxChain
