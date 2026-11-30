@@ -4,6 +4,7 @@
 // POD Config; flags are additive; first non-flag positional is the root path.
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <charconv>
 #include <system_error>
@@ -29,6 +30,8 @@
 #include "forbodiesform.h" // rw::bodyptr::kBodiesInline / kBodiesPointer — --bodies='s closed set (NB1)
 #include "infra/os.h"   // rw::os::normalize_path_arg — path-valued arguments take the program's path spelling at intake
 #include "rootguard.h"  // rw::noProjectRootReason — #350 layer 1: a run with no root, from a home/system directory
+#include "gitrootfacts.h" // rw::gitDiscoveryView — a rootless run inside a git work tree maps "." (resolveMissingRoot)
+#include "infra/shquote.h" // rw::shSingleQuote — the corrected command a rootless refusal prints
 
 namespace rw
 {
@@ -3466,6 +3469,99 @@ inline void usage() noexcept
     rw::emitRaw( stderr, "ripwire: no <dir> given — the repository to map is the one required argument.\n  ripwire .                     the ranked map of the current directory\n  ripwire . --for=\"TASK\"        the task lens: what to read first\n  ripwire --help                every flag, one line each\n  ripwire --help=--for          one flag in full  (also --help=<section>, --help=all)\n" );
 }
 
+// One argv element as the user would retype it: bare when it holds only shell-inert characters, else the value of a
+// `--flag=VALUE` (or the whole element) single-quoted, so the corrected command below pastes as-is.
+inline std::string retypedArg( std::string_view arg )
+{
+    const auto inert = []( char ch ) { return std::isalnum( static_cast<unsigned char>( ch ) ) || std::strchr( "-_./=:,@%+", ch ) != nullptr; };
+    if( std::ranges::all_of( arg, inert ) )
+    {
+        return std::string( arg );
+    }
+    const std::size_t eq = arg.starts_with( "--" ) ? arg.find( '=' ) : std::string_view::npos;
+    const std::size_t at = eq == std::string_view::npos ? 0 : eq + 1;
+    return std::string( arg.substr( 0, at ) ) + shSingleQuote( std::string( arg.substr( at ) ) );
+}
+
+// The top of the git work tree `canonCwd` sits in — the directory holding its nearest `.git` — or "" when there is none,
+// or when the cwd is inside a `.git` directory itself (the repository's own files are not a project to map).
+inline std::string gitWorkTreeTopOf( const std::string& canonCwd )
+{
+    if( canonCwd.empty() || canonCwd.ends_with( "/.git" ) || canonCwd.find( "/.git/" ) != std::string::npos )
+    {
+        return {};
+    }
+    for( const GitDiscoveryMark& mark : gitDiscoveryView( canonCwd ).marks )   // nearest level first
+    {
+        if( mark.isHead )
+        {
+            continue;
+        }
+        std::string top = canonCwd;
+        for( std::uint16_t up = 0; up < mark.level; ++up )
+        {
+            const std::size_t slash = top.rfind( '/' );
+            top.resize( slash == 0 || slash == std::string::npos ? 1 : slash );
+        }
+        return top;
+    }
+    return {};
+}
+
+// CLI-ERRORS (L4 trace audit, 2026-11-29): a run that names flags but no <dir>. MEASURED: 3 of 60 agent sessions sent
+// `ripwire --callers=SYM` from the repository root and lost a turn to the refusal, then re-ran it with `.` (or a
+// subdirectory). The outcomes, in this order:
+//   • a home/system cwd (#350): noProjectRootReason, as before;
+//   • bare `ripwire`, or an EMPTY positional (`ripwire "" --x`): the usage block, as before;
+//   • --listen: refused by validateConfig's own --listen line (it pins the served workspace, so its root is typed out);
+//   • the cwd is inside a git work tree whose top is not a home/system directory either (a dotfiles repository at $HOME
+//     does not make ~/Downloads a project): the run maps "." — the answer `ripwire . <flags>` gives. Returns true, and
+//     parseArgs says so in one stderr line once validateConfig has accepted the run;
+//   • otherwise: ONE line naming the corrected command, `ripwire . <the same flags>`.
+// Only runs the parser would otherwise REFUSE reach this, so no invocation that succeeded before changes
+// (test/clierrorreplaycheck.sh arms A-C and F).
+inline bool resolveMissingRoot( Config& c, int argc, char** argv )
+{
+    if( !c.rootPath.empty() || c.mcp || c.lsp || c.scanSkills || !c.scanSkillFile.empty() )   // scan / --mcp / --lsp may run without a path
+    {
+        return false;
+    }
+    c.ok = false;
+    // #350 layer 1: run from a home or system directory, the missing root is the one thing to say — the usage
+    // text would invite `ripwire .`, which from there is exactly the crawl nobody meant (rootguard.h).
+    const std::string cwd    = rootGuardCwd();
+    const std::string noRoot = noProjectRootReason( cwd );
+    if( !noRoot.empty() )
+    {
+        rw::emitTo( stderr, "ripwire: {}\n", noRoot );
+        return false;
+    }
+    if( argc < 2 || !c.roots.empty() )
+    {
+        usage();
+        return false;
+    }
+    if( !c.listen.empty() )
+    {
+        return false;
+    }
+    if( const std::string top = gitWorkTreeTopOf( cwd ); !top.empty() && noProjectRootReason( top ).empty() )
+    {
+        c.ok       = true;
+        c.rootPath = ".";
+        c.roots.push_back( c.rootPath );
+        return true;
+    }
+    std::string corrected = "ripwire .";
+    for( int i = 1; i < argc; ++i )
+    {
+        corrected += ' ';
+        corrected += retypedArg( argv[i] );
+    }
+    rw::emitTo( stderr, "ripwire: no <dir> given — the directory to map comes first: {}\n", corrected );
+    return false;
+}
+
 // ── the flag tables — the 91 arms that are exactly "set one member" ─────────────────────────────────
 // House style is declarative tables over scattered switch/if (CLAUDE.md), and this is that rule applied
 // to the two shapes that make up most of the argv surface: `--x` sets one bool, `--x=V` sets one view.
@@ -3732,7 +3828,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--callers=",     &Config::callers         , EmptyValue::Refuse, "a symbol name",                          "--callers=parseArgs" },
     { "--callees=",     &Config::callees         , EmptyValue::Refuse, "a symbol name",                          "--callees=parseArgs" },
     { "--uses=",        &Config::usesSym         , EmptyValue::Refuse, "a symbol name",                          "--uses=parseArgs" },
-    { "--graph-query=", &Config::graphQuery      , EmptyValue::Refuse, "a graph-query expression",               "--graph-query='callers(parseArgs)'" },
+    { "--graph-query=", &Config::graphQuery      , EmptyValue::Refuse, "a graph-query expression",               "--graph-query='callers(name(\"parseArgs\"))'" },
 
     // skills, batch, cross-branch
     { "--scan-skill=",  &Config::scanSkillFile   , EmptyValue::Refuse, "a skill file path (any file, not just .md)", "--scan-skill=skills/ripwire-orient/SKILL.md" },
@@ -5830,21 +5926,7 @@ inline void validateAgent( Config& c ) noexcept
 
 inline void validateConfig( Config& c ) noexcept
 {
-    if( c.rootPath.empty() && !c.mcp && !c.lsp && !c.scanSkills && c.scanSkillFile.empty() )   // scan / --mcp / --lsp may run without a path
-    {
-        // #350 layer 1: run from a home or system directory, the missing root is the one thing to say — the usage
-        // text would invite `ripwire .`, which from there is exactly the crawl nobody meant (rootguard.h).
-        const std::string noRoot = noProjectRootReason( rootGuardCwd() );
-        if( noRoot.empty() )
-        {
-            usage();
-        }
-        else
-        {
-            rw::emitTo( stderr, "ripwire: {}\n", noRoot );
-        }
-        c.ok = false;
-    }
+    // a missing root was settled (defaulted or refused) by resolveMissingRoot, which parseArgs runs just before this
 
     // The remote HTTP transport pins ONE workspace fixed at startup, so --listen
     // needs a root on the command line (stdio --mcp does not — its clients name a path per request).
@@ -6592,7 +6674,12 @@ inline Config parseArgs( int argc, char** argv ) noexcept
         c.stable = true;
     }
 
+    const bool impliedRoot = resolveMissingRoot( c, argc, argv );   // CLI-ERRORS: no <dir> → "." inside a git work tree, else the corrected command
     validateConfig( c );
+    if( impliedRoot && c.ok )
+    {
+        rw::emitRaw( stderr, "ripwire: no <dir> given — mapping . (the current directory, inside a git work tree)\n" );
+    }
     return c;
 }
 

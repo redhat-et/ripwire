@@ -398,6 +398,7 @@ for _g in \
     churnjsonstampcheck \
     claudeconfigdircheck \
     clicheck \
+    clierrorreplaycheck \
     clojurecheck \
     clonebandcheck \
     clonecachecheck \
