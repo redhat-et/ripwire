@@ -95,44 +95,29 @@ struct UsesTextFacts
     [[nodiscard]] bool armed() const noexcept { return total > 0; }
 };
 
-// The whole-word literal scan of `term` over every indexed file, kept to its comment and string spans, minus the
-// lines `claimed` already names. `claimed` is the answer's WHOLE use-site set, never one page of it: a tier whose
-// membership depended on the page window would make each page a view onto a differently filtered document.
-inline UsesTextFacts collectUsesTextMentions( const IngestResult& ing, std::string_view sym, std::span<const UsesTextClaimed> claimed )
+// The hit files in the collection's own (tier-then-path) order — one file's hits are contiguous — and the bounded
+// PREFIX of them the span pass will read, as disk paths. The budgets are the span pass's own FIXED constants, spent
+// exactly as grepApplySpanTiers spends them: a budget derived from the row cap would make WHICH mentions are
+// classified depend on how many are printed, and each page a view onto a differently classified document.
+struct UsesTextTierPlan
 {
-    UsesTextFacts facts;
-    const std::string_view term = notFoundTextTerm( sym );
-    if( term.empty() || ing.files.empty() )
+    std::vector<std::uint32_t> hitFileIds;   // every hit file, in collection order
+    std::vector<std::string>   tierPaths;    // the prefix of them under both budgets, same order
+};
+inline UsesTextTierPlan usesTextTierPlan( const IngestResult& ing, std::span<const GrepRawHit> raw )
+{
+    UsesTextTierPlan plan;
+    for( const GrepRawHit& r : raw )
     {
-        return facts;   // a qualified spelling, a path or an @FILE:LINE seed seeks no text
-    }
-    facts.term                        = std::string( term );
-    const std::string           pat   = facts.term;
-    const char                  word  = 1;
-    const std::vector<GrepCollection> got = grepCollectEach( ing, std::span<const std::string>( &pat, 1 ), /*regex=*/false, /*noPrefilter=*/false,
-                                                             kGrepScanStackBytes, std::span<const char>( &word, 1 ) );
-    const GrepCollection&       found = got[ 0 ];
-    if( found.raw.empty() )
-    {
-        return facts;
-    }
-
-    // ── the hit files, in the collection's own (tier-then-path) order — one file's hits are contiguous ──
-    // The budgets are the span pass's own FIXED constants, exactly as grepApplySpanTiers spends them: a budget
-    // derived from the row cap would make WHICH mentions are classified depend on how many are printed.
-    std::vector<std::uint32_t> hitFileIds;
-    std::vector<std::string>   tierPaths;
-    for( const GrepRawHit& r : found.raw )
-    {
-        if( hitFileIds.empty() || hitFileIds.back() != r.fileId )
+        if( plan.hitFileIds.empty() || plan.hitFileIds.back() != r.fileId )
         {
-            hitFileIds.push_back( r.fileId );
+            plan.hitFileIds.push_back( r.fileId );
         }
     }
     std::uint64_t plannedBytes = 0;
-    for( const std::uint32_t fileId : hitFileIds )
+    for( const std::uint32_t fileId : plan.hitFileIds )
     {
-        if( tierPaths.size() >= kGrepTierFileBudget )
+        if( plan.tierPaths.size() >= kGrepTierFileBudget )
         {
             break;
         }
@@ -144,27 +129,58 @@ inline UsesTextFacts collectUsesTextMentions( const IngestResult& ing, std::stri
             break;
         }
         plannedBytes += bytes;
-        tierPaths.push_back( diskPath( ing, fileId ) );
+        plan.tierPaths.push_back( diskPath( ing, fileId ) );
     }
-    const SpanTierBatch batch = spanTiersOfFiles( std::span<const std::string>( tierPaths ) );
+    return plan;
+}
+
+// The claimed (file, line) pairs as one sorted key each, so "is this line already a use" is a binary search rather
+// than a scan of every site per mention — a 1,279-site symbol in a prose-heavy corpus is exactly where an inner loop
+// over the sites would show up as a super-linear walk.
+inline std::vector<std::uint64_t> usesTextClaimedKeys( std::span<const UsesTextClaimed> claimed )
+{
+    std::vector<std::uint64_t> keys;
+    keys.reserve( claimed.size() );
+    for( const UsesTextClaimed& c : claimed )
+    {
+        keys.push_back( ( std::uint64_t( c.fileId ) << 32 ) | std::uint64_t( c.line ) );
+    }
+    std::sort( keys.begin(), keys.end() );
+    return keys;
+}
+
+// The whole-word literal scan of `term` over every indexed file, kept to its comment and string spans, minus the
+// lines `claimed` already names. `claimed` is the answer's WHOLE use-site set, never one page of it: a tier whose
+// membership depended on the page window would make each page a view onto a differently filtered document.
+inline UsesTextFacts collectUsesTextMentions( const IngestResult& ing, std::string_view sym, std::span<const UsesTextClaimed> claimed )
+{
+    UsesTextFacts facts;
+    const std::string_view term = notFoundTextTerm( sym );
+    if( term.empty() || ing.files.empty() )
+    {
+        return facts;   // a qualified spelling, a path or an @FILE:LINE seed seeks no text
+    }
+    facts.term                              = std::string( term );
+    const std::string                 pat   = facts.term;
+    const char                        word  = 1;
+    const std::vector<GrepCollection> got   = grepCollectEach( ing, std::span<const std::string>( &pat, 1 ), /*regex=*/false, /*noPrefilter=*/false,
+                                                               kGrepScanStackBytes, std::span<const char>( &word, 1 ) );
+    const GrepCollection&             found = got[ 0 ];
+    if( found.raw.empty() )
+    {
+        return facts;
+    }
+
+    const UsesTextTierPlan plan  = usesTextTierPlan( ing, found.raw );
+    const SpanTierBatch    batch = spanTiersOfFiles( std::span<const std::string>( plan.tierPaths ) );
 
     // fileId -> index into the parsed batch; UINT32_MAX means past a budget, i.e. UNCLASSIFIED
     std::vector<std::uint32_t> batchIndexOf( ing.files.size(), UINT32_MAX );
-    for( std::size_t i = 0; i < tierPaths.size(); ++i )
+    for( std::size_t i = 0; i < plan.tierPaths.size(); ++i )
     {
-        batchIndexOf[ hitFileIds[ i ] ] = std::uint32_t( i );
+        batchIndexOf[ plan.hitFileIds[ i ] ] = std::uint32_t( i );
     }
-
-    // the claimed (file, line) pairs as one sorted key per site, so the "is this line already a use" test is a
-    // binary search rather than a scan of every site per mention (a 1,279-site symbol with a prose-heavy corpus
-    // is exactly where an inner loop over the sites would show up as a super-linear walk).
-    std::vector<std::uint64_t> claimedKeys;
-    claimedKeys.reserve( claimed.size() );
-    for( const UsesTextClaimed& c : claimed )
-    {
-        claimedKeys.push_back( ( std::uint64_t( c.fileId ) << 32 ) | std::uint64_t( c.line ) );
-    }
-    std::sort( claimedKeys.begin(), claimedKeys.end() );
+    const std::vector<std::uint64_t> claimedKeys = usesTextClaimedKeys( claimed );
 
     std::uint32_t lastFile = UINT32_MAX;
     std::uint32_t lastLine = 0;

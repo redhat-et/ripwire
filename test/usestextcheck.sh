@@ -20,6 +20,8 @@
 # <u> row, and never inside count=. The <unres>/defines= precedent: a pointer, not a reach claim.
 #
 # THE ARMS — every negative paired with a positive twin, so a check that can only pass is caught.
+#   (0) P    every capture answered at all — an absence grep passes on an empty file, so each capture the
+#            [N] arms read is asserted non-empty and <uses>-shaped first, in the same scope
 #   (1) P/N  the rows exist and carry the tier vocabulary; a code-tier hit is NOT among them
 #   (2) P/N  count= is untouched by the tier (a mention never becomes a use)
 #   (3) P/N  a line a <u> row already names is NOT repeated as a <tm> row
@@ -52,9 +54,22 @@ run(){ "$BIN" "$CORPUS" --no-cache "$@" 2>/dev/null; }
 # the payload with the XML comment (the legend) stripped, so a row assertion cannot match legend prose
 body(){ python3 -c 'import re,sys; sys.stdout.write( re.sub(r"<!--.*?-->","",open(sys.argv[1],encoding="utf-8").read(),flags=re.S) )' "$1"; }
 
-run --uses=renameTarget --legend=compact > "$TMP/rt.out"
-run --uses=quietOne     --legend=compact > "$TMP/quiet.out"
-run --uses=floodName    --legend=compact > "$TMP/flood.out"
+# EVERY NEGATIVE ARM BELOW READS ONE OF THESE CAPTURES, and an absence grep passes on the empty text a
+# crashed run leaves. So each capture is asserted non-empty and well-shaped HERE, in the same scope, before
+# any arm reads it: a run that died writes nothing, and these arms are what fails then (the defect-shape
+# scanner's vacuous-assert rule, and the reason a "must not print X" check is vacuous by default).
+cap(){
+    local out="$1"; shift
+    run "$@" > "$out"
+    if [ -s "$out" ] && grep -q '<uses ' "$out"; then
+        ok "(0) [P] $* answered ($( wc -c < "$out" | tr -d ' ' ) B, a <uses> element) — the arms reading it are not vacuous"
+    else
+        no "(0) [P] $* wrote no <uses> answer: every arm reading $( basename "$out" ) is vacuous"
+    fi
+}
+cap "$TMP/rt.out"    --uses=renameTarget --legend=compact
+cap "$TMP/quiet.out" --uses=quietOne     --legend=compact
+cap "$TMP/flood.out" --uses=floodName    --legend=compact
 body "$TMP/rt.out"    > "$TMP/rt.body"
 body "$TMP/quiet.out" > "$TMP/quiet.body"
 body "$TMP/flood.out" > "$TMP/flood.body"
@@ -123,6 +138,9 @@ grep -qE 'shown_tm|tm_capped|tm_next' "$TMP/rt.out" \
 
 # ── 6) the legend defines what the answer emits, exactly when it emits it ────────────────────────
 LEG_RT="$( python3 -c 'import re,sys; m=re.search(r"<!--.*?-->",open(sys.argv[1],encoding="utf-8").read(),flags=re.S); sys.stdout.write(m.group(0) if m else "")' "$TMP/rt.out" )"
+[ -n "$LEG_RT" ] \
+    && ok "(6) [P] the answer carries a legend comment at all ($( printf '%s' "$LEG_RT" | wc -c | tr -d ' ' ) B) — (6) [N] below is not vacuous" \
+    || no "(6) [P] no legend comment was extracted: every (6) arm is vacuous"
 printf '%s' "$LEG_RT" | grep -q 'text_mentions=' \
     && ok "(6) [P] the legend defines text_mentions= on an answer that carries it" \
     || no "(6) [P] text_mentions= emitted with no definition in the legend"
@@ -133,6 +151,9 @@ printf '%s' "$LEG_RT" | grep -qE 'shown_tm|tm_capped|tm_next' \
     && no "(6) [N] the legend defines the CUT attributes on an answer that was not cut" \
     || ok "(6) [N] the uncut answer's legend carries no shown_tm=/tm_capped=/tm_next= clause"
 LEG_FL="$( python3 -c 'import re,sys; m=re.search(r"<!--.*?-->",open(sys.argv[1],encoding="utf-8").read(),flags=re.S); sys.stdout.write(m.group(0) if m else "")' "$TMP/flood.out" )"
+[ -n "$LEG_FL" ] \
+    && ok "(6) [P] the cut answer carries a legend comment ($( printf '%s' "$LEG_FL" | wc -c | tr -d ' ' ) B)" \
+    || no "(6) [P] no legend comment on the cut answer: its (6) arm is vacuous"
 printf '%s' "$LEG_FL" | grep -q 'shown_tm=' \
     && ok "(6) [P] the cut answer's legend defines shown_tm=" \
     || no "(6) [P] shown_tm= emitted with no definition in the legend"
@@ -151,6 +172,9 @@ fi
 
 # ── 8) the columnar dialect carries the same attributes and rows ────────────────────────────────
 run --uses=renameTarget --format=columnar > "$TMP/col.out"
+grep -q '<uses ' "$TMP/col.out" \
+    && ok "(8) [P] the columnar run answered — the (8) [N] twin below is not vacuous" \
+    || no "(8) [P] the columnar run wrote no <uses> answer: every (8) arm is vacuous"
 COL="$( body "$TMP/col.out" )"
 printf '%s' "$COL" | grep -q 'text_mentions="5"' \
     && ok "(8) [P] the columnar form carries text_mentions=5 (no silent dialect drop)" \
@@ -159,6 +183,9 @@ printf '%s' "$COL" | grep -qF '<tm tier="comment" p="app.c:1"/>' \
     && ok "(8) [P] the columnar form carries the <tm> rows" \
     || no "(8) [P] the columnar form dropped the <tm> rows"
 run --uses=quietOne --format=columnar > "$TMP/colq.out"
+grep -q '<uses ' "$TMP/colq.out" \
+    && ok "(8) [P] the columnar quietOne run answered — its [N] twin below is not vacuous" \
+    || no "(8) [P] the columnar quietOne run wrote no answer: its [N] arm is vacuous"
 grep -qE 'text_mentions|<tm ' "$TMP/colq.out" \
     && no "(8) [N] the columnar form emitted text-tier vocabulary with no mention" \
     || ok "(8) [N] the columnar form is present-only too"
