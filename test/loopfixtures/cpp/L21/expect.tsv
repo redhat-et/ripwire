@@ -1,0 +1,2 @@
+order	class	note
+-	reset-per-trip	blind read row 3 (src/clones.h:1365): a list cleared at the top of every trip, then filled and sorted
