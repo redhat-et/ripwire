@@ -811,7 +811,8 @@ then compares `scripts/ci-xplat-outputs.sh`'s verb set between that exe and the 
   this whole arrangement exists to make impossible.
 - **A conversion is byte-parity-fenced, not reviewed by eye.** `test/printffmtparitycheck.sh` hashes
   stdout and stderr per verb against `test/printf_parity.manifest`; a moved byte is a FAIL naming the verb
-  and the stream. The trap it exists for is float rendering — `%g` prints six significant digits, `{}`
+  and the stream (for `--help` and `--help=all`, naming the catalog entry: those two are pinned one line
+  per entry, so PRs that edit different flags' help do not conflict on the manifest). The trap it exists for is float rendering — `%g` prints six significant digits, `{}`
   prints the shortest round-trip (`0.3` versus `0.30000000000000004`) — so a per-specifier swap is never
   mechanical. Every emitted byte feeds G4, the determinism gate, and the stored captures.
 - **The specifier mapping is measured. Use the measured one; do not extend it from memory.** 218 checks
