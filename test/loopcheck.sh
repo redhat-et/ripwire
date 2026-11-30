@@ -19,8 +19,11 @@
 #       none. With RIPWIRE_BASE_BIN the base binary prints no super-linear row on the fixtures.
 #   (E) scaling: four generated inputs at S and 4S (S sibling loops; nesting 16 vs 64; S functions; one line of S tokens):
 #       the kind's own cost (ON minus OFF; instructions retired where /usr/bin/time -l reports them, else wall) at 4S is
-#       <= 6x its cost at S.
+#       <= 6x its cost at S. Premise: every run exits 0 with a count, and the looping shapes print rows at S.
 #   (F) self-check: the kind's own engine (src/order.h, src/loopfacts.h, src/looplang*.h) prints no row.
+#   (G) the cache and the sidecar: a run cached with the kind OFF, then ON, prints the uncached rows; a pinned sidecar records
+#       `superlinearon 1` and a new site against it prints; a sidecar without that line (written before the kind) prints none.
+#   (H) --quality-off= refuses a name outside its closed list (a typo would leave the kind on with exit 0).
 #
 # usage: bash test/loopcheck.sh [path/to/ripwire]      RIPWIRE_BASE_BIN=/path/to/base/ripwire adds the base arms
 set -u
@@ -110,6 +113,10 @@ PY
     # (C) the kill switch, argv and env, the kind and the language
     qd "$repo" "$TMP/$lang.off.xml" --quality-kinds=super-linear --quality-off=super-linear
     ( cd "$repo" && RIPWIRE_QUALITY_OFF=super-linear HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear ) >"$TMP/$lang.env.xml" 2>/dev/null
+    for _r in off offlang offother; do
+        [ "$( cat "$TMP/$lang.$_r.xml.rc" )" = 0 ] || no "(C) $lang the $_r run exited $( cat "$TMP/$lang.$_r.xml.rc" ) (a crash prints no row: never a pass)"
+    done
+    grep -q '<quality-delta ' "$TMP/$lang.env.xml" || no "(C) $lang the RIPWIRE_QUALITY_OFF run printed no quality-delta document"
     n_off=$( rows "$TMP/$lang.off.xml" | grep -c . ); n_on=$( rows "$TMP/$lang.xml" | grep -c . )
     [ "$n_on" -gt 0 ] && [ "$n_off" = 0 ] && ok "(C) $lang --quality-off=super-linear: $n_on rows ON, 0 OFF" || no "(C) $lang --quality-off=super-linear: $n_on ON, $n_off OFF"
     cmp -s "$TMP/$lang.off.xml" "$TMP/$lang.env.xml" && ok "(C) $lang argv OFF == RIPWIRE_QUALITY_OFF=super-linear, byte for byte" || no "(C) $lang argv OFF differs from the env OFF"
@@ -178,9 +185,17 @@ for spec in siblings:400 nesting:16 functions:400 oneline:20000; do
     shape=${spec%%:*}; s=${spec##*:}; big=$(( s * 4 ))
     gen "$shape" "$s" "$TMP/scale_${shape}_s/x"; gen "$shape" "$big" "$TMP/scale_${shape}_b/x"
     mkrepo "$TMP/scale_${shape}_rs" "$TMP/scale_${shape}_s/x"; mkrepo "$TMP/scale_${shape}_rb" "$TMP/scale_${shape}_b/x"
+    qd "$TMP/scale_${shape}_rs" "$TMP/scale_${shape}.xml" --quality-kinds=super-linear
+    n_scale=$( rows "$TMP/scale_${shape}.xml" | grep -c . )
+    case "$shape" in oneline) want_rows=0 ;; *) want_rows=1 ;; esac
+    if [ "$( cat "$TMP/scale_${shape}.xml.rc" )" != 0 ] || { [ "$want_rows" = 1 ] && [ "$n_scale" = 0 ]; }; then
+        no "(E) scaling $shape S=$s: the input must run (rc $( cat "$TMP/scale_${shape}.xml.rc" )) and, for this shape, print rows ($n_scale): a premise for the cost ratio"
+    fi
     on_s=$( cost "$TMP/scale_${shape}_rs" ); off_s=$( cost "$TMP/scale_${shape}_rs" --quality-off=super-linear )
     on_b=$( cost "$TMP/scale_${shape}_rb" ); off_b=$( cost "$TMP/scale_${shape}_rb" --quality-off=super-linear )
     verdict=$( python3 -I -c 'import sys
+if any(not x.lstrip("w").isdigit() or int(x.lstrip("w")) == 0 for x in sys.argv[1:5]):
+    print("bad (no cost measured: a run failed or printed no count) %s" % " ".join(sys.argv[1:5])); sys.exit(0)
 v = [int(x.lstrip("w") or 0) for x in sys.argv[1:5]]
 unit = "wall-us" if sys.argv[1].startswith("w") else "instructions"
 ks, kb = max(v[0] - v[1], 1), max(v[2] - v[3], 1)
@@ -192,6 +207,33 @@ print("%s %.2f %s S=%d/%d 4S=%d/%d" % ("ok" if ratio <= 6 else "bad", ratio, uni
         *)   no "(E) scaling $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#bad } (ON/OFF), > 6x" ;;
     esac
 done
+
+# ── (G) the cache and the pinned baseline ────────────────────────────────────────────────────────────────────────
+# A snapshot cached with the kind off is never read by a run with it on (the qsnap key folds the kill switch); a pinned
+# sidecar records `superlinearon 1`, and one without it (written before the kind) judges no super-linear row.
+cache_home=$TMP/cachehome; mkdir -p "$cache_home"
+( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear --quality-off=super-linear ) >"$TMP/cache.off.xml" 2>/dev/null
+( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear ) >"$TMP/cache.on.xml" 2>/dev/null
+n_cache=$( rows "$TMP/cache.on.xml" | grep -c . ); n_nocache=$( rows "$TMP/cpp.xml" | grep -c . )
+[ "$n_nocache" -gt 0 ] && [ "$n_cache" = "$n_nocache" ] && ok "(G) cached OFF then ON: $n_cache rows, as the uncached run" || no "(G) cached OFF then ON: $n_cache rows, uncached $n_nocache"
+pin=$TMP/pinrepo
+mkrepo "$pin" "$FIX/TEMPLATE"
+( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-baseline --no-cache ) >/dev/null 2>&1
+grep -q '^superlinearon 1$' "$pin/.ripwire_quality_baseline" 2>/dev/null && ok "(G) a pinned sidecar records superlinearon 1" || no "(G) the pinned sidecar has no superlinearon line"
+cp -R "$FIX/cpp/P1" "$pin/P1"
+( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.on.xml" 2>/dev/null
+n_pin=$( rows "$TMP/pin.on.xml" | grep -c . )
+[ "$n_pin" -gt 0 ] && ok "(G) a new site against the pinned sidecar prints its row ($n_pin)" || no "(G) no row for a new site against the pinned sidecar"
+grep -v '^superlinearon ' "$pin/.ripwire_quality_baseline" >"$TMP/old.sidecar" && cp "$TMP/old.sidecar" "$pin/.ripwire_quality_baseline"
+( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.old.xml" 2>/dev/null
+n_old=$( rows "$TMP/pin.old.xml" | grep -c . )
+grep -q '<quality-delta ' "$TMP/pin.old.xml" && [ "$n_old" = 0 ] && ok "(G) a sidecar without superlinearon (written before the kind) judges no row" \
+    || no "(G) a pre-kind sidecar printed $n_old super-linear rows (every existing site would read as new)"
+
+# ── (H) the kill switch refuses an unknown name ──────────────────────────────────────────────────────────────────
+( cd "$TMP/repo_cpp" && HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --quality-off=superlinear ) >/dev/null 2>"$TMP/bad.err"
+rc_bad=$?
+[ "$rc_bad" = 1 ] && grep -q 'quality-off' "$TMP/bad.err" && ok "(H) --quality-off=superlinear (a typo) is refused, exit 1" || no "(H) a misspelled --quality-off= name: exit $rc_bad"
 
 # ── (F) self-check ───────────────────────────────────────────────────────────────────────────────────────────────
 mkdir -p "$TMP/self/src"

@@ -2010,8 +2010,9 @@ inline constexpr char kHelpHead[] =
         "                               A selection the changed files cannot answer (whole-tree kinds, with or without defect-shape) is never pre-empted by the memory\n"
         "                               projection: it runs in full, and only a real memory stop refuses it (exit 5) — so the kinds_next= replay is not degraded again.\n"
         "    --quality-off=K[,K...]     (with --quality-delta) the super-linear kind's kill switch: super-linear turns the kind off, super-linear:<lang> one\n"
-        "                               language's table (lang as the map spells it: cpp, c, py, ts, rs). Off, the kind computes no site on either side,\n"
-        "                               so the answer is the one a build without it gave. RIPWIRE_QUALITY_OFF takes the same list (the MCP quality_delta tool).\n"
+        "                               language's table (lang as the map spells it: cpp, c, py, ts, js, rs). Off, the kind computes no site on either side and\n"
+        "                               prints no super-linear row; its acks are not judged stale. Any other name is refused (exit 1). RIPWIRE_QUALITY_OFF\n"
+        "                               takes the same list (the MCP quality_delta tool; there an unknown name is ignored).\n"
         "    --dmm[=REV|A..B]           score a change as ONE number in [0,1], so quality trends across commits\n"
         "                               the DELTA MAINTAINABILITY MODEL scalar: ONE comparable number in [0,1] for a change, so quality becomes TRENDABLE across commits instead of a per-kind list (di Biase, Rastogi, Bruntink and van Deursen, TechDebt 2019; thresholds and arithmetic from PyDriller's deltamaintainability reference implementation). Bare = the WORKING TREE vs git HEAD (what --quality-delta compares); =REV = that commit vs its FIRST PARENT (the per-commit scalar); =A..B = tree B vs tree A.\n"
         "                               A UNIT is a function/method definition with a body; its VOLUME is its line span. Per property a unit is LOW risk iff size: loc<=15, complexity: cyclomatic<=5, interfacing: params<=2. good = low-risk volume ADDED plus high-risk volume REMOVED; bad = low-risk REMOVED plus high-risk ADDED; dmm = good/(good+bad). So DELETING a god function scores 1.000 and GROWING one scores 0.000.\n"
@@ -6128,6 +6129,32 @@ inline void validateConfig( Config& c ) noexcept
     {
         rw::emitRaw( stderr, "ripwire: --scope=GLOB partitions --quality-delta by ownership — pass both (e.g. ripwire <dir> --quality-delta --scope=src/quality.h)\n" );
         c.ok = false;
+    }
+
+    // qd-superlinear — --quality-off= is the super-linear kind's kill switch: a closed list (the kind, or one language's table),
+    // and only beside a verb that computes the kind. A misspelled name would leave the kind on with exit 0, so it is refused.
+    if( !c.qualityOff.empty() )
+    {
+        static constexpr std::array<std::string_view, 7> kOffNames = { "super-linear",    "super-linear:cpp", "super-linear:c", "super-linear:py",
+                                                                       "super-linear:ts", "super-linear:js",  "super-linear:rs" };
+        std::string_view list = c.qualityOff;
+        while( !list.empty() )
+        {
+            const std::size_t      comma = list.find( ',' );
+            const std::string_view token = list.substr( 0, comma );
+            if( std::find( kOffNames.begin(), kOffNames.end(), token ) == kOffNames.end() )
+            {
+                rw::emitTo( stderr, "ripwire: --quality-off= names super-linear or super-linear:<lang> (cpp, c, py, ts, js, rs), comma-separated; got '{}'\n", token );
+                c.ok = false;
+                break;
+            }
+            list = comma == std::string_view::npos ? std::string_view{} : list.substr( comma + 1 );
+        }
+        if( c.ok && !c.qualityDelta && !c.qualityBaseline && c.qualityDeltaRange.empty() )
+        {
+            rw::emitRaw( stderr, "ripwire: --quality-off= turns a --quality-delta kind off — pass it with --quality-delta or --quality-baseline\n" );
+            c.ok = false;
+        }
     }
 
     // qd-memory-degrade — --quality-kinds selects kinds of the RANGE form only: the working-tree form (and its MCP twin) has

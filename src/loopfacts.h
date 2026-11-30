@@ -671,9 +671,9 @@ private:
         {
             a += 2;
         }
-        if( a >= b || !isIdent( a ) )
+        if( a >= b || !isIdent( a ) || is( a + 1, "::" ) || is( a + 1, "(" ) )
         {
-            return {};
+            return {};   // a call or a qualified name is not a container root (`std::views::filter( v, p )`, `collect( v )`)
         }
         if( rootAt != nullptr )
         {
@@ -1351,8 +1351,13 @@ private:
     // grows or a size it reads.
     bool stopsAtConstant( const Loop& L ) const
     {
+        const int self = static_cast<int>( &L - loops_.data() );
         for( std::size_t k = L.body0 + 1; k < L.body1; ++k )
         {
+            if( loopAt( k ) != self )
+            {
+                continue;   // a stop inside a nested loop stops that loop, not this one
+            }
             if( !is( k, "if" ) || !is( k + 1, "(" ) || partner( k + 1 ) == npos )
             {
                 continue;
@@ -1748,7 +1753,9 @@ private:
         }
         if( is( s, "return" ) )
         {
-            return true;
+            // a `return` inside a callback's lambda leaves the lambda, not the function: once per trip of that callback
+            const int in = loopAt( s );
+            return !( in >= 0 && loops_[ static_cast<std::size_t>( in ) ].callback );
         }
         for( std::size_t e = k; e < fClose_; )
         {
@@ -1777,6 +1784,14 @@ private:
         if( op.ownLoop < 0 && exitCoupled( op.at ) )
         {
             return;
+        }
+        if( op.ownLoop >= 0 )   // a loop as an operation runs once when its statement is in a return or is followed by break / return
+        {
+            const Loop& own = loops_[ static_cast<std::size_t>( op.ownLoop ) ];
+            if( own.callback ? exitCoupled( own.head ) : ( is( own.body1 + 1, "break" ) || is( own.body1 + 1, "return" ) ) )
+            {
+                return;
+            }
         }
         int inner = op.ownLoop >= 0 ? loops_[ static_cast<std::size_t>( op.ownLoop ) ].parent : loopAt( op.at );
         if( op.ownLoop >= 0 && loops_[ static_cast<std::size_t>( op.ownLoop ) ].itemOf == inner && inner >= 0 )
