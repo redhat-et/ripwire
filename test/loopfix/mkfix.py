@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Writes test/loopfixtures/{TEMPLATE,cpp,c}/<id>/{site.h|site.c,expect.tsv}. Each fixture: one function (plus the types it
+# Writes test/loopfix/{TEMPLATE,cpp,c}/<id>/{site.h|site.c,expect.tsv}. Each fixture: one function (plus the types it
 # needs), a header naming the shape and where it came from, and `// SITE` on the line a row must point at.
 # expect.tsv: one line `order<TAB>class<TAB>note`; order is an order token (a row with that token at the SITE line),
 # `-` (no super-linear row in the file), or `?` (stage 2 decides; reported, not scored).
@@ -1119,6 +1119,57 @@ int peeks()
             }
             n += l[i] == ' ' ? 1 : 0;
         }
+    }
+    return n;
+}
+''')
+fx('cpp','L27','-','merge-cursor','loopcheck (F) self-check, src/loopfacts.h collectFields: a cursor declared before the walk, only moved forward', '''
+// L27 a merge walk: the span cursor is declared before the token loop and only moves forward, so its trips total the spans.
+struct Span
+{
+    unsigned begin = 0, end = 0;
+};
+std::vector<unsigned> starts();
+std::vector<Span>     spans();
+int outside()
+{
+    const std::vector<unsigned> at = starts();
+    const std::vector<Span>     sp = spans();
+    std::size_t                 b  = 0;
+    int                         n  = 0;
+    for( const unsigned a : at )
+    {
+        while( b < sp.size() && sp[b].end <= a )
+        {
+            ++b;
+        }
+        n += b < sp.size() && sp[b].begin <= a ? 0 : 1;
+    }
+    return n;
+}
+''')
+fx('cpp','P22','N^2','reset-cursor','the L27 twin: the cursor is reset on every outer trip, so the inner walk repeats', '''
+// P22 the cursor starts over on every trip: the inner while rescans the spans for each start.
+struct Span
+{
+    unsigned begin = 0, end = 0;
+};
+std::vector<unsigned> starts();
+std::vector<Span>     spans();
+int outsideAgain()
+{
+    const std::vector<unsigned> at = starts();
+    const std::vector<Span>     sp = spans();
+    std::size_t                 b  = 0;
+    int                         n  = 0;
+    for( const unsigned a : at )
+    {
+        b = 0;
+        while( b < sp.size() && sp[b].end <= a )   // SITE
+        {
+            ++b;
+        }
+        n += b < sp.size() && sp[b].begin <= a ? 0 : 1;
     }
     return n;
 }
