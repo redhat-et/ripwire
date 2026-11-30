@@ -360,7 +360,10 @@ tools = json.loads( line )[ "result" ][ "tools" ]
 # MR1 (2026-11-21, owner ruling 168): +73 B, every byte attributed — `for` gains the `rows` string (the CLI --rows= twin: lines, the
 #   default, or elements): measured 40,073 -> 40,146 B, descriptions unchanged at 15,117 B, schemas 20,391 -> 20,464 B, the 33 first
 #   sentences unchanged. Ceiling = measured + 30 B, the same margin.
-CEILING = 40176
+# qd-superlinear S1 (2026-11-30): +14 B, every byte attributed — quality_delta counts 14 kinds and names the fourteenth
+#   (", super-linear"): measured 40,170 B at base af1ffa1be -> 40,184 B, schemas unchanged at 20,464 B, the 33 first sentences
+#   unchanged. Ceiling = measured + 30 B, the same margin.
+CEILING = 40214
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 descBytes   = sum( len( t[ "description" ] ) for t in tools )
 schemaBytes = sum( len( json.dumps( t[ "inputSchema" ], separators = ( ",", ":" ) ) ) for t in tools )
