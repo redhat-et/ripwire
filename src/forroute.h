@@ -39,6 +39,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -677,9 +678,18 @@ inline constexpr std::string_view kDefinitionWords[] = { "defined", "define", "d
 // The words that ask for the import or re-export chain rather than the definition alone.
 inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imported", "importing", "re-export", "re-exports", "re-exported",
                                                        "reexport", "reexports", "reexported", "hop", "hops" };
+// Does one of `words` occur in `lq` as a whole word (\b on both sides)? hasAnyCue's twin for words, where a bare substring would
+// read "defines" inside "undefined" or "hop" inside "shop".
 [[nodiscard]] inline bool hasAnyBoundedWord( std::string_view lq, std::span<const std::string_view> words )
 {
-    return std::ranges::any_of( words, [ & ]( std::string_view w ) { return hasBoundedWord( lq, w, true ); } );
+    for( const std::string_view w : words )
+    {
+        if( hasBoundedWord( lq, w, true ) )
+        {
+            return true;
+        }
+    }
+    return false;
 }
 // The question quotes `literal` in double quotes (straight or curly), outside backticks: the text is the thing asked for.
 [[nodiscard]] inline bool quotesExactly( std::string_view q, std::string_view literal )
@@ -696,30 +706,59 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     }
     return false;
 }
+
+// Rule 2: a where-defined question on a bound subject. nullopt: the rule does not apply (rule 3 and 4 decide); an empty decision:
+// NO route (the chain is the answer: the --for page with <reexports>; "hops" no longer reads as transitive here); else --defs.
+[[nodiscard]] inline std::optional<RouteDecision> whereDefinedRule( std::string_view lq, RouteKind kind, const QuestionSubject& s )
+{
+    const bool whereCue = s.cue == "where-defined" || s.cue.empty();   // "where `X` is defined" reads no cue: no other cue leads
+    if( s.symbol.empty() || !whereCue || !hasAnyBoundedWord( lq, kDefinitionWords ) )
+    {
+        return std::nullopt;
+    }
+    if( s.reexport || hasAnyBoundedWord( lq, kReexportWords ) )
+    {
+        return RouteDecision{};
+    }
+    if( kind == RouteKind::None && s.cue == "where-defined" && !s.qualified )
+    {
+        return RouteDecision{ RouteKind::WhereDefined, s.symbol };
+    }
+    return std::nullopt;
+}
+
+// Rule 3: a quoted text and no bound symbol, on a where-is / literal question, that the question quotes as written.
+[[nodiscard]] inline bool findLiteralRule( std::string_view q, const QuestionSubject& s )
+{
+    return s.symbol.empty() && !s.literal.empty() && ( s.cue == "where-defined" || s.cue == "literal" ) && quotesExactly( q, s.literal );
+}
+
+// Rule 4's symbol: rule E's unless the question excludes it, else the subject (never on a #635 graph form, whose block answers it).
+[[nodiscard]] inline std::string ruleFourSymbol( std::string_view q, const QuestionSubject& s )
+{
+    std::string e = extractSymbol( q );
+    if( !e.empty() && std::ranges::find( s.negatives, e ) == s.negatives.end() )
+    {
+        return e;
+    }
+    return s.graphForm ? std::string() : s.symbol;
+}
 } // namespace detail
 
 // Rules 1-4 above. `s` is what QSUBJECT read and bound for `q`.
-[[nodiscard]] inline RouteDecision decide( std::string_view q, const QuestionSubject& s )
+[[nodiscard]] inline RouteDecision decideWithSubject( std::string_view q, const QuestionSubject& s )
 {
     const std::string lq = rw::routeLower( q );
     if( detail::asksCallees( lq ) || detail::asksPath( lq ) )
     {
         return {};
     }
-    const RouteKind kind     = kindOf( q );
-    const bool      whereCue = s.cue == "where-defined" || s.cue.empty();   // "where `X` is defined" reads no cue: no other cue leads
-    if( !s.symbol.empty() && whereCue && detail::hasAnyBoundedWord( lq, detail::kDefinitionWords ) )
+    const RouteKind kind = kindOf( q );
+    if( const std::optional<RouteDecision> where = detail::whereDefinedRule( lq, kind, s ) )
     {
-        if( s.reexport || detail::hasAnyBoundedWord( lq, detail::kReexportWords ) )
-        {
-            return {};   // the chain is the answer: the --for page with <reexports> ("hops" no longer reads as transitive here)
-        }
-        if( kind == RouteKind::None && s.cue == "where-defined" && !s.qualified )
-        {
-            return { RouteKind::WhereDefined, s.symbol };
-        }
+        return *where;
     }
-    if( s.symbol.empty() && !s.literal.empty() && ( s.cue == "where-defined" || s.cue == "literal" ) && detail::quotesExactly( q, s.literal ) )
+    if( detail::findLiteralRule( q, s ) )
     {
         return { RouteKind::FindLiteral, s.literal };
     }
@@ -727,12 +766,7 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     {
         return {};
     }
-    std::string e = extractSymbol( q );
-    if( std::ranges::find( s.negatives, e ) != s.negatives.end() )
-    {
-        e.clear();   // E took the name the question excludes
-    }
-    RouteDecision d{ kind, !e.empty() ? std::move( e ) : s.graphForm ? std::string() : s.symbol };
+    RouteDecision d{ kind, detail::ruleFourSymbol( q, s ) };
     return d.sym.empty() ? RouteDecision{} : d;
 }
 

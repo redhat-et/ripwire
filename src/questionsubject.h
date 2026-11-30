@@ -1290,7 +1290,7 @@ inline void bindScopeAndOwner( std::string_view low, const std::vector<Candidate
 inline constexpr std::string_view kSubjectWhatHead =
     "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); ";
 inline constexpr std::string_view kSubjectReportOnly = "report-only: ";
-// S2 (--qsubject=on): the routed answer's verb= was chosen on the subject (forroute.h decide with a QuestionSubject).
+// S2 (--qsubject=on): the routed answer's verb= was chosen on the subject (forroute.h decideWithSubject).
 inline constexpr std::string_view kSubjectReadByRoute = "the route read it: verb= is on it";
 inline constexpr std::string_view kSubjectNotUsedPage  = "nothing was routed, ranked or cut by it";
 inline constexpr std::string_view kSubjectNotUsedRoute = "the route did not read it";
@@ -1338,7 +1338,7 @@ struct SubjectReport
     return { subjectAttrs( b ), subjectClause( b, routed, routeRead ) };
 }
 
-// ── card S2 SUBJECT-ROUTE: the subject as the route reads it (forroute.h decide( q, QuestionSubject )) ──
+// ── card S2 SUBJECT-ROUTE: the subject as the route reads it (forroute.h decideWithSubject) ──
 // The bound symbol's selector, narrowed to the file the question scopes it to ("the `parseBody` utility function (src/utils/body.ts)")
 // when that spelling binds too: the route's verb then answers for that definition, not every namesake. The cue and whether the name
 // came from an import statement ride along; a literal only when no symbol bound. Nothing bound: an empty subject (rule E decides).
