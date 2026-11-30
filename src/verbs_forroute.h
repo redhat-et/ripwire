@@ -691,7 +691,6 @@ inline RouteRender renderCarriedPage( const MainDispatch& d, std::size_t bytes )
     pc.pageBytesSpec = spec;
     pc.forPageBytes  = bytes;
     pc.bodiesSpec    = rw::bodyptr::kBodiesInline;   // NB1: a routed answer keeps its bodies (forbodyptr.h) — RL1 fits this page with them in
-    pc.qsubjectSpec  = rw::qsubject::kOff;           // QSUBJECT: the subject rides the <route/> element (routeSubjectInto), once
     const MainDispatch pd = routeDispatch( d, pc );
     return renderRouteCaptured( [ & ] { return runForLens( pd ).value_or( 1 ); } );
 }
@@ -731,7 +730,8 @@ inline std::optional<RouteRender> carryRoutedPage( const MainDispatch& d, Routed
 }
 
 // QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: the question's subject, read for <route/> (empty off, past page 1, or when
-// nothing bound).
+// nothing bound). The carried page keeps its own (it is the --no-verb-route answer byte for byte: forverbroutecheck (4)), so a
+// routed answer that carries one states the subject on both.
 inline rw::qsubject::SubjectReport routeSubjectFor( const MainDispatch& d )
 {
     const bool on = d.cfg.forPage == 1 && rw::qsubject::questionSubjectOn( d.cfg.qsubjectSpec );
