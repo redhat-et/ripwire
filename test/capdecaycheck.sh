@@ -60,7 +60,7 @@ run_on(){   # NAME → $WORK/NAME.dump (every snapshot's dump), .first (the firs
 ran_ok(){   # NAME: the delta run succeeded and wrote a dump (else no assertion below can read it)
     local rc
     rc="$( cat "$WORK/$1.rc" 2>/dev/null )"
-    if { [ "$( cat "$WORK/$1.rc" 2>/dev/null )" = 0 ] || [ "$( cat "$WORK/$1.rc" 2>/dev/null )" = 2 ]; } && grep -q '<quality-delta ' "$WORK/$1.out" \
+    if { [ "$( cat "$WORK/$1.rc" )" = 0 ] || [ "$( cat "$WORK/$1.rc" )" = 2 ]; } && grep -q '<quality-delta ' "$WORK/$1.out" \
         && grep -q '^capdecay v1 ' "$WORK/$1.first"; then
         return 0
     fi
@@ -210,13 +210,13 @@ done
 echo "── OFF arm (switch: RW_CAPDECAY_DUMP; CD-1a has no argv switch)"
 offrc="$( cat "$WORK/off.rc" 2>/dev/null )"
 echo "  effective switch: ON RW_CAPDECAY_DUMP=$WORK/goldbase.dump (rc=$( cat "$WORK/goldbase.rc" )), OFF unset (rc=$offrc)"
-if { [ "$( cat "$WORK/off.rc" 2>/dev/null )" = 0 ] || [ "$( cat "$WORK/off.rc" 2>/dev/null )" = 2 ]; } && grep -q '<quality-delta ' "$WORK/off.out" && same_stdout "$WORK/off.out" "$WORK/goldbase.out"; then
+if { [ "$( cat "$WORK/off.rc" )" = 0 ] || [ "$( cat "$WORK/off.rc" )" = 2 ]; } && grep -q '<quality-delta ' "$WORK/off.out" && same_stdout "$WORK/off.out" "$WORK/goldbase.out"; then
     ok "OFF: stdout byte-identical to the ON run, history-budget comments aside ($( wc -c <"$WORK/off.out" | tr -d ' ' ) B)"
 else
     no "OFF: stdout differs from the ON run, or the OFF run failed (rc=$offrc)"
 fi
 erc="$( cat "$WORK/offempty.rc" 2>/dev/null )"
-if { [ "$( cat "$WORK/offempty.rc" 2>/dev/null )" = 0 ] || [ "$( cat "$WORK/offempty.rc" 2>/dev/null )" = 2 ]; } && same_stdout "$WORK/offempty.out" "$WORK/goldbase.out" && ! grep -q 'RW_CAPDECAY_DUMP' "$WORK/offempty.err"; then
+if { [ "$( cat "$WORK/offempty.rc" )" = 0 ] || [ "$( cat "$WORK/offempty.rc" )" = 2 ]; } && same_stdout "$WORK/offempty.out" "$WORK/goldbase.out" && ! grep -q 'RW_CAPDECAY_DUMP' "$WORK/offempty.err"; then
     ok "OFF: RW_CAPDECAY_DUMP= (empty) is off too: stdout byte-identical, no dump error (rc=$erc)"
 else
     no "OFF: the empty RW_CAPDECAY_DUMP= run differs from the ON run's stdout or tried to write a dump (rc=$erc)"
