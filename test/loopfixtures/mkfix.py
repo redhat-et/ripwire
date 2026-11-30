@@ -1165,14 +1165,29 @@ void joinAll( char* buf, const char* const* parts, size_t n )
     strcpy( buf, local );
 }
 ''')
-fx('c','P2','N^2','prefix-scan','synthetic C: strlen of a fixed string in the loop condition', '''
-/* P2 C: strlen( s ) in the loop condition is re-run on every trip. */
+fx('c','Q2','?','head-condition','synthetic C: strlen of a loaded string in the loop condition is N^2; S1 reads the operations of a loop body, not of its own condition (later rule)', '''
+/* Q2 C: strlen( s ) in the loop condition is re-run on every trip; s is a whole file's text. */
 #include <string.h>
-int upperCount( void )
+char* loadText( const char* path );
+int upperCount( const char* path )
+{
+    char* s = loadText( path );
+    int   n = 0;
+    for( size_t i = 0; i < strlen( s ); ++i )   /* SITE */
+    {
+        n += s[i] >= 'A' && s[i] <= 'Z';
+    }
+    return n;
+}
+''')
+fx('c','L3','-','constant','synthetic C: strlen of a fixed 256-byte buffer in the loop condition', '''
+/* L3 C: strlen( s ) re-run each trip, but s is a fixed 256-byte array: bounded by a constant. */
+#include <string.h>
+int upperCountFixed( void )
 {
     char s[256] = "a fixed buffer the loop reads";
     int  n      = 0;
-    for( size_t i = 0; i < strlen( s ); ++i )   /* SITE */
+    for( size_t i = 0; i < strlen( s ); ++i )
     {
         n += s[i] >= 'A' && s[i] <= 'Z';
     }

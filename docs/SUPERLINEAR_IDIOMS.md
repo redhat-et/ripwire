@@ -39,6 +39,9 @@ Typing: a container's class comes from the nearest local declaration, a paramete
 same file. An untyped receiver gives no class-conditioned row: it is never guessed (stage 1 does not yet print how many
 sites that skipped, nor how many T3 sites it held).
 
+An operation in a loop's own condition (`for( i = 0; i < strlen( s ); ++i )`) is not read yet: stage 1 reads the
+operations of a loop body. A fixed-size array (`char s[256]`) is bounded by its size and prints no row.
+
 ## Python, TypeScript / JavaScript, Rust
 
 Their tables exist with `status` Off: the reader's fenced regions for indentation blocks and the brace lexer are filled by
