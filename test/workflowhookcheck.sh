@@ -36,6 +36,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ -x "$BIN" ] || { echo "workflowhookcheck: no ripwire binary at $BIN"; exit 2; }
 JQ="$( command -v jq )" || { echo "workflowhookcheck: jq is required"; exit 2; }
 GIT="$( command -v git )" || { echo "workflowhookcheck: git is required"; exit 2; }
+BASHBIN="$( command -v bash )" || { echo "workflowhookcheck: bash is required"; exit 2; }   # by path: the arms' PATHs hold no bash
 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 # PATHs holding exactly the tools under test: macOS ships /usr/bin/jq, so a PATH that keeps /usr/bin cannot prove the no-jq arm.
@@ -102,7 +103,7 @@ HRC=0
 hook()
 {
     _j="$1"; _p="$2"; shift 2
-    HOUT="$( printf '%s' "$_j" | env HOME="$FHOME" PATH="$_p" "$@" bash "$HOOK" )"
+    HOUT="$( printf '%s' "$_j" | env HOME="$FHOME" PATH="$_p" "$@" "$BASHBIN" "$HOOK" )"
     HRC=$?
     [ "$HRC" -eq 0 ] || no "exit status $HRC (every path must exit 0) for: $*"
 }
@@ -135,7 +136,7 @@ hook "$( payload "$REPO" SessionEnd )" "$HPATH";                 offarm "another
 hook '{not json' "$HPATH";                                       [ "$HRC" = 0 ] && ok "malformed input: rc 0" || no "malformed input: rc $HRC"
 hook "$( payload "$REPO" )" "$HPATH" RIPWIRE_WORKFLOW_HOOK=1
 [ "$HOUT" = "$ON_OUT" ] && ok "RIPWIRE_WORKFLOW_HOOK=1 speaks, byte-identical to the default" || no "RIPWIRE_WORKFLOW_HOOK=1 differs from the default"
-[ "$off" -ge 7 ] && [ -n "$ON_OUT" ] && [ "$ON_OUT" != "$( printf '%s' "$( payload "$REPO" )" | env HOME="$FHOME" PATH="$HPATH" RIPWIRE_WORKFLOW_HOOK=0 bash "$HOOK" )" ] \
+[ "$off" -ge 7 ] && [ -n "$ON_OUT" ] && [ "$ON_OUT" != "$( printf '%s' "$( payload "$REPO" )" | env HOME="$FHOME" PATH="$HPATH" RIPWIRE_WORKFLOW_HOOK=0 "$BASHBIN" "$HOOK" )" ] \
     && ok "premise: ON output differs from OFF ($off OFF arms seen silent)" || no "premise: ON == OFF, or only $off OFF arms seen"
 EVIL="$TMP/repo\"; echo pwned; \$(touch $TMP/owned)"
 mkdir -p "$EVIL" && git -C "$EVIL" init -q
@@ -218,9 +219,11 @@ while IFS= read -r v; do
         *) no "the text names \`ripwire . $v\` and this gate has no arm for it: add one"; continue ;;
     esac
     ( cd "$REPO" && "$BIN" . ${args[@]+"${args[@]}"} --legend=compact >"$TMP/e.out" 2>&1 ); r=$?
+    # bash 3.2 cannot parse a $( ) inside a case arm: the size and the head are taken before the case
+    eb="$( wc -c <"$TMP/e.out" | tr -d ' ' )"; eh="$( head -c 200 "$TMP/e.out" )"; vn="${v:-(map)}"
     case "$v:$r" in
-        *:0|--quality-delta:2) ok "\`ripwire . ${v:-(map)}\`: rc $r, $( wc -c <"$TMP/e.out" | tr -d ' ' ) B" ;;
-        *) no "\`ripwire . ${v:-(map)}\` rc $r: $( head -c 200 "$TMP/e.out" )" ;;
+        *:0|--quality-delta:2) ok "\`ripwire . $vn\`: rc $r, $eb B" ;;
+        *) no "\`ripwire . $vn\` rc $r: $eh" ;;
     esac
 done <"$TMP/verbs"
 

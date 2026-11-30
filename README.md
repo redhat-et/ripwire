@@ -17,9 +17,31 @@ Ranked, deterministic call graph: what to touch, what it breaks, which tests to 
 radius, tests that reach it, thirteen quality kinds reporting only what got worse, forgotten co-changes, fields
 read and written, names that resolve more than one way.
 
-**Just want to use it?** Install it with the one line below, then start each coding session by telling your agent to
-use it, for example: *"Use ripwire on this repo."* That is all most people need: the install also teaches your agent
-when to reach for each command.
+**Just want to use it?** Install it with the one line below, then start each coding session by giving your agent this
+text:
+
+<!-- ripwire-workflow-text: hooks/ripwire-workflow.md, kept byte-identical by test/workflowhookcheck.sh -->
+```text
+ripwire is installed for this repo. Work as an orchestrator: plan and decide in this conversation, and give each self-contained piece of work (anything needing more than a few file reads) to a subagent with a fresh context.
+Before you open or search any file, run the one command that fits the question, then read every file range it names in one turn, in parallel:
+- new here, or which parts of the code matter → `ripwire .`
+- how does X work, where is the code for X → `ripwire . --for="<the question in your words>"`
+- add a feature or change behaviour → `ripwire . --for="<the change you are making>"` first, then the commands below for the symbols it names
+- where is X defined → `ripwire . --defs=X`
+- who calls X → `ripwire . --callers=X`
+- what breaks if I change X → `ripwire . --impact=X`
+- is X risky to change → `ripwire . --callers=X`
+- find an exact string or literal → `ripwire . --grep="the text"`
+- unused or dead code → `ripwire . --dead-code`
+If the answer already holds what you need, stop there; search on your own only for what it says is missing.
+Subagents: start each subagent's prompt with these lines and tell it to work the same way.
+Before you say done: run `ripwire . --quality-delta` and fix anything it says got worse, or use what it reports to improve the code you touched.
+```
+
+To have Claude Code receive it at the start of every session, run `skills/install.sh --hook-workflow` (from a prebuilt
+install: `bash ~/.local/share/ripwire/skills/install.sh --hook-workflow`). It registers a SessionStart hook that adds this
+same text; nothing is registered without that flag. With the text, agents chose the right first command more often:
+[how it was measured](docs/EVALS.md#session-start-workflow-text-measured-2026-11-30).
 
 **Want every detail?** [The reference guide](docs/REFERENCE_GUIDE.md) covers install, commands, output
 format, exit codes and limits. You do not need it to get started.
