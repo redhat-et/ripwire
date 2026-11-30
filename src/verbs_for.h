@@ -23,6 +23,7 @@
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
 #include "formembers.h" // member-names: mem= on the shown owner rows of a compact-route answer
+#include "formacrodefines.h" // MACRO-MINTED: defines= on the shown Rust macro_rules! rows of a compact-route answer
 #include "forslots.h"   // FOR-SLOTS: slots= on the shown initializer rows of a compact-route answer
 #include "fordottedstring.h" // STRING-IMPORT: the dotted-string literals naming a shown row
 #include "fordocbody.h"   // FOR-DOC-BODY: a prose task's top-ranked doc sections, before </ctx>
@@ -35,6 +36,7 @@
 #include "fordecltwin.h"  // DECL-TWIN: a one-line Owner.member declaration row with a bodied twin becomes a pointer (after SIBLING-DEMOTE)
 #include "forgraphverb.h" // FOR-ROUTE-DECLINED: the graph verb a `path from A to B` / `callers of X` task names, appended
 #include "forctorhop.h" // OWNER-CTOR-HOP: ctor_l=/ctor_calls= on the r=1 method row of a compact-route answer
+#include "forgetattrhop.h" // GETATTR-HOP: ga= on a pointer row naming a Python __getattr__ (names only, never a resolution claim)
 #include "fordispatchhop.h"   // mf1-nx wave 4: a task-named call declined at an interface receiver carries its implementations
 #include "forselfhook.h"      // lane self-hook: a served Python override names where its base classes reach it through self
 #include "forcallerhop.h"   // mf1-nx: a name-exact answer about ONE function carries that function's callers
@@ -667,10 +669,13 @@ struct ForLensHeaderParts
                                             // <sigs> splice), so its clause defines it
     bool             initSlotsPresent = false;   // FOR-SLOTS (forslots.h): a shown initializer row carries slots= (set after the
                                             // <sigs> splice), so its clause defines it
+    bool             macroDefinesPresent = false; // MACRO-MINTED (formacrodefines.h): a shown Rust macro_rules! row carries
+                                            // defines= (set after the <sigs> splice), so its clause defines it
     bool             regPresent = false;         // registrar (regindex.h spliceRegRows): a <reg> row rides in <sigs>
     bool             slotJoinPresent = false;    // IX1-V2 (forslots.h spliceSlotJoinRows): a shown row carries slot_by= / slot_fields=
     bool             slotNamePresent = false;    // fix1 F-4: a printed slot caller carries the field-name-only mark (`~`)
     bool             ctorHopPresent = false;     // OWNER-CTOR-HOP (forctorhop.h): the r=1 row carries ctor_l= (set after the splice)
+    bool             getattrHopPresent = false;  // GETATTR-HOP (forgetattrhop.h): a pointer row carries ga= (set after the splice)
     bool             callerHopPresent = false; // mf1-nx: a name-exact answer whose body candidates are ONE function in the default
                                             // regime (forcallerhop.h forCallerHopTargets), so a <callers> rides and its clause
                                             // defines it; set after construction, cleared with the section
@@ -920,6 +925,7 @@ inline std::string peerRowClauses( const ForLensHeaderParts& p, bool compact )
     out += presentOnlyClause( p.slotJoinPresent, compact, rw::kForCompactSlotJoinLegend, rw::kForSlotJoinLegend );   // IX1-V2
     out += presentOnlyClause( p.slotNamePresent, compact, rw::kForCompactSlotNameLegend, rw::kForSlotNameLegend );   // fix1 F-4
     out += presentOnlyClause( p.ctorHopPresent, compact, rw::kForCompactCtorHopLegend, rw::kForCtorHopLegend );
+    out += presentOnlyClause( p.getattrHopPresent, compact, rw::kForCompactGetattrHopLegend, rw::kForGetattrHopLegend );   // GETATTR-HOP
     out += presentOnlyClause( p.regPresent, compact, rw::kForCompactRegLegend, rw::kForRegLegend );   // registrar
     out += presentOnlyClause( p.epPresent, compact, rw::kForCompactEpManifestLegend, rw::kForEpManifestLegend );   // ep-manifest
     out += presentOnlyClause( p.listedPresent, compact, rw::kForCompactListedInLegend, rw::kForListedInLegend );   // manifest-noncode
@@ -1125,6 +1131,7 @@ inline void appendCompactForLegend( std::string& h, const ForLensHeaderParts& p,
     h += bodySlotLegend( p, /*compact=*/true );   // for-body-slot: present-only, after the owner clause
     h += bodyFoldLegend( p, /*compact=*/true );   // body-fold: present-only, after the slot clause
     h += presentOnlyClause( p.memberNamesPresent, /*compact=*/true, rw::kForCompactMemberNamesLegend, rw::kForMemberNamesLegend );   // member-names: after the fold clause
+    h += presentOnlyClause( p.macroDefinesPresent, /*compact=*/true, rw::kForCompactMacroDefinesLegend, rw::kForMacroDefinesLegend );   // MACRO-MINTED: beside member-names
     h += peerRowClauses( p, /*compact=*/true );   // FOR-SLOTS + OWNER-CTOR-HOP: present-only, after mem=
     h += hopClauses( p, /*compact=*/true );  // mf1-nx: present-only, after the fold clause
     // The unconditionally-droppable-free tail of this dialect: five clauses that ride exactly when the bit beside
@@ -1285,6 +1292,7 @@ inline std::string forLensHeaderText( const ForLensHeaderParts& p, bool withRout
     h.append( bodySlotLegend( p, /*compact=*/false ) );   // for-body-slot: present-only, after the owner clause
     h.append( bodyFoldLegend( p, /*compact=*/false ) );   // body-fold: present-only, after the slot clause
     h.append( presentOnlyClause( p.memberNamesPresent, /*compact=*/false, rw::kForCompactMemberNamesLegend, rw::kForMemberNamesLegend ) );   // member-names
+    h.append( presentOnlyClause( p.macroDefinesPresent, /*compact=*/false, rw::kForCompactMacroDefinesLegend, rw::kForMacroDefinesLegend ) );   // MACRO-MINTED
     h.append( peerRowClauses( p, /*compact=*/false ) );   // FOR-SLOTS + OWNER-CTOR-HOP
     h.append( hopClauses( p, /*compact=*/false ) );  // mf1-nx: present-only, after the fold clause
     if( p.tailLegend )
@@ -5383,6 +5391,18 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
                 headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
             }
         }
+        // ── MACRO-MINTED (formacrodefines.h, MR1): defines= on the shown Rust macro_rules! rows, the same posture and the same
+        // "text already served" rule
+        if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forMacroDefinesOn() && sigsPreRendered
+            && !enrich.surfaceOff && !enrich.hopsCutMarker )
+        {
+            const rw::MemberNamesServed answerBodies = servedAnswerBodies();
+            if( rw::spliceMacroDefines( sigsStr, ing, shownSigIds, answerBodies ) > 0 )
+            {
+                headerParts.macroDefinesPresent = true;   // the clause rides beside the attribute it defines
+                headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
+            }
+        }
         // ── SLOT JOIN ROWS (forslots.h, IX1-V2): slot_by= / slot_fields= on the shown function and struct rows, the same posture
         if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forSlotJoinRowsOn() && sigsPreRendered
             && !enrich.surfaceOff && !enrich.hopsCutMarker )
@@ -5412,6 +5432,19 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             if( rw::spliceCtorHop( sigsStr, ing, g, shownSigIds, answerBodies ) > 0 )
             {
                 headerParts.ctorHopPresent = true;   // the clause rides beside the attributes it defines
+                headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
+            }
+        }
+        // ── GETATTR-HOP (forgetattrhop.h): ga= on the POINTER rows of <sigs> (fordemoteall.h's demoted rows) and of <tail> that name
+        // a Python __getattr__ — mem='s posture and its served-text rule. tailStr is final here (its refill ran above) and both
+        // sections are priced after it (the deep-tail ledger below reads tailStr.size()).
+        if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forGetattrHopOn()
+            && !enrich.surfaceOff && !enrich.hopsCutMarker )
+        {
+            const rw::MemberNamesServed answerBodies = servedAnswerBodies();
+            if( rw::spliceGetattrHop( sigsStr, tailStr, ing, g, flRootArg, answerBodies ) > 0 )
+            {
+                headerParts.getattrHopPresent = true;   // the clause rides beside the attributes it defines
                 headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
             }
         }

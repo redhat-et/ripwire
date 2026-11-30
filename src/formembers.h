@@ -193,58 +193,73 @@ struct MemberNamesServed
     std::vector<NodeId> sliced;   // classes the fold served as a member slice
 };
 
-// THE SPLICE: walk the rendered <sigs> rows (each opens `<d l=`, one per `shownIds` entry, in that order) and append
-// ` mem="…"[ mem_more="N"]` to each shown owner row's head the header comment admits. Returns the bytes added (0: no row got a
-// list, `sigs` untouched). A row count that disagrees with `shownIds` splices nothing (the rows are not the ones the ids name).
-inline std::size_t spliceMemberNames( std::string& sigs, const IngestResult& ing, const std::vector<NodeId>& shownIds,
-                                      std::string_view task, const MemberNamesServed& served )
+// ` name="a,b,…"[ name_more="N"]` — the comma-list attribute shape every member of this family prints (mem=/mem_more=,
+// defines=/defines_more=). One writer, so the escaping, the separator and the "a cut is counted, never silent" rule cannot
+// drift between them. `more == 0` omits the second attribute; an empty `names` returns "" (more= alone would claim items the
+// row cannot show).
+template<typename Names>
+inline std::string rowListAttribute( std::string_view name, const Names& names, std::size_t more, std::vector<char>& esc )
+{
+    if( std::ranges::empty( names ) )
+    {
+        return {};
+    }
+    std::string run;
+    run.reserve( name.size() * 2 + 24 );
+    run += ' ';
+    run += name;
+    run += "=\"";
+    bool first = true;
+    for( const auto& n : names )
+    {
+        run += first ? "" : ",";
+        run += escapeXml( std::string_view( n ), esc );
+        first = false;
+    }
+    run += "\"";
+    if( more > 0 )
+    {
+        run += ' ';
+        run += name;
+        run += "_more=\"" + std::to_string( more ) + "\"";
+    }
+    return run;
+}
+
+// THE SPLICE SKELETON, shared by every attribute that rides on the ALREADY-RENDERED <sigs> rows (mem= here, defines= in
+// formacrodefines.h). Two pieces, because the DISCLOSE message must stay a literal at the call site that owns it: the
+// caller collects the row heads and discloses a disagreement in its own words, then hands the heads here.
+//
+// `sigsRowHeadsMatch` collects the offset of every row head (each row opens `<d l=`, one per `shownIds` entry, in that
+// order) and answers whether there are as many as the ids name. False means the rows are not the ones the ids name, so
+// nothing may be spliced: the caller discloses and returns 0.
+inline bool sigsRowHeadsMatch( const std::string& sigs, const std::vector<NodeId>& shownIds, std::vector<std::size_t>& heads )
 {
     constexpr std::string_view kOpen = "<d l=\"";
-    std::vector<std::size_t> heads;
+    heads.clear();
     for( std::size_t at = sigs.find( kOpen ); at != std::string::npos; at = sigs.find( kOpen, at + kOpen.size() ) )
     {
         heads.push_back( at );
     }
-    if( heads.size() != shownIds.size() )
-    {
-        // the rows are not the ones the ids name: no row gets a list, and the answer is the one it was without member names
-        DISCLOSE( Diagnostics::answerUnchanged, "no row carries mem=: the answer is the one without member names",
-                  "spliceMemberNames: the <sigs> rows and the shown ids disagree" );
-        return 0;
-    }
-    std::vector<std::string> words;
-    bool                     haveWords = false;
+    return heads.size() == shownIds.size();
+}
+
+// `spliceRowAttributes` asks `make` for each row's attribute run ("" = this row says nothing) and inserts the runs back to
+// front, so earlier offsets stay valid. Returns the bytes added (0: no row got a run, `sigs` untouched).
+//
+// A template rather than a std::function: this runs over every shown row of every --for answer, so it does not pay an
+// indirect call per row, and `make` returning "" rather than a bool plus an out-parameter is what keeps each caller's
+// "nothing to say about this row" rule in one place.
+template<typename Make>
+inline std::size_t spliceRowAttributes( std::string& sigs, const std::vector<std::size_t>& heads, Make&& make )
+{
     std::vector<std::pair<std::size_t, std::string>> inserts;   // (offset of the head's '>', attribute run)
-    std::vector<char>        esc;
     for( std::size_t i = 0; i < heads.size(); ++i )
     {
-        const NodeId id = shownIds[i];
-        if( id >= ing.symbols.size() || !ReceiverEvidence::classLike( ing.symbols[id].kind )
-            || std::ranges::find( served.sliced, id ) != served.sliced.end()
-            || fold_detail::overlapsServed( ing, id, served.bodies, /*orHolds=*/false ) )
+        std::string run = make( i );
+        if( run.empty() )
         {
-            continue;   // not an owner, or the answer already carries its text (its body, an enclosing body, or its slice)
-        }
-        if( !haveWords )
-        {
-            words     = fold_detail::sliceWords( task );
-            haveWords = true;
-        }
-        const OwnerMemberNames mn = forOwnerMemberNames( ing, id, words, shownIds );
-        if( mn.names.empty() )
-        {
-            continue;   // nothing to name (more= alone would claim members it cannot show: a comma-split name only)
-        }
-        std::string run = " mem=\"";
-        for( std::size_t k = 0; k < mn.names.size(); ++k )
-        {
-            run += k == 0 ? "" : ",";
-            run += escapeXml( mn.names[k], esc );
-        }
-        run += "\"";
-        if( mn.more > 0 )
-        {
-            run += " mem_more=\"" + std::to_string( mn.more ) + "\"";
+            continue;
         }
         const std::size_t close = sigs.find( '>', heads[i] );
         ASSUME( close != std::string::npos && ( i + 1 == heads.size() || close < heads[i + 1] ), "a <d> head closes before the next row opens" );
@@ -258,5 +273,45 @@ inline std::size_t spliceMemberNames( std::string& sigs, const IngestResult& ing
     }
     return added;
 }
+
+// THE SPLICE: walk the rendered <sigs> rows (each opens `<d l=`, one per `shownIds` entry, in that order) and append
+// ` mem="…"[ mem_more="N"]` to each shown owner row's head the header comment admits. Returns the bytes added (0: no row got a
+// list, `sigs` untouched). A row count that disagrees with `shownIds` splices nothing (the rows are not the ones the ids name).
+inline std::size_t spliceMemberNames( std::string& sigs, const IngestResult& ing, const std::vector<NodeId>& shownIds,
+                                      std::string_view task, const MemberNamesServed& served )
+{
+    std::vector<std::size_t> heads;
+    if( !sigsRowHeadsMatch( sigs, shownIds, heads ) )
+    {
+        // the rows are not the ones the ids name: no row gets a list, and the answer is the one it was without member names
+        DISCLOSE( Diagnostics::answerUnchanged, "no row carries mem=: the answer is the one without member names",
+                  "spliceMemberNames: the <sigs> rows and the shown ids disagree" );
+        return 0;
+    }
+    std::vector<std::string> words;
+    bool                     haveWords = false;
+    std::vector<char>        esc;
+    return spliceRowAttributes( sigs, heads,
+                                [ & ]( std::size_t i ) -> std::string
+                                {
+                                    const NodeId id = shownIds[i];
+                                    if( id >= ing.symbols.size() || !ReceiverEvidence::classLike( ing.symbols[id].kind )
+                                        || std::ranges::find( served.sliced, id ) != served.sliced.end()
+                                        || fold_detail::overlapsServed( ing, id, served.bodies, /*orHolds=*/false ) )
+                                    {
+                                        return {};   // not an owner, or the answer already carries its text (its body, an enclosing body, or its slice)
+                                    }
+                                    if( !haveWords )
+                                    {
+                                        words     = fold_detail::sliceWords( task );
+                                        haveWords = true;
+                                    }
+                                    const OwnerMemberNames mn = forOwnerMemberNames( ing, id, words, shownIds );
+                                    // nothing to name: more= alone would claim members it cannot show (a comma-split name only)
+                                    return rowListAttribute( "mem", mn.names, mn.more, esc );
+                                } );
+}
+
+
 
 }   // namespace rw

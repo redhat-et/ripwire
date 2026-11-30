@@ -604,6 +604,14 @@ Discloses: **none**
 | `kForBodyFoldBudgetBytes` | `4000` | — | — |
 | `kForBodyFoldRows` | `3` | — | — |
 
+### `src/forgetattrhop.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kForGetattrHopCap` | `4` | — | — |
+
 ### `src/forgraphverb.h`
 
 Discloses: `path_from_capped`
@@ -658,6 +666,14 @@ Discloses: `capped`, `lit_capped`
 | `kForTableReaderRows` | `2` | — | REG-READER: <lr> reads of a subscript row's table listed (readers= counts all) |
 | `kForTableRows` | `32` | — | shape=table: <ls> rows per anchor (next= lists all) |
 | `kForVerbatimMaxSites` | `3` | — | MSG-VERBATIM: a cue-less whole text with more source sites is no single message |
+
+### `src/formacrodefines.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kForMacroDefinesCap` | `8` | — | — |
 
 ### `src/formanifest.h`
 
@@ -720,6 +736,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kMaxQuestionTokens` | `128` | — | rule 1: tokens scanned, in question order; the rest are disclosed, not scanned |
 | `kMaxSitesPerTok` | `150` | — | a token with more lines than this is not a lead |
 
 ### `src/forreadercallers.h`

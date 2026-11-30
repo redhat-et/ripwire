@@ -59,6 +59,27 @@ has(){ printf '%s' "$2" | grep -q "$1"; }
 terms(){
     python3 -c "print(' '.join('qterm%06d' % i for i in range($1)))"
 }
+# (E) ONLY: the same count of unique terms in a SHORTER spelling, because Linux caps one argv entry at
+# MAX_ARG_STRLEN = 131072 bytes while macOS does not. `terms 20000` is 239,999 bytes, so on Linux the exec
+# of peakwall's python -- and then the `--for=` entry it builds for the binary -- fails E2BIG, peakwall
+# prints nothing, and arm E0 correctly refuses to judge (seen in CI as
+# "/usr/bin/python3: Argument list too long"). Base-36 suffixes keep all 20000 terms unique and distinct
+# in 98,667 bytes. BOTH E calls use this generator: mixing spellings across the pair would confound the
+# ratio the arms are built on. A/C/D keep terms() so the 1024/1025 boundary arms are untouched.
+shortterms(){
+    python3 -c "
+import sys
+D = '0123456789abcdefghijklmnopqrstuvwxyz'
+def b36( i ):
+    if i == 0:
+        return '0'
+    out = ''
+    while i:
+        out = D[ i % 36 ] + out
+        i //= 36
+    return out
+print( ' '.join( 'q' + b36( i ) for i in range( $1 ) ) )"
+}
 
 # ===================================================================================================
 # (A) CROSSING + DISCLOSURE — a task with far more than kMaxUniqueQueryTerms (1024) distinct terms
@@ -159,19 +180,80 @@ else
 fi
 
 # ===================================================================================================
-# (E) NO BLOW-UP — the pathological task completes quickly and RSS stays bounded, not proportional to
-# the corpus x term count product the pre-fix tfFlat allocation would have paid
+# (E) NO BLOW-UP — the pathological task costs no more than the AT-CAP task, in peak memory and in wall
+# time, because past the cap every further unique term owns no tf row and must buy no allocation.
+#
+# BOTH BOUNDS ARE RATIOS OF TWO BACK-TO-BACK RUNS, never an absolute bar. The arm this replaces was
+# `wall <= 10s` on one run, and it went red on main's CI at 11s on the macOS shard of a run whose own
+# summary line reads wall=4109.4s for 242 gates — i.e. on a loaded shared runner, while the Ubuntu and
+# Release twins of the same shard passed. An absolute second-count cannot separate "the walk went
+# superlinear" from "the box was busy", so it reports the runner and calls it the tool. Two adjacent runs
+# on the same box are slow together, so their RATIO cancels the load the absolute bar was measuring.
+#
+# The PEAK bound is the faithful one, and it is NEW: this section's own comment has always claimed "RSS
+# stays bounded, not proportional to the corpus x term count product the pre-fix tfFlat allocation would
+# have paid", but the code only ever looked at the clock. The defect was an allocation defect — a measured
+# 480 KB task string cost 5.2 GB RSS — so peak memory is what the fix is actually about, and a ratio of
+# 1.25 against the at-cap run leaves that blow-up three orders of magnitude outside the bar.
+#
+# The WALL bound is kept, loosened to a ratio, because a cap on the ALLOCATION does not by itself bound a
+# scan over the uncapped term list: an O(terms^2) walk that allocates nothing would pass the peak arm. The
+# 20000-term task carries ~382x the term pairs of the at-cap one, so a genuine quadratic walk clears 5x
+# without effort, while load drift does not.
 # ===================================================================================================
-echo "-- (E) the pathological task does not blow up wall time"
-T0=$( date +%s )
-"$BIN" "$TMP" --for="$( terms 20000 )" --no-cache >/dev/null 2>&1
-T1=$( date +%s )
-ELAPSED=$(( T1 - T0 ))
-if [ "$ELAPSED" -le 10 ]; then
-    ok "E1: a 20000-unique-term task completes in ${ELAPSED}s (<=10s) — bounded by the cap, not the paste"
+echo "-- (E) the pathological task costs no more than the at-cap task"
+# peak MB and wall ms of ONE run: ru_maxrss is bytes on macOS and kilobytes on Linux (the largeallocpeakcheck
+# idiom), and both come from the same wait4 so the two numbers describe the same process.
+peakwall(){ # $1 = task string -> "peakMB wallMs"
+    HOME="$TMP" python3 -I -c '
+import os, subprocess, sys, time
+bin_, root, task = sys.argv[ 1 ], sys.argv[ 2 ], sys.argv[ 3 ]
+t0 = time.monotonic()
+with open( os.devnull, "wb" ) as null:
+    p = subprocess.Popen( [ bin_, root, "--for=" + task, "--no-cache" ], stdout = null, stderr = null )
+    _, _, ru = os.wait4( p.pid, 0 )
+ms   = int( ( time.monotonic() - t0 ) * 1000 )
+peak = ru.ru_maxrss // ( 1048576 if sys.platform == "darwin" else 1024 )
+print( "%d %d" % ( peak, ms ) )' "$BIN" "$TMP" "$1"
+}
+# The comparators, named so the mutation control can exercise the SAME code the arms are judged by.
+PEAK_RATIO_PCT=125   # peak( 20000 ) <= 125 % of peak( at cap ) + the floor below
+PEAK_FLOOR_MB=8      # allocator noise and the ~92 KB longer task string itself
+WALL_RATIO_PCT=500   # wall( 20000 ) <= 5 x wall( at cap ) + the floor below
+WALL_FLOOR_MS=2000   # process start-up and one-off I/O, which do not scale with the paste
+peakOk(){ [ "$1" -le $(( $2 * PEAK_RATIO_PCT / 100 + PEAK_FLOOR_MB )) ]; }
+wallOk(){ [ "$1" -le $(( $2 * WALL_RATIO_PCT / 100 + WALL_FLOOR_MS )) ]; }
+
+read -r PEAK_CAP WALL_CAP <<EOF2
+$( peakwall "$( shortterms 1024 )" )
+EOF2
+read -r PEAK_BIG WALL_BIG <<EOF2
+$( peakwall "$( shortterms 20000 )" )
+EOF2
+if [ -z "${PEAK_CAP:-}" ] || [ -z "${PEAK_BIG:-}" ] || [ "${PEAK_CAP:-0}" -le 0 ]; then
+    no "E0: could not read a peak/wall pair (at-cap='$PEAK_CAP $WALL_CAP', 20000='$PEAK_BIG $WALL_BIG') — E1/E2 cannot judge anything"
 else
-    no "E1: a 20000-unique-term task took ${ELAPSED}s — looks unbounded"
+    ok "E0: both runs measured — at-cap ${PEAK_CAP}MB/${WALL_CAP}ms, 20000-term ${PEAK_BIG}MB/${WALL_BIG}ms"
+    if peakOk "$PEAK_BIG" "$PEAK_CAP"; then
+        ok "E1: peak ${PEAK_BIG}MB on 20000 unique terms is within ${PEAK_RATIO_PCT}% + ${PEAK_FLOOR_MB}MB of the at-cap run's ${PEAK_CAP}MB — the allocation follows the cap, not the paste"
+    else
+        no "E1: peak ${PEAK_BIG}MB on 20000 unique terms against ${PEAK_CAP}MB at the cap — past the cap a term owns no tf row, so it must buy no allocation"
+    fi
+    if wallOk "$WALL_BIG" "$WALL_CAP"; then
+        ok "E2: wall ${WALL_BIG}ms on 20000 unique terms is within ${WALL_RATIO_PCT}% + ${WALL_FLOOR_MS}ms of the at-cap run's ${WALL_CAP}ms — no scan over the uncapped list"
+    else
+        no "E2: wall ${WALL_BIG}ms on 20000 unique terms against ${WALL_CAP}ms at the cap — ~382x the term pairs, so this is the shape of a walk over the UNCAPPED list"
+    fi
 fi
+# E3 MUTATION CONTROL. A ratio arm passes on any binary when the ratio is wide enough, so both comparators are
+# shown to fire on a fabricated pair and to accept an honest one. This exercises peakOk/wallOk themselves, which
+# is what E1/E2 are judged by, so neither arm can be inert.
+e3=0
+peakOk 5200 40   && { no "E3: peakOk accepted 5200MB against a 40MB at-cap run (the 5.2 GB blow-up this guard exists for)"; e3=1; }
+wallOk 400000 900 && { no "E3: wallOk accepted 400000ms against a 900ms at-cap run"; e3=1; }
+peakOk 44 40     || { no "E3: peakOk rejected 44MB against 40MB — inside ${PEAK_RATIO_PCT}% + ${PEAK_FLOOR_MB}MB, so the bar is too tight to pass honestly"; e3=1; }
+wallOk 3000 900  || { no "E3: wallOk rejected 3000ms against 900ms — inside ${WALL_RATIO_PCT}% + ${WALL_FLOOR_MS}ms, so the bar is too tight to pass honestly"; e3=1; }
+[ "$e3" = 0 ] && ok "E3: mutation control — both comparators reject the historical blow-up (5.2 GB vs 40 MB; 400 s vs 0.9 s) and accept an honest pair"
 
 if [ "$fail" = 0 ]; then
     echo "ALL PASS"

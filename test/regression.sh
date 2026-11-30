@@ -595,12 +595,15 @@ for _g in \
     forexemplarcheck \
     forfileanchorcheck \
     forfilesymscheck \
+    forgetattrhopcheck \
     forhdrshapecheck \
     forheadrrcheck \
     forinitslotscheck \
     forkeybodycheck \
     forlenscheck \
     forliteralcheck \
+    formacrodefinescheck \
+    formacrofamilycheck \
     formanifestcheck \
     formatgatecheck \
     formaxtokenscheck \
@@ -811,6 +814,7 @@ for _g in \
     mcpframehonestycheck \
     mcpgrepdegradedcheck \
     mcphandlecheck \
+    mcphandletablecheck \
     mcpincrementalcheck \
     mcplisttrimcheck \
     mcpmanifestcheck \
@@ -835,7 +839,9 @@ for _g in \
     mcpw2fixcheck \
     mcpw3fixcheck \
     mcpwatchercheck \
+    mdanchorscalecheck \
     mdembedcheck \
+    mdscopescalecheck \
     mdsectioncheck \
     memceilingcheck \
     memguardcheck \
@@ -1239,6 +1245,7 @@ for _g in \
     verifycheck \
     versioncheck \
     versionlabelcheck \
+    vrdeclscanlinearcheck \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \

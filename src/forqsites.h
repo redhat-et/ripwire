@@ -74,6 +74,33 @@ struct Token
     bool        shaped    = false;   // identifier-shaped: sorts ahead of a plain word
 };
 
+// ── RULE 1'S INPUT BLOW-UP GUARD ─────────────────────────────────────────────────────────────────────
+// A --for task is agent-supplied text, not a hand-typed question: an agent can paste a whole file, log or issue body
+// (lexical.h kMaxUniqueQueryTerms carries that history and the 5.2 GB it once cost). Rule 1 turns such a paste into one
+// TOKEN PER DISTINCT WORD, and rule 2 then buys each token a WHOLE-CORPUS literal scan plus a pass over every unindexed
+// text file — so the block's cost was the paste's word count times the corpus, and a 16,384-word task measured 6.9 s of a
+// --for answer on a ONE-FUNCTION corpus (79 % of the whole call; sample(1), test/forblowupcheck.sh (E)).
+//
+// WHY NOT kMaxUniqueQueryTerms (1024). That cap prices a BM25 term, which costs one tf row in an allocation the cap
+// bounds; a token here costs a scan of every indexed byte. The two units are five orders of magnitude apart, so 1024 of
+// THESE would still be a blow-up on any real tree (1024 scans of a 100 MB corpus), and a cap set where the cost is must
+// sit far below it. The bound is picked from what this block can ever SHOW: 1,000 B of elements (kBlockBytes) at ~28 B for
+// the smallest `<qs t="abcd" n="1">p:1</qs>` is about 34 elements, and the longest real --for task on record spells ~10
+// words, so 128 is ~4x the most that can print and ~12x the longest real question.
+//
+// NOT SILENT. Rule 4 orders tokens by fewest sites, so a word past the cap could have outranked one before it: the cut
+// can change which elements print, and questionSitesBlock therefore says so (questionTokensCutNote) whenever it bites,
+// with the total it bit into. Zero bytes on every question that stays under it.
+inline constexpr std::size_t kMaxQuestionTokens = 128;   // rule 1: tokens scanned, in question order; the rest are disclosed, not scanned
+
+// Rule 1's product: the tokens rule 2 will scan, and — when the cap above bit — how many rule 1 actually kept.
+struct QuestionTokens
+{
+    std::vector<Token> toks;               // at most kMaxQuestionTokens of them, in question order
+    std::size_t        seenTotal = 0;      // every token rule 1 kept, scanned or not — a distinct count, never an occurrence one
+    bool               cut       = false;  // seenTotal > toks.size(): the block covers a PREFIX of the question's words
+};
+
 namespace detail
 {
 [[nodiscard]] inline bool isWordByte( unsigned char c ) noexcept { return darkflags::identByte( c ); }
@@ -225,16 +252,25 @@ struct RawToken
     bool        fromCode = false;
 };
 
-inline void addRaw( std::vector<RawToken>& raw, std::string_view t, bool fromCode )
+// The raw tokens in first-spelling order, with a set so "already taken?" is one hash. It was a SCAN over every token taken
+// so far, which is quadratic in a paste's word count: see kMaxQuestionTokens above for what that measured. Same tokens,
+// same order, either way — `taken` holds its own copies, so a token vector that reallocates cannot dangle it.
+struct RawTokens
 {
-    if( std::ranges::none_of( raw, [ t ]( const RawToken& r ) { return r.text == t; } ) )
+    std::vector<RawToken> toks;
+    HashSet<std::string>  taken;
+};
+
+inline void addRaw( RawTokens& raw, std::string_view t, bool fromCode )
+{
+    if( raw.taken.insert( std::string( t ) ).second )
     {
-        raw.push_back( { std::string( t ), fromCode } );   // first spelling wins (OrderedDict.setdefault)
+        raw.toks.push_back( { std::string( t ), fromCode } );   // first spelling wins (OrderedDict.setdefault)
     }
 }
 
 // Every `--opt` / `-opt` / identifier inside one backtick span.
-inline void scanCodeSpan( std::string_view span, std::vector<RawToken>& raw )
+inline void scanCodeSpan( std::string_view span, RawTokens& raw )
 {
     for( std::size_t j = 0; j < span.size(); )
     {
@@ -251,7 +287,7 @@ inline void scanCodeSpan( std::string_view span, std::vector<RawToken>& raw )
 }
 
 // Every `--long-opt` and identifier over the whole question; one followed by `(` is code.
-inline void scanProse( std::string_view q, std::vector<RawToken>& raw )
+inline void scanProse( std::string_view q, RawTokens& raw )
 {
     for( std::size_t j = 0; j < q.size(); )
     {
@@ -273,10 +309,10 @@ inline void scanProse( std::string_view q, std::vector<RawToken>& raw )
 }
 
 // The question's tokens in rule 1's order: backtick spans first, then the whole question.
-[[nodiscard]] inline std::vector<RawToken> rawTokens( std::string_view q )
+[[nodiscard]] inline RawTokens rawTokens( std::string_view q )
 {
-    std::vector<RawToken> raw;
-    std::size_t           open = q.find( '`' );
+    RawTokens   raw;
+    std::size_t open = q.find( '`' );
     while( open != std::string_view::npos )
     {
         const std::size_t close = q.find( '`', open + 1 );
@@ -309,11 +345,24 @@ inline void scanProse( std::string_view q, std::vector<RawToken>& raw )
            && std::ranges::none_of( x, []( char ch ) { return isUpper( (unsigned char)ch ); } );
 }
 
-// Rule 1's keep tests, in cands.py's order: `seen` is marked before the stopword and plain-word tests.
-[[nodiscard]] inline std::vector<Token> candidates( const std::vector<RawToken>& raw )
+// One token rule 1 kept: into the list, or — past rule 1's cap — counted and disclosed instead of scanned. Its own step so
+// that the keep TESTS below read exactly as cands.py's do; the cap is not one of them.
+inline void keepCandidate( QuestionTokens& out, std::string_view x, bool shaped )
 {
-    std::vector<Token>       out;
-    std::vector<std::string> seen;
+    ++out.seenTotal;   // counted whether or not it is scanned, so the disclosed total is the question's own
+    if( out.toks.size() < kMaxQuestionTokens )
+    {
+        out.toks.push_back( { std::string( x ), !( x.starts_with( '-' ) || hasSep( x, true ) ), shaped } );
+        return;
+    }
+    out.cut = true;   // rule 1's cap bit: questionSitesBlock discloses it, it is never dropped in silence
+}
+
+// Rule 1's keep tests, in cands.py's order: `seen` is marked before the stopword and plain-word tests.
+[[nodiscard]] inline QuestionTokens candidates( const std::vector<RawToken>& raw )
+{
+    QuestionTokens       out;
+    HashSet<std::string> seen;   // the `seen` list, probed by hash: a paste's words made the linear scan quadratic
     for( const RawToken& r : raw )
     {
         std::vector<std::string_view> parts{ r.text };
@@ -323,27 +372,34 @@ inline void scanProse( std::string_view q, std::vector<RawToken>& raw )
         }
         for( const std::string_view x : parts )
         {
-            if( x.size() < 3 || std::ranges::find( seen, x ) != seen.end() || hasShortDottedPart( x ) )
+            if( x.size() < 3 || seen.contains( std::string( x ) ) || hasShortDottedPart( x ) )
             {
                 continue;
             }
-            seen.emplace_back( x );
+            seen.emplace( x );
             const bool shaped = isShaped( x, r.fromCode );
             if( isStopword( routeLower( x ) ) || ( !shaped && ( x.size() < 4 || !isLowerWord( x ) ) ) )
             {
                 continue;
             }
-            out.push_back( { std::string( x ), !( x.starts_with( '-' ) || hasSep( x, true ) ), shaped } );
+            keepCandidate( out, x, shaped );
         }
     }
     return out;
 }
 }   // namespace detail
 
-// Rule 1: the question's tokens (a plain word's rarity, rule 3, is judged on its sites).
+// Rule 1: the question's tokens (a plain word's rarity, rule 3, is judged on its sites), under rule 1's cap, with the total
+// the cap was applied to. ONE producer: the block's scans and the FOR-SCAN-ONCE batch's expectations (batchExpectations
+// below) both read it, so the patterns the batch is told to expect are exactly the ones the block asks it for.
+[[nodiscard]] inline QuestionTokens questionTokensCut( std::string_view q )
+{
+    return detail::candidates( detail::rawTokens( q ).toks );
+}
+
 [[nodiscard]] inline std::vector<Token> questionTokens( std::string_view q )
 {
-    return detail::candidates( detail::rawTokens( q ) );
+    return questionTokensCut( q ).toks;
 }
 
 // One token's sites: (path, line) in the scan's order, one per line.
@@ -640,15 +696,42 @@ static_assert( kMaxSitesPerTok == 150 && kLegend.find( "150 lines or fewer" ) !=
 static_assert( kRareWordSites == 20 && kLegend.find( "20 lines or fewer" ) != std::string_view::npos, "the qs legend states the plain-word cap" );
 
 // The whole θ11 block for `task` ("" when the knob is off or no token fits): the legend comment, then the <qs> elements, no newline (G4).
+// Rule 1's cap fired: what the block covers, and what it does not. A PER-ANSWER note carrying the real total, which is
+// where this cap parts company with the three above it — kBlockBytes, kMaxSitesPerTok and kRareWordSites emit no
+// attribute at all, stating their rule once in kLegend with a static_assert tying each sentence to its constant. That is
+// right for what THEY are: the two rarity caps are SELECTION RULES (a token on more than 150 lines is not a lead, a plain
+// word on more than 20 is prose), losing nothing the reader asked for, and kBlockBytes cuts the ORDERED TAIL, which rule 4
+// has already put last. This one cuts a PREFIX OF THE INPUT: what it drops is not the weakest candidate but merely the
+// latest, and since rule 4 orders by fewest sites a word past the cap can be the sharpest lead in the question. So it
+// reports, every time it bites, with the count it bit into.
+//
+// NOT a clause in kLegend as well: kLegend rides on EVERY block, and a cap that almost never fires may not cost the
+// ordinary question a byte — the cap-disclosure rule's "zero unless a cap actually bit" (mention.h CapDisclosure).
+// NOT a root attribute: this block is composed after the root tag has been emitted and is spliced into the rendered page
+// (insertBlock), so the block's own bytes are the channel it has.
+// NO static_assert on the digits, unlike the three siblings, because there is nothing for it to guard: the note is built
+// from kMaxQuestionTokens itself, so the number cannot drift from the constant. What their static_assert gives statically,
+// this cap gets behaviourally from forqsitescheck (Q15), which gates BOTH directions — the note must fire with a total
+// exceeding the cap it names, and must not fire on an ordinary question.
+// No "--" in it: it rides inside an XML comment, where a double hyphen is ill-formed (G4).
+[[nodiscard]] inline std::string questionTokensCutNote( std::size_t seenTotal )
+{
+    return "<!-- qs_cut: this question spells " + std::to_string( seenTotal ) + " candidate words; the sites below are those of its FIRST "
+           + std::to_string( kMaxQuestionTokens ) + " in question order only, so what is listed here is no complete account of where its words occur -->";
+}
+
 [[nodiscard]] inline std::string questionSitesBlock( const IngestResult& ing, std::string_view task, std::string_view root )
 {
     if( !thetaElevenOn() )
     {
         return {};
     }
-    const std::vector<Token> toks  = questionTokens( task );
-    const std::string        lines = formatLines( collectSites( ing, toks, root.empty() ? std::string() : sarif::rootPrefixOf( root ) ) );
-    return lines.empty() ? std::string() : std::string( kLegend ) + lines;
+    const QuestionTokens qt    = questionTokensCut( task );
+    const std::string    lines = formatLines( collectSites( ing, qt.toks, root.empty() ? std::string() : sarif::rootPrefixOf( root ) ) );
+    const std::string    cut   = qt.cut ? questionTokensCutNote( qt.seenTotal ) : std::string();
+    // A cut with no element left to print still speaks: without this the pathological paste whose scanned prefix matched
+    // nothing would read as "this question names nothing in the corpus", which is the silent zero the guard exists to avoid.
+    return lines.empty() && cut.empty() ? std::string() : std::string( kLegend ) + cut + lines;
 }
 
 // Inside the root: the block goes in after the answer's last element, ahead of the comments that close the root (the document legend
