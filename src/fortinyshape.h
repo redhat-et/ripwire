@@ -62,6 +62,8 @@
 #include "forreadhint.h"    // READ-HINT: kReadHintClause — the copied act line's Read= keeps its clause
 #include "forrowlines.h"    // readSection / unescaped — the one strict row reader
 #include "fortinyshapeswitch.h" // tinyShapeOn / tinyShapeForced — the switch (default ON; RIPWIRE_TINY_SHAPE=0 off)
+#include "defsigswitch.h"      // S6 SIG-ON-DEFS: kDefSigMaxBytes — the signature line's cap
+#include "questionclass.h"     // S6: questionIsWhereDefined — the class whose page carries the signature line
 #include "nextverb.h"       // nextAttrXml — a continuation attribute
 #include "serialize.h"      // attrOf / pricedRootAttrTokens / kBytesPerTokenDefault
 
@@ -82,6 +84,12 @@ inline constexpr std::string_view kTinyClause =
     "<!-- tiny shape (a named location): each sigs line is P:L-E N, a ranked definition (path:first-last line, name), best first; "
     "no bodies: Read the ranges; more next= is the call for the full answer -->";
 
+// S6 SIG-ON-DEFS: the clause when a line carries its signature (a where-defined question's named definitions, defsigswitch.h)
+inline constexpr std::string_view kTinyClauseSig =
+    "<!-- tiny shape (a named location): each sigs line is P:L-E N, a ranked definition (path:first-last line, name), best first; "
+    "a definition of the named symbol adds | SIG, its signature up to the body (cut with an ellipsis past 90 B); "
+    "no bodies: Read the ranges; more next= is the call for the full answer -->";
+
 // The root attributes the tiny root keeps: what names the question, the ranker and the tree, not what describes a dropped block.
 inline constexpr std::string_view kKeptRootAttrs[] = { "task", "route", "root", "confidence", "margin_pct", "at", "schema" };
 
@@ -93,6 +101,7 @@ struct RangeRow
 {
     std::string_view p, l, e, n;
     bool             unlineable = false;
+    std::string_view sig;   // S6: the row's signature text as the render printed it (escaped; empty on a self-closing row)
 };
 
 // Every ranked <d> row of the raw <sigs>, in rank order (the caller lists the top kTinyRows and the same-name rows past them).
@@ -105,9 +114,11 @@ struct RangeRow
     for( const rowlines::Row& row : sec->rows )
     {
         if( !row.tag || row.tag->name != "d" ) { continue; }
-        const std::string_view tag = actline::detail::openTagText( row );
+        const std::string_view tag  = actline::detail::openTagText( row );
+        const std::size_t      sigE = row.rest.find( "</d>" );
         rows.push_back( { rw::attrOf( tag, "p" ), rw::attrOf( tag, "l" ), rw::attrOf( tag, "e" ), rw::attrOf( tag, "n" ),
-                          !rw::attrOf( tag, "extent_suspect" ).empty() || row.xml.contains( "<note " ) } );
+                          !rw::attrOf( tag, "extent_suspect" ).empty() || row.xml.contains( "<note " ),
+                          sigE == std::string_view::npos ? std::string_view() : row.rest.substr( 0, sigE ) } );
     }
     return rows;
 }
@@ -490,6 +501,29 @@ inline constexpr WindowedPhrase kWindowedPhrases[] = {
     return named.empty() ? std::nullopt : std::optional( named.front().p );
 }
 
+// S6: the " | SIG" a named definition's line carries — the row's printed signature, unescaped, cut at kDefSigMaxBytes; empty when the
+// row printed none or its text cannot ride the one CDATA line (a "]]>" or a line break).
+[[nodiscard]] inline std::string sigSuffix( const RangeRow& r )
+{
+    std::string sig = rowlines::unescaped( r.sig );
+    if( sig.empty() || sig.contains( "]]>" ) || sig.find_first_of( "\n\r" ) != std::string::npos )
+    {
+        return {};
+    }
+    rw::truncateUtf8WithEllipsis( sig, rw::defsig::kDefSigMaxBytes );
+    return " | " + sig;
+}
+
+// One sigs line, P:L-E N, appended to `lines` (newline-separated); `withSig` adds the row's " | SIG" (S6). True when a SIG rode.
+inline bool appendRangeLine( std::string& lines, const RangeRow& r, bool withSig )
+{
+    lines.append( lines.empty() ? "" : "\n" ).append( rowlines::unescaped( r.p ) ).append( ":" ).append( r.l );
+    lines.append( r.e.empty() ? "" : "-" ).append( r.e ).append( " " ).append( rowlines::unescaped( r.n ) );
+    const std::string sig = withSig ? sigSuffix( r ) : std::string();
+    lines.append( sig );
+    return !sig.empty();
+}
+
 // The leading-legend comment whose text starts with `lead`, or empty.
 [[nodiscard]] inline std::string_view leadComment( std::string_view doc, const std::vector<answerfirst::Block>& blocks, std::string_view lead )
 {
@@ -520,7 +554,9 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
 
 // The tiny answer for `doc` (a RAW --for render, the act line already in), or nullopt when the detector does not fire. `task` is the
 // question; `moreCall` the call that returns the full page 1.
-[[nodiscard]] inline std::optional<std::string> tinyAnswer( std::string_view doc, std::string_view task, std::string_view moreCall )
+// `defSigs`: S6 SIG-ON-DEFS is on (defsigswitch.h) — on a where-defined question (questionclass.h) each named definition's line adds
+// its signature.
+[[nodiscard]] inline std::optional<std::string> tinyAnswer( std::string_view doc, std::string_view task, std::string_view moreCall, bool defSigs = false )
 {
     const std::optional<answerfirst::RootBody> rb = doc.starts_with( "<ctx" ) ? answerfirst::rootBody( doc ) : std::nullopt;
     if( !rb ) { return std::nullopt; }
@@ -547,12 +583,13 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
     // HONESTY, extentcheck (D)) or a saved note on the symbol (notecanoncheck R1).
     if( !forced && std::ranges::any_of( rows, []( const detail::RangeRow& r ) { return r.unlineable; } ) ) { return std::nullopt; }
 
+    const bool  sigLines = defSigs && !forced && rw::qclass::questionIsWhereDefined( task );
+    bool        anySig   = false;
     std::string lines;
     for( const detail::RangeRow& r : rows )
     {
         if( r.p.empty() || r.l.empty() ) { continue; }
-        lines.append( lines.empty() ? "" : "\n" ).append( rowlines::unescaped( r.p ) ).append( ":" ).append( r.l );
-        lines.append( r.e.empty() ? "" : "-" ).append( r.e ).append( " " ).append( rowlines::unescaped( r.n ) );
+        anySig = detail::appendRangeLine( lines, r, sigLines && detail::namesASymbol( r.n, syms ) ) || anySig;
     }
     if( lines.empty() || lines.find( "]]>" ) != std::string::npos ) { return std::nullopt; }
 
@@ -565,7 +602,7 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
     out.append( " shape=\"tiny\"" );
     const std::size_t priceAt = out.size();
     out.append( ">" );
-    out.append( detail::leadComment( doc, blocks, "<!-- root= " ) ).append( kTinyClause );
+    out.append( detail::leadComment( doc, blocks, "<!-- root= " ) ).append( anySig ? kTinyClauseSig : kTinyClause );
     const auto act = std::ranges::find_if( blocks, []( const answerfirst::Block& b ) { return !b.comment && b.name == "act"; } );
     const std::string_view actLine = act == blocks.end() ? std::string_view() : doc.substr( act->begin, act->end - act->begin );
     out.append( actLine.empty() ? std::string_view() : actline::kActClause );

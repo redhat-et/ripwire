@@ -938,11 +938,13 @@ inline rw::answergrade::AnswerGradeMarks computeAnswerGrade( const AnswerGradePa
                                                              std::string_view reexportsXml )
 {
     namespace ag = rw::answergrade;
-    ag::AnswerGradeMarks   marks;
-    std::vector<ag::Grade> defs;
+    ag::AnswerGradeMarks     marks;
+    std::vector<ag::Grade>   defs;
+    std::optional<ag::Grade> callers;
     if( !callersXml.empty() )
     {
-        marks.callers = ag::gradeAttrs( ag::gradeCallers( p.ing, p.g, callersXml, p.selfHookXml, p.rootArg ) );
+        callers       = ag::gradeCallers( p.ing, p.g, callersXml, p.selfHookXml, p.rootArg );
+        marks.callers = ag::gradeAttrs( *callers );
     }
     if( p.printedSigs != nullptr && p.routeNote.starts_with( "name-exact(" ) && sigsXml.starts_with( "<sigs" ) )
     {
@@ -957,16 +959,8 @@ inline rw::answergrade::AnswerGradeMarks computeAnswerGrade( const AnswerGradePa
         marks.reexports = ag::gradeAttrs( *gr );
         defs.push_back( *gr );
     }
-    marks.root         = ag::rootAttrs( p.cfg.forTask, defs );
-    const bool compact = p.header.compactLegend;
-    if( !marks.callers.empty() || !marks.sigs.empty() || !marks.reexports.empty() )
-    {
-        marks.clauses += compact ? ag::kCompactSetLegend : ag::kSetLegend;
-    }
-    if( !marks.root.empty() )
-    {
-        marks.clauses += compact ? ag::kCompactClassLegend : ag::kClassLegend;
-    }
+    marks.root    = ag::rootAttrs( p.cfg.forTask, defs, callers ? &*callers : nullptr );
+    marks.clauses = ag::gradeClauses( marks, p.header.compactLegend );
     return marks;
 }
 
@@ -6309,7 +6303,24 @@ inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::stri
         return std::nullopt;
     }
     const std::string_view rows = rw::rowlines::rowLinesOn() ? "" : " --rows=lines";
-    return rw::tinyshape::tinyAnswer( doc, cfg.forTask, forPageCall( cfg ) + std::string( rows ) + " --page-bytes=" + std::to_string( cfg.forPageBytes ) );
+    return rw::tinyshape::tinyAnswer( doc, cfg.forTask, forPageCall( cfg ) + std::string( rows ) + " --page-bytes=" + std::to_string( cfg.forPageBytes ),
+                                      rw::defsig::defSigsOn( cfg.defSigsSpec ) );   // S6 SIG-ON-DEFS
+}
+
+// S3 GRADE-REACH: the tiny page grades the definitions IT lists (answergrade.h gradeTinyPage) — never the full render's <sigs> head,
+// which printed rows the tiny page does not — and the root's answer= grade= follow that block. The render's marks otherwise.
+inline rw::answergrade::AnswerGradeMarks tinyAnswerGrade( const MainDispatch& d, const rw::answergrade::AnswerGradeMarks& rendered, std::string_view tiny )
+{
+    namespace ag = rw::answergrade;
+    if( !ag::answerGradeOn( d.cfg.answerGradeSpec ) )
+    {
+        return rendered;
+    }
+    ag::AnswerGradeMarks           marks = rendered;
+    const std::optional<ag::Grade> gr    = ag::gradeTinyPage( d.ing, d.cfg.forTask, tiny );
+    marks.sigs                           = gr ? ag::gradeAttrs( *gr ) : std::string();
+    marks.root                           = ag::rootAttrs( d.cfg.forTask, gr ? std::span<const ag::Grade>( &*gr, 1 ) : std::span<const ag::Grade>() );
+    return marks;
 }
 
 // θ11: the bytes the question-sites block appends to page 1 after paging (insertBlock's newline included), reserved under the cap
@@ -6611,7 +6622,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );   // BR1 (foractline.h): into the raw render, as every path does — first
             if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
             {
-                applyAnswerGrade( *tiny, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
+                applyAnswerGrade( *tiny, tinyAnswerGrade( d, r.ledger.answerGrade, *tiny ), forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
                 forSubjectInto( *tiny, d, 0, forInsertTokenLimit( d.cfg ) );   // QSUBJECT (report-only): after the shape, which keeps its own root attributes
                 rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
                 std::fwrite( tiny->data(), 1, tiny->size(), stdout );

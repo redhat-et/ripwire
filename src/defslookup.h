@@ -25,7 +25,8 @@
 #include "nextverb.h"      // nextFlag / nextAttrXml
 #include "pathpairs.h"     // pathDefInTests — the one test-path rule --path's twins use
 #include "redact.h"        // redactInPlace — to= is source text
-#include "serialize.h"     // escapeXml / jsonStr / symTag
+#include "serialize.h"     // escapeXml / jsonStr / symTag / cleanSig / truncateUtf8WithEllipsis
+#include "defsigswitch.h"  // S6 SIG-ON-DEFS: kDefSigMaxBytes
 #include "infra/tablelookup.h"  // findSortedByField — the alias-target side table is ascending by id
 
 #include <algorithm>
@@ -433,8 +434,9 @@ inline void aliasTargetAttrsJson( std::string& out, const AliasTargetText& a )
     }
 }
 
+// `sig`: S6 SIG-ON-DEFS — the row's signature line (defSigLine), printed as sig= after every other attribute; empty: none.
 inline void defRowXml( std::string& out, const IngestResult& ing, const DefLookup& L, const DefRow& r, const MemberOwners& owners, bool compact, bool aliasTarget = false,
-                       RedactCounts* redact = nullptr )
+                       RedactCounts* redact = nullptr, std::string_view sig = {} )
 {
     std::vector<char> esc;
     const Symbol&     s = ing.symbols[ r.rep ];
@@ -475,7 +477,25 @@ inline void defRowXml( std::string& out, const IngestResult& ing, const DefLooku
     {
         out += " by=\"" + std::string( escapeXml( r.by, esc ) ) + "\"";
     }
+    if( !sig.empty() )
+    {
+        out += " sig=\"" + std::string( escapeXml( sig, esc ) ) + "\"";   // S6 SIG-ON-DEFS
+    }
     out += "/>";
+}
+
+// S6 SIG-ON-DEFS: the signature line of a definition — cleanSig's whitespace-folded text up to its body (`{` or `;`), redacted like
+// every printed signature, cut codepoint-safe at kDefSigMaxBytes with an ellipsis; "" when the symbol has no signature span or its
+// file cannot be read whole. `text` is the file's content (the caller reads each file once).
+inline std::string defSigLine( const Symbol& s, std::string_view text, RedactCounts* redact )
+{
+    if( s.sigEndByte <= s.sigStartByte || s.sigEndByte > text.size() )
+    {
+        return {};
+    }
+    std::string sig = cleanSig( text.data(), s.sigStartByte, s.sigEndByte, redact );
+    truncateUtf8WithEllipsis( sig, defsig::kDefSigMaxBytes );
+    return sig;
 }
 
 inline void defRowJson( std::string& out, const IngestResult& ing, const DefLookup& L, const DefRow& r, const MemberOwners& owners, RedactCounts* redact = nullptr )

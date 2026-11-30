@@ -476,6 +476,7 @@ for _g in \
     defectackschemecheck \
     defectshapecheck \
     defoverdeclcheck \
+    defsigcheck \
     defslookupcheck \
     degradedhintcheck \
     demoterefillcheck \

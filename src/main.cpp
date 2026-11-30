@@ -571,6 +571,9 @@ struct MainDispatch
     std::size_t*                           pageRowsOut = nullptr;  // PG1: where --grep reports the rows its page window held (the longer list)
     bool                                   grepEncEveryRow = false; // GREP-SLIM: a --grep render read by code, not printed (route evidence):
                                                                     //   every <enc> row, plain ones included (verbs_grep.h grepSlimOn)
+    bool                                   gradeSet = false;        // S3 GRADE-REACH: this verb render IS the answer served (the bare verb, or a
+                                                                    //   routed one) and the grade is on: the callers / defs / grep emitters print
+                                                                    //   set= (answergrade.h). A render read by code, or a --for block's, never does.
 };
 
 }   // namespace — part 1: the shared preamble helpers + the verb-dispatch context
@@ -6695,7 +6698,8 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // Phase B7.2: bundle the shared post-graph state; each verb handler below reads what it needs.
     const MainDispatch dsp{ cfg, ing, g, root, multiRoot, ws, fanIn, fanInPtr, qmetrics,
                            ampPtr, cboPtr, testedPtr, lcom4Ptr, impurePtr, forChurn, redactCounts, redactPtr, notesPtr,
-                           notesDegraded, grepPhases.valid ? &grepPhases : nullptr, needsValueUses };
+                           notesDegraded, grepPhases.valid ? &grepPhases : nullptr, needsValueUses, /*pageRowCap=*/-1, /*pageRowsOut=*/nullptr,
+                           /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) };
 
     // Every verb from here on answers from the built graph: its query and its emit are this scope (the self-profile's
     // "after the graph" share; the verbs' own scopes nest inside it).

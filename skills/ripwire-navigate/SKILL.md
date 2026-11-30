@@ -40,6 +40,8 @@ Run the one verb that fits, then stop; read source only for the rows that matter
 or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit in Claude Code), not the whole file.
 `counts_floor="1"` = a floor, not a total. `amb="K"` = K calls resolved by name to several definitions — read the source when the target matters.
 On a `--for` callers block, `set="exact"` = every caller in the indexed tree: stop; `set="floor" why=` = at least these.
+`--callers`, `--defs` and `--grep` carry the same `set=` on their own answers; a `--defs` row's `sig=` is the signature, so
+the row alone says what the definition takes (`--def-sigs=off` drops it).
 Name-based edges miss dynamic dispatch, callbacks and macros: a high-rank symbol with no edges can be a dispatch hub.
 
 ## Reference files

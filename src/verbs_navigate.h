@@ -295,6 +295,20 @@ inline int emitCallHierarchyAlt( const rw::Config& cfg, const rw::IngestResult& 
 }
 
 
+// S3 GRADE-REACH: the callers verb's set= (answergrade.h gradeCallerSet over the verb's own resolution and window), when this render
+// is the answer served (MainDispatch::gradeSet) in XML; "" otherwise, and "" when the selector is not one function (C1: ungraded).
+inline std::string chCallerSetGrade( const MainDispatch& d, std::span<const rw::NodeId> matches, std::string_view sym, std::size_t shown, std::size_t total )
+{
+    const rw::Config& cfg = d.cfg;
+    if( !d.gradeSet || cfg.callers.empty() || cfg.json || cfg.columnar )
+    {
+        return {};
+    }
+    const std::string_view    rootDir = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? std::string_view( cfg.roots[0] ) : std::string_view();
+    const rw::answergrade::Grade gr   = rw::answergrade::gradeCallerSet( d.ing, d.g, matches, sym, { shown, total }, /*selfHook=*/false, rootDir );
+    return gr.set == rw::answergrade::SetGrade::Ranked ? std::string() : rw::answergrade::gradeAttrs( gr );
+}
+
 std::optional<int> runCallHierarchy( const MainDispatch& d )
 {
     using namespace rw;
@@ -413,6 +427,9 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         const std::string chDcRows = rw::declinedSitesXml( chDc, wantCallers );
         // BAND DC (DC2): the complete call a windowing callers root names (all_next=); "" on a page that is the whole answer
         const std::string chAllNext = callersAllNext( wantCallers, sym, chNextIsPage, result.size() );
+        // S3 GRADE-REACH (answergrade.h gradeCallerSet): the served callers answer's set= grade on its root, XML; none when the
+        // selector is not one function (C1) or the grade is off / this render is a --for block's (MainDispatch::gradeSet)
+        const std::string chGrade = chCallerSetGrade( d, matches, sym, pw.end - pw.begin, result.size() );
 
         // §H4 §3.4: the FIRST legend these two verbs have ever shipped (0 bytes before — which is why every
         // one of their root attributes sits in test/legendcoverage_baseline.txt), and the floor marker that
@@ -472,6 +489,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                            + rw::splitArmLegend( chHasSplit )
                            + rw::memberOwnerLegendFor( chOwnerRows ) ).c_str(),   // QUALNAME-1: likewise, exactly when a shown row names its owner
                          ( std::string( rw::modScopeLegend( chHasModScope ) )   // #60: likewise, exactly when a t="modscope" row is
+                           + std::string( chGrade.empty() ? std::string_view() : rw::answergrade::kCallersSetLegend )   // S3 GRADE-REACH: exactly when set= rides
                            + rw::callSitesAtLegend( chSites.any, chSites.anyCut, rw::kCallSitesPerRowCap ) ).c_str(),   // CALLSITE-AT: likewise for sites_at=/sites_total=
                          ( rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ) + rw::valueRefsLegend( !chRows.valueRefs.rows.empty(), wantCallers )
                            + rw::valueRefsDepthLegendFor( chRows.valueRefs )   // exactly when the root carries the depth disclosure
@@ -537,10 +555,10 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         rw::emitTo( stdout, "{}{}{}{}{}{}", chUnprovenAttr.c_str(), rw::crossKindAttrXml( chRows.crossKind ).c_str(),   // H1's residue; hono-07's cross_kind=
                      rw::defsListedAttrXml( chAttr.groups, chListing ),                                             // attrib-multidef: a cut table says so
                      chTested.xmlAttr.c_str(), chDeclinedAttr.c_str(), chValueRefsAttr + chClosuresAttr );       // then A6's partition, the declines, the value uses, the closures
-        rw::emitTo( stdout, "{}{}{}>", pageDisclosure( pab, sizeof( pab ), pw.end - pw.begin, result.size(), pw.end,
+        rw::emitTo( stdout, "{}{}{}{}>", pageDisclosure( pab, sizeof( pab ), pw.end - pw.begin, result.size(), pw.end,
                                     cfg.pageLimit, cfg.pageOffset, chDiscloseCap ),
                      rw::graphCountFloorAttrXml( g ).c_str(),
-                     chNextAttr.c_str() );   // P3 (L7): callers → the SITES (--uses=SELECTOR, spelling mirrored); callees → the body (--expand=SYM)
+                     chNextAttr.c_str(), chGrade );   // P3 (L7): callers → the SITES (--uses=SELECTOR, spelling mirrored); callees → the body (--expand=SYM)
         rw::writeMultiRootTable( stdout, ing );   // M12: the roots list this element's own root= cannot carry
         rw::emitRaw( stdout, rw::defTableXml( ing, chAttr.groups, chListing, chRootPrefix, rw::callersDefRows( wantCallers ) ).c_str() );   // attrib-multidef: the groups the rows name, by ix=; VERB-DEF-ROWS: one group too on --callers
         for( std::size_t i = pw.begin; i < pw.end; ++i )
@@ -3048,6 +3066,38 @@ inline std::string legendOf( const Seen& seen )
 }
 }   // namespace namedloc
 
+// What S3 GRADE-REACH and S6 SIG-ON-DEFS add to a --defs answer (XML only): set= on each <name> block when this render is the answer
+// served (answergrade.h gradeDefsBlock), sig= on each row (defslookup.h defSigLine, each file read once), and the legend sentences
+// that define them, each riding only when its attribute is on the page.
+class DefsGradeSig
+{
+public:
+    DefsGradeSig( const MainDispatch& d, bool sigs ) : d_( d ), sigs_( sigs ) {}
+    std::string nameGrade( const rw::DefLookup& L, std::size_t shown, std::size_t offset )
+    {
+        const std::optional<rw::answergrade::Grade> gr = d_.gradeSet ? rw::answergrade::gradeDefsBlock( L.defs(), shown, offset, L.unprovenDefs ) : std::nullopt;
+        anyGrade_ = anyGrade_ || gr.has_value();
+        return gr ? rw::answergrade::gradeAttrs( *gr ) : std::string();   // defs=0: no set to grade
+    }
+    std::string rowSig( const rw::Symbol& s )
+    {
+        std::string sig = sigs_ ? rw::defSigLine( s, texts_.of( d_.ing, s.fileId ), d_.redactPtr ) : std::string();
+        anySig_         = anySig_ || !sig.empty();
+        return sig;
+    }
+    void addLegend( std::string& legend ) const
+    {
+        legend += anySig_ ? "sig= the signature up to the body, whitespace folded, cut past 90 B with an ellipsis. " : "";
+        legend += anyGrade_ ? rw::answergrade::kDefsSetLegend : std::string_view();
+    }
+
+private:
+    const MainDispatch& d_;
+    bool                sigs_;
+    rw::ForRankedSources texts_;   // forcallerhop.h: each file's text once (a page holds at most kDefRowsCap rows per name)
+    bool                anyGrade_ = false, anySig_ = false;
+};
+
 // --defs=NAME[,NAME…] (lane D2 DEFS-LOOKUP): which definitions each name binds — src/defslookup.h lookupDefs, the one lookup
 // --path's inline alternatives read too. One index load for up to kDefsNamesMax names; a single name that binds nothing gets
 // the shared refusal (selectorrefuse.h), a missing name among several a defs="0" row whose next= is that refusal.
@@ -3110,6 +3160,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     const bool         singleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     std::vector<char>  esc;
     bool               anyProvenMiss = false, anyCut = false, anyMissing = false, anyBodyless = false, anyUnproven = false, anyData = false, anyAlias = false;
+    DefsGradeSig       gradeSig( d, !cfg.json && rw::defsig::defSigsOn( cfg.defSigsSpec ) );
     std::string        body;
     for( const DefLookup& L : looks )
     {
@@ -3156,7 +3207,7 @@ std::optional<int> runDefs( const MainDispatch& d )
         }
         else
         {
-            body += nextAttrXml( next ) + ">";
+            body += nextAttrXml( next ) + gradeSig.nameGrade( L, end - begin, begin ) + ">";
         }
         for( std::size_t i = begin; i < end; ++i )
         {
@@ -3173,7 +3224,7 @@ std::optional<int> runDefs( const MainDispatch& d )
             }
             else
             {
-                defRowXml( body, ing, L, r, owners, /*compact=*/false, /*aliasTarget=*/true, d.redactPtr );
+                defRowXml( body, ing, L, r, owners, /*compact=*/false, /*aliasTarget=*/true, d.redactPtr, gradeSig.rowSig( ing.symbols[ r.rep ] ) );
                 anyAlias = anyAlias || aliasTargetRow( ing, ing.symbols[ r.rep ] );
             }
         }
@@ -3215,6 +3266,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     {
         legend += "shown=K offset=M: rows M..M+K of defs=; next= pages the rest. ";
     }
+    gradeSig.addLegend( legend );
     if( anyMissing )
     {
         legend += "defs=0: the name binds nothing; next= gives the refusal with near names. ";

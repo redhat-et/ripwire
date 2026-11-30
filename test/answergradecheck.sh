@@ -16,7 +16,7 @@
 #   (A3)  the external-qualifier namesake (Go `uniseg.StringWidth(` beside an in-tree StringWidth) stays exact
 #   (A4)  definitions: the name-exact <sigs> head of a unique name is exact; two definitions print floor why=defs:2
 #   (A5)  CLASS-SIGNAL: where-defined questions print class="where-defined" (and answer="defs" grade= when a definitions block is
-#         graded); who-calls, multi-hop, error-message and bare-key questions print NO class attribute (premise: both counts > 0)
+#         graded); multi-hop, error-message and bare-key questions print NO class attribute (who-calls: G0) (premise: both counts > 0)
 #   (A6)  legend: an answer carrying set= carries the set= clause once; one carrying class= the class clause once; OFF neither
 #   (A7)  well formed (xmllint) on every ON answer
 #   (A8)  CodeRabbit #866 round 2 (each red on the 8561c80bc binary): a Go raw string holding a line `"example.net/q"` is no
@@ -40,6 +40,19 @@
 #         binding; `obj.q.leaf()` beside `import external as q` earns no import credit (an attribute is not the module); one value use
 #         is value-use:1, not counted by both the callers verb's value rows and the literal scan; a routed answer's grade (its carried
 #         page's too) moves no row: the ON answer minus the grade is the env-off answer (A11d, a premise-checked guard, green before)
+# S3 GRADE-REACH (0.7.1 terminality chain, STAGE0 §5) — the grade on the tiny page and on the direct / routed verbs:
+#   (G1)  callers VERB: --callers=NAME on every positive fixture prints a root set="exact" (count per language, FAIL on zero); on
+#         every adversarial fixture it never prints exact (floor, or no set= when the selector is not one function; count seen, FAIL
+#         on zero); OFF: --answer-grade=off == RIPWIRE_ANSWER_GRADE=0 == ON minus set=/why=/unproven= and the set= reading; ON != OFF
+#   (G2)  ROUTED: "Who calls `NAME`?" (verb-routed) prints <callers … set=> on every positive fixture (premise counts, FAIL on zero)
+#   (G3)  defs VERB: a unique name and two definitions both printed are set="exact"; --limit=1 of two is floor why=cut; a name that
+#         binds nothing carries no set=; OFF identity as (G1)
+#   (G4)  grep VERB: complete= mapped — set="exact" exactly when complete="1" (every grep run), floor why=cut under --limit=1,
+#         why=regex on a regex, why=tier:N when comment hits are held back
+#   (G5)  TINY page: a where-defined question in backticks about a unique name prints shape="tiny" <sigs … set="exact"> and the root's
+#         answer="defs" grade="exact"; a name with 20 definitions never prints exact on a tiny page (premise: the positive count > 0)
+#   (G0)  CLASS who-calls: cue AND subject — a who-calls question whose callers hop bound one function prints class="who-calls"
+#         answer="callers" grade=; a who-calls question with no bound subject prints no class (premise: both counts > 0)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -88,10 +101,13 @@ def strip(ans):
     """ON minus the grade: the block/root attributes and the legend clauses"""
     a = re.sub(r'(<(?:callers|sigs|reexports)\b[^>]*?) set="[a-z]+"(?: why="[^"]*")?(?: unproven="\d+")?', r"\1", ans)
     a = re.sub(r'(<ctx\b[^>]*?) class="where-defined"(?: answer="defs" grade="[a-z]+")?', r"\1", a)
+    a = re.sub(r'(<ctx\b[^>]*?) class="who-calls" answer="callers" grade="[a-z]+"', r"\1", a)
     for full in (r"; set=exact: in the indexed tree this block is the whole set \(.*?\. set=ranked or no set=: a ranked search",
                  r"; set=exact: the whole set in the indexed tree \(.*?\. set=ranked or none: a ranked search",
                  r"; class=where-defined: the question reads as where is X defined \(a cue rule over its words\)\. answer=defs grade=: the definitions block and its set=",
-                 r"; class=where-defined: a where-is-X-defined question \(cue rule\)\. answer=defs grade= that block's set="):
+                 r"; class=where-defined: a where-is-X-defined question \(cue rule\)\. answer=defs grade= that block's set=",
+                 r"; class=who-calls: the question reads as who calls X \(a cue rule over its words\) and the callers block bound one function\. answer=callers grade=: that block and its set=",
+                 r"; class=who-calls: a who-calls-X question \(cue rule\) whose callers block bound one function\. answer=callers grade= that block's set="):
         a = re.sub(full, "", a)
     return a
 
@@ -236,7 +252,7 @@ for label, repo, task in cases:
     nclause = sum(a_on.count(c) for c in SET_CLAUSES)
     if (nset > 0) != (nclause == 1) or nclause > 1:
         no("(A6) %s: %d graded blocks but the set= clause rides %d times" % (label, nset, nclause))
-    if any(c in a_env for c in SET_CLAUSES) or "; class=where-defined:" in a_env or re.search(r'<(?:callers|sigs|reexports)\b[^>]* set="[a-z]', a_env):
+    if any(c in a_env for c in SET_CLAUSES) or "; class=where-defined:" in a_env or "; class=who-calls:" in a_env or re.search(r'<(?:callers|sigs|reexports)\b[^>]* set="[a-z]', a_env):
         no("(A6) %s: the OFF answer still carries a grade attribute or clause" % label)
 print("  (A0) fixtures %d answered %d, ON != OFF on %d (whole answer) and %d (default page 1)" % (len(cases), seen, differ, dflt_differ))
 if seen == 0 or differ == 0:
@@ -330,7 +346,7 @@ else:
 rx = fixture("rx", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub mod inner;\npub use inner::Widget;\n",
                     "src/inner.rs": "pub struct Widget {\n    pub w: i32,\n}\n\npub fn make() -> Widget {\n    Widget { w: 1 }\n}\n"})
 WD = ["where is Widget defined", "Where is `Widget` defined?", "where are the Widget fields defined", "Where does Widget come from?"]
-NOT = ["who calls make", "What calls `make`?", "trace the call path from make to Widget", "Where is the error \"bad widget\" raised?",
+NOT = ["trace the call path from make to Widget", "Where is the error \"bad widget\" raised?",
        "make", "how does make build a Widget", "what breaks if make changes"]
 wd_seen = not_seen = 0
 for q in WD:
@@ -378,6 +394,188 @@ nexts = re.findall(r'next="([^"]*--page-bytes=1200:2[^"]*)"', a)
 rc, a, e = run(pg, "who calls pg_fn", argv=("--page-bytes=1200",), default_posture=True)
 nexts = re.findall(r'next="([^"]*--page-bytes=1200:2[^"]*)"', a)
 (ok if nexts and not any("--answer-grade" in n for n in nexts) else no)("(A8) unspelled: next= %s carries no --answer-grade (the environment decides)" % nexts[:2])
+# ── (G0) CLASS who-calls: cue AND subject ───────────────────────────────────────────────────────────────────────────────
+WHO = [(os.path.join(WORK, "pos-C"), "who calls pos_target"), (os.path.join(WORK, "pos-Python"), "What calls `pos_target_py`?"),
+       (os.path.join(WORK, "pos-Go"), "who calls PosTarget"), (os.path.join(WORK, "pos-TS"), "What calls `posTargetTs`?")]
+WHO_NONE = [(rx, "who calls the widget builder"), (rx, "what calls it")]
+wc_seen = wn_seen = 0
+for repo, q in WHO:
+    rc, a, e = run(repo, q)
+    m = re.match(r"<ctx\b[^>]*>", a); root = m.group(0) if m else ""
+    g = re.search(r' class="who-calls" answer="callers" grade="([a-z]+)"', root)
+    if g:
+        wc_seen += 1
+        print("  (G0) %-36s class=who-calls answer=callers grade=%s" % (q, g.group(1)))
+        if a.count("; class=who-calls:") != 1:
+            no("(A6) class=who-calls rides but its clause rides %d times: %s" % (a.count("; class=who-calls:"), q))
+        cs, _ = callers_set(a)
+        if cs != g.group(1):
+            no("(G0) %r: root grade=%s but the callers block says set=%s" % (q, g.group(1), cs))
+    else:
+        no("(G0) who-calls question with a bound subject printed no class: %r (rc=%s)" % (q, rc))
+for repo, q in WHO_NONE:
+    rc, a, e = run(repo, q)
+    m = re.match(r"<ctx\b[^>]*>", a)
+    if not m:
+        print("  note (G0) %r: no <ctx> root (rc=%s) — not counted" % (q, rc)); continue
+    wn_seen += 1
+    if " class=" in m.group(0):
+        no("(G0) who-calls question with no bound subject printed a class: %r" % q)
+print("  (G0) who-calls with a bound subject %d/%d; with none, seen %d" % (wc_seen, len(WHO), wn_seen))
+if wc_seen == 0 or wn_seen == 0:
+    no("(G0) premise: a side of the who-calls arm saw nothing")
+elif wc_seen == len(WHO) and not arm_fail.get("G0"):
+    ok("(G0) class=who-calls on a who-calls question whose callers hop bound one function, never without one")
+
+# ── (G1)-(G4): the verbs ───────────────────────────────────────────────────────────────────────────────────────────────
+def verb(repo, argv, env_off=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    if env_off: env["RIPWIRE_ANSWER_GRADE"] = "0"
+    p = subprocess.run([BIN, repo, "--no-cache"] + list(argv), cwd=repo, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    return p.returncode, p.stdout.decode("utf8", "replace"), p.stderr.decode("utf8", "replace")
+VERB_READINGS = (
+    "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven. ",
+    " set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven.",
+    "set=exact: every parsed definition the name binds is a row here. set=floor why=: at least these, cut (a window of defs=), defs:K (K same-named definitions untied, unproven_defs=). ",
+    " name set=exact: every parsed definition the name binds is a row here; set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=).",
+    "<!-- set=exact: complete=1 restated, every occurrence in the indexed tree is a row here. set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back). -->")
+def vstrip(a):
+    a = re.sub(r' set="[a-z]+"(?: why="[^"]*")?(?: unproven="\d+")?', "", a)
+    for r in VERB_READINGS:
+        a = a.replace(r, "")
+    return a
+def root_set(a, tag):
+    m = re.search(r"<" + tag + r"\b[^>]*>", a)
+    if not m: return None, None
+    s_ = re.search(r' set="([a-z]+)"', m.group(0)); w = re.search(r' why="([^"]*)"', m.group(0))
+    return (s_.group(1) if s_ else "none"), (w.group(1) if w else "")
+v_off_seen = v_differ = 0
+def verb_off(label, repo, argv):
+    global v_off_seen, v_differ
+    rc, on_, _ = verb(repo, argv)
+    _, env_, _ = verb(repo, argv, env_off=True)
+    _, arg_, _ = verb(repo, argv + ["--answer-grade=off"])
+    _, over_, _ = verb(repo, argv + ["--answer-grade=on"], env_off=True)
+    v_off_seen += 1; v_differ += on_ != arg_
+    if env_ != arg_: no("(G1) %s: RIPWIRE_ANSWER_GRADE=0 and --answer-grade=off differ" % label)
+    if over_ != on_: no("(G1) %s: --answer-grade=on over RIPWIRE_ANSWER_GRADE=0 is not the ON answer" % label)
+    if vstrip(on_) != arg_: no("(G1) %s: ON minus set= and its reading != OFF" % label)
+    x = subprocess.run(["xmllint", "--noout", "-"], input=on_.encode(), capture_output=True)
+    if rc == 0 and x.returncode != 0: no("(A7) %s: not well formed" % label)
+    return rc, on_
+
+vper = {}
+for lang, (files, task) in POS.items():
+    repo = os.path.join(WORK, "pos-" + lang.replace("+", "p"))
+    rc, a = verb_off("callers pos " + lang, repo, ["--callers=" + task])
+    s_, w = root_set(a, "callers")
+    if s_ == "exact": vper[lang] = 1
+    else: no("(G1) callers verb, positive %s `%s`: set=%s why=%s (want exact)" % (lang, task, s_, w))
+print("  (G1) callers verb: exact roots per language:", vper)
+if not vper: no("(G1) premise: no exact callers root on any positive fixture")
+elif len(vper) == len(POS) and not arm_fail.get("G1"): ok("(G1) the callers verb grades a unique function with 2 callers exact in every language (%d)" % len(vper))
+vadv = vref = 0
+for i, (label, files, task, kinds) in enumerate(ADV):
+    name = task[len("who calls "):] if task.startswith("who calls ") else task
+    rc, a = verb_off("callers adv " + label, os.path.join(WORK, "adv-%02d" % i), ["--callers=" + name])
+    if rc != 0 or "<callers" not in a:
+        print("  note (G1) %s: --callers=%s rc=%d — not counted" % (label, name, rc)); continue
+    vadv += 1
+    s_, w = root_set(a, "callers")
+    if kinds == ("cut",):
+        # the --for hop cuts at 16 rows; the verb prints every caller (its own band), so its whole set may be exact — but never
+        # with fewer rows than count=, and the verb's own window cut must be floor why=cut
+        cnt = re.search(r'<callers\b[^>]* count="(\d+)"', a)
+        if s_ == "exact" and (not cnt or a.count("<s ") < int(cnt.group(1))):
+            no("(G1) callers verb `%s`: set=exact over a cut window" % name); continue
+        _, ac = verb_off("callers adv cut window", os.path.join(WORK, "adv-%02d" % i), ["--callers=" + name, "--limit=5"])
+        sc, wc = root_set(ac, "callers")
+        print("  (G1) %s: whole answer set=%s; --limit=5 window set=%s why=%s" % (label, s_, sc, wc))
+        if sc != "floor" or not re.search(r"(^|,)cut(:|,|$)", wc):
+            no("(G1) callers verb `%s` --limit=5: set=%s why=%s (want floor cut)" % (name, sc, wc)); continue
+        vref += 1; continue
+    if s_ == "exact": no("(G1) callers verb, adversarial `%s` (%s): set=exact" % (name, label)); continue
+    vref += 1
+print("  (G1) callers verb, adversarial fixtures seen %d, never exact %d" % (vadv, vref))
+if vadv == 0: no("(G1) premise: no adversarial fixture answered the callers verb")
+elif vref == vadv and not arm_fail.get("G1"): ok("(G1) the callers verb never grades an adversarial fixture exact (%d/%d)" % (vref, vadv))
+
+# (G2) routed
+r_seen = 0
+for lang, (files, task) in POS.items():
+    repo = os.path.join(WORK, "pos-" + lang.replace("+", "p"))
+    rc, a, _ = verb(repo, ["--for=Who calls `%s`?" % task])
+    if "<route " not in a:
+        print("  note (G2) %s: not routed — not counted" % lang); continue
+    r_seen += 1
+    s_, w = root_set(a, "callers")
+    if s_ != "exact": no("(G2) routed %s: callers set=%s why=%s (want exact)" % (lang, s_, w))
+print("  (G2) routed who-calls answers seen %d" % r_seen)
+if r_seen == 0: no("(G2) premise: no question was routed")
+elif not arm_fail.get("G2"): ok("(G2) a routed callers answer carries its set= grade (%d)" % r_seen)
+
+# (G3) defs verb
+_, d1 = verb_off("defs unique", defsfix, ["--defs=only_def"])
+_, d2 = verb_off("defs two", twindefs, ["--defs=dup_def"])
+_, d3 = verb_off("defs two, limit 1", twindefs, ["--defs=dup_def", "--limit=1"])
+_, d4 = verb_off("defs missing among two", defsfix, ["--defs=only_def,no_such_name_zz"])
+nm = lambda a, q: re.search(r'<name q="' + q + r'"[^>]*>', a)
+g1 = nm(d1, "only_def"); g2 = nm(d2, "dup_def"); g3 = nm(d3, "dup_def"); g4 = nm(d4, "no_such_name_zz")
+print("  (G3) defs: unique=%s two=%s rows=%d limit1=%s missing=%s" % (g1 and g1.group(0), g2 and g2.group(0), len(re.findall(r'<d n="', d2)), g3 and g3.group(0), g4 and g4.group(0)))
+a10 = 0
+if g1 and ' set="exact"' in g1.group(0): a10 += 1
+else: no("(G3) a unique name's defs block is not set=exact")
+n2 = re.search(r' defs="(\d+)"', g2.group(0)) if g2 else None
+if g2 and ' set="exact"' in g2.group(0) and n2 and len(re.findall(r'<d n="', d2)) == int(n2.group(1)) >= 2: a10 += 1
+else: no("(G3) two definitions, every group printed: not set=exact over defs= rows")
+if g3 and ' set="floor"' in g3.group(0) and re.search(r'why="[^"]*\bcut\b', g3.group(0)): a10 += 1
+else: no("(G3) --limit=1 of two definitions: not set=floor why=cut")
+if g4 and " set=" not in g4.group(0): a10 += 1
+else: no("(G3) a name that binds nothing carries a set=")
+if a10 == 4: ok("(G3) the defs verb grades its blocks (4 cases)")
+
+# (G4) grep verb: complete= mapped
+gcases = [("literal", defsfix, ["--grep=only_def"]), ("limit 1", defsfix, ["--grep=only_def", "--limit=1"]), ("regex", defsfix, ["--regex=only_d[e]f"])]
+cmt = fixture("grep-tier", {"lib.c": "int tier_fn(int x)\n{\n    return x;\n}\n", "b.c": "/* tier_word is only in this comment */\nint tier_fn(int x);\nint b(void)\n{\n    return tier_fn( 1 ) + tier_word_used;\n}\n",
+                            "c.c": "/* tier_word again */\nint tier_word_used = 0;\n"})
+gcases.append(("tier", cmt, ["--grep=tier_word"]))
+want = {"literal": ("exact", None), "limit 1": ("floor", "cut"), "regex": ("floor", "regex"), "tier": ("floor", "tier")}
+a11 = 0
+for label, repo, argv in gcases:
+    rc, a = verb_off("grep " + label, repo, argv)
+    m = re.search(r"<grep\b[^>]*>", a)
+    if rc != 0 or not m:
+        no("(G4) grep %s: rc=%d, no <grep> root" % (label, rc)); continue
+    root = m.group(0); s_, w = root_set(a, "grep")
+    if (s_ == "exact") != (' complete="1"' in root):
+        no("(G4) grep %s: set=%s but complete=%s (the map is exact iff complete=1)" % (label, s_, "1" if ' complete="1"' in root else "absent"))
+    ws, wk = want[label]
+    print("  (G4) grep %-8s set=%s why=%s complete=%s" % (label, s_, w, "1" if ' complete="1"' in root else "-"))
+    if s_ == ws and (wk is None or re.search(r"(^|,)" + wk + r"(:|,|$)", w)): a11 += 1
+    else: no("(G4) grep %s: set=%s why=%s, want %s %s" % (label, s_, w, ws, wk or ""))
+if a11 == len(gcases): ok("(G4) grep set= maps complete= (%d cases)" % a11)
+
+# (G5) tiny page
+rc, t1, _ = run(defsfix, "Where is `only_def` defined?", default_posture=True)
+many = fixture("tiny-many", dict([("d%02d.c" % i, "static int many_def(int x)\n{\n    return x + %d;\n}\nint use_%02d(void)\n{\n    return many_def(%d);\n}\n" % (i, i, i)) for i in range(20)]))
+rc2, t2, _ = run(many, "Where is `many_def` defined?", default_posture=True)
+tiny_seen = 0
+if ' shape="tiny"' in t1[:800]:
+    tiny_seen += 1
+    sg = re.search(r'<sigs shown="\d+" total="\d+"( set="[a-z]+")?', t1); rg = re.search(r' answer="defs" grade="([a-z]+)"', t1[:800])
+    print("  (G5) tiny unique: sigs%s root grade=%s" % (sg.group(1) if sg and sg.group(1) else " (no set=)", rg.group(1) if rg else "none"))
+    if not (sg and sg.group(1) == ' set="exact"' and rg and rg.group(1) == "exact"): no("(G5) a unique name's tiny page is not set=exact / grade=exact")
+else:
+    no("(G5) premise: the unique where-defined question was not served the tiny page")
+if ' shape="tiny"' in t2[:800]:
+    tiny_seen += 1
+    sg = re.search(r'<sigs shown="\d+" total="\d+"( set="[a-z]+")?( why="[^"]*")?', t2)
+    print("  (G5) tiny 20 definitions: sigs%s" % ((sg.group(1) or " (no set=)") + (sg.group(2) or "") if sg else " none"))
+    if sg and sg.group(1) == ' set="exact"' and t2.count("many_def") < 20: no("(G5) a tiny page listing fewer than 20 of 20 definitions printed set=exact")
+else:
+    print("  note (G5) 20 definitions: not a tiny page (the full page grades it) — not counted")
+if tiny_seen and not arm_fail.get("G5"): ok("(G5) the tiny page grades the definitions it lists (%d tiny pages)" % tiny_seen)
 
 # ── (A9) CodeRabbit #866 round 3 (each red on the f2015f8cc binary) ────────────────────────────────────────────────────────────
 # why= prints its kinds in one fixed vocabulary order, whichever file or family met them first
@@ -516,7 +714,7 @@ for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade=
     (ok if p.returncode == 1 and not p.stdout and b"answer-grade" in p.stderr else no)("(A0) --answer-grade refused on %s (rc=%d)" % (what, p.returncode))
 p = subprocess.run([BIN, rx, "--answer-grade=off"], capture_output=True, stdin=subprocess.DEVNULL, cwd=rx,
                    env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
-(ok if p.returncode == 1 and not p.stdout and b"answer-grade" in p.stderr else no)("(A0) --answer-grade refused without --for (rc=%d)" % p.returncode)
+(ok if p.returncode == 1 and not p.stdout and b"answer-grade" in p.stderr else no)("(A0) --answer-grade refused without --for / --callers / --defs / --grep (rc=%d)" % p.returncode)
 sys.exit(fail[0])
 PY
 rc=$?
