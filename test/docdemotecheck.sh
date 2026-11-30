@@ -105,6 +105,10 @@ PY
 "$BIN" docdemotefix --for="$BUGQ" --no-route --format=candidates --no-cache >"$TMP/noroute.xml" 2>/dev/null
 "$BIN" docdemotefix --for="$BUGQ"     --no-cache >"$TMP/bugfor.xml"    2>/dev/null
 "$BIN" docdemotefix --for="$TRACEQ"   --no-cache >"$TMP/tracefor.xml"  2>/dev/null
+# RE-PIN 2026-11-30 (lane READ-NARROW-A, src/forreadnarrowswitch.h; rule 4): docdemotegolden_noroute.xml 9571 -> 9612 B (est_tokens
+# "3392" -> "3408"). The whole diff, read mechanically: est_tokens= and the three SIBLING-DEMOTE pointers gaining their row's range
+# (PageCache.flush_cache l="25" e="29", PageCache.request_page l="16" e="23", PageCache.__init__ l="7" e="10"); under
+# RIPWIRE_READ_NARROW_A=0 the same call is the previous golden byte for byte.
 # RE-PIN 2026-11-23 (basename field default 2 -> 1, src/lexical.h kForBasenameFieldW; rule 4): docdemotegolden_for.xml 6326 -> 6326 B
 # (est_tokens unchanged). At weight 1 the basename no longer outweighs pin_page's own text: PageCache.pin_page is r=1 again and
 # evict_one r=2 (the pre-basename order), confidence/margin_pct/coverage re-read (76 -> 77, 33 -> 35) and the act line lists the
