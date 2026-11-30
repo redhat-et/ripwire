@@ -59,6 +59,27 @@ has(){ printf '%s' "$2" | grep -q "$1"; }
 terms(){
     python3 -c "print(' '.join('qterm%06d' % i for i in range($1)))"
 }
+# (E) ONLY: the same count of unique terms in a SHORTER spelling, because Linux caps one argv entry at
+# MAX_ARG_STRLEN = 131072 bytes while macOS does not. `terms 20000` is 239,999 bytes, so on Linux the exec
+# of peakwall's python -- and then the `--for=` entry it builds for the binary -- fails E2BIG, peakwall
+# prints nothing, and arm E0 correctly refuses to judge (seen in CI as
+# "/usr/bin/python3: Argument list too long"). Base-36 suffixes keep all 20000 terms unique and distinct
+# in 98,667 bytes. BOTH E calls use this generator: mixing spellings across the pair would confound the
+# ratio the arms are built on. A/C/D keep terms() so the 1024/1025 boundary arms are untouched.
+shortterms(){
+    python3 -c "
+import sys
+D = '0123456789abcdefghijklmnopqrstuvwxyz'
+def b36( i ):
+    if i == 0:
+        return '0'
+    out = ''
+    while i:
+        out = D[ i % 36 ] + out
+        i //= 36
+    return out
+print( ' '.join( 'q' + b36( i ) for i in range( $1 ) ) )"
+}
 
 # ===================================================================================================
 # (A) CROSSING + DISCLOSURE — a task with far more than kMaxUniqueQueryTerms (1024) distinct terms
@@ -197,17 +218,17 @@ print( "%d %d" % ( peak, ms ) )' "$BIN" "$TMP" "$1"
 }
 # The comparators, named so the mutation control can exercise the SAME code the arms are judged by.
 PEAK_RATIO_PCT=125   # peak( 20000 ) <= 125 % of peak( at cap ) + the floor below
-PEAK_FLOOR_MB=8      # allocator noise and the ~210 KB longer task string itself
+PEAK_FLOOR_MB=8      # allocator noise and the ~92 KB longer task string itself
 WALL_RATIO_PCT=500   # wall( 20000 ) <= 5 x wall( at cap ) + the floor below
 WALL_FLOOR_MS=2000   # process start-up and one-off I/O, which do not scale with the paste
 peakOk(){ [ "$1" -le $(( $2 * PEAK_RATIO_PCT / 100 + PEAK_FLOOR_MB )) ]; }
 wallOk(){ [ "$1" -le $(( $2 * WALL_RATIO_PCT / 100 + WALL_FLOOR_MS )) ]; }
 
 read -r PEAK_CAP WALL_CAP <<EOF2
-$( peakwall "$( terms 1024 )" )
+$( peakwall "$( shortterms 1024 )" )
 EOF2
 read -r PEAK_BIG WALL_BIG <<EOF2
-$( peakwall "$( terms 20000 )" )
+$( peakwall "$( shortterms 20000 )" )
 EOF2
 if [ -z "${PEAK_CAP:-}" ] || [ -z "${PEAK_BIG:-}" ] || [ "${PEAK_CAP:-0}" -le 0 ]; then
     no "E0: could not read a peak/wall pair (at-cap='$PEAK_CAP $WALL_CAP', 20000='$PEAK_BIG $WALL_BIG') — E1/E2 cannot judge anything"

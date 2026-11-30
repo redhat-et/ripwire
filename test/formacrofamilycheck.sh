@@ -48,7 +48,7 @@
 # other way round, exactly like its sibling test/forexemplarcheck.sh).
 set -u
 ROOT="$( cd "${2:-$( dirname "$0" )/..}" && pwd )"
-BIN="${1:-$ROOT/build/ripwire}"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 # the arms run from inside a fixture directory, so the binary must be an absolute path even when the caller gave a relative one
 [ -e "$BIN" ] && BIN="$( cd "$( dirname "$BIN" )" && pwd )/$( basename "$BIN" )"
