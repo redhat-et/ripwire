@@ -537,7 +537,8 @@ inline std::string pointerText( std::string_view text, const std::vector<const R
     {
         const std::string_view p = attrOf( r->attrs, "p" );
         const std::size_t colon = r->tag == 'd' ? std::string_view::npos : p.rfind( ':' ); // <s>/<y> p= is file:line; a pointer names the file
-        spans.push_back( { .at = r->at, .end = r->end, .p = p.substr( 0, colon ), .sym = attrOf( r->attrs, "n" ), .rank = attrOf( r->attrs, "r" ), .kind = "side" } );
+        spans.push_back( { .at = r->at, .end = r->end, .p = p.substr( 0, colon ), .sym = attrOf( r->attrs, "n" ), .rank = attrOf( r->attrs, "r" ), .kind = "side",
+                          .line = attrOf( r->attrs, "l" ), .endLine = attrOf( r->attrs, "e" ) } );
     }
     std::string out = filesyms_detail::tailPointerText( text, spans, legend ? kOneSideReachLegend : std::string_view() );
     legend = legend && spans.empty();
