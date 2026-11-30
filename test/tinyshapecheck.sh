@@ -9,7 +9,7 @@
 #   (D)  ON BY DEFAULT: with RIPWIRE_TINY_SHAPE unset the named-location question IS tiny, and RIPWIRE_TINY_SHAPE=1 is the default
 #        answer byte for byte
 #   (T)  KNOB ON, A NAMED LOCATION: a backticked symbol that resolves, confidence="high", no relational cue -> shape="tiny", <= 2048 B,
-#        the act line, >= 1 sigs line "P:L-E N" whose N is the symbol, the tiny clause, one <more next=>, no <bodies>/<tail>/<fold>/
+#        the act line, >= 1 sigs line "P:L-E N" (S6: " | SIG" may follow) whose N is the symbol, the tiny clause, one <more next=>, no <bodies>/<tail>/<fold>/
 #        <hops>, no page= / pages= (one page: no continuation token to break), xmllint clean, no newline outside CDATA
 #   (M)  ESCALATION IN ONE CALL: the <more next=> call, run with the knob ON, returns the knob-OFF default answer byte for byte
 #   (R)  A RELATIONAL QUESTION STAYS FULL: a call-path question naming the same symbol (RT3 keeps it on --for) is the knob-off answer
@@ -175,7 +175,7 @@ def tiny_problems(t, sym):
     if not re.search(r'<act read="[^"]+"/>', t): p.append("no act line")
     m = re.search(r"<sigs[^>]*><!\[CDATA\[(.*?)\]\]></sigs>", t, re.S)
     lines = m.group(1).split("\n") if m else []
-    if not lines or not all(re.fullmatch(r"\S+:\d+(-\d+)? \S+", l) for l in lines): p.append("sigs lines are not P:L-E N")
+    if not lines or not all(re.fullmatch(r"\S+:\d+(-\d+)? \S+( \| .+)?", l) for l in lines): p.append("sigs lines are not P:L-E N")
     if not any(l.split(" ")[1].split(".")[-1].split("::")[-1] == sym for l in lines): p.append("no line names " + sym)
     if t.count("<more next=") != 1: p.append("not exactly one <more next=>")
     if "<!-- tiny shape" not in t: p.append("no tiny clause")
@@ -318,7 +318,7 @@ if not qx or 'confidence="high"' not in q_off: no("(Q) vacuous: %d callers under
 else: (ok if q_on == q_off else no)("(Q) a caller path holding ]]> (%s) -> the full answer" % qx[0])
 # (U) the tiny <sigs total=> is the full page's: its own <sigs total=>, else the count of its ranked <d> rows (THETA6-FLIP: total= had been
 # read past the <sigs> open tag, off another element)
-m = re.search(r'<sigs shown="(\d+)" total="(\d+)">', on[NAMED]); so = re.search(r"<sigs[^>]*>", off[NAMED])
+m = re.search(r'<sigs shown="(\d+)" total="(\d+)"[^>]*>', on[NAMED])   # S3: set= may follow; so = re.search(r"<sigs[^>]*>", off[NAMED])
 want = (re.search(r' total="(\d+)"', so.group(0)) or [None, None])[1] if so else None
 if want is None:
     sec = re.search(r"<sigs[^>]*>(.*?)</sigs>", off[NAMED], re.S); body = sec.group(1) if sec else ""
