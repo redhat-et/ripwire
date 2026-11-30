@@ -921,10 +921,17 @@ std::optional<std::string> mcpForVerbRoute( const IngestResult& ing, const Graph
             return std::nullopt;
         }
         RoutedHead h;
-        h.doc = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
+        h.doc       = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
+        h.subject   = routeSubjectFor( d );   // QSUBJECT: the CLI's <route/>, attribute for attribute (mcpforroutecheck r1-r4)
+        h.pageBytes = d.cfg.forPageBytes;
         if( !ra->wantPage )
         {
-            return fitRoutedHead( d, *ra, h, d.cfg.forPageBytes ) ? std::optional<std::string>( std::move( h.doc ) ) : std::nullopt;
+            if( !fitRoutedHead( d, *ra, h, d.cfg.forPageBytes ) )
+            {
+                return std::nullopt;
+            }
+            routeSubjectInto( h );
+            return std::move( h.doc );
         }
         const std::optional<std::optional<std::string>> page = mcpCarryRoutedPage( d, *ra, h, pages );
         if( !page )
@@ -939,6 +946,7 @@ std::optional<std::string> mcpForVerbRoute( const IngestResult& ing, const Graph
         {
             h.doc.erase( at, std::string_view( " page1=\"1\"" ).size() );   // the bundle did not render: the route claims no page
         }
+        routeSubjectInto( h );
         return std::move( h.doc );
     } );
 }
