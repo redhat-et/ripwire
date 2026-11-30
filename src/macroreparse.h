@@ -46,9 +46,9 @@
 // COST. The scan runs only on a file whose first parse holds error bytes (one linear pass, a small scope stack); the
 // second parse only when the scan names at least one candidate.
 
-#include "extentsuspect.h"        // extent::inSet — the declarative membership test this header's language set reads
 #include "infra/jsonesc.h"        // isJsonWs — horizontal space is its set minus the newline, plus \f and \v
 #include "infra/namesplit.h"      // namesplit::isIdentStart / isIdentChar — the ONE ASCII identifier byte class
+#include "langfacts.h"             // LangFacts::macroReparse — the C-family language set this pass runs for (ingest_sidecap.h reads it)
 #include "model.h"
 
 #include <algorithm>
@@ -73,15 +73,6 @@ struct BlankSpan
     std::uint32_t nameEndByte = 0;
     std::uint32_t line        = 0;   // 1-based
 };
-
-// The C-family set: C++ (incl. .cu/.cuh on tree_sitter_cuda and .metal), C, and Objective-C(++). All three grammars
-// derail on the shape and are repaired by the blank (test/macroreparsefix holds one fixture per grammar).
-inline constexpr std::array<Lang, 3> kMacroReparseLangs = { Lang::Cpp, Lang::C, Lang::ObjC };
-
-inline bool isMacroReparseLang( Lang lang ) noexcept
-{
-    return extent::inSet( kMacroReparseLangs, lang );
-}
 
 // The adoption rule: strictly fewer error bytes (see WHY THESE BOUNDS).
 inline bool adoptsReparse( std::uint32_t firstErrorBytes, std::uint32_t reparsedErrorBytes ) noexcept

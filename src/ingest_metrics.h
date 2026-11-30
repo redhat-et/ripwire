@@ -266,7 +266,7 @@ inline bool cc_declHasStructuredBinding( TSNode n, int depth )
 // compound_statement child but introduces an unknown-count of names from one node, so counting it as "1"
 // would silently mis-state what the count means — the floor semantics (locals_floor=, model.h) already
 // cover honest undercounting elsewhere; this is a DIFFERENT axis (miscounting), kept out on purpose.
-// C/C++ ONLY (model.h localsCountedLang) — the caller gates on lang before ever reaching here.
+// C/C++ ONLY (LangFacts::localsCounted) — the caller gates on lang before ever reaching here.
 inline bool cc_isCountableLocalDecl( TSNode n, const char* t ) noexcept
 {
     if( !kindIs( t, "declaration" ) )
@@ -2189,8 +2189,8 @@ inline TangleBlockScore tangleBlocks_score( const CcAccum& acc ) noexcept
 /// Accumulate syntactic complexity and nesting in one iterative walk from start.
 /// Update acc in place using the supplied initial depth/nesting; quoted Elixir AST is excluded.
 inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view src, CcAccum& acc, int startDepth,
-                      bool countLocals,   // Phase 1: countLocals gates on lang (model.h localsCountedLang), C/C++ only
-                      Lang lang, EvCtx* evCtx )   // essential complexity: nullptr outside model.h evCountedLang — zero work then
+                      bool countLocals,   // Phase 1: countLocals gates on lang (LangFacts::localsCounted), C/C++ only
+                      Lang lang, EvCtx* evCtx )   // essential complexity: nullptr outside LangFacts::evCounted — zero work then
 {
     // iterative pre-order DFS — an EXPLICIT frame stack, not recursion: worker threads get 512 KB stacks on
     // macOS, so a deep AST overflows the call stack well inside the depth guard. Children are pushed in
@@ -2256,7 +2256,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             ++acc.ppAlt;
         }
         // Phase 1 (local-variable-indexing): same fused DFS, third accumulator — zero extra tree-sitter
-        // queries. countLocals is false for every non-C/C++ def (model.h localsCountedLang), so this whole
+        // queries. countLocals is false for every non-C/C++ def (LangFacts::localsCounted), so this whole
         // check compiles to a single branch-not-taken for every other language's walk. L3 fix (2026-08-08):
         // counts DECLARATORS (cc_countLocalDeclarators), not declaration statements — `int a,b,c;` is one
         // countable `declaration` node but three locals; see cc_countLocalDeclarators' own comment.
@@ -2357,10 +2357,10 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
     }
 }
 struct Complexity { std::uint32_t cx; std::uint32_t ccx; std::uint32_t maxNest; std::uint32_t locals; std::uint32_t ppAlt; std::uint32_t humps; std::uint32_t deepLoc; std::uint32_t ev; std::array<std::uint8_t, kEvWhyTagCount> evWhy; std::uint32_t steer; std::uint32_t deepDispatch; std::uint32_t nestArmCut; std::uint32_t maxBlock10; std::uint32_t cross; };
-// `lang`: Phase 1 (local-variable-indexing) gates the locals accumulator to model.h's localsCountedLang
+// `lang`: Phase 1 (local-variable-indexing) gates the locals accumulator to LangFacts::localsCounted
 // (C/C++ only, MVP scope) INSIDE the same fused walk — every other language pays one branch-not-taken
 // per node and gets locals=0, which the caller (this file, RawDef→Symbol) leaves at 0 and serialize.h
-// never emits (absent, not a bare "0" — see localsCountedLang's own comment).
+// never emits (absent, not a bare "0" — see LangFacts::localsCounted's own comment).
 // QD-TANGLE: the steering-locals fact is walked only where the tangle score can be non-zero — a body over kTangleAmpLoc lines
 // (S = T × log2(loc/50), so 0 at 50 or fewer) — in a language with a langfacts.h steerDecl. `detail` (tangleDetailOf only) collects the names and spans.
 inline constexpr std::uint32_t kSteerMinRows = 51;
@@ -2371,13 +2371,13 @@ inline Complexity complexityOf( TSNode root, std::string_view src, Lang lang, Ta
     acc.tangleOn = ts_node_end_point( root ).row - ts_node_start_point( root ).row + 1u >= kSteerMinRows;
     acc.steerOn  = acc.tangleOn && langFacts( lang ).steerDecl != SteerDecl::None;
     acc.detail  = detail;
-    const bool countLocals = localsCountedLang( lang );
+    const bool countLocals = langFacts( lang ).localsCounted;
     // essential complexity rides the SAME walk (zero new tree-sitter queries). ONE arena/label/pending set
     // across all top-level children — a goto and its label can sit in sibling statements — finalized once
-    // the whole def has been walked. nullptr outside evCountedLang: every other language pays one
-    // branch-not-taken per node and gets ev=0, which serialize.h never emits (model.h evCountedLang).
+    // the whole def has been walked. nullptr outside LangFacts::evCounted: every other language pays one
+    // branch-not-taken per node and gets ev=0, which serialize.h never emits (LangFacts::evCounted).
     EvCtx        evCtx;
-    EvCtx* const evPtr = evCountedLang( lang ) ? &evCtx : nullptr;
+    EvCtx* const evPtr = langFacts( lang ).evCounted ? &evCtx : nullptr;
     ChildCursor         cursor( root );
     std::vector<TSNode> kids;
     kids.reserve( 64 );
@@ -2399,7 +2399,7 @@ inline Complexity complexityOf( TSNode root, std::string_view src, Lang lang, Ta
     // cx = 1 + decisions ; ccx = nesting-weighted cognitive ; maxNest = deepest control nesting ;
     // locals = Phase 1 floor count ; ppAlt = preproc alternative branches (model.h Symbol::ppAlt) ;
     // humps/deepLoc = the nesting profile ; ev/evWhy = essential complexity (model.h Symbol) —
-    // 0 outside evCountedLang, >= 1 inside it.
+    // 0 outside LangFacts::evCounted, >= 1 inside it.
     const TangleBlockScore blocks = tangleBlocks_score( acc );
     Complexity out{ 1u + acc.cyclo, acc.cog, acc.maxNest, acc.locals, acc.ppAlt, acc.humps, acc.deepLoc, 0u, {}, acc.steered, acc.deepDispatch, acc.maxNest - std::min( acc.maxNest, acc.nestOutArm ),
                     blocks.maxBlock10, blocks.cross };

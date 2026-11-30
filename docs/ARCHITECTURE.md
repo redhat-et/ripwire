@@ -251,7 +251,7 @@ target in its own directory to Kotlin definitions elsewhere; an `expect` TYPE is
 other, so a multiplatform `expect`/`actual` type pair is two candidates (measured on ktor against a build without the rule, it removes 138 Kotlin (caller, callee)
 pairs and adds 34; 48 of the removed and 4 of the added call a name ktor declares as an `expect`/`actual`
 class, interface or object); `.kts` is not a `kLangTable` row; and
-`ev=` is withheld (`evCountedLang`). A file whose string templates nest past `kMaxKotlinStringNestDepth`
+`ev=` is withheld (`LangFacts::evCounted`). A file whose string templates nest past `kMaxKotlinStringNestDepth`
 (128) is refused before the parse and rowed by `--skipped`, and the vendored scanner itself refuses a push
 past its 512-entry stack instead of aborting (`third_party/patches/kotlin/001-stack-push-no-abort`; `002` fixes a
 triple-quoted string that ends in an escaped `$`). `test/kotlincheck.sh`

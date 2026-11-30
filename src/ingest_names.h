@@ -2631,36 +2631,6 @@ inline bool isScreamingSnakeName( std::string_view name ) noexcept
     return true;
 }
 
-// Which languages' @definition.constant captures are gated on SCREAMING_SNAKE. These grammars' new
-// constant patterns (queries/*/tags.scm, r3 q10) structurally capture EVERY module-level binding of the
-// right shape — the name gate is what scopes extraction to settings modules / feature-flag tables
-// instead of every literal. Enforced HERE because tags-pass predicates did not run before #355 (#match? is wired into
-// --match/--lint only — measured; see the note in queries/cpp/tags.scm). Deliberately NOT gated:
-// Python (vendored upstream pattern, case-blind since import — existing behavior pinned by constcheck),
-// Go (const/var patterns predate this and Go constants are conventionally CamelCase), Rust (const_item/
-// static_item are constants by construction — the keyword, not the case, is the evidence), Swift
-// (property_declaration predates this, filtered by isSwiftLocalBinding instead).
-inline bool constCaptureNeedsScreamingGate( Lang lang ) noexcept
-{
-    switch( lang )
-    {
-        case Lang::TypeScript:
-        case Lang::JavaScript:
-        case Lang::Ruby:
-        case Lang::Java:
-        case Lang::CSharp:
-        case Lang::C:
-        case Lang::Cpp:
-        {
-            return true;
-        }
-        default:
-        {
-            return false;
-        }
-    }
-}
-
 // Was this @name bound through an init_declarator (the r3 q10 initialized-binding patterns), or through
 // the UNINITIALIZED CUDA memory-space patterns (cudacheck §7b close-out)? The two pattern families share
 // one capture name, and pattern_index would be brittle against .scm reordering — the name node's ancestry
@@ -3613,7 +3583,7 @@ inline bool dropConstantCapture( Lang lang, std::string_view name, TSNode nameNo
     }
     if( lang != Lang::Cpp )
     {
-        return constCaptureNeedsScreamingGate( lang ) && !isScreamingSnakeName( name );
+        return langFacts( lang ).constNeedsScreamingGate && !isScreamingSnakeName( name );
     }
     // Class-static constants bind through a field_declaration (the loose default_value pattern), never
     // through init_declarator — their whole keep contract lives in fieldConstantCaptureKept.
@@ -3681,8 +3651,8 @@ inline bool yamlKeyCaptureDropped( std::string_view name, TSNode roleNode ) noex
 // test/pyshapecheck.sh) drops when the enclosing class's base NAME is not an enum family;
 // @definition.cjsexport / @definition.protomethod (the JS shape round, test/jsshapecheck.sh) drop when
 // the LEFT side is not really exports/module.exports/.prototype. — the query captures every `a.b = fn`
-// shape and cannot text-test, because tags-pass predicates did not run before #355 (see constCaptureNeedsScreamingGate
-// above).
+// shape and cannot text-test, because tags-pass predicates did not run before #355 (see LangFacts::constNeedsScreamingGate
+// in langfacts.h).
 inline bool dropGatedCapture( std::string_view defCapSv, Lang lang, std::string_view name, TSNode nameNode, TSNode roleNode, std::string_view src )   // NOT noexcept: the class-factory gate's scope lookup allocates
 {
     if( defCapSv == "definition.function" )
