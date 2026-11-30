@@ -30,16 +30,57 @@ case "${RIPWIRE_WORKFLOW_HOOK:-on}" in
 esac
 input="$( cat 2>/dev/null )" || exit 0
 
+# json_unescape BODY — the bytes of a JSON string's BODY (the quotes already stripped). Decodes every escape a JSON
+# encoder produces for a filesystem path: \" \\ \/ \b \f \n \r \t, and \u00XX below 0x80. Prints NOTHING when it meets
+# any other \uXXXX: a path we cannot decode faithfully is never half-decoded and then tested against the filesystem —
+# the caller's `[ -n "$dir" ] || dir="$PWD"` fallback takes over instead. A body with no backslash is returned as it is.
+json_unescape()
+{
+    _s="$1"
+    case "$_s" in *\\*) ;; *) printf '%s' "$_s"; return 0 ;; esac
+    _o=""
+    while [ -n "$_s" ]
+    do
+        case "$_s" in
+            \\*)
+                _e="${_s:1:1}"; _s="${_s:2}"
+                case "$_e" in
+                    '"') _o="$_o\"" ;;
+                    '\') _o="$_o\\" ;;
+                    '/') _o="$_o/" ;;
+                    b) _o="$_o"$'\b' ;;
+                    f) _o="$_o"$'\f' ;;
+                    n) _o="$_o"$'\n' ;;
+                    r) _o="$_o"$'\r' ;;
+                    t) _o="$_o"$'\t' ;;
+                    u) case "${_s:0:4}" in
+                           000[1-9A-Fa-f]|00[1-7][0-9A-Fa-f]) printf -v _c '\x'"${_s:2:2}"; _o="$_o$_c"; _s="${_s:4}" ;;
+                           *) return 0 ;;
+                       esac ;;
+                    *) return 0 ;;
+                esac ;;
+            *) _o="$_o${_s:0:1}"; _s="${_s:1}" ;;
+        esac
+    done
+    printf '%s' "$_o"
+}
+
 # field NAME — a top-level string field of the payload: jq when present, else the flat grep the nudge falls back to.
+# The no-jq token match allows an escaped quote and an escaped backslash INSIDE the string — ([^"\\]|\\.)* rather than
+# [^"]* — because a value is cut at its first \" otherwise, and a cwd holding a quote then reaches `git -C` truncated and
+# still escaped: the repository is eligible, the hook says nothing, and nothing discloses why. json_unescape finishes the job.
 field()
 {
     if command -v jq >/dev/null 2>&1
     then
         printf '%s' "$input" | jq -r --arg k "$1" '.[$k] // empty' 2>/dev/null
-    else
-        printf '%s' "$input" | tr '\n' ' ' | grep -o "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -n1 \
-            | sed -E 's/^[^:]*:[[:space:]]*"//; s/"$//'
+        return 0
     fi
+    _tok="$( printf '%s' "$input" | tr '\n' ' ' \
+        | grep -Eo "\"$1\"[[:space:]]*:[[:space:]]*\"([^\"\\\\]|\\\\.)*\"" | head -n1 )"
+    [ -n "$_tok" ] || return 0
+    _tok="${_tok#*:}"; _tok="${_tok#*\"}"; _tok="${_tok%\"}"
+    json_unescape "$_tok"
 }
 
 [ "$( field hook_event_name )" = SessionStart ] || exit 0

@@ -124,6 +124,22 @@ delivered; cmp -s "$TMP/ctx" "$TEXT" && ok "additionalContext == hooks/ripwire-w
 hook "$( payload "$REPO" )" "$NOJQ"
 delivered; cmp -s "$TMP/ctx" "$TEXT" && ok "additionalContext == hooks/ripwire-workflow.md (no jq on PATH: the printf path)" \
     || { no "additionalContext differs from the text (no jq):"; printf '%s' "$HOUT" | head -c 200; echo; }
+# escarm WHAT SUFFIX — a cwd the payload must ESCAPE, on the NO-JQ path: the flat scan has to match the whole value and
+# decode it. Cut at the first \" (or left doubled, or left as a literal \t) the path does not exist, `git -C` answers
+# nothing, and the hook stays silent inside an ELIGIBLE repository — an omission no reader could attribute. The jq arm
+# above cannot see this, and the hostile-cwd arm in (C) drives a quote only with jq on PATH.
+escarm()
+{
+    _er="$TMP/esc$2"
+    mkdir -p "$_er" && git -C "$_er" init -q || { no "fixture: no repo at a cwd holding $1"; return 0; }
+    hook "$( payload "$_er" )" "$NOJQ"
+    delivered; cmp -s "$TMP/ctx" "$TEXT" \
+        && ok "no jq, cwd holding $1: the text is delivered" \
+        || no "no jq, cwd holding $1: not the text: $( printf '%s' "$HOUT" | head -c 120 )"
+}
+escarm 'a double quote' '"q'
+escarm 'a backslash' '\b'
+escarm 'a tab' "$( printf 't\tb' )"
 
 echo "(C) OFF arms say nothing"
 off=0
@@ -191,7 +207,19 @@ inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
     && mv "$TMP/s2" "$CFG/settings.json" || no "fixture: could not rewrite the registered command"
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
 CMD="$( "$JQ" -r '.hooks.SessionStart[0].hooks[0].command' "$CFG/settings.json" )"
-[ "$WF" = 1 ] && [ "$CMD" = "$ROOT/hooks/ripwire-workflow.sh" ] && ok "another copy's registration is refreshed, not duplicated" \
+# dequote CMD — the SCRIPT a registered command runs. hook_cmd (skills/install.sh) single-quotes a command whose path
+# holds a space or another shell-special character, and jqIsScript there reads the script back out from between those
+# quotes. The compare below needs the same reading: under such a path the entry is registered correctly — the arm after
+# it runs the command and gets the text — so a raw compare against the unquoted path FAILS on a correct install, which
+# would be a defect in this gate rather than a finding about the installer.
+dequote(){ _d="$1"; case "$_d" in "'"*"'") _d="${_d#\'}"; _d="${_d%\'}" ;; esac; printf '%s' "$_d"; }
+# PREMISE for that compare: this checkout's $ROOT holds no space, so the quoted spelling never reaches it here and the
+# reading above would go unexercised — passing whether or not it is right. Drive both of hook_cmd's spellings through it.
+[ "$( dequote "'/a b/hooks/ripwire-workflow.sh'" )" = "/a b/hooks/ripwire-workflow.sh" ] \
+    && [ "$( dequote "/a/hooks/ripwire-workflow.sh" )" = "/a/hooks/ripwire-workflow.sh" ] \
+    && ok "premise: the registered-command compare reads a single-quoted path (a checkout under a path with a space)" \
+    || no "premise: dequote does not recover the script from both of hook_cmd's spellings"
+[ "$WF" = 1 ] && [ "$( dequote "$CMD" )" = "$ROOT/hooks/ripwire-workflow.sh" ] && ok "another copy's registration is refreshed, not duplicated" \
     || no "refresh: $WF entries, command $CMD"
 # Claude Code runs the command string through a shell, with the payload on stdin.
 HOUT="$( printf '%s' "$( payload "$REPO" )" | env HOME="$FHOME" PATH="$HPATH" bash -c "$CMD" )"
