@@ -139,13 +139,52 @@ struct LoopLang
     std::uint32_t                      revision    = 0;   // folded into the qsnap scheme (looplang.h)
 };
 
+// ═══ THE SIZE VOCABULARY (SL-RANK) ═════════════════════════════════════════════════════════════════════════════════════
+// Shared by every language for now (a per-language list joins its table later). A driver whose last segment is one of these
+// nouns, or ends in one capitalised (`lowerWords`), names a small set; a root here names the whole input.
+inline constexpr std::array<std::string_view, 36> kSmallSetNouns = {
+    "words",  "names",  "labels",  "kinds",     "langs",      "grammars",  "exts",   "args",       "params",  "prefixes",
+    "suffixes", "sufs", "levels",  "parts",     "segs",       "flags",     "modes",  "tags",       "cues",    "terms",
+    "toks",   "tokens", "patterns", "pats",     "keywords",   "needles",   "separators", "alphabets", "arms",  "rules",
+    "thresholds", "weights", "roots", "dirs",   "cwds",       "shown",
+};
+inline constexpr std::array<std::string_view, 4> kWholeInputRoots = { "ing", "m_ing", "g", "graph" };
+
+// Does a driver label name a small set: its last segment is a small-set noun, or ends in one capitalised?
+inline bool namesSmallSet( std::string_view label ) noexcept
+{
+    const std::size_t      dot  = label.rfind( '.' );
+    const std::string_view tail = dot == std::string_view::npos ? label : label.substr( dot + 1 );
+    for( const std::string_view noun : kSmallSetNouns )
+    {
+        if( tail == noun )
+        {
+            return true;
+        }
+        if( tail.size() > noun.size() )
+        {
+            const std::size_t at = tail.size() - noun.size();   // camelCase: `lowerWords` ends in `Words`
+            if( tail[at] == static_cast<char>( noun[0] - 'a' + 'A' ) && tail.substr( at + 1 ) == noun.substr( 1 ) )
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Does the operation read a byte buffer from its start or move a whole buffer (the line-from-byte-0 class)?
+inline constexpr bool isByteOp( OpCls c ) noexcept
+{
+    return c == OpCls::Count || c == OpCls::FrontErase || c == OpCls::FrontInsert || c == OpCls::SelfRebuild || c == OpCls::GrowingCopy;
+}
+
 // ═══ ONE SITE ═════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 struct LoopSite
 {
     std::uint32_t    startByte = 0;    // the costed operation (or the inner loop's head)
-    order::Order     order;
-    order::Tier      tier = order::Tier::T2;
+    order::RankKey   rank;             // its order, tier, size band and byte-op flag (the listing's key; the band omits the file path)
     std::string      text;             // identity: the order token, the operation and the heads that multiply it
     std::string_view call;             // the operation's static spelling (a table row) or "loop"
     std::string      why;
@@ -1943,8 +1982,7 @@ private:
         }
         LoopSite site;
         site.startByte = toks_[ op.at ].begin;
-        site.order     = o;
-        site.tier      = tier;
+        site.rank      = { isByteOp( op.cls ), tier, bandOf( drivers ), o };
         site.call      = op.call;
         site.text      = std::string( order::orderToken( o ) ) + ' ' + std::string( op.call ) + '(' + op.path + ')';
         for( const int l : counted )
@@ -1953,6 +1991,25 @@ private:
         }
         site.why = order::whyText( o, drivers, whatOf( op ) ) + " (" + std::string( order::tierName( tier ) ) + ")";
         out.push_back( std::move( site ) );
+    }
+
+    // The size band from the drivers alone (outer to inner): Small when the outer or the inner names a small set; Whole when
+    // the inner is the whole input (a member, a whole-input root, or the same container as the loop around it); else Plain.
+    // A test/bench file's band is the caller's to lower: the scan does not know the path.
+    order::SizeBand bandOf( std::span<const order::Driver> drivers ) const
+    {
+        const std::string_view inner = drivers.back().label;
+        if( namesSmallSet( drivers.front().label ) || namesSmallSet( inner ) )
+        {
+            return order::SizeBand::Small;
+        }
+        const std::string_view root     = rootOf( inner );
+        const bool             selfPair = drivers.size() >= 2 && drivers[ drivers.size() - 2 ].label == inner;
+        if( selfPair || isMemberName( root ) || rw::isOneOf( root, kWholeInputRoots ) )
+        {
+            return order::SizeBand::Whole;
+        }
+        return order::SizeBand::Plain;
     }
 
     static std::string whatOf( const Op& op )
