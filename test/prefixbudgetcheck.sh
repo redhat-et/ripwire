@@ -61,7 +61,7 @@ print(n, b)
 PY
 }
 # block — the body `ripwire wrap claude` asks the user to paste (the lines between the paste fences)
-block() { "$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into CLAUDE.md ---$/,/^# --- end paste ---$/p' | sed '1d;$d'; }
+block() { "$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into CLAUDE.md ---$/,/^# --- end paste ---$/p' | sed '1d;$d'; }   # status: the block text is compared by the caller; a failed wrap prints nothing and the budget arm goes red
 
 echo "=== A. premise: the skills the installer activates are counted ==="
 read -r nSkills listBytes < <( listing "$SKILLS" )
@@ -127,7 +127,7 @@ printf '%s\n' "$cut" | grep -q '^blast-radius|' && printf '%s\n' "$cut" | grep -
     || no "C: cutting a trigger word did not turn the check red: '$cut'"
 
 echo "=== D. the OFF arm: RIPWIRE_PREFIX_FULL=1 prints the pre-diet block ==="
-RIPWIRE_PREFIX_FULL=1 "$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into CLAUDE.md ---$/,/^# --- end paste ---$/p' | sed '1d;$d' >"$TMP/off"
+RIPWIRE_PREFIX_FULL=1 "$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into CLAUDE.md ---$/,/^# --- end paste ---$/p' | sed '1d;$d' >"$TMP/off"   # status: an empty OFF block fails the byte-for-byte compare below
 offBytes="$( wc -c <"$TMP/off" | tr -d ' ' )"
 offSha="$( shasum -a 256 "$TMP/off" | awk '{print $1}' )"
 echo "    switch: RIPWIRE_PREFIX_FULL=1 (env of \`ripwire wrap claude\`); OFF ${offBytes} B sha256 ${offSha}"

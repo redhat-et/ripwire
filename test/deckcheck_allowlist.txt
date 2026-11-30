@@ -164,3 +164,4 @@
 --leak-future	bench/cochange/backtest.py's own gate-only flag ("backtest.py --leak-future" reads history at the tip, the defect test/cochangebacktestcheck.sh must catch), quoted in changelog.d/cochange-backtest.md, not a ripwire flag
 --raw	git's own flag ("git log --raw") quoted in changelog.d/history-honesty.md as the walk the history verbs read, not a ripwire flag
 --no-abbrev	git's own flag ("git log --raw --no-abbrev"), same invocation as --raw above, not a ripwire flag
+--prefix-full	skills/install.sh kill switch (and RIPWIRE_PREFIX_FULL=1 for wrap) that installs the pre-diet skill descriptions, quoted in changelog.d/prefix-diet.md, not a ripwire flag
