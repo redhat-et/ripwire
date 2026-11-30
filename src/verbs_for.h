@@ -5968,12 +5968,25 @@ struct ForBudgetFit
     }
 };
 
+// The report switches a continuation carries (INVARIANTS I6): a spelled --answer-grade= (the set= grade) and, on an answer that
+// prints signature lines (`sigs`: --defs, --for), a spelled --def-sigs=, so the next page is asked the way this one was; unspelled,
+// the environment decides there too and nothing is added. The callers, defs and grep verbs' own next= use it as --for's does.
+inline std::string reportSwitchNext( const rw::Config& cfg, bool sigs = false )
+{
+    std::string out = cfg.answerGradeSpec.empty() ? std::string() : " " + rw::nextFlag( "--answer-grade=", cfg.answerGradeSpec );
+    if( sigs && !cfg.defSigsSpec.empty() )
+    {
+        out += " " + rw::nextFlag( "--def-sigs=", cfg.defSigsSpec );
+    }
+    return out;
+}
+
 // ANSWER-GRADE: a spelled --answer-grade= rides every continuation (a page's next=, a shed unit's next=), so a page asked ungraded
 // (or graded over RIPWIRE_ANSWER_GRADE=0) continues the same way; unspelled, the environment decides there too and nothing is added.
 // Kept out of forUnbudgetedCall, whose bare form also decides whether a --for is BARE (verbs_forroute.h): the grade shapes no row.
 inline std::string forGradeNextFlag( const rw::Config& cfg )
 {
-    return cfg.answerGradeSpec.empty() ? std::string() : " " + rw::nextFlag( "--answer-grade=", cfg.answerGradeSpec );
+    return reportSwitchNext( cfg, /*sigs=*/true );
 }
 
 // QSUBJECT: a SPELLED --qsubject rides every re-ask of this answer (each page's next=, the early page's, the budget's shed next=, the
