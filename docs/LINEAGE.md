@@ -166,7 +166,18 @@ GraphCoder, RepoHyper, RepoCoder, LongCodeZip and the retrieval-augmented-code-g
 (read as background for the ladder, no distinct decision); the static-analysis-feedback replications
 that agree with the metric-feedback row; type-constrained generation; and the ecosystem-scale
 dependency-risk work — the zero-runtime-dependency posture here is an engineering judgement, and the
-record is explicit that no head-to-head study supports it. One further finding shaped the tool with
+record is explicit that no head-to-head study supports it. Read in full, including its limitations, and
+given no row for a reason worth stating plainly: *Completeness and Cost of Retrieval Structures for
+Multi-Tool Requests in LLM Agents* ([arXiv:2610.41905](https://arxiv.org/abs/2610.41905)) pairs a
+completeness metric with its cost, which is the shape `--pack-task` now reports `coverage=`/`complete=`
+in beside the bytes they spend — but it measures TOOL retrieval rather than code retrieval, and that
+pairing traces to this repository's own brief and to the non-negotiable that a zero means "none found"
+and never "none exists", not to the paper. The closest candidate lesson, that a completeness metric
+needs a downstream check it cannot be gamed by, is implemented here (the four coverage lists partition
+the four groups and `test/coveragegroupscheck.sh` arm 5 checks that on every answer) and still does not
+earn a row: that invariant comes from the non-negotiable, which predates the paper here by months.
+Folding it would mean writing a provenance that is not true, which is the one thing this document exists
+to prevent. One further finding shaped the tool with
 no citable identifier in the research record at the time, and so appears here rather than in the table:
 the measured unreliability of using a language model as a judge, which is why every evaluation instrument
 in this repository is a deterministic oracle. It has a citable identifier now, after the fact: Li,
