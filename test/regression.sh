@@ -952,6 +952,7 @@ for _g in \
     prrefsafecheck \
     prrenamecheck \
     pyaliascallcheck \
+    pydispatchgroupcheck \
     pyimportlayoutcheck \
     pyimportprecisecheck \
     pymodcallsitescheck \

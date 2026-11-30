@@ -1737,10 +1737,46 @@ inline std::vector<NodeId> pythonDispatchClasses( const Graph& g, NodeId base )
     return classes;
 }
 
+// One base's requests, as a half-open range of pythonDispatchRequests' output: that vector is sortUnique'd by
+// (base, name), so the requests sharing requests[ first ].first are exactly the run starting there.
+inline std::size_t pythonDispatchRunEnd( std::span<const std::pair<NodeId, std::string_view>> requests, std::size_t first )
+{
+    EXPECTS( first < requests.size(), "a run starts at a request this vector holds" );
+    const NodeId base     = requests[ first ].first;
+    std::size_t  afterRun = first + 1;
+    while( afterRun < requests.size() && requests[ afterRun ].first == base )
+    {
+        ++afterRun;
+    }
+    return afterRun;
+}
+
 // Python self/cls dispatch can reach a subclass override even when the call graph pins the base
 // definition. Keep possible targets out of the deletion-candidate set; do not invent call edges.
 // Evidence is bounded to an enclosing class, a receiver parameter, and the indexed inheritance graph.
 // This is conservative liveness, not a model of Python's MRO, descriptors, or monkey-patching.
+//
+// Q2-C (2026-11-29) — ONE CLOSURE WALK PER BASE, NEVER PER (base, name). The loop below used to call
+// pythonDispatchClasses inside the per-request loop, so a base asked for K distinct method names walked
+// its whole implementor closure K times and heap-allocated K ImplementorRow vectors for one answer.
+// MEASURED on django (2,937 .py files), warm `--quality-delta` with a throwaway in-function
+// steady_clock probe: 22,160 (base, name) requests drove 686,840 class visits and 175 ms of a 2,750 ms
+// answer — 6.4% of the verb's wall. cpython: 46,868 requests, 1,182,636 visits, 105 ms of 8,730 ms (1.2%).
+// The same probe over this grouped form, SAME request counts: django 22,160 requests collapse to 6,234
+// closure walks and 44,458 class visits (15.4x fewer); cpython 46,868 to 10,308 walks and 175,446 visits
+// (6.7x fewer). The class-visit count is the gate's quantity because it is exact and load-independent;
+// the wall readings on that host moved with an unrelated load and are not published as a delta.
+//
+// NO GROUPING MAP IS NEEDED: pythonDispatchRequests already returns its pairs sortUnique'd by
+// (base, name), so every request for one base is ALREADY a contiguous run. The run is found by scanning
+// forward, the closure is walked once for it, and each class's methods are answered against the whole
+// run by binary search — the run's names are sorted under the SAME total order (rw::sortutil::svLess is
+// operator<'s order; see infra/sortutil.h), which the DASSERT below states rather than assumes silently.
+//
+// ORDER AND MULTIPLICITY ARE UNCHANGED, not merely close. sortUnique makes the run's names DISTINCT and a
+// method carries exactly one name, so a method still reaches `result` once per (class, method) pair it
+// matched — the same count the per-name loop pushed. Only the push ORDER changes (class-major instead of
+// name-major), and the sortUnique on `result` below is the whole of what any reader of this function sees.
 inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, const Graph& g )
 {
     const PythonScopes scopes = pythonMethodOwners( ing );
@@ -1759,19 +1795,30 @@ inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, c
         }
     }
     const PythonReceivers receivers = pythonReceiverParameters( ing );
+    using Request = std::pair<NodeId, std::string_view>;
+    const std::vector<Request> requests = pythonDispatchRequests( ing, scopes, receivers );
+    const auto                 byName   = []( const Request& row, std::string_view want ) { return rw::sortutil::svLess( row.second, want ); };
     std::vector<NodeId> result;
-    for( const auto& [ base, name ] : pythonDispatchRequests( ing, scopes, receivers ) )
+    DASSERT( std::ranges::is_sorted( requests, []( const Request& a, const Request& b )
+             { return a.first != b.first ? a.first < b.first : rw::sortutil::svLess( a.second, b.second ); } ),
+             "pythonDispatchRequests sortUnique'd by (base, name), so one base's requests are CONTIGUOUS and its names SORTED — "
+             "the run scan reads the first fact and the binary search below the second" );
+    for( std::size_t first = 0, afterRun = 0; first < requests.size(); first = afterRun )
     {
-        for( NodeId id : pythonDispatchClasses( g, base ) )
+        afterRun = pythonDispatchRunEnd( requests, first );
+        const std::span<const Request> run( requests.data() + first, afterRun - first );
+        for( const NodeId id : pythonDispatchClasses( g, requests[ first ].first ) )   // ONE closure walk for every name this base was asked for
         {
             const auto it = methods.find( id );
             if( it == methods.end() )
             {
                 continue;
             }
-            for( NodeId method : it->second )
+            for( const NodeId method : it->second )
             {
-                if( ing.symbols[method].name == name )
+                const std::string_view methodName = ing.symbols[ method ].name;
+                const auto             hit        = std::lower_bound( run.begin(), run.end(), methodName, byName );
+                if( hit != run.end() && hit->second == methodName )
                 {
                     result.push_back( method );
                 }
