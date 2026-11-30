@@ -34,6 +34,14 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-11-30, lane borrowed-verdict merged with origin/main a83ce6783: RE-DERIVED with UPDATE_GOLDEN=1 on the MERGED
+#   sources, again for the reason the 11-28 entry gives: both sides had moved the pin since the merge base 028f02458a
+#   (this lane -> 32501a484c, main -> 65f64fca68), so neither value describes the merged tree and a picked side would be
+#   a stale pin wearing a resolution's clothes. Nothing in THIS lane changed since 11-28: kQSnapCacheScheme is still 42,
+#   kDefectFacetMask still 15, kLegacyFacetMasks still { 3, 7 }. main is at scheme 41 / mask 7, so the 42 this lane
+#   claims is still unique and the merge carries no second meaning for it. kCacheVersion, kParserVer and their quality.h
+#   mirrors are main's (kParserVer 354), untouched here; the watched text moved only by main's own landings in the
+#   61 commits this merge brings. Hash 91316a50c4…3b8903fd44a49a.
 # 2026-11-28, lane borrowed-verdict merged with origin/main 763fb6cf9: RE-DERIVED with UPDATE_GOLDEN=1 on the MERGED
 #   sources rather than taken from either side, because both sides had re-pinned (this lane 406ec22c68...aec80ce7a9, main
 #   c3b283c28c...028f02458a) and a picked side can describe neither tree. This lane's own change:
