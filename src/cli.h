@@ -6010,6 +6010,8 @@ inline void validateConfig( Config& c ) noexcept
             { "--auto-bodies",       c.autoBodies },      { "--adaptive",          c.adaptive },
             { "--with-graph",        c.withGraph },       { "--compress",          c.compress },
             { "--pack-top-n=N",      c.packTopN > 0 },    { "--anchor",            c.anchor },
+            // ANSWER-GRADE: the grade rides the bundle's callers/definitions blocks; an explicit ON here would be served ungraded
+            { "--answer-grade=on",   c.answerGradeSpec == rw::answergrade::kOn },
         };
         for( const PageShapeFlag& f : shapeFlags )
         {
