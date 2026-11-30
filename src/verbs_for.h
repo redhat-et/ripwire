@@ -5751,6 +5751,14 @@ struct ForBudgetFit
     }
 };
 
+// QSUBJECT: a SPELLED --qsubject rides every re-ask of this answer (each page's next=, the early page's, the budget's shed next=, the
+// routed answer's), so the continuation prints the subject= the caller chose; RIPWIRE_QSUBJECT rides in the environment and adds
+// nothing. Kept out of forUnbudgetedCall: the verb route fires on the bare call, and the switch moves no route.
+inline std::string forSubjectNextFlag( const rw::Config& cfg )
+{
+    return cfg.qsubjectSpec.empty() ? std::string() : " " + rw::nextFlag( "--qsubject=", cfg.qsubjectSpec );
+}
+
 // The same --for call without its budget: what a shed unit's next= re-asks (the posture flags it was answered under, the ranking's).
 inline std::string forUnbudgetedCall( const rw::Config& cfg )
 {
@@ -5805,6 +5813,8 @@ inline rw::answerfirst::AnswerFirstAsk forAnswerFirstAsk( const rw::Config& cfg,
              .tailSameDir = rw::answerfirst::tailSameDirOn() };
 }
 
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes );   // QSUBJECT: below, with the page serve points
+
 // The budgeted answer (the fit's, or `u`'s whole capture when it had no root; the caller checked it is whole) in the posture's order.
 inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRender& u, const rw::ForBudgetFitResult& fit, const rw::ForBudgetAsk& ask )
 {
@@ -5853,6 +5863,10 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
         }
         (void)rw::rowlines::encodeRows( out, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): last, on the bytes written; est_tokens= stays the fitted element form's
     }
+    if( wholeFit )
+    {
+        forSubjectInto( out, d, 0 );   // QSUBJECT (report-only): a budget the answer fits returns it with its subject, as served unbudgeted
+    }
     return out;
 }
 
@@ -5867,7 +5881,7 @@ inline int runForLensFitted( const MainDispatch& d )
     const MainDispatch pd{ posture, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
     ForBudgetFit       sink;
-    const std::string  unbudgeted = forUnbudgetedCall( cfg );
+    const std::string  unbudgeted = forUnbudgetedCall( cfg ) + forSubjectNextFlag( cfg );
     rw::ForBudgetAsk   ask{ .targetTokens  = std::size_t( cfg.tokenBudget ),
                             .ceilingTokens = cfg.detail > 0 && cfg.maxTokens > 0 ? std::size_t( cfg.maxTokens ) : 0u,
                             .continuation  = unbudgeted };
@@ -5946,7 +5960,7 @@ inline void forBodyPointers( const MainDispatch& d, std::string& page )
 // next= re-asks a whole answer and keeps none. The tiny shape's <more next=> re-asks page 1 the same way (CodeRabbit on #742).
 inline std::string forPageCall( const rw::Config& cfg )
 {
-    std::string call = forUnbudgetedCall( cfg );
+    std::string call = forUnbudgetedCall( cfg ) + forSubjectNextFlag( cfg );
     if( !cfg.legendDefaulted && !cfg.legend.empty() )
     {
         call += " " + rw::nextFlag( "--legend=", cfg.legend );
@@ -6047,14 +6061,15 @@ inline std::size_t forSubjectClauseAt( std::string_view doc ) noexcept
 // paging, the tiny shape and the act line), and the clause that defines them in that page's own legend (forSubjectClauseAt). No row,
 // cut, block or price moves: est_tokens= does not count these bytes (a root attribute of tens of bytes on a default page 1, inside the
 // estimate's band), and a page cut to the budget_bytes= cap its root states (SIZE-PAGE) is served without them when they do not fit
-// under it with `reserveBytes` (the question-sites block) still to come (--help says so). Only a PAGED answer's page 1 carries
-// them: the whole answer (--page-bytes=0) and a budgeted one carry none, so a budget the answer fits still returns the whole answer
-// byte for byte (TOKEN-BUDGET-MONOTONE, anchorbodycheck 7c); later pages and the JSON / columnar / candidates forms carry none either.
-// Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing bound: the page byte for byte.
+// under it with `reserveBytes` (the question-sites block) still to come (--help says so). The whole answer (--page-bytes=0) carries
+// them too, and a --token-budget answer carries them only when the budget fits the answer WHOLE (fittedAnswerFirst): a budget the
+// answer fits still returns the unbudgeted answer byte for byte (TOKEN-BUDGET-MONOTONE), and one that had to shed spends nothing on
+// them. Later pages and the JSON / columnar / candidates forms carry none. Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing
+// bound: the answer byte for byte.
 inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes )
 {
     const rw::Config& cfg = d.cfg;
-    if( cfg.forPage != 1 || !forPagingApplies( cfg ) || !doc.starts_with( "<ctx" ) || !rw::qsubject::questionSubjectOn( cfg.qsubjectSpec ) )
+    if( cfg.forPage != 1 || !doc.starts_with( "<ctx" ) || !rw::qsubject::questionSubjectOn( cfg.qsubjectSpec ) )
     {
         return;
     }
@@ -6070,7 +6085,7 @@ inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t
         served.insert( at, report.clause );
     }
     const std::string_view root = std::string_view( served ).substr( 0, served.find( '>' ) );
-    const std::string_view cap  = rw::pagebudget::pageBudgetOn() ? rw::attrOf( root, "budget_bytes" ) : std::string_view();
+    const std::string_view cap  = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetOn() ? rw::attrOf( root, "budget_bytes" ) : std::string_view();
     std::size_t            capBytes = 0;
     if( !cap.empty() && std::from_chars( cap.data(), cap.data() + cap.size(), capBytes ).ec == std::errc() && served.size() + reserveBytes > capBytes )
     {
