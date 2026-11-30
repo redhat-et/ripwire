@@ -6715,7 +6715,7 @@ ripwire: --run-timeout=SECONDS modifies --run-trace — pass it too (e.g. ripwir
 **wall time: 1.65s**
 
 `````
-ripwire legend dictionary ripwire.dict/v1 dictv=c0252039c05aa01e entries=1354
+ripwire legend dictionary ripwire.dict/v1 dictv=17909895b7d5d711 entries=1355
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)
