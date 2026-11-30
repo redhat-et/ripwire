@@ -24,11 +24,21 @@ enum class SubjectMode : std::uint8_t
     On,       // subject= and the route reads the subject (card S2)
 };
 
+// The --qsubject= value typed on the command line (empty: not typed), recorded once by cli.h after it validated the value. A reader
+// that sees no Config (forreexport.h relativeSpecNameFirst, under the --for page its caller renders) reads the posture through
+// subjectMode() with no spec, and so still takes the flag over the environment.
+[[nodiscard]] inline std::string_view& typedSpec() noexcept
+{
+    static std::string_view spec;
+    return spec;
+}
+
 // `spec` is --qsubject= as typed: on, report or off decide, whatever the environment says (the flag is the more specific ask, so FLAG
-// OVER ENV, every way; a score harness strips RIPWIRE_* and keeps argv). Empty — the flag was not typed — leaves it to
+// OVER ENV, every way; a score harness strips RIPWIRE_* and keeps argv). Empty: the flag typed on the command line (typedSpec), else
 // RIPWIRE_QSUBJECT: "0" or "off" = off, "report" = report, anything else or unset = on.
 [[nodiscard]] inline SubjectMode subjectMode( std::string_view spec = {} ) noexcept
 {
+    spec = spec.empty() ? typedSpec() : spec;
     if( spec.empty() )
     {
         const char* const env = std::getenv( "RIPWIRE_QSUBJECT" );

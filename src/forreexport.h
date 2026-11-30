@@ -1281,7 +1281,8 @@ inline HashMap<std::string, std::uint32_t> webFileMap( const IngestResult& ing )
 // S2 SUBJECT-ROUTE: the name a RELATIVE spelled import binds (`supportsAgentHostSessionMove(...)`, imported from
 // `../common/agentHostExtensionProtocol.js`) is the question's subject, though the spec block cannot resolve the spelling (no package
 // to read): serve it FIRST, ahead of the other task words kReexportNameCap admits (MEASURED: on a vscode lookup the owner, the method
-// and a path word took all three slots and no chain printed). RIPWIRE_QSUBJECT=report|off reads the words as before.
+// and a path word took all three slots and no chain printed). --qsubject=report|off (or RIPWIRE_QSUBJECT=report|off) reads the
+// words as before: subjectMode() with no spec takes the typed flag over the environment.
 inline void relativeSpecNameFirst( std::vector<ReexportTaskName>& names, const std::vector<std::string_view>& tokens )
 {
     const std::optional<ImportSpecTask> spec = rw::qsubject::subjectRouteOn() && forImportSpecOn() ? importSpecOf( tokens ) : std::nullopt;

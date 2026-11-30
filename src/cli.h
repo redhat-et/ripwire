@@ -5506,6 +5506,7 @@ inline void validateForClosedModifiers( Config& c ) noexcept
         c.ok = false;
     }
     validateForClosedModifier( c, c.qsubjectSpec, { "qsubject", rw::qsubject::kOn, rw::qsubject::kOff, rw::qsubject::kOff, "subject=", rw::qsubject::kReport } );
+    rw::qsubject::typedSpec() = c.ok ? c.qsubjectSpec : std::string_view();   // S2: the posture for readers that see no Config
 }
 
 inline void validateModifierGuards( Config& c ) noexcept

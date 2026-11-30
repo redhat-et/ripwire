@@ -1366,6 +1366,12 @@ struct SubjectReport
             {
                 s.symbol = std::move( scoped );
             }
+            else
+            {
+                // used in that file, defined elsewhere ("where `sayHello` used in use.ts is defined"): how the name resolves from there
+                // is the answer, the --for page's <reexports> chain (reexportcheck T1), not every definition of the name
+                s.reexport = true;
+            }
         }
     }
     else if( b.type == SubjectType::Literal )
