@@ -19,6 +19,12 @@
 #         graded); who-calls, multi-hop, error-message and bare-key questions print NO class attribute (premise: both counts > 0)
 #   (A6)  legend: an answer carrying set= carries the set= clause once; one carrying class= the class clause once; OFF neither
 #   (A7)  well formed (xmllint) on every ON answer
+#   (A8)  CodeRabbit #866 round 2 (each red on the 8561c80bc binary): a Go raw string holding a line `"example.net/q"` is no
+#         import (a `q.Foo()` on a local receiver stays unproven, floor why=declined) while a real `import q "…"` outside the module
+#         still waives it (exact); a name in more than 64 hit files is classified in none of them (why=unscanned:N, N its hits,
+#         no other closure kind); C2 counts only the definitions OUTSIDE the target group (A::twin beside B::twin: defs:1);
+#         `which <25 x é> runs` is 26 characters, inside the frozen rule's .{0,40} (no class); the --for file page refuses an
+#         explicit --answer-grade=on; a spelled --answer-grade=off rides the page's next= continuation
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -100,6 +106,9 @@ POS = {
            "src/a.rs": "use crate::pos_target_rs;\n\npub fn use_a() -> i32 {\n    pos_target_rs(1)\n}\n\npub fn use_b() -> i32 {\n    pos_target_rs(2)\n}\n"}, "pos_target_rs"),
 }
 
+GO_RAWFOO = {"go.mod": "module example.com/fix\n\ngo 1.21\n", "lib/lib.go": "package lib\n\nfunc RawFoo(x int) int {\n\treturn x + 1\n}\n",
+             "lib/a.go": "package lib\n\nfunc UseA() int {\n\treturn RawFoo(1)\n}\n", "lib/b.go": "package lib\n\nfunc UseB() int {\n\treturn RawFoo(2)\n}\n"}
+
 def c_two(name, extra):   # a C function with two direct callers plus `extra` files
     f = {"lib.c": "int %s(int x)\n{\n    return x + 1;\n}\n" % name, "a.c": "int %s(int x);\nint use_a(void)\n{\n    return %s(1);\n}\n" % (name, name),
          "b.c": "int %s(int x);\nint use_b(void)\n{\n    return %s(2);\n}\n" % (name, name)}
@@ -153,6 +162,10 @@ ADV = [
      "many_fn", ("cut",)),
  ("0 callers (zero)", {"lib.c": "int lonely_fn(int x)\n{\n    return x;\n}\n"}, "lonely_fn", ("zero",)),
  ("a hit in an unindexed file", c_two("unix_fn", {"scripts/run.tcl": "proc go {} { unix_fn 1 }\n"}), "unix_fn", ("unindexed",)),
+ ("Go raw string holding an import path (A8)", dict(GO_RAWFOO, **{"app/c.go": "package app\n\nimport \"example.net/thing\"\n\nfunc Via(q thing.Doer) int {\n\treturn q.RawFoo(3)\n}\n\n"
+     "var doc = `\n\"example.net/q\"\n`\n"}), "RawFoo", ("declined",)),
+ ("a name in more than 64 hit files (A8)", dict(c_two("capfn", {}), **{"n%02d.c" % i: "/* capfn is documented here */\nint other_%02d(void)\n{\n    return %d;\n}\n" % (i, i)
+     for i in range(70)}), "capfn", ("unscanned",)),
 ]
 
 # ── (A0)-(A4), (A6), (A7) ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -165,6 +178,8 @@ extq = fixture("extq", {"go.mod": "module example.com/fix\n\ngo 1.21\n", "util/u
                         "util/a.go": "package util\n\nfunc A() int {\n\treturn StringWidth(\"a\")\n}\n",
                         "tui/t.go": "package tui\n\nimport (\n\t\"example.com/fix/util\"\n\t\"github.com/rivo/uniseg\"\n)\n\nfunc B() int {\n\treturn util.StringWidth(\"b\") + uniseg.StringWidth(\"c\")\n}\n"})
 cases.append(("extq Go uniseg namesake", extq, "StringWidth"))
+extq2 = fixture("extq2", dict(GO_RAWFOO, **{"app/c.go": "package app\n\nimport q \"example.net/thing\"\n\nfunc Via() int {\n\treturn q.RawFoo(3)\n}\n"}))
+cases.append(("extq Go aliased import q", extq2, "RawFoo"))
 defsfix = fixture("defs", c_two("only_def", {}))
 cases.append(("defs unique name", defsfix, "only_def"))
 twindefs = fixture("defs2", c_two("dup_def", {"other/d.c": "static int dup_def(int x)\n{\n    return x;\n}\n"}))
@@ -188,7 +203,7 @@ for label, repo, task in cases:
         no("(A0) %s: RIPWIRE_ANSWER_GRADE=0 --answer-grade=on is not the ON answer (flag over env)" % label)
     differ += a_on != a_env
     _, d_on, _ = run(repo, task, default_posture=True)
-    _, d_off, _ = run(repo, task, default_posture=True, argv=("--answer-grade=off",))
+    _, d_off, _ = run(repo, task, default_posture=True, env_off=True)   # the env OFF: a spelled flag also rides next= (A8)
     if est(strip(d_on)) != est(d_off):
         no("(A0) %s: default posture (page 1, core legend): ON minus the grade != OFF" % label)
     dflt_differ += d_on != d_off
@@ -241,13 +256,31 @@ elif refused == adv_seen and not arm_fail.get("A2"):
 
 s, w = callers_set(on.get("extq Go uniseg namesake", ""))
 (ok if s == "exact" else no)("(A3) Go external-qualifier namesake: callers set=%s why=%s (want exact)" % (s, w))
+s, w = callers_set(on.get("extq Go aliased import q", ""))
+(ok if s == "exact" else no)("(A3) Go `import q \"example.net/thing\"` + q.RawFoo(): callers set=%s why=%s (want exact: a real import still waives)" % (s, w))
 
 d1 = re.search(r'<sigs\b[^>]* set="([a-z]+)"(?: why="([^"]*)")?', on.get("defs unique name", ""))
 d2 = re.search(r'<sigs\b[^>]* set="([a-z]+)"(?: why="([^"]*)")?', on.get("defs two definitions", ""))
 rows2 = on.get("defs two definitions", "").count("dup_def(")
-print("  (A4) two definitions: sigs set=%s why=%s, dup_def signatures printed %d" % (d2.group(1) if d2 else "none", d2.group(2) if d2 else "", rows2))
-if d2 and d2.group(1) == "exact" and rows2 < 2:
+print("  (A4) unique name: sigs set=%s; two definitions: sigs set=%s why=%s, dup_def signatures printed %d"
+      % (d1.group(1) if d1 else "none", d2.group(1) if d2 else "none", d2.group(2) if d2 else "", rows2))
+# CodeRabbit #866: both grades must EXIST (an implementation that grades no definitions block must not pass)
+if not d1 or d1.group(1) != "exact":
+    no("(A4) unique name: the name-exact <sigs> head is not graded exact (%s)" % (d1.group(0) if d1 else "no set= on <sigs>"))
+if not d2:
+    no("(A4) two definitions: the name-exact <sigs> head carries no grade")
+elif d2.group(1) == "exact" and rows2 < 2:
     no("(A4) two definitions: set=exact but fewer than 2 definitions printed (D3)")
+elif d2.group(1) == "floor" and not re.search(r"(^|,)defs:\d", d2.group(2) or ""):
+    no("(A4) two definitions: floor without a defs reason (why=%s)" % d2.group(2))
+s, w = callers_set(on.get("adv two definitions of the name", ""))
+(ok if s == "floor" and re.search(r"(^|,)defs:1(,|$)", w) else no)(
+    "(A8) C2 counts the definitions outside the target group: A::twin beside B::twin -> why=%s (want defs:1)" % w)
+s, w = callers_set(on.get("adv a name in more than 64 hit files (A8)", ""))
+kinds = set(k.split(":")[0] for k in w.split(",") if k)
+m = re.search(r"(^|,)unscanned:(\d+)", w)
+(ok if s == "floor" and m and int(m.group(2)) == 75 and kinds <= {"unscanned"} else no)(
+    "(A8) 73 hit files past the 64-file cap: why=%s (want unscanned:75 alone, every occurrence: 70 comments + 1 + 2 + 2; no partly classified subset)" % w)
 
 # ── (A5) CLASS-SIGNAL ──────────────────────────────────────────────────────────────────────────────────────────────────────
 rx3 = fixture("rx3", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub mod inner;\npub mod b;\npub mod c;\npub use inner::Gadget;\n",
@@ -256,8 +289,15 @@ rx3 = fixture("rx3", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.
 rc, a3, _ = run(rx3, "where is Gadget defined")
 g3 = [t for t in re.findall(r'<(?:reexports|sigs)\b[^>]*>', a3) if ' set="' in t]
 print("  (A4) 3 definitions in tree, re-exported once: graded blocks", [re.sub(r"^<(\w+).*?( set=\"[a-z]+\"(?: why=\"[^\"]*\")?).*$", r"\1\2", t) for t in g3])
-if any(' set="exact"' in t and t.count("Gadget") < 3 and t.startswith("<reexports") for t in g3):
+rx3g = [t for t in g3 if t.startswith("<reexports")]
+if not rx3g:
+    no("(A4) 3 definitions re-exported once: the <reexports> block carries no grade (CodeRabbit #866: the arm must see one)")
+elif any(' set="exact"' in t and t.count("Gadget") < 3 for t in rx3g):
     no("(A4) a re-export chain of 1 of 3 tree definitions printed set=exact (D3)")
+elif not any(' set="floor"' in t and re.search(r'why="[^"]*defs:\d', t) for t in rx3g):
+    no("(A4) 3 definitions re-exported once: want floor why=defs:N, got %s" % rx3g)
+else:
+    ok("(A4) definitions graded: unique name exact, 1 of 3 re-exported floor with defs")
 
 rx = fixture("rx", {"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub mod inner;\npub use inner::Widget;\n",
                     "src/inner.rs": "pub struct Widget {\n    pub w: i32,\n}\n\npub fn make() -> Widget {\n    Widget { w: 1 }\n}\n"})
@@ -289,6 +329,27 @@ if wd_seen == 0 or not_seen == 0:
     no("(A5) premise: a side of the class arm saw nothing")
 elif wd_seen == len(WD) and not arm_fail.get("A5"):
     ok("(A5) class=where-defined on where-defined questions only")
+
+# (A8) the frozen `which .{0,40} runs` window counts characters: 25 x é is 26 characters (51 bytes) -> no class; 45 is past it
+for q, want in (("Where is make defined, which " + "\u00e9" * 25 + " runs it?", False), ("Where is make defined, which " + "\u00e9" * 45 + " runs it?", True)):
+    rc, a, e = run(rx, q)
+    m = re.match(r"<ctx\b[^>]*>", a); got = bool(m) and ' class="where-defined"' in m.group(0)
+    (ok if m and got == want else no)("(A8) `which <%d chars> runs`: class=where-defined %s (want %s)" % (q.count("\u00e9") + 1, got, want))
+# (A8) the file page has no bundle to grade: an explicit ON is refused, not ignored
+p = subprocess.run([BIN, rx, "--no-cache", "--for=make", "--limit=5", "--answer-grade=on"], capture_output=True, stdin=subprocess.DEVNULL, cwd=rx,
+                   env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
+(ok if p.returncode == 1 and not p.stdout and b"--answer-grade=on" in p.stderr else no)("(A8) --for --limit --answer-grade=on refused on the file page (rc=%d)" % p.returncode)
+p = subprocess.run([BIN, rx, "--no-cache", "--for=make", "--limit=5"], capture_output=True, stdin=subprocess.DEVNULL, cwd=rx,
+                   env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
+(ok if p.returncode == 0 and p.stdout else no)("(A8) premise: the file page itself answers (rc=%d)" % p.returncode)
+# (A8) a spelled --answer-grade=off continues: the page's next= carries it (else page 2 would come back graded)
+pg = fixture("paged", dict([("lib.c", "int pg_fn(int x)\n{\n    return x;\n}\n")] + [("c%02d.c" % i, "int pg_fn(int x);\nint caller_%02d(void)\n{\n    return pg_fn(%d);\n}\n" % (i, i)) for i in range(12)]))
+rc, a, e = run(pg, "who calls pg_fn", argv=("--answer-grade=off", "--page-bytes=1200"), default_posture=True)
+nexts = re.findall(r'next="([^"]*--page-bytes=1200:2[^"]*)"', a)
+(ok if nexts and all("--answer-grade=off" in n for n in nexts) else no)("(A8) page 1 under --answer-grade=off: next= %s (want it to carry --answer-grade=off)" % nexts[:2])
+rc, a, e = run(pg, "who calls pg_fn", argv=("--page-bytes=1200",), default_posture=True)
+nexts = re.findall(r'next="([^"]*--page-bytes=1200:2[^"]*)"', a)
+(ok if nexts and not any("--answer-grade" in n for n in nexts) else no)("(A8) unspelled: next= %s carries no --answer-grade (the environment decides)" % nexts[:2])
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
