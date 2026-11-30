@@ -706,6 +706,26 @@ def print_delivery(dsec):
            "n/a" if grate is None else "%.1f%%" % (100.0 * grate)))
 
 
+def attach_delivery(report, answers, malformed_lines, nonterminal):
+    """Build and print the delivery section, and return (stdout_report, file_report).
+
+    The two reports differ in one field on purpose: the row INVENTORY names files, so it goes to the
+    --json artifact a gate or a local analysis reads and never to stdout, which stays aggregates-only
+    like the rest of this script."""
+    dsec = delivery_section(answers)
+    dsec["malformed_lines"] = malformed_lines
+    # the OLD verdict, carried beside the new columns so the two instruments are read together
+    dsec["old_nonterminal"] = nonterminal
+    print_delivery(dsec)
+    out = dict(report)
+    out["delivery"] = dsec
+    fil = dict(out)
+    fil["delivery"] = dict(dsec)
+    inv = [r for a in answers for r in a["inventory"]]
+    fil["delivery"]["inventory_sample"] = inv[:64]
+    return out, fil
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("project_dir")
@@ -873,19 +893,7 @@ def main():
 
     file_report = report
     if args.delivery:
-        dsec = delivery_section(answers)
-        dsec["malformed_lines"] = malformed_total
-        # the OLD verdict, carried beside the new columns so the two instruments are read together
-        dsec["old_nonterminal"] = nonterm
-        print_delivery(dsec)
-        # stdout stays aggregates-only, like the rest of this script: the row INVENTORY contains file
-        # paths, so it is written to --json (a local artifact the gate reads) and never printed.
-        report = dict(report)
-        report["delivery"] = dsec
-        file_report = dict(report)
-        file_report["delivery"] = dict(dsec)
-        inv = [r for a in answers for r in a["inventory"]]
-        file_report["delivery"]["inventory_sample"] = inv[:64]
+        report, file_report = attach_delivery(report, answers, malformed_total, nonterm)
     json.dump(report, sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")
     if args.json:
