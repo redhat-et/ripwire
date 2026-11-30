@@ -57,7 +57,7 @@ mkrepo()   # mkrepo DIR SRCDIR...
 qd()       # qd DIR OUT [flags...]   — the range form, so only the selected kinds run; exit code to OUT.rc
 {
     local dir=$1 out=$2; shift 2
-    ( cd "$dir" && env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact "$@" ) >"$out" 2>"$out.err"
+    ( cd "$dir" && env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact "$@" ) >"$out" 2>"$out.err"   # status: written to $out.rc, which every caller compares
     echo $? >"$out.rc"
 }
 rows() { grep -o '<r kind="super-linear"[^>]*>' "$1" || true; }
@@ -113,7 +113,7 @@ PY
 
     # (C) the kill switch, argv and env, the kind and the language
     qd "$repo" "$TMP/$lang.off.xml" --quality-kinds=super-linear --quality-off=super-linear
-    ( cd "$repo" && RIPWIRE_QUALITY_OFF=super-linear HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear ) >"$TMP/$lang.env.xml" 2>/dev/null
+    ( cd "$repo" && RIPWIRE_QUALITY_OFF=super-linear HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear ) >"$TMP/$lang.env.xml" 2>/dev/null || no "(C) $lang the RIPWIRE_QUALITY_OFF run exited $?"
     qd "$repo" "$TMP/$lang.offlang.xml" --quality-kinds=super-linear "--quality-off=super-linear:$lang"
     qd "$repo" "$TMP/$lang.offother.xml" --quality-kinds=super-linear "--quality-off=super-linear:rs"
     for _r in off offlang offother; do
@@ -128,7 +128,7 @@ PY
     if cmp -s "$TMP/$lang.xml" "$TMP/$lang.offother.xml"; then ok "(C) $lang --quality-off=super-linear:rs leaves the $lang rows byte-identical"; else no "(C) $lang another language's OFF moved the $lang document"; fi
     if [ -n "${RIPWIRE_BASE_BIN:-}" ] && [ -x "${RIPWIRE_BASE_BIN}" ]; then
         qd "$repo" "$TMP/$lang.allon.json" --json --quality-off=super-linear
-        ( cd "$repo" && HOME="$TMP/home" "$RIPWIRE_BASE_BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --json ) >"$TMP/$lang.base.json" 2>/dev/null
+        ( cd "$repo" && HOME="$TMP/home" "$RIPWIRE_BASE_BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --json ) >"$TMP/$lang.base.json" 2>/dev/null   # status: an all-kind run may exit 2 on gating rows; the arm compares its bytes with the head OFF run, which shares the exit
         if cmp -s "$TMP/$lang.allon.json" "$TMP/$lang.base.json"; then ok "(C) $lang OFF --json (all kinds) is byte-identical to RIPWIRE_BASE_BIN"; else no "(C) $lang OFF --json differs from RIPWIRE_BASE_BIN"; fi
         grep -q 'super-linear' "$TMP/$lang.base.json" && no "(D) $lang the base binary prints super-linear" || ok "(D) $lang red on base: the base binary prints no super-linear row"
     else
@@ -171,14 +171,14 @@ cost()  # cost DIR [flags] -> instructions retired (or microseconds of wall, pre
     local dir=$1; shift
     if /usr/bin/time -l true 2>&1 | grep -q 'instructions retired'; then
         ( cd "$dir" && /usr/bin/time -l env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@" ) 2>&1 >/dev/null \
-            | awk '/instructions retired/ { print $1 }'
+            | awk '/instructions retired/ { print $1 }'   # status: a failed run prints no count, which the verdict reads as bad
     else
         python3 -I -c 'import subprocess, sys, time
 best = None
 for _ in range(3):
     t = time.perf_counter(); subprocess.run(sys.argv[2:], cwd=sys.argv[1], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); d = time.perf_counter() - t
     best = d if best is None or d < best else best
-print("w%d" % int(best * 1e6))' "$dir" env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@"
+print("w%d" % int(best * 1e6))' "$dir" env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@"   # status: a failed run prints no count, which the verdict reads as bad
     fi
 }
 for spec in siblings:400 nesting:16 functions:400 oneline:20000; do
@@ -215,20 +215,20 @@ done
 # A snapshot cached with the kind off is never read by a run with it on (the qsnap key folds the kill switch); a pinned
 # sidecar records `superlinearon 1`, and one without it (written before the kind) judges no super-linear row.
 cache_home=$TMP/cachehome; mkdir -p "$cache_home"
-( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear --quality-off=super-linear ) >"$TMP/cache.off.xml" 2>/dev/null
-( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear ) >"$TMP/cache.on.xml" 2>/dev/null
+( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear --quality-off=super-linear ) >"$TMP/cache.off.xml" 2>/dev/null || no "(G) the cached OFF run exited $?"
+( cd "$TMP/repo_cpp" && HOME="$cache_home" "$BIN" . --quality-delta=HEAD~1..HEAD --legend=compact --quality-kinds=super-linear ) >"$TMP/cache.on.xml" 2>/dev/null || no "(G) the cached ON run exited $?"
 n_cache=$( rows "$TMP/cache.on.xml" | grep -c . ); n_nocache=$( rows "$TMP/cpp.xml" | grep -c . )
 if [ "$n_nocache" -gt 0 ] && [ "$n_cache" = "$n_nocache" ]; then ok "(G) cached OFF then ON: $n_cache rows, as the uncached run"; else no "(G) cached OFF then ON: $n_cache rows, uncached $n_nocache"; fi
 pin=$TMP/pinrepo
 mkrepo "$pin" "$FIX/TEMPLATE"
-( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-baseline --no-cache ) >/dev/null 2>&1
+( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-baseline --no-cache ) >/dev/null 2>&1 || no "(G) --quality-baseline exited $?"
 if grep -q '^superlinearon 1$' "$pin/.ripwire_quality_baseline" 2>/dev/null; then ok "(G) a pinned sidecar records superlinearon 1"; else no "(G) the pinned sidecar has no superlinearon line"; fi
 cp -R "$FIX/cpp/P1" "$pin/P1"
-( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.on.xml" 2>/dev/null
+( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.on.xml" 2>/dev/null || no "(G) the pinned-sidecar run exited $?"
 n_pin=$( rows "$TMP/pin.on.xml" | grep -c . )
 if [ "$n_pin" -gt 0 ]; then ok "(G) a new site against the pinned sidecar prints its row ($n_pin)"; else no "(G) no row for a new site against the pinned sidecar"; fi
 grep -v '^superlinearon ' "$pin/.ripwire_quality_baseline" >"$TMP/old.sidecar" && cp "$TMP/old.sidecar" "$pin/.ripwire_quality_baseline"
-( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.old.xml" 2>/dev/null
+( cd "$pin" && HOME="$cache_home" "$BIN" . --quality-delta --no-cache --legend=compact ) >"$TMP/pin.old.xml" 2>/dev/null || no "(G) the pre-kind-sidecar run exited $?"
 n_old=$( rows "$TMP/pin.old.xml" | grep -c . )
 if grep -q '<quality-delta ' "$TMP/pin.old.xml" && [ "$n_old" = 0 ]; then
     ok "(G) a sidecar without superlinearon (written before the kind) judges no row"
@@ -237,7 +237,7 @@ else
 fi
 
 # ── (H) the kill switch refuses an unknown name ──────────────────────────────────────────────────────────────────
-( cd "$TMP/repo_cpp" && HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --quality-off=superlinear ) >/dev/null 2>"$TMP/bad.err"
+( cd "$TMP/repo_cpp" && HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --quality-off=superlinear ) >/dev/null 2>"$TMP/bad.err"   # status: compared on the next line (rc_bad, want 1)
 rc_bad=$?
 if [ "$rc_bad" = 1 ] && grep -q 'quality-off' "$TMP/bad.err"; then ok "(H) --quality-off=superlinear (a typo) is refused, exit 1"; else no "(H) a misspelled --quality-off= name: exit $rc_bad"; fi
 
