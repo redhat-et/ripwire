@@ -178,17 +178,24 @@ say(m is not None and differs2(s2[:m.start(0)] + m.group(1) + s2[m.end(0):]),
     "(L1n) [mutation negative control] the r= a continuation page's first row must keep (2500 B pages, page 2, %s), elided: the decode no longer equals the twin"
     % (m.group(0)[m.group(0).rfind(b"r="):].decode() if m else "NO definition line with r= opens <sigs>"))
 
-# (L2) the legend clauses
+# (L2) the legend clauses. READ-NARROW-A (forrowlines.h kRangedPointerClause): a page whose sigs hold a pointer line that spells its
+# range ('P L-E SYMS'), or a page 1 whose sigs go on, carries a third clause after the line clause.
+def ranged_lines(b):
+    body = sections(b).get(b"sigs", b"")
+    if not is_lines(body): return 0
+    heads = [l.split(b"\t")[0] for l in body[9:-3].split(b"\n") if not l.startswith(b"<") and R.parse_definition(l) is None]
+    return sum(1 for h in heads if b" " in h and R.P_RANGE.match(h.partition(b" ")[2]))
 for n in ANSWERS:
     b = on[n]; secs = sections(b); rs = b' rseq="1">' in b; rl = any(is_lines(v) for v in secs.values())
     page1 = b' page="1"' in b[:b.index(b">")]; later = re.search(rb' page="(?!1")\d+"', b[:b.index(b">")]) is not None
     rs, rl = rs and not later, rl and not later      # a continuation page re-sends no legend: page 1 defined its lines
     want_r = rs or (page1 and re.search(rb' (?:continued|deferred)="(?:[^"]* )?sigs(?: [^"]*)?"', b[:b.index(b">")]) is not None)
     want_l = rl or want_r or (page1 and re.search(rb' (?:continued|deferred)="(?:[^"]* )?tail(?: [^"]*)?"', b[:b.index(b">")]) is not None)
-    tailtext = (R.RSEQ_CLAUSE if want_r else b"") + (R.ROWS_CLAUSE if want_l else b"") + b"</ctx>"
-    okc = b.count(R.RSEQ_CLAUSE) == int(want_r) and b.count(R.ROWS_CLAUSE) == int(want_l) and b.rstrip(b"\n").endswith(tailtext)
-    say(okc and R.RSEQ_CLAUSE not in off[n] and R.ROWS_CLAUSE not in off[n],
-        "(L2) %s: rank clause %d, line clause %d, each once and last before </ctx>; the twin has neither" % (n, want_r, want_l))
+    want_p = want_l and ((ranged_lines(b) > 0 and not later) or (page1 and re.search(rb' (?:continued|deferred)="(?:[^"]* )?sigs(?: [^"]*)?"', b[:b.index(b">")]) is not None))
+    tailtext = (R.RSEQ_CLAUSE if want_r else b"") + (R.ROWS_CLAUSE if want_l else b"") + (R.RANGED_CLAUSE if want_p else b"") + b"</ctx>"
+    okc = b.count(R.RSEQ_CLAUSE) == int(want_r) and b.count(R.ROWS_CLAUSE) == int(want_l) and b.count(R.RANGED_CLAUSE) == int(want_p) and b.rstrip(b"\n").endswith(tailtext)
+    say(okc and R.RSEQ_CLAUSE not in off[n] and R.ROWS_CLAUSE not in off[n] and R.RANGED_CLAUSE not in off[n],
+        "(L2) %s: rank clause %d, line clause %d, ranged-pointer clause %d, each once and last before </ctx>; the twin has none" % (n, want_r, want_l, want_p))
 say(b"-->" + R.ROWS_CLAUSE in on["whole"] or b"-->" + R.RSEQ_CLAUSE in on["whole"], "(L2) whole: the clauses follow the document legend")
 
 # (L3) RANKSEQ only when + 1 — read against the twin's rows
@@ -238,8 +245,10 @@ say(answered > 0 and same == answered and inline >= 10, "(L9) %d fixture trees, 
 # (L10) the legend cost
 comments = lambda b: sum(len(m) for m in re.findall(rb"<!--.*?-->", re.sub(rb"<!\[CDATA\[.*?\]\]>", b"", b, flags=re.S), flags=re.S))
 cost = len(R.RSEQ_CLAUSE) + len(R.ROWS_CLAUSE)
-say(comments(on["whole"]) - comments(off["whole"]) == cost and comments(on["page1"]) - comments(off["page1"]) == cost,
-    "(L10) the answer's legend is the twin's plus the two clauses, %d B (%d + %d), on the whole answer and on page 1" % (cost, len(R.RSEQ_CLAUSE), len(R.ROWS_CLAUSE)))
+rcost = lambda n: cost + (len(R.RANGED_CLAUSE) if R.RANGED_CLAUSE in on[n] else 0)   # READ-NARROW-A's clause rides with its lines
+say(comments(on["whole"]) - comments(off["whole"]) == rcost("whole") and comments(on["page1"]) - comments(off["page1"]) == rcost("page1"),
+    "(L10) the answer's legend is the twin's plus the two clauses, %d B (%d + %d), plus the ranged-pointer clause (%d B) where it rides: whole %d B, page 1 %d B"
+    % (cost, len(R.RSEQ_CLAUSE), len(R.ROWS_CLAUSE), len(R.RANGED_CLAUSE), rcost("whole"), rcost("page1")))
 
 # (L8) est_tokens= is the element form's
 est = lambda b: re.search(rb' est_tokens="(\d+)"', b[:b.index(b">")])
