@@ -1,0 +1,2 @@
+order	class	note
+N^2	callback-loop	a for_each over a member list with a count over another member list in its body

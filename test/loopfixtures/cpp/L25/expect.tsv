@@ -1,0 +1,2 @@
+order	class	note
+-	exit-coupled-loop	CR-PREVIEW 1: a callback count in a return runs once

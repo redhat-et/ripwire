@@ -1018,6 +1018,138 @@ unsigned Keys::build()
     return n;
 }
 ''')
+
+# ---------------------------------------------------------------- C++ callback and exit-coupled loops (CR-PREVIEW findings 1, 3, 10)
+fx('cpp','P19','N^2','callback-predicate','CR-PREVIEW 3: a find inside an any_of predicate whose lambda returns it (the usual predicate shape)', '''
+// P19 a search in a callback's predicate: the lambda's return leaves the lambda, once per trip of the any_of.
+class Matcher
+{
+public:
+    bool anyShared();
+
+private:
+    std::vector<int> xs_, ys_;
+};
+bool Matcher::anyShared()
+{
+    return std::any_of( xs_.begin(), xs_.end(), [ & ]( int x ) { return std::find( ys_.begin(), ys_.end(), x ) != ys_.end(); } );   // SITE
+}
+''')
+fx('cpp','P20','N^2','callback-loop','a for_each over a member list with a count over another member list in its body', '''
+// P20 a callback loop as the multiplying loop: the count runs on every element the for_each visits.
+class Tally
+{
+public:
+    long total();
+
+private:
+    std::vector<int> xs_, ys_;
+};
+long Tally::total()
+{
+    long n = 0;
+    std::for_each( xs_.begin(), xs_.end(), [ & ]( int x ) { n += std::count( ys_.begin(), ys_.end(), x ); } );   // SITE
+    return n;
+}
+''')
+fx('cpp','L24','-','exit-coupled-loop','CR-PREVIEW 1: an inner loop followed by break runs once', '''
+// L24 an inner loop followed by break: it runs on one trip of the outer loop only, O(N + M).
+class Once
+{
+public:
+    int sumFor( int id );
+
+private:
+    std::vector<int> xs_, ys_;
+};
+int Once::sumFor( int id )
+{
+    int s = 0;
+    for( const int x : xs_ )
+    {
+        if( x == id )
+        {
+            for( const int y : ys_ )
+            {
+                s += y;
+            }
+            break;
+        }
+    }
+    return s;
+}
+''')
+fx('cpp','L25','-','exit-coupled-loop','CR-PREVIEW 1: a callback count in a return runs once', '''
+// L25 a count_if in a return: it runs once, O(N + M).
+class First
+{
+public:
+    long countFor( int id );
+
+private:
+    std::vector<int> xs_, ys_;
+};
+long First::countFor( int id )
+{
+    for( const int x : xs_ )
+    {
+        if( x == id )
+        {
+            return std::count_if( ys_.begin(), ys_.end(), [ & ]( int y ) { return y > x; } );
+        }
+    }
+    return 0;
+}
+''')
+fx('cpp','L26','-','nested-stop','CR-PREVIEW 12 (the twin): a stop inside the INNER loop caps only that loop; the outer stays scaling (see P21)', '''
+// L26 an inner loop capped at a named constant around a per-item search: the outer loop's own rows are unaffected.
+inline constexpr std::size_t kPeek = 4;
+std::vector<std::string> lines();
+int peeks()
+{
+    const std::vector<std::string> ls = lines();
+    int                            n  = 0;
+    for( const std::string& l : ls )
+    {
+        for( std::size_t i = 0; i < l.size(); ++i )
+        {
+            if( i >= kPeek )
+            {
+                break;
+            }
+            n += l[i] == ' ' ? 1 : 0;
+        }
+    }
+    return n;
+}
+''')
+fx('cpp','P21','N^2','nested-stop','CR-PREVIEW 12: a capped inner loop must not hide the scan of the outer loop', '''
+// P21 the inner loop stops at a constant; the outer loop still scans a list it grows on every trip.
+inline constexpr std::size_t kPeek = 4;
+std::vector<std::string> names();
+std::vector<std::string> firstSeen()
+{
+    const std::vector<std::string> ns = names();
+    std::vector<std::string>       seen;
+    for( const std::string& n : ns )
+    {
+        int spaces = 0;
+        for( std::size_t i = 0; i < n.size(); ++i )
+        {
+            if( i >= kPeek )
+            {
+                break;
+            }
+            spaces += n[i] == ' ' ? 1 : 0;
+        }
+        if( spaces == 0 && std::find( seen.begin(), seen.end(), n ) == seen.end() )   // SITE
+        {
+            seen.push_back( n );
+        }
+    }
+    return seen;
+}
+''')
 # ---------------------------------------------------------------- C
 fx('c','P1','N^2','prefix-scan','synthetic C: strlen of the growing buffer on every append', '''
 /* P1 C: strcat appends to a buffer whose length is re-measured on every trip (the classic Schlemiel). */

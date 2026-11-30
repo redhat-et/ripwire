@@ -455,6 +455,7 @@ struct Snapshot
     bool                                         publicParamsKnown = false;
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
     CouplingSnap                           coupling;    // v44: the coupling kind's file graph, directory rollup and type graph (qcoupling.h); known=false = not recorded
+    bool                                   superLinearKnown = false;   // the super-linear sites were recorded (the kind ran and was not killed): a sidecar or blob without it judges no super-linear row
     std::vector<DefectSiteKey>             superLinearSites; // the super-linear kind — sorted (anchor, site) records, one per site of order N^2 or more (superLinearSiteValue), no file records
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
     // re-filed this baseline across (healIdentity). Read only by the clone-group hold, which re-spells a moved member at its old path.
@@ -5366,6 +5367,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
         qsnapPut( buf, d.anchor );
         qsnapPut( buf, d.site );
     }
+    qsnapPut( buf, std::uint8_t( s.superLinearKnown ? 1 : 0 ) );   // v49: whether the super-linear sites were recorded at all
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
     qsnapPut( buf, sum );
@@ -5544,6 +5546,17 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         return true;
     };
 
+    const auto getSuperLinearKnown = [ & ]() -> bool
+    {
+        std::uint8_t known = 0;
+        if( !qsnapGet( p, end, known ) )
+        {
+            return false;
+        }
+        s.superLinearKnown = known != 0;
+        return true;
+    };
+
     // v49: the super-linear (anchor, site) records — no facet bits and no file records, so none of getDefectSites' checks
     const auto getSuperLinearSites = [ & ]( std::vector<DefectSiteKey>& v ) -> bool
     {
@@ -5565,7 +5578,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
 
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
         || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling )
-        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !getSuperLinearSites( s.superLinearSites ) )
+        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !getSuperLinearSites( s.superLinearSites ) || !getSuperLinearKnown() )
     {
         return false;
     }
@@ -7791,7 +7804,6 @@ inline std::uint64_t superLinearSiteValue( std::string_view text )
 struct SuperLinearSiteAt
 {
     DefectSiteAt  at;
-    std::string   shape;
     std::uint8_t  rank = 0;
     std::uint8_t  tier = 0;
 };
@@ -7806,6 +7818,8 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         return out;
     }
     const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
+    std::array<std::int8_t, kLangCount> killed;
+    killed.fill( -1 );   // per language: -1 not asked yet, 0 on, 1 the kill switch names its table
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         if( !fileIsInBaseline( fileInBaseline, f ) || f >= byFile.size() || byFile[f].empty() )
@@ -7815,7 +7829,16 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         const std::string_view          rel  = relForHash( ing.files[f], root );
         const Lang                      lang = langOfPath( rel );
         const loopfacts::LoopLang* const table = loopfacts::loopLangOf( lang );
-        if( table == nullptr || table->status == loopfacts::Status::Off || qualityOffNames( std::string( "super-linear:" ) + langTag( lang ) ) )
+        if( table == nullptr || table->status == loopfacts::Status::Off )
+        {
+            continue;
+        }
+        const std::size_t li = static_cast<std::size_t>( lang );
+        if( li < killed.size() && killed[li] < 0 )
+        {
+            killed[li] = qualityOffNames( std::string( "super-linear:" ) + langTag( lang ) ) ? 1 : 0;   // once per language, not per file
+        }
+        if( li >= killed.size() || killed[li] == 1 )
         {
             continue;
         }
@@ -7860,7 +7883,6 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
             const std::string_view tok = order::orderToken( st.order );
             SuperLinearSiteAt   rec;
             rec.at    = { { qualityKey( ing, owner, root ), superLinearSiteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
-            rec.shape = st.text.substr( std::min( st.text.size(), tok.size() + 1 ) );
             rec.rank  = static_cast<std::uint8_t>( std::find( order::kOrderTokens.begin(), order::kOrderTokens.end(), tok ) - order::kOrderTokens.begin() );
             rec.tier  = static_cast<std::uint8_t>( st.tier );
             out.push_back( std::move( rec ) );
@@ -7949,6 +7971,7 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
         {
             snap.superLinearSites.push_back( st.at.key );
         }
+        snap.superLinearKnown = !qualityOffNames( "super-linear" );
     }
     // §D#4 short-horizon-churn baseline: per-canonId RAW-body hash so the delta detects a rewrite that moved no
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
@@ -8538,6 +8561,10 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     }
     writePublicArityLines( f, s );
     writeDefectSiteLines( f, s.defectSites );
+    if( s.superLinearKnown && superLinearOffKey().empty() )   // a sidecar pinned with a table off would read that table's sites as new
+    {
+        f << "superlinearon 1\n";
+    }
     for( const DefectSiteKey& d : s.superLinearSites )
     {
         f << "superlinear " << std::hex << d.anchor << ' ' << d.site << std::dec << '\n';
@@ -8732,7 +8759,8 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
 
         if( kind == "ccx" || kind == "loc" || kind == "nest" || kind == "params" || kind == "mask" || kind == "maskr" || kind == "maskfd" || kind == "stub" || kind == "body" || kind == "clone" || kind == "dead" || kind == "api" || kind == "head" || kind == "defs"
          || kind == "producer" || kind == "defect" || kind == "tangle" || kind == "tangleon" || kind == "tanglecap" || kind == "tanglecapon"
-         || kind == "apiparams" || kind == "apiparamson" || kind == "bodyset" || kind == "bodyseton" )
+         || kind == "apiparams" || kind == "apiparamson" || kind == "bodyset" || kind == "bodyseton"
+         || kind == "superlinear" || kind == "superlinearon" )
         {
             ++recognizedLineCount;                                    // structure seen — this file IS a baseline
         }
@@ -8740,6 +8768,10 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         if( kind == "ccx" )
         {
             readValMap( out.ccxBySym );
+        }
+        else if( kind == "superlinearon" )
+        {
+            readOnFlag( out.superLinearKnown );   // a sidecar without this line was written before the kind (or with it off): no super-linear row
         }
         else if( kind == "tangleon" )
         {
@@ -11946,6 +11978,10 @@ inline std::optional<StaleAckWhy> staleForDefectShape( std::uint64_t key, const 
 // finding-gone (the defect-shape rule: the anchor cannot be recovered from the mixed key).
 inline std::optional<StaleAckWhy> staleForSuperLinear( std::uint64_t key, const Snapshot& snap )
 {
+    if( !snap.superLinearKnown )
+    {
+        return std::nullopt;   // the kind was off (or the snapshot predates it): an ack is not judged, as a build without the kind
+    }
     const std::vector<DefectSiteKey>& sites = snap.superLinearSites;   // sorted by (anchor, site)
     std::vector<std::uint64_t>        vals;
     for( std::size_t a = 0; a < sites.size(); )
@@ -13006,12 +13042,17 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
 
 // The super-linear kind's delta pass: per anchor, a site the baseline anchor does not hold as often (and the tree does not
 // hold as often either: a site that moved between definitions is not new) makes ONE row, naming the highest-order new site
-// (p= its line, call= its operation, why= its order, drivers and tier). A rise (2 -> 3) is a new site value, so it prints,
-// and why= adds the order the baseline held for the same shape (D16 case 2). Report-only: never gating (isMinor).
+// (p= its line, call= its operation, why= its order, drivers and tier). A rise (2 -> 3) is a new site value (one more loop
+// head in its identity), so it prints as a new site; the order the baseline held is not named (D16 case 2 is not done in
+// stage 1). Report-only: never gating (isMinor).
 template<class ExistedFn>
 inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root,
                                    ExistedFn&& existedAtBaseline )
 {
+    if( !base.superLinearKnown )
+    {
+        return;   // a baseline that did not record the kind (written before it, or with it off) judges no super-linear row
+    }
     const std::vector<SuperLinearSiteAt> now = superLinearSitesOf( ing, root, nullptr );
     if( now.empty() )
     {
@@ -13095,15 +13136,6 @@ inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestRe
             ++was;
         }
         std::string why = best->at.why;
-        for( std::size_t t = 0; t < best->rank; ++t )   // D16 case 2: the same shape at a lower order in the baseline anchor
-        {
-            const std::uint64_t lower = superLinearSiteValue( std::string( order::kOrderTokens[t] ) + ' ' + best->shape );
-            if( std::binary_search( base.superLinearSites.begin(), base.superLinearSites.end(), DefectSiteKey{ anchor, lower } ) )
-            {
-                why.append( " (was " ).append( order::kOrderTokens[t] ).append( ")" );
-                break;
-            }
-        }
         if( nNew > 1 )
         {
             why.append( "; +" ).append( std::to_string( nNew - 1 ) ).append( " more new site" ).append( nNew > 2 ? "s" : "" ).append( " here" );
