@@ -5,6 +5,7 @@
 
 #include "clones.h"     // cloneBodyKey — CLONES-PERSIST: the per-def clone key the cache carries
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
+#include "infra/poolworkers.h" // rw::poolWorkersFromEnv — ONE statement of a pool's worker count and its knob
 #include "memstats.h" // M0 MEM-STATS: RIPWIRE_STATS footprint readings at the pool join and after the cache write
 
 // ingest_parsepool.h — the parallel parse pool, moved VERBATIM out of ingest() in the 2026-08-30
@@ -912,24 +913,7 @@ inline void mergeFamily( std::vector<RawFacts>& tFacts, std::vector<Row> RawFact
 // so a small CI runner still interleaves several workers. A value that is not a whole number in range is refused
 // with one stderr line, and the pool keeps one worker per core.
 inline constexpr unsigned kMaxParseWorkers = 256;
-inline unsigned parsePoolWorkers()
-{
-    const unsigned hw = std::max( std::thread::hardware_concurrency(), 1u );
-    const char* const text = std::getenv( "RIPWIRE_PARSE_THREADS" );
-    if( text == nullptr || *text == '\0' )
-    {
-        return hw;
-    }
-    const char* const end = text + std::strlen( text );
-    unsigned          n   = 0;
-    const auto [ ptr, ec ] = std::from_chars( text, end, n );
-    if( VALIDATE( ec == std::errc{} && ptr == end && n >= 1 && n <= kMaxParseWorkers, "RIPWIRE_PARSE_THREADS is a whole number in 1..256" ) )
-    {
-        return n;
-    }
-    rw::emitTo( stderr, "ripwire: ignoring RIPWIRE_PARSE_THREADS=\"{}\" (not a whole number in 1..{}) — one worker per core\n", text, kMaxParseWorkers );
-    return hw;
-}
+inline unsigned parsePoolWorkers() { return rw::poolWorkersFromEnv( "RIPWIRE_PARSE_THREADS", kMaxParseWorkers ); }
 
 // DET-INCLUDES: the families the model-build tail does NOT re-sort (ingest.cpp moves includes, constant opens and
 // construct hits into the IngestResult as they are) are put in fileId order here, once, after the merge. A worker

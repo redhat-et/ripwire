@@ -15,6 +15,7 @@
 #include "infra/sparseCsr.h"     // first-party infra math (src/infra/)
 #include "infra/csrverify.h"     // structural gate, ASSUME'd after every production CSR build
 #include "infra/hashutil.h"      // packPair — composite integer keys
+#include "infra/poolworkers.h"   // rw::poolWorkersFromEnv — ONE statement of a thread pool's worker count and its knob
 #include "pagerank.h"            // double-precision PageRank kernel over float CSR storage
 #include "prconverge.h"          // RankDisclosure — the power iteration's own account, carried with its result
 #include "smallvec.h"            // rw::SmallVec — THE ONE ALIAS (src/smallvec.h picks the implementation)
@@ -18863,17 +18864,14 @@ inline GaugeClauses graphGaugeClauses( const Graph& g ) noexcept
 inline std::uint32_t internDeclinedList( Graph& g, HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 1>>& listsByHash, std::span<const NodeId> cand )
 {
     EXPECTS( !cand.empty(), "tier 3 declines a set it could not narrow to one; the builtin-method gate a non-empty set it admitted none of" );
-    const std::uint64_t hash = ankerl::unordered_dense::detail::wyhash::hash( cand.data(), cand.size_bytes() );   // the flat containers' own byte hash, a word at a time
-    rw::SmallVec<std::uint32_t, 1>& bucket = listsByHash[ hash ];
-    for( const std::uint32_t listIndex : bucket )
+    // the pool itself is resolveworker.h's ( findCandidateList / appendCandidateList ); what is HERE is what only the
+    // Graph needs — the per-list call count the callers answers read, and the uint32-offset ceiling with its
+    // disclosure. The lookup comes FIRST: a ceiling check before it would refuse a repeat of a list already stored.
+    rw::SmallVec<std::uint32_t, 1>& bucket = listsByHash[ candidateListHash( cand ) ];
+    if( const std::uint32_t found = findCandidateList( g.declinedListCand, g.declinedListOff, bucket, cand ); found != kNoCandidateList )
     {
-        const std::uint32_t listOffset = g.declinedListOff[ listIndex ];
-        const std::size_t   listCount  = g.declinedListOff[ listIndex + 1 ] - listOffset;
-        if( listCount == cand.size() && std::memcmp( g.declinedListCand.data() + listOffset, cand.data(), cand.size_bytes() ) == 0 )
-        {
-            ++g.declinedListCallCount[ listIndex ];
-            return listIndex;
-        }
+        ++g.declinedListCallCount[ found ];
+        return found;
     }
     constexpr std::size_t kOffsetCeiling = UINT32_MAX;
     if( cand.size() > kOffsetCeiling - g.declinedListCand.size() )
@@ -18881,11 +18879,9 @@ inline std::uint32_t internDeclinedList( Graph& g, HashMap<std::uint64_t, rw::Sm
         DISCLOSE( "graph: the declined candidate lists would overflow their uint32 offsets — this call's list is not recorded, so declined_calls= can under-count" );
         return kNoDeclinedList;
     }
-    const std::uint32_t listIndex = std::uint32_t( g.declinedListCallCount.size() );
-    bucket.push_back( listIndex );
-    g.declinedListCand.insert( g.declinedListCand.end(), cand.begin(), cand.end() );
-    g.declinedListOff.push_back( std::uint32_t( g.declinedListCand.size() ) );
+    const std::uint32_t listIndex = appendCandidateList( g.declinedListCand, g.declinedListOff, bucket, cand );
     g.declinedListCallCount.push_back( 1 );
+    ENSURES( listIndex + 1 == g.declinedListCallCount.size(), "one call count per stored list" );
     return listIndex;
 }
 

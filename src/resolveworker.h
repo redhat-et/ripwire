@@ -289,18 +289,24 @@ inline CallDisposition javaCandidateRefused( SymSpanCounts& unresolvedOut, const
     return CallDisposition::Unresolved;
 }
 
-// One candidate list interned into this worker's ( pool, off, byHash ): the index of an equal list already there,
-// else a new one appended. The hash is the flat containers' own byte hash and a bucket hit is CONFIRMED with
-// memcmp, so two unequal lists never share an index. Graph::internDeclinedList does the same for the Graph's pool
-// and adds what only the Graph needs — the per-list call count the callers answers read, and the uint32-offset
-// ceiling with its disclosure — which is why this is the smaller function and not a call into that one.
-inline std::uint32_t internCandidateList( std::vector<NodeId>& pool, std::vector<std::uint32_t>& off,
-                                          HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 1>>& byHash,
-                                          std::span<const NodeId> cand )
+// A CANDIDATE-LIST POOL, in the two halves its two callers need separately. ( pool, off, byHash ) holds each
+// DISTINCT list once; findCandidateList answers "which index, if any, already holds this list" and
+// appendCandidateList adds one. Split rather than fused because Graph::internDeclinedList asks the first question,
+// then checks its uint32-offset ceiling, then does the second — a ceiling check BEFORE the lookup would refuse a
+// repeat of a list already stored, which is a different answer. Each resolve worker keeps its own pool of the same
+// shape (ResolveOut), so eighteen copies of one declined list are one, and the one body is stated here once.
+//
+// The hash is the flat containers' own byte hash and a bucket hit is CONFIRMED with memcmp, so two unequal lists
+// never share an index.
+inline constexpr std::uint32_t kNoCandidateList = 0xFFFFFFFFu;
+inline std::uint64_t candidateListHash( std::span<const NodeId> cand ) noexcept
 {
-    EXPECTS( !off.empty(), "the offsets carry their leading zero" );
-    const std::uint64_t             hash   = ankerl::unordered_dense::detail::wyhash::hash( cand.data(), cand.size_bytes() );
-    rw::SmallVec<std::uint32_t, 1>& bucket = byHash[ hash ];
+    return ankerl::unordered_dense::detail::wyhash::hash( cand.data(), cand.size_bytes() );
+}
+// the index of the stored list equal to `cand`, or kNoCandidateList when none is
+inline std::uint32_t findCandidateList( const std::vector<NodeId>& pool, const std::vector<std::uint32_t>& off,
+                                        const rw::SmallVec<std::uint32_t, 1>& bucket, std::span<const NodeId> cand ) noexcept
+{
     for( const std::uint32_t listIndex : bucket )
     {
         const std::uint32_t at = off[ listIndex ];
@@ -309,11 +315,27 @@ inline std::uint32_t internCandidateList( std::vector<NodeId>& pool, std::vector
             return listIndex;
         }
     }
+    return kNoCandidateList;
+}
+// `cand` appended as a new list; its index, recorded in `bucket` so the next equal list finds it
+inline std::uint32_t appendCandidateList( std::vector<NodeId>& pool, std::vector<std::uint32_t>& off,
+                                          rw::SmallVec<std::uint32_t, 1>& bucket, std::span<const NodeId> cand )
+{
+    EXPECTS( !off.empty(), "the offsets carry their leading zero" );
     const auto fresh = std::uint32_t( off.size() - 1 );
     bucket.push_back( fresh );
     pool.insert( pool.end(), cand.begin(), cand.end() );
     off.push_back( std::uint32_t( pool.size() ) );
     return fresh;
+}
+// both halves, for a pool with no ceiling and no per-list call count of its own: a resolve worker's
+inline std::uint32_t internCandidateList( std::vector<NodeId>& pool, std::vector<std::uint32_t>& off,
+                                          HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 1>>& byHash,
+                                          std::span<const NodeId> cand )
+{
+    rw::SmallVec<std::uint32_t, 1>& bucket = byHash[ candidateListHash( cand ) ];
+    const std::uint32_t             found  = findCandidateList( pool, off, bucket, cand );
+    return found != kNoCandidateList ? found : appendCandidateList( pool, off, bucket, cand );
 }
 
 struct ResolveWorker;
@@ -465,20 +487,25 @@ struct ResolveWorker : ResolveRefs
         // RESOLVE-WORKERS: the flat table is shared, so an INSERT goes to this worker's own overlay (Narrower reads
         // base-then-overlay through flatRecvTypeOf, and a key lives in exactly one of them). An UPDATE of a key the
         // base already holds stays in the base: it is an in-place write to one value, and `crKey` names a symbol of
-        // this worker's own file, so no other worker reads or writes that slot.
-        const auto vit = varType.find( crKey );
-        if( vit != varType.end() )
+        // this worker's own file, so no other worker reads or writes that slot. One PLACE either way, so the rule
+        // below — replace this declaration's own constructor-shaped guess, keep anything else — is stated once.
+        FlatRecvType* held = nullptr;
+        if( const auto vit = varType.find( crKey ); vit != varType.end() )
         {
-            if( vit->second.type == cr.typeName && !classNames.contains( cr.typeName ) )
-            {
-                vit->second = FlatRecvType{ rt.typeName, false, arrowOnly };
-            }
-            return;
+            held = &vit->second;
         }
-        const auto [ oit, fresh ] = varTypeAdds.try_emplace( crKey, FlatRecvType{ rt.typeName, false, arrowOnly } );
-        if( !fresh && oit->second.type == cr.typeName && !classNames.contains( cr.typeName ) )
+        else
         {
-            oit->second = FlatRecvType{ rt.typeName, false, arrowOnly };
+            const auto [ oit, fresh ] = varTypeAdds.try_emplace( crKey, FlatRecvType{ rt.typeName, false, arrowOnly } );
+            if( fresh )
+            {
+                return;   // nothing held this key: the overlay now holds the call's result type
+            }
+            held = &oit->second;
+        }
+        if( held->type == cr.typeName && !classNames.contains( cr.typeName ) )
+        {
+            *held = FlatRecvType{ rt.typeName, false, arrowOnly };
         }
     }
     // is the call at `site` one of two nested same-named calls sharing its start byte (`h.get().get()`, review B1)? Then its
@@ -3251,30 +3278,13 @@ inline std::vector<std::size_t> resolveRanges( const IngestResult& ing, std::siz
     return cuts;
 }
 
-// The resolve pool's worker count. One per core, or RIPWIRE_RESOLVE_THREADS=<n> workers (1 <= n <=
-// kMaxResolveWorkers) — the same knob shape, and the same reason, as ingest_parsepool.h's RIPWIRE_PARSE_THREADS:
-// test/resolveworkercheck.sh proves a one-worker run and a many-worker run of one tree write the same bytes, and
-// only a run that picks its worker count can show it. n may exceed the cores, so a small CI runner still
-// interleaves several workers. A value that is not a whole number in range is refused with one stderr line.
+// The resolve pool's worker count: one per core, or RIPWIRE_RESOLVE_THREADS=<n> workers (1 <= n <=
+// kMaxResolveWorkers), through the ONE knob reader both pools share (infra/poolworkers.h). The knob exists for the
+// determinism gate (test/resolveworkercheck.sh): a one-worker run and a many-worker run of one tree must write the
+// same bytes, and only a run that picks its worker count can show it.
 inline constexpr unsigned kMaxResolveWorkers = 256;
-inline unsigned resolveThreadsRequested()
-{
-    const unsigned hw = std::max( std::thread::hardware_concurrency(), 1u );
-    const char* const text = std::getenv( "RIPWIRE_RESOLVE_THREADS" );
-    if( text == nullptr || *text == '\0' )
-    {
-        return hw;
-    }
-    const char* const end = text + std::strlen( text );
-    unsigned          n   = 0;
-    const auto [ ptr, ec ] = std::from_chars( text, end, n );
-    if( VALIDATE( ec == std::errc{} && ptr == end && n >= 1 && n <= kMaxResolveWorkers, "RIPWIRE_RESOLVE_THREADS is a whole number in 1..256" ) )
-    {
-        return n;
-    }
-    rw::emitTo( stderr, "ripwire: ignoring RIPWIRE_RESOLVE_THREADS=\"{}\" (not a whole number in 1..{}) — one worker per core\n", text, kMaxResolveWorkers );
-    return hw;
-}
+inline unsigned resolveThreadsRequested() { return rw::poolWorkersFromEnv( "RIPWIRE_RESOLVE_THREADS", kMaxResolveWorkers ); }
+
 // … capped by the work there is to split. A worker costs a Narrower, a ReceiverEvidence shell, a stamp set sized by
 // the symbol count and a counter array per symbol, so a tree with a handful of references pays for them and gains
 // nothing. kMinRefsPerResolveWorker is a floor on the work, not a tuned threshold: below it the ONE-worker path is
