@@ -116,7 +116,8 @@ inline std::string pointDeclTwins( std::string_view task, std::string_view answe
         if( oneLineOwnerDecl( r, name ) && !keptRow( r, name, words )
             && rw::sortutil::binarySearch( bodied, filesyms_detail::leafName( name ) ) )
         {
-            spans.push_back( { .at = r.at, .end = r.end, .p = attrOf( r.attrs, "p" ), .sym = attrOf( r.attrs, "n" ), .rank = attrOf( r.attrs, "r" ), .kind = "twin" } );
+            spans.push_back( { .at = r.at, .end = r.end, .p = attrOf( r.attrs, "p" ), .sym = attrOf( r.attrs, "n" ), .rank = attrOf( r.attrs, "r" ), .kind = "twin",
+                               .line = attrOf( r.attrs, "l" ), .endLine = attrOf( r.attrs, "e" ) } );
         }
     }
     return filesyms_detail::tailPointerText( answer, spans, kDeclTwinLegend );

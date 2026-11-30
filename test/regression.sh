@@ -1038,6 +1038,7 @@ for _g in \
     readhintcheck \
     readmedriftcheck \
     readmeexamplecheck \
+    readnarrowacheck \
     readnudgecheck \
     recallanchorcheck \
     recallboundarycheck \

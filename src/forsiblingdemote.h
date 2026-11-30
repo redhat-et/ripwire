@@ -494,7 +494,8 @@ inline std::string pointerAnswer( std::string_view answer, const std::vector<con
     {
         if( demote[r->pos - 1] != 0 )
         {
-            spans.push_back( { .at = r->at, .end = r->end, .p = attrOf( r->attrs, "p" ), .sym = attrOf( r->attrs, "n" ), .rank = attrOf( r->attrs, "r" ) } );
+            spans.push_back( { .at = r->at, .end = r->end, .p = attrOf( r->attrs, "p" ), .sym = attrOf( r->attrs, "n" ), .rank = attrOf( r->attrs, "r" ),
+                               .line = attrOf( r->attrs, "l" ), .endLine = attrOf( r->attrs, "e" ) } );
         }
     }
     return filesyms_detail::tailPointerText( answer, spans, kSiblingDemoteLegend );
