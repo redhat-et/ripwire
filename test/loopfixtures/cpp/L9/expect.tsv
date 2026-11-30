@@ -1,0 +1,2 @@
+order	class	note
+-	csr-pair	src/ingest_cache.h:3874 plan loops: a CSR offset pair walks each edge once

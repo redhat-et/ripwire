@@ -207,6 +207,7 @@ struct Loop
     std::size_t                    drv0 = 0, drv1 = 0;      // the driver expression [drv0, drv1)
     HeadShape                      shape    = HeadShape::CFor;
     bool                           callback = false;
+    std::string_view               callName;        // a callback loop: the table row's spelling (static storage, never the source's)
     int                            parent   = -1;
     bool                           scaling  = false;   // the trip count grows with data and nothing bounds it
     bool                           whileWorklist = false;
@@ -245,7 +246,7 @@ public:
     void scan( std::vector<LoopSite>& out, ScanStats& stats )
     {
         std::size_t lastEnd = 0;
-        for( const Span& sp : fnSpans_ )   // spans arrive in id order; a span inside an earlier one was read with it
+        for( const Span& sp : fnSpans_ )   // sorted by begin, outer first: a span inside an earlier one was read with it
         {
             if( sp.begin < lastEnd && sp.end <= lastEnd )
             {
@@ -497,13 +498,6 @@ private:
             loops_[i].itemOf = itemOfLoop( loops_[i], loops_[i].drv0, loops_[i].drv1 );
             loops_[i].driverCls = driverClassOf( loops_[i].driverPath, loops_[i].itemOf );
         }
-#ifdef LOOPFACTS_DEBUG
-        for( const Loop& L : loops_ )
-        {
-            std::fprintf( stderr, "loop@%u parent=%d scaling=%d drv=%s cls=%d itemOf=%d head=[%s] appended=%zu written=%zu\n", toks_[L.head].begin, L.parent, L.scaling,
-                          L.driverPath.c_str(), int( L.driverCls ), L.itemOf, L.headText.c_str(), L.appended.size(), L.written.size() );
-        }
-#endif
         collectOps( out, stats );
     }
 
@@ -741,16 +735,15 @@ private:
             loops_.push_back( std::move( L ) );
         }
         std::sort( loops_.begin(), loops_.end(), []( const Loop& a, const Loop& b ) { return a.head < b.head; } );
+        std::vector<std::size_t> open;   // the loops whose body holds the current head, outermost first (heads are sorted)
         for( std::size_t i = 0; i < loops_.size(); ++i )
         {
-            for( std::size_t j = i; j-- > 0; )
+            while( !open.empty() && !( loops_[open.back()].body0 <= loops_[i].head && loops_[i].head <= loops_[open.back()].body1 ) )
             {
-                if( loops_[j].body0 <= loops_[i].head && loops_[i].head <= loops_[j].body1 )
-                {
-                    loops_[i].parent = static_cast<int>( j );
-                    break;
-                }
+                open.pop_back();
             }
+            loops_[i].parent = open.empty() ? -1 : static_cast<int>( open.back() );
+            open.push_back( i );
             readBody( loops_[i] );
         }
         inLoop_.assign( fClose_ - fOpen_ + 1, -1 );
@@ -805,6 +798,7 @@ private:
                     L.hOpen = k + 1;
                     L.hClose = close;
                     L.callback = true;
+                    L.callName = row->name;
                     L.drv0 = k + 2;
                     L.drv1 = arg0End;
                     return L.drv1 > L.drv0;
@@ -1384,7 +1378,7 @@ private:
                 op.a = L.drv0;
                 op.b = L.drv1;
                 op.path = L.driverPath;
-                op.call = "loop";
+                op.call = L.callback ? L.callName : std::string_view( "loop" );   // a callback algorithm names itself (its table row)
                 op.ownLoop = static_cast<int>( i );
                 judge( op, out, stats );
             }
@@ -1792,7 +1786,9 @@ inline std::vector<LoopSite> scanFile( const LoopLang& lang, std::string_view sr
         ++stats.notLexed;
         return out;
     }
-    FileReader( lang, src, std::move( lexed ), fnSpans ).scan( out, stats );
+    std::vector<Span> spans( fnSpans.begin(), fnSpans.end() );   // the caller's id order is not byte order
+    std::sort( spans.begin(), spans.end(), []( const Span& a, const Span& b ) { return a.begin != b.begin ? a.begin < b.begin : a.end > b.end; } );
+    FileReader( lang, src, std::move( lexed ), spans ).scan( out, stats );
     std::stable_sort( out.begin(), out.end(), []( const LoopSite& a, const LoopSite& b ) { return a.startByte < b.startByte; } );
     return out;
 }

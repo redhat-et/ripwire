@@ -1,0 +1,2 @@
+order	class	note
+-	capped	src/pathgaps.h:1382 a layer loop capped by kBridgeSlotCrossings

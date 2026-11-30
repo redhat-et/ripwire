@@ -1,0 +1,2 @@
+order	class	note
+N^2	growing-membership	src/foronesidereach.h:394 contains( next, v ) in a worklist, reduced
