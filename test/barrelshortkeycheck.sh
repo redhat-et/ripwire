@@ -409,7 +409,9 @@ run "$S" "$TMP/d1b.xml" "--for=what is \`Wrong::formatDate\` here? the lookup is
 skhas   "$TMP/d1b.xml" "D1 sentence, a backquoted :: qualifier"     '<shortkey of="Wrong::formatDate" from="sentence" found="0" rungs="leaf,substring,literal"'
 run "$S" "$TMP/d3.xml" "--for=where does ExprKind come from? --defs finds nothing" && skhas "$TMP/d3.xml" "D3 sentence literal import-as row" '<ld p="rs/src/lib.rs" l="2" shape="import-as">'
 run "$S" "$TMP/d4.xml" "--for=why is the lookup of MAX_WIDGET_COUNT empty" && skhas "$TMP/d4.xml" "D4 sentence CONST key: held=lit" '<rung n="literal" key="MAX_WIDGET_COUNT" held="lit" exact="0"/>'
-run "$S" "$TMP/d5.xml" "--for=where is formatDate defined, it is used as Wrong.formatDate" && skhas "$TMP/d5.xml" "D5 a bare leaf beside its qualified spelling is one name" '<shortkey of="Wrong.formatDate" from="sentence"'
+# S2 SUBJECT-ROUTE: by default this where-defined sentence is answered by --defs=formatDate (subjectroutecheck pins that route); the
+# ladder on the --for page is what D5 reads, so it reads the page S2's switch keeps (--qsubject=report)
+run "$S" "$TMP/d5.xml" "--for=where is formatDate defined, it is used as Wrong.formatDate" --qsubject=report && skhas "$TMP/d5.xml" "D5 a bare leaf beside its qualified spelling is one name" '<shortkey of="Wrong.formatDate" from="sentence"'
 # D6 on both sides of U's whole price (test/lib/softbudget.py whole_price: est_tokens plus the held <shortkey> WITH its own legend
 # comment, as src/forbudgetfit.h charges it). At that price U fits whole: the unbudgeted block byte for byte. Below it the block is
 # held: the held="budget" stub with next=, no rungs. (CodeRabbit #665: the 848 B shortkey legend rode free, so 2000 "fit" a

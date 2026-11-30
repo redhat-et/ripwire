@@ -130,6 +130,8 @@ inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteK
         case rw::forroute::RouteKind::DirectRadius: c.usesSym   = spelling; break;
         case rw::forroute::RouteKind::WhereUsed:    c.usesSym   = spelling; break;
         case rw::forroute::RouteKind::Transitive:   c.impactSym = spelling; break;
+        case rw::forroute::RouteKind::WhereDefined: c.defsSpec  = spelling; break;   // S2: the definitions page
+        case rw::forroute::RouteKind::FindLiteral:  c.grep      = spelling; break;   // S2: the literal scan
         case rw::forroute::RouteKind::None:         return {};
     }
     const MainDispatch vd = routeDispatch( d, c );
@@ -141,13 +143,15 @@ inline RouteRender renderRoutedVerb( const MainDispatch& d, rw::forroute::RouteK
             case rw::forroute::RouteKind::DirectRadius: return runUses( vd ).value_or( 1 );
             case rw::forroute::RouteKind::WhereUsed:    return runUses( vd ).value_or( 1 );
             case rw::forroute::RouteKind::Transitive:   return runImpact( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::WhereDefined: return runDefs( vd ).value_or( 1 );
+            case rw::forroute::RouteKind::FindLiteral:  return runGrep( vd ).value_or( 1 );
             case rw::forroute::RouteKind::None:         break;
         }
         return 1;
     } );
 }
 
-// P1's refusal test: a non-zero exit, an empty answer, or a root that says found="0".
+// P1's refusal test: a non-zero exit, an empty answer, or a root that says found="0" (S2: or hits="0", a literal scan that found nothing).
 inline bool routedVerbRefused( const RouteRender& r )
 {
     if( !r.captured || r.rc != 0 || r.out.empty() )
@@ -155,7 +159,8 @@ inline bool routedVerbRefused( const RouteRender& r )
         return true;
     }
     const rw::CompactRootInfo root = rw::findCompactRoot( r.out );
-    return root.tag.empty() || rw::spanHasAttr( std::string_view( r.out ).substr( root.openBegin, root.openEnd - root.openBegin ), "found", "\"0\"" );
+    const std::string_view    open = std::string_view( r.out ).substr( root.openBegin, root.openEnd - root.openBegin );
+    return root.tag.empty() || rw::spanHasAttr( open, "found", "\"0\"" ) || rw::spanHasAttr( open, "hits", "\"0\"" );
 }
 
 // Every whole-word line of `last` in the frozen corpus (partialwarn.h isCorpusPath), in (path, line) order.
@@ -249,11 +254,13 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
     x += "\" task=\"";
     x += rw::escapeXml( cfg.forTask, esc );
     x += "\" complete=\"not-proven\"";
-    if( !w )   // F1 could not run: P1's hybrid — who-calls is served alone, the other kinds warn by kind
+    // S2: a definitions page or a literal scan reads no call-edge evidence and claims none: neither warn= nor why=
+    const bool callGraph = rw::forroute::isCallGraphKind( kind );
+    if( callGraph && !w )   // F1 could not run: P1's hybrid — who-calls is served alone, the other kinds warn by kind
     {
         x += kind == rw::forroute::RouteKind::WhoCalls ? " why=\"unchecked\"" : " warn=\"1\" why=\"kind\"";
     }
-    else if( !w->residual.empty() )
+    else if( callGraph && !w->residual.empty() )
     {
         x += " warn=\"1\" why=\"";
         x += rw::escapeXml( w->residual, esc );
@@ -360,10 +367,29 @@ std::optional<std::string> forEarlyStopPage( const MainDispatch& d, const std::s
     return rw::forpages::earlyFirstPage( doc, { .pageBytes = cfg.forPageBytes, .page = 1, .call = call }, keyGroupEndBlock( doc, lead->index ), legend );
 }
 
+// THE ROUTE'S DECISION for this run's question: card S2 (--qsubject=on, the default) reads QSUBJECT's subject (questionsubject.h
+// routeSubjectOf, forroute.h decide with a QuestionSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
+// the decision routed on the subject (the routed answer's subject clause says the route read it).
+inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool* subjectRead = nullptr )
+{
+    if( !rw::qsubject::subjectRouteOn( d.cfg.qsubjectSpec ) )
+    {
+        return rw::forroute::decide( d.cfg.forTask );
+    }
+    const rw::forroute::QuestionSubject s  = rw::qsubject::routeSubjectOf( d.ing, d.cfg.forTask );
+    rw::forroute::RouteDecision         rd = rw::forroute::decide( d.cfg.forTask, s );
+    if( subjectRead != nullptr )
+    {
+        *subjectRead = !rd.sym.empty() && ( rd.sym == s.symbol || rd.sym == s.literal );
+    }
+    return rd;
+}
+
 // The route decided and the verb answered: what runForVerbRoute (CLI) and mcpForVerbRoute (MCP `for`) both assemble from.
 struct RoutedAnswer
 {
     rw::forroute::RouteDecision                     rd;
+    bool                                            subjectRead = false;   // S2: rd was chosen on the question's subject
     std::string                                     spelling;
     RouteRender                                     verb;
     std::optional<rw::partialwarn::RouteEvidence>   w;
@@ -374,7 +400,8 @@ struct RoutedAnswer
 // routed — no kind, no symbol, or neither spelling resolves (the caller serves its unrouted answer).
 inline std::optional<RoutedAnswer> routeQuestion( const MainDispatch& d )
 {
-    RoutedAnswer ra{ .rd = rw::forroute::decide( d.cfg.forTask ) };
+    RoutedAnswer ra;
+    ra.rd = routeDecisionFor( d, &ra.subjectRead );
     if( ra.rd.kind == rw::forroute::RouteKind::None )
     {
         return std::nullopt;
@@ -389,6 +416,10 @@ inline std::optional<RoutedAnswer> routeQuestion( const MainDispatch& d )
     if( routedVerbRefused( ra.verb ) )
     {
         return std::nullopt;   // the verb's notices are dropped with its answer
+    }
+    if( !rw::forroute::isCallGraphKind( ra.rd.kind ) )
+    {
+        return ra;   // S2: a definitions page or a literal scan is served alone — no call-edge evidence, no carried page
     }
     ra.w        = routeEvidence( d, ra.rd.kind, ra.spelling, ra.verb.out );
     ra.wantPage = ra.w ? !ra.w->residual.empty() : ra.rd.kind != rw::forroute::RouteKind::WhoCalls;
@@ -494,7 +525,7 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
     // KB1 (forkeybody.h): the routed symbol's definition body (and a second named symbol's) after the verb's rows, before a carried page.
     // A carried --for page carries its own key group (the same spans, the same printer); it moves up here, so the answer holds it once.
     keyMoved = false;
-    if( rw::keybody::keyBodyOn() )
+    if( rw::keybody::keyBodyOn() && rw::forroute::isCallGraphKind( ra.rd.kind ) )   // S2: a where-defined answer is the location, a literal's is its lines
     {
         const std::string_view          keyRoot = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
         const rw::keybody::KeyBodies    kb      = rw::keybody::keyBodies( d.ing, d.cfg.forTask, ra.spelling, keyRoot, d.redactPtr );
@@ -570,7 +601,7 @@ bool fitRoutedVerb( std::string& doc, std::size_t room, Render&& render, Assembl
 // route, or the verb refuses both spellings (the caller serves the --for file page, as before).
 inline std::optional<std::string> routedContinuation( const MainDispatch& d, int offset, RouteRender& verbOut )
 {
-    const rw::forroute::RouteDecision rd = rw::forroute::decide( d.cfg.forTask );
+    const rw::forroute::RouteDecision rd = routeDecisionFor( d );
     if( rd.kind == rw::forroute::RouteKind::None )
     {
         return std::nullopt;
@@ -702,13 +733,13 @@ inline std::optional<RouteRender> carryRoutedPage( const MainDispatch& d, Routed
     return left == 0 ? std::nullopt : std::optional<RouteRender>( renderCarriedPage( d, left ) );
 }
 
-// QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: the question's subject, read for <route/> (empty off, past page 1, or when
-// nothing bound). The carried page keeps its own (it is the --no-verb-route answer byte for byte: forverbroutecheck (4)), so a
-// routed answer that carries one states the subject on both.
-inline rw::qsubject::SubjectReport routeSubjectFor( const MainDispatch& d )
+// QSUBJECT (questionsubject.h, card S1): the question's subject, read for <route/> (empty off, past page 1, or when nothing bound).
+// The carried page keeps its own (it is the --no-verb-route answer byte for byte: forverbroutecheck (4)), so a routed answer that
+// carries one states the subject on both. `subjectRead` (card S2): the route was chosen on it, and the clause says so.
+inline rw::qsubject::SubjectReport routeSubjectFor( const MainDispatch& d, bool subjectRead )
 {
     const bool on = d.cfg.forPage == 1 && rw::qsubject::questionSubjectOn( d.cfg.qsubjectSpec );
-    return on ? rw::qsubject::subjectReportFor( d.ing, d.cfg.forTask, true ) : rw::qsubject::SubjectReport{};
+    return on ? rw::qsubject::subjectReportFor( d.ing, d.cfg.forTask, true, subjectRead ) : rw::qsubject::SubjectReport{};
 }
 
 // QSUBJECT: the head's subject on its <route/> element, defined after the route clause of the head's legend (the 1 KiB core legend
@@ -779,7 +810,7 @@ std::optional<int> runForVerbRoute( const MainDispatch& d )
     // RL1: the answer is held to the page (the header). W2's evidence (ra->w) stays the one read from the verb's default window.
     RoutedHead h;
     h.doc       = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
-    h.subject   = routeSubjectFor( d );
+    h.subject   = routeSubjectFor( d, ra->subjectRead );
     h.pageBytes = d.cfg.forPageBytes;
     if( !ra->wantPage )
     {

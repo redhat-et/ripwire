@@ -1285,19 +1285,32 @@ inline void bindScopeAndOwner( std::string_view low, const std::vector<Candidate
 
 // The clauses that define the attributes, PRESENT-ONLY: subject_type= and subject_multi= are defined only on an answer that prints them.
 // `lead` opens each clause in the host legend's own syntax: "; " in a --for legend comment, ". route " in a routed answer's legend,
-// which reads element by element (`route warn=1 why=: …`). The routed answer's subject is read the same way, and the route did not read it.
-inline constexpr std::string_view kSubjectWhat =
-    "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: ";
+// which reads element by element (`route warn=1 why=: …`). The routed answer's subject is read the same way; whether the route read it
+// depends on the posture (--qsubject=on: card S2) and on what it routed on.
+inline constexpr std::string_view kSubjectWhatHead =
+    "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); ";
+inline constexpr std::string_view kSubjectReportOnly = "report-only: ";
+// S2 (--qsubject=on): the routed answer's verb= was chosen on the subject (forroute.h decide with a QuestionSubject).
+inline constexpr std::string_view kSubjectReadByRoute = "the route read it: verb= is on it";
 inline constexpr std::string_view kSubjectNotUsedPage  = "nothing was routed, ranked or cut by it";
 inline constexpr std::string_view kSubjectNotUsedRoute = "the route did not read it";
 inline constexpr std::string_view kSubjectTypeWhat     = "subject_type=literal|file|glob: a quoted text, a file or a name pattern";
 inline constexpr std::string_view kSubjectMultiWhat    = "subject_multi=1: it asks for every definition";
 
-[[nodiscard]] inline std::string subjectClause( const BoundSubject& b, bool routed )
+// `routeRead`: a routed answer whose verb= the subject chose (card S2); else the report-only clause.
+[[nodiscard]] inline std::string subjectClause( const BoundSubject& b, bool routed, bool routeRead = false )
 {
     const std::string_view lead = routed ? ". route " : "; ";
     std::string            out;
-    out.append( lead ).append( kSubjectWhat ).append( routed ? kSubjectNotUsedRoute : kSubjectNotUsedPage );
+    out.append( lead ).append( kSubjectWhatHead );
+    if( routed && routeRead )
+    {
+        out.append( kSubjectReadByRoute );
+    }
+    else
+    {
+        out.append( kSubjectReportOnly ).append( routed ? kSubjectNotUsedRoute : kSubjectNotUsedPage );
+    }
     if( b.type != SubjectType::Symbol )
     {
         out.append( lead ).append( kSubjectTypeWhat );
@@ -1315,14 +1328,46 @@ struct SubjectReport
     std::string attrs;
     std::string clause;
 };
-[[nodiscard]] inline SubjectReport subjectReportFor( const IngestResult& ing, std::string_view q, bool routed )
+[[nodiscard]] inline SubjectReport subjectReportFor( const IngestResult& ing, std::string_view q, bool routed, bool routeRead = false )
 {
     const BoundSubject b = bindSubject( ing, readSubject( q ) );
     if( b.type == SubjectType::None )
     {
         return {};
     }
-    return { subjectAttrs( b ), subjectClause( b, routed ) };
+    return { subjectAttrs( b ), subjectClause( b, routed, routeRead ) };
+}
+
+// ── card S2 SUBJECT-ROUTE: the subject as the route reads it (forroute.h decide( q, QuestionSubject )) ──
+// The bound symbol's selector, narrowed to the file the question scopes it to ("the `parseBody` utility function (src/utils/body.ts)")
+// when that spelling binds too: the route's verb then answers for that definition, not every namesake. The cue and whether the name
+// came from an import statement ride along; a literal only when no symbol bound. Nothing bound: an empty subject (rule E decides).
+[[nodiscard]] inline rw::forroute::QuestionSubject routeSubjectOf( const IngestResult& ing, std::string_view q )
+{
+    const TextSubject  t = readSubject( q );
+    const BoundSubject b = bindSubject( ing, t );
+    rw::forroute::QuestionSubject s{ .cue = t.cue, .reexport = t.viaImport, .graphForm = parseGraphSubject( q ).has_value(), .negatives = t.negatives };
+    if( b.type == SubjectType::Symbol )
+    {
+        s.symbol = b.text;
+        // a plain name only: a qualified one (`kvserver.NewReplicaEvalContext`, `Owner.m`) is already placed by its qualifier, and
+        // `path:Owner.m` binds a selector the verbs read differently (MEASURED: --uses counted 0 call sites on two of the 105 lookups)
+        const bool plainName = t.primary.find_first_of( ".:#" ) == std::string::npos;
+        s.qualified          = !plainName || !t.owner.empty();
+        if( plainName && !t.viaImport && t.owner.empty() && detail::isPathLike( t.scope ) )
+        {
+            std::string scoped = t.scope + ":" + t.primary;
+            if( !resolveAllByNameQualified( ing, scoped ).empty() )
+            {
+                s.symbol = std::move( scoped );
+            }
+        }
+    }
+    else if( b.type == SubjectType::Literal )
+    {
+        s.literal = b.text;
+    }
+    return s;
 }
 
 } // namespace rw::qsubject

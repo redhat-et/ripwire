@@ -2,18 +2,19 @@
 # questionsubjectcheck.sh — QSUBJECT (card S1; src/questionsubject.h, the span table in src/langfacts.h, the switch
 # src/questionsubjectswitch.h): page 1 of a --for answer carries the question's subject as REPORT-ONLY root attributes —
 # subject= (a symbol the index resolves, as a selector, or the text read), subject_type=literal|file|glob, subject_multi="1" — and
-# the clause that defines them in the page's own legend. Nothing is routed, ranked or cut by them: with them stripped, the ON
-# answer is the OFF answer byte for byte. DEFAULT ON; OFF = RIPWIRE_QSUBJECT=0 or --qsubject=off (the flag decides over the env).
+# the clause that defines them in the page's own legend. Under --qsubject=report nothing is routed, ranked or cut by them: with them
+# stripped, the REPORT answer is the OFF answer byte for byte. (The default, --qsubject=on, also ROUTES on the subject: card S2,
+# test/subjectroutecheck.sh.) OFF = RIPWIRE_QSUBJECT=0 or --qsubject=off (the flag decides over the env).
 # ARMS (each counts what it saw and FAILS on zero — COMMON_RULES GATE-CONTRACT items 1 and 7)
 #   (S)  SUBJECT per taxonomy row (STAGE0 U1-U7, W1, W2, negated namesake, import form, R1 literal, R2 file) across C, C++,
 #        Python, TS, Rust and Go fixtures: the printed subject= / subject_type= / subject_multi= are the expected ones — on the
 #        <ctx> root, or on <route/> when the question was verb-routed (W1 is: the route took the last backtick, the subject is
 #        the first after the cue; at least one routed case is counted)
 #   (N)  NEGATIVE (premise): a question that names nothing prints no subject= — counted
-#   (O)  OFF: --qsubject=off and RIPWIRE_QSUBJECT=0 print no subject attribute and no subject clause; the ON answer less its
+#   (O)  OFF: --qsubject=off and RIPWIRE_QSUBJECT=0 print no subject attribute and no subject clause; the REPORT answer less its
 #        attributes and clause is the OFF answer byte for byte; ON != OFF on at least one fixture (the OFF-arm premise) — the
 #        effective switch is printed per arm
-#   (F)  FLAG OVER ENV: RIPWIRE_QSUBJECT=0 --qsubject=on prints the subject; --qsubject=off under RIPWIRE_QSUBJECT=1 does not
+#   (F)  FLAG OVER ENV: RIPWIRE_QSUBJECT=0 --qsubject=report prints the subject; --qsubject=off under RIPWIRE_QSUBJECT=1 does not
 #   (L)  LEGEND (G4): every page that prints subject= defines it — the clause is in the page's legend, or the page carries the core
 #        legend's pointer and --legend=last (the full legend) carries the clause
 #   (P)  PAGES + FORMS: --page-bytes page 2, the whole answer (--page-bytes=0), --token-budget and --json carry no subject
@@ -67,13 +68,13 @@ rw(){ ( cd "$FX" && "$BIN" "$FX" --no-cache "--for=$1" "${@:2}" 2>/dev/null ); }
 n=0
 while IFS=$'\t' read -r q _; do
     n=$(( n + 1 ))
-    rw "$q" >"$WORK/on.$n.xml"
-    rw "$q" >"$WORK/on2.$n.xml"
+    rw "$q" --qsubject=report >"$WORK/on.$n.xml"
+    rw "$q" --qsubject=report >"$WORK/on2.$n.xml"
     rw "$q" --qsubject=off >"$WORK/offflag.$n.xml"
     RIPWIRE_QSUBJECT=0 rw "$q" >"$WORK/offenv.$n.xml"
-    RIPWIRE_QSUBJECT=0 rw "$q" --qsubject=on >"$WORK/flagon.$n.xml"
+    RIPWIRE_QSUBJECT=0 rw "$q" --qsubject=report >"$WORK/flagon.$n.xml"
     RIPWIRE_QSUBJECT=1 rw "$q" --qsubject=off >"$WORK/flagoff.$n.xml"
-    rw "$q" --legend=last >"$WORK/last.$n.xml"
+    rw "$q" --qsubject=report --legend=last >"$WORK/last.$n.xml"
     rw "$q" --page-bytes=1500:2 >"$WORK/page2.$n.xml"
     rw "$q" --token-budget=600 >"$WORK/budget.$n.xml"
     rw "$q" --page-bytes=0 >"$WORK/whole.$n.xml"
@@ -81,7 +82,7 @@ while IFS=$'\t' read -r q _; do
     if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml"; fi
 done <"$WORK/cases.tsv"
 NEGQ='why is it slow when it starts up'
-rw "$NEGQ" >"$WORK/neg_on.xml"
+rw "$NEGQ" --qsubject=report >"$WORK/neg_on.xml"
 RIPWIRE_QSUBJECT=0 rw "$NEGQ" >"$WORK/neg_off.xml"
 rc_bad=0; rw 'Where is `Store` defined?' --qsubject=maybe >/dev/null || rc_bad=$?
 rc_nofor=0; ( cd "$FX" && "$BIN" "$FX" --no-cache --qsubject=on >/dev/null 2>&1 ) || rc_nofor=$?
@@ -127,7 +128,7 @@ for n, (q, want, wtype, wmulti, row) in enumerate(cases, 1):
         if strip(on) != off: fails.append(f"O {row} {arm}: ON less its subject is not the OFF answer")
     if on != rd(f"offenv.{n}.xml"): seen["Odiff"] += 1
     fo = rd(f"flagon.{n}.xml"); seen["F"] += 1
-    if fo != on: fails.append(f"F {row}: RIPWIRE_QSUBJECT=0 --qsubject=on is not the default ON answer")
+    if fo != on: fails.append(f"F {row}: RIPWIRE_QSUBJECT=0 --qsubject=report is not the --qsubject=report answer")
     if attr(r, "subject") is not None:
         seen["L"] += 1
         legend = on if WHAT in on else rd(f"last.{n}.xml")

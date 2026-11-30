@@ -404,6 +404,10 @@ printf '%s' "$LG" | grep -q 'text_only n=' && ! printf '%s' "$( legendOf "$DIR/a
 say $? "(21) [P] the legend defines <text_only n= capped=> / <tx p=> when a fold is printed (present-only)" "(21) [P] text_only undefined in the legend"
 
 # ── ES arms (22–25): page 1 ends early after a leading <callers by="subject"> block that proves itself complete ─────
+# S2 SUBJECT-ROUTE: by default "Who calls compute_total?" is ROUTED to --callers on the subject the question names (subjectroutecheck
+# pins that); the early page these arms read is the --for page S2's switch keeps, so they run under RIPWIRE_QSUBJECT=report (the
+# next= replay in (22) included), and the switch is restored after (25)
+export RIPWIRE_QSUBJECT=report
 Q_ES='Who calls compute_total?'
 if run e22 plain --for="$Q_ES" && run e22f plain --for="$Q_ES" --page-bytes=12000; then
     R="$( rootOpen "$DIR/e22.out" )"
@@ -441,6 +445,7 @@ if run e25 plain --for='Trace the transitive callers of compute_total.' && run e
     cmp -s "$DIR/e25.out" "$DIR/e25f.out"
     say $? "(25) [N] ES: a transitive question is today's page" "(25) [N] ES fired on a transitive question"
 fi
+unset RIPWIRE_QSUBJECT
 
 # ── CALLEES VETO arms (26–29): a question that asks what X CALLS is never routed (RT2-V, forroute.h asksCallees) ─────
 # The what-it-calls ROUTE (RT2-C) failed its single confirmation and was reverted; the shipped rule used to send these to

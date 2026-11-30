@@ -39,6 +39,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include "infra/namesplit.h"   // isIdentChar — the ASCII word byte
 #include "lexical.h"           // routeLower — the ASCII-lowered task
@@ -53,6 +55,8 @@ enum class RouteKind : std::uint8_t
     DirectRadius,   // → --uses
     WhoCalls,       // → --callers
     WhereUsed,      // → --uses (RT2)
+    WhereDefined,   // → --defs (S2 SUBJECT-ROUTE: the question asks where its subject is defined)
+    FindLiteral,    // → --grep (S2 SUBJECT-ROUTE: the question asks where a quoted text is, and names no symbol)
 };
 
 // One row per routed kind, indexed by RouteKind: its name and the verb flag that answers it, spelled as a selector flag takes it.
@@ -68,8 +72,12 @@ inline constexpr KindRow kKindRows[] =
     { "direct-radius", "--uses=" },       // DirectRadius
     { "who-calls", "--callers=" },        // WhoCalls
     { "where-used", "--uses=" },          // WhereUsed
+    { "where-defined", "--defs=" },       // WhereDefined
+    { "find-literal", "--grep=" },        // FindLiteral
 };
-static_assert( std::size( kKindRows ) == std::size_t( RouteKind::WhereUsed ) + 1, "one row per RouteKind, in enum order" );
+static_assert( std::size( kKindRows ) == std::size_t( RouteKind::FindLiteral ) + 1, "one row per RouteKind, in enum order" );
+// The call-graph kinds (rule R's): their answers are call edges, which W2's evidence (partialwarn.h) reads. The S2 kinds are not.
+[[nodiscard]] constexpr bool isCallGraphKind( RouteKind k ) noexcept { return k != RouteKind::None && k != RouteKind::WhereDefined && k != RouteKind::FindLiteral; }
 [[nodiscard]] constexpr std::string_view kindName( RouteKind k ) noexcept { return kKindRows[ std::size_t( k ) ].name; }
 [[nodiscard]] constexpr std::string_view verbFlag( RouteKind k ) noexcept { return kKindRows[ std::size_t( k ) ].verbFlag; }
 
@@ -623,6 +631,109 @@ struct RouteDecision
         return {};
     }
     return d;
+}
+
+// ── S2 SUBJECT-ROUTE (card S2, TERMINAL-P1 stage 0 §1.6): the route reads the question's SUBJECT (questionsubject.h), not rule E ──
+// WHY. On 105 lookup questions (stage 0 §1.1, MEASURED on main 2fd57ecfb) rule E bound 36; 32 named a symbol E did not take (a keyword
+// or a kind word beside the name, an import statement, several-definitions wording, a name with no code shape, an extra clause), 8
+// took the wrong verb or symbol, and 16 had no route for their class. QSUBJECT reads the subject in one place; this rule decides with
+// it. forroute.h knows no index, so the caller binds the subject (verbs_forroute.h routeDecisionFor) and hands it in here.
+//   1. The callees and call-path vetoes stand (RT2-V, RT3).
+//   2. WHERE-DEFINED. A bound symbol, the first class cue "where is/are/does" and a definition word (defined, declared, implemented,
+//      located, lives). With no call-graph kind in the wording: --defs on the subject (every definition it binds: several-definitions
+//      wording needs nothing more). When the question asks for the import or re-export chain (the subject came from an import
+//      statement, or it says import / re-export / hop; no other class cue leads), NO route, whatever kind its wording reads: the --for answer, whose <reexports> block is the chain (stage 0
+//      §1.5: the bare name loses 13 of 45 re-export items). Before S2 such a question went to --impact / --uses on "hops" / "uses".
+//      A QUALIFIED subject (`utils.formatDate`, `Wrong.leaf`) is not routed either: it asks which module path proves the qualifier,
+//      and the --for answer's <reexports> and <shortkey> rows prove it, --defs does not (barrelshortkeycheck C3-C5; all 30 subjects
+//      the 105 lookups routed to --defs were plain names).
+//   3. FIND-LITERAL. No bound symbol and a QUOTED text (straight or curly double quotes) on a where-is / produced / find question:
+//      --grep on that text. Before S2 the RT3 LITERAL veto sent every quoted question to the ranked page (14.9 KB where --grep answers
+//      in 1.9 KB with complete="1"). A grep that finds nothing is refused like a verb that binds nothing: the --for answer.
+//   4. Otherwise rule R's kind, as before, on rule E's symbol when E reads one the question does not exclude (E named 23 of 23 right
+//      on P1's cells; on the 105 lookups QSUBJECT's one wrong reading was a call-graph question E read right), else on the subject:
+//      the negated namesake ("the `parseBody` utility (src/utils/body.ts), as opposed to the `HonoRequest.parseBody` method"), a
+//      keyword in the span (`struct grid_cell`), a call expression (`createSegmentGroupFromRoute(route)`), which E reads as nothing or
+//      as the excluded name. The RT3 LITERAL veto stands for these kinds. A question one of the #635 graph forms reads (`callers of
+//      X`, `common callers of A and B`, `path from A to B`: lexical.h parseGraphSubject) keeps its --for answer and the graph block in
+//      it: the subject would route `common callers of A and B` to --impact on A alone (forroutecheck m1).
+// Off (--qsubject=report|off): decide(q), byte for byte.
+struct QuestionSubject
+{
+    std::string      symbol;            // the bound symbol's selector; "" when none bound
+    std::string      literal;           // a quoted text, when the subject is one (no symbol)
+    std::string_view cue;               // QSUBJECT's first class cue: where-defined | who-calls | radius | dead | literal | ""
+    bool             reexport = false;  // the subject came from an import statement
+    bool             qualified = false; // the subject is spelled with a qualifier (`Owner.name`, `mod::name`, `pkg.name`)
+    bool             graphForm = false; // a #635 graph form reads the question (its block answers it on the --for page)
+    std::vector<std::string> negatives; // the names the question excludes ("as opposed to the `X` method")
+};
+
+namespace detail
+{
+// "defined", "declared", "implemented", "located", "lives" (and their base forms): the question asks where a definition is.
+inline constexpr std::string_view kDefinitionWords[] = { "defined", "define", "defines", "declared", "declare", "declares", "implemented",
+                                                         "implement", "implements", "located", "lives", "live" };
+// The words that ask for the import or re-export chain rather than the definition alone.
+inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imported", "importing", "re-export", "re-exports", "re-exported",
+                                                       "reexport", "reexports", "reexported", "hop", "hops" };
+[[nodiscard]] inline bool hasAnyBoundedWord( std::string_view lq, std::span<const std::string_view> words )
+{
+    return std::ranges::any_of( words, [ & ]( std::string_view w ) { return hasBoundedWord( lq, w, true ); } );
+}
+// The question quotes `literal` in double quotes (straight or curly), outside backticks: the text is the thing asked for.
+[[nodiscard]] inline bool quotesExactly( std::string_view q, std::string_view literal )
+{
+    const std::string t = withoutBacktickSpans( q );
+    const std::string_view v( t );
+    for( const auto& [ open, close ] : { std::pair<std::string_view, std::string_view>{ "\"", "\"" }, { "\xE2\x80\x9C", "\xE2\x80\x9D" } } )
+    {
+        const std::string quoted = std::string( open ) + std::string( literal ) + std::string( close );
+        if( v.find( quoted ) != std::string_view::npos )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace detail
+
+// Rules 1-4 above. `s` is what QSUBJECT read and bound for `q`.
+[[nodiscard]] inline RouteDecision decide( std::string_view q, const QuestionSubject& s )
+{
+    const std::string lq = rw::routeLower( q );
+    if( detail::asksCallees( lq ) || detail::asksPath( lq ) )
+    {
+        return {};
+    }
+    const RouteKind kind     = kindOf( q );
+    const bool      whereCue = s.cue == "where-defined" || s.cue.empty();   // "where `X` is defined" reads no cue: no other cue leads
+    if( !s.symbol.empty() && whereCue && detail::hasAnyBoundedWord( lq, detail::kDefinitionWords ) )
+    {
+        if( s.reexport || detail::hasAnyBoundedWord( lq, detail::kReexportWords ) )
+        {
+            return {};   // the chain is the answer: the --for page with <reexports> ("hops" no longer reads as transitive here)
+        }
+        if( kind == RouteKind::None && s.cue == "where-defined" && !s.qualified )
+        {
+            return { RouteKind::WhereDefined, s.symbol };
+        }
+    }
+    if( s.symbol.empty() && !s.literal.empty() && ( s.cue == "where-defined" || s.cue == "literal" ) && detail::quotesExactly( q, s.literal ) )
+    {
+        return { RouteKind::FindLiteral, s.literal };
+    }
+    if( detail::quotesLiteral( q ) || kind == RouteKind::None )
+    {
+        return {};
+    }
+    std::string e = extractSymbol( q );
+    if( std::ranges::find( s.negatives, e ) != s.negatives.end() )
+    {
+        e.clear();   // E took the name the question excludes
+    }
+    RouteDecision d{ kind, !e.empty() ? std::move( e ) : s.graphForm ? std::string() : s.symbol };
+    return d.sym.empty() ? RouteDecision{} : d;
 }
 
 } // namespace rw::forroute
