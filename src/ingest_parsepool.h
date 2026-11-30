@@ -5,7 +5,7 @@
 
 #include "clones.h"     // cloneBodyKey — CLONES-PERSIST: the per-def clone key the cache carries
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
-#include "infra/poolworkers.h" // rw::poolWorkersFromEnv — ONE statement of a pool's worker count and its knob
+#include "poolworkers.h" // rw::poolWorkersFromEnv — ONE statement of a pool's worker count and its knob
 #include "memstats.h" // M0 MEM-STATS: RIPWIRE_STATS footprint readings at the pool join and after the cache write
 
 // ingest_parsepool.h — the parallel parse pool, moved VERBATIM out of ingest() in the 2026-08-30

@@ -8,13 +8,15 @@
 // same tree must write the same bytes, and only a run that can pick its worker count can show it — so the number
 // may exceed the cores, and a small CI runner still interleaves several workers.
 //
-// It lives here rather than in either pool because the two copies of it were a real clone (--clones / the
-// duplication quality kind named them, at 155 tokens): the value a bad knob falls back to, the range it accepts,
-// and the one stderr line that refuses it are decisions neither pool owns alone, and a second copy is only ever
-// one edit away from disagreeing about them.
+// It lives beside the pools rather than under src/infra/ for two reasons: its one stderr line NAMES the tool,
+// and infraportcheck keeps the infra layer host-project-neutral; and it is a fact about this tool's own two
+// pools rather than a reusable primitive. It lives here rather than inside either pool because the two copies
+// of it were a real clone (--clones / the duplication quality kind named them, at 155 tokens): the value a bad
+// knob falls back to, the range it accepts, and the one stderr line that refuses it are decisions neither pool
+// owns alone, and a second copy is only ever one edit away from disagreeing about them.
 
-#include "envnumber.h"   // rw::readEnvNumber — the knob read itself, which decides nothing about any one knob
-#include "emit.h"        // rw::emitTo — the one emitter
+#include "infra/envnumber.h"   // rw::readEnvNumber — the knob read itself, which decides nothing about any one knob
+#include "infra/emit.h"        // rw::emitTo — the one emitter
 
 #include <algorithm>
 #include <thread>

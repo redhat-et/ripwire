@@ -3289,7 +3289,7 @@ inline std::vector<std::size_t> resolveRanges( const IngestResult& ing, std::siz
 }
 
 // The resolve pool's worker count: one per core, or RIPWIRE_RESOLVE_THREADS=<n> workers (1 <= n <=
-// kMaxResolveWorkers), through the ONE knob reader both pools share (infra/poolworkers.h). The knob exists for the
+// kMaxResolveWorkers), through the ONE knob reader both pools share (src/poolworkers.h). The knob exists for the
 // determinism gate (test/resolveworkercheck.sh): a one-worker run and a many-worker run of one tree must write the
 // same bytes, and only a run that picks its worker count can show it.
 inline constexpr unsigned kMaxResolveWorkers = 256;

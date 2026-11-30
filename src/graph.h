@@ -15,7 +15,7 @@
 #include "infra/sparseCsr.h"     // first-party infra math (src/infra/)
 #include "infra/csrverify.h"     // structural gate, ASSUME'd after every production CSR build
 #include "infra/hashutil.h"      // packPair — composite integer keys
-#include "infra/poolworkers.h"   // rw::poolWorkersFromEnv — ONE statement of a thread pool's worker count and its knob
+#include "poolworkers.h"         // rw::poolWorkersFromEnv — ONE statement of a thread pool's worker count and its knob
 #include "pagerank.h"            // double-precision PageRank kernel over float CSR storage
 #include "prconverge.h"          // RankDisclosure — the power iteration's own account, carried with its result
 #include "smallvec.h"            // rw::SmallVec — THE ONE ALIAS (src/smallvec.h picks the implementation)
