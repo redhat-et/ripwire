@@ -878,7 +878,7 @@ inline constexpr char kHelpHead[] =
         "GDScript (.gd — Godot; .tscn/.tres/.gdshader are NOT indexed);\n"
         "JSON, TOML, YAML (config keys); Protocol Buffers (.proto — message/enum/oneof/service/rpc/enum value definitions, no call edges);\n"
         "Markdown (.md/.markdown — headings are section symbols with spans).\n\n"
-        "usage: ripwire <dir> [flags]            # default = the ranked map of <dir> on stdout\n"
+        "usage: ripwire <dir> [flags]            # default = the ranked map of <dir> on stdout; flags with no <dir> run on the current directory\n"
         "       ripwire <dir1> <dir2> ... [flags] # multi-root workspace: ONE merged graph over 2..16 checkouts\n"
         "                                        # (service+client, split monorepo). Paths are labeled <root>/<rel>;\n"
         "                                        # cross-root edges only on explicit evidence (path-resolved include/\n"
@@ -3463,7 +3463,7 @@ inline void printUsage( std::FILE* out ) noexcept { printUsageTier( out, HelpTie
 // shape for a mistake; it just never applied it here.
 inline void usage() noexcept
 {
-    rw::emitRaw( stderr, "ripwire: no <dir> given — the repository to map is the one required argument.\n  ripwire .                     the ranked map of the current directory\n  ripwire . --for=\"TASK\"        the task lens: what to read first\n  ripwire --help                every flag, one line each\n  ripwire --help=--for          one flag in full  (also --help=<section>, --help=all)\n" );
+    rw::emitRaw( stderr, "ripwire: no <dir> given — name the repository to map; flags with no <dir> run on the current directory.\n  ripwire .                     the ranked map of the current directory\n  ripwire . --for=\"TASK\"        the task lens: what to read first\n  ripwire --help                every flag, one line each\n  ripwire --help=--for          one flag in full  (also --help=<section>, --help=all)\n" );
 }
 
 // ── the flag tables — the 91 arms that are exactly "set one member" ─────────────────────────────────
@@ -6172,6 +6172,27 @@ inline void validateConfig( Config& c ) noexcept
     }
 }
 
+// S5 DIR-DEFAULT (owner 2026-11-30): a run that passed flags and no <dir> maps the current directory, exactly as
+// `ripwire . FLAGS` would — 6 of 211 agent sessions opened with `ripwire --defs=X` and paid a refusal plus a second
+// call for it. `anyFlag` is argc > 1: with no positional root, every argument was a flag. NOT defaulted, so
+// validateConfig answers them as before: bare `ripwire` (the short usage), a typed root, even an empty one (the
+// roots list is not empty), the root-free modes (--mcp, --lsp, the skill scans), --listen (a network server pins
+// ONE workspace, and that one is named on the command line), and a cwd that is a home or system directory
+// (#350 layer 1: never an implicit root, rootguard.h). Gate: test/dirdefaultcheck.sh.
+inline void defaultRootToCwd( Config& c, bool anyFlag )
+{
+    if( !anyFlag || !c.roots.empty() || c.mcp || c.lsp || c.scanSkills || !c.scanSkillFile.empty() || !c.listen.empty() )
+    {
+        return;
+    }
+    if( !noProjectRootReason( rootGuardCwd() ).empty() )
+    {
+        return;
+    }
+    c.rootPath = ".";
+    c.roots.push_back( c.rootPath );
+}
+
 inline Config parseArgs( int argc, char** argv ) noexcept
 {
     Config c;
@@ -6592,6 +6613,7 @@ inline Config parseArgs( int argc, char** argv ) noexcept
         c.stable = true;
     }
 
+    defaultRootToCwd( c, argc > 1 );
     validateConfig( c );
     return c;
 }
