@@ -14,8 +14,10 @@
 #   (S4)  tiny page: a where-defined question about a uniquely named function prints " | " + its signature on the named line, and a
 #         non-where-defined question on the same fixture prints none (premise counts both sides, FAIL on zero)
 #   (S5)  well formed (xmllint) on every ON answer
+#   (S6)  INVARIANTS I6: a spelled --def-sigs=off|on rides the --defs page's next=; unspelled, next= carries none (premise: next= seen)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN -- build first (cmake --build build -j)"; exit 2; }
@@ -138,6 +140,19 @@ for lang, (files, name, param) in LANGS.items():
 print("  (S4) tiny where-defined pages %d, other tiny pages %d" % (wd_seen, other_seen))
 if wd_seen == 0: no("(S4) premise: no where-defined tiny page seen")
 elif not bad[0]: ok("(S4) the named definition's tiny line carries its signature on a where-defined question only")
+
+# (S6) INVARIANTS I6: a spelled --def-sigs= rides the --defs page's next= (premise: the page is cut, next= seen)
+crepo = os.path.join(WORK, "l-C")
+for spelled in ("--def-sigs=off", "--def-sigs=on"):
+    _, a, _ = run(crepo, ["--defs=sig_c_fn", "--limit=1", spelled])
+    nx = re.findall(r'<name [^>]*next="([^"]*)"', a)
+    print("  (S6) %s: name next= %s" % (spelled, nx))
+    if not nx: no("(S6) premise: --defs=sig_c_fn --limit=1 printed no next= (the fixture's two rows are one group?)")
+    elif not all(spelled in n for n in nx): no("(S6) %s does not ride the --defs next=: %s" % (spelled, nx))
+    else: ok("(S6) %s rides the --defs page's next=" % spelled)
+_, a, _ = run(crepo, ["--defs=sig_c_fn", "--limit=1"])
+nx = re.findall(r'<name [^>]*next="([^"]*)"', a)
+(no if any("--def-sigs" in n for n in nx) else ok)("(S6) unspelled: the --defs next= carries no --def-sigs (the environment decides): %s" % nx)
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 repo = os.path.join(WORK, "l-C")

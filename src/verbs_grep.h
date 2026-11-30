@@ -535,7 +535,8 @@ std::string grepRootNext( const rw::Config& cfg, const std::string& pat, bool is
     }
     if( isCut )
     {
-        return rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --offset=" + std::to_string( pageEnd ) + " --legend=compact";
+        return rw::nextFlag( cfg.grepRegex ? "--regex=" : "--grep=", pat ) + " --offset=" + std::to_string( pageEnd ) + " --legend=compact"
+               + reportSwitchNext( cfg );   // I6: a spelled --answer-grade= continues
     }
     if( std::string carrier = carrierNext(); !carrier.empty() )
     {
