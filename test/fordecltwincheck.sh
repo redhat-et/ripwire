@@ -182,7 +182,8 @@ def twin( t, task ):
     # order's business (legend-first: before the first pointer; answer-first: lifted into the trailing legend), not the rule's
     exp, at = [], 0
     for k, r in enumerate( P ):
-        exp += [ t[at:r["s"]], '<t p="%s" sym="%s"%s ptr="twin"/>' % ( r["raw"]["p"], r["raw"]["n"], ' r="%s"' % r["raw"]["r"] if "r" in r["raw"] else "" ) ]
+        rng = ' l="%s" e="%s"' % ( r["raw"]["l"], r["raw"]["e"] ) if "l" in r["raw"] and "e" in r["raw"] else ""   # READ-NARROW-A: the row's range
+        exp += [ t[at:r["s"]], '<t p="%s" sym="%s"%s%s ptr="twin"/>' % ( r["raw"]["p"], r["raw"]["n"], rng, ' r="%s"' % r["raw"]["r"] if "r" in r["raw"] else "" ) ]
         at = r["e"]
     return "".join( exp ) + t[at:], [ r["a"]["n"] for r in P ]
 off, on, task = open( sys.argv[1] ).read(), open( sys.argv[2] ).read(), sys.argv[3]

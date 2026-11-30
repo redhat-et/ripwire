@@ -444,25 +444,35 @@ enum class SectionComments
     return rangedTag && !line.starts_with( '<' );
 }
 
+// A section's rows as the CDATA text of the line form, and whether it may be served so (`linable` and the text safe in one CDATA).
+struct SectionLines
+{
+    std::string body;
+    bool        usable = false;
+    bool        rangedPointer = false;   // READ-NARROW-A: a pointer line spells its range (kRangedPointerClause defines it)
+};
+[[nodiscard]] inline SectionLines sectionLines( const Section& sec )
+{
+    SectionLines lines;
+    for( std::size_t i = 0; i < sec.rows.size(); ++i )
+    {
+        const std::string line = lineOf( sec.rows[ i ] );
+        lines.rangedPointer    = lines.rangedPointer || rangedPointerLine( sec.rows[ i ], line );
+        lines.body.append( i > 0 ? "\n" : "" ).append( line );
+    }
+    // a verbatim row holding a newline would split into two lines, and "]]>" would end the CDATA: such a section keeps its elements
+    lines.usable = lines.body.find( "]]>" ) == std::string::npos && std::ranges::count( lines.body, '\n' ) == std::ranges::ssize( sec.rows ) - 1;
+    return lines;
+}
+
 // One top-level <sigs>/<tail> block re-emitted into `out` (verbatim when neither form applies to it).
 inline void encodeSection( std::string_view doc, const answerfirst::Block& b, std::string& out, Applied& applied,
                            SectionComments comments = SectionComments::Keep )
 {
     std::optional<Section> sec = readSection( doc, b );
     const bool rankSeq = sec && b.name == "sigs" && sec->open.find( " rseq=\"" ) == std::string_view::npos && elideSequentialRanks( sec->rows );
-    const bool linable = linableSection( sec, comments );
-    std::string body;
-    bool        rangedLine = false;   // READ-NARROW-A: a pointer line spells its range (kRangedPointerClause defines it)
-    for( std::size_t i = 0; linable && i < sec->rows.size(); ++i )
-    {
-        const Row&        row  = sec->rows[ i ];
-        const std::string line = lineOf( row );
-        rangedLine = rangedLine || rangedPointerLine( row, line );
-        body.append( i > 0 ? "\n" : "" ).append( line );
-    }
-    // a verbatim row holding a newline would split into two lines, and "]]>" would end the CDATA: such a section keeps its elements
-    const bool rowLines = linable && body.find( "]]>" ) == std::string::npos
-                       && std::ranges::count( body, '\n' ) == std::ranges::ssize( sec->rows ) - 1;
+    const SectionLines lines    = linableSection( sec, comments ) ? sectionLines( *sec ) : SectionLines{};
+    const bool         rowLines = lines.usable;
     if( !rankSeq && !rowLines )
     {
         out.append( doc.substr( b.begin, b.end - b.begin ) );
@@ -471,7 +481,7 @@ inline void encodeSection( std::string_view doc, const answerfirst::Block& b, st
     out.append( sec->open ).append( rankSeq ? " rseq=\"1\">" : ">" );
     if( rowLines )
     {
-        out.append( "<![CDATA[" ).append( body ).append( "]]>" );
+        out.append( "<![CDATA[" ).append( lines.body ).append( "]]>" );
     }
     else
     {
@@ -480,7 +490,7 @@ inline void encodeSection( std::string_view doc, const answerfirst::Block& b, st
     out.append( sec->close );
     applied.rankSeq  = applied.rankSeq || rankSeq;
     applied.rowLines = applied.rowLines || rowLines;
-    applied.rangedPointer = applied.rangedPointer || ( rowLines && rangedLine );
+    applied.rangedPointer = applied.rangedPointer || ( rowLines && lines.rangedPointer );
 }
 
 // Page 1 of several names, on its root, the section that goes on past it (continued=) and the ones that start later (deferred=).
