@@ -1860,7 +1860,15 @@ struct FreeDeclReach
         const CppQualifierScopes& qualScopes;   // foreignByUsing: `using Q::name;` with Q foreign names Q's, never ours
         const rw::FileSetStore&   closure;      // each file's transitive includes (Rule 3's, include roots included)
     };
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> prototypes;   // name → the C-family declarations the collapse evicted (free and member), list order
+    // RESOLVE-WORKERS: the table is built once and SHARED by every resolve worker; `nameKey` is per-call scratch,
+    // so each worker owns its own. Every other split object in the loop follows this same shape — one `…Tables`
+    // aggregate the shell binds by reference, plus the shell's own scratch (see src/resolveworker.h's note).
+    struct Tables
+    {
+        HashMap<std::string, rw::SmallVec<NodeId, 2>> prototypes;   // name → the C-family declarations the collapse evicted (free and member), list order
+    };
+    Tables&                                       tbl;
+    HashMap<std::string, rw::SmallVec<NodeId, 2>>& prototypes = tbl.prototypes;
     mutable std::string                           nameKey;      // prototypesOf's lookup buffer
 
     static bool callableOfCFamily( const Symbol& s ) noexcept { return ReceiverEvidence::callableKind( s.kind ) && langCompatible( s.lang, Lang::Cpp ); }
@@ -2185,15 +2193,25 @@ struct ReachOutside
         std::uint32_t                 first = 0, last = 0;   // byPlace[ first, last ): the same rows by ( fileId, start, end, id )
         rw::SmallVec<NodeId, 2>       outside;   // the name's list minus its locals, list order
     };
-    std::vector<FnLocalReach>  byPlace;
-    std::vector<std::uint32_t> holdsEnd;   // parallel to byPlace: the largest `end` from the file's first row of the name to this one
-    std::vector<Name>          names;
-    ankerl::unordered_dense::map<const rw::SmallVec<NodeId, 2>*, std::uint32_t> nameOf;   // a byName entry's address -> names[]
+    // RESOLVE-WORKERS (FreeDeclReach::Tables' shape): the four lists are built once and shared; `marks`, `scratch`
+    // and the two counters are the walk's own per-call state, so every resolve worker owns a set.
+    struct Tables
+    {
+        std::vector<FnLocalReach>  byPlace;
+        std::vector<std::uint32_t> holdsEnd;   // parallel to byPlace: the largest `end` from the file's first row of the name to this one
+        std::vector<Name>          names;
+        ankerl::unordered_dense::map<const rw::SmallVec<NodeId, 2>*, std::uint32_t> nameOf;   // a byName entry's address -> names[]
+    };
+    Tables&                     tbl;
+    std::vector<FnLocalReach>&  byPlace  = tbl.byPlace;
+    std::vector<std::uint32_t>& holdsEnd = tbl.holdsEnd;
+    std::vector<Name>&          names    = tbl.names;
+    ankerl::unordered_dense::map<const rw::SmallVec<NodeId, 2>*, std::uint32_t>& nameOf = tbl.nameOf;
     mutable AsideMarks              marks;     // the walk's per-call stamps (reachableByNameFromLocals)
     mutable rw::SmallVec<NodeId, 2> scratch;   // the walk's answer
     mutable std::size_t             asks = 0, kept = 0;   // RIPWIRE_STATS `[mem] reach_by_name`
 
-    explicit ReachOutside( std::size_t symbolCount ) : marks( symbolCount ) {}
+    ReachOutside( Tables& t, std::size_t symbolCount ) : tbl( t ), marks( symbolCount ) {}
 
     // does a local of the name hold the call (its file, start <= the call < end)
     bool anyLocalHolds( const Name& n, const Reference& r ) const
@@ -4556,17 +4574,29 @@ struct BuiltinMethodGate
     const ExternalVetoTables&                      vetoTables;    // importBindFile: an `import m` binding's module file
     const rw::FileAdjacency& directIncludes;   // caller file → the files it imports/requires directly
     const JsImportTables&                          jsImports;     // an ES import binding of the called name in the caller's file
-    HashMap<std::string, std::uint32_t>            classId;       // every class-like definition NAME in the corpus → a dense id
-    std::vector<std::string>                       className;     // dense id → name (ChaConeMemo::contains takes a std::string)
-    std::vector<std::vector<std::uint32_t>>        fileClasses;   // fileId → the sorted class ids that file names (gated files only)
-    std::vector<std::vector<std::uint32_t>>        fileRefClasses;   // the same, minus the file's own class DEFINITIONS: a reference,
-                                                                     // binding or import names the class (sameFileReceiverEvidence)
-    SymbolsByFile                                  containersByFile; // fileId → class-like and function-like symbol ids (ownerOf)
+    // RESOLVE-WORKERS (FreeDeclReach::Tables' shape): the five tables and `active` are decided once and shared; the three
+    // memos, the key buffer and the one-file byte cache are per-call state, so every resolve worker owns a set.
+    struct Tables
+    {
+        HashMap<std::string, std::uint32_t>            classId;       // every class-like definition NAME in the corpus → a dense id
+        std::vector<std::string>                       className;     // dense id → name (ChaConeMemo::contains takes a std::string)
+        std::vector<std::vector<std::uint32_t>>        fileClasses;   // fileId → the sorted class ids that file names (gated files only)
+        std::vector<std::vector<std::uint32_t>>        fileRefClasses;   // the same, minus the file's own class DEFINITIONS: a reference,
+                                                                         // binding or import names the class (sameFileReceiverEvidence)
+        SymbolsByFile                                  containersByFile; // fileId → class-like and function-like symbol ids (ownerOf)
+        bool                                           active = false;
+    };
+    Tables&                                        tbl;
+    HashMap<std::string, std::uint32_t>&           classId        = tbl.classId;
+    std::vector<std::string>&                      className      = tbl.className;
+    std::vector<std::vector<std::uint32_t>>&       fileClasses    = tbl.fileClasses;
+    std::vector<std::vector<std::uint32_t>>&       fileRefClasses = tbl.fileRefClasses;
+    SymbolsByFile&                                 containersByFile = tbl.containersByFile;
+    bool&                                          active         = tbl.active;
     mutable HashMap<NodeId, std::uint32_t>         ownerMemo;     // target → owning class id, kNoClass or kNested
     mutable HashMap<std::uint64_t, char>           namesMemo;     // (caller file << 32 | class id) → does the file name it (cone included)
     mutable HashMap<std::uint64_t, char>           refNamesMemo;  // the same question over fileRefClasses
     mutable std::string                            key;           // reused "<fileId>#name" buffer
-    bool                                           active = false;
     mutable std::uint32_t                          textFileId = 0xFFFFFFFFu;   // namedBeyondDefinition's one-file byte cache
     mutable std::optional<std::string>             text;
 
@@ -5286,11 +5316,21 @@ struct RubySelfReach
 {
     const HashMap<std::string, std::vector<std::string>>& chaUp;
     const HashMap<std::string, std::vector<std::string>>& chaDown;
-    HashMap<std::string, char>                            classNames;   // every Ruby class and module name the tree defines
-    HashMap<std::string, char>                            answersAny;   // classes that answer any name sent to them
-    HashMap<std::string, char>                            outOfTree;    // classes with a superclass or mixin the tree never opens
-    HashMap<NodeId, std::string>                          qualifiedOwner;   // a def inside a nested `module ClassMethods` →
-                                                                            // "<holder>::ClassMethods" (buildRubyCha's key)
+    // RESOLVE-WORKERS (FreeDeclReach::Tables' shape): the four tables are built once and shared; the two memos answer
+    // per call, so every resolve worker owns a set.
+    struct Tables
+    {
+        HashMap<std::string, char>                            classNames;   // every Ruby class and module name the tree defines
+        HashMap<std::string, char>                            answersAny;   // classes that answer any name sent to them
+        HashMap<std::string, char>                            outOfTree;    // classes with a superclass or mixin the tree never opens
+        HashMap<NodeId, std::string>                          qualifiedOwner;   // a def inside a nested `module ClassMethods` →
+                                                                                // "<holder>::ClassMethods" (buildRubyCha's key)
+    };
+    Tables&                       tbl;
+    HashMap<std::string, char>&   classNames     = tbl.classNames;
+    HashMap<std::string, char>&   answersAny     = tbl.answersAny;
+    HashMap<std::string, char>&   outOfTree      = tbl.outOfTree;
+    HashMap<NodeId, std::string>& qualifiedOwner = tbl.qualifiedOwner;
 
     struct Reach
     {
@@ -5445,10 +5485,12 @@ inline void rubyNoteClassEvidence( const Reference& r, const std::string* scoped
 // RubySelfReach over one graph: every Ruby class and module name the tree defines; the classes that answer ANY name sent
 // to them — one defining method_missing, one writing the delegation DSL, or one whose superclass is an out-of-tree
 // delegator; and the classes with an out-of-tree superclass or mixin.
-inline RubySelfReach buildRubySelfReach( const IngestResult& ing, const HashMap<std::string, std::vector<std::string>>& chaUp,
-                                         const HashMap<std::string, std::vector<std::string>>& chaDown, const RubyBaseScope& bases )
+// RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
+inline void buildRubySelfReach( const IngestResult& ing, const HashMap<std::string, std::vector<std::string>>& chaUp,
+                                const HashMap<std::string, std::vector<std::string>>& chaDown, const RubyBaseScope& bases,
+                                RubySelfReach::Tables& tables )
 {
-    RubySelfReach reach{ .chaUp = chaUp, .chaDown = chaDown };
+    RubySelfReach reach{ .chaUp = chaUp, .chaDown = chaDown, .tbl = tables };
     rubyClassMethodsOwners( ing, reach.qualifiedOwner );
     for( const Symbol& s : ing.symbols )
     {
@@ -5469,7 +5511,6 @@ inline RubySelfReach buildRubySelfReach( const IngestResult& ing, const HashMap<
             rubyNoteClassEvidence( r, bases.resolvedBase( i ), i < bases.mixinRefs.size() && bases.mixinRefs[ i ] != 0, ing.symbols[ r.fromSymbol ].name, reach );
         }
     }
-    return reach;
 }
 
 // RUBY TOP-LEVEL SELF of a Rake task file and a Jbuilder template (test/rubyrakejbuildercheck.sh; parser version 135).
@@ -5776,16 +5817,30 @@ struct RubyClassObjects
     const RubyTypedReceivers&                              typed;             // the reach, overlay, narrower and paths it shares
     const IngestResult&                                    ing;
     const RubyBaseScope&                                   bases;             // the constant index a receiver's FQN is read off
-    HashMap<std::string, char>                             constantValues;    // every SCREAMING constant the tree assigns
-    HashMap<std::string, char>                             missingOwners;     // every class or module defining a method_missing
-    std::vector<char>                                      defSides;          // per symbol: the kRubyDef* bits of a def a
-                                                                              //   class object may answer from, else 0
-    HashMap<std::string, char>                             forwarders;        // every class written below a forwarding base
-    HashMap<std::string, char>                             classDelegated;    // "<class>#<name>" a `class << self` delegates
-    HashMap<std::string, std::vector<std::string>>         fqnUp;             // a constant → what its superclass and mixins
-                                                                              //   resolve to, and a concern's ClassMethods
-    HashMap<std::string, std::vector<RubyAncestorEdge>>    fqnSides;          // the same, each with how it joins the lookup
-    Reference                                              initializeCall;    // a Ruby call of `initialize`: what C.new runs
+    // RESOLVE-WORKERS (FreeDeclReach::Tables' shape): the eight tables are built once and shared; the memo and the
+    // walk's eight buffers answer per call, so every resolve worker owns a set.
+    struct Tables
+    {
+        HashMap<std::string, char>                             constantValues;    // every SCREAMING constant the tree assigns
+        HashMap<std::string, char>                             missingOwners;     // every class or module defining a method_missing
+        std::vector<char>                                      defSides;          // per symbol: the kRubyDef* bits of a def a
+                                                                                  //   class object may answer from, else 0
+        HashMap<std::string, char>                             forwarders;        // every class written below a forwarding base
+        HashMap<std::string, char>                             classDelegated;    // "<class>#<name>" a `class << self` delegates
+        HashMap<std::string, std::vector<std::string>>         fqnUp;             // a constant → what its superclass and mixins
+                                                                                  //   resolve to, and a concern's ClassMethods
+        HashMap<std::string, std::vector<RubyAncestorEdge>>    fqnSides;          // the same, each with how it joins the lookup
+        Reference                                              initializeCall;    // a Ruby call of `initialize`: what C.new runs
+    };
+    Tables&                                              tbl;
+    HashMap<std::string, char>&                          constantValues = tbl.constantValues;
+    HashMap<std::string, char>&                          missingOwners  = tbl.missingOwners;
+    std::vector<char>&                                   defSides       = tbl.defSides;
+    HashMap<std::string, char>&                          forwarders     = tbl.forwarders;
+    HashMap<std::string, char>&                          classDelegated = tbl.classDelegated;
+    HashMap<std::string, std::vector<std::string>>&      fqnUp          = tbl.fqnUp;
+    HashMap<std::string, std::vector<RubyAncestorEdge>>& fqnSides       = tbl.fqnSides;
+    Reference&                                           initializeCall = tbl.initializeCall;
     mutable HashMap<std::string, std::vector<std::string>> fqnAncestorsMemo;
     mutable rw::SmallVec<NodeId, 2>                        hits, rootHits, sideHits;
     mutable std::vector<const std::string*>                walkLevel, walkNext;
@@ -5834,10 +5889,19 @@ struct RubyTypedReceivers
     const RubySelfReach&                                  reach;
     const HashMap<std::string, std::vector<std::string>>& up;
     const Narrower&                                       narrower;
-    HashMap<std::string, std::string>                     factoryClass;   // factory name → its class's final segment; "" when two disagree
-    HashMap<std::string, char>                            openedPaths;    // every trailing path of every constant the tree opens:
-                                                                          //   `A::B::C` → "A::B::C", "B::C", "C"
-    std::array<bool, std::size( kRspecTargets )>          builderDefined {};   // the tree defines a method of that builder's name
+    // RESOLVE-WORKERS (FreeDeclReach::Tables' shape): the three tables are built once and shared; `rootHits` is the
+    // answer buffer a lookup returns a pointer into, so every resolve worker owns one.
+    struct Tables
+    {
+        HashMap<std::string, std::string>                     factoryClass;   // factory name → its class's final segment; "" when two disagree
+        HashMap<std::string, char>                            openedPaths;    // every trailing path of every constant the tree opens:
+                                                                              //   `A::B::C` → "A::B::C", "B::C", "C"
+        std::array<bool, std::size( kRspecTargets )>          builderDefined {};   // the tree defines a method of that builder's name
+    };
+    Tables&                                       tbl;
+    HashMap<std::string, std::string>&            factoryClass   = tbl.factoryClass;
+    HashMap<std::string, char>&                   openedPaths    = tbl.openedPaths;
+    std::array<bool, std::size( kRspecTargets )>& builderDefined = tbl.builderDefined;
     mutable rw::SmallVec<NodeId, 2>                       rootHits;
 
     const std::string*             classOf( const Reference& r ) const;                          // r's receiver's class, when trusted
@@ -6797,10 +6861,12 @@ inline void rubyInstanceForwarders( const IngestResult& ing, HashMap<std::string
 // Every FactoryBot factory the tree defines → the class it builds (ingest_ruby.h captureRubyFactories); a name two
 // definitions give different classes is a tombstone: it types nothing. Every trailing path of every constant the tree
 // opens, which a qualified constant must be. And which of RSpec's builders the tree defines a method of the name of.
-inline RubyTypedReceivers buildRubyTypedReceivers( const IngestResult& ing, const RubySelfReach& reach, const RubyBaseScope& bases,
-                                                   const HashMap<std::string, std::vector<std::string>>& up, const Narrower& narrower )
+// RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them (each over its own Narrower).
+inline void buildRubyTypedReceivers( const IngestResult& ing, const RubySelfReach& reach, const RubyBaseScope& bases,
+                                     const HashMap<std::string, std::vector<std::string>>& up, const Narrower& narrower,
+                                     RubyTypedReceivers::Tables& tables )
 {
-    RubyTypedReceivers out{ .reach = reach, .up = up, .narrower = narrower };
+    RubyTypedReceivers out{ .reach = reach, .up = up, .narrower = narrower, .tbl = tables };
     rubyOpenedPaths( ing, bases, out.openedPaths );
     rubyDefinedBuilders( ing, out.builderDefined );
     for( const Binding& b : ing.bindings )
@@ -6815,16 +6881,18 @@ inline RubyTypedReceivers buildRubyTypedReceivers( const IngestResult& ing, cons
             it->second.clear();
         }
     }
-    return out;
+    // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
 // Ruby's lookup on a class object over one graph (RubyClassObjects): beside the classes it reads the SCREAMING constants the
 // tree assigns (a call on one is on a value, left to the name ladder), every class or module defining a method_missing (a
 // nested ClassMethods by the concern that holds it, as the overlay keys it), the defs a class object answers from
 // (rubyClassObjectDefs), the classes below a forwarding base, and the ancestry by fully-qualified constant.
-inline RubyClassObjects buildRubyClassObjects( const IngestResult& ing, const RubyTypedReceivers& typed, const RubyBaseScope& bases )
+// RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
+inline void buildRubyClassObjects( const IngestResult& ing, const RubyTypedReceivers& typed, const RubyBaseScope& bases,
+                                   RubyClassObjects::Tables& tables )
 {
-    RubyClassObjects out{ .typed = typed, .ing = ing, .bases = bases };
+    RubyClassObjects out{ .typed = typed, .ing = ing, .bases = bases, .tbl = tables };
     for( const Symbol& s : ing.symbols )
     {
         const auto q = s.lang == Lang::Ruby && s.name == "method_missing" ? typed.reach.qualifiedOwner.find( s.id ) : typed.reach.qualifiedOwner.end();
@@ -6843,7 +6911,7 @@ inline RubyClassObjects buildRubyClassObjects( const IngestResult& ing, const Ru
     rubyFqnNames( out.fqnSides, out.fqnUp );
     out.initializeCall.lang       = Lang::Ruby;
     out.initializeCall.calleeName = kRubyInitialize;
-    return out;
+    // RESOLVE-WORKERS: the tables are the answer; the shell is the caller's.
 }
 
 // The gate's evidence, built once per graph. Deterministic: class ids follow symbol-id order, and each file's list is
@@ -6974,11 +7042,12 @@ inline std::vector<RubyMainMixinRow> rubyMainObjectMixins( const IngestResult& i
     return rows;
 }
 
-inline BuiltinMethodGate buildBuiltinMethodGate( const IngestResult& ing, const ExternalVeto& veto, const ExternalVetoTables& vetoTables,
-                                                 const rw::FileAdjacency& directIncludes, const JsImportTables& jsImports )
+// RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
+inline void buildBuiltinMethodGate( const IngestResult& ing, const ExternalVeto& veto, const ExternalVetoTables& vetoTables,
+                                    const rw::FileAdjacency& directIncludes, const JsImportTables& jsImports, BuiltinMethodGate::Tables& tables )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2j: builtin-method name gate" );
-    BuiltinMethodGate gate{ ing, veto, vetoTables, directIncludes, jsImports, {}, {}, {}, {}, {}, {}, {}, {}, {}, false };
+    BuiltinMethodGate gate{ ing, veto, vetoTables, directIncludes, jsImports, tables };
     std::vector<char> fileGated( ing.files.size(), 0 );
     for( const Symbol& s : ing.symbols )
     {
@@ -6990,7 +7059,7 @@ inline BuiltinMethodGate buildBuiltinMethodGate( const IngestResult& ing, const 
     }
     if( !gate.active )
     {
-        return gate;
+        return;
     }
     for( const Symbol& s : ing.symbols )
     {
@@ -7003,7 +7072,6 @@ inline BuiltinMethodGate buildBuiltinMethodGate( const IngestResult& ing, const 
     gate.containersByFile = symbolsByFileInIdOrder( ing, [ & ]( const Symbol& s )
         { return fileGated[ s.fileId ] != 0 && ( BuiltinMethodGate::isClassLike( s ) || s.kind == SymKind::Function || s.kind == SymKind::Method ); } );
     collectFileClassEvidence( ing, fileGated, jsImports, gate );
-    return gate;
 }
 
 // Counts one call reference's disposition when its resolve-loop iteration ENDS — on every exit, each `continue`
@@ -7091,18 +7159,35 @@ struct FalseEdgeRules
     const ExternalVeto&                         veto;         // hasLocal / importVerdict (Python, C): the Phase-5 evidence, reused
     const ExternalVetoTables&                   vetoTables;   // importBindFile: the file a Python `from m import x` names
     const rw::FileAdjacency& directIncludes;   // caller file → the files it imports directly (a star import)
-    HashMap<std::string, Alias>                 alias;        // "<fileId>#name" → ModuleAlias (JS/TS and Go)
-    HashMap<std::string, char>                  bound;        // "<fileId>#name" → any import/alias binding of that name (JS/TS)
-    HashMap<std::string, std::vector<VarSpan>>  shadows;      // "<fileId>#name" → JsShadow spans
-    std::vector<char>                           goDotImport;  // fileId → the file has `import . "…"`
-    std::vector<std::string>                    goModules;    // every in-tree go.mod's module path
-    std::vector<char>                           goUnderModule;   // fileId → a go.mod sits at or above the file, inside the root
-    GoPackagePaths                              goPackages;      // fileId → its package's import paths (receiverevidence.h)
-    HashMap<std::string, char>                  jsVocabulary;    // jsModuleVocabulary, built only when a JS alias exists
-    HashMap<std::string, char>                  rustOutsideUse;  // "<fileId>#name": a Rust `use` of a path outside the crate names it
-    std::vector<std::vector<NodeId>>            functionsByFile; // fileId → its functions/methods sorted by sigStartByte (enclosingFunction)
+    // RESOLVE-WORKERS (FreeDeclReach::Tables' shape): every table and `active` are decided once and shared; `key` is the
+    // per-call lookup buffer, so every resolve worker owns one.
+    struct Tables
+    {
+        HashMap<std::string, Alias>                 alias;        // "<fileId>#name" → ModuleAlias (JS/TS and Go)
+        HashMap<std::string, char>                  bound;        // "<fileId>#name" → any import/alias binding of that name (JS/TS)
+        HashMap<std::string, std::vector<VarSpan>>  shadows;      // "<fileId>#name" → JsShadow spans
+        std::vector<char>                           goDotImport;  // fileId → the file has `import . "…"`
+        std::vector<std::string>                    goModules;    // every in-tree go.mod's module path
+        std::vector<char>                           goUnderModule;   // fileId → a go.mod sits at or above the file, inside the root
+        GoPackagePaths                              goPackages;      // fileId → its package's import paths (receiverevidence.h)
+        HashMap<std::string, char>                  jsVocabulary;    // jsModuleVocabulary, built only when a JS alias exists
+        HashMap<std::string, char>                  rustOutsideUse;  // "<fileId>#name": a Rust `use` of a path outside the crate names it
+        std::vector<std::vector<NodeId>>            functionsByFile; // fileId → its functions/methods sorted by sigStartByte (enclosingFunction)
+        bool                                        active = false;
+    };
+    Tables&                                     tbl;
+    HashMap<std::string, Alias>&                alias           = tbl.alias;
+    HashMap<std::string, char>&                 bound           = tbl.bound;
+    HashMap<std::string, std::vector<VarSpan>>& shadows         = tbl.shadows;
+    std::vector<char>&                          goDotImport     = tbl.goDotImport;
+    std::vector<std::string>&                   goModules       = tbl.goModules;
+    std::vector<char>&                          goUnderModule   = tbl.goUnderModule;
+    GoPackagePaths&                             goPackages      = tbl.goPackages;
+    HashMap<std::string, char>&                 jsVocabulary    = tbl.jsVocabulary;
+    HashMap<std::string, char>&                 rustOutsideUse  = tbl.rustOutsideUse;
+    std::vector<std::vector<NodeId>>&           functionsByFile = tbl.functionsByFile;
+    bool&                                       active          = tbl.active;
     mutable std::string                         key;
-    bool                                        active = false;
 
     bool lookup( std::uint32_t fileId, std::string_view name, const HashMap<std::string, char>& set ) const
     {
@@ -8953,11 +9038,12 @@ inline void collectRustOutsideUses( const IngestResult& ing, FalseEdgeRules& rul
     rustOutsideUses( ing, /*crateDirAware=*/false, rules.rustOutsideUse );
 }
 
-inline FalseEdgeRules buildFalseEdgeRules( const IngestResult& ing, const HashMap<std::string, char>& classNames, const ExternalVeto& veto,
-                                           const ExternalVetoTables& vetoTables, const rw::FileAdjacency& directIncludes )
+// RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
+inline void buildFalseEdgeRules( const IngestResult& ing, const HashMap<std::string, char>& classNames, const ExternalVeto& veto,
+                                 const ExternalVetoTables& vetoTables, const rw::FileAdjacency& directIncludes, FalseEdgeRules::Tables& tables )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2h: FE-A false-edge rules" );
-    FalseEdgeRules rules{ ing, classNames, veto, vetoTables, directIncludes };
+    FalseEdgeRules rules{ ing, classNames, veto, vetoTables, directIncludes, tables };
     rules.goDotImport.assign( ing.files.size(), 0 );
     if( collectFalseEdgeBindings( ing, rules ) )
     {
@@ -8982,7 +9068,6 @@ inline FalseEdgeRules buildFalseEdgeRules( const IngestResult& ing, const HashMa
         collectGoModules( ing, rules );
     }
     rules.active = true;
-    return rules;
 }
 
 // Lane h1-annot: "<fileId>#name" → how the file's imports bind `name`, for a Python / TS annotation that qualifies a type with
@@ -10311,7 +10396,7 @@ isBuiltinLiteralCall( const rw::IngestResult& ing, const rw::Reference& r,
 }
 
 // REACH-SPLIT: one row per function-local def with a recorded span (a def without one is never out of reach), per byName entry
-inline ReachOutside buildReachOutside( const FnLocalReachIndex& index, std::size_t symbolCount );   // below
+inline std::size_t buildReachOutsideTables( const FnLocalReachIndex& index, std::size_t symbolCount, ReachOutside::Tables& out );   // below
 
 inline FnLocalReachIndex buildFnLocalReachIndex( const IngestResult& ing, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName )
 {
@@ -10334,10 +10419,12 @@ inline FnLocalReachIndex buildFnLocalReachIndex( const IngestResult& ing, const 
 
 // REACH-OUTSIDE-MEMO's per-name lists from REACH-SPLIT's rows (see ReachOutside). A row depends on its symbol alone, so a
 // symbol with a row in any name's range is a local in every list that holds it.
-inline ReachOutside buildReachOutside( const FnLocalReachIndex& index, std::size_t symbolCount )
+// RESOLVE-WORKERS: fills the SHARED tables and returns the stamp-set size each worker's own `marks` needs, so one pass
+// over the rows serves every per-worker shell.
+inline std::size_t buildReachOutsideTables( const FnLocalReachIndex& index, std::size_t symbolCount, ReachOutside::Tables& out )
 {
-    ReachOutside out( index.rows.empty() ? 0 : symbolCount );
-    std::vector<std::uint8_t> hasRow( index.rows.empty() ? 0 : symbolCount, 0 );
+    const std::size_t         markCount = index.rows.empty() ? 0 : symbolCount;
+    std::vector<std::uint8_t> hasRow( markCount, 0 );
     for( const FnLocalReach& row : index.rows )
     {
         hasRow[ row.id ] = 1;
@@ -10362,7 +10449,7 @@ inline ReachOutside buildReachOutside( const FnLocalReachIndex& index, std::size
         out.names.push_back( std::move( name ) );
     }
     ENSURES( out.byPlace.size() == index.rows.size() && out.holdsEnd.size() == index.rows.size(), "every local row is placed once" );
-    return out;
+    return markCount;
 }
 
 // NAME-WALKS over the C++ type-alias records (lane M1 2026-11-18). typeAliasTargets is keyed by alias NAME, so one name
@@ -11127,7 +11214,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // B2.2 minimum arity: read every declaration's minimum BEFORE the collapse below folds declarations away.
     const std::vector<std::uint16_t> paramsMinOf = paramsMinAcrossDeclarations( ing, byName );
 
-    FreeDeclReach     freeDeclReach;              // CPP-FREE-VS-MEMBER: the prototypes the collapse below evicts, for the bare-call declaration rule
+    FreeDeclReach::Tables freeDeclTables;         // CPP-FREE-VS-MEMBER: the prototypes the collapse below evicts, for the bare-call declaration rule
+    FreeDeclReach     freeDeclReach{ .tbl = freeDeclTables };   // the build-time shell; each resolve worker binds the same table
     std::vector<bool> rule3AltBody( N, false );   // EXTQUAL-FIX1: a C-family function body beside its own prototype in one file (markPreprocessorAlternatives)
     bool              rule3AltAny = false;
     // decl/def collapse (adversarial-review #1) — collapseDeclarationsOfName carries the rule, its per-root and per-family
@@ -11337,8 +11425,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // The builtin-method name gate (BuiltinMethodGate above): decides, in Rule 3's place, the calls whose name is a
     // method of the caller language's builtin map/list/set/string type. Inert (active=false) on a corpus with no
     // symbol in a gated language.
-    BuiltinMethodGate builtinGate = buildBuiltinMethodGate( ing, externalVeto, extVeto, includeAdj, jsImports );
-    FalseEdgeRules    falseEdges  = buildFalseEdgeRules( ing, classNames, externalVeto, extVeto, includeAdj );   // FE-A (test/falseedgecheck.sh)
+    BuiltinMethodGate::Tables builtinGateTables;
+    buildBuiltinMethodGate( ing, externalVeto, extVeto, includeAdj, jsImports, builtinGateTables );
+    const BuiltinMethodGate builtinGate{ ing, externalVeto, extVeto, includeAdj, jsImports, builtinGateTables };
+    FalseEdgeRules::Tables falseEdgeTables;   // FE-A (test/falseedgecheck.sh)
+    buildFalseEdgeRules( ing, classNames, externalVeto, extVeto, includeAdj, falseEdgeTables );
+    const FalseEdgeRules falseEdges{ ing, classNames, externalVeto, extVeto, includeAdj, falseEdgeTables };
 
     HashMap<std::uint64_t, EdgeAcc> acc;
     acc.reserve( std::min<std::size_t>( N, ing.references.size() ) );   // past the 4-bucket / 0.8-load rehash cascade. G1a: one edge per SYMBOL,
@@ -11406,9 +11498,15 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     }
     const RubyCha                  rubyCha   = buildRubyCha( ing, rubyBases, chaUp, chaDown );
     const ChaUpNames&              rubyUp    = rubyCha.merged ? rubyCha.up : chaUp;     // a Ruby call to self reads mixins too
-    const RubySelfReach            rubyReach = buildRubySelfReach( ing, rubyUp, rubyCha.merged ? rubyCha.down : chaDown, rubyBases );
-    const RubyTypedReceivers       rubyTypes = buildRubyTypedReceivers( ing, rubyReach, rubyBases, rubyUp, narrower );   // a receiver the code builds
-    const RubyClassObjects         rubyClasses = buildRubyClassObjects( ing, rubyTypes, rubyBases );                    // a receiver that is a class
+    RubySelfReach::Tables          rubyReachTables;
+    buildRubySelfReach( ing, rubyUp, rubyCha.merged ? rubyCha.down : chaDown, rubyBases, rubyReachTables );
+    const RubySelfReach            rubyReach{ .chaUp = rubyUp, .chaDown = rubyCha.merged ? rubyCha.down : chaDown, .tbl = rubyReachTables };
+    RubyTypedReceivers::Tables     rubyTypesTables;   // a receiver the code builds
+    buildRubyTypedReceivers( ing, rubyReach, rubyBases, rubyUp, narrower, rubyTypesTables );
+    const RubyTypedReceivers       rubyTypes{ .reach = rubyReach, .up = rubyUp, .narrower = narrower, .tbl = rubyTypesTables };
+    RubyClassObjects::Tables       rubyClassTables;   // a receiver that is a class
+    buildRubyClassObjects( ing, rubyTypes, rubyBases, rubyClassTables );
+    const RubyClassObjects         rubyClasses{ .typed = rubyTypes, .ing = ing, .bases = rubyBases, .tbl = rubyClassTables };
     const RubyTopSelf              rubyTop   = buildRubyTopSelf( ing, rubyReach );   // a task file's or a template's self outside any class
     const std::vector<std::string> specializationsWithBases = sortedSpecializationNames( chaUp );   // resolve.h: what a C++ specialization inherits
     ClassIdentity      classIds = buildClassIdentity( ing, chaUp );   // Rule 2's class identity: nesting, owners, real inheritance (resolve.h)
@@ -11427,7 +11525,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             jsImportModules.try_emplace( key, target.moduleFile );
         }
     }
-    ReceiverEvidence         recvEv( ing, chaUp, classNames );
+    ReceiverEvidence::Tables recvTables;                  // RESOLVE-WORKERS: built once, shared by every worker's shell
+    ReceiverEvidence         recvEv( ing, chaUp, classNames, recvTables );
     HashMap<std::string, char> qualifierVerdicts = buildQualifierVerdicts( ing, extVeto, falseEdges );   // h1-annot
     {
         PROFILE_SCOPE_DESCRIBE( "buildGraph/2i: receiver-evidence tables" );
@@ -11570,7 +11669,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         }
     }
     const FnLocalReachIndex fnLocalReach = buildFnLocalReachIndex( ing, byName );   // the function-local name set (REACH-SPLIT)
-    const ReachOutside      reachOutside = buildReachOutside( fnLocalReach, N );        // + each name's list without its locals (REACH-OUTSIDE-MEMO)
+    ReachOutside::Tables    reachOutsideTables;                                         // + each name's list without its locals (REACH-OUTSIDE-MEMO)
+    const std::size_t       reachMarkCount = buildReachOutsideTables( fnLocalReach, N, reachOutsideTables );
+    const ReachOutside      reachOutside( reachOutsideTables, reachMarkCount );
     ENSURES( symLang.size() == N && symKind.size() == N && symFileId.size() == N, "the dense views cover every symbol id the loop can hold" );
 
 
@@ -11850,7 +11951,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         releaseStorage( extVeto );
         releaseStorage( fnBinds );
         releaseStorage( jsImports );
-        releaseStorage( recvEv );
+        releaseStorage( recvTables );
         releaseStorage( classIds );
         releaseStorage( scopedRecvDecls );
         releaseStorage( canonByName );
@@ -11866,8 +11967,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         releaseStorage( rule3Closure );
         releaseStorage( cppQualScopes );
         releaseStorage( qualifierVerdicts );
-        releaseStorage( falseEdges );
-        releaseStorage( builtinGate );
+        releaseStorage( falseEdgeTables );
+        releaseStorage( builtinGateTables );
         releaseStorage( worker.langCandMemo );
         releaseStorage( worker.declinedListsByHash );
         releaseStorage( worker.rule3Memo );
