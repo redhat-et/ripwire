@@ -67,13 +67,13 @@ rw(){ ( cd "$FX" && "$BIN" "$FX" --no-cache "--for=$1" "${@:2}" 2>/dev/null ); }
 n=0
 while IFS=$'\t' read -r _ q _; do
     n=$(( n + 1 ))
-    rw "$q" >"$WORK/on.$n.xml"
-    rw "$q" >"$WORK/on2.$n.xml"
-    rw "$q" --qsubject=report >"$WORK/rep.$n.xml"
-    RIPWIRE_QSUBJECT=report rw "$q" >"$WORK/repenv.$n.xml"
-    RIPWIRE_QSUBJECT=report rw "$q" --qsubject=on >"$WORK/flagon.$n.xml"
-    rw "$q" --qsubject=off >"$WORK/off.$n.xml"
-    if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml"; fi
+    rw "$q" >"$WORK/on.$n.xml" || echo "$n on rc=$?" >>"$WORK/rc.bad"
+    rw "$q" >"$WORK/on2.$n.xml" || echo "$n on2 rc=$?" >>"$WORK/rc.bad"
+    rw "$q" --qsubject=report >"$WORK/rep.$n.xml" || echo "$n report rc=$?" >>"$WORK/rc.bad"
+    RIPWIRE_QSUBJECT=report rw "$q" >"$WORK/repenv.$n.xml" || echo "$n repenv rc=$?" >>"$WORK/rc.bad"
+    RIPWIRE_QSUBJECT=report rw "$q" --qsubject=on >"$WORK/flagon.$n.xml" || echo "$n flagon rc=$?" >>"$WORK/rc.bad"
+    rw "$q" --qsubject=off >"$WORK/off.$n.xml" || echo "$n off rc=$?" >>"$WORK/rc.bad"
+    if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml" || echo "$n base rc=$?" >>"$WORK/rc.bad"; fi
 done <"$WORK/cases.tsv"
 python3 - "$WORK" "${BASE_BIN:-}" <<'PY'
 import sys, re, os
@@ -88,6 +88,8 @@ def attr(tag, name):
 def unesc(s): return (s or "").replace("&quot;", '"').replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 LEGEND = {"where-defined": "route kind=where-defined:", "find-literal": "route kind=find-literal:"}
 fails = []
+# every --for run exits 0: a refusal would leave an empty answer that an N arm (routes as before) could not tell apart
+if os.path.exists(os.path.join(work, "rc.bad")): fails += ["exit status: " + l for l in open(os.path.join(work, "rc.bad")).read().split("\n") if l]
 seen = dict(W=0, L=0, X=0, R=0, E=0, N=0, Odiff=0, B=0, F=0, G=0, D=0)
 cases = [l.rstrip("\n").split("\t") for l in open(os.path.join(work, "cases.tsv"))]
 for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
