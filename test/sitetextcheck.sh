@@ -91,9 +91,9 @@ run RW_SITE_TEXT=1 > "$TMP/on.xml" 2> "$TMP/on.err"
 run RW_SITE_TEXT=1 > "$TMP/on2.xml" 2> "$TMP/on2.err"
 run > "$TMP/off.xml" 2> "$TMP/off.err"
 run RW_SITE_TEXT=0 > "$TMP/off0.xml" 2> "$TMP/off0.err"
-( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt3 --legend=compact < /dev/null ) > "$TMP/cap.xml" 2>/dev/null || no "the tgt3 ON run failed"
-( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt --legend=compact < /dev/null ) > "$TMP/five.xml" 2>/dev/null || no "the tgt ON run failed"
-( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt2 --legend=compact < /dev/null ) > "$TMP/two.xml" 2>/dev/null || no "the tgt2 ON run failed"
+( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt3 --legend=compact < /dev/null ) > "$TMP/cap.xml" 2>/dev/null || no "the tgt3 ON run failed"   # status: the subshell exit is the `|| no` test
+( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt --legend=compact < /dev/null ) > "$TMP/five.xml" 2>/dev/null || no "the tgt ON run failed"   # status: the subshell exit is the `|| no` test
+( cd "$F" && RW_SITE_TEXT=1 "$BIN" . --no-cache --callers=tgt2 --legend=compact < /dev/null ) > "$TMP/two.xml" 2>/dev/null || no "the tgt2 ON run failed"   # status: the subshell exit is the `|| no` test
 echo "effective switch: ON arm RW_SITE_TEXT=1, OFF arms unset and RW_SITE_TEXT=0"
 for e in on on2 off off0; do grep -q RUNFAIL "$TMP/$e.err" && no "a $e run failed: $(grep RUNFAIL "$TMP/$e.err" | head -3)"; done
 
