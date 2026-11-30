@@ -461,3 +461,14 @@ Moving a bar needs a measurement on this tool's own rows, graded the §9.2 way, 
 What follows for readers of a quality-delta row: treat it as "this change grew a function past a bar", read the numbers,
 and decide. What follows for a new kind: a measure that claims to *detect* a smell needs its own labelled validation
 before it ships, and until it has one it is a delta heuristic and says so.
+
+### 9.4 Addendum, 2026-11-30 — a whole-tree ratchet beside the per-change delta
+
+`--quality-delta` judges one diff, so a tree can drift worse through changes that each stay under its bars. From 2026-11-04 to
+2026-11-30 the functions with ten or more parameters went from 31 to 45 and `src/`'s duplicated lines from 3103 to 3283 with
+every per-PR gate green. `test/qdcensuscheck.sh` (a full-suite gate) counts six figures over `src/` and holds each at or
+under a ceiling in `test/qdcensus/ratchet.tsv`: functions over 1000 lines, tangle score of 6 or more, cognitive complexity of
+90 or more and of 60 or more, ten or more parameters, and `dup_loc`. A count may fall, and the commit that lowers it lowers
+its ceiling; it rises only through an owner-approved row in that file, and a change of how a figure is counted is re-pinned
+with a logged row. The gate also prints a top-10 worklist (lines x tangle score x recent commits to the file) for whoever
+picks the next refactor. These are counts for steering, not smell verdicts (§9.3).
