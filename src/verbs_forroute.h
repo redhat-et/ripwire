@@ -368,7 +368,7 @@ std::optional<std::string> forEarlyStopPage( const MainDispatch& d, const std::s
 }
 
 // THE ROUTE'S DECISION for this run's question: card S2 (--qsubject=on, the default) reads QSUBJECT's subject (questionsubject.h
-// routeSubjectOf, forroute.h decide with a QuestionSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
+// routeSubjectOf, forroute.h decideWithSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
 // the decision routed on the subject (the routed answer's subject clause says the route read it).
 inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool* subjectRead = nullptr )
 {
@@ -377,7 +377,7 @@ inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool
         return rw::forroute::decide( d.cfg.forTask );
     }
     const rw::forroute::QuestionSubject s  = rw::qsubject::routeSubjectOf( d.ing, d.cfg.forTask );
-    rw::forroute::RouteDecision         rd = rw::forroute::decide( d.cfg.forTask, s );
+    rw::forroute::RouteDecision         rd = rw::forroute::decideWithSubject( d.cfg.forTask, s );
     if( subjectRead != nullptr )
     {
         *subjectRead = !rd.sym.empty() && ( rd.sym == s.symbol || rd.sym == s.literal );
@@ -736,7 +736,7 @@ inline std::optional<RouteRender> carryRoutedPage( const MainDispatch& d, Routed
 // QSUBJECT (questionsubject.h, card S1): the question's subject, read for <route/> (empty off, past page 1, or when nothing bound).
 // The carried page keeps its own (it is the --no-verb-route answer byte for byte: forverbroutecheck (4)), so a routed answer that
 // carries one states the subject on both. `subjectRead` (card S2): the route was chosen on it, and the clause says so.
-inline rw::qsubject::SubjectReport routeSubjectFor( const MainDispatch& d, bool subjectRead )
+inline rw::qsubject::SubjectReport routeSubjectFor( const MainDispatch& d, bool subjectRead = false )
 {
     const bool on = d.cfg.forPage == 1 && rw::qsubject::questionSubjectOn( d.cfg.qsubjectSpec );
     return on ? rw::qsubject::subjectReportFor( d.ing, d.cfg.forTask, true, subjectRead ) : rw::qsubject::SubjectReport{};

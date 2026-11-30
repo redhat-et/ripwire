@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# subjectroutecheck.sh — S2 SUBJECT-ROUTE (card S2, TERMINAL-P1 stage 0 §1.6; src/forroute.h decide( q, QuestionSubject ),
+# subjectroutecheck.sh — S2 SUBJECT-ROUTE (card S2, TERMINAL-P1 stage 0 §1.6; src/forroute.h decideWithSubject,
 # src/questionsubject.h routeSubjectOf, src/verbs_forroute.h routeDecisionFor): a bare --for question is routed on the subject
 # QSUBJECT reads from its words, not on rule E's last backticked name. DEFAULT ON (--qsubject=on); the kill switch and the OFF arm
 # of this gate is --qsubject=report (RIPWIRE_QSUBJECT=report): the subject is still reported, the route reads rule E as before S2.
