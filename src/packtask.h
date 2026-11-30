@@ -37,6 +37,7 @@
 #include "covgroups.h"     // COVERAGE-GROUPS: the four requirement groups, their tri-state verdict and the <reads> mining
 
 #include <algorithm>
+#include <ranges>        // std::views::transform — packTaskReadRows
 #include <cstdio>
 #include <cstdlib>
 #include <limits>       // std::numeric_limits — the mask-width static_assert: an index shifted into a mask must fit it
@@ -2358,30 +2359,55 @@ struct PackPartnersBlock
     PackTaskSection          section;   // "" unless data.mined
 };
 
-// The first lap: up to the cap, out of `remaining`, charged by monotoneRoll (its candidate set never depends on budgetTokens and
-// `remaining` is non-decreasing in it, so the kept count is monotone). Returns what is left.
+// ── THE CAPPED-BLOCK PAIR, shared by <partners> and <reads> ──────────────────────────────────────────────────
+// Both blocks have the same budget shape and only their RENDERER differs: a percentage cap out of what the
+// quota'd sections left, charged by monotoneRoll (their candidate sets never depend on budgetTokens, so the kept
+// count is monotone), then one top-up lap. Written once because the second copy measured 106 B and 114 B of clone
+// against the first — the same duplication kind --quality-delta reports on anyone else's second copy.
+template<class RenderFn>
+inline std::size_t grantCappedBlock( std::size_t& budget, PackTaskSection& section, std::size_t rowCount,
+                                     std::size_t capPct, std::size_t remaining, std::size_t quotaBase, RenderFn&& render )
+{
+    budget                  = std::min( remaining, quotaBase * capPct / 100 );
+    section                 = render( budget );
+    const MonotoneRoll roll = monotoneRoll( section.kept < rowCount, budget, section.xml.size() );
+    return remaining > roll.charge ? remaining - roll.charge : 0;
+}
+
+// The reflow lap's rule, reflowListSection's: top up a block the first lap cut, once, and pass on what is left.
+template<class RenderFn>
+inline std::size_t reflowCappedBlock( std::size_t& budget, PackTaskSection& section, std::size_t rowCount,
+                                      std::size_t reflow, RenderFn&& render )
+{
+    if( reflow == 0 || rowCount == 0 || section.kept >= rowCount )
+    {
+        return reflow;
+    }
+    budget += reflow;
+    section = render( budget );
+    return section.kept < rowCount || budget <= section.xml.size() ? 0 : budget - section.xml.size();
+}
+
+// The first lap: up to the cap, out of `remaining`. Returns what is left.
 inline std::size_t grantPackPartners( PackPartnersBlock& b, std::size_t remaining, std::size_t quotaBase )
 {
     if( !b.data.mined )
     {
         return remaining;
     }
-    b.budget                = std::min( remaining, quotaBase * kPackTaskPartnersCapPct / 100 );
-    b.section               = packTaskPartnersSection( b.data, b.rows, b.budget );
-    const MonotoneRoll roll = monotoneRoll( b.section.kept < b.rows.size(), b.budget, b.section.xml.size() );
-    return remaining > roll.charge ? remaining - roll.charge : 0;
+    return grantCappedBlock( b.budget, b.section, b.rows.size(), kPackTaskPartnersCapPct, remaining, quotaBase,
+                             [ & ]( std::size_t budget ) { return packTaskPartnersSection( b.data, b.rows, budget ); } );
 }
 
-// The reflow lap's turn: reflowListSection's rule over this block's own cut. Returns what it passes on.
+// The reflow lap's turn, over this block's own cut. Returns what it passes on.
 inline std::size_t reflowPackPartners( PackPartnersBlock& b, std::size_t reflow )
 {
-    if( reflow == 0 || !b.data.mined || b.section.kept >= b.rows.size() )
+    if( !b.data.mined )
     {
         return reflow;
     }
-    b.budget += reflow;
-    b.section = packTaskPartnersSection( b.data, b.rows, b.budget );
-    return b.section.kept < b.rows.size() || b.budget <= b.section.xml.size() ? 0 : b.budget - b.section.xml.size();
+    return reflowCappedBlock( b.budget, b.section, b.rows.size(), reflow,
+                              [ & ]( std::size_t budget ) { return packTaskPartnersSection( b.data, b.rows, budget ); } );
 }
 
 // The ledger clause (the other sections' "kept K of T" wording) and, when there is no block, the root's partners_none=.
@@ -2435,42 +2461,37 @@ struct PackReadsBlock
     PackTaskSection          section;   // "" unless a row was seated
 };
 
+// The rows, one per mined cell. A ranges transform rather than a reserve-and-push_back loop: the loop form was a
+// 67-71 B clone of two other reserve-and-push transforms in this tree (quality.h shrinkInterned among them).
 inline std::vector<std::string> packTaskReadRows( const IngestResult& ing, const rw::ReadCellScan& scan,
                                                   std::string_view rootArg, std::vector<char>& esc )
 {
-    std::vector<std::string> rows;
-    rows.reserve( scan.cells.size() );
-    for( const rw::ReadCell& c : scan.cells )
-    {
-        rows.push_back( rw::readCellRowXml( ing, c, rootArg, esc ) );
-    }
-    return rows;
+    const auto toRow = [ & ]( const rw::ReadCell& c ) { return rw::readCellRowXml( ing, c, rootArg, esc ); };
+    const auto view  = scan.cells | std::views::transform( toRow );
+    return std::vector<std::string>( view.begin(), view.end() );
 }
 
-// The first lap: the cap, raised to the group floor, out of `remaining`. Charged by monotoneRoll like every other
-// section — the candidate set never depends on budgetTokens, so the kept count is monotone. Returns what is left.
+// This block's renderer, named once so the grant and the reflow lap cannot render it two different ways.
+inline PackTaskSection packReadsSection( const PackReadsBlock& b, std::size_t budget )
+{
+    return packTaskListSection( "reads", " of_top=\"1\"", b.rows, budget, kPackTaskWrapReserveWide );
+}
+
+// The two laps, both through the shared capped-block pair above.
 inline std::size_t grantPackReads( PackReadsBlock& b, std::size_t remaining, std::size_t quotaBase )
 {
     if( b.rows.empty() )
     {
         return remaining;
     }
-    b.budget                = std::min( remaining, quotaBase * kPackTaskReadsCapPct / 100 );
-    b.section               = packTaskListSection( "reads", " of_top=\"1\"", b.rows, b.budget, kPackTaskWrapReserveWide );
-    const MonotoneRoll roll = monotoneRoll( b.section.kept < b.rows.size(), b.budget, b.section.xml.size() );
-    return remaining > roll.charge ? remaining - roll.charge : 0;
+    return grantCappedBlock( b.budget, b.section, b.rows.size(), kPackTaskReadsCapPct, remaining, quotaBase,
+                             [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
 }
 
-// The reflow lap's turn: reflowListSection's rule over this block's own cut. Returns what it passes on.
 inline std::size_t reflowPackReads( PackReadsBlock& b, std::size_t reflow )
 {
-    if( reflow == 0 || b.rows.empty() || b.section.kept >= b.rows.size() )
-    {
-        return reflow;
-    }
-    b.budget += reflow;
-    b.section = packTaskListSection( "reads", " of_top=\"1\"", b.rows, b.budget, kPackTaskWrapReserveWide );
-    return b.section.kept < b.rows.size() || b.budget <= b.section.xml.size() ? 0 : b.budget - b.section.xml.size();
+    return reflowCappedBlock( b.budget, b.section, b.rows.size(), reflow,
+                              [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
 }
 
 // The group's state, read off what the section actually did — never off a grep of the rendered bytes (E1's
@@ -2508,6 +2529,20 @@ inline void notePackReads( const PackReadsBlock& b, std::string& report )
     report += ( kept < total ? "kept " : "" ) + std::to_string( kept ) + " of " + std::to_string( total );
 }
 
+// COVERAGE-GROUPS: everything the four group states are read from — each one off the SECTION that decided it,
+// never off a grep of the rendered bytes (E1's report-not-grep rule). A struct and a free function rather than a
+// block inside the assembler: packTaskBundleText is already the largest function in this file and --quality-delta
+// gates its complexity, so a verdict that reads eight settled values belongs outside it.
+struct PackCoverageFacts
+{
+    NodeId                     keyId;
+    std::size_t                bodiesKept;
+    const std::vector<NodeId>& shownIds;      // the ranking rows this bundle printed
+    std::size_t                callersTotal, callersKept;
+    std::size_t                testsTotal,   testsKept;
+    const PackReadsBlock&      reads;
+};
+
 // A list section's group state, for the two groups packTaskListSection serves (callers) and the tests bisection.
 // Neither can be Unindexed: a call edge and a test-reach walk exist for every indexed language (their own floors
 // — name-based edges, dynamic dispatch — are what counts_floor= and the resolver gauges already disclose).
@@ -2518,6 +2553,28 @@ inline rw::CovState packListGroupState( std::size_t total, std::size_t kept ) no
         return rw::CovState::NoneFound;
     }
     return kept > 0 ? rw::CovState::Present : rw::CovState::BudgetCut;
+}
+
+// `site`: the subject is represented when the bundle SHOWS it — its served body, or its signature row in the
+// ranking. A next= pointer row is a way to ASK for it, not a row carrying it, so it does not count here.
+inline rw::CovState packSiteGroupState( const PackCoverageFacts& f ) noexcept
+{
+    if( f.keyId == kNoNode )
+    {
+        return rw::CovState::NoneFound;   // nothing ranked had a body to be the subject
+    }
+    const bool shown = f.bodiesKept > 0 || std::find( f.shownIds.begin(), f.shownIds.end(), f.keyId ) != f.shownIds.end();
+    return shown ? rw::CovState::Present : rw::CovState::BudgetCut;
+}
+
+inline rw::CoverageVerdict packCoverageVerdict( const PackCoverageFacts& f )
+{
+    std::array<rw::CovGroupState, rw::kCovGroupCount> st;
+    st[ static_cast<std::size_t>( rw::CovGroup::Site ) ]    = { packSiteGroupState( f ) };
+    st[ static_cast<std::size_t>( rw::CovGroup::Callers ) ] = { packListGroupState( f.callersTotal, f.callersKept ) };
+    st[ static_cast<std::size_t>( rw::CovGroup::Tests ) ]   = { packListGroupState( f.testsTotal, f.testsKept ) };
+    st[ static_cast<std::size_t>( rw::CovGroup::Reads ) ]   = { packReadsState( f.reads ) };
+    return rw::coverageVerdict( st );
 }
 
 // THE bundle assembler: builds the budget-shared bundle (ranking > key body > callers > notes > tests > file tail) for
@@ -3051,18 +3108,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     //    finding M1 made for dropped_positive= one attribute over (METHODOLOGY §9 #4: honesty lives in
     //    attributes, precisely so a legend posture cannot decide whether a caller is told). Each group's state is
     //    read from the section that decided it, never from a grep of the rendered bytes.
-    std::array<rw::CovGroupState, rw::kCovGroupCount> covStates;
-    // `site`: the subject is represented when the bundle SHOWS it — its served body, or its signature row in the
-    // ranking. A next= pointer row is a way to ask for it, not a row carrying it, so it does not count here.
-    const bool siteShown = ( keyId != kNoNode )
-                        && ( bodiesKept > 0 || std::find( head.shownIds.begin(), head.shownIds.end(), keyId ) != head.shownIds.end() );
-    covStates[ static_cast<std::size_t>( rw::CovGroup::Site ) ]    = { keyId == kNoNode ? rw::CovState::NoneFound
-                                                                     : siteShown      ? rw::CovState::Present
-                                                                                      : rw::CovState::BudgetCut };
-    covStates[ static_cast<std::size_t>( rw::CovGroup::Callers ) ] = { packListGroupState( callersTotal, callers.kept ) };
-    covStates[ static_cast<std::size_t>( rw::CovGroup::Tests ) ]   = { packListGroupState( testsTotal, tests.kept ) };
-    covStates[ static_cast<std::size_t>( rw::CovGroup::Reads ) ]   = { packReadsState( reads ) };
-    const rw::CoverageVerdict covVerdict = rw::coverageVerdict( covStates );
+    const rw::CoverageVerdict covVerdict = packCoverageVerdict( PackCoverageFacts{
+        keyId, bodiesKept, head.shownIds, callersTotal, callers.kept, testsTotal, tests.kept, reads } );
 
     // ── PB1: the document is assembled by `finish` for a given tail row count, so the tail can be re-cut to what is DELIVERED:
     //    the header is sized above by a fixed reserve (kPackTaskHeaderReserve), and the compact posture delivers a different

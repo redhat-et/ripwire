@@ -164,9 +164,31 @@ inline std::string coverageJsonKeys( const CoverageVerdict& v )
 // says so. SymKind::Field is absent for a different reason: a field is an INSTANCE member, lives in the ing.fields
 // side table rather than ing.symbols, and is reached per-site by graph.h's resolveFieldSelector — `o.x` is not
 // non-local state, and isMemberAccessSite already excludes those sites below.
+// One reading per SymKind, in enum order — the kUseFormOfKind pattern (countfloor.h), not a `k == A || k == B`
+// chain: the static_assert is the guard a -Werror=switch would be, so a NEW kind without a reading is a build
+// error rather than a silent false. (It is also what --quality-delta's clone kind asked for: the two-term
+// predicate was a 20 B clone of five other kind tests, isStructOrNamedType among them.)
+inline constexpr bool kIsReadCellKind[] = {
+    false,   // Function
+    false,   // Method
+    false,   // Class
+    false,   // Struct
+    false,   // Interface
+    true,    // Var — a file/namespace-scope variable, a constant, a function-local static, a Python module binding
+    false,   // Section — a JSON/YAML key or doc heading: a definition with NO reference edge (see the note above)
+    true,    // Macro — a #define value
+    false,   // Field — an instance member, and in ing.fields rather than ing.symbols (see the note above)
+    false,   // Other
+    false,   // ModuleScope
+    false,   // NamedType
+    false,   // Alias
+    false,   // FuncType
+};
+static_assert( std::size( kIsReadCellKind ) == kSymKindCount, "kIsReadCellKind: one reading per SymKind, in enum order" );
+
 inline bool isReadCellKind( SymKind k ) noexcept
 {
-    return k == SymKind::Var || k == SymKind::Macro;
+    return enumTableAt( kIsReadCellKind, k, false );   // past the enum: not data (the conservative reading)
 }
 
 // One emitted <v> row: a data definition the key body touches, where it is declared, what the body's own sites do
@@ -306,57 +328,68 @@ inline ReadCellScan mineReadCells( const IngestResult& ing, NodeId subject, bool
     return out;
 }
 
+// ONE computation, two serializations. The first spelling of these two functions each resolved the symbol, the
+// root prefix, the declaration path and the site path for itself, and --quality-delta measured 317 B of clone
+// between them — the dialect-twin defect every other section here avoids by computing once and spelling twice
+// (packtask.h's own §L2 note). The values a row carries, resolved once:
+struct ReadCellRow
+{
+    std::string_view kind;      // t=
+    std::string_view name;      // n=
+    std::string      declAt;    // p= — "path:line", root-relative
+    std::string      siteAt;    // at= — the same, for the use site in this body
+    std::string_view dir;       // dir= — r | w | rw
+    std::uint32_t    defsOfName = 1;   // amb= when > 1
+};
+
+inline ReadCellRow readCellRowOf( const IngestResult& ing, const ReadCell& c, std::string_view rootArg )
+{
+    const Symbol&     s      = ing.symbols[ c.def ];
+    const std::string prefix = rootArg.empty() ? std::string() : rw::sarif::rootPrefixOf( rootArg );
+    const auto        at     = [ & ]( std::uint32_t fileId, std::uint32_t line ) -> std::string
+    {
+        const std::string_view rel = fileId >= ing.files.size() ? std::string_view()
+                                   : rootArg.empty()            ? std::string_view( ing.files[fileId] )
+                                                                : rw::sarif::rootRelativeUri( ing.files[fileId], prefix );
+        return std::string( rel ) + ":" + std::to_string( line );
+    };
+    return ReadCellRow{ symTag( s.kind ), s.name, at( s.fileId, s.line ), at( c.siteFile, c.siteLine ),
+                        c.read && c.write ? "rw" : c.write ? "w" : "r", c.defsOfName };
+}
+
 // One <v> row, escaped and root-relative like every other row in the bundle.
 inline std::string readCellRowXml( const IngestResult& ing, const ReadCell& c, std::string_view rootArg, std::vector<char>& esc )
 {
-    const Symbol&     s        = ing.symbols[ c.def ];
-    const std::string prefix   = rootArg.empty() ? std::string() : rw::sarif::rootPrefixOf( rootArg );
-    const auto        rel      = [ & ]( std::uint32_t fileId ) -> std::string_view
-    {
-        if( fileId >= ing.files.size() ) { return {}; }
-        return rootArg.empty() ? std::string_view( ing.files[fileId] ) : rw::sarif::rootRelativeUri( ing.files[fileId], prefix );
-    };
+    const ReadCellRow r = readCellRowOf( ing, c, rootArg );
     std::string row = "<v t=\"";
-    row += symTag( s.kind );
+    row.append( r.kind );
     row += "\" n=\"";
-    row.append( escapeXml( s.name, esc ) );
+    row.append( escapeXml( r.name, esc ) );
     row += "\" p=\"";
-    row.append( escapeXml( rel( s.fileId ), esc ) );
-    row += ':';
-    row += std::to_string( s.line );
+    row.append( escapeXml( r.declAt, esc ) );
     row += "\" dir=\"";
-    row += c.read && c.write ? "rw" : c.write ? "w" : "r";
+    row.append( r.dir );
     row += "\" at=\"";
-    row.append( escapeXml( rel( c.siteFile ), esc ) );
-    row += ':';
-    row += std::to_string( c.siteLine );
+    row.append( escapeXml( r.siteAt, esc ) );
     row += '"';
-    if( c.defsOfName > 1 )
+    if( r.defsOfName > 1 )
     {
-        row += " amb=\"";  row += std::to_string( c.defsOfName );  row += '"';
+        row += " amb=\"";  row += std::to_string( r.defsOfName );  row += '"';
     }
     row += "/>";
     return row;
 }
 
-// The --json twin of one row.
+// The --json twin of one row, off the same resolved values.
 inline std::string readCellRowJson( const IngestResult& ing, const ReadCell& c, std::string_view rootArg )
 {
-    const Symbol&     s      = ing.symbols[ c.def ];
-    const std::string prefix = rootArg.empty() ? std::string() : rw::sarif::rootPrefixOf( rootArg );
-    const auto        rel    = [ & ]( std::uint32_t fileId ) -> std::string
+    const ReadCellRow r = readCellRowOf( ing, c, rootArg );
+    std::string j = "{\"t\":\"" + std::string( r.kind ) + "\",\"n\":\"" + jsonStr( r.name )
+                  + "\",\"p\":\"" + jsonStr( r.declAt ) + "\",\"dir\":\"" + std::string( r.dir )
+                  + "\",\"at\":\"" + jsonStr( r.siteAt ) + "\"";
+    if( r.defsOfName > 1 )
     {
-        if( fileId >= ing.files.size() ) { return {}; }
-        return std::string( rootArg.empty() ? std::string_view( ing.files[fileId] ) : rw::sarif::rootRelativeUri( ing.files[fileId], prefix ) );
-    };
-    std::string j = "{\"t\":\"";
-    j += symTag( s.kind );
-    j += "\",\"n\":\"" + jsonStr( s.name ) + "\",\"p\":\"" + jsonStr( rel( s.fileId ) ) + ":" + std::to_string( s.line )
-       + "\",\"dir\":\"" + ( c.read && c.write ? "rw" : c.write ? "w" : "r" )
-       + "\",\"at\":\"" + jsonStr( rel( c.siteFile ) ) + ":" + std::to_string( c.siteLine ) + "\"";
-    if( c.defsOfName > 1 )
-    {
-        j += ",\"amb\":" + std::to_string( c.defsOfName );
+        j += ",\"amb\":" + std::to_string( r.defsOfName );
     }
     j += '}';
     return j;
