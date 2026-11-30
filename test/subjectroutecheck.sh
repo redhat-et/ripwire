@@ -14,8 +14,8 @@
 #        <reexports> is the chain where the tree has one: the 105-lookup measurement holds that); under report "hops" sent it to --impact
 #   (R)  RELATIVE IMPORT FORM (W1, ld-vscode-08): `f(...)`, imported from `./index.js`, behind an owner, a method and a path word:
 #        ON the unrouted answer's <reexports> chain starts at f's definition (src/forreexport.h relativeSpecNameFirst); report routed
-#        --impact to the owner's method. KNOWN GAP (later list): renderForReexports reads RIPWIRE_QSUBJECT only (its caller,
-#        verbs_for.h, is reserved), so the F arm's "env report + --qsubject=on" pair is not compared on this case, and says so
+#        --impact to the owner's method. renderForReexports sees no Config: it reads the typed flag cli.h records
+#        (questionsubjectswitch.h typedSpec), so the F arm holds here too
 #   (E)  RULE E READS THE SUBJECT: the negated namesake (verb= on the scoped utility, not on the excluded method), `struct X` and a
 #        call expression `f(args)` route on the name; under report they route on the excluded name or not at all
 #   (N)  NEGATIVE (premise): questions that name nothing route as before — ON and report answers are byte-identical (counted)
@@ -109,8 +109,7 @@ for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
         try: xml.dom.minidom.parseString(on)
         except Exception as e: fails.append(f"G {q[:50]}: not well-formed XML ({e})")
     seen["F"] += 1
-    if arm == "R": print("  (F) KNOWN GAP, not compared: RIPWIRE_QSUBJECT=report --qsubject=on on the relative import form (renderForReexports reads the env only)")
-    elif rd(f"flagon.{n}.xml") != on: fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=report --qsubject=on is not the ON answer")
+    if rd(f"flagon.{n}.xml") != on: fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=report --qsubject=on is not the ON answer")
     if rd(f"repenv.{n}.xml") != rep: fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=report is not the --qsubject=report answer")
     seen["D"] += 1
     if rd(f"on2.{n}.xml") != on: fails.append(f"D {q[:50]}: two default runs differ")
