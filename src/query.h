@@ -153,6 +153,17 @@ inline std::size_t queryParenNesting( std::string_view expr ) noexcept
     return deepest;
 }
 
+// The position of the first non-space byte of `s` at or after `pos` — the one whitespace rule of the query language,
+// shared by Eval and the tolerant reader in queryrepair.h.
+inline std::size_t skipQuerySpaces( std::string_view s, std::size_t pos ) noexcept
+{
+    while( pos < s.size() && std::isspace( static_cast<unsigned char>( s[pos] ) ) )
+    {
+        ++pos;
+    }
+    return pos;
+}
+
 // One-pass recursive-descent parse-and-evaluate. The operator set is small and each node-set is
 // materialized eagerly — the graphs ripwire handles fit comfortably in memory.
 struct Eval
@@ -176,13 +187,7 @@ struct Eval
         : ing( ingest ), g( graph ), src( expr ) {}
 
     // ── scanner ───────────────────────────────────────────────────────────────────────────────────────
-    void skipWs()
-    {
-        while( pos < src.size() && std::isspace( static_cast<unsigned char>( src[pos] ) ) )
-        {
-            ++pos;
-        }
-    }
+    void skipWs() { pos = skipQuerySpaces( src, pos ); }
     char peek()           { skipWs(); return pos < src.size() ? src[pos] : '\0'; }
     bool accept( char c ) { skipWs(); if( pos < src.size() && src[pos] == c ) { ++pos; return true; } return false; }
     void expect( char c )

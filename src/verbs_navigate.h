@@ -590,7 +590,7 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
         std::vector<NodeId> result = ev.run();
         if( !ev.ok )
         {
-            rw::emitTo( stderr, "ripwire: --graph-query: {}\n", ev.err.c_str() );
+            query::reportGraphQueryRefusal( ing, g, cfg.graphQuery, ev.err );   // CLI-ERRORS: + the nearest valid form when one parses
             return 1;
         }
         // §P0.5b: a name() literal matching NO indexed symbol is a typo — refuse it the way the eleven other
