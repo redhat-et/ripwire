@@ -25,7 +25,8 @@
 #   K  CodeRabbit #856 round 1, each beside its twin: K1 a Rust const-expression generic argument; K2 a C macro argument that
 #      expands to nothing; K3 a call that cannot be re-read (withheld, calls_unread=); K4 a Go method expression vs a method
 #      call; K5 a Go call through a parenthesized function value; K6 an unmoved C++ second overload (refused, no decl_pair=);
-#      K7 a C++ overload set declared in full (no decl_pair=); K8 the preview's stale pair read from the spliced bytes.
+#      K7 a C++ overload set declared in full (no decl_pair=); K8 the preview's stale pair read from the spliced bytes;
+#      (#856 follow-up) K9 a C++ default spelling a template argument list; K10 a `...` that is not the list's own tail.
 #
 # Operates on private temp git repos. Needs git and python3.
 set -u
@@ -451,6 +452,58 @@ if [ "$( rc )" = 0 ] && [ -z "$( attr "$out" decl_pair )" ]; then ok "C++ K7: an
 pv="$( cd "$K/pv" && "$BIN" . --no-cache --edit-check=lib.cpp:get --edit-payload="$K/pv.payload" --dry-run 2>"$TMP/err" )"; pvrc=$?
 if [ "$pvrc" = 0 ] && [ "$( attr "$pv" preview )" = 1 ] && [ "$( attr "$pv" decl_pair )" = "lib.h:3" ] && [ "$( attr "$pv" decl_params )" = 1 ]; then ok "K8: the preview's decl_pair=lib.h:3 decl_params=1 is read from the spliced bytes"
 else no "K8: rc=$pvrc preview=$( attr "$pv" preview ) decl_pair='$( attr "$pv" decl_pair )' decl_params='$( attr "$pv" decl_params )', want lib.h:3 / 1: $( head -c 200 "$TMP/err" )"; fi
+
+# ── CR #856 follow-up: the two outside-diff findings of review 6100927745 ───────────────────────────────────────
+# K9  C++: a default value spelling a template argument list (`Pair<int, int> p = Pair<int, int>{}`) is ONE parameter — the list
+#     is read (no arity_unknown=) and `take()` is flagged; its twin `cmp( int, bool b = 1 < 2, int y = 3 )` still splits at the
+#     comma after a comparison (`cmp()` flagged, `cmp( 1, true )` not)
+# K10 a `...` that is not the list's own tail counts no variadic: a default `"..."` (C++ `fmt()` flagged, `fmt( 1 )` not) and an
+#     ellipsis inside another parameter's type (Go `run( cb func(...int), n int )`: `run( cb )` flagged, `run( cb, 1 )` not)
+K9="$TMP/k9"; mkdir -p "$K9/cpp" "$K9/go"
+cat >"$K9/cpp/k.cpp" <<'EOF'
+template <typename A, typename B> struct Pair { A a; B b; };
+int take( int x, Pair<int, int> p = Pair<int, int>{} )
+{
+    return x + p.a;
+}
+int kuse_none() { return take(); }
+int kuse_one() { return take( 1 ); }
+int cmp( int x, bool b = 1 < 2, int y = 3 )
+{
+    return x + y + b;
+}
+int kuse_cmp_none() { return cmp(); }
+int kuse_cmp_two() { return cmp( 1, true ); }
+int fmt( int n, const char* s = "..." )
+{
+    return n + s[0];
+}
+int kuse_fmt_none() { return fmt(); }
+int kuse_fmt_one() { return fmt( 1 ); }
+EOF
+printf 'module example.com/k9\n\ngo 1.21\n' >"$K9/go/go.mod"
+cat >"$K9/go/k.go" <<'EOF'
+package main
+
+func run(cb func(...int), n int) int {
+	return n
+}
+
+func kuseRunShort(cb func(...int)) int {
+	return run(cb)
+}
+
+func kuseRunOk(cb func(...int)) int {
+	return run(cb, 1)
+}
+EOF
+for d in cpp go; do commit "$K9/$d"; done
+expect "C++ K9 (a default's template argument list)" "$K9/cpp" "k.cpp:take" "kuse_none" "kuse_one"
+out="$( ec "$BIN" "$K9/cpp" "k.cpp:take" )"
+if [ -z "$( attr "$out" arity_unknown )" ]; then ok "C++ K9: the list holding Pair<int, int>{} is read (no arity_unknown=)"; else no "C++ K9: arity_unknown=$( attr "$out" arity_unknown ) — a template comma in a default split the list"; fi
+expect "C++ K9 twin (a comparison in a default still splits)" "$K9/cpp" "k.cpp:cmp" "kuse_cmp_none" "kuse_cmp_two"
+expect "C++ K10 (a default \"...\" is no variadic tail)" "$K9/cpp" "k.cpp:fmt" "kuse_fmt_none" "kuse_fmt_one"
+expect "Go K10 (an ellipsis in another parameter's type)" "$K9/go" "k.go:run" "kuseRunShort" "kuseRunOk"
 
 if [ "$seen" -eq 0 ]; then no "no check ran"; fi
 echo "editcheckaritycheck: $seen checks"

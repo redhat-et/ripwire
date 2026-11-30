@@ -270,9 +270,32 @@ inline std::string goReceiverType( std::string_view e )
     return isIdentifier( e ) ? std::string( e ) : std::string();
 }
 
+// Is the entry's OWN declarator variadic (Go `xs ...T`, C `...`, C++ `Args... args`)? Only a `...` outside every nested
+// (), [], {} and <> counts, and outside a string or character literal, before a default's '=': an ellipsis in another
+// parameter's type (`cb func(...int)`) or in a default value (`= "..."`) is not this list's tail (CodeRabbit #856).
+inline bool variadicEntry( std::string_view e ) noexcept
+{
+    int depth = 0;
+    for( std::size_t i = 0; i < e.size(); ++i )
+    {
+        const char c = e[i];
+        if( c == '"' || c == '\'' )
+        {
+            for( ++i; i < e.size() && e[i] != c; i += ( e[i] == '\\' ) ? 2 : 1 ) {}
+            continue;
+        }
+        if( depth == 0 && ( c == '=' || e.substr( i, 3 ) == "..." ) )
+        {
+            return c != '=';
+        }
+        depth += ( c == '(' || c == '[' || c == '{' || c == '<' ) ? 1 : ( depth > 0 && ( c == ')' || c == ']' || c == '}' || ( c == '>' && e[ i - 1 ] != '-' ) ) ) ? -1 : 0;
+    }
+    return false;
+}
+
 inline std::uint32_t variadicEntries( const std::vector<std::string_view>& entries ) noexcept
 {
-    return std::uint32_t( std::count_if( entries.begin(), entries.end(), []( std::string_view e ) { return e.find( "..." ) != std::string_view::npos; } ) );
+    return std::uint32_t( std::count_if( entries.begin(), entries.end(), variadicEntry ) );
 }
 
 inline EditCheckArity rangeOf( std::uint32_t n, std::uint32_t optional, bool variadic, EditCheckReceiver receiver ) noexcept
