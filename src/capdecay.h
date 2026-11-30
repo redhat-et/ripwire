@@ -30,6 +30,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "model.h"
@@ -219,7 +221,7 @@ struct CapSite
     ExprFacts        operand;
     std::uint32_t    call    = kNone;           // form A: the call site
     bool             feedsWork = false;         // T-result: a loop driver, an allocation size or an in-repo callee reads the result
-    std::string_view feeds;                     // why: "loop", "call", "alloc", "return", "sink"
+    std::string_view feeds;                     // why: "loop", "call", "alloc", "return", "sink" (a CapLang sink call), "none" (no use found)
 };
 
 // Per function: what the callee side of a link needs (DESIGN §2.3, §3.2), one bit per parameter.
@@ -232,6 +234,8 @@ struct GrowFacts
     std::uint8_t                  capsOut = 0;    // a cap in the body bounds a collection derived from parameter i
     std::uint8_t                  limit   = 0;    // parameter i bounds the size of a collection the body grows
     std::uint8_t                  scanGrow = 0;   // the body both scans and grows parameter i (D7 through a callee, stage 2)
+
+    bool operator==( const GrowFacts& ) const = default;
 };
 
 struct FnModel
@@ -241,6 +245,8 @@ struct FnModel
     std::uint8_t              paramCount   = 0;
     std::uint8_t              writableMask = 0;
     bool                      varsCut      = false;
+    std::uint16_t             paramsCut     = 0;   // parameters past kMaxParams (no var)
+    std::uint16_t             loopsNoDriver = 0;   // loops whose driver the reader could not name (never a reader)
     std::vector<Var>          vars;
     std::vector<CallSite>     calls;
     std::vector<CallArg>      args;
@@ -265,7 +271,8 @@ struct FnModel
 // Honesty counts, every one on the dump's header.
 struct CapCounts
 {
-    std::size_t files = 0, filesUnread = 0, fns = 0, fnsNoBody = 0, varsCut = 0;
+    std::size_t files = 0, filesUnread = 0, fns = 0, fnsNoBody = 0, varsCut = 0, paramsCut = 0, loopsNoDriver = 0, offFiles = 0;
+    std::size_t growUnconverged = 0, feedsNone = 0;   // functions whose grow facts still moved in the last round (deeper links lost)
     std::size_t caps = 0, inputCaps = 0, displayCaps = 0, unknownCaps = 0, limitOpen = 0;
     std::size_t roots = 0, readers = 0, rows = 0, bounded = 0, linear = 0, orderUnknown = 0, throughCap = 0, walkCapped = 0;
     std::array<std::size_t, kLostCount> lost{};
@@ -574,7 +581,7 @@ struct CapWalk
     const IngestResult&     ing;
     CapCounts&              counts;
     CapResult&              out;
-    std::vector<char>       fnSeen;      // per model: visited by this cap's walk (the budget counts these)
+    std::vector<std::uint64_t> fnSeen;   // models visited by this cap's walk, sorted (at most kWalkBudget: the budget counts these)
     std::vector<std::uint64_t> nodeSeen; // (model << 16 | var), sorted on insert: one visit per var
     std::vector<std::uint64_t> readerSeen;
 
@@ -593,7 +600,7 @@ struct CapWalk
 
     bool visitFn( std::uint32_t fn )
     {
-        if( fnSeen[fn] != 0 )
+        if( std::ranges::binary_search( fnSeen, std::uint64_t( fn ) ) )
         {
             return true;
         }
@@ -603,7 +610,7 @@ struct CapWalk
             out.walkCapped = true;
             return false;
         }
-        fnSeen[fn] = 1;
+        insertSorted( fnSeen, fn );
         ++out.fnsVisited;
         return true;
     }
@@ -689,29 +696,32 @@ struct CapWalk
         std::stable_sort( out.roots.begin(), out.roots.end(), []( const Root& a, const Root& b ) { return a.hops < b.hops; } );
     }
 
-    // The functions reachable from `from` over certain calls, at most kMaxHops calls away (a Field root's readers).
-    std::vector<std::uint32_t> reachableFrom( std::uint32_t from ) const
+    // The functions reachable from `from` over certain calls, at most kMaxHops calls away (a Field root's readers), each with
+    // its call depth, sorted by function. Breadth-first, so a function's depth is its shortest call distance. A function
+    // past the hop bound is not entered (counted: lost depth=).
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> reachableFrom( std::uint32_t from )
     {
-        std::vector<std::uint32_t> order{ from };
-        std::vector<std::uint8_t>  depth( tree.fns.size(), 0xFF );
-        depth[from] = 0;
+        std::vector<std::pair<std::uint32_t, std::uint8_t>> order{ { from, 0 } };
+        std::vector<std::uint64_t>                          seen{ from };
         for( std::size_t i = 0; i < order.size(); ++i )
         {
-            const FnModel& m = tree.fns[ order[i] ];
-            if( depth[ order[i] ] >= kMaxHops )
+            const auto [ fn, depth ] = order[i];
+            for( const CallSite& c : tree.fns[fn].calls )
             {
-                continue;
-            }
-            for( const CallSite& c : m.calls )
-            {
-                if( c.target != kNone && depth[c.target] == 0xFF )
+                if( c.target == kNone || std::ranges::binary_search( seen, std::uint64_t( c.target ) ) )
                 {
-                    depth[c.target] = std::uint8_t( depth[ order[i] ] + 1 );
-                    order.push_back( c.target );
+                    continue;
                 }
+                if( depth >= kMaxHops )
+                {
+                    ++counts.lost[ std::size_t( Lost::Depth ) ];
+                    continue;
+                }
+                insertSorted( seen, c.target );
+                order.push_back( { c.target, std::uint8_t( depth + 1 ) } );
             }
         }
-        std::sort( order.begin(), order.end() );
+        std::ranges::sort( order );
         return order;
     }
 
@@ -728,14 +738,15 @@ struct CapWalk
                 nodes.push_back( { r.fn, r.var, ri, kNone, kNone, 0, false, nameOf( r.fn, r.var ) } );
                 continue;
             }
-            for( const std::uint32_t fn : reachableFrom( r.fn ) )
+            for( const auto& [ fn, depth ] : reachableFrom( r.fn ) )
             {
                 const FnModel& fm = tree.fns[fn];
                 for( VarId v = 0; v < fm.vars.size(); ++v )
                 {
                     if( fm.vars[v].kind == VarKind::Field && fm.vars[v].field == m.vars[r.var].field )
                     {
-                        nodes.push_back( { fn, v, ri, kNone, kNone, 0, false, nameOf( r.fn, r.var ) + " @" + ing.symbols[fm.fn].name } );
+                        // hops starts at the call depth: a field reader's down hops share the one kMaxHops bound.
+                        nodes.push_back( { fn, v, ri, kNone, kNone, depth, false, nameOf( r.fn, r.var ) + " @" + ing.symbols[fm.fn].name } );
                     }
                 }
             }
@@ -989,7 +1000,8 @@ inline CapClass classOfCap( const CapResult& res, const FnModel& m, const CapSit
 {
     if( !cap.feedsWork )
     {
-        return CapClass::Display;
+        // Display only on evidence: a CapLang sink call consumes the result. No use found ("none") is unknown, never display.
+        return cap.feeds == "none" ? CapClass::Unknown : CapClass::Display;
     }
     if( !res.roots.empty() )
     {
@@ -1018,7 +1030,7 @@ inline void walkCaps( Tree& t, const reach::ReachTree& reach, const IngestResult
             const CapSite& cap = t.fns[fi].caps[ci];
             if( cap.feedsWork )
             {
-                CapWalk w{ t, reach, ing, t.counts, res, std::vector<char>( t.fns.size(), 0 ), {}, {} };
+                CapWalk w{ t, reach, ing, t.counts, res, {}, {}, {} };
                 w.climb();
                 res.cls = classOfCap( res, t.fns[fi], cap );
                 if( res.cls == CapClass::Input )
@@ -1027,6 +1039,7 @@ inline void walkCaps( Tree& t, const reach::ReachTree& reach, const IngestResult
                 }
             }
             res.cls = classOfCap( res, t.fns[fi], cap );
+            t.counts.feedsNone   += cap.feeds == "none" ? 1u : 0u;
             t.counts.inputCaps   += res.cls == CapClass::Input ? 1u : 0u;
             t.counts.displayCaps += res.cls == CapClass::Display ? 1u : 0u;
             t.counts.unknownCaps += res.cls == CapClass::Unknown ? 1u : 0u;
@@ -1071,6 +1084,16 @@ inline std::string placeOf( const DumpCtx& d, std::uint32_t fn, std::uint32_t by
     return std::format( "{}:{}", relForHash( d.ing.files[m.file], d.root ), lineOfByte( d, m.file, byte ) );
 }
 
+// One dump value: source text (an operand, a limit argument, a collection chain) may hold a string literal with spaces, quotes
+// or newlines (a raw string), which would split a line-oriented key=value record. Each such byte prints as `_`; a quoted
+// value (via=, why=) keeps its spaces.
+inline std::string dumpSafe( std::string_view v, bool quoted = false )
+{
+    std::string out( v );
+    std::ranges::replace_if( out, [ quoted ]( char ch ) { return ( ch == ' ' && !quoted ) || ch == '\t' || ch == '\r' || ch == '\n' || ch == '"'; }, '_' );
+    return out;
+}
+
 inline std::string fnName( const DumpCtx& d, std::uint32_t fn )
 {
     const Symbol& s = d.ing.symbols[ d.tree.fns[fn].fn ];
@@ -1097,10 +1120,13 @@ inline void dumpHeader( const DumpCtx& d, std::FILE* out )
     {
         rw::emitTo( out, " {}={}", l.name, kCapLangStatusNames[ std::size_t( l.status ) ] );
     }
-    rw::emitTo( out, " files={} unread={} fns={} nobody={} vars_cut={}\n", c.files, c.filesUnread, c.fns, c.fnsNoBody, c.varsCut );
-    rw::emitTo( out, "capdecay-counts caps={} input={} display={} unknown={} limit_open={} roots={} readers={} rows={} bounded={} linear={} order_unknown={} through_cap={} walk_capped={} lost:",
-                c.caps, c.inputCaps, c.displayCaps, c.unknownCaps, c.limitOpen, c.roots, c.readers, c.rows, c.bounded, c.linear, c.orderUnknown, c.throughCap,
-                c.walkCapped );
+    rw::emitTo( out, " off_files={} files={} unread={} fns={} nobody={} vars_cut={} params_cut={} loops_nodriver={}\n", c.offFiles, c.files, c.filesUnread, c.fns,
+                c.fnsNoBody, c.varsCut, c.paramsCut, c.loopsNoDriver );
+    // lost_events: one count per (cap, function visit, lost use) — a use met by two caps or two walk nodes counts twice.
+    rw::emitTo( out, "capdecay-counts caps={} input={} display={} unknown={} feeds_none={} limit_open={} roots={} readers={} rows={} bounded={} linear={} order_unknown={} "
+                     "through_cap_events={} walk_capped={} lost_events:",
+                c.caps, c.inputCaps, c.displayCaps, c.unknownCaps, c.feedsNone, c.limitOpen, c.roots, c.readers, c.rows, c.bounded, c.linear, c.orderUnknown,
+                c.throughCap, c.walkCapped );
     for( std::size_t k = 0; k < kLostCount; ++k )
     {
         if( Lost( k ) != Lost::Capped )
@@ -1108,8 +1134,8 @@ inline void dumpHeader( const DumpCtx& d, std::FILE* out )
             rw::emitTo( out, " {}={}", kLostNames[k], c.lost[k] );
         }
     }
-    rw::emitTo( out, "\ncapdecay-cost model_ms={:.1f} walk_ms={:.1f} hops_max={} walk_budget={} grow_rounds={}\n", c.modelMs, c.walkMs, kMaxHops, kWalkBudget,
-                kGrowRounds );
+    rw::emitTo( out, "\ncapdecay-cost model_ms={:.1f} walk_ms={:.1f} hops_max={} walk_budget={} grow_rounds={} grow_unconverged={}\n", c.modelMs, c.walkMs, kMaxHops,
+                kWalkBudget, kGrowRounds, c.growUnconverged );
 }
 
 inline std::string_view orderToken( ReaderClass c ) noexcept
@@ -1146,7 +1172,7 @@ inline void dumpCap( const DumpCtx& d, const CapResult& res, std::string_view op
     const CapSite& cap = m.caps[res.cap];
     const std::string at = placeOf( d, res.fn, cap.byte );
     rw::emitTo( out, "cap {} in={} form={} const={} operand={} class={} feeds={} roots={} readers={} through={} fns_visited={} walk_capped={}\n", at, fnName( d, res.fn ),
-                kCapFormNames[ std::size_t( cap.form ) ], cap.constName, operandText, kCapClassNames[ std::size_t( res.cls ) ], cap.feeds.empty() ? "-" : cap.feeds,
+                kCapFormNames[ std::size_t( cap.form ) ], cap.constName, dumpSafe( operandText ), kCapClassNames[ std::size_t( res.cls ) ], cap.feeds.empty() ? "-" : cap.feeds,
                 res.roots.size(), res.readers.size(), res.through.size(), res.fnsVisited, res.walkCapped ? 1 : 0 );
     for( const Root& r : res.roots )
     {
@@ -1173,7 +1199,8 @@ inline void dumpCap( const DumpCtx& d, const CapResult& res, std::string_view op
         const FnModel& rm = d.tree.fns[r.fn];
         rw::emitTo( out, "  reader {} in={} cap={} cap_at={} root={} order={} row={} tier={} class={} hops={}+{} via=\"{}\"{}{}{}\n", placeOf( d, r.fn, rm.loops[r.loop].byte ),
                     fnName( d, r.fn ), cap.constName, at, rootSpelling( d, res.roots[r.root] ), orderToken( r.cls ), readerIsRow( r ) ? 1 : 0, tierOf( r ),
-                    kReaderClassNames[ std::size_t( r.cls ) ], res.roots[r.root].hops, r.hopsDown, r.via, r.why.empty() ? "" : " why=\"", r.why, r.why.empty() ? "" : "\"" );
+                    kReaderClassNames[ std::size_t( r.cls ) ], res.roots[r.root].hops, r.hopsDown, dumpSafe( r.via, true ), r.why.empty() ? "" : " why=\"", dumpSafe( r.why, true ),
+                    r.why.empty() ? "" : "\"" );
     }
 }
 

@@ -103,13 +103,19 @@ public:
         nestLoops();
     }
 
+    // T-result: a loop driver, an allocation, an in-repo callee or a return is work; a sink call is display; no use found is "none".
+    static bool feedsWork( std::string_view f ) noexcept
+    {
+        return !f.empty() && f != "sink" && f != "none";
+    }
+
     // T-result of the forms B and D caps, once the calls are bound (an in-repo callee is work, a sink is not).
     void feeds()
     {
         for( CapSite& c : m_.caps )
         {
             c.feeds     = feedsOf( c );
-            c.feedsWork = !c.feeds.empty() && c.feeds != "sink";
+            c.feedsWork = feedsWork( c.feeds );
         }
     }
 
@@ -231,6 +237,10 @@ private:
             {
                 declare( text( end ), m_.bodyFirst, VarKind::Param, ref, std::uint8_t( j ) );
                 m_.writableMask |= ref && !constant ? std::uint8_t( 1u << j ) : std::uint8_t( 0 );
+            }
+            else
+            {
+                ++m_.paramsCut;   // past the seventh: no var, so no root and no link through it (counted: params_cut=)
             }
         }
         m_.paramCount = std::uint8_t( std::min<std::size_t>( ps.size(), 255 ) );
@@ -461,6 +471,7 @@ private:
         l.drvFirst     = std::uint32_t( drv.first );
         l.drvLast      = std::uint32_t( drv.second );
         l.boundedConst = bounded;
+        m_.loopsNoDriver += drv.first > drv.second ? 1u : 0u;   // no driver: this loop can never be a reader (loops_nodriver=)
         m_.loops.push_back( l );
     }
 
@@ -491,7 +502,7 @@ private:
             }
         }
         const auto body = bodyAfter( close + 1 );
-        if( isW( kw, "for" ) && colon < close )
+        if( isW( kw, "for" ) && colon < close && semi1 == close )   // a range-for has no depth-0 `;` (a ternary's `:` in a for-init does)
         {
             for( std::size_t k = colon - 1; k > open && !isP( k, "(" ); --k )
             {
@@ -705,7 +716,11 @@ private:
             for( const ds::ArgRange& a : args )
             {
                 op = op ? op : sizeOperand( a );
-                K  = K.empty() ? constOf( a ) : K;
+            }
+            // min( a, b ): K is either argument. clamp( v, lo, hi ): K is the upper bound, never the lower.
+            for( std::size_t i = w == "clamp" ? 2 : 0; i < args.size(); ++i )
+            {
+                K = K.empty() ? constOf( args[i] ) : K;
             }
             if( op && !K.empty() )
             {
@@ -762,7 +777,8 @@ private:
 
     bool lambdaAt( std::size_t k ) const noexcept
     {
-        return isP( k, "[" ) && !isP( k + 1, "[" ) && !( k > 0 && ( isP( k - 1, "[" ) || isId( k - 1 ) || isP( k - 1, ")" ) || isP( k - 1, "]" ) ) );
+        const bool afterName = k > 0 && isId( k - 1 ) && !reach::cpp::isKeyword( text( k - 1 ) );   // `return [&]( .. )` is a lambda
+        return isP( k, "[" ) && !isP( k + 1, "[" ) && !( k > 0 && ( isP( k - 1, "[" ) || afterName || isP( k - 1, ")" ) || isP( k - 1, "]" ) ) );
     }
 
     // The body braces of the lambda whose capture list opens at `k` (none: a capture-only expression).
@@ -878,84 +894,135 @@ private:
         }
     }
 
+    // Where the body walk stands between tokens.
+    struct WalkCursor
+    {
+        bool                     atStmt      = true;
+        bool                     caseLabel   = false;     // inside `case K` / `default`: its `:` starts a statement
+        std::size_t              headerClose = SIZE_MAX;  // the `)` of the loop / condition header being read
+        std::size_t              hole        = 0;         // the next nested definition (read on its own)
+        std::vector<std::size_t> lambdaEnds;              // the closing braces of the lambda bodies open here (innermost last)
+    };
+
     void walk( std::size_t b0, std::size_t b1 )
     {
-        bool        atStmt      = true;
-        std::size_t headerClose = SIZE_MAX;
-        std::size_t hole        = 0;
+        WalkCursor c;
         for( std::size_t k = b0; k < b1; ++k )
         {
-            while( hole < m_.holes.size() && m_.holes[hole].second < k )
+            if( skipHole( c, k ) )
             {
-                ++hole;
-            }
-            if( hole < m_.holes.size() && k >= m_.holes[hole].first )
-            {
-                k      = m_.holes[hole].second;
-                atStmt = true;
                 continue;
             }
-            const bool stmt = atStmt;
-            atStmt          = false;
-            if( k == headerClose )
+            const bool stmt = c.atStmt;
+            c.atStmt        = false;
+            if( k == c.headerClose )
             {
-                atStmt      = true;
-                headerClose = SIZE_MAX;
+                c.atStmt      = true;
+                c.headerClose = SIZE_MAX;
                 continue;
             }
             if( toks_[k].kind == ds::TokKind::Punct )
             {
-                atStmt = isP( k, ";" ) || isP( k, "{" ) || isP( k, "}" );
-                if( lambdaAt( k ) )
-                {
-                    lambdaParams( k );
-                }
+                punct( c, k );
                 continue;
             }
             if( !isId( k ) )
             {
                 continue;
             }
-            const std::string_view w = text( k );
             if( stmt )
             {
-                if( ( w == "for" || w == "while" || w == "if" || w == "switch" ) && isP( k + 1, "(" ) )
-                {
-                    const std::size_t close = closeOf( k + 1 );
-                    if( close < b1 )
-                    {
-                        if( w == "for" || w == "while" )
-                        {
-                            loopHeader( k, k + 1, close );
-                        }
-                        else
-                        {
-                            conditionInit( k + 1, close );
-                        }
-                        headerClose = close;
-                    }
-                }
-                else if( w == "do" )
-                {
-                    doLoop( k );
-                    atStmt = true;
-                }
-                else if( w == "else" || w == "try" )
-                {
-                    atStmt = true;
-                }
-                else if( w == "return" || w == "co_return" )
-                {
-                    returnStmt( k );
-                }
-                else
-                {
-                    statement( k, std::min( stmtEnd( k ), b1 ) );
-                }
+                statementStart( c, k, b1 );
             }
             sizeGuard( k );
             callSite( k );
         }
+    }
+
+    // A nested definition's tokens: jump past them (true when `k` moved).
+    bool skipHole( WalkCursor& c, std::size_t& k ) const noexcept
+    {
+        while( c.hole < m_.holes.size() && m_.holes[c.hole].second < k )
+        {
+            ++c.hole;
+        }
+        if( c.hole < m_.holes.size() && k >= m_.holes[c.hole].first )
+        {
+            k        = m_.holes[c.hole].second;
+            c.atStmt = true;
+            return true;
+        }
+        return false;
+    }
+
+    void punct( WalkCursor& c, std::size_t k )
+    {
+        const bool labelEnd = c.caseLabel && isP( k, ":" );
+        c.caseLabel         = c.caseLabel && !labelEnd;
+        c.atStmt            = isP( k, ";" ) || isP( k, "{" ) || isP( k, "}" ) || labelEnd;
+        if( lambdaAt( k ) )
+        {
+            lambdaParams( k );
+            if( const auto lb = lambdaBody( k ) )
+            {
+                c.lambdaEnds.push_back( lb->second );
+            }
+        }
+    }
+
+    // The identifier `k` opens a statement: a loop or condition header, a label, a return, or a declaration / assignment.
+    void statementStart( WalkCursor& c, std::size_t k, std::size_t b1 )
+    {
+        const std::string_view w = text( k );
+        if( ( w == "for" || w == "while" || w == "if" || w == "switch" ) && isP( k + 1, "(" ) )
+        {
+            const std::size_t close = closeOf( k + 1 );
+            if( close < b1 )
+            {
+                if( w == "for" || w == "while" )
+                {
+                    loopHeader( k, k + 1, close );
+                }
+                else
+                {
+                    conditionInit( k + 1, close );
+                }
+                c.headerClose = close;
+            }
+        }
+        else if( w == "do" )
+        {
+            doLoop( k );
+            c.atStmt = true;
+        }
+        else if( w == "else" || w == "try" )
+        {
+            c.atStmt = true;
+        }
+        else if( w == "case" || w == "default" )
+        {
+            c.caseLabel = true;
+        }
+        else if( w == "return" || w == "co_return" )
+        {
+            if( !inLambda( c, k ) )
+            {
+                returnStmt( k );   // a lambda's `return` is the lambda's result, not this function's
+            }
+        }
+        else
+        {
+            statement( k, std::min( stmtEnd( k ), b1 ) );
+        }
+    }
+
+    static bool inLambda( WalkCursor& c, std::size_t k ) noexcept
+    {
+        while( !c.lambdaEnds.empty() && c.lambdaEnds.back() < k )
+        {
+            c.lambdaEnds.pop_back();
+        }
+        return !c.lambdaEnds.empty();
     }
 
     // if( init; cond ) / switch( init; cond ): the init's declaration.
@@ -997,6 +1064,10 @@ private:
         {
             return "alloc";
         }
+        if( rw::isOneOf( c.name, kCpp.sinks ) )
+        {
+            return "sink";
+        }
         return c.inRepo ? "call" : std::string_view{};
     }
 
@@ -1037,7 +1108,7 @@ private:
                 return "return";
             }
         }
-        return "sink";
+        return "none";
     }
 
     std::string_view feedsOf( const CapSite& c ) const noexcept
@@ -1065,7 +1136,7 @@ private:
             }
         }
         const std::size_t s = stmtStartOf( c.tok );
-        return isW( s, "return" ) ? "return" : "sink";
+        return isW( s, "return" ) ? "return" : "none";
     }
 
     std::size_t stmtStartOf( std::size_t k ) const noexcept
@@ -1109,7 +1180,7 @@ public:
                 addCap( CapForm::CallArg, args[j].constName, c.tok, args[op].first, args[op].last, ci );
                 CapSite& cap  = m_.caps.back();
                 cap.feeds     = feedsOf( cap );
-                cap.feedsWork = !cap.feeds.empty() && cap.feeds != "sink";
+                cap.feedsWork = feedsWork( cap.feeds );
                 break;
             }
         }
@@ -1308,14 +1379,21 @@ private:
         }
         if( isP( b, ")" ) )
         {
-            callInto( a, b, kind );
+            callInto( a, b );
+            return;
+        }
+        if( b >= a + 3 && isId( b ) && isAccess( b - 1 ) && isP( b - 2, ")" ) )
+        {
+            // `f( .. ).member`: a member of a call's result carries the result's link (`rawTokens( q ).toks`); a reducer
+            // member (`.size`, `.front`) would be a call and is read above.
+            exprInto( a, b - 2, kind, call );
             return;
         }
         loseAll( a, b, Lost::Other );
     }
 
     // A call expression spanning [a, b] (b its closing parenthesis).
-    void callInto( std::size_t a, std::size_t b, LinkKind kind )
+    void callInto( std::size_t a, std::size_t b )
     {
         std::size_t open = b;
         for( int depth = 0; open > a; --open )
@@ -1404,7 +1482,6 @@ private:
                 loseAll( args[i].first, args[i].last, Lost::CallResult );
             }
         }
-        (void)kind;
     }
 
     ExprFacts visitorDriver( const Loop& l )
@@ -1461,11 +1538,16 @@ private:
     }
 
     // An append inside a loop (directly, or through a callee that appends to that argument) fills the collection from the
-    // drivers of every enclosing loop.
+    // drivers of every enclosing loop it outlives. A collection declared inside a loop's body is rebuilt per element
+    // (`std::vector parts{ r.text }` in `for( r : raw )`): that loop does not fill it.
     void fillFrom( VarId dst, std::uint32_t loop )
     {
         for( std::uint32_t l = loop; l != kNone && dst != kNoVar; l = m_.loops[l].parent )
         {
+            if( m_.vars[dst].declTok > m_.loops[l].tok )
+            {
+                continue;
+            }
             for( const Src& s : srcsOf( m_, m_.loops[l].driver ) )
             {
                 if( s.var != dst )
@@ -1598,6 +1680,9 @@ inline void readModels( CapTreeBuild& b, const IngestResult& ing, const FieldTab
         ft.bytes     = std::move( *bytes );
         ft.toks      = ds::lexCpp( ft.bytes );
         b.lineStarts[f] = lineStartsOf( ft.bytes );
+        std::vector<NodeId> byStart = byFile[f];
+        const auto          startOf = [ & ]( NodeId o ) { return ing.symbols[o].sigStartByte; };
+        std::ranges::sort( byStart, {}, startOf );
         const auto tokAt = [ & ]( std::uint32_t byte )
         {
             return std::size_t( std::lower_bound( ft.toks.begin(), ft.toks.end(), byte, []( const ds::Tok& tk, std::uint32_t x ) { return tk.begin < x; } ) - ft.toks.begin() );
@@ -1614,10 +1699,11 @@ inline void readModels( CapTreeBuild& b, const IngestResult& ing, const FieldTab
             FnModel m;
             m.fn   = n;
             m.file = f;
-            for( const NodeId o : byFile[f] )   // nested definitions are read on their own
+            // Nested definitions are read on their own: the ones starting inside this body are a run of byStart.
+            for( auto it = std::ranges::upper_bound( byStart, s.sigStartByte, {}, startOf ); it != byStart.end() && ing.symbols[*it].sigStartByte < s.endByte; ++it )
             {
-                const Symbol& x = ing.symbols[o];
-                if( o != n && x.sigStartByte > s.sigStartByte && x.endByte <= s.endByte )
+                const Symbol& x = ing.symbols[*it];
+                if( x.endByte <= s.endByte )
                 {
                     m.holes.push_back( { std::uint32_t( tokAt( x.sigStartByte ) ), std::uint32_t( tokAt( x.endByte ) ) - 1 } );
                 }
@@ -1625,6 +1711,8 @@ inline void readModels( CapTreeBuild& b, const IngestResult& ing, const FieldTab
             std::sort( m.holes.begin(), m.holes.end() );
             CapFnReader( ft.bytes, ft.toks, m, fields ).read( s.name, tokAt( s.sigStartByte ), body );
             t.counts.varsCut += m.varsCut ? 1u : 0u;
+            t.counts.paramsCut += m.paramsCut;
+            t.counts.loopsNoDriver += m.loopsNoDriver;
             t.modelOf[n] = std::uint32_t( t.fns.size() );
             t.fns.push_back( std::move( m ) );
         }
@@ -1637,8 +1725,14 @@ inline void bindModels( CapTreeBuild& b )
 {
     Tree&                      t = b.tree;
     std::vector<std::uint32_t> perTarget( t.fns.size() + 1, 0 );
+    for( const reach::LocalFacts& lf : b.reach.local )   // reachVerdict's binary search: each function's facts in byte order
+    {
+        DASSERT( std::is_sorted( b.reach.facts.begin() + lf.factBegin, b.reach.facts.begin() + lf.factEnd,
+                                 []( const reach::CallFact& x, const reach::CallFact& y ) { return x.byte < y.byte; } ) );
+    }
     for( FnModel& m : t.fns )
     {
+        DASSERT( std::ranges::is_sorted( m.calls, {}, &CallSite::tok ) );   // the reader's lower_bound over its own call sites
         for( CallSite& c : m.calls )
         {
             const auto [ bind, to ] = reachVerdict( b.reach, m.fn, c.byte );
@@ -1674,32 +1768,40 @@ inline void bindModels( CapTreeBuild& b )
     }
 }
 
+// One round: every function's links from its callees' current facts, then (with `facts`) every function's new facts.
+// Returns how many functions' facts changed.
+inline std::size_t resolvePass( CapTreeBuild& b, const FieldTable& fields, bool facts )
+{
+    Tree& t = b.tree;
+    for( FnModel& m : t.fns )
+    {
+        const FileText& ft = b.files[m.file];
+        CapFnReader( ft.bytes, ft.toks, m, fields ).resolve( t.fns );
+    }
+    if( !facts )
+    {
+        return 0;
+    }
+    std::vector<GrowFacts> next( t.fns.size() );
+    for( std::size_t i = 0; i < t.fns.size(); ++i )
+    {
+        next[i] = growFactsOf( t.fns[i], t.fns );
+    }
+    std::size_t changed = 0;
+    for( std::size_t i = 0; i < t.fns.size(); ++i )
+    {
+        changed += next[i] == t.fns[i].grow ? 0u : 1u;
+        t.fns[i].grow = next[i];
+    }
+    return changed;
+}
+
 // The rounds of DESIGN §2.3: resolve every function's links from its callees' facts, recompute the facts; form A after the
 // first round (its limit fact is textual), then kGrowRounds more, then the final resolve the walk reads.
 inline void resolveModels( CapTreeBuild& b, const FieldTable& fields )
 {
-    Tree&      t    = b.tree;
-    const auto pass = [ & ]( bool facts )
-    {
-        for( FnModel& m : t.fns )
-        {
-            const FileText& ft = b.files[m.file];
-            CapFnReader( ft.bytes, ft.toks, m, fields ).resolve( t.fns );
-        }
-        if( facts )
-        {
-            std::vector<GrowFacts> next( t.fns.size() );
-            for( std::size_t i = 0; i < t.fns.size(); ++i )
-            {
-                next[i] = growFactsOf( t.fns[i], t.fns );
-            }
-            for( std::size_t i = 0; i < t.fns.size(); ++i )
-            {
-                t.fns[i].grow = next[i];
-            }
-        }
-    };
-    pass( true );
+    Tree& t = b.tree;
+    resolvePass( b, fields, true );
     for( FnModel& m : t.fns )
     {
         const FileText& ft = b.files[m.file];
@@ -1707,9 +1809,10 @@ inline void resolveModels( CapTreeBuild& b, const FieldTable& fields )
     }
     for( std::size_t r = 0; r < kGrowRounds; ++r )
     {
-        pass( true );
+        // Facts that still moved in the last round were not at their fixpoint: links one call deeper are lost (counted).
+        t.counts.growUnconverged = resolvePass( b, fields, true );
     }
-    pass( false );
+    resolvePass( b, fields, false );
 }
 
 // A call to a function with a limit parameter that is handed neither a constant nor a literal (DESIGN §5 case 2: the cap
@@ -1745,8 +1848,10 @@ inline void limitOpenLines( CapTreeBuild& b, const IngestResult& ing, std::strin
                 const bool                        selfSize = !operand.empty() && ( limit == operand + ".size()" || limit == operand + ".length()" );
                 const std::vector<std::uint32_t>& ls       = b.lineStarts[m.file];
                 const std::size_t                 line     = std::size_t( std::upper_bound( ls.begin(), ls.end(), c.byte ) - ls.begin() );
+                const Symbol& fs = ing.symbols[m.fn];
                 b.limitLines.push_back( std::format( "limit {}:{} in={} callee={} param={} limit={} operand={} self_size={}", relForHash( ing.files[m.file], root ), line,
-                                                     ing.symbols[m.fn].name, c.name, j, limit, operand.empty() ? std::string( "-" ) : operand, selfSize ? 1 : 0 ) );
+                                                     fs.scope.empty() ? fs.name : fs.scope + "::" + fs.name, c.name, j, dumpSafe( limit ),
+                                                     operand.empty() ? std::string( "-" ) : dumpSafe( operand ), selfSize ? 1 : 0 ) );
             }
         }
     }
@@ -1819,7 +1924,8 @@ inline void dumpCapTree( const CapTreeBuild& b, const IngestResult& ing, std::st
     }
 }
 
-// RW_CAPDECAY_DUMP=<path> builds the C/C++ cap-decay tree over this side's files and appends its dump ("-": stderr).
+// RW_CAPDECAY_DUMP=<path> builds the C/C++ cap-decay tree over this side's files and appends its dump ("-": stderr). It runs
+// inside computeSnapshot, so a side answered from the qsnap cache writes no dump: run with --no-cache (as the gate does).
 inline void dumpOnRequest( const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline )
 {
     const char* path = std::getenv( "RW_CAPDECAY_DUMP" );
@@ -1827,14 +1933,20 @@ inline void dumpOnRequest( const IngestResult& ing, const Graph& g, std::string_
     {
         return;
     }
-    const auto keep = [ & ]( std::uint32_t f )
+    const auto inBase = [ & ]( std::uint32_t f ) { return fileInBaseline == nullptr || f >= fileInBaseline->size() || ( *fileInBaseline )[f] != 0; };
+    const auto keep   = [ & ]( std::uint32_t f )
     {
         const DefectScan scan = langFacts( langOfPath( relForHash( ing.files[f], root ) ) ).defectScan;
-        const bool inBase = fileInBaseline == nullptr || f >= fileInBaseline->size() || ( *fileInBaseline )[f] != 0;
-        return inBase && ( scan == DefectScan::Cpp || scan == DefectScan::C );
+        return inBase( f ) && ( scan == DefectScan::Cpp || scan == DefectScan::C );
     };
     const auto read = [ & ]( std::uint32_t f ) { return docparse::detail::readWholeFile( diskPath( ing, f ) ); };
-    const CapTreeBuild b = buildCapTreeCpp( ing, g, root, keep, read );
+    CapTreeBuild b  = buildCapTreeCpp( ing, g, root, keep, read );
+    // The files of a language whose CapLang row is Off (Python, TypeScript / JavaScript, Rust): seen, not read (off_files=).
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        const Lang l = langOfPath( relForHash( ing.files[f], root ) );
+        b.tree.counts.offFiles += inBase( f ) && ( l == Lang::Python || l == Lang::TypeScript || l == Lang::JavaScript || l == Lang::Rust ) ? 1u : 0u;
+    }
     if( std::string_view( path ) == "-" )
     {
         dumpCapTree( b, ing, root, stderr );

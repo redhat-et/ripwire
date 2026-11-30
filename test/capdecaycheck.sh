@@ -66,6 +66,10 @@ ran_ok(){   # NAME: the delta run succeeded and wrote a dump (else no assertion 
     no "$1: the delta run failed or wrote no dump (rc=$rc): $( head -c 300 "$WORK/$1.err" 2>/dev/null )"
     return 1
 }
+# The delta's stdout without its git-history budget comments: history walks are time-budgeted, so under load one run may cut
+# a walk (history_cut=) that another finished (history_policy=). That comment moves with load, not with RW_CAPDECAY_DUMP.
+stdout_norm(){ perl -pe 's/<!--history_.*?-->//g' "$1"; }
+same_stdout(){ cmp -s <( stdout_norm "$1" ) <( stdout_norm "$2" ); }
 # has_line FILE PREFIX FN WANT...: a line of FILE starting with PREFIX (after indent) whose in= is FN (or ends in ::FN) and
 # carries every key=value of WANT
 has_line(){
@@ -100,6 +104,7 @@ for r in goldbase shapes; do
     ( cd "$WORK/$r" && RW_CAPDECAY_DUMP="$WORK/$r.again" "$BIN" . --quality-delta --no-cache >/dev/null 2>&1 ) &
 done
 ( cd "$WORK/goldbase" && env -u RW_CAPDECAY_DUMP "$BIN" . --quality-delta --no-cache >"$WORK/off.out" 2>/dev/null; echo $? >"$WORK/off.rc" ) &
+( cd "$WORK/goldbase" && RW_CAPDECAY_DUMP= "$BIN" . --quality-delta --no-cache >"$WORK/offempty.out" 2>"$WORK/offempty.err"; echo $? >"$WORK/offempty.rc" ) &
 wait
 
 # ── gold arm: G1 / G2 red on base, gone on #867's head ─────────────────────────────────────────────────────────────────
@@ -127,8 +132,10 @@ if ran_ok goldhead; then
     for fn in buildLowerNameIndex candidates; do
         if has_line "$WORK/goldhead.first" reader "$fn" row=1; then
             no "head: $fn still prints a row after #867's fix"
+        elif has_line "$WORK/goldhead.first" reader "$fn" - || has_line "$WORK/goldhead.first" through "$fn" -; then
+            ok "head: $fn is reached and prints no row"
         else
-            ok "head: $fn prints no row"
+            no "head: the walk never reached $fn on #867's head — the negative arm would be vacuous"
         fi
     done
 fi
@@ -154,7 +161,9 @@ if ran_ok shapes; then
             *)      no "$id: unknown expectation kind '$kind'"; continue ;;
         esac
         case "$r" in
-            0) ok "$id $kind $fn ${want#-}"; case "$id" in P*) p_seen=$(( p_seen + 1 )) ;; *) l_seen=$(( l_seen + 1 )) ;; esac ;;
+            0) ok "$id $kind $fn ${want#-}"
+               # A nocap pass proves no reach (the function may be unmodelled), and a P? row is no P: neither counts.
+               case "$kind:$id" in nocap:*|*'?') ;; *:P*) p_seen=$(( p_seen + 1 )) ;; *) l_seen=$(( l_seen + 1 )) ;; esac ;;
             2) no "$id $kind $fn: the walk never reached it (no reader or through line names it) — the look-alike is vacuous" ;;
             *) no "$id $kind $fn $want"; grep -E "(in=|::)$fn " "$S" | head -3 | sed 's/^/        /' ;;
         esac
@@ -169,11 +178,15 @@ for l in py ts rs; do
     n="$( cat "$WORK/lang-$l.files" 2>/dev/null || echo 0 )"
     head1="$( head -1 "$WORK/lang-$l.first" )"
     caps="$( sed -n 's/^capdecay-counts caps=\([0-9]*\) .*/\1/p' "$WORK/lang-$l.first" )"
-    if [ "${n:-0}" -gt 0 ] && printf '%s' "$head1" | grep -q " $l=off " && [ "${caps:-x}" = 0 ] && ! grep -q '^  reader ' "$WORK/lang-$l.first"; then
-        ok "$l: $n fixture file(s) seen; the dump says $l=off with caps=0 and no reader"
+    off="$( printf '%s' "$head1" | sed -n 's/.* off_files=\([0-9]*\) .*/\1/p' )"
+    files="$( printf '%s' "$head1" | sed -n 's/.* files=\([0-9]*\) .*/\1/p' )"
+    # off_files= counts the indexed files of an Off language: it moves with the input, so a run that never saw the fixture fails.
+    if [ "${n:-0}" -gt 0 ] && [ "${off:-0}" = "$n" ] && [ "${files:-x}" = 0 ] && printf '%s' "$head1" | grep -q " $l=off " && [ "${caps:-x}" = 0 ] \
+        && ! grep -q '^  reader ' "$WORK/lang-$l.first"; then
+        ok "$l: off_files=$off of $n fixture file(s), files=0 read; the dump says $l=off with caps=0 and no reader"
         lang_seen=$(( lang_seen + 1 ))
     else
-        no "$l: expected $l=off, caps=0 and no reader over $n fixture file(s); header: $head1 caps=$caps"
+        no "$l: expected off_files=$n, files=0, $l=off, caps=0 and no reader; header: $head1 caps=$caps"
     fi
 done
 
@@ -196,10 +209,18 @@ done
 echo "── OFF arm (switch: RW_CAPDECAY_DUMP; CD-1a has no argv switch)"
 offrc="$( cat "$WORK/off.rc" 2>/dev/null )"
 echo "  effective switch: ON RW_CAPDECAY_DUMP=$WORK/goldbase.dump (rc=$( cat "$WORK/goldbase.rc" )), OFF unset (rc=$offrc)"
-if { [ "$offrc" = 0 ] || [ "$offrc" = 2 ]; } && grep -q '<quality-delta ' "$WORK/off.out" && cmp -s "$WORK/off.out" "$WORK/goldbase.out"; then
-    ok "OFF: stdout byte-identical to the ON run ($( wc -c <"$WORK/off.out" | tr -d ' ' ) B)"
+if { [ "$offrc" = 0 ] || [ "$offrc" = 2 ]; } && grep -q '<quality-delta ' "$WORK/off.out" && same_stdout "$WORK/off.out" "$WORK/goldbase.out"; then
+    ok "OFF: stdout byte-identical to the ON run, history-budget comments aside ($( wc -c <"$WORK/off.out" | tr -d ' ' ) B)"
 else
     no "OFF: stdout differs from the ON run, or the OFF run failed (rc=$offrc)"
+fi
+erc="$( cat "$WORK/offempty.rc" 2>/dev/null )"
+if { [ "$erc" = 0 ] || [ "$erc" = 2 ]; } && same_stdout "$WORK/offempty.out" "$WORK/goldbase.out" && ! grep -q 'RW_CAPDECAY_DUMP' "$WORK/offempty.err"; then
+    ok "OFF: RW_CAPDECAY_DUMP= (empty) is off too: stdout byte-identical, no dump error (rc=$erc)"
+else
+    no "OFF: the empty RW_CAPDECAY_DUMP= run differs from the ON run's stdout or tried to write a dump (rc=$erc)"
+    cmp <( stdout_norm "$WORK/offempty.out" ) <( stdout_norm "$WORK/goldbase.out" ) 2>&1 | head -2 | sed 's/^/        /'
+    grep 'RW_CAPDECAY_DUMP' "$WORK/offempty.err" | head -2 | sed 's/^/        /'
 fi
 if ls "$WORK"/goldbase/*.dump >/dev/null 2>&1; then
     no "OFF: a dump was written inside the repo"

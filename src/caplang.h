@@ -57,7 +57,7 @@ struct CapLang
     std::span<const std::string_view> reducerCalls;    // member calls that make a scalar: the link is lost on purpose
     std::span<const std::string_view> scanCalls;       // membership scans over a sequence (D7's read)
     std::span<const std::string_view> growCalls;       // member calls that append to their receiver (D7's write, a fill link)
-    std::span<const std::string_view> externalInputs;  // producers whose result is external input (a Producer root)
+    std::span<const std::string_view> externalInputs;  // producers whose result is external input (a Producer root; data only: no reader reads it in CD-1a)
     std::span<const std::string_view> sinks;           // output sinks: a capped result that only feeds these is a display cap
 };
 

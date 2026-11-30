@@ -1,11 +1,16 @@
-# id	kind	fn	want (space-separated key=value that the dump line must carry; a fixture row with no driver proof is P? and counts in no bar)
+# id	kind	fn	want (space-separated key=value that the dump line must carry)
+# The shapes are synthetic: each P row's driver is the fixture function's own parameter, which the fixture's caller feeds
+# from the root, so the fixture is its own driver proof. An id ending in `?` is a DESIGN §8.2 P? row: checked, but counted
+# in neither the P nor the L premise. Not here: P5 (`addRaw`, D7 through a callee) is stage 2, never a CD-1a row; L2
+# (display loops over a clamp) has no synthetic twin yet (L1 and L8 are the nearest shapes); P7 (`GrepScanBatch::collect`,
+# a member grown across calls) has no loop of its own for a CD-1a reader to see.
 P1	row	pairsOf	class=nest order=N^2 cap=kMaxTerms
 P2	row	distinctKeys	class=d7 order=N^2 cap=kMaxTerms
 P3	row	seenScan	class=d7 order=N^2 cap=kMaxTerms root=Field(Opts.question)
 P4	row	dupScan	class=scan-root order=N^2 cap=kMaxTerms
-P6	row	keepDistinct	class=d7 order=N^2 cap=kMaxTerms
-P6	limit	recallTerms	callee=keepDistinct self_size=1
-L1	cap	fillRows	class=display const=kRowCap
+P6?	row	keepDistinct	class=d7 order=N^2 cap=kMaxTerms
+P6?	limit	recallTerms	callee=keepDistinct self_size=1
+L1	cap	fillRows	class=unknown feeds=none const=kRowCap
 L3	reader	countSpaces	class=linear row=0
 L4	norow	readsCapped	-
 L6	nocap	boundedDistance	-
