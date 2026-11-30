@@ -5928,14 +5928,13 @@ struct ForBudgetFit
 // The report switches a continuation carries (INVARIANTS I6): a spelled --answer-grade= (the set= grade) and, on an answer that
 // prints signature lines (`sigs`: --defs, --for), a spelled --def-sigs=, so the next page is asked the way this one was; unspelled,
 // the environment decides there too and nothing is added. The callers, defs and grep verbs' own next= use it as --for's does.
+inline std::string spelledFlag( std::string_view flag, std::string_view spec )
+{
+    return spec.empty() ? std::string() : " " + rw::nextFlag( flag, spec );
+}
 inline std::string reportSwitchNext( const rw::Config& cfg, bool sigs = false )
 {
-    std::string out = cfg.answerGradeSpec.empty() ? std::string() : " " + rw::nextFlag( "--answer-grade=", cfg.answerGradeSpec );
-    if( sigs && !cfg.defSigsSpec.empty() )
-    {
-        out += " " + rw::nextFlag( "--def-sigs=", cfg.defSigsSpec );
-    }
-    return out;
+    return spelledFlag( "--answer-grade=", cfg.answerGradeSpec ) + ( sigs ? spelledFlag( "--def-sigs=", cfg.defSigsSpec ) : std::string() );
 }
 
 // ANSWER-GRADE: a spelled --answer-grade= rides every continuation (a page's next=, a shed unit's next=), so a page asked ungraded
