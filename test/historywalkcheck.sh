@@ -3,6 +3,7 @@
 # (src/gitcmd.h NEVER DOWNLOAD, src/gitmine.h THE BUDGET). No network: the promisor is a local bare repository, built at runtime.
 #
 # In-sample large repositories are single-commit, so nothing else exercises a long or a partial history.
+# (X), near the end: scripts/ci-xplat-outputs.sh, the CI's run-twice determinism harness, holds the walk's wall-clock budget out (#856).
 #
 # Arms:
 #   (P) a blobless clone of a bare repo (uploadpack.allowFilter): the fixture is live, a plain `git log -c --name-only` over a rename
@@ -429,6 +430,74 @@ rc="$(qd "$QF" --no-cache --slice=uselone:v --since=HEAD~1)"
 check "(S2) full clone, a file added after REV: still file_absent_at_rev (rc=$rc)" '[ "$rc" = 0 ] && grep -q "status=\"file_absent_at_rev\"" "$TMP/out"'
 rc="$(qd "$QP" --no-cache --slice=uselone:v --since=HEAD~1)"
 check "(S2b) partial clone, the same file: the rename record was not read, so absence is not claimed: unread_at_rev (rc=$rc)" '[ "$rc" = 0 ] && grep -q "status=\"unread_at_rev\"" "$TMP/out"'
+
+# ── (X) WIN-COLDWARM (#856): the CI determinism harness holds the wall clock out ──
+# scripts/ci-xplat-outputs.sh runs a fixed verb set over test/fixture inside a git work tree, twice on Windows (and once on Linux for
+# the cross-platform diff), and the output trees must be byte-identical. --for's churn=/amp= come from a history walk whose WALL-CLOCK
+# budget fires or not with machine load: on #856 the first Windows run was cut (history_unread="1", fewer churn=) and the second,
+# started right after it, read the whole history. Each answer is disclosed, but they are not the same bytes: a clock cut serves a
+# load-dependent prefix today, and with #879 a fixed no-history degrade, and either way it differs from an uncut walk. So the harness
+# turns the clock budget off (RIPWIRE_GIT_WALK_SECONDS=0; the commit budget still bounds the walk, at the same commit on every machine). Forced here, the same way under any load: the cold run
+# meets a git shim that starts the walk XD seconds late under a caller's clock budget XB below XD, so its clock always fires; the warm
+# run meets plain git under a caller's budget of 0, a machine whose clock never fires. Only the caller's budget and the git differ.
+# RIPWIRE_BASE_XPLAT=<a pre-fix ci-xplat-outputs.sh> adds (XR): that script's two runs differ.
+XB=3; XD=6
+XREPO="$TMP/xrepo"; mkdir -p "$XREPO/test"; cp -R "$ROOT/test/fixture" "$XREPO/test/fixture"
+git init -q -b main "$XREPO"; git -C "$XREPO" add -A; git -C "$XREPO" commit -qm fixture
+for i in 1 2; do echo "<!-- edit $i -->" >> "$XREPO/test/fixture/notes.md"; echo "// edit $i" >> "$XREPO/test/fixture/geometry.h"; git -C "$XREPO" commit -qam "edit $i"; done
+SHIMX="$TMP/shim-coldwarm"; mkdir -p "$SHIMX"
+cat > "$SHIMX/git" <<SH
+#!/bin/sh
+# The record walk only: late by XD seconds while the flag file exists (cold), then the REAL, whole history; plain git otherwise (warm).
+case " \$* " in
+  *" -z "*" --raw "*|*" -z --raw "*)
+    if [ -e "$TMP/xcold.flag" ]; then echo cold >>"$TMP/xwalks"; sleep $XD; else echo warm >>"$TMP/xwalks"; fi ;;
+esac
+exec "$REALGIT" "\$@"
+SH
+chmod +x "$SHIMX/git"
+# xside cold|warm KIND OUT: KIND=direct runs the CI's --for on the bare binary; any other KIND is a ci-xplat-outputs.sh to run. Each run
+# gets its own TMPDIR, so no run is served another's stored walk, and the commit budget is the default whatever the caller exported.
+# The exit code lands in OUT.rc (142: the alarm, which bounds a run whose clock budget is 0 and whose git never ends).
+xside() { local side="$1" kind="$2" out="$3" budget=0 rc=0
+  if [ "$side" = cold ]; then : > "$TMP/xcold.flag"; budget=$XB; else rm -f "$TMP/xcold.flag"; fi
+  rm -rf "$out" "$out.tmp" "$out.rc"; mkdir -p "$out.tmp"
+  if [ "$kind" = direct ]; then
+    ( cd "$XREPO" && env -u RIPWIRE_GIT_WALK_COMMITS PATH="$SHIMX:$PATH" TMPDIR="$out.tmp" RIPWIRE_GIT_WALK_SECONDS=$budget perl -e 'alarm 300; exec @ARGV' \
+        "$BIN" test/fixture --no-cache --for="compute the perimeter of a polygon" >"$out" 2>"$out.err" ) || rc=$?
+  else
+    ( cd "$XREPO" && env -u RIPWIRE_GIT_WALK_COMMITS PATH="$SHIMX:$PATH" TMPDIR="$out.tmp" RIPWIRE_GIT_WALK_SECONDS=$budget perl -e 'alarm 1200; exec @ARGV' \
+        bash "$kind" "$BIN" "$out" >"$out.log" 2>&1 ) || rc=$?
+    [ "$rc" = 0 ] || echo "     $kind exited $rc: $( tail -3 "$out.log" )"
+  fi
+  echo "$rc" > "$out.rc"
+  rm -f "$TMP/xcold.flag"; rm -rf "$out.tmp"
+}
+xok() { [ "$( cat "$1.rc" 2>/dev/null )" = 0 ]; }
+xcount() { awk -v k="$1" '$0 == k { n++ } END { print n + 0 }' "$TMP/xwalks" 2>/dev/null || echo 0; }
+# (X0) THE PREMISE, so (X2) cannot pass because the budget never fired: on this very binary the bare --for of the cold run IS
+# clock-cut and the warm one is not, and the two answers differ.
+: > "$TMP/xwalks"; xside cold direct "$TMP/x.dcold"; xc="$( xcount cold )"
+xside warm direct "$TMP/x.dwarm"; xw="$( xcount warm )"
+check "(X0) premise: the cold --for was clock-cut (history_unread=\"1\", $xc cold walk(s)), the warm one read the whole history ($xw warm walk(s), a churn count, no history_unread)" \
+      'xok "$TMP/x.dcold" && xok "$TMP/x.dwarm" && [ "$xc" -ge 1 ] && [ "$xw" -ge 1 ] && grep -q "history_unread=\"1\"" "$TMP/x.dcold" && ! grep -q "history_unread" "$TMP/x.dwarm" && grep -qE "churn=\"?[0-9]" "$TMP/x.dwarm"'
+check "(X0b) premise: ... so the two bare runs differ: the hazard the harness must hold out is live" '! cmp -s "$TMP/x.dcold" "$TMP/x.dwarm"'
+# (X1)/(X2) the harness itself, cold then warm, under the same callers' budgets the bare runs had.
+: > "$TMP/xwalks"; xside cold "$ROOT/scripts/ci-xplat-outputs.sh" "$TMP/x.scold"; xc="$( xcount cold )"
+: > "$TMP/xwalks"; xside warm "$ROOT/scripts/ci-xplat-outputs.sh" "$TMP/x.swarm"; xw="$( xcount warm )"
+check "(X1) the harness's cold run really met the slow git ($xc late walk(s)) and its warm run the fast one ($xw walk(s)); both exited 0" \
+      'xok "$TMP/x.scold" && xok "$TMP/x.swarm" && [ "$xc" -ge 1 ] && [ "$xw" -ge 1 ]'
+check "(X2) ... and the two output trees are byte-identical" 'diff -r "$TMP/x.scold" "$TMP/x.swarm" >"$TMP/x.sdiff" 2>&1 && [ -s "$TMP/x.scold/repo-for.xml" ]'
+[ -s "$TMP/x.sdiff" ] && cut -c1-200 "$TMP/x.sdiff" | head -8 | sed 's/^/     /'
+check "(X3) the cold harness run waited the slow walk out: repo-for has a churn count and no history_unread" \
+      'grep -qE "churn=\"?[0-9]" "$TMP/x.scold/repo-for.xml" && ! grep -q "history_unread" "$TMP/x.scold/repo-for.xml"'
+if [ -n "${RIPWIRE_BASE_XPLAT:-}" ]; then
+  case "$RIPWIRE_BASE_XPLAT" in /*) ;; *) RIPWIRE_BASE_XPLAT="$PWD/$RIPWIRE_BASE_XPLAT" ;; esac   # xside runs it from $XREPO
+  # (XR) red-first: the pre-fix harness, which left the clock on, prints a clock-cut repo-for on the cold run and differs from the warm.
+  xside cold "$RIPWIRE_BASE_XPLAT" "$TMP/x.bcold"; xside warm "$RIPWIRE_BASE_XPLAT" "$TMP/x.bwarm"
+  check "(XR) the pre-fix harness: the cold repo-for is clock-cut and differs from the warm one" \
+        'xok "$TMP/x.bcold" && xok "$TMP/x.bwarm" && grep -q "history_unread=\"1\"" "$TMP/x.bcold/repo-for.xml" && ! cmp -s "$TMP/x.bcold/repo-for.xml" "$TMP/x.bwarm/repo-for.xml"'
+fi
 
 # ── (R) red-first, on a named pre-fix binary ──
 if [ -n "${RIPWIRE_BASE_BIN:-}" ]; then
