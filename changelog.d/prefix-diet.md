@@ -7,9 +7,9 @@ asks you to paste into CLAUDE.md. A 60-pair live run (Claude Code, Sonnet-class,
 agents act on the CLAUDE.md block's commands (the Skill tool was invoked in 1 of 60 sessions).
 
 - **The skill descriptions** keep their routing words, their boundaries and their one-sentence stop rules, and drop the
-  rest: the 16 lines go from 5,442 B to 4,357 B. The lexical routing eval (`--eval-skills`, frozen test split) moves from
+  rest: the 16 lines go from 5,442 B to 4,436 B. The lexical routing eval (`--eval-skills`, frozen test split) moves from
   63.8 % to 60.0 % hit@1 (floor 52.0 %) and sep-auc from 0.889 to 0.887 (floor 0.83).
-- **The CLAUDE.md block** goes from 3,934 B to 2,467 B. It keeps every line that routes the classes where ripwire was
+- **The CLAUDE.md block** goes from 3,934 B to 2,472 B. It keeps every line that routes the classes where ripwire was
   measured to pay (`--for` to orient; `--impact`, `--callers`, `--uses` for "is it safe to change X"; `--edit-check`,
   `--quality-delta`, `--test-gate`), the subagent brief and the locator route. It drops what the skills already carry (the
   legend-dictionary paragraph, the `--from-trace` line, timings, a citation) and the "rank with `--for`/`--grep` before you
