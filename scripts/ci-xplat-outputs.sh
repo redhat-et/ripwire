@@ -77,7 +77,7 @@ TASK="compute the perimeter of a polygon"
 # cap in force. `0` is "no limit" in gitWalkBudgetValue's own words; a full walk of a 10 K-commit history costs
 # about a second by the rate table in gitmine.h (kubernetes' 142 K commits in 9.8 s), so there is no wall-clock
 # reason to bound it here, and every reason not to: this script's whole job is byte identity between two runs.
-# AND THE CLOCK CUT CANNOT BE REPRODUCED LOCALLY, SO DO NOT "VERIFY" THIS CHANGE THAT WAY. This repository's
+# AND THE CLOCK CUT CANNOT BE REPRODUCED LOCALLY, SO NO LOCAL CHECK CAN CONFIRM THIS CHANGE. This repository's
 # ~10 K commits walk in UNDER A SECOND on a dev machine (gitmine.h's rate table: kubernetes' 142 K in 9.8 s),
 # the seconds budget is an integer, and 0 already means no limit -- so the smallest value that could cut, 1,
 # does not, and no local run ever discloses the cut. Two byte-identical local runs are therefore CONSISTENT
