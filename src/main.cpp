@@ -3354,20 +3354,47 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
     }
 }
 
+// The dispatch winners that NEVER read the call graph. Each answers from d.ing (and, for some, git alone),
+// so main leaves `g` empty and the warm snapshot stores no graph section — the path --deps has always taken,
+// and the next graph verb builds and stores its own. One table rather than a strcmp chain per verb: adding a
+// verb here is the whole change, and the reason it qualifies belongs beside its name.
+//
+//   --deps / --arch   the include-closure and architecture views: the INCLUDE graph, not the call graph.
+//   --whereis         WHEREIS-NO-GRAPH: runCrossRef's arm reads d.ing (seed, def sites, near-miss), the
+//                     redaction tally and the repo's refs (crossref::computeWhereis), never d.g. Its MCP
+//                     twin answers from getIndex(), not from here.
+//   --stray-content   STRAY-NO-GRAPH: git alone (crossref::computeStrayContent takes the root and the ref
+//                     filter), and its --abi and --plan modes from the ingest as well (computeAbiCheck /
+//                     computePlan take d.ing); runCrossRef never hands d.g to any of the three. Neither mode
+//                     has a precedence row, so the winner reads --stray-content for all three shapes.
+//                     test/straynographcheck.sh pins the bytes against a graph-built run.
+//   --ensemble        runMaintenanceViews arm 1: mineChurnPerFile + ensemble::writeEnsembleReport, both of
+//                     which take d.ing; src/ensemble.h names no Graph type at all.
+//   --context-ratio   arm 2: contextratio::writeContextRatioReport( d.ing, … ) reads the symbol and
+//                     REFERENCE tables — reference ROWS, never the resolved edges a graph build adds;
+//                     src/contextratio.h names no Graph type at all.
+//   --hotspots        arm 3: complexity × recent churn. hotspotWorstFnOf( d.ing, … ) and
+//                     mineChurnPerFile( d.ing, … ) are the only helpers it calls that take anything, and
+//                     the arm emits window= and unranked_no_complexity= — no cbo/amp/callers/tested column,
+//                     each of which would need qmetrics. The ONE d.g in runMaintenanceViews is
+//                     --cochange's coCorroboratedTail( ing, &d.g, … ), a different arm with its own row.
+//
+// A verb belongs here only once its arm is shown to read neither d.g, d.fanIn, d.qmetrics nor d.impure, and
+// --grep is the standing counter-example: it looks like a text scan but binds `const Graph& g = d.g`
+// (verbs_grep.h), so it builds and reads the graph like any other graph verb.
+inline constexpr std::string_view kGraphUnreadWinners[] = {
+    "--deps", "--arch", "--whereis", "--stray-content", "--ensemble", "--context-ratio", "--hotspots",
+};
+
 bool graphUnreadByWinner( const rw::Config& c, const char* winner )
 {
-    // WHEREIS-NO-GRAPH: --whereis joins them — runCrossRef's arm reads d.ing (seed, def sites, near-miss), the redaction
-    // tally and the repo's refs (crossref::computeWhereis), never d.g. Its MCP twin answers from getIndex(), not from here.
-    const bool archWins = winner != nullptr
-                          && ( std::strcmp( winner, "--deps" ) == 0 || std::strcmp( winner, "--arch" ) == 0 || std::strcmp( winner, "--whereis" ) == 0 );
+    const bool winnerReadsNoGraph = winner != nullptr
+                                    && std::ranges::any_of( kGraphUnreadWinners,
+                                                            [ winner ]( std::string_view v ) { return v == winner; } );
+    // A MODIFIER can read the graph even when the winner does not, and then it must still be built.
     const bool modifierReadsGraph = !c.pinCensus.empty() || c.metrics || !c.forTask.empty() || !c.exemplar.empty() || c.packSignatures
                                     || !c.fromTrace.empty() || !c.runTrace.empty() || c.packTaskFlag;
-    // STRAY-NO-GRAPH: --stray-content answers from git alone (crossref::computeStrayContent takes the root and the ref
-    // filter), and its --abi and --plan modes from the ingest as well (computeAbiCheck / computePlan take d.ing); runCrossRef
-    // never hands d.g to any of the three. Neither mode has a precedence row, so the winner reads --stray-content for all
-    // three shapes. test/straynographcheck.sh pins the bytes against a graph-built run.
-    const bool strayWins = winner != nullptr && std::strcmp( winner, "--stray-content" ) == 0;
-    return ( archWins || strayWins ) && !modifierReadsGraph;
+    return winnerReadsNoGraph && !modifierReadsGraph;
 }
 
 void warnReportVerbPrecedence( const VerbPrecedence& prec )
