@@ -67,7 +67,23 @@
 namespace rw
 {
 
-// The Python dynamic-attribute hook this file hops from. One spelling, named once.
+// The DYNAMIC-ATTRIBUTE HOOK of each language, as a per-language TABLE and not a shared-file `== Lang::` predicate: that
+// count is a ratchet that may fall and may never rise (test/langidentity/ratchet.tsv), and a table is the shape the house
+// folds such an arm into. Only Python's row is armed by this card — every other language's is empty, and an empty row is
+// what makes the hop Python-only — so adding a language here is the whole change needed to extend it (Ruby's
+// `method_missing`, PHP's `__get`), once that language's hop is measured and gated.
+inline constexpr std::array<std::string_view, kLangCount> kDynAttrHookOfLang = []
+{
+    std::array<std::string_view, kLangCount> table{};   // value-initialised: every language has no hook unless armed below
+    table[ static_cast<std::size_t>( Lang::Python ) ] = "__getattr__";
+    return table;
+}();
+// The hook `lang` spells, or "" when it has none.
+inline std::string_view dynAttrHookOf( Lang lang ) noexcept
+{
+    return enumTableAt( kDynAttrHookOfLang, lang, std::string_view{} );
+}
+// Python's spelling, for the row reader (a row's sym= is matched against the hook of the definition it resolves to).
 inline constexpr std::string_view kGetattrHookName = "__getattr__";
 
 // How many names a pointer row lists; the rest is counted in ga_more=. The card's cap: django's `_wrapped` forwarding floods a
@@ -106,10 +122,13 @@ inline std::pair<std::string_view, std::string_view> splitOwner( std::string_vie
                                          : std::pair{ sym.substr( 0, dot ), sym.substr( dot + 1 ) };
 }
 
-// Is this symbol a Python `__getattr__` DEFINITION with a body? (A `__getattr__ = new_method_proxy(getattr)` is a variable.)
+// Is this symbol its LANGUAGE's dynamic-attribute hook, DEFINED with a body? A language with no hook row answers no for every
+// symbol it has, which is what keeps the card Python-only; a `__getattr__ = new_method_proxy(getattr)` is a variable, not a
+// definition, and its empty body is what rules it out.
 inline bool getattrDef( const Symbol& s ) noexcept
 {
-    return s.lang == Lang::Python && s.name == kGetattrHookName && ReceiverEvidence::callableKind( s.kind ) && s.endByte > s.sigEndByte;
+    const std::string_view hook = dynAttrHookOf( s.lang );
+    return !hook.empty() && s.name == hook && ReceiverEvidence::callableKind( s.kind ) && s.endByte > s.sigEndByte;
 }
 
 // The one `__getattr__` definition a row names, or kNoNode when the row names none — or names a name that MORE THAN ONE such
