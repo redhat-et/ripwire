@@ -217,16 +217,42 @@ a_bytes="$( printf '%s' "$A_OUT" | wc -c | tr -d ' ' )"
 # exactly what they measured; (4b), the WHOLE answer, moves 4300 -> 4600 B by the measured act cost (+221 B here), still far below
 # the 5307 B padded answer. (4e) proves the strip is live (it removed bytes) and that it removed ONLY the act line.
 ACT_STRIP='import re,sys; s=sys.stdin.read(); s=re.sub(r"<act read=\"[^\"]*\"/>","",s); s=re.sub(r"<!-- the act line:.*?-->","",s,flags=re.S); sys.stdout.write(s)'
+# RE-PIN 2026-11-30 (lane answer-grade, by design; PR #866 CI): the report-only answer grade (src/answergrade.h) rides this answer —
+# set="exact" on the name-exact <sigs>, set="floor" why="zero" on the empty <callers> shell, and their full-legend clause (+330 B
+# of the +353 B measured here: 4447 -> 4800 B on macOS, CI 4478 -> 4786). The grade is a label on bytes the answer already
+# ships, and the ungraded answer is the --answer-grade=off answer byte for byte (test/lib/ungrade.py; test/answergradecheck.sh
+# holds it). So, by this arm's own precedent: (4) and (4d) read the answer MINUS the grade and keep their 3000 / 3500 B ceilings
+# measuring exactly what they measured; (4b), the WHOLE answer, moves 4600 -> 4900 B by the measured grade cost, still below the
+# 5307 B padded answer, and its old 4600 B ceiling stays on the ungraded whole answer (4g). (4f) proves the ungrade is live (it
+# removed bytes) and exact (its result is the RIPWIRE_ANSWER_GRADE=0 answer).
+UG="$ROOT/test/lib/ungrade.py"
+A_OUT_GRADED="$A_OUT"
+A_OUT="$( printf '%s' "$A_OUT_GRADED" | python3 "$UG" )"
+A_OUT_UGOFF="$( RIPWIRE_ANSWER_GRADE=0 rw --for=FLOORANCHOR_uniquefn --legend=full )"
+a_graded_bytes="$( printf '%s' "$A_OUT_GRADED" | wc -c | tr -d ' ' )"
+a_bytes="$( printf '%s' "$A_OUT" | wc -c | tr -d ' ' )"
+if [ "$A_OUT" = "$A_OUT_UGOFF" ] && [ "$a_bytes" -lt "$a_graded_bytes" ]; then
+    ok "(4f) the ungrade is live and exact: $a_graded_bytes -> $a_bytes B, and the result is the RIPWIRE_ANSWER_GRADE=0 answer"
+elif [ "$A_OUT" = "$A_OUT_UGOFF" ] && printf '%s' "$A_OUT_UGOFF" | grep -q 'set="exact"'; then
+    no "(4f) the RIPWIRE_ANSWER_GRADE=0 answer still carries set= (the OFF switch did not reach the binary)"
+elif [ "$A_OUT" = "$A_OUT_UGOFF" ]; then
+    ok "(4f) this answer carries no grade (a binary without it, or the grade off): (4)/(4b)/(4d) measure the answer as it is"
+else
+    no "(4f) the answer minus the grade ($a_bytes B) is not the RIPWIRE_ANSWER_GRADE=0 answer (${#A_OUT_UGOFF} chars): ungrade.py and the grade disagree"
+fi
 A_OUT_NOACT="$( printf '%s' "$A_OUT" | python3 -c "$ACT_STRIP" )"
 a_norm_bytes="$( printf '%s' "$A_OUT_NOACT" | python3 -c 'import re,sys; s=sys.stdin.read(); s=re.sub(r"<callers [^>]*>.*?</callers>","",s,flags=re.S); s=re.sub(r"; callers of=:.*?next= lists the whole caller radius","",s,flags=re.S); sys.stdout.write(s)' | sed -E 's/ e="[0-9]+"//g; s/; e= on a d row: the 1-based line where that definition ends, body-inclusive; absent when the extent is not known \(extent_suspect, docs, config\), never 0; l= is the line of the definition.s name, so a definition can start above l=//' \
                  | python3 -c 'import re,sys; s=sys.stdin.read(); s=re.sub(r"<t p=\"[^\"]*\" sym=\"[^\"]*\"/>","",s); m=re.search(r"; tail: [^\]]*?budget-trimmed row\)",s); s=s.replace(m.group(0),"x"*391) if m and len(m.group(0))>391 else s; sys.stdout.write(s)' | wc -c | tr -d ' ' )"
 case "$a_bytes$a_norm_bytes" in *[!0-9]*|'') no "(4) byte counts are not numeric ('$a_bytes' / '$a_norm_bytes')"; a_bytes=999999; a_norm_bytes=999999 ;; esac
 [ "$a_norm_bytes" -lt 3000 ] && ok "(4) the floored bundle without e= and its clause is $a_norm_bytes B (< 3000; pre-fix was 5307 B on this fixture)" \
                              || no "(4) the floored bundle without e= and its clause is $a_norm_bytes B, over the 3000 B ceiling"
-[ "$a_bytes" -lt 4600 ] && ok "(4b) the whole floored bundle is $a_bytes B (< 4600 with e=, the tail page rows, the caller hop, the act line and their legend clauses)" \
-                        || no "(4b) the whole floored bundle is $a_bytes B, over the 4600 B ceiling"
-A_OFF="$( RIPWIRE_NO_CALLER_HOP=1 rw --for=FLOORANCHOR_uniquefn --legend=full )"
-A_OFF_ALL="$( RIPWIRE_NO_CALLER_HOP=1 RIPWIRE_NO_ACTLINE=1 rw --for=FLOORANCHOR_uniquefn --legend=full )"
+case "$a_graded_bytes" in *[!0-9]*|'') no "(4b) byte count is not numeric ('$a_graded_bytes')"; a_graded_bytes=999999 ;; esac
+[ "$a_graded_bytes" -lt 4900 ] && ok "(4b) the whole floored bundle is $a_graded_bytes B (< 4900 with e=, the tail page rows, the caller hop, the act line, the answer grade and their legend clauses)" \
+                               || no "(4b) the whole floored bundle is $a_graded_bytes B, over the 4900 B ceiling"
+[ "$a_bytes" -lt 4600 ] && ok "(4g) the whole floored bundle minus the answer grade is $a_bytes B (< 4600, the pre-grade ceiling)" \
+                        || no "(4g) the whole floored bundle minus the answer grade is $a_bytes B, over the 4600 B pre-grade ceiling"
+A_OFF="$( RIPWIRE_NO_CALLER_HOP=1 rw --for=FLOORANCHOR_uniquefn --legend=full | python3 "$UG" )"
+A_OFF_ALL="$( RIPWIRE_NO_CALLER_HOP=1 RIPWIRE_NO_ACTLINE=1 rw --for=FLOORANCHOR_uniquefn --legend=full | python3 "$UG" )"
 A_OFF="$( printf '%s' "$A_OFF" | python3 -c "$ACT_STRIP" )"
 a_off_bytes="$( printf '%s' "$A_OFF" | wc -c | tr -d ' ' )"
 a_on_strip="$( printf '%s' "$A_OUT_NOACT" | python3 -c 'import re,sys; s=sys.stdin.read(); s=re.sub(r"<callers [^>]*>.*?</callers>","",s,flags=re.S); s=re.sub(r"; callers of=:.*?next= lists the whole caller radius","",s,flags=re.S); s=re.sub(r" est_tokens=\"[0-9]+\"","",s); sys.stdout.write(s)' )"

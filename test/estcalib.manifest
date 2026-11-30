@@ -14,11 +14,16 @@ expand 541 542 456 --expand=billableTotal
 # for-named / for-named-noe re-pinned 2026-10-22 (lane mf1-nx: billableTotal is ONE function on the name-exact route, so the answer
 # carries the caller hop <callers> and its legend clause; 1031->1257 / 967->1193 o200k, measured with pin.py; the twins still
 # differ by exactly the e= rows, 64 o200k). Other rows kept (pin.py re-measured them within 1-8% of their pins).
-for-named 1393 1386 1893 --for=billableTotal
-for-named-noe 1266 1259 1710 RIPWIRE_FOR_ENDLINES=never --for=billableTotal
+# for-named / for-named-noe / for-named-nohop re-pinned 2026-11-30 (lane answer-grade, PR #866; pin.py + tiktoken 0.14, nohop by hand):
+# the report-only answer grade rides these three answers (set="exact" on the name-exact <sigs>, set=/why= on <callers>, and their
+# legend clause): +342 B / +92 o200k on for-named. The old pins also predated main's own drift on these rows (for-named with the grade
+# OFF, the main answer byte for byte, is 1531 o200k against the 1393 pin). Measured against the LIVE tokenizer the 10-pin MAPE is 22% with the grade
+# ON and 22% OFF, so the grade does not move the estimator's accuracy; the stale pins did (31% ON / 27% OFF). Other rows kept.
+for-named 1623 1616 2030 --for=billableTotal
+for-named-noe 1495 1488 1847 RIPWIRE_FOR_ENDLINES=never --for=billableTotal
 # for-named-nohop (mf1-nx fix round 1, rule 4 twin): RIPWIRE_NO_CALLER_HOP=1 keeps the pre-hop answer priced at its old pin (1031 o200k),
 # so the path the hop switches off stays pinned beside the one it moved.
-for-named-nohop 1112 1107 1517 RIPWIRE_NO_CALLER_HOP=1 --for=billableTotal
+for-named-nohop 1338 1333 1649 RIPWIRE_NO_CALLER_HOP=1 --for=billableTotal
 # for-budgeted re-pinned 2026-10-14 (forbudget-soft: an explicit budget is a soft row target — the header is no longer shed to fit, measured with pin.py; other rows kept).
 # …and 2026-10-15 (round C: reserve sections first — the tail keeps its share and carries page rows with sym=; 855->982 o200k).
 # …and 2026-11-14 (TOKEN-BUDGET-MONOTONE: the budget sheds the unbudgeted answer instead of choosing a tighter posture, so the

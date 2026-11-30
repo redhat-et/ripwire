@@ -176,7 +176,7 @@ BLOCKS = {
     "shortkey": (r"<!-- shortkey:.*?</shortkey>", [
         ("rung n=leaf: X written Q.leaf", r'<rung n="leaf"'), ("rung n=substring: definitions", r'<rung n="substring"'),
         ("held=lit: the lit block lists this key", r' held="lit"'), ("floor=1: the scan stopped early, counts are floors", r'<rung [^>]*floor="1"')]),
-    "reexports": (r"<reexports>.*?</reexports>", [
+    "reexports": (r"<reexports[ >].*?</reexports>", [   # [ >]: the open tag may carry the report-only answer grade (set=/why=, src/answergrade.h)
         ("glob=1 a glob/star hop", r' glob="1"'), ("cands=N the path names N same-named crates", r' cands="'), ("ns= a namespace hop", r' ns="'),
         ("def q= the qualifier the task wrote", r' q="'), ("q_by=alias only a consumer", r' q_by="'), ("q_unmatched=1 no chain proves Q", r' q_unmatched="'),
         ("as_skipped=N renamed re-exports", r' as_skipped="')]),
