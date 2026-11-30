@@ -10,7 +10,8 @@
 # Three copies of the same fixture, each run through the same five verbs (map, --for, --callers, --impact, --expand):
 #   repo-*   test/fixture inside the checkout: git present, so --for's churn=/amp= and at= come from real history
 #            (both CI checkouts are full-history, fetch-depth 0, of the same commit; the churn window is anchored to
-#            HEAD's commit date, not the wall clock, so the two runs agree whenever they run).
+#            HEAD's commit date, not the wall clock, and the walk's wall-clock budget is off (below), so the two runs
+#            agree whenever, and however loaded, they run).
 #   tree-*   an LF copy outside any git work tree: the same answers with no git at all.
 #   crlf-*   a CRLF copy of tree/ (every "\n" rewritten "\r\n"), made the same way on both platforms. It is how a
 #            Windows clone with core.autocrlf=true (the Git for Windows default) reads the fixture.
@@ -46,6 +47,16 @@ done
 # Python on Windows is a native program: hand it Windows spellings (C:/...) rather than rely on Git Bash's argument
 # conversion. cygpath exists only under Git Bash/MSYS; elsewhere a path is already the native spelling.
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+
+# THE WALL CLOCK IS NOT AN INPUT HERE. The git history walk behind --for's churn=/amp= has two budgets: a commit count
+# (RIPWIRE_GIT_WALK_COMMITS), which cuts at the same commit on every machine, and a wall clock (RIPWIRE_GIT_WALK_SECONDS,
+# 20 s), which cuts wherever the machine was when it ran out. Whether the clock fires at all moves with machine load: on
+# #856 the first of the two Windows runs was cut ("after the newest 9965 commits", history_unread="1", fewer churn=) and the
+# second, started right after it, read the whole history. That answer is disclosed, so it is not a wrong answer, but it is not
+# the same bytes, and this script exists to compare bytes. So every verb below runs with the clock budget off (0 = no limit);
+# the commit budget still bounds the walk, by a count every machine reproduces, and a git that stalls is bounded by the CI
+# job's timeout-minutes instead of by a disclosed cut. test/historywalkcheck.sh (X) holds it.
+export RIPWIRE_GIT_WALK_SECONDS=0
 
 TASK="compute the perimeter of a polygon"
 # run NAME ROOT [ARGS...] — cwd is the caller's.
