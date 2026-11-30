@@ -4,7 +4,7 @@
 # loop on each trip of an enclosing loop over the same or a growing container. The order is N^k (src/order.h); the row is
 #   <r kind="super-linear" sym= p= call= why="N^2: outer x inner; what repeats (T1|T2)" sev="minor" .../>
 #
-# Fixtures: test/loopfixtures/<lang>/<id>/site.{h,c} + expect.tsv (`order<TAB>class<TAB>note`), the site's line marked
+# Fixtures: test/loopfix/<lang>/<id>/site.{h,c} + expect.tsv (`order<TAB>class<TAB>note`), the site's line marked
 # with a SITE comment. order is an order token (a row with that token, at the SITE line), `-` (no super-linear row in the
 # file) or `?` (stage 2 decides: printed, not scored). TEMPLATE/ARMS.txt lists the ten synthetic arms every table carries.
 #
@@ -19,7 +19,8 @@
 #       none. With RIPWIRE_BASE_BIN the base binary prints no super-linear row on the fixtures.
 #   (E) scaling: four generated inputs at S and 4S (S sibling loops; nesting 16 vs 64; S functions; one line of S tokens):
 #       the kind's own cost (ON minus OFF; instructions retired where /usr/bin/time -l reports them, else wall) at 4S is
-#       <= 6x its cost at S. Premise: every run exits 0 with a count, and the looping shapes print rows at S.
+#       <= 6x its cost at S. Premise: every run exits 0 with a count, and the looping shapes print rows at S. Each repo runs
+#       once before it is measured, so no arm pays a fresh repo's first-run git work.
 #   (F) self-check: the kind's own engine (src/order.h, src/loopfacts.h, src/looplang*.h) prints no row.
 #   (G) the cache and the sidecar: a run cached with the kind OFF, then ON, prints the uncached rows; a pinned sidecar records
 #       `superlinearon 1` and a new site against it prints; a sidecar without that line (written before the kind) prints none.
@@ -30,7 +31,7 @@ set -u
 ROOT=$( cd "$( dirname "$0" )/.." && pwd )
 BIN=${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
-FIX=$ROOT/test/loopfixtures
+FIX=$ROOT/test/loopfix
 TMP=$( mktemp -d "${TMPDIR:-/tmp}/loopcheck.XXXXXX" )
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/home"
@@ -186,6 +187,9 @@ for spec in siblings:400 nesting:16 functions:400 oneline:20000; do
     gen "$shape" "$s" "$TMP/scale_${shape}_s/x"; gen "$shape" "$big" "$TMP/scale_${shape}_b/x"
     mkrepo "$TMP/scale_${shape}_rs" "$TMP/scale_${shape}_s/x"; mkrepo "$TMP/scale_${shape}_rb" "$TMP/scale_${shape}_b/x"
     qd "$TMP/scale_${shape}_rs" "$TMP/scale_${shape}.xml" --quality-kinds=super-linear
+    # warm the 4S repo too: the first run in a fresh repo pays one-time git work (measured 4.9e9 vs 0.5e9 instructions on the
+    # same 1600-loop input), which would be charged to whichever arm ran first
+    qd "$TMP/scale_${shape}_rb" "$TMP/scale_${shape}_b.xml" --quality-kinds=super-linear
     n_scale=$( rows "$TMP/scale_${shape}.xml" | grep -c . )
     case "$shape" in oneline) want_rows=0 ;; *) want_rows=1 ;; esac
     if [ "$( cat "$TMP/scale_${shape}.xml.rc" )" != 0 ] || { [ "$want_rows" = 1 ] && [ "$n_scale" = 0 ]; }; then

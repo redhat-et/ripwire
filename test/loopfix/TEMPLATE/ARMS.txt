@@ -1,4 +1,4 @@
-The ten synthetic arms every language table must carry (test/loopfixtures/<lang>/<id>/, one function per directory, the
+The ten synthetic arms every language table must carry (test/loopfix/<lang>/<id>/, one function per directory, the
 site's line marked with a SITE comment, expect.tsv = one line `order<TAB>class<TAB>note`; order is an order token, `-` for
 no row, `?` for a site stage 2 decides, reported and not scored). test/loopcheck.sh walks every language directory except
 this one, and fails a language with zero positives or zero look-alikes.
