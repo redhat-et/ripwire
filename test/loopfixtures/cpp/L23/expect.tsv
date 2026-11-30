@@ -1,0 +1,2 @@
+order	class	note
+-	reset-per-trip	blind read row 26 (src/ifacedispatch.h:293): a key buffer refilled from the item each trip

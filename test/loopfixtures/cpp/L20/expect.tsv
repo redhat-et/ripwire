@@ -1,0 +1,2 @@
+order	class	note
+-	equal-run	blind read row 29 (src/ingest_binds.h:1483 sendTargets): a walk from lower_bound that stops when the key changes
