@@ -3314,9 +3314,27 @@ inline void runResolvePool( std::size_t workers, Fn&& body )
             failed[ w ] = std::current_exception();   // rethrown below, in worker order
         }
     };
-    for( std::size_t w = 1; w < workers; ++w )
+    // A thread this platform refuses is a DEGRADE, not a failure: the range runs on this thread instead, and the
+    // answer is the same bytes either way — which is the whole claim of this lane, so it is `answerUnchanged` and
+    // not a sink. Guarded because a throw out of emplace_back would leave the threads already in `pool` joinable,
+    // and destroying a joinable thread is std::terminate.
+    std::size_t spawned = 1;
+    for( ; spawned < workers; ++spawned )
     {
-        pool.emplace_back( [ &guarded, w ]() noexcept { guarded( w ); } );
+        try
+        {
+            pool.emplace_back( [ &guarded, w = spawned ]() noexcept { guarded( w ); } );
+        }
+        catch( ... )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "a resolve range runs on this thread instead of its own: only slower",
+                      "resolve pool: a worker thread could not be created — the ranges no thread took run on this thread" );
+            break;
+        }
+    }
+    for( std::size_t w = spawned; w < workers; ++w )
+    {
+        guarded( w );   // the ranges no thread took
     }
     guarded( 0 );
     for( std::thread& th : pool )

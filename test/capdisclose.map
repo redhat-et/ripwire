@@ -192,6 +192,8 @@ kMaxAffixSet	pending:B43 search affix-set bound, not audited yet (LARGE-PARTIAL-
 kMaxAstQueryNesting	pending:B43 ingest extraction bound (LARGE-PARTIAL-1 widened the lint to ingest*.h); the sibling lane NO-SKIP-INGEST owns the ingest limits and audits it
 kMaxEditDistance	none:the did-you-mean edit-distance threshold, a suggestion and never an answer row
 kMaxParseWorkers	none:the ceiling of the RIPWIRE_PARSE_THREADS knob (parse-pool worker count); the merge orders every family, so the answer does not depend on it (snapdeterminismcheck), and no row is cut
+kMaxResolveWorkers	none:the ceiling of the RIPWIRE_RESOLVE_THREADS knob (resolve-pool worker count); the merge concatenates every buffer in worker-index order, which is reference order, and the counters are integer sums, so the answer does not depend on it (resolveworkercheck arm D) and no row is cut
+kMinRefsPerResolveWorker	none:the work floor under which the resolve pool runs ONE worker (the serial loop, no thread created); it decides how many workers split the references, never which references are resolved or what any of them resolves to
 kMaxExactLen	pending:B43 search exact-set bound, not audited yet (LARGE-PARTIAL-1 scope widening)
 kMaxExactSet	pending:B43 search exact-set bound, not audited yet (LARGE-PARTIAL-1 scope widening)
 kMaxGitWorkers	sink:DISCLOSE
