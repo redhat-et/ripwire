@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# resolveworkercheck.sh — the resolve loop runs on N workers, and the ANSWER does not know it.
+#
+# WHAT EACH ARM IS FOR. The brief this landed under asks which arms are DETECTORS (red on the serial parent,
+# so they prove the new path exists and is exercised) and which are SAFETY properties (green on both, so they
+# only hold the contract). Both are stated per arm below, and the arm names say it too.
+#
+#   (A) DETECTOR  — the RIPWIRE_RESOLVE_THREADS knob exists at all: a value that is not a whole number in range
+#                   is refused with one stderr line. The serial parent has no such knob and prints nothing.
+#   (B) DETECTOR  — the pool really splits: `[mem] resolve_workers n=` is printed, and n > 1 on a corpus with
+#                   enough references to split. The parent prints no such line, and could not report n > 1.
+#   (C) DETECTOR  — the knob is obeyed: n == 1 at RIPWIRE_RESOLVE_THREADS=1, and n == 4 at =4.
+#   (D) SAFETY    — stdout is byte-identical at 1, 2, 3 and 17 workers, and a 17-worker run repeated is
+#                   identical to itself. Green on the parent too (it has one code path), which is the point:
+#                   this arm is the CHECK on the ordering claim, never the claim. What makes the order fixed is
+#                   stated in src/resolveworker.h above resolveRanges — whole-file ascending ranges assigned
+#                   statically, buffers concatenated in worker-index order, integer counters summed, and an edge
+#                   accumulator whose keys no two workers share, so no float is ever added across a boundary.
+#   (E) SAFETY+   — the RIPWIRE_STATS ask counters are EQUAL across worker counts (one ask per reference, so a
+#                   split cannot change them), while the work counters (memo builds and walks) never fall. On
+#                   the parent the two runs are the same code and the arm is trivially green; here it is the
+#                   real statement that a split memo multiplies MISSES and nothing else.
+#   (F) SAFETY    — a multi-worker answer is still well-formed XML.
+#
+# Usage: resolveworkercheck.sh [ROOT] [RIPWIRE_BIN]
+set -u
+
+root=${1:-.}
+bin=${2:-./build/ripwire}
+if [ ! -x "$bin" ]; then
+  echo "resolveworkercheck: no binary at $bin" >&2
+  exit 2
+fi
+
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+fail=0
+note() { printf '%s\n' "$1"; }
+bad() { printf 'FAIL %s\n' "$1"; fail=1; }
+
+# the corpus: the repo itself, which is large enough that the pool splits it (kMinRefsPerResolveWorker = 20000)
+corpus=$root
+refs=$(RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null | sed -n 's/.*family references size=\([0-9]*\).*/\1/p' | head -1)
+if [ -z "$refs" ]; then
+  bad "(pre) RIPWIRE_STATS printed no reference count for $corpus"
+  exit $fail
+fi
+note "resolveworkercheck: $corpus has $refs references"
+if [ "$refs" -lt 40000 ]; then
+  bad "(pre) $corpus has $refs references — under 40000 the pool cannot split and arms (B)-(E) would pass vacuously"
+  exit $fail
+fi
+
+workers_of() {   # $1 = RIPWIRE_RESOLVE_THREADS ("" = default)
+  if [ -z "$1" ]; then
+    RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null | sed -n 's/.*resolve_workers n=\([0-9]*\).*/\1/p' | head -1
+  else
+    RIPWIRE_RESOLVE_THREADS="$1" RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null | sed -n 's/.*resolve_workers n=\([0-9]*\).*/\1/p' | head -1
+  fi
+}
+
+# ── (A) DETECTOR: the knob is refused by name on a bad value ───────────────────────────────────────────────
+refusal=$( RIPWIRE_RESOLVE_THREADS=not-a-number "$bin" "$corpus" --no-cache 2>&1 >/dev/null | grep -c 'ignoring RIPWIRE_RESOLVE_THREADS' )
+if [ "$refusal" -lt 1 ]; then
+  bad "(A) RIPWIRE_RESOLVE_THREADS=not-a-number was not refused by name — the knob is missing (the serial parent fails here)"
+else
+  note "ok (A) a bad RIPWIRE_RESOLVE_THREADS is refused by name"
+fi
+
+# ── (B) DETECTOR: the pool reports its split, and it IS a split ────────────────────────────────────────────
+wdefault=$(workers_of "")
+if [ -z "$wdefault" ]; then
+  bad "(B) no '[mem] resolve_workers n=' line — the resolve pool is not there (the serial parent fails here)"
+elif [ "$wdefault" -lt 2 ]; then
+  bad "(B) the default run used $wdefault worker on $refs references — the parallel path is not exercised"
+else
+  note "ok (B) the default run split $refs references over $wdefault workers"
+fi
+
+# ── (C) DETECTOR: the knob is obeyed ───────────────────────────────────────────────────────────────────────
+w1=$(workers_of 1)
+w4=$(workers_of 4)
+if [ "$w1" != "1" ]; then
+  bad "(C) RIPWIRE_RESOLVE_THREADS=1 reported n=$w1, expected 1"
+elif [ "$w4" != "4" ]; then
+  bad "(C) RIPWIRE_RESOLVE_THREADS=4 reported n=$w4, expected 4"
+else
+  note "ok (C) the worker count follows the knob (1 and 4)"
+fi
+
+# ── (D) SAFETY: the answer is the same bytes at every worker count, and a repeat is the same bytes ─────────
+for n in 1 2 3 17; do
+  RIPWIRE_RESOLVE_THREADS=$n "$bin" "$corpus" --no-cache > "$tmp/w$n" 2>/dev/null
+done
+RIPWIRE_RESOLVE_THREADS=17 "$bin" "$corpus" --no-cache > "$tmp/w17b" 2>/dev/null
+same=1
+for n in 2 3 17; do
+  if ! cmp -s "$tmp/w1" "$tmp/w$n"; then
+    bad "(D) $n workers wrote different bytes than 1 worker"
+    same=0
+  fi
+done
+if ! cmp -s "$tmp/w17" "$tmp/w17b"; then
+  bad "(D) two 17-worker runs wrote different bytes — the merge depends on the schedule"
+  same=0
+fi
+if [ "$same" = 1 ]; then
+  note "ok (D) 1 / 2 / 3 / 17 workers write one answer, and 17 twice writes it twice"
+fi
+
+# ── (E) SAFETY+: asks are equal across worker counts; memo work never falls ────────────────────────────────
+stats_of() { RIPWIRE_RESOLVE_THREADS="$1" RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null | grep '^\[mem\]' > "$2"; }
+stats_of 1 "$tmp/s1"
+stats_of 17 "$tmp/s17"
+num() { sed -n "s/.*\[mem\] $2 .*$3=\([0-9]*\).*/\1/p" "$1" | head -1; }
+asks_ok=1
+# ONE ask per reference (or per candidate of one), so a split cannot change the total. Measured on envoy,
+# 1 worker vs 17: every one of these was equal to the byte. The counters NOT in this list — plausible
+# owned_asks, canon_split asks, subclass_walk clause_asks, meant_asks, base_edges pairs — are out-of-LINE
+# asks, which a memo hit would have skipped, so they belong with the work counters below.
+for pair in "recv_cone asks" "recv_method asks" "guarded_walk calls" "guarded_answer asks" "inherited asks" \
+            "reach_by_name asks" "alias_walk calls" "arrow_walk calls"; do
+  set -- $pair
+  a=$(num "$tmp/s1" "$1" "$2"); b=$(num "$tmp/s17" "$1" "$2")
+  if [ -z "$a" ] || [ -z "$b" ]; then
+    bad "(E) [mem] $1 $2 is missing from one of the two runs"
+    asks_ok=0
+  elif [ "$a" != "$b" ]; then
+    bad "(E) [mem] $1 $2 is $a on 1 worker and $b on 17 — one ask per reference must not depend on the split"
+    asks_ok=0
+  fi
+done
+for pair in "recv_cone builds" "recv_method walks" "guarded_walk walks" "plausible reads" "inherited walks" \
+            "plausible owned_asks" "canon_split asks" "subclass_walk clause_asks" "subclass_walk clause_reads" "base_edges pairs"; do
+  set -- $pair
+  a=$(num "$tmp/s1" "$1" "$2"); b=$(num "$tmp/s17" "$1" "$2")
+  if [ -z "$a" ] || [ -z "$b" ]; then
+    bad "(E) [mem] $1 $2 is missing from one of the two runs"
+    asks_ok=0
+  elif [ "$b" -lt "$a" ]; then
+    bad "(E) [mem] $1 $2 FELL from $a to $b across the split — a per-worker memo cannot serve more"
+    asks_ok=0
+  fi
+done
+if [ "$asks_ok" = 1 ]; then
+  note "ok (E) every ask total is split-invariant; no memo did less work on 17 workers than on 1"
+fi
+
+# ── (F) SAFETY: a multi-worker answer is well-formed ───────────────────────────────────────────────────────
+if command -v xmllint > /dev/null 2>&1; then
+  if xmllint --noout "$tmp/w17" 2>/dev/null; then
+    note "ok (F) the 17-worker answer is well-formed XML"
+  else
+    bad "(F) the 17-worker answer is not well-formed XML"
+  fi
+else
+  note "skip (F) xmllint is not installed"
+fi
+
+if [ "$fail" = 0 ]; then
+  echo "resolveworkercheck: PASS"
+fi
+exit $fail
