@@ -474,6 +474,7 @@ for _g in \
     defoverdeclcheck \
     defslookupcheck \
     degradedhintcheck \
+    deliverymetercheck \
     demoterefillcheck \
     dependencypincheck \
     deplangscheck \
