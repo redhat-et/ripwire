@@ -809,6 +809,7 @@ for _g in \
     mcpframehonestycheck \
     mcpgrepdegradedcheck \
     mcphandlecheck \
+    mcphandletablecheck \
     mcpincrementalcheck \
     mcplisttrimcheck \
     mcpmanifestcheck \
@@ -1235,6 +1236,7 @@ for _g in \
     verifycheck \
     versioncheck \
     versionlabelcheck \
+    vrdeclscanlinearcheck \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \

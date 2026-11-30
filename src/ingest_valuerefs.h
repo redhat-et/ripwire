@@ -250,7 +250,53 @@ struct VrScope
     std::vector<std::string>      fed;             // containers declared here that received a function value
     std::vector<RawRef>           pending;         // calls through a container declared here, awaiting `fed`
     std::vector<VrTyped>          types;           // IX-1: the names declared here with a struct type (C family)
+
+    // VR-DECLSET (Q2-A): a MEMBERSHIP side-table over `decls`, and nothing more. `decls` stays the ordered,
+    // duplicate-preserving truth — every reader that cares about ORDER or MULTIPLICITY (emitForwardedCalls'
+    // sortUnique inputs, `types`' reverse scan for the LAST type of a name) keeps reading the vector. Only the
+    // four "does this scope declare that name?" tests read this set, so no answer byte can move.
+    //
+    // THE DEFECT it removes: the walk declares on encounter, then asks "is this identifier shadowed?" once per
+    // identifier in a value position — `std::ranges::find( sc.decls, name )`, a linear scan of the scope's
+    // declarations. At FILE scope on a generated or amalgamated translation unit that is identifiers × top-level
+    // names: on a 3.0 MB generated C file (14 000 file-scope declarations, 100 000 call-argument identifiers)
+    // the scan was 57% of the whole run's wall against a byte-matched 100-declaration control.
+    //
+    // Filled LAZILY and only past kVrDeclSetMin, from a watermark, because `decls` is append-only for a scope's
+    // whole life (openScope builds it, harvest/patternNames append, nothing erases): declSetUpTo records how much
+    // of `decls` the set already holds, so topping it up is O(new names) and the total work over a scope is
+    // O(decls). mutable because the four tests are const.
+    mutable HashSet<std::string_view> declSet;
+    mutable std::size_t               declSetUpTo = 0;
 };
+
+// VR-DECLSET: the one membership test over VrScope::decls. Under kVrDeclSetMin names the linear scan wins
+// outright (no hashing, no allocation, the whole list in one or two cache lines), so ordinary code — where a
+// scope declares a handful of names — pays exactly what it paid before and never builds a set at all. Past it
+// the side-table is topped up from its watermark and answered with one lookup.
+//
+// kVrDeclSetMin is NOT a cap: it chooses between two implementations of ONE predicate that agree at every
+// value for every input, so it cuts nothing, hides nothing and has nothing to disclose. 32 is where a flat
+// hash lookup stops losing to a short contiguous scan on this shape; the answer is identical either side.
+inline constexpr std::size_t kVrDeclSetMin = 32;
+
+inline bool vrScopeDeclares( const VrScope& sc, std::string_view name )
+{
+    if( sc.decls.size() < kVrDeclSetMin )
+    {
+        return std::ranges::find( sc.decls, name ) != sc.decls.end();
+    }
+    if( sc.declSetUpTo != sc.decls.size() )
+    {
+        sc.declSet.reserve( sc.decls.size() );                              // one bucket cascade, not nine (CONTRIBUTING.md §Containers)
+        for( std::size_t k = sc.declSetUpTo; k < sc.decls.size(); ++k )
+        {
+            sc.declSet.insert( sc.decls[k] );
+        }
+        sc.declSetUpTo = sc.decls.size();
+    }
+    return sc.declSet.contains( name );
+}
 
 // IX-1: one initializer POSITION of a struct body: the field's name ("" = an anonymous struct / union member, which holds one
 // position but no call names it) and whether a non-braced value there would be brace-elided into it (an array, or a field of
@@ -1560,7 +1606,10 @@ private:
     }
 
     // The innermost non-file scope declaring `name` (index into m_scopes), or 0 when none does.
-    std::size_t declaringScope( std::string_view name ) const noexcept
+    // Not noexcept any more, and that is deliberate: it asks vrScopeDeclares, which may top up a scope's
+    // membership side-table and so may allocate. A `noexcept` here would have turned an allocation failure
+    // into std::terminate inside a walk the memory guard is meant to be able to cut.
+    std::size_t declaringScope( std::string_view name ) const
     {
         for( std::size_t k = m_scopes.size(); k > 1; --k )
         {
@@ -1569,7 +1618,7 @@ private:
             {
                 continue;   // a Python/JS class attribute is not visible inside the class's methods; a C++ data member IS
             }
-            if( std::ranges::find( sc.decls, name ) != sc.decls.end() )
+            if( vrScopeDeclares( sc, name ) )                               // VR-DECLSET: membership only — `decls` keeps its order
             {
                 return k - 1;
             }
@@ -1744,12 +1793,14 @@ private:
         // never the default comparator: libstdc++ debug aborts on string_view operator< (portablebuildcheck #6b)
         rw::sortutil::sortUnique( m_fnDeclNames, rw::sortutil::svLess );
         rw::sortutil::sortUnique( m_relImportNames, rw::sortutil::svLess );
-        const std::vector<std::string_view>& fileDecls = m_scopes.front().decls;
+        const VrScope& fileScope = m_scopes.front();
         for( RawRef& r : m_fwdSites )
         {
             const std::string_view nm = r.name;
             const bool imported = std::ranges::binary_search( m_relImportNames, nm, rw::sortutil::svLess );
-            const bool declared = std::ranges::binary_search( m_fnDeclNames, nm, rw::sortutil::svLess ) && std::ranges::find( fileDecls, nm ) == fileDecls.end();
+            // VR-DECLSET: the same file-scope membership test, once per queued forwarded site (the audit's six
+            // sites missed this one; it is the same scan over the same vector).
+            const bool declared = std::ranges::binary_search( m_fnDeclNames, nm, rw::sortutil::svLess ) && !vrScopeDeclares( fileScope, nm );
             if( imported || declared )
             {
                 m_out.push_back( std::move( r ) );
@@ -2044,7 +2095,7 @@ private:
         {
             return;
         }
-        const bool fileShadow = std::ranges::find( m_scopes.front().decls, name ) != std::ranges::end( m_scopes.front().decls );
+        const bool fileShadow = vrScopeDeclares( m_scopes.front(), name );   // VR-DECLSET: the file scope, once per identifier — the hot one
         landValue( i, j, name, s, fileShadow, {} );
     }
 
@@ -3286,7 +3337,7 @@ private:
         for( std::size_t k = m_scopes.size(); k > 0; --k )
         {
             const VrScope& sc = m_scopes[k - 1];
-            if( std::ranges::find( sc.decls, name ) == sc.decls.end() )
+            if( !vrScopeDeclares( sc, name ) )                              // VR-DECLSET: membership; `types` below still decides WHICH type, in order
             {
                 continue;
             }
