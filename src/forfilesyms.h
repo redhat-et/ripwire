@@ -309,9 +309,28 @@ struct TailPointerSpan
     std::string_view p, sym, rank;
     std::string_view kind;   // AF4 T-C: ptr= on the pointer ("twin" DECL-TWIN, "side" ONE-SIDE-REACH; "" SIBLING-DEMOTE, the common kind)
 };
-// `text` with each span (in text order) rewritten in place as <t p= sym= r= ptr=/> (r= only when the row had one, ptr= only when the
-// span names a kind), `legend` before the first; "" when `spans` is empty. ONE-SIDE-REACH (foronesidereach.h), SIBLING-DEMOTE
-// (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print through it.
+// GETATTR-HOP (forgetattrhop.h): ` ga="…"[ ga_more="N"]` of the row being rewritten, verbatim, or "". Every OTHER attribute of a
+// demoted row describes bytes the pointer no longer carries (its line range, its metrics, its text) and goes with them; ga= is a
+// fact about the very symbol the pointer still names — the names that __getattr__'s own body reaches — so it rides across. Read
+// off the row's own bytes, so no caller of tailPointerText has to carry it. Empty run: the pointer is the byte-identical one.
+inline std::string pointerGaRun( std::string_view row )
+{
+    std::string run;
+    for( const std::string_view open : { std::string_view( " ga=\"" ), std::string_view( " ga_more=\"" ) } )
+    {
+        const std::size_t at = row.find( open );
+        const std::size_t end = at == std::string_view::npos ? std::string_view::npos : row.find( '"', at + open.size() );
+        if( end != std::string_view::npos )
+        {
+            run.append( row.substr( at, end + 1 - at ) );
+        }
+    }
+    return run;
+}
+// `text` with each span (in text order) rewritten in place as <t p= sym= r= ptr= [ga= ga_more=]/> (r= only when the row had one,
+// ptr= only when the span names a kind, ga= only when the row carried the GETATTR-HOP), `legend` before the first; "" when `spans`
+// is empty. ONE-SIDE-REACH (foronesidereach.h), SIBLING-DEMOTE (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print
+// through it.
 // AF4 T-C: the KIND is on the row (ptr=), not read from which legend comment precedes it. Each legend used to label the pointers
 // after it by POSITION, so it could not move: lifted to the trailing legend every <t> read as every kind (AF1's deviation from
 // AF2's spec, results/AF1_ANSWERFIRST_1118/READOUT.md §6). With ptr= the legends define by attribute and may move.
@@ -329,7 +348,9 @@ inline std::string tailPointerText( std::string_view text, std::span<const TailP
         out += s.sym;
         out += s.rank.empty() ? std::string() : "\" r=\"" + std::string( s.rank );
         out += s.kind.empty() ? std::string() : "\" ptr=\"" + std::string( s.kind );
-        out += "\"/>";
+        out += "\"";
+        out += pointerGaRun( text.substr( s.at, s.end - s.at ) );   // GETATTR-HOP: "" on every row that carries none (byte-identical)
+        out += "/>";
         from = s.end;
     }
     return spans.empty() ? std::string() : out.append( text.substr( from ) );
