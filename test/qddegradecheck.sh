@@ -119,7 +119,7 @@ mkfx(){
 }
 # target: complexity+nesting (grow), verbosity (chatty), params (wide 5->6), api-surface (api_scale 1->2, a header),
 # error-masking (an emptied catch), dead-code (legacy_used loses its caller), duplication + new-clone-of-reused-helper
-# (helper, fan-in 3, copied), placeholder (a TODO, a NotImplementedError stub), defect-shape (a .format arity miss); tangle (sweep, new)
+# (helper, fan-in 3, copied), placeholder (a TODO, a NotImplementedError stub), defect-shape (a .format arity miss); tangle (sweep, new); super-linear (readersOf, new)
 mktarget(){
     local R="$1"
     printf '#pragma once\ninline int api_scale( int a, int b ) { return a * b; }\n' >"$R/src/api.h"
@@ -148,6 +148,13 @@ mktarget(){
         for i in $( seq 1 80 ); do printf '                            r += c * %s;\n' "$i"; done
         printf '                        }\n                    }\n                    ++r;\n                }\n            }\n        }\n    }\n    return r;\n}\n'
     } >"$R/src/deep.cpp"
+    {   # super-linear (a NEW function: the list it appends to is searched on every trip — test/loopfix/cpp/P1; report-only)
+        printf '#include <algorithm>\n#include <string>\n#include <vector>\n'
+        printf 'std::vector<std::string> callsOf();\nstd::vector<std::string> readersOf()\n{\n    std::vector<std::string> readers;\n'
+        printf '    std::vector<std::string> calls = callsOf();\n    for( const std::string& fn : calls )\n    {\n'
+        printf '        if( std::find( readers.begin(), readers.end(), fn ) == readers.end() )\n        {\n            readers.push_back( fn );\n        }\n    }\n'
+        printf '    return readers;\n}\n'
+    } >"$R/src/collect.cpp"
     printf 'def other():\n    # TODO: wire this up\n    return 1\n\ndef greet(name):\n    return "hello {} {}".format(name)\n\ndef later():\n    raise NotImplementedError\n' >"$R/py/mod.py"
     g "$R" add -A; g "$R" commit -qm target
 }
