@@ -8537,6 +8537,19 @@ struct Narrower
         dst.append( p, std::size_t( buf + sizeof( buf ) - p ) );
     }
 
+    // "<n>#<var>" into the caller's own reused buffer — the key EVERY per-caller / per-file variable table in
+    // this resolver is spelled with (localNameSet, stdQualifiedDecls, cppStdVarDecls, the ctypes-handle gate).
+    // One statement of the spelling: five call sites used to open-code these four statements, and a table
+    // written with one spelling and read with another silently finds nothing.
+    static const std::string& appendSymVarKey( std::string& dst, std::uint32_t n, std::string_view var )
+    {
+        dst.clear();
+        appendUint( dst, n );
+        dst.push_back( '#' );
+        dst.append( var );
+        return dst;
+    }
+
     // Rule 1 — class-membership narrow. Returns the enclosing scope's same-named definition(s) when the call
     // is a *member-scope* call inside a known class/namespace; nullptr ⇒ the caller falls through to the
     // unchanged §2a ladder. Deterministic (canonical-map insertion order = symbol-id order).
