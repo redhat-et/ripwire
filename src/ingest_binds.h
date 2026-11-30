@@ -8089,18 +8089,20 @@ void bindsFinalize( BindCtx& cx )
     if( !fnPos.empty() )
     {
         const std::size_t posCount = fnPos.size();
+        // "has a recognizable fn binding somewhere in this file" is a MEMBERSHIP question and nothing below reads WHICH
+        // positive answered it, so the walk's own positives go into a set once instead of being rescanned per clobber
+        // candidate: fnUnk x fnPos became fnUnk + fnPos (quad-ingest row 13; cpython's generated
+        // Python/executor_cases.c.h, 1.04 MB in tree, scanned 1,890 x 2,613 = 3.9 M times, 1.6% of that run's
+        // instructions). The views are the text pool's, which outlives the process's last reader (infra/internedtext.h).
+        HashSet<std::string_view> posVars;
+        posVars.reserve( posCount );
+        for( std::size_t p = 0; p < posCount; ++p )
+        {
+            posVars.insert( std::string_view( fnPos[p].var ) );
+        }
         for( const FnBindClobber& u : fnUnk )
         {
-            bool hasPos = false;
-            for( std::size_t p = 0; p < posCount; ++p )
-            {
-                if( fnPos[p].var == u.var )
-                {
-                    hasPos = true;
-                    break;
-                }
-            }
-            if( hasPos )
+            if( posVars.contains( std::string_view( u.var ) ) )
             {
                 emitFnBind( fileId, lang, u.var, std::string( kFnBindClobberTarget ), u.startByte, LocalBindKind::FnAssign, binds );
             }
