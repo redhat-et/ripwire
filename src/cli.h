@@ -23,6 +23,7 @@
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "forrowsform.h" // rw::rowlines::kRowsLines / defaultRowsName — --rows= and the rows= of --version
 #include "foractlineswitch.h" // rw::actline::defaultActName — the act= of --version
+#include "forleadsswitch.h"   // rw::leads::defaultLeadsName — the leads= of --version
 #include "forqsitesswitch.h" // rw::qsites::defaultQsitesName — the qsites= of --version
 #include "fortinyshapeswitch.h" // rw::tinyshape::defaultTinyName — the tiny= of --version
 #include "forpagebudgetswitch.h" // rw::pagebudget::defaultPageBudgetName — the pagebudget= of --version
@@ -6230,11 +6231,13 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
-            // qsites= (theta11, forqsitesswitch.h) names whether page 1 carries the question-sites block; both are per-environment postures.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
-                        kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
-                        rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::actline::defaultActName(),
-                        rw::rowlines::defaultRowsName(), kRipwireGitStamp );
+            // qsites= (theta11, forqsitesswitch.h) names whether page 1 carries the question-sites block; leads= (PAGE1-LEADS,
+            // forleadsswitch.h) whether page 1 carries the cause-K lead digest. All three are per-environment postures, so the
+            // version line is a UNION every lane that adds one extends rather than replaces -- three lanes collided here in one day.
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, leads={}, act={}, rows={}, built_from={})\n",
+                        kRipwireVersionLabel, kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName,
+                        rw::qsites::defaultQsitesName(), rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(),
+                        rw::leads::defaultLeadsName(), rw::actline::defaultActName(), rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }
 
