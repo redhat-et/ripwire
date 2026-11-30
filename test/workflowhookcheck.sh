@@ -215,10 +215,10 @@ CMD="$( "$JQ" -r '.hooks.SessionStart[0].hooks[0].command' "$CFG/settings.json" 
 dequote(){ _d="$1"; case "$_d" in "'"*"'") _d="${_d#\'}"; _d="${_d%\'}" ;; esac; printf '%s' "$_d"; }
 # PREMISE for that compare: this checkout's $ROOT holds no space, so the quoted spelling never reaches it here and the
 # reading above would go unexercised — passing whether or not it is right. Drive both of hook_cmd's spellings through it.
-[ "$( dequote "'/a b/hooks/ripwire-workflow.sh'" )" = "/a b/hooks/ripwire-workflow.sh" ] \
-    && [ "$( dequote "/a/hooks/ripwire-workflow.sh" )" = "/a/hooks/ripwire-workflow.sh" ] \
+SPACED="$TMP/a b/hooks/ripwire-workflow.sh"
+[ "$( dequote "'$SPACED'" )" = "$SPACED" ] && [ "$( dequote "$SPACED" )" = "$SPACED" ] \
     && ok "premise: the registered-command compare reads a single-quoted path (a checkout under a path with a space)" \
-    || no "premise: dequote does not recover the script from both of hook_cmd's spellings"
+    || no "premise: dequote does not recover $SPACED from both of hook_cmd's spellings"
 [ "$WF" = 1 ] && [ "$( dequote "$CMD" )" = "$ROOT/hooks/ripwire-workflow.sh" ] && ok "another copy's registration is refreshed, not duplicated" \
     || no "refresh: $WF entries, command $CMD"
 # Claude Code runs the command string through a shell, with the payload on stdin.
