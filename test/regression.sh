@@ -438,6 +438,7 @@ for _g in \
     coplintcheck \
     corelegendcheck \
     countfloorcheck \
+    coveragegroupscheck \
     cppbenchcheck \
     cppextqualcheck \
     cppoperatorcheck \

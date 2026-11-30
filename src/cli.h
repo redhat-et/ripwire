@@ -631,7 +631,15 @@ struct Config
 // behaviour, and test/knownitemcheck.sh asserts that roster is both complete and discriminating.
 inline bool needsValueUses( const Config& cfg ) noexcept
 {
+    // COVERAGE-GROUPS: --pack-task joins the rich family. Its `reads` requirement group IS the read/write
+    // use-site index, so a lean ingest would hand the bundle an empty one and the group would report "none
+    // found" on a corpus full of constants — the confident, wrong zero CONTRIBUTING #3 forbids. The index is
+    // the answer here, not a decoration, and the owner's ruling is explicit that completeness may cost CPU;
+    // with a cache the parse is the rich one either way (ONE-PARSE, ingest.h), so the cost is retained rows.
+    // packtaskcheck's own arm and test/coveragegroupscheck.sh arm 4 both go red if this verb drops out again,
+    // and packTaskInputs::valueUsesCaptured is the belt to this brace for a caller that ingests lean anyway.
     return !cfg.usesSym.empty() || cfg.metrics || !cfg.forTask.empty() || !cfg.exemplar.empty()
+           || cfg.packTaskFlag || !cfg.packTask.empty()
            || cfg.contextRatio || cfg.nonlocalState || cfg.qualityPanel
            || !cfg.verifyClaim.empty()          // uses()/unused() claims count read/write use-sites
            || cfg.evalRetrieval || !cfg.evalMined.empty() || !cfg.evalSkills.empty();

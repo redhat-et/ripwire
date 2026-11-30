@@ -1331,6 +1331,7 @@ Discloses: `capped`, `mention_syms_capped`, `ranking_capped`
 | `kPackTaskNameMaxWords` | `12` | — | a longer question is served the full bundle (it may ask for more than one location) |
 | `kPackTaskPartnersCapPct` | `3` | — | — |
 | `kPackTaskRankTopN` | `12` | — | a --partition slice's ranking window (partition.h; lanes.h brief claims) |
+| `kPackTaskReadsCapPct` | `3` | — | — |
 | `kPackTaskSigsRowCap` | `12` | — | rows past rank 12 fold to one row per file, so every file stays named (a plain cut lost 1 of 93 DEV items) |
 
 ### `src/pageview.h`

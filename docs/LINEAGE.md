@@ -21,7 +21,7 @@ licence in [`THIRD_PARTY.md`](../THIRD_PARTY.md). First-party code under `src/` 
 third-party code lives under `third_party/` and keeps its own licence. Citing a paper means the idea
 was read and applied, not that any of its text or code is here.
 
-**The counts, derived from the tables below:** **50 repositories** and **85 papers** are folded, and
+**The counts, derived from the tables below:** **50 repositories** and **86 papers** are folded, and
 a labelled survey of **240 tools** contributed nothing and says so. **The two sets are disjoint by
 construction, so they add rather than nest:** a tool that contributed a lesson gets a row in §3a and
 is never repeated in §3b, which makes the field study 50 folded *plus* 240 surveyed — not 50 picked
@@ -70,6 +70,12 @@ this repository, and withdrawn. They are the two worth reading first.
 Five rows rest on seven sources that are not peer-reviewed — a vendor specification, a book, a
 practitioner article, an online textbook chapter, two pages of Claude Code's documentation and an
 Anthropic engineering post. Each is labelled as such in its own row rather than left to look like a paper.
+
+**One row rests on an ABSTRACT alone.** The Missing Complement's full text could not be extracted — no PDF
+text stream, no HTML build — so that row is labelled in place, takes its lesson from the abstract's claim and
+nothing else, and makes no use of the paper's method, measurements or limitations. It is a weaker source than
+every other row in this table, and reading it as a full fold would be the overclaim this document exists to
+avoid.
 
 | Work | Lesson taken | Where it lives |
 | --- | --- | --- |
@@ -141,6 +147,7 @@ Anthropic engineering post. Each is labelled as such in its own row rather than 
 | Warrier, Sankaran & White, *CuraLoc: Repository-Level Fault Localization via Planned Code Inspection* — [arXiv:2610.31809](https://arxiv.org/abs/2610.31809) | Planning every inspection in one model decision over compact symbol descriptions, then letting deterministic retrieval fetch the requested source, raised Func@1 on SWE-bench Verified from LocAgent's 53.8% to 59.3% with 90.3% fewer recorded tokens. The model chooses and compares; it does not steer each fetch. | External corroboration, after the fact, of principle 5 in [`METHODOLOGY.md`](METHODOLOGY.md) §9 (compose on the server so the agent does not chain): `--pack-task` (`src/packtask.h`) and the MCP `batch` verb (`src/mcpverbs.h`) |
 | Claude Code documentation, [*Tools reference*](https://code.claude.com/docs/en/tools-reference) (Bash output limits) and [*MCP*](https://code.claude.com/docs/en/mcp) (MCP output limits) *(vendor documentation, not peer-reviewed; read 2026-11-21 and again 2026-11-26)* | The harness, not the tool, decides how much of an answer arrives. Past the inline limit (roughly 30,000 characters for a Bash result; `MAX_MCP_OUTPUT_TOKENS`, default 25,000 tokens, for an MCP result) the answer is saved to a file and the agent gets a path, plus a preview for Bash. An over-limit default is an answer that never arrived; measured once here, a 30,849 B answer reached the agent as a 2,295-character preview. Folded as a ceiling that is a constraint, not a target: under it an answer is byte-identical, and over it each verb cuts its own unit and names the continuation. | `kOutputCeilingChars` (`src/outputceiling.h`), pinned per verb by `test/outputceilingcheck.sh` |
 | Anthropic, [*Writing effective tools for agents — with agents*](https://www.anthropic.com/engineering/writing-tools-for-agents) (2025-09-11) *(an engineering post, not peer-reviewed)* | A truncated response should steer the agent toward a smaller, targeted call, and an error response should state a specific, actionable improvement instead of an opaque code or traceback. Taken one step further here: the steer is the pasteable call itself, and a refusal echoes what was typed and offers the nearest valid name. | `next=` on capped answers (`src/nextverb.h`); the refusal table and its did-you-mean (`src/mcprefusal.h`) |
+| *The Missing Complement: State-Conditioned Minimal Sufficient Evidence for Coding Agents* — Feng, Zhang, Yang & Xie, [arXiv:2609.20050](https://arxiv.org/abs/2609.20050) (v1 17 Sep 2026, v3 19 Nov 2026) *(read in ABSTRACT ONLY — see the note above this table)* | Sufficiency is a property of the evidence SET conditioned on what the task needs, not of a ranked prefix: a bundle is complete when it carries evidence for each requirement the task implies, never because a budget was spent. **Nothing in this row rests on the paper's method, measurements or limitations** — the full text could not be extracted, so the lesson is taken from the abstract's claim alone and the mechanism below was designed here. | `coverage=` and `complete=` on every `--pack-task` root: four requirement groups (the edit site, its callers, a test that reaches it, the non-local data its body reads), with `coverage_none=` / `coverage_unindexed=` / `coverage_cut=` naming why each missing group is missing rather than letting a spent budget read as completeness (`src/covgroups.h`; the `<reads>` block in `src/packtask.h`) |
 
 **Two co-change parameters here were derived independently and landed on the published values — and
 saying so is stronger than silence.** The bulk-commit cap (`kCoBoostMaxFilesPerCommit`, `src/gitmine.h`)

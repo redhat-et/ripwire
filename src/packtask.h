@@ -34,6 +34,7 @@
 #include "mention.h"       // PB1: taskNamesIndexedFile — the head round robin's verdict, as --for takes it
 #include "situ.h"          // <partners>: mergeSeedPartners — --situ's own merge of co-change partners across seeds
 #include "forroute.h"      // PACK-TASK-BY-CLASS: rule E's backtick reader + kindOf/asksPath, the name class's detector
+#include "covgroups.h"     // COVERAGE-GROUPS: the four requirement groups, their tri-state verdict and the <reads> mining
 
 #include <algorithm>
 #include <cstdio>
@@ -223,6 +224,8 @@ struct PackTaskHeaderParts
     std::string_view pathFromNote;     // PATH-FROM-UPSTREAM's clause (forgraphverb.h), its OWN data comment after the legend: the compact
                                         // dialect strips the legend comment, and rows it moved must stay disclosed there (S9, rv-py-mod2)
     std::string_view legendBody;       // PACK-TASK-BY-CLASS: the legend body this bundle's shape needs ("" = kPackTaskBundleLegendBody)
+    std::string_view coverageClause;   // COVERAGE-GROUPS: the clauses THIS answer owes (covgroups.h coverageLegendFor) —
+                                        // ROWS-GATED like runClause above, for the reason the clauses' own comment gives
 };
 
 // P10 (L7): the bundle legend's BODY, one constant, spliced by the standalone header (packTaskHeaderText) and
@@ -286,6 +289,10 @@ inline constexpr std::string_view kPackTaskNameLegendBody =
 static_assert( kPackTaskNameLegendBody.ends_with( kPackTaskHardBudgetSentence ), "the name legend ends as the bundle's does" );
 static_assert( kPackTaskNameLegendBody.find( "--" ) == std::string_view::npos && kPackTaskRankingFoldSentence.find( "--" ) == std::string_view::npos,
                "legend text rides an XML comment: no \"--\"" );
+// COVERAGE-GROUPS: the coverage clause rides the same XML comment, so it owes the same guarantee — and it is
+// spliced at packTaskHeaderText rather than built into a body, which is exactly how it could have escaped the
+// assert above. Said here because this is where the rule is stated for the legend text around it.
+// (the coverage clauses carry that same assert at their own definition, covgroups.h)
 
 // The legend body a bundle of class `cls` prints: the name class's own; else the bundle's, its ranking sentence swapped when the
 // head folded. "" = the bundle's own body, unchanged.
@@ -363,6 +370,10 @@ inline std::string packTaskHeaderText( const PackTaskHeaderParts& p, bool withRo
     {
         h.append( body );
     }
+    // COVERAGE-GROUPS: spliced HERE rather than inside each legend body because there are three of them
+    // (the bundle's, the name class's, the folded-ranking swap) and coverage=/complete= ride every one of them —
+    // a verdict defined in two bodies and missing from the third is exactly the hole legendcoveragecheck finds.
+    h.append( p.coverageClause );
     h.append( p.runClause );          // M21(b)/E1: the <test> row's run=/run_unknown= rule and the <g> group row, testmap.h's ONE wording — rows-gated
     h.append( p.report );
     h.append( extraNotes );
@@ -577,6 +588,12 @@ struct PackTaskInputs
     // that left EVERY line unparsed (notes empty, but the read was not clean) still reaches this bundle's root
     // — the same reason MainDispatch carries notesDegraded beside notesPtr (main.cpp).
     bool                                notesDegraded = false;
+    // COVERAGE-GROUPS: whether THIS run's ingest captured read/write use sites at all (main.cpp's
+    // needsValueUses, carried on MainDispatch::valueUses). The `reads` group is mined from that index, so a
+    // lean ingest must make the group read coverage_unindexed=, never a measured "none found". Defaults to
+    // true because that is ingest()'s own default parameter — the shape every library and MCP caller gets —
+    // and the CLI sets it explicitly from what its own run actually did.
+    bool                                valueUsesCaptured = true;
 
     // Query relevance for ORDERING each emitted body's <calls> callee listing when the 16-row cap or the
     // byte budget CUTS it — serialize.h CalleeCallsSink::rank carries the finding and the measurement.
@@ -1826,6 +1843,9 @@ struct PackTaskJsonParts
     std::size_t                              testsTotal;
     std::size_t                              testsKept;
     const std::string&                       partnersJson;    // <partners>' JSON twin (packTaskPartnersJson), "" on a --partition slice
+    const rw::CoverageVerdict&               covVerdict;      // COVERAGE-GROUPS: the four buckets + complete=, as the XML root states them
+    const rw::ReadCellScan&                  readsScan;       // the <reads> rows' own values, re-shaped below
+    std::size_t                              readsKept;       // what the section SEATED (never a grep of the bytes)
 };
 
 inline void packTaskJsonTail( std::string& j, const PackTaskJsonParts& p )
@@ -1987,7 +2007,18 @@ inline void packTaskJsonTail( std::string& j, const PackTaskJsonParts& p )
         jFirstTest = false;
     }
     j += "]";
-    j += p.partnersJson;   // <partners>: the same kept prefix the XML element printed, or partners_none
+    j += p.partnersJson;
+    // COVERAGE-GROUPS: the SAME verdict the XML root states, as this dialect spells things — one computation
+    // (coverageVerdict), two serializations, so the two can never report different completeness. The rows are
+    // the kept PREFIX, the count the section decided, exactly as every other section's JSON twin reports its cut.
+    j += rw::coverageJsonKeys( p.covVerdict );
+    j += ",\"reads_total\":" + std::to_string( p.readsScan.cells.size() ) + ",\"reads_kept\":" + std::to_string( p.readsKept ) + ",\"reads\":[";
+    for( std::size_t i = 0; i < p.readsKept && i < p.readsScan.cells.size(); ++i )
+    {
+        if( i != 0 ) { j += ','; }
+        j += rw::readCellRowJson( p.ing, p.readsScan.cells[i], p.in.rootArg );
+    }
+    j += ']';   // <partners>: the same kept prefix the XML element printed, or partners_none
     j += p.tailJson;   // PB1: the file tail's JSON twin (forpage.h renderFileTailJson), the same shown count; "" on a partition slice
 
     // W3FIX M1 — the JSON sibling of the XML header's over_ceiling sentence. §B1.6 gave this dialect
@@ -2387,6 +2418,108 @@ inline std::string_view packTaskPartnersLegend( const PackPartners& pp )
     return pp.mined ? kPackPartnersLegend : pp.none.empty() ? std::string_view() : kPackPartnersNoneLegend;
 }
 
+// ── COVERAGE-GROUPS: the <reads> block — the `reads` requirement group's rows ───────────────────────────────
+// The share is a CAP out of what the quota'd sections left and then the tail's reserve, which is <partners>'
+// arrangement and is deliberate: the six quota'd shares are static_asserted to sum to 100, and re-slicing them
+// would move bytes in every bundle on every corpus, including the ones where this group has no rows at all. The
+// cap decides how many rows ride. The tail's share is documented as a floor that "absorbs every carry and
+// leftover", and a requirement group outranks the weakest file-grain tier for those leftover bytes, which is why
+// grantPackReads runs before grantPackPartners.
+inline constexpr std::size_t kPackTaskReadsCapPct = 3;
+
+struct PackReadsBlock
+{
+    rw::ReadCellScan         scan;
+    std::vector<std::string> rows;
+    std::size_t              budget = 0;
+    PackTaskSection          section;   // "" unless a row was seated
+};
+
+inline std::vector<std::string> packTaskReadRows( const IngestResult& ing, const rw::ReadCellScan& scan,
+                                                  std::string_view rootArg, std::vector<char>& esc )
+{
+    std::vector<std::string> rows;
+    rows.reserve( scan.cells.size() );
+    for( const rw::ReadCell& c : scan.cells )
+    {
+        rows.push_back( rw::readCellRowXml( ing, c, rootArg, esc ) );
+    }
+    return rows;
+}
+
+// The first lap: the cap, raised to the group floor, out of `remaining`. Charged by monotoneRoll like every other
+// section — the candidate set never depends on budgetTokens, so the kept count is monotone. Returns what is left.
+inline std::size_t grantPackReads( PackReadsBlock& b, std::size_t remaining, std::size_t quotaBase )
+{
+    if( b.rows.empty() )
+    {
+        return remaining;
+    }
+    b.budget                = std::min( remaining, quotaBase * kPackTaskReadsCapPct / 100 );
+    b.section               = packTaskListSection( "reads", " of_top=\"1\"", b.rows, b.budget, kPackTaskWrapReserveWide );
+    const MonotoneRoll roll = monotoneRoll( b.section.kept < b.rows.size(), b.budget, b.section.xml.size() );
+    return remaining > roll.charge ? remaining - roll.charge : 0;
+}
+
+// The reflow lap's turn: reflowListSection's rule over this block's own cut. Returns what it passes on.
+inline std::size_t reflowPackReads( PackReadsBlock& b, std::size_t reflow )
+{
+    if( reflow == 0 || b.rows.empty() || b.section.kept >= b.rows.size() )
+    {
+        return reflow;
+    }
+    b.budget += reflow;
+    b.section = packTaskListSection( "reads", " of_top=\"1\"", b.rows, b.budget, kPackTaskWrapReserveWide );
+    return b.section.kept < b.rows.size() || b.budget <= b.section.xml.size() ? 0 : b.budget - b.section.xml.size();
+}
+
+// The group's state, read off what the section actually did — never off a grep of the rendered bytes (E1's
+// report-not-grep rule: `<reads ` occurs in this document's own legend and can occur inside a CDATA body).
+inline rw::CovState packReadsState( const PackReadsBlock& b ) noexcept
+{
+    if( b.scan.unindexed )
+    {
+        return rw::CovState::Unindexed;   // the subject's language carries no read/write site: nothing was measured
+    }
+    if( b.rows.empty() )
+    {
+        // Sites the body HAS and the index cannot name are not a measured zero (ReadCellScan::unnamedSites) —
+        // the group is unindexed there, and reads_unnamed= on the root says how many sites went unnamed.
+        return b.scan.unnamedSites > 0 ? rw::CovState::Unindexed : rw::CovState::NoneFound;
+    }
+    return b.section.kept > 0 ? rw::CovState::Present : rw::CovState::BudgetCut;
+}
+
+// The ledger clause, in the other sections' "kept K of T" wording. A group with no element says WHY in one word,
+// so the prose ledger and the root attributes cannot disagree about which of the three reasons applies.
+inline void notePackReads( const PackReadsBlock& b, std::string& report )
+{
+    report += " | reads: ";
+    switch( packReadsState( b ) )
+    {
+        case rw::CovState::Unindexed: report += b.scan.unnamedSites > 0
+                                              ? "read sites with no nameable definition (NOT a measured zero)"
+                                              : "not indexed for this language (NOT a measured zero)";  return;
+        case rw::CovState::NoneFound: report += "none";                                                 return;
+        case rw::CovState::BudgetCut: report += "omitted (budget)";                                     return;
+        case rw::CovState::Present:   break;
+    }
+    const std::size_t total = b.rows.size(), kept = b.section.kept;
+    report += ( kept < total ? "kept " : "" ) + std::to_string( kept ) + " of " + std::to_string( total );
+}
+
+// A list section's group state, for the two groups packTaskListSection serves (callers) and the tests bisection.
+// Neither can be Unindexed: a call edge and a test-reach walk exist for every indexed language (their own floors
+// — name-based edges, dynamic dispatch — are what counts_floor= and the resolver gauges already disclose).
+inline rw::CovState packListGroupState( std::size_t total, std::size_t kept ) noexcept
+{
+    if( total == 0 )
+    {
+        return rw::CovState::NoneFound;
+    }
+    return kept > 0 ? rw::CovState::Present : rw::CovState::BudgetCut;
+}
+
 // THE bundle assembler: builds the budget-shared bundle (ranking > key body > callers > notes > tests > file tail) for
 // `task`, given an already-computed LensRanking, and returns the whole <ctx>…</ctx> XML document as a string — never
 // touches stdout (the caller owns the sink: the CLI fwrites it, MCP wraps it as a JSON-RPC text result). The Q3
@@ -2487,6 +2620,12 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // "" on every run where no cap fired, and charged exactly here like every other user-length part.
     const std::string docMentionNote = xmlCommentText( lr.docMentionNote + lr.capNote );
 
+    // ── COVERAGE-GROUPS: the `reads` group's candidates, mined from `ing` alone — no git, no AST-query pass, no
+    //    second parse. Above the budget arithmetic because headerFloor below charges for the legend clause these
+    //    rows pull in, and that charge has to be made before any section is granted a byte.
+    PackReadsBlock reads;
+    reads.scan = rw::mineReadCells( ing, keyId, in.valueUsesCaptured );
+
     // ── the deterministic byte budget (default 6K tokens; in.budgetTokens overrides) ────────────────────────
     const std::size_t budgetTokens = in.budgetTokens > 0 ? in.budgetTokens : std::size_t( kPackTaskDefaultTokens );
     const std::size_t bundleBudget = rw::budgetBytesForTokens( budgetTokens );
@@ -2499,9 +2638,43 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // §F1: in.trailingSectionBytes is the caller's spliced-in tail (see PackTaskInputs) — a FIXED cost with no
     // trim knob of its own, so it belongs in the floor the section shares are divided under, exactly like the
     // header's own user-length parts. 0 for every caller that splices nothing.
+    // COVERAGE-GROUPS: the coverage clauses are part of the header the ceiling ladder cannot trim, so they are
+    // CHARGED here — W3FIX M1's rule, one clause over: charge every part the header carries EXACTLY (measured,
+    // not estimated), so kPackTaskHeaderReserve keeps covering only what it says it covers. Growing the reserve
+    // instead would have been the other way to pay for them, and it is worse: the reserve is a fixed cost on
+    // EVERY bundle, including the ones that carry no reads rows and no reason list at all, so it would shrink
+    // every section's share on answers that never emit the bytes. MEASURED, before this charge existed: the
+    // header comment went 1,634 B -> 2,015 B against the 1,600 B reserve on a 2,040-token bundle, and both
+    // packtaskcheck (a 243 B ceiling breach at token-budget 2000) and packclasscheck arm D (the ceiling ladder
+    // firing on the default run and not on its explicit-6000 twin, so the two stopped being byte-identical)
+    // caught it. The verdict clause rides every bundle and the reads clause exactly when a row does — both known
+    // HERE, before the cascade; the reason clause depends on verdicts the sections have not reached yet, so its
+    // size is charged unconditionally. That over-charges a complete bundle by its 340 B, which is the direction a
+    // budget floor is allowed to be wrong in: the answer stays inside its ceiling either way.
+    // Under the FULL posture the prose clauses are the delivered definition; under COMPACT the table rows are
+    // (compactlegend.h coverageCompactRowBytes, summed from the table itself). Either way the bytes are charged
+    // here, to the floor the section shares are divided under, and never to the ceiling. `anyReason` is charged
+    // unconditionally because the verdict the reason lists come from is not settled until the sections are: an
+    // over-charge of one row is the direction a budget floor is allowed to be wrong in.
+    // CHARGE WHAT THE DIALECT DELIVERS, and nothing else. Under the FULL posture the prose clauses are the
+    // delivered definition; under COMPACT the table rows are (compactlegend.h coverageCompactRowBytes, summed
+    // from the table itself, since the prose is not emitted there at all); under --json neither is delivered —
+    // the caller prints the JSON tail and the XML legend reaches no reader — so nothing is charged. Charging a
+    // dialect for bytes it does not carry is trap #8 read backwards, and it is not free: it shifts every
+    // section's share, and MEASURED on packtaskmonotoncheck's own fixture a flat 713 B charge under --json moved
+    // the bodies cliff onto that gate's ladder (bodies_kept 1 at token-budget 1600, 0 at 2000 — a bigger budget
+    // serving fewer bodies). `anyReason` is charged unconditionally because the verdict the reason lists come
+    // from is not settled until the sections are: an over-charge of one row is the direction a budget floor is
+    // allowed to be wrong in.
+    const std::size_t coverageClauseFloor = jsonOut != nullptr ? 0u
+                                          : in.compactLegend
+                                          ? rw::coverageCompactRowBytes( /*anyReason=*/true, !reads.scan.cells.empty() )
+                                          : rw::kCoverageVerdictLegend.size() + rw::kCoverageReasonLegend.size()
+                                            + ( reads.scan.cells.empty() ? 0u : rw::kCoverageReadsLegend.size() );
     const std::size_t headerFloor = kPackTaskHeaderReserve + rootOpenStr.size() + taskNote.size()
                                   + mentionNote.size() + boostNote.size() + sibliftNote.size() + expandNote.size() + docMentionNote.size()
-                                  + ( pathFromNote.empty() ? 0 : pathFromNote.size() + 8 ) + in.trailingSectionBytes;
+                                  + ( pathFromNote.empty() ? 0 : pathFromNote.size() + 8 ) + in.trailingSectionBytes
+                                  + coverageClauseFloor;
     std::size_t       remaining   = bundleBudget > headerFloor ? bundleBudget - headerFloor : 1;
 
     // F1 — the kPackTaskQuota*Pct shares above, applied to `quotaBase` (see their own comment for why). `carry`
@@ -2524,6 +2697,18 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     };
     std::vector<char> esc;
     const auto        ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
+
+    // COVERAGE-GROUPS: the rows, rendered here because this is where `esc` lives. The SCAN ran above the budget
+    // arithmetic (it needs only `ing` and the key id), so headerFloor could already charge for the clause these
+    // rows pull in; the set is budget-independent, exactly like callerRows below, which is what lets the group
+    // floor at each grant site ask what one row costs.
+    reads.rows = packTaskReadRows( ing, reads.scan, in.rootArg, esc );
+
+    // COVERAGE-GROUPS: the rows of the two groups whose first row the ranking's OVERSPEND must not eat. Both sets
+    // are fixed by the graph, never by budgetTokens, which is what lets them be priced here, before section 1.
+    const D1Rows d1Rendered = renderD1CallerRows( ing, d1, ex, in.redact, in.rootArg );
+    const std::vector<std::string>& callerRows = d1Rendered.xml;
+    const std::vector<std::string>& d1SigRaw   = d1Rendered.rawSig;   // unescaped — the L2 --json tail reuses these verbatim
 
     // ── section 1 — the ranking: --for's head (PB1; renderPackHead above). The text-shrink steps aim at the section's
     //    share; rows are dropped only past kPackTaskHeadRowDropPct, so a long head keeps its rows and the cut it takes is
@@ -2558,11 +2743,10 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     std::size_t        bodiesKept  = 0;
     std::uint8_t       bodyReadings = 0;   // kBodyReading* bits the kept bodies carry: partition.h's outer-legend gate
 
-    // ── section 3 — the key body's 1-hop callers (computed above), each shown with its OWN one-line SIGNATURE + its
-    //    declaration site — never a full body. of_top= is the anchor count: 1 (the key body), 0 when there is none.
-    const D1Rows d1Rendered = renderD1CallerRows( ing, d1, ex, in.redact, in.rootArg );
-    const std::vector<std::string>& callerRows = d1Rendered.xml;
-    const std::vector<std::string>& d1SigRaw   = d1Rendered.rawSig;   // unescaped — the L2 --json tail reuses these verbatim
+    // ── section 3 — the key body's 1-hop callers, each shown with its OWN one-line SIGNATURE + its declaration
+    //    site — never a full body. of_top= is the anchor count: 1 (the key body), 0 when there is none. The rows
+    //    themselves were RENDERED above section 1 (they are fixed by the graph, not by the budget) so the
+    //    coverage floor could price the first one before the ranking was granted anything.
     char callersAttr[ 32 ];  rw::formatTo( callersAttr, sizeof( callersAttr ), " of_top=\"{}\"", keyId != kNoNode ? 1 : 0 );
     std::size_t       callersBudget = sectionBudget( kPackTaskQuotaCallersPct, carry );
     PackTaskSection   callers       = packTaskListSection( "callers", callersAttr, callerRows, callersBudget, kPackTaskWrapReserveWide );
@@ -2792,6 +2976,10 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
         remaining += tailReserve;   // the tail's own share, back on top of whatever the sections above left
         // <partners>: up to its cap, out of what the sections above left and then the tail's reserve. Its candidate set never
         // depends on budgetTokens and `remaining` is non-decreasing in it, so the same monotoneRoll treatment keeps it monotone.
+        // COVERAGE-GROUPS: the `reads` group's turn comes BEFORE <partners>'. Both are capped blocks out of the
+        // same leftovers, and a requirement group — a value the edit site actually reads — outranks the files that
+        // historically changed beside it.
+        remaining = grantPackReads( reads, remaining, quotaBase );
         remaining = grantPackPartners( partners, remaining, quotaBase );
         tail = computeFileTail( ing, rank, lr.evidence, head.shownIds, in.rootArg, task );
         // the whole tail fits with bytes to spare while the head is cut: the head takes them first (W2-K.2's lap, the head's
@@ -2837,6 +3025,7 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     std::size_t reflow = remaining;
     reflow = reflowListSection( callers, "callers", callersAttr, callerRows, callersBudget, kPackTaskWrapReserveWide, reflow );
     reflow = reflowListSection( notes,   "notes",   "",          noteEntries, notesBudget,   kPackTaskWrapReserve,     reflow );
+    reflow = reflowPackReads( reads, reflow );         // <reads>' turn, in the grant order above
     reflow = reflowPackPartners( partners, reflow );   // <partners>' turn, before the tests' (the last)
     // The tests section's own reflow lap — reflowListSection's rule (top up a section the first lap capped,
     // once, and pass nothing further on) over packTaskTestsSection's cut. It is the LAST section to reflow, so
@@ -2856,6 +3045,24 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     const std::size_t  notesKept  = notes.kept;
     const std::string& testsStr   = tests.xml;
     const std::size_t  testsKept  = tests.kept;
+
+    // ── COVERAGE-GROUPS: the verdict, on the ROOT and never only in the ledger prose. The compact dialect strips
+    //    prose comments, so a COMPLETENESS fact living in prose vanishes from the default answer — the same
+    //    finding M1 made for dropped_positive= one attribute over (METHODOLOGY §9 #4: honesty lives in
+    //    attributes, precisely so a legend posture cannot decide whether a caller is told). Each group's state is
+    //    read from the section that decided it, never from a grep of the rendered bytes.
+    std::array<rw::CovGroupState, rw::kCovGroupCount> covStates;
+    // `site`: the subject is represented when the bundle SHOWS it — its served body, or its signature row in the
+    // ranking. A next= pointer row is a way to ask for it, not a row carrying it, so it does not count here.
+    const bool siteShown = ( keyId != kNoNode )
+                        && ( bodiesKept > 0 || std::find( head.shownIds.begin(), head.shownIds.end(), keyId ) != head.shownIds.end() );
+    covStates[ static_cast<std::size_t>( rw::CovGroup::Site ) ]    = { keyId == kNoNode ? rw::CovState::NoneFound
+                                                                     : siteShown      ? rw::CovState::Present
+                                                                                      : rw::CovState::BudgetCut };
+    covStates[ static_cast<std::size_t>( rw::CovGroup::Callers ) ] = { packListGroupState( callersTotal, callers.kept ) };
+    covStates[ static_cast<std::size_t>( rw::CovGroup::Tests ) ]   = { packListGroupState( testsTotal, tests.kept ) };
+    covStates[ static_cast<std::size_t>( rw::CovGroup::Reads ) ]   = { packReadsState( reads ) };
+    const rw::CoverageVerdict covVerdict = rw::coverageVerdict( covStates );
 
     // ── PB1: the document is assembled by `finish` for a given tail row count, so the tail can be re-cut to what is DELIVERED:
     //    the header is sized above by a fixed reserve (kPackTaskHeaderReserve), and the compact posture delivers a different
@@ -2890,7 +3097,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
                                                        emittedBodies, head, notes, noteEntriesData, testFiles, testPartition,
                                                        tailJson, mentionNote, boostNote, sibliftNote, expandNote, docMentionNote,
                                                        keyId, budgetTokens, bundleBudget, bodiesTotal, bodiesKept, callersTotal,
-                                                       callersKept, notesTotal, notesKept, testsTotal, testsKept, partnersJson } );
+                                                       callersKept, notesTotal, notesKept, testsTotal, testsKept, partnersJson,
+                                                       covVerdict, reads.scan, reads.section.kept } );
     }
 
     const auto listStatus = []( std::size_t total, const std::string& body, std::size_t kept ) -> std::string
@@ -2961,7 +3169,15 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // same way M1 gave that path dropped_positive=. Same attribute names as the --for and MCP twins, so
     // mcpattrparitycheck still sees one spelling on every root.
     droppedPositiveAttr += lr.capAttrs;
+    notePackReads( reads, report );                              // the ledger's reads clause (its three not-found readings)
     notePackPartners( partners, report, droppedPositiveAttr );   // the ledger's partners clause, or the root's partners_none=
+    droppedPositiveAttr += rw::coverageRootAttrs( covVerdict );   // COVERAGE-GROUPS: the verdict, computed once above
+    if( reads.scan.unnamedSites > 0 )
+    {
+        // The `reads` group's own floor, on the root beside the verdict it qualifies: read sites this body has
+        // that no indexed definition could be named for (see ReadCellScan::unnamedSites). Present-only.
+        droppedPositiveAttr += " reads_unnamed=\"" + std::to_string( reads.scan.unnamedSites ) + "\"";
+    }
     if( renderFaults.failedMask != 0 )
     {
         // Not a budget fact: these sections' renders FAILED. Marked on the root (and on the section element itself),
@@ -2985,9 +3201,26 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     // that: packtaskcheck's bundle was both malformed and non-deterministic (two runs, two sha256s).
     const std::string runClauseStr = rw::runHintClauseIfRows( tests.kept, rw::runsAreRootRelative( ing, in.rootArg ) )   // the ONE gate: the section's own kept count
                                    + std::string( packTaskPartnersLegend( partners.data ) );                               // rows-gated the same way
+    // COVERAGE-GROUPS: the clauses this answer owes, gated on what it actually carries (coverageLegendFor) — and
+    // NOT EMITTED AT ALL under the compact posture, which is the CLI default. MEASURED on a two-file fixture: the
+    // compact layer strips every prose comment and substitutes its own terse rows (compactlegend.h's
+    // kCompactCompletenessTerms registrations for these attributes), so the prose reaches no reader there; it only
+    // inflated the pre-compaction byte count the ceiling is charged against, which is trap #8 exactly. Under
+    // compact, G4 is met by those table rows, and test/coveragegroupscheck.sh arm 9 checks each attribute's
+    // definition in the posture that carries it.
+    //
+    // It also removed a 1-token est_tokens= divergence this clause had started provoking between a default
+    // --pack-task and its explicit-6000 twin. That divergence is NOT this lane's: the soft-target legend sentence
+    // is 36 B longer than the hard one, the compact layer strips both, and compactlegend.h's compactRepricedTokens
+    // subtracts a FLOOR of removed tokens from the un-compacted price — so two answers that deliver identical
+    // bytes can be priced one token apart. MEASURED on origin/main (74471daed) over 26 root-path lengths: the
+    // default and explicit-6000 documents differ on 6 of them. packclasscheck arm D pins the parity, so it is a
+    // latent flake there, and not emitting prose nobody receives simply stops this lane from landing on it.
+    const std::string covClauseStr = in.compactLegend ? std::string()
+                                   : rw::coverageLegendFor( covVerdict, reads.section.kept > 0, reads.scan.unnamedSites > 0 );
     const PackTaskHeaderParts headerParts{ task, rootOpenStr, taskNote, mentionNote, boostNote,
                                             docMentionNote, sibliftNote, expandNote, report, droppedPositiveAttr, in.rootArg,
-                                            runClauseStr, /*softBudget=*/in.softTarget && !in.innerBundle, pathFromNote, legendBody };
+                                            runClauseStr, /*softBudget=*/in.softTarget && !in.innerBundle, pathFromNote, legendBody, covClauseStr };
     const auto buildHeader = [ & ]( bool withRouteAttr, bool withTaskEcho, std::string_view extraNotes )
     {
         if( in.innerBundle )   // P10 (L7): a partition slice — the outer <ctx-partitions> legend speaks once for all of them
@@ -3009,12 +3242,13 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     const std::string headerStr = buildHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
 
     std::string whole;
-    whole.reserve( headerStr.size() + sigsStr.size() + bodiesStr.size() + callersStr.size() + notesStr.size() + testsStr.size()
-                   + partners.section.xml.size() + tailStr.size() + 8 );
+    whole.reserve( headerStr.size() + sigsStr.size() + bodiesStr.size() + callersStr.size() + reads.section.xml.size()
+                   + notesStr.size() + testsStr.size() + partners.section.xml.size() + tailStr.size() + 8 );
     whole += headerStr;
     whole += sigsStr;
     whole += bodiesStr;
     whole += callersStr;
+    whole += reads.section.xml;   // COVERAGE-GROUPS: the key body's wiring, then the data it reads
     whole += notesStr;
     whole += testsStr;
     whole += partners.section.xml;
