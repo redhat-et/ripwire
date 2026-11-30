@@ -38,8 +38,8 @@
 //                   names, wrong against the list or against the tree's string-literal array of those names.
 //   borrowed-verdict Bash test scripts: a verdict reported through `cmd && ok "..." || no "..."` on ONE physical
 //                   line. `||` binds to the whole `&&` chain, so the FAIL reporter fires when the PASS reporter
-//                   ITSELF returns non-zero: a failed write of the PASS line prints FAIL for an arm that passed,
-//                   in that arm's own words. test/gateexitcheck.sh arm (G2) owns the shape and this takes its
+//                   ITSELF returns non-zero: a failed write of the PASS line runs the FAIL reporter for an arm
+//                   that passed, in that arm's own words. test/gateexitcheck.sh arm (G2) owns the shape and this takes its
 //                   definition verbatim, the WRAPPED spelling included (G2 counts it and deliberately does not
 //                   flag it: the same construct, made safe by G1's contract on ok(), so flagging one spelling
 //                   and not the other would be a style pin). Only the two NAMES are generalized -- G2 greps the
@@ -2547,28 +2547,57 @@ private:
         }
         return Rep::None;
     }
-    Rep repOfList( std::uint32_t list ) const
+    // The one command a list is READ BY: the first command of its first and-or's first pipeline, or kNone when the
+    // parse left the list with none. What a `{ …; }` group IS (repOfList) and the byte its reporter starts at
+    // (reporterPos) both come from here, so the Rep a group is classified as and the line it is measured on can
+    // never be read off different commands.
+    std::uint32_t firstCmdOfList( std::uint32_t list ) const
     {
         if( list == kNone || t_.lists[list].empty() || t_.lists[list][0].empty() || t_.lists[list][0][0].cmds.empty() )
         {
-            return Rep::None;
+            return kNone;
         }
-        return repOfCmd( t_.lists[list][0][0].cmds[0] );
+        return t_.lists[list][0][0].cmds[0];
+    }
+    Rep repOfList( std::uint32_t list ) const
+    {
+        const std::uint32_t c = firstCmdOfList( list );
+        return c == kNone ? Rep::None : repOfCmd( c );
     }
     Rep repOfItem( const sh::Item& it ) const
     {
         return it.cmds.size() == 1 ? repOfCmd( it.cmds[0] ) : Rep::None;
     }
+    // Where a reporter ACTUALLY starts, for borrowedVerdictSites' one-physical-line test. repOfCmd classifies a
+    // `{ …; }` group and a `( … )` subshell BY THEIR FIRST COMMAND, so the byte that decides the shape is that
+    // command's and not the opening brace's: the brace sits on the chain's own line while the reporter it holds
+    // may sit on the next one, and measuring to the brace read `|| {` + newline + `no "FAIL"; }` as ONE line.
+    // Descends exactly as repOfCmd does; the group's own byte is the answer for a group with no command to read.
+    std::uint32_t reporterPos( std::uint32_t c ) const
+    {
+        const sh::Node& n = node( c );
+        if( n.kind != sh::NodeKind::Group && n.kind != sh::NodeKind::Subshell )
+        {
+            return n.pos;
+        }
+        const std::uint32_t first = n.bodies.empty() ? kNone : firstCmdOfList( n.bodies[0] );
+        return first == kNone ? n.pos : reporterPos( first );
+    }
     // borrowed-verdict's shape test on one and-or statement: the index of the `|| <FAIL reporter>` item that
     // reads a `&& <PASS reporter>`'s status, or ao.size() when this statement is not that chain. Rep::Fail
     // implies the item is one command (repOfItem), so the caller can read cmds[0] of what this returns.
+    // NEITHER reporter may be NEGATED: `!` inverts the status the next link reads, so `cmd && ! ok … || no …`
+    // runs its FAIL arm when the PASS reporter SUCCEEDED -- a different chain, whose verdict is not borrowed --
+    // and `|| ! no …` hands the following link the inverse of the FAIL arm's own status. repOfItem answers what a
+    // command IS and is shared with the if/else reporter shape below, so the polarity is read here, at the two
+    // places this shape depends on it.
     std::size_t borrowedVerdictFailArm( const sh::AndOr& ao ) const
     {
         const std::size_t none = ao.size();
         std::size_t       pass = none;
         for( std::size_t q = 1; q < none && pass == none; ++q )   // never ao[0]: `ok … || no …` reports no condition's verdict
         {
-            if( ao[q].op == sh::Link::And && repOfItem( ao[q] ) == Rep::Pass )
+            if( ao[q].op == sh::Link::And && !ao[q].neg && repOfItem( ao[q] ) == Rep::Pass )
             {
                 pass = q;
             }
@@ -2582,7 +2611,7 @@ private:
         }
         for( std::size_t q = pass + 1; q < none; ++q )
         {
-            if( ao[q].op == sh::Link::Or && repOfItem( ao[q] ) == Rep::Fail )
+            if( ao[q].op == sh::Link::Or && !ao[q].neg && repOfItem( ao[q] ) == Rep::Fail )
             {
                 return q;
             }
@@ -4389,7 +4418,10 @@ inline void Script::borrowedVerdictSites( std::vector<std::uint32_t>& at ) const
         }
         // ONE PHYSICAL LINE, as G2 reads it: the suite's usual spelling puts `&& ok ...` and `|| no ...` on
         // backslash-continued lines, a population G2 PRINTS and deliberately does not flag, so neither does this.
-        const std::uint32_t to = node( ( *j.ao )[failAt].cmds[0] ).pos;
+        // reporterPos, not the item's own node: a `|| { no "FAIL"; }` group is classified by its first command, so
+        // that command's byte is where the chain ends -- measuring to the opening `{` made a two-line FAIL arm read
+        // as one line. The one-line brace spelling is a genuine row and keeps it: its `no` is on the chain's line.
+        const std::uint32_t to = reporterPos( ( *j.ao )[failAt].cmds[0] );
         if( j.pos < to && to <= src_.size() && src_.substr( j.pos, to - j.pos ).find( '\n' ) == std::string_view::npos )
         {
             at.push_back( j.pos );
