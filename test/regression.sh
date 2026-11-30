@@ -1185,6 +1185,7 @@ for _g in \
     subagentprimercheck \
     subagentroutecheck \
     subjectanchorcheck \
+    subjectroutecheck \
     sublistcountcheck \
     subscriptopcheck \
     substrfiltercheck \

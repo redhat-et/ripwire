@@ -99,7 +99,7 @@ struct Config
     std::string_view pageBytesSpec;                        // AF1 --page-bytes=N[:K] as typed: the page size of an answer-first --for answer
     std::string_view rowsSpec;                             // FMT2 --rows=lines|elements as typed (empty = not typed): the form of a --for answer's <sigs>/<tail> rows (forrowlines.h)
     std::string_view answerGradeSpec;                      // ANSWER-GRADE --answer-grade=on|off as typed (empty = not typed): the set= grade on a --for answer's callers and definitions blocks (answergrade.h)
-    std::string_view qsubjectSpec;                         // QSUBJECT --qsubject=on|off as typed (empty = not typed): the report-only subject= on a --for answer's root (questionsubject.h)
+    std::string_view qsubjectSpec;                         // QSUBJECT --qsubject=on|report|off as typed (empty = not typed): the subject= on a --for answer's root and the route that reads it (questionsubjectswitch.h)
     std::string_view bodiesSpec;                           // NB1 --bodies=inline|pointer as typed (empty = not typed): the form of the bodies on a --for answer's first page (forbodyptr.h)
                                                            // (0 = the whole answer in one call) and, after a colon, which page (forpages.h)
     std::size_t      forPageBytes = 12000;                 // AF1: the page size the default --for answer is served in (forpages.h
@@ -3018,15 +3018,18 @@ inline constexpr char kHelpTail[] =
         "                               An answer a --token-budget shed, and one whose grade would pass its page cap or token limit,\n"
         "                               is served ungraded. --json and --format=candidates carry no grade: --json refuses the flag,\n"
         "                               --format=candidates refuses on.\n"
-        "    --qsubject=on|off          (with --for) the report-only subject= on the root of page 1, on by default: what the\n"
-        "                               question asks about, read from its words. A symbol the index resolves is printed as a\n"
-        "                               selector; subject_type=literal|file|glob marks a quoted text, a file or a name pattern\n"
-        "                               instead; subject_multi=\"1\" marks a question that asks for every definition. A routed\n"
-        "                               answer carries them on <route>. Nothing is routed, ranked or cut by them, and a page\n"
-        "                               with no room for them under its budget_bytes= goes without; a --token-budget answer\n"
-        "                               carries them only when the budget fits the whole answer. off prints none of them, the\n"
-        "                               rest byte for byte the same. The flag decides over RIPWIRE_QSUBJECT=0 in both\n"
-        "                               directions; any other value, or the flag without --for, is refused.\n"
+        "    --qsubject=on|report|off   (with --for) what the question asks about, read from its words, on by default: the\n"
+        "                               subject= on the root of page 1, and the route reads it. A symbol the index resolves is\n"
+        "                               printed as a selector; subject_type=literal|file|glob marks a quoted text, a file or a\n"
+        "                               name pattern instead; subject_multi=\"1\" marks a question that asks for every definition.\n"
+        "                               A routed answer carries them on <route>. On, a question that asks where a plain-named\n"
+        "                               subject is defined is answered by the defs verb, one that asks where a quoted text is\n"
+        "                               produced by the grep verb, and the call-graph routes take the subject, not the last\n"
+        "                               backticked name. report prints subject= and routes as before. A page with no room for\n"
+        "                               subject= under its budget_bytes= goes without, and a --token-budget answer carries it\n"
+        "                               only when the budget fits the whole answer. off prints none of it and routes as before.\n"
+        "                               The flag decides over RIPWIRE_QSUBJECT (0 or off, report) in every direction; any other\n"
+        "                               value, or the flag without --for, is refused.\n"
         "    --no-verb-route            (with --for) never ROUTE: a bare --for whose text names a symbol in backticks and asks who\n"
         "                               calls it, where it is used, what it reaches or what breaks is answered by --callers /\n"
         "                               --uses / --impact, the route disclosed as the root's first child <route … next=>; files\n"
@@ -3719,7 +3722,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--rows=",        &Config::rowsSpec        , EmptyValue::Refuse, "lines or elements",                      "--rows=elements" },
     { "--bodies=",      &Config::bodiesSpec      , EmptyValue::Refuse, "inline or pointer",                      "--bodies=pointer" },
     { "--answer-grade=", &Config::answerGradeSpec, EmptyValue::Refuse, "on or off",                              "--answer-grade=off" },
-    { "--qsubject=",    &Config::qsubjectSpec    , EmptyValue::Refuse, "on or off",                              "--qsubject=off" },
+    { "--qsubject=",    &Config::qsubjectSpec    , EmptyValue::Refuse, "on, report or off",                      "--qsubject=off" },
     { "--connect=",     &Config::connectSpec     , EmptyValue::Refuse, "two or more symbol names, A,B[,C]",      "--connect=parseArgs,serialize,rankGraph" },
     { "--impact=",      &Config::impactSym       , EmptyValue::Refuse, "a symbol name",                          "--impact=parseArgs" },
     { "--mentions=",    &Config::mentionsSym     , EmptyValue::Refuse, "a symbol name",                          "--mentions=parseArgs" },
@@ -5462,6 +5465,7 @@ inline void applyExpandCeiling( Config& c ) noexcept
 struct ForClosedModifier
 {
     std::string_view flag, a, b, example, noun;
+    std::string_view c = {};   // a third value, when the set has one (--qsubject=on|report|off)
 };
 inline void validateForClosedModifier( Config& c, std::string_view spec, const ForClosedModifier& m ) noexcept
 {
@@ -5469,8 +5473,14 @@ inline void validateForClosedModifier( Config& c, std::string_view spec, const F
     {
         return;
     }
-    if( spec != m.a && spec != m.b )
+    if( spec != m.a && spec != m.b && ( m.c.empty() || spec != m.c ) )
     {
+        if( !m.c.empty() )
+        {
+            rw::emitTo( stderr, "ripwire: --{} needs {}, {} or {} — got '{}', e.g. --{}={}\n", m.flag, m.a, m.c, m.b, spec, m.flag, m.example );
+            c.ok = false;
+            return;
+        }
         rw::emitTo( stderr, "ripwire: --{} needs {} or {} — got '{}', e.g. --{}={}\n", m.flag, m.a, m.b, spec, m.flag, m.example );
         c.ok = false;
         return;
@@ -5495,7 +5505,7 @@ inline void validateForClosedModifiers( Config& c ) noexcept
         rw::emitRaw( stderr, "ripwire: --answer-grade=on grades the XML --for answer only; --format=candidates carries no grade — drop one of the two\n" );
         c.ok = false;
     }
-    validateForClosedModifier( c, c.qsubjectSpec, { "qsubject", rw::qsubject::kOn, rw::qsubject::kOff, rw::qsubject::kOff, "subject=" } );
+    validateForClosedModifier( c, c.qsubjectSpec, { "qsubject", rw::qsubject::kOn, rw::qsubject::kOff, rw::qsubject::kOff, "subject=", rw::qsubject::kReport } );
 }
 
 inline void validateModifierGuards( Config& c ) noexcept
