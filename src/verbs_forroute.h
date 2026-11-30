@@ -260,7 +260,7 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
         x += '"';
     }
     x += page1 ? " page1=\"1\"" : "";
-    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" + forGradeNextFlag( cfg ) );   // a spelled --answer-grade= rides it
+    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) );   // a spelled --answer-grade= rides it
     x += "/>";
     return x;
 }
@@ -356,7 +356,7 @@ std::optional<std::string> forEarlyStopPage( const MainDispatch& d, const std::s
     const std::string_view windowClause = attrOf( open, "windows" ) == "1" ? rw::kForCompactWindowHandoffLegend : std::string_view{};
     const std::string legend = "<!-- ripwire for schema=ripwire.for/v1 (page 1, early): task= the query, at= this commit"
                              + std::string( rw::kForCompactSubjectCallerHopLegend ) + std::string( windowClause ) + " -->";
-    const std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg );
+    const std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg );
     return rw::forpages::earlyFirstPage( doc, { .pageBytes = cfg.forPageBytes, .page = 1, .call = call }, keyGroupEndBlock( doc, lead->index ), legend );
 }
 
@@ -410,7 +410,7 @@ inline void dropKeyGroup( std::string& page )
 // RT3-F1: a WINDOWED verb answer (its root says has_more="1" next_offset=K) continues ITSELF: the routed root's next= becomes
 // `--for=Q --offset=K`, the call that routes the same question to the verb's window at K (runForVerbRoute). An unwindowed
 // root keeps the verb's own next=, byte for byte.
-inline void continueRootNext( std::string& doc, std::string_view task )
+inline void continueRootNext( std::string& doc, const rw::Config& cfg )
 {
     const rw::CompactRootInfo root = rw::findCompactRoot( doc );
     if( root.tag.empty() )
@@ -423,7 +423,7 @@ inline void continueRootNext( std::string& doc, std::string_view task )
     {
         return;
     }
-    const std::string next = rw::nextAttrXml( rw::nextFlag( "--for=", task ) + " --offset=" + std::string( k ) );
+    const std::string next = rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --offset=" + std::string( k ) + forSubjectNextFlag( cfg ) );
     const std::size_t at   = open.find( " next=\"" );
     if( at == std::string_view::npos )
     {
@@ -515,7 +515,7 @@ inline RoutedCount routedCount( std::string_view doc )
 inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, bool page1, bool& keyMoved )
 {
     std::string doc = std::move( ra.verb.out );
-    continueRootNext( doc, d.cfg.forTask );
+    continueRootNext( doc, d.cfg );
     const rw::CompactRootInfo root = rw::findCompactRoot( doc );
     doc.insert( root.openEnd, routeElementXml( d.cfg, ra.rd.kind, ra.spelling, ra.w, page1 ) + ( ra.w ? foldElementXml( *ra.w ) : std::string() ) );
     // KB1 (forkeybody.h): the routed symbol's definition body (and a second named symbol's) after the verb's rows, before a carried page.
@@ -616,7 +616,7 @@ inline std::optional<std::string> routedContinuation( const MainDispatch& d, int
     const auto assemble = [ & ]( RouteRender& v )
     {
         std::string doc = std::move( v.out );
-        continueRootNext( doc, d.cfg.forTask );
+        continueRootNext( doc, d.cfg );
         const rw::CompactRootInfo root = rw::findCompactRoot( doc );
         std::string route = routeElementXml( d.cfg, rd.kind, spelling, rw::partialwarn::RouteEvidence{}, false );
         route.insert( route.find( '"', route.find( " verb=\"" ) + 7 ), " --offset=" + std::to_string( offset ) );   // verb= spells the window
