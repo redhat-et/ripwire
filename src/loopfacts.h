@@ -1266,7 +1266,7 @@ private:
         {
             return;
         }
-        if( stopsAtConstant( L ) || equalRun( L ) || carriedCursor( L ) || mergeCursor( L ) )
+        if( stopsAtConstant( L ) || equalRun( L ) || carriedCursor( L ) || mergeCursor( L ) || filledOnce( L ) )
         {
             L.scaling = false;
         }
@@ -1282,10 +1282,24 @@ private:
         bool searched = false, equal = false;
         for( std::size_t i = L.hOpen + 1; i < L.hClose; ++i )
         {
-            searched = searched || is( i, "lower_bound" ) || is( i, "upper_bound" ) || is( i, "equal_range" );
+            searched = searched || isBinarySearch( i ) || ( isIdent( i ) && searchedLocal( text( i ), L.head ) );
             equal    = equal || is( i, "==" );
         }
         return searched && equal;
+    }
+    bool isBinarySearch( std::size_t k ) const noexcept { return is( k, "lower_bound" ) || is( k, "upper_bound" ) || is( k, "equal_range" ); }
+    // `const auto lo = std::lower_bound( … );` before the walk: the local the head starts from is a binary search's result.
+    bool searchedLocal( std::string_view name, std::size_t at ) const noexcept
+    {
+        const detail::Decl* const d = localDecl( name, at );
+        for( std::size_t k = d != nullptr ? d->at + 1 : at; k < at && !is( k, ";" ); ++k )
+        {
+            if( isBinarySearch( k ) )
+            {
+                return true;
+            }
+        }
+        return false;
     }
     // A cursor carried from an enclosing loop: the inner loop's counter starts at an enclosing loop's counter, and that loop's
     // body moves its counter itself (`for( i = 0; i < n; ) { end = i; while( end < n && … ) ++end; i = end; }`). The two walk
@@ -1338,6 +1352,37 @@ private:
                     return true;
                 }
             }
+        }
+        return false;
+    }
+    // A lazy fill: the loop sits under `if( X.empty() )` and appends to X, so after the first enclosing trip the guard is
+    // false (`if( lineStarts.empty() ) { for( b … ) lineStarts.push_back( … ); }` inside a loop over sites). It runs once.
+    bool filledOnce( const Loop& L ) const
+    {
+        if( L.callback || L.parent < 0 )
+        {
+            return false;
+        }
+        const std::size_t outer = loops_[ static_cast<std::size_t>( L.parent ) ].body0;
+        for( std::size_t k = L.head; k-- > outer + 1; )
+        {
+            if( !is( k, "if" ) || !is( k + 1, "(" ) || partner( k + 1 ) == npos || !is( partner( k + 1 ) + 1, "{" ) )
+            {
+                continue;
+            }
+            const std::size_t close = partner( k + 1 );
+            if( partner( close + 1 ) == npos || partner( close + 1 ) < L.body1 )
+            {
+                continue;   // an earlier if whose block ends before this loop
+            }
+            // the condition is exactly `X.empty()` (no `!`, nothing else)
+            const std::size_t e = close - 3;
+            if( close < k + 6 || !is( e - 1, "." ) || !is( e, "empty" ) || !is( e + 1, "(" ) || !is( e + 2, ")" ) )
+            {
+                return false;
+            }
+            const std::string x = rootPath( k + 2, e - 1 );
+            return !x.empty() && joined( k + 2, e - 1 ) == x && holds( L.appended, x );
         }
         return false;
     }
