@@ -67,18 +67,18 @@ rw(){ ( cd "$FX" && "$BIN" "$FX" --no-cache "--for=$1" "${@:2}" 2>/dev/null ); }
 n=0
 while IFS=$'\t' read -r q _; do
     n=$(( n + 1 ))
-    rw "$q" >"$WORK/on.$n.xml"
-    rw "$q" >"$WORK/on2.$n.xml"
-    rw "$q" --qsubject=off >"$WORK/offflag.$n.xml"
-    RIPWIRE_QSUBJECT=0 rw "$q" >"$WORK/offenv.$n.xml"
-    RIPWIRE_QSUBJECT=0 rw "$q" --qsubject=on >"$WORK/flagon.$n.xml"
-    RIPWIRE_QSUBJECT=1 rw "$q" --qsubject=off >"$WORK/flagoff.$n.xml"
-    rw "$q" --legend=last >"$WORK/last.$n.xml"
-    rw "$q" --page-bytes=1500:2 >"$WORK/page2.$n.xml"
-    rw "$q" --token-budget=600 >"$WORK/budget.$n.xml"
-    rw "$q" --page-bytes=0 >"$WORK/whole.$n.xml"
-    rw "$q" --json >"$WORK/json.$n.xml"
-    if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml"; fi
+    rw "$q" >"$WORK/on.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" >"$WORK/on2.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --qsubject=off >"$WORK/offflag.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    RIPWIRE_QSUBJECT=0 rw "$q" >"$WORK/offenv.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    RIPWIRE_QSUBJECT=0 rw "$q" --qsubject=on >"$WORK/flagon.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    RIPWIRE_QSUBJECT=1 rw "$q" --qsubject=off >"$WORK/flagoff.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --legend=last >"$WORK/last.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --page-bytes=1500:2 >"$WORK/page2.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --token-budget=600 >"$WORK/budget.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --page-bytes=0 >"$WORK/whole.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --json >"$WORK/json.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml"; fi   # status: output only — the python judge below reads every file and fails on what it holds
 done <"$WORK/cases.tsv"
 NEGQ='why is it slow when it starts up'
 rw "$NEGQ" >"$WORK/neg_on.xml"
