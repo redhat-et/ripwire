@@ -1101,7 +1101,7 @@ struct CappedBlockRef
 };
 
 template<class RenderFn>
-inline std::size_t grantCappedBlock( CappedBlockRef b, std::size_t remaining, std::size_t quotaBase, RenderFn&& render )
+inline std::size_t grantCappedBlockWith( CappedBlockRef b, std::size_t remaining, std::size_t quotaBase, RenderFn&& render )
 {
     if( !b.enabled )
     {
@@ -1117,7 +1117,7 @@ inline std::size_t grantCappedBlock( CappedBlockRef b, std::size_t remaining, st
 // left. reflowListSection (above) is now a call to this with its own renderer — it was the first spelling of the
 // rule and the second one measured 81 B of clone against it, so there is one.
 template<class RenderFn>
-inline std::size_t reflowCappedBlock( CappedBlockRef b, std::size_t reflow, RenderFn&& render )
+inline std::size_t reflowCappedBlockWith( CappedBlockRef b, std::size_t reflow, RenderFn&& render )
 {
     if( reflow == 0 || !b.enabled || b.rowCount == 0 || b.section.kept >= b.rowCount )
     {
@@ -1135,8 +1135,8 @@ inline std::size_t reflowListSection( PackTaskSection& section, std::string_view
     // THE RULE ITSELF IS reflowCappedBlock's, just above: this was the first spelling of it and the capped blocks'
     // was the second, which measured 81 B of clone against it. One rule, three sections. `enabled` is always true
     // here — a quota'd list section exists whether or not it has rows, and the rowCount test covers the empty case.
-    return reflowCappedBlock( CappedBlockRef{ budget, section, entries.size(), 0, /*enabled=*/true }, reflow,
-                              [ & ]( std::size_t b ) { return packTaskListSection( tag, extraAttr, entries, b, wrapReserve ); } );
+    return reflowCappedBlockWith( CappedBlockRef{ budget, section, entries.size(), 0, /*enabled=*/true }, reflow,
+                                  [ & ]( std::size_t b ) { return packTaskListSection( tag, extraAttr, entries, b, wrapReserve ); } );
 }
 
 // ── PB1 (PT1 design D1, owner-approved 2026-11-19): the ranking section is --for's head ─────────────────────────────────
@@ -2403,26 +2403,33 @@ struct PackPartnersBlock
     PackTaskSection          section;   // "" unless data.mined
 };
 
-// The first lap: up to the cap, out of `remaining`. Returns what is left.
-inline CappedBlockRef partnersRef( PackPartnersBlock& b ) noexcept
+// <partners>' two overloads. Every capped block supplies exactly these — what the laps act on, and how the block
+// renders — and then USES THE LAPS DIRECTLY (grantCappedBlock / reflowCappedBlock below). There is no per-block
+// grant or reflow wrapper: four of them existed and, their whole content being "name the block, name the
+// renderer", they could only ever be clones of each other — --quality-delta reported 34-36 B between each pair
+// and one of them against an unrelated one-line wrapper in lexindex.h.
+inline CappedBlockRef blockRef( PackPartnersBlock& b ) noexcept
 {
     return CappedBlockRef{ b.budget, b.section, b.rows.size(), kPackTaskPartnersCapPct, b.data.mined };
 }
-inline PackTaskSection packPartnersSection( const PackPartnersBlock& b, std::size_t budget )
+inline PackTaskSection renderBlock( const PackPartnersBlock& b, std::size_t budget )
 {
     return packTaskPartnersSection( b.data, b.rows, budget );
 }
 
-inline std::size_t grantPackPartners( PackPartnersBlock& b, std::size_t remaining, std::size_t quotaBase )
+// The reflow lap's turn, over this block's own cut. Returns what it passes on.
+// THE LAPS, for any block that supplies the two overloads above. One grant and one reflow for every capped block.
+template<class Block>
+inline std::size_t grantCappedBlock( Block& b, std::size_t remaining, std::size_t quotaBase )
 {
-    return grantCappedBlock( partnersRef( b ), remaining, quotaBase,
-                             [ & ]( std::size_t budget ) { return packPartnersSection( b, budget ); } );
+    return grantCappedBlockWith( blockRef( b ), remaining, quotaBase,
+                                 [ & ]( std::size_t budget ) { return renderBlock( b, budget ); } );
 }
 
-// The reflow lap's turn, over this block's own cut. Returns what it passes on.
-inline std::size_t reflowPackPartners( PackPartnersBlock& b, std::size_t reflow )
+template<class Block>
+inline std::size_t reflowCappedBlock( Block& b, std::size_t reflow )
 {
-    return reflowCappedBlock( partnersRef( b ), reflow, [ & ]( std::size_t budget ) { return packPartnersSection( b, budget ); } );
+    return reflowCappedBlockWith( blockRef( b ), reflow, [ & ]( std::size_t budget ) { return renderBlock( b, budget ); } );
 }
 
 // The ledger clause (the other sections' "kept K of T" wording) and, when there is no block, the root's partners_none=.
@@ -2465,7 +2472,7 @@ inline std::string_view packTaskPartnersLegend( const PackPartners& pp )
 // would move bytes in every bundle on every corpus, including the ones where this group has no rows at all. The
 // cap decides how many rows ride. The tail's share is documented as a floor that "absorbs every carry and
 // leftover", and a requirement group outranks the weakest file-grain tier for those leftover bytes, which is why
-// grantPackReads runs before grantPackPartners.
+// <reads> is granted before <partners> at the call site.
 inline constexpr std::size_t kPackTaskReadsCapPct = 3;
 
 struct PackReadsBlock
@@ -2486,26 +2493,14 @@ inline std::vector<std::string> packTaskReadRows( const IngestResult& ing, const
     return std::vector<std::string>( view.begin(), view.end() );
 }
 
-// This block's renderer, named once so the grant and the reflow lap cannot render it two different ways.
-inline PackTaskSection packReadsSection( const PackReadsBlock& b, std::size_t budget )
-{
-    return packTaskListSection( "reads", " of_top=\"1\"", b.rows, budget, kPackTaskWrapReserveWide );
-}
-
-// The two laps, both through the shared capped-block pair above.
-inline CappedBlockRef readsRef( PackReadsBlock& b ) noexcept
+// <reads>' two overloads — the same pair <partners> supplies, so both blocks use the laps above unchanged.
+inline CappedBlockRef blockRef( PackReadsBlock& b ) noexcept
 {
     return CappedBlockRef{ b.budget, b.section, b.rows.size(), kPackTaskReadsCapPct, !b.rows.empty() };
 }
-
-inline std::size_t grantPackReads( PackReadsBlock& b, std::size_t remaining, std::size_t quotaBase )
+inline PackTaskSection renderBlock( const PackReadsBlock& b, std::size_t budget )
 {
-    return grantCappedBlock( readsRef( b ), remaining, quotaBase, [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
-}
-
-inline std::size_t reflowPackReads( PackReadsBlock& b, std::size_t reflow )
-{
-    return reflowCappedBlock( readsRef( b ), reflow, [ & ]( std::size_t budget ) { return packReadsSection( b, budget ); } );
+    return packTaskListSection( "reads", " of_top=\"1\"", b.rows, budget, kPackTaskWrapReserveWide );
 }
 
 // The group's state, read off what the section actually did — never off a grep of the rendered bytes (E1's
@@ -3081,8 +3076,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
         // COVERAGE-GROUPS: the `reads` group's turn comes BEFORE <partners>'. Both are capped blocks out of the
         // same leftovers, and a requirement group — a value the edit site actually reads — outranks the files that
         // historically changed beside it.
-        remaining = grantPackReads( reads, remaining, quotaBase );
-        remaining = grantPackPartners( partners, remaining, quotaBase );
+        remaining = grantCappedBlock( reads, remaining, quotaBase );
+        remaining = grantCappedBlock( partners, remaining, quotaBase );
         tail = computeFileTail( ing, rank, lr.evidence, head.shownIds, in.rootArg, task );
         // the whole tail fits with bytes to spare while the head is cut: the head takes them first (W2-K.2's lap, the head's
         // turn), and the tail is rebuilt from the rows the wider head shows — a file can only move from the tail into the head.
@@ -3127,8 +3122,8 @@ inline std::string packTaskBundleText( const IngestResult& ing, const Graph& g, 
     std::size_t reflow = remaining;
     reflow = reflowListSection( callers, "callers", callersAttr, callerRows, callersBudget, kPackTaskWrapReserveWide, reflow );
     reflow = reflowListSection( notes,   "notes",   "",          noteEntries, notesBudget,   kPackTaskWrapReserve,     reflow );
-    reflow = reflowPackReads( reads, reflow );         // <reads>' turn, in the grant order above
-    reflow = reflowPackPartners( partners, reflow );   // <partners>' turn, before the tests' (the last)
+    reflow = reflowCappedBlock( reads, reflow );       // <reads>' turn, in the grant order above
+    reflow = reflowCappedBlock( partners, reflow );    // <partners>' turn, before the tests' (the last)
     // The tests section's own reflow lap — reflowListSection's rule (top up a section the first lap capped,
     // once, and pass nothing further on) over packTaskTestsSection's cut. It is the LAST section to reflow, so
     // its leftover goes nowhere and is not computed.
