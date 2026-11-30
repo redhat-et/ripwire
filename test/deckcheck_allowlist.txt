@@ -164,3 +164,5 @@
 --leak-future	bench/cochange/backtest.py's own gate-only flag ("backtest.py --leak-future" reads history at the tip, the defect test/cochangebacktestcheck.sh must catch), quoted in changelog.d/cochange-backtest.md, not a ripwire flag
 --raw	git's own flag ("git log --raw") quoted in changelog.d/history-honesty.md as the walk the history verbs read, not a ripwire flag
 --no-abbrev	git's own flag ("git log --raw --no-abbrev"), same invocation as --raw above, not a ripwire flag
+--delivery	bench/tokenaudit/loop_ledger.py's own flag ("loop_ledger.py --delivery" prints the delivered-vs-used columns), quoted in docs/SUBSTITUTION_METER.md, not a ripwire flag
+--gold	bench/tokenaudit/loop_ledger.py's own flag ("loop_ledger.py --gold FILE" joins a known-item gold set to the delivered rows), quoted in docs/SUBSTITUTION_METER.md, not a ripwire flag

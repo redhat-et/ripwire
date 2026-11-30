@@ -55,7 +55,7 @@ The delivered-vs-used question is answered **offline**, by `bench/tokenaudit/loo
 which reads the agent's own Claude Code transcripts — the only instrument in the tree that holds both
 the tool inputs and the tool *results*. Its unit is a **delivered row** (`path:L-E`), and it adds two
 columns this ledger cannot produce: the fraction of an answer's row bytes never cited, and, with
-`--gold`, a known-item form of "the gold row was delivered and never cited". Design and the honest
+that script's `--gold`, a known-item form of "the gold row was delivered and never cited". Design and the honest
 limits it does NOT claim are recorded in the script's own header, and the gate is
 `test/deliverymetercheck.sh`. In short: it does not reproduce the paper's 51-80% (that needs a
 relevance judge, which is deliberately dropped), it does not measure whether a used row HELPED
