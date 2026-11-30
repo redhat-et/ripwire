@@ -34,6 +34,9 @@
 //              qualifier to a package outside the tree (fzf `uniseg.StringWidth(` beside the in-tree StringWidth)
 //   C6 unindexed:N string-name:N  a hit in a non-doc file the graph did not index (or a config/data file), or a string literal
 //              that is a bare identifier or dotted path ending in the leaf
+//   unscanned:N  the name is in more than kClosureFileCap hit files: none is classified, its N hits are unproven as one kind
+//   unread     (no count) a read the grade needed did not finish: a target definition's file, a hit file, or a scan that left a
+//              file unread, stopped at its budget or capped its candidates (what went unread holds an unknown number of sites)
 // Sites come from resolver state and the literal scan, never from the uses verb (its external-qualifier credit is a known bug).
 //
 // THE SWITCH. On by default. RIPWIRE_ANSWER_GRADE=0 turns it off; --answer-grade=on|off decides over the variable both ways
@@ -72,8 +75,9 @@ namespace rw::answergrade
 {
 
 // The closure reads at most this many hit files (each parsed for its comment/string spans): a name in more files than this
-// has more mentions than any caller set the hop shows (16 rows), and every hit past the cap counts as an unproven mention.
-inline constexpr std::size_t kClosureFileCap = 64;
+// has more mentions than any caller set the hop shows (16 rows), so none of its files is classified and its hits are counted
+// unproven as one kind, unscanned (independent of which file ids would have fallen under the cap).
+inline constexpr std::size_t kClosureFileCap = 64;   // hit files the closure classifies; past it the grade is set="floor" why="unscanned:N"
 
 enum class SetGrade : unsigned char { Exact, Floor, Ranked };
 
@@ -226,21 +230,14 @@ struct LeafDefs
     DefGroups           groups;
     std::size_t         bodied = 0;
 
-    // is every bodied group's membership inside `printed`?
+    // how many bodied groups' bodies are NOT in `printed`: a bodied group counts as inside only when its bodied member (rep) itself
+    // is, never through a printed prototype of it (CodeRabbit #866: a printed declaration does not print the body it declares)
     std::size_t bodiedOutside( std::span<const NodeId> printed ) const
     {
-        std::vector<char> in( groups.size(), 0 );
-        for( std::size_t i = 0; i < matches.size(); ++i )
-        {
-            if( std::ranges::find( printed, matches[i] ) != printed.end() )
-            {
-                in[ groups.ofMatch[i] ] = 1;
-            }
-        }
         std::size_t out = 0;
         for( std::size_t k = 0; k < groups.size(); ++k )
         {
-            out += ( !groups.bodyless[k] && !in[k] ) ? 1 : 0;
+            out += ( !groups.bodyless[k] && std::ranges::find( printed, groups.rep[k] ) == printed.end() ) ? 1 : 0;
         }
         return out;
     }
@@ -589,6 +586,85 @@ inline bool treeNames( const IngestResult& ing, std::string_view seg )
     return false;
 }
 
+// `kw` followed by a blank, a '(' or a quote (`import"x"` is legal Go)
+inline bool goKeywordLead( std::string_view line, std::string_view kw ) noexcept
+{
+    return line.starts_with( kw ) && line.size() > kw.size()
+        && ( line[kw.size()] == ' ' || line[kw.size()] == '\t' || line[kw.size()] == '(' || line[kw.size()] == '"' );
+}
+// One import spec `[alias] "path"` (a trailing comment ignored): nullopt when it does not bind q, else whether its path is outside
+// the module go.mod declares.
+inline std::optional<bool> goImportSpecExternal( std::string_view spec, std::string_view q, std::string_view goModule )
+{
+    const std::size_t open  = spec.find( '"' );
+    const std::size_t close = open == std::string_view::npos ? std::string_view::npos : spec.find( '"', open + 1 );
+    if( close == std::string_view::npos )
+    {
+        return std::nullopt;
+    }
+    std::string_view alias = spec.substr( 0, open );
+    while( !alias.empty() && ( alias.back() == ' ' || alias.back() == '\t' ) )
+    {
+        alias.remove_suffix( 1 );
+    }
+    const std::string_view path = spec.substr( open + 1, close - open - 1 );
+    const std::string_view last = rw::namesplit::afterLast( path, "/" );
+    if( path.empty() || path.find_first_of( " \t" ) != std::string_view::npos || ( alias.empty() ? last != q : alias != q ) )
+    {
+        return std::nullopt;
+    }
+    return !( path == goModule || ( path.starts_with( goModule ) && path.substr( goModule.size() ).starts_with( '/' ) ) );
+}
+// What one source line of a Go file is to its import declarations: a spec to read (`spec` set), nothing, or past them.
+enum class GoImportLine : unsigned char { Spec, Other, Past };
+inline GoImportLine goImportLine( std::string_view raw, bool& inGroup, std::string_view& spec ) noexcept
+{
+    const bool             topLevel = !raw.empty() && raw.front() != ' ' && raw.front() != '\t';
+    const std::string_view line     = afterLeadingSpace( raw );
+    if( inGroup )
+    {
+        inGroup = !line.starts_with( ')' );
+        spec    = line;
+        return inGroup ? GoImportLine::Spec : GoImportLine::Other;
+    }
+    if( topLevel && ( goKeywordLead( line, "func" ) || goKeywordLead( line, "type" ) || goKeywordLead( line, "var" ) || goKeywordLead( line, "const" ) ) )
+    {
+        return GoImportLine::Past;   // the import declarations are behind
+    }
+    if( !goKeywordLead( line, "import" ) )
+    {
+        return GoImportLine::Other;
+    }
+    spec    = afterLeadingSpace( line.substr( 6 ) );
+    inGroup = spec.starts_with( '(' );
+    spec    = inGroup ? afterLeadingSpace( spec.substr( 1 ) ) : spec;
+    return GoImportLine::Spec;
+}
+// Go: q names an import of this file whose path is outside go.mod's module. Only the file's import declarations count —
+// `import "a/b/q"`, `import q "a/b/c"`, or a spec line of an `import ( … )` group — read up to the first top-level declaration
+// that may not precede them (func, type, var, const): a quoted line inside a raw string or a later literal is no import
+// (CodeRabbit #866), so a call on a local receiver named like it stays unproven.
+inline bool goImportIsExternal( std::string_view fileText, std::string_view q, std::string_view goModule )
+{
+    bool inGroup = false;
+    for( std::size_t at = 0; at < fileText.size(); )
+    {
+        const std::size_t      e    = std::min( fileText.find( '\n', at ), fileText.size() );
+        std::string_view       spec;
+        const GoImportLine     kind = goImportLine( fileText.substr( at, e - at ), inGroup, spec );
+        at                          = e + 1;
+        if( kind == GoImportLine::Past )
+        {
+            break;
+        }
+        if( const std::optional<bool> ext = kind == GoImportLine::Spec ? goImportSpecExternal( spec, q, goModule ) : std::nullopt )
+        {
+            return *ext;
+        }
+    }
+    return false;
+}
+
 // (iv): a call of the leaf written `Q.leaf(` is bound OUTSIDE the tree when Q is an import of a module the tree does not hold.
 // Python: a file-scope import binding of Q whose module's first segment no indexed path names. Go: an import path ending in /Q
 // (or aliased Q) that is not under the module go.mod declares. Every other language: not proven here (the site counts).
@@ -608,7 +684,7 @@ struct ExternalQualifier
             case Lang::Python:
                 return pythonImportIsExternal( fileId, q );
             case Lang::Go:
-                return !goModule.empty() && goImportIsExternal( fileText, q );
+                return !goModule.empty() && goImportIsExternal( fileText, q, goModule );
             default:
                 return false;
         }
@@ -627,37 +703,6 @@ struct ExternalQualifier
                 return false;
             }
             return !treeNames( ing, mod.substr( 0, mod.find( '.' ) ) );
-        }
-        return false;
-    }
-    bool goImportIsExternal( std::string_view fileText, std::string_view q ) const
-    {
-        // every quoted import path in the file: "a/b/Q" or an aliased `Q "a/b/c"`
-        for( std::size_t at = fileText.find( '"' ); at != std::string_view::npos; )
-        {
-            const std::size_t end = fileText.find( '"', at + 1 );
-            if( end == std::string_view::npos )
-            {
-                break;
-            }
-            const std::string_view path = fileText.substr( at + 1, end - at - 1 );
-            const std::size_t      ls   = fileText.rfind( '\n', at );
-            std::string_view       head = afterLeadingSpace( fileText.substr( ls == std::string_view::npos ? 0 : ls + 1, at - ( ls == std::string_view::npos ? 0 : ls + 1 ) ) );
-            if( head.starts_with( "import" ) )
-            {
-                head = afterLeadingSpace( head.substr( 6 ) );
-            }
-            while( !head.empty() && ( head.back() == ' ' || head.back() == '\t' ) )
-            {
-                head.remove_suffix( 1 );
-            }
-            const std::string_view last  = path.substr( path.rfind( '/' ) == std::string_view::npos ? 0 : path.rfind( '/' ) + 1 );
-            const bool             names = head.empty() ? last == q : head == q;
-            if( names && path.find_first_of( " \t\n" ) == std::string_view::npos && !path.empty() )
-            {
-                return !( path == goModule || path.starts_with( goModule + "/" ) );
-            }
-            at = fileText.find( '"', end + 1 );
         }
         return false;
     }
@@ -1002,10 +1047,26 @@ inline std::size_t byNameFirstHop( const Graph& g, std::span<const NodeId> first
 }
 
 // C7 and C8 over the definitions: a target's file parsed with errors / a bodied definition of an implicit-call kind
+// The DISCLOSE sink of every read the grade could not finish: a definition's file, a hit file, or a scan that stopped short. Set,
+// the grade carries why=unread (count-less: what went unread holds an unknown number of sites) and is never exact.
+struct UnreadSink
+{
+    enum class DisclosureWhy : std::uint8_t
+    {
+        DefinitionFile,   // a bodied target definition's file could not be read back: its shape (a decorator) is unknown, not clean
+        LiteralScan,      // the indexed literal scan left a file unread, stopped at its hit budget, or a worker degraded
+        AuxScan,          // the unindexed-file scan degraded, capped its candidates, or left a file unread
+        HitFile,          // a file the literal scan found the name in could not be read back for its spans
+    };
+    bool unread = false;
+    void disclose( DisclosureWhy ) noexcept { unread = true; }
+};
+
 struct DefinitionFacts
 {
-    bool degraded = false;
-    bool implicit = false;
+    bool       degraded = false;
+    bool       implicit = false;
+    UnreadSink unread;
 };
 inline DefinitionFacts definitionFacts( const IngestResult& ing, std::span<const NodeId> targets )
 {
@@ -1016,7 +1077,13 @@ inline DefinitionFacts definitionFacts( const IngestResult& ing, std::span<const
         out.degraded    = out.degraded || fileParseDegraded( ing, s.fileId );
         if( !out.implicit && s.sigEndByte > s.sigStartByte )   // the bodied definition(s): their shape decides the kind
         {
-            out.implicit = implicitCallKind( ing, s, docparse::detail::readWholeFile( diskPath( ing, s.fileId ) ).value_or( std::string() ) );
+            const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, s.fileId ) );
+            if( !text )
+            {
+                DISCLOSE( out.unread, UnreadSink::DisclosureWhy::DefinitionFile, "answergrade: a target definition's file could not be read back (why=unread)" );
+                continue;
+            }
+            out.implicit = implicitCallKind( ing, s, *text );
         }
     }
     return out;
@@ -1027,9 +1094,9 @@ inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, s
                            std::span<const NodeId> first, bool selfHook )
 {
     const LeafDefs ld = leafDefs( ing, ing.symbols[targets.front()].name );
-    if( ld.bodiedOutside( targets ) > 0 )
+    if( const std::size_t outside = ld.bodiedOutside( targets ); outside > 0 )
     {
-        gr.add( "defs", ld.bodied );   // C2
+        gr.add( "defs", outside );   // C2: the definitions outside the target group, each an unproven site
     }
     const std::size_t shown = tagNum( tag, "shown", 0 );
     const std::size_t total = tagNum( tag, "total", 0 );
@@ -1053,6 +1120,10 @@ inline void cheapFamilies( Grade& gr, const IngestResult& ing, const Graph& g, s
     if( facts.implicit )
     {
         gr.add( "lang" );
+    }
+    if( facts.unread.unread )
+    {
+        gr.add( "unread" );
     }
     if( selfHook )
     {
@@ -1265,48 +1336,98 @@ struct LiteralClosure
         }
     }
 
-    // the scan: the hit files (docs dropped), the first kClosureFileCap of them parsed for spans, each hit line once; every hit
-    // past the cap is an unproven mention
+    // One hit file's rows: [begin, end) of the file-grouped hit order.
+    struct HitRange
+    {
+        std::uint32_t fileId;
+        std::size_t   begin;
+        std::size_t   end;
+    };
+    // The hits grouped by file once (file id, then scan order within a file), docs dropped: each file's rows are one range, so no
+    // pass re-reads every hit per file (a leaf in 10,000 files is one sort, not 10^8 comparisons).
+    static std::vector<HitRange> hitRanges( const IngestResult& ing, const GrepCollection& found, std::vector<std::uint32_t>& order )
+    {
+        order.resize( found.raw.size() );
+        for( std::uint32_t i = 0; i < order.size(); ++i )
+        {
+            order[i] = i;
+        }
+        std::ranges::stable_sort( order, {}, [ & ]( std::uint32_t i ) { return found.raw[i].fileId; } );
+        std::vector<HitRange> out;
+        for( std::size_t b = 0; b < order.size(); )
+        {
+            const std::uint32_t f = found.raw[ order[b] ].fileId;
+            std::size_t         e = b;
+            while( e < order.size() && found.raw[ order[e] ].fileId == f )
+            {
+                ++e;
+            }
+            if( pathTierOf( rootRelPath( ing, f ) ) != PathTier::Doc )
+            {
+                out.push_back( HitRange{ f, b, e } );
+            }
+            b = e;
+        }
+        return out;
+    }
+
+    // the scan: the hit files (docs dropped), each hit line once. A name in more than kClosureFileCap files is classified in NONE of
+    // them: its hits are one order-free count, why=unscanned:N (never a classified subset beside a count that depends on which file
+    // ids fell under the cap). A scan that did not read every indexed file, or a hit file that cannot be read back, is why=unread.
     void run()
     {
-        const GrepCollection       found = grepCollect( ing, std::string( leaf ) );
-        std::vector<std::uint32_t> files;
-        for( const GrepRawHit& h : found.raw )
+        const GrepCollection found = grepCollect( ing, std::string( leaf ) );
+        UnreadSink           unread;
+        if( !found.cleanScan() )
         {
-            files.push_back( h.fileId );
+            DISCLOSE( unread, UnreadSink::DisclosureWhy::LiteralScan, "answergrade: the literal scan did not read every indexed file (why=unread)" );
         }
-        std::ranges::sort( files );
-        files.erase( std::unique( files.begin(), files.end() ), files.end() );
-        std::erase_if( files, [ & ]( std::uint32_t f ) { return pathTierOf( rootRelPath( ing, f ) ) == PathTier::Doc; } );
-        const std::size_t        parsed = std::min( files.size(), kClosureFileCap );
-        std::vector<std::string> paths;
-        for( std::size_t i = 0; i < parsed; ++i )
+        std::vector<std::uint32_t> order;
+        const std::vector<HitRange> files = hitRanges( ing, found, order );
+        if( files.size() > kClosureFileCap )
         {
-            paths.push_back( diskPath( ing, files[i] ) );
+            std::size_t hits = 0;
+            for( const HitRange& r : files )
+            {
+                hits += r.end - r.begin;
+            }
+            gr.add( "unscanned", hits );
+        }
+        else
+        {
+            scanFiles( found, order, files, unread );
+        }
+        if( unread.unread )
+        {
+            gr.add( "unread" );
+        }
+    }
+
+    void scanFiles( const GrepCollection& found, std::span<const std::uint32_t> order, std::span<const HitRange> files, UnreadSink& unread )
+    {
+        std::vector<std::string> paths;
+        for( const HitRange& r : files )
+        {
+            paths.push_back( diskPath( ing, r.fileId ) );
         }
         const SpanTierBatch tiers = spanTiersOfFiles( std::span<const std::string>( paths ), true );
         for( std::size_t fi = 0; fi < files.size(); ++fi )
         {
-            const std::uint32_t f    = files[fi];
-            auto                ofF  = [ & ]( const GrepRawHit& h ) { return h.fileId == f; };
-            if( fi >= parsed )
-            {
-                gr.add( "mention", std::size_t( std::ranges::count_if( found.raw, ofF ) ) );
-                continue;
-            }
-            const std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, f ) );
+            const HitRange&                  r    = files[fi];
+            const std::optional<std::string> text = docparse::detail::readWholeFile( paths[fi] );
             if( !text )
             {
-                gr.add( "mention", 1 );
+                DISCLOSE( unread, UnreadSink::DisclosureWhy::HitFile, "answergrade: a hit file could not be read back for its spans (why=unread)" );
                 continue;
             }
             std::uint32_t doneLine = UINT32_MAX;   // grep yields a row per occurrence: each line is scanned once
-            for( const GrepRawHit& h : found.raw )
+            for( std::size_t k = r.begin; k < r.end; ++k )
             {
-                if( ofF( h ) && h.line != doneLine )
+                const GrepRawHit& h = found.raw[ order[k] ];
+                if( h.line != doneLine )
                 {
                     doneLine = h.line;
-                    scanLine( f, h.line, *text, tiers.perFile[fi], h.byteOffset );
+                    scanLine( r.fileId, h.line, *text, tiers.perFile[fi], h.byteOffset );
                 }
             }
         }
@@ -1328,9 +1449,19 @@ inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view 
         }
         n += ( whole && pathTierOf( h.path ) != PathTier::Doc ) ? 1 : 0;
     }
-    if( n > 0 || aux.degraded )
+    if( n > 0 )
     {
-        gr.add( "unindexed", std::max<std::size_t>( n, 1 ) );
+        gr.add( "unindexed", n );   // the sites the scan found, never a site it did not
+    }
+    // a scan that stopped short (degraded, a capped candidate list, a file it could not read) is a floor with no site count
+    UnreadSink unread;
+    if( aux.degraded || aux.candidatesCapped || aux.filesUnreadable > 0 || aux.oversizeUnread > 0 )
+    {
+        DISCLOSE( unread, UnreadSink::DisclosureWhy::AuxScan, "answergrade: the unindexed-file scan did not read every candidate (why=unread)" );
+    }
+    if( unread.unread )
+    {
+        gr.add( "unread" );
     }
 }
 
@@ -1407,9 +1538,9 @@ inline std::optional<Grade> gradeNameExactDefs( const IngestResult& ing, std::st
     }
     Grade gr;
     gr.set = SetGrade::Floor;
-    if( ld.bodiedOutside( printed ) > 0 )
+    if( const std::size_t outside = ld.bodiedOutside( printed ); outside > 0 )
     {
-        gr.add( "defs", ld.bodied );
+        gr.add( "defs", outside );   // the definitions the head does not print
     }
     const std::size_t tagEnd = sigsXml.find( '>' );
     if( tagEnd != std::string_view::npos && sigsXml.substr( 0, tagEnd ).find( " capped=\"1\"" ) != std::string_view::npos )
@@ -1480,7 +1611,7 @@ inline std::optional<Grade> gradeReexports( const IngestResult& ing, std::string
         const LeafDefs ld = leafDefs( ing, n );
         if( ld.bodied > rows )
         {
-            defsK += ld.bodied;
+            defsK += ld.bodied - rows;   // the definitions of the name the chain does not print
         }
     }
     if( defsK > 0 )
@@ -1494,31 +1625,82 @@ inline std::optional<Grade> gradeReexports( const IngestResult& ing, std::string
     return gr;
 }
 
-// Add `attrs` to the first open tag `<tagName …>` of `doc`, before its close (`>` or `/>`) so the existing attribute order is
-// untouched. Returns the bytes added (0: no such tag, or nothing to add).
+// The first `needle` in `doc` outside a `<![CDATA[ … ]]>` body (npos: none) — where a comment the page itself wrote opens, never the
+// same text quoted inside a printed source body.
+inline std::size_t findOutsideCdata( std::string_view doc, std::string_view needle ) noexcept
+{
+    for( std::size_t from = 0;; )
+    {
+        const std::size_t hit   = doc.find( needle, from );
+        const std::size_t cdata = doc.find( "<![CDATA[", from );
+        if( hit == std::string_view::npos || cdata == std::string_view::npos || hit < cdata )
+        {
+            return hit;
+        }
+        const std::size_t end = doc.find( "]]>", cdata );
+        if( end == std::string_view::npos )
+        {
+            return std::string_view::npos;
+        }
+        from = end + 3;
+    }
+}
+
+// Where the section that opens at `at` ends (its last byte) when it is a `<!-- … -->` comment or a `<![CDATA[ … ]]>` body; `at`
+// itself when it is neither; npos when it never closes.
+inline std::size_t quotedSectionEnd( std::string_view doc, std::size_t at ) noexcept
+{
+    const std::string_view rest = doc.substr( at );
+    if( rest.starts_with( "<!--" ) )
+    {
+        const std::size_t close = doc.find( "-->", at );
+        return close == std::string_view::npos ? close : close + 2;
+    }
+    if( rest.starts_with( "<![CDATA[" ) )
+    {
+        const std::size_t close = doc.find( "]]>", at );
+        return close == std::string_view::npos ? close : close + 2;
+    }
+    return at;
+}
+// The first `<tagName` open tag that is markup (not inside a comment or a CDATA body, not a longer name), or npos.
+inline std::size_t openTagAt( std::string_view doc, std::string_view tagName ) noexcept
+{
+    for( std::size_t at = doc.find( '<' ); at != std::string_view::npos; at = doc.find( '<', at + 1 ) )
+    {
+        const std::size_t skipped = quotedSectionEnd( doc, at );
+        if( skipped != at )
+        {
+            if( skipped == std::string_view::npos )
+            {
+                return skipped;
+            }
+            at = skipped;
+            continue;
+        }
+        const std::size_t after = at + 1 + tagName.size();
+        if( doc.substr( at + 1 ).starts_with( tagName ) && ( after >= doc.size() || doc[after] == ' ' || doc[after] == '>' || doc[after] == '/' ) )
+        {
+            return at;
+        }
+    }
+    return std::string_view::npos;
+}
+
+// Add `attrs` to the first open tag `<tagName …>` of `doc` that is markup — a `<!-- … -->` comment or a `<![CDATA[ … ]]>` body
+// that merely holds the text `<tagName` is skipped whole (CodeRabbit #866: a body quoting `"<callers "` came before the block) —
+// before its close (`>` or `/>`) so the existing attribute order is untouched. Returns the bytes added (0: no such element, or
+// nothing to add — the document is then unchanged).
 inline std::size_t addToOpenTag( std::string& doc, std::string_view tagName, std::string_view attrs )
 {
-    if( attrs.empty() )
+    const std::size_t at = attrs.empty() ? std::string::npos : openTagAt( doc, tagName );
+    const std::size_t tagEnd = at == std::string::npos ? std::string::npos : doc.find( '>', at );
+    if( tagEnd == std::string::npos )
     {
         return 0;
     }
-    const std::string open = "<" + std::string( tagName );
-    for( std::size_t at = doc.find( open ); at != std::string::npos; at = doc.find( open, at + 1 ) )
-    {
-        const std::size_t after = at + open.size();
-        if( after < doc.size() && doc[after] != ' ' && doc[after] != '>' && doc[after] != '/' )
-        {
-            continue;   // a longer name (`<callers_x`)
-        }
-        const std::size_t tagEnd = doc.find( '>', after );
-        if( tagEnd == std::string::npos )
-        {
-            return 0;
-        }
-        doc.insert( doc[tagEnd - 1] == '/' ? tagEnd - 1 : tagEnd, attrs );
-        return attrs.size();
-    }
-    return 0;
+    doc.insert( doc[tagEnd - 1] == '/' ? tagEnd - 1 : tagEnd, attrs );
+    return attrs.size();
 }
 
 // The root's attributes: class="where-defined" when the question reads so; answer="defs" grade= the definitions blocks' set
