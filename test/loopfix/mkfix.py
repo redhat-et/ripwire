@@ -1174,6 +1174,82 @@ int outsideAgain()
     return n;
 }
 ''')
+fx('cpp','L28','-','equal-run-local','dogfood (lane range), src/quality.h appendSuperLinearRows: the run walk starts from a local holding lower_bound', '''
+// L28 one key's run: the walk starts at a binary search held in a local and stops when the key changes.
+struct Key
+{
+    unsigned anchor = 0, site = 0;
+    bool operator<( const Key& o ) const { return anchor != o.anchor ? anchor < o.anchor : site < o.site; }
+};
+std::vector<unsigned> anchors();
+std::vector<Key>      keys();
+int runs()
+{
+    const std::vector<unsigned> as = anchors();
+    const std::vector<Key>      ks = keys();
+    int                         n  = 0;
+    for( const unsigned a : as )
+    {
+        const auto lo = std::lower_bound( ks.begin(), ks.end(), Key{ a, 0 } );
+        for( auto it = lo; it != ks.end() && it->anchor == a; ++it )
+        {
+            ++n;
+        }
+    }
+    return n;
+}
+''')
+fx('cpp','L29','-','filled-once','dogfood (lane range), src/quality.h superLinearSitesOf: a line table filled under `if( t.empty() )` inside the site loop', '''
+// L29 a lazy fill: the table is built on the first trip only, under its own emptiness guard.
+std::vector<unsigned> sites();
+std::string           text();
+unsigned lines()
+{
+    const std::vector<unsigned> ss = sites();
+    const std::string           src = text();
+    std::vector<unsigned>       starts;
+    unsigned                    n = 0;
+    for( const unsigned s : ss )
+    {
+        if( starts.empty() )
+        {
+            for( unsigned b = 0; b < src.size(); ++b )
+            {
+                if( src[b] == '\\n' )
+                {
+                    starts.push_back( b + 1 );
+                }
+            }
+        }
+        n += s < starts.size() ? starts[s] : 0;
+    }
+    return n;
+}
+''')
+fx('cpp','P23','N^2','fill-unguarded','the L29 twin: the same table rebuilt on every trip (no emptiness guard)', '''
+// P23 the table is rebuilt for every site: the inner loop walks the whole text each trip.
+std::vector<unsigned> sites();
+std::string           text();
+unsigned linesAgain()
+{
+    const std::vector<unsigned> ss = sites();
+    const std::string           src = text();
+    unsigned                    n = 0;
+    for( const unsigned s : ss )
+    {
+        std::vector<unsigned> starts;
+        for( unsigned b = 0; b < src.size(); ++b )   // SITE
+        {
+            if( src[b] == '\\n' )
+            {
+                starts.push_back( b + 1 );
+            }
+        }
+        n += s < starts.size() ? starts[s] : 0;
+    }
+    return n;
+}
+''')
 fx('cpp','P21','N^2','nested-stop','CR-PREVIEW 12: a capped inner loop must not hide the scan of the outer loop', '''
 // P21 the inner loop stops at a constant; the outer loop still scans a list it grows on every trip.
 inline constexpr std::size_t kPeek = 4;
