@@ -1,0 +1,2 @@
+order	class	note
+N^2	callback-predicate	CR-PREVIEW 3: a find inside an any_of predicate whose lambda returns it (the usual predicate shape)
