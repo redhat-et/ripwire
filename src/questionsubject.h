@@ -37,6 +37,7 @@
 #pragma once
 
 #include <algorithm>
+#include <ranges>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -156,7 +157,9 @@ static_assert( kReadsPythonFrom && kReadsEsNamed && kReadsRustUse && kReadsParen
 }
 
 // ── characters ──
-[[nodiscard]] constexpr bool isSpace( char c ) noexcept { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+// Python's \s on ASCII: the six whitespace bytes, one set for every test, trim and skip below.
+inline constexpr std::string_view kSpaceBytes = " \t\n\r\f\v";
+[[nodiscard]] constexpr bool isSpace( char c ) noexcept { return c != '\0' && kSpaceBytes.find( c ) != std::string_view::npos; }
 [[nodiscard]] constexpr bool isSegHead( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '_' || c == '$'; }
 [[nodiscard]] inline bool isWordOrDollar( std::string_view s, std::size_t i ) noexcept { return s[ i ] == '$' || isWordAt( s, i ); }
 [[nodiscard]] constexpr bool isContinuation( char c ) noexcept { return ( static_cast<unsigned char>( c ) & 0xC0u ) == 0x80u; }
@@ -192,18 +195,6 @@ static_assert( kReadsPythonFrom && kReadsEsNamed && kReadsRustUse && kReadsParen
     }
     return at;
 }
-[[nodiscard]] inline std::string_view trimSpaces( std::string_view s ) noexcept
-{
-    while( !s.empty() && isSpace( s.front() ) )
-    {
-        s.remove_prefix( 1 );
-    }
-    while( !s.empty() && isSpace( s.back() ) )
-    {
-        s.remove_suffix( 1 );
-    }
-    return s;
-}
 [[nodiscard]] inline std::string_view trimChars( std::string_view s, std::string_view chars ) noexcept
 {
     const std::size_t a = s.find_first_not_of( chars );
@@ -213,15 +204,9 @@ static_assert( kReadsPythonFrom && kReadsEsNamed && kReadsRustUse && kReadsParen
     }
     return s.substr( a, s.find_last_not_of( chars ) - a + 1 );
 }
+[[nodiscard]] inline std::string_view trimSpaces( std::string_view s ) noexcept { return trimChars( s, kSpaceBytes ); }
 // The end of the whitespace run starting at `i`.
-[[nodiscard]] inline std::size_t skipSpaces( std::string_view s, std::size_t i ) noexcept
-{
-    while( i < s.size() && isSpace( s[ i ] ) )
-    {
-        ++i;
-    }
-    return i;
-}
+[[nodiscard]] inline std::size_t skipSpaces( std::string_view s, std::size_t i ) noexcept { return std::min( s.find_first_not_of( kSpaceBytes, i ), s.size() ); }
 
 // ── identifier paths ──
 // SEG = [A-Za-z_$][\w$]* at `i`: its end, or npos.
@@ -231,12 +216,9 @@ static_assert( kReadsPythonFrom && kReadsEsNamed && kReadsRustUse && kReadsParen
     {
         return std::string_view::npos;
     }
-    ++i;
-    while( i < s.size() && isWordOrDollar( s, i ) )
-    {
-        ++i;
-    }
-    return i;
+    const auto rest = std::views::iota( i + 1, s.size() );
+    const auto stop = std::ranges::find_if_not( rest, [ s ]( std::size_t k ) { return isWordOrDollar( s, k ); } );
+    return stop == rest.end() ? s.size() : *stop;
 }
 // IDPATH = SEG ((::|.|#|->) SEG)* at `i`, greedy: its end, or npos.
 [[nodiscard]] inline std::size_t idPathEnd( std::string_view s, std::size_t i ) noexcept
@@ -278,22 +260,12 @@ static_assert( kReadsPythonFrom && kReadsEsNamed && kReadsRustUse && kReadsParen
                         && s.find( '\'' ) == std::string_view::npos;
     return slashPath || endsWithSourceExtension( s );
 }
-// code_shaped: `_`, `::`, `.`, `#`, or a lower/digit-to-upper step.
+// code_shaped: forroute.h's codeish (`_`, `::`, `.`, `#`, a lower-to-upper step) or a DIGIT-to-upper step (`utf8String`, `md5Sum`):
+// QSUBJECT v1's code_shaped reads [a-z0-9][A-Z] where rules.py's codeish reads [a-z][A-Z].
 [[nodiscard]] inline bool isCodeShaped( std::string_view s ) noexcept
 {
-    if( s.find_first_of( "_.#" ) != std::string_view::npos || s.find( "::" ) != std::string_view::npos )
-    {
-        return true;
-    }
-    for( std::size_t i = 0; i + 1 < s.size(); ++i )
-    {
-        const bool lowerOrDigit = ( s[ i ] >= 'a' && s[ i ] <= 'z' ) || ( s[ i ] >= '0' && s[ i ] <= '9' );
-        if( lowerOrDigit && s[ i + 1 ] >= 'A' && s[ i + 1 ] <= 'Z' )
-        {
-            return true;
-        }
-    }
-    return false;
+    const auto digitUpper = std::ranges::adjacent_find( s, []( char a, char b ) { return a >= '0' && a <= '9' && b >= 'A' && b <= 'Z'; } );
+    return rw::forroute::detail::isCodeShaped( s ) || digitUpper != s.end();
 }
 
 // ── stage A: one backtick span ──
