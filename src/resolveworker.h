@@ -463,49 +463,59 @@ struct ResolveWorker : ResolveRefs
     // entry (two declarations disagree) stays tombstoned. `arrowOnly`: a std smart pointer's pointee, reached by `->` alone.
     // The class is the ONLY in-tree class of its name (resultClassOf), so Rule 2's name-keyed members are that class's.
     std::string crKey;
+    // the lexical table's declaration at `cr`'s own declaration point, retyped to the call's result when it is untyped
+    // or still holds this declaration's constructor-shaped guess. True when the lexical table owns the name at all, in
+    // which case the flat table below is not consulted (ScopedRecvDecls' contract, resolve.h).
+    auto typeScopedCallResult( const Binding& cr, std::uint32_t rtIndex, bool arrowOnly ) -> bool
+    {
+        const auto sit = scopedRecvDecls.byName.find( crKey );
+        if( sit == scopedRecvDecls.byName.end() )
+        {
+            return false;
+        }
+        for( ScopedRecvDecl& d : sit->second )
+        {
+            const bool guess = d.typeBinding < ing.bindings.size() && ing.bindings[ d.typeBinding ].typeName == cr.typeName
+                            && !classNames.contains( cr.typeName );   // the declaration's own constructor-shaped guess
+            if( d.spanStart == cr.spanStart && ( d.typeBinding == kRecvDeclUntyped || guess ) && !arrowOnly )
+            {
+                d.typeBinding = rtIndex;   // its typeName is the class (resolve.h recvVarType reads a ReturnType as resolved)
+            }
+        }
+        return true;
+    }
+    // the flat table's entry for `crKey`, or nullptr when nothing held it — in which case `fresh` was INSERTED for it.
+    // RESOLVE-WORKERS: the flat table is shared, so an insert goes to this worker's own overlay (Narrower reads
+    // base-then-overlay through flatRecvTypeOf, and a key lives in exactly one of them), while an update of a key the
+    // base already holds stays in the base: an in-place write to one value whose key names a symbol of this worker's
+    // own file, so no other worker reads or writes that slot.
+    auto heldOrInsertedRecvType( const FlatRecvType& fresh ) -> FlatRecvType*
+    {
+        if( const auto vit = varType.find( crKey ); vit != varType.end() )
+        {
+            return &vit->second;
+        }
+        const auto [ oit, inserted ] = varTypeAdds.try_emplace( crKey, fresh );
+        return inserted ? nullptr : &oit->second;
+    }
     auto typeRule2CallResult( const Binding& cr, std::uint32_t rtIndex, bool arrowOnly )
     {
-        const Binding& rt = ing.bindings[ rtIndex ];
         if( cr.fromSymbol == kNoNode )
         {
             return;
         }
         buildShadowKey( crKey, cr.fromSymbol, cr.var );
-        if( const auto sit = scopedRecvDecls.byName.find( crKey ); sit != scopedRecvDecls.byName.end() )
+        if( typeScopedCallResult( cr, rtIndex, arrowOnly ) )
         {
-            for( ScopedRecvDecl& d : sit->second )
-            {
-                const bool guess = d.typeBinding < ing.bindings.size() && ing.bindings[ d.typeBinding ].typeName == cr.typeName
-                                && !classNames.contains( cr.typeName );   // the declaration's own constructor-shaped guess
-                if( d.spanStart == cr.spanStart && ( d.typeBinding == kRecvDeclUntyped || guess ) && !arrowOnly )
-                {
-                    d.typeBinding = rtIndex;   // its typeName is the class (resolve.h recvVarType reads a ReturnType as resolved)
-                }
-            }
             return;
         }
-        // RESOLVE-WORKERS: the flat table is shared, so an INSERT goes to this worker's own overlay (Narrower reads
-        // base-then-overlay through flatRecvTypeOf, and a key lives in exactly one of them). An UPDATE of a key the
-        // base already holds stays in the base: it is an in-place write to one value, and `crKey` names a symbol of
-        // this worker's own file, so no other worker reads or writes that slot. One PLACE either way, so the rule
-        // below — replace this declaration's own constructor-shaped guess, keep anything else — is stated once.
-        FlatRecvType* held = nullptr;
-        if( const auto vit = varType.find( crKey ); vit != varType.end() )
+        const FlatRecvType  result = FlatRecvType{ ing.bindings[ rtIndex ].typeName, false, arrowOnly };
+        FlatRecvType* const held   = heldOrInsertedRecvType( result );
+        // one PLACE either way, so the rule — replace this declaration's own constructor-shaped guess, keep
+        // anything else, and a tombstone stays tombstoned — is stated once
+        if( held != nullptr && held->type == cr.typeName && !classNames.contains( cr.typeName ) )
         {
-            held = &vit->second;
-        }
-        else
-        {
-            const auto [ oit, fresh ] = varTypeAdds.try_emplace( crKey, FlatRecvType{ rt.typeName, false, arrowOnly } );
-            if( fresh )
-            {
-                return;   // nothing held this key: the overlay now holds the call's result type
-            }
-            held = &oit->second;
-        }
-        if( held->type == cr.typeName && !classNames.contains( cr.typeName ) )
-        {
-            *held = FlatRecvType{ rt.typeName, false, arrowOnly };
+            *held = result;
         }
     }
     // is the call at `site` one of two nested same-named calls sharing its start byte (`h.get().get()`, review B1)? Then its
