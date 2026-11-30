@@ -543,6 +543,8 @@ inline constexpr std::string_view kAsciiSpace = " \t\n\r\f\v";   // Python's \s 
 } // namespace detail
 
 // Rule E2: the symbol the question names, or "" (no route): the last code-shaped span, else the last identifier span.
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 [[nodiscard]] inline std::string extractSymbol( std::string_view q )
 {
     std::string_view codeShaped, plain;

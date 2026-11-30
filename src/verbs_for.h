@@ -44,12 +44,14 @@
 #include "listedin.h"       // manifest-noncode: the build/package/registry manifest lines that list a shown file (creation tasks)
 #include "answergrade.h"     // ANSWER-GRADE: the report-only set= grade on the callers hop and the definitions blocks, class= on the root
 #include "forreexport.h"    // ALIAS-IMPORT: the re-export hop rows of a definition the task names
+#include "questionsubject.h" // QSUBJECT (card S1): the report-only subject= on the root of page 1
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
 #include "forrowfeatures.h" // ROW-FEATURE-DUMP: RIPWIRE_ROW_FEATURES=<path>, the ranker's per-row internals beside the answer's placement (dev only)
 #include "memstats.h"       // FOR-SCAN-ONCE: RIPWIRE_STATS gates the [scan] line (literal asks, corpus reads)
 #include <algorithm>         // std::ranges::find: the ep manifest re-picked from the rows <sigs> emits
+#include <charconv>          // QSUBJECT: the page root's budget_bytes= cap, read back as a number
 #include <optional>          // the redaction-tally snapshots a degraded pre-render restores
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
@@ -6269,6 +6271,63 @@ inline GradeFit forGradeFit( const rw::Config& cfg, const rw::ForAnswerLedger& l
              .asked        = cfg.answerGradeSpec == rw::answergrade::kOn };
 }
 
+// QSUBJECT (questionsubject.h, card S1): where page 1's legend comment takes the subject clause: before the document legend's
+// trailing note run (forpages.h coreNoteTailAt; compact `<!-- ripwire for schema=` or full `<!-- ripwire lens for `), else before
+// the close of the tiny shape's lead comment (`<!-- root= `). npos on the 1 KiB core legend (θ5: every definition that is not
+// paging or acting is one pointer away, in the full legend) and on a page with no legend comment.
+inline std::size_t forSubjectClauseAt( std::string_view doc ) noexcept
+{
+    const std::size_t docLegend = std::min( doc.find( "<!-- ripwire for schema=ripwire.for/v1" ), doc.find( "<!-- ripwire lens for " ) );
+    const std::size_t open      = docLegend != std::string_view::npos ? docLegend : doc.find( "<!-- root= " );
+    const std::size_t close     = open == std::string_view::npos ? open : doc.find( " -->", open );
+    if( close == std::string_view::npos )
+    {
+        return close;
+    }
+    const std::string_view comment = doc.substr( open, close - open );
+    if( comment.find( rw::forpages::detail::kFullLegendPointer ) != std::string_view::npos )
+    {
+        return std::string_view::npos;
+    }
+    return docLegend != std::string_view::npos ? open + rw::forpages::detail::coreNoteTailAt( comment ) : close;
+}
+
+// QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: what the question asks about, as root attributes of page 1 AS SERVED (after
+// paging, the tiny shape and the act line), and the clause that defines them in that page's own legend (forSubjectClauseAt). No row,
+// cut, block or price moves: est_tokens= does not count these bytes (a root attribute of tens of bytes on a default page 1, inside the
+// estimate's band), and a page cut to the budget_bytes= cap its root states (SIZE-PAGE) is served without them when they do not fit
+// under it with `reserveBytes` (the question-sites block) still to come (--help says so). Only a PAGED answer's page 1 carries
+// them: the whole answer (--page-bytes=0) and a budgeted one carry none, so a budget the answer fits still returns the whole answer
+// byte for byte (TOKEN-BUDGET-MONOTONE, anchorbodycheck 7c); later pages and the JSON / columnar / candidates forms carry none either.
+// Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing bound: the page byte for byte.
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes )
+{
+    const rw::Config& cfg = d.cfg;
+    if( cfg.forPage != 1 || !forPagingApplies( cfg ) || !doc.starts_with( "<ctx" ) || !rw::qsubject::questionSubjectOn( cfg.qsubjectSpec ) )
+    {
+        return;
+    }
+    const rw::qsubject::SubjectReport report = rw::qsubject::subjectReportFor( d.ing, cfg.forTask, false );
+    if( report.attrs.empty() )
+    {
+        return;
+    }
+    std::string served = doc;
+    rw::spliceRootAttrs( served, report.attrs );
+    if( const std::size_t at = forSubjectClauseAt( served ); at != std::string::npos )
+    {
+        served.insert( at, report.clause );
+    }
+    const std::string_view root = std::string_view( served ).substr( 0, served.find( '>' ) );
+    const std::string_view cap  = rw::pagebudget::pageBudgetOn() ? rw::attrOf( root, "budget_bytes" ) : std::string_view();
+    std::size_t            capBytes = 0;
+    if( !cap.empty() && std::from_chars( cap.data(), cap.data() + cap.size(), capBytes ).ec == std::errc() && served.size() + reserveBytes > capBytes )
+    {
+        return;   // no room under the page's own cap: the page as before
+    }
+    doc = std::move( served );
+}
+
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
@@ -6293,6 +6352,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
         }
         // ANSWER-GRADE: the same grade as the answer-first posture's, so the two stay byte permutations (foranswerfirstcheck CL4)
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
+        forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1 );   // QSUBJECT: report-only
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
@@ -6341,6 +6401,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
             {
                 applyAnswerGrade( *tiny, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
+                forSubjectInto( *tiny, d, 0 );   // QSUBJECT (report-only): after the shape, which keeps its own root attributes
                 rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
                 std::fwrite( tiny->data(), 1, tiny->size(), stdout );
                 return r.rc;
@@ -6363,6 +6424,7 @@ std::optional<int> runForLens( const MainDispatch& d )
                 forBodyPointers( d, *early );
                 (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
                 applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
+                forSubjectInto( *early, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1 );   // QSUBJECT: report-only
                 rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
                 std::fwrite( early->data(), 1, early->size(), stdout );
                 return r.rc;
@@ -6375,6 +6437,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             forBodyPointers( d, doc );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
             applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after paging, so no row moves
+            forSubjectInto( doc, d, sitesBytes );   // QSUBJECT (report-only): after paging, so no row moves
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
