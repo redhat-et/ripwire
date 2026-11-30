@@ -1964,7 +1964,10 @@ inline constexpr char kHelpHead[] =
         "                               or match ending a value-returning function with no else; the row carries why=) and zero-evidence (a Bash test script's arm\n"
         "                               that passes when its runs exit 0 and print nothing - an absence grep, a cmp of two answers - with no twin arm on that\n"
         "                               evidence) and count-drift (a count word whose list of names in Markdown or a C/C++ string disagrees with\n"
-        "                               itself or with the tree's string array of those names; the row carries why=) — report-only, always sev=\"minor\".\n"
+        "                               itself or with the tree's string array of those names; the row carries why=) and borrowed-verdict (a Bash test\n"
+        "                               script reporting a verdict through `cmd && ok \"…\" || no \"…\"` on ONE line, where the `||` fires when the PASS\n"
+        "                               reporter itself returns non-zero, so a failed write of the PASS line prints FAIL for an arm that passed; the\n"
+        "                               wrapped spelling is the same construct and deliberately not a row) — report-only, always sev=\"minor\".\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
         "                               Test-fixture dirs + doc sections are exempt from dead-code/churn; churn needs COMMITTED thrash evidence (rewritten across recent commits AND again by this diff), never the current edit alone\n"
         // §B7.2 (CA4): the strict-sha staleness rule and — the part that matters — the fact that this verb
@@ -2023,7 +2026,7 @@ inline constexpr char kHelpHead[] =
         "                               change silently accepts the rest — how a ratchet turns into a rubber stamp. Prefer\n"
         "                               the facet: --ack-only=contract-change acks the deliberate arity changes WITHOUT the\n"
         "                               never-gating api-surface new-symbol rows; a defect-shape facet (format-arity,\n"
-        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
+        "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
         "                               than falling back to acking everything. Whatever you leave unacked stays visible.\n"
         "    --scope=GLOB[,GLOB...]     (with --quality-delta/--quality-ack) file findings by OWNERSHIP when one tree has several writers\n"
         "                               (with --quality-delta/--quality-ack) OWNERSHIP partition for a working tree that has\n"
@@ -3070,7 +3073,8 @@ inline constexpr char kHelpTail[] =
         "                               impact rows, 20 seam pairs, 40 readability rows, 40 ensemble symbol rows, 40 context-ratio\n"
         "                               symbol rows, 40 nonlocal-state rows, 200 graph-query rows / --top-k, 40\n"
         "                               unflagged --edit-check caller rows, 8 --flags read sites per gate, 25 --flip\n"
-        "                               context rows per listing, 8 --situ blast-radius files and 8 co-change partners).\n"
+        "                               context rows per listing, 8 --situ changed rows, 8 blast-radius files and 8\n"
+        "                               co-change partners).\n"
         "                               A verb NEVER pages the rows that ARE its answer: --edit-check's flagged callers,\n"
         "                               --flip's and --situ's tests-to-run rows and --flags' gate rows ride every page in\n"
         "                               full, and every verdict/count attribute is computed over the full set first.\n"
@@ -6229,7 +6233,6 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
-            // qsites= (theta11, forqsitesswitch.h) names whether page 1 carries the question-sites block; both are per-environment postures.
             rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
                         kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
                         rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::actline::defaultActName(),

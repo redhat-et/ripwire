@@ -1,6 +1,6 @@
 #pragma once
 
-// defectshape.h — the scanners behind --quality-delta's defect-shape kind: eight shapes of a REAL defect that
+// defectshape.h — the scanners behind --quality-delta's defect-shape kind: nine shapes of a REAL defect that
 // review keeps finding by hand and that a deterministic syntactic check finds at write time.
 //
 //   format-arity    C++: a literal std::format / format_to / format_to_n / print / println, fmt::format /
@@ -36,6 +36,15 @@
 //                   runs' status may be read: exit 0 with an empty answer passes the status check too.
 //   count-drift     Markdown and C/C++ string literals (countdrift.h): a count word that introduces a list of
 //                   names, wrong against the list or against the tree's string-literal array of those names.
+//   borrowed-verdict Bash test scripts: a verdict reported through `cmd && ok "..." || no "..."` on ONE physical
+//                   line. `||` binds to the whole `&&` chain, so the FAIL reporter fires when the PASS reporter
+//                   ITSELF returns non-zero: a failed write of the PASS line prints FAIL for an arm that passed,
+//                   in that arm's own words. test/gateexitcheck.sh arm (G2) owns the shape and this takes its
+//                   definition verbatim, the WRAPPED spelling included (G2 counts it and deliberately does not
+//                   flag it: the same construct, made safe by G1's contract on ok(), so flagging one spelling
+//                   and not the other would be a style pin). Only the two NAMES are generalized -- G2 greps the
+//                   literal words this suite uses, the scanner asks repOfCmd, the classifier the facets above
+//                   already share.
 //
 // Each scanner returns SITES: a facet, the byte the offending text starts at (the caller anchors it on the
 // innermost enclosing definition, or on the file), and the offending text NORMALIZED (comments dropped,
@@ -84,10 +93,11 @@ enum class Facet : std::uint8_t
     UnhandledArm    = 5,
     ZeroEvidence    = 6,
     CountDrift      = 7,
+    BorrowedVerdict = 8,
 };
-inline constexpr std::size_t kFacetCount = 8;
+inline constexpr std::size_t kFacetCount = 9;
 inline constexpr std::array<std::string_view, kFacetCount> kFacetNames = { "format-arity", "utf8-cut", "dedup-first", "vacuous-assert", "unchecked-status",
-                                                                           "unhandled-arm", "zero-evidence", "count-drift" };
+                                                                           "unhandled-arm", "zero-evidence", "count-drift", "borrowed-verdict" };
 
 inline constexpr std::string_view facetName( Facet f ) noexcept
 {
@@ -97,6 +107,15 @@ inline constexpr std::string_view facetName( Facet f ) noexcept
 // The one facet whose rows gate, on ANY origin: a placeholder/argument mismatch on a literal format has no
 // legitimate intent (an argument the format never prints is dropped output; a field with no argument is a
 // compile error or a run-time exception), so it is a defect, not debt. The others are report-only.
+//
+// WHY borrowed-verdict IS NOT ONE OF THEM, deliberately (test/borrowedverdictcheck.sh §5 pins it): whether a
+// `cmd && ok "..." || no "..."` chain actually misreports depends on the PASS reporter's RETURN CONTRACT --
+// gateexitcheck's G1, which runs every ok() definition in the suite with a stdout it cannot write to and
+// requires it to exit 0 -- and this scanner does not verify that contract. So unlike format-arity, a reading
+// exists under which the site is harmless (a reporter that always returns 0), and a row that may be harmless
+// is debt to read, not a verdict to block on: sev="minor", like utf8-cut / vacuous-assert / zero-evidence, and
+// the two legend sentences that say the non-format-arity shapes are always sev="minor" stay true. Promoting it
+// would mean reading the reporter's definition here as well, and measuring that reading's precision first.
 inline constexpr bool facetGatesOnAnyOrigin( Facet f ) noexcept
 {
     return f == Facet::FormatArity;
@@ -2057,13 +2076,14 @@ public:
     std::vector<Site> sites() const;
 
 private:
-    // the five shapes; each appends the start byte of every site it finds
+    // the seven shapes; each appends the start byte of every site it finds
     void vacuousJudgmentSites( std::vector<std::uint32_t>& at ) const;
     void lostReporterSites( std::vector<std::uint32_t>& at ) const;
     void unreadRcSites( std::vector<std::uint32_t>& at ) const;
     void unreadRcFileSites( std::vector<std::uint32_t>& at ) const;
     void deadFallbackSites( std::vector<std::uint32_t>& at ) const;
     void zeroEvidenceSites( std::vector<std::uint32_t>& at ) const;
+    void borrowedVerdictSites( std::vector<std::uint32_t>& at ) const;
 
 private:
     std::string_view                              src_;
@@ -2538,6 +2558,36 @@ private:
     Rep repOfItem( const sh::Item& it ) const
     {
         return it.cmds.size() == 1 ? repOfCmd( it.cmds[0] ) : Rep::None;
+    }
+    // borrowed-verdict's shape test on one and-or statement: the index of the `|| <FAIL reporter>` item that
+    // reads a `&& <PASS reporter>`'s status, or ao.size() when this statement is not that chain. Rep::Fail
+    // implies the item is one command (repOfItem), so the caller can read cmds[0] of what this returns.
+    std::size_t borrowedVerdictFailArm( const sh::AndOr& ao ) const
+    {
+        const std::size_t none = ao.size();
+        std::size_t       pass = none;
+        for( std::size_t q = 1; q < none && pass == none; ++q )   // never ao[0]: `ok … || no …` reports no condition's verdict
+        {
+            if( ao[q].op == sh::Link::And && repOfItem( ao[q] ) == Rep::Pass )
+            {
+                pass = q;
+            }
+        }
+        // everything before the PASS arm is the arm's own CHECK: a reporter there is a different shape (the
+        // reverse polarity `cmd && no … || ok …`, the suite's usual absence spelling, runs its FAIL arm first)
+        if( pass == none
+            || std::any_of( ao.begin(), ao.begin() + static_cast<std::ptrdiff_t>( pass ), [ & ]( const sh::Item& it ) { return repOfItem( it ) != Rep::None; } ) )
+        {
+            return none;
+        }
+        for( std::size_t q = pass + 1; q < none; ++q )
+        {
+            if( ao[q].op == sh::Link::Or && repOfItem( ao[q] ) == Rep::Fail )
+            {
+                return q;
+            }
+        }
+        return none;
     }
 
     // ── what runs under test ───────────────────────────────────────────────────────────────────────────────────────
@@ -4319,6 +4369,34 @@ inline void Script::deadFallbackSites( std::vector<std::uint32_t>& at ) const
     }
 }
 
+inline void Script::borrowedVerdictSites( std::vector<std::uint32_t>& at ) const
+{
+    // (6) `cmd && ok "..." || no "..."` on ONE physical line: `||` binds to the whole `&&` chain, so the FAIL
+    // reporter fires when the PASS reporter ITSELF returns non-zero -- a failed write of the PASS line reports
+    // the ARM as failed, in the arm's own words. test/gateexitcheck.sh arm (G2) owns this shape; borrowedVerdictFailArm
+    // is its definition, and the only generalization is that the two reporter NAMES come from repOfCmd (the classifier
+    // the shapes above share) instead of G2's grep for this suite's literal spellings.
+    for( const Judgment& j : judgments_ )
+    {
+        if( j.kind != Judgment::Kind::AndOr || j.ao == nullptr )
+        {
+            continue;   // a judgment that is not an and-or statement; a chain inside a $( ) is no statement at all
+        }
+        const std::size_t failAt = borrowedVerdictFailArm( *j.ao );
+        if( failAt >= j.ao->size() )
+        {
+            continue;
+        }
+        // ONE PHYSICAL LINE, as G2 reads it: the suite's usual spelling puts `&& ok ...` and `|| no ...` on
+        // backslash-continued lines, a population G2 PRINTS and deliberately does not flag, so neither does this.
+        const std::uint32_t to = node( ( *j.ao )[failAt].cmds[0] ).pos;
+        if( j.pos < to && to <= src_.size() && src_.substr( j.pos, to - j.pos ).find( '\n' ) == std::string_view::npos )
+        {
+            at.push_back( j.pos );
+        }
+    }
+}
+
 inline std::vector<Site> Script::sites() const
 {
     std::vector<std::uint32_t> at;   // the byte each site's statement starts at, shape by shape
@@ -4329,6 +4407,12 @@ inline std::vector<Site> Script::sites() const
     deadFallbackSites( at );
     const std::size_t vaCount = at.size();
     zeroEvidenceSites( at );
+    const std::size_t zeCount = at.size();
+    // LAST, and OUTSIDE zero-evidence's "a statement the shapes above already name is theirs" exclusion: this
+    // shape is about the reporter CHAIN, not about what the assertion reads, so the two may name one statement
+    // for different reasons and each one's fix is its own. Keeping it last also leaves every site set above
+    // byte-identical, which is what makes this a facet ADDITION rather than a site-set move.
+    borrowedVerdictSites( at );
     std::vector<Site> out;
     for( std::size_t i = 0; i < at.size(); ++i )
     {
@@ -4336,7 +4420,7 @@ inline std::vector<Site> Script::sites() const
         std::string  text = collapseSpaces( l.text );
         if( !text.empty() )
         {
-            out.push_back( { i < vaCount ? Facet::VacuousAssert : Facet::ZeroEvidence, l.startByte, std::move( text ) } );
+            out.push_back( { i < vaCount ? Facet::VacuousAssert : ( i < zeCount ? Facet::ZeroEvidence : Facet::BorrowedVerdict ), l.startByte, std::move( text ) } );
         }
     }
     std::sort( out.begin(), out.end(), siteOrder );   // facet is the third key: std::unique sees only neighbours
@@ -6254,8 +6338,8 @@ inline std::vector<Site> scanPython( std::string_view src, const std::vector<Spa
     return out;
 }
 
-// Bash, for a test-script path only (the caller decides the path): `fnSpans` are the script's function
-// definitions, the scopes a capture and its guards are matched in. `cut` (optional) is set when the shell nesting budget
+// Bash, for a test-script path only (the caller decides the path): vacuous-assert, zero-evidence and
+// borrowed-verdict. `fnSpans` are the script's function definitions, the scopes a capture and its guards are matched in. `cut` (optional) is set when the shell nesting budget
 // (shstatus kMaxShellNest) stopped the parse.
 inline std::vector<Site> scanBashTestScript( std::string_view src, const std::vector<Span>& fnSpans, bool* cut = nullptr )
 {

@@ -21,7 +21,7 @@ section, and it is not an afterthought.
 | **Co-change / known-item evals** | `--eval`, `--eval-retrieval` (see `bench/ANSWERQUALITY.md`) | Whether the tool surfaces the other files a real historical commit touched; and known-item retrieval across four rankers. |
 | **Ensemble calibration harness** | `bench/ensemblecal/` | Whether `--ensemble`'s four evidence families are actually orthogonal, how often each fires, how stable each is across commits — and the preset ladder derived from that (§9). |
 | **Differential argv harness** | `test/argvdiffcheck.sh` | That a refactor changed *nothing observable*: two binaries, every argv vector, stdout + stderr + exit code byte-identical. |
-| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 958 gate scripts (counts snapshot 2026-11-29) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
+| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 964 gate scripts (counts snapshot 2026-11-30) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
 | **`--quality-delta`** | `src/quality.h` | Ten measured code-quality failure modes, reported only where a change made them worse. |
 
 ### The labeling protocol (why the held-out eval is allowed to disagree with the ranker)
@@ -5572,8 +5572,13 @@ C++ corpus — *historical, private, not publicly reproducible*. Every figure be
      (**−30.2%** → **−32.3%**) at the capped view; −22.2% / −21.5% → **−23.1% / −22.3%**
      uncapped (`--limit=1000`). Independent corroboration:
      `test/grepbytescheck.sh` re-derives a **−40.2% median** payload cut on this repository's five
-     frozen *capped* queries — and, on twelve frozen *uncapped* small-hit queries, a
-     **+61.5% median** payload *increase*, larger than plain grep on **12 of 12**.
+     frozen *capped* queries — and, on twelve frozen *uncapped* small-hit queries, **≈ parity**:
+     a **4.0% median** payload cut on the dev machine, larger than plain grep on **4 of 12** (main
+     03cbe7115 + GREP-SLIM, 2026-11-27). Before GREP-SLIM left the plain `<enc>` rows and their legend
+     clauses out of the compact answer this arm was a **+61.5% median** payload *increase*, larger than
+     plain grep on 12 of 12. Near parity the SIGN follows the corpus path length (grep repeats the
+     absolute path on every line, ripwire prints a relative path once per file), so the gate pins a
+     ±40-point parity band for this arm, not a direction.
      **What "the view" means since 2026-08-19**: span tiers made `--grep`'s DEFAULT a filtered view of the
      same exhaustive scan, and this gate's instrument was deliberately pinned to `--grep-in=any` — the
      un-tiered emitter — in the same wave (`test/grepbytescheck.sh:114`, with the reason in its own header:
@@ -5592,7 +5597,8 @@ C++ corpus — *historical, private, not publicly reproducible*. Every figure be
      as −41.4% (dev worktree), −55.8% (fresh single-branch clone), and −31.5%/−31.9% (the two CI
      platforms). What is environment-STABLE, and what the gate asserts on every run everywhere: the
      ≥30% kill-condition bar held in all four environments, and both directions held (capped always a
-     cut, uncapped always an increase). The gate also pins this paragraph's form and signs, so the
+     cut, uncapped always an increase until GREP-SLIM; since then the uncapped arm is held to the parity
+     band above). The gate also pins this paragraph's form and signs, so the
      claim cannot silently rot; magnitudes here are labelled by machine, not gated. *(Re-measured 2026-08-15 by the fix-grep lane, which corrected three
      instrument defects in that gate: the two arms were reading different corpora (ripwire the whole
      repo, grep only `src/`), `grep` was invoked by bare name, and all five frozen queries were
@@ -5971,7 +5977,7 @@ copy here would be exactly the dialect divergence that gate exists to catch. Com
 tags, wrap, stable-order defaults), seven individually invoked standalone gates (`g1freshcheck`,
 `skillscan`, `htmlexport`, `compresscheck`, `handoffcheck`, `releaseinstallcheck`,
 `taskroutecheck`), and a single loop
-(**958 gate scripts** at the counts snapshot 2026-11-29; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
+(**964 gate scripts** at the counts snapshot 2026-11-30; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
 
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same scripts in parallel so a full
 verification fits in one sitting. It does not modify `regression.sh`.
@@ -7174,7 +7180,7 @@ Listed because the reason is more useful than the silence.
   shipped**. See `bench/locbench/anchorhop_calib.json`. The mention anchor's reproducible numbers are
   the ablations in §4.
 - **A single round gate-count.** Two in-tree numbers disagree (`test/pargates.py`'s docstring says
-  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 958 at the counts snapshot 2026-11-29. The <!-- gatecount -->
+  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 964 at the counts snapshot 2026-11-30. The <!-- gatecount -->
   loop is the authority; the stale docstrings are a known drift. Since 2026-09-10 the number is not
   written by hand anywhere, and since 2026-11-02 it is the dated counts snapshot `docs/counts.tsv`
   (so two open changes that each add a gate never conflict on it): `docs/gatecount_build.py` rewrites
