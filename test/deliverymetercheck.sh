@@ -131,6 +131,35 @@ elif case == "G2":                    # known-item: the GOLD row delivered and N
 elif case == "G3":                    # known-item: the gold row was NOT delivered at all
     rows = rip("t1", ANSWER3.replace("src/beta.h:200-230 betaFn cx=2 | void betaFn()\n", ""),
                cmd="ripwire . --for='goldq'")
+elif case == "X1":                    # two rows sharing a BASENAME in different directories
+    A = ('<ctx><sigs><![CDATA['
+         'src/a/config.h:10-20 cfgA cx=1 | void cfgA()\n'
+         'src/b/config.h:10-20 cfgB cx=1 | void cfgB()\n'
+         ']]></sigs></ctx>')
+    rows = rip("t1", A) + [assistant([tool_use("t2", "Read",
+              {"file_path": "/repo/src/a/config.h", "offset": 10, "limit": 11})]),
+              result("t2", "...bytes...")]
+elif case == "X2":                    # a --grep answer: path on <f p=>, line on each <hit l=>
+    A = ('<grep pattern="x" schema="ripwire.grep/v1"><f p="src/alpha.cpp">'
+         '<hit l="207" in="alphaFn"><![CDATA[code here]]></hit>'
+         '<hit l="300" in="other"><![CDATA[more code]]></hit></f></grep>')
+    rows = rip("t1", A)
+elif case == "X3":                    # a fold body: attributes are tiny, the CDATA payload is not
+    body = "x" * 2000
+    A = ('<ctx><fold kind="bodies"><b t="fn" l="100" e="140" p="src/alpha.cpp" n="alphaFn">'
+         '<![CDATA[' + body + ']]></b></fold></ctx>')
+    rows = rip("t1", A)
+elif case == "X4":                    # the SAME row delivered by two answers in one session
+    rows = rip("t1", ANSWER3) + rip("t2", ANSWER3, cmd="ripwire . --expand=alphaFn")
+elif case == "X5":                    # ripwire call and a Read issued by ONE assistant message
+    rows = [assistant([tool_use("t1", "Bash", {"command": "ripwire . --for='t'"}),
+                       tool_use("t2", "Read", {"file_path": "/repo/src/alpha.cpp",
+                                               "offset": 100, "limit": 41})]),
+            result("t1", ANSWER3), result("t2", "...bytes...")]
+elif case == "X7":                    # gold row delivered, receipt TRUNCATED, never cited
+    big = ANSWER3 + ("\n<!-- " + "x" * 31000 + " -->")
+    rows = [assistant([tool_use("t1", "Bash", {"command": "ripwire . --for='goldq'"})]),
+            result("t1", big)]
 elif case == "M":                     # a malformed line in the middle
     rows = rip("t1", ANSWER3)
 else:
@@ -417,6 +446,115 @@ if run_gold "$D" "$TMP/g5.json"; then
         || no "G5: the gold block does not say 'known-item' -- $( grep -i gold "$TMP/stdout.txt" | head -2 )"
 else
     no "G5: --gold did not run"
+fi
+
+# ── X: the review findings, each as a regression arm (PR #897, CodeRabbit) ───────────────────────────
+D="$TMP/x1"; build "$D" X1
+if run_json "$D" "$TMP/x1.json"; then
+    dr="$( jget "$TMP/x1.json" delivered_rows )"; u="$( jget "$TMP/x1.json" used_rows )"
+    [ "$dr" = "2" ] && ok "X1: two files sharing a basename in different directories are TWO rows" \
+        || no "X1: delivered_rows=$dr, expected 2 -- a basename key collapses src/a/config.h and src/b/config.h"
+    [ "$u" = "1" ] && ok "X1b: a Read of src/a/config.h cites only that row, not its namesake" \
+        || no "X1b: used_rows=$u, expected 1 -- a basename comparison credits the wrong file"
+else
+    no "X1: the delivery readout did not run"; no "X1b: skipped"
+fi
+
+D="$TMP/x2"; build "$D" X2
+if run_json "$D" "$TMP/x2.json"; then
+    dr="$( jget "$TMP/x2.json" delivered_rows )"
+    [ "$dr" = "2" ] && ok "X2: a --grep answer delivers rows (path from <f p=>, line from each <hit l=>)" \
+        || no "X2: delivered_rows=$dr, expected 2 -- grep answers must not fall out of the count entirely"
+else
+    no "X2: the delivery readout did not run"
+fi
+
+D="$TMP/x3"; build "$D" X3
+if run_json "$D" "$TMP/x3.json"; then
+    db="$( jget "$TMP/x3.json" delivered_bytes )"
+    [ "$db" -gt 2000 ] 2>/dev/null \
+        && ok "X3: a fold row is priced by its CDATA body ($db B), not by its attribute text" \
+        || no "X3: delivered_bytes=$db, expected >2000 -- pricing the attributes understates uncited bytes"
+else
+    no "X3: the delivery readout did not run"
+fi
+
+D="$TMP/x4"; build "$D" X4
+if run_json "$D" "$TMP/x4.json"; then
+    dr="$( jget "$TMP/x4.json" delivered_rows )"; rd="$( jget "$TMP/x4.json" redelivered_rows )"
+    [ "$dr" = "3" ] && ok "X4: a row delivered by two answers is ONE delivered unit (session-wide span)" \
+        || no "X4: delivered_rows=$dr, expected 3 -- re-delivering an ignored row must not inflate delivered"
+    [ "$rd" -ge 3 ] 2>/dev/null && ok "X4b: the second delivery is counted as redelivered" \
+        || no "X4b: redelivered_rows=$rd, expected >=3"
+else
+    no "X4: the delivery readout did not run"; no "X4b: skipped"
+fi
+
+D="$TMP/x5"; build "$D" X5
+if run_json "$D" "$TMP/x5.json"; then
+    u="$( jget "$TMP/x5.json" used_rows )"
+    [ "$u" = "0" ] \
+        && ok "X5: a call issued by the SAME assistant message gets no credit -- it never saw the receipt" \
+        || no "X5: used_rows=$u, expected 0 -- a same-message Read cannot cite an answer it predates"
+else
+    no "X5: the delivery readout did not run"
+fi
+
+# X6: a gold file whose lines are valid JSON but not objects must be skipped, not fatal
+printf '[]\nnull\n"a string"\n{"query":"goldq","gold":"src/beta.h:200-230"}\n' >"$TMP/gold_junk.jsonl"
+D="$TMP/x6"; build "$D" G1
+if python3 "$SCRIPT" "$D" --delivery --gold "$TMP/gold_junk.jsonl" --json "$TMP/x6.json" \
+        >"$TMP/stdout.txt" 2>"$TMP/stderr.txt"; then
+    gd="$( jget "$TMP/x6.json" gold_delivered )"
+    [ "$gd" = "1" ] \
+        && ok "X6: a gold file with [] / null / a bare string still loads its valid records" \
+        || no "X6: gold_delivered=$gd -- a non-object record must be skipped and counted, never fatal"
+else
+    no "X6: a non-object gold record was FATAL -- $( head -2 "$TMP/stderr.txt" )"
+fi
+
+D="$TMP/x7"; build "$D" X7
+if run_gold "$D" "$TMP/x7.json"; then
+    gu="$( jget "$TMP/x7.json" gold_delivered_uncited )"
+    gn="$( jget "$TMP/x7.json" gold_delivered_undecidable )"
+    [ "$gu" = "0" ] \
+        && ok "X7: a gold row from a TRUNCATED receipt is not called uncited -- the agent may never have held it" \
+        || no "X7: gold_delivered_uncited=$gu, expected 0 -- gold must use the same whole-receipt population as the fraction"
+    [ "$gn" = "1" ] && ok "X7b: it is reported as undecidable instead, explicitly" \
+        || no "X7b: gold_delivered_undecidable=$gn, expected 1"
+else
+    no "X7: --gold did not run"; no "X7b: skipped"
+fi
+
+# X8: incomplete receipts must stay OUT of the fraction, with a whole-receipt control proving the
+# scorer still works. T and I asserted classification only, so both could pass on a scorer that
+# included them.
+D="$TMP/t"; build "$D" T
+if run_json "$D" "$TMP/x8t.json"; then
+    db="$( jget "$TMP/x8t.json" delivered_bytes )"; fr="$( jget "$TMP/x8t.json" uncited_fraction )"
+    [ "$db" = "0" ] && ok "X8: a truncated answer contributes NO bytes to the fraction's denominator" \
+        || no "X8: delivered_bytes=$db over a truncated-only corpus, expected 0"
+    case "$fr" in MISSING|None|null|n/a) ok "X8b: so the fraction is n/a, not a number scored on bytes the agent may not have held" ;;
+        *) no "X8b: uncited_fraction=$fr over a truncated-only corpus, expected n/a" ;; esac
+else
+    no "X8: the delivery readout did not run"; no "X8b: skipped"
+fi
+D="$TMP/x8i"; build "$D" I
+if run_json "$D" "$TMP/x8i.json"; then
+    db="$( jget "$TMP/x8i.json" delivered_bytes )"
+    [ "$db" = "0" ] && ok "X8c: an interrupted answer likewise contributes no denominator bytes" \
+        || no "X8c: delivered_bytes=$db over an interrupted-only corpus, expected 0"
+else
+    no "X8c: the delivery readout did not run"
+fi
+D="$TMP/x8ctl"; build "$D" S1a
+if run_json "$D" "$TMP/x8c.json"; then
+    db="$( jget "$TMP/x8c.json" delivered_bytes )"
+    [ "$db" -gt 0 ] 2>/dev/null \
+        && ok "X8d: whole-receipt control -- a complete receipt DOES score, so X8 is not vacuous" \
+        || no "X8d: delivered_bytes=$db on a complete receipt, expected >0"
+else
+    no "X8d: the delivery readout did not run"
 fi
 
 echo ""

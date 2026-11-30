@@ -311,41 +311,58 @@ from a corpus of row-bearing-verb sessions — `bench/agentloop` — not from `~
 
 ## 7b. The shipped instrument's first reading — and it confirms §7
 
-The offline instrument is now built (§8, `--delivery`) and gated (`test/deliverymetercheck.sh`, 27 arms,
-all green, written before the code). Run against the primary project's 103 transcripts:
+The offline instrument is built (§8, `--delivery`) and gated (`test/deliverymetercheck.sh`, 49 arms,
+all green, written before the code). Run against the primary project's transcripts:
 
 ```
 delivered-vs-used (unit: delivered row; credit window 3 calls)
-  answers                     6138   (with rows 41, scored 6137, decidable 7)
-  delivered rows               201
+  answers                     6150   (with rows 45, scored 6150, decidable 8)
+  delivered rows               273
   used rows                      0
   whole-file (excluded)          0
-  redelivered rows              13
-  uncited bytes              16511   of 16511 delivered
+  redelivered rows              35
+  uncited bytes              84108   of 84108 delivered
   uncited fraction          100.0%
-  receipts                 whole=6137 truncated=0 interrupted=0 unseen=1
+  receipts                 whole=6150 truncated=0 interrupted=0 unseen=0
   saturation               max decile share 1.0   RED: >90% of answers in one decile
-  old instrument              2700 non-terminal ripwire calls
+  old instrument              2705 non-terminal ripwire calls
 ```
 
 **The instrument refuses to let that 100% be read as a result, which is the point.** Two of its own
 guards fire at once: `saturation_red=1` says >90% of answers sit in one decile, so the definition is
-near-tautological on this population; and `decidable_answers=7` says only seven answers had a window
-that even *named* a delivered file. A used-rate over 7 answers is below `SMALL_N = 10`, the floor
+near-tautological on this population; and `decidable_answers=8` says only eight answers had a window
+that even *named* a delivered file. A used-rate over eight answers is below `SMALL_N = 10`, the floor
 `bench/substitution_report.py` already prints a NOTE beneath. **`used_rows 0` here is an absence of
 evidence, not a finding that the rows were ignored**, and the readout says so in those words.
 
-`decidable_answers` was added *because* of this run. The first version printed `used_rows 0` and
-`100.0%` with nothing distinguishing "the agent looked at the file and ignored the rows" from "nothing
-in the window went near the file". That is the same defect class as the 92.1%→31.7% metric — a number
-that reads as a finding when it is an artifact of its population — and it was in my own output. Gate
-arms S1d/S1e/S1f pin the distinction.
+`decidable_answers` was added *because* of an earlier run of this instrument. The first version
+printed `used_rows 0` and `100.0%` with nothing distinguishing "the agent looked at the file and
+ignored the rows" from "nothing in the window went near the file". That is the same defect class as
+the 92.1%→31.7% metric — a number that reads as a finding when it is an artifact of its population —
+and it was in my own output. Gate arms S1d/S1e/S1f pin the distinction.
 
-**What this settles.** §7's prediction holds on the real instrument, not just on a throwaway probe: the
-operator's live corpus is ~99% outside this metric's domain (41 of 6,138 answers carry rows), so the
-measurement has to come from a row-bearing-verb suite in `bench/agentloop`. The owner's "both, existing
-first" ordering was the right one — the free reading established that the paid run is necessary, and
-nothing was published off a corpus that cannot support it.
+### The numbers above are the SECOND reading. The first was wrong, and review caught it
+
+The figures published here before PR #897's review were `201` delivered rows and `16,511` uncited
+bytes. Both were understatements, from two defects in the instrument rather than anything about the
+corpus:
+
+| defect | effect on the headline |
+| --- | --- |
+| An XML row was priced by its matched **attribute text**, not by the element plus its CDATA payload. A fold body's attributes are a few dozen bytes while the body the agent received is thousands. | uncited bytes **16,511 → 84,108**, a 5× correction, concentrated on exactly the rows carrying the most content |
+| `--grep` answers contributed **no rows at all**: the path sits on the enclosing `<f p=>` and the line on each child `<hit l=>`, and the row pattern required both in one tag. | row-bearing answers 41 → 45, delivered rows +; grep answers were silently outside the metric |
+| The injection span was deduped **per answer**, not per session, so a row delivered twice counted twice — against this document's own stated definition. | redelivered rows **13 → 35** |
+
+Two further defects did not move these numbers but could have produced false citations: rows and
+citations were keyed on **basename**, so `src/a/config.h` and `src/b/config.h` collapsed into one row
+and a Read of either credited the other; and the credit window admitted calls from the **same
+assistant message** as the ripwire call, which are issued before that message's results return and so
+cannot have seen the receipt. Each defect now has its own regression arm (X1–X8).
+
+**The conclusion is unchanged, which is the useful part.** Fixing all five did not rescue the corpus:
+45 of 6,150 answers carry rows, 8 are decidable, 0 used, saturation still RED. The instrument was
+wrong about *magnitude* and right about *fitness* — this corpus cannot measure delivered-vs-used, and
+a row-bearing-verb suite in `bench/agentloop` is still required.
 
 **Two independent implementations agree.** §7's standalone probe and this instrument were written
 separately, parse the answer text differently (the probe read the whole JSON-dumped tool result; the

@@ -178,8 +178,14 @@ READ_TOOLS = frozenset(("Read", "NotebookRead"))
 # `path:L-E` as every row-bearing verb prints it (--for sigs lines, <act read=> lists, next= hints).
 ROW_PATHRANGE = re.compile(r"([A-Za-z0-9_./+-]+\.[A-Za-z0-9_+-]+):(\d+)-(\d+)")
 ACT_READ = re.compile(r'<act\b[^>]*\bread="([^"]*)"')
-# an xml row carrying its own line span, e.g. a fold body <b t="fn" l="282" p="hooks/x.sh" n="f">
+# an xml row carrying its own line span AND path, e.g. a fold <b t="fn" l="282" p="hooks/x.sh" n="f">
 XML_L_P = re.compile(r'\bl="(\d+)"(?:[^>]*?\be="(\d+)")?[^>]*?\bp="([^"]+)"')
+# --grep splits the two across elements: the path sits on the enclosing <f p="...">, the line on each
+# child <hit l="N"> (and on a folded <at l="N" in="...">). No single tag carries both, so a pattern
+# that needs l= and p= together sees NO rows in a grep answer at all. These two carry the enclosing
+# path forward instead.
+F_ELEM = re.compile(r'<f\b[^>]*\bp="([^"]+)"')
+HIT_ELEM = re.compile(r'<(?:hit|at)\b[^>]*\bl="(\d+)"(?:[^>]*?\be="(\d+)")?')
 
 
 def _is_ripwire_call(name, inp):
@@ -191,6 +197,48 @@ def _is_ripwire_call(name, inp):
     if name != "Bash" or not isinstance(inp, dict):
         return False
     return bool(RIPWIRE_WORD.search(inp.get("command") or ""))
+
+
+def _path_key(path):
+    """A path reduced to its comparable form: forward slashes, no `./`, no leading or trailing `/`."""
+    q = path.replace("\\", "/")
+    while q.startswith("./"):
+        q = q[2:]
+    return q.strip("/")
+
+
+def _same_file(a, b):
+    """True when two spellings can name ONE file: one's components are a suffix of the other's.
+
+    A Read reports an absolute `file_path` while a row carries a repo-relative path, so the two must
+    be reconcilable -- but `os.path.basename` reconciles far too much. `src/a/config.h` and
+    `src/b/config.h` share a basename and are different files; crediting a Read of one to a row of the
+    other would be a silent false citation, and collapsing them in the inventory would silently drop a
+    delivered row. Comparing the shared tail of the components keeps absolute-vs-relative working and
+    keeps distinct directories distinct."""
+    x, y = _path_key(a).split("/"), _path_key(b).split("/")
+    n = min(len(x), len(y))
+    return n > 0 and x[-n:] == y[-n:]
+
+
+def _element_bytes(answer, start):
+    """Bytes of the XML element beginning at `start`: its opening tag plus any CDATA payload.
+
+    A fold body is `<b ...><![CDATA[ ...the body... ]]></b>`. The attributes alone are a few dozen
+    bytes while the body the agent actually received can be thousands, so pricing a row by its matched
+    attribute text understates uncited bytes by orders of magnitude -- on exactly the rows that carry
+    the most content."""
+    close = answer.find(">", start)
+    if close < 0:
+        return len(answer[start:].encode("utf-8", "replace"))
+    end = close + 1
+    cdata = answer.find("<![CDATA[", end)
+    nxt = answer.find("<", end)
+    if cdata >= 0 and (nxt < 0 or cdata <= nxt):
+        fin = answer.find("]]>", cdata)
+        if fin >= 0:
+            end = fin + 3
+    return len(answer[start:end].encode("utf-8", "replace"))
 
 
 def _norm(line):
@@ -230,26 +278,36 @@ def receipt_info(entry):
     return text, "whole"
 
 
-def delivered_inventory(answer):
-    """The rows an answer delivered, first-seen order, deduped on (basename, L, E).
+def delivered_inventory(answer, session_seen=None):
+    """The rows an answer delivered, first-seen order.
 
-    Returns (rows, repeats) where a row is a dict {path, lo, hi, name, bytes, lines}. `repeats` is the
-    number of occurrences beyond the first — the injection span, which must not inflate `delivered`.
+    Returns (rows, repeats). A row is {key, path, lo, hi, name, bytes, lines, first}. `key` is the
+    FULL normalized path plus the span -- not the basename, which would collapse `src/a/config.h` and
+    `src/b/config.h` into one row and silently drop a delivery.
 
-    `bytes` is the delivered weight of the row: the length of the whole CDATA row line where the row
-    came from one (that line is what the agent received for it), else the length of the `path:L-E`
-    token. `lines` holds the HASHES of the signature/body text carried on that row, never the text."""
-    seen, rows, repeats = {}, [], 0
+    `session_seen` is the session's identity map, so the INJECTION SPAN spans the session rather than
+    one answer: a row delivered by `--for` and again by `--expand` is ONE delivered unit, and
+    `first=False` marks the repeat. Without this, re-delivering a row the agent ignored would LOWER
+    the uncited fraction, which is the one thing the span dedupe exists to prevent. Each repeat still
+    appears in the answer's own rows, so a citation in a LATER window can still credit it.
+
+    `bytes` is the delivered weight: the whole CDATA row line, the element plus its CDATA payload, or
+    the `path:L-E` token. `lines` holds HASHES of the signature/body text, never the text."""
+    seen = session_seen if session_seen is not None else {}
+    rows, repeats = [], 0
 
     def add(path, lo, hi, name, nbytes, lines):
         nonlocal repeats
-        key = (os.path.basename(path), lo, hi)
-        if key in seen:
-            repeats += 1
+        key = (_path_key(path), lo, hi)
+        if any(r["key"] == key for r in rows):
+            repeats += 1                      # the same row twice inside ONE answer
             return
+        first = key not in seen
+        if not first:
+            repeats += 1                      # already delivered earlier in this SESSION
         seen[key] = True
-        rows.append({"path": path, "base": os.path.basename(path), "lo": lo, "hi": hi,
-                     "name": name, "bytes": nbytes, "lines": lines})
+        rows.append({"key": key, "path": path, "lo": lo, "hi": hi, "name": name,
+                     "bytes": nbytes, "lines": lines, "first": first})
 
     # 1. CDATA sig/body rows: one row per line, so the line is the row's delivered weight.
     act_spans = set()
@@ -277,11 +335,28 @@ def delivered_inventory(answer):
         if m:
             add(m.group(1), int(m.group(2)), int(m.group(3)), "",
                 len(tok.encode("utf-8", "replace")), [])
-    # 3. xml rows that carry their own span (fold bodies, grep hits under <f p=>)
+    # 3. xml rows that carry their own span AND path (fold bodies). Priced by the element plus its
+    #    CDATA payload, not by the matched attribute text -- see _element_bytes.
     for m in XML_L_P.finditer(answer):
         lo = int(m.group(1))
         hi = int(m.group(2)) if m.group(2) else lo
-        add(m.group(3), lo, hi, "", len(m.group(0).encode("utf-8", "replace")), [])
+        add(m.group(3), lo, hi, "", _element_bytes(answer, m.start()), [])
+    # 4. the --grep shape: path on the enclosing <f p="...">, line on each child <hit l="N"> or
+    #    folded <at l="N">. Walked in document order so each hit is attributed to the file it is
+    #    under. A hit names one line, so its span is that line unless the element carries e=.
+    marks = [(m.start(), "f", m) for m in F_ELEM.finditer(answer)]
+    marks += [(m.start(), "h", m) for m in HIT_ELEM.finditer(answer)]
+    marks.sort(key=lambda t: t[0])
+    cur = ""
+    for _pos, kind, m in marks:
+        if kind == "f":
+            cur = m.group(1)
+            continue
+        if not cur:
+            continue                          # a hit with no enclosing path: nothing to attribute it to
+        lo = int(m.group(1))
+        hi = int(m.group(2)) if m.group(2) else lo
+        add(cur, lo, hi, "", _element_bytes(answer, m.start()), [])
     return rows, repeats
 
 
@@ -300,19 +375,19 @@ def cite_rows(rows, following):
             off, lim = inp.get("offset"), inp.get("limit")
             if not isinstance(off, int) and not isinstance(lim, int):
                 for i, r in enumerate(rows):          # a bare Read: undecidable, never a citation
-                    if r["base"] == base:
+                    if _same_file(r["path"], fp):
                         wholefile.add(i)
                 continue
             lo = off if isinstance(off, int) else 1
             hi = lo + (lim if isinstance(lim, int) else 2000) - 1
             for i, r in enumerate(rows):
-                if r["base"] == base and not (hi < r["lo"] or lo > r["hi"]):
+                if _same_file(r["path"], fp) and not (hi < r["lo"] or lo > r["hi"]):
                     used.add(i)
         elif name in EDIT_TOOLS and base:
             old = inp.get("old_string")
             cand = {_hash(l) for l in old.splitlines() if l.strip()} if isinstance(old, str) else set()
             for i, r in enumerate(rows):
-                if r["base"] != base:
+                if not _same_file(r["path"], fp):
                     continue
                 if cand and r["lines"] and cand & set(r["lines"]):
                     used.add(i)                        # placement proven, by hash, no text stored
@@ -335,16 +410,15 @@ def window_touched(rows, following):
     rows and ignored them, or nothing in the window ever went near those files, so the question was
     never put. A 100% uncited fraction over zero decidable answers is an absence of evidence, and
     saying so is the difference between a measurement and a number."""
-    bases = {r["base"] for r in rows}
     for name, inp in following:
         if not isinstance(inp, dict):
             continue
         fp = inp.get("file_path") or inp.get("notebook_path") or ""
-        if fp and os.path.basename(fp) in bases:
+        if fp and any(_same_file(r["path"], fp) for r in rows):
             return True
         if name == "Bash":
             cmd = inp.get("command") or ""
-            if any(b in cmd for b in bases):
+            if any(_path_key(r["path"]) in cmd or os.path.basename(r["path"]) in cmd for r in rows):
                 return True
     return False
 
@@ -383,11 +457,14 @@ def load_gold(path):
             except Exception:
                 bad += 1
                 continue
+            if not isinstance(e, dict):
+                bad += 1              # `[]`, `null` or a bare string parses fine and has no .get
+                continue
             q = str(e.get("query") or "").strip()
             g = str(e.get("gold") or "").strip()
             m = ROW_PATHRANGE.fullmatch(g)
             if q and m:
-                gold[q] = (os.path.basename(m.group(1)), int(m.group(2)), int(m.group(3)))
+                gold[q] = (_path_key(m.group(1)), int(m.group(2)), int(m.group(3)))
             else:
                 bad += 1
     return gold, bad
@@ -402,7 +479,8 @@ def gold_verdict(gold, query, rows, used, wholefile):
     if not query or query not in gold:
         return (0, 0, 0, 0, 0)
     want = gold[query]
-    idx = [i for i, r in enumerate(rows) if (r["base"], r["lo"], r["hi"]) == want]
+    idx = [i for i, r in enumerate(rows)
+           if r["lo"] == want[1] and r["hi"] == want[2] and _same_file(r["path"], want[0])]
     if not idx:
         return (1, 0, 0, 0, 0)        # the gold row was never delivered -- a retrieval miss, not a
                                       # delivery that went unused. Different failure, different column.
@@ -477,6 +555,76 @@ def delivery_section(answers):
     return out
 
 
+def credit_window(raw, i, rip_set):
+    """The calls that may cite the answer at `raw[i]`: those after it, stopping at the next ripwire
+    call or after CREDIT_WINDOW admitted calls.
+
+    Calls issued by the SAME assistant message are skipped. Every tool_use in one message goes out
+    before any of that message's results come back, so such a call cannot have seen the receipt, and
+    crediting it would be a citation of an answer the agent did not yet hold."""
+    out = []
+    for j in range(i + 1, len(raw)):
+        if j in rip_set:
+            break
+        if raw[j][3] <= raw[i][3]:
+            continue
+        if len(out) >= CREDIT_WINDOW:
+            break
+        out.append((raw[j][0], raw[j][1]))
+    return out
+
+
+def answer_record(a, used_keys, gold):
+    """One answer's columns, scored against the SESSION-wide used set."""
+    rows = a["rows"]
+    sess_used = {idx for idx, r in enumerate(rows) if r["key"] in used_keys}
+    firsts = [idx for idx, r in enumerate(rows) if r["first"]]
+    scored = [idx for idx in firsts if idx not in a["wholefile"]]
+    denom = sum(rows[idx]["bytes"] for idx in scored)
+    unc = sum(rows[idx]["bytes"] for idx in scored if idx not in sess_used)
+    gseen, gdel, gcit, gunc, gund = gold_verdict(gold, a["query"], rows, sess_used, a["wholefile"])
+    # An incomplete receipt means the agent may never have held the gold row, so it cannot be called
+    # UNCITED. It becomes undecidable, which keeps the gold columns on the same whole-receipt
+    # population the uncited fraction uses. Whole-receipt verdicts are unchanged.
+    if a["recv"] != "whole" and gunc:
+        gund += gunc
+        gunc = 0
+    return {
+        "gold": (gseen, gdel, gcit, gunc, gund),
+        "delivered": len(firsts),
+        "used": len([idx for idx in scored if idx in sess_used]),
+        "wholefile": len(a["wholefile"]),
+        "repeats": a["repeats"],
+        "recv": a["recv"],
+        "decidable": int(bool(rows) and window_touched(rows, a["following"])),
+        "denom_bytes": denom,
+        "uncited_bytes": unc,
+        "fraction": (unc / denom) if denom else None,
+        "inventory": ["%s:%d-%d" % (r["path"], r["lo"], r["hi"]) for r in rows],
+    }
+
+
+def session_answers(raw, receipts, gold):
+    """One record per ripwire answer in a session, with delivered-vs-used resolved.
+
+    TWO passes, because the unit is session-wide. A row is DELIVERED once -- in the answer that first
+    delivered it -- and is USED if ANY window in the session cited it, so a repeat delivery
+    contributes citation evidence rather than a second delivered unit."""
+    rip_at = [i for i, r in enumerate(raw) if _is_ripwire_call(r[0], r[1])]
+    rip_set = set(rip_at)
+    seen, pend = {}, []
+    for i in rip_at:
+        text, recv = receipts.get(raw[i][2], ("", "unseen"))
+        rows, repeats = delivered_inventory(text, seen)
+        following = credit_window(raw, i, rip_set)
+        used, wholefile = cite_rows(rows, following) if rows else (set(), set())
+        pend.append({"rows": rows, "repeats": repeats, "recv": recv, "following": following,
+                     "wholefile": wholefile, "used_idx": used,
+                     "query": answer_query(raw[i][1].get("command") or "")})
+    used_keys = {a["rows"][k]["key"] for a in pend for k in a["used_idx"]}
+    return [answer_record(a, used_keys, gold) for a in pend]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("project_dir")
@@ -510,7 +658,8 @@ def main():
     for path in files:
         # calls: ordered [(family, tool_use_id)]; results: tool_use_id -> tokens
         calls = []
-        raw = []            # (tool_name, tool_input, tool_use_id) -- the delivery pass needs both
+        raw = []            # (tool_name, tool_input, tool_use_id, assistant_message_index)
+        msg_idx = 0         # which assistant message issued a call -- the credit window needs it
         receipts = {}       # tool_use_id -> (stdout_text, recv_state)
         results = {}
         usage = collections.Counter()
@@ -529,6 +678,7 @@ def main():
                 sid = sid or e.get("sessionId")
                 msg = e.get("message") or {}
                 if e.get("type") == "assistant":
+                    msg_idx += 1
                     u = msg.get("usage") or {}
                     for k in ("input_tokens", "output_tokens",
                               "cache_creation_input_tokens", "cache_read_input_tokens"):
@@ -540,7 +690,8 @@ def main():
                         for b in content:
                             if isinstance(b, dict) and b.get("type") == "tool_use":
                                 calls.append((classify(b.get("name"), b.get("input")), b.get("id")))
-                                raw.append((b.get("name"), b.get("input") or {}, b.get("id")))
+                                raw.append((b.get("name"), b.get("input") or {}, b.get("id"),
+                                            msg_idx))
                 elif e.get("type") == "user":
                     ids = []
                     content = msg.get("content")
@@ -577,37 +728,8 @@ def main():
 
         # ── the delivery pass: one record per ripwire ANSWER (see DELIVERED-VS-USED above) ──────
         if args.delivery:
-            rip_at = [i for i, (nm, inp, _) in enumerate(raw) if _is_ripwire_call(nm, inp)]
-            rip_set = set(rip_at)
-            for i in rip_at:
-                text, recv = receipts.get(raw[i][2], ("", "unseen"))
-                rows, repeats = delivered_inventory(text)
-                # the window: the calls after it, stopping at the next ripwire call or CREDIT_WINDOW
-                following = []
-                for j in range(i + 1, min(i + 1 + CREDIT_WINDOW, len(raw))):
-                    if j in rip_set:
-                        break
-                    following.append((raw[j][0], raw[j][1]))
-                used, wholefile = cite_rows(rows, following) if rows else (set(), set())
-                touched = bool(rows) and window_touched(rows, following)
-                scored_idx = [k for k in range(len(rows)) if k not in wholefile]
-                denom = sum(rows[k]["bytes"] for k in scored_idx)
-                unc = sum(rows[k]["bytes"] for k in scored_idx if k not in used)
-                gseen, gdel, gcit, gunc, gund = gold_verdict(
-                    gold, answer_query(raw[i][1].get("command") or ""), rows, used, wholefile)
-                answers.append({
-                    "gold": (gseen, gdel, gcit, gunc, gund),
-                    "delivered": len(rows),
-                    "used": len(used),
-                    "wholefile": len(wholefile),
-                    "repeats": repeats,
-                    "recv": recv,
-                    "decidable": int(touched),
-                    "denom_bytes": denom,
-                    "uncited_bytes": unc,
-                    "fraction": (unc / denom) if denom else None,
-                    "inventory": ["%s:%d-%d" % (r["path"], r["lo"], r["hi"]) for r in rows],
-                })
+            answers.extend(session_answers(raw, receipts, gold))
+
         malformed_total += malformed
 
         sessions[sid or os.path.basename(path)] = {
