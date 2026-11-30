@@ -13857,6 +13857,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         }
         if( hedgeEligible && !rule3NoProof && !narrowed && !languageLookupProved && !cand.empty() && r.lang != Lang::Elixir )
         {
+            PROFILE_SCOPE_DESCRIBE( "buildGraph/3a: hedge ladder (ladderProves over one call's candidates)" );
             provedScratch.clear();
             LadderRefFacts ladderFacts( r );   // the call's own facts, read once for all its candidates
             if( !memberRule3.empty() && !isMemberCallRef( r ) )
