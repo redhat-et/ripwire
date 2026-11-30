@@ -365,6 +365,8 @@ tools = json.loads( line )[ "result" ][ "tools" ]
 #   re-pinned to 'every kind quality_delta reports except coupling.'), and five redundant clauses go: insert_before_symbol's
 #   copy of replace_symbol_body's refusal list (-83), edit_check's second 'not proof' (-56), stray_content 'structurally'
 #   (-13), connect 'never clamped' beside 'refused' (-15), replace_symbol_body 'is detected' (-12). Headroom: 193 B.
+# train-072-s1 (2026-12-06), CEILING UNMOVED: +14 B — quality_delta counts 15 kinds and names the fifteenth (", super-linear",
+#   lane qd-superlinear S1, whose own branch raised its ceiling to 40,214 for the same 14 B). Fits the 193 B headroom.
 CEILING = 40176
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 descBytes   = sum( len( t[ "description" ] ) for t in tools )
