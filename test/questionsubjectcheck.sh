@@ -103,9 +103,12 @@ def root(doc):
 def attr(tag, name):
     m = re.search(r' ' + name + r'="([^"]*)"', tag); return m.group(1) if m else None
 def strip(doc):
-    r = root(doc); i = doc.find(r)
-    doc = doc[:i] + ATTR.sub("", r) + doc[i + len(r):]
-    for part in PARTS: doc = doc.replace(part, "", 1)
+    # every subject carrier: the routed answer's <route/> and the first <ctx> root (a routed answer's carried page has its own)
+    for opener in ("<route ", "<ctx"):
+        i = doc.find(opener)
+        if i >= 0:
+            j = doc.find(">", i) + 1; doc = doc[:i] + ATTR.sub("", doc[i:j]) + doc[j:]
+    for part in PARTS: doc = doc.replace(part, "")
     return doc
 fails = []
 cases = [l.rstrip("\n").split("\t") for l in open(os.path.join(work, "cases.tsv"))]
