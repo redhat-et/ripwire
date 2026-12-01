@@ -13,6 +13,8 @@
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
+#include "fortinyshape.h"   // the theta6 edges line: a --defs row as a named location (rankedCrossFileEdges, edgesElementUpTo)
+#include "foraliashop.h"    // declText: a --defs row's declaration as written
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
@@ -2945,6 +2947,203 @@ std::optional<int> runExternalSurface( const MainDispatch& d )
     return std::nullopt;
 }
 
+// ── A NAMED LOCATION (owner 12-01): card S2 routes "Where is `X` defined?" to --defs, so each printed row carries what the theta6
+// tiny shape gave that question — the range to read (e=), the declaration as written (decl=), the first in-repo type it names (type=,
+// one hop) and the callers in other non-test files (<edges>, the tiny page's own line). ──
+namespace namedloc
+{
+// The last line of `s` against its file (serialize.h defEndLine), or 0 = unknown.
+inline std::uint32_t endLineOf( const rw::IngestResult& ing, const rw::Symbol& s )
+{
+    std::string              scratch;
+    const std::string* const text = rw::lexicalScanText( ing, s.fileId, scratch );
+    return text == nullptr ? 0 : rw::defEndLine( s, rw::lineBreaksOf( *text ), text->size() );
+}
+
+// Where a type may be read from `decl`: a typed language's whole head before its initializer (`=`), but only what an annotation
+// writes in Python (`: T`, `-> T`, `[T]`, `| T`) and nothing in JavaScript, whose types the source does not write — a class
+// head (its bases) excepted. Never a guess from an initializer (`x = Dog()`).
+inline bool typeWrittenAt( const rw::Symbol& s, std::string_view decl, std::size_t at ) noexcept
+{
+    const bool classHead = s.kind == rw::SymKind::Class || s.kind == rw::SymKind::Interface;
+    if( !classHead && s.kind != rw::SymKind::Alias && decl.substr( 0, at ).find( '=' ) != std::string_view::npos )
+    {
+        return false;   // past the initializer (an alias's written target is its type)
+    }
+    if( classHead || ( s.lang != rw::Lang::Python && s.lang != rw::Lang::JavaScript ) )
+    {
+        return true;
+    }
+    std::size_t k = at;
+    while( k > 0 && decl[ k - 1 ] == ' ' )
+    {
+        --k;
+    }
+    const std::string_view before = decl.substr( 0, k );
+    return s.lang == rw::Lang::Python && ( before.ends_with( ":" ) || before.ends_with( "->" ) || before.ends_with( "[" ) || before.ends_with( "|" ) );
+}
+
+// The identifier-like names `decl` writes (letters, digits, '_' and the qualifiers ':' '.'), each with its offset; a trailing
+// qualifier is dropped (`Dog:` in a Python head).
+inline std::vector<std::pair<std::size_t, std::string_view>> writtenNames( std::string_view decl )
+{
+    const auto identByte = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_' || c == ':' || c == '.'; };
+    std::vector<std::pair<std::size_t, std::string_view>> names;
+    for( std::size_t at = 0; at < decl.size(); )
+    {
+        const bool  starts = ( std::isalpha( static_cast<unsigned char>( decl[ at ] ) ) != 0 || decl[ at ] == '_' ) && ( at == 0 || !identByte( decl[ at - 1 ] ) );
+        std::size_t end    = at + 1;
+        while( starts && end < decl.size() && identByte( decl[ end ] ) )
+        {
+            ++end;
+        }
+        if( starts )
+        {
+            const std::string_view name = decl.substr( at, end - at );
+            names.emplace_back( at, name.substr( 0, name.find_last_not_of( ":." ) + 1 ) );
+        }
+        at = end;
+    }
+    return names;
+}
+
+// type= for a name that binds the type definitions `types`: Name@file:L-E when they are one group, else the bare name
+// (`groupCount` = how many, the type_defs= value).
+inline std::string typeLocation( const rw::IngestResult& ing, std::string_view name, std::span<const rw::NodeId> types, std::size_t& groupCount )
+{
+    const rw::DefGroups groups = rw::defGroupsOf( ing, types );
+    groupCount                 = groups.rep.size();
+    if( groupCount != 1 )
+    {
+        return std::string( name );
+    }
+    const rw::Symbol&   t = ing.symbols[ groups.rep[ 0 ] ];
+    const std::uint32_t e = endLineOf( ing, t );
+    return std::string( name ) + "@" + std::string( rw::rootRelPath( ing, t.fileId ) ) + ":" + std::to_string( t.line ) + ( e > t.line ? "-" + std::to_string( e ) : std::string() );
+}
+
+// type= (and type_defs=) for `s` from its declaration: the first written name, other than its own (by its last segment), that binds a type
+// definition here.
+inline void typeHop( const rw::IngestResult& ing, const rw::Symbol& s, std::string_view decl, rw::DefRow& r )
+{
+    for( const auto& [ at, name ] : writtenNames( decl ) )
+    {
+        if( name.substr( name.find_last_of( ":." ) + 1 ) == s.name || !typeWrittenAt( s, decl, at ) )
+        {
+            continue;   // its own name, bare or qualified (`Owner::Owner` names the constructor, not a type it uses)
+        }
+        std::vector<rw::NodeId> types = rw::resolveAllByNameQualified( ing, name );
+        std::erase_if( types, [ & ]( rw::NodeId n ) { return !rw::isTypeImpactKind( ing.symbols[ n ].kind ) || n == s.id; } );
+        if( !types.empty() )
+        {
+            r.type = typeLocation( ing, name, types, r.typeDefs );
+            return;
+        }
+    }
+}
+
+// The <edges> child: the group's callers in other non-test files, ranked as the tiny page ranks its own, up to kSpreadEdgeMax listed;
+// floor="1" when more exist (they are counted in total= and "(+K more)").
+struct Inputs
+{
+    const rw::IngestResult& ing;
+    const rw::Graph&        g;
+    const rw::MemberOwners& owners;
+    rw::RedactCounts*       redact;
+};
+
+inline std::string callerEdges( const Inputs& in, const rw::DefLookup& L, const rw::DefRow& r )
+{
+    const rw::IngestResult& ing = in.ing;
+    std::vector<rw::NodeId> members, callers;
+    for( std::size_t i = 0; i < L.matches.size(); ++i )
+    {
+        if( L.groups.ofMatch[ i ] == r.group )
+        {
+            members.push_back( L.matches[ i ] );
+        }
+    }
+    for( const rw::NodeId m : members )
+    {
+        rw::defslookup_detail::collectCallers( ing, in.g, m, callers );
+    }
+    rw::sortutil::sortUnique( callers );
+    std::vector<rw::tinyshape::detail::Edge> edges;
+    for( const rw::NodeId c : callers )
+    {
+        if( std::ranges::find( members, c ) == members.end() )
+        {
+            const rw::Symbol& cs = ing.symbols[ c ];
+            edges.push_back( { false, false, std::string( rw::rootRelPath( ing, cs.fileId ) ), std::to_string( cs.line ), rw::qualifiedMemberName( in.owners, cs ) } );
+        }
+    }
+    rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( edges ), rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId ), false );
+    set.floor                          = set.list.size() > rw::tinyshape::kSpreadEdgeMax;
+    return rw::tinyshape::detail::edgesElementUpTo( set, rw::tinyshape::kSpreadEdgeMax );
+}
+
+// Fill one printed row's named-location fields.
+inline void namedLocationRow( const Inputs& in, const rw::DefLookup& L, rw::DefRow& r )
+{
+    const rw::Symbol&  s      = in.ing.symbols[ r.rep ];
+    std::string        scratch;
+    std::uint32_t      textOf = UINT32_MAX;
+    const std::string* text   = nullptr;
+    bool               unread = false;
+    r.endLine                 = endLineOf( in.ing, s );
+    r.decl                    = rw::aliashop_for_detail::declText( in.ing, s, scratch, textOf, text, r.declCut, unread, in.redact );
+    while( s.lang == rw::Lang::Python && !r.decl.empty() && ( r.decl.back() == ':' || r.decl.back() == ' ' ) )
+    {
+        r.decl.pop_back();   // a Python head's block colon is punctuation, not declaration
+    }
+    typeHop( in.ing, s, r.decl, r );
+    r.edges = callerEdges( in, L, r );
+}
+
+// Which named-location attributes the printed rows carry: the legend's present-only bits.
+struct Seen
+{
+    bool end = false, decl = false, declCut = false, type = false, typeDefs = false, edges = false, edgeFloor = false;
+};
+
+// Fill the rows each lookup prints (rows first..first+pageRows from `offset`) and say what they carry.
+inline Seen fillPrintedRows( const Inputs& in, std::vector<rw::DefLookup>& looks, std::size_t offset, std::size_t pageRows )
+{
+    Seen seen;
+    for( rw::DefLookup& L : looks )
+    {
+        const std::size_t first = std::min( offset, L.defs() );
+        for( rw::DefRow& r : std::span( L.rows ).subspan( first, std::min( first + pageRows, L.defs() ) - first ) )
+        {
+            namedLocationRow( in, L, r );
+            seen.end       = seen.end || r.endLine > 0;
+            seen.decl      = seen.decl || !r.decl.empty();
+            seen.declCut   = seen.declCut || r.declCut;
+            seen.type      = seen.type || !r.type.empty();
+            seen.typeDefs  = seen.typeDefs || r.typeDefs > 1;
+            seen.edges     = seen.edges || !r.edges.empty();
+            seen.edgeFloor = seen.edgeFloor || r.edges.find( " floor=\"1\"" ) != std::string::npos;
+        }
+    }
+    return seen;
+}
+
+// The full legend's named-location clauses, present-only.
+inline std::string legendOf( const Seen& seen )
+{
+    std::string legend;
+    legend += seen.end ? "e= the last line of the definition, body-inclusive (absent: unknown); p= to e= is the range to read. " : "";
+    legend += !seen.decl ? "" : seen.declCut ? "decl= the declaration as written, folded to one line; decl_cut=1: cut at 240 bytes. " : "decl= the declaration as written, folded to one line. ";
+    legend += seen.type ? "type= the first type decl= writes that a definition in this tree binds, Name@file:L-E (its range), one hop; "
+                          "a type from outside the tree, or one the source does not write (no annotation), gets no type=. "
+                        : "";
+    legend += seen.typeDefs ? "type_defs=N: the type name binds N definitions; type= names no location (the defs call on it lists them). " : "";
+    legend += seen.edges ? "<edges>: the callers in OTHER non-test files, \"called by file:L name\" (L: the caller's own line), at most 6; shown=K of total=N" : "";
+    legend += !seen.edges ? "" : seen.edgeFloor ? "; floor=1: more than 6, the rest are (+K more) and total= counts the callers the index holds, a floor like in=. " : ". ";
+    return legend;
+}
+}   // namespace namedloc
+
 // --defs=NAME[,NAME…] (lane D2 DEFS-LOOKUP): which definitions each name binds — src/defslookup.h lookupDefs, the one lookup
 // --path's inline alternatives read too. One index load for up to kDefsNamesMax names; a single name that binds nothing gets
 // the shared refusal (selectorrefuse.h), a missing name among several a defs="0" row whose next= is that refusal.
@@ -3002,6 +3201,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     }
     const std::size_t offset = names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0;   // --offset pages one name's rows
     const MemberOwners owners( ing );
+    const namedloc::Seen seen = cfg.json ? namedloc::Seen{} : namedloc::fillPrintedRows( { ing, d.g, owners, d.redactPtr }, looks, offset, pageRows );
     const bool         singleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     std::vector<char>  esc;
     bool               anyProvenMiss = false, anyCut = false, anyMissing = false, anyBodyless = false, anyUnproven = false, anyData = false, anyAlias = false;
@@ -3104,6 +3304,7 @@ std::optional<int> runDefs( const MainDispatch& d )
                   "whitespace folded, comments dropped; to_capped=1 to_bytes=N: the target is N bytes and to= is cut (ellipsis); to_next= the defs call for the target: Owner::leaf when that binds, else the last name segment (it may list namesakes); to_unread=1: "
                   "the file could not be read. ";
     }
+    legend += namedloc::legendOf( seen );
     if( anyCut )
     {
         legend += "shown=K offset=M: rows M..M+K of defs=; next= pages the rest. ";

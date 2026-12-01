@@ -51,6 +51,14 @@ struct DefRow
     bool          selProven = false;   // re-resolving sel binds this group's members and nothing else
     bool          test      = false;   // pathDefInTests: a test/bench file or a test symbol
     std::size_t   callers   = 0;       // distinct in-graph callers over the group's members (a floor)
+    // A NAMED LOCATION (owner 12-01: S2 routes "Where is `X` defined?" here, so a row carries what the theta6 tiny shape did): filled
+    // by the defs verb for its printed rows only (verbs_navigate.h namedLocationRow); empty elsewhere, so --path's <alts> are unchanged.
+    std::uint32_t endLine   = 0;       // e=: the definition's last line, body-inclusive (serialize.h defEndLine); 0 = unknown
+    std::string   decl;                // decl=: the declaration as written, one line, folded (foraliashop.h declText)
+    bool          declCut   = false;   // decl_cut=1: decl= was cut at the cap
+    std::string   type;                // type=: the first in-repo type decl= names, Name@file:L-E (one definition) or Name (several)
+    std::size_t   typeDefs  = 0;       // type_defs=N: the type name binds N definitions (type= then names no location)
+    std::string   edges;               // the <edges> child: the other-file non-test callers (fortinyshape.h edgesElementUpTo)
 };
 
 struct DefLookup
@@ -418,7 +426,19 @@ inline void defRowXml( std::string& out, const IngestResult& ing, const DefLooku
     {
         aliasTargetAttrsXml( out, aliasTargetText( ing, s, redact ) );   // INDEX-ALIAS-CONST: the defs verb only (its legend defines to=)
     }
-    out += "/>";
+    if( r.endLine > 0 )
+    {
+        out += " e=\"" + std::to_string( r.endLine ) + "\"";
+    }
+    if( !r.decl.empty() )
+    {
+        out += " decl=\"" + std::string( escapeXml( r.decl, esc ) ) + "\"" + ( r.declCut ? " decl_cut=\"1\"" : "" );
+    }
+    if( !r.type.empty() )
+    {
+        out += " type=\"" + std::string( escapeXml( r.type, esc ) ) + "\"" + ( r.typeDefs > 1 ? " type_defs=\"" + std::to_string( r.typeDefs ) + "\"" : "" );
+    }
+    out += r.edges.empty() ? "/>" : ">" + r.edges + "</d>";
 }
 
 inline void defRowJson( std::string& out, const IngestResult& ing, const DefLookup& L, const DefRow& r, const MemberOwners& owners, RedactCounts* redact = nullptr )

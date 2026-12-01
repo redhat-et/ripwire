@@ -12,7 +12,8 @@
 # Arms: namesakes across files with a test copy and a JSON key (A), a C prototype folded with its definition (B), every
 # printed sel= re-resolved by another verb to one definition (C), file:name / Owner.name spellings (D), zero found (E), over
 # the 16-row cap with --offset paging (F), several names in one call (G), the JSON twin spelling every row as the XML does (J),
-# --path alternatives present only when the pick is not provably unique (P).
+# --path alternatives present only when the pick is not provably unique (P), a named location's end line e= and theta6 edges line (R),
+# its declaration decl= and one type hop type= (T).
 #
 # Usage:  test/defslookupcheck.sh [BIN]   (BIN falls back to RIPWIRE_BIN, then build/ripwire). Exits non-zero on any failure.
 
@@ -166,6 +167,63 @@ if printf '%s' "$unp" | grep -q 'sel_proven="0"' && grep -q 'except on a sel_pro
 run --path=inner,helperA >"$TMP/p6c.xml" 2>/dev/null
 if grep -q 'alts d sel_proven=0: no spelling tried' "$TMP/p6c.xml"; then ok "P6: the default (compact) legend reads sel_proven=0 on --path"; else no "P6: compact legend lacks the path sel_proven reading"; fi
 if ! grep -q 'sel_proven' "$TMP/p5.xml" && ! grep -q 'sel_proven' "$TMP/p5c.xml"; then ok "P6 control: an <alts> whose sels are all proven carries no sel_proven text (present-only, both legends)"; else no "P6 control: sel_proven text on an all-proven <alts>"; fi
+
+echo "-- (R) a named location (owner 12-01, S2 routes 'Where is \`X\` defined?' here): each row's end line e=, and the theta6 edges line"
+# fixture R: leaf (lines 1-3) with a same-file, an other-file and a test-file caller; solo with no caller; hub with 8 other-file callers
+RF="$TMP/rfix"; mkdir -p "$RF/pkg" "$RF/tests"
+printf 'def leaf(x):\n    y = x + 1\n    return y\n\n\ndef solo(x):\n    return x\n\n\ndef near_user():\n    return leaf(2)\n' >"$RF/pkg/core.py"
+printf 'from pkg.core import leaf\n\n\ndef use_a():\n    return leaf(1)\n' >"$RF/pkg/a.py"
+printf 'from pkg.core import leaf\n\n\ndef test_leaf():\n    assert leaf(1) == 2\n' >"$RF/tests/test_core.py"
+printf 'def hub(x):\n    return x\n' >"$RF/pkg/hub.py"
+for i in 1 2 3 4 5 6 7 8; do printf 'from pkg.hub import hub\n\n\ndef call_hub_%d(x):\n    return hub(x)\n' "$i" >"$RF/pkg/hc$i.py"; done
+rrun(){ ( cd "$RF" && "$BIN" "$RF" --no-cache "$@" 2>/dev/null ); }
+rrun --defs=leaf >"$TMP/r1.xml"; rrun --defs=solo >"$TMP/r3.xml"; rrun --defs=hub >"$TMP/r4.xml"; rrun --defs=leaf --legend=full >"$TMP/r5.xml"
+rows="$( body "$TMP/r1.xml" | grep -o '<d [^>]*>' )"
+nrow="$( printf '%s\n' "$rows" | grep -c 'p="pkg/core.py:1"' )"
+if [ "$nrow" -eq 1 ] && printf '%s' "$rows" | grep -q 'p="pkg/core.py:1"[^>]* e="3"'; then ok "R1: leaf's row says p=pkg/core.py:1 e=3 (its 3-line body)"; else no "R1: leaf's row has no e=3 ($nrow rows): $rows"; fi
+ed1="$( body "$TMP/r1.xml" | grep -o '<edges [^>]*><!\[CDATA\[[^]]*\]\]></edges>' )"
+if [ "$( printf '%s\n' "$ed1" | grep -c '<edges ' )" -eq 1 ] && printf '%s' "$ed1" | grep -q 'shown="1" total="1"' && printf '%s' "$ed1" | grep -q 'CDATA\[called by pkg/a.py:4 use_a\]\]'; then ok "R2: one edges line, the other-file caller only: called by pkg/a.py:4 use_a"; else no "R2: edges line wrong: [$ed1]"; fi
+if [ -z "$ed1" ] || printf '%s' "$ed1" | grep -q 'test_core\|near_user\|floor='; then no "R2: the edges line names a test-file or same-file caller, or claims a cut: $ed1"; else ok "R2: no test-file caller, no same-file caller, no floor on an uncut line"; fi
+n3="$( body "$TMP/r3.xml" | grep -c 'p="pkg/core.py:6"' )"
+if [ "$n3" -ge 1 ] && body "$TMP/r3.xml" | grep -q 'e="7"' && ! grep -q '<edges' "$TMP/r3.xml"; then ok "R3: solo (no caller) has e=7 and no edges element"; else no "R3: solo: rows=$n3 $( body "$TMP/r3.xml" | grep -o '<d [^>]*>\|<edges[^>]*>' )"; fi
+ed4="$( body "$TMP/r4.xml" | grep -o '<edges [^>]*><!\[CDATA\[[^]]*\]\]></edges>' )"
+listed4="$( printf '%s' "$ed4" | grep -o 'pkg/hc[0-9].py:4 call_hub_[0-9]' | sort -u | wc -l | tr -d ' ' )"
+if [ "$listed4" -eq 6 ] && printf '%s' "$ed4" | grep -q 'shown="6" total="8" floor="1"' && printf '%s' "$ed4" | grep -q '(+2 more)'; then ok "R4: 8 other-file callers -> 6 listed, shown=6 total=8 floor=1, (+2 more)"; else no "R4: the cut line is wrong ($listed4 listed): [$ed4]"; fi
+if grep -q 'd e=' "$TMP/r1.xml" && grep -q 'edges' "$TMP/r1.xml" && grep -q 'e= the last line' "$TMP/r5.xml" && grep -q 'called by' "$TMP/r5.xml"; then ok "R5: both legends define e= and the edges line"; else no "R5: a legend lacks e= or edges: compact=$( grep -c 'd e=' "$TMP/r1.xml" ) full=$( grep -c 'e= the last line' "$TMP/r5.xml" )"; fi
+if grep -q 'd e=' "$TMP/r3.xml" && ! grep -q 'edges ' "$TMP/r3.xml"; then ok "R5: present-only: no edges clause on an answer without one"; else no "R5: solo's legend: e=$( grep -c 'd e=' "$TMP/r3.xml" ) edges=$( grep -c 'edges ' "$TMP/r3.xml" )"; fi
+
+echo "-- (T) a named location's declaration decl= and its one type hop type= (owner 12-01)"
+# fixture T: a C++ struct Dog (lines 1-3), class Kennel : public Dog, Dog/int/std::string const globals (mutable ones are not indexed), a
+# function returning Dog, an out-of-line constructor Kennel::Kennel(Dog); a Python class PyDog (lines 1-2), an annotated function returning
+# it and an unannotated variable built from it (no annotation: no type).
+TF="$TMP/tfix"; mkdir -p "$TF/src" "$TF/pkg"
+printf 'struct Dog {\n    int legs;\n};\n\nclass Kennel : public Dog {\npublic:\n    Kennel(Dog d);\n    int size;\n};\n' >"$TF/src/pets.hpp"
+printf '#include "pets.hpp"\n#include <string>\n\nconst Dog rex{};\nconstexpr int count_x = 3;\nconst std::string label_x{};\n\nDog adopt(int n) {\n    return rex;\n}\n\nKennel::Kennel(Dog d) {\n    size = d.legs;\n}\n' >"$TF/src/use.cpp"
+printf 'class PyDog:\n    pass\n\n\ndef fetch_dog(n: int) -> PyDog:\n    return PyDog()\n\n\nlimit_dog = PyDog()\n' >"$TF/pkg/pets.py"
+trun(){ ( cd "$TF" && "$BIN" "$TF" --no-cache "$@" 2>/dev/null ); }
+trow(){ trun --defs="$1" >"$TMP/t_$1.xml"; body "$TMP/t_$1.xml" | grep -o "<d [^>]*p=\"$2\"[^>]*>"; }
+tcheck(){   # NAME P DECL TYPE|- LABEL: exactly one row at P, decl= exactly DECL, type= exactly TYPE (- = no type= at all)
+    local row n
+    row="$( trow "$1" "$2" )"; n="$( printf '%s' "$row" | grep -c '<d ' )"
+    if [ "$n" -ne 1 ]; then no "$5: $n rows at p=$2 (want 1): $( body "$TMP/t_$1.xml" | grep -o '<d [^>]*>' )"; return; fi
+    if printf '%s' "$row" | grep -qF " decl=\"$3\""; then ok "$5: decl=\"$3\""; else no "$5: decl is not \"$3\": $row"; fi
+    if [ "$4" = "-" ]; then
+        if printf '%s' "$row" | grep -q ' type='; then no "$5: a type= where none is written or in the tree: $row"; else ok "$5: no type="; fi
+    elif printf '%s' "$row" | grep -qF " type=\"$4\""; then ok "$5: type=\"$4\""; else no "$5: type is not \"$4\": $row"; fi
+}
+tcheck Kennel src/pets.hpp:5 "class Kennel : public Dog" "Dog@src/pets.hpp:1-3" "T1 class (its base is an in-repo type)"
+tcheck rex src/use.cpp:4 "const Dog rex{}" "Dog@src/pets.hpp:1-3" "T2 typed variable (in-repo type)"
+tcheck adopt src/use.cpp:8 "Dog adopt(int n)" "Dog@src/pets.hpp:1-3" "T3 function (in-repo return type)"
+tcheck Kennel src/use.cpp:12 "Kennel::Kennel(Dog d)" "Dog@src/pets.hpp:1-3" "T10 out-of-line constructor (its parameter type, never its own class)"
+tcheck count_x src/use.cpp:5 "constexpr int count_x = 3" "-" "T4 builtin type"
+tcheck label_x src/use.cpp:6 "const std::string label_x{}" "-" "T5 external type"
+tcheck fetch_dog pkg/pets.py:5 "def fetch_dog(n: int) -&gt; PyDog" "PyDog@pkg/pets.py:1-2" "T6 Python annotated return"
+tcheck limit_dog pkg/pets.py:9 "limit_dog = PyDog()" "-" "T7 Python unannotated variable (never a guess)"
+nd="$( cat "$TMP"/t_*.xml | grep -o '<d [^>]* decl="[^"]*"' | wc -l | tr -d ' ' )"; nt="$( cat "$TMP"/t_*.xml | grep -o '<d [^>]* type="[^"]*@[^"]*"' | wc -l | tr -d ' ' )"
+if [ "$nd" -ge 8 ] && [ "$nt" -ge 5 ]; then ok "T8 premise: $nd decl= and $nt located type= seen"; else no "T8 premise: decl=$nd type=$nt (want >=8 and >=5)"; fi
+if grep -q 'd decl=' "$TMP/t_Kennel.xml" && grep -q 'd type=' "$TMP/t_Kennel.xml" && ! grep -q 'd type=' "$TMP/t_count_x.xml"; then ok "T9: compact legend defines decl= and type=, type= only where present"; else no "T9: legend decl/type: Kennel decl=$( grep -c 'd decl=' "$TMP/t_Kennel.xml" ) type=$( grep -c 'd type=' "$TMP/t_Kennel.xml" ) count_x type=$( grep -c 'd type=' "$TMP/t_count_x.xml" )"; fi
+
+for f in r1 r3 r4 r5 t_Kennel t_rex t_adopt t_fetch_dog; do xmllint --noout "$TMP/$f.xml" 2>/dev/null || no "R: $f.xml is not well-formed"; done
 
 [ "$fail" -eq 0 ] && echo "defslookupcheck: OK" || echo "defslookupcheck: FAILURES above"
 exit "$fail"

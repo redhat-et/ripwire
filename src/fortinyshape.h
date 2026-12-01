@@ -257,6 +257,27 @@ struct EdgeSet
     bool              floor = false;
 };
 
+// The ranking half of crossFileEdges (below), for any edge list (the defs verb's named-location rows build theirs from the graph): drop the
+// edges in `named` (unescaped), in a test file or already listed; exact before name-only, distinct files first in each tier.
+[[nodiscard]] inline EdgeSet rankedCrossFileEdges( std::vector<Edge> all, std::string_view named, bool cut )
+{
+    std::ranges::stable_sort( all, {}, &Edge::nameOnly );   // exact records first, so a file:line reached both ways keeps the exact one
+    std::vector<std::pair<std::size_t, Edge>>  ranked;   // (how many earlier kept edges of its tier share its file, the edge)
+    for( Edge& e : all )
+    {
+        const auto sameFile = [ & ]( const std::pair<std::size_t, Edge>& k ) { return k.second.file == e.file; };
+        const bool dup = std::ranges::any_of( ranked, [ & ]( const std::pair<std::size_t, Edge>& k ) { return sameFile( k ) && k.second.line == e.line; } );
+        if( e.file.empty() || e.file == named || isTestPath( e.file ) || dup ) { continue; }
+        const auto nth = static_cast<std::size_t>( std::ranges::count_if( ranked, [ & ]( const std::pair<std::size_t, Edge>& k ) { return sameFile( k ) && k.second.nameOnly == e.nameOnly; } ) );
+        ranked.emplace_back( nth, std::move( e ) );
+    }
+    std::ranges::stable_sort( ranked, {}, []( const std::pair<std::size_t, Edge>& k ) { return std::pair( k.second.nameOnly, k.first ); } );
+    EdgeSet out{ {}, cut };
+    out.list.reserve( ranked.size() );
+    for( auto& [ nth, e ] : ranked ) { out.list.push_back( std::move( e ) ); }
+    return out;
+}
+
 // θ6b (lane THETA6-FINISH): the edges the render already computed from the named symbol into OTHER non-test files — its body's
 // callees, then its callers — de-duplicated by file:line; the exact-resolved edges first, then the name-only (via="name") ones (θ6e),
 // each tier ordered distinct files first (a file's second edge after every file's first), so a capped line names as many files as
@@ -275,22 +296,7 @@ struct EdgeSet
     {
         if( !b.comment && b.name == "callers" ) { cut = blockCallers( doc, b, all ) || cut; }
     }
-    std::ranges::stable_sort( all, {}, &Edge::nameOnly );   // exact records first, so a file:line reached both ways keeps the exact one
-    const std::string                          named = rowlines::unescaped( namedFile );
-    std::vector<std::pair<std::size_t, Edge>>  ranked;   // (how many earlier kept edges of its tier share its file, the edge)
-    for( Edge& e : all )
-    {
-        const auto sameFile = [ & ]( const std::pair<std::size_t, Edge>& k ) { return k.second.file == e.file; };
-        const bool dup = std::ranges::any_of( ranked, [ & ]( const std::pair<std::size_t, Edge>& k ) { return sameFile( k ) && k.second.line == e.line; } );
-        if( e.file.empty() || e.file == named || isTestPath( e.file ) || dup ) { continue; }
-        const auto nth = static_cast<std::size_t>( std::ranges::count_if( ranked, [ & ]( const std::pair<std::size_t, Edge>& k ) { return sameFile( k ) && k.second.nameOnly == e.nameOnly; } ) );
-        ranked.emplace_back( nth, std::move( e ) );
-    }
-    std::ranges::stable_sort( ranked, {}, []( const std::pair<std::size_t, Edge>& k ) { return std::pair( k.second.nameOnly, k.first ); } );
-    EdgeSet out{ {}, cut };
-    out.list.reserve( ranked.size() );
-    for( auto& [ nth, e ] : ranked ) { out.list.push_back( std::move( e ) ); }
-    return out;
+    return rankedCrossFileEdges( std::move( all ), rowlines::unescaped( namedFile ), cut );
 }
 
 // One group of the edges line: "calls P:L N, P:L N" (callees) or "called by P:L N" (callers) over the first `shown` edges; empty if none.
@@ -304,13 +310,13 @@ struct EdgeSet
     return group.empty() ? group : ( callee ? "calls " : "called by " ) + group;
 }
 
-// The <edges> element: the first kEdgeCap edges (every edge with `listAll`) as "calls P:L N, ..; called by P:L N, .." plus "(+K more)"
-// when cut, and floor="1" when a block the edges came from was cut (total= is then a floor); empty for no edges, and for edges whose text
-// holds "]]>" (the caller then keeps the full page).
-[[nodiscard]] inline std::string edgesElement( const EdgeSet& set, bool listAll )
+// The <edges> element: the first `cap` edges as "calls P:L N, ..; called by P:L N, .." plus "(+K more)" when cut, and floor="1" when a
+// block the edges came from was cut (total= is then a floor); empty for no edges, and for edges whose text holds "]]>" (the caller then
+// keeps the full page).
+[[nodiscard]] inline std::string edgesElementUpTo( const EdgeSet& set, std::size_t cap )
 {
     const std::vector<Edge>& edges = set.list;
-    const std::size_t shown   = listAll ? edges.size() : std::min( edges.size(), kEdgeCap );
+    const std::size_t shown   = std::min( edges.size(), cap );
     const std::string callees = edgeGroup( edges, shown, true );
     const std::string callers = edgeGroup( edges, shown, false );
     std::string       text    = callees + ( callees.empty() || callers.empty() ? "" : "; " ) + callers;
@@ -318,6 +324,12 @@ struct EdgeSet
     if( shown < edges.size() ) { text.append( " (+" ).append( std::to_string( edges.size() - shown ) ).append( " more)" ); }
     return "<edges shown=\"" + std::to_string( shown ) + "\" total=\"" + std::to_string( edges.size() ) + ( set.floor ? "\" floor=\"1" : "" ) + "\"><![CDATA[" + text
            + "]]></edges>";
+}
+
+// The tiny page's line: the first kEdgeCap edges, every edge with `listAll`.
+[[nodiscard]] inline std::string edgesElement( const EdgeSet& set, bool listAll )
+{
+    return edgesElementUpTo( set, listAll ? set.list.size() : kEdgeCap );
 }
 
 // Guard 4's verdict: the tiny shape answers when nothing points past the named file, or when only other-file callers do and every

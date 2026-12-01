@@ -1038,6 +1038,14 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "unproven_defs", "name unproven_defs=K: same-named definitions a file:name spelling could not tie to that file; not in defs=", true, "name", MapHeaderRead::No, {}, "defs" },
     { "shown", "name shown=K offset=M: rows M..M+K of defs=; next= pages the rest", true, "name", MapHeaderRead::No, {}, "defs" },   // also defines offset=
     { "next", "name next=: the next page, or (defs=0) the single-name call whose refusal names near names", true, "name", MapHeaderRead::No, {}, "defs" },
+    // A named location (owner 12-01): the range, the declaration, one type hop and the other-file callers each printed row carries.
+    { "e", "d e=: the definition's last line, body-inclusive (absent: unknown); p= to e= is the range to read", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "decl", "d decl=: the declaration as written, folded to one line", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "decl_cut", "d decl_cut=1: decl= cut at 240 bytes", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "type", "d type=Name@file:L-E: the first type decl= writes that a definition in this tree binds, and its range (one hop); a type from outside the tree, or one the source does not write (no annotation), gets no type=", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "type_defs", "d type_defs=N: the type name binds N definitions, so type= names no location (the defs call on it lists them)", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "shown", "edges shown=K total=N: \"called by file:L name\", the callers in OTHER non-test files (L: the caller's own line), K of N listed, at most 6", true, "edges", MapHeaderRead::No, {}, "defs" },   // also defines total=
+    { "floor", "edges floor=1: more than 6 callers; the rest are (+K more) and total= counts the callers the index holds, a floor like in=", true, "edges", MapHeaderRead::No, {}, "defs" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },
