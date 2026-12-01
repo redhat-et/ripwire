@@ -978,6 +978,7 @@ for _g in \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \
+    qdfilescopecheck \
     qdgitrenamehealcheck \
     qdkindcountcheck \
     qdmonstercheck \

@@ -884,7 +884,7 @@ inline bool startsWithRegisteredMacro( std::string_view region, const std::vecto
 // dead (confirmed on hooks/ripwire-nudge.sh's helpers, while the fn→fn-called control was correctly silent —
 // the same hole applies to any script language's module-level statements). The dead kind therefore consults
 // these file-scope call sites as its second evidence source. The ref filter mirrors buildGraph's call-edge
-// admission EXACTLY (Call|Macro roles; no inherit/doc-link/compose — a README backtick-mention must never
+// admission EXACTLY (Call|Macro roles, langCompatible languages — see #939 below; no inherit/doc-link/compose — a README backtick-mention must never
 // mark a symbol live) with only the fromSymbol test inverted. NAME-level matching, not per-target resolution
 // — the same heuristic level as the resolver's bare-name spray, and a collision errs in the safe direction
 // (false-live, never false-dead). Sorted + deduped for binary_search; deterministic (reference order is).
@@ -899,6 +899,18 @@ inline bool startsWithRegisteredMacro( std::string_view region, const std::vecto
 // a reference owned BY a module-scope owner is exactly the file-scope reference it used to be. kNoNode is
 // kept beside it — a non-call reference outside every definition still has no owner (emitReferences takes
 // findOwnedDef for those roles), and a corpus the mint never ran over must read the same as before.
+//
+// ISSUE #939 — THE NAME IS KEYED BY LANGUAGE FAMILY. The set was keyed by the bare name across every language, so a Bash
+// top-level command `Go` kept the C++ methods a::Twin::Go and b::Twin::Go alive, and a parse-error shift in an unrelated .sh
+// that dropped that phantom command gated them dead on files the diff never touched. buildGraph admits a call edge only
+// between langCompatible languages (graph.h: the same family — {C, C++, ObjC}, {Java, Kotlin}, every other language alone),
+// so the key folds langFamilyOf( reference.lang ) and uncalledBody looks up langFamilyOf( symbol.lang ): this evidence
+// admits exactly the language pairs the call graph admits. fileScopeCalleeKey is the ONE spelling of that key.
+inline std::uint64_t fileScopeCalleeKey( Lang lang, std::string_view name ) noexcept
+{
+    return fnv1a64( name ) ^ ( ( static_cast<std::uint64_t>( langFamilyOf( lang ) ) + 1 ) * 0x9E3779B97F4A7C15ULL );
+}
+
 inline std::vector<std::uint64_t> topLevelCalleeNameHashes( const IngestResult& ing )
 {
     const auto atFileScope = [ & ]( const Reference& r ) noexcept
@@ -914,7 +926,7 @@ inline std::vector<std::uint64_t> topLevelCalleeNameHashes( const IngestResult& 
         {
             continue;
         }
-        hashes.push_back( fnv1a64( r.calleeName ) );
+        hashes.push_back( fileScopeCalleeKey( r.lang, r.calleeName ) );
     }
     rw::sortutil::sortUnique( hashes );
     return hashes;
@@ -1072,9 +1084,9 @@ inline bool uncalledBody( const IngestResult& ing, const Graph& g, NodeId i,
     {
         return false; // has at least one caller
     }
-    if( std::binary_search( topLevelCallees.begin(), topLevelCallees.end(), fnv1a64( s.name ) ) )
+    if( std::binary_search( topLevelCallees.begin(), topLevelCallees.end(), fileScopeCalleeKey( s.lang, s.name ) ) )
     {
-        return false; // W1-S2: invoked from file scope (a top-level script statement) — a use the CSR drops
+        return false; // W1-S2: invoked from file scope (a top-level script statement) in its own language family (#939) — a use the CSR drops
     }
     // a Python self/cls call can dispatch to this override through an indexed base
     return !std::binary_search( pythonDispatchIds.begin(), pythonDispatchIds.end(), i );
@@ -4728,6 +4740,7 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 //                                             helper B10.1a added without a bump — the finding this guards)
 //   topLevelCalleeNameHashes   (quality.h) — the file-scope (top-level script statement) call-site evidence
 //                                             isDeadCandidate consults (W1-S2)
+//   fileScopeCalleeKey         (quality.h) — that evidence's (language family, name) key, built and looked up (#939)
 //   serializeSnapshot          (quality.h) — the on-disk blob shape
 //   deserializeSnapshot        (quality.h) — the on-disk blob shape, read side
 //   computeSnapshot            (quality.h) — the dead-set BUILDER (baseline side)
@@ -4928,7 +4941,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // blob's site values carry the three-bit facet bits and a head scan would read every existing site as added. The retired
 // three-bit spelling joins the two-bit one in kLegacyFacetMasks, so a released defect-shape ack re-files to its current key
 // instead of re-reporting (CR712-ACK-KEY-MASK). Bumped 41 -> 42. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 42;
+// v43 (2026-12-01, lane QD-FILESCOPE-FAMILY, #939) — no blob shape change; the dead SET's inputs moved. The file-scope call
+// evidence (topLevelCalleeNameHashes) is keyed by language family (fileScopeCalleeKey), so a top-level call in one family no
+// longer keeps a same-named function of another family alive. A v42 blob's dead set lacks those symbols and a head scan would
+// read each one as newly dead on an untouched file; it is rejected. Bumped 42 -> 43. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 43;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)

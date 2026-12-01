@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-01, lane qd-filescope-family (#939, on main ace637eed): RE-PINNED with UPDATE_GOLDEN=1. kQSnapCacheScheme 42 -> 43:
+#   the dead kind's file-scope call evidence (topLevelCalleeNameHashes, read by uncalledBody) is keyed by language family through
+#   the new fileScopeCalleeKey, which joins the manifest, so a top-level call in one family no longer keeps a same-named function
+#   of another family alive and a v42 blob's dead set means something else. kCacheVersion, kParserVer and their mirrors are
+#   untouched: no extraction change. Hash 19bab08f96…d203398d.
 # 2026-12-01, #747 rebase-landed onto main 4499bc210 (#548 arm 2, Clojure `#(f %)`: an anonymous function literal's symbol
 #   head is a call; @IG-ABHINAV): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 354 -> 358
 #   (rich file tag 359; 356/357 are #889's reservation): queries/clojure/tags.scm gains an anon_fn_lit call pattern and
