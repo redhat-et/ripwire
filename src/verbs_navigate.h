@@ -13,6 +13,7 @@
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
+#include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
@@ -2945,6 +2946,113 @@ std::optional<int> runExternalSurface( const MainDispatch& d )
     return std::nullopt;
 }
 
+// ── A NAMED LOCATION, SELECTIVE (owner 12-01): card S2 routes "Where is `X` defined?" to --defs, so a printed row carries what the
+// theta6 tiny shape gave that question when it helps — the range to read (e=, every row) and, on a name's first kByRows printed rows,
+// its callers in other non-test files (by=) when they are 1..kByMax, the whole list. Measured on the 105 lookups and priced on the
+// L4 census (ORCH tmp/orch-1201/s2-fix/EMUL.md): a declaration head or a type hop on these rows cost more carried tokens than the
+// follow-on reads they removed, so neither is printed. RIPWIRE_DEFS_ENRICH=0 is the kill switch: the pre-card answer, byte for byte. ──
+namespace namedloc
+{
+inline constexpr std::size_t kByRows = 3;                              // by= on a name's first 3 printed rows only
+inline constexpr std::size_t kByMax  = rw::tinyshape::kSpreadEdgeMax;   // the whole list or none: up to 6 callers (the tiny page's cap)
+
+// RIPWIRE_DEFS_ENRICH=0: no e=, no by=, the pre-card legend (the OFF arm of test/defslookupcheck.sh). Any other value, or unset: on.
+inline bool enrichOn()
+{
+    const char* v = std::getenv( "RIPWIRE_DEFS_ENRICH" );
+    return v == nullptr || std::string_view( v ) != "0";
+}
+
+// The last line of `s` against its file (serialize.h defEndLine), or 0 = unknown.
+inline std::uint32_t endLineOf( const rw::IngestResult& ing, const rw::Symbol& s )
+{
+    std::string              scratch;
+    const std::string* const text = rw::lexicalScanText( ing, s.fileId, scratch );
+    return text == nullptr ? 0 : rw::defEndLine( s, rw::lineBreaksOf( *text ), text->size() );
+}
+
+struct Inputs
+{
+    const rw::IngestResult& ing;
+    const rw::Graph&        g;
+    const rw::MemberOwners& owners;
+};
+
+// by=: the group's callers in other non-test files, ranked as the tiny page ranks its edges, as "file:L name, ..." — empty when there
+// are none or more than kByMax (a cut list would send the reader to --callers anyway; in= already counts them).
+inline std::string callersBy( const Inputs& in, const rw::DefLookup& L, const rw::DefRow& r )
+{
+    const rw::IngestResult& ing = in.ing;
+    std::vector<rw::NodeId> members, callers;
+    for( std::size_t i = 0; i < L.matches.size(); ++i )
+    {
+        if( L.groups.ofMatch[ i ] == r.group )
+        {
+            members.push_back( L.matches[ i ] );
+        }
+    }
+    for( const rw::NodeId m : members )
+    {
+        rw::defslookup_detail::collectCallers( ing, in.g, m, callers );
+    }
+    rw::sortutil::sortUnique( callers );
+    std::vector<rw::tinyshape::detail::Edge> edges;
+    for( const rw::NodeId c : callers )
+    {
+        if( std::ranges::find( members, c ) == members.end() )
+        {
+            const rw::Symbol& cs = ing.symbols[ c ];
+            edges.push_back( { false, false, std::string( rw::rootRelPath( ing, cs.fileId ) ), std::to_string( cs.line ), rw::qualifiedMemberName( in.owners, cs ) } );
+        }
+    }
+    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( edges ), rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId ), false );
+    std::string by;
+    if( set.list.size() > kByMax )
+    {
+        return by;
+    }
+    for( const rw::tinyshape::detail::Edge& e : set.list )
+    {
+        by += ( by.empty() ? "" : ", " ) + e.file + ":" + e.line + " " + e.name;
+    }
+    return by;
+}
+
+// Which named-location attributes the printed rows carry: the legend's present-only bits.
+struct Seen
+{
+    bool end = false, by = false;
+};
+
+// Fill the rows each lookup prints (rows first..first+pageRows from `offset`) and say what they carry.
+inline Seen fillPrintedRows( const Inputs& in, std::vector<rw::DefLookup>& looks, std::size_t offset, std::size_t pageRows )
+{
+    Seen seen;
+    for( rw::DefLookup& L : looks )
+    {
+        const std::size_t first   = std::min( offset, L.defs() );
+        std::size_t       printed = 0;
+        for( rw::DefRow& r : std::span( L.rows ).subspan( first, std::min( first + pageRows, L.defs() ) - first ) )
+        {
+            r.endLine = endLineOf( in.ing, in.ing.symbols[ r.rep ] );
+            r.by      = printed++ < kByRows ? callersBy( in, L, r ) : std::string();
+            seen.end  = seen.end || r.endLine > 0;
+            seen.by   = seen.by || !r.by.empty();
+        }
+    }
+    return seen;
+}
+
+// The full legend's named-location clauses, present-only.
+inline std::string legendOf( const Seen& seen )
+{
+    std::string legend;
+    legend += seen.end ? "e= the definition's last line; p= to e= is its range. " : "";
+    legend += seen.by ? "by= every caller in another non-test file, file:L name (absent: none, or more than 6; first 3 rows only). " : "";
+    return legend;
+}
+}   // namespace namedloc
+
 // --defs=NAME[,NAME…] (lane D2 DEFS-LOOKUP): which definitions each name binds — src/defslookup.h lookupDefs, the one lookup
 // --path's inline alternatives read too. One index load for up to kDefsNamesMax names; a single name that binds nothing gets
 // the shared refusal (selectorrefuse.h), a missing name among several a defs="0" row whose next= is that refusal.
@@ -3002,6 +3110,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     }
     const std::size_t offset = names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0;   // --offset pages one name's rows
     const MemberOwners owners( ing );
+    const namedloc::Seen seen = cfg.json || !namedloc::enrichOn() ? namedloc::Seen{} : namedloc::fillPrintedRows( { ing, d.g, owners }, looks, offset, pageRows );
     const bool         singleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     std::vector<char>  esc;
     bool               anyProvenMiss = false, anyCut = false, anyMissing = false, anyBodyless = false, anyUnproven = false, anyData = false, anyAlias = false;
@@ -3104,6 +3213,7 @@ std::optional<int> runDefs( const MainDispatch& d )
                   "whitespace folded, comments dropped; to_capped=1 to_bytes=N: the target is N bytes and to= is cut (ellipsis); to_next= the defs call for the target: Owner::leaf when that binds, else the last name segment (it may list namesakes); to_unread=1: "
                   "the file could not be read. ";
     }
+    legend += namedloc::legendOf( seen );
     if( anyCut )
     {
         legend += "shown=K offset=M: rows M..M+K of defs=; next= pages the rest. ";
