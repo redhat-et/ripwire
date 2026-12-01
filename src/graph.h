@@ -16911,7 +16911,22 @@ struct ImpactFileRollup
     std::size_t                typeUsers   = 0;       // L7: symbols seeded by a type mention
     std::size_t                typeDefs    = 0;       // L7: indexed type definitions sharing the spelled name (said when > 1)
     bool                       typeCapped  = false;   // L7: the mention walk hit its budget — type rows are a floor
+    std::uint32_t              coveredDepth = 0;      // EXPLORATORY-STOP: covered_d= printed when > 0 (the CLI verb sets it, switch on)
 };
+
+// EXPLORATORY-STOP: the deepest hop K such that every file of the reach set within K hops is a listed row, for a CUT rollup. The
+// rows run d= ascending (impactFileRollup's sort), so a cut rollup lists every file nearer than the first unlisted one: K is that
+// file's d less one. 0 when there is no band to state: no rows, an uncut rollup (files_capped="0" already says every file is a
+// row; lookupstop.h states that whole), or a cut inside the first hop.
+[[nodiscard]] inline std::uint32_t impactCoveredDepth( const ImpactFileRollup& r ) noexcept
+{
+    if( r.rows.empty() || r.shown == 0 || !r.capped || r.shown >= r.rows.size() )
+    {
+        return 0;
+    }
+    const std::uint32_t firstUnlisted = r.rows[ r.shown ].minDepth;
+    return firstUnlisted == 0 ? 0 : firstUnlisted - 1;
+}
 
 // L7 type-use impact (typeuse.h): what the type tier adds to the rollup. Default (null `typeOnly`) ⇒ no tier, the
 // rollup is byte-identical to before. Spans borrow the caller's TypeUseTier.

@@ -56,6 +56,11 @@ export RIPWIRE_NO_CORE_LEGEND=1
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
+# EXPLORATORY-STOP (src/lookupstop.h impactClause): the coverage page is the default posture's ONLY — stop= and covered_d= (and their
+# present-only readings) ride a compact --impact answer and never --legend=full, so the compact-vs-full arms here would read the page as
+# a moved payload. This gate measures the dialect, so the page is off; test/exploratorystopcheck.sh (E0) proves ON minus those two
+# attributes is OFF byte for byte, and legendcoveragecheck runs with it ON (both readings defined).
+export RIPWIRE_EXPLORATORY_STOP=0
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 # body-fold (train 31): a compact-route --for answer now ends with <fold kind="bodies"> and its present-only clause (forbodyfoldcheck

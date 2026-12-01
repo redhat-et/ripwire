@@ -577,10 +577,13 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
     // S4 STOP-PAGE (lookupstop.h): a routed where-defined or find-literal answer is served alone, so an exact one is a stop page — on the
     // verb's own root, before <route> (whose next= stays: the unrouted page, if the route read the question wrong) and the compact
     // dialect, which then defines what is left. Routed who-calls is report-only (STAGE0 §1.4): it keeps its page.
-    if( ra.rd.kind == rw::forroute::RouteKind::WhereDefined || ra.rd.kind == rw::forroute::RouteKind::FindLiteral )
+    // EXPLORATORY-STOP: a routed transitive question (--impact) is served alone too, so its proven coverage rides the same way.
+    if( ra.rd.kind == rw::forroute::RouteKind::WhereDefined || ra.rd.kind == rw::forroute::RouteKind::FindLiteral
+        || ra.rd.kind == rw::forroute::RouteKind::Transitive )
     {
-        (void)rw::lookupstop::applyStopPage( doc, d.cfg.lookupStopSpec );
+        (void)rw::lookupstop::applyStopPage( doc, { d.cfg.lookupStopSpec, d.cfg.exploratoryStopSpec } );
     }
+    rw::lookupstop::carryExploratorySwitch( doc, d.cfg.exploratoryStopSpec );   // I6: a spelled --exploratory-stop= rides a routed impact's next=
     const rw::CompactRootInfo root = rw::findCompactRoot( doc );
     doc.insert( root.openEnd, routeElementXml( d.cfg, ra.rd.kind, ra.spelling, ra.w, page1 ) + ( ra.w ? foldElementXml( *ra.w ) : std::string() ) );
     // KB1 (forkeybody.h): the routed symbol's definition body (and a second named symbol's) after the verb's rows, before a carried page.
