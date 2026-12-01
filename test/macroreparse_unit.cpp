@@ -218,10 +218,10 @@ int main()
     report( !rw::macroreparse::isMacroShapedName( "tag_of" ) && !rw::macroreparse::isMacroShapedName( "TagOf" ) && !rw::macroreparse::isMacroShapedName( "__" )
                 && !rw::macroreparse::isMacroShapedName( "" ) && !rw::macroreparse::isMacroShapedName( "A_b" ),
             "name shape: tag_of, TagOf, __, empty, A_b are not", "" );
-    report( rw::macroreparse::isMacroReparseLang( rw::Lang::Cpp ) && rw::macroreparse::isMacroReparseLang( rw::Lang::C ) && rw::macroreparse::isMacroReparseLang( rw::Lang::ObjC ),
+    report( rw::langFacts( rw::Lang::Cpp ).macroReparse && rw::langFacts( rw::Lang::C ).macroReparse && rw::langFacts( rw::Lang::ObjC ).macroReparse,
             "languages: C++ (incl. CUDA/Metal), C, ObjC are in", "" );
-    report( !rw::macroreparse::isMacroReparseLang( rw::Lang::Python ) && !rw::macroreparse::isMacroReparseLang( rw::Lang::Rust )
-                && !rw::macroreparse::isMacroReparseLang( rw::Lang::Markdown ) && !rw::macroreparse::isMacroReparseLang( rw::Lang::Unknown ),
+    report( !rw::langFacts( rw::Lang::Python ).macroReparse && !rw::langFacts( rw::Lang::Rust ).macroReparse
+                && !rw::langFacts( rw::Lang::Markdown ).macroReparse && !rw::langFacts( rw::Lang::Unknown ).macroReparse,
             "languages: Python, Rust, Markdown, Unknown are out", "" );
 
     std::fputs( failures == 0 ? "macroreparse_unit: ALL PASS\n" : "macroreparse_unit: FAILURES\n", stdout );

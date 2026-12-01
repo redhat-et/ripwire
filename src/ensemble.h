@@ -411,7 +411,7 @@ inline std::string structuralBarEvidence( const Symbol& s )
     // appear; test/essentialcxcheck.sh arm 10 pins both halves (row set unchanged + this being the only
     // read of Symbol::ev outside the emitters). Promotion to a firing signal is a separate change with a frozen
     // PREREG under bench/ (§8.3), not an edit to this line.
-    if( const std::uint32_t evValue = std::uint32_t( s.ev ); !why.empty() && evCountedLang( s.lang ) && evValue > 1u )
+    if( const std::uint32_t evValue = std::uint32_t( s.ev ); !why.empty() && langFacts( s.lang ).evCounted && evValue > 1u )
     {
         appendMeasurement( why, "ev", evValue );
     }

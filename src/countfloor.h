@@ -83,23 +83,6 @@ inline UseForm useFormOf( const Symbol& s ) noexcept
     return enumTableAt( kUseFormOfKind, s.kind, UseForm::NotCalls );   // past the enum: the conservative reading (a floor)
 }
 
-// The languages whose read/write/type uses reach the use-site table in an ingest that captured value uses
-// (ingest_sidecap.h arms that pass for C++, ObjC and Python only). Outside them `--uses` lists calls and value references
-// but never a read, so the honest follow-up for a NotCalls symbol is the literal scan.
-inline constexpr std::array<bool, kLangCount> kValueUsesArmed = []
-{
-    std::array<bool, kLangCount> armed {};   // value-initialised: every language unarmed unless listed below
-    armed[ static_cast<std::size_t>( Lang::Cpp ) ]    = true;
-    armed[ static_cast<std::size_t>( Lang::ObjC ) ]   = true;
-    armed[ static_cast<std::size_t>( Lang::Python ) ] = true;
-    return armed;
-}();
-
-inline bool valueUsesArmedFor( Lang lang ) noexcept
-{
-    return enumTableAt( kValueUsesArmed, lang, false );
-}
-
 // The follow-up that finds what a floored count could not: the uses verb lists every call, value and (where armed)
 // read site spelled like the name, bound or not; a NotCalls symbol in a language whose reads are never captured gets
 // the literal scan instead, which is the only verb that can see `struct cell c;`.
@@ -109,12 +92,12 @@ inline bool valueUsesArmedFor( Lang lang ) noexcept
 inline std::string countFloorNext( const IngestResult& ing, const Symbol& s )
 {
     const std::string_view path    = s.fileId < ing.files.size() ? std::string_view( ing.files[ s.fileId ] ) : std::string_view();
-    const bool             literal = useFormOf( s ) == UseForm::NotCalls && ( !valueUsesArmedFor( s.lang ) || path.ends_with( ".h" ) );
+    const bool             literal = useFormOf( s ) == UseForm::NotCalls && ( !langFacts( s.lang ).valueUsesArmed || path.ends_with( ".h" ) );
     return nextFlag( literal ? "--grep=" : "--uses=", s.name );
 }
 
 // USES-UNARMED-DISCLOSE (B31). The uses verb's count= lists call, value, import and extends sites always, and read, write
-// and type-mention sites only where the index captures them (kValueUsesArmed above). A definition READ or NAMED more than
+// and type-mention sites only where the index captures them (LangFacts::valueUsesArmed). A definition READ or NAMED more than
 // called (UseForm::NotCalls) in an unarmed language — a Go or Rust struct, a C global table — therefore answered a bare
 // count="0" beside hundreds of real uses (fzf Options, terraform FmtCommand, mdbook CmdRenderer, tmux cmd_table, htop
 // Process_class). A C-family HEADER definition is unarmed the same way when the corpus holds C files: the grammar reads
@@ -130,7 +113,7 @@ inline bool usesRolesUnindexed( const IngestResult& ing, std::span<const NodeId>
             continue;
         }
         const Symbol& ds = ing.symbols[ def ];
-        if( !valueUsesArmedFor( ds.lang ) )
+        if( !langFacts( ds.lang ).valueUsesArmed )
         {
             return true;
         }
@@ -143,7 +126,7 @@ inline bool usesRolesUnindexed( const IngestResult& ing, std::span<const NodeId>
                 corpusHasC = std::any_of( ing.files.begin(), ing.files.end(), []( const std::string& path )
                 {
                     const Lang lang = langOfPath( path );
-                    return langFacts( lang ).transitiveIncludes && !valueUsesArmedFor( lang );
+                    return langFacts( lang ).transitiveIncludes && !langFacts( lang ).valueUsesArmed;
                 } );
             }
             if( *corpusHasC )

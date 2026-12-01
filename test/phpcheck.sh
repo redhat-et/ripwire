@@ -248,10 +248,10 @@ echo "$MET" | grep -q 'n="describe"[^>]*cx="7"' && ok 'describe(): cx=7 (if+fore
     || no "describe(): expected cx=7: $( echo "$MET" | grep -o 'n="describe"[^>]*cx="[0-9]*"' )"
 echo "$MET" | grep -q 'n="describe"[^>]*nest="2"' && ok 'describe(): nest=2 (foreach > match)' \
     || no "describe(): expected nest=2: $( echo "$MET" | grep -o 'n="describe"[^>]*nest="[0-9]*"' )"
-# ev= is a DISCLOSED non-goal for PHP (model.h::evCountedLang) — assert the absence so a future round
+# ev= is a DISCLOSED non-goal for PHP (LangFacts::evCounted) — assert the absence so a future round
 # that adds ev has to come here and say so, and so today's silence can never be read as "ev == 0".
-echo "$MET" | grep -q 'n="describe"[^>]*ev="' && no 'describe(): ev= emitted, but PHP is outside evCountedLang — one of the two is now wrong' \
-    || ok 'describe(): no ev= attribute (PHP is deliberately outside evCountedLang; "not measured", not zero)'
+echo "$MET" | grep -q 'n="describe"[^>]*ev="' && no 'describe(): ev= emitted, but PHP is outside LangFacts::evCounted — one of the two is now wrong' \
+    || ok 'describe(): no ev= attribute (PHP is deliberately outside LangFacts::evCounted; "not measured", not zero)'
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo

@@ -1683,7 +1683,7 @@ inline bool safeDeleteUsesFloor( const rw::IngestResult& ing, std::span<const rw
     for( const rw::NodeId def : defs )
     {
         const rw::Symbol& ds = ing.symbols[def];
-        if( rw::useFormOf( ds ) == rw::UseForm::NotCalls && !( valueUsesCaptured && rw::valueUsesArmedFor( ds.lang ) ) )
+        if( rw::useFormOf( ds ) == rw::UseForm::NotCalls && !( valueUsesCaptured && rw::langFacts( ds.lang ).valueUsesArmed ) )
         {
             return true;
         }

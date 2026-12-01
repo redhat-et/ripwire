@@ -185,15 +185,16 @@ check "(F1d) ... --quality-delta=REF with absent blobs still refuses, naming the
 : > "$F1LOG"; ( cd "$FULL" && PATH="$SHIML:$PATH" "$BIN" "$FULL" --no-cache --pr-context=HEAD~3 >"$TMP/out" 2>"$TMP/err" )
 check "(F1e) control: the full clone does run git diff --numstat ($(blobreaders) blob-reading gits)" '[ "$(blobreaders)" -gt 0 ]'
 # the stalled case: a git that sits in --numstat for 90 s, budget 3 s (a loaded machine needs the headroom: an ingest alone can take 20 s, and the fallback is two more gits). Today: two serial numstats, wall 39 s, rc 0, no cut said.
+# The budget these two arms set is the READ one (gitmine.h THE READ BUDGET): the diff reads stopped sharing the walk's clock, so the walk variable no longer moves them. test/gitreaddeadlinecheck.sh owns that split; here they only have to be CUT.
 : > "$F1LOG"; t0=$(date +%s)
-( cd "$FULL" && PATH="$SHIML:$PATH" NUMSTAT_SLEEP=90 RIPWIRE_GIT_WALK_SECONDS=3 perl -e 'alarm 100; exec @ARGV' "$BIN" "$FULL" --no-cache --pr-context=HEAD~3 >"$TMP/out" 2>"$TMP/err" ); rc=$?
+( cd "$FULL" && PATH="$SHIML:$PATH" NUMSTAT_SLEEP=90 RIPWIRE_GIT_READ_SECONDS=3 perl -e 'alarm 100; exec @ARGV' "$BIN" "$FULL" --no-cache --pr-context=HEAD~3 >"$TMP/out" 2>"$TMP/err" ); rc=$?
 secs=$(( $(date +%s) - t0 ))
 check "(F1f) a git stalled in --numstat ends at the budget, not after it (rc=$rc ${secs}s), is said, and the files are listed" '[ "$rc" = 0 ] && [ "$secs" -lt 60 ] && grep -q "did not finish within the 3 s git budget" "$TMP/err" && grep -q "<pr-context [^>]*files=\"[1-9]" "$TMP/out"'
 
 # (F1g) CodeRabbit on #498, prcontext.h:235: the fallback list is read under the budget too. A git stalled in --numstat AND in --name-only (the
 # promisor-pack scan of a big clone stalls both) ended after the fallback had run its whole stall. Now: one budget each, a refusal that says why.
 : > "$F1LOG"; t0=$(date +%s)
-( cd "$FULL" && PATH="$SHIML:$PATH" NUMSTAT_SLEEP=90 NAMEONLY_SLEEP=90 RIPWIRE_GIT_WALK_SECONDS=3 perl -e 'alarm 100; exec @ARGV' "$BIN" "$FULL" --no-cache --pr-context=HEAD~3 >"$TMP/out" 2>"$TMP/err" ); rc=$?
+( cd "$FULL" && PATH="$SHIML:$PATH" NUMSTAT_SLEEP=90 NAMEONLY_SLEEP=90 RIPWIRE_GIT_READ_SECONDS=3 perl -e 'alarm 100; exec @ARGV' "$BIN" "$FULL" --no-cache --pr-context=HEAD~3 >"$TMP/out" 2>"$TMP/err" ); rc=$?
 secs=$(( $(date +%s) - t0 ))
 check "(F1g) a git stalled in --numstat and in --name-only ends within both budgets (rc=$rc ${secs}s), says so, and serves no list" ' [ "$secs" -lt 60 ] && grep -q "git diff --name-only did not finish within the 3 s git budget" "$TMP/err" && ! grep -q "files=\"[1-9]" "$TMP/out"'
 # (F1h) CodeRabbit on #498, prcontext.h:286: a numstat that printed a row and then failed is a prefix, not a list; the tree-level list stands in

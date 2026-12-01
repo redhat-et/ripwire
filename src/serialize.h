@@ -2640,7 +2640,7 @@ inline const char* churnRankLegendFor( const char* label ) noexcept
 // attribute name on the use-site verb carries call|read|write|import|extends, and that verb discloses its
 // own vocabulary in-legend. Absence is meaningful for five of these (locals= joined the group at Phase 1,
 // local-variable-indexing, docs/LOCALS_INDEXING.md: absent for every non-C/C++ def, model.h
-// localsCountedLang) and is stated rather than left to be inferred from a missing attribute.
+// LangFacts::localsCounted) and is stated rather than left to be inferred from a missing attribute.
 // G4: no "--" anywhere inside an XML comment ⇒ flag names written bare.
 // Kept TERSE for kMaxTokensFitLegend's reason — it rides on every --metrics map and is charged. A 715 B
 // first draft made estchargecheck #9 red: that arm allows the two dialects' est_tokens to differ by the
@@ -4228,10 +4228,10 @@ inline void appendFnShapeAttrs( BoundedAttrRun& run, const Symbol& s, const std:
     }
     run.append( "{}", tangleMetricAttrs( s, tangleBlocks, /*json=*/false ) );   // QD-TANGLE: steer= / tangle=, each absent at 0
     // Phase 1 (local-variable-indexing, docs/LOCALS_INDEXING.md): locals= is ABSENT — never a bare "0" — for every def outside
-    // model.h's localsCountedLang (MVP: C/C++ only), so a reader never mistakes "not counted for this language" for "counted,
+    // LangFacts::localsCounted (MVP: C/C++ only), so a reader never mistakes "not counted for this language" for "counted,
     // and there are none". locals_floor="1" always rides alongside a present locals=: `int a,b;` counts as ONE
     // declaration-statement, not two names (see cc_isCountableLocalDecl's own comment).
-    if( localsCountedLang( s.lang ) )
+    if( langFacts( s.lang ).localsCounted )
     {
         run.append( " locals=\"{}\" locals_floor=\"1\"", unsigned( s.locals ) );
     }
@@ -4297,13 +4297,13 @@ inline std::string rowMetricsAttrs( const Symbol& s, NodeId id, const MapRowSour
 
 // Essential complexity (model.h Symbol::ev), --metrics only. Emitted iff ev >= 2: ev >= 1 for any walked fn/method body, so on
 // a row carrying cx= ABSENT means exactly ev == 1 — lossless, and never a bare ev="1" (G4 + the honesty contract point the
-// same way). Routed through evCountedLang so an uncovered language (Bash) reads as "not counted", never "counted, 1".
+// same way). Routed through LangFacts::evCounted so an uncovered language (Bash) reads as "not counted", never "counted, 1".
 // ev_floor="1" always rides along: noreturn calls, macro-hidden returns and unresolvable gotos are invisible to the syntactic
 // walk and can only RAISE the true value. ev_why= is the reason breakdown that keeps §10.1-Option-A honest (a guard-heavy row
 // is visibly not a knot). Composed on std::string: ev_why= is variable-length text (fixedbufsweep's rule).
 inline std::string rowEssentialComplexityAttrs( const Symbol& s, bool metrics )
 {
-    if( !metrics || !( s.kind == SymKind::Function || s.kind == SymKind::Method ) || !evCountedLang( s.lang ) || s.ev < 2u )
+    if( !metrics || !( s.kind == SymKind::Function || s.kind == SymKind::Method ) || !langFacts( s.lang ).evCounted || s.ev < 2u )
     {
         return {};
     }
@@ -11779,9 +11779,9 @@ inline void writeJsonQMetrics( JsonWriter& w, const JsonQMetrics& q )
         }
         // Phase 1 (local-variable-indexing, docs/LOCALS_INDEXING.md): the JSON sibling of the XML
         // locals=/locals_floor= pair — omitted key (never a fabricated 0) outside model.h's
-        // localsCountedLang (MVP: C/C++ only). "locals_floor" mirrors the XML boolean-flag convention
+        // LangFacts::localsCounted (MVP: C/C++ only). "locals_floor" mirrors the XML boolean-flag convention
         // as JSON `true`, matching how `tested` is spelled two lines below.
-        if( localsCountedLang( s.lang ) )
+        if( langFacts( s.lang ).localsCounted )
         {
             rw::formatTo( num, sizeof( num ), ",\"locals\":{},\"locals_floor\":true", s.locals );
             w.write( num );
@@ -11803,10 +11803,10 @@ inline void writeJsonQMetrics( JsonWriter& w, const JsonQMetrics& q )
         }
         w.write( tangleMetricAttrs( s, *q.tangleBlocks, /*json=*/true ) );   // QD-TANGLE: the JSON siblings of the XML steer= / tangle= (same omission rule)
         // The JSON sibling of the XML ev=/ev_floor=/ev_why= triple — same omission rule (absent means
-        // exactly 1 on a cx row; evCountedLang keeps an uncovered language absent, never a fabricated
+        // exactly 1 on a cx row; LangFacts::evCounted keeps an uncovered language absent, never a fabricated
         // number), floor spelled as JSON true like deep_floor/locals_floor. Composed on std::string via
         // the shared evWhyString formatter — no fixed buffer and no new format call for fixedbufsweep to classify.
-        if( evCountedLang( s.lang ) && s.ev >= 2u )
+        if( langFacts( s.lang ).evCounted && s.ev >= 2u )
         {
             w.write( ",\"ev\":" );
             w.write( std::to_string( s.ev ) );
