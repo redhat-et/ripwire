@@ -1,0 +1,24 @@
+// flagswitch.h — the switch of a default-ON feature that has both a closed `--NAME=on|off` flag and a `RIPWIRE_NAME=0` kill switch
+// (ORIENT-SKELETON's forskeletonswitch.h; QSUBJECT's three-posture on|report|off switch reads its own, questionsubjectswitch.h).
+// The rule lives here once: the flag as typed decides,
+// whatever the environment says (the flag is the more specific ask, so FLAG OVER ENV, both ways; a score harness strips RIPWIRE_* and
+// keeps argv); an untyped flag leaves it to the variable, where exactly "0" is off and anything else, or no variable, is on.
+#pragma once
+
+#include <cstdlib>   // std::getenv
+#include <string_view>
+
+namespace rw
+{
+
+[[nodiscard]] inline bool flagOverEnvOn( std::string_view spec, std::string_view on, const char* envName ) noexcept
+{
+    if( !spec.empty() )
+    {
+        return spec == on;
+    }
+    const char* const env = std::getenv( envName );
+    return env == nullptr || std::string_view( env ) != "0";
+}
+
+}   // namespace rw

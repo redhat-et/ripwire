@@ -1360,23 +1360,6 @@ private:
         return entry->second;
     }
 
-    /// #335: the first `n` '/'-separated components of a root-relative path (n >= 1; the whole path when it has
-    /// fewer). A package directory is a prefix of its test files' root-relative path.
-    static std::string_view leadingComponents( std::string_view p, std::size_t n ) noexcept
-    {
-        std::size_t end = 0;   // one past the last '/' consumed
-        for( std::size_t i = 0; i < n; ++i )
-        {
-            end = p.find( '/', end );
-            if( end == std::string_view::npos )
-            {
-                return p;
-            }
-            ++end;
-        }
-        return p.substr( 0, end - 1 );
-    }
-
     /// #335: the TS/JS run= for one test file, given its verb (resolveJsVerb) and how many directories the
     /// manifest walk climbed to find the deciding manifest (`climbs`, npos = none decided). vitest and jest find a
     /// package's config, path aliases and node_modules from the package directory, so a package BELOW root= is
@@ -1401,7 +1384,7 @@ private:
         }
         if( rootRelative() && climbs < dirs )
         {
-            const std::string_view pkgDir = leadingComponents( p, dirs - climbs );
+            const std::string_view pkgDir = namesplit::leadingComponents( p, dirs - climbs );   // #335: a package directory is a prefix of its test files' path
             rel                           = p.substr( pkgDir.size() + 1 );
             // a directory named "-x" would read as a cd option; "./" makes it a path
             const std::string dir = pkgDir.front() == '-' ? "./" + std::string( pkgDir ) : std::string( pkgDir );

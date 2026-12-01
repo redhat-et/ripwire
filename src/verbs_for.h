@@ -45,6 +45,7 @@
 #include "answergrade.h"     // ANSWER-GRADE: the report-only set= grade on the callers hop and the definitions blocks, class= on the root
 #include "forreexport.h"    // ALIAS-IMPORT: the re-export hop rows of a definition the task names
 #include "questionsubject.h" // QSUBJECT (card S1): the report-only subject= on the root of page 1
+#include "forskeleton.h"     // ORIENT-SKELETON: a whole-repo orient question's page 1 is the directory skeleton
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
@@ -5980,8 +5981,9 @@ inline std::string forGradeNextFlag( const rw::Config& cfg )
 // must not stop it there — it picks the route instead (S2: on reads the subject, report and off read rule E).
 inline std::string forSubjectNextFlag( const rw::Config& cfg )
 {
-    return cfg.qsubjectSpec.empty() ? std::string() : " " + rw::nextFlag( "--qsubject=", cfg.qsubjectSpec );
+    return rw::spelledNextFlag( "--qsubject=", cfg.qsubjectSpec );
 }
+
 
 // The same --for call without its budget: what a shed unit's next= re-asks (the posture flags it was answered under, the ranking's).
 inline std::string forUnbudgetedCall( const rw::Config& cfg )
@@ -6109,7 +6111,8 @@ inline int runForLensFitted( const MainDispatch& d )
     const MainDispatch pd{ posture, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
     ForBudgetFit       sink;
-    const std::string  unbudgeted = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg );   // a spelled --answer-grade= continues too
+    // ORIENT-SKELETON: a spelled --skeleton rides the shed next= the way --qsubject does (RIPWIRE_SKELETON adds nothing)
+    const std::string  unbudgeted = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );   // a spelled --answer-grade= continues too
     rw::ForBudgetAsk   ask{ .targetTokens  = std::size_t( cfg.tokenBudget ),
                             .ceilingTokens = cfg.detail > 0 && cfg.maxTokens > 0 ? std::size_t( cfg.maxTokens ) : 0u,
                             .continuation  = unbudgeted };
@@ -6188,7 +6191,9 @@ inline void forBodyPointers( const MainDispatch& d, std::string& page )
 // next= re-asks a whole answer and keeps none. The tiny shape's <more next=> re-asks page 1 the same way (CodeRabbit on #742).
 inline std::string forPageCall( const rw::Config& cfg )
 {
-    std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg );
+    // ORIENT-SKELETON: a spelled --skeleton rides every page's next= the way --qsubject does, so a continuation of an answer asked
+    // without the skeleton is not answered with it (RIPWIRE_SKELETON rides in the environment and adds nothing)
+    std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );
     if( !cfg.legendDefaulted && !cfg.legend.empty() )
     {
         call += " " + rw::nextFlag( "--legend=", cfg.legend );
@@ -6451,11 +6456,65 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
     return r.rc;
 }
 
+// ORIENT-SKELETON (forskeleton.h): whether this call may take the skeleton at all — the switch on (--skeleton= over RIPWIRE_SKELETON),
+// page 1 of the XML answer on one root, and nothing asked for another shape or ranking. A --token-budget, --max-tokens or a spelled
+// --page-bytes is no reason to refuse it: the skeleton is served when it fits under that ceiling (a budget the answer fits moves no
+// byte), and the ranked answer, shed or paged as asked, when it does not.
+inline bool forSkeletonEligible( const MainDispatch& d )
+{
+    const rw::Config& cfg = d.cfg;
+    return rw::skeleton::skeletonOn( cfg.skeletonSpec ) && cfg.forPage == 1 && !d.multiRoot && !cfg.json && !cfg.columnar && !cfg.candidates
+        && cfg.detail == 0 && !cfg.signaturesOnly && !cfg.autoBodies && cfg.sections.empty() && !cfg.compress && !cfg.withGraph
+        && !cfg.packBudgetExplicit && cfg.pageLimit == 0 && cfg.pageOffset == 0 && forHeldNextFlags( cfg ).empty();
+}
+
+// The skeleton fits the ceiling the call spelled: --page-bytes=N (0 = the whole answer) in bytes, --token-budget / --max-tokens in
+// the tokens its est_tokens= states. No ceiling spelled: it fits.
+inline bool forSkeletonFits( const rw::Config& cfg, std::size_t pageBytes, std::size_t pageTokens ) noexcept
+{
+    const bool bytesFit  = cfg.pageBytesSpec.empty() || cfg.forPageBytes == 0 || pageBytes <= cfg.forPageBytes;
+    const bool budgetFit = cfg.tokenBudget == 0 || pageTokens <= cfg.tokenBudget;
+    return bytesFit && budgetFit && ( cfg.maxTokens <= 0 || pageTokens <= std::size_t( cfg.maxTokens ) );
+}
+
+// The skeleton page, written, or nullopt (not eligible, not a whole-repo orient question, or over the spelled ceiling: the ranked
+// answer then serves the call as before, byte for byte). Its next= is this call with --skeleton=off: the ranked rows it replaces.
+inline std::optional<int> runForSkeleton( const MainDispatch& d )
+{
+    const rw::Config& cfg = d.cfg;
+    if( !forSkeletonEligible( d ) || !rw::skeleton::asksWholeRepoOrient( d.ing, cfg.forTask ) )
+    {
+        return std::nullopt;
+    }
+    rw::Config off   = cfg;   // the same call, the skeleton off: forPageCall spells it where a page's next= spells a --skeleton
+    off.skeletonSpec = rw::skeleton::kOff;
+    std::string next = forPageCall( off );
+    next += rw::spelledNextFlag( "--page-bytes=", cfg.pageBytesSpec );
+    next += cfg.tokenBudget > 0 ? " --token-budget=" + std::to_string( cfg.tokenBudget ) : std::string();
+    next += cfg.maxTokens > 0 ? " --max-tokens=" + std::to_string( cfg.maxTokens ) : std::string();
+    const std::string_view root = cfg.roots.size() == 1 && d.ing.realPaths.empty() ? std::string_view( cfg.roots[0] ) : std::string_view();
+    std::string page = rw::skeleton::skeletonPage( d.ing, d.g, { .task = cfg.forTask, .root = root, .next = next } );
+    rw::forpages::detail::pricePage( page );   // est_tokens= prices the page as delivered, as on every --for page
+    const std::string_view tokens     = rw::attrOf( std::string_view( page ).substr( 0, page.find( '>' ) ), "est_tokens" );
+    std::size_t            pageTokens = 0;
+    (void)std::from_chars( tokens.data(), tokens.data() + tokens.size(), pageTokens );
+    if( !forSkeletonFits( cfg, page.size(), pageTokens ) )
+    {
+        return std::nullopt;
+    }
+    std::fwrite( page.data(), 1, page.size(), stdout );
+    return 0;
+}
+
 std::optional<int> runForLens( const MainDispatch& d )
 {
     if( d.cfg.forTask.empty() )
     {
         return std::nullopt;
+    }
+    if( std::optional<int> rc = runForSkeleton( d ) )   // ORIENT-SKELETON: a whole-repo orient question's page 1
+    {
+        return rc;
     }
     if( forBudgetFitsAfterPosture( d ) )
     {
