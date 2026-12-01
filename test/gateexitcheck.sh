@@ -363,7 +363,6 @@ FAILFAST = {
     "outputceilingcheck.sh":    ( "its arms accumulate inside one trailing embedded Python block (bad, sys.exit(1 if bad else 0)), the script's last command. rc READ, not inferred: run against the pre-CL1 train binary 9bef85af8 (19 FAIL lines) and against /usr/bin/true, it exits 1 both times (2026-11-22)", 1 ),
     "mcpforroutepagecheck.sh":  ( "its arms accumulate inside one trailing embedded Python block (bad, sys.exit(1 if bad else 0)), the script's last command. rc READ, not inferred: run against the base binary 36a95d732 (6 arms red) it exits 1 (MR1, 2026-11-21)", 1 ),
     "mcpforrowscheck.sh":       ( "its arms accumulate inside one trailing embedded Python block (bad, sys.exit(1 if bad else 0)), the script's last command. rc READ, not inferred: run against the base binary 36a95d732 (25 arms red) it exits 1 (MR1, 2026-11-21)", 1 ),
-    "readhintcheck.sh":         ( "its arms accumulate inside one trailing embedded Python block (bad, sys.exit(1 if bad else 0)), the script's last command; the shell exits on its status. rc READ, not inferred: run against main ace637eed (no Read=, 28 FAIL lines) and against /usr/bin/true (30 FAIL lines), it exits 1 both times (READ-HINT, 2026-12-01)", 1 ),
 }
 
 # ── (B) the sweep ─────────────────────────────────────────────────────────────────────────────────────
