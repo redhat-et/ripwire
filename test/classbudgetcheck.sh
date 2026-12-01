@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 # classbudgetcheck.sh — CLASS-BUDGET (src/forpagebudgetswitch.h the caps + switch, src/lookupgate.h the class, src/forpages.h classPlan
-# the degrade order): page 1 of a paged default `--for` answer is capped by its QUESTION'S CLASS — a terminal lookup about a subject the
-# question names 7,000 B, everything else 10,000 B — every byte it serves included (root, rows, legend, the question-sites block).
+# the degrade order): page 1 of a paged default `--for` answer to a LOOKUP (a terminal lookup about a subject the question names) is
+# capped at 7,000 B — every byte it serves included (root, rows, legend, the question-sites block). Every other question is EXPLORATORY
+# and not class-capped (kExploratoryCapBytes 0: parked after dev-130 lost items at 10,000 and 11,000 B): it is served as under the switch.
 # A page over its cap degrades in order: (1) the core legend to the full-legend pointer, (2) bodies to pointer rows, (3) rows from the
 # end onto page 2. Default ON; RIPWIRE_CLASS_BUDGET=0 is off (COMMON_RULES GATE-CONTRACT item 1: set in this script's own env, and each
 # arm's log prints the effective switch). Design of record: tmp/orch-1130/class-page/REPORT.txt §4 brief A.
 # ARMS (each counts what it saw and FAILS on zero)
 #   (P)  PREMISE: ON differs from OFF on at least one of this repo's questions (a dead switch fails); the count is printed
-#   (S)  SERVED BYTES: every ON page 1 that pages is no larger than its root's budget_bytes=, and that is no larger than its class's
-#        cap; the question-sites block is counted
+#   (S)  SERVED BYTES: every ON lookup page 1 that pages is no larger than its root's budget_bytes=, and that is no larger than 7000;
+#        the question-sites block is counted
 #   (K)  KEY: plain where-defined / who-calls / find-literal questions — written in C++, Python, Go, Rust and TypeScript name forms —
 #        state budget_bytes="7000"; the import form of a where-defined question (Python from-import, ES named import, Rust use), a
-#        question that names nothing, and how / path / change questions state budget_bytes="10000" (both sides counted, FAIL on zero)
+#        question that names nothing, and how / path / change questions are served byte for byte as under RIPWIRE_CLASS_BUDGET=0 though
+#        their page 1 is over 7000 (both sides counted, FAIL on zero)
 #   (N)  MOVED, NEVER LOST: on every question either posture pages (or the class budget changes), ON page 1 holds no row the OFF
 #        page 1 (or OFF whole answer) does not, and every OFF page-1 row is on ON page 1 or ON page 2 (its root next=), no row twice
 #   (D)  DEGRADE ORDER: an ON page 1 that holds fewer rows than OFF carries the pointer legend, and the pointer bodies when OFF's page 1
-#        had a body (steps 1 and 2 before step 3); at least one question is brought under its cap by steps 1-2 alone and keeps every
+#        had a body (steps 1 and 2 before step 3); at least one lookup is brought under its cap by steps 1-2 alone and keeps every
 #        OFF page-1 row
 #   (L)  WHO-CALLS LEADS (step 3a, foranswerfirst.h leadSmallSubjectCallers): a who-calls lookup page that must cut rows and whose OFF
 #        page 1 holds a small subject callers block (<graph_verb endpoints="subject" verb="--callers=…">, defs="1", count 1-8) keeps that
@@ -46,7 +48,7 @@ def say(ok, msg):
     global fails
     print(("  PASS  " if ok else "  FAIL  ") + msg)
     fails += 0 if ok else 1
-LOOKUP, EXPLORATORY = "7000", "10000"
+LOOKUP, EXPLORATORY = "7000", None   # None: no class cap (served as under the switch)
 # (question, expected cap, what it keys) — the class is read from the words only, so the name forms of every language are asked here
 QS = [
     ("who calls budgetedPlan", LOOKUP, "C++ who-calls, plain name"),
@@ -65,8 +67,9 @@ QS = [
     ("how does the answer-first page cut decide where page 1 ends and what the legend says about it", EXPLORATORY, "how"),
     ("how does a --for call reach pageAnswer from main", EXPLORATORY, "path"),
     ("add a per-class cap to the page budget so lookups get a shorter page", EXPLORATORY, "change"),
-    # (D) steps 1-2 alone: this whole answer (about 10.8 KB at the time of writing) is brought under 10,000 by the legend pointer
-    ("how does the deck build each story card and list card", EXPLORATORY, "how, small root (steps 1-2 alone)", "present"),
+    # (D) steps 1-2 alone: this whole lookup answer (about 8.3 KB at the time of writing) is brought under 7,000 by the legend pointer
+    # and the pointer bodies, every row kept
+    ("who calls `validate`", LOOKUP, "who-calls, small root (steps 1-2 alone)", "scripts"),
 ]
 def run(binp, argv, env_extra=None, tag=""):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
@@ -121,6 +124,18 @@ for i, (q, want, what, *where) in enumerate(QS):
     if on[i] != off[i]: seen["P"] += 1
     ro, rf = root(on[i]), root(off[i])
     if paged(on[i]):
+        # page 2 by the root's next= (the same class re-derived from the same words), for (N) on every class
+        nx = attr(ro, "next")
+        p2 = run(BIN, shlex.split(unesc(nx)), tag="on-page2") if nx else None
+        on2[i] = text(p2) if p2 else ""
+    if want == EXPLORATORY:
+        # (K) the exploratory key: no class cap, so ON is OFF byte for byte; counted only where OFF's page 1 is over the lookup cap
+        if len(poff.stdout) > int(LOOKUP):
+            say(pon.stdout == poff.stdout, f"(K) q{i} [{what}]: exploratory, served as under RIPWIRE_CLASS_BUDGET=0 ({len(pon.stdout)} B, over the lookup cap)")
+            seen["K10"] += 1
+        else:
+            print(f"  ....  q{i} [{what}]: exploratory, OFF page 1 {len(poff.stdout)} B is within the lookup cap: no key to read")
+    elif paged(on[i]):
         # (S)
         size, bb = len(pon.stdout), attr(ro, "budget_bytes")
         # an answer that states no budget_bytes= gains none (SIZE-PAGE): its page is held to the cap all the same
@@ -129,12 +144,8 @@ for i, (q, want, what, *where) in enumerate(QS):
         seen["S"] += 1
         # (K): the class is read off the cap the root states
         if bb is not None:
-            say(bb == want, f"(K) q{i} [{what}]: budget_bytes=\"{bb}\", the {('lookup' if want == LOOKUP else 'exploratory')} cap {want}")
-            seen["K7" if want == LOOKUP else "K10"] += 1
-        # page 2 by the root's next= (the same class re-derived from the same words)
-        nx = attr(ro, "next")
-        p2 = run(BIN, shlex.split(unesc(nx)), tag="on-page2") if nx else None
-        on2[i] = text(p2) if p2 else ""
+            say(bb == want, f"(K) q{i} [{what}]: budget_bytes=\"{bb}\", the lookup cap {want}")
+            seen["K7"] += 1
     elif on[i] != off[i]:
         say(len(pon.stdout) <= int(want), f"(S) q{i} [{what}]: the whole ON answer the class steps changed is {len(pon.stdout)} B <= its class cap {want}")
         seen["S"] += 1
@@ -189,10 +200,10 @@ say(attr(root(text(arm)), "budget_bytes") == "9000" and POINTER not in text(arm)
 def ver(env): return subprocess.run([BIN, "--version"], capture_output=True, text=True, env={**{k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}, **env}).stdout
 say("classbudget=on" in ver({}) and "classbudget=off" in ver({"RIPWIRE_CLASS_BUDGET": "0"}) and "classbudget=off" in ver({"RIPWIRE_PAGE_BUDGET": "9000"}),
     "(O) --version: classbudget=on by default, off under RIPWIRE_CLASS_BUDGET=0 and under a RIPWIRE_PAGE_BUDGET arm")
-print(f"  counts: ON != OFF on {seen['P']} of {len(QS)}; capped pages {seen['S']}; lookup-cap keys {seen['K7']}, exploratory-cap keys {seen['K10']}; "
+print(f"  counts: ON != OFF on {seen['P']} of {len(QS)}; capped pages {seen['S']}; lookup-cap keys {seen['K7']}, exploratory uncapped keys {seen['K10']}; "
       f"row censuses {seen['N']}; cut pages {seen['D']}; steps-1-2-only pages {seen['D12']}; who-calls leads {seen['L']}; base compares {seen['Ob']}")
 for name, k in (("(P) questions where the switch changes the answer", "P"), ("(S) capped pages", "S"), ("(K) lookup-cap keys", "K7"),
-                ("(K) exploratory-cap keys", "K10"), ("(N) row censuses", "N"), ("(D) cut pages", "D"), ("(D) pages steps 1-2 alone brought under", "D12"), ("(L) cut who-calls pages with a subject callers block", "L"),
+                ("(K) exploratory keys served uncapped", "K10"), ("(N) row censuses", "N"), ("(D) cut pages", "D"), ("(D) pages steps 1-2 alone brought under", "D12"), ("(L) cut who-calls pages with a subject callers block", "L"),
                 ("(O) off answers", "O")):
     say(seen[k] > 0, f"{name}: {seen[k]} seen (an arm that saw nothing fails)")
 rcf = os.path.join(WORK, "rc_fail.txt")
