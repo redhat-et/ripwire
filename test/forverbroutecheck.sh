@@ -222,8 +222,21 @@ if run a5 gap --for="$Q_GAP"; then
     [ "$( attr "$F" kind )" = direct-radius ] && [ "$( attr "$F" verb )" = "--uses=compute_total" ] && [ -z "$( attr "$F" warn )" ] \
         && ! grep -q '<ctx task=' "$DIR/a5.out"
     say $? "(5) [P] text gap: kind=direct-radius verb=--uses, no warn=, no page carried" "(5) [P] route reads '$F'"
-    python3 -c 'import re,sys; d=re.sub(r"<!--.*?-->","",open(sys.argv[1]).read(),flags=re.S); sys.exit(0 if re.search(r"<route [^>]*/><text_only n=\"1\"><tx p=\"names\.c:1\"/></text_only>",d) else 1)' "$DIR/a5.out"
-    say $? "(5) [P] <text_only n=1><tx p=names.c:1/></text_only> follows <route> directly" "(5) [P] no fold row right after <route>"
+    # USES-TEXT-TIER (src/usestext.h): the text gap on a --uses route is now answered INSIDE the answer, as a
+    # tier-labelled <tm tier="string" p="names.c:1"/> row, so the fold — whose contract is "files the answer does
+    # NOT name" (partialwarn.h) — correctly has nothing left to say here and collapses to nothing. The arm asserts
+    # the FACT rather than the mechanism, and asserts it ONCE: the site is named as text by the fold right after
+    # <route> or by a <tm> row, and never by both (which neither old form forbade). A route to a verb with no text
+    # tier (--callers/--impact) still folds, and arm (18) covers that shape.
+    python3 - "$DIR/a5.out" <<'PY'
+import re, sys
+d    = re.sub( r"<!--.*?-->", "", open( sys.argv[1], encoding="utf-8" ).read(), flags=re.S )
+fold = re.search( r"<route [^>]*/><text_only n=\"1\"><tx p=\"names\.c:1\"/></text_only>", d ) is not None
+tier = re.search( r"<tm tier=\"string\" p=\"names\.c:1\"/>", d ) is not None
+sys.exit( 0 if ( fold or tier ) and d.count( 'p="names.c:1"' ) == 1 else 1 )
+PY
+    say $? "(5) [P] names.c:1 is named as text exactly once — a <tm tier=string> row, or the fold right after <route>" \
+           "(5) [P] names.c:1 is named by neither mechanism, or by both"
 fi
 
 # ── (6) [N] no symbol named: the answer is the unrouted --for byte for byte ─────────────────────────────────────────
@@ -341,7 +354,13 @@ int compute_total( int a );
 C
 for f in a b; do printf '#include "lib.h"\nint use_%s( void )\n{\n    return TOTAL( 1 );\n}\n' "$f" >"$DIR/mac/$f.c"; done
 cp "$DIR/plain/lib.h" "$DIR/plain/lib.c" "$DIR/plain/main.c" "$DIR/many/"
-for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17; do printf 'const char* kName%s = "compute_total";\n' "$i" >"$DIR/many/n$i.c"; done
+# 33, not 17 (USES-TEXT-TIER, src/usestext.h): this question routes to --uses, whose answer now NAMES up to
+# kUsesTextRowCap=16 of these string mentions itself as <tm> rows, and the fold's input is what the answer does
+# NOT name. At 17 files the fold saw 1 and arm (21) had no cut to assert; 33 leaves it 17 again, so the arm's
+# own numbers (n=17 capped=1, 16 <tx> rows, why=text-gap-capped:17) hold verbatim and it still gates the FOLD's
+# cap rather than the tier's. The two caps compose: the tier serves 16 and discloses tm_capped=1, the fold takes
+# the residue and discloses its own — no site is named twice, and none is lost.
+for i in $( seq -w 1 33 ); do printf 'const char* kName%s = "compute_total";\n' "$i" >"$DIR/many/n$i.c"; done
 
 # (15) [P] where-used → --uses
 if run a15 plain --for='Where is `compute_total` used?'; then
@@ -369,9 +388,30 @@ if run a17 plain --for='Who calls `compute_total()`?' && run a17b plain --for='W
     say $? "(17) [P] rule E2: \`compute_total()\` and \`compute_total!\` route as compute_total" "(17) [P] '$( firstChild "$DIR/a17.out" )' / '$( firstChild "$DIR/a17b.out" )'"
 fi
 # (18) [P] the fold skips prose documents and test paths
-if run a18 gap2 --for="$Q_GAP"; then
+# Asked as the WHO-CALLS question (USES-TEXT-TIER, src/usestext.h): the fold's filter is what this arm gates,
+# and the fold is only the mechanism on a route whose verb has no text tier of its own. --callers is such a
+# verb, so gap2's names.c / README.md / tests/t.c exercise the filter here exactly as they always did. The
+# direct-radius form of the same question routes to --uses, whose own tier now names those sites instead —
+# asserted as (18b) below, so the change is pinned rather than merely tolerated.
+if run a18 gap2 --for="$Q_WHO"; then
     python3 -c 'import re,sys; d=re.sub(r"<!--.*?-->","",open(sys.argv[1]).read(),flags=re.S); m=re.search(r"<text_only [^>]*>(.*?)</text_only>",d); sys.exit(0 if m and re.findall(r"<tx p=\"([^\"]+)\"/>",m.group(1))==["names.c:1"] and "README" not in d and "tests/t.c" not in d else 1)' "$DIR/a18.out"
-    say $? "(18) [P] fold rows: names.c only — README.md (prose) and tests/t.c (a test path) are not folded" "(18) [P] fold reads '$( grep -o '<text_only.*</text_only>' "$DIR/a18.out" | head -c 300 )'"
+    say $? "(18) [P] fold rows on a no-tier route: names.c only — README.md (prose) and tests/t.c (a test path) are not folded" "(18) [P] fold reads '$( grep -o '<text_only.*</text_only>' "$DIR/a18.out" | head -c 300 )'"
+fi
+# (18b) [P] the same fixture on the --uses route: the answer NAMES the two code-file sites as tier-labelled <tm>
+# rows, so the fold has nothing left to say, and README.md is named by neither — prose is not a comment or a
+# string span, so the tier drops it for its own reason and the fold drops it for its filter's. tests/t.c IS named
+# here although the fold would have filtered it: a string naming the symbol in a test must be edited by a rename,
+# and completeness is the uses verb's contract where noise-filtering is the fold's.
+if run a18b gap2 --for="$Q_GAP"; then
+    python3 - "$DIR/a18b.out" <<'PY'
+import re, sys
+d = re.sub( r"<!--.*?-->", "", open( sys.argv[1], encoding="utf-8" ).read(), flags=re.S )
+tm = re.findall( r'<tm tier="(\w+)" p="([^"]+)"/>', d )
+sys.exit( 0 if tm == [ ( "string", "names.c:1" ), ( "string", "tests/t.c:1" ) ]
+                and "README" not in d and "<text_only" not in d else 1 )
+PY
+    say $? "(18b) [P] --uses route: <tm tier=string> names names.c:1 and tests/t.c:1, README.md is named by neither, no fold left" \
+           "(18b) [P] tm rows read '$( grep -o '<tm [^>]*/>' "$DIR/a18b.out" | tr '\n' ' ' | head -c 200 )'"
 fi
 # (19) [P] a caller row that is a function-like macro: warn=1 why=macro-row:TOTAL and the page rides along
 if run a19 mac --for='Who calls `compute_total`?'; then

@@ -289,8 +289,16 @@ rows(){ "$BIN" "$FIX" "$1" --no-cache 2>/dev/null | tr '>' '\n'; }
 
 # ── (a) the shadowing function contributes NO site: --uses=run has nothing from shadowed.cpp ──────────
 UR="$( uses run )"
-printf '%s\n' "$UR" | grep -q 'shadowed.cpp' \
-    && { no "--uses=run lists sites from shadowed.cpp — the local \`int run\` did not claim its scope"; printf '%s\n' "$UR" | grep 'shadowed.cpp'; } \
+# MATCH THE USE ROW, NOT THE FILENAME (2026-11-30). These three arms asserted "no site from FILE" by grepping the
+# whole answer for FILE. The --uses text tier (src/usestext.h) adds `<tm tier= p=/>` rows — DISCLOSED text mentions,
+# which are a different claim from a use — so a comment in shadowed.cpp that merely contains the word tripped an arm
+# about sites. Verified: all three CI failures were `<tm tier="comment" .../>` rows and the answer carried NO `<u>`
+# row from those files, i.e. the shadow logic these arms exist to protect was never broken.
+# `^<u ` is the use row (`<u role= p= in_id=/>`; the mention row is `<tm`), so this is STRICTER, not laxer: a real
+# site leaking through still fires, and a disclosed mention no longer can. One grep, not `| grep -q`: that pipe
+# shape SIGPIPEs the upstream grep and is a recorded hazard in this suite.
+printf '%s\n' "$UR" | grep -qE '^<u .*shadowed\.cpp' \
+    && { no "--uses=run lists sites from shadowed.cpp — the local \`int run\` did not claim its scope"; printf '%s\n' "$UR" | grep -E '^<u .*shadowed\.cpp'; } \
     || ok "--uses=run has ZERO sites from shadowed.cpp (local shadow claims the whole scope)"
 
 # ── (b) zero recall loss: the genuine call in boss() is still listed, and --callers=run keeps boss ────
@@ -303,8 +311,8 @@ rows --callers=run | grep -q 'n="boss"' \
 
 # ── (c) mixed body: local `process` suppressed, the genuine run() call in the SAME scope survives ─────
 UP="$( uses process )"
-printf '%s\n' "$UP" | grep -q 'mixed.cpp' \
-    && { no "--uses=process lists sites from mixed.cpp — the shadowed local leaked through"; printf '%s\n' "$UP" | grep 'mixed.cpp'; } \
+printf '%s\n' "$UP" | grep -qE '^<u .*mixed\.cpp' \
+    && { no "--uses=process lists sites from mixed.cpp — the shadowed local leaked through"; printf '%s\n' "$UP" | grep -E '^<u .*mixed\.cpp'; } \
     || ok "--uses=process has ZERO sites from mixed.cpp (shadowed local suppressed)"
 printf '%s\n' "$UP" | grep -q 'count="0"' \
     && ok "--uses=process count=\"0\" (no textual site anywhere belongs to the function)" \
@@ -380,8 +388,8 @@ done
 
 # ── (p) A5 iteration 3: a catch parameter scopes to its handler block ─────────────────────────────────
 UPC="$( uses process )"
-printf '%s\n' "$UPC" | grep -q 'catchparam.cpp' \
-    && { no "--uses=process lists sites from catcher()'s handler — catch param produced no evidence"; printf '%s\n' "$UPC" | grep 'catchparam.cpp'; } \
+printf '%s\n' "$UPC" | grep -qE '^<u .*catchparam\.cpp' \
+    && { no "--uses=process lists sites from catcher()'s handler — catch param produced no evidence"; printf '%s\n' "$UPC" | grep -E '^<u .*catchparam\.cpp'; } \
     || ok "--uses=process has ZERO sites from catcher()'s handler (catch param captured)"
 uses run | grep 'catchparam.cpp' | grep -q 'role="call"' \
     && ok "--uses=run keeps catcher()'s genuine call after the handler" \

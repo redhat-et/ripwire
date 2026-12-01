@@ -1712,6 +1712,14 @@ Discloses: `type_capped`
 | --- | --- | --- | --- |
 | `kTypeMentionMatchBudget` | `50000` | INDEXING | per pattern; no flag raises it — type_capped="1" marks the floor |
 
+### `src/usestext.h`
+
+Discloses: `tm_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kUsesTextRowCap` | `16` | — | <tm> rows per answer; tm_next= lists every mention |
+
 ### `src/valuerefs.h`
 
 Discloses: `capped`, `value_refs_depth_capped`

@@ -106,8 +106,15 @@ pair(){ # $1 id, $2 fixture, $3 question, $4 kind, $5 warned (1/0), $6 fold (1/0
         say $? "($1) [P] unwarned: no warn=, no carried page" "($1) [P] '$RM'"
     fi
     if [ "$6" = 1 ]; then
-        printf '%s' "$M" | grep -q '<text_only n="1"><tx p="names.c:1"/></text_only>'
-        say $? "($1) [P] the fold rides the MCP payload" "($1) [P] no fold"
+        # USES-TEXT-TIER (src/usestext.h): on a --uses route the answer NAMES the text site itself, as a
+        # tier-labelled <tm tier="string" p="names.c:1"/> row, so the fold — "files the answer does NOT
+        # name" (partialwarn.h) — correctly collapses. The arm asserts the FACT rather than the mechanism,
+        # and asserts it ONCE: by the fold or by a <tm> row, never by both. A route to a verb with no text
+        # tier still folds, which is what forverbroutecheck arm (18) gates.
+        printf '%s' "$M" | grep -qE '<text_only n="1"><tx p="names\.c:1"/></text_only>|<tm tier="string" p="names\.c:1"/>' \
+            && [ "$( printf '%s' "$M" | grep -o 'p="names\.c:1"' | wc -l | tr -d ' ' )" = 1 ]
+        say $? "($1) [P] names.c:1 is named as text exactly once — a <tm tier=string> row, or the fold" \
+               "($1) [P] names.c:1 is named by neither mechanism, or by both"
     fi
     if command -v xmllint >/dev/null 2>&1; then
         printf '%s' "$M" | xmllint --noout - 2>/dev/null

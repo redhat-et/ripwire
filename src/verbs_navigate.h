@@ -13,6 +13,7 @@
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
+#include "usestext.h"  // USES-TEXT-TIER: --uses names the comment and string mentions a resolved-edge index excludes
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
@@ -1340,6 +1341,21 @@ std::optional<int> runUses( const MainDispatch& d )
         // defs_listed="0" says so.
         const rw::UsesDefTable usDefs = rw::usesDefTable( ing, defs, usSingleRoot ? std::string_view( usRootPrefix ) : std::string_view() );
 
+        // USES-TEXT-TIER (usestext.h, test/usestextcheck.sh): the <tm> rows — the name's COMMENT and STRING
+        // mentions, the half of a rename sweep a resolved-edge index excludes by design (arXiv:2608.13568).
+        // Present-only: unarmed it adds no attribute, no row and no legend clause, so an answer with no text
+        // mention is byte-identical to the pre-tier verb. The claimed set is EVERY use-site, not this page's —
+        // a tier whose membership moved with the window would make each page a view onto another document.
+        std::vector<rw::UsesTextClaimed> usClaimed;
+        usClaimed.reserve( sites.size() );
+        for( const UseSite& u : sites )
+        {
+            usClaimed.push_back( rw::UsesTextClaimed{ u.fileId, u.line } );
+        }
+        const rw::UsesTextFacts usText     = rw::collectUsesTextMentions( ing, sel.siteMatchName, usClaimed );
+        const std::string       usTextAttr = rw::usesTextAttrXml( usText );
+        const std::string       usTextRows = rw::usesTextRowsXml( ing, usText, rw::VrRender{ usSingleRoot, usRootPrefix } );
+
         std::vector<char> esc;
         const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
         // §P8 G1: the page window over the sorted sites; count= stays the un-windowed total (note above
@@ -1370,6 +1386,7 @@ std::optional<int> runUses( const MainDispatch& d )
                        + rw::usesViaMacroLegend( usViaMacro > 0 ) + rw::viaMacroCappedLegend( usMacroCut.withheld > 0 )   // BX1 FIX 2; the ceiling's disclosure
                        + rw::unindexedRolesLegend( usUnindexed )   // B31: exactly when the root carries unindexed_roles=
                        + rw::memberDeclScanLegend( usDeclCapped )   // exactly when the root carries decl_scan=
+                       + rw::usesTextLegend( usText )   // USES-TEXT-TIER: exactly when a <tm> row (and text_mentions=) rides
                        + usDefs.legend ).c_str(),   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
                      rw::capLegendClause( rw::computePageDisclosure( pageRows, sites.size(), upw.end,
                                                                     cfg.pageLimit, cfg.pageOffset, usDiscloseCap ).active ),
@@ -1399,12 +1416,14 @@ std::optional<int> runUses( const MainDispatch& d )
                                    + selectorAttrs + usRootAttr + upage + rw::graphCountFloorAttrXml( g )   // §H4 §3.4
                                    + rw::valueRefsDepthAttrXml( ing, usDepthCut, rw::VrRender{ usSingleRoot, usRootPrefix } )   // the depth cut that makes count= a floor; absent when none
                                    + rw::aliasUsesAttrXml( usAliasFacts, /*columnar=*/true ) + usViaMacroAttr   // BX1 FIX 2
-                                   + usDefs.listedAttr;   // VERB-DEF-ROWS
-            emitColumnarUseSites( stdout, ing, attr, ufiles, ulines, uroles, uins, usRootPrefix, usDefs.rows );   // VERB-DEF-ROWS: before <cols>
+                                   + usDefs.listedAttr + usTextAttr;   // VERB-DEF-ROWS; USES-TEXT-TIER
+            // USES-TEXT-TIER: the <tm> rows ride with the <def> rows, before <cols> — the symbol-row form's own order, so the
+            // columnar dialect drops neither the attributes nor the rows (test/mcpattrparitycheck.sh's whole contract).
+            emitColumnarUseSites( stdout, ing, attr, ufiles, ulines, uroles, uins, usRootPrefix, usDefs.rows + usTextRows );
             return 0;
         }
 
-        rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}>",
+        rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}>",
                      ex( sym ).c_str(), defs.size(), external ? 1 : 0, sites.size() - usHedged,
                      rw::unindexedRolesAttrXml( usUnindexed ),   // B31: beside the count it qualifies; absent when armed
                      rw::memberDeclScanAttrXml( usDeclCapped ),   // USES-DECL-SCAN-CAPPED: external="1" unchecked past the budget
@@ -1415,7 +1434,8 @@ std::optional<int> runUses( const MainDispatch& d )
                      rw::valueRefsDepthAttrXml( ing, usDepthCut, rw::VrRender{ usSingleRoot, usRootPrefix } ).c_str(),   // the depth cut that makes count= a floor; absent when none
                      rw::aliasUsesAttrXml( usAliasFacts, /*columnar=*/false ).c_str(),   // XF-ALIAS-HOP; absent when no alias reaches
                      usViaMacroAttr,   // BX1 FIX 2: absent when no macro reaches
-                     usDefs.listedAttr );   // VERB-DEF-ROWS: a cut table says so
+                     usDefs.listedAttr,   // VERB-DEF-ROWS: a cut table says so
+                     usTextAttr.c_str() );   // USES-TEXT-TIER: absent when no comment or string names it
         rw::writeMultiRootTable( stdout, ing );   // M12: the roots list this element's own root= cannot carry
         rw::emitRaw( stdout, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows
         for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
@@ -1438,6 +1458,9 @@ std::optional<int> runUses( const MainDispatch& d )
             }
             rw::emitTo( stdout, "/>" );
         }
+        // USES-TEXT-TIER: the proven edges first and whole, then the text mentions, labelled as text. Empty
+        // unarmed, so a run that found none writes the same bytes it always did.
+        rw::emitRaw( stdout, usTextRows.c_str() );
         rw::emitTo( stdout, "</uses>" );
         return 0;
     }
