@@ -51,6 +51,10 @@ struct DefRow
     bool          selProven = false;   // re-resolving sel binds this group's members and nothing else
     bool          test      = false;   // pathDefInTests: a test/bench file or a test symbol
     std::size_t   callers   = 0;       // distinct in-graph callers over the group's members (a floor)
+    // A NAMED LOCATION (owner 12-01: S2 routes "Where is `X` defined?" here): filled by the defs verb for its printed rows only
+    // (verbs_navigate.h namedloc::fillPrintedRows); empty elsewhere, so --path's <alts> are unchanged.
+    std::uint32_t endLine   = 0;       // e=: the definition's last line, body-inclusive (serialize.h defEndLine); 0 = unknown
+    std::string   by;                  // by=: its 1..6 callers in other non-test files, "file:L name, ..." (empty: none, more, or not filled)
 };
 
 struct DefLookup
@@ -417,6 +421,14 @@ inline void defRowXml( std::string& out, const IngestResult& ing, const DefLooku
     if( aliasTarget )
     {
         aliasTargetAttrsXml( out, aliasTargetText( ing, s, redact ) );   // INDEX-ALIAS-CONST: the defs verb only (its legend defines to=)
+    }
+    if( r.endLine > 0 )
+    {
+        out += " e=\"" + std::to_string( r.endLine ) + "\"";
+    }
+    if( !r.by.empty() )
+    {
+        out += " by=\"" + std::string( escapeXml( r.by, esc ) ) + "\"";
     }
     out += "/>";
 }
