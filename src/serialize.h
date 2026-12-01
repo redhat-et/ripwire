@@ -10533,10 +10533,14 @@ inline int legoUnreadElems( const char* data, std::size_t srcSize,
     {
         return 0;
     }
-    // Locate the opening brace inside the type's span.
-    std::size_t bodyOpen = type.sigEndByte;
-    while( bodyOpen < type.endByte && bodyOpen < srcSize && data[bodyOpen] != '{' )
+    // Locate the opening brace inside the type's span: from the signature's end where the def has a body field, else from
+    // the declaration's start (a Go type_spec has no body field, so its sigEndByte is its endByte), stepping over a type
+    // parameter list `[T interface{ ~int }]` so a constraint's brace is never read as the body's.
+    std::size_t bodyOpen     = type.sigEndByte < type.endByte ? type.sigEndByte : type.sigStartByte;
+    int         bracketDepth = 0;
+    while( bodyOpen < type.endByte && bodyOpen < srcSize && !( data[bodyOpen] == '{' && bracketDepth == 0 ) )
     {
+        bracketDepth += data[bodyOpen] == '[' ? 1 : ( data[bodyOpen] == ']' && bracketDepth > 0 ? -1 : 0 );
         ++bodyOpen;
     }
     if( bodyOpen >= type.endByte || bodyOpen >= srcSize )
@@ -11196,7 +11200,11 @@ inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector
                 }
             }
             contractMembers = legoContractMembers( ing, isym, src.size() );
-            const int unread = legoUnreadElems( src.data(), src.size(), isym, contractMembers );
+            // a Go interface only (LegoContract::InterfacesOnly): a C++/ObjC class body's access labels and `= 0` tails are
+            // not elements the <m> contract leaves out, so the count would be noise there.
+            const int unread = langFacts( isym.lang ).legoContract == LegoContract::InterfacesOnly
+                                   ? legoUnreadElems( src.data(), src.size(), isym, contractMembers )
+                                   : 0;
             if( unread > 0 )
             {
                 hdr += " unread_elems=\"" + std::to_string( unread ) + "\"";
