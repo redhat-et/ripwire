@@ -37,6 +37,7 @@
 #include "forrowlines.h"       // readOpenTag, unescaped — the one strict open-tag reader of a --for answer
 #include "model.h"
 #include "nextverb.h"          // nextFlag, appendNextValueXml — the one next= spelling
+#include "packtask.h"          // setOpenTagAttr — a <bodies> section's shown=/capped= restated after its rows changed
 #include "serialize.h"         // lensRowPath (p= as every --for row prints it), defEndLine, lineBreaksOf, servedBodyStart, extractedTextOfUnit
 
 #include <algorithm>
@@ -281,6 +282,72 @@ inline std::optional<Element> nextElement( std::string_view v, std::size_t from,
 
 namespace detail
 {
+// A --detail page's <bodies shown= total= capped=> counts the <b> rows it SERVES (packtask.h; test/truncvocabcheck.sh (E)). A body either
+// form turned into a skip row is no longer served there, so each such section is restated: shown= the <b> rows left, capped="1" when that
+// is below total= (the section no longer carries every body; the form's clause says where the rest went). A section whose count still
+// holds keeps its bytes. Found on #486's land: an edit task's --detail=3 page pointed one top-file body and still said shown="3" over two
+// <b> rows. CDATA and comments are stepped over, so a body's text that spells "</bodies>" or "<b " is never read as markup.
+inline void restateBodiesSections( std::string& page )
+{
+    constexpr std::string_view kClose = "</bodies>";
+    struct Edit
+    {
+        std::size_t at = 0, size = 0;
+        std::string tag;
+    };
+    std::vector<Edit> edits;
+    for( std::size_t i = page.find( '<' ); i != std::string::npos; i = page.find( '<', i ) )
+    {
+        if( const std::size_t past = inertEnd( page, i, page.size() ); past != 0 )
+        {
+            i = past;
+            continue;
+        }
+        const std::optional<rowlines::OpenTag> open = rowlines::readOpenTag( std::string_view( page ).substr( i ) );
+        if( !open || open->name != "bodies" || open->selfClosing )
+        {
+            i += open ? open->size : 1;
+            continue;
+        }
+        std::size_t served = 0, j = i + open->size;
+        for( j = page.find( '<', j ); j != std::string::npos && !std::string_view( page ).substr( j ).starts_with( kClose ); j = page.find( '<', j ) )
+        {
+            if( const std::size_t past = inertEnd( page, j, page.size() ); past != 0 )
+            {
+                j = past;
+                continue;
+            }
+            const std::optional<rowlines::OpenTag> row = rowlines::readOpenTag( std::string_view( page ).substr( j ) );
+            if( kindOf( row ) == Kind::Body )
+            {
+                ++served;
+                j = std::min( bodyElementEnd( page, j + row->size ), page.size() );
+                continue;
+            }
+            j += row ? row->size : 1;
+        }
+        const std::string_view tagText = std::string_view( page ).substr( i, open->size );
+        const std::string_view shown = rw::attrOf( tagText, "shown" ), total = rw::attrOf( tagText, "total" );
+        if( !shown.empty() && shown != std::to_string( served ) )
+        {
+            std::string tag( tagText );
+            setOpenTagAttr( tag, "shown", std::to_string( served ) );
+            std::size_t whole = 0;
+            (void)std::from_chars( total.data(), total.data() + total.size(), whole );
+            if( served < whole )
+            {
+                setOpenTagAttr( tag, "capped", "1" );
+            }
+            edits.push_back( { i, open->size, std::move( tag ) } );
+        }
+        i = j == std::string::npos ? page.size() : j + kClose.size();
+    }
+    for( auto e = edits.rbegin(); e != edits.rend(); ++e )
+    {
+        page.replace( e->at, e->size, e->tag );
+    }
+}
+
 // One form's rewrite of a first page: which elements it points at, how its rows read, and how the page says so.
 struct Form
 {
@@ -318,6 +385,7 @@ inline std::optional<std::string> rewritePage( std::string_view view, const answ
     out.append( form.clause );
     out.append( view.substr( rb.closeAt ) );
     out.insert( rb.openEnd, form.attr );   // the root's open tag is untouched above: its '>' is still at openEnd
+    restateBodiesSections( out );
     return out;
 }
 // The root of a first page a form may rewrite (an answer-first --for answer, not a continuation page); nullopt otherwise.
