@@ -13,6 +13,7 @@
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
+#include "infra/envnumber.h"   // readEnvNumber: the RIPWIRE_DEFS_ENRICH=0 kill switch
 #include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
@@ -2957,10 +2958,9 @@ inline constexpr std::size_t kByRows = 3;                              // by= on
 inline constexpr std::size_t kByMax  = rw::tinyshape::kSpreadEdgeMax;   // the whole list or none: up to 6 callers (the tiny page's cap)
 
 // RIPWIRE_DEFS_ENRICH=0: no e=, no by=, the pre-card legend (the OFF arm of test/defslookupcheck.sh). Any other value, or unset: on.
-inline bool enrichOn()
+inline bool enrichOn() noexcept
 {
-    const char* v = std::getenv( "RIPWIRE_DEFS_ENRICH" );
-    return v == nullptr || std::string_view( v ) != "0";
+    return !rw::readEnvNumber( "RIPWIRE_DEFS_ENRICH" ).isZero();
 }
 
 // The last line of `s` against its file (serialize.h defEndLine), or 0 = unknown.
