@@ -16,7 +16,8 @@
 #         and a twin skip row's l= stays or moves up to its declaration's first line
 #   (B4)  NO REFILL: with every <b>/<skip> row and the root's est_tokens=/body_form= taken out, and the clause (and the question subject's
 #         attributes and clauses, which ride only a page with room for them), the pointer page IS its
-#         inline twin — the same rows, the same root (pages= withheld_bytes= next= continued=), page 1 ends at the same last row
+#         inline twin — the same rows, the same root (pages= withheld_bytes= next= continued=), page 1 ends at the same last row;
+#         READ-NARROW-A's sigs pointer ranges (decorations each page takes as its room allows) aside, never two different ranges (B4r)
 #   (B5)  ROUTED: a routed answer (verbs_forroute.h) is byte-identical under --bodies=pointer and still carries its key body inline
 #   (B6)  later pages unchanged: page 2 under --bodies=pointer is page 2 inline, byte for byte
 #   (B7)  not applied: --expand and --pack-task are byte-identical with RIPWIRE_BODY_POINTERS=1 and without
@@ -93,6 +94,8 @@ refused "the flag without --for" "ripwire: --bodies shapes the bodies of a --for
 python3 - "$WORK" "$ROOT/src" "${PARENT:+1}" <<'PY'
 import os, re, sys
 W, SRC, HAVE_PARENT = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+sys.path.insert(0, os.path.join(os.path.dirname(SRC), "test"))
+from rowlines import decode, unranged, ranges_agree
 bad = 0
 def rd(n):
     p = os.path.join(W, n)
@@ -205,9 +208,16 @@ tree_ok = [k for k in tree_pt if b3(rd("t%d.pt" % k), rd("t%d.in" % k), rd("t%d.
 say(len(tree_ok) == len(tree_pt) and sum(1 for k in tree_pt if bodies(rd("t%d.in" % k))) >= 3,
     "(B3) fixture trees: %d of %d hold the rule (a tree with no body is byte-identical); %d had bodies inline"
     % (len(tree_ok), len(tree_pt), sum(1 for k in tree_pt if bodies(rd("t%d.in" % k)))))
-# (B4)
+# (B4) READ-NARROW-A (src/forreadnarrow.h) writes a sigs pointer's l= e= on the FINISHED page while it stays under its ceiling, and a
+# pointer-form page is smaller than its inline twin, so it can take ranges the twin had no room for. Both forms are read in elements
+# (test/rowlines.py decode) and without those ranges; (B4r) checks no pointer carries two different ranges. A refilled page still
+# holds other rows, so it still fails (B13's control runs through the same skeleton).
+def unr(doc): return unranged(decode(doc))
+def skel4(doc): return skeleton(unr(doc)[0])
 for k in ("fold", "key", "whole", "p9000"):
-    say(bool(ptr[k]) and skeleton(ptr[k]) == skeleton(inl[k]), "(B4) %s: with the body rows and est_tokens= aside, the pointer page IS its inline twin (no refill)" % k)
+    say(bool(ptr[k]) and skel4(ptr[k]) == skel4(inl[k]), "(B4) %s: with the body rows, est_tokens= and pointer ranges aside, the pointer page IS its inline twin (no refill)" % k)
+    rp, ri = unr(ptr[k])[1], unr(inl[k])[1]
+    say(ranges_agree(rp, ri), "(B4r) %s: every pointer range is the same on both forms where both carry one (%d pointer-form, %d inline)" % (k, len(rp), len(ri)))
 # (B5) (B6)
 say(bool(ptr["routed"]) and ptr["routed"] == inl["routed"] and rt_b is not None, "(B5) the routed answer is byte-identical under --bodies=pointer, its key body inline")
 say(bool(ptr["page2"]) and ptr["page2"] == inl["page2"] and b' page="2"' in inl["page2"][:inl["page2"].index(b">")], "(B6) page 2 under --bodies=pointer is page 2 inline, byte for byte")
@@ -221,7 +231,7 @@ say(all(est(ptr[k]) is not None and est(inl[k]) is not None and est(ptr[k]) < es
 m = re.search(rb'(<skip [^>]*? e=")(\d+)(")', ptr["fold"])
 moved = ptr["fold"][:m.start(2)] + str(int(m.group(2)) + 1).encode() + ptr["fold"][m.end(2):] if m else b""
 say(bool(moved) and not b3(moved, inl["fold"]), "(B13) [negative control] B3 fails on a pointer whose e= is moved one line")
-say(rd("fold14000.in") != inl["fold"] and skeleton(ptr["fold"]) != skeleton(rd("fold14000.in")), "(B13) [negative control] B4 fails against the 14000 B inline page 1 (a refilled page)")
+say(rd("fold14000.in") != inl["fold"] and skel4(ptr["fold"]) != skel4(rd("fold14000.in")), "(B13) [negative control] B4 fails against the 14000 B inline page 1 (a refilled page)")
 fb = fold_b[0] if fold_b else None
 put_back = ptr["fold"].replace(b"</ctx>", inl["fold"][fb[0]:fb[1]] + b"</ctx>", 1) if fb else b""
 say(bool(put_back) and len(bodies(put_back)) == 1, "(B13) [negative control] B2's detector finds a body put back into a pointer page")
