@@ -25,6 +25,11 @@
 #         no other closure kind); C2 counts only the definitions OUTSIDE the target group (A::twin beside B::twin: defs:1);
 #         `which <25 x é> runs` is 26 characters, inside the frozen rule's .{0,40} (no class); the --for file page refuses an
 #         explicit --answer-grade=on; a spelled --answer-grade=off rides the page's next= continuation
+#   (A9)  CodeRabbit #866 round 3 (each red on the f2015f8cc binary): a Go block comment holding `import q "…"` is no import (floor
+#         why=declined); every why= lists its kinds in one fixed order; RIPWIRE_ANSWER_GRADE=off is off; an explicit
+#         --answer-grade=on with --format=candidates is refused (--json already refused the flag); the routed answer's fallback next= carries a spelled
+#         --answer-grade=off; the where-does word limit counts U+00A0 as whitespace (Python's str.split()). A0's identity no
+#         longer normalizes budget_bytes= (the cap never moves)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -79,8 +84,8 @@ def strip(ans):
     return a
 
 def est(a):
-    """est_tokens= prices the page's own bytes and budget_bytes= caps them: the grade's bytes move both, nothing else may"""
-    return re.sub(r' (est_tokens|budget_bytes)="\d+"', r' \1="N"', a)
+    """est_tokens= prices the page's own bytes, so the grade's bytes move it; budget_bytes= caps the page and never moves"""
+    return re.sub(r' est_tokens="\d+"', r' est_tokens="N"', a)   # budget_bytes= is the cap: never normalized, so a moved cap is red
 
 def callers_set(ans):
     m = re.search(r'<callers\b[^>]*>', ans)
@@ -166,6 +171,8 @@ ADV = [
      "var doc = `\n\"example.net/q\"\n`\n"}), "RawFoo", ("declined",)),
  ("a name in more than 64 hit files (A8)", dict(c_two("capfn", {}), **{"n%02d.c" % i: "/* capfn is documented here */\nint other_%02d(void)\n{\n    return %d;\n}\n" % (i, i)
      for i in range(70)}), "capfn", ("unscanned",)),
+ ("Go block comment holding an import line (A9)", dict(GO_RAWFOO, **{"app/c.go": "package app\n\n/*\nimport q \"example.net/q\"\n*/\nimport \"example.net/thing\"\n\n"
+     "func Via(q thing.Doer) int {\n\treturn q.RawFoo(3)\n}\n"}), "RawFoo", ("declined",)),
 ]
 
 # ── (A0)-(A4), (A6), (A7) ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -350,6 +357,42 @@ nexts = re.findall(r'next="([^"]*--page-bytes=1200:2[^"]*)"', a)
 rc, a, e = run(pg, "who calls pg_fn", argv=("--page-bytes=1200",), default_posture=True)
 nexts = re.findall(r'next="([^"]*--page-bytes=1200:2[^"]*)"', a)
 (ok if nexts and not any("--answer-grade" in n for n in nexts) else no)("(A8) unspelled: next= %s carries no --answer-grade (the environment decides)" % nexts[:2])
+
+# ── (A9) CodeRabbit #866 round 3 (each red on the f2015f8cc binary) ────────────────────────────────────────────────────────────
+# why= prints its kinds in one fixed vocabulary order, whichever file or family met them first
+ORDER = ["defs", "zero", "cut", "by-name", "degraded", "lang", "hook", "declined", "value-use", "name-key", "macro", "type", "mention",
+         "string-name", "unindexed", "unscanned", "chain", "unread"]
+whys = [w for a in on.values() for w in re.findall(r'<(?:callers|sigs|reexports)\b[^>]* why="([^"]*)"', a)]
+multi = [w for w in whys if "," in w]
+bad = [w for w in whys if [ORDER.index(k.split(":")[0]) if k.split(":")[0] in ORDER else 99 for k in w.split(",")]
+       != sorted(ORDER.index(k.split(":")[0]) if k.split(":")[0] in ORDER else 99 for k in w.split(","))]
+print("  (A9) why= values seen %d, with several kinds %d" % (len(whys), len(multi)))
+(ok if whys and not bad else no)("(A9) every why= lists its kinds in the fixed vocabulary order (out of order: %s)" % bad[:3])
+# RIPWIRE_ANSWER_GRADE=off is off (it read as on), the same answer as --answer-grade=off
+rc, a_envoff, e = run(defsfix, "only_def", extra_env={"RIPWIRE_ANSWER_GRADE": "off"})
+rc2, a_argoff, _ = run(defsfix, "only_def", argv=("--answer-grade=off",))
+(ok if rc == 0 and a_envoff == a_argoff and ' set="' not in a_envoff else no)("(A9) RIPWIRE_ANSWER_GRADE=off is the --answer-grade=off answer (rc=%d)" % rc)
+# an explicit on where no grade can ride is refused (--format=candidates: new here; --json: its own guard refuses the flag, the
+# arm's premise), and the same call without it answers
+for extra in (["--json"], ["--format=candidates"]):
+    p = subprocess.run([BIN, rx, "--no-cache", "--for=make", "--answer-grade=on"] + extra, capture_output=True, stdin=subprocess.DEVNULL, cwd=rx,
+                       env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
+    q = subprocess.run([BIN, rx, "--no-cache", "--for=make"] + extra, capture_output=True, stdin=subprocess.DEVNULL, cwd=rx,
+                       env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
+    (ok if p.returncode == 1 and not p.stdout and b"--answer-grade" in p.stderr and q.returncode == 0 and q.stdout else no)(
+        "(A9) %s --answer-grade=on refused (rc=%d), %s alone answers (rc=%d)" % (extra[0], p.returncode, extra[0], q.returncode))
+# a routed --for's <route next=> (the unrouted fallback) carries a spelled --answer-grade=off
+p = subprocess.run([BIN, defsfix, "--no-cache", "--for=who calls `only_def`?", "--answer-grade=off"], capture_output=True, stdin=subprocess.DEVNULL, cwd=defsfix,
+                   env={"PATH": os.environ["PATH"], "HOME": os.path.join(WORK, "home"), "TMPDIR": os.path.join(WORK, "tmp") + "/"})
+route = re.search(r'<route [^>]*>', p.stdout.decode("utf8", "replace"))
+(ok if route and "--no-verb-route" in route.group(0) and "--answer-grade=off" in route.group(0) else no)(
+    "(A9) the routed answer's fallback next= carries --answer-grade=off: %s" % (route.group(0)[-160:] if route else "no <route> (premise)"))
+# the word limit counts Unicode whitespace as Python's str.split() does: 25 words joined by U+00A0 are past 22, 22 ASCII words are not
+for sep, n, want in (("\u00a0", 21, False), (" ", 18, True)):
+    q = "Where does " + sep.join("zq%d" % i for i in range(n)) + " come from"
+    rc, a, e = run(rx, q)
+    m = re.match(r"<ctx\b[^>]*>", a); got = bool(m) and ' class="where-defined"' in m.group(0)
+    (ok if m and got == want else no)("(A9) `where does` + %d words joined by %r: class=where-defined %s (want %s)" % (n + 4, sep, got, want))
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
