@@ -11,16 +11,15 @@
 #
 # Arms:
 #   (A) each missing-<dir> argv, run from inside a git work tree: exit and stdout equal `ripwire . ARGV`, stdout
-#       non-empty, stderr names the implicit root ("mapping .")
-#   (B) the same argv outside any git work tree: refused with ONE stderr line naming `ripwire . ARGV`; that corrected
-#       command, run as printed, gives the stdout of (A)
+#       non-empty (S5 DIR-DEFAULT #908 owns this behaviour and its edge cases: test/dirdefaultcheck.sh)
+#   (B) the same argv outside any git work tree: the same, `ripwire . ARGV` run there
 #   (C) bare `ripwire` (no flags) inside a git work tree still prints the usage block, exit 1
 #   (D) each refused --graph-query: exit 1, exactly two stderr lines, the first naming the nearest valid form; that form
 #       runs (exit 0, a <query> element); the dead-code ones select the SAME rows as the working query the session
 #       ended with; the example on line 2 runs
 #   (E) a query with no repair (an unknown operator) keeps the parser's own three-line message
-#   (F) the cases the implicit root must NOT take: --listen, a $HOME cwd, a cwd under a dotfiles repository at $HOME,
-#       an empty positional, a cwd inside .git, a run validateConfig refuses; a subdirectory cwd maps THAT directory
+#   (F) the cases the implicit root must NOT take, as replayed here: --listen, a $HOME cwd, an empty positional, a run
+#       validateConfig refuses
 #   (G) no suggestion that would itself be refused or mean something else: an unresolved name, a `::` name, prose; a
 #       10 000-deep expression is refused by name, no crash
 #   (H) each literal --grep alternation: the answer is its regex reading (hits > 0, literal_hits="0", no complete=, the
@@ -118,39 +117,25 @@ for k in "${!nodir_argv[@]}"; do
     ( cd "$REPO" && "$BIN" . "${args[@]}" >"$TMP/x.out" 2>"$TMP/x.err" ); xrc=$?
     [ "$xrc" = "${nodir_rc[$k]}" ] || no "(A) premise: ripwire . $line exited $xrc, expected ${nodir_rc[$k]}"
     ( cd "$REPO" && "$BIN" "${args[@]}" >"$TMP/i.out" 2>"$TMP/i.err" ); irc=$?
-    if [ -s "$TMP/i.out" ] && [ "$irc" = "$xrc" ] && cmp -s "$TMP/i.out" "$TMP/x.out" && grep -qF 'no <dir> given — mapping .' "$TMP/i.err"; then
+    if [ -s "$TMP/i.out" ] && [ "$irc" = "$xrc" ] && cmp -s "$TMP/i.out" "$TMP/x.out"; then
         a_n=$(( a_n + 1 )); ok "(A) git cwd: ripwire $line == ripwire . $line (exit $irc, $( wc -c <"$TMP/i.out" | tr -d ' ' ) B)"
     else
         no "(A) git cwd: ripwire $line: exit $irc vs $xrc, stdout $( wc -c <"$TMP/i.out" | tr -d ' ' ) vs $( wc -c <"$TMP/x.out" | tr -d ' ' ) B, stderr: $( head -c 200 "$TMP/i.err" )"
     fi
+    ( cd "$PLAIN" && "$BIN" . "${args[@]}" >"$TMP/px.out" 2>/dev/null ); pxrc=$?
     ( cd "$PLAIN" && "$BIN" "${args[@]}" >"$TMP/p.out" 2>"$TMP/p.err" ); prc=$?
-    want="ripwire: no <dir> given — the directory to map comes first: ripwire . $line"
-    if [ "$prc" != 0 ] && [ ! -s "$TMP/p.out" ] && [ "$( wc -l <"$TMP/p.err" | tr -d ' ' )" = 1 ] && [ "$( cat "$TMP/p.err" )" = "$want" ]; then
-        corrected="${want#*comes first: ripwire }"
-        ( cd "$PLAIN" && eval "\"\$BIN\" $corrected" >"$TMP/c.out" 2>"$TMP/c.err" ); crc=$?
-        if [ -s "$TMP/c.out" ] && [ "$crc" = "$xrc" ] && cmp -s "$TMP/c.out" "$TMP/x.out"; then
-            b_n=$(( b_n + 1 )); ok "(B) non-git cwd: refused with the corrected command, which then answers (exit $crc)"
-        else
-            no "(B) non-git cwd: the corrected command 'ripwire $corrected' exit $crc, stdout differs from ripwire . $line"
-        fi
+    if [ -s "$TMP/p.out" ] && [ "$prc" = "$pxrc" ] && cmp -s "$TMP/p.out" "$TMP/px.out"; then
+        b_n=$(( b_n + 1 )); ok "(B) non-git cwd: ripwire $line == ripwire . $line there (exit $prc)"
     else
-        no "(B) non-git cwd: ripwire $line: exit $prc, stderr: $( head -c 300 "$TMP/p.err" )"
+        no "(B) non-git cwd: ripwire $line: exit $prc vs $pxrc, stderr: $( head -c 300 "$TMP/p.err" )"
     fi
 done
 [ "$a_n" -gt 0 ] || no "(A) premise: zero missing-<dir> replays passed"
-[ "$b_n" -gt 0 ] || no "(B) premise: zero non-git refusals checked"
-
-# a quoted value is retyped so it pastes: the --for sentence stays one word
-( cd "$PLAIN" && "$BIN" --for="dead code in utils" >/dev/null 2>"$TMP/q.err" )   # status: only the stderr suggestion is judged here; the arm below checks its text
-if [ "$( cat "$TMP/q.err" )" = "ripwire: no <dir> given — the directory to map comes first: ripwire . --for='dead code in utils'" ]; then
-    ok "(B) a spaced value is single-quoted in the corrected command"
-else
-    no "(B) spaced value: $( cat "$TMP/q.err" )"
-fi
+[ "$b_n" -gt 0 ] || no "(B) premise: zero non-git replays passed"
 
 # ── (C) bare `ripwire` is still a first-run usage answer ───────────────────────────────────────────────────────────
 ( cd "$REPO" && "$BIN" >"$TMP/u.out" 2>"$TMP/u.err" </dev/null ); urc=$?
-if [ "$urc" = 1 ] && [ ! -s "$TMP/u.out" ] && grep -qF 'no <dir> given — the repository to map is the one required argument.' "$TMP/u.err" \
+if [ "$urc" = 1 ] && [ ! -s "$TMP/u.out" ] && grep -qF 'no <dir> given' "$TMP/u.err" \
    && grep -qF 'ripwire --help=--for' "$TMP/u.err"; then
     ok "(C) bare ripwire in a git work tree: usage block, exit 1"
 else
@@ -220,7 +205,7 @@ fcase()   # NAME WANT-STDERR-SUBSTRING CWD HOME-VALUE ARGV…
 {
     local name="$1" want="$2" cwd="$3" home="$4"; shift 4
     ( cd "$cwd" && HOME="$home" "$BIN" "$@" >"$TMP/fo" 2>"$TMP/fe" </dev/null ); local rc=$?
-    if [ "$rc" != 0 ] && [ ! -s "$TMP/fo" ] && grep -qF -- "$want" "$TMP/fe" && ! grep -qF 'mapping .' "$TMP/fe"; then
+    if [ "$rc" != 0 ] && [ ! -s "$TMP/fo" ] && grep -qF -- "$want" "$TMP/fe"; then
         f_n=$(( f_n + 1 )); ok "(F) $name: refused (exit $rc), no implicit root"
     else
         no "(F) $name: exit $rc, stdout $( wc -c <"$TMP/fo" | tr -d ' ' ) B, stderr: $( head -c 300 "$TMP/fe" )"
@@ -228,18 +213,9 @@ fcase()   # NAME WANT-STDERR-SUBSTRING CWD HOME-VALUE ARGV…
 }
 fcase "--listen without a root"     'serves ONE workspace fixed at startup' "$REPO"      "$HOME" --listen=127.0.0.1:8765
 fcase "cwd is \$HOME (a git repo)"  'is a home/system directory'           "$REPO"      "$REPO" --callers=compose
-fcase "cwd under a dotfiles \$HOME" 'the directory to map comes first'     "$REPO/src"  "$REPO" --callers=compose
-fcase "an empty positional"         'the one required argument'            "$REPO"      "$HOME" "" --callers=compose
-fcase "cwd inside .git"             'the directory to map comes first'     "$REPO/.git" "$HOME" --callers=compose
+fcase "an empty positional"         'no <dir> given'            "$REPO"      "$HOME" "" --callers=compose
 fcase "a run validateConfig refuses" '--anchor is experimental'            "$REPO"      "$HOME" --anchor
-( cd "$REPO/src" && "$BIN" --callers=getPath --legend=compact >"$TMP/s1" 2>/dev/null ); s1=$?
-( cd "$REPO/src" && "$BIN" . --callers=getPath --legend=compact >"$TMP/s2" 2>/dev/null ); s2=$?
-if [ "$s1" = 0 ] && [ "$s2" = 0 ] && [ -s "$TMP/s1" ] && cmp -s "$TMP/s1" "$TMP/s2"; then
-    f_n=$(( f_n + 1 )); ok "(F) a subdirectory cwd maps that directory, as ripwire . there"
-else
-    no "(F) subdirectory cwd: exit $s1 vs $s2, or the outputs differ"
-fi
-[ "$f_n" = 7 ] || no "(F) premise: $f_n of 7 cases passed"
+[ "$f_n" = 4 ] || no "(F) premise: $f_n of 4 cases passed"
 
 # ── (G) a suggestion is never a refusal, a different meaning, or a crash ───────────────────────────────────────────
 g_n=0
