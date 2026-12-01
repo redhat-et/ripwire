@@ -896,6 +896,7 @@ for _g in \
     optremarkscheck \
     optremarkshotcheck \
     ordercheck \
+    orientskeletoncheck \
     osswitchcheck \
     oswin32logiccheck \
     outlinecheck \

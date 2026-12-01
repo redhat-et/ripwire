@@ -201,6 +201,24 @@ inline std::string_view afterLast( std::string_view text, std::string_view sep )
     return text;
 }
 
+/// The first `n` '/'-separated components of a path (n >= 1; the whole path when it has fewer): `a/b/c`, 2 -> `a/b`.
+/// testmap.h's package directory of a test file and forskeleton.h's directory row of a file both take this prefix.
+inline std::string_view leadingComponents( std::string_view p, std::size_t n ) noexcept
+{
+    EXPECTS( n >= 1, "zero leading components is the empty prefix, which no caller asks for" );
+    std::size_t end = 0;   // one past the last '/' consumed
+    for( std::size_t i = 0; i < n; ++i )
+    {
+        end = p.find( '/', end );
+        if( end == std::string_view::npos )
+        {
+            return p;
+        }
+        ++end;
+    }
+    return p.substr( 0, end - 1 );
+}
+
 /// `text` without its trailing bytes from `blanks`, empty when every byte is one — the ONE right-trim to a set. Spelled as
 /// `substr( 0, find_last_not_of( blanks ) + 1 )` it reads npos + 1 == 0 on an all-blank line: right in Release, an abort under
 /// -fsanitize=integer (llvm-project's reST docs stopped the G1 build that way). npos is tested here, never wrapped.

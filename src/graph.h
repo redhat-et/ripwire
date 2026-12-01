@@ -21255,7 +21255,11 @@ struct WEdge { NodeId to; double w; };
 // (near-)tie resolves to the LOWER community id (so the result never depends on map iteration), the same
 // fixed 16-pass cap, ankerl insertion-ordered maps. This is the ONE place the algorithm lives, so the
 // single-level and multi-level paths cannot drift.
-inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& adj )
+// `selfLoop` (optional, one per node): the weight a node already holds inside itself — a contracted super-node's internal edges,
+// each counted from both ends — added to its degree (and to the total) the way a self-loop counts in modularity, and never to the
+// link toward a community (it moves with the node). Without it a contracted level sees its super-nodes as light as their cut
+// edges alone, and every level merges more until one group remains (ORIENT-SKELETON's file clusters, forskeleton.h). Null: unchanged.
+inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& adj, const std::vector<double>* selfLoop = nullptr )
 {
     PROFILE_SCOPE_DESCRIBE( "louvainLocalMoving: modularity local-moving passes" );
     const std::uint32_t N = std::uint32_t( adj.size() );
@@ -21272,7 +21276,7 @@ inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& ad
     for( NodeId i = 0; i < N; ++i )
     {
         comm[i] = i;
-        double d = 0.0;
+        double d = selfLoop != nullptr && i < selfLoop->size() ? ( *selfLoop )[i] : 0.0;
         for( const WEdge& e : adj[i] )
         {
             d += e.w;

@@ -3,8 +3,9 @@
 // graph.h).
 #pragma once
 
-#include <cstdlib>
 #include <string_view>
+
+#include "infra/flagswitch.h"   // flagOverEnvOn — the flag-over-env rule every default-ON switch shares
 
 namespace rw::qsubject
 {
@@ -17,12 +18,7 @@ inline constexpr std::string_view kOff = "off";
 // RIPWIRE_QSUBJECT ("0" = off), else on.
 [[nodiscard]] inline bool questionSubjectOn( std::string_view spec = {} ) noexcept
 {
-    if( !spec.empty() )
-    {
-        return spec == kOn;
-    }
-    const char* const env = std::getenv( "RIPWIRE_QSUBJECT" );
-    return env == nullptr || std::string_view( env ) != "0";
+    return flagOverEnvOn( spec, kOn, "RIPWIRE_QSUBJECT" );
 }
 
 }   // namespace rw::qsubject
