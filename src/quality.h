@@ -65,6 +65,7 @@
 #include <functional>   // D4: BestSinceSource — the verb hands computeDelta its history reader
 #include <limits>       // std::numeric_limits<std::size_t>::max() — "no count cap" sentinel (evictOldCacheFamily)
 #include <mutex>        // Phase-M: serialize concurrent ingest() (prefetch worker vs request thread)
+#include <bit>          // std::bit_width — a lower_bound's probe count, the unit row 3's cost counter charges per site
 #include <optional>     // L2 — computeStaleAcks' per-kind dispatch: nullopt = "not stale"
 #include <sstream>
 #include <string>
@@ -78,6 +79,58 @@ namespace rw
 {
 namespace quality
 {
+
+// ── COST COUNTERS (test-only seam; RIPWIRE_TEST_QUALITY_SCAN_COUNTERS=1) ──────────────────────────────
+// WHY A COUNTER AND NOT A CLOCK. The scaling gates over the audited scans of this header
+// (test/qualityrescanlinearcheck.sh) must assert "4x the input costs at most 8x the work". Read off WALL
+// CLOCK on a shared host that rule cannot separate a quadratic from a busy box: a 4x step measured at load
+// average 13 and again at 110 moves by more than the defect does. So each counter below counts the INNER
+// STEP of one audited scan — a byte read, a span tested, an entry compared — and the gate compares counts,
+// which are exact, load-free and identical on every host.
+//
+// They cost nothing on a normal run: a `++` on a static counter, no branch and no output. The line is
+// emitted at static destruction (the alloccount.cpp Reporter shape), to STDERR because stdout is the data
+// stream, and only when the variable is set — so a gate reads it with 2>&1 while every other run is silent.
+// Single-writer by construction: every pass counted here runs on the calling thread of one
+// --quality-delta / --quality-baseline, so plain integers need no atomics. A run that never reaches a pass
+// reports its counter as 0, which is honest: none counted, not none exists.
+struct QualityScanCounters
+{
+    std::uint64_t defectLineBytes = 0;   // row 3: bytes read turning a defect site's byte offset into a line number
+    std::uint64_t defectOwnerDefs = 0;   // row 3: def spans tested to find a site's innermost enclosing definition
+    std::uint64_t rustDropDefs    = 0;   // row 5: symbols tested for a fn enclosing a Rust Drop::drop method
+    std::uint64_t defectCreditCmp = 0;   // row 8: credited (anchor, facet) entries compared per new defect site
+    std::uint64_t similarRowCmp   = 0;   // row 9: existing regression rows compared per similar-argument key
+    std::uint64_t healFilledCmp   = 0;   // row 10: already-filled target anchors compared per rename alias
+    std::uint64_t nearMoveCmp     = 0;   // row 4 (measured, NOT changed): candidate x vacated sketch compares
+    std::uint64_t shrinkLcsCells  = 0;   // row 6 (measured, NOT changed): LCS DP cells over the shrink-rule pairs
+};
+
+inline QualityScanCounters& qualityScanCounters() noexcept
+{
+    static QualityScanCounters counters;
+    return counters;
+}
+
+// Reported at static destruction, after the verb that filled the counters has returned.
+struct QualityScanCounterReporter
+{
+    ~QualityScanCounterReporter()
+    {
+        if( std::getenv( "RIPWIRE_TEST_QUALITY_SCAN_COUNTERS" ) == nullptr )
+        {
+            return;
+        }
+        const QualityScanCounters& c = qualityScanCounters();
+        rw::emitTo( stderr,
+                    "ripwire: qscan defect_line_bytes={} defect_owner_defs={} rust_drop_defs={} defect_credit_cmp={}"
+                    " similar_row_cmp={} heal_filled_cmp={} near_move_cmp={} shrink_lcs_cells={}\n",
+                    c.defectLineBytes, c.defectOwnerDefs, c.rustDropDefs, c.defectCreditCmp,
+                    c.similarRowCmp, c.healFilledCmp, c.nearMoveCmp, c.shrinkLcsCells );
+    }
+};
+
+inline QualityScanCounterReporter g_qualityScanCounterReporter;
 
 inline const char*        kBaselineFile  = ".ripwire_quality_baseline";
 constexpr std::uint32_t   kMinCloneTokens = 18;     // matches the --clones default (so both verbs see the same clones)
@@ -1235,26 +1288,92 @@ struct ConstructCounts
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefault; // the failure-default subset of `mask` (→ failureDefaultBySym): it names the row's facet
 };
 
+// ── THE PER-FILE DEF-SPAN INDEX (row 3 of the super-linear audit, 2026-11-28) ─────────────────────────
+// The innermost def whose span holds a byte offset, asked once per FINDING by three callers: the error-mask
+// and placeholder tallies (constructCountsBySym) and every defect site (defectSitesOf). The original walked
+// EVERY def of the file for ONE point, so the cost was (findings in a file) x (defs of that file) — the
+// audit's 50K-def file with 10K hits paid ~5e8 span tests for 10K answers, and a generated file is exactly
+// where both counts are large at once.
+//
+// This is the same question asked of the file's defs ONCE: ascending by sigStartByte, each carrying the
+// running maximum endByte of every def at or before it. A query binary-searches to the last def that starts
+// at or before the point and walks BACKWARDS, stopping the moment that running maximum cannot reach the
+// point — no earlier def can hold it either. Disjoint siblings stop after one step; a nest costs as many
+// steps as it is deep.
+//
+// EXACTLY the old answer, tie-break included. The old loop ran its bucket in ASCENDING ID order and kept a
+// strictly smaller span, so among defs of equal span the LOWEST id won. This walk meets ids in another
+// order, so it compares (span, id) as a pair and reproduces that winner rather than inheriting it from the
+// iteration order.
+//
+// FLOOR, stated: the stop rule PRUNES, it does not bound. A file whose defs all start at byte 0 is walked
+// end to end exactly as before — this buys the shape real source has (disjoint or properly nested), not a
+// worst-case guarantee.
+struct DefSpanAt
+{
+    std::uint32_t start  = 0;         // the def's sigStartByte
+    std::uint32_t end    = 0;         // its endByte (exclusive, as the old comparison read it)
+    std::uint32_t maxEnd = 0;         // the greatest endByte of any def of this file at or before this one
+    NodeId        id     = kNoNode;   // the def itself
+};
+
+using DefSpansByFile = std::vector<std::vector<DefSpanAt>>;
+
+// The index over one SymbolsByFile bucket set. Built from the caller's OWN byFile, because the three callers
+// select different defs (constructCountsBySym takes every body-carrying symbol, defectSitesOf excludes
+// ModuleScope) and an index built from the wrong filter would answer a different question.
+inline DefSpansByFile defSpansByFile( const IngestResult& ing, const SymbolsByFile& byFile )
+{
+    DefSpansByFile out( byFile.size() );
+    for( std::size_t f = 0; f < byFile.size(); ++f )
+    {
+        std::vector<DefSpanAt>& spans = out[f];
+        spans.reserve( byFile[f].size() );
+        for( NodeId i : byFile[f] )
+        {
+            const Symbol& s = ing.symbols[i];
+            spans.push_back( { s.sigStartByte, s.endByte, 0, i } );
+        }
+        std::ranges::sort( spans, []( const DefSpanAt& a, const DefSpanAt& b ) { return a.start != b.start ? a.start < b.start : a.id < b.id; } );
+        std::uint32_t running = 0;
+        for( DefSpanAt& d : spans )
+        {
+            running  = std::max( running, d.end );
+            d.maxEnd = running;
+        }
+    }
+    return out;
+}
+
 // The innermost def whose span holds `startByte` in file `fileId`, or kNoNode. Smallest enclosing def wins
 // (a nested lambda/method inside a method), so a count lands on the innermost owning symbol.
-inline NodeId enclosingDefOf( const IngestResult& ing, const SymbolsByFile& byFile, std::uint32_t fileId, std::uint32_t startByte )
+inline NodeId enclosingDefOf( const DefSpansByFile& spansByFile, std::uint32_t fileId, std::uint32_t startByte )
 {
-    if( fileId >= byFile.size() )
+    if( fileId >= spansByFile.size() )
     {
         return kNoNode;
     }
-    NodeId        owner   = kNoNode;
-    std::uint32_t bestLen = UINT32_MAX;
-    for( NodeId i : byFile[ fileId ] )
+    const std::vector<DefSpanAt>& spans = spansByFile[ fileId ];
+    NodeId                        owner   = kNoNode;
+    std::uint32_t                 bestLen = UINT32_MAX;
+    std::size_t                   k       = std::size_t( std::ranges::upper_bound( spans, startByte, {}, &DefSpanAt::start ) - spans.begin() );
+    while( k > 0 )
     {
-        const Symbol& s = ing.symbols[i];
-        if( startByte >= s.sigStartByte && startByte < s.endByte && s.endByte - s.sigStartByte < bestLen )
+        --k;
+        const DefSpanAt& d = spans[k];
+        ++qualityScanCounters().defectOwnerDefs;   // row 3's instrument: one def span tested for this one point
+        if( d.maxEnd <= startByte )
         {
-            bestLen = s.endByte - s.sigStartByte;
-            owner   = i;
+            break;   // no def of this file at or before `d` reaches the point, so none of them holds it
+        }
+        const std::uint32_t len = d.end - d.start;
+        if( startByte < d.end && ( len < bestLen || ( len == bestLen && d.id < owner ) ) )
+        {
+            bestLen = len;
+            owner   = d.id;
         }
     }
-    ENSURES( owner == kNoNode || owner < ing.symbols.size(), "an owner is a def id taken from byFile, which indexes ing.symbols" );
+    ENSURES( owner == kNoNode || bestLen != UINT32_MAX, "an owner and its span length are set together, from a def of this file's own bucket" );
     return owner;
 }
 
@@ -1285,6 +1404,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     // per-file symbol id list (only real-body defs can enclose a masking block). `symbols[i].id == i`, so
     // the shared bucket-and-sort's `s.id` is the same value the hand-written loop pushed as `i`.
     const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte; } );
+    const DefSpansByFile spans = defSpansByFile( ing, byFile );   // row 3: the file's defs once, not once per hit
     // RIPWIRE_TEST_FAILURE_DEFAULT_SITES=1: list each failure-default hit an owning symbol holds on stderr, the whole-tree
     // sweep the facet's precision read is drawn from. Test-only; no output and no cost on any normal run.
     const bool listSites = std::getenv( "RIPWIRE_TEST_FAILURE_DEFAULT_SITES" ) != nullptr;
@@ -1293,7 +1413,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     const auto keyOf = [ & ]( NodeId owner ) { return pathQualifiedKey( relForHash( ing.files[ing.symbols[owner].fileId], root ), ing.symbols[owner] ); };
     for( const ErrorMaskHit& h : hits.mask )
     {
-        const NodeId owner = enclosingDefOf( ing, byFile, h.fileId, h.startByte );
+        const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
         if( owner == kNoNode )
         {
             continue;
@@ -1306,7 +1426,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     }
     for( const ErrorMaskHit& h : hits.placeholder )
     {
-        const NodeId owner = enclosingDefOf( ing, byFile, h.fileId, h.startByte );
+        const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
         if( owner != kNoNode )
         {
             ++counts.placeholder[ keyOf( owner ) ];
@@ -2158,6 +2278,8 @@ private:
         const std::vector<std::size_t> cands = nearMoveCandidates( base, keyOf, now );
         const std::size_t              nv    = vacated.size();
         std::vector<std::uint32_t>     sim( cands.size() * nv );   // row = candidate, column = vacated body: matching sketch components
+        // row 4's instrument (MEASURED, not changed): the sketch-compare matrix this call fills
+        qualityScanCounters().nearMoveCmp += std::uint64_t( cands.size() ) * std::uint64_t( nv );
         for( std::size_t a = 0; a < cands.size(); ++a )
         {
             for( std::size_t v = 0; v < nv; ++v )
@@ -2174,6 +2296,7 @@ private:
             {
                 continue;
             }
+            qualityScanCounters().nearMoveCmp += std::uint64_t( cands.size() );   // ... and the full-column copy per accepted candidate
             for( std::size_t b = 0; b < cands.size(); ++b )
             {
                 col[b] = sim[ b * nv + std::size_t( v ) ];
@@ -2559,6 +2682,7 @@ inline std::vector<NodeId> rustDropImplMethodIds( const IngestResult& ing )
             bool nested = false;   // a fn or method of this file, inside the block, whose body holds the method
             for( NodeId x = 0; x < ing.symbols.size() && !nested; ++x )
             {
+                ++qualityScanCounters().rustDropDefs;   // row 5's instrument: one whole-corpus symbol tested per drop method x block
                 const Symbol& o = ing.symbols[x];
                 nested = x != i && o.fileId == s.fileId && ( o.kind == SymKind::Function || o.kind == SymKind::Method )
                       && o.sigStartByte >= block->spanStart && o.endByte <= block->spanEnd
@@ -7067,6 +7191,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
 {
     std::vector<DefectSiteAt> out;
     const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
+    const DefSpansByFile           spans      = defSpansByFile( ing, byFile );   // row 3: the file's defs once, not once per site
     const std::vector<std::string> ownMacros  = macroOverride == nullptr ? cFamilyMacroNames( ing ) : std::vector<std::string>{};
     const std::vector<std::string>& treeMacros = macroOverride == nullptr ? ownMacros : *macroOverride;
     const DefectTreeTables          tables     = cFamilyDefectTables( ing, root, fileInBaseline );
@@ -7142,12 +7267,37 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
         {
             std::erase_if( sites, []( const defectshape::Site& st ) { return st.facet == defectshape::Facet::UnhandledArm; } );
         }
+        // ROW 3's OTHER HALF — the line number of each site WITHOUT re-counting newlines from the top of the
+        // file. The old form was `std::count( src.begin(), src.begin() + st.startByte, '\n' )` per site, so a
+        // file paid (sites) x (mean offset) BYTE READS for its line numbers: the audit's 2 MB file with 10K
+        // sites read ~2e10 bytes to answer 10K questions, and this side runs on every --quality-delta while
+        // the baseline side is cached. One pass over the file collects its newline offsets, and each site
+        // binary-searches them. The answer is the same number by definition: the count of newline offsets
+        // STRICTLY BELOW the site's offset is what lower_bound's distance is, and what std::count counted.
+        // `sites` is a CONCATENATION (a drift or unhandled-arm pass appends to a scanner's list), so it is
+        // NOT monotonic in startByte — the table is what makes that safe, where a running counter over one
+        // forward pass would silently mis-number every appended site.
+        //
+        // THE COUNTER'S UNIT (test/qualityrescanlinearcheck.sh reads it) is "positions examined to answer a
+        // line-number question", on both sides of the fix: it was the BYTES one std::count walked per site,
+        // and it is now the file's bytes walked ONCE to build the table plus each site's binary-search
+        // probes. Same unit, so the gate's 4x-input / 8x-work rule compares like with like.
+        std::vector<std::uint32_t> newlineAt;
+        if( !sites.empty() )
+        {
+            for( std::size_t b = src.find( '\n' ); b != std::string_view::npos; b = src.find( '\n', b + 1 ) )
+            {
+                newlineAt.push_back( static_cast<std::uint32_t>( b ) );
+            }
+            qualityScanCounters().defectLineBytes += src.size();   // the one pass that replaces every per-site rescan
+        }
         for( const defectshape::Site& st : sites )
         {
             ASSUME( st.startByte < src.size(), "a scanner reports a site at a byte of the file it scanned" );
-            const NodeId        owner  = enclosingDefOf( ing, byFile, f, st.startByte );
+            const NodeId        owner  = enclosingDefOf( spans, f, st.startByte );
             const std::uint64_t anchor = owner == kNoNode ? fileAnchor : qualityKey( ing, owner, root );
-            const std::uint32_t line   = static_cast<std::uint32_t>( 1 + std::count( src.begin(), src.begin() + st.startByte, '\n' ) );
+            qualityScanCounters().defectLineBytes += std::bit_width( newlineAt.size() );   // this site's binary-search probes
+            const std::uint32_t line   = static_cast<std::uint32_t>( 1 + ( std::ranges::lower_bound( newlineAt, st.startByte ) - newlineAt.begin() ) );
             out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) } );
         }
     }
@@ -10184,7 +10334,12 @@ inline std::size_t healDefectSites( Snapshot& base, const IdentityAliases& al )
     // ADD, NEVER OVERWRITE, per `to` anchor: two alias sources that converge on one current anchor (a scheme alias and a
     // rename alias, CodeRabbit on #383) must not both copy their sites under it — the baseline check above only sees
     // anchors the baseline already held, not ones this loop filled. The first alias in `from` order fills; the rest skip.
-    std::vector<std::uint64_t> filledTo;
+    // ROW 10 of the super-linear audit (2026-11-28): this was a std::vector walked by std::find once per
+    // alias, so a rename wave paid aliases^2 — the audit's 20K-file rename is the bite, an ordinary PR's
+    // handful of renames is not. `filledTo` is a PURE MEMBERSHIP test here: nothing reads its order, nothing
+    // dereferences what find returned, and the fill order is `al.toCurrent`'s, which this does not touch. So
+    // unlike rows 8 and 9 the container itself can go, and a HashSet is the whole fix.
+    HashSet<std::uint64_t> filledTo;
     for( const auto& [ from, to ] : al.toCurrent )
     {
         const auto lo = std::lower_bound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ from, 0 } );
@@ -10197,11 +10352,12 @@ inline std::size_t healDefectSites( Snapshot& base, const IdentityAliases& al )
         {
             continue;   // nothing to copy: an alias with no recorded sites must not claim the anchor
         }
-        if( std::find( filledTo.begin(), filledTo.end(), to ) != filledTo.end() )
+        ++qualityScanCounters().healFilledCmp;   // row 10's instrument: already-filled targets compared for this one alias
+        if( filledTo.contains( to ) )
         {
             continue;
         }
-        filledTo.push_back( to );
+        filledTo.insert( to );
         for( auto it = lo; it != base.defectSites.end() && it->anchor == from; ++it )
         {
             addSites.push_back( { to, it->site } );
@@ -11534,6 +11690,21 @@ template<class ExistedFn, class StampFn>
 inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarRowContext& cx, const std::vector<SimilarKeyRun>& runs,
                                    ExistedFn&& existedAtBaseline, StampFn&& stampLoc )
 {
+    // ── ROW 9 of the super-linear audit (2026-11-28) ──────────────────────────────────────────────────
+    // The probe below asked "has the params kind already reported this key?" with a find_if over EVERY
+    // regression row of EVERY kind collected so far, once per similar-argument key: runs x total regs, so
+    // thousands of each on a big delta. `regs` stays the ordered truth (the emitted row order IS this
+    // vector, and the probe DEREFERENCES its hit to stamp similar= onto it); this is a membership
+    // side-table over it, key -> the FIRST params row holding that key, which is exactly the row find_if's
+    // first match returned. `emplace` never overwrites, so a duplicate key keeps the first row, as before.
+    HashMap<std::uint64_t, std::uint32_t> paramsRowAt;
+    for( std::size_t i = 0; i < regs.size(); ++i )
+    {
+        if( regs[i].kind == "params" )
+        {
+            paramsRowAt.emplace( regs[i].key, static_cast<std::uint32_t>( i ) );
+        }
+    }
     for( const SimilarKeyRun& r : runs )
     {
         const auto          baseIt = cx.base.paramsBySym.find( r.key );
@@ -11544,12 +11715,14 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
             continue;
         }
         const std::string similar = std::to_string( r.run );
-        const auto        row     = std::ranges::find_if( regs, [ & ]( const Regression& have ) { return have.kind == "params" && have.key == r.key; } );
-        if( row != regs.end() )
+        const auto        row     = paramsRowAt.find( r.key );
+        ++qualityScanCounters().similarRowCmp;   // row 9's instrument: existing rows compared for this one key
+        if( row != paramsRowAt.end() )
         {
-            row->facet = similar;
+            regs[ row->second ].facet = similar;
             continue;
         }
+        paramsRowAt.emplace( r.key, static_cast<std::uint32_t>( regs.size() ) );
         regs.push_back( { "params", cx.g.canonId[ r.at ], was, r.maxParams, r.key, /*isMinor=*/true, similar, isNew, isNew && cx.moved.isMoved( r.at ) } );
         stampLoc( r.at );
     }
@@ -11633,7 +11806,36 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         defectshape::Facet facet  = defectshape::Facet::FormatArity;
         const DefectSiteAt* first = nullptr;
     };
-    std::vector<Credited> credited;
+    // ── ROW 8 of the super-linear audit (2026-11-28) ──────────────────────────────────────────────────
+    // `credited` is the ORDERED TRUTH and stays a vector: the row loop below reads it in insertion order,
+    // and the probe DEREFERENCES what it finds (`seen->first = &at`, the row's earliest new site). So the
+    // hash structure is a pure membership SIDE-TABLE over it — anchor -> the indexes of that anchor's
+    // entries — never a replacement for it. Swapping the container out from under an ordered consumer is
+    // the mistake the sibling lane's row 3556 recorded; this does not.
+    // The probe was a linear find_if over a GROWING vector, so a tree with N distinct new (anchor, facet)
+    // rows paid N^2/2 compares: 4,000 new sites measured 7,998,000, and 16,000 measured 127,992,000.
+    // Exactness: the key is the anchor ITSELF (an exact 64-bit compare inside the bucket, not a hash
+    // match), and the facet is compared exactly against each candidate entry. A list holds at most one
+    // entry per facet, so it is bounded by the facet count, not by the tree.
+    std::vector<Credited>                                 credited;
+    HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 4>> creditedAt;
+    const auto creditedIndexOf = [ & ]( std::uint64_t anchor, defectshape::Facet f ) -> std::uint32_t
+    {
+        const auto at = creditedAt.find( anchor );
+        if( at == creditedAt.end() )
+        {
+            return UINT32_MAX;
+        }
+        for( const std::uint32_t idx : at->second )
+        {
+            ++qualityScanCounters().defectCreditCmp;   // row 8's instrument: one credited entry compared
+            if( credited[ idx ].facet == f )
+            {
+                return idx;
+            }
+        }
+        return UINT32_MAX;
+    };
     for( std::size_t k = 0; k < nowSites.size(); )
     {
         const DefectSiteKey key = nowSites[k].key;
@@ -11657,15 +11859,16 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
             continue;
         }
         ex->second -= std::min( ex->second, headA - baseA );
-        const defectshape::Facet f = defectFacetOf( key.site );
-        const auto seen = std::find_if( credited.begin(), credited.end(), [ & ]( const Credited& c ) { return c.anchor == key.anchor && c.facet == f; } );
-        if( seen == credited.end() )
+        const defectshape::Facet f    = defectFacetOf( key.site );
+        const std::uint32_t      seen = creditedIndexOf( key.anchor, f );
+        if( seen == UINT32_MAX )
         {
+            creditedAt[ key.anchor ].push_back( static_cast<std::uint32_t>( credited.size() ) );
             credited.push_back( { key.anchor, f, &at } );
         }
-        else if( defectshape::facetNamesSite( f ) && at.line < seen->first->line )
+        else if( defectshape::facetNamesSite( f ) && at.line < credited[ seen ].first->line )
         {
-            seen->first = &at;   // the row names its earliest new site (p= is the site's line); key order is not line order
+            credited[ seen ].first = &at;   // the row names its earliest new site (p= is the site's line); key order is not line order
         }
     }
     for( const Credited& c : credited )
@@ -12179,7 +12382,9 @@ inline std::string shrinkOnlyWhy( const std::vector<ShrinkMember>& members, cons
     std::vector<std::uint32_t> prev, cur;
     const auto lcsOf = [ & ]( const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b )
     {
-        return cloneLcsLen( std::span( a ).first( std::min( a.size(), kType3MaxTokensForLcs ) ), std::span( b ).first( std::min( b.size(), kType3MaxTokensForLcs ) ), prev, cur );
+        const std::size_t na = std::min( a.size(), kType3MaxTokensForLcs ), nb = std::min( b.size(), kType3MaxTokensForLcs );
+        qualityScanCounters().shrinkLcsCells += std::uint64_t( na ) * std::uint64_t( nb );   // row 6's instrument (MEASURED, not changed)
+        return cloneLcsLen( std::span( a ).first( na ), std::span( b ).first( nb ), prev, cur );
     };
     if( std::ranges::any_of( members, []( const ShrinkMember& m ) { return m.head.size() * kShrinkMaxCut < m.base.size(); } ) )
     {

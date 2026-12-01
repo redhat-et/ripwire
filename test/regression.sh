@@ -1003,6 +1003,7 @@ for _g in \
     qualitykindscheck \
     qualityorigincheck \
     qualitypanelcheck \
+    qualityrescanlinearcheck \
     qualityscopecheck \
     qualitysignalcheck \
     qualitystalecheck \
