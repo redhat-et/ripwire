@@ -661,7 +661,7 @@ rowBytesOf(){ printf '%s' "$1" | grep -oE '<s t="[^"]*" n="[^>]*/>' | tr -d '\n'
 S100="$( rb --callers=sitesHub --limit=100000 )"; TS100="$( rootTag "$S100" callers )"
 SB100="$( printf '%s' "$S100" | grep -oE '<s t="[^"]*" n="[^>]*/>' | sed -E 's/ sites_at="[^"]*"//; s/ sites_total="[^"]*"//' | tr -d '\n' | wc -c | tr -d ' ' )"
 { [ "$( attr count "$TS100" )" = 150 ] && [ "$SB100" -lt 8000 ] && [ "$( rowBytesOf "$S100" )" -gt 16000 ] \
-  && printf '%s' "$S100" | grep -q 'n="sc000" p="c dir/s100.c:[0-9]*" sites_at="[0-9]* [0-9]* [0-9]'; } \
+  && printf '%s' "$S100" | grep -q 'n="sc000" p="c dir/s100.c:[0-9]*"\( e="[0-9]*"\)\{0,1\} sites_at="[0-9]* [0-9]* [0-9]'; } \
     && ok "(26) premise: sitesHub's 150 rows are $SB100 B bare and $( rowBytesOf "$S100" ) B with their sites_at= lists (the band sits between)" \
     || no "(26) premise moved: count=$( attr count "$TS100" ) bare=$SB100 full=$( rowBytesOf "$S100" )"
 D100="$( rb --callers=sitesHub )"; TD100="$( rootTag "$D100" callers )"

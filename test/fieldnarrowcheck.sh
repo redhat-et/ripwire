@@ -422,7 +422,7 @@ uMissing=""
 for want in '::UOwner::viaReexport#' '::UOwner::viaPick#' '::UOwner::viaTie#' '::UOwner::viaExt#' '::UOwner::viaTemplate#' '::UPick::selfPick#' '::UTie::selfTie#' 'dispositions calls=7 '; do
     grep -qF "$want" "$TMP/u.tsv" 2>/dev/null || uMissing="$uMissing [$want]"
 done
-for site in 'emit|p="u.cpp:4" in_id="u.cpp::UDerived::UDerived"' 'dual|p="u.cpp:9" in_id="u.cpp::UPick::UPick"' 'dual|p="u.cpp:11" in_id="u.cpp::UExt::UExt"' 'grab|p="u.cpp:14" in_id="u.cpp::UTD::UTD"'; do
+for site in 'emit|p="u.cpp:4" in_id="u.cpp::UDerived::UDerived" in_at="3-6"' 'dual|p="u.cpp:9" in_id="u.cpp::UPick::UPick" in_at="9-9"' 'dual|p="u.cpp:11" in_id="u.cpp::UExt::UExt" in_at="11-11"' 'grab|p="u.cpp:14" in_id="u.cpp::UTD::UTD" in_at="14-14"'; do
     "$BIN" "$FIX5" "--uses=${site%%|*}" --no-cache 2>/dev/null | grep -qF "<u role=\"import\" ${site#*|}/>" \
         || uMissing="$uMissing [--uses=${site%%|*} has no import row ${site#*|}]"
 done
@@ -484,7 +484,7 @@ EOF
 "$BIN" "$FIX6" --no-cache --pin-census="$TMP/v.tsv" >/dev/null 2>&1
 UTSV="$TMP/v.tsv"
 if grep -qF '::Holder::viaFake#' "$UTSV" 2>/dev/null && grep -qF '::Holder::viaGrand#' "$UTSV" && grep -qF 'dispositions calls=2 ' "$UTSV" \
-   && "$BIN" "$FIX6" --uses=m --no-cache 2>/dev/null | grep -qF '<u role="import" p="v.cpp:4" in_id="v.cpp::FakeDerived::FakeDerived"/>'; then
+   && "$BIN" "$FIX6" --uses=m --no-cache 2>/dev/null | grep -qF '<u role="import" p="v.cpp:4" in_id="v.cpp::FakeDerived::FakeDerived" in_at="4-4"/>'; then
     ok "(u8/u9 presence) the census names both Holder callers and counts 2 calls, and FakeDerived's using-declaration is an indexed import site"
 else
     no "(u8/u9 presence) usingbasefix fixture not observed — (u8)/(u9) would be vacuous"
