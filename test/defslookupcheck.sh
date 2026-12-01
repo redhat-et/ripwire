@@ -206,7 +206,7 @@ for a in r1 r6; do
     q=leaf; [ "$a" = r6 ] && q=twin
     ( cd "$RF" && RIPWIRE_DEFS_ENRICH=0 "$BIN" "$RF" --no-cache --defs=$q 2>/dev/null ) >"$TMP/${a}off.xml"
     stripped="$( perl -pe 's/ e="\d+"//g; s/ by="[^"]*"//g; s/ d e=: last line\.//; s/ d by=: every caller[^.]*\.//' "$TMP/$a.xml" )"
-    if grep -q ' e=\| by=' "$TMP/${a}off.xml"; then no "K: OFF still prints e= or by= ($a)"; elif [ "$stripped" = "$( cat "$TMP/${a}off.xml" )" ]; then ok "K: $a OFF = ON without e=/by= and their clauses, byte for byte"; else no "K: $a OFF differs from ON-minus-enrichment: $( diff <(printf '%s\n' "$stripped" | tr '>' '\n') <(tr '>' '\n' <"$TMP/${a}off.xml") | head -6 )"; fi
+    if [ ! -s "$TMP/${a}off.xml" ]; then no "K: OFF printed nothing ($a)"; elif grep -q ' e=\| by=' "$TMP/${a}off.xml"; then no "K: OFF still prints e= or by= ($a)"; elif [ "$stripped" = "$( cat "$TMP/${a}off.xml" )" ]; then ok "K: $a OFF = ON without e=/by= and their clauses, byte for byte"; else no "K: $a OFF differs from ON-minus-enrichment: $( diff <(printf '%s\n' "$stripped" | tr '>' '\n') <(tr '>' '\n' <"$TMP/${a}off.xml") | head -6 )"; fi
 done
 if [ "$( grep -c ' e="' "$TMP/r1.xml" )" -ge 1 ] && [ "$( grep -c ' by="' "$TMP/r6.xml" )" -ge 1 ]; then ok "K premise: ON prints e= and by= ($( grep -o ' by="' "$TMP/r6.xml" | wc -l | tr -d ' ' ) by= on r6)"; else no "K premise: ON printed no e= or no by="; fi
 
