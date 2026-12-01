@@ -388,7 +388,9 @@ fi
 # enclosing symbol has a resolved edge to the chosen definition (usesChosenCallers, the file:name rule):
 #   Alpha::find   the only find call, cpp/caller/caller.cpp:13, is EXTERNAL (no edge to Alpha::find) — the file:name
 #                 spelling cpp/alpha/alpha.cpp:find already answers count="0" call_sites_of_name="1"
-#   Widget::new   external_caller's Vec::<u32>::new() at src/lib.rs:91 binds nothing, so it is never a Widget::new row
+#   Gadget::new   caller's Widget::new() at src/lib.rs:77 resolves to Widget::new, so it is never a Gadget::new row. (This
+#                 row was Widget::new vs external_caller's Vec::<u32>::new() at src/lib.rs:91 until USES-EXTERNAL-CREDIT: the
+#                 bare --uses=new no longer lists that std call at all, so it can no longer be the premise.)
 while IFS='|' read -r fix sel bare site; do
     [ -z "$fix" ] && continue
     lists_site "$( fx "$fix" --uses="$bare" )" "$site" \
@@ -399,7 +401,7 @@ while IFS='|' read -r fix sel bare site; do
         || ok "(f) precision control: --uses=$sel does not list $site (same name, resolves elsewhere)"
 done <<'EOF'
 declinefix|Alpha::find|find|cpp/caller/caller.cpp:13
-rustqualfix|Widget::new|new|src/lib.rs:91
+rustqualfix|Gadget::new|new|src/lib.rs:77
 EOF
 U="$( tag_of "$( fx declinefix --uses=cpp/alpha/alpha.cpp:find )" uses )"
 [ "$( val_of "$U" count )" = 0 ] && [ "$( val_of "$U" call_sites_of_name )" = 1 ] \

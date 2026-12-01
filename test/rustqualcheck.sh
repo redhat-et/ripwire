@@ -24,7 +24,7 @@
 #
 # RED-FIRST (measured 2026-07-31, plain build, pre-lane binary kept as build/ripwire_base):
 #   fixture header       edges=2  ambiguous=0                (now 14 / 1)
-#   --uses    0 for new, helper, tool, deepfn, generic, area, gadget_free, run   (now 4/2/1/1/1/1/1/1)
+#   --uses    0 for new, helper, tool, deepfn, generic, area, gadget_free, run   (now 3/2/1/1/1/1/1/1; new was 4 before USES-EXTERNAL-CREDIT)
 #   --callers 0 for new, helper, tool, deepfn, generic, area, gadget_free, run   (now 2/2/1/1/1/1/1/1)
 #   --callees caller=2, crossdir_caller=0, amb_caller=0, bump=0, spin=0          (now 8/2/2/1/1)
 #   --expand=bump returned the WHOLE `impl Widget { … }` block                   (now just bump's body)
@@ -205,12 +205,12 @@ EXT="$( run "$FIX" --callees=external_caller --no-cache )"
 printf '%s' "$MAP" | grep -qE '<s t="fn" n="new"' \
     && ok 'the top-level scope-less "new" decoy IS in the map (so count=0 above is the HARD case)' \
     || no 'the top-level "new" decoy vanished from the corpus — the M-2 arm above is now vacuous'
-# --uses is a call-SITE count and is name-based by contract, so the site itself IS still listed under `new`
-# (4 sites: caller's Widget::new, external_caller's Vec::<u32>::new, and crossdir_caller's two). The
-# distinction is deliberate: --uses answers "where is this name written", the call graph answers "what
-# resolves to this def". Asserted so a future change cannot quietly conflate them.
-expect uses    new 4 "4 call SITES spell ::new (name-based use-sites, one of them the external Vec)"
-expect callers new 2 "but only 2 CALLERS — external_caller is not one of them"
+# --uses is a call-SITE count, name-based EXCEPT where the written path itself proves an outside target
+# (USES-EXTERNAL-CREDIT, test/usesexternalcheck.sh): external_caller's Vec::<u32>::new is a std path the resolver
+# refuses as QualifiedExternal, so it is no use-site of an in-tree `new` (it was the 4th site before that lane).
+# 3 sites stay: caller's Widget::new and crossdir_caller's two. --callers still counts CALLERS, not sites: 2.
+expect uses    new 3 "3 call SITES spell an in-tree ::new (the external Vec::<u32>::new is no use-site)"
+expect callers new 2 "and 2 CALLERS — external_caller is not one of them"
 
 # ── §5b RUST-PATH-OWNER: a path names the ONE type it resolves to (test/rustpathownerfix, its own tree so §1-§9's counts hold) ──
 # The canonical tier matches a path call's SCOPE NAME: `TestClient::new( 1 )` held every in-tree `TestClient::new`, and the ladder

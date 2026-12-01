@@ -874,11 +874,13 @@ struct LiteralUseFilter
 // that never matched the row's own root-relative p=, the map's id=, or a git path — the M6/L1/M0-5 finding.
 //
 // `proven` is Graph::provenSites: on a narrowed selector a call proven to another definition of the name is not one of its sites.
+// `externalCalls` is Graph::externalCallSites: a qualified call the resolver refused as bound outside the tree is no site (USES-EXTERNAL-CREDIT).
 // `keptForwards` is Graph::keptForwards: a FORWARDED call reference (`f.call( … )` standing for `f( … )`) is a use-site only
 inline std::pair<std::vector<UseSite>, std::size_t>
 collectUseSites( const rw::IngestResult& ing, const UsesSelector& sel, std::span<const char> isChosenCaller,
                  std::string_view rootForId = {}, std::span<const rw::NodeId> valueDefs = {}, const rw::ValueRefIndex* valueIndex = nullptr,
-                 std::span<const std::uint32_t> keptForwards = {}, LiteralUseFilter literals = {}, std::span<const rw::ProvenSite> proven = {} )
+                 std::span<const std::uint32_t> keptForwards = {}, LiteralUseFilter literals = {}, std::span<const rw::ProvenSite> proven = {},
+                 std::span<const std::uint32_t> externalCalls = {} )
 {
     using namespace rw;
     std::vector<UseSite> sites;
@@ -902,6 +904,11 @@ collectUseSites( const rw::IngestResult& ing, const UsesSelector& sel, std::span
         }
         // not a use-site: a type edge, a doc mention, a markdown [[wikilink]], or a forwarded call the resolver did not keep
         if( r.isCompose || r.isDocLink || r.lang == Lang::Markdown || !forwardCounts( r, refIndex, keptForwards ) )
+        {
+            continue;
+        }
+        // USES-EXTERNAL-CREDIT: nor a qualified call the resolver proved bound outside the tree (Graph::externalCallSites)
+        if( externalCallSkipped( r, refIndex, externalCalls ) )
         {
             continue;
         }
@@ -1028,7 +1035,7 @@ inline AliasUseSites collectAliasUseSites( const rw::IngestResult& ing, const rw
     UsesSelector aSel{};
     aSel.anyOfNames           = sorted;
     aSel.anyOfTags            = tags;
-    auto [ got, callsOfName ] = collectUseSites( ing, aSel, std::span<const char>{}, rootForId, {}, nullptr, g.keptForwards );
+    auto [ got, callsOfName ] = collectUseSites( ing, aSel, std::span<const char>{}, rootForId, {}, nullptr, g.keptForwards, {}, {}, g.externalCallSites );
     (void)callsOfName;
     std::erase_if( got, [ & ]( const UseSite& u ) { return u.from < isReached.size() && isReached[ u.from ]; } );
     rankUseSites( ing, g, got );
@@ -1178,7 +1185,7 @@ inline std::size_t appendMacroUseSites( const rw::IngestResult& ing, const rw::G
     UsesSelector mSel{};
     mSel.anyOfNames = names;
     mSel.anyOfTags  = tags;
-    auto [ got, callsOfName ] = collectUseSites( ing, mSel, std::span<const char>{}, rootForId, {}, nullptr, g.keptForwards );
+    auto [ got, callsOfName ] = collectUseSites( ing, mSel, std::span<const char>{}, rootForId, {}, nullptr, g.keptForwards, {}, {}, g.externalCallSites );
     (void)callsOfName;
     std::erase_if( got, []( const UseSite& u ) { return u.role != RefRole::Call && u.role != RefRole::Macro; } );
     rankUseSites( ing, g, got );
@@ -1288,7 +1295,7 @@ std::optional<int> runUses( const MainDispatch& d )
         std::size_t usDeclinedLiteralCalls = 0;
         const std::string_view usRootForId = usSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view{};
         auto [ sites, callSitesOfName ] = collectUseSites( ing, sel, isChosenCaller,
-                                                           usRootForId, defs, &usVri, g.keptForwards, { literalDefs, &usDeclinedLiteralCalls }, g.provenSites );
+                                                           usRootForId, defs, &usVri, g.keptForwards, { literalDefs, &usDeclinedLiteralCalls }, g.provenSites, g.externalCallSites );
         const rw::ValueRefIndex::DepthCuts usDepthCut = usVri.depthCutsFor( defs );
         rw::rankUseSites( ing, g, sites );   // cut-fix C: most-depended-on sites first, so the cap drops the lightest
         const rw::AliasUsesFacts usAliasFacts = appendAliasUseSites( ing, g, defs, usRootForId, cfg.columnar, sites );
@@ -1774,7 +1781,7 @@ std::optional<int> runSafeDelete( const MainDispatch& d )
     const std::vector<NodeId> literalDefs = rw::resolveAllByName( ing, sel.siteMatchName );
     std::size_t sdDeclinedLiteralCalls = 0;
     const auto                sitesPair      = collectUseSites( ing, sel, isChosenCaller,
-                                                                 sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view{}, defs, nullptr, g.keptForwards, { literalDefs, &sdDeclinedLiteralCalls }, g.provenSites );
+                                                                 sdSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view{}, defs, nullptr, g.keptForwards, { literalDefs, &sdDeclinedLiteralCalls }, g.provenSites, g.externalCallSites );
                                                                                                // .second (the un-narrowed
                                                                                                // call-site total) is not read here;
                                                                                                // .in_id is unused on this verb too, root
@@ -2578,7 +2585,7 @@ std::optional<int> runVerify( const MainDispatch& d )
         const std::vector<NodeId> literalDefs = rw::resolveAllByName( ing, sel.siteMatchName );
         std::size_t vfDeclinedLiteralCalls = 0;
         const auto [ sites, callSitesOfName ]    = collectUseSites( ing, sel, isChosenCaller,
-                                                                     verSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view{}, defs, nullptr, g.keptForwards, { literalDefs, &vfDeclinedLiteralCalls }, g.provenSites );
+                                                                     verSingleRoot ? std::string_view( cfg.roots[0] ) : std::string_view{}, defs, nullptr, g.keptForwards, { literalDefs, &vfDeclinedLiteralCalls }, g.provenSites, g.externalCallSites );
         (void) callSitesOfName;
         if( defs.empty() && sites.empty() )
         {
