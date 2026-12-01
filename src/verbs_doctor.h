@@ -444,6 +444,16 @@ inline const char* doctorLegendComment()
                        "present0=/present1=, size0=/size1=, and align0=/align1= disclose their values; the row gives the rebuild action; "
                        "state=\"not-checked\" means records exist but fewer than two records with a recorded type could be compared; "
                        "state=\"no-records\" means no layout record was registered. "
+                       "cache-revision names WHICH REVISION of the tree the cached facts were extracted from, which no other row "
+                       "does: on state=\"agree\", facts_rev= is 16 hex digits digesting the artifact's per-file (path, content hash) "
+                       "pairs and nothing else, so it holds still across a re-save that changed no content and moves when any "
+                       "indexed file's bytes change, and records= counts the per-file records that digest covers. It is NOT a "
+                       "freshness verdict: it says where the facts came from, never that the tree still stands there (every "
+                       "invocation re-validates each file at ingest time). state=\"no-blob\" means no artifact this binary can read "
+                       "is at that path, and index-cache's lean=/rich= says which rejection; state=\"disabled\" is the no-cache flag, "
+                       "where nothing was consulted at all, which is neither, and neither state reads a revision, so neither carries "
+                       "facts_rev= or records=. Only a NAMED artifact is ok=\"0\" when unreadable (a missing automatic blob is the ordinary cold "
+                       "start, and carries no hint= because hint= on this verb is failure-only). "
                        "NB no flag below is spelled with its leading dashes: an XML comment may not contain a "
                        "double hyphen, and this legend is one comment. -->";
 }
@@ -826,6 +836,89 @@ inline std::string doctorGitConfigTrustAttrs( const rw::Config& cfg )
     return attrs;
 }
 
+// ── the cache-revision row (card REVISION-GATE) ───────────────────────────────────────────────────────
+//
+// WHY THIS ROW EXISTS, beside index-cache's. index-cache states the FORMAT contract and whether this
+// binary can OPEN the artifact this root would consume. Neither it nor anything else said which REVISION
+// of the tree the facts inside that artifact were extracted from — the per-file content hashes the whole
+// warm path keys on had no user-visible surface at all, so "the answer I just got describes which tree?"
+// was a question no output could answer. facts_rev= is that name: a digest over the blob's offset table's
+// (pathHash, contentHash) pairs and nothing else (rw::cacheFactsRevision, src/ingest.h, which runs the
+// real openCacheFrame rather than a doctor-local re-read of the blob — the same reason
+// cacheArtifactVerdict is an export of ingest.cpp and not re-implemented here).
+//
+// STILL NOT A FRESHNESS VERDICT, and this row must not be read as one: it names the revision the facts
+// CAME FROM, never a claim that the tree still stands at it. Every invocation re-validates each file at
+// ingest time (the stat gate + the racy rule). Gate: test/revisiongatecheck.sh arm (c).
+struct DoctorCacheRevision
+{
+    bool        ok = false;
+    std::string attrs;
+};
+
+inline DoctorCacheRevision doctorCacheRevisionRow( const rw::Config& cfg, std::vector<char>& esc )
+{
+    DoctorCacheRevision out;
+    if( cfg.noCache )
+    {
+        // The third state the honesty contract requires, exactly as index-cache's source= makes it: no
+        // artifact was consulted at all, which is neither a revision nor a missing blob. Collapsing it
+        // into no-blob would claim a lookup happened and found nothing.
+        // No hint= here, and none on the ok="1" no-blob below: hint= is a FAILURE-ONLY attribute on
+        // this verb (§P11, test/doctorcheck.sh asserts an all-green run carries none), so what a
+        // passing row has to say belongs in doctorLegendComment, where both states are spelled out.
+        out.ok    = true;
+        out.attrs = "state=\"disabled\" checked=\"0\"";
+        return out;
+    }
+
+    const bool        named = !cfg.cacheFile.empty();
+    const std::string path  = named ? std::string( cfg.cacheFile ) : defaultCachePath( std::string( cfg.rootPath ) );
+    const rw::CacheFactsRevision rev = rw::cacheFactsRevision( path );
+    if( !rev.ok )
+    {
+        // The format verdict is index-cache's job and is not repeated here; this row says only that no
+        // revision could be read, and points at the row that says why. ok="0" ONLY for an artifact the
+        // user NAMED (a stated expectation not met) — a missing AUTO blob is the ordinary cold start,
+        // and failing there would report every fresh checkout as sick, the same rule index-cache uses.
+        out.ok    = !named;
+        // No records= here. The compact legend defines records= on the reading selected by facts_rev=
+        // (src/compactlegend.h), so a records= on a row carrying no facts_rev= would be an attribute no
+        // legend defines — and a count of the records of an artifact that does not exist tells a reader
+        // nothing anyway. state=/checked= ARE declared volatile: an artifact appearing between two runs
+        // takes this row from no-blob/0 to agree/1, and a determinism comparison strips only the
+        // attributes the row itself names (the declaration index-cache's volatile="lean,rich" makes, for
+        // the same reason).
+        out.attrs = "state=\"no-blob\" checked=\"0\" volatile=\"state,checked\"";
+        if( !out.ok )
+        {
+            out.attrs += " hint=\"no artifact this binary can read at that path — index-cache's lean=/rich= says which rejection\"";
+        }
+        return out;
+    }
+
+    // 16 lowercase hex, zero-padded: a revision NAME, so it must compare byte-for-byte across runs.
+    char hex[ 17 ];
+    for( int nib = 0; nib < 16; ++nib )
+    {
+        hex[ nib ] = "0123456789abcdef"[ ( rev.digest >> ( 60 - 4 * nib ) ) & 0xFull ];
+    }
+    hex[ 16 ] = '\0';
+    out.ok    = true;
+    out.attrs = "state=\"agree\" checked=\"1\" facts_rev=\"" + std::string( hex )
+              + "\" records=\"" + std::to_string( rev.records ) + "\"";
+    // The same declaration cache-dir and index-cache make, for the same reason, and unconditional as
+    // index-cache's volatile="lean,rich" is: these fields read an artifact any concurrent ripwire
+    // process may rewrite — a per-user automatic blob always, a NAMED blob whenever another run shares
+    // it — so two runs of this deterministic binary may legitimately disagree on exactly these and on
+    // nothing else. state= and checked= are named too, because an artifact that appears or disappears
+    // between two runs moves this row between agree and no-blob, and a determinism comparison strips
+    // only what the row declares.
+    out.attrs += " volatile=\"state,checked,facts_rev,records\"";
+    static_cast<void>( esc );   // no corpus-derived text on this row: a hex digest and two counts
+    return out;
+}
+
 struct DoctorLayoutCheck
 {
     bool        ok = false;
@@ -1115,6 +1208,15 @@ int runDoctor( const rw::Config& cfg, const char* argv0 )
     {
         const DoctorLayoutCheck layout = doctorLayoutCheck( esc );
         row( "layout", layout.ok, layout.attrs );
+    }
+
+    // ---- check 10: which REVISION the cached facts came from. Beside layout on purpose — layout reports
+    // the evidence that this PROCESS is one binary, and this reports the evidence that the artifact it
+    // would consume holds one tree's facts. Body in doctorCacheRevisionRow above, for the same reason
+    // check 7's and check 9's live in their own functions: runDoctor is a dispatcher.
+    {
+        const DoctorCacheRevision crev = doctorCacheRevisionRow( cfg, esc );
+        row( "cache-revision", crev.ok, crev.attrs );
     }
 
     const DoctorAgentRows agentRows = doctorAgentRows( cfg, argv0 );

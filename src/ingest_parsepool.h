@@ -682,10 +682,16 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                         le = objcLe;
                     }
                 }
+                // REVISION-WITNESS: hash UNCONDITIONALLY, not only when a cache will be written. The hash is
+                // also the only witness the emit path can slice against (IngestResult::fileContentHash), and
+                // --no-cache used to leave it 0 -- which is why the served-text seam reproduced MORE often with
+                // the escape hatch than without it (78 of 120 trials versus 30, measured 2026-11-29). One FNV-1a
+                // pass over bytes already in this thread's buffer; the DEFAULT path hashed here already, so the
+                // added work lands only on the run that opted out of the cache.
+                h = contentHash64( bytes );
+                scan.hash[ fileId ] = h;
                 if( sh.needsCacheHash )
                 {
-                    h = contentHash64( bytes );
-                    scan.hash[ fileId ] = h;
                     // A4-P7: capture (size,mtime) at hash time so saveCache can persist a stat-gate
                     // record for this file (cold run / new file / prewarm-skipped path).
                     const StatInfo si = statSizeTimes( path );
@@ -750,6 +756,16 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                         le = objcLe;
                     }
                 }
+                // REVISION-WITNESS: re-hash, because THIS read is the one the facts below are extracted from and the
+                // hash standing in scan.hash came from a DIFFERENT read — the prewarm miss pass hashed the file to
+                // decide its cached record had moved, and the body was not kept, so the parse reads it a second time.
+                // Normally both reads see the same bytes and the hash is the same; under an edit landing between them
+                // they are two revisions, and recording the earlier one makes the witness name bytes these facts did
+                // not come from. That is not only this card's seam: scan.hash is also the KEY the record is saved
+                // under, so a cache written from the prewarm's hash would claim the other revision's facts on the next
+                // warm run. The witness and the key must both describe the read that produced the facts.
+                h = contentHash64( bytes );
+                scan.hash[ fileId ] = h;
             }
 
             // hostile/degenerate nesting guard — MUST run BEFORE the parse (that is the whole point). #157:
@@ -1242,6 +1258,10 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         // server discloses it per incremental pass (`_reingest`), which it could not do from an env-gated
         // print. Read once here, after the pool join that orders every worker's increment.
         result.reparsedFiles = reparsedCount.load( std::memory_order_relaxed );
+        // REVISION-WITNESS: publish the per-file content hashes the crawl recorded, so the emit path can tell
+        // whether the bytes it re-reads are still the revision the offsets were taken from (src/filetext.h).
+        // A binary or unreadable file is left 0 here exactly as it is in scan.hash: no witness, nothing claimed.
+        result.fileContentHash = scan.hash;
 
         // A1 (team-index) — drift-proportional observable: report how many files re-parsed vs reused,
         // ONLY when RIPWIRE_CACHE_STATS is set (off by default → no stdout/stderr perturbation on any

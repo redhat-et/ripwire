@@ -244,6 +244,40 @@ const char* cacheArtifactVerdict( const std::string& path )
     return cacheRejectName( inspectCacheArtifact( path ) );
 }
 
+// The revision the blob's facts were extracted from — see the contract on CacheFactsRevision in ingest.h.
+// Deliberately the SAME openCacheFrame the read path runs (the reason cacheArtifactVerdict lives here):
+// the header guard, the exact-fit invariant and the table checksum all run before a byte of the table is
+// folded, so this never names a revision out of a blob this build would refuse. Header-and-table only —
+// no record is decoded and nothing is parsed, so it is safe in doctor's pre-ingest phase.
+//
+// WHAT GOES INTO THE FOLD, and why only that. The pairs are (pathHash, contentHash) in the table's own
+// ascending-pathHash order, which openCacheFrame has already validated as ordered — so the digest is a
+// pure function of "which paths at which contents", with the per-blob bookkeeping (recOffset, recLength,
+// recSum, the header's write stamp) left out on purpose. That is what makes a content-identical re-save
+// report the same revision. Native byte order is correct here and not a portability gap: the blob is
+// host-local and arch-guarded (kArtifactArch), so a frame this build opened was written by this build's
+// endianness and pointer width.
+CacheFactsRevision cacheFactsRevision( const std::string& path )
+{
+    const CacheFrame   frame = openCacheFrame( path );
+    CacheFactsRevision out;
+    if( !frame.ok )
+    {
+        return out;   // ok stays false: digest/records mean nothing, and the caller must not print them
+    }
+    std::string pairs;
+    pairs.reserve( frame.entries.size() * ( sizeof( std::uint64_t ) * 2 ) );
+    for( const CacheEntry& entry : frame.entries )
+    {
+        pairs.append( reinterpret_cast<const char*>( &entry.pathHash ), sizeof( entry.pathHash ) );
+        pairs.append( reinterpret_cast<const char*>( &entry.contentHash ), sizeof( entry.contentHash ) );
+    }
+    out.digest  = contentHash64( pairs );
+    out.records = std::uint32_t( frame.entries.size() );
+    out.ok      = true;
+    return out;
+}
+
 // Every prefix a cwd-spelled selector path can carry before its root-relative part (IngestResult::crawlRootPrefixes), in
 // the order selectorRootTail tries them: the root as typed, the root relative to the cwd, the root's absolute spellings.
 // $PWD is trusted only when its realpath IS getcwd, so a stale inherited PWD is ignored; a spelling that cannot be

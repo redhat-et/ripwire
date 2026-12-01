@@ -423,6 +423,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // Read anywhere it fired on a <def bodyless="1"> row too — a 107 B reading of an attribute that answer does not carry — and
     // a C function's tied declaration row now carries bodyless="1" on every --callers/--uses/--impact answer.
     { "bodyless",          "bodyless=N of total=: requested symbols with NO body by construction (t=modscope), never in shown=, never raising capped=", true, "bodies" },
+    { "text_unread",       "text_unread=N: N files changed on disk between the index read and this answer's read, so their TEXT was omitted (a signature, a body); names, lines and metrics are the indexed revision. Not a budget cut and never implied by capped=", false, "bodies" },
     // --uses=Owner.field's member form (fielduses.h appends kUsesFieldLegend to that answer alone). owner_candidates= is a
     // row attribute that exists only beside member=, so one head term defines the whole form.
     { "member",            "member=Owner.field: rows use that field; pinned=/amb_sites= rows with one owner/with owner_candidates=K; owners_of_name= fields so named" },
@@ -973,8 +974,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "sig", "s sig=: this row's signature, <=160 B; pair 1 only", true, "s", MapHeaderRead::No, {}, "path" },
     { "hop_nosite", "hop_nosite=N: N hops whose caller has no call naming the callee (inherit/impl/link, alias, constructor): no site=", false, "path", MapHeaderRead::No, {}, "path" },
     { "hop_nosite", "hop_nosite=N: N hops whose caller has no call naming the callee (inherit/impl/link, alias, constructor): no site=", false, "connect", MapHeaderRead::No, {}, "connect" },
-    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its length changed since indexing (then site= too)", false, "path", MapHeaderRead::No, {}, "path" },
-    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its length changed since indexing (then site= too)", false, "connect", MapHeaderRead::No, {}, "connect" },
+    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its content changed since indexing (then site= too)", false, "path", MapHeaderRead::No, {}, "path" },
+    { "hop_unread", "hop_unread=N: call=/sig= withheld on N hops: file unreadable or its content changed since indexing (then site= too)", false, "connect", MapHeaderRead::No, {}, "connect" },
     { "hop_notext", "hop_notext=N: call= withheld on N hops whose site text does not spell the callee (macro-expanded/generated)", false, "path", MapHeaderRead::No, {}, "path" },
     { "hop_notext", "hop_notext=N: call= withheld on N hops whose site text does not spell the callee (macro-expanded/generated)", false, "connect", MapHeaderRead::No, {}, "connect" },
     { "hop_redacted", "hop_redacted=N: call= withheld on N hops whose callee name sits in or against a redacted credential", false, "path", MapHeaderRead::No, {}, "path" },
@@ -1609,6 +1610,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "types", "types=N: layout types recorded (only those registered in src/model.h); omitted on state=disagree", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "type", "type=: the first layout type whose two records differ (state=disagree)", true, "c", MapHeaderRead::No, {}, "doctor" },
     { "unit0", "unit0=/unit1=/present0=/present1=/size0=/size1=/align0=/align1=: the two disagreeing records' values", true, "c", MapHeaderRead::No, {}, "doctor" },   // also defines unit1= present0= present1= size0= size1= align0= align1=
+    { "facts_rev", "facts_rev=/records=: which revision the cached facts came from (a digest of the artifact's per-file path+content hashes) and how many file records it covers; not a freshness verdict", true, "c", MapHeaderRead::No, {}, "doctor" },   // also defines records=
     // quality-panel: src/qualitypanel.h writePanelReport (+ kPanelLegend)
     { "preset", "preset=: strict (5 stable families, cut 2), default (6, cut 2), lenient (6, cut 1); selects, never weights", false, "quality_panel", MapHeaderRead::No, {}, "quality-panel" },
     { "families", "families=6: evidence families: structural lexical confusion historical colocation state", false, "quality_panel", MapHeaderRead::No, {}, "quality-panel" },

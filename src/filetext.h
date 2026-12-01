@@ -8,10 +8,12 @@
 //
 // It answers three things the lambdas could not:
 //   * readable or not — `text()` is nullptr when the file could not be opened, so "could not read" is never "empty file";
-//   * changed since indexing — `stale()` compares the read length with the parsed length the index recorded
-//     (FileHealth::fileBytes; 0 = not measured, then nothing is claimed). A LENGTH compare: the index stores no content
-//     hash, so a same-length edit is not seen here (the CLI indexes in the same run, and the MCP server re-stats every file's
-//     mtime/size/ctime before each request, so only an edit inside one request's window reaches this reader);
+//   * changed since indexing — `stale()` compares the bytes just read against the CONTENT HASH the crawl recorded for
+//     that file (IngestResult::fileContentHash, REVISION-WITNESS). It was a LENGTH compare until the seam below was
+//     closed, and a length compare does not see a same-length edit: an arity change, a renamed parameter, a swapped
+//     identifier. Those are exactly the edits that leave the recorded offsets in bounds and therefore sliceable, so a
+//     length compare let the worst case through. When no hash was recorded (0 — a lean IngestResult, a file the crawl
+//     never read) it falls back to the length, and when neither witness exists it claims nothing;
 //   * where a line starts — `lineStarts()` is built once per file on first ask, never by rescanning from byte 0 per site.
 // Entries are heap-held, so a reference handed out stays valid while later files are read (ankerl's map moves its values
 // on rehash, which the lambdas' `return contents.emplace(...)->second` relied on not happening).
@@ -19,6 +21,7 @@
 #include "ingest.h"            // canonicalCrawlRoot / crawlPathStaysInRoot — the crawl's own root boundary, re-checked at read
 #include "model.h"
 #include "infra/ownedfile.h"   // OwnedFile — the stream is owned before any other line runs
+#include "infra/hashutil.h"   // fnv1a64 + kFnv1aLegacySeed64 — the SAME bits ingest records as a file's content hash
 
 #include <cstdint>
 #include <cstdio>
@@ -32,6 +35,53 @@
 
 namespace rw
 {
+
+// REVISION-WITNESS (card REVISION-GATE) — the ONE place a re-read file's bytes are compared with the revision the index
+// extracted its facts from. ingest() stores each symbol's BYTE OFFSETS and every text-serving verb re-reads the file to
+// slice them; the guard at those slices was a BOUNDS check, which a foreign region of a same-or-larger file passes, so
+// an answer could carry revision A's name and line beside revision B's signature with nothing disclosed and exit 0
+// (test/revisiongatecheck.sh arm (d) is the standing proof; the captured instance was an ordinary `--for` answer).
+//
+// The witness is strongest-first, and says so rather than silently weakening:
+//   * a recorded content hash (IngestResult::fileContentHash) — exact: any edit at all is seen;
+//   * else the parsed byte LENGTH (FileHealth::fileBytes) — partial: a same-length edit is invisible to it. This is the
+//     pre-REVISION-WITNESS behaviour and it is kept for a lean or stub IngestResult, which records no hash;
+//   * else true — NO witness exists, so no claim is made either way. A caller may not read `true` as "verified".
+inline bool indexRevisionMatches( const IngestResult& ing, std::uint32_t fid, std::string_view bytes )
+{
+    if( fid < ing.fileContentHash.size() && ing.fileContentHash[ fid ] != 0 )
+    {
+        // The same bits ingest_cache.h's contentHash64 records: FNV-1a-64 on the STORED seed. It is a cache KEY and must
+        // not move, so this comparison names the seed explicitly instead of reaching for arch.h's own fnv1a64 basis.
+        return hashutil::fnv1a64( bytes, hashutil::kFnv1aLegacySeed64 ) == ing.fileContentHash[ fid ];
+    }
+    if( fid < ing.fileHealth.size() && ing.fileHealth[ fid ].fileBytes != 0 )
+    {
+        return std::size_t( ing.fileHealth[ fid ].fileBytes ) == bytes.size();
+    }
+    return true;
+}
+
+// Make a just-read buffer safe to slice INDEX offsets out of: keep it when it is still the indexed revision, CLEAR it
+// when it is not, and return whether it was kept. Clearing is the honest answer and it is also the mechanical one: every
+// slice site already refuses a span that runs past the end (`b <= src.size()`), so an emptied buffer makes each of them
+// omit its text rather than serve a foreign region — no per-site edit that a later site could forget to copy. `changed`
+// counts the files omitted, for the answer's own disclosure: an omission the reader cannot see is a silent wrong answer,
+// not a safe one.
+inline bool keepIfIndexRevision( const IngestResult& ing, std::uint32_t fid, std::string& bytes, std::size_t* changed )
+{
+    if( indexRevisionMatches( ing, fid, bytes ) )
+    {
+        return true;
+    }
+    bytes.clear();
+    bytes.shrink_to_fit();
+    if( changed != nullptr )
+    {
+        ++*changed;
+    }
+    return false;
+}
 
 class FileTextCache
 {
@@ -48,17 +98,14 @@ public:
     // The legacy contentOf contract: the bytes, or "" when unreadable (the reader then finds no span inside it).
     const std::string& contentOf( std::uint32_t fid ) { return entry( fid ).text; }
 
-    // True when the file was read and its length differs from the length the index parsed: byte offsets and line numbers
-    // stored in the index no longer describe it. False when not measured (fileBytes 0) or unreadable (text() says that).
+    // True when the file was read and its bytes are NOT the revision the index took its offsets from: every byte offset
+    // and line number stored for it addresses a different file, so nothing sliced out of these bytes may be served under
+    // an indexed symbol's name. False when unreadable (text() says that) and false when no witness was recorded, which
+    // is "nothing is claimed", never "verified".
     bool stale( std::uint32_t fid )
     {
         const Entry& e = entry( fid );
-        if( !e.ok || fid >= ing_.fileHealth.size() )
-        {
-            return false;
-        }
-        const std::uint32_t parsed = ing_.fileHealth[ fid ].fileBytes;
-        return parsed != 0 && parsed != e.text.size();
+        return e.ok && !e.revOk;
     }
 
     // Byte offset of each line's first byte (line 1 at [0]); empty when unreadable. Built once per file.
@@ -89,6 +136,10 @@ private:
         std::vector<std::uint32_t> lines;
         bool                       ok         = false;
         bool                       linesBuilt = false;
+        // Taken ONCE, on the bytes as they came off disk, before any test fault rewrites them: whether this is still the
+        // revision the index drew its offsets from. Per-call re-hashing would also charge every stale() ask for a pass
+        // over the file, and stale() is asked per row.
+        bool                       revOk      = true;
     };
 
     Entry& entry( std::uint32_t fid )
@@ -126,6 +177,12 @@ private:
                 if( err )
                 {
                     e->text.clear();   // a failed read is unreadable, never a short file
+                }
+                else
+                {
+                    // REVISION-WITNESS, taken here and nowhere else: on the bytes as read, before testFault rewrites
+                    // them, so each test hook states which property it breaks instead of breaking one by accident.
+                    e->revOk = indexRevisionMatches( ing_, fid, e->text );
                 }
             }
         }
@@ -175,6 +232,10 @@ private:
         else if( e.ok && ed != nullptr && *ed != '\0' && path.find( ed ) != std::string_view::npos )
         {
             e.text.insert( 0, "// edited\n// after the crawl\n" );
+            e.revOk = false;   // what this fault SIMULATES, stated: these bytes are not the indexed revision. It held
+                               // before only because the insertion also moved the length, which the BLANKED fault below
+                               // deliberately does not — and that one must stay NOT stale (a current file whose text
+                               // spells nothing, the macro-expanded shape), so neither may ride on the other's side effect.
         }
         else if( e.ok && bl != nullptr && *bl != '\0' && path.find( bl ) != std::string_view::npos )
         {
@@ -189,6 +250,45 @@ private:
     HashMap<std::uint32_t, std::unique_ptr<Entry>> cache_;
     std::size_t                                  reads_ = 0;
     std::optional<std::string>                   rootReal_;
+};
+
+// The `contentOf` the text-serving verbs ask, with the revision check folded into the contract they already had: the
+// file's bytes when they are still the revision the index drew its offsets from, and the EMPTY string when they are not.
+//
+// Four near-identical hand-rolled lambdas in serialize.h read files this way (packCandidates, packBodies, packHops,
+// estimateExpandBodyTokens) plus one in eval.h, each with its own fopen loop, no revision check, no §SEC1 root re-check
+// and no way to tell a failed read from an empty file. They are this class now. "" is the answer each of them already
+// handled — every slice site refuses a span past the end of its buffer — so a foreign revision omits its text instead of
+// serving a region of a file that no longer exists, and `changedFiles()` is what the answer discloses so the omission is
+// visible rather than silent.
+class IndexRevisionText
+{
+public:
+    explicit IndexRevisionText( const IngestResult& ing ) : texts_( ing ) {}
+
+    const std::string& contentOf( std::uint32_t fid )
+    {
+        if( texts_.stale( fid ) )
+        {
+            changed_.insert( fid );
+            return none_;
+        }
+        return texts_.contentOf( fid );
+    }
+
+    // Files read for this answer whose bytes were NOT the indexed revision, so their text was omitted. Distinct files,
+    // not sites: one changed file omits every row that would have been sliced out of it, and the reader is owed the
+    // count of files it can no longer see text from, which is also the count that cannot grow with the row cap.
+    //
+    // This is the WHOLE public surface on purpose. A filesRead() and a texts() escape hatch were written here and
+    // deleted the same hour, unused: --quality-delta called them dead code and was right. The wrapped cache is reachable
+    // by constructing one directly where a verb genuinely needs stale() or lineStarts().
+    std::size_t changedFiles() const noexcept { return changed_.size(); }
+
+private:
+    FileTextCache          texts_;
+    HashSet<std::uint32_t> changed_;
+    const std::string      none_;
 };
 
 }   // namespace rw

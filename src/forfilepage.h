@@ -29,6 +29,7 @@
 #include "redact.h"      // redactInPlace — the top-level text is file text, redacted like any served body
 #include "infra/tablelookup.h"   // isOneOf — the one "is this word in the table" predicate
 #include "serialize.h"   // escapeXml, appendCdataSafe, cleanSig, truncateUtf8WithEllipsis
+#include "filetext.h"    // rw::keepIfIndexRevision — index offsets are only sliced out of the indexed revision
 
 #include <algorithm>
 #include <cstdint>
@@ -405,6 +406,10 @@ inline FileText loadFileText( const IngestResult& ing, std::uint32_t f )
     {
         t.src  = std::move( *read );
         t.read = true;
+        // REVISION-WITNESS (src/filetext.h): the page's rows are cut at index spans (cleanSig on s.sigStartByte), so a
+        // file edited since the crawl reads as read-but-empty — every row's span test then fails and no foreign slice
+        // is served under an indexed name. `read` stays true: the file WAS readable, which is a different fact.
+        rw::keepIfIndexRevision( ing, f, t.src, nullptr );
     }
     for( std::uint32_t i = 0; i < t.src.size(); ++i )
     {

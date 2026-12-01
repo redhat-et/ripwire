@@ -111,8 +111,17 @@ echo "$HEAD_ATTR" | grep -qE '^head="[0-9a-f]{9}"$' \
 if echo "$OUT" | xmllint --noout - 2>/dev/null; then ok "xmllint clean"; else no "xmllint reported malformed XML"; fi
 
 # §P11 doctor item: hint= is a FAILURE-only attribute — an all-green run must carry none.
-echo "$OUT" | grep -q 'hint=' \
-    && no "happy path (all checks ok) wrongly carries a hint= somewhere" \
+#
+# MATCH THE ATTRIBUTE, NOT THE STRING (2026-11-30). This was `grep -q 'hint='` over the whole answer, and $OUT is
+# taken with --legend=full, so the legend's own sentence explaining the rule — "carries no hint= because hint= on this
+# verb is failure-only" — counted as a violation of it. Six CI legs red on prose, with ` hint="` appearing zero times
+# in the answer. A textual ratchet that reads prose is a recorded trap here: langidentitycheck once counted the comment
+# explaining why the code no longer uses `== Lang::` as an occurrence of it.
+#
+# ` hint="` is the only spelling a real hint can have (doctorHint builds ` hint=\"...\"` in src/verbs_doctor.h), so this
+# is STRICTER, not laxer: every true positive still fires and prose no longer can.
+echo "$OUT" | grep -qE ' hint="' \
+    && no "happy path (all checks ok) wrongly carries a hint= attribute somewhere" \
     || ok "happy path carries no hint= (hint= is failure-only)"
 
 CACHE_ROW="$( echo "$OUT" | grep -oE '<c n="cache-dir"[^<]*/>' )"

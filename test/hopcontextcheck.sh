@@ -32,9 +32,9 @@
 #  (10) no site   — a hop with no site still prints the callee's sig= (Python import alias, TS import alias); a one-line
 #                   caller's call= starts at its statement, not its own signature
 #  (11) CodeRabbit #535 — the reader re-checks the crawl root before it opens a file (a file outside it is unreadable, fail
-#                   closed); a file whose length changed since indexing withholds site= too, on a full hop and on a later
+#                   closed); a file whose content changed since indexing withholds site= too, on a full hop and on a later
 #                   --path pair's site-only hop; the site pick's legend says arity fit, then owner (C++ B::get( 3 ) vs
-#                   get( 1, 2 )); hop_unread='s legend says the check is a length compare; under --max-tokens the --connect
+#                   get( 1, 2 )); hop_unread='s legend says the check is a CONTENT compare (REVISION-WITNESS); under --max-tokens the --connect
 #                   root counts describe the hops the pass prints (TS import aliases, a leg dropped) and fp=/tp= keep their
 #                   clause at the deepest shed; a withheld call= counts no redaction (MCP path_between and connect stderr)
 #
@@ -672,10 +672,10 @@ if ran("pp_path") and ran("pp_edit2"):
     s1 = [r for r in rows(t, "s") if 'p="p1.c:1"' in r]
     check(len(s2w) == 1 and 'site="p2.c:3"' in s2w[0] and ' call="' not in s2w[0], "(11) twin: pair 2 of --path=src,sink is a site-only hop (site=p2.c:3)")
     check(len(s2) == 1 and ' site="' not in s2[0] and ' hop_unread="1"' in t and len(s1) == 1 and 'site="p1.c:3"' in s1[0] and ' call="' in s1[0],
-          "(11) p2.c's length changed: pair 2's site-only hop withholds site= (hop_unread=1); pair 1 keeps site= and call=")
+          "(11) p2.c's content changed: pair 2's site-only hop withholds site= (hop_unread=1); pair 1 keeps site= and call=")
 if ran("c_edited") and ran("c_edited.full"):
-    check("length changed since indexing" in rd("c_edited") and "length changed since indexing" in rd("c_edited.full"),
-          "(11) hop_unread='s legend (compact and full) says the change check is a length compare")
+    check("content changed since indexing" in rd("c_edited") and "content changed since indexing" in rd("c_edited.full"),
+          "(11) hop_unread='s legend (compact and full) says the change check is a CONTENT compare (REVISION-WITNESS: it was a length compare until the index recorded a per-file content hash, and a length compare cannot see a same-length edit)")
 if ran("om_path") and ran("om_path.full"):
     t, tf = rd("om_path"), rd("om_path.full")
     check('site="m.cpp:8"' in row(t, "B::get") and "get( 1, 2 )" in row(t, "B::get"),

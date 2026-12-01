@@ -2583,6 +2583,18 @@ struct IngestResult
     CrawlSkips              crawlSkips;   // §L1 skip taxonomy + unindexed-ext histogram — see CrawlSkips
     std::vector<FileHealth> fileHealth;   // §L1 parse health, parallel to `files` — see FileHealth
 
+    // REVISION-WITNESS (card REVISION-GATE): fileId -> contentHash64 of the bytes this file's facts were
+    // extracted from, parallel to `files`; 0 means NO WITNESS WAS RECORDED (a lean/stub IngestResult, a file
+    // the crawl never read, a fileId past this vector's size) and nothing may be concluded from it.
+    //
+    // Why a hash and not the length in fileHealth[].fileBytes: ingest() records each symbol's BYTE OFFSETS
+    // and the emit path RE-READS the file to slice them (src/filetext.h, src/serialize.h). Those are two
+    // reads, so an edit landing between them makes the recorded offsets address a different region of a
+    // different revision -- and the only guard at the slice was a BOUNDS check, which such a region passes.
+    // A length compare misses a same-length edit; this is the identity the slice can be vouched for against
+    // (rw::indexRevisionMatches in src/filetext.h is the one comparison site).
+    std::vector<std::uint64_t> fileContentHash;
+
     // #157: fileId -> 1 when ingest's own pre-parse nesting guard (json/yaml/markdown/kotlin) refused this
     // file, 0 otherwise. Parallel to `files`, EXACT (unlike crawlSkips.nestRefused's capped row list), so
     // every OTHER corpus-reading parse site (the --match/--pattern/--lint structural-query walk in

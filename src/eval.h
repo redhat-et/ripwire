@@ -16,6 +16,7 @@
 // numbers move as commits land — it's a benchmark you re-run, not a byte-stable snapshot.
 
 #include "model.h"
+#include "filetext.h"    // rw::IndexRevisionText — THE per-answer file reader: one read per file, revision-checked before any offset is sliced
 #include "graph.h"
 #include "gitmine.h"
 #include "lexical.h"   // subtokens()
@@ -623,19 +624,11 @@ inline std::vector<RetrievalGoldItem> qualifyingGoldPool( const IngestResult& in
 {
     // Read each file's content once, cached; a symbol qualifies iff docPhraseFirstLine yields a non-empty
     // stopworded phrase (so BOTH query modes are well-defined for every scored symbol — same gold set).
-    HashMap<std::uint32_t, std::string> contents;
-    const auto contentOf = [ & ]( std::uint32_t fid ) -> const std::string&
-    {
-        const auto it = contents.find( fid );
-        if( it != contents.end() )
-        {
-            return it->second;
-        }
-        std::string s;
-        if( fid < ing.files.size() )
-        { std::ifstream in( diskPath( ing, fid ), std::ios::binary ); if( in ) { std::ostringstream ss; ss << in.rdbuf(); s = ss.str(); } }
-        return contents.emplace( fid, std::move( s ) ).first->second;
-    };
+    // REVISION-WITNESS: the shared per-answer reader (src/filetext.h), not a sixth hand-rolled one. docPhraseFirstLine
+    // below slices an INDEX byte offset out of these bytes, so the gold pool had the same two-reads seam every served
+    // surface had; a file that changed since indexing reads as "" and is skipped by the `src.empty()` test already here.
+    rw::IndexRevisionText texts( ing );
+    const auto            contentOf = [ & ]( std::uint32_t fid ) -> const std::string& { return texts.contentOf( fid ); };
 
     std::vector<RetrievalGoldItem> pool;
     for( NodeId id = 0; id < ing.symbols.size(); ++id )

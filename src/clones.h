@@ -7,6 +7,7 @@
 // it, don't reimplement" (and "if you fix this, fix its twins"). Type-3 (gapped) clones are a later upgrade.
 
 #include "model.h"
+#include "filetext.h"   // rw::indexRevisionMatches — the bytes a span is normalized out of must be the indexed revision
 #include "infra/sortutil.h"   // sortUnique
 #include "infra/Diagnostics.h"  // DISCLOSE — graceful-degrade on the Type-3 pair-cap guard (never throw)
 #include "infra/hashutil.h"     // sanitizer-clean modulo-2^64 FNV multiplication
@@ -426,6 +427,11 @@ inline thread_local std::vector<std::uint32_t>* tlCloneReads = nullptr;
 
 // Read one indexed file whole, the way both clone passes always have. false (and `bytes` empty) when it cannot be
 // opened or read, or is empty: such a file contributes no bodies (never a crash).
+//
+// REVISION-WITNESS: also false when the bytes are no longer the revision the index drew its offsets from. Both clone
+// passes normalize an index SPAN out of what this returns, so a file edited between the crawl's read and this one would
+// have had a foreign region normalized, keyed and reported as the named symbol's body — a clone group over code that was
+// never there. An edited file contributes no bodies, exactly as an unreadable one does, which both callers handle.
 inline bool readCloneSourceFile( const IngestResult& ing, std::uint32_t fileId, std::string& bytes )
 {
     bytes.clear();
@@ -450,6 +456,10 @@ inline bool readCloneSourceFile( const IngestResult& ing, std::uint32_t fileId, 
         }
     }
     std::fclose( fp );
+    if( !bytes.empty() && !indexRevisionMatches( ing, fileId, bytes ) )
+    {
+        bytes.clear();
+    }
     return !bytes.empty();
 }
 

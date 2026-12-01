@@ -222,13 +222,7 @@ inline constexpr const char* kGraphCountFloorTextLine =
 // The #66 clause for the prose dialect. "" at zero — the absence IS the confident case, same as the attribute.
 inline std::string graphUnindexedTextClause( std::size_t unindexedFiles )
 {
-    if( unindexedFiles == 0 )
-    {
-        return {};
-    }
-    char buf[128]; // literal 63 B + one size_t at 20 digits = 83 B worst case; snprintf truncates regardless
-    rw::formatTo( buf, sizeof( buf ), " graph_unindexed={} (files no grammar in this build could read at all)", unindexedFiles );
-    return buf;
+    return rw::countAbsentAtZero( " graph_unindexed=", unindexedFiles, " (files no grammar in this build could read at all)" );
 }
 
 // --lego shipped with NO legend at all (a bare <ctx root=><lego>…); one literal for the CLI verb and its MCP

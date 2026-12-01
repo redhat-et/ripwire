@@ -133,7 +133,7 @@ TABLE = {
     ( "src/lexical.h", "attrBuf" ):  ( 2, "safe", "attrBuf[48] x2: ' confidence=\"%s\" margin_pct=\"%d\"' where %s is the two-value literal high|low and %d is a 0..100 percent — worst case ' confidence=\"high\" margin_pct=\"100\"' = 34 B against 47 usable + NUL, 13 B of margin; then (lane ROUTING) ' file_gap_pct=\"%d\"' over a 20..100 percent, worst case 20 B, appended to the string before the buffer is reused. No user text can reach any interpoland." ),
     ( "src/packtask.h", "extra" ):     ( 1, "safe", "extra[240], ONE site (#786 PACK-PARTNERS, train m5-1126-4): packTaskPartnersSection's <partners> open-tag attributes ' window=\"{} commits\" commits=\"{}\" seeds=\"{}\" floor=\"{}\"{}{}{}{}'. 47 B of literal; kCoBoostCommitWindow 500 (3 digits) and kCoSupportFloor 3 (1 digit) are constants; commits is a std::size_t (20 digits at absolute most), seeds a std::uint32_t (10). The four string interpolands are fixed vocabulary plus integers: the literal ' floor_tail=\"corroborated\"' (26 B) or empty, ' bulk_skipped=\"N\"' with a std::uint32_t (26 B at most) or empty, packTaskPartnersPolicyAttrs (bots_included=/bots_skipped=, agent_commits=, renames=, each a std::uint32_t: 75 B at most) and gitstamp::shallowAttr (12 B or empty). Worst case, computed from the format with every count at its type's maximum: 220 B + NUL against 240, 19 B of margin. Escaper irrelevant: no interpoland carries caller text." ),
     ( "src/packtask.h", "tag" ):       ( 1, "safe", "tag[144], ONE site (PB1, 2026-11-19: it was two; the render-failed branch is the survivor and gained a capped= field, widening the buffer 112 -> 144): '<bodies shown=\"0\" total=\"%zu\" capped=\"%d\"%s></bodies>' — %zu is a vector size (20 digits at absolute most), %d is 0|1, %s is the literal ' compress=\"1\"' or empty. Worst case 40 fixed + 20 + 1 + 13 = 74 B against 111 usable. The render-failed marker '<bodies shown=\"0\" total=\"%zu\" render_failed=\"1\"></bodies>' is 54 fixed + 20 = 74 B. Escaper irrelevant: no interpoland carries text." ),
-    ( "src/serialize.h", "open" ): ( 5, "safe", "open[112]: '<bodies shown=\"%zu\" total=\"%zu\" capped=\"%d\"%s>' — two sizes, a 0|1, and the same fixed compress literal. Worst case 33 fixed + 40 + 1 + 13 = 87 B against 111 usable. Same all-numeric/fixed-vocab class as its packtask.h sibling. lane/cutfix-bodies (2026-09-23) added two open[96]: the cut non-lens '<sigs shown=\"{}\" total=\"{}\" capped=\"1\">' (packSignatures) and the cut '<outline shown=\"{}\" total=\"{}\" capped=\"1\">' (packOutline) — 36 and 39 B of literal plus two std::size_t at 20 digits = 79 B worst case against 95 usable, all-numeric. Train 18 re-derived this row on the merged tree (4 on main, -1 for lane A's packSignatures open[80] now built by sigsOpenTag's nb[96], +2 for lane B's cuts = 5: the <sigs>, <bodies>, two <hops> and <outline> open tags)." ),
+    ( "src/serialize.h", "open" ): ( 3, "safe", "open[112]: '<bodies shown=\"%zu\" total=\"%zu\" capped=\"%d\"%s>' — two sizes, a 0|1, and the same fixed compress literal. Worst case 33 fixed + 40 + 1 + 13 = 87 B against 111 usable. Same all-numeric/fixed-vocab class as its packtask.h sibling. lane/cutfix-bodies (2026-09-23) added two open[96] for the cut '<sigs ...>' and '<outline ...>' tags; REVISION-GATE (2026-11-30) took both back out, because text_unread= has to sit INSIDE those tags and a third conditional attribute in one format call is where this class of row stops being checkable by eye. Each now composes on std::string from an nb[96] numeric run plus textUnreadAttr(), counted on the `nb` row above. So 3, not 5: <bodies> and the two <hops>. The <bodies> one keeps open[160] and gains ONE bounded string interpoland (textUnreadAttr's <=36 B) beside bodylessAttr's 40 and the fixed compress literal: 33 fixed + 40 + 36 + 13 = 122 B against 159 usable, so this row is no longer purely all-numeric and still has 37 B of margin." ),
     # ── src/arch.h ───────────────────────────────────────────────────────────────────────────────────────
     ( "src/arch.h", "hex" ):           ( 1, "not-markup", "hex[17] in archWriteBaseline: '{:016x}' of ONE uint64 violation hash and no string argument — exactly 16 lowercase digits + NUL = 17 B, so it cannot truncate. Appended to the .ripwire_arch_baseline sidecar's bytes, which go to that file through pathguard::writeAllAndClose; never emitted as a document." ),
     # ── src/cli.h ────────────────────────────────────────────────────────────────────────────────────────
@@ -223,7 +223,9 @@ NUMERIC_ONLY = {
     ( "src/editcheck.h", "callersOpen" ): 1,
     ( "src/editcheck.h", "cc" ): 1,
     ( "src/editcheck.h", "defsAttr" ): 1,
-    ( "src/graphlegend.h", "buf" ): 7,
+    ( "src/graphlegend.h", "buf" ): 6,   # REVISION-GATE (2026-11-30): -1, graphUnindexedTextClause's buf[128] is gone. Its
+                                         # guard-buffer-formatTo shape was a 41-token clone of serialize.h's new text_unread=
+                                         # attribute helper, which --quality-delta gated on; both are rw::countAbsentAtZero now.
     ( "src/handoff.h", "degBuf" ): 1,
     ( "src/handoff.h", "sBuf" ): 1,
     ( "src/htmlexport.h", "rankBuf" ): 1,
@@ -276,7 +278,16 @@ NUMERIC_ONLY = {
                                       #   "{}" of one std::uint32_t, ten digits worst case against 15 usable + NUL, no %s and
                                       #   nothing escaped, so it does not join the string-interpolating population
     ( "src/serialize.h", "lineAttr" ): 1,
-    ( "src/serialize.h", "nb" ): 8,   # row 6 (2026-09-12): appendCalleeNameRow's `"\" l=\"{}\"/>"` buffer went with the merge.
+    ( "src/serialize.h", "nb" ): 11,  # row 6 (2026-09-12): appendCalleeNameRow's `"\" l=\"{}\"/>"` buffer went with the merge.
+                                      # REVISION-GATE (2026-11-30), 8 -> 12 and the `open` row 5 -> 3, which is ONE move, not two:
+                                      # text_unread= needed the same guard-and-buffer at three open tags, so the attribute itself
+                                      # became textUnreadAttr(), which needs NO buffer (rw::countAbsentAtZero, on std::string — and
+                                      # graphlegend.h's one-caller twin of that shape went the same way, 7 -> 6 there, because
+                                      # --quality-delta read the pair as a clone and gated on it), and the two cut tags that used to format
+                                      # themselves whole into an `open` buffer now compose `<sigs`/`<outline` + an nb[96] numeric
+                                      # run + that attribute on std::string. Net: +1 textUnreadAttr, +1 in sigsOpenTag, +2 for the
+                                      # recomposed cut tags, -1 for the helper that no longer has a buffer; -2 `open` sites, both
+                                      # moved to nb. Every one of the 11 left is all-numeric, so the class is unchanged.
                                       #   cut-fix lane A (2026-09-23): +2, sigsOpenTag's nb[96] — ' shown="{}" total="{}" capped="1"'
                                       #   (31 B literal + two size_t at 20 digits = 71 B worst case, against 95 usable + NUL) and
                                       #   ' docs_dropped="{}"' (16 B + 20 digits = 36 B). Counts only, no %s, nothing escaped.
