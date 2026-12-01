@@ -659,6 +659,12 @@ struct RouteDecision
 //      as the excluded name. The RT3 LITERAL veto stands for these kinds. A question one of the #635 graph forms reads (`callers of
 //      X`, `common callers of A and B`, `path from A to B`: lexical.h parseGraphSubject) keeps its --for answer and the graph block in
 //      it: the subject would route `common callers of A and B` to --impact on A alone (forroutecheck m1).
+// SPELLED, AS RULE E ASKS. Rules 2 and 4 route on the subject only when the question spells it in a backtick span (rule E's own
+// premise for a symbol). An unbackticked name is read from prose, where the subject is often the actor ("how parse_config calls
+// helper", "what does Injector.loadProvider invoke": --callers / --uses on it answers the reverse question) or one clause of
+// several ("Where is barrier_interval_ms defined and what reads it?"). Every subject the 105 lookups routed on (30 --defs, 5 rule-4
+// subjects) was backticked; the unbackticked ones reddened c1stamp, mcpstamp, anchorhonesty H2, fnslot M1/F4, fordecltwin n5,
+// forregrow R2/L1, mention vii and slotbase V on the first full CI run (46594939930).
 // Off (--qsubject=report|off): decide(q), byte for byte.
 struct QuestionSubject
 {
@@ -695,8 +701,25 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     return false;
 }
 
+// The question spells `sym` (its last name segment, after any `path:` scope or `Owner.` / `ns::` / `#` qualifier) as a whole word
+// inside a backtick span, ASCII case aside (rule 2 reads the lowered question): `struct grid_cell`, `(*terraform.Context).Plan`,
+// `createSegmentGroupFromRoute(route)` spell theirs.
+[[nodiscard]] inline bool spelledInBackticks( std::string_view q, std::string_view sym )
+{
+    const std::size_t cut  = sym.find_last_of( ":.#" );
+    const std::string name = rw::routeLower( cut == std::string_view::npos ? sym : sym.substr( cut + 1 ) );
+    const std::string lq   = rw::routeLower( q );
+    bool              seen = false;
+    forEachBacktickSpan( lq, [ & ]( std::string_view span )
+    {
+        seen = seen || ( !name.empty() && occursWhere( span, name, [ & ]( std::size_t at ) { return isBoundary( span, at ) && isBoundary( span, at + name.size() ); } ) );
+    } );
+    return seen;
+}
+
 // Rule 2: a where-defined question on a bound subject. nullopt: the rule does not apply (rule 3 and 4 decide); an empty decision:
-// NO route (the chain is the answer: the --for page with <reexports>; "hops" no longer reads as transitive here); else --defs.
+// NO route (the chain is the answer: the --for page with <reexports>; "hops" no longer reads as transitive here); else --defs, on a
+// subject the question spells in backticks.
 [[nodiscard]] inline std::optional<RouteDecision> whereDefinedRule( std::string_view lq, RouteKind kind, const QuestionSubject& s )
 {
     const bool whereCue = s.cue == "where-defined" || s.cue.empty();   // "where `X` is defined" reads no cue: no other cue leads
@@ -708,7 +731,7 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     {
         return RouteDecision{};
     }
-    if( kind == RouteKind::None && s.cue == "where-defined" && !s.qualified )
+    if( kind == RouteKind::None && s.cue == "where-defined" && !s.qualified && spelledInBackticks( lq, s.symbol ) )
     {
         return RouteDecision{ RouteKind::WhereDefined, s.symbol };
     }
@@ -721,7 +744,8 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     return s.symbol.empty() && !s.literal.empty() && ( s.cue == "where-defined" || s.cue == "literal" ) && quotesExactly( q, s.literal );
 }
 
-// Rule 4's symbol: rule E's unless the question excludes it, else the subject (never on a #635 graph form, whose block answers it).
+// Rule 4's symbol: rule E's unless the question excludes it, else the subject when the question spells it in backticks (never on
+// a #635 graph form, whose block answers it).
 [[nodiscard]] inline std::string ruleFourSymbol( std::string_view q, const QuestionSubject& s )
 {
     std::string e = extractSymbol( q );
@@ -729,7 +753,7 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     {
         return e;
     }
-    return s.graphForm ? std::string() : s.symbol;
+    return s.graphForm || !spelledInBackticks( q, s.symbol ) ? std::string() : s.symbol;
 }
 } // namespace detail
 
