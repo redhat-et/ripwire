@@ -246,6 +246,20 @@ if printf '%s' "$JSONTOOL" | grep -q '"n":"main"' && printf '%s' "$JSONTOOL" | g
 "$BIN" "$Q" --ignore-tests --no-cache --top-k=5 >"$TMP/igt.out" 2>/dev/null
 QI="$( grep -o '<entry p="[^"]*" n="[^"]*"' "$TMP/igt.out" | sed 's/<entry p="\([^"]*\)" n="\([^"]*\)"/\1:\2/' | tr '\n' ' ' )"
 if [ "$QI" = 'bin/run.sh:main bin/tool.py:main lib/Outer.swift:Outer lib/Second.swift:Second lib/Tool.swift:Tool prog.c:main ' ]; then ok "(Q) --ignore-tests renumbering keeps every @main entry on its own type"; else fail "(Q) --ignore-tests named a wrong entry [$QI]"; fi
+# A WARM run reads IngestResult back from the snapshot (warmsnap_model.h), and entryDeclTypes lives only there: a
+# snapshot that dropped it would serve a map with no @main entry. Age the tree past the racy slack, record, then
+# demand call 2 is served (model=loaded — else the arm proves nothing) and names the cold run's entries.
+QW="$TMP/qwarm"; mkdir -p "$QW/tmpdir"
+sleep 3
+for k in 1 2; do
+    TMPDIR="$QW/tmpdir" XDG_CACHE_HOME="$QW/xdg" RIPWIRE_SNAPSHOT_STATS=1 "$BIN" "$Q" --cache="$QW/c.bin" --top-k=5 >"$QW/out.$k" 2>"$QW/err.$k"
+done
+QWS="$( grep '^ripwire: snapshot-stats ' "$QW/err.2" )"
+QW2="$( grep -o '<entry p="[^"]*" n="[^"]*"' "$QW/out.2" | sed 's/<entry p="\([^"]*\)" n="\([^"]*\)"/\1:\2/' | tr '\n' ' ' )"
+if printf '%s' "$QWS" | grep -q 'model=loaded'; then ok "(Q) premise: the second cached run loaded the model from the warm snapshot"
+else fail "(Q) premise: the second cached run did not load a warm snapshot [$QWS] — the warm arm below proves nothing"; fi
+if [ "$QW2" = "$QE" ]; then ok "(Q) a warm-snapshot run names the same entries as a cold one, every @main type included"
+else fail "(Q) the warm-snapshot run's entries [$QW2] differ from the cold run's [$QE]"; fi
 
 # (R) bench/example siblings roll up like examples/: benchmark/ (grpc-go's benchmark mains), Go's _examples/ and
 # _example/, e2e/ — no entry claimed, a count-only <ls> row. integration/ and testing/ stay named (real package names,
