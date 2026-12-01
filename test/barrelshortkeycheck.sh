@@ -425,7 +425,10 @@ run "$S" "$TMP/d5.xml" "--for=where is formatDate defined, it is used as Wrong.f
 # dearer): subject= rides a budgeted answer only when the budget fits the answer
 # WHOLE with it (verbs_for.h forSubjectInto), so it is shed before any held block; the price the fit charges is U's without it.
 RIPWIRE_QSUBJECT=0 run "$S" "$TMP/d6u.xml" "--for=definition of WidgetPtr, the name lookup is empty" && {
-d6w=$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[1] ); import softbudget; print( softbudget.whole_price( sys.argv[2] ) or 0 )' "$ROOT/test/lib" "$TMP/d6u.xml" )
+# The whole price is read from the answer with READ-NARROW-A off too: its pointer ranges are decorations added AFTER the fit, within the
+# ceiling the fit left (decorations never displace content), so they never move the price at which U fits whole or is held.
+( cd "$S" && RIPWIRE_QSUBJECT=0 RIPWIRE_READ_NARROW_A=0 HOME="$TMP" "$BIN" "$S" --no-cache "--for=definition of WidgetPtr, the name lookup is empty" </dev/null >"$TMP/d6o.xml" 2>/dev/null )
+d6w=$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[1] ); import softbudget; print( softbudget.whole_price( sys.argv[2] ) or 0 )' "$ROOT/test/lib" "$TMP/d6o.xml" )
 if [ "${d6w:-0}" -le 1 ]; then no "D6 whole price of the unbudgeted answer: none read ($d6w)"
 else
 run "$S" "$TMP/d6.xml" "--for=definition of WidgetPtr, the name lookup is empty" "--token-budget=$d6w" && {
