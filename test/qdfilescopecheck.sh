@@ -21,6 +21,7 @@
 #   RIPWIRE_BIN=build/ripwire bash test/qdfilescopecheck.sh   # red on a pre-#939 binary: (A) and (B) gate 2, (D) reads 0 rows
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"                       # the fixtures are git repos: no inherited GIT_DIR or agent home
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
