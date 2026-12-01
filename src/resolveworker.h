@@ -3300,11 +3300,114 @@ inline unsigned resolveThreadsRequested() { return rw::poolWorkersFromEnv( "RIPW
 // nothing. kMinRefsPerResolveWorker is a floor on the work, not a tuned threshold: below it the ONE-worker path is
 // the serial loop with no thread created at all.
 inline constexpr std::size_t kMinRefsPerResolveWorker = 20000;
-inline std::size_t resolvePoolWorkers( const IngestResult& ing )
+
+// ── THE DIMINISHING-RETURNS CEILING ────────────────────────────────────────────────────────────────────────
+// One worker per core is NOT the right default, measured on llvm-project (PLAN_PROFILE_AUDIT_2026-11-30 15.1,
+// 30 runs, Release+LTO+PGO, every output byte-identical):
+//
+//     workers   wall      peak RSS        marginal step
+//     1         29.55 s   3.71 GiB
+//     2         24.76 s   3.681 GiB       -16.2% wall for -0.8% memory
+//     4         21.02 s   4.12 GiB        -12.6% wall for +11.9% memory
+//     8         18.55 s   4.65 GiB        -8.4%  wall for +14.3% memory
+//     18        17.56 s   5.99 GiB        -3.4%  wall for +36.0% memory   <- the bad step
+//
+// TWO independent reasons land on 8. (1) The marginal trade above: the last step buys ~1 s on a 17 s index for
+// a third more peak memory. (2) The published table (15.1e): README's memory row is "the larger of its cold
+// index (3.7 GB) and its first question", so the cold index has headroom under the figure we publish — at 8 it
+// stays inside it, at 18 it passes it and ripwire stops being the lowest-memory tool in its own table. The
+// speed row's margin is enormous and the memory row's is the narrowest we have, so spending the narrow lead to
+// widen the wide one is the wrong trade either way. RIPWIRE_RESOLVE_THREADS still overrides, which is what the
+// determinism gate needs.
+inline constexpr std::size_t kResolveWorkerDiminishing = 8;
+
+// A worker's own resident cost, per INDEXED SYMBOL. Measured on two corpora from the RSS slope of the same
+// sweep: envoy 171,803 symbols at 16.5 MiB/worker = 100.6 B/symbol; llvm-project 1,399,403 symbols at
+// 143.4 MiB/worker = 107.5 B/symbol. Within 7%, so the cost is LINEAR in the symbol count and this is a
+// calibration rather than a guess. Rounded UP to the larger of the two: under-estimating it is what spends
+// memory the machine does not have. (The stamp set in resolve.h is only ~4 B/symbol of it; the rest is the
+// Narrower, the ReceiverEvidence shell and the four counter arrays.)
+inline constexpr std::size_t kResolveWorkerBytesPerSymbol = 108;
+
+// What the pool may add ON TOP of the footprint ingest has already spent. "capped=false" means no memory cap
+// applies at all, which is NOT the same as a budget of zero bytes.
+struct ResolvePoolBudget
 {
-    const std::size_t byWork = std::max<std::size_t>( 1, ing.references.size() / kMinRefsPerResolveWorker );
-    return std::min<std::size_t>( resolveThreadsRequested(), byWork );
+    bool          capped = false;
+    std::uint64_t bytes  = 0;
+};
+
+// ONE definition of "how much memory may this process use" already exists: memguard.h's hard limit, which is
+// 65% of min( RAM, cgroup memory.max ), or --max-memory / RIPWIRE_MAX_MEMORY when either is given. This reads
+// that rather than inventing a second policy, so a container's memory.max binds here too.
+// RIPWIRE_RESOLVE_MEMORY_MB=<MiB> overrides it for one run and =0 turns the memory cap off; it exists so
+// resolveworkercheck arms (H) and (I) can exercise the cap on a machine with memory to spare, exactly as
+// RIPWIRE_RESOLVE_THREADS exists for arm (D).
+inline ResolvePoolBudget resolvePoolBudget()
+{
+    if( const rw::EnvNumber asked = rw::readEnvNumber( "RIPWIRE_RESOLVE_MEMORY_MB" ); asked.set )
+    {
+        if( !asked.parsed )
+        {
+            rw::emitTo( stderr, "ripwire: ignoring RIPWIRE_RESOLVE_MEMORY_MB=\"{}\" (not a whole number of MiB) - the pool is not memory-capped\n", asked.text );
+            return {};
+        }
+        if( asked.value == 0 )
+        {
+            return {};
+        }
+        return { true, std::uint64_t( asked.value ) * 1024ull * 1024ull };
+    }
+    const std::uint64_t hard = rw::memguard::limits().hardBytes;
+    if( hard == 0 )
+    {
+        return {};   // the machine's memory is unknown: memguard caps nothing either, so neither does this
+    }
+    const std::uint64_t spent = rw::os::mem_footprint();
+    return { true, hard > spent ? hard - spent : 0 };
 }
+
+// The worker count, and WHICH of the four terms chose it. The name is disclosed on the RIPWIRE_STATS line
+// (graph.h) because a reader who sees n=8 on an 18-core machine must be able to tell a ceiling from a memory
+// cut from a small corpus without reading this file - honesty in output, CONTRIBUTING non-negotiable 3.
+struct ResolvePoolChoice
+{
+    std::size_t workers = 1;
+    const char* cap     = "cores";   // cores (the requested count) | work | memory | ceiling
+};
+
+inline ResolvePoolChoice resolvePoolChoice( const IngestResult& ing )
+{
+    const std::size_t byRequest = std::max<std::size_t>( 1, resolveThreadsRequested() );
+    const std::size_t byWork    = std::max<std::size_t>( 1, ing.references.size() / kMinRefsPerResolveWorker );
+    const ResolvePoolBudget budget = resolvePoolBudget();
+
+    std::size_t byMemory = byRequest;
+    if( budget.capped )
+    {
+        // never zero: the floor of ONE worker is the serial loop, which creates no thread and adds no state
+        const std::size_t perWorker = std::max<std::size_t>( 1, kResolveWorkerBytesPerSymbol * ing.symbols.size() );
+        byMemory                    = std::max<std::size_t>( 1, std::size_t( budget.bytes / perWorker ) );
+    }
+
+    const std::size_t workers = std::min( { byRequest, byWork, byMemory, kResolveWorkerDiminishing } );
+    const char*       cap     = "cores";
+    if( budget.capped && workers == byMemory )
+    {
+        cap = "memory";   // named first: it is the term that keeps a run inside the machine it is on
+    }
+    else if( workers == byWork )
+    {
+        cap = "work";
+    }
+    else if( workers == kResolveWorkerDiminishing )
+    {
+        cap = "ceiling";
+    }
+    ENSURES( workers >= 1, "the resolve pool always has at least one worker" );
+    return { workers, cap };
+}
+
 
 // Run `body( w )` for every worker index. ONE worker runs inline — no thread is created, so a small tree and a
 // --no-graph verb behave exactly as before. N workers run on N-1 threads plus this one; a throw escaping a worker

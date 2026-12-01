@@ -16,6 +16,8 @@
 #include "infra/csrverify.h"     // structural gate, ASSUME'd after every production CSR build
 #include "infra/hashutil.h"      // packPair — composite integer keys
 #include "poolworkers.h"         // rw::poolWorkersFromEnv — ONE statement of a thread pool's worker count and its knob
+#include "memguard.h"            // rw::memguard::limits — the ONE hard memory limit; the resolve pool's cap reads it, never a second policy
+#include "infra/os.h"            // rw::os::mem_footprint — what ingest has already spent, which that cap subtracts
 #include "pagerank.h"            // double-precision PageRank kernel over float CSR storage
 #include "prconverge.h"          // RankDisclosure — the power iteration's own account, carried with its result
 #include "smallvec.h"            // rw::SmallVec — THE ONE ALIAS (src/smallvec.h picks the implementation)
@@ -11913,7 +11915,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     const MdLinkPins mdLinks = bindMarkdownLinks( ing );   // a pure function of ing: built once, shared
     const bool anyMarkdownLink = std::ranges::any_of( ing.references, []( const Reference& r )
                                                       { return langFacts( r.lang ).linkSections && !r.isDocLink; } );
-    const std::vector<std::size_t> refRanges = resolveRanges( ing, resolvePoolWorkers( ing ) );
+    const ResolvePoolChoice        poolChoice  = resolvePoolChoice( ing );   // workers, and which term chose the number
+    const std::vector<std::size_t> refRanges   = resolveRanges( ing, poolChoice.workers );
     const std::size_t              workerCount = refRanges.size() - 1;
     if( memstats::enabled() )
     {
@@ -11927,7 +11930,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             widest    = std::max( widest, span );
             narrowest = std::min( narrowest, span );
         }
-        rw::emitTo( stderr, "[mem] resolve_workers n={} refs={} widest={} narrowest={}\n", workerCount, ing.references.size(), widest, narrowest );
+        rw::emitTo( stderr, "[mem] resolve_workers n={} cap={} refs={} widest={} narrowest={}\n", workerCount, poolChoice.cap,
+                    ing.references.size(), widest, narrowest );
     }
     std::vector<ResolveOut>        outs( workerCount );
     const auto runResolveRange = [ & ]( std::size_t w ) noexcept

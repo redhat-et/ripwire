@@ -157,6 +157,63 @@ else
   note "skip (F) xmllint is not installed"
 fi
 
+# ── (G) DETECTOR: the diminishing-returns ceiling binds ────────────────────────────────────────────────────
+# Measured on llvm (PLAN_PROFILE_AUDIT_2026-11-30 15.1b): 8 -> 18 workers buys 3.4% wall for 36% peak RSS, and
+# 15.1e: at 18 the cold index passes the memory figure the README publishes, while at 8 it does not. So the
+# default is capped at kResolveWorkerDiminishing however many cores the machine has. Before the cap this run
+# reported one worker per core (18 here), so this arm is RED on the pre-cap build.
+cores=$( { sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null; } | head -1 )
+ceiling=8
+if [ -z "$cores" ] || [ "$cores" -le "$ceiling" ] 2>/dev/null; then
+  note "skip (G) this machine reports ${cores:-?} core(s); the ceiling of $ceiling cannot bind below it"
+else
+  wdef=$( workers_of "" )
+  if [ -z "$wdef" ]; then
+    bad "(G) no resolve_workers line on a default run"
+  elif [ "$wdef" -gt "$ceiling" ] 2>/dev/null; then
+    bad "(G) the default used $wdef workers on a $cores-core machine — the ceiling of $ceiling did not bind (pre-cap build?)"
+  elif [ "$wdef" -ge "$cores" ] 2>/dev/null; then
+    bad "(G) the default used $wdef workers, one per core — the ceiling did not bind"
+  else
+    note "ok (G) the default capped at $wdef workers on a $cores-core machine (ceiling $ceiling)"
+  fi
+fi
+
+# ── (H) DETECTOR: the MEMORY cap binds, and is what chose the number ───────────────────────────────────────
+# RIPWIRE_RESOLVE_MEMORY_MB is the budget the pool may add on top of the footprint ingest already spent; it
+# exists so this arm can exercise the cap on a machine with memory to spare, exactly as RIPWIRE_RESOLVE_THREADS
+# exists for arm (D). A budget of 1 MiB cannot fit even one worker's state, so the floor of ONE worker must hold.
+wmem=$( RIPWIRE_RESOLVE_MEMORY_MB=1 RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null \
+        | sed -n 's/.*resolve_workers n=\([0-9]*\).*/\1/p' | head -1 )
+if [ -z "$wmem" ]; then
+  bad "(H) no resolve_workers line under RIPWIRE_RESOLVE_MEMORY_MB=1"
+elif [ "$wmem" != "1" ]; then
+  bad "(H) RIPWIRE_RESOLVE_MEMORY_MB=1 left $wmem workers — a 1 MiB budget fits no worker, so the memory cap did not bind"
+else
+  note "ok (H) a 1 MiB pool budget cuts the pool to one worker (the memory cap binds, and never below one)"
+fi
+
+# ── (I) SAFETY: a memory-capped run is the same ANSWER ─────────────────────────────────────────────────────
+# The cap changes how many workers run, and arm (D) already proves the worker count cannot change the answer.
+# This arm proves the CAP reaches that same guarantee rather than some other path.
+RIPWIRE_RESOLVE_MEMORY_MB=1 "$bin" "$corpus" --no-cache > "$tmp/capped" 2>/dev/null
+if cmp -s "$tmp/w1" "$tmp/capped"; then
+  note "ok (I) a memory-capped answer is byte-identical to the one-worker answer"
+else
+  bad "(I) the memory-capped answer differs from the one-worker answer — the cap changed the ANSWER, not just the pool"
+fi
+
+# ── (J) DISCLOSURE: the stats line says WHICH term chose the worker count ──────────────────────────────────
+# Honesty in output (CONTRIBUTING non-negotiable 3): a reader who sees n=8 on an 18-core machine must be able to
+# tell a ceiling from a memory cut from a small corpus, without reading the source.
+capline=$( RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null | sed -n 's/.*\(resolve_workers .*\)/\1/p' | head -1 )
+case "$capline" in
+  *cap=cores*|*cap=work*|*cap=memory*|*cap=ceiling*)
+    note "ok (J) the stats line names the term that chose the count: $capline" ;;
+  *)
+    bad "(J) resolve_workers does not disclose which term bound (want cap=cores|work|memory|ceiling): $capline" ;;
+esac
+
 if [ "$fail" = 0 ]; then
   echo "resolveworkercheck: PASS"
 fi
