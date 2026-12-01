@@ -406,7 +406,14 @@ constexpr std::uint32_t kCacheVersion = 57;           // 57: lane asserted-signa
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 358;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 360;          // bump on any grammar/.scm/extraction change
+                                                      // 360 = 2026-12-01 (#516 rebase-landed, #448, @SeddonShen; above main's 354 (rich 355), #889's reserved 356
+                                                      //   (rich 357) and #747's 358 (rich 359); rich file tag 361): server route registrations are read from
+                                                      //   `@route.def` captures in the JS/TS/TSX and Python tags.scm (ingest_sidecap.h routeDefFromCapture), not
+                                                      //   from a framework-word-gated walk, so a wordless Hono/Koa/Flask server registers its routes. A v354
+                                                      //   blob lacks those RouteDef rows. No record shape changes; kCacheVersion unchanged.
+                                                      //   (The contributor's branch carried 302.) Stacked on #747's 358.
+                                                      // --- history: 358 ---
                                                       // 358 = 2026-12-01 (#747 rebase-landed, #548 arm 2, @IG-ABHINAV; above main's 354 (rich 355) and #889's
                                                       //   reserved 356 (rich 357); rich file tag 359): an anonymous function literal whose head is a symbol
                                                       //   (`#(cube %)`, also under `^:meta`) is captured as a call of that head, and the C++ head filter

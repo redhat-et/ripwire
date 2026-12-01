@@ -3246,6 +3246,21 @@ void captureTagsFacts( TSQueryCursor* cursor, const LangEntry& le, std::uint32_t
             {
                 continue;
             }
+            // #448: the route-registration capture — neither a def nor a reference; its pattern yields this one
+            // capture only, so handling it here ends the match.
+            if( match.capture_count == 1 )
+            {
+                uint32_t               capLen = 0;
+                const char*            capName = ts_query_capture_name_for_id( query, match.captures[ 0 ].index, &capLen );
+                if( std::string_view( capName, capLen ) == "route.def" )
+                {
+                    if( routeDefs != nullptr && file.full )
+                    {
+                        routeDefFromCapture( fileId, src, match.captures[ 0 ].node, *routeDefs );
+                    }
+                    continue;
+                }
+            }
             const TagsMatch m = readTagsMatch( file, sinks, query, match );
             // Some patterns (e.g. a bare (identifier) @name) carry no @definition/@reference wrapper: a name without a role is
             // skipped (avoids turning every identifier into an edge), and so is a role without a name.
