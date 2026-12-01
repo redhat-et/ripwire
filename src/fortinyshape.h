@@ -63,6 +63,7 @@
 #include "forrowlines.h"    // readSection / unescaped — the one strict row reader
 #include "fortinyshapeswitch.h" // tinyShapeOn / tinyShapeForced — the switch (default ON; RIPWIRE_TINY_SHAPE=0 off)
 #include "defsigswitch.h"      // S6 SIG-ON-DEFS: kDefSigMaxBytes — the signature line's cap
+#include "lookupstopswitch.h"  // S4 STOP-PAGE: the stop clause's public text (kDefsStopPrefix / kDefsStopSuffix)
 #include "questionclass.h"     // S6: questionIsWhereDefined — the class whose page carries the signature line
 #include "nextverb.h"       // nextAttrXml — a continuation attribute
 #include "serialize.h"      // attrOf / pricedRootAttrTokens / kBytesPerTokenDefault
@@ -90,8 +91,20 @@ inline constexpr std::string_view kTinyClauseSig =
     "a definition of the named symbol adds | SIG, its signature up to the body (cut with an ellipsis past 90 B); "
     "no bodies: Read the ranges; more next= is the call for the full answer -->";
 
+// S4 STOP-PAGE (lookupstop.h): the LOOKUP form's clause, served when the where-defined grade of the listed rows is exact — no act
+// line, no "Read the ranges", no <more>: stop= on the root says every definition of the named symbol is a line here.
+inline constexpr std::string_view kTinyLookupClause =
+    "<!-- lookup page (a named location): each sigs line is P:L-E N, a definition (path:first-last line, name), best first; "
+    "stop= says every definition of the named symbol is a line here -->";
+inline constexpr std::string_view kTinyLookupClauseSig =
+    "<!-- lookup page (a named location): each sigs line is P:L-E N, a definition (path:first-last line, name), best first; "
+    "a definition of the named symbol adds | SIG, its signature up to the body (cut with an ellipsis past 90 B); "
+    "stop= says every definition of the named symbol is a line here -->";
+
 // The root attributes the tiny root keeps: what names the question, the ranker and the tree, not what describes a dropped block.
 inline constexpr std::string_view kKeptRootAttrs[] = { "task", "route", "root", "confidence", "margin_pct", "at", "schema" };
+// S4: the lookup form keeps the same minus the ranker's confidence (the set is proven, not ranked)
+inline constexpr std::string_view kLookupRootAttrs[] = { "task", "route", "root", "at", "schema" };
 
 namespace detail
 {
@@ -524,6 +537,53 @@ inline bool appendRangeLine( std::string& lines, const RangeRow& r, bool withSig
     return !sig.empty();
 }
 
+// S4: the question's spelling of the named symbol the listed rows define (the first named symbol whose last segment a listed row's
+// name shares: answergrade.h gradeTinyPage's own match), XML-escaped for stop=; empty when none.
+[[nodiscard]] inline std::string namedSpelling( const std::vector<std::string>& syms, const std::vector<RangeRow>& rows )
+{
+    for( const RangeRow& r : rows )
+    {
+        const std::string      name = rowlines::unescaped( r.n );
+        const std::string_view seg  = forroute::lastSegment( name );
+        const auto hit = std::ranges::find_if( syms, [ & ]( const std::string& s ) { return !seg.empty() && forroute::lastSegment( s ) == seg; } );
+        if( hit != syms.end() )
+        {
+            std::vector<char> esc;
+            return std::string( rw::escapeXml( *hit, esc ) );
+        }
+    }
+    return {};
+}
+
+// S4: what the form changes on the tiny page — the ranked form (θ6) keeps the ranker's confidence, the act line and <more>; the lookup
+// form drops them and carries stop= naming the symbol.
+struct TinyFace
+{
+    std::span<const std::string_view> keep = kKeptRootAttrs;   // the root attributes the page keeps
+    std::string                       stop;                    // ` stop="…"`, empty on the ranked form
+    bool                              lookup = false;
+};
+// The face for `lookup` over the listed `rows`; nullopt when the lookup form names no symbol (the caller keeps the ranked page).
+[[nodiscard]] inline std::optional<TinyFace> tinyFace( bool lookup, const std::vector<std::string>& syms, const std::vector<RangeRow>& rows )
+{
+    if( !lookup ) { return TinyFace{}; }
+    const std::string name = namedSpelling( syms, rows );
+    if( name.empty() ) { return std::nullopt; }
+    std::string stop = std::string( " stop=\"" ).append( lookupstop::kDefsStopPrefix ).append( name ).append( lookupstop::kDefsStopSuffix ).append( "\"" );
+    return TinyFace{ kLookupRootAttrs, std::move( stop ), true };
+}
+// The page's clause: [lookup form][a signature line printed].
+[[nodiscard]] inline std::string_view tinyClauseOf( const TinyFace& face, bool anySig ) noexcept
+{
+    static constexpr std::string_view kClauses[ 2 ][ 2 ] = { { kTinyClause, kTinyClauseSig }, { kTinyLookupClause, kTinyLookupClauseSig } };
+    return kClauses[ face.lookup ][ anySig ];
+}
+// The act block the ranked form repeats (end() on the lookup form, which has none).
+[[nodiscard]] inline std::vector<answerfirst::Block>::const_iterator actBlockOf( const std::vector<answerfirst::Block>& blocks, const TinyFace& face )
+{
+    return face.lookup ? blocks.end() : std::ranges::find_if( blocks, []( const answerfirst::Block& b ) { return !b.comment && b.name == "act"; } );
+}
+
 // The leading-legend comment whose text starts with `lead`, or empty.
 [[nodiscard]] inline std::string_view leadComment( std::string_view doc, const std::vector<answerfirst::Block>& blocks, std::string_view lead )
 {
@@ -554,9 +614,15 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
 
 // The tiny answer for `doc` (a RAW --for render, the act line already in), or nullopt when the detector does not fire. `task` is the
 // question; `moreCall` the call that returns the full page 1.
-// `defSigs`: S6 SIG-ON-DEFS is on (defsigswitch.h) — on a where-defined question (questionclass.h) each named definition's line adds
-// its signature.
-[[nodiscard]] inline std::optional<std::string> tinyAnswer( std::string_view doc, std::string_view task, std::string_view moreCall, bool defSigs = false )
+// `form.defSigs`: S6 SIG-ON-DEFS is on (defsigswitch.h) — on a where-defined question (questionclass.h) each named definition's line
+// adds its signature. `form.lookup`: S4 STOP-PAGE's lookup form (the caller saw the listed rows grade exact): no confidence=, no act
+// line, no <more>, the lookup clause, and stop= naming the symbol.
+struct TinyForm
+{
+    bool defSigs = false;
+    bool lookup  = false;
+};
+[[nodiscard]] inline std::optional<std::string> tinyAnswer( std::string_view doc, std::string_view task, std::string_view moreCall, TinyForm form = {} )
 {
     const std::optional<answerfirst::RootBody> rb = doc.starts_with( "<ctx" ) ? answerfirst::rootBody( doc ) : std::nullopt;
     if( !rb ) { return std::nullopt; }
@@ -583,7 +649,7 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
     // HONESTY, extentcheck (D)) or a saved note on the symbol (notecanoncheck R1).
     if( !forced && std::ranges::any_of( rows, []( const detail::RangeRow& r ) { return r.unlineable; } ) ) { return std::nullopt; }
 
-    const bool  sigLines = defSigs && !forced && rw::qclass::questionIsWhereDefined( task );
+    const bool  sigLines = form.defSigs && !forced && rw::qclass::questionIsWhereDefined( task );
     bool        anySig   = false;
     std::string lines;
     for( const detail::RangeRow& r : rows )
@@ -593,17 +659,19 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
     }
     if( lines.empty() || lines.find( "]]>" ) != std::string::npos ) { return std::nullopt; }
 
+    const std::optional<detail::TinyFace> face = detail::tinyFace( form.lookup, syms, rows );
+    if( !face ) { return std::nullopt; }
     std::string out = "<ctx";
-    for( const std::string_view name : kKeptRootAttrs )
+    for( const std::string_view name : face->keep )
     {
         const std::string_view v = rw::attrOf( rootOpen, name );
         if( !v.empty() ) { out.append( " " ).append( name ).append( "=\"" ).append( v ).append( "\"" ); }
     }
-    out.append( " shape=\"tiny\"" );
+    out.append( " shape=\"tiny\"" ).append( face->stop );
     const std::size_t priceAt = out.size();
     out.append( ">" );
-    out.append( detail::leadComment( doc, blocks, "<!-- root= " ) ).append( anySig ? kTinyClauseSig : kTinyClause );
-    const auto act = std::ranges::find_if( blocks, []( const answerfirst::Block& b ) { return !b.comment && b.name == "act"; } );
+    out.append( detail::leadComment( doc, blocks, "<!-- root= " ) ).append( detail::tinyClauseOf( *face, anySig ) );
+    const auto act = detail::actBlockOf( blocks, *face );
     const std::string_view actLine = act == blocks.end() ? std::string_view() : doc.substr( act->begin, act->end - act->begin );
     out.append( actLine.empty() ? std::string_view() : actline::kActClause );
     // READ-HINT: the copied act element keeps its Read= (forreadhint.h), so its clause rides with it — present-only
@@ -619,7 +687,7 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
     out.append( "><![CDATA[" ).append( lines ).append( "]]></sigs>" );
     out.append( actLine );
     out.append( edgesLine );
-    out.append( "<more" ).append( nextAttrXml( moreCall ) ).append( "/>" );
+    if( !face->lookup ) { out.append( "<more" ).append( nextAttrXml( moreCall ) ).append( "/>" ); }
     out.append( "</ctx>" );
     out.insert( priceAt, rw::pricedRootAttrTokens( out.size(), rw::kBytesPerTokenDefault, 0, nullptr ) );
     return out;

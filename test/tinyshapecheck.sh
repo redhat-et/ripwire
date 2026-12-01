@@ -133,11 +133,15 @@ bad = 0
 def ok(m): print("  ok   " + m)
 def no(m):
     global bad; bad += 1; print("  FAIL " + m)
-def run(b, args, knob=None, root=None, extra=None):
+def run(b, args, knob=None, root=None, extra=None, route=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_TINY_SHAPE") and k != "RIPWIRE_NO_ROWLINES"}
+    env.setdefault("RIPWIRE_LOOKUP_STOP", "0")   # the ranked tiny page: S4's lookup form (exact where-defined) has its own gate, lookupstopcheck
     env.update(extra or {})
     if knob == "force": env["RIPWIRE_TINY_SHAPE_FORCE"] = "1"
     elif knob is not None: env["RIPWIRE_TINY_SHAPE"] = knob
+    # S2 (#909) answers a plain where-defined question with the defs verb; this gate is the --for tiny page's
+    # (route=True: arm (S2), which pins that route itself)
+    if not route and any(x.startswith("--for=") for x in args) and "--no-verb-route" not in args: args = list(args) + ["--no-verb-route"]
     p = subprocess.run([b, root or F, "--no-cache"] + args, cwd=root or F, env=env, capture_output=True)
     if p.returncode != 0 or not p.stdout:   # a failed call must not compare equal to another failed call (CodeRabbit on #742)
         no("ripwire %s (knob %s) exited %d with %d B of output: %s" % (" ".join(args), knob, p.returncode, len(p.stdout), p.stderr.decode("utf-8", "replace").strip()[:300]))
@@ -409,7 +413,7 @@ else:
     good = len(lines) == min(same_off, 16) and all(l.endswith("area_of_shape") for l in lines) and xml_ok(a_on)
     (ok if good else no)("(S) %d same-name rows in the full answer -> %d tiny lines, all area_of_shape" % (same_off, len(lines)))
 # (S2) the default posture (--qsubject=on) routes NAMED to --defs on page_slug (card S2); the gate's report posture serves it tiny
-s2 = run(BIN, ["--for=" + NAMED], None, None, {"RIPWIRE_QSUBJECT": "on"})
+s2 = run(BIN, ["--for=" + NAMED], None, None, {"RIPWIRE_QSUBJECT": "on"}, route=True)
 s2row = re.search(r'<d n="page_slug"[^>]*>', s2)
 s2ok = 'kind="where-defined"' in s2 and 'verb="--defs=page_slug"' in s2 and 'shape="tiny"' in on[NAMED] and s2row is not None \
     and all(a in s2row.group(0) for a in ('p="pkg/util.py:5"', ' e="6"')) and ' decl=' not in s2row.group(0)

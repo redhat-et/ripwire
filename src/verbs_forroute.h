@@ -7,6 +7,7 @@
 #include "forkeybody.h"    // KB1: the routed symbol's definition body rides the routed answer
 #include "partialwarn.h"   // F1, the partial-answer evidence (lane W1, frozen)
 #include "questionsubject.h"   // QSUBJECT (card S1): the report-only subject= on <route/>
+#include "lookupstop.h"        // S4 STOP-PAGE: a routed exact where-defined / find-literal answer is a stop page
 
 // verbs_forroute.h — RT1 (owner decision 2026-11-18): a --for question that NAMES its symbol and asks a call-graph question is
 // answered by the verb that answers it, ROUTED.
@@ -573,6 +574,13 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
 {
     std::string doc = std::move( ra.verb.out );
     continueRootNext( doc, d.cfg );
+    // S4 STOP-PAGE (lookupstop.h): a routed where-defined or find-literal answer is served alone, so an exact one is a stop page — on the
+    // verb's own root, before <route> (whose next= stays: the unrouted page, if the route read the question wrong) and the compact
+    // dialect, which then defines what is left. Routed who-calls is report-only (STAGE0 §1.4): it keeps its page.
+    if( ra.rd.kind == rw::forroute::RouteKind::WhereDefined || ra.rd.kind == rw::forroute::RouteKind::FindLiteral )
+    {
+        (void)rw::lookupstop::applyStopPage( doc, d.cfg.lookupStopSpec );
+    }
     const rw::CompactRootInfo root = rw::findCompactRoot( doc );
     doc.insert( root.openEnd, routeElementXml( d.cfg, ra.rd.kind, ra.spelling, ra.w, page1 ) + ( ra.w ? foldElementXml( *ra.w ) : std::string() ) );
     // KB1 (forkeybody.h): the routed symbol's definition body (and a second named symbol's) after the verb's rows, before a carried page.

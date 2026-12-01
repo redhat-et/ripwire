@@ -142,7 +142,9 @@ fi
 
 # ── (2) [P] the routed answer IS the verb's answer: minus <route>, KB1's <bodies of="key"> (src/forkeybody.h; forkeybodycheck
 # pins it) and the legend it is --callers byte for byte ───────
-if run a2 plain --callers=compute_total; then
+# S4 STOP-PAGE: a routed who-calls answer is report-only and keeps its page (verbs_forroute.h assembleRoutedHead); the bare
+# --callers call takes the stop page on its own root, so the call it is compared with here runs with the stop page off.
+if RIPWIRE_LOOKUP_STOP=0 run a2 plain --callers=compute_total; then
     A="$( fromRoot "$DIR/a1.out" | python3 -c 'import re,sys; d=re.sub(r"<route [^>]*/>","",sys.stdin.read(),count=1); sys.stdout.write(re.sub(r"<bodies of=\"key\"[^>]*>.*?</bodies>","",d,count=1,flags=re.S))' )"
     B="$( fromRoot "$DIR/a2.out" )"
     [ -n "$B" ] && grep -q '<route ' "$DIR/a1.out" && [ "$A" = "$B" ]
@@ -586,7 +588,7 @@ contArm(){ # $1 id $2 question $3 verb flag (--uses / --impact) $4 kind $5 the v
 contArm f36 'Where is `target_fn` used?' --uses where-used 100
 contArm f37 'Trace the transitive callers of `target_fn`.' --impact transitive 40
 # (38) [N] an unwindowed routed answer keeps the verb's own root next= (no has_more)
-run f38 plain --for='Who calls `compute_total`?'; run f38v plain --callers=compute_total
+run f38 plain --for='Who calls `compute_total`?'; RIPWIRE_LOOKUP_STOP=0 run f38v plain --callers=compute_total   # S4: as (2)
 [ "$( rootNext "$DIR/f38.out" )" = "$( rootNext "$DIR/f38v.out" )" ]
 say $? "(38) [N] unwindowed routed answer: root next= is the verb's own ('$( rootNext "$DIR/f38v.out" )')" "(38) [N] root next= became '$( rootNext "$DIR/f38.out" )'"
 # (39) [N] an unrouted question with --offset is the --for file page, as before (the opt-out spelling of the same call)

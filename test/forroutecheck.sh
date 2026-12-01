@@ -132,8 +132,9 @@ for arm in "v1|p1off|--path=startEntry,leaf_sink" "v2|c1|--callers=leaf_sink"
 do
     id="${arm%%|*}"; rest="${arm#*|}"; src="${rest%%|*}"; flag="${rest#*|}"
     # (v2): S3 GRADE-REACH grades the bare --callers call's own root (set=); the --for block is that verb's answer before the
-    # grade (report-only on the verb's own page), so the bare call it is compared with runs with the grade off.
-    if [ "$id" = v1 ]; then RIPWIRE_NO_HOP_BODY=1 run "$flag" >"$TMP/$id.bare"; else RIPWIRE_ANSWER_GRADE=0 run "$flag" >"$TMP/$id.bare"; fi
+    # grade (report-only on the verb's own page), so the bare call it is compared with runs with the grade off. S4 STOP-PAGE: the
+    # same holds for the bare call's stop page (its root only), so that is off too.
+    if [ "$id" = v1 ]; then RIPWIRE_NO_HOP_BODY=1 run "$flag" >"$TMP/$id.bare"; else RIPWIRE_ANSWER_GRADE=0 RIPWIRE_LOOKUP_STOP=0 run "$flag" >"$TMP/$id.bare"; fi
     inner "$TMP/$src.xml" >"$TMP/$id.inner"
     if [ -s "$TMP/$id.bare" ] && [ "$( nocomment "$TMP/$id.bare" )" = "$( nocomment "$TMP/$id.inner" )" ]
     then ok "($id) the block's verb answer is byte-identical to the bare $flag call, comments out (same default caps)"

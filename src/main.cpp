@@ -598,6 +598,7 @@ struct MainDispatch
 #include "verbs_grep.h"
 #include "memceiling.h"          // the memory guard's allocator line (on by default; RIPWIRE_MEM_BUDGET_MB overrides it)
 #include "verbs_forroute.h"       // RT1: a --for question naming its symbol, answered by the verb it asks for (routed, disclosed)
+#include "lookupstop.h"            // S4 STOP-PAGE: an exact callers / defs / grep answer, served as a stop page (finishCompactCapture)
 #include "memguard.h"            // #350 layer 3: the memory guard's limit (installed in main) and its verdicts after ingest
 #include "lsp.h"                 // the --lsp navigation-server section (Phase 1 PoC — docs/LSP.md); after the verb families so it can reuse the shared use-site scan
 
@@ -4583,6 +4584,9 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
         return rc;   // a refusal (or an empty answer) — nothing to rewrite, the exit code says what happened
     }
     const auto emitCaptured = [&doc, rc]() { return emitCapturedDoc( doc, rc ); };
+    // S4 STOP-PAGE (lookupstop.h): an exact callers / defs / grep answer is a stop page — BEFORE the compact dialect, which then
+    // defines the attributes left on it (a dropped gauge takes its reading with it). Off, or not exact: untouched.
+    (void)rw::lookupstop::applyStopPage( doc, cfg.lookupStopSpec );
     // the DEFAULT posture shapes what it can and leaves the rest exactly as it was emitted (cfg.legendDefaulted);
     // only an ASKED --legend=compact refuses an answer the dialect cannot shape
     // forbudget-soft: an explicit --token-budget on a task lens is a SOFT target — the settle never labels it "over"
@@ -4684,6 +4688,14 @@ static void discloseHistoryPolicy( const rw::Config& cfg, char** argv )
     }
 }
 
+// S4 STOP-PAGE under a posture the compact capture does not take (--legend=full): a callers, defs or grep answer is captured for its
+// stop page alone (lookupstop.h applyFullStopPage), so both postures serve the same page and differ in the legend only.
+static bool stopPageCaptures( const rw::Config& cfg, char** argv ) noexcept
+{
+    const bool lookupVerb = !cfg.callers.empty() || !cfg.defsSpec.empty() || !cfg.grep.empty();
+    return lookupVerb && !certainlyNonXmlAnswer( cfg, argv ) && rw::lookupstop::lookupStopOn( cfg.lookupStopSpec );
+}
+
 // Does this run's stdout pass through the compact dialect? The one test runWithCompactLegend and the #594 deadline
 // abstention (which prints without running the verb) both ask.
 static bool compactCaptures( const rw::Config& cfg, char** argv ) noexcept
@@ -4715,19 +4727,48 @@ static void emitDeadlineAbstain( const rw::Config& cfg, char** argv, std::string
     std::fflush( stdout );
 }
 
-static int runWithCompactLegend( const rw::Config& cfg, char** argv )
+// The answers that take a capture of their OWN, never the compact one (each leaves the compact path byte-identical).
+struct OwnCapture
 {
-    EXPECTS( !cfg.legendDefaulted || cfg.legend == rw::kDefaultLegendPosture, "a defaulted posture is the registered default" );
+    bool ref  = false;
+    bool seen = false;
+    bool stop = false;
+    [[nodiscard]] bool any() const noexcept { return ref || seen || stop; }
+};
+
+static OwnCapture ownCaptureOf( const rw::Config& cfg, char** argv ) noexcept
+{
+    if( compactCaptures( cfg, argv ) )
+    {
+        return {};
+    }
     // --legend-have= on a verb that emits the compact dialect NATIVELY (--for) needs a capture of its own, and it must
     // NOT be the compact one. Measured 2026-11-16: routing a --for bundle through applyCompactDialect moves it by 290 B
     // (31,457 -> 31,167), which is exactly why nativeCompactLegendVerb excludes it. Reusing that capture to reach the ref
     // stage would have silently rewritten the answer on the way. So this path captures and applies the ref stage ALONE,
     // leaving the compact path byte-identical to a run without the flag.
-    const bool refOnlyCapture = !cfg.legendHave.empty() && !compactCaptures( cfg, argv );
     // LS1: --legend-seen= on a NATIVE-compact verb (--for above all: its answer-first page carries the largest legend) takes
     // the same own capture, for the same reason — the compact path would rewrite the answer on the way.
-    const bool seenOnlyCapture = cfg.legendSeenGiven && !compactCaptures( cfg, argv );
-    if( !compactCaptures( cfg, argv ) && !refOnlyCapture && !seenOnlyCapture )
+    // S4 STOP-PAGE: under --legend=full the lookup verbs take it too, for the stop page (lookupstop.h applyFullStopPage).
+    return { .ref = !cfg.legendHave.empty(), .seen = cfg.legendSeenGiven, .stop = stopPageCaptures( cfg, argv ) };
+}
+
+static int finishOwnCapture( const rw::Config& cfg, const OwnCapture own, std::string& doc, const int rc )
+{
+    if( own.stop )
+    {
+        (void)rw::lookupstop::applyFullStopPage( doc, cfg.lookupStopSpec );
+    }
+    applyCliRefPosture( cfg, doc );
+    applyCliSeenPosture( cfg, doc );   // refused beside --legend-have=, so at most one of the two reduces
+    return emitCapturedDoc( doc, rc );
+}
+
+static int runWithCompactLegend( const rw::Config& cfg, char** argv )
+{
+    EXPECTS( !cfg.legendDefaulted || cfg.legend == rw::kDefaultLegendPosture, "a defaulted posture is the registered default" );
+    const OwnCapture own = ownCaptureOf( cfg, argv );
+    if( !compactCaptures( cfg, argv ) && !own.any() )
     {
         return dispatchMain( cfg, argv );
     }
@@ -4763,11 +4804,9 @@ static int runWithCompactLegend( const rw::Config& cfg, char** argv )
         doc.append( buf, got );
     }
     std::fclose( capture );
-    if( refOnlyCapture || seenOnlyCapture )
+    if( own.any() )
     {
-        applyCliRefPosture( cfg, doc );
-        applyCliSeenPosture( cfg, doc );   // refused beside --legend-have=, so at most one of the two reduces
-        return emitCapturedDoc( doc, rc );
+        return finishOwnCapture( cfg, own, doc, rc );
     }
     return finishCompactCapture( cfg, doc, rc );   // the ref stage runs INSIDE it, after the compact dialect
 }

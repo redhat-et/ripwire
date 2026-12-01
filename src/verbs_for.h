@@ -44,6 +44,7 @@
 #include "epmanifest.h"     // ep-manifest: the manifest entry-point groups that register a shown row
 #include "listedin.h"       // manifest-noncode: the build/package/registry manifest lines that list a shown file (creation tasks)
 #include "answergrade.h"     // ANSWER-GRADE: the report-only set= grade on the callers hop and the definitions blocks, class= on the root
+#include "lookupstopswitch.h" // S4 STOP-PAGE: lookupStopOn — the where-defined tiny page's lookup form
 #include "forreexport.h"    // ALIAS-IMPORT: the re-export hop rows of a definition the task names
 #include "questionsubject.h" // QSUBJECT (card S1): the report-only subject= on the root of page 1
 #include "forskeleton.h"     // ORIENT-SKELETON: a whole-repo orient question's page 1 is the directory skeleton
@@ -5977,7 +5978,8 @@ inline std::string spelledFlag( std::string_view flag, std::string_view spec )
 }
 inline std::string reportSwitchNext( const rw::Config& cfg, bool sigs = false )
 {
-    return spelledFlag( "--answer-grade=", cfg.answerGradeSpec ) + ( sigs ? spelledFlag( "--def-sigs=", cfg.defSigsSpec ) : std::string() );
+    return spelledFlag( "--answer-grade=", cfg.answerGradeSpec ) + ( sigs ? spelledFlag( "--def-sigs=", cfg.defSigsSpec ) : std::string() )
+         + spelledFlag( "--lookup-stop=", cfg.lookupStopSpec );   // S4 STOP-PAGE: a spelled --lookup-stop= continues the same way
 }
 
 // ANSWER-GRADE: a spelled --answer-grade= rides every continuation (a page's next=, a shed unit's next=), so a page asked ungraded
@@ -6307,8 +6309,8 @@ inline bool forTinyShapeEligible( const rw::Config& cfg )
 // The tiny answer for the raw render `doc`, or nullopt (not eligible, or the detector did not fire). Its <more next=> keeps the line
 // rows this call was answered in: an eligible call is in lines, so when the bare call would answer in elements (RIPWIRE_NO_ROWLINES
 // set, overridden by an explicit --rows=lines) the continuation names --rows=lines (CodeRabbit on #742); otherwise it adds nothing.
-// A spelled --legend rides it as on every page's next= (forPageCall).
-inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::string_view doc )
+// A spelled --legend rides it as on every page's next= (forPageCall). `lookup`: S4 STOP-PAGE's lookup form (forTinyLookupStop).
+inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::string_view doc, bool lookup = false )
 {
     if( !forTinyShapeEligible( cfg ) )
     {
@@ -6316,7 +6318,27 @@ inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::stri
     }
     const std::string_view rows = rw::rowlines::rowLinesOn() ? "" : " --rows=lines";
     return rw::tinyshape::tinyAnswer( doc, cfg.forTask, forPageCall( cfg ) + std::string( rows ) + " --page-bytes=" + std::to_string( cfg.forPageBytes ),
-                                      rw::defsig::defSigsOn( cfg.defSigsSpec ) );   // S6 SIG-ON-DEFS
+                                      { .defSigs = rw::defsig::defSigsOn( cfg.defSigsSpec ), .lookup = lookup } );   // S6 SIG-ON-DEFS
+}
+
+// S4 STOP-PAGE (lookupstop.h): a where-defined tiny page whose listed definitions grade exact (`marks`, tinyAnswerGrade) is served in
+// its lookup form — the same rows, no act line, no <more>, no confidence=, stop= on the root — and without the question-sites block
+// (θ11: where the question's words occur, the search the stop clause says is not needed). True when `tiny` became that form.
+// Off (--lookup-stop=off / RIPWIRE_LOOKUP_STOP=0), or any other grade: `tiny` as it was.
+inline bool forTinyLookupStop( const rw::Config& cfg, std::string_view doc, const rw::answergrade::AnswerGradeMarks& marks, std::string& tiny )
+{
+    const bool exactWhereDefined = marks.root.starts_with( " class=\"where-defined\"" ) && marks.root.contains( " grade=\"exact\"" );
+    if( !exactWhereDefined || !rw::lookupstop::lookupStopOn( cfg.lookupStopSpec ) )
+    {
+        return false;
+    }
+    std::optional<std::string> lookup = forTinyShape( cfg, doc, /*lookup=*/true );
+    if( !lookup )
+    {
+        return false;
+    }
+    tiny = std::move( *lookup );
+    return true;
 }
 
 // S3 GRADE-REACH: the tiny page grades the definitions IT lists (answergrade.h gradeTinyPage) — never the full render's <sigs> head,
@@ -6634,9 +6656,14 @@ std::optional<int> runForLens( const MainDispatch& d )
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );   // BR1 (foractline.h): into the raw render, as every path does — first
             if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
             {
-                applyAnswerGrade( *tiny, tinyAnswerGrade( d, r.ledger.answerGrade, *tiny ), forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
+                const rw::answergrade::AnswerGradeMarks marks = tinyAnswerGrade( d, r.ledger.answerGrade, *tiny );
+                const bool stopPage = forTinyLookupStop( d.cfg, doc, marks, *tiny );   // S4: an exact where-defined page, its lookup form
+                applyAnswerGrade( *tiny, marks, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
                 forSubjectInto( *tiny, d, 0, forInsertTokenLimit( d.cfg ) );   // QSUBJECT (report-only): after the shape, which keeps its own root attributes
-                rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
+                if( !stopPage )
+                {
+                    rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
+                }
                 std::fwrite( tiny->data(), 1, tiny->size(), stdout );
                 return r.rc;
             }

@@ -121,8 +121,9 @@ wd_seen = other_seen = 0
 for lang, (files, name, param) in LANGS.items():
     repo = os.path.join(WORK, "l-" + lang.replace("+", "p"))
     for q, want in (("Where is `%s` defined?" % name, True), ("`%s`" % name, False)):
-        rc, a, _ = run(repo, ["--for=" + q])
-        _, aoff, _ = run(repo, ["--for=" + q, "--def-sigs=off"])
+        # --no-verb-route: S2 (#909) answers a plain where-defined question with the defs verb; this arm is the tiny page's
+        rc, a, _ = run(repo, ["--for=" + q, "--no-verb-route"])
+        _, aoff, _ = run(repo, ["--for=" + q, "--no-verb-route", "--def-sigs=off"])
         if ' shape="tiny"' not in a[:600]:
             print("  note (S4) %s %r: not a tiny page — not counted" % (lang, q)); continue
         line = re.search(r"<sigs shown=[^>]*><!\[CDATA\[(.*?)\]\]>", a, re.S)
