@@ -28,7 +28,7 @@ export RIPWIRE_METER_LOG="$RIPWIRE_HOME/substitution.jsonl" RIPWIRE_METER_FIXTUR
 unset RIPWIRE_READ_NUDGE RIPWIRE_FIRST_EDIT
 REPO="$TMP/repo"; mkdir -p "$REPO/src"; git -C "$REPO" init -q
 fail=0
-ok(){ echo "  PASS  $1"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ echo "  FAIL  $1"; fail=1; }
 
 # ── transcripts: one JSONL line per message, the shape Claude Code writes
@@ -59,8 +59,8 @@ then ok "(N1) whole-file Read of a ranged file: '$ctx'"; else no "(N1) whole-fil
 n="$( printf '%s' "$ctx" | wc -c | tr -d ' ' )"
 if [ -n "$ctx" ] && [ "$n" -le 160 ]; then ok "(N2) nudge is $n B (<= 40 tokens at 4 B/token)"; else no "(N2) nudge is $n B (want 1..160)"; fi
 out="$( run "$( payload s1 "$REPO/src/mcp.go" '{}' "$TMP/t1.jsonl" )" )"
-printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null | grep -q 'offset=27 limit=17 (lines 30-40)' \
-    && ok "(N3) a ripwire MCP result's act range nudges" || no "(N3) MCP act range: '$out'"
+if printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null | grep -q 'offset=27 limit=17 (lines 30-40)'
+then ok "(N3) a ripwire MCP result's act range nudges"; else no "(N3) MCP act range: '$out'"; fi
 
 silent(){   # silent LABEL OUTPUT
     if [ -z "$2" ]; then ok "$1"; else no "$1: got '$2'"; fi
@@ -71,23 +71,23 @@ silent "(S2) an unrelated file is silent" "$( run "$( payload s3 "$REPO/src/unre
 silent "(S3) a file Read earlier in the session is silent" "$( run "$( payload s4 "$REPO/src/seen.cpp" '{}' "$TMP/t1.jsonl" )" )"
 silent "(S4) a file edited earlier is silent" "$( run "$( payload s4 "$REPO/src/edited.cpp" '{}' "$TMP/t1.jsonl" )" )"
 grep -v '"id":"A3"' "$TMP/t1.jsonl" | grep -v '"id":"A4"' >"$TMP/t2.jsonl"   # premise: without the earlier Read/Edit both nudge
-[ -n "$( run "$( payload s4b "$REPO/src/seen.cpp" '{}' "$TMP/t2.jsonl" )" )" ] && [ -n "$( run "$( payload s4b "$REPO/src/edited.cpp" '{}' "$TMP/t2.jsonl" )" )" ] \
-    && ok "(S3/S4) premise: without the earlier Read / Edit rows both files nudge" || no "(S3/S4) premise: seen.cpp / edited.cpp do not nudge without the earlier rows"
+if [ -n "$( run "$( payload s4b "$REPO/src/seen.cpp" '{}' "$TMP/t2.jsonl" )" )" ] && [ -n "$( run "$( payload s4b "$REPO/src/edited.cpp" '{}' "$TMP/t2.jsonl" )" )" ]
+then ok "(S3/S4) premise: without the earlier Read / Edit rows both files nudge"; else no "(S3/S4) premise: seen.cpp / edited.cpp do not nudge without the earlier rows"; fi
 silent "(S5) the same file again in session s1 is silent" "$( run "$( payload s1 "$REPO/src/cache.cpp" '{}' "$TMP/t1.jsonl" )" )"
 silent "(S6) a --grep literal hit (no act line) is silent" "$( run "$( payload s5 "$REPO/src/lit.cpp" '{}' "$TMP/t1.jsonl" )" )"
 silent "(S7) RIPWIRE_READ_NUDGE=0 is silent" "$( RIPWIRE_READ_NUDGE=0 run "$( payload s6 "$REPO/src/cache.cpp" '{}' "$TMP/t1.jsonl" )" )"
 # negative-arm premise (COMPARE_LOOP_LESSONS 11-11): the very file S7 silenced nudges in a fresh session without the switch
-[ -n "$( run "$( payload s6b "$REPO/src/cache.cpp" '{}' "$TMP/t1.jsonl" )" )" ] && ok "(S7) premise: the same call nudges with the switch unset" \
-    || no "(S7) premise: the same call does not nudge with the switch unset"
+if [ -n "$( run "$( payload s6b "$REPO/src/cache.cpp" '{}' "$TMP/t1.jsonl" )" )" ]; then ok "(S7) premise: the same call nudges with the switch unset"
+else no "(S7) premise: the same call does not nudge with the switch unset"; fi
 
 out="$( run "$( payload s7 "$REPO/src/cache.cpp" '{}' "$TMP/none.jsonl" )" )"; rc=$?
-[ -z "$out" ] && [ "$rc" = 0 ] && ok "(F1) missing transcript: silent, rc 0" || no "(F1) missing transcript: rc=$rc out='$out'"
+if [ -z "$out" ] && [ "$rc" = 0 ]; then ok "(F1) missing transcript: silent, rc 0"; else no "(F1) missing transcript: rc=$rc out='$out'"; fi
 NOJQ="$TMP/nojq"; mkdir -p "$NOJQ"; for b in bash sh cat grep sed tr cksum mkdir head awk dirname git wc date cut printf env uname basename; do
     p="$( command -v "$b" 2>/dev/null )" && ln -sf "$p" "$NOJQ/$b"; done
 out="$( run "$( payload s8 "$REPO/src/cache.cpp" '{}' "$TMP/t1.jsonl" )" "$NOJQ" )"; rc=$?
-[ -z "$out" ] && [ "$rc" = 0 ] && ok "(F2) no jq on PATH: silent, rc 0" || no "(F2) no jq: rc=$rc out='$out'"
+if [ -z "$out" ] && [ "$rc" = 0 ]; then ok "(F2) no jq on PATH: silent, rc 0"; else no "(F2) no jq: rc=$rc out='$out'"; fi
 out="$( run '{"tool_name":"Read","tool_input":{"file_path":' )"; rc=$?
-[ -z "$out" ] && [ "$rc" = 0 ] && ok "(F3) malformed JSON input: silent, rc 0" || no "(F3) malformed input: rc=$rc out='$out'"
+if [ -z "$out" ] && [ "$rc" = 0 ]; then ok "(F3) malformed JSON input: silent, rc 0"; else no "(F3) malformed input: rc=$rc out='$out'"; fi
 
 if [ "$fail" -eq 0 ]; then echo "readnudgecheck: all arms PASS"; else echo "readnudgecheck: FAILED"; fi
 exit "$fail"
