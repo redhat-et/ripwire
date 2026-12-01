@@ -475,6 +475,7 @@ add(S2, f"{BIN} . --grep=DISCLOSE", "Literal trigram-indexed search. Each hit ca
 add(S2, f"{BIN} . --grep=DISCLOSE --grep-context=1", "Same search with one line of source context either side.")
 add(S2, f"{BIN} . --grep=DISCLOSE --grep-before=1 --grep-after=2 --limit=3", "The asymmetric spelling of the same context: one line before and two after each hit (ripgrep's -B/-A), on a three-hit window.")
 add(S2, f"{BIN} . --regex='fnv1a\\w+'", "Regex search + enclosing symbol.")
+add(S2, f"{BIN} . --grep='fnv1a64|DISCLOSE' --grep-fallback=off", "A literal --grep whose pattern reads as a regex and matches 0 lines as text is answered by its regex reading in the same call (literal_hits=\"0\"); --grep-fallback=off keeps the literal answer (pattern_meta= on the root, next= the regex verb).")
 add(S2, f"{BIN} . --match='(if_statement)'", "Tree-sitter structural query WITHOUT a capture — a bare node query gets a capture AUTO-ADDED (auto_captured=\"1\") and matches the same nodes the explicit form does.")
 add(S2, f"{BIN} . --match='(if_statement) @i'", "The same shape query WITH an explicit capture — identical hits, no auto_captured= attribute.")
 add(S2, f'{BIN} . --query="teleport pagerank" --top-k=5', "Raw BM25 ranking (debug lens; --for is the real verb).")

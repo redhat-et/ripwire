@@ -5,6 +5,7 @@
 
 #include "infra/emit.h" // rw::emitTo — THE emitter (std::print, or std::format+fputs where <print> is absent)
 #include "infra/enumcount.h" // rw::enumCountIsExact — kDisclosureWhyCount proved exact beside its enum
+#include "grepfallbackswitch.h" // rw::grepfallback — GREP-ZERO-FALLBACK's switch and its one note line
 #include <array>             // std::to_array — the reads_skipped= name table, size deduced
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
@@ -506,8 +507,8 @@ std::string grepMetaAttr( const rw::Config& cfg, std::string_view pat, std::vect
 // GREP-WHY: the full-legend clause for literal_hits=, present only on the answer that carries it (emitGrepReport).
 inline constexpr std::string_view kGrepLiteralHitsClause =
     "literal_hits= (present only on this kind of answer, value 0) means the pattern, read as a LITERAL, matched nothing, and "
-    "it holds a bare | between words, so THIS answer is its regex reading: pattern= is the regex that ran, and like every regex "
-    "answer it never claims complete=. ";
+    "it reads as a regex (a | between words, a backslash escape, .* or .+, a leading ^ or trailing $, a bracket class), so THIS "
+    "answer is its regex reading: pattern= is the regex that ran, and like every regex answer it never claims complete=. ";
 
 std::string grepHonestLexClause( bool metaOn, bool occOn )
 {
@@ -1074,7 +1075,7 @@ std::vector<GrepHitRef> grepHitRefs( const rw::Config& cfg, const rw::IngestResu
 // The dispatch context whole: amp/tested are non-null only when a co-run (--metrics) computed them at dispatch build
 // time — grep itself never asks for the analysis (R1's no-new-analysis rule); root and valueUses feed L4's reads pass.
 // The grep answer for `cfg` (d.cfg, or emitGrepReport's regex reading of it). `prefetched` is the scan of THAT cfg when one
-// exists; `literalZero` marks the regex reading of a literal alternation that matched nothing (literal_hits= on the root).
+// exists; `literalZero` marks the regex reading of a regex-shaped literal that matched nothing (literal_hits= on the root).
 int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScanPhases* prefetched, bool literalZero )
 {
     using namespace rw;
@@ -1542,16 +1543,22 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
 
 // GREP-WHY (L4 trace audit 2026-11-29, tmp/orch-1129/grep-why finding 4): MEASURED 4 times in 2 where-defined sessions,
 // an agent sent `--grep="A|B|C"`, the literal scan matched the bars as text and answered hits=0 complete=1, and the
-// agent ignored next=--regex= and re-ran its native Grep. So a LITERAL pattern with a bare | between words
-// (grepPatternMeta's "|" piece) whose literal scan found NOTHING — no indexed hit, no unindexed hit, nothing held back by a
-// span tier, no and/not terms — answers with its regex reading (grepMetaRegex, the same regex next= names) and says so
-// in literal_hits=. The zero is checked on the literal scan itself, so a pattern without that piece, or one the literal
-// reading matched, is answered exactly as before; a pattern with no regex reading the parser accepts keeps the literal
-// zero. complete= stays honest: the regex answer never claims it (emitGrepAnswer's scanExhaustive).
+// agent ignored next=--regex= and re-ran its native Grep. GREP-ZERO-FALLBACK (L4 where-defined, 2026-12-01: w1-5B `^(…|…)`,
+// w1-13B, 2a-26WH `struct x \{`) widened it from the bare | to every piece grepPatternMeta names: a | between words, a
+// backslash escape, .* or .+ inside, a leading ^ or trailing $, a bracket class. So a LITERAL pattern that reads as a regex
+// and whose literal scan found NOTHING — no indexed hit, no unindexed hit, nothing held back by a span tier or a held file,
+// no and/not terms, no collection ceiling — answers with its regex reading (grepMetaRegex, the same regex next= names) and
+// says so in literal_hits=. The zero is checked on the literal scan itself, so a pattern with no such piece, or one the
+// literal reading matched, is answered exactly as before. The regex reading is bounded by the regex verb's own guards:
+// grepMetaRegex is "" for a pattern the regex verb would refuse (invalid, a non-portable escape, the catastrophic family)
+// and the scan is collectGrepScanPhases' (prefilter, per-line stack bound); a regex the engine ABANDONED keeps the literal
+// answer (a literal --grep never refuses). complete= stays honest: the regex answer never claims it (emitGrepAnswer's
+// scanExhaustive). RIPWIRE_GREP_FALLBACK=0 / --grep-fallback=off keep the literal answer (grepfallbackswitch.h); a
+// route-evidence render read by code (grepEncEveryRow) never falls back.
 int emitGrepReport( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    if( cfg.grepRegex || rw::grepPatternMeta( cfg.grep ).find( '|' ) == std::string::npos )
+    if( cfg.grepRegex || rw::grepPatternMeta( cfg.grep ).empty() || d.grepEncEveryRow || !rw::grepfallback::fallbackOn( cfg.grepFallbackSpec ) )
     {
         return emitGrepAnswer( d, cfg, d.grepPhases, false );
     }
@@ -1563,16 +1570,21 @@ int emitGrepReport( const MainDispatch& d )
         literal     = &localPhases;
     }
     const bool literalZero = literal->found.raw.empty() && literal->aux.hits.empty() && literal->terms.empty() && !literal->found.isBudgetReached
-                          && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0;
-    const std::string alternation = literalZero ? rw::grepMetaRegex( cfg.grep ) : std::string();
-    if( alternation.empty() )
+                          && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0 && literal->tier.heldFiles == 0;
+    const std::string regex = literalZero ? rw::grepMetaRegex( cfg.grep ) : std::string();
+    if( regex.empty() )
     {
         return emitGrepAnswer( d, cfg, literal, false );
     }
     rw::Config regexCfg = cfg;
     regexCfg.grepRegex  = true;
-    regexCfg.grep       = alternation;
-    return emitGrepAnswer( d, regexCfg, nullptr, true );
+    regexCfg.grep       = regex;
+    const GrepScanPhases regexPhases = collectGrepScanPhases( regexCfg, d.ing );
+    if( regexPhases.found.regexAbandonedFiles + regexPhases.aux.regexAbandonedFiles != 0 )
+    {
+        return emitGrepAnswer( d, cfg, literal, false );
+    }
+    return emitGrepAnswer( d, regexCfg, &regexPhases, true );
 }
 
 std::optional<int> runGrep( const MainDispatch& d )

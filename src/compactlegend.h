@@ -1274,7 +1274,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "tier_budget", "tier_budget=: files|bytes cap hit after tier_parsed= of tier_files= hit files; tier counts floors, every row served", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "pattern_meta", "pattern_meta=: regex-shaped pieces of this LITERAL pattern, matched as text; complete=1 and hits= speak of that literal reading only (a zero may mean a regex was meant); next= is then the regex verb on it", false, "grep", MapHeaderRead::No, {}, "grep" },
     // GREP-WHY (verbs_grep.h emitGrepReport): present only on the regex reading of a literal alternation that matched nothing.
-    { "literal_hits", "literal_hits=0: the pattern as a LITERAL matched nothing and holds a bare | between words, so this is its regex reading (pattern= ran as a regex; never complete=)", false, "grep", MapHeaderRead::No, {}, "grep" },
+    { "literal_hits", "literal_hits=0: the pattern as a LITERAL matched nothing and reads as a regex (| between words, an escape, .* or .+, ^ or $, a [class]), so this is its regex reading (pattern= ran as a regex; never complete=)", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_files_scanned", "unindexed_files_scanned=N: off-index text files also scanned; outside complete=", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_hits", "unindexed_hits=N: hits in off-index files, NOT in hits=/total=; listed in the trailing unindexed element", false, "grep", MapHeaderRead::No, {}, "grep" },
     // GREP-SLIM (verbs_grep.h grepSlimOn): the plain <enc> rows the answer leaves out, named and counted.

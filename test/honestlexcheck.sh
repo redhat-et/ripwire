@@ -182,21 +182,24 @@ if printf '%s' "$o" | grep -q 'hits="2"'; then ok "B4 the named regex finds the 
 o="$( g --grep='hlxa.c' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B5 a lone literal dot is meta: $o"; else ok "B5 a lone '.' (hlxa.c) is a literal: no pattern_meta"; fi
 if printf '%s' "$o" | grep -q 'next="--at='; then ok "B6 …and keeps the --at next="; else no "B6 $o"; fi
-o="$( g --grep='hlxa\.c' | root )"
+# RE-PIN (GREP-ZERO-FALLBACK, 2026-12-01): the regex reading now covers every pattern_meta piece, not only the bare |, so the arms
+# below that pin what pattern_meta= DETECTS on a 0-hit literal read the literal answer with the switch off (--grep-fallback=off);
+# test/grepzerofallbackcheck.sh pins the regex reading itself.
+o="$( g --grep='hlxa\.c' --grep-fallback=off | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta="\\"'; then ok "B7 a backslash escape → pattern_meta=\\"; else no "B7 $o"; fi
 o="$( g --grep='||' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B8 '||' read as alternation: $o"; else ok "B8 '||' (an operator) is no alternation"; fi
 o="$( g --grep='java.util.*' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B9 a trailing .* read as meta: $o"; else ok "B9 a trailing .* (java.util.*) stays literal"; fi
-o="$( g --grep='hlxa.*hlxa' | root )"
+o="$( g --grep='hlxa.*hlxa' --grep-fallback=off | root )"
 if printf '%s' "$o" | grep -qF 'pattern_meta=".*"'; then ok "B10 .* inside the pattern → pattern_meta=.*"; else no "B10 $o"; fi
-o="$( g --grep='hlxa\|hlxb' | root )"
+o="$( g --grep='hlxa\|hlxb' --grep-fallback=off | root )"
 if printf '%s' "$o" | grep -q "next=\"--regex='hlxa|hlxb'\""; then ok "B11 basic-grep a\\|b → next= the ERE a|b"; else no "B11 $o"; fi
-o="$( g --grep='[^h]lxa' | root )"
+o="$( g --grep='[^h]lxa' --grep-fallback=off | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta="\[\]"'; then ok "B12 a [^…] class → pattern_meta=[]"; else no "B12 $o"; fi
 o="$( g --grep='a[0]' | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta='; then no "B13 an index a[0] read as a class: $o"; else ok "B13 a[0] (an index) is no bracket class"; fi
-o="$( g --grep='^hlxb' | root )"
+o="$( g --grep='^hlxb' --grep-fallback=off | root )"
 if printf '%s' "$o" | grep -q 'pattern_meta="^\$"'; then ok "B14 a leading ^ → pattern_meta=^\$"; else no "B14 $o"; fi
 # FIX ROUND 2 (review N2): ordinary literals that LOOK like regex syntax must keep their --at hop; unambiguous regex keeps the meta.
 printf 'y = hlxidx[i-1] + hlxidx[i-1];\nz = hlxgrid[0][1-2];\nv.hlxuser$.subscribe();\n"hlxver": "^1.2.3"\nsee [^1] for hlxnote\n' > "$R/n.c"
@@ -211,7 +214,7 @@ done
 for pair in 'B28 ^\s*int (escape + anchor)|^\s*int ' 'B29 ^hlxb$ (both anchors)|^hlxb$' 'B30 [0-9] (a leading range class)|[0-9]' \
             'B31 [^0-9] (a negated digit range)|[^0-9]' 'B32 a class right after a word (hlxa[a-z]) reads as a subscript: quiet (known false negative)|hlxa[a-z]'; do
     lab="${pair%%|*}"; pat="${pair#*|}"
-    o="$( g --grep="$pat" --grep-in=any | root )"
+    o="$( g --grep="$pat" --grep-in=any --grep-fallback=off | root )"   # RE-PIN (GREP-ZERO-FALLBACK): the literal answer, as above
     case "$lab" in
         B32*) if printf '%s' "$o" | grep -q 'pattern_meta='; then no "$lab: $o"; else ok "$lab"; fi ;;
         *)    if printf '%s' "$o" | grep -q 'pattern_meta='; then ok "$lab keeps pattern_meta"; else no "$lab lost its pattern_meta: $o"; fi ;;

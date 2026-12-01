@@ -32,6 +32,9 @@
   refused by name, never answered with a zero.
   — add `--grep-context=N` (or `--grep-before=N`/`--grep-after=N`) for ripgrep-style N lines of source
   around each hit, so you see the call site's shape without a follow-up `--expand`.
+  `--grep` is LITERAL: a pattern that reads as a regex (`a|b`, `^x`, `x \{`) and matches 0 lines as text is
+  answered by its regex reading in the same call, marked `literal_hits="0"`; `--grep-fallback=off` keeps
+  the literal answer. Spell `--regex=` yourself when you mean one.
   When one grep answers a two-term question ("cache staleness check for the MCP index"), narrow it in the
   SAME call instead of grepping again and eyeballing the intersection: `--and=B` (repeatable) keeps only
   hits where B is ALSO present, `--not=C` (repeatable) drops hits where C IS present — literal-only, so
