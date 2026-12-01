@@ -206,7 +206,7 @@ inline std::string_view afterLast( std::string_view text, std::string_view sep )
 inline std::string_view leadingComponents( std::string_view p, std::size_t n ) noexcept
 {
     EXPECTS( n >= 1, "zero leading components is the empty prefix, which no caller asks for" );
-    std::size_t end = 0;   // one past the last '/' consumed
+    std::size_t end = 0; // one past the last '/' consumed
     for( std::size_t i = 0; i < n; ++i )
     {
         end = p.find( '/', end );
