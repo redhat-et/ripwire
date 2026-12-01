@@ -1969,7 +1969,8 @@ inline constexpr char kHelpHead[] =
         "                               the PASS reporter itself returns non-zero, so a failed write of the PASS line prints FAIL for an arm that\n"
         "                               passed; the wrapped spelling is the same construct and deliberately not a row) and silent-cap (a C++ loop\n"
         "                               or walk that stops at a constant limit with no flag, count or total beside it and no other function naming\n"
-        "                               the limit; the row carries why=; about six of its rows in ten are real) — report-only, always sev=\"minor\".\n"
+        "                               the limit; the row carries why=; about six of its rows in ten are real). EVERY SHAPE BUT format-arity is\n"
+        "                               report-only and always sev=\"minor\"; format-arity gates on any origin, as its own clause above says.\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
         "                               Test-fixture dirs + doc sections are exempt from dead-code/churn; churn needs COMMITTED thrash evidence (rewritten across recent commits AND again by this diff), never the current edit alone\n"
         // §B7.2 (CA4): the strict-sha staleness rule and — the part that matters — the fact that this verb
