@@ -1345,7 +1345,7 @@ inline std::uint64_t sumReachableClosure( const rw::FileAdjacency& adj, const st
 }
 
 // §P9.4: N restricted to a ROOT SET of dependency-capable files (depCapable — see
-// lintrules.h::dependencyCapable), the SAME mask `--deps <health>` uses (graph.h::restrictDependencyHealth)
+// depdialect.h::dependencyDialect != None), the SAME mask `--deps <health>` uses (graph.h::restrictDependencyHealth)
 // — a .sh/.md file can only ever be an isolated node (BFS root reaches only itself), so counting it in N²
 // dilutes propagation_cost for a reason unrelated to actual coupling (measured on this repo: 385/760 files
 // are .sh/.md). Only capable files seed a root and count toward N; a root's reachable SET can still legally

@@ -14,7 +14,7 @@
 #include "infra/tablelookup.h"   // findSortedByField — the ownership table is ascending by fileId
 #include "graph.h"               // resolveIncludeAdj — for the "surprising" (changes together, no transitive static dep) flag
 #include "mention.h"             // mention_detail::baseNameOf — the SAME "basename of a path" primitive binstale.h/docdrift.h reuse
-#include "lintrules.h"           // §A9.3: langOfPath / dependencyCapable — the SAME predicate <health dep_files=> uses
+#include "lintrules.h"           // §A9.3: langOfPath / dependencyPairCapable — built on the SAME dependencyDialect set <health dep_files=> uses
 #include "workspace.h"          // WorkspaceRoot — mineChurnPerFile's per-root merge (promoted from main.cpp, 2026-08-29 split)
 #include "infra/profileScope.h"  // PROFILE_SCOPE self-profiling — gated by PROFILE_ENABLED (off unless -DRIPWIRE_PROFILE=ON)
 #include "infra/Diagnostics.h"   // DISCLOSE — graceful-degrade on a bad/unresolvable --since value
@@ -3821,13 +3821,13 @@ inline std::vector<CoGroup> cochangeViolationGroups( std::vector<CoViolation>& v
 // evidence of hidden coupling. ~22 of the first 30 repo-wide rows were such pairs (a PDF↔PPTX build
 // artifact pair rendered as "hidden architectural debt"; every gate↔subject pair rendered as surprising).
 //
-// The predicate is §P9.4's — lintrules::dependencyPairCapable, which is dependencyCapable( both sides )
+// The predicate is §P9.4's — lintrules::dependencyPairCapable, which is both sides' dependencyDialect != None
 // PLUS a shared dependency dialect, so "dependency-capable" cannot mean two things in one binary. A pair
 // with a dep-incapable side KEEPS its row (co-change is a real, mined fact about it) and carries
 // dep_capable="0" in place of surprising=, which is the honest reading: the question surprising= answers
 // is not defined for this pair.
 //
-// WHY THE PAIR FORM, AND NOT dependencyCapable ON EACH SIDE (kParserVer 81). Until Bash/Ruby/Lua/Elixir
+// WHY THE PAIR FORM, AND NOT dependencyDialect != None ON EACH SIDE (kParserVer 81). Until Bash/Ruby/Lua/Elixir
 // joined the capable set, per-file capability and pair capability agreed on every row this repo produces,
 // because the only dep-INcapable files here were .sh/.md/.json — so a `.sh` side alone decided it. The
 // moment a .sh became capable, the per-file form would have declared `test/foo.sh <-> src/bar.h` a pair

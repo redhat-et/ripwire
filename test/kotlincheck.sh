@@ -66,7 +66,7 @@
 #   - --deps: one Include record (`com.example.util.square`, Greeter.kt's import) — Kotlin's
 #     IncludeLang is Other/deferred (resolve.h, same posture as Java), so it is captured for
 #     disclosure but never file-resolved; dep_langs= names "kt" in the capable set regardless
-#     (dependencyCapable() is about the language, not about how far the resolver currently reaches).
+#     (dependencyDialect() != None is about the language, not about how far the resolver currently reaches).
 #   - --skipped: <lang n="kt" files="2" symbols="23"/> and <lang n="java" files="1" symbols="8"/>.
 #   - CAPTUREBASES DELEGATION_SPECIFIER (§9, a review-round coverage gap, not part of the original
 #     port): no prior fixture had a Kotlin class with a base clause at all, so captureBases's Kotlin
