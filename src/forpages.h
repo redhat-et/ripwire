@@ -51,6 +51,7 @@
 #include "forpagelegend.h"   // LD1: a clause only a later page uses travels with that page
 #include "nextverb.h"        // nextAttrXml — the ONE next= spelling
 #include "forrowlines.h"     // θ5: encodeRows — page 1's refill, and SIZE-PAGE's budget, are measured in the default row form (rows as lines)
+#include "forreadhint.h"     // READ-HINT: kCoreReadHintClause — Read= defined on page 1 when the act line carries it
 #include "graphlegend.h"     // SIZE-PAGE: kForBudgetBytesNote / kForBudgetBytesTargetNote — budget_bytes='s reading, re-read as the page cap
 
 namespace rw::forpages
@@ -251,6 +252,7 @@ inline constexpr std::string_view kCoreDemoteClause = "demote: a sigs t with no 
     body += paged ? kCorePageClause : std::string_view();
     body += legend.find( "<!-- root= is the crawl root" ) != std::string_view::npos ? kCoreRootClause : std::string_view();
     body += legend.find( "<!-- the act line:" ) != std::string_view::npos ? kCoreActClause : std::string_view();
+    body += legend.find( readhint::kReadHintClauseHead ) != std::string_view::npos ? readhint::kCoreReadHintClause : std::string_view();
     body += legend.find( "<!-- demote:" ) != std::string_view::npos ? kCoreDemoteClause : std::string_view();
     if( body.empty() )
     {

@@ -34,6 +34,7 @@
 #include "foranswerfirst.h"    // rootBody — the root's open-tag end and its </ctx>
 #include "forbodiesform.h"     // bodyPointersOn — the switch
 #include "forpages.h"          // detail::pricePage — est_tokens= prices the page as served
+#include "forreadhint.h"       // READ-HINT: readAttr — the act line's Read=, re-derived after the appended ranges
 #include "forrowlines.h"       // readOpenTag, unescaped — the one strict open-tag reader of a --for answer
 #include "model.h"
 #include "nextverb.h"          // nextFlag, appendNextValueXml — the one next= spelling
@@ -419,24 +420,50 @@ namespace detail
 }
 // Append the ranges the act line does not already hold to its read= value. False when the page keeps no act line (the act-line
 // producer omits it when a top row has no e=): no element can hold the ranges, so the caller keeps the bodies inline.
-[[nodiscard]] inline bool appendActRanges( std::string& doc, const std::vector<std::string>& ranges )
+// Where the page's top-level act element's read= value sits: [valueAt, valueEnd) and the element's end; nullopt with no act line.
+struct ActValueSpan
+{
+    std::size_t valueAt  = 0;
+    std::size_t valueEnd = 0;
+    std::size_t blockEnd = 0;
+};
+[[nodiscard]] inline std::optional<ActValueSpan> actValueSpan( std::string_view doc )
 {
     constexpr std::string_view kOpen = "<act read=\"";
     const std::optional<answerfirst::RootBody> rb = answerfirst::rootBody( doc );
-    if( !rb ) { return false; }
+    if( !rb ) { return std::nullopt; }
     for( const answerfirst::Block& b : answerfirst::topLevelBlocks( doc, rb->openEnd + 1, rb->closeAt ) )
     {
         if( b.comment || b.name != "act" || doc.compare( b.begin, kOpen.size(), kOpen ) != 0 ) { continue; }
-        const std::size_t valueAt = b.begin + kOpen.size(), valueEnd = doc.find( '"', valueAt );
-        std::string       value   = doc.substr( valueAt, valueEnd - valueAt );
-        for( const std::string& r : ranges )
-        {
-            if( !r.empty() && r.find( ',' ) == std::string::npos && !listedRangeHolds( value, r ) ) { value.append( "," ).append( r ); }
-        }
-        doc.replace( valueAt, valueEnd - valueAt, value );
-        return true;
+        const std::size_t valueAt = b.begin + kOpen.size();
+        return ActValueSpan{ valueAt, doc.find( '"', valueAt ), b.end };
     }
-    return false;
+    return std::nullopt;
+}
+[[nodiscard]] inline bool appendActRanges( std::string& doc, const std::vector<std::string>& ranges )
+{
+    const std::optional<ActValueSpan> at = actValueSpan( doc );
+    if( !at ) { return false; }
+    std::string value = doc.substr( at->valueAt, at->valueEnd - at->valueAt );
+    for( const std::string& r : ranges )
+    {
+        if( !r.empty() && r.find( ',' ) == std::string::npos && !listedRangeHolds( value, r ) ) { value.append( "," ).append( r ); }
+    }
+    doc.replace( at->valueAt, at->valueEnd - at->valueAt, value );
+    return true;
+}
+// READ-HINT (forreadhint.h): re-derive the act element's Read= from its read= value once appendActRanges has grown it — only when
+// the element carries one (the switch was on when insertActLine wrote it), so OFF never reaches the rewrite. Called after the edit
+// form's size decision, which both sides of then saw the same Read= bytes for: the switch never changes which form a page gets.
+inline void refreshActReadHint( std::string& doc )
+{
+    constexpr std::string_view        kAttr = " Read=\"";
+    const std::optional<ActValueSpan> at    = actValueSpan( doc );
+    const std::size_t                 attrAt = at ? doc.find( kAttr, at->valueEnd ) : std::string::npos;
+    if( attrAt == std::string::npos || attrAt >= at->blockEnd ) { return; }
+    const std::size_t attrEnd = doc.find( '"', attrAt + kAttr.size() ) + 1;
+    const std::string attr    = readhint::readAttr( std::string_view( doc ).substr( at->valueAt, at->valueEnd - at->valueAt ) );
+    doc.replace( attrAt, attrEnd - attrAt, attr );
 }
 }   // namespace detail
 
@@ -470,6 +497,7 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
         return {};   // no act line to hold the ranges, or short bodies whose rows, ranges and clause cost more than the bodies (3 of 57
                      // GA1 DEV pages): the page stays inline
     }
+    detail::refreshActReadHint( *out );
     doc.swap( *out );
     forpages::detail::pricePage( doc );
     return job.applied;

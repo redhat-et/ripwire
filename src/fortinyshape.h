@@ -59,6 +59,7 @@
 #include "forroute.h"       // the route cue readers and rule E's identifier predicates
 #include "filter.h"         // isTestPath — the one language-neutral test-path convention
 #include "infra/namesplit.h" // namesplit::isIdentChar — the ONE ASCII identifier-byte test (\b's word character)
+#include "forreadhint.h"    // READ-HINT: kReadHintClause — the copied act line's Read= keeps its clause
 #include "forrowlines.h"    // readSection / unescaped — the one strict row reader
 #include "fortinyshapeswitch.h" // tinyShapeOn / tinyShapeForced — the switch (default ON; RIPWIRE_TINY_SHAPE=0 off)
 #include "nextverb.h"       // nextAttrXml — a continuation attribute
@@ -558,7 +559,10 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
     out.append( ">" );
     out.append( detail::leadComment( doc, blocks, "<!-- root= " ) ).append( kTinyClause );
     const auto act = std::ranges::find_if( blocks, []( const answerfirst::Block& b ) { return !b.comment && b.name == "act"; } );
-    if( act != blocks.end() ) { out.append( actline::kActClause ); }
+    const std::string_view actLine = act == blocks.end() ? std::string_view() : doc.substr( act->begin, act->end - act->begin );
+    out.append( actLine.empty() ? std::string_view() : actline::kActClause );
+    // READ-HINT: the copied act element keeps its Read= (forreadhint.h), so its clause rides with it — present-only
+    out.append( actLine.find( " Read=\"" ) == std::string_view::npos ? std::string_view() : readhint::kReadHintClause );
     // total= is the full page's own <sigs total=> (read from that open tag only: attrOf scans to the end of what it is given, and the
     // rest of the page holds other total= attributes), else the ranked rows the full page lists, so shown <= total always.
     const auto sigs = std::ranges::find_if( blocks, []( const answerfirst::Block& b ) { return !b.comment && b.name == "sigs"; } );
@@ -568,7 +572,7 @@ inline constexpr std::string_view kSummarizedBlocks[] = { "sigs", "bodies", "cal
     const auto shown = std::ranges::count( lines, '\n' ) + 1;   // the listed rows: kTinyRows plus the same-name rows, of total=
     out.append( "<sigs shown=\"" ).append( std::to_string( shown ) ).append( "\" total=\"" ).append( total ).append( "\"" );
     out.append( "><![CDATA[" ).append( lines ).append( "]]></sigs>" );
-    if( act != blocks.end() ) { out.append( doc.substr( act->begin, act->end - act->begin ) ); }
+    out.append( actLine );
     out.append( edgesLine );
     out.append( "<more" ).append( nextAttrXml( moreCall ) ).append( "/>" );
     out.append( "</ctx>" );

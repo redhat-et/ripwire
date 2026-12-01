@@ -1,0 +1,5 @@
+### Added — `RIPWIRE_READ_HINT=1`: the `--for` act line repeats its ranges as Read parameters (off by default)
+
+With `RIPWIRE_READ_HINT=1`, a `--for` act line `<act read="P:L-E,…"/>` also carries `Read="P offset=O limit=N|…"`, the same ranges in the shape of Claude Code's Read parameters, with three lines of margin on each side (O = max(1, L-3), N = E+3-O+1). The attribute is computed only from the act line's own `read=` value, including the ranges the edit-file form appends. One legend clause, and a short form in the default page-1 core legend, appear only when the attribute is printed. The tiny shape and MCP `for` carry it the same way. Off, which is the default, every answer is byte-identical to before.
+
+It ships off because an offline census of 357 logged agent sessions found little room for it: 20 Reads in 19 sessions read wider than an act range that covered them. The attribute adds a median of 251 bytes per act page, and it pays for itself only if about 30 % of those wide Reads follow it. The switch exists so a live A/B arm can measure that rate. Gate: `test/readhintcheck.sh`.
