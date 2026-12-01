@@ -3012,7 +3012,10 @@ inline constexpr char kHelpTail[] =
         "                               set=\"exact\": the block is the whole set in the indexed tree; set=\"floor\" why= unproven=:\n"
         "                               at least these; set=\"ranked\": a ranked search. The root's class=\"where-defined\" answer=\n"
         "                               grade= when the question asks where a name is defined. off prints none of them, the rest\n"
-        "                               byte for byte the same. The flag decides over RIPWIRE_ANSWER_GRADE=0 in both directions.\n"
+        "                               byte for byte the same. The flag decides over RIPWIRE_ANSWER_GRADE=0|off in both directions.\n"
+        "                               An answer a --token-budget shed, and one whose grade would pass its page cap or token limit,\n"
+        "                               is served ungraded. --json and --format=candidates carry no grade: --json refuses the flag,\n"
+        "                               --format=candidates refuses on.\n"
         "    --no-verb-route            (with --for) never ROUTE: a bare --for whose text names a symbol in backticks and asks who\n"
         "                               calls it, where it is used, what it reaches or what breaks is answered by --callers /\n"
         "                               --uses / --impact, the route disclosed as the root's first child <route … next=>; files\n"
@@ -5473,6 +5476,13 @@ inline void validateForClosedModifiers( Config& c ) noexcept
     validateForClosedModifier( c, c.rowsSpec, { "rows", rw::rowlines::kRowsLines, rw::rowlines::kRowsElements, rw::rowlines::kRowsElements, "rows" } );
     validateForClosedModifier( c, c.bodiesSpec, { "bodies", rw::bodyptr::kBodiesInline, rw::bodyptr::kBodiesPointer, rw::bodyptr::kBodiesPointer, "bodies" } );
     validateForClosedModifier( c, c.answerGradeSpec, { "answer-grade", rw::answergrade::kOn, rw::answergrade::kOff, rw::answergrade::kOff, "set= grades" } );
+    // ANSWER-GRADE: the candidates export carries no grade, so an explicit on there would be served ungraded (CodeRabbit #866); --json
+    // refuses --answer-grade= outright (its own not-yet-supported guard), so only candidates is named here
+    if( c.ok && c.answerGradeSpec == rw::answergrade::kOn && c.candidates )
+    {
+        rw::emitRaw( stderr, "ripwire: --answer-grade=on grades the XML --for answer only; --format=candidates carries no grade — drop one of the two\n" );
+        c.ok = false;
+    }
 }
 
 inline void validateModifierGuards( Config& c ) noexcept

@@ -57,6 +57,7 @@
 #include "search.h"          // grepCollect / grepCollectAux
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -111,6 +112,12 @@ inline std::string_view setName( SetGrade s ) noexcept
     return s == SetGrade::Exact ? "exact" : s == SetGrade::Floor ? "floor" : "ranked";
 }
 
+// The why= vocabulary in its printed order: a kind's place never depends on which file or family found it first (CodeRabbit #866 —
+// the closure meets kinds in file-id order). A kind not listed prints after these, in the order it was added.
+inline constexpr std::array<std::string_view, 18> kWhyOrder{ "defs",     "zero",      "cut",      "by-name", "degraded", "lang",
+                                                             "hook",     "declined",  "value-use", "name-key", "macro",   "type",
+                                                             "mention",  "string-name", "unindexed", "unscanned", "chain", "unread" };
+
 // ` set="exact"` | ` set="floor" why="k:N,k" unproven="S"` (unproven= only when some kind counts sites) | ` set="ranked"`
 inline std::string gradeAttrs( const Grade& gr )
 {
@@ -119,9 +126,11 @@ inline std::string gradeAttrs( const Grade& gr )
     {
         return out;
     }
+    std::vector<Why> kinds = gr.why;   // each kind once already (Grade::add sums): only the order is fixed here
+    std::ranges::stable_sort( kinds, {}, []( const Why& w ) { return std::ranges::find( kWhyOrder, w.kind ) - kWhyOrder.begin(); } );
     std::string why;
     std::size_t unproven = 0;
-    for( const Why& w : gr.why )
+    for( const Why& w : kinds )
     {
         why += why.empty() ? "" : ",";
         why += w.kind;
@@ -378,7 +387,8 @@ inline bool hasUnresolvedBase( const IngestResult& ing, NodeId cls )
 inline std::string_view lineAround( std::string_view text, std::size_t at ) noexcept
 {
     const std::size_t prevNewline = at == 0 ? std::string_view::npos : text.rfind( '\n', at - 1 );
-    return rw::lit_detail::lineAt( text, prevNewline + 1 );   // npos + 1 wraps to 0: the first line
+    const std::size_t start = prevNewline == std::string_view::npos ? 0 : prevNewline + 1;   // no newline before: the first line
+    return rw::lit_detail::lineAt( text, start );
 }
 
 // C8 per language (the gap table, RESULT.md §2.1 C8 / §3): a caller set the closure cannot see.
@@ -615,12 +625,68 @@ inline std::optional<bool> goImportSpecExternal( std::string_view spec, std::str
     }
     return !( path == goModule || ( path.starts_with( goModule ) && path.substr( goModule.size() ).starts_with( '/' ) ) );
 }
+// One source line of a Go file with its comments blanked into `buf` (every byte of a `/* … */` or `// …` comment becomes a blank;
+// a quoted string or rune is kept whole): `inComment` carries an open block comment to the next line. A comment declares no
+// import, so text inside one is never read as an import spec (CodeRabbit #866).
+inline std::string_view goCodeOfLine( std::string_view raw, bool& inComment, std::string& buf )
+{
+    buf.assign( raw );
+    char quote = 0;
+    for( std::size_t i = 0; i < buf.size(); ++i )
+    {
+        const bool pairNext = i + 1 < buf.size();
+        if( inComment )
+        {
+            inComment = !( buf[i] == '*' && pairNext && buf[i + 1] == '/' );
+            buf[i]    = ' ';
+            if( !inComment )
+            {
+                buf[++i] = ' ';
+            }
+        }
+        else if( quote != 0 )
+        {
+            if( buf[i] == '\\' && quote != '`' )
+            {
+                ++i;   // the escaped byte never closes the literal
+            }
+            else if( buf[i] == quote )
+            {
+                quote = 0;
+            }
+        }
+        else if( buf[i] == '"' || buf[i] == '`' || buf[i] == '\'' )
+        {
+            quote = buf[i];
+        }
+        else if( buf[i] == '/' && pairNext && buf[i + 1] == '/' )
+        {
+            std::fill( buf.begin() + std::ptrdiff_t( i ), buf.end(), ' ' );
+            break;
+        }
+        else if( buf[i] == '/' && pairNext && buf[i + 1] == '*' )
+        {
+            buf[i]    = ' ';
+            buf[++i]  = ' ';
+            inComment = true;
+        }
+    }
+    return buf;
+}
+
+// One source line of a Go file, two views: as written (a top-level declaration starts in its first column) and as code (its comments
+// blanked by goCodeOfLine, so a comment's text is never read as a declaration).
+struct GoLine
+{
+    std::string_view raw;
+    std::string_view code;
+};
 // What one source line of a Go file is to its import declarations: a spec to read (`spec` set), nothing, or past them.
 enum class GoImportLine : unsigned char { Spec, Other, Past };
-inline GoImportLine goImportLine( std::string_view raw, bool& inGroup, std::string_view& spec ) noexcept
+inline GoImportLine goImportLine( const GoLine& src, bool& inGroup, std::string_view& spec ) noexcept
 {
-    const bool             topLevel = !raw.empty() && raw.front() != ' ' && raw.front() != '\t';
-    const std::string_view line     = afterLeadingSpace( raw );
+    const bool             topLevel = !src.raw.empty() && src.raw.front() != ' ' && src.raw.front() != '\t';
+    const std::string_view line     = afterLeadingSpace( src.code );
     if( inGroup )
     {
         inGroup = !line.starts_with( ')' );
@@ -642,16 +708,19 @@ inline GoImportLine goImportLine( std::string_view raw, bool& inGroup, std::stri
 }
 // Go: q names an import of this file whose path is outside go.mod's module. Only the file's import declarations count —
 // `import "a/b/q"`, `import q "a/b/c"`, or a spec line of an `import ( … )` group — read up to the first top-level declaration
-// that may not precede them (func, type, var, const): a quoted line inside a raw string or a later literal is no import
-// (CodeRabbit #866), so a call on a local receiver named like it stays unproven.
+// that may not precede them (func, type, var, const): a quoted line inside a raw string or a later literal is no import, nor is a
+// line inside a comment (CodeRabbit #866), so a call on a local receiver named like it stays unproven.
 inline bool goImportIsExternal( std::string_view fileText, std::string_view q, std::string_view goModule )
 {
-    bool inGroup = false;
+    bool        inGroup   = false;
+    bool        inComment = false;   // a `/* … */` comment open across lines: its text is no import
+    std::string code;
     for( std::size_t at = 0; at < fileText.size(); )
     {
         const std::size_t      e    = std::min( fileText.find( '\n', at ), fileText.size() );
+        const std::string_view raw  = fileText.substr( at, e - at );
         std::string_view       spec;
-        const GoImportLine     kind = goImportLine( fileText.substr( at, e - at ), inGroup, spec );
+        const GoImportLine     kind = goImportLine( GoLine{ raw, goCodeOfLine( raw, inComment, code ) }, inGroup, spec );
         at                          = e + 1;
         if( kind == GoImportLine::Past )
         {
@@ -857,6 +926,22 @@ inline ImportToken importTokenAt( std::string_view text, std::size_t at, std::si
     return ImportToken::Binding;
 }
 
+// The DISCLOSE sink of every read the grade could not finish: a definition's file, a hit file, or a scan that stopped short. Set,
+// the grade carries why=unread (count-less: what went unread holds an unknown number of sites) and is never exact.
+struct UnreadSink
+{
+    enum class DisclosureWhy : std::uint8_t
+    {
+        DefinitionFile,   // a bodied target definition's file could not be read back: its shape (a decorator) is unknown, not clean
+        LiteralScan,      // the indexed literal scan left a file unread, stopped at its hit budget, or a worker degraded
+        AuxScan,          // the unindexed-file scan degraded, capped its candidates, or left a file unread
+        HitFile,          // a file the literal scan found the name in could not be read back for its spans, or changed since the scan
+        NameBuildScan,    // a `##` paste or a template-fragment scan stopped short or could not read a hit file back
+    };
+    bool unread = false;
+    void disclose( DisclosureWhy ) noexcept { unread = true; }
+};
+
 // the languages whose preprocessor can build a name by `##` token pasting (a case list, not a predicate chain)
 constexpr bool pastesNames( Lang lang ) noexcept
 {
@@ -871,21 +956,55 @@ constexpr bool pastesNames( Lang lang ) noexcept
     }
 }
 
+// What a name-building scan found: the sites that can build the leaf, and whether the scan read everything it needed (a scan that
+// stopped short, or a hit file that cannot be read back, is disclosed: why=unread, never a site count — what it holds is not seen,
+// and no later scan can find it, since a built name leaves no token of itself). CodeRabbit #866.
+struct BuiltSites
+{
+    std::size_t n = 0;
+    UnreadSink  unread;
+};
+// one literal scan of a name-building scan, its stop disclosed to `unread`
+inline GrepCollection nameBuildScan( const IngestResult& ing, const std::string& pat, UnreadSink& unread )
+{
+    GrepCollection found = grepCollect( ing, pat );
+    if( !found.cleanScan() )
+    {
+        DISCLOSE( unread, UnreadSink::DisclosureWhy::NameBuildScan, "answergrade: a name-building scan did not read every indexed file (why=unread)" );
+    }
+    return found;
+}
+// a hit file of a name-building scan, read back; nullopt for a doc file when `skipDocs` (skipped on purpose) or one that cannot be
+// read (disclosed)
+inline std::optional<std::string> nameBuildHitText( const IngestResult& ing, std::uint32_t fileId, bool skipDocs, UnreadSink& unread )
+{
+    if( skipDocs && pathTierOf( rootRelPath( ing, fileId ) ) == PathTier::Doc )
+    {
+        return std::nullopt;
+    }
+    std::optional<std::string> text = docparse::detail::readWholeFile( diskPath( ing, fileId ) );
+    if( !text )
+    {
+        DISCLOSE( unread, UnreadSink::DisclosureWhy::NameBuildScan, "answergrade: a name-building hit file could not be read back (why=unread)" );
+    }
+    return text;
+}
+
 // C/C++: `##` token pastes whose literal fragment (≥ 3 bytes, next to the paste) is a prefix or suffix of the leaf — a macro that can
 // build the name (`do_##n` and `do_paste`). The paste leaves no token of the name, so the literal scan never sees the call.
-inline std::size_t pasteBuildsLeaf( const IngestResult& ing, std::string_view leaf )
+inline BuiltSites pasteBuildsLeaf( const IngestResult& ing, std::string_view leaf )
 {
     constexpr std::size_t kMinFragment = 3;
-    std::size_t           n            = 0;
-    const GrepCollection  found        = grepCollect( ing, "##" );
-    std::uint32_t         lastFile     = UINT32_MAX;
+    BuiltSites            out;
+    const GrepCollection  found    = nameBuildScan( ing, "##", out.unread );
+    std::uint32_t         lastFile = UINT32_MAX;
     std::optional<std::string> text;
     for( const GrepRawHit& h : found.raw )
     {
         if( h.fileId != lastFile )
         {
             lastFile = h.fileId;
-            text     = docparse::detail::readWholeFile( diskPath( ing, h.fileId ) );
+            text     = nameBuildHitText( ing, h.fileId, /*skipDocs=*/false, out.unread );
         }
         if( !text )
         {
@@ -919,11 +1038,11 @@ inline std::size_t pasteBuildsLeaf( const IngestResult& ing, std::string_view le
             if( ( before.size() >= kMinFragment && before.size() < leaf.size() && leaf.starts_with( before ) )
                 || ( after.size() >= kMinFragment && after.size() < leaf.size() && leaf.ends_with( after ) ) )
             {
-                ++n;
+                ++out.n;
             }
         }
     }
-    return n;
+    return out;
 }
 
 
@@ -990,39 +1109,42 @@ inline std::vector<std::size_t> segmentCuts( std::string_view leaf, std::size_t 
     return cuts;
 }
 // how many non-doc hits of `seg` build a template, as its head or its tail (one literal scan)
-inline std::size_t templateSites( const IngestResult& ing, std::string_view seg, bool head )
+inline BuiltSites templateSites( const IngestResult& ing, std::string_view seg, bool head )
 {
-    const GrepCollection       found    = grepCollect( ing, std::string( seg ) );
+    BuiltSites                 out;
+    const GrepCollection       found    = nameBuildScan( ing, std::string( seg ), out.unread );
     std::uint32_t              lastFile = UINT32_MAX;
     std::optional<std::string> text;
-    std::size_t                n = 0;
     for( const GrepRawHit& h : found.raw )
     {
         if( h.fileId != lastFile )
         {
-            lastFile    = h.fileId;
-            const bool doc = pathTierOf( rootRelPath( ing, h.fileId ) ) == PathTier::Doc;
-            text        = doc ? std::nullopt : docparse::detail::readWholeFile( diskPath( ing, h.fileId ) );
+            lastFile = h.fileId;
+            text     = nameBuildHitText( ing, h.fileId, /*skipDocs=*/true, out.unread );
         }
         if( text && h.byteOffset + seg.size() <= text->size() )
         {
-            n += ( head ? headTemplateAt( *text, h.byteOffset, seg.size() ) : tailTemplateAt( *text, h.byteOffset, seg.size() ) ) ? 1 : 0;
+            out.n += ( head ? headTemplateAt( *text, h.byteOffset, seg.size() ) : tailTemplateAt( *text, h.byteOffset, seg.size() ) ) ? 1 : 0;
         }
     }
-    return n;
+    return out;
 }
 // Python / TS / JS (and any language): a string template that can build the leaf at run time — a quoted name segment joined by `+`
 // (`"do_" + cmd`, `x + "_handler"`), or the literal head of an f-string / template literal (`f"do_{x}"`, `` `on${e}` ``). The
 // segments are the leaf's own word boundaries, at least 2 bytes. One literal scan per segment.
-inline std::size_t templateBuildsLeaf( const IngestResult& ing, std::string_view leaf )
+inline BuiltSites templateBuildsLeaf( const IngestResult& ing, std::string_view leaf )
 {
     constexpr std::size_t kMinSegment = 2;
-    std::size_t           n           = 0;
+    BuiltSites            out;
     for( const std::size_t k : segmentCuts( leaf, kMinSegment ) )
     {
-        n += templateSites( ing, leaf.substr( 0, k ), true ) + templateSites( ing, leaf.substr( k ), false );
+        for( const BuiltSites& side : { templateSites( ing, leaf.substr( 0, k ), true ), templateSites( ing, leaf.substr( k ), false ) } )
+        {
+            out.n += side.n;
+            out.unread.unread = out.unread.unread || side.unread.unread;   // already DISCLOSEd where the scan stopped
+        }
     }
-    return n;
+    return out;
 }
 
 }   // namespace detail
@@ -1047,21 +1169,6 @@ inline std::size_t byNameFirstHop( const Graph& g, std::span<const NodeId> first
 }
 
 // C7 and C8 over the definitions: a target's file parsed with errors / a bodied definition of an implicit-call kind
-// The DISCLOSE sink of every read the grade could not finish: a definition's file, a hit file, or a scan that stopped short. Set,
-// the grade carries why=unread (count-less: what went unread holds an unknown number of sites) and is never exact.
-struct UnreadSink
-{
-    enum class DisclosureWhy : std::uint8_t
-    {
-        DefinitionFile,   // a bodied target definition's file could not be read back: its shape (a decorator) is unknown, not clean
-        LiteralScan,      // the indexed literal scan left a file unread, stopped at its hit budget, or a worker degraded
-        AuxScan,          // the unindexed-file scan degraded, capped its candidates, or left a file unread
-        HitFile,          // a file the literal scan found the name in could not be read back for its spans
-    };
-    bool unread = false;
-    void disclose( DisclosureWhy ) noexcept { unread = true; }
-};
-
 struct DefinitionFacts
 {
     bool       degraded = false;
@@ -1151,10 +1258,14 @@ inline void resolverResidues( Grade& gr, const IngestResult& ing, const Graph& g
     {
         gr.add( "macro", ch.rows.size() - firstHopRows );   // macro see-through rows
     }
-    const std::size_t built   = pastesNames( lang ) ? pasteBuildsLeaf( ing, leaf ) : templateBuildsLeaf( ing, leaf );
-    if( built > 0 )
+    const BuiltSites built = pastesNames( lang ) ? pasteBuildsLeaf( ing, leaf ) : templateBuildsLeaf( ing, leaf );
+    if( built.n > 0 )
     {
-        gr.add( "name-key", built );
+        gr.add( "name-key", built.n );
+    }
+    if( built.unread.unread )
+    {
+        gr.add( "unread" );   // a name-building scan that stopped short: never a site count (CodeRabbit #866)
     }
 }
 
@@ -1181,21 +1292,31 @@ struct LeafRefs
         std::ranges::sort( refs, []( const Ref& a, const Ref& b ) { return std::tie( a.fileId, a.line, a.startByte ) < std::tie( b.fileId, b.line, b.startByte ); } );
         used.assign( refs.size(), 0 );
     }
+    // the references on line `line` of file `f`: one [begin, end) range of the (file, line, byte) order, found by binary search, so a
+    // token never walks every reference of the name (CodeRabbit #866: 40,000 references in one file were 1.6e9 steps)
+    std::pair<std::size_t, std::size_t> lineRange( std::uint32_t f, std::uint32_t line ) const
+    {
+        const auto key = []( const Ref& r ) { return std::pair( r.fileId, r.line ); };
+        const auto [ lo, hi ] = std::ranges::equal_range( refs, std::pair( f, line ), {}, key );
+        return { std::size_t( lo - refs.begin() ), std::size_t( hi - refs.begin() ) };
+    }
     // an import statement's token: its reference (if any) is consumed with it
     void consumeAt( std::uint32_t f, std::uint32_t line, std::size_t at )
     {
-        for( std::size_t k = 0; k < refs.size(); ++k )
+        const auto [ begin, end ] = lineRange( f, line );
+        for( std::size_t k = begin; k < end; ++k )
         {
-            used[k] = used[k] || ( refs[k].fileId == f && refs[k].line == line && refs[k].startByte == at );
+            used[k] = used[k] || refs[k].startByte == at;
         }
     }
     // the unused reference on this line nearest at or before byte `at` (else the first after it), consumed; SIZE_MAX: none
     std::size_t take( std::uint32_t f, std::uint32_t line, std::size_t at )
     {
         std::size_t pick = SIZE_MAX;
-        for( std::size_t k = 0; k < refs.size(); ++k )
+        const auto [ begin, end ] = lineRange( f, line );
+        for( std::size_t k = begin; k < end; ++k )
         {
-            if( refs[k].fileId != f || refs[k].line != line || used[k] )
+            if( used[k] )
             {
                 continue;
             }
@@ -1244,9 +1365,19 @@ struct LiteralClosure
         } );
     }
 
-    // a code token with a resolver reference: its role decides (ii) / (iii) / (iv) or the refusing kind
-    void referenceToken( const Reference& r, std::uint32_t f, std::string_view text, std::size_t at )
+    // (iii) for ONE call reference: the edge its caller holds into the targets is proven AND this reference is not one the resolver
+    // left with no edge and no decline (Graph::unresolvedSites) — a proven call elsewhere in the same function never proves this
+    // one (CodeRabbit #866). A declined reference is counted by the callers verb's own declined= (resolverResidues).
+    bool provenCall( const Reference& r, std::uint32_t refIndex ) const
     {
+        return provenEdgeInto( g, r.fromSymbol, targets )
+            && !std::ranges::binary_search( g.unresolvedSites, std::pair<NodeId, std::uint32_t>( r.fromSymbol, refIndex ) );
+    }
+
+    // a code token with a resolver reference (ing.references[refIndex]): its role decides (ii) / (iii) / (iv) or the refusing kind
+    void referenceToken( std::uint32_t refIndex, std::uint32_t f, std::string_view text, std::size_t at )
+    {
+        const Reference& r = ing.references[refIndex];
         switch( r.role )
         {
             case RefRole::Import:
@@ -1256,7 +1387,7 @@ struct LiteralClosure
                 {
                     gr.add( "macro", 1 );   // a macro body calls it: the macro's own callers are the real ones (macro_rules!)
                 }
-                else if( !provenEdgeInto( g, r.fromSymbol, targets ) && !ext.proven( f, text, qualifierBefore( text, at ) ) )
+                else if( !provenCall( r, refIndex ) && !ext.proven( f, text, qualifierBefore( text, at ) ) )
                 {
                     gr.add( "declined", 1 );
                 }
@@ -1295,7 +1426,7 @@ struct LiteralClosure
             gr.add( inDirective( text, at ) ? "macro" : "mention", 1 );
             return;
         }
-        referenceToken( ing.references[ri], f, text, at );
+        referenceToken( std::uint32_t( ri ), f, text, at );
     }
 
     // one whole-word token at `at` of file `f`
@@ -1424,6 +1555,13 @@ struct LiteralClosure
             for( std::size_t k = r.begin; k < r.end; ++k )
             {
                 const GrepRawHit& h = found.raw[ order[k] ];
+                const std::string_view back = std::string_view( *text ).substr( std::min<std::size_t>( h.byteOffset, text->size() ) );
+                if( !back.starts_with( leaf ) )
+                {
+                    // the file changed between the scan and this read-back: the hit is not where the scan saw it (CodeRabbit #866)
+                    DISCLOSE( unread, UnreadSink::DisclosureWhy::HitFile, "answergrade: a hit file changed after the literal scan (why=unread)" );
+                    continue;
+                }
                 if( h.line != doneLine )
                 {
                     doneLine = h.line;
@@ -1663,37 +1801,54 @@ inline std::size_t quotedSectionEnd( std::string_view doc, std::size_t at ) noex
     }
     return at;
 }
-// The first `<tagName` open tag that is markup (not inside a comment or a CDATA body, not a longer name), or npos.
+// The last byte of the markup that opens at `at`: the '>' of a tag (ripwire escapes '>' in every attribute value, serialize.h
+// escapeXml, so the first one closes it), the end of a `<!-- … -->` comment or a `<![CDATA[ … ]]>` body; npos when it never closes.
+inline std::size_t markupEnd( std::string_view doc, std::size_t at ) noexcept
+{
+    const std::size_t quoted = quotedSectionEnd( doc, at );
+    return quoted != at ? quoted : doc.find( '>', at );
+}
+// the nesting level after `tag` (one whole markup item): an open tag enters, a close tag leaves, the rest stay
+inline std::size_t levelAfter( std::string_view tag, std::size_t level ) noexcept
+{
+    if( tag.starts_with( "</" ) )
+    {
+        return level > 0 ? level - 1 : 0;
+    }
+    const bool inert = tag.starts_with( "<!" ) || tag.starts_with( "<?" ) || tag.ends_with( "/>" );
+    return inert ? level : level + 1;
+}
+// The first `<tagName` open tag that is markup — not inside a comment or a CDATA body, not a longer name — at the root or as one of the
+// root's children (nesting 0 or 1), or npos. A same-named element nested deeper is not it (CodeRabbit #866: a graph_verb block's
+// own <callers>, served before the hop, took the hop's grade).
 inline std::size_t openTagAt( std::string_view doc, std::string_view tagName ) noexcept
 {
+    std::size_t level = 0;
     for( std::size_t at = doc.find( '<' ); at != std::string_view::npos; at = doc.find( '<', at + 1 ) )
     {
-        const std::size_t skipped = quotedSectionEnd( doc, at );
-        if( skipped != at )
+        const std::size_t end = markupEnd( doc, at );
+        if( end == std::string_view::npos )
         {
-            if( skipped == std::string_view::npos )
-            {
-                return skipped;
-            }
-            at = skipped;
-            continue;
+            return end;
         }
-        const std::size_t after = at + 1 + tagName.size();
-        if( doc.substr( at + 1 ).starts_with( tagName ) && ( after >= doc.size() || doc[after] == ' ' || doc[after] == '>' || doc[after] == '/' ) )
+        const std::string_view tag = doc.substr( at, end - at + 1 );   // ends in '>', so a name prefix always has a next byte
+        if( level <= 1 && tag.substr( 1 ).starts_with( tagName ) && std::string_view( " >/" ).contains( tag[1 + tagName.size()] ) )
         {
             return at;
         }
+        level = levelAfter( tag, level );
+        at    = end;
     }
     return std::string_view::npos;
 }
 
-// Add `attrs` to the first open tag `<tagName …>` of `doc` that is markup — a `<!-- … -->` comment or a `<![CDATA[ … ]]>` body
-// that merely holds the text `<tagName` is skipped whole (CodeRabbit #866: a body quoting `"<callers "` came before the block) —
-// before its close (`>` or `/>`) so the existing attribute order is untouched. Returns the bytes added (0: no such element, or
-// nothing to add — the document is then unchanged).
+// Add `attrs` to the first open tag `<tagName …>` of `doc` that is markup at the root or a child of it — a `<!-- … -->` comment or a
+// `<![CDATA[ … ]]>` body that merely holds the text `<tagName` is skipped whole (CodeRabbit #866: a body quoting `"<callers "` came
+// before the block), and so is a same-named element nested deeper — before its close (`>` or `/>`) so the existing attribute order
+// is untouched. Returns the bytes added (0: no such element, or nothing to add — the document is then unchanged).
 inline std::size_t addToOpenTag( std::string& doc, std::string_view tagName, std::string_view attrs )
 {
-    const std::size_t at = attrs.empty() ? std::string::npos : openTagAt( doc, tagName );
+    const std::size_t at     = attrs.empty() ? std::string::npos : openTagAt( doc, tagName );
     const std::size_t tagEnd = at == std::string::npos ? std::string::npos : doc.find( '>', at );
     if( tagEnd == std::string::npos )
     {

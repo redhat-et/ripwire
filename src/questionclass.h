@@ -148,17 +148,26 @@ inline bool whereUsed( std::string_view l ) noexcept
             return true;
         }
     }
-    // \bwhere is\b[^?]*\buse
-    for( std::size_t at = wordAt( l, "where is" ); at != std::string_view::npos; at = wordAt( l, "where is", at + 1 ) )
+    // \bwhere is\b[^?]*\buse, in ONE pass (CodeRabbit #866: a rescan per phrase was quadratic on pasted text): a whole-word "where is"
+    // arms the match from its end, a '?' after that disarms it, and a "use" at a word start while armed is the match
+    std::size_t armedFrom = std::string_view::npos;
+    for( std::size_t i = 0; i < l.size(); ++i )
     {
-        const std::size_t stop = l.find( '?', at + 8 );
-        const std::string_view span = l.substr( at + 8, stop == std::string_view::npos ? std::string_view::npos : stop - ( at + 8 ) );
-        for( std::size_t u = span.find( "use" ); u != std::string_view::npos; u = span.find( "use", u + 1 ) )
+        const std::string_view rest = l.substr( i );
+        if( armedFrom != std::string_view::npos && i >= armedFrom )
         {
-            if( boundary( l, at + 8 + u ) )
+            if( l[i] == '?' )
+            {
+                armedFrom = std::string_view::npos;
+            }
+            else if( rest.starts_with( "use" ) && boundary( l, i ) )
             {
                 return true;
             }
+        }
+        if( armedFrom == std::string_view::npos && rest.starts_with( "where is" ) && boundary( l, i ) && boundary( l, i + 8 ) )
+        {
+            armedFrom = i + 8;
         }
     }
     return false;
@@ -447,21 +456,39 @@ inline QClass classifyV1( std::string_view q )
 
 namespace detail
 {
-// len(l.split())
+// The bytes of the whitespace character at byte `i` of UTF-8 `s` as Python's str.split() reads it (str.isspace: the ASCII kSpace, the
+// separators \x1c-\x1f, U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000); 0 when it is not one.
+inline std::size_t splitSpaceAt( std::string_view s, std::size_t i ) noexcept
+{
+    const auto b = [ & ]( std::size_t k ) { return i + k < s.size() ? static_cast<unsigned char>( s[i + k] ) : 0u; };
+    const unsigned c0 = b( 0 );
+    if( c0 < 0x80 )
+    {
+        return ( kSpace.contains( char( c0 ) ) || ( c0 >= 0x1c && c0 <= 0x1f ) ) ? 1 : 0;
+    }
+    if( c0 == 0xc2 )
+    {
+        return b( 1 ) == 0x85 || b( 1 ) == 0xa0 ? 2 : 0;
+    }
+    const unsigned c1 = b( 1 );
+    const unsigned c2 = b( 2 );
+    const bool     ws = ( c0 == 0xe1 && c1 == 0x9a && c2 == 0x80 )                                                        // U+1680
+                     || ( c0 == 0xe2 && c1 == 0x80 && ( ( c2 >= 0x80 && c2 <= 0x8a ) || c2 == 0xa8 || c2 == 0xa9 || c2 == 0xaf ) )   // U+2000-200A 2028 2029 202F
+                     || ( c0 == 0xe2 && c1 == 0x81 && c2 == 0x9f )                                                           // U+205F
+                     || ( c0 == 0xe3 && c1 == 0x80 && c2 == 0x80 );                                                          // U+3000
+    return ws ? 3 : 0;
+}
+// len(l.split()): Python splits on Unicode whitespace (CodeRabbit #866: words joined by U+00A0 counted as one), so this does too
 inline std::size_t wordCount( std::string_view l ) noexcept
 {
-    std::size_t words = 0;
+    std::size_t words  = 0;
+    bool        inWord = false;
     for( std::size_t i = 0; i < l.size(); )
     {
-        while( i < l.size() && kSpace.contains( l[i] ) )
-        {
-            ++i;
-        }
-        words += i < l.size() ? 1 : 0;
-        while( i < l.size() && !kSpace.contains( l[i] ) )
-        {
-            ++i;
-        }
+        const std::size_t space = splitSpaceAt( l, i );
+        words += ( space == 0 && !inWord ) ? 1 : 0;
+        inWord = space == 0;
+        i += space == 0 ? 1 : space;
     }
     return words;
 }

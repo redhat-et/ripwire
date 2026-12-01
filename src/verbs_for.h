@@ -988,7 +988,7 @@ inline std::size_t gradeInto( std::string& doc, const rw::answergrade::AnswerGra
     namespace ag = rw::answergrade;
     const std::size_t before = doc.size();
     const std::size_t blocks = ag::addToOpenTag( doc, "callers", marks.callers ) + ag::addToOpenTag( doc, "sigs", marks.sigs )
-                             + ag::addToOpenTag( doc, "reexports", marks.reexports );
+                             + ag::addToOpenTag( doc, "reexports", marks.reexports );   // children of the root, never a nested namesake
     const std::size_t root   = ag::addToOpenTag( doc, "ctx", marks.root );
     if( blocks + root > 0 && !marks.clauses.empty() )
     {
@@ -1044,7 +1044,21 @@ struct GradeFit
     bool        pageCapped   = false;   // the root's budget_bytes= is the page cap (SIZE-PAGE on, the page cut): the grade fits under it
     std::size_t reserveBytes = 0;       // what is appended after the grade under that cap (the question-sites block)
     std::size_t tokenLimit   = 0;       // a --token-budget / --max-tokens limit the answer's price must stay within (0: none)
+    bool        asked        = false;   // --answer-grade=on was typed: a grade that does not fit is named on stderr
 };
+
+// A grade that did not fit: the page is served ungraded (report-only, so the answer is the one without it, byte for byte). A grade the
+// caller asked for by name is named on stderr, outside the capped XML, with the limit that bound (CodeRabbit #866); a default-on
+// grade adds no stderr line, so a run that never asked reads exactly as before.
+inline void noteGradeOmitted( const GradeFit& fit, std::string_view limit, std::size_t value )
+{
+    DISCLOSE( Diagnostics::answerUnchanged, "report-only: the page served is the ungraded answer, byte for byte",
+              "applyAnswerGrade: the grade did not fit under the page's limit" );
+    if( fit.asked )
+    {
+        rw::emitTo( stderr, "ripwire: --answer-grade=on: the grade did not fit under {}={}, so this page is served ungraded\n", limit, value );
+    }
+}
 
 // Grade the served page AFTER paging (or fitting), so the page plan, the core legend and every row are the ungraded answer's.
 // The bytes added are priced into est_tokens= at the markup rate. Report-only: the grade never takes room an answer byte needs,
@@ -1068,6 +1082,7 @@ inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGra
         // the budget's own price (ForBudgetFitter::fitsWhole): est_tokens= plus the blocks a budget holds (budgetmonotonecheck (b))
         if( fit.tokenLimit > 0 && priced + rw::forHeldBlocksPrice( graded ) > fit.tokenLimit )
         {
+            noteGradeOmitted( fit, "the token limit", fit.tokenLimit );
             return;
         }
         graded.replace( est->at, est->len, std::to_string( priced ) );
@@ -1075,6 +1090,7 @@ inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGra
     if( const std::optional<RootCount> cap = fit.pageCapped ? rootCountOf( graded, "budget_bytes" ) : std::nullopt;
         cap && graded.size() + fit.reserveBytes > cap->n )
     {
+        noteGradeOmitted( fit, "budget_bytes", cap->n );
         return;
     }
     doc = std::move( graded );
@@ -6044,7 +6060,7 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
     // a block the budget cut is no longer the set its grade describes.
     if( wholeFit )
     {
-        applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit } );
+        applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn } );
     }
     return out;
 }
@@ -6225,7 +6241,8 @@ inline std::size_t forSitesBytes( const rw::ForAnswerLedger& ledger ) noexcept
 inline GradeFit forGradeFit( const rw::Config& cfg, std::size_t reserveBytes = 0 )
 {
     return { .pageCapped   = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetKnob().on,
-             .reserveBytes = reserveBytes };
+             .reserveBytes = reserveBytes,
+             .asked        = cfg.answerGradeSpec == rw::answergrade::kOn };
 }
 
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
