@@ -150,7 +150,8 @@ has "$b" 'via_macro="2"' "(F2.19) [P] --uses root: via_macro=\"2\""
 has "$a" 'via_macro=' "(F2.20) [P] the compact legend reads via_macro="
 a="$( rw m --uses=get_cb1 --format=columnar )"
 has "$a" 'via_macro="2"' "(F2.21) [P] columnar --uses keeps the rows and says via_macro=\"2\""
-a="$( body "$( rw h --callers=vec_index )" )"
+# S3 GRADE-REACH: the parent predates the report-only set= grade (pinned by test/answergradecheck.sh): this pin reads --answer-grade=off
+a="$( body "$( rw h --callers=vec_index --answer-grade=off )" )"
 if [ "$a" = '<callers schema="ripwire.callers/v1" of="vec_index" defs="1" count="4" root="h" hop_tested="0" hop_untested="4" graph_ambiguous="0" graph_unresolved="0" counts_floor="1" next="--uses=vec_index"><def ix="1" t="fn" p="vec.h:1" bodyless="1"/><s t="fn" n="t4" p="lone.c:2" sites_at="2"/><s t="fn" n="t3" p="other.c:3" sites_at="3"/><s t="fn" n="t1" p="t1.c:3" sites_at="3"/><s t="fn" n="t2" p="t2.c:3" sites_at="3"/></callers>' ]; then
     ok "(F2.22) [C] an answer with no macro row is the parent's, byte for byte"
 else
