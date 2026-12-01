@@ -172,7 +172,9 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 57;           // 57: lane asserted-signal (the M5's ingest slot) — queries/python/tags.scm records the `assert`
+constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed (#452, @SeddonShen) — a def record gains the entryDecl u8 (RawDef::entryDecl, after
+                                                      //     scopeRootsStd): a Swift type carrying @main is the program entry (mapinventory.h EntryAttrType).
+                                                      // 57: lane asserted-signal (the M5's ingest slot) — queries/python/tags.scm records the `assert`
                                                       //    STATEMENT as a call reference named `assert`, so an older blob of a .py file lacks those references.
                                                       //    No record shape changes; the slot is taken because a lane holds no kParserVer number (the train may
                                                       //    fold it into one). Above main's 56 (lane c1-one-parse), whose one-blob record shape this merged tree also carries.
@@ -407,7 +409,12 @@ constexpr std::uint32_t kCacheVersion = 57;           // 57: lane asserted-signa
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 354;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 362;          // bump on any grammar/.scm/extraction change
+                                                      // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
+                                                      //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets
+                                                      //   RawDef::entryDecl (ingest_names.h swiftDeclCarriesMainAttr), with kCacheVersion 58 for the record byte.
+                                                      //   (The contributor's branch carried 303 / cache 51.)
+                                                      // --- history: 354 ---
                                                       // 354 = 2026-11-27 (lane gskip-1, PLACEHOLDER: above main's 352 (#769, rich 353), the landing renumbers if a lane lands first;
                                                       //   rich file tag 355): a C# generic member call `x.Get<T>()` keeps its receiver (ingest_binds.h
                                                       //   memberOnlyReceiver reads through the generic_name), and a C/C++ function-like #define body's

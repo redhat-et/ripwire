@@ -6415,6 +6415,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         family( "aliasTargets", ing.aliasTargets );
         family( "fnLocalScopes", ing.fnLocalScopes );
         family( "tangleBlocks", ing.tangleBlocks );
+        family( "entryDeclTypes", ing.entryDeclTypes );
         family( "cloneKeys", ing.cloneKeys );
         family( "references", ing.references );
         family( "includes", ing.includes );
