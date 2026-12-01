@@ -29,6 +29,12 @@ unset CODEX_HOME AGENTS_HOME HERMES_HOME CLAUDE_CONFIG_DIR RIPWIRE_DATA_HOME
 #     invocation at exit 1, so a gate would fail before reaching whatever it meant to assert, and an exported small
 #     value would refuse mid-run at exit 5. An arm that wants the line off still sets it per command.
 unset RIPWIRE_MAX_MEMORY RIPWIRE_TEST_MEMGUARD RIPWIRE_MEM_BUDGET_MB
-# (4) THE RUBY BASE-SCOPE SEAM (#325, resolve.h rubyBaseUnscopedTestSeam): forces every Ruby base onto the byName fallback.
+# (4) THE GIT BUDGETS (gitmine.h THE BUDGET / THE READ BUDGET): an exported RIPWIRE_GIT_WALK_SECONDS or
+#     RIPWIRE_GIT_READ_SECONDS changes where every gate's history walk and diff reads get CUT, and `0` removes the
+#     limit altogether. scripts/ci-xplat-outputs.sh exports the walk one deliberately, so a gate suite run from a
+#     shell that sourced a CI environment would be measuring budgets it never chose. An arm that wants a budget
+#     still sets it per command, which is how historywalkcheck, situnamecheck and gitreaddeadlinecheck use them.
+unset RIPWIRE_GIT_WALK_SECONDS RIPWIRE_GIT_WALK_COMMITS RIPWIRE_GIT_READ_SECONDS
+# (5) THE RUBY BASE-SCOPE SEAM (#325, resolve.h rubyBaseUnscopedTestSeam): forces every Ruby base onto the byName fallback.
 unset RIPWIRE_TEST_RUBY_BASE_UNSCOPED
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
