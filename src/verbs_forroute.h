@@ -367,6 +367,26 @@ std::optional<std::string> forEarlyStopPage( const MainDispatch& d, const std::s
     return rw::forpages::earlyFirstPage( doc, { .pageBytes = cfg.forPageBytes, .page = 1, .call = call }, keyGroupEndBlock( doc, lead->index ), legend );
 }
 
+// S2: a Python override its base classes reach through self or cls (forselfhook.h) has callers no call-graph verb lists: --callers on
+// it answers count="0" and at best a text-only line, while the --for page names each base-class site in <selfhooks> (forselfhookcheck:
+// 24 of 30 hook sites were named only there). The count-only (held) form decides it; non-family languages return before any index work.
+// It reads the evidence, not the element's switch: RIPWIRE_NO_SELF_HOOK=1 drops the element from the page and moves no route. On such a
+// subject S2 takes no route of its own: the question routes as rule E did before S2 (a backticked "Who calls `post_message`? (all direct
+// callers)" keeps --callers: the 105 lookups' S1T:textual-07), and an unbackticked one is served the --for page.
+inline bool subjectReachedThroughSelf( const MainDispatch& d, std::string_view sym )
+{
+    if( sym.empty() )
+    {
+        return false;
+    }
+    std::vector<rw::NodeId> defs = rw::resolveAllByNameQualified( d.ing, sym );
+    if( defs.empty() && rw::forroute::lastSegment( sym ) != sym )
+    {
+        defs = rw::resolveAllByNameQualified( d.ing, rw::forroute::lastSegment( sym ) );
+    }
+    return !defs.empty() && !rw::renderForSelfHooks( rw::SelfHookInputs{ d.ing, d.g, {}, d.cfg.forTask }, defs, /*held=*/true ).empty();
+}
+
 // THE ROUTE'S DECISION for this run's question: card S2 (--qsubject=on, the default) reads QSUBJECT's subject (questionsubject.h
 // routeSubjectOf, forroute.h decideWithSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
 // the decision routed on the subject (the routed answer's subject clause says the route read it).
@@ -378,6 +398,10 @@ inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool
     }
     const rw::forroute::QuestionSubject s  = rw::qsubject::routeSubjectOf( d.ing, d.cfg.forTask );
     rw::forroute::RouteDecision         rd = rw::forroute::decideWithSubject( d.cfg.forTask, s );
+    if( rw::forroute::isCallGraphKind( rd.kind ) && subjectReachedThroughSelf( d, rd.sym ) )
+    {
+        return rw::forroute::decide( d.cfg.forTask );   // rule E, as before S2: unrouted (the --for page and its <selfhooks>) unless the question backticked it
+    }
     if( subjectRead != nullptr )
     {
         *subjectRead = !rd.sym.empty() && ( rd.sym == s.symbol || rd.sym == s.literal );
