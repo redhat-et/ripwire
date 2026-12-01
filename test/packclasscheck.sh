@@ -199,5 +199,51 @@ case "$gv" in
   *) no "(G) $gv" ;;
 esac
 
+# (H) a budget-CUT head that folds says shown= = the rows it prints (CodeRabbit #856 follow-up): 40 long-signature files cut the
+#     conceptual head below total=40 (capped=1); the fold prints 12 <d> rows + one <t> per further file not named above, and
+#     shown= must be that printed count (on 74471daed it kept the cut's count). (I) each folded <t> row's sym= names exactly the
+#     symbols OFF's rows past rank 12 name in that file (the fold's "sym= its folded rows' names" contract, which #856 found
+#     dropping a touch-tier row's names).
+FXL="$TMP/fxl"; mkdir -p "$FXL/ledger"
+python3 - "$FXL" <<'EOF' || no "(H) could not write the long-signature fixture"
+import sys
+root = sys.argv[1]
+params = ", ".join(f"ledger_balance_reconcile_argument_number_{k:02d}" for k in range(24))
+for i in range(40):
+    words = " ".join(["ledger balance reconcile"] * (1 + i % 7))
+    with open(f"{root}/ledger/part_{i:02d}.py", "w") as f:
+        f.write(f'def reconcile_part_{i:02d}({params}):\n    """{words}"""\n    return {i}\n\n')
+        f.write(f'def balance_part_{i:02d}({params}):\n    """balance {words}"""\n    return {i}\n')
+EOF
+"$BIN" "$FXL" --pack-task="$CONC" > "$TMP/h_on.xml" 2>/dev/null || no "(H) --pack-task (long signatures, on) exited non-zero"
+RIPWIRE_PACK_CLASS=0 "$BIN" "$FXL" --pack-task="$CONC" > "$TMP/h_off.xml" 2>/dev/null || no "(H) --pack-task (long signatures, off) exited non-zero"
+hv="$( python3 - "$TMP/h_on.xml" "$TMP/h_off.xml" <<'EOF'
+import re, sys
+docs = [re.sub(r'<!--.*?-->', '', open(p, encoding='utf-8').read(), flags=re.S) for p in sys.argv[1:3]]
+def head(d):
+    s = (re.search(r'<sigs(?: [^>]*)?>.*?</sigs>', d, re.S) or [''])[0]
+    return s[:s.find('>') + 1], re.findall(r'<d [^>]*/>|<d [^>]*>.*?</d>|<t [^>]*/>', s[s.find('>') + 1:], re.S)
+(tag_on, rows_on), (tag_off, rows_off) = head(docs[0]), head(docs[1])
+a = lambda r, k: (re.search(r'(?<![A-Za-z0-9_])' + k + r'="([^"]*)"', r) or [None, None])[1]
+shown, fold = a(tag_on, 'shown'), a(tag_on, 'fold')
+cut = a(tag_on, 'capped') == '1' and shown and a(tag_on, 'total') and int(shown) < int(a(tag_on, 'total'))
+h = 'ok' if cut and fold and int(shown) == len(rows_on) else 'bad'
+past = {}
+for r in rows_off[12:]:
+    past.setdefault(a(r, 'p'), []).append(a(r, 'n'))
+above = {a(r, 'p') for r in rows_off[:12]}
+folded = [r for r in rows_on if r.startswith('<t ')]
+bad = [r for r in folded if (a(r, 'sym') or '').split(',') != [n for n in dict.fromkeys(past.get(a(r, 'p'), [])) if n]]
+i = 'ok' if folded and not bad and not any(a(r, 'p') in above for r in folded) else 'bad'
+print(len(folded), h, i, 'shown=%s fold=%s printed=%d' % (shown, fold, len(rows_on)), 'sym_mismatch=%d' % len(bad), bad[:1])
+EOF
+)"
+case "$hv" in
+  0\ *|'') no "(H) premise: the cut head printed no folded rows ($hv)" ;;
+  *) read -r _ hok iok _ <<< "$hv"
+     if [ "$hok" = ok ]; then ok "(H) a cut head that folds: shown= = the rows printed ($hv)"; else no "(H) $hv"; fi
+     if [ "$iok" = ok ]; then ok "(I) each folded row's sym= names its file's folded rows ($hv)"; else no "(I) $hv"; fi ;;
+esac
+
 [ $fail -eq 0 ] && { echo "packclasscheck: PASS"; exit 0; }
 echo "packclasscheck: FAIL"; exit 1

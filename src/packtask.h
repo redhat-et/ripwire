@@ -1507,6 +1507,14 @@ inline bool packTaskFoldHead( PackHead& h, bool pathRows, std::string_view task 
     recountFoldedSet( tag, "docs_after_code", h.cut.docsAfterCode, h.cut.docsAfterCodeRanks, shownRanks );
     recountFoldedSet( tag, "past_target", h.cut.pastTarget, h.cut.pastTargetRanks, shownRanks );
     recountFoldedSet( tag, "files_first", h.cut.filesFirst, h.cut.filesFirstRanks, shownRanks );
+    // A head CUT to fewer rows than qualified (shown= below total=, capped=1) says shown= = the rows it PRINTS (CodeRabbit #856):
+    // the first rows and one <t> per further file. A head that dropped no row (shown= == total=, the shrunk reading) keeps its
+    // count, so it never reads as a drop; fold= says how many of its rows print as file rows either way.
+    if( const std::string_view shown = attrOf( tag, "shown" ); !shown.empty() && shown != attrOf( tag, "total" ) )
+    {
+        h.cut.shown = kept + folded.size();
+        setOpenTagAttr( tag, "shown", std::to_string( h.cut.shown ) );
+    }
     h.sigsStr = tag + h.lead + rowsOut + "</sigs>";
     return true;
 }
