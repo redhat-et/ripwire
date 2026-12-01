@@ -7,8 +7,8 @@
 //   line form     P S<tab>k=v            becomes P L-E S<tab>k=v (a SPACE before L: 'P:L-E N' with no signature is a sigx short <d>),
 //                 and the page gains kRangedPointerClause, which defines that line, right after the row-lines clause.
 // In page order (rank order: lowest-ranked pointers last), as long as the page stays within its stated ceiling: budget_bytes= (the
-// page-1 cap, every byte the page serves), and/or a token budget against est_tokens=. A page with no stated ceiling (a whole answer)
-// takes every range. est_tokens= gains the element-form price of the ranges written, as it prices the element form, so a token budget
+// page-1 cap on a paged page, every byte the page serves), and/or a token budget against est_tokens= plus the held blocks. A page with
+// no stated ceiling (a whole answer) takes every range. est_tokens= gains the element-form price of the ranges written, as it prices the element form, so a token budget
 // at the unbudgeted answer's est_tokens= still returns that answer byte for byte (TOKEN-BUDGET-MONOTONE).
 // A pointer whose p= and sym= name two different logged ranges (two same-named symbols in one file) gets none: no guess.
 // Gate: test/readnarrowacheck.sh.
@@ -144,8 +144,19 @@ struct RootNumber
 }
 }   // namespace detail
 
-// The page-1 cap the page states (budget_bytes=, SIZE-PAGE: every byte the page serves); none when it states none.
-[[nodiscard]] inline PageCeiling statedCeiling( std::string_view doc ) { return { .bytes = detail::rootNumber( doc, "budget_bytes" ).value }; }
+// The cap a PAGED page states: budget_bytes= on a root with page= is SIZE-PAGE's cap on every byte the page serves. On a whole
+// answer budget_bytes= is the compact route's target, which the answer may pass (it is not a ceiling), so none.
+[[nodiscard]] inline PageCeiling statedCeiling( std::string_view doc )
+{
+    const bool paged = detail::rootNumber( doc, "page" ).value != std::string_view::npos;
+    return { .bytes = paged ? detail::rootNumber( doc, "budget_bytes" ).value : std::string_view::npos };
+}
+// A token budget's ceiling on est_tokens=: the budget less what the fit also charges against it (the held blocks' price,
+// forbudgetfit.h forHeldBlocksPrice), so est_tokens= plus the held blocks stays within the budget as the fit holds it.
+[[nodiscard]] inline PageCeiling tokenCeiling( std::size_t budgetTokens, std::size_t heldTokens ) noexcept
+{
+    return { .tokens = budgetTokens > heldTokens ? budgetTokens - heldTokens : 0 };
+}
 
 namespace detail
 {
