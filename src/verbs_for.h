@@ -5753,7 +5753,8 @@ struct ForBudgetFit
 
 // QSUBJECT: a SPELLED --qsubject rides every re-ask of this answer (each page's next=, the early page's, the budget's shed next=, the
 // routed answer's), so the continuation prints the subject= the caller chose; RIPWIRE_QSUBJECT rides in the environment and adds
-// nothing. Kept out of forUnbudgetedCall: the verb route fires on the bare call, and the switch moves no route.
+// nothing. Kept out of forUnbudgetedCall: the verb route fires only on the bare call (verbs_forroute.h), and a spelled switch
+// must not stop it there — it picks the route instead (S2: on reads the subject, report and off read rule E).
 inline std::string forSubjectNextFlag( const rw::Config& cfg )
 {
     return cfg.qsubjectSpec.empty() ? std::string() : " " + rw::nextFlag( "--qsubject=", cfg.qsubjectSpec );
