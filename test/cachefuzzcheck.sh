@@ -811,6 +811,22 @@ def mut_trailer_corrupted(b):
     return bytes(p)
 muts["qsnap_trailer_bytes_corrupted"] = mut_trailer_corrupted
 
+# CR758 quality.h 1440: the defect-site records end the body (u32 count, then N (anchor, site) u64 pairs). One more record
+# whose site value carries the extension mark (low three bits 7) and extension facet 5 decodes to facet 12, past the
+# nine declared ones: a checksum-valid blob the reader must refuse, not keep as a baseline site no current one matches.
+def mut_undeclared_facet(b):
+    p = bytearray(b[:body_len])
+    n = next((k for k in range(1, len(p) // 16 + 1) if len(p) - 4 - 16 * k >= 0 and struct.unpack_from("<I", p, len(p) - 4 - 16 * k)[0] == k), None)
+    if not n:
+        print("qsnap layout: no defect-site record run (u32 count N, then N pairs) ends the body")
+        sys.exit(4)
+    at = len(p) - 4 - 16 * n
+    anchor = struct.unpack_from("<Q", p, at + 4)[0]
+    struct.pack_into("<I", p, at, n + 1)
+    p += struct.pack("<QQ", anchor, 0x5A5A0000 | (5 << 3) | 7)
+    return with_recomputed_trailer(p)
+muts["qsnap_undeclared_facet_recomputed_checksum"] = mut_undeclared_facet
+
 names = []
 for name, fn in muts.items():
     data = fn(good)
@@ -864,6 +880,26 @@ PYEOF
             fi
             cp "$TMP/q_good.bin" "$QBLOB"
         done
+    fi
+
+    # CR758 1440: a site record naming an undeclared facet is a corrupt blob. Red on a reader that keeps it (exit 0, the same
+    # output, nothing said: the record never matches a current site, so only the disclosure can show the refusal).
+    if [ -s "$MUTDIR/qsnap_undeclared_facet_recomputed_checksum.bin" ]; then
+        cp "$MUTDIR/qsnap_undeclared_facet_recomputed_checksum.bin" "$QBLOB"
+        out="$TMP/qf_undeclared.out"; err="$TMP/qf_undeclared.err"
+        qrun >"$out" 2>"$err"; rc=$?
+        if [ "$rc" -ne 0 ]; then
+            no "[qsnap_undeclared_facet] exit $rc"
+        elif ! diff -q "$TMP/q_truth" "$out" >/dev/null 2>&1; then
+            no "[qsnap_undeclared_facet] OUTPUT POISONED"
+        elif ! grep -q 'HEAD Snapshot cache corrupt' "$err"; then
+            no "[qsnap_undeclared_facet] a defect site on facet 12 (of 9 declared) was read as a baseline site, not refused as corrupt"
+        else
+            ok "[qsnap_undeclared_facet] a defect site on an undeclared facet is refused: disclosed as a corrupt cache, byte-identical"
+        fi
+        cp "$TMP/q_good.bin" "$QBLOB"
+    else
+        no "[qsnap_undeclared_facet] the mutant was not generated, so the refusal was never tried"
     fi
 
     # filesystem-shape: directory at the qsnap blob path.
