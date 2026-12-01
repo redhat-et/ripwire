@@ -8685,6 +8685,10 @@ struct Regression
     std::string fix;
     std::string locals;
     std::size_t cloneGroupIndex = 0;   // One-based index into this ingest's exact groups followed by its near groups; zero for non-candidates.
+    // The two clone kinds: the group's size in normalized tokens (CloneGroup::tokens; a near pair's larger member), printed as tokens=
+    // on a new-clone-of-reused-helper row, whose now= is the helper's fan-in (a duplication row's now= is this count already). A merged
+    // row (mergeOverlappingCloneRows) carries its largest component's. Zero on every other kind.
+    std::uint32_t cloneTokens = 0;
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -11365,6 +11369,18 @@ inline std::string improvedJson( const std::vector<Improvement>& improved, std::
 
 // QD-TANGLE — a tangle row's why= / fix= / locals= (XML) or "why" / "fix" / "locals" (JSON), appended last; present-only, so every
 // other kind's row is unchanged. `esc` is the dialect's escape.
+// LAND-809 — the clone facts a clone row prints beyond its kind's own columns, for every surface (CLI XML and JSON, MCP): tokens=
+// on a new-clone-of-reused-helper row (a duplication row prints its group size as tokens= already, from now=). "" on every other
+// row, so their bytes do not move.
+inline std::string cloneRowAttrs( const Regression& r, bool json )
+{
+    if( r.kind != "new-clone-of-reused-helper" || r.cloneTokens == 0 )
+    {
+        return {};
+    }
+    return json ? ",\"tokens\":" + std::to_string( r.cloneTokens ) : " tokens=\"" + std::to_string( r.cloneTokens ) + "\"";
+}
+
 template<class Escape>
 inline std::string tangleRowAttrs( const Regression& r, bool json, Escape&& esc )
 {
@@ -12376,6 +12392,8 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
         return;
     }
     std::vector<ShrinkCandidate> cands;
+    const auto& exact = passes.exactClones( ing );
+    const auto& type3 = passes.type3Clones( ing );
     for( std::size_t i = 0; i < regs.size(); ++i )
     {
         const Regression& row = regs[i];
@@ -12383,8 +12401,6 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
         {
             continue;
         }
-        const auto& exact = passes.exactClones( ing );
-        const auto& type3 = passes.type3Clones( ing );
         const std::size_t index = row.cloneGroupIndex - 1;
         EXPECTS( index < exact.size() + type3.size(), "clone row indices address the passes that produced them" );
         const CloneGroup& group = index < exact.size() ? exact[index] : type3[index - exact.size()];
@@ -12443,7 +12459,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
 
     struct Overlap
     {
-        CloneGroup  group{};
+        CloneGroup  group{};   // group.tokens: the largest component's (the merged row's tokens=)
         std::size_t bestRowIndex = 0;
         bool        hasNear = false;
         bool        selected = false;
@@ -12467,6 +12483,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
             family.bestRowIndex = candidate.row;
         }
         family.group.members.insert( family.group.members.end(), candidate.group->members.begin(), candidate.group->members.end() );
+        family.group.tokens = std::max( family.group.tokens, regs[ candidate.row ].cloneTokens );
         rowMask[ candidate.row ] = 1;
     }
     for( Overlap& family : families )
@@ -12484,6 +12501,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
             continue;
         }
         row.sym = std::move( sym );
+        row.cloneTokens = family.group.tokens;
         stampCloneRegressionLocation( row, family.group, g, ing, root );
         row.memberPaths = cloneMemberPaths( family.group, ing, root );
         rowMask[ family.bestRowIndex ] = 0;
@@ -12859,6 +12877,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     {
         stampCloneRegressionLocation( regs.back(), cg, g, ing, root );
         regs.back().memberPaths = cloneMemberPaths( cg, ing, root );
+        regs.back().cloneTokens = cg.tokens;
     };
 
     const MovedBodies moved( base, keyByNode, nowMove );
