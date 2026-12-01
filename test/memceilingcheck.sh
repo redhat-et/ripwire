@@ -75,11 +75,38 @@ else
 fi
 
 # ---- K ----
+# K lowers the guard's own limit to 64M, so its time-gated parse line sits at 32M. On a host where the ingest outlives the
+# five-second gate that line fired first and stderr carried its soft-stop line before the refusal (macOS 26 Release shard
+# 2/4, #944 run 46696890647, 12-01: "stderr is 2 line(s) ... the memory guard stopped the parse at the parse line (half of
+# the 64M limit)"). RIPWIRE_TEST_SOFTLINES=0 (memguard.h) turns the soft readings off and leaves this allocator line alone,
+# so the one-line refusal is still asserted exactly and no longer races the clock. R needs no seam: its guard limit is the
+# 65% default, so its parse line is far above this tree.
 if [ "$hooked" -eq 1 ]; then
-    "$BIN" "$TREE" --no-cache --max-memory=64M >"$TMP/k1.out" 2>"$TMP/k1.err"; rck=$?
+    RIPWIRE_TEST_SOFTLINES=0 "$BIN" "$TREE" --no-cache --max-memory=64M >"$TMP/k1.out" 2>"$TMP/k1.err"; rck=$?
     refused "K --max-memory=64M" '--max-memory=64M' "$TMP/k1.err" "$TMP/k1.out" "$rck"
-    RIPWIRE_MAX_MEMORY=64M "$BIN" "$TREE" --no-cache >"$TMP/k2.out" 2>"$TMP/k2.err"; rck=$?
+    RIPWIRE_TEST_SOFTLINES=0 RIPWIRE_MAX_MEMORY=64M "$BIN" "$TREE" --no-cache >"$TMP/k2.out" 2>"$TMP/k2.err"; rck=$?
     refused "K RIPWIRE_MAX_MEMORY=64M" 'RIPWIRE_MAX_MEMORY=64M' "$TMP/k2.err" "$TMP/k2.out" "$rck"
+    # (Ke) the slowest host on any host: eager:1 takes a real reading on every parsed file. On this tree (memguardcheck's
+    # $EG shape: 160 files of 1,500 functions; its parse passes 32M before the ingest ends) that cuts the parse at the parse
+    # line without the seam (premise: the soft-stop line is there and the refusal is not), and with the seam the same run is
+    # the one-line allocator refusal K asserts.
+    KE="$TMP/ke"; mkdir -p "$KE"
+    python3 - "$KE" <<'PYKE'
+import os, sys
+root = sys.argv[1]
+for f in range( 160 ):
+    open( os.path.join( root, "big%03d.c" % f ), "w" ).write(
+        "".join( "int z%d_%d(int x){ return x>0 ? z%d_%d(x-1)+%d : %d; }\n" % ( f, k, f, ( k + 1 ) % 1500, k, k ) for k in range( 1500 ) ) )
+PYKE
+    RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$KE" --no-cache --max-memory=64M >"$TMP/ke0.out" 2>"$TMP/ke0.err"; rck=$?
+    if grep -q '^ripwire: the memory guard stopped the parse at the parse line (half of the 64M limit)' "$TMP/ke0.err" \
+       && ! grep -q '^ripwire: refused by the memory ceiling' "$TMP/ke0.err"; then
+        ok "Ke premise: eager readings cut the parse at the parse line before the ceiling without the seam (rc $rck)"
+    else
+        no "Ke premise: eager readings did not reach the parse line first, so Ke would prove nothing (rc $rck): $( head -c 300 "$TMP/ke0.err" )"
+    fi
+    RIPWIRE_TEST_SOFTLINES=0 RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$KE" --no-cache --max-memory=64M >"$TMP/ke.out" 2>"$TMP/ke.err"; rck=$?
+    refused "Ke RIPWIRE_TEST_SOFTLINES=0 under eager readings" '--max-memory=64M' "$TMP/ke.err" "$TMP/ke.out" "$rck"
 else
     skip "K: this build cannot arm the ceiling"
 fi
