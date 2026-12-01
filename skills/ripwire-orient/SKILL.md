@@ -36,7 +36,8 @@ thread only when you need the whole map.
 
 Then read lean: `--expand` / `--outline` / `--whereis` / `--callers` answer with no ride-along map. Read every range
 the answer lists (`path:L-E`; a page's `<act read=>` names the top ones) in ONE turn of parallel ranged Reads — not
-whole files, not a grep sweep; search only for what it marks missing.
+whole files, not a grep sweep; search only for what it marks missing. Read only the lines you need: for `path:L-E` or
+`l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit in Claude Code), not the whole file.
 
 **Resuming after a compaction:** `ripwire . --recall="<the task>"` → `ripwire . --situ` (what the tree already changed,
 tests to run) → `ripwire . --notes` (gotchas already paid for). **Learned a gotcha?**

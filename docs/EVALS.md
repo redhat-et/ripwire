@@ -1719,6 +1719,8 @@ subagent (so the text's subagent lines were not exercised), and the scored text'
 worse" (the shipped line adds "or use what it reports to improve the code you touched"; no scored session ran `--quality-delta`).
 Earlier texts, same design: wave 2b (18 tasks) 83 % first-command fit with the hook against 50 %; wave 2a (18 tasks) 61 %
 against 50 %. Gate: `test/workflowhookcheck.sh` (the README block, the file and the hook's output agree byte for byte).
+The line "Read only the lines you need: …" was added on 2026-12-01, after these rounds: no session above saw it, and its
+effect on Read size and session tokens is not measured yet.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 
