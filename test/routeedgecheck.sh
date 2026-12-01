@@ -65,10 +65,14 @@ diff -q "$TMP/s1" "$TMP/s2" >/dev/null && diff -q "$TMP/s2" "$TMP/s3" >/dev/null
   && ok "single-root: determinism x3 (byte-identical)" || no "single-root: non-deterministic output"
 if printf '%s' "$SINGLE" | xmllint --noout - 2>/dev/null; then ok "single-root: xmllint-clean"; else no "single-root: xmllint failed"; fi
 
-# (a) route DEF facts: the handler signatures are visible
-printf '%s' "$SINGLE" | grep -q 'def get_user(user_id: int):' \
+# (a) route DEF facts: the handler signatures are visible. Asked by the handlers' own names (#516 land): the
+# broad FORQ above has 18 positive symbols since #448's wordless servers joined the fixture (a second get_user and
+# get_user_route in wordless_flask.py), and the compact bundle shows signatures for its top 10 only, so app.py's
+# get_user is listed by name there. Which rows a broad question ranks first is not this gate's subject.
+DEFS="$( "$BIN" "$FIXTURE" --for="get_user getWidget" --no-cache 2>/dev/null )"
+printf '%s' "$DEFS" | grep -q 'def get_user(user_id: int):' \
   && ok "single-root: route DEF fact (get_user signature present)" || no "single-root: get_user signature missing"
-printf '%s' "$SINGLE" | grep -q 'function getWidget(req, res)' \
+printf '%s' "$DEFS" | grep -q 'function getWidget(req, res)' \
   && ok "single-root: JS server route DEF fact (getWidget signature present)" || no "single-root: getWidget signature missing"
 
 # (b) route USE facts + synthesized edges, including a TEMPLATE-path match
@@ -156,7 +160,7 @@ printf '%s' "$MULTI" | grep -q 'does-not-exist' \
 
 MEDGECOUNT="$( printf '%s' "$MULTI" | grep -o '<route ' | wc -l | tr -d ' ' )"
 [ "$MEDGECOUNT" = "6" ] && ok "multi-root: exactly 6 synthesized edges (no more, no fewer)" \
-  || no "multi-root: expected 4 route edges, got $MEDGECOUNT"
+  || no "multi-root: expected 6 route edges, got $MEDGECOUNT"
 
 # ---------------------------------------------------------------------------------------------------
 # (f) additive-only / G5: a route-free corpus is BYTE-IDENTICAL whether or not the B6.3 detectors ran.
