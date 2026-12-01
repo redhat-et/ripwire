@@ -1837,11 +1837,8 @@ inline constexpr const char* kQdSimilarArgsLegend =
 // which is what puts members=, tokens= and idiom= on a first screen. A clean tree has none.
 inline constexpr const char* kQdCloneLegend =
     "CLONE ROWS name the whole group: members= its ids (sym= on new-clone-of-reused-helper, whose now= is the helper's fan-in), "
-    "tokens= its size in normalized tokens (a near pair's larger member). sim= % alike, floored: 100 exact, else 2*LCS/(|a|+|b|) "
-    "over the whole normalized bodies (the near matcher's ratio, 80-99); cover= % of a member's own body the copy shares, LCS/|body|, "
-    "least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable. Overlapping gating exact/near groups "
-    "merge into one row: members=/sym= the union, tokens= the largest component's, sim=/cover= the least, idiom= the "
-    "representative's; two near pairs never merge, so a member can sit in two rows. idiom= is a RECOGNIZED BODY SHAPE all members spell, from a closed set of five (threshold-ladder, "
+    "tokens= its size in normalized tokens (a near pair's larger member). idiom= is a RECOGNIZED BODY SHAPE all members spell, "
+    "from a closed set of five (threshold-ladder, "
     "switch-name-table, builder-chain, one-statement, call-sequence). idiom= alone changes nothing; a group that ALSO shares no "
     "non-keyword identifier between any two members, sits in pairwise-distinct enclosing contexts, and "
     "stays under 80 normalized tokens is an idiom COLLISION rather than a copy, and is reported minor "
@@ -1849,6 +1846,18 @@ inline constexpr const char* kQdCloneLegend =
     "ladders over the SAME enum are a copy. The shape is read off the body's token stream and not a parse "
     "tree, so a macro-assembled body classifies as whatever its raw tokens spell — the name is printed so "
     "a reader can overrule it. ";
+
+// LAND-809 — printed only when a clone row carries sim= (quality.h cloneRowAttrs prints sim= and cover= together, and neither
+// when a body was unreadable). Registered present-only in test/legend_over_target.tsv (qd-clone-sim).
+inline constexpr const char* kQdCloneSimLegend =
+    "sim= % alike, floored: 100 exact, else 2*LCS/(|a|+|b|) over the whole normalized bodies (the near matcher's ratio, 80-99); "
+    "cover= % of a member's own body the copy shares, LCS/|body|, least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable. ";
+
+// #809 — printed only when a row IS a merge of overlapping exact and near groups (quality.h mergeOverlappingCloneRows sets
+// Regression::cloneMerged), so an answer without one keeps its legend bytes.
+inline constexpr const char* kQdCloneMergedLegend =
+    "Overlapping gating exact/near groups merge into one row: members=/sym= the union, tokens= the largest component's, "
+    "sim=/cover= the least, idiom= the representative's; two near pairs never merge, so a member can sit in two rows. ";
 
 // QD-IDIOM-ELEMTYPE — printed only when a clone row carries why= (cloneidiom.h's operand path demoted it).
 inline constexpr const char* kQdOperandLegend =
@@ -2063,6 +2072,14 @@ inline void emitQualityDeltaRowLegend( const QualityDeltaLegendParts& p, std::FI
     if( qdAnyLegendRow( p, []( const rw::quality::Regression& r ) { return r.kind == "duplication" || r.kind == "new-clone-of-reused-helper"; } ) )
     {
         std::fputs( kQdCloneLegend, out );
+        if( qdAnyLegendRow( p, []( const rw::quality::Regression& r ) { return r.cloneMeasure.simPct != 0; } ) )
+        {
+            std::fputs( kQdCloneSimLegend, out );
+        }
+        if( qdAnyLegendRow( p, []( const rw::quality::Regression& r ) { return r.cloneMerged; } ) )
+        {
+            std::fputs( kQdCloneMergedLegend, out );
+        }
         if( qdAnyLegendRow( p, []( const rw::quality::Regression& r )
                             { return r.facet == rw::cloneIdiomName( rw::CloneIdiom::OneStatement ) || r.facet == rw::cloneIdiomName( rw::CloneIdiom::CallSequence ); } ) )
         {

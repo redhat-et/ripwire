@@ -21,6 +21,8 @@
 #   (s4) MERGED family (exact calcDup + near calcNear, #809): one row, sim=/cover= the near component's (the smallest), tokens= the
 #        largest component's
 #   (s5) NEGATIVE: the checker run over a row with sim= stripped, and over a row with sim="100" on a near pair, FAILS
+#   (s6) FULL LEGEND, present-only: the sim=/cover= reading rides on both the exact (s1) and the merged (s4) answer; the merge
+#        reading rides on the merged answer only, so an answer without a merged row keeps those bytes
 #
 # Usage: test/clonesimcheck.sh [path/to/ripwire]   (default build/ripwire). Exits 0 on ALL PASS.
 
@@ -31,7 +33,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
@@ -80,6 +82,7 @@ qd(){ "$BIN" "$REPO" --quality-delta --legend=compact "$@" 2>/dev/null; }
 # ── (s1) exact pair ──
 { echo "int calcDup( int a, int b )"; echo "$CALC_BODY"; } > "$REPO/src/dup.cpp"
 qd > "$TMP/s1.xml"
+"$BIN" "$REPO" --quality-delta --legend=full > "$TMP/s1full.xml" 2>/dev/null
 python3 "$CHK" "$TMP/s1.xml" > "$TMP/s1.rows"; rc=$?
 if [ "$rc" -eq 0 ] && [ "$(wc -l < "$TMP/s1.rows")" -ge 2 ] \
    && awk -F'\t' '$3 != "100" || $4 != "100" { exit 1 }' "$TMP/s1.rows" \
@@ -127,6 +130,7 @@ fi
 rm "$REPO/src/near.cpp"; cp "$REPO/src/util.cpp" "$TMP/util.base"
 { echo "int calcDup( int a, int b )"; echo "$CALC_BODY"; echo "int calcNear( int a, int b )"; echo "$NEAR_BODY"; } >> "$REPO/src/util.cpp"
 qd > "$TMP/s4.xml"
+"$BIN" "$REPO" --quality-delta --legend=full > "$TMP/s4full.xml" 2>/dev/null
 python3 "$CHK" "$TMP/s4.xml" > "$TMP/s4.rows"; rc=$?
 nearSim=$(head -1 "$TMP/s2.rows" | cut -f3); nearCover=$(head -1 "$TMP/s2.rows" | cut -f4)
 if [ "$rc" -eq 0 ] && [ "$(wc -l < "$TMP/s4.rows")" -eq 1 ] \
@@ -187,6 +191,16 @@ if [ "$n1" -eq 4 ] && [ "$n2" -eq 3 ]; then
     ok "(s5) negative: a row without sim= fails (4) and an answer with no clone row fails (3)"
 else
     no "(s5) negative: expected the checker to fail a stripped row (got $n1) and an empty answer (got $n2)"
+fi
+
+# ── (s6) full legend, present-only: the sim= reading on both answers, the merge reading only where a row is merged ──
+SIMMARK='sim= % alike'; MERGEMARK='merge into one row'
+if grep -qF "$SIMMARK" "$TMP/s1full.xml" && grep -qF "$SIMMARK" "$TMP/s4full.xml" \
+   && grep -qF "$MERGEMARK" "$TMP/s4full.xml" && ! grep -qF "$MERGEMARK" "$TMP/s1full.xml" \
+   && grep -q ' sim="' "$TMP/s1full.xml"; then
+    ok "(s6) full legend: the sim=/cover= reading rides on the exact and the merged answer; the merge reading only on the merged one"
+else
+    no "(s6) full legend: expected '$SIMMARK' on s1+s4 and '$MERGEMARK' on s4 only (s1: $(grep -cF "$MERGEMARK" "$TMP/s1full.xml"), s4: $(grep -cF "$MERGEMARK" "$TMP/s4full.xml"))"
 fi
 
 echo
