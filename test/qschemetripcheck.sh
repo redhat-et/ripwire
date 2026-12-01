@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-01, lane qd-filescope-family (#939, on main ace637eed): RE-PINNED with UPDATE_GOLDEN=1. kQSnapCacheScheme 42 -> 43:
+#   the dead kind's file-scope call evidence (topLevelCalleeNameHashes, read by uncalledBody) is keyed by language family through
+#   the new fileScopeCalleeKey, which joins the manifest, so a top-level call in one family no longer keeps a same-named function
+#   of another family alive and a v42 blob's dead set means something else. kCacheVersion, kParserVer and their mirrors are
+#   untouched: no extraction change. Hash 19bab08f96…d203398d.
 # 2026-11-30, lane borrowed-verdict merged with origin/main a83ce6783: RE-DERIVED with UPDATE_GOLDEN=1 on the MERGED
 #   sources, again for the reason the 11-28 entry gives: both sides had moved the pin since the merge base 028f02458a
 #   (this lane -> 32501a484c, main -> 65f64fca68), so neither value describes the merged tree and a picked side would be
