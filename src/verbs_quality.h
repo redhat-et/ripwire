@@ -1836,9 +1836,10 @@ inline constexpr const char* kQdSimilarArgsLegend =
 // Emitted only when a clone-family row (duplication / new-clone-of-reused-helper) is in the document,
 // which is what puts members=, tokens= and idiom= on a first screen. A clean tree has none.
 inline constexpr const char* kQdCloneLegend =
-    "CLONE ROWS name the whole group: members= its ids, tokens= its shared normalized tokens. Overlapping gating exact/near "
-    "groups merge: members= the union; tokens=, idiom= the representative's. idiom= is a RECOGNIZED BODY SHAPE all members "
-    "spell, from a closed set of five (threshold-ladder, "
+    "CLONE ROWS name the whole group: members= its ids (sym= on new-clone-of-reused-helper, whose now= is the helper's fan-in), "
+    "tokens= its size in normalized tokens (a near pair's larger member). Overlapping gating exact/near groups merge into one row: "
+    "members=/sym= the union, tokens= the largest component's, idiom= the representative's; two near pairs never merge, so a member "
+    "can sit in two rows. idiom= is a RECOGNIZED BODY SHAPE all members spell, from a closed set of five (threshold-ladder, "
     "switch-name-table, builder-chain, one-statement, call-sequence). idiom= alone changes nothing; a group that ALSO shares no "
     "non-keyword identifier between any two members, sits in pairwise-distinct enclosing contexts, and "
     "stays under 80 normalized tokens is an idiom COLLISION rather than a copy, and is reported minor "
@@ -3270,10 +3271,10 @@ void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRow
             // kCcxBar/kLocBar/kNestBar/kParamBar), so was=/now= read without the legend. QD-ENTRY-CEILING: ceiling= is the
             // ceiling a NEW function reached, beside the gating= it causes; QD-UNCHECKED-STATUS: call= is the call whose
             // status a defect-shape unchecked-status row drops; QD-TANGLE: why= / fix= / locals=. All present-only.
-            rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\" was=\"{}\" now=\"{}\"{}{}{}{}{}{}/>", r.kind, ex( m.sym ),
+            rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\" was=\"{}\" now=\"{}\"{}{}{}{}{}{}{}/>", r.kind, ex( m.sym ),
                         quality::rowValueText( r, r.was ), quality::rowValueText( r, r.now ), qdBarAttrOf( r.kind ), common,
                         r.ceiling != 0 ? " ceiling=\"" + std::to_string( r.ceiling ) + "\"" : std::string(), presentXmlAttr( "call", r.call, ex ),
-                        qdExpandNextAttr( r, m ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );
+                        qdExpandNextAttr( r, m ), quality::cloneRowAttrs( r, /*json=*/false ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );
             return;
     }
 }
@@ -3314,6 +3315,7 @@ void emitQdJsonRow( std::FILE* out, const rw::quality::Regression& r, const QdRo
         rw::emitTo( out, ",\"ceiling\":{}", r.ceiling ); // QD-ENTRY-CEILING (mirrors the XML)
     }
     rw::emitRaw( out, presentJsonMember( "call", r.call ).c_str() );   // QD-UNCHECKED-STATUS (mirrors the XML)
+    std::fputs( quality::cloneRowAttrs( r, /*json=*/true ).c_str(), out );   // LAND-809 (mirrors the XML)
     std::fputs( quality::tangleRowAttrs( r, /*json=*/true, []( std::string_view s ) { return jsonStr( s ); } ).c_str(), out );   // QD-TANGLE (mirrors the XML)
     rw::emitRaw( out, "}" );
 }
