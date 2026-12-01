@@ -6106,9 +6106,10 @@ inline std::size_t forFoldBodyBytes( std::string_view doc )
 
 // QSUBJECT: re-price the root after `added` subject bytes went in, through the house fixpoint (serialize.h repriceRootAfterCut): the
 // markup the old price covered is the page less its <bodies> (forpages.h rootPriceSpan, pricePage's reader), the body fold's bodies
-// (forFoldBodyBytes) and the attribute; whatever the old number held beyond that markup is carried as already-priced body tokens. So
-// only the added bytes move it, at the markup rate (foractline.h repriceAdded reads a fold's bodies as markup, clamps that remainder
-// to 0 and charges them again: MEASURED on estchargecheck #19's fixture, +92 tokens over a 672 B fold).
+// (forFoldBodyBytes) and the attribute; whatever the old number held beyond that markup is carried as already-priced body tokens, and
+// a number that held less carries only the markup it covered. So only the added bytes move it, at the markup rate (foractline.h
+// repriceAdded reads a fold's bodies as markup, clamps that remainder to 0 and charges them again: MEASURED on estchargecheck #19's
+// fixture, +92 tokens over a 672 B fold).
 inline void forRepriceSubject( std::string& doc, std::size_t added )
 {
     const std::optional<rw::forpages::detail::RootPriceSpan> span = rw::forpages::detail::rootPriceSpan( doc );
@@ -6121,7 +6122,12 @@ inline void forRepriceSubject( std::string& doc, std::size_t added )
     const std::size_t pricedBefore = doc.size() - added;
     const std::size_t markupWas    = doc.size() - held;
     const std::size_t markupTokens = rw::tokensForEmittedBytes( markupWas + span->attrLen, rw::kBytesPerTokenDefault );
-    rw::repriceRootAfterCut( doc, rw::PricedRootInputs{ markupWas, est > markupTokens ? est - markupTokens : 0 }, pricedBefore );
+    // a number under its markup's price left blocks outside it (a whole answer's <syms>, held stubs …): only the markup it covered is
+    // carried, so those blocks stay unpriced and the subject alone is added (MEASURED: clamping instead charged a 17 B subject 92 tokens)
+    const std::size_t covered      = std::size_t( double( est ) * rw::kBytesPerTokenDefault );
+    const rw::PricedRootInputs was = est >= markupTokens ? rw::PricedRootInputs{ markupWas, est - markupTokens }
+                                                         : rw::PricedRootInputs{ covered > span->attrLen ? covered - span->attrLen : 0, 0 };
+    rw::repriceRootAfterCut( doc, was, pricedBefore );
 }
 
 // QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: what the question asks about, as root attributes of page 1 AS SERVED (after
