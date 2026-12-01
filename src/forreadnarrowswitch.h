@@ -16,6 +16,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "infra/envnumber.h"   // readEnvNumber — the one environment-number reader every knob shares
@@ -39,10 +40,7 @@ struct LoggedRange
     thread_local std::vector<LoggedRange> log;
     return log;
 }
-inline void logRange( std::string_view p, std::string_view sym, std::string_view line, std::string_view endLine )
-{
-    rangeLog().push_back( { std::string( p ), std::string( sym ), std::string( line ), std::string( endLine ) } );
-}
+inline void logRange( LoggedRange range ) { rangeLog().push_back( std::move( range ) ); }
 inline void resetRangeLog() noexcept { rangeLog().clear(); }
 
 }   // namespace rw::readnarrow

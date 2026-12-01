@@ -94,25 +94,34 @@ inline void elementSites( std::string_view doc, const std::vector<Range>& ranges
     }
 }
 
-// Line-form pointers: a line `P S` (then a tab or the line's end) in the CDATA of a <sigs> or <tail> section. S never starts with a
-// digit, so the range in front of it reads back unambiguously.
+// A CDATA that starts at `c` is a <sigs> or <tail> section's rows (the line form puts its CDATA right after the section's open tag).
+[[nodiscard]] inline bool rowSectionCdata( std::string_view doc, std::size_t c ) noexcept
+{
+    const std::size_t      lt  = c == 0 ? std::string_view::npos : doc.rfind( '<', c - 1 );
+    const std::string_view tag = lt == std::string_view::npos ? std::string_view() : doc.substr( lt, 6 );
+    return tag == "<sigs " || tag == "<sigs>" || tag == "<tail " || tag == "<tail>";
+}
+// The line [ls, le) as a site, when it is a pointer line `P S` (then a tab or the line's end) with a logged range. S never starts
+// with a digit, so the range in front of it reads back unambiguously.
+inline void lineSite( std::string_view doc, std::size_t ls, std::size_t le, const std::vector<Range>& ranges, std::vector<Site>& sites )
+{
+    const std::string_view head  = doc.substr( ls, std::min( doc.find( '\t', ls ), le ) - ls );
+    const std::size_t      space = head.find( ' ' );
+    if( space == std::string_view::npos || space + 1 >= head.size() || ( head[ space + 1 ] >= '0' && head[ space + 1 ] <= '9' ) ) { return; }
+    const Range* r = rangeOf( ranges, head.substr( 0, space ), head.substr( space + 1 ), true );
+    if( r != nullptr ) { sites.push_back( { ls + space + 1, r->line + "-" + r->endLine + " ", elementRange( *r ).size(), true } ); }
+}
+// Line-form pointers: every pointer line in the CDATA of a <sigs> or <tail> section.
 inline void lineSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
 {
     constexpr std::string_view cdata = "<![CDATA[", cdataEnd = "]]>";
     for( std::size_t c = doc.find( cdata ); c != std::string_view::npos; c = doc.find( cdata, c + 1 ) )
     {
-        const std::size_t      lt  = c == 0 ? std::string_view::npos : doc.rfind( '<', c - 1 );
-        const std::string_view tag = lt == std::string_view::npos ? std::string_view() : doc.substr( lt, 6 );
-        const std::size_t      end = doc.find( cdataEnd, c );
-        if( end == std::string_view::npos || !( tag == "<sigs " || tag == "<sigs>" || tag == "<tail " || tag == "<tail>" ) ) { continue; }
-        for( std::size_t ls = c + cdata.size(); ls < end; )
+        const std::size_t end = doc.find( cdataEnd, c );
+        for( std::size_t ls = c + cdata.size(); end != std::string_view::npos && rowSectionCdata( doc, c ) && ls < end; )
         {
-            const std::size_t      le    = std::min( doc.find( '\n', ls ), end );
-            const std::string_view head  = doc.substr( ls, std::min( doc.find( '\t', ls ), le ) - ls );
-            const std::size_t      space = head.find( ' ' );
-            const std::string_view sym   = space == std::string_view::npos ? std::string_view() : head.substr( space + 1 );
-            const Range*           r     = sym.empty() || ( sym[ 0 ] >= '0' && sym[ 0 ] <= '9' ) ? nullptr : rangeOf( ranges, head.substr( 0, space ), sym, true );
-            if( r != nullptr ) { sites.push_back( { ls + space + 1, r->line + "-" + r->endLine + " ", elementRange( *r ).size(), true } ); }
+            const std::size_t le = std::min( doc.find( '\n', ls ), end );
+            lineSite( doc, ls, le, ranges, sites );
             ls = le + 1;
         }
     }
@@ -138,6 +147,49 @@ struct RootNumber
 // The page-1 cap the page states (budget_bytes=, SIZE-PAGE: every byte the page serves); none when it states none.
 [[nodiscard]] inline PageCeiling statedCeiling( std::string_view doc ) { return { .bytes = detail::rootNumber( doc, "budget_bytes" ).value }; }
 
+namespace detail
+{
+// How many of `sites` (in page order) the page takes within `ceiling`, and the est_tokens= it then states.
+struct Fit
+{
+    std::size_t taken = 0, est = std::string_view::npos;
+    bool        anyLine = false;   // a line-form site is taken: the page needs kRangedPointerClause
+};
+[[nodiscard]] inline std::size_t pricedEst( RootNumber est, std::size_t elementBytes ) noexcept
+{
+    return est.value == std::string_view::npos ? est.value : est.value + tokensForEmittedBytes( elementBytes, kBytesPerTokenDefault );
+}
+[[nodiscard]] inline Fit fitSites( std::size_t docBytes, const std::vector<Site>& sites, RootNumber est, bool clause, PageCeiling ceiling )
+{
+    Fit         fit{ .est = est.value };
+    std::size_t bytes = 0, elementBytes = 0;
+    for( const Site& s : sites )
+    {
+        const std::size_t price = pricedEst( est, elementBytes + s.elementBytes );
+        const bool        line  = fit.anyLine || s.line;
+        const std::size_t grown = docBytes + bytes + s.text.size() + ( line && clause ? kRangedPointerClause.size() : 0 )
+                                + ( price == std::string_view::npos ? 0 : std::to_string( price ).size() - est.len );
+        if( grown > ceiling.bytes || ( ceiling.tokens != std::string_view::npos && price > ceiling.tokens ) ) { break; }
+        ++fit.taken;
+        bytes        += s.text.size();
+        elementBytes += s.elementBytes;
+        fit.est       = price;
+        fit.anyLine   = line;
+    }
+    return fit;
+}
+// The first `fit.taken` sites into `doc`, its est_tokens= re-stated, and the clause right after the row-lines clause when a line took one.
+inline void writeSites( std::string& doc, const std::vector<Site>& sites, const Fit& fit, RootNumber est, bool clause )
+{
+    for( std::size_t i = fit.taken; i-- > 0; ) { doc.insert( sites[ i ].at, sites[ i ].text ); }
+    if( fit.taken > 0 && est.value != std::string_view::npos ) { doc.replace( est.at, est.len, std::to_string( fit.est ) ); }
+    if( !fit.anyLine || !clause ) { return; }
+    const std::size_t rows = doc.rfind( rowlines::kRowLinesClause );
+    const std::size_t at   = rows != std::string::npos ? rows + rowlines::kRowLinesClause.size() : doc.rfind( "</ctx>" );
+    if( at != std::string::npos ) { doc.insert( at, kRangedPointerClause ); }
+}
+}   // namespace detail
+
 // Write the logged ranges into the finished page `doc`, in page order, while it stays within `ceiling` (see the header). Returns how
 // many it wrote. Switched off, or with nothing logged, it writes none and leaves `doc` as it is.
 inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling )
@@ -150,31 +202,9 @@ inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling )
     std::ranges::sort( sites, {}, &detail::Site::at );
     const detail::RootNumber est    = detail::rootNumber( doc, "est_tokens" );
     const bool               clause = doc.find( kRangedPointerClause ) == std::string::npos;
-    std::size_t              taken = 0, bytes = 0, elementBytes = 0, newEst = est.value;
-    bool                     anyLine = false;
-    for( const detail::Site& s : sites )
-    {
-        const std::size_t e     = elementBytes + s.elementBytes;
-        const std::size_t price = est.value == std::string_view::npos ? est.value : est.value + tokensForEmittedBytes( e, kBytesPerTokenDefault );
-        const bool        line  = anyLine || s.line;
-        const std::size_t grown = doc.size() + bytes + s.text.size() + ( line && clause ? kRangedPointerClause.size() : 0 )
-                                + ( price == std::string_view::npos ? 0 : std::to_string( price ).size() - est.len );
-        if( grown > ceiling.bytes || ( ceiling.tokens != std::string_view::npos && price > ceiling.tokens ) ) { break; }
-        ++taken;
-        bytes += s.text.size();
-        elementBytes = e;
-        newEst       = price;
-        anyLine      = line;
-    }
-    for( std::size_t i = taken; i-- > 0; ) { doc.insert( sites[ i ].at, sites[ i ].text ); }
-    if( taken > 0 && est.value != std::string_view::npos ) { doc.replace( est.at, est.len, std::to_string( newEst ) ); }
-    if( anyLine && clause )
-    {
-        const std::size_t rows = doc.rfind( rowlines::kRowLinesClause );
-        const std::size_t at   = rows != std::string::npos ? rows + rowlines::kRowLinesClause.size() : doc.rfind( "</ctx>" );
-        if( at != std::string::npos ) { doc.insert( at, kRangedPointerClause ); }
-    }
-    return taken;
+    const detail::Fit        fit    = detail::fitSites( doc.size(), sites, est, clause, ceiling );
+    detail::writeSites( doc, sites, fit, est, clause );
+    return fit.taken;
 }
 
 }   // namespace rw::readnarrow
