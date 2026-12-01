@@ -902,15 +902,20 @@ inline void writeAbiRef( std::FILE* out, const RefRow& r, const XmlEscaper& ex, 
     const std::size_t eligible   = eligibleRows( r, listAll );
     const std::size_t shownCount = std::min( eligible, maxStructs );
 
-    // §P8 vocabulary (see src/pageview.h, THE TRUNCATION VOCABULARY, rule 3): shown= shipped here without
+    // §P8 vocabulary (see src/pageview.h, THE TRUNCATION VOCABULARY, rules 2 and 3): shown= shipped here without
     // its capped= companion, so a <ref> at exactly maxStructs rows read as complete. The bit is against
     // `eligible` — the rows THIS VIEW lists — not against rows=, which counts every parsed struct including
-    // the kinds this view excludes; <more structs="N"/> below already states the same fact as a count.
+    // the kinds this view excludes; <more structs="N"/> below states the same remainder as a count, under the
+    // tool-wide <more N=/> contract (test/morecontractcheck.sh).
     // rows= and excluded= rode here until 2026-11-17. Every row is pushed beside exactly one counts.add (classifyCandidate), so
     // rows= was the sum of the kind counters writeKindAttrs prints next, and excluded= the sum of the unlisted ones (KindCounts).
-    rw::emitTo( out, "<ref name=\"{}\" tip=\"{:.9}\" date=\"{}\" shown=\"{}\" capped=\"{}\" head_only=\"{}\"",
+    // total= is `eligible` itself, rule 2's primary spelling, and it is NOT a duplicate of anything beside it:
+    // which kinds this view lists is kKindPolicy's business, so no sum of the kind counters printed here is the
+    // number capped="1" was a cut against (a ref with 14 drift and 2 rename rows sums to 16 over a total of 14).
+    // Until 2026-11-30 the element carried the cut without it and truncvocabcheck's arm (F) was right to say so.
+    rw::emitTo( out, "<ref name=\"{}\" tip=\"{:.9}\" date=\"{}\" total=\"{}\" shown=\"{}\" capped=\"{}\" head_only=\"{}\"",
                   ex( r.ref.name ).c_str(), r.ref.tip.c_str(), ex( r.ref.date ).c_str(),
-                  shownCount, unsigned( shownCount < eligible ), r.headOnly );
+                  eligible, shownCount, unsigned( shownCount < eligible ), r.headOnly );
     writeKindAttrs( out, r.counts );
     rw::emitRaw( out, ">" );
 
@@ -997,20 +1002,24 @@ inline void writeAbiCheck( std::FILE* out, const AbiResult& res, std::size_t max
                        "commit these numbers were computed at; a trailing +shallow means the clone's history is truncated (a depth-limited clone: churn counts only the commits present), and a trailing +dirty means the working tree differed from "
                        "that commit (head=, the bare sha, rides only where at= could not be stamped). Every row is on exactly one kind counter (drift= unknown= absent= rename= spelling= stub= head-moved=, on the root and on its ref, each absent at 0), so the row total is their sum and the excluded total is rename+spelling+stub+head-moved; size_delta= is the absolute difference of head_size= and ref_size=, and 0 there is the same SIZE, not the same layout (see kind=). refs_omitted= (present only when non-zero) is "
                        "the REF WINDOW: past 512 local branches the newest 512 by committer date are compared and this many older ones are not, "
-                       "so they are in none of the counts or rows; the stray-content=SUBSTR ref filter picks which branches fill the window, and the detail flag reads every branch. -->" );
+                       "so they are in none of the counts or rows; the stray-content=SUBSTR ref filter picks which branches fill the window, and the detail flag reads every branch. total= is the LISTED rows this view holds (on a ref, that ref's own), shown= the ones printed, dropped= the rest; it is NOT the sum of the kind counters, which count every parsed row including the kinds this view does not list. -->" );
     // 2026-11-17, three attributes retired from this root because each was a second spelling of one beside it:
     //   head=      the first nine characters of at= (gitstamp::stampAt is gitHeadSha's first nine plus the dirty/shallow marks).
     //              It still rides, alone, where at= could not be stamped, so the commit is never absent from the answer.
     //   rows=      KindCounts::total(), the sum of the kind counters writeKindAttrs prints below.
     //   excluded=  that total minus the listed kinds: the sum of the kinds kKindPolicy does not list (rename, spelling, stub, head-moved).
     // capped= is the same kind of duplicate (dropped > 0) and STAYS: pageview.h's rule 3 puts the bit beside every shown=.
+    // total= (2026-11-30) is rule 2's primary spelling of what that bit was a cut against: shownRows + droppedRows, the
+    // listed rows every compared ref holds. refs=/candidates=/compared= count other populations (branches read, sites HEAD
+    // declares, sites modelled both sides), and dropped= is the COMPLEMENT — recovering the total took adding two
+    // attributes, under a name no other verb spells it with: --abi's last deviation (truncvocabcheck (F)/(F2)).
     const std::string atAttrStr   = res.atStamp.empty() ? std::string() : ( " at=\"" + res.atStamp + "\"" );
     const std::string headAttrStr = res.atStamp.empty() ? std::format( " head=\"{:.9}\"", res.headSha ) : std::string();
     rw::emitTo( out, "<abi{} head_ref=\"{}\" refs=\"{}\" candidates=\"{}\" compared=\"{}\" blobs=\"{}\""
-                       " shown=\"{}\" capped=\"{}\" dropped=\"{}\" head_only=\"{}\" unmodelable=\"{}\""
+                       " total=\"{}\" shown=\"{}\" capped=\"{}\" dropped=\"{}\" head_only=\"{}\" unmodelable=\"{}\""
                        " unrelated=\"{}\" broken_refs=\"{}\" quiet=\"{}\" excluded_refs=\"{}\"{}{}",
                   headAttrStr.c_str(), ex( res.headRef ).c_str(), res.refsScanned, res.candidates, res.compared,
-                  res.distinctBlobs, shownRows, unsigned( droppedRows > 0 ), droppedRows,
+                  res.distinctBlobs, shownRows + droppedRows, shownRows, unsigned( droppedRows > 0 ), droppedRows,
                   res.headOnly, res.unmodelable, res.unrelated, brokenRefs, res.quietRefs, excludedRefs,
                   crossref::refsOmittedAttr( res.refsOmitted ).c_str(), atAttrStr.c_str() );
     writeKindAttrs( out, res.counts );

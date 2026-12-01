@@ -32,6 +32,12 @@
 #       their KEPT count `count=` — a TOTAL spelling under rule 2 — and (A) could not see that either. The
 #       five budgeted SECTION elements are therefore named here, and each must be seen at least once (an
 #       element nobody captured is an element nobody checked).
+#   (F2) the same blind spot one level out: arm (F) judges whatever the sweep happened to CAP, and for
+#       --abi that was a property of the checkout, never of the gate — the 12-listed-rows-per-ref cap
+#       needs a branch that authored 13 differing structs, which no fresh clone has. So CI only ever saw
+#       --abi's untruncated shape, while a long-lived checkout answered `<abi capped="1" dropped="142">`
+#       and `<ref capped="1">` with no total= on either. (F2) BUILDS the capped state (ABICORP, two
+#       commits) so the truncated shape is asserted on every run and not only on a developer's tree.
 #
 # Usage:
 #   test/truncvocabcheck.sh
@@ -40,11 +46,15 @@
 # Exits non-zero on any failure; prints PASS/FAIL per check and ALL PASS on success.
 
 set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+# The ABICORP fixture below builds a throwaway git repository, so the ambient git and agent-home
+# environment has to be cleared FIRST — `git -C DIR` does not override GIT_DIR (test/lib/clean-env.sh;
+# test/gitenvhermeticcheck.sh arm (D) sweeps for a gate that builds a repo without this line).
+. "$ROOT/test/lib/clean-env.sh"
 # FMT2 (ROWLINES + RANKSEQ, src/forrowlines.h): the default answer-first --for answer serves its <sigs>/<tail> rows as text lines in
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
-ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
@@ -54,6 +64,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
 command -v python3 >/dev/null 2>&1 || { echo "truncvocabcheck: python3 required"; exit 2; }
+command -v git >/dev/null 2>&1 || { echo "truncvocabcheck: git required (the --abi capped fixture is a built repository)"; exit 2; }
 
 echo "truncvocabcheck: BIN=$BIN"
 
@@ -70,6 +81,45 @@ cat > "$TINY/a.c" <<'EOF'
 int leafOne( int x ) { return x + 1; }
 int rootOne( int x ) { return leafOne( x ) + 1; }
 EOF
+
+# ---------------------------------------------------------------------------------------------------
+# ABICORP — the --abi CAPPED FIXTURE (2026-11-30). --abi's per-ref display cap is 12 LISTED rows, and a
+# fresh clone has no branch that authored 13 differing structs, so on CI --abi has only ever answered
+# capped="0" and arms (A)/(F) have only ever judged its untruncated shape. The truncated shape was real
+# and wrong — <abi capped="1"> and <ref capped="1"> carried no total= at all — and it was visible ONLY on
+# a developer's own long-lived checkout. A gate arm whose subject appears only off CI asserts nothing
+# where it matters, so the capped state is BUILT here instead of hoped for: two commits, no history
+# walk, no ref count to reach (test/historywalkcheck.sh is the precedent for a runtime git fixture).
+#
+# Shape: HEAD declares 14 structs whose first field is `int` plus 2 whose field NAMES alone differ from
+# the branch's; the branch rewrites the first 14 to `double` on the one path it authored. So the branch
+# carries 14 drift rows (listed, cap 12 -> dropped 2) and 2 rename rows (counted, NOT listed). The
+# rename pair is load-bearing: it makes the kind counters sum to 16 over a total= of 14, so arm (F2) can
+# prove total= is not a second spelling of something already beside it — the test the three attributes
+# retired from this root on 2026-11-17 (head=, rows=, excluded=) each failed.
+# ---------------------------------------------------------------------------------------------------
+ABICORP="$TMP/abicorp"
+abi_shapes(){ # $1 = the type of S01..S14's first field; $2 = S15/S16's first field NAME (same type: kind=rename)
+    local i
+    for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do printf 'struct S%s { %s a; int b; };\n' "$i" "$1"; done
+    printf 'struct S15 { int %s; int b; };\nstruct S16 { int %s; int b; };\n' "$2" "$2"
+}
+(
+    set -e
+    export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null HOME="$TMP/abihome"
+    mkdir -p "$HOME" "$ABICORP"
+    git init -q -b main "$ABICORP"
+    abi_shapes int head > "$ABICORP/shapes.h"
+    printf '#include "shapes.h"\nint useShapes( void ) { return 0; }\n' > "$ABICORP/use.c"
+    git -C "$ABICORP" add -A
+    git -C "$ABICORP" commit -qm base
+    git -C "$ABICORP" checkout -qb lane/widen
+    abi_shapes double onref > "$ABICORP/shapes.h"
+    git -C "$ABICORP" add -A
+    git -C "$ABICORP" commit -qm widen
+    git -C "$ABICORP" checkout -q main
+) || { echo "truncvocabcheck: could not build the --abi capped fixture"; exit 2; }
 
 run(){ "$BIN" "$@" 2>/dev/null; }
 
@@ -109,6 +159,8 @@ cap forbudget     "$BIG" --for="rank symbols" --token-budget=800
 cap packtask      "$BIG" --pack-task="rank symbols by pagerank"
 cap skillscan     "$ROOT" --scan-skills="$ROOT/skills"
 cap abi           "$ROOT" --stray-content --abi
+# the fixture above: the one --abi capture whose capped="1" is a property of the gate, not of the checkout
+cap abi_capped    "$ABICORP" --stray-content --abi
 cap map           "$BIG"
 # §B8.3: the BUDGETED SECTION elements. <bodies> reaches the sweep only through a verb that emits bodies, and
 # neither --expand nor --for --detail was captured — which is part of how it went several rounds carrying no
@@ -499,6 +551,102 @@ sys.exit( 1 if problems else 0 )
 PYF
 [ $? = 0 ] && ok "(F) every capped=\"1\" element in the sweep carries shown= and a total" \
            || no "(F) a capped=\"1\" element discloses no shown=/total (listed above)"
+
+# ---------------------------------------------------------------------------------------------------
+# (F2) arm (F) ON A BUILT CORPUS — the CI-reachability half (2026-11-30). (F) is only as wide as the
+#      sweep's capped="1" population, and for --abi that population is a property of the CHECKOUT: the
+#      per-ref cap is 12 LISTED rows, no fresh clone has a branch that authored 13 differing structs, so
+#      CI saw capped="0" every run while a long-lived checkout answered `<abi capped="1" dropped="142">`
+#      and `<ref capped="1">` with NO total= on either — for as long as that cap has existed. The red was
+#      real and structurally unreachable. ABICORP (built above) makes it reachable, so this asserts on
+#      every run:
+#        the root and the capped ref both carry total= and shown=, shown < total, shown + dropped == total
+#        (the root), and the <more structs=N/> remainder == total - shown (the ref);
+#        total= is NOT the sum of the kind counters — S15/S16 are rename rows this view counts and does
+#        not list, so the counters sum to 16 over a total= of 14. Without that inequality the arm would
+#        pass on an emitter that spelled total= as a duplicate of something already in the element, which
+#        is precisely what head=/rows=/excluded= were retired from this root for being.
+# ---------------------------------------------------------------------------------------------------
+python3 - "$TMP/sweep_abi_capped.xml" <<'PYF2'
+import copy, sys, xml.etree.ElementTree as ET
+try:
+    doc = ET.parse( sys.argv[ 1 ] ).getroot()
+except ( OSError, ET.ParseError ) as e:
+    print( f"  FAIL  (F2) the --abi fixture capture is unreadable ({e}) — the fixture did not answer" )
+    sys.exit( 1 )
+
+KINDS = ( "drift", "unknown", "absent", "rename", "spelling", "stub", "head-moved" )
+def num( el, key ):
+    v = el.attrib.get( key )
+    return None if v is None else int( v )
+
+def audit( root ):
+    """Every (F2) finding about one <abi> document, so the mutation below re-runs the REAL checker."""
+    problems = []
+    a = root.attrib
+    if root.tag != "abi":
+        return [ f"the fixture capture's root is <{root.tag}>, not <abi>" ]
+    if a.get( "capped" ) != "1":
+        return [ f'the fixture did not cap: <abi capped="{a.get( "capped" )}" shown="{a.get( "shown" )}" '
+                 f'dropped="{a.get( "dropped" )}"> — the arm asserted nothing (did the 12-per-ref cap move?)' ]
+    total, shown, dropped = num( root, "total" ), num( root, "shown" ), num( root, "dropped" )
+    if total is None:
+        problems.append( '<abi capped="1"> carries no total= — a reader cannot tell what the cut was against' )
+    elif shown is None:
+        problems.append( '<abi capped="1"> carries no shown=' )
+    else:
+        if shown >= total:             problems.append( f'<abi> shown={shown} >= total={total} beside capped="1"' )
+        if dropped is None:            problems.append( '<abi capped="1"> carries no dropped= (the count capped= used to hold)' )
+        elif shown + dropped != total: problems.append( f'<abi> shown={shown} + dropped={dropped} != total={total} (the disclosure must be arithmetic)' )
+
+    refs = [ r for r in root.iter( "ref" ) if r.attrib.get( "capped" ) == "1" ]
+    if not refs:
+        problems.append( 'no <ref capped="1"> in the fixture capture — the per-ref cap did not engage' )
+    for r in refs:
+        name         = r.attrib.get( "name", "?" )
+        total, shown = num( r, "total" ), num( r, "shown" )
+        if total is None:
+            problems.append( f'<ref name="{name}" capped="1"> carries no total= (rule 2)' )
+            continue
+        if shown is None:
+            problems.append( f'<ref name="{name}" capped="1"> carries no shown=' )
+            continue
+        if shown >= total: problems.append( f'<ref name="{name}"> shown={shown} >= total={total} beside capped="1"' )
+        rows = len( r.findall( "struct" ) )
+        if rows != shown:  problems.append( f'<ref name="{name}"> shown={shown} but {rows} <struct> rows were emitted' )
+        more = [ int( m.attrib[ "structs" ] ) for m in r.findall( "more" ) if "structs" in m.attrib ]
+        if len( more ) != 1:             problems.append( f'<ref name="{name}"> capped with {len( more )} <more structs=/> remainders (want exactly 1)' )
+        elif more[ 0 ] != total - shown: problems.append( f'<ref name="{name}"> <more structs="{more[ 0 ]}"/> != total-shown={total - shown}' )
+        if sum( num( r, k ) or 0 for k in KINDS ) == total:
+            problems.append( f'<ref name="{name}"> total={total} equals the sum of its kind counters — the fixture lost its '
+                             f'UNLISTED-kind rows, so this arm can no longer tell a real total= from a duplicate' )
+    return problems
+
+problems = audit( doc )
+a = doc.attrib
+print( f'  ..    (F2) fixture root: shown={a.get( "shown" )} total={a.get( "total" )} dropped={a.get( "dropped" )}; '
+       f'{len( [ r for r in doc.iter( "ref" ) if r.attrib.get( "capped" ) == "1" ] )} capped ref(s)' )
+
+# MUTATION: the PRE-FIX shape, which is what main emitted until 2026-11-30 — the same document with total=
+# dropped from the root and from every capped <ref>, and nothing else touched. The checker must call both
+# out, or (F2) is a green light for the very answer it was written against.
+mut   = copy.deepcopy( doc )
+mut.attrib.pop( "total", None )
+for r in mut.iter( "ref" ):
+    if r.attrib.get( "capped" ) == "1":
+        r.attrib.pop( "total", None )
+found = audit( mut )
+if sum( "carries no total=" in m for m in found ) >= 2:
+    print( '  PASS  (F2) mutation: the pre-fix shape (no total= on <abi>/<ref capped="1">) IS detected' )
+else:
+    print( f"  FAIL  (F2) mutation: the pre-fix shape passed the checker ({found})" )
+    problems.append( "mutation" )
+
+for m in problems: print( "  FAIL  " + m )
+sys.exit( 1 if problems else 0 )
+PYF2
+[ $? = 0 ] && ok "(F2) a BUILT corpus reaches --abi's capped state, and both <abi> and <ref> spell the total the cut was against" \
+           || no "(F2) the built --abi corpus did not reach, or did not disclose, the capped state (listed above)"
 
 # ---------------------------------------------------------------------------------------------------
 # G4: every document this gate reasoned about is well-formed XML. (A) already parses them, but xmllint
