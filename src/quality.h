@@ -8687,6 +8687,9 @@ struct Regression
     // on a new-clone-of-reused-helper row, whose now= is the helper's fan-in (a duplication row's now= is this count already). A merged
     // row (mergeOverlappingCloneRows) carries its largest component's. Zero on every other kind.
     std::uint32_t cloneTokens = 0;
+    // The two clone kinds: sim= and cover= (clones.h measureCloneGroup); a merged row carries the least of its components'. {0,0}
+    // on every other kind and on a group whose bodies could not be read (neither number is printed then).
+    CloneMeasure  cloneMeasure{};
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -11368,15 +11371,25 @@ inline std::string improvedJson( const std::vector<Improvement>& improved, std::
 // QD-TANGLE — a tangle row's why= / fix= / locals= (XML) or "why" / "fix" / "locals" (JSON), appended last; present-only, so every
 // other kind's row is unchanged. `esc` is the dialect's escape.
 // LAND-809 — the clone facts a clone row prints beyond its kind's own columns, for every surface (CLI XML and JSON, MCP): tokens=
-// on a new-clone-of-reused-helper row (a duplication row prints its group size as tokens= already, from now=). "" on every other
-// row, so their bytes do not move.
+// on a new-clone-of-reused-helper row (a duplication row prints its group size as tokens= already, from now=), then sim= and
+// cover= on both clone kinds when the group was measured. "" on every other row, so their bytes do not move.
 inline std::string cloneRowAttrs( const Regression& r, bool json )
 {
-    if( r.kind != "new-clone-of-reused-helper" || r.cloneTokens == 0 )
+    std::string out;
+    const auto  attr = [ & ]( const char* name, unsigned value )
     {
-        return {};
+        out += json ? std::format( ",\"{}\":{}", name, value ) : std::format( " {}=\"{}\"", name, value );
+    };
+    if( r.kind == "new-clone-of-reused-helper" && r.cloneTokens != 0 )
+    {
+        attr( "tokens", r.cloneTokens );
     }
-    return json ? ",\"tokens\":" + std::to_string( r.cloneTokens ) : " tokens=\"" + std::to_string( r.cloneTokens ) + "\"";
+    if( r.cloneMeasure.simPct != 0 )
+    {
+        attr( "sim", r.cloneMeasure.simPct );
+        attr( "cover", r.cloneMeasure.coverPct );
+    }
+    return out;
 }
 
 template<class Escape>
@@ -11476,6 +11489,26 @@ inline void stampCloneRegressionLocation( Regression& row, const CloneGroup& cg,
     }
     stampRegressionLocation( row, best, ing, root );
 }
+
+// LAND-809: one measureCloneGroup per group per computeDelta call — a group's duplication row and its new-clone-of-reused-helper
+// row name the same group, and a near group's measure reads its members' files. Keyed by the group's address in the pass's vector,
+// which outlives the call; looked up, never iterated.
+class CloneMeasureMemo
+{
+public:
+    CloneMeasure of( const CloneGroup& cg, const IngestResult& ing )
+    {
+        const auto [ it, fresh ] = byGroup_.try_emplace( &cg );
+        if( fresh )
+        {
+            it->second = measureCloneGroup( cg, ing );
+        }
+        return it->second;
+    }
+
+private:
+    gtl::btree_map<const CloneGroup*, CloneMeasure> byGroup_;
+};
 
 inline std::string joinCloneMemberIds( const CloneGroup& cg, const Graph& g )
 {
@@ -12458,6 +12491,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
     struct Overlap
     {
         CloneGroup  group{};   // group.tokens: the largest component's (the merged row's tokens=)
+        CloneMeasure measure{ 100, 100 };   // the least of the components' (the merged row's sim=/cover=)
         std::size_t bestRowIndex = 0;
         bool        hasNear = false;
         bool        selected = false;
@@ -12482,6 +12516,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
         }
         family.group.members.insert( family.group.members.end(), candidate.group->members.begin(), candidate.group->members.end() );
         family.group.tokens = std::max( family.group.tokens, regs[ candidate.row ].cloneTokens );
+        family.measure      = leastCloneMeasure( family.measure, regs[ candidate.row ].cloneMeasure );
         rowMask[ candidate.row ] = 1;
     }
     for( Overlap& family : families )
@@ -12499,7 +12534,8 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
             continue;
         }
         row.sym = std::move( sym );
-        row.cloneTokens = family.group.tokens;
+        row.cloneTokens  = family.group.tokens;
+        row.cloneMeasure = family.measure;
         stampCloneRegressionLocation( row, family.group, g, ing, root );
         row.memberPaths = cloneMemberPaths( family.group, ing, root );
         rowMask[ family.bestRowIndex ] = 0;
@@ -12870,12 +12906,14 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         stampRegressionLocation( regs.back(), i, ing, root );
     };
 
-    // P1 SCOPE: in addition to p=, clone rows carry the paths of all their members.
+    // P1 SCOPE: in addition to p=, clone rows carry the paths of all their members. LAND-809: and the group's size and measure.
+    CloneMeasureMemo cloneMeasures;
     const auto stampCloneLoc = [ & ]( const CloneGroup& cg )
     {
         stampCloneRegressionLocation( regs.back(), cg, g, ing, root );
-        regs.back().memberPaths = cloneMemberPaths( cg, ing, root );
-        regs.back().cloneTokens = cg.tokens;
+        regs.back().memberPaths  = cloneMemberPaths( cg, ing, root );
+        regs.back().cloneTokens  = cg.tokens;
+        regs.back().cloneMeasure = cloneMeasures.of( cg, ing );
     };
 
     const MovedBodies moved( base, keyByNode, nowMove );
