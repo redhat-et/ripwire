@@ -459,6 +459,11 @@ echo "=== (A-PIN) --legend=full is BYTE-IDENTICAL to the pre-L1 default (pinned 
 # definition (...) is never flagged." (was "every one has a FIXED arity that disagrees. A variadic, defaulted or implicit-receiver
 # definition (...) has no fixed arity and is never flagged."), est_tokens= 2572 -> 2605. Checked: a character diff of the new
 # output against the previous pin (at= masked) is that clause and that figure only; the rows are unchanged on this fixture.
+# RE-ANCHORED BY HAND 2026-12-01 (lane caller-range, CALLER-RANGE, by design), callers.xml only: its two <s> rows gain e=, the
+# caller's last line (perimeter p="geometry.cpp:11" e="19", diagonal p="sub/consumer.cpp:8" e="11"), and the full legend gains
+# the present-only e= clause (callerrange.h kCallerEndLegend) after the sites_at= clause, 4174 -> 4296 B. Checked mechanically:
+# removing the two e= attributes and that one clause gives the previous pin byte for byte; the new pin equals the head output
+# (at= masked). The six other pins are unchanged.
 PIN_DIR="$ROOT/test/compactlegendfix/pre_l1_full"
 # the one normalisation, in python on BOTH sides so no sed dialect decides it (BSD sed appends a final newline, GNU
 # sed does not): at="…" masked, trailing newlines dropped.
