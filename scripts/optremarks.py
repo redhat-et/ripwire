@@ -88,6 +88,9 @@ HOT_FILES = (
 
     "src/resolve.h",              # reference resolution into the call graph
     "src/graph.h",
+    "src/resolveworker.h",        # the graph TU's one section: ResolveWorker::resolveAll, the per-reference resolve loop —
+                                  # 31,861 ms of a 62,150 ms cold llvm-project run (51%), measured 2026-11-30. It was inside
+                                  # graph.h's buildGraph until the carve, so this row keeps --hot covering the same code
 )
 
 # ---- the deliberate exclusions --------------------------------------------------------------------

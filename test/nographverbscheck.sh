@@ -130,7 +130,7 @@ fi
 # These runs are deliberately NOT --no-cache: the cache and the snapshot are the thing under test.
 runc(){ local cache="$1" tag="$2"; shift 2
     mkdir -p "$TMP/$cache"
-    XDG_CACHE_HOME="$TMP/$cache" TMPDIR="$TMP/$cache" RIPWIRE_STATS=1 "$BIN" "$REPO" "$@" \
+    XDG_CACHE_HOME="$TMP/$cache" TMPDIR="$TMP/$cache" RIPWIRE_STATS=1 RIPWIRE_SNAPSHOT_STATS=1 "$BIN" "$REPO" "$@" \
         >"$TMP/$tag.out" 2>"$TMP/$tag.err"
     printf '%s' "$?" >"$TMP/$tag.rc"
 }
@@ -146,12 +146,32 @@ fi
 runc s2   s2_callers     --callers=storeCount          # a graph verb stores a graph FIRST
 runc s2   s2_hot         --hotspots                    # ... a skipped run must not drop it
 runc s2   s2_callers2    --callers=storeCount
-if ! cmp -s "$TMP/s2_hot.out" "$TMP/s_ref_hotspots.out"; then
+# S2 READS THE MECHANISM, NOT THE OUTPUT (CodeRabbit on #906). The byte comparison alone CANNOT see what this
+# arm is about: if s2_hot dropped the stored graph, s2_callers2 would simply REBUILD it and print exactly the
+# bytes a clean cache prints, so the arm passed whether the graph was reused or rebuilt and the line beside it
+# claimed "intact" on evidence that could not show it. main.cpp's snapshot-stats line carries the distinction:
+# graph=loaded when snap.graphLoaded, graph=built otherwise. So assert the premise (the first run SAVED one),
+# then the mechanism (the later run LOADED it), and keep the byte comparisons as their own correctness check.
+gstat(){ sed -n 's/.*snapshot-stats .*[^_]graph=\([a-z]*\).*/\1/p' "$TMP/$1.err" | tail -1; }
+gsaved(){ sed -n 's/.*snapshot-stats .*saved=\([01]\).*/\1/p' "$TMP/$1.err" | tail -1; }
+if [ "$( gsaved s2_callers )" != "1" ]; then
+    no "S2 premise: the first --callers reported saved=$( gsaved s2_callers ) (want 1) — no snapshot was stored, so there was no graph to keep and the arm proves nothing"
+elif [ "$( gstat s2_callers2 )" != "loaded" ]; then
+    no "S2: the --callers after a skipped run reports graph=$( gstat s2_callers2 ) (want loaded) — the skipped run dropped the stored graph and this one rebuilt it"
+elif ! cmp -s "$TMP/s2_hot.out" "$TMP/s_ref_hotspots.out"; then
     no "S2: --hotspots on a graph-bearing snapshot differs from a clean-cache --hotspots"
 elif ! cmp -s "$TMP/s2_callers2.out" "$TMP/s_ref_callers.out"; then
-    no "S2: --callers after a skipped run differs from a clean-cache --callers — the skip dropped the stored graph"
+    no "S2: --callers after a skipped run differs from a clean-cache --callers"
 else
-    ok "S2: a skipped run leaves a stored graph intact (--hotspots and the later --callers both unchanged)"
+    ok "S2: a skipped run leaves the stored graph intact — the later --callers reports graph=loaded, and both answers are unchanged"
+fi
+# S2 CONTROL: graph= is a real distinction, not a constant. The clean-cache --callers built its graph from
+# nothing and MUST say so. Without this the arm above could pass on a hardwired "loaded" and be vacuous in a
+# new way, which is the whole failure mode being fixed here.
+if [ "$( gstat s_ref_callers )" != "built" ]; then
+    no "S2 control: a clean-cache --callers reports graph=$( gstat s_ref_callers ) (want built) — graph= cannot tell loaded from built, so S2's assertion is vacuous"
+else
+    ok "S2 control: a clean-cache --callers reports graph=built, so graph=loaded in S2 distinguishes reuse from a rebuild"
 fi
 
 [ "$fail" = "0" ] && { echo "PASS nographverbscheck"; exit 0; } || { echo "FAIL nographverbscheck"; exit 1; }

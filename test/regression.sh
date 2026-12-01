@@ -1063,6 +1063,7 @@ for _g in \
     reportcheck \
     resolvecheck \
     resolverhonestycheck \
+    resolveworkercheck \
     restdocscheck \
     retrievalqualitycheck \
     reusefirstworkflowcheck \
