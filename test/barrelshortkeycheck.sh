@@ -415,7 +415,10 @@ run "$S" "$TMP/d5.xml" "--for=where is formatDate defined, it is used as Wrong.f
 # held: the held="budget" stub with next=, no rungs. (CodeRabbit #665: the 848 B shortkey legend rode free, so 2000 "fit" a
 # 2369-token answer and the unheld block went out over the budget; red on 1e3b55a75 at B=2000, which printed the rungs.)
 run "$S" "$TMP/d6u.xml" "--for=definition of WidgetPtr, the name lookup is empty" && {
-d6w=$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[1] ); import softbudget; print( softbudget.whole_price( sys.argv[2] ) or 0 )' "$ROOT/test/lib" "$TMP/d6u.xml" )
+# The whole price is read from the answer with READ-NARROW-A off: its pointer ranges are decorations added AFTER the fit, within the
+# ceiling the fit left (decorations never displace content), so they never move the price at which U fits whole or is held.
+( cd "$S" && RIPWIRE_READ_NARROW_A=0 HOME="$TMP" "$BIN" "$S" --no-cache "--for=definition of WidgetPtr, the name lookup is empty" </dev/null >"$TMP/d6o.xml" 2>/dev/null )
+d6w=$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[1] ); import softbudget; print( softbudget.whole_price( sys.argv[2] ) or 0 )' "$ROOT/test/lib" "$TMP/d6o.xml" )
 if [ "${d6w:-0}" -le 1 ]; then no "D6 whole price of the unbudgeted answer: none read ($d6w)"
 else
 run "$S" "$TMP/d6.xml" "--for=definition of WidgetPtr, the name lookup is empty" "--token-budget=$d6w" && {
