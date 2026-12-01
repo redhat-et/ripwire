@@ -905,10 +905,13 @@ inline bool startsWithRegisteredMacro( std::string_view region, const std::vecto
 // that dropped that phantom command gated them dead on files the diff never touched. buildGraph admits a call edge only
 // between langCompatible languages (graph.h: the same family — {C, C++, ObjC}, {Java, Kotlin}, every other language alone),
 // so the key folds langFamilyOf( reference.lang ) and uncalledBody looks up langFamilyOf( symbol.lang ): this evidence
-// admits exactly the language pairs the call graph admits. fileScopeCalleeKey is the ONE spelling of that key.
+// admits exactly the language pairs the call graph admits. fileScopeCalleeKey is the ONE spelling of that key: FNV-1a 64
+// over the family byte and then the name, through hashutil's absorb step (no open-coded wrapping multiply for UBSan's
+// -fsanitize=integer to abort on).
 inline std::uint64_t fileScopeCalleeKey( Lang lang, std::string_view name ) noexcept
 {
-    return fnv1a64( name ) ^ ( ( static_cast<std::uint64_t>( langFamilyOf( lang ) ) + 1 ) * 0x9E3779B97F4A7C15ULL );
+    const char family = static_cast<char>( langFamilyOf( lang ) );
+    return rw::hashutil::fnv1a64( name, rw::hashutil::fnv1aAbsorb( rw::hashutil::kFnv1aOffset64, family ) );
 }
 
 inline std::vector<std::uint64_t> topLevelCalleeNameHashes( const IngestResult& ing )
