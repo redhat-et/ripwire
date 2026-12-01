@@ -478,7 +478,7 @@ for row in "for|--for=geometry distance" "grep|--grep=distance --grep-in=any" "c
         # S3 GRADE-REACH (report-only set= grade on --grep / --callers by default): the grade is not the legend's and is pinned
         # by test/answergradecheck.sh (G1, G4); --answer-grade=off is the pre-grade answer byte for byte, so these pins hold
         # shellcheck disable=SC2086
-        rrun $pargs --answer-grade=off --legend=full </dev/null >"$TMP/pin.raw"
+        rrun $pargs --answer-grade=off --legend=full </dev/null >"$TMP/pin.raw"   # status: the pin cmp below is the verdict; a refusal prints nothing and fails it
     else
         # shellcheck disable=SC2086
         rrun $pargs --legend=full </dev/null >"$TMP/pin.raw"
