@@ -607,6 +607,11 @@ inline std::string packTaskPartitionText( const IngestResult& ing, const Graph& 
         sliceTests += part.testsKept;
     }
     whole += "<!-- ripwire task bundle (every ctx below)";  whole += kPackTaskBundleLegendBody;   // P10 (L7): stated once
+    // COVERAGE-GROUPS: every slice's root carries coverage=/complete= (packtask.h splices them onto the inner
+    // root like dropped_positive=), and an inner bundle prints no legend of its own — so the one place their
+    // reading can live for a partitioned answer is here, beside the body it belongs to. Without this the
+    // partitioned document emits a completeness verdict with nothing defining it (legendcoveragecheck's own gap).
+    whole += rw::coverageLegendAll();
     whole += rw::runHintClauseIfRows( sliceTests, rw::runsAreRootRelative( ing, inBase.rootArg ) );
     whole += " -->";
     // the <b truncated="1"> / <b over_ceiling="1"> readings, once for every slice whose bodies carry them (each slice

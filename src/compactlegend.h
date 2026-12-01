@@ -91,7 +91,7 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     { "ctx", "pack-task",  "one-call task bundle for task= under budget_tokens=: <sigs><d n= sc= l= e= p=> ranking (the for head) > <bodies><b t= n= p= l=> the ONE key body, with <calls><c n= l= p=> callees; <bn t= n= p= l= next=> a candidate not served (next= its expand); shown=/total= count SERVED bodies; bodyless= have no body at all > <callers><s rel=caller> its 1-hop callers (of_top=1) > notes > <tests><test p= run=> (run= when derivable) > <tail><t p= sym=> file-grain rows, weaker than ranked: total= positive-score files, next= the file page from the first row unprinted" },
     { "ctx", "from-trace", "trace frames mapped to indexed symbols, innermost first; the innermost in-corpus body included" },
     { "ctx", "exemplar",   "the best-in-class instance of kind= for the task, chosen by role: <exemplar n= p= in= ccx= tested=>, <bodies><b> to imitate" },
-    { "ctx-partitions", "pack-task", "N minimally overlapping agent bundles carved along call-graph communities plus one shared core; each <bundle> wraps a <ctx>; bundle role=core|partition i= symbols= modules= bytes= tokens=: one agent's ctx, symbols= ids assigned, bytes= its size; tokens= = est_tokens= = bytes/2.36 (flat, the densest rate, the inner ctx est_tokens= too). Inner ctx task= root= budget_tokens= dropped_positive=: the task, p= base, the slice's token target, ranked candidates its budget cut. of_top=: the key body (callers); s rel=caller: its 1-hop callers; d e=: the definition's end line; sigs files_first=: the head's round robin by file; sigs docs_dropped=: shown rows whose doc comment the ladder shed; bn t= n=: a body candidate not served, next= the expand call that serves it" },
+    { "ctx-partitions", "pack-task", "N minimally overlapping agent bundles carved along call-graph communities plus one shared core; each <bundle> wraps a <ctx>; bundle role=core|partition i= symbols= modules= bytes= tokens=: one agent's ctx, symbols= ids assigned, bytes= its size; tokens= = est_tokens= = bytes/2.36 (flat, the densest rate, the inner ctx est_tokens= too). Inner ctx task= root= budget_tokens= dropped_positive=: the task, p= base, the slice's token target, ranked candidates its budget cut. of_top=: the key body (callers); s rel=caller: its 1-hop callers; d e=: the definition's end line; sigs files_first=: the head's round robin by file; sigs docs_dropped=: shown rows whose doc comment the ladder shed; bn t= n=: a body candidate not served, next= the expand call that serves it. Inner ctx coverage=: the requirement groups a row rides for (site, callers, tests, reads); complete=1 all four do, not a spent budget; a group absent from coverage= is named by coverage_none= (looked, nothing found, never none exists), coverage_unindexed= (not computable here, no zero measured: reads is C++/ObjC/Python only) or coverage_cut= (rows exist, the share seated none); reads_unnamed=N read sites the index mints no definition for; reads v t= n= p= dir=r|w|rw at= the data definition, its declaration, this body's own sites, one site" },
     // ── navigation ──
     { "callers",     "callers",     "1-hop CALLERS of of= (defs= matched, count= distinct symbols): <s t= n= p=>; hop_tested=/hop_untested=" },
     { "callees",     "callees",     "1-hop CALLEES of of= (defs= matched, count= distinct symbols): <s t= n= p= role= tested=>" },
@@ -895,6 +895,47 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
 
 };
 
+// COVERAGE-GROUPS — WHAT A COMPACT ANSWER PAYS FOR THIS FEATURE'S OWN ROWS, summed FROM the table above so the
+// charge cannot drift from the rows it pays for (add a row, the charge moves with it). src/packtask.h charges it
+// into the bundle's header floor under the compact posture.
+//
+// WHY A BUNDLE MUST CHARGE ITSELF FOR THEM. Under compact the prose clauses are not emitted at all and these rows
+// are the definition — so the rows are delivered bytes, and kPackTaskHeaderReserve does not know about them.
+// MEASURED on src/ at token-budget 2000, where the delivered compact legend is already 2,018 B against a 1,600 B
+// reserve: the three rows a mid-squeeze bundle rides added 227 B and took the answer 71 B past packtaskcheck's
+// ceiling arm. Charging them makes the sections pay instead, which is the W3FIX M1 rule — charge every part the
+// header carries EXACTLY — applied to the one dialect where these bytes exist.
+//
+// kCompactRowFraming is the per-row cost beyond its reading, MEASURED at 5.7 B over three rows and rounded up: the
+// rows are joined into one comment, so the framing is the separator rather than a tag.
+inline constexpr std::size_t kCompactRowFraming = 6;
+[[nodiscard]] inline constexpr std::size_t coverageCompactRowBytes( bool anyReason, bool anyReadsRow ) noexcept
+{
+    std::size_t always = 0, widestReason = 0, readsRows = 0;
+    for( const CompactCompletenessTerm& t : kCompactCompletenessTerms )
+    {
+        if( t.onKey != std::string_view( "pack-task" ) )
+        {
+            continue;
+        }
+        const std::size_t cost = t.reading.size() + kCompactRowFraming;
+        if( t.attr == std::string_view( "coverage" ) || t.attr == std::string_view( "complete" ) )
+        {
+            always += cost;   // on EVERY pack-task root
+        }
+        else if( t.attr == std::string_view( "coverage_none" ) || t.attr == std::string_view( "coverage_unindexed" )
+              || t.attr == std::string_view( "coverage_cut" ) )
+        {
+            widestReason = cost > widestReason ? cost : widestReason;   // at most one reason list is the common case
+        }
+        else if( t.attr == std::string_view( "reads_unnamed" ) || t.attr == std::string_view( "dir" ) )
+        {
+            readsRows += cost;
+        }
+    }
+    return always + ( anyReason ? widestReason : 0 ) + ( anyReadsRow ? readsRows : 0 );
+}
+
 // ── EVERY ATTRIBUTE THE DEFAULT EMITS, DEFINED (L1 fix round, rv-r1-L1 HIGH-1) ─────────────────────────────────────────
 // A second table beside the completeness vocabulary above: the same row shape and the same present-only rule, but every
 // row KEY-qualified (onKey) — the per-verb descriptive readings, where kCompactCompletenessTerms holds the tool-wide
@@ -1375,6 +1416,19 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "p_only", "tail p_only=N: rows printed p= only, their sym=/tsym= shed (class=name)", true, "tail", MapHeaderRead::No, {}, "pack-task" },
     { "renames", "partners renames=N: exact moves followed, not co-change", true, "partners", MapHeaderRead::No, {}, "pack-task" },
     { "partners_none", "partners_none=: why no <partners>: no_git, no_history (no window commit touched an indexed file), shallow, multi_root, no_seed", false, {}, MapHeaderRead::No, {}, "pack-task" },
+    // COVERAGE-GROUPS: src/covgroups.h (coverageRootAttrs, the kCoverage*Legend clauses) + the <reads> block in
+    // src/packtask.h. coverage= and complete= ride EVERY pack-task root, so two of these rows ride every compact
+    // bundle; the rest are present-only, like partners_none= above them. TERSE BY MEASUREMENT, not taste: the first
+    // draft of these readings cost 380 B on a 2,000-token bundle whose whole ceiling headroom was 372 B, and
+    // packtaskcheck's ceiling arm breached by 243 B. Under compact these rows ARE the definition (the prose clauses
+    // are not emitted at all there), so nothing was dropped — only the wording around the attributes.
+    { "coverage", "coverage=: groups a row rides for: site, callers, tests, reads", false, {}, MapHeaderRead::No, {}, "pack-task" },
+    { "complete", "complete=1: all four groups carry a row, not a spent budget", false, {}, MapHeaderRead::No, {}, "pack-task" },
+    { "coverage_none", "coverage_none=: looked for, nothing found (never none exists)", false, {}, MapHeaderRead::No, {}, "pack-task" },
+    { "coverage_unindexed", "coverage_unindexed=: not computable here, no zero measured (reads: C++/ObjC/Python only)", false, {}, MapHeaderRead::No, {}, "pack-task" },
+    { "coverage_cut", "coverage_cut=: rows exist and the share seated none", false, {}, MapHeaderRead::No, {}, "pack-task" },
+    { "reads_unnamed", "reads_unnamed=N: read sites the index mints no definition for, so in no row", false, {}, MapHeaderRead::No, {}, "pack-task" },
+    { "dir", "reads v t= n= p= dir=r|w|rw at=: the data definition, its declaration, this body's own sites, one site", true, "v", MapHeaderRead::No, {}, "pack-task" },
     // pr-context: src/prcontext.h (prAnchorAttr, prDirectionAttr, root tail format, per-file impact/cochange/owners, no-ref-work)
     { "anchor", "anchor=merge-base: diffed from merge base(base, HEAD); ref-tip-two-dot = no merge base, two-dot view", false, "pr-context", MapHeaderRead::No, {}, "pr-context" },
     { "base_sha", "base_sha=: the merge-base commit (9 hex) the diff is anchored at", false, "pr-context", MapHeaderRead::No, {}, "pr-context" },

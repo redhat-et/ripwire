@@ -6425,6 +6425,7 @@ std::optional<int> runPackTask( const MainDispatch& d )
     in.redact               = d.redactPtr;
     in.notes                = d.notesPtr;
     in.notesDegraded        = d.notesDegraded;   // L3 follow-up (CodeRabbit 4053600616)
+    in.valueUsesCaptured    = d.valueUses;       // COVERAGE-GROUPS: what THIS run's ingest did, not what the verb asked for
     // R-E (2026-08-17 harvest): same single-root condition every other verb's root= uses (sarif.h).
     in.rootArg = ( ing.realPaths.empty() && cfg.roots.size() == 1 ) ? cfg.roots[0] : std::string_view();
     in.keyBody = rw::keybody::keyBodyFor( ing, task, in.rootArg );   // PB1: KB1's key body, the MCP twin's same call
