@@ -1953,7 +1953,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "key", "sa key=/why=: the stale ack's ledger hash / target-gone (names nothing now) or finding-gone (no longer fires)", true, "sa", MapHeaderRead::No, {}, "quality-delta" },   // also defines why=
     { "members", "r members=: a duplication row's clone member ids (a merged overlap: the union)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // LAND-809: tokens= rides both clone kinds (new-clone-of-reused-helper prints it beside now= = the helper's fan-in)
-    { "tokens", "r tokens=: the clone group's size in normalized tokens (near pair: larger member; merged row: largest component)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "tokens", "r tokens=: clone group size in normalized tokens (near pair: larger member; merged row: largest)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    // sim= and cover= are printed together or not at all (quality.h cloneRowAttrs), so one reading defines both
+    { "sim", "r sim=/cover=: clone % alike (exact 100; near 2*LCS/(|a|+|b|), 80-99) / % of a member's body shared (LCS/|body|); floored, least", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines cover=
     // #228: which git-HEAD floor answered. A zero from a self-comparison and a zero from an archived
     // comparison are different claims, so the attribute is present-only and its ABSENCE is the archived tree.
     { "head_basis", "head_basis=identity: the floor is this tree's own snapshot; archived-index-hidden: refused, a tracked path is skip-worktree/assume-unchanged; absent: the archived HEAD tree", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },

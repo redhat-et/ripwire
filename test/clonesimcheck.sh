@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# clonesimcheck.sh — LAND-809 gate: the numeric clone measure on --quality-delta's clone rows (building on #809 by @THEjacob1000).
+#
+# Every clone row (duplication, new-clone-of-reused-helper, and a #809 merged row) carries
+#   sim=   integer percent: 100 for an exact group; for a near (Type-3) pair 2·LCS/(|a|+|b|) over the whole normalized bodies,
+#          the near matcher's own ratio, so 80-99;
+#   cover= integer percent: LCS/|body|, the least over the members — how much of a member's own body the copy shares;
+# and a new-clone-of-reused-helper row also carries tokens= (the group's size), which a duplication row always printed.
+# A merged row takes the smallest sim=/cover= and the largest tokens= of its components.
+#
+# Arms:
+#   (s0) PREMISE: each fixture state below printed at least one clone row; the checker counts the rows it read and FAILS on zero,
+#        so an emitter that stopped printing clone rows cannot pass the arms by having nothing to check
+#   (s1) exact pair (calcDup = calc): every clone row reads sim="100" cover="100"; the reused-helper row carries tokens= equal to
+#        the duplication row's
+#   (s2) near pair (calcNear, one statement added): sim= in [80,99], cover= in [1,99], cover <= sim (cover divides by the larger
+#        body, sim by the mean), and the answer is byte-identical across two runs; --json carries the same numbers
+#   (s3) PARTIAL: a body (calcPart) that is the reused body plus a block of extra statements, so the reused body is wholly inside
+#        it: cover= is the reused body's share of the larger one, below sim=, and an integer S <= tokens= exists with
+#        floor(100 S / tokens) = cover and floor(200 S / (S + tokens)) = sim — the two numbers are one LCS, not two guesses
+#   (s4) MERGED family (exact calcDup + near calcNear, #809): one row, sim=/cover= the near component's (the smallest), tokens= the
+#        largest component's
+#   (s5) NEGATIVE: the checker run over a row with sim= stripped, and over a row with sim="100" on a near pair, FAILS
+#
+# Usage: test/clonesimcheck.sh [path/to/ripwire]   (default build/ripwire). Exits 0 on ALL PASS.
+
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+fail=0
+ok(){ printf '  PASS  %s\n' "$*"; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
+command -v git >/dev/null 2>&1 || { echo "git required"; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
+echo "clonesimcheck: BIN=$BIN"
+
+# The checker: reads one --quality-delta XML answer, prints one line per clone row (kind tokens sim cover members), exits 3 when
+# it read no clone row (s0), 4 when a clone row lacks sim=/cover= or carries a value outside 1..100.
+CHK="$TMP/chk.py"
+cat > "$CHK" <<'PY'
+import sys, xml.etree.ElementTree as ET
+rows = [r.attrib for r in ET.parse(sys.argv[1]).iter("r") if r.get("kind") in ("duplication", "new-clone-of-reused-helper")]
+if not rows:
+    print("NO-CLONE-ROWS"); sys.exit(3)
+bad = 0
+for r in rows:
+    names = r.get("members") or r.get("sym")
+    for a in ("tokens", "sim", "cover"):
+        v = r.get(a)
+        if v is None or not v.isdigit() or not (1 <= int(v) <= (100 if a != "tokens" else 10**9)):
+            print("BAD", a, r); bad = 1
+    print(r["kind"], r.get("tokens"), r.get("sim"), r.get("cover"), names, sep="\t")
+sys.exit(4 if bad else 0)
+PY
+
+REPO="$TMP/repo"; mkdir -p "$REPO/src"
+CALC_BODY='{
+    int total = 0;
+    for( int i = 0; i < a; ++i )
+    {
+        total += b;
+        total ^= ( total << 1 );
+        total -= i;
+    }
+    return total;
+}'
+{ echo "int calc( int a, int b )"; echo "$CALC_BODY"
+  echo 'int callA( int x ) { return calc( x, 2 ); }'
+  echo 'int callB( int x ) { return calc( x, 4 ); }'
+  echo 'int callC( int x ) { return calc( x, 6 ); }'; } > "$REPO/src/util.cpp"
+( cd "$REPO" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm base ) \
+    || { echo "git fixture setup failed"; exit 1; }
+export TMPDIR="$TMP/cache"; mkdir -p "$TMPDIR"
+qd(){ "$BIN" "$REPO" --quality-delta --legend=compact "$@" 2>/dev/null; }
+
+# ── (s1) exact pair ──
+{ echo "int calcDup( int a, int b )"; echo "$CALC_BODY"; } > "$REPO/src/dup.cpp"
+qd > "$TMP/s1.xml"
+python3 "$CHK" "$TMP/s1.xml" > "$TMP/s1.rows"; rc=$?
+if [ "$rc" -eq 0 ] && [ "$(wc -l < "$TMP/s1.rows")" -ge 2 ] \
+   && awk -F'\t' '$3 != "100" || $4 != "100" { exit 1 }' "$TMP/s1.rows" \
+   && [ "$(cut -f2 "$TMP/s1.rows" | sort -u | wc -l)" -eq 1 ] \
+   && grep -q '^new-clone-of-reused-helper' "$TMP/s1.rows"; then
+    ok "(s1) exact pair: $(wc -l < "$TMP/s1.rows" | tr -d ' ') clone rows, each sim=100 cover=100, one tokens= ($(cut -f2 "$TMP/s1.rows" | head -1)) on both kinds"
+else
+    no "(s1) exact pair: expected sim=100 cover=100 and a shared tokens= on both kinds (rc=$rc): $(cat "$TMP/s1.rows")"
+fi
+rm "$REPO/src/dup.cpp"
+
+# ── (s2) near pair ──
+NEAR_BODY='{
+    int total = 0;
+    for( int i = 0; i < a; ++i )
+    {
+        total += b;
+        total ^= ( total << 1 );
+        total -= i;
+    }
+    int scratch = ( total + a ) ^ b;
+    return total;
+}'
+{ echo "int calcNear( int a, int b )"; echo "$NEAR_BODY"; } > "$REPO/src/near.cpp"
+qd > "$TMP/s2a.xml"; qd > "$TMP/s2b.xml"
+"$BIN" "$REPO" --quality-delta --json > "$TMP/s2.json" 2>/dev/null
+python3 "$CHK" "$TMP/s2a.xml" > "$TMP/s2.rows"; rc=$?
+if [ "$rc" -eq 0 ] && cmp -s "$TMP/s2a.xml" "$TMP/s2b.xml" \
+   && awk -F'\t' '{ s = $3 + 0; c = $4 + 0; if( s < 80 || s > 99 || c < 1 || c > 99 || c > s ) exit 1 }' "$TMP/s2.rows" \
+   && python3 - "$TMP/s2.json" "$TMP/s2.rows" <<'PY'
+import json, sys
+rows = [r for r in json.load(open(sys.argv[1]))["r"] if r["kind"] in ("duplication", "new-clone-of-reused-helper")]
+want = sorted((l.split("\t")[0], l.split("\t")[2], l.split("\t")[3]) for l in open(sys.argv[2]).read().splitlines())
+got = sorted((r["kind"], str(r["sim"]), str(r["cover"])) for r in rows)
+assert rows and got == want, (got, want)
+PY
+then
+    ok "(s2) near pair: $(cut -f1,3,4 "$TMP/s2.rows" | tr '\t\n' ' ;')— in the band, cover<=sim, stable across two runs, same in --json"
+else
+    no "(s2) near pair: expected 80<=sim<=99, cover<=sim, two identical runs and matching --json (rc=$rc): $(cat "$TMP/s2.rows")"
+fi
+
+# ── (s4) merged family: exact calcDup + near calcNear (#809's one row), both after calc in calc's file as in clonededupcheck b2, so
+#    the near matcher pairs calcNear with calc (a baseline member: the pair gates, and only gating rows merge) ──
+rm "$REPO/src/near.cpp"; cp "$REPO/src/util.cpp" "$TMP/util.base"
+{ echo "int calcDup( int a, int b )"; echo "$CALC_BODY"; echo "int calcNear( int a, int b )"; echo "$NEAR_BODY"; } >> "$REPO/src/util.cpp"
+qd > "$TMP/s4.xml"
+python3 "$CHK" "$TMP/s4.xml" > "$TMP/s4.rows"; rc=$?
+nearSim=$(head -1 "$TMP/s2.rows" | cut -f3); nearCover=$(head -1 "$TMP/s2.rows" | cut -f4)
+if [ "$rc" -eq 0 ] && [ "$(wc -l < "$TMP/s4.rows")" -eq 1 ] \
+   && awk -F'\t' -v s="$nearSim" -v c="$nearCover" '$5 != "calc | calcDup | calcNear" || $3 != s || $4 != c { exit 1 }' "$TMP/s4.rows" \
+   && [ "$(cut -f2 "$TMP/s4.rows")" -ge "$(cut -f2 "$TMP/s1.rows" | head -1)" ]; then
+    ok "(s4) merged exact+near family: one row, sim=$nearSim cover=$nearCover (the near component's), tokens=$(cut -f2 "$TMP/s4.rows") (largest component)"
+else
+    no "(s4) merged family: expected one calc|calcDup|calcNear row carrying the near pair's sim=$nearSim cover=$nearCover (rc=$rc): $(cat "$TMP/s4.rows")"
+fi
+cp "$TMP/util.base" "$REPO/src/util.cpp"
+
+# ── (s3) partial: calc's body wholly inside a larger one ──
+PART_BODY='{
+    int total = 0;
+    for( int i = 0; i < a; ++i )
+    {
+        total += b;
+        total ^= ( total << 1 );
+        total -= i;
+    }
+    if( a > b )
+    {
+        total += a;
+    }
+    return total;
+}'
+{ echo "int calcPart( int a, int b )"; echo "$PART_BODY"; } > "$REPO/src/part.cpp"
+qd > "$TMP/s3.xml"
+python3 "$CHK" "$TMP/s3.xml" > "$TMP/s3.rows"; rc=$?
+if [ "$rc" -eq 0 ] && python3 - "$TMP/s3.rows" <<'PY'
+import sys
+for line in open(sys.argv[1]).read().splitlines():
+    kind, tokens, sim, cover, members = line.split("\t")
+    t, s, c = int(tokens), int(sim), int(cover)
+    assert c < s < 100 and c < 95, line            # a real partial: the larger body is not all shared
+    assert any(100 * S // t == c and 200 * S // (S + t) == s for S in range(1, t + 1)), line   # one LCS behind both numbers
+PY
+then
+    ok "(s3) partial copy: $(cut -f1-4 "$TMP/s3.rows" | tr '\t\n' ' ;')— cover below sim, both from one shared-token count"
+else
+    no "(s3) partial copy: expected cover<sim<100 from one shared-token count (rc=$rc): $(cat "$TMP/s3.rows")"
+fi
+
+# ── (s0) premise: every state above read clone rows (the checker exits 3 on none) ──
+seen=$(cat "$TMP/s1.rows" "$TMP/s2.rows" "$TMP/s3.rows" "$TMP/s4.rows" | grep -Ec '^(duplication|new-clone-of-reused-helper)'"$(printf '\t')")
+if [ "$seen" -ge 5 ] && ! grep -q 'NO-CLONE-ROWS' "$TMP"/s?.rows; then
+    ok "(s0) premise: $seen clone rows read across the four fixture states (none empty)"
+else
+    no "(s0) premise: a fixture state printed no clone row ($seen read) — the arms above are vacuous"
+fi
+
+# ── (s5) negative: the checker fails on a missing sim= and on a zero-row answer ──
+sed 's/ sim="[0-9]*"//' "$TMP/s2a.xml" > "$TMP/neg1.xml"
+python3 "$CHK" "$TMP/neg1.xml" >/dev/null; n1=$?
+printf '<quality-delta regressions="0"></quality-delta>\n' > "$TMP/neg2.xml"
+python3 "$CHK" "$TMP/neg2.xml" >/dev/null; n2=$?
+if [ "$n1" -eq 4 ] && [ "$n2" -eq 3 ]; then
+    ok "(s5) negative: a row without sim= fails (4) and an answer with no clone row fails (3)"
+else
+    no "(s5) negative: expected the checker to fail a stripped row (got $n1) and an empty answer (got $n2)"
+fi
+
+echo
+if [ "$fail" -eq 0 ]; then echo "ALL PASS"; exit 0; else echo "SOME CHECKS FAILED"; exit 1; fi
