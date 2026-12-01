@@ -35,7 +35,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
-unset RIPWIRE_NO_LOCATOR_ROUTE RIPWIRE_NO_LOCATOR_AGENT RIPWIRE_SUBAGENT_ROUTE RIPWIRE_METER_ARM RIPWIRE_METER RIPWIRE_METER_FILE RIPWIRE_METER_AGENT
+unset RIPWIRE_NO_LOCATOR_ROUTE RIPWIRE_NO_LOCATOR_AGENT RIPWIRE_SUBAGENT_ROUTE RIPWIRE_METER_ARM RIPWIRE_METER RIPWIRE_METER_FILE RIPWIRE_METER_AGENT RIPWIRE_PREFIX_FULL
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }

@@ -28,6 +28,8 @@
 # Does NOT edit regression.sh.
 
 set -u
+# the blurb checks below read the default (prefix-diet) block; an exported OFF switch prints the pre-diet one (CodeRabbit #911)
+unset RIPWIRE_PREFIX_FULL
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
