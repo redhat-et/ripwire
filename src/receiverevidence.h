@@ -233,33 +233,57 @@ inline constexpr BareNameRules kBareNameRules[] = {
 // and qualifier readers differ per family (the rows below); the rule is one.
 struct CallResultTypes
 {
+    // RESOLVE-WORKERS (graph.h FreeDeclReach::Tables' shape): everything built once and read by every reference lives in
+    // Tables and is SHARED; every `mutable` member below is per-call scratch or a cross-reference memo, so each resolve
+    // worker owns its own CallResultTypes shell over the one Tables. The members keep their names, so no body changed.
+    struct Tables
+    {
+        HashMap<std::string, rw::SmallVec<NodeId, 2>>         classDefsByName;            // class-like name → its definitions, id order
+        std::vector<std::vector<const Binding*>>              importsByFile;              // fileId → its TypeImport / JsImport records
+        const HashMap<std::string, std::string>*              moduleAlias     = nullptr;  // ReceiverEvidence's "<fileId>#name" → module
+        const GoPackagePaths*                                 goPackages      = nullptr;  // graph.h FalseEdgeRules::goPackages
+        const HashMap<std::string, NodeId>*                   jsPinnedClasses = nullptr;  // graph.h: "<fileId>#<local>" → the class a TS import pins
+        const HashMap<std::string, std::uint32_t>*            jsImportModules = nullptr;  // graph.h (lane L6): "<fileId>#<local>" → the file a TS import's module resolved to
+        const ClassIdentity*                                  classIds        = nullptr;  // graph.h: C-family class identity (resolve.h)
+        const rw::FileSetStore*                               fileIncludes    = nullptr;  // graph.h: C-family transitive include set per file (sorted)
+        const HashMap<std::string, std::vector<std::string>>* chaUp           = nullptr;  // class name → its direct base names
+        // fix round 2: the Namespace records (scopes the index has no symbol for) in (file, start) order, the C++ files holding a
+        // namespace- or file-scope using (sorted)
+        std::vector<const Binding*>                           namespaces;
+        std::vector<std::uint32_t>                            cppUsingFiles;
+        HashMap<std::string, char>                            jvmPackages;     // the Java / Kotlin packages the tree declares
+        // fix round 3: each JVM file's declared package ("" none), the files of each declared package, and every TypeAlias row
+        // by the name it binds (a C++ base class's member alias)
+        std::vector<std::string_view>                         filePackage;
+        HashMap<std::string, std::vector<std::uint32_t>>      packageFiles;
+        HashMap<std::string, std::vector<const Binding*>>     aliasesByName;
+        // QUAL-NS-CALL-BIND: every name a C++ using-declaration (kCppScopeUsingDeclared) or a spanned C++ alias (kCppScopeAliased)
+        // binds — cppScopeNamedAt's gate, so a TS / Rust / Kotlin alias of the same spelling never starts a C++ walk
+        HashMap<std::string, char>                            cppScopeNames;
+        HashMap<std::string, rw::SmallVec<NodeId, 2>>         goReceiverWitness;   // GO-CALLRESULT-LOCAL: Go receiver type name → one method per package directory (goDeclLessType)
+    };
     const IngestResult&                                   ing;
-    HashMap<std::string, rw::SmallVec<NodeId, 2>>         classDefsByName;            // class-like name → its definitions, id order
-    std::vector<std::vector<const Binding*>>              importsByFile;              // fileId → its TypeImport / JsImport records
-    const HashMap<std::string, std::string>*              moduleAlias     = nullptr;  // ReceiverEvidence's "<fileId>#name" → module
-    const GoPackagePaths*                                 goPackages      = nullptr;  // graph.h FalseEdgeRules::goPackages
-    const HashMap<std::string, NodeId>*                   jsPinnedClasses = nullptr;  // graph.h: "<fileId>#<local>" → the class a TS import pins
-    const HashMap<std::string, std::uint32_t>*            jsImportModules = nullptr;  // graph.h (lane L6): "<fileId>#<local>" → the file a TS import's module resolved to
-    const ClassIdentity*                                  classIds        = nullptr;  // graph.h: C-family class identity (resolve.h)
-    const rw::FileSetStore*                               fileIncludes    = nullptr;  // graph.h: C-family transitive include set per file (sorted)
-    const HashMap<std::string, std::vector<std::string>>* chaUp           = nullptr;  // class name → its direct base names
-    // fix round 2: the Namespace records (scopes the index has no symbol for) in (file, start) order, the C++ files holding a
-    // namespace- or file-scope using (sorted), and each class's innermost enclosing symbol as first asked (kNoNode: file scope)
-    std::vector<const Binding*>                           namespaces;
-    std::vector<std::uint32_t>                            cppUsingFiles;
-    HashMap<std::string, char>                            jvmPackages;     // the Java / Kotlin packages the tree declares
+    Tables&                                               tbl;
+    HashMap<std::string, rw::SmallVec<NodeId, 2>>&        classDefsByName = tbl.classDefsByName;
+    std::vector<std::vector<const Binding*>>&             importsByFile   = tbl.importsByFile;
+    const HashMap<std::string, std::string>*&             moduleAlias     = tbl.moduleAlias;
+    const GoPackagePaths*&                                goPackages      = tbl.goPackages;
+    const HashMap<std::string, NodeId>*&                  jsPinnedClasses = tbl.jsPinnedClasses;
+    const HashMap<std::string, std::uint32_t>*&           jsImportModules = tbl.jsImportModules;
+    const ClassIdentity*&                                 classIds        = tbl.classIds;
+    const rw::FileSetStore*&                              fileIncludes    = tbl.fileIncludes;
+    const HashMap<std::string, std::vector<std::string>>*& chaUp          = tbl.chaUp;
+    std::vector<const Binding*>&                          namespaces      = tbl.namespaces;
+    std::vector<std::uint32_t>&                           cppUsingFiles   = tbl.cppUsingFiles;
+    HashMap<std::string, char>&                           jvmPackages     = tbl.jvmPackages;
     mutable HashMap<NodeId, NodeId>                       enclosingMemo;
-    // fix round 3: each JVM file's declared package ("" none), the files of each declared package, and every TypeAlias row
-    // by the name it binds (a C++ base class's member alias)
-    std::vector<std::string_view>                         filePackage;
-    HashMap<std::string, std::vector<std::uint32_t>>      packageFiles;
-    HashMap<std::string, std::vector<const Binding*>>     aliasesByName;
-    // QUAL-NS-CALL-BIND: every name a C++ using-declaration (kCppScopeUsingDeclared) or a spanned C++ alias (kCppScopeAliased)
-    // binds — cppScopeNamedAt's gate, so a TS / Rust / Kotlin alias of the same spelling never starts a C++ walk
-    HashMap<std::string, char>                            cppScopeNames;
+    std::vector<std::string_view>&                        filePackage     = tbl.filePackage;
+    HashMap<std::string, std::vector<std::uint32_t>>&     packageFiles    = tbl.packageFiles;
+    HashMap<std::string, std::vector<const Binding*>>&    aliasesByName   = tbl.aliasesByName;
+    HashMap<std::string, char>&                           cppScopeNames   = tbl.cppScopeNames;
     static constexpr char                                 kCppScopeUsingDeclared = 1;
     static constexpr char                                 kCppScopeAliased       = 2;
-    HashMap<std::string, rw::SmallVec<NodeId, 2>>         goReceiverWitness;   // GO-CALLRESULT-LOCAL: Go receiver type name → one method per package directory (goDeclLessType)
+    HashMap<std::string, rw::SmallVec<NodeId, 2>>&        goReceiverWitness = tbl.goReceiverWitness;
     // RULE3-MEMBER-GUARD: the package directory of a Rust source path (`crates/settings/src/file.rs` → `crates/settings`), empty for a path outside src/, tests/, benches/, examples/
     static std::string_view rustPackageDirOf( std::string_view path )
     {
@@ -321,7 +345,7 @@ struct CallResultTypes
     mutable HashMap<std::string, CppScopeFold>            cppHeaderScopeMemo;
     mutable bool                                          pathCut = false;   // fc1 fix 3: a rustPathOutside walk hit its depth cap — its false then means "cut", not "stays in the tree"
 
-    explicit CallResultTypes( const IngestResult& i ) : ing( i ) {}
+    CallResultTypes( const IngestResult& i, Tables& t ) : ing( i ), tbl( t ) {}
 
     // the index build: every class-like definition by name, and each file's import records
     void noteClass( const Symbol& s ) { classDefsByName[ s.name ].push_back( s.id ); }
@@ -2597,19 +2621,6 @@ struct ReceiverEvidence
 {
     static constexpr std::size_t kWalkCap = 64;   // classes visited per base walk; deterministic (sorted chaUp)
 
-    const IngestResult&                                   ing;
-    const HashMap<std::string, std::vector<std::string>>& chaUp;       // class name → its direct base names (sorted)
-    const HashMap<std::string, char>&                     classNames;  // every in-repo class-like name
-    std::vector<std::string>                              ownerClass;  // per symbol: the class that owns it, "" none
-    std::vector<std::uint8_t>                             staticMember;    // per symbol: 1 = a JS/TS `static` member (the CLASS side)
-    HashMap<std::string, rw::SmallVec<NodeId, 2>>         methodsByType;   // "Class::name" → its callables
-    HashMap<std::string, rw::SmallVec<NodeId, 2>>         abstractByType;  // "Class::name" → its BODYLESS callables (the contract a call dispatches through)
-    HashMap<std::string_view, char>                       abstractNames;   // every name some class declares without a body (the gate of the two walks below)
-    HashMap<std::string, std::string>                     memberType;      // "Class#field" → field class ("" = tombstone)
-    HashMap<std::string, NodeId>                          memberTypeClass; // lane overload-split: "Class#field" → the ONE class every record of it resolved to (kNoNode = disagree; only qualified fields have a row)
-    HashMap<std::string, NodeId>                          memberClass;     // rust-receivers: "<class id>#field" → the ONE class its written type resolved to (kNoNode = unknown)
-    HashMap<std::string, NodeId>                          memberIface;     // lane L6: "<class id>#field" → the trait a `Box<dyn T>` field dispatches through (kNoNode = disagree)
-    HashMap<std::string, std::vector<std::string>>        embeds;          // "Class" → its other bases: Go embedded classes (promotion)
     // lane std-namesake: a Rust struct field WRITTEN as a standard type — "<class id>#field" → the type's spine (ingest_binds.h
     // rustStdSpine) and the file that declares it (the spine's names are proven there). Only a field with ONE declaration: build()
     // drops an entry a second declaration of the field shares (a `#[cfg]` twin may be written as an in-tree type).
@@ -2619,12 +2630,6 @@ struct ReceiverEvidence
         std::uint32_t    fileId = 0;
         std::uint32_t    decls  = 0;   // the MemberType records of this key, counted once every record is in
     };
-    HashMap<std::string, RustStdField>                    memberStd;
-    mutable HashMap<std::string, std::string_view>        rustStdSpineMemo;      // "<fileId>#spine" → the proven final type name ("" unproven)
-    mutable HashMap<std::string, char>                    rustStdNamesakeMemo;   // type name → are its in-tree namesakes all std aliases
-    mutable HashMap<std::string, char>                    rustStdOwnerMemo;      // owner name → may a std receiver reach its methods
-    mutable std::vector<std::int8_t>                      rustForeignGlob;       // fileId → 0 unread, 1 no foreign glob import, 2 one
-    HashMap<std::string, std::string>                     nameAlias;       // "<fileId>#local" → the class name it imports
     // FE-B (review B4): one binding of a local name — the class it names ("" = unknown: it hides an outer binding of the
     // name and proves nothing) and the bytes it is visible in. end == 0: a record with no span (a Python name, a reassignment,
     // a base pass Type record): somewhere in its definition, extent unknown. K1a LOCALTYPE-PACK: six 4 B fields, 24 B (the two
@@ -2642,42 +2647,97 @@ struct ReceiverEvidence
         bool operator==( const LocalFact& ) const = default;
     };
     static_assert( sizeof( LocalFact ) == 24, "K1a: a local fact is six 4 B fields" );
-    // ( fromSymbol scope, var ) → its bindings in record order: a CSR behind a packed u64 key (K1a LOCALTYPE-PACK; it was a
-    // HashMap<std::string "<scope>#var", std::vector<LocalFact>>, 107 MiB on cockroach). Lookup-only: build() seals it.
-    rw::IdKeyedCsr<rw::RefNames, LocalFact>               localType;
-    HashMap<std::string, std::pair<std::string, std::string>> methodAlias; // "<fromSymbol>#var" → ( object var, method )
-    HashMap<std::string, std::string>                     moduleAlias;     // "<fileId>#name" → module as written ("" = tombstone)
-    std::vector<std::vector<NodeId>>                      fnsByFile;       // fileId → functions/methods sorted by start (enclosing walk)
-    std::vector<std::vector<NodeId>>                      classesByFile;   // fileId → class-like symbols sorted by start
-    mutable std::string                                   key;
-    mutable std::vector<std::string_view>                 frontier;
-    mutable HashMap<std::string, std::vector<std::string_view>> conesAbove;   // inCone: type -> coneAbove (RECV-CONE-MEMO)
-    mutable std::string                                   coneKey;
-    mutable std::size_t                                   coneAsks = 0, coneBuilds = 0;   // RIPWIRE_STATS `[mem] recv_cone`
     // METHOD-MEMO (lane PF3): methodOf's answer per ( type, name, superOnly, cls ) — the bool and the `found` it leaves
     struct MethodAnswer
     {
         rw::SmallVec<NodeId, 2> found;
         bool                    hit = false;
     };
+
+    // RESOLVE-WORKERS (CallResultTypes::Tables' shape, and graph.h FreeDeclReach::Tables' before it): every table build()
+    // fills, and every pointer graph.h wires in, is SHARED by reference; every `mutable` member and the CallResultTypes
+    // shell are OWNED, so N workers resolve N reference ranges without touching one another's scratch. The member names
+    // are unchanged, so not one method body moved — only the declarations split.
+    struct Tables
+    {
+        std::vector<std::string>                              ownerClass;  // per symbol: the class that owns it, "" none
+        std::vector<std::uint8_t>                             staticMember;    // per symbol: 1 = a JS/TS `static` member (the CLASS side)
+        HashMap<std::string, rw::SmallVec<NodeId, 2>>         methodsByType;   // "Class::name" → its callables
+        HashMap<std::string, rw::SmallVec<NodeId, 2>>         abstractByType;  // "Class::name" → its BODYLESS callables (the contract a call dispatches through)
+        HashMap<std::string_view, char>                       abstractNames;   // every name some class declares without a body (the gate of the two walks below)
+        HashMap<std::string, std::string>                     memberType;      // "Class#field" → field class ("" = tombstone)
+        HashMap<std::string, NodeId>                          memberTypeClass; // lane overload-split: "Class#field" → the ONE class every record of it resolved to (kNoNode = disagree; only qualified fields have a row)
+        HashMap<std::string, NodeId>                          memberClass;     // rust-receivers: "<class id>#field" → the ONE class its written type resolved to (kNoNode = unknown)
+        HashMap<std::string, NodeId>                          memberIface;     // lane L6: "<class id>#field" → the trait a `Box<dyn T>` field dispatches through (kNoNode = disagree)
+        HashMap<std::string, std::vector<std::string>>        embeds;          // "Class" → its other bases: Go embedded classes (promotion)
+        HashMap<std::string, RustStdField>                    memberStd;
+        HashMap<std::string, std::string>                     nameAlias;       // "<fileId>#local" → the class name it imports
+        // ( fromSymbol scope, var ) → its bindings in record order: a CSR behind a packed u64 key (K1a LOCALTYPE-PACK; it was a
+        // HashMap<std::string "<scope>#var", std::vector<LocalFact>>, 107 MiB on cockroach). Lookup-only: build() seals it.
+        // (L) call-result typing rewrites a fact IN PLACE, never inserting, and every key it reaches is a symbol of the
+        // reference's own file — so one worker's writes never touch a fact another worker reads (see src/resolveworker.h).
+        rw::IdKeyedCsr<rw::RefNames, LocalFact>               localType;
+        HashMap<std::string, std::pair<std::string, std::string>> methodAlias; // "<fromSymbol>#var" → ( object var, method )
+        HashMap<std::string, std::string>                     moduleAlias;     // "<fileId>#name" → module as written ("" = tombstone)
+        std::vector<std::vector<NodeId>>                      fnsByFile;       // fileId → functions/methods sorted by start (enclosing walk)
+        std::vector<std::vector<NodeId>>                      classesByFile;   // fileId → class-like symbols sorted by start
+        bool                                                  active = false;
+        const HashMap<std::string, char>*                     localNames = nullptr;   // graph.h FieldNarrowTables::localNameSet
+        const GoPackagePaths*                                 goPackages = nullptr;   // graph.h FalseEdgeRules::goPackages
+        const HashMap<std::string, char>*                     qualifierVerdicts = nullptr;   // graph.h buildQualifierVerdicts (h1-annot)
+        std::vector<std::pair<NodeId, std::string_view>>      operatorResult;           // OperatorResult methods → "self" / their class, sorted (h1-annot)
+        std::vector<const Binding*>                           augDropped;               // AugAssign records that dropped their name's class:
+                                                                                        //   graph.h tombstones Rule 2's varType entry too
+        HashMap<std::string, std::uint32_t>                   callResultDecls;          // "<scope>#var" → its CallResult records (typeCallResult)
+        CallResultTypes::Tables                               typeTables;               // the shared half of `types`, below
+    };
+    const IngestResult&                                   ing;
+    const HashMap<std::string, std::vector<std::string>>& chaUp;       // class name → its direct base names (sorted)
+    const HashMap<std::string, char>&                     classNames;  // every in-repo class-like name
+    Tables&                                               tbl;
+    std::vector<std::string>&                             ownerClass        = tbl.ownerClass;
+    std::vector<std::uint8_t>&                            staticMember      = tbl.staticMember;
+    HashMap<std::string, rw::SmallVec<NodeId, 2>>&        methodsByType     = tbl.methodsByType;
+    HashMap<std::string, rw::SmallVec<NodeId, 2>>&        abstractByType    = tbl.abstractByType;
+    HashMap<std::string_view, char>&                      abstractNames     = tbl.abstractNames;
+    HashMap<std::string, std::string>&                    memberType        = tbl.memberType;
+    HashMap<std::string, NodeId>&                         memberTypeClass   = tbl.memberTypeClass;
+    HashMap<std::string, NodeId>&                         memberClass       = tbl.memberClass;
+    HashMap<std::string, NodeId>&                         memberIface       = tbl.memberIface;
+    HashMap<std::string, std::vector<std::string>>&       embeds            = tbl.embeds;
+    HashMap<std::string, RustStdField>&                   memberStd         = tbl.memberStd;
+    HashMap<std::string, std::string>&                    nameAlias         = tbl.nameAlias;
+    rw::IdKeyedCsr<rw::RefNames, LocalFact>&              localType         = tbl.localType;
+    HashMap<std::string, std::pair<std::string, std::string>>& methodAlias   = tbl.methodAlias;
+    HashMap<std::string, std::string>&                    moduleAlias       = tbl.moduleAlias;
+    std::vector<std::vector<NodeId>>&                     fnsByFile         = tbl.fnsByFile;
+    std::vector<std::vector<NodeId>>&                     classesByFile     = tbl.classesByFile;
+    bool&                                                 active            = tbl.active;
+    const HashMap<std::string, char>*&                    localNames        = tbl.localNames;
+    const GoPackagePaths*&                                goPackages        = tbl.goPackages;
+    const HashMap<std::string, char>*&                    qualifierVerdicts = tbl.qualifierVerdicts;
+    std::vector<std::pair<NodeId, std::string_view>>&     operatorResult    = tbl.operatorResult;
+    std::vector<const Binding*>&                          augDropped        = tbl.augDropped;
+    HashMap<std::string, std::uint32_t>&                  callResultDecls   = tbl.callResultDecls;
+    mutable HashMap<std::string, std::string_view>        rustStdSpineMemo;      // "<fileId>#spine" → the proven final type name ("" unproven)
+    mutable HashMap<std::string, char>                    rustStdNamesakeMemo;   // type name → are its in-tree namesakes all std aliases
+    mutable HashMap<std::string, char>                    rustStdOwnerMemo;      // owner name → may a std receiver reach its methods
+    mutable std::vector<std::int8_t>                      rustForeignGlob;       // fileId → 0 unread, 1 no foreign glob import, 2 one
+    mutable std::string                                   key;
+    mutable std::vector<std::string_view>                 frontier;
+    mutable HashMap<std::string, std::vector<std::string_view>> conesAbove;   // inCone: type -> coneAbove (RECV-CONE-MEMO)
+    mutable std::string                                   coneKey;
+    mutable std::size_t                                   coneAsks = 0, coneBuilds = 0;   // RIPWIRE_STATS `[mem] recv_cone`
     mutable HashMap<std::string, MethodAnswer>            methodAnswers;
     mutable std::string                                   methodKey;
     mutable std::size_t                                   methodAsks = 0, methodWalks = 0;   // RIPWIRE_STATS `[mem] recv_method`
     mutable rw::SmallVec<NodeId, 2>                       found;
-    bool                                                  active = false;
-    const HashMap<std::string, char>*                     localNames = nullptr;   // graph.h FieldNarrowTables::localNameSet
-    const GoPackagePaths*                                 goPackages = nullptr;   // graph.h FalseEdgeRules::goPackages
-    const HashMap<std::string, char>*                     qualifierVerdicts = nullptr;   // graph.h buildQualifierVerdicts (h1-annot)
     mutable HashMap<std::string, char>                    namespaceNames;           // every Namespace record's name and its roots, on first use
     mutable bool                                          namespaceNamesBuilt = false;
-    std::vector<std::pair<NodeId, std::string_view>>      operatorResult;           // OperatorResult methods → "self" / their class, sorted (h1-annot)
-    std::vector<const Binding*>                           augDropped;               // AugAssign records that dropped their name's class:
-                                                                                    //   graph.h tombstones Rule 2's varType entry too
-    HashMap<std::string, std::uint32_t>                   callResultDecls;          // "<scope>#var" → its CallResult records (typeCallResult)
     CallResultTypes                                       types;                    // (L) fix round 1: a declared result type's ONE class
 
-    ReceiverEvidence( const IngestResult& i, const HashMap<std::string, std::vector<std::string>>& up, const HashMap<std::string, char>& classes )
-        : ing( i ), chaUp( up ), classNames( classes ), types( i ) {}
+    ReceiverEvidence( const IngestResult& i, const HashMap<std::string, std::vector<std::string>>& up, const HashMap<std::string, char>& classes, Tables& t )
+        : ing( i ), chaUp( up ), classNames( classes ), tbl( t ), types( i, t.typeTables ) {}
 
     static bool classLike( SymKind k ) noexcept { return CallResultTypes::classKind( k ); }
     static bool callableKind( SymKind k ) noexcept

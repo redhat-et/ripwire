@@ -10,7 +10,7 @@
 #      registry below); fails on zero, which would mean the pattern no longer matches anything and the gate is blind.
 #   D  the detector: a planted `HashMap<std::uint32_t, char> seen;` outside the registry is flagged, so is one written
 #      across two lines (`HashMap<std::uint32_t,` then `char> split;`), and so is a table that REUSES a registered name in
-#      a file the registry does not list it for (`procMacroMemo` in p.h); a planted graph.h `procMacroMemo` is not.
+#      a file the registry does not list it for (`procMacroMemo` in p.h); a planted resolveworker.h `procMacroMemo` is not.
 #   E  a scan that cannot read a file fails (CodeRabbit 4550333700): pipefail, and each scan's status is tested; a planted
 #      chmod-000 file after a readable one must turn the pipeline non-zero (premise: the readable one's site was printed).
 #   S  every integer-keyed HashMap<K, char|bool|u8> under src/ names a registered table: one whose value is read (a memo's
@@ -33,8 +33,8 @@ resolve.h       lazyPairs          the same table, resolve side
 resolve.h       lazyPairsOut       the same table, passed out
 graph.h         namesMemo          memoized answer (does the file name the class)
 graph.h         refNamesMemo       the same over fileRefClasses
-graph.h         procMacroMemo      memoized #[proc_macro] verdict
-graph.h         preludeBindMemo    memoized prelude-bind verdict
+resolveworker.h procMacroMemo      memoized #[proc_macro] verdict (moved out of graph.h with the resolve loop)
+resolveworker.h preludeBindMemo    memoized prelude-bind verdict (the same move)
 ifacedispatch.h samMemo_           memoized lambdaImplements( T )
 graph.h         rubySingletonSites returns the Ruby def-side bits per site
 graph.h         sites              rubySingletonSites: the def-side bits
@@ -103,12 +103,12 @@ set -o pipefail   # CodeRabbit 4550333700: a scan that dies mid-tree fails its p
 # ---- D ----
 mkdir -p "$TMP/plant"
 printf 'void f()\n{\n    HashMap<std::uint32_t, char> seen;\n    HashMap<NodeId, bool> procMacroMemo;\n    HashMap<std::uint32_t,\n            char> split;\n}\n' >"$TMP/plant/p.h"
-printf 'void g()\n{\n    HashMap<NodeId, bool> procMacroMemo;\n}\n' >"$TMP/plant/graph.h"
+printf 'void g()\n{\n    HashMap<NodeId, bool> procMacroMemo;\n}\n' >"$TMP/plant/resolveworker.h"
 d="$( scan "$TMP/plant" | classify )" || no "D: the scan pipeline over the plant failed (exit $?)"
 printf '%s\n' "$d" >"$TMP/d.out"
 if grep -q 'p.h:3 seen' "$TMP/d.out" && grep -q 'p.h:4 procMacroMemo' "$TMP/d.out" && grep -q 'p.h:5 split' "$TMP/d.out" \
    && grep -q '^REG 1 BAD 3$' "$TMP/d.out"; then
-    ok "D: planted membership-only maps are flagged (one line, split across lines, a registered name reused in another file); graph.h's procMacroMemo is not"
+    ok "D: planted membership-only maps are flagged (one line, split across lines, a registered name reused in another file); resolveworker.h's procMacroMemo is not"
 else
     no "D: the detector missed the planted site: $( printf '%s' "$d" | tr '\n' ';' )"
 fi
