@@ -22,6 +22,9 @@ BIN="${RIPWIRE_BIN:-$ROOT/build/ripwire}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 SKILLS="$ROOT/skills"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+# The ON arms measure the default: an exported RIPWIRE_PREFIX_FULL (the OFF switch) would turn B, C, D and E's plain re-run
+# into the pre-diet text. The OFF arms set it explicitly per command.
+unset RIPWIRE_PREFIX_FULL
 fail=0
 ok() { echo "  ok   $*"; }
 no() { echo "  FAIL $*"; fail=1; }
@@ -35,13 +38,14 @@ FULL_BLOCK_BYTES=3934
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
 
-# listing DIR — the bytes Claude Code's skill listing spends on DIR's ripwire skills: "- NAME: DESC\n" per non-contributor
-# skill, DESC whitespace-normalized as a client renders a folded block scalar. Prints "count bytes".
+# listing DIR [lines] — the bytes Claude Code's skill listing spends on DIR's ripwire skills: "- NAME: DESC\n" per
+# non-contributor skill, DESC whitespace-normalized as a client renders a folded block scalar. Prints "count bytes", or with
+# `lines` the listing lines themselves (the text arm C searches).
 listing()
 {
-    python3 - "$1" <<'PY'
+    python3 - "$1" "${2:-}" <<'PY'
 import os, re, sys
-root = sys.argv[1]; n = b = 0
+root = sys.argv[1]; wantLines = sys.argv[2] == 'lines'; n = b = 0
 for name in sorted(os.listdir(root)):
     p = os.path.join(root, name, 'SKILL.md')
     if not name.startswith('ripwire-') or not os.path.isfile(p):
@@ -56,8 +60,12 @@ for name in sorted(os.listdir(root)):
     if not m:
         continue
     d = ' '.join((m.group(2) + ' ' + m.group(3)).split())
-    n += 1; b += len(f'- {name}: {d}\n'.encode())
-print(n, b)
+    line = f'- {name}: {d}\n'
+    n += 1; b += len(line.encode())
+    if wantLines:
+        sys.stdout.write(line)
+if not wantLines:
+    print(n, b)
 PY
 }
 # block — the body `ripwire wrap claude` asks the user to paste (the lines between the paste fences)
@@ -101,7 +109,9 @@ change-risk|--quality-delta
 change-risk|Merge-SAFETY
 change-risk|tests to run
 EOF
-{ cat "$TMP/on"; cat "$SKILLS"/ripwire-*/SKILL.md; } >"$TMP/prefix_on"
+# Only what the session prefix holds: the block and the listing lines. Skill BODIES (loaded on invoke) and contributor skills
+# (not listed) would let a trigger word that left its description pass on a body occurrence (CodeRabbit #911).
+{ cat "$TMP/on"; listing "$SKILLS" lines; } >"$TMP/prefix_on"
 # triggers_missing TEXTFILE — prints each class|word absent from TEXTFILE; prints how many it checked on stderr
 triggers_missing()
 {
@@ -158,6 +168,17 @@ read -r nOn onList < <( listing "$TMP/inst" )
 [ "$rcO" -eq 0 ] && [ "$nOn" -eq "$nSkills" ] && [ "$onList" -eq "$listBytes" ] \
     && ok "E: a plain re-run returns every skill to its slim description (${onList} B)" \
     || no "E: the plain re-run left rc=${rcO}, ${nOn} skills, ${onList} B (want ${nSkills} skills, ${listBytes} B)"
+# a payload without the table (a partial checkout, or a package that left it out) must refuse --prefix-full, not install the
+# slim descriptions and report success; the destination is not touched (CodeRabbit #911)
+STAGE="$TMP/stage/skills"; mkdir -p "$STAGE"; cp "$SKILLS/install.sh" "$STAGE/"; cp -R "$SKILLS/ripwire-router" "$STAGE/"
+RIPWIRE_NO_LOCATOR_AGENT=1 bash "$STAGE/install.sh" --prefix-full "$TMP/inst_notable" >"$TMP/inst_notable.log" 2>&1; rcN=$?
+[ "$rcN" -eq 2 ] && [ ! -e "$TMP/inst_notable" ] && grep -q 'PREFIX_FULL_DESCRIPTIONS.tsv' "$TMP/inst_notable.log" \
+    && ok "E: --prefix-full without PREFIX_FULL_DESCRIPTIONS.tsv refuses (rc 2), names the table, installs nothing" \
+    || no "E: --prefix-full without the table: rc=${rcN}, destination $( [ -e "$TMP/inst_notable" ] && echo created || echo absent ): $( tail -n 1 "$TMP/inst_notable.log" )"
+RIPWIRE_NO_LOCATOR_AGENT=1 bash "$STAGE/install.sh" "$TMP/inst_notable" >"$TMP/inst_notable_on.log" 2>&1; rcP=$?
+[ "$rcP" -eq 0 ] && [ -f "$TMP/inst_notable/ripwire-router/SKILL.md" ] \
+    && ok "E: the same payload without --prefix-full still installs (rc 0): the table gates only the OFF arm" \
+    || no "E: a plain install from the table-less payload failed: rc=${rcP}: $( tail -n 1 "$TMP/inst_notable_on.log" )"
 
 [ "$fail" -eq 0 ] && echo "prefixbudgetcheck: ALL PASS" || echo "prefixbudgetcheck: FAILURES"
 exit "$fail"
