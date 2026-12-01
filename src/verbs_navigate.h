@@ -12,6 +12,7 @@
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
+#include "callerrange.h"   // CALLER-RANGE: a --callers row's e= and a --uses row's in_at=, the enclosing function's lines
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
@@ -389,6 +390,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         const rw::RowCallSites chSites = !wantCallers ? rw::RowCallSites{}
                                        : ( chBand.rowBytes > 0 && pw.begin == 0 && chPage.size() == result.size() ) ? std::move( chBand.sites )   // C2: the band's pass
                                                                                                                        : rw::rowCallSites( ing, matches, chPage, rw::VrRender{ chSingleRoot, chRootPrefix }, g );
+        // CALLER-RANGE (callerrange.h): each caller row's last line, before the legend that defines e= only when a row carries it
+        const std::vector<std::uint32_t> chEnds = rw::callerEndLines( ing, chPage, wantCallers && rw::callerRangeOn() && !cfg.columnar && !cfg.json );
         // attrib-multidef (defattrib.h): the definition table this page lists (every group up to the cap, else the ones its rows
         // name) and whether a row on it is a split arm of a one-group answer (Q1) — computed once for every dialect below.
         const rw::OneHopAttribution& chAttr = chRows.attr;
@@ -469,7 +472,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                            + rw::splitArmLegend( chHasSplit )
                            + rw::memberOwnerLegendFor( chOwnerRows ) ).c_str(),   // QUALNAME-1: likewise, exactly when a shown row names its owner
                          ( std::string( rw::modScopeLegend( chHasModScope ) )   // #60: likewise, exactly when a t="modscope" row is
-                           + rw::callSitesAtLegend( chSites.any, chSites.anyCut, rw::kCallSitesPerRowCap ) ).c_str(),   // CALLSITE-AT: likewise for sites_at=/sites_total=
+                           + rw::callSitesAtLegend( chSites.any, chSites.anyCut, rw::kCallSitesPerRowCap )   // CALLSITE-AT: likewise for sites_at=/sites_total=
+                           + std::string( rw::callerEndLegend( chEnds ) ) ).c_str(),   // CALLER-RANGE: likewise for e=
                          ( rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ) + rw::valueRefsLegend( !chRows.valueRefs.rows.empty(), wantCallers )
                            + rw::valueRefsDepthLegendFor( chRows.valueRefs )   // exactly when the root carries the depth disclosure
                            + rw::patternDispatchLegend( !chRows.valueRefs.patternSites.empty() || !chRows.valueRefs.patternWideSites.empty(), wantCallers )
@@ -546,7 +550,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
             const std::string_view  rp = chSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ s.fileId ], chRootPrefix ) : std::string_view( ing.files[ s.fileId ] );
             // A6: tested="1" only (never a literal 0) — the same absence-meaningful convention tested=
             // already follows everywhere else (serialize.h/verbs_for.h), so an untested row costs 0 bytes.
-            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}{}{}{}{}{}/>", symTag( s.kind ), ex( rw::qualifiedMemberName( chOwners, s ) ).c_str(), ex( rp ).c_str(), s.line,
+            rw::emitTo( stdout, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}{}{}{}{}{}{}/>", symTag( s.kind ), ex( rw::qualifiedMemberName( chOwners, s ) ).c_str(), ex( rp ).c_str(), s.line,
+                         rw::callerEndAttrXmlAt( chEnds, i - pw.begin ),   // CALLER-RANGE: e= beside the start line p= carries
                          macroRoleAttr( s.kind ), rw::radiusTierRowAttrXml( ing, chTested.testReach, result[i] ),   // TIER-FOLLOWUP: tested="1" | test="1" | nothing
                          chAttr.viaMacro( i ) != kNoNode ? rw::viaMacroAttrXml( ing, chAttr.viaMacro( i ) )   // BX1 FIX 2: a see-through row
                          : std::string( viaEdgeAttr( chAttr.nameOnly( i ), oneHopRowIsLink( g, matches, result[ i ], wantCallers ) ) )
@@ -1349,6 +1354,8 @@ std::optional<int> runUses( const MainDispatch& d )
         const PageWindow  upw      = pageWindow( sites.size(), effectiveRowCap( cfg.pageLimit, rw::kUseSiteRowCap ), cfg.pageOffset );
         const std::size_t pageRows = upw.end - upw.begin;
         const bool        usDiscloseCap = pageRows < sites.size();
+        // CALLER-RANGE (callerrange.h): each enclosing symbol's lines on its first row of the page, before the legend that defines in_at=
+        const std::vector<std::string> usInAt = rw::useEnclosingRangeAttrs( ing, sites, upw.begin, upw.end, rw::callerRangeOn() && !cfg.columnar );
         // §H4 §3.4 item 2: the opener is shared with the MCP twin (src/graphlegend.h) — the two were
         // byte-identical copies of a sentence that promised "every use-site of SYM", which the qualified-call
         // round proved false and which a name-based static reference index cannot make true.
@@ -1370,7 +1377,8 @@ std::optional<int> runUses( const MainDispatch& d )
                        + rw::usesViaMacroLegend( usViaMacro > 0 ) + rw::viaMacroCappedLegend( usMacroCut.withheld > 0 )   // BX1 FIX 2; the ceiling's disclosure
                        + rw::unindexedRolesLegend( usUnindexed )   // B31: exactly when the root carries unindexed_roles=
                        + rw::memberDeclScanLegend( usDeclCapped )   // exactly when the root carries decl_scan=
-                       + usDefs.legend ).c_str(),   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
+                       + usDefs.legend   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
+                       + std::string( rw::useEnclosingRangeLegend( usInAt ) ) ).c_str(),   // CALLER-RANGE: exactly when a row carries in_at=
                      rw::capLegendClause( rw::computePageDisclosure( pageRows, sites.size(), upw.end,
                                                                     cfg.pageLimit, cfg.pageOffset, usDiscloseCap ).active ),
                      rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::rootRelPathsLegend( usSingleRoot ),
@@ -1431,6 +1439,7 @@ std::optional<int> runUses( const MainDispatch& d )
             {
                 rw::emitTo( stdout, " in_id=\"{}\"", ex( u.in ).c_str() );
             }
+            rw::emitTo( stdout, "{}", rw::useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin ) );   // CALLER-RANGE: in_at= beside in_id=
             emitUseSiteAliasAttrs( ing, u, ex );
             if( u.viaMacro != kNoNode )
             {
