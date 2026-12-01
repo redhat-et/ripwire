@@ -12,7 +12,8 @@
 # Arms: namesakes across files with a test copy and a JSON key (A), a C prototype folded with its definition (B), every
 # printed sel= re-resolved by another verb to one definition (C), file:name / Owner.name spellings (D), zero found (E), over
 # the 16-row cap with --offset paging (F), several names in one call (G), the JSON twin spelling every row as the XML does (J),
-# --path alternatives present only when the pick is not provably unique (P).
+# --path alternatives present only when the pick is not provably unique (P), a named location's end line e= and other-file callers
+# by= (R), the RIPWIRE_DEFS_ENRICH=0 kill switch (K).
 #
 # Usage:  test/defslookupcheck.sh [BIN]   (BIN falls back to RIPWIRE_BIN, then build/ripwire). Exits non-zero on any failure.
 
@@ -166,6 +167,50 @@ if printf '%s' "$unp" | grep -q 'sel_proven="0"' && grep -q 'except on a sel_pro
 run --path=inner,helperA >"$TMP/p6c.xml" 2>/dev/null
 if grep -q 'alts d sel_proven=0: no spelling tried' "$TMP/p6c.xml"; then ok "P6: the default (compact) legend reads sel_proven=0 on --path"; else no "P6: compact legend lacks the path sel_proven reading"; fi
 if ! grep -q 'sel_proven' "$TMP/p5.xml" && ! grep -q 'sel_proven' "$TMP/p5c.xml"; then ok "P6 control: an <alts> whose sels are all proven carries no sel_proven text (present-only, both legends)"; else no "P6 control: sel_proven text on an all-proven <alts>"; fi
+
+echo "-- (R) a named location, selective (owner 12-01; measured in ORCH s2-fix/EMUL.md): e= on every row, by= = the whole other-file callers list"
+# fixture R: leaf (lines 1-3) with a same-file, an other-file and a test-file caller; solo with no caller; hub with 8 other-file callers;
+# twin defined in 4 files, each called from one other file (by= on a name's first 3 printed rows only).
+RF="$TMP/rfix"; mkdir -p "$RF/pkg" "$RF/tests" "$RF/tw"
+printf 'def leaf(x):\n    y = x + 1\n    return y\n\n\ndef solo(x):\n    return x\n\n\ndef near_user():\n    return leaf(2)\n' >"$RF/pkg/core.py"
+printf 'from pkg.core import leaf\n\n\ndef use_a():\n    return leaf(1)\n' >"$RF/pkg/a.py"
+printf 'from pkg.core import leaf\n\n\ndef test_leaf():\n    assert leaf(1) == 2\n' >"$RF/tests/test_core.py"
+printf 'def hub(x):\n    return x\n' >"$RF/pkg/hub.py"
+for i in 1 2 3 4 5 6 7 8; do printf 'from pkg.hub import hub\n\n\ndef call_hub_%d(x):\n    return hub(x)\n' "$i" >"$RF/pkg/hc$i.py"; done
+for i in 1 2 3 4; do
+    printf 'def twin(x):\n    return x + %d\n' "$i" >"$RF/tw/m$i.py"
+    printf 'from tw.m%d import twin\n\n\ndef use_twin_%d():\n    return twin(%d)\n' "$i" "$i" "$i" >"$RF/tw/u$i.py"
+done
+rrun(){ ( cd "$RF" && "$BIN" "$RF" --no-cache "$@" 2>/dev/null ); }
+rrun --defs=leaf >"$TMP/r1.xml"; rrun --defs=solo >"$TMP/r3.xml"; rrun --defs=hub >"$TMP/r4.xml"; rrun --defs=leaf --legend=full >"$TMP/r5.xml"
+rrun --defs=twin >"$TMP/r6.xml"
+row1="$( body "$TMP/r1.xml" | grep -o '<d [^>]*p="pkg/core.py:1"[^>]*>' )"
+if [ "$( printf '%s\n' "$row1" | grep -c '<d ' )" -eq 1 ] && printf '%s' "$row1" | grep -q ' e="3"'; then ok "R1: leaf's row says p=pkg/core.py:1 e=3 (its 3-line body)"; else no "R1: leaf's row has no e=3: $row1"; fi
+if printf '%s' "$row1" | grep -q ' by="pkg/a.py:4 use_a"'; then ok "R2: by= is exactly the other-file caller: pkg/a.py:4 use_a"; else no "R2: by= wrong: $row1"; fi
+if printf '%s' "$row1" | grep -q 'test_core\|near_user'; then no "R2: by= names a test-file or same-file caller: $row1"; else ok "R2: no test-file caller, no same-file caller in by="; fi
+row3="$( body "$TMP/r3.xml" | grep -o '<d [^>]*p="pkg/core.py:6"[^>]*>' )"
+if printf '%s' "$row3" | grep -q ' e="7"' && ! printf '%s' "$row3" | grep -q ' by='; then ok "R3: solo (no caller) has e=7 and no by="; else no "R3: solo: $row3"; fi
+row4="$( body "$TMP/r4.xml" | grep -o '<d [^>]*p="pkg/hub.py:1"[^>]*>' )"
+if printf '%s' "$row4" | grep -q ' in="8"' && ! printf '%s' "$row4" | grep -q ' by='; then ok "R4: 8 other-file callers (in=8) -> no by= (the whole list or none, at most 6)"; else no "R4: hub: $row4"; fi
+rows6="$( body "$TMP/r6.xml" | grep -o '<d [^>]*>' )"
+n6="$( printf '%s\n' "$rows6" | grep -c 'p="tw/m[1-4].py:1"' )"; b6="$( printf '%s\n' "$rows6" | grep -c ' by="tw/u[1-4].py:4 use_twin_[1-4]' )"
+if [ "$n6" -eq 4 ] && [ "$b6" -eq 3 ] && [ "$( printf '%s\n' "$rows6" | sed -n 4p | grep -c ' by=' )" -eq 0 ] && [ "$( printf '%s\n' "$rows6" | sed -n 4p | grep -c ' in="[1-9]' )" -eq 1 ]; then
+    ok "R6: 4 definitions, each called from another file: by= on the first 3 printed rows, the 4th (in>=1) has none"
+else no "R6: by= on $b6 of $n6 twin rows (want 3 of 4; the 4th with in>=1): $rows6"; fi
+if grep -q 'd e=: last line' "$TMP/r1.xml" && grep -q 'd by=: every caller' "$TMP/r1.xml" && grep -q "e= the definition's last line" "$TMP/r5.xml" && grep -q 'by= every caller' "$TMP/r5.xml"; then ok "R5: both legends define e= and by="; else no "R5: a legend lacks e= or by=: compact e=$( grep -c 'd e=' "$TMP/r1.xml" ) by=$( grep -c 'd by=' "$TMP/r1.xml" ) full e=$( grep -c 'e= the definition' "$TMP/r5.xml" )"; fi
+if grep -q 'd e=' "$TMP/r3.xml" && ! grep -q 'by=' "$TMP/r3.xml"; then ok "R5: present-only: no by= clause on an answer without one"; else no "R5: solo's legend: e=$( grep -c 'd e=' "$TMP/r3.xml" ) by=$( grep -c 'by=' "$TMP/r3.xml" )"; fi
+if cat "$TMP/r1.xml" "$TMP/r6.xml" | grep -q ' decl=\| type=\|<edges'; then no "R7: a decl=, type= or <edges> on a --defs answer (measured net loss: not printed)"; else ok "R7: no decl=, type= or <edges> (the measured selection)"; fi
+
+echo "-- (K) the kill switch RIPWIRE_DEFS_ENRICH=0: the pre-card answer (no e=, no by=, no clause), and ON minus those = OFF byte for byte"
+for a in r1 r6; do
+    q=leaf; [ "$a" = r6 ] && q=twin
+    ( cd "$RF" && RIPWIRE_DEFS_ENRICH=0 "$BIN" "$RF" --no-cache --defs=$q 2>/dev/null ) >"$TMP/${a}off.xml"
+    stripped="$( perl -pe 's/ e="\d+"//g; s/ by="[^"]*"//g; s/ d e=: last line\.//; s/ d by=: every caller[^.]*\.//' "$TMP/$a.xml" )"
+    if grep -q ' e=\| by=' "$TMP/${a}off.xml"; then no "K: OFF still prints e= or by= ($a)"; elif [ "$stripped" = "$( cat "$TMP/${a}off.xml" )" ]; then ok "K: $a OFF = ON without e=/by= and their clauses, byte for byte"; else no "K: $a OFF differs from ON-minus-enrichment: $( diff <(printf '%s\n' "$stripped" | tr '>' '\n') <(tr '>' '\n' <"$TMP/${a}off.xml") | head -6 )"; fi
+done
+if [ "$( grep -c ' e="' "$TMP/r1.xml" )" -ge 1 ] && [ "$( grep -c ' by="' "$TMP/r6.xml" )" -ge 1 ]; then ok "K premise: ON prints e= and by= ($( grep -o ' by="' "$TMP/r6.xml" | wc -l | tr -d ' ' ) by= on r6)"; else no "K premise: ON printed no e= or no by="; fi
+
+for f in r1 r3 r4 r5 r6 r1off; do xmllint --noout "$TMP/$f.xml" 2>/dev/null || no "R: $f.xml is not well-formed"; done
 
 [ "$fail" -eq 0 ] && echo "defslookupcheck: OK" || echo "defslookupcheck: FAILURES above"
 exit "$fail"
