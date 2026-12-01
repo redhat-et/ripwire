@@ -57,9 +57,11 @@ echo "testrowruncheck: BIN=$BIN"
 # writer, filesyms_detail), which is excluded with them: a FILE tail pointer, never a tests_to_run row.
 # forrowlines.h (FMT2 ROWLINES) serves a --for answer's <sigs>/<tail> rows as text lines and, to prove each line, rebuilds the
 # `<t p= sym=/>` pointer row it stands for (parsePointerLine): the same FILE row read back, never a tests_to_run row — excluded too.
+# forreadnarrow.h (READ-NARROW-A) writes the l= e= range onto those same FILE tail pointer rows (decoratePointers, after the fit): file rows
+# naming a range of a file, never a tests_to_run row — excluded for the same reason.
 EXPECTED_SITES="src/verbs_change.h src/situ.h src/prcontext.h src/packtask.h src/handoff.h src/flipimpact.h src/mcpverbs.h src/mcpedit.h"
 FOUND_SITES="$( cd "$ROOT" && grep -lE 'testRows(Rendered|Joined|List)\(|"<(t|test) p=\\"|\{\\"test\\":|\{\\"p\\":\\"%s\\"%s\}' src/*.h src/*.cpp 2>/dev/null \
-                | grep -vE 'src/(serialize|testmap|forpage|foronesidereach|forsiblingdemote|forfilesyms|forrowlines)\.h' | sort | tr '\n' ' ' | sed 's/ $//' )"
+                | grep -vE 'src/(serialize|testmap|forpage|foronesidereach|forsiblingdemote|forfilesyms|forrowlines|forreadnarrow)\.h' | sort | tr '\n' ' ' | sed 's/ $//' )"
 WANT_SITES="$( printf '%s\n' $EXPECTED_SITES | sort | tr '\n' ' ' | sed 's/ $//' )"
 [ "$FOUND_SITES" = "$WANT_SITES" ] \
     && ok "(0) the tests_to_run row emitters are exactly the census this gate drives" \
