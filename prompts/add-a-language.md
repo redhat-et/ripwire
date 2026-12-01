@@ -58,7 +58,7 @@ The build must still complete **with the network off**. That is the point of ven
   the cache, so reordering invalidates every cache in the world. `kLangCount` derives from the last
   entry, so it follows automatically. Add the `case Lang::LANG: return "ext";` arm.
 - `src/ingest_crawl.h` — the extension table: `{ ".ext", Lang::LANG, &tree_sitter_LANG, "LANG" }`.
-- `src/lintrules.h` — the extension→Lang map. Add to `dependencyCapable()` **only** if you are also
+- `src/lintrules.h` — the extension→Lang map. Give it a `dependencyDialect()` dialect (`src/depdialect.h`) **only** if you are also
   doing STEP 5; claiming it without edges makes the `dep_files=` denominator lie.
 
 ---
@@ -75,7 +75,7 @@ common: twenty languages each carrying a private copy of the same idea is twenty
 - `src/langfacts.h` — one `kLangFacts` row: the per-language facts (receiver rules, comment markers), one
   column each. A missing row, or a missing `Must<T>` column, is a compile error. Add a column rather than a
   new `l == Lang::X || …` compare in a shared file; `test/langidentitycheck.sh` counts those and may only fall.
-- The exhaustive `switch( Lang )` tables (`langTag`, `isCodeLang`, `dependencyCapable`, …) — the compiler
+- The exhaustive `switch( Lang )` tables (`langTag`, `isCodeLang`, `dependencyDialect`, …) — the compiler
   lists every one you missed (`-Werror=switch`). A row each, no logic.
 - Then the arms the compiler cannot see: `grep` for a recently added language (`Lang::Elixir`) and read
   every hit. Lists and masks are not switches — e.g. `kAllCatalogLangs` in `src/lintcatalog.h`, the
@@ -137,12 +137,12 @@ Then regenerate `test/qschemetrip.hash` and update `test/printf_parity.manifest`
 ## STEP 5 — dependency edges (optional, and a separate round)
 
 Only if LANG has a resolvable import spelling. `src/resolve.h` (the extension→`IncludeLang` map and
-the resolver arm), `src/ingest_relations.h`, and `dependencyCapable()` in `src/lintrules.h`.
+the resolver arm), `src/ingest_relations.h`, and `dependencyDialect()` in `src/depdialect.h`.
 
-`dependencyCapable()` is read directly and through derived helpers (`dependencyCapableMask`,
+`dependencyDialect( l ) != DepDialect::None` is the capable set. It is read directly and through derived helpers (`dependencyCapableMask`,
 `dependencyCapableLangTags`, and `dependencyPairCapable` — the co-change pair filter in `src/gitmine.h`,
-the one people miss). Run `./build/ripwire . --uses=dependencyCapable` and
-`./build/ripwire . --impact=dependencyCapable` before you change it.
+the one people miss). Run `./build/ripwire . --uses=dependencyDialect` and
+`./build/ripwire . --impact=dependencyDialect` before you change it.
 
 Resolve through the **corpus's own index**, never a name→path guess. A specifier that two files
 answer must degrade to *neither*, not to the first one found.

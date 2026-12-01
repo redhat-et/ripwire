@@ -85,7 +85,7 @@ enum class BaseImportEvidence : std::uint8_t
 /// file (resolve.h includeLangOf has a Step-A), so an absent edge means none was written. Unmeasured: the language has code, and no
 /// sound string→file rule (a Go package path, a Java/Kotlin/C#/PHP namespace, a Swift whole-module import) or no import capture at
 /// all (Dart, GDScript, Clojure), so an absent edge means nothing: its Ca/Ce/I/D/zone are unknown, not zero. NotApplicable: docs and
-/// data, which the dependency verbs exclude by decision (lintrules.h dependencyCapable); a directory of them keeps its row.
+/// data, which the dependency verbs exclude by decision (depdialect.h dependencyDialect == None); a directory of them keeps its row.
 /// Unmeasured is the default, the honest answer for a language that says nothing; test/archhonestcheck.sh (H) pins each row to the index.
 /// The match-arm and case openers a language has beyond `case`/`default` labels, for the --for excerpt window that widens to the arm
 /// holding a site (forliteral.h isArmHead, EXCERPT-ARM). ElseBranch: `else if (...) {` / `} else {` (the C family, Go, and the default).

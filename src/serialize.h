@@ -16,7 +16,7 @@
 #include "memberowner.h"   // QUALNAME-1: MemberOwners — the <d> row folds a member's sc= into n="Owner.name"
 #include "graph.h"     // H6/F2: definitionCountOfName — the ONE resolver behind --lego's defs= single-pick disclosure
 #include "graphlegend.h"   // R-E fix (2026-08-19): rw::rootRelPathsLegend — the ONE root= definition
-#include "lintrules.h"   // §P9.4: langOfPath / dependencyCapable — packDeps' dep_files= denominator
+#include "lintrules.h"   // §P9.4: langOfPath / dependencyCapableMask — packDeps' dep_files= denominator
 #include "langfacts.h"   // index-alias-const: LangFacts::aliasTargetDefs picks the C++ alias clause over the Go named-type one
 #include "resolve.h"     // S6-C: canonicalId() — the `id=` canonical symbol string (shared with the resolver)
 #include "redact.h"      // deterministic secret redaction of emitted body content (opt-out --no-redact)
@@ -11345,7 +11345,7 @@ inline void packDeps( std::FILE* out, const IngestResult& ing, int topN,
     // dep_langs= (kParserVer 81) is the DENOMINATOR'S OWN DISCLOSURE, and the reason it exists is that
     // this line's numbers moved on the day four languages joined the capable set. `dep_files="750"` is
     // not a comparable quantity across builds unless the set behind it is stated, and until now it was
-    // stated only in a source comment. It is derived from dependencyCapable() + langTag() in one loop
+    // stated only in a source comment. It is derived from dependencyDialect() + langTag() in one loop
     // (lintrules.h::dependencyCapableLangTags), so it cannot drift from the predicate it describes, and
     // it is the SAME predicate --arch's propagation_cost N and --cochange's dep_capable= are built on.
     const std::string depLangs = rw::dependencyCapableLangTags();

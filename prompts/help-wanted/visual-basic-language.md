@@ -271,7 +271,7 @@ GDScript (`1ca964b89`) and Clojure (`3205e4c85`) show the current set.
   compile-time checks in `src/ingest_crawl.h` and `src/main.cpp` (`7ece90b40`) name every remaining
   table you missed (`kLangName` in `src/tsprobe.cpp`, `kLangColors` in `src/htmlexport.h`, the
   catalog, `kUnanalyzedLangs`, the clone masks), and `test/langidentitycheck.sh` refuses a new
-  `== Lang::X` compare in a shared file. Add to `dependencyCapable()` only together with dependency
+  `== Lang::X` compare in a shared file. Give it a `dependencyDialect()` dialect only together with dependency
   edges. `src/serialize.h`'s token calibration row: C# carries a reasoned 2.55, not yet measured.
 - **C# arms worth reading first:** complexity keywords and parameter-list kinds in
   `src/ingest_metrics.h`; the naming rule C# shares with C++, C, ObjC and Java in `src/naminglens.h`;
