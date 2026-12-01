@@ -6322,6 +6322,8 @@ inline std::size_t forSubjectClauseAt( std::string_view doc )
 
 // QSUBJECT: the body fold's served bodies (its top-level <fold>'s <b>…</b> elements), which est_tokens= prices at the body rate as one
 // sum (forfold.h renderForBodyFold; estchargecheck #19 reads them the same way) — what forSubjectInto's reprice keeps off the markup rate.
+// Each body is found and closed by forbodyptr.h's element scan, which steps over CDATA and comments: a served source line that spells
+// "</b>" or "<b t=" is body text, not markup.
 inline std::size_t forFoldBodyBytes( std::string_view doc )
 {
     const std::optional<rw::answerfirst::RootBody> rb = rw::answerfirst::rootBody( doc );
@@ -6336,16 +6338,10 @@ inline std::size_t forFoldBodyBytes( std::string_view doc )
     {
         return bytes;
     }
-    const std::string_view body = doc.substr( fold->begin, fold->end - fold->begin );
-    for( std::size_t at = body.find( "<b t=" ); at != std::string_view::npos; at = body.find( "<b t=", at ) )
+    for( std::optional<rw::bodyptr::detail::Element> el = rw::bodyptr::detail::nextElement( doc, fold->begin, fold->end ); el;
+         el = rw::bodyptr::detail::nextElement( doc, el->end, fold->end ) )
     {
-        const std::size_t close = body.find( "</b>", at );
-        if( close == std::string_view::npos )
-        {
-            break;
-        }
-        bytes += close + 4 - at;
-        at = close + 4;
+        bytes += el->body ? el->end - el->at : 0;
     }
     return bytes;
 }
