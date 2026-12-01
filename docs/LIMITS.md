@@ -729,7 +729,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kExploratoryCapBytes` | `10000` | — | — |
+| `kExploratoryCapBytes` | `0` | — | 0 = no class cap: an exploratory page 1 keeps today's page 1 (parked) |
 | `kLookupCapBytes` | `7000` | — | — |
 | `kPageCapPercent` | `100` | OUTPUT | % of today's page 1; a cut row is on page 2 (root next=), disclosed by budget_bytes= page= withheld_bytes= |
 
