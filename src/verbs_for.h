@@ -6114,7 +6114,7 @@ std::optional<int> runForLens( const MainDispatch& d )
                 forBodyPointers( d, *early );
                 (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
                 rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
-                (void)rw::readnarrow::decoratePointers( *early, rw::readnarrow::statedCeiling( *early ) );   // READ-NARROW-A: as below
+                (void)rw::readnarrow::decoratePointers( *early, rw::readnarrow::statedCeiling( *early, d.cfg.rowsSpec ) );   // READ-NARROW-A: as below
                 std::fwrite( early->data(), 1, early->size(), stdout );
                 return r.rc;
             }
@@ -6128,7 +6128,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
             // logged pointer ranges go in while the page stays within the budget_bytes= it states
-            (void)rw::readnarrow::decoratePointers( doc, rw::readnarrow::statedCeiling( doc ) );
+            (void)rw::readnarrow::decoratePointers( doc, rw::readnarrow::statedCeiling( doc, d.cfg.rowsSpec ) );
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
             return r.rc;

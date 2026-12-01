@@ -7,7 +7,8 @@
 //   line form     P S<tab>k=v            becomes P L-E S<tab>k=v (a SPACE before L: 'P:L-E N' with no signature is a sigx short <d>),
 //                 and the page gains kRangedPointerClause, which defines that line, right after the row-lines clause.
 // In page order (rank order: lowest-ranked pointers last), as long as the page stays within its stated ceiling: budget_bytes= (the
-// page-1 cap on a paged page, every byte the page serves), and/or a token budget against est_tokens= plus the held blocks. A page with
+// page-1 cap on a paged page, every byte the page serves, in the line form: a page served in elements takes the ranges its line form
+// would), and/or a token budget against est_tokens= plus the held blocks. A page with
 // no stated ceiling (a whole answer) takes every range. est_tokens= gains the element-form price of the ranges written, as it prices the element form, so a token budget
 // at the unbudgeted answer's est_tokens= still returns that answer byte for byte (TOKEN-BUDGET-MONOTONE).
 // A pointer whose p= and sym= name two different logged ranges (two same-named symbols in one file) gets none: no guess.
@@ -32,11 +33,13 @@ namespace rw::readnarrow
 // --legend=ref session (legendseen.h, which removes only text that IS an entry) still drops it; written only on a page holding such a line.
 inline constexpr std::string_view kRangedPointerClause = "<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->";
 
-// What a page may grow to: npos is no ceiling.
+// What a page may grow to: npos is no ceiling. `elementsServed`: the page is served in elements while `bytes` counts its LINE form
+// (budget_bytes=, forpages.h deliveredFirstPage), so the fit is made on that form and the elements take the same ranges.
 struct PageCeiling
 {
-    std::size_t bytes  = std::string_view::npos;
-    std::size_t tokens = std::string_view::npos;
+    std::size_t bytes          = std::string_view::npos;
+    std::size_t tokens         = std::string_view::npos;
+    bool        elementsServed = false;
 };
 
 namespace detail
@@ -89,6 +92,7 @@ inline void elementSites( std::string_view doc, const std::vector<Range>& ranges
         if( pEnd == std::string_view::npos || doc.substr( pEnd, symAttr.size() ) != symAttr ) { continue; }
         const std::size_t symEnd = doc.find( '"', pEnd + symAttr.size() );
         if( symEnd == std::string_view::npos || doc.substr( symEnd + 1 ).starts_with( " l=\"" ) ) { continue; }
+        if( const char c = doc[ pEnd + symAttr.size() ]; c >= '0' && c <= '9' ) { continue; }   // as lineSite: both forms take the same ranges
         const Range* r = rangeOf( ranges, doc.substr( at + open.size(), pEnd - at - open.size() ), doc.substr( pEnd + symAttr.size(), symEnd - pEnd - symAttr.size() ), false );
         if( r != nullptr ) { sites.push_back( { symEnd + 1, elementRange( *r ), elementRange( *r ).size(), false } ); }
     }
@@ -145,11 +149,13 @@ struct RootNumber
 }   // namespace detail
 
 // The cap a PAGED page states: budget_bytes= on a root with page= is SIZE-PAGE's cap on every byte the page serves. On a whole
-// answer budget_bytes= is the compact route's target, which the answer may pass (it is not a ceiling), so none.
-[[nodiscard]] inline PageCeiling statedCeiling( std::string_view doc )
+// answer budget_bytes= is the compact route's target, which the answer may pass (it is not a ceiling), so none. `rows`: --rows= as
+// typed (Config::rowsSpec), the form the page was served in (rowlines::rowLinesOn).
+[[nodiscard]] inline PageCeiling statedCeiling( std::string_view doc, std::string_view rows )
 {
     const bool paged = detail::rootNumber( doc, "page" ).value != std::string_view::npos;
-    return { .bytes = paged ? detail::rootNumber( doc, "budget_bytes" ).value : std::string_view::npos };
+    return { .bytes          = paged ? detail::rootNumber( doc, "budget_bytes" ).value : std::string_view::npos,
+             .elementsServed = paged && !rowlines::rowLinesOn( rows ) };
 }
 // A token budget's ceiling on est_tokens=: the budget less what the fit also charges against it (the held blocks' price,
 // forbudgetfit.h forHeldBlocksPrice), so est_tokens= plus the held blocks stays within the budget as the fit holds it.
@@ -170,12 +176,15 @@ struct Fit
 {
     return est.value == std::string_view::npos ? est.value : est.value + tokensForEmittedBytes( elementBytes, kBytesPerTokenDefault );
 }
-[[nodiscard]] inline Fit fitSites( std::size_t docBytes, const std::vector<Site>& sites, RootNumber est, bool clause, PageCeiling ceiling )
+// At most `most` of them.
+[[nodiscard]] inline Fit fitSites( std::size_t docBytes, const std::vector<Site>& sites, RootNumber est, bool clause, PageCeiling ceiling,
+                                   std::size_t most )
 {
     Fit         fit{ .est = est.value };
     std::size_t bytes = 0, elementBytes = 0;
     for( const Site& s : sites )
     {
+        if( fit.taken == most ) { break; }
         const std::size_t price = pricedEst( est, elementBytes + s.elementBytes );
         const bool        line  = fit.anyLine || s.line;
         const std::size_t grown = docBytes + bytes + s.text.size() + ( line && clause ? kRangedPointerClause.size() : 0 )
@@ -199,6 +208,35 @@ inline void writeSites( std::string& doc, const std::vector<Site>& sites, const 
     const std::size_t at   = rows != std::string::npos ? rows + rowlines::kRowLinesClause.size() : doc.rfind( "</ctx>" );
     if( at != std::string::npos ) { doc.insert( at, kRangedPointerClause ); }
 }
+
+// `doc`'s sites in page order and how many of them (at most `most`) it takes within `ceiling`.
+struct Plan
+{
+    std::vector<Site> sites;
+    RootNumber        est;
+    bool              clause = false;
+    Fit               fit;
+};
+[[nodiscard]] inline Plan planSites( std::string_view doc, const std::vector<Range>& ranges, PageCeiling ceiling, std::size_t most )
+{
+    Plan plan;
+    elementSites( doc, ranges, plan.sites );
+    lineSites( doc, ranges, plan.sites );
+    std::ranges::sort( plan.sites, {}, &Site::at );
+    plan.est    = rootNumber( doc, "est_tokens" );
+    plan.clause = doc.find( kRangedPointerClause ) == std::string_view::npos;
+    plan.fit    = fitSites( doc.size(), plan.sites, plan.est, plan.clause, ceiling, most );
+    return plan;
+}
+// How many ranges a page served in elements takes: as many as its line form takes within the byte ceiling, which counts that form
+// (forpages.h deliveredFirstPage cuts on it too). Both forms list the same pointers in the same order, so --rows=elements and
+// RIPWIRE_NO_ROWLINES=1 decorate the rows the default answer does, and state its est_tokens= (rowlinescheck L1, L8).
+[[nodiscard]] inline std::size_t linesTaken( std::string_view doc, const std::vector<Range>& ranges, PageCeiling ceiling )
+{
+    std::string lines( doc );
+    (void)rowlines::encodeRows( lines, rowlines::kRowsLines );
+    return planSites( lines, ranges, ceiling, std::string_view::npos ).fit.taken;
+}
 }   // namespace detail
 
 // Write the logged ranges into the finished page `doc`, in page order, while it stays within `ceiling` (see the header). Returns how
@@ -207,15 +245,15 @@ inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling )
 {
     if( !readNarrowAOn() || rangeLog().empty() ) { return 0; }
     const std::vector<detail::Range> ranges = detail::loggedRanges();
-    std::vector<detail::Site>        sites;
-    detail::elementSites( doc, ranges, sites );
-    detail::lineSites( doc, ranges, sites );
-    std::ranges::sort( sites, {}, &detail::Site::at );
-    const detail::RootNumber est    = detail::rootNumber( doc, "est_tokens" );
-    const bool               clause = doc.find( kRangedPointerClause ) == std::string::npos;
-    const detail::Fit        fit    = detail::fitSites( doc.size(), sites, est, clause, ceiling );
-    detail::writeSites( doc, sites, fit, est, clause );
-    return fit.taken;
+    std::size_t                      most   = std::string_view::npos;
+    if( ceiling.elementsServed && ceiling.bytes != std::string_view::npos )
+    {
+        most          = detail::linesTaken( doc, ranges, ceiling );
+        ceiling.bytes = std::string_view::npos;   // the element form itself is larger than the line form budget_bytes= counts
+    }
+    const detail::Plan plan = detail::planSites( doc, ranges, ceiling, most );
+    detail::writeSites( doc, plan.sites, plan.fit, plan.est, plan.clause );
+    return plan.fit.taken;
 }
 
 }   // namespace rw::readnarrow
