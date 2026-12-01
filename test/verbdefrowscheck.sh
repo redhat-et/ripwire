@@ -226,8 +226,9 @@ if [ -s "$DIR/p1_uses.body" ]; then
     say $? "(9) [C] --uses=area minus its <def> row is the parent's answer byte for byte" "(9) [C] --uses=area stripped: '$got'"
 fi
 PIN_CALLERS='<callers schema="ripwire.callers/v1" of="area" defs="1" count="1" root="R" hop_tested="0" hop_untested="1" graph_ambiguous="0" graph_unresolved="0" counts_floor="1" next="--uses=area"><s t="fn" n="room" p="use.py:4" sites_at="5"/></callers>'
-if [ -s "$DIR/p1_callers.body" ]; then
-    got="$( strip p1_callers )"
+# S3 GRADE-REACH: the parent predates the report-only set= grade (pinned by test/answergradecheck.sh), so this pin reads --answer-grade=off
+if run p9_callers py --callers=area --answer-grade=off; then
+    got="$( strip p9_callers )"
     [ "$got" = "$PIN_CALLERS" ]
     say $? "(9) [C] --callers=area minus its <def> row is the parent's answer byte for byte" "(9) [C] --callers=area stripped: '$got'"
 fi
