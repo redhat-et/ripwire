@@ -8692,6 +8692,7 @@ struct Regression
     // The two clone kinds: sim= and cover= (clones.h measureCloneGroup); a merged row carries the least of its components'. {0,0}
     // on every other kind and on a group whose bodies could not be read (neither number is printed then).
     CloneMeasure  cloneMeasure{};
+    bool          cloneMerged = false;   // #809: this row is mergeOverlappingCloneRows' union of overlapping exact and near groups
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -12538,6 +12539,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
         row.sym = std::move( sym );
         row.cloneTokens  = family.group.tokens;
         row.cloneMeasure = family.measure;
+        row.cloneMerged  = true;
         stampCloneRegressionLocation( row, family.group, g, ing, root );
         row.memberPaths = cloneMemberPaths( family.group, ing, root );
         rowMask[ family.bestRowIndex ] = 0;
