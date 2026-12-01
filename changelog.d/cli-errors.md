@@ -1,0 +1,3 @@
+### Changed — CLI errors name the command that works
+
+Three error shapes seen in agent sessions now answer or name a fix. A call with no `<dir>`, run inside a git work tree, maps `.` and says so on one stderr line; outside one, the single error line is the corrected command (`ripwire . <your arguments>`). A refused `--graph-query` prints its nearest valid form, but only when that form evaluates cleanly against the graph, plus one working example. A literal `--grep` pattern that holds a bare `|` and matches nothing as a literal is answered by its regex reading, marked `literal_hits="0"`; that answer never claims `complete=`. Successful invocations print the same bytes as before.

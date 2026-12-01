@@ -242,11 +242,13 @@ fi
 # Forgetting the positional path is the single most likely first-run mistake, and it used to print the
 # entire 46 000-token help to stderr. An UNKNOWN FLAG already cost 32 bytes, so the tool always knew the
 # right answer for a mistake — it just did not apply it here.
-"$BIN" --callers=foo >/dev/null 2>"$TMP/err"; eb="$( wc -c <"$TMP/err" | tr -d ' ' )"
-if [ "$eb" -le 4000 ] && grep -q -- '--help' "$TMP/err"; then
-    ok "(G) a missing <dir> costs ${eb} B on stderr (~$(( eb / BYTES_PER_TOKEN )) tokens) and still points at --help"
+# RE-PIN (CLI-ERRORS, 2026-11-30): outside a git work tree the one error line IS the corrected command (ripwire . <args>); inside one,
+# the run maps . (test/clierrorreplaycheck.sh owns both). Run from a fresh non-git directory so the error path is the one measured.
+mkdir -p "$TMP/nogit"; ( cd "$TMP/nogit" && "$BIN" --callers=foo >/dev/null 2>"$TMP/err" ); eb="$( wc -c <"$TMP/err" | tr -d ' ' )"   # status: exit 1 is expected; the stderr size and text below are the verdict
+if [ "$eb" -le 4000 ] && grep -q -- 'ripwire . --callers=foo' "$TMP/err"; then
+    ok "(G) a missing <dir> costs ${eb} B on stderr (~$(( eb / BYTES_PER_TOKEN )) tokens) and names the corrected command"
 else
-    no "(G) a missing <dir> printed ${eb} B on stderr — a typo must not cost a help document (and must name --help)"
+    no "(G) a missing <dir> printed ${eb} B on stderr — a typo must not cost a help document (and must name the corrected command)"
 fi
 
 # ── (J) EVERY row is addressable, not a sample of them ────────────────────────────────────────────────
