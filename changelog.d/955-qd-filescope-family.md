@@ -1,4 +1,4 @@
-### Fixed — `--quality-delta` no longer gates dead code on an untouched file because a script in another language stopped calling the same name (#941, thanks @pt-act)
+### Fixed — `--quality-delta` no longer gates dead code on an untouched file because a script in another language stopped calling the same name (#955, thanks @pt-act)
 
 @pt-act reported (#939) two `dead-code` rows gating on `test/fnslotcpp/src/twin_a.cc::Twin::Go` and `twin_b.cc::Twin::Go`, C++ files their change never touched, and bisected the trigger to one hunk of a Bash test script. The cause: the dead-code kind counts a function as used when a file-scope statement calls its name (a Bash script's top-level command, a Python module-level call, a C++ static initializer), and that evidence was keyed by the bare name across every language. A Bash top-level command `Go` kept every function named `Go` alive, including both C++ methods. On main the script parsed with errors, and error recovery read `Go` inside two quoted strings as a command; the reporter's edit moved the parse errors, the phantom command went away, and both methods read as newly dead.
 
