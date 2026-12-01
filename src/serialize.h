@@ -10521,21 +10521,12 @@ inline std::vector<const Symbol*> legoContractMembers( const IngestResult& ing, 
     return own;
 }
 
-// Count the interface body elements that legoContractMembers does NOT list: embedded interfaces and type-set terms
-// (e.g. `~int | ~float64`).  These are non-blank, non-comment byte regions between the opening `{` and closing `}`
-// that no listed member's [sigStartByte, sigEndByte) covers.  Returns 0 when every body element is listed.
-// The source must already be loaded (`src`).  `bodyOpen` is the byte offset of `{` in the source.
-inline int legoUnreadElems( const char* data, std::size_t srcSize,
-                            const Symbol& type,
-                            const std::vector<const Symbol*>& members )
+// The byte offset of the `{` that opens a type's body inside its span, or type.endByte when there is none: searched from
+// the signature's end where the def has a body field, else from the declaration's start (a Go type_spec has no body
+// field, so its sigEndByte is its endByte), stepping over a type parameter list `[T interface{ ~int }]` so a
+// constraint's brace is never read as the body's.
+inline std::size_t legoBodyOpenBrace( const char* data, std::size_t srcSize, const Symbol& type )
 {
-    if( srcSize == 0 || type.endByte <= type.sigStartByte )
-    {
-        return 0;
-    }
-    // Locate the opening brace inside the type's span: from the signature's end where the def has a body field, else from
-    // the declaration's start (a Go type_spec has no body field, so its sigEndByte is its endByte), stepping over a type
-    // parameter list `[T interface{ ~int }]` so a constraint's brace is never read as the body's.
     std::size_t bodyOpen     = type.sigEndByte < type.endByte ? type.sigEndByte : type.sigStartByte;
     int         bracketDepth = 0;
     while( bodyOpen < type.endByte && bodyOpen < srcSize && !( data[bodyOpen] == '{' && bracketDepth == 0 ) )
@@ -10543,18 +10534,12 @@ inline int legoUnreadElems( const char* data, std::size_t srcSize,
         bracketDepth += data[bodyOpen] == '[' ? 1 : ( data[bodyOpen] == ']' && bracketDepth > 0 ? -1 : 0 );
         ++bodyOpen;
     }
-    if( bodyOpen >= type.endByte || bodyOpen >= srcSize )
-    {
-        return 0;
-    }
-    // The body is (bodyOpen, bodyClose) exclusive of the braces.
-    const std::size_t bodyStart = bodyOpen + 1;
-    const std::size_t bodyEnd   = ( type.endByte <= srcSize ? type.endByte : srcSize );
-    if( bodyStart >= bodyEnd )
-    {
-        return 0;
-    }
-    // Mark every byte covered by a listed member's signature span.
+    return bodyOpen < srcSize ? bodyOpen : type.endByte;
+}
+
+// One flag per byte of [bodyStart, bodyEnd): 1 where a listed member's signature span covers it.
+inline std::vector<char> legoMemberCoveredBytes( const std::vector<const Symbol*>& members, std::size_t bodyStart, std::size_t bodyEnd )
+{
     std::vector<char> covered( bodyEnd - bodyStart, 0 );
     for( const Symbol* m : members )
     {
@@ -10565,8 +10550,14 @@ inline int legoUnreadElems( const char* data, std::size_t srcSize,
             covered[i] = 1;
         }
     }
-    // Walk the uncovered bytes; count distinct non-blank, non-comment elements.
-    // An element is a run of non-whitespace text on one line (or separated by `;`) not inside a // or /* */ comment.
+    return covered;
+}
+
+// Walk the uncovered bytes of a body starting at bodyStart; count distinct non-blank, non-comment elements. An element
+// is a run of non-whitespace text on one line (or separated by `;`) not inside a // or /* */ comment; the body's
+// closing `}` ends the walk.
+inline int legoCountUncoveredElems( const char* data, std::size_t bodyStart, const std::vector<char>& covered )
+{
     int count = 0;
     bool inLineComment  = false;
     bool inBlockComment = false;
@@ -10623,6 +10614,33 @@ inline int legoUnreadElems( const char* data, std::size_t srcSize,
     }
     if( hasContent ) { ++count; }
     return count;
+}
+
+// Count the interface body elements that legoContractMembers does NOT list: embedded interfaces and type-set terms
+// (e.g. `~int | ~float64`).  These are non-blank, non-comment byte regions between the opening `{` and closing `}`
+// that no listed member's [sigStartByte, sigEndByte) covers.  Returns 0 when every body element is listed.
+// The source must already be loaded (`data`, `srcSize`).
+inline int legoUnreadElems( const char* data, std::size_t srcSize,
+                            const Symbol& type,
+                            const std::vector<const Symbol*>& members )
+{
+    if( srcSize == 0 || type.endByte <= type.sigStartByte )
+    {
+        return 0;
+    }
+    const std::size_t bodyOpen = legoBodyOpenBrace( data, srcSize, type );
+    if( bodyOpen >= type.endByte )
+    {
+        return 0;
+    }
+    // The body is (bodyOpen, bodyEnd) exclusive of the opening brace.
+    const std::size_t bodyStart = bodyOpen + 1;
+    const std::size_t bodyEnd   = ( type.endByte <= srcSize ? type.endByte : srcSize );
+    if( bodyStart >= bodyEnd )
+    {
+        return 0;
+    }
+    return legoCountUncoveredElems( data, bodyStart, legoMemberCoveredBytes( members, bodyStart, bodyEnd ) );
 }
 
 // --lego's ROLE order over the tower (graph.h applyNameTower), view-local: the answer to "--lego=NAME" is a TYPE with
