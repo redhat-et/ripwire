@@ -3296,7 +3296,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
             insertActLineMcp( std::size_t( budgetTokens ) );   // BR1b: as below
             rw::rowlines::encodeRows( out, rows, rw::rowlines::SectionComments::AsLines );   // MR1: last, as on the CLI (below)
             (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );   // θ11: as below
-            (void)rw::readnarrow::decoratePointers( out, { .tokens = std::size_t( budgetTokens ) } );   // READ-NARROW-A: as below, within budget_tokens
+            (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( std::size_t( budgetTokens ), forHeldBlocksPrice( out ) ) );   // READ-NARROW-A: as below, within budget_tokens
             return out;
         }
         std::string verb;

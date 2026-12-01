@@ -6131,7 +6131,8 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
         applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn, .fitted = true } );
         forSubjectInto( out, d, 0, budgetLimit );   // QSUBJECT (report-only): a budget the answer fits returns it with its subject while it still fits
     }
-    (void)rw::readnarrow::decoratePointers( out, { .tokens = budgetLimit } );   // READ-NARROW-A (forreadnarrow.h): last, within the budget
+    // READ-NARROW-A (forreadnarrow.h): last, within the budget as the fit charges it (est_tokens= plus the held blocks)
+    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( budgetLimit, rw::forHeldBlocksPrice( out ) ) );
     return out;
 }
 
