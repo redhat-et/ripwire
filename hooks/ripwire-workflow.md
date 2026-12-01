@@ -1,0 +1,14 @@
+ripwire is installed for this repo. Work as an orchestrator: plan and decide in this conversation, and give each self-contained piece of work (anything needing more than a few file reads) to a subagent with a fresh context.
+Before you open or search any file, run the one command that fits the question, then read every file range it names in one turn, in parallel:
+- new here, or which parts of the code matter → `ripwire .`
+- how does X work, where is the code for X → `ripwire . --for="<the question in your words>"`
+- add a feature or change behaviour → `ripwire . --for="<the change you are making>"` first, then the commands below for the symbols it names
+- where is X defined → `ripwire . --defs=X`
+- who calls X → `ripwire . --callers=X`
+- what breaks if I change X → `ripwire . --impact=X`
+- is X risky to change → `ripwire . --callers=X`
+- find an exact string or literal → `ripwire . --grep="the text"`
+- unused or dead code → `ripwire . --dead-code`
+If the answer already holds what you need, stop there; search on your own only for what it says is missing.
+Subagents: start each subagent's prompt with these lines and tell it to work the same way.
+Before you say done: run `ripwire . --quality-delta` and fix anything it says got worse, or use what it reports to improve the code you touched.

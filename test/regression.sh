@@ -1254,6 +1254,7 @@ for _g in \
     whereisnographcheck \
     withgraphcheck \
     withprofilecheck \
+    workflowhookcheck \
     worktreeleakcheck \
     wrapperprefixcheck \
     wrapverbscheck \
