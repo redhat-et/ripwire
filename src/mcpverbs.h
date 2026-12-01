@@ -35,6 +35,7 @@
 #include "countfloor.h"     // count-floor: a row's callers=/implementors= floor marker and its follow-up (CLI and MCP share it)
 #include "grepcarrier.h"    // L4: a grep enclosing row's carrier reads/vals (CLI and MCP share it)
 #include "editcheck.h"     // L4: the shared --edit-check / MCP edit_check contract-comparison core (editCheckBundleText)
+#include "answergrade.h"    // S3 GRADE-REACH: callerSetFields — the CLI --callers root's set=/why=/unproven=, on find_referencing_symbols
 #include "callhierarchy.h"  // H14/M13: the shared 1-hop call-hierarchy computation — find_symbol / find_referencing_symbols
 #include "graphlegend.h"   // §H4 §3.4: the ONE counts_floor= marker + shared graph-count legend wording (CLI ≡ MCP)
 #include "crossref.h"      // the shared cross-branch content index (whereis / stray_content)
@@ -799,8 +800,10 @@ inline std::string symbolQueryNotes( bool anyVia, bool anyLink, bool anyMiss )
     return out;
 }
 
+// `gradeSet`: this answer is the one served (the live find_referencing_symbols call, or its batch arm, which serves it verbatim;
+// the grade on), so its root carries the CLI --callers root's set= grade. A `for` block's never does (MainDispatch::gradeSet's rule).
 inline std::string symbolQueryJson( const std::string& root, const std::string& name, bool referencingOnly,
-                                    McpPageArgs page = {}, RedactCounts* redact = nullptr )
+                                    McpPageArgs page = {}, RedactCounts* redact = nullptr, bool gradeSet = false )
 {
     const McpIndex&     ix  = getIndex( root );
     const IngestResult& ing = ix.ing;
@@ -965,6 +968,11 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
          + symbolQueryNextField( referencingOnly, pwPrimary, rowTotal, page, sqName, chNextSelector )   // P3 (L7): the CLI root's next= (mcpattrparitycheck)
          + nextFieldJson( referencingOnly ? directRootAllNext( "--callers=", sqName, pwPrimary.end < rowTotal, rowTotal ) : std::string(),
                           "all_next" );   // BAND DC: the CLI root's all_next=, by the same rule (callers direction only)
+    // S3 GRADE-REACH: the CLI --callers root's set=/why=/unproven=, the same call over the same window (callers direction only)
+    const std::string sqGrade = gradeSet && referencingOnly ? answergrade::gradeKeysJson( answergrade::callerSetFields( ing, g, chRows.matches, sqSym,
+                                                                    { pwPrimary.end - pwPrimary.begin, rowTotal }, sqSingleRoot ? std::string_view( root ) : std::string_view() ) )
+                                                            : std::string();
+    out += sqGrade;
     if( !referencingOnly && chRows.bodylessDefs > 0 )
     {
         out += ",\"bodyless_defs\":" + std::to_string( chRows.bodylessDefs );
@@ -1006,7 +1014,8 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     out += nextFieldJson( sourceCopyLegend( !chRows.copies.empty() ), "copy_note" );   // CALLERS-TWO-COPY-BIND: likewise for copy_p / copy_next
     out += declinedSitesJson( sqDc, referencingOnly, /*mcp=*/true );   // lane declined-sites: the CLI <dc> rows, never in calls/calledBy or count
     out += nextFieldJson( declinedSitesLegend( declinedSitesLegendFlags( sqDc, referencingOnly, sqDcCut ), /*mcp=*/true ), "declined_note" );   // their reading, only when they ride
-    out += nextFieldJson( callSitesAtLegend( calledBySites.any, calledBySites.anyCut, kCallSitesPerRowCap ), "sites_note" );   // CALLSITE-AT: its reading, only when a row carries it (nextFieldJson: "" -> no key, JSON-escaped)
+    out += nextFieldJson( callSitesAtLegend( calledBySites.any, calledBySites.anyCut, kCallSitesPerRowCap ), "sites_note" );
+    out += nextFieldJson( sqGrade.empty() ? std::string_view() : answergrade::kCallersSetLegend, "set_note" );   // S3: the CLI legend's set= reading, only with the key   // CALLSITE-AT: its reading, only when a row carries it (nextFieldJson: "" -> no key, JSON-escaped)
     // Reference-as-value round: the CLI's <vrs> window, the same rows (callhierarchy.h computed them once): valueRefs =
     // where the symbol is USED AS A VALUE (the --callers side), valueCallees = what it stores/passes and may call
     // through (the --callees side, find_symbol only). Absent when empty; value_refs is the callers-side count, beside
@@ -6685,7 +6694,7 @@ inline BatchSub runBatchSub( const std::string& root, const std::string& obj, in
         {
             return bad( missingField( "find_referencing_symbols" ) );
         }
-        r.payload = symbolQueryJson( root, symbol, true, pageParse.page );    // M13: same window as the live verb
+        r.payload = symbolQueryJson( root, symbol, true, pageParse.page, nullptr, answergrade::answerGradeOn() );   // M13: same window as the live verb; S3: its grade
         if( r.payload.empty() )
         {
             return bad( symbolMissing( "find_referencing_symbols", symbol ) );
