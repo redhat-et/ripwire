@@ -410,8 +410,11 @@ else:
     (ok if good else no)("(S) %d same-name rows in the full answer -> %d tiny lines, all area_of_shape" % (same_off, len(lines)))
 # (S2) the default posture (--qsubject=on) routes NAMED to --defs on page_slug (card S2); the gate's report posture serves it tiny
 s2 = run(BIN, ["--for=" + NAMED], None, None, {"RIPWIRE_QSUBJECT": "on"})
-s2ok = 'kind="where-defined"' in s2 and 'verb="--defs=page_slug"' in s2 and 'p="pkg/util.py:5"' in s2 and 'shape="tiny"' in on[NAMED]
-(ok if s2ok else no)("(S2) the default answer to %r is --defs=page_slug (pkg/util.py:5); under report it is tiny" % NAMED)
+s2row = re.search(r'<d n="page_slug"[^>]*>', s2)
+s2ok = 'kind="where-defined"' in s2 and 'verb="--defs=page_slug"' in s2 and 'shape="tiny"' in on[NAMED] and s2row is not None \
+    and all(a in s2row.group(0) for a in ('p="pkg/util.py:5"', ' e="6"')) and ' decl=' not in s2row.group(0)
+(ok if s2ok else no)("(S2) the default answer to %r is --defs=page_slug as a named location (pkg/util.py:5 e=6, no decl=); under report it is tiny: %s"
+                     % (NAMED, s2row.group(0) if s2row else "no page_slug row"))
 print("tinyshapecheck: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
 sys.exit(1 if bad else 0)
 PY
