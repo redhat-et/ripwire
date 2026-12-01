@@ -6383,7 +6383,7 @@ inline void forRepriceSubject( std::string& doc, std::size_t added )
 // (estchargecheck #19's identity; a 6-file question's file subject and its clause are ~420 B). A page cut to the budget_bytes= cap its
 // root states (SIZE-PAGE) is served without them when they do not fit under it with `reserveBytes` (the question-sites block) still to
 // come (--help says so). The whole answer (--page-bytes=0) carries them too, and a --token-budget answer carries them only when the
-// budget fits the answer WHOLE (fittedAnswerFirst) and the re-priced est_tokens= stays within `maxEstTokens` (the budget's limit; 0 =
+// budget fits the answer WHOLE (fittedAnswerFirst) and the re-priced est_tokens= plus the held blocks' price stays within `maxEstTokens` (the budget's limit; 0 =
 // none), the act line's rule: one that had to shed, or has no room left for them, spends nothing on them. Later pages and the JSON /
 // columnar / candidates forms carry none. Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing bound: the answer byte for byte.
 inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t maxEstTokens )
@@ -6405,7 +6405,8 @@ inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t
         served.insert( at, report.clause );
     }
     forRepriceSubject( served, served.size() - doc.size() );
-    if( maxEstTokens > 0 && rw::actline::detail::rootEstTokens( served ) > maxEstTokens )
+    // the budget's price is est_tokens plus the held blocks' (forHeldBlocksPrice, as the fit and SIGX charge it: budgetmonotonecheck (b))
+    if( maxEstTokens > 0 && rw::actline::detail::rootEstTokens( served ) + rw::forHeldBlocksPrice( served ) > maxEstTokens )
     {
         return;   // over the budget's limit with them: the answer as the budget shaped it
     }
