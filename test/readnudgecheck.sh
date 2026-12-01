@@ -17,6 +17,7 @@
 # Red on the hook before this section (origin/main bac0afa49): (N1) and (N3) get no output.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
 HOOK="${1:-$ROOT/hooks/ripwire-nudge.sh}"
 [ "${HOOK#/}" = "$HOOK" ] && HOOK="$ROOT/$HOOK"
 [ -f "$HOOK" ] || { echo "readnudgecheck: no hook at $HOOK"; exit 2; }
