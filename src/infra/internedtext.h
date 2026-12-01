@@ -365,5 +365,6 @@ template <class Domain> inline constexpr bool isPoolId<InternedTextOf<Domain>> =
 
 template <class Domain> struct std::formatter<rw::InternedTextOf<Domain>, char> : std::formatter<std::string_view, char>
 {
-    auto format( const rw::InternedTextOf<Domain>& t, std::format_context& ctx ) const { return std::formatter<std::string_view, char>::format( t.str(), ctx ); }
+    template <class FormatContext>
+    auto format( const rw::InternedTextOf<Domain>& t, FormatContext& ctx ) const { return std::formatter<std::string_view, char>::format( t.str(), ctx ); }
 };
