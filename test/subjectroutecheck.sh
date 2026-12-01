@@ -22,7 +22,9 @@
 #   (O)  OFF-ARM PREMISE: ON and report differ on at least 5 fixture questions; with BASE_BIN (a binary from before the subject
 #        existed) set, --qsubject=off is BASE_BIN's answer byte for byte per question (SKIP unset); the effective switch is printed
 #   (F)  FLAG OVER ENV: RIPWIRE_QSUBJECT=report --qsubject=on is the ON answer; --qsubject=report under an unset env is the
-#        RIPWIRE_QSUBJECT=report answer
+#        RIPWIRE_QSUBJECT=report answer; RIPWIRE_QSUBJECT=report --qsubject=on is the --qsubject=on answer and RIPWIRE_QSUBJECT=on
+#        --qsubject=report the --qsubject=report answer byte for byte. A spelled flag rides its answer's next= (S1, I6) and the
+#        tiny shape's est_tokens= prices it, so a spelled-vs-unspelled comparison takes both out
 #   (G)  LEGEND + XML: every routed where-defined / find-literal answer defines its kind= value in its own legend and parses as XML
 #   (D)  deterministic: two default runs are byte-identical
 set -u
@@ -72,6 +74,8 @@ while IFS=$'\t' read -r _ q _; do
     rw "$q" --qsubject=report >"$WORK/rep.$n.xml" || echo "$n report rc=$?" >>"$WORK/rc.bad"
     RIPWIRE_QSUBJECT=report rw "$q" >"$WORK/repenv.$n.xml" || echo "$n repenv rc=$?" >>"$WORK/rc.bad"
     RIPWIRE_QSUBJECT=report rw "$q" --qsubject=on >"$WORK/flagon.$n.xml" || echo "$n flagon rc=$?" >>"$WORK/rc.bad"
+    rw "$q" --qsubject=on >"$WORK/spelledon.$n.xml" || echo "$n spelledon rc=$?" >>"$WORK/rc.bad"
+    RIPWIRE_QSUBJECT=on rw "$q" --qsubject=report >"$WORK/flagrep.$n.xml" || echo "$n flagrep rc=$?" >>"$WORK/rc.bad"
     rw "$q" --qsubject=off >"$WORK/off.$n.xml" || echo "$n off rc=$?" >>"$WORK/rc.bad"
     if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml" || echo "$n base rc=$?" >>"$WORK/rc.bad"; fi
 done <"$WORK/cases.tsv"
@@ -85,6 +89,11 @@ def route(doc):
     return doc[i:doc.find("/>", i) + 2] if i >= 0 else ""
 def attr(tag, name):
     m = re.search(r' ' + name + r'="([^"]*)"', tag); return m.group(1) if m else None
+# S1 (I6): a SPELLED --qsubject rides every next= of its answer, and the tiny shape's est_tokens= prices that next=. An arm that
+# compares a spelled answer with an unspelled one takes the carried flag and est_tokens= out (norm); the flag-over-env arms compare
+# two answers that spell the same flag, byte for byte.
+EST = re.compile(r' est_tokens="[0-9]+"')
+def norm(doc, flag=None): return EST.sub("", doc.replace(" --qsubject=" + flag, "") if flag else doc)
 def unesc(s): return (s or "").replace("&quot;", '"').replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 LEGEND = {"where-defined": "route kind=where-defined:", "find-literal": "route kind=find-literal:"}
 fails = []
@@ -93,6 +102,7 @@ if os.path.exists(os.path.join(work, "rc.bad")): fails += ["exit status: " + l f
 seen = dict(W=0, L=0, X=0, R=0, E=0, N=0, Odiff=0, B=0, F=0, G=0, D=0)
 cases = [l.rstrip("\n").split("\t") for l in open(os.path.join(work, "cases.tsv"))]
 for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
+    # S1 (I6): a SPELLED --qsubject rides every next= of its answer; the comparisons below take that carried flag out
     on, rep = rd(f"on.{n}.xml"), rd(f"rep.{n}.xml")
     ro, rr = route(on), route(rep)
     got_on = (attr(ro, "kind") or "-", unesc(attr(ro, "verb")) if ro else "-")
@@ -101,23 +111,25 @@ for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
     seen[arm if arm in seen else "N"] += 1
     print(f"  ({arm}) {'ok  ' if ok else 'FAIL'} {q[:70]!r}: on kind={got_on[0]} verb={got_on[1]!r} | report kind={got_rep} (want {kon} {von!r} | {krep})")
     if not ok: fails.append(f"{arm} {q[:50]}")
-    if arm == "N" and on != rep: fails.append(f"N {q[:50]}: ON and report differ on a question that routes as before")
+    if arm == "N" and norm(on) != norm(rep, "report"): fails.append(f"N {q[:50]}: ON and report differ on a question that routes as before")
     if arm == "X" and not on.startswith("<!-- ripwire for") and "<ctx " not in on: fails.append(f"X {q[:50]}: the unrouted answer is not the --for answer")
     if arm == "R" and '<reexports><def n="createStore" p="web/store.ts"' not in on: fails.append(f"R {q[:50]}: the ON answer's <reexports> does not start at createStore's definition")
-    if on != rep: seen["Odiff"] += 1
+    if norm(on) != norm(rep, "report"): seen["Odiff"] += 1
     if attr(ro, "kind") in LEGEND:
         seen["G"] += 1
         if LEGEND[attr(ro, "kind")] not in on: fails.append(f"G {q[:50]}: kind= {attr(ro, 'kind')} not defined in the answer's legend")
         try: xml.dom.minidom.parseString(on)
         except Exception as e: fails.append(f"G {q[:50]}: not well-formed XML ({e})")
     seen["F"] += 1
-    if rd(f"flagon.{n}.xml") != on: fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=report --qsubject=on is not the ON answer")
-    if rd(f"repenv.{n}.xml") != rep: fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=report is not the --qsubject=report answer")
+    if rd(f"flagon.{n}.xml") != rd(f"spelledon.{n}.xml"): fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=report --qsubject=on is not the --qsubject=on answer")
+    if rd(f"flagrep.{n}.xml") != rep: fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=on --qsubject=report is not the --qsubject=report answer")
+    if norm(rd(f"spelledon.{n}.xml"), "on") != norm(on): fails.append(f"F {q[:50]}: --qsubject=on is not the default answer (carried flag out)")
+    if norm(rd(f"repenv.{n}.xml")) != norm(rep, "report"): fails.append(f"F {q[:50]}: RIPWIRE_QSUBJECT=report is not the --qsubject=report answer (carried flag out)")
     seen["D"] += 1
     if rd(f"on2.{n}.xml") != on: fails.append(f"D {q[:50]}: two default runs differ")
     if base:
         seen["B"] += 1
-        if rd(f"base.{n}.xml") != rd(f"off.{n}.xml"): fails.append(f"B {q[:50]}: --qsubject=off is not BASE_BIN's answer")
+        if norm(rd(f"base.{n}.xml")) != norm(rd(f"off.{n}.xml"), "off"): fails.append(f"B {q[:50]}: --qsubject=off is not BASE_BIN's answer")
 print(f"  (O) switch: ON = default, OFF arm = --qsubject=report (and RIPWIRE_QSUBJECT=report); ON != report on {seen['Odiff']} of {len(cases)} questions")
 print(f"  (B) {'SKIP (BASE_BIN unset)' if not base else str(seen['B']) + ' --qsubject=off answers vs BASE_BIN'}")
 print("  counts: " + " ".join(f"{k}={v}" for k, v in seen.items()))
