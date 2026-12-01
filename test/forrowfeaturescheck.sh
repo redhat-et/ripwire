@@ -158,7 +158,8 @@ resolved = [ r for r in rows if r["node"] != "-1" ]
 check( resolved and all( abs( summed( r ) - float( r["score"] ) ) <= 1e-4 * max( 1.0, abs( float( r["score"] ) ) ) for r in resolved ),
        "(s) score = lex + the d_* lifts on all %d resolved lines" % len( resolved ) )
 # (p) pointers
-ptrs = re.findall( r'<t p="([^"]*)" sym="([^"]*)" r="(\d+)"', text )
+# READ-NARROW-A (src/forreadnarrow.h) may write the replaced row's l= e= between sym= and r= on a pointer the page has room for
+ptrs = re.findall( r'<t p="([^"]*)" sym="([^"]*)"(?: l="\d+" e="\d+")? r="(\d+)"', text )
 pl = { ( r["name"], r["r"] ): r for r in rows if r["printed"] == "pointer" }
 check( ptrs and all( ( s, rk ) in pl for p, s, rk in ptrs ), "(p) each of the %d pointers with r= has a printed=pointer line" % len( ptrs ) )
 dem = [ pl[( s, rk )] for p, s, rk in ptrs if ( s, rk ) in pl ]

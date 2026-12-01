@@ -145,6 +145,32 @@ def decode(b):
     return b
 
 
+T_RANGE = re.compile(rb'(<t p="([^"]*)" sym="([^"]*)") l="([0-9]+)" e="([0-9]+)"')
+
+
+def unranged(b):
+    """READ-NARROW-A's ranges taken out of an ELEMENT-form answer (decode a line-form one first): (bytes, {(p, sym): (l, e)}).
+    The ranges are decorations written on the finished page while it stays under ITS ceiling (src/forreadnarrow.h), so two forms of
+    one answer whose ceilings differ (paged vs whole, pointer vs inline bodies, with vs without an extra block) may carry different
+    SETS of them. A gate that compares such forms row for row compares them without, and checks with ranges_agree() that no pointer
+    got two different ranges. A key seen twice on one page with two ranges maps to None (never agrees)."""
+    found = {}
+    def cut(m):
+        k, v = (m.group(2), m.group(3)), (m.group(4), m.group(5))
+        found[k] = v if found.get(k, v) == v else None
+        return m.group(1)
+    return T_RANGE.sub(cut, b), found
+
+
+def ranges_agree(*maps):
+    """True when every (p, sym) carries the same range wherever it carries one (a range on one side only is a decoration)."""
+    seen = {}
+    for m in maps:
+        for k, v in m.items():
+            if v is None or seen.setdefault(k, v) != v: return False
+    return True
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         for p in sys.argv[1:]:

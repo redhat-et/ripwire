@@ -116,9 +116,11 @@ for f in "$WORK"/p3000_*.xml "$WORK"/p6000_*.xml; do
     if ! xmllint --noout "$f" 2>"$WORK/x.err"; then no "(P1) $( basename "$f" ) is not well-formed: $( head -c 200 "$WORK/x.err" )"; fi
 done
 
-python3 - "$WORK" <<'PY'
+python3 - "$WORK" "$ROOT/test" <<'PY'
 import re, sys, glob, os
 W = sys.argv[1]; bad = 0
+sys.path.insert(0, sys.argv[2])
+from rowlines import unranged, ranges_agree
 def rd(p): return open(p, "rb").read().decode("latin-1")
 def say(okay, msg):
     global bad
@@ -141,7 +143,13 @@ def page_body(d):
     a = body.rfind('<about legend="ref"')
     if a >= 0 and body.endswith("/>") and body.find("/>", a) == len(body) - 2: body = body[:a]
     return body[:trailing_comments_start(body)]
-whole = rd(os.path.join(W, "whole.xml")); wm = root_open(whole)
+# READ-NARROW-A (src/forreadnarrow.h) writes a sigs pointer's l= e= on the FINISHED page while that page stays under its own ceiling:
+# each page of a chain and the whole answer take the ranges THEIR room allows, so the row join (P2/P11) reads every page and the
+# whole answer without them, and (P2r) checks that no pointer carries two different ranges anywhere (a range on one side only is the
+# decoration; any row added, dropped or changed still fails the join).
+def unr(d):
+    b, m = unranged(d.encode("latin-1")); return b.decode("latin-1"), m
+whole_raw = rd(os.path.join(W, "whole.xml")); whole, WRANGES = unr(whole_raw); wm = root_open(whole)
 wbody = whole[wm.end():whole.rfind("</ctx>")]
 stream = wbody[:trailing_comments_start(wbody)]
 opens = set(re.findall(r"<[A-Za-z_][\w-]*(?:\s[^<>]*[^/])?>", stream))  # candidate section open tags (SIGX: <sigx> has no attribute)
@@ -169,7 +177,17 @@ def join(pages):
     return cur == len(stream), "joined %d of %d stream bytes" % (cur, len(stream))
 for size in ("3000", "6000"):
     n = int(open(os.path.join(W, "p%s.n" % size)).read())
-    pages = [rd(os.path.join(W, "p%s_%d.xml" % (size, k))) for k in range(1, n + 1)]
+    raw = [rd(os.path.join(W, "p%s_%d.xml" % (size, k))) for k in range(1, n + 1)]
+    un = [unr(d) for d in raw]; pages = [u[0] for u in un]
+    say(ranges_agree(WRANGES, *[u[1] for u in un]),
+        "(P2r) %s B: every pointer range on a page is the whole answer's for that pointer (%d ranged on the pages, %d in the whole answer)"
+        % (size, sum(len(u[1]) for u in un), len(WRANGES)))
+    if WRANGES:   # (P2rn) a whole-answer range moved by one line on a copy of a page that carries it: (P2r) must fail
+        (kp, ks), (kl, ke) = sorted(WRANGES.items())[0]
+        moved = {(kp, ks): (kl, str(int(ke) + 1).encode())}
+        say(not ranges_agree(WRANGES, moved), "(P2rn) %s B: a pointer range one line off the whole answer's FAILS (P2r) — the arm can fail" % size)
+    else:
+        print("  INFO  (P2rn) %s B: the whole answer carries no pointer range (RIPWIRE_READ_NARROW_A=0, or no pointer): (P2r) is vacuous" % size)
     say(n >= 2, "(P2) %s B pages: the answer spans %d pages (a single page would prove nothing)" % (size, n))
     okj, why = join(pages)
     say(okj, "(P2) %s B: every page's rows, joined, are the --page-bytes=0 row stream byte for byte (%s)" % (size, why))
@@ -181,6 +199,7 @@ for size in ("3000", "6000"):
             say(not okn, "(P2n) %s B: a row dropped from page 2 makes the join FAIL — (P2) can fail" % size)
         else:
             say(False, "(P2n) %s B: page 2 has no simple row to drop; the negative control did not run" % size)
+    pages = raw   # (P1) (P3) (P4) read the pages as served
     # (P1) page 1
     p1 = pages[0]; r = root_open(p1).group(0)
     attrs = dict(re.findall(r'\s([a-z_]+)="([^"]*)"', r))
@@ -193,7 +212,7 @@ for size in ("3000", "6000"):
     undefined = [a for a in ("page", "pages", "withheld_bytes", "next") if not re.search(r"(?<![\w-])%s=" % a, leg)]
     say(not undefined, "(P1) %s B page 1: page= pages= withheld_bytes= next= are defined inside the page%s" % (size, (" (missing %s)" % undefined) if undefined else ""))
     say("\n" not in mask(p1).rstrip("\n"), "(P1) %s B page 1: no newline outside CDATA" % size)
-    say(len(p1.encode("latin-1")) < len(whole.encode("latin-1")), "(P1) %s B page 1 (%d B) is smaller than the whole answer (%d B)" % (size, len(p1), len(whole)))
+    say(len(p1.encode("latin-1")) < len(whole_raw.encode("latin-1")), "(P1) %s B page 1 (%d B) is smaller than the whole answer (%d B)" % (size, len(p1), len(whole_raw)))
     # (P3)/(P4) continuations
     env = []
     for k, d in enumerate(pages[1:], 2):
@@ -243,7 +262,7 @@ def p11(pages):
     return True, ""
 for size in ("3000", "6000"):
     n = int(open(os.path.join(W, "p%s.n" % size)).read())
-    pages = [rd(os.path.join(W, "p%s_%d.xml" % (size, k))) for k in range(1, n + 1)]
+    pages = [unr(rd(os.path.join(W, "p%s_%d.xml" % (size, k))))[0] for k in range(1, n + 1)]
     okd, why = p11(pages)
     nd = sum(1 for d in pages if disclosed(d)[1])
     say(okd and nd >= 1, "(P11) %s B: every page's continued=/deferred= is exactly what starts or goes on past its cut (%d page(s) defer a section) %s" % (size, nd, why))
