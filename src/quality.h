@@ -30,7 +30,8 @@
 #include "cloneidiom.h"         // idiom-class demotion — the closed 3-idiom shape classifier that turns an idiom-COLLISION clone group into a minor row instead of a gating one
 #include "lintrules.h"          // findQualityConstructs — the built-in error-masking rule table (GitClear +47% kind) + the placeholder shapes
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
-#include "countdrift.h"         // the defect-shape kind's nine scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
+#include "silentcap.h"          // the defect-shape facet silent-cap (its cap scan and the tree's two name sets)
+#include "countdrift.h"         // the defect-shape kind's nine per-file scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
 #include "arch.h"               // fnv1a64
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
@@ -1411,8 +1412,9 @@ inline std::uint64_t defectFileAnchor( std::string_view relPath )
     return pathQualifiedKey( relPath, "<file>", "" );
 }
 
-// A site value's low FOUR bits are its facet (sixteen facets, nine used; QD-UNCHECKED-STATUS widened two bits to three at
-// kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42). Every widening moves every site
+// A site value's low FOUR bits are its facet (sixteen facets, ten used; QD-UNCHECKED-STATUS widened two bits to three at
+// kQSnapCacheScheme 37, and the ninth facet, borrowed-verdict, widened three to four at 42; the tenth, silent-cap, needed
+// no widening and moved no site value, at 43). Every widening moves every site
 // value whose hash had the newly claimed bit set, and with it the defectRowKey of every row holding such a site, so each one
 // is a SCHEME: kLegacyFacetMasks below keeps the retired spellings for the ack migration.
 inline constexpr std::uint64_t kDefectFacetMask = 15;
@@ -4926,7 +4928,14 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // blob's site values carry the three-bit facet bits and a head scan would read every existing site as added. The retired
 // three-bit spelling joins the two-bit one in kLegacyFacetMasks, so a released defect-shape ack re-files to its current key
 // instead of re-reporting (CR712-ACK-KEY-MASK). Bumped 41 -> 42. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 42;
+
+// v43 (2026-11-30, lane SILENT-CAP-2) -- no blob shape change; the defect-shape SITE SET grew. A tenth facet, silent-cap,
+// adds sites in C++ (a stop at a constant limit that leaves no trace), so a v42 blob holds no silent-cap site and a head
+// scan would read every one of them as added. The facet bits are UNCHANGED: v42 already widened the mask to four bits for
+// borrowed-verdict, so facet 9 is spelled directly and no released site value moves. Bumped 42 -> 43. kParserVer stays: no
+// extraction change. (The lane originally carried an EXTENSION MARK instead -- facet 7 in three bits meaning 'read the next
+// three' -- written to avoid a widening that v42 then performed anyway; it is dropped here as dead weight.)
+constexpr std::uint32_t kQSnapCacheScheme = 43;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -5250,6 +5259,12 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         {
             DefectSiteKey d;
             if( !qsnapGet( p, end, d.anchor ) || !qsnapGet( p, end, d.site ) )
+            {
+                return false;
+            }
+            // a facet past the declared ones decodes out of the four bits: such a record is corrupt, not a baseline site
+            const bool fileRecord = d.site == kDefectFilePresent || d.site == kDefectFileUnreadable;
+            if( !VALIDATE( fileRecord || static_cast<std::size_t>( defectFacetOf( d.site ) ) < defectshape::kFacetCount, "a cached defect site names a declared facet" ) )
             {
                 return false;
             }
@@ -6990,7 +7005,7 @@ inline bool cloneGroupHeldAcrossRenames( const CloneGroup& cg, const std::vector
 
 // Every defect-shape site in the tree, anchored on the innermost enclosing definition (byte-span containment,
 // the same rule error-masking counts by) or on the file. Languages: C++ (format-arity, utf8-cut,
-// dedup-first, unchecked-status, unhandled-arm), C (unchecked-status, unhandled-arm), Python (format-arity,
+// dedup-first, unchecked-status, unhandled-arm, silent-cap), C (unchecked-status, unhandled-arm), Python (format-arity,
 // unchecked-status, unhandled-arm), Bash (unhandled-arm; vacuous-assert, zero-evidence and borrowed-verdict under a test-script path); count-drift in
 // Markdown and in C/C++ string literals, against the tree's name arrays (cFamilyDefectTables). Each scanned file also
 // leaves its presence record; a file that does not read leaves the unreadable record instead and contributes
@@ -7059,6 +7074,58 @@ inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::strin
     return t;
 }
 
+// One scanner site as the delta's record: anchored on the innermost enclosing definition (or on the file), with its line.
+inline DefectSiteAt defectSiteAtOf( const IngestResult& ing, const SymbolsByFile& byFile, std::uint32_t f, std::string_view root, std::string_view src,
+                                    const defectshape::Site& st )
+{
+    ASSUME( st.startByte < src.size(), "a scanner reports a site at a byte of the file it scanned" );
+    const NodeId        owner  = enclosingDefOf( ing, byFile, f, st.startByte );
+    const std::uint64_t anchor = owner == kNoNode ? defectFileAnchor( relForHash( ing.files[f], root ) ) : qualityKey( ing, owner, root );
+    const std::uint32_t line   = static_cast<std::uint32_t>( 1 + std::count( src.begin(), src.begin() + st.startByte, '\n' ) );
+    return { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) };
+}
+
+// silent-cap across the tree (silentcap.h). A C++ file's cap scan leaves its locally silent sites PENDING, each already
+// anchored, and its two name lists; once every file is read, a pending site is a site unless the tree names its limit
+// (capResolve: a static_assert, or another function outside a silent stop). A degraded --quality-delta=A..B holds only the
+// changed files, so it resolves against their names alone, on both sides alike.
+struct CapTreeScan
+{
+    struct Pending
+    {
+        DefectSiteAt            at;
+        defectshape::CapFinding finding;
+    };
+    defectshape::CapTreeNames names;
+    std::vector<Pending>      pending;
+
+    void scanFile( const IngestResult& ing, const SymbolsByFile& byFile, std::uint32_t f, std::string_view root, std::string_view src )
+    {
+        defectshape::CapFileScan scan = defectshape::capScanCpp( src, defectshape::detail::lexCpp( src ) );
+        for( defectshape::CapFinding& c : scan.findings )
+        {
+            if( c.verdict == defectshape::CapVerdict::Silent )
+            {
+                const defectshape::Site st{ defectshape::Facet::SilentCap, c.startByte, c.text, {}, defectshape::capWhy( c ) };
+                pending.push_back( { defectSiteAtOf( ing, byFile, f, root, src, st ), std::move( c ) } );
+            }
+        }
+        names.add( scan );
+    }
+
+    void resolveInto( std::vector<DefectSiteAt>& out )
+    {
+        names.seal();
+        for( Pending& p : pending )
+        {
+            if( defectshape::capResolve( p.finding, names ) == defectshape::CapVerdict::Silent )
+            {
+                out.push_back( std::move( p.at ) );
+            }
+        }
+    }
+};
+
 // `macroOverride`, when given, is the macro-name set to scan C++ files against instead of this index's own — the whole
 // tree's, when this index holds only some of its files (a degraded --quality-delta=A..B's changed files).
 // `shellCut`, when given, counts the shell files whose scan the nesting budget cut (shstatus kMaxShellNest): the answer's shell_cut=.
@@ -7070,6 +7137,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
     const std::vector<std::string> ownMacros  = macroOverride == nullptr ? cFamilyMacroNames( ing ) : std::vector<std::string>{};
     const std::vector<std::string>& treeMacros = macroOverride == nullptr ? ownMacros : *macroOverride;
     const DefectTreeTables          tables     = cFamilyDefectTables( ing, root, fileInBaseline );
+    CapTreeScan                     caps;
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         if( !fileIsInBaseline( fileInBaseline, f ) )
@@ -7108,6 +7176,10 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
         {
             sites = defectshape::scanCpp( src, fnSpans, &treeMacros, &tables.enums );
         }
+        if( scan == DefectScan::Cpp )
+        {
+            caps.scanFile( ing, byFile, f, root, src );
+        }
         else if( scan == DefectScan::C && ( defectshape::mayHoldStatusCalls( src ) || src.find( "switch" ) != std::string_view::npos ) )
         {
             sites = defectshape::scanC( src, fnSpans, &tables.enums );
@@ -7144,13 +7216,10 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
         }
         for( const defectshape::Site& st : sites )
         {
-            ASSUME( st.startByte < src.size(), "a scanner reports a site at a byte of the file it scanned" );
-            const NodeId        owner  = enclosingDefOf( ing, byFile, f, st.startByte );
-            const std::uint64_t anchor = owner == kNoNode ? fileAnchor : qualityKey( ing, owner, root );
-            const std::uint32_t line   = static_cast<std::uint32_t>( 1 + std::count( src.begin(), src.begin() + st.startByte, '\n' ) );
-            out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) } );
+            out.push_back( defectSiteAtOf( ing, byFile, f, root, src, st ) );
         }
     }
+    caps.resolveInto( out );
     std::stable_sort( out.begin(), out.end(), []( const DefectSiteAt& a, const DefectSiteAt& b ) { return a.key < b.key; } );
     return out;
 }
