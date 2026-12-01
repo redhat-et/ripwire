@@ -311,11 +311,10 @@ struct TailPointerSpan
     std::string_view kind;   // AF4 T-C: ptr= on the pointer ("twin" DECL-TWIN, "side" ONE-SIDE-REACH; "" SIBLING-DEMOTE, the common kind)
     std::string_view line, endLine;   // READ-NARROW-A: the replaced row's l= and e= ("" when it had none)
 };
-// `text` with each span (in text order) rewritten in place as <t p= sym= l= e= r= ptr=/> (l= e= only when the row had both and
-// READ-NARROW-A is on, r= only when the row had one, ptr= only when the span names a kind), `legend` before the first; "" when
-// `spans` is empty. ONE-SIDE-REACH (foronesidereach.h), SIBLING-DEMOTE (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print
-// through it. l= e= sit before r= so RANKSEQ (forrowlines.h) still elides a sequential rank, and the line form spells them
-// `P L-E SYMS` (forrowlines.h pointerLine).
+// `text` with each span (in text order) rewritten in place as <t p= sym= r= ptr=/> (r= only when the row had one, ptr= only when the
+// span names a kind), `legend` before the first; "" when `spans` is empty. ONE-SIDE-REACH (foronesidereach.h), SIBLING-DEMOTE
+// (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print through it. READ-NARROW-A: the replaced row's l= e= are LOGGED, not
+// written (forreadnarrowswitch.h), so the answer is planned as the switched-off one; forreadnarrow.h adds them to the finished page.
 // AF4 T-C: the KIND is on the row (ptr=), not read from which legend comment precedes it. Each legend used to label the pointers
 // after it by POSITION, so it could not move: lifted to the trailing legend every <t> read as every kind (AF1's deviation from
 // AF2's spec, results/AF1_ANSWERFIRST_1118/READOUT.md §6). With ptr= the legends define by attribute and may move.
@@ -332,7 +331,7 @@ inline std::string tailPointerText( std::string_view text, std::span<const TailP
         out += s.p;
         out += "\" sym=\"";
         out += s.sym;
-        out += ranged && !s.line.empty() && !s.endLine.empty() ? "\" l=\"" + std::string( s.line ) + "\" e=\"" + std::string( s.endLine ) : std::string();
+        if( ranged && !s.line.empty() && !s.endLine.empty() ) { rw::readnarrow::logRange( s.p, s.sym, s.line, s.endLine ); }
         out += s.rank.empty() ? std::string() : "\" r=\"" + std::string( s.rank );
         out += s.kind.empty() ? std::string() : "\" ptr=\"" + std::string( s.kind );
         out += "\"/>";

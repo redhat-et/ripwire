@@ -9,7 +9,7 @@
 #   (C0) PREMISE: the fixture answer is paged (>= 2 pages) and its full page-1 legend is over 1 KiB — without both, (C1)/(C3) are
 #        vacuous; the checker COUNTS the legend comments it read and fails on zero
 #   (C1) the default page 1's document legend (every comment after the last row block, less the row-line clauses
-#        forrowlines.h writes after paging) is the schema comment (<= 1024 B, carrying the full-legend pointer) plus at most one
+#        forrowlines.h, and READ-NARROW-A's forreadnarrow.h, write after paging) is the schema comment (<= 1024 B, carrying the full-legend pointer) plus at most one
 #        paging/act comment (<= 512 B)
 #   (C1n) negative control: the same checker on page 1 with the pointer removed fails, and on the --legend=last page 1 (the full
 #        legend, > 1 KiB) fails
@@ -106,7 +106,7 @@ python3 - "$WORK" <<'PY'
 import re, sys, os, glob, subprocess, shlex, html
 W = sys.argv[1]; bad = 0
 POINTER = "FULL LEGEND (every definition): this call with the legend=last flag"
-ROWCLAUSES = ("<!-- sigs rseq=1:", "<!-- sigs/tail rows are lines:")
+ROWCLAUSES = ("<!-- sigs rseq=1:", "<!-- sigs/tail rows are lines:", "<!-- 'P L-E SYMS' is")   # READ-NARROW-A: the ranged-pointer line's clause (forreadnarrow.h), written after paging as the other two
 def rd(p): return open(p, encoding="utf-8").read()
 def say(okay, msg):
     global bad

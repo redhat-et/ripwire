@@ -12,6 +12,7 @@
 #include "foranswerfirst.h" // ITEM R: a finished --for answer serves its ANSWER first (a permutation)
 #include "forsigx.h"        // SIGX (TL1 M1): the sigs rows past rank 10 keep l e n p r on page 1; the rest follows the rows
 #include "forrowlines.h"    // ROWLINES + RANKSEQ (FMT2): the sigs/tail rows of the bytes written are lines in one CDATA
+#include "forreadnarrow.h"   // READ-NARROW-A: decoratePointers — the logged pointer ranges, written into the finished page within its ceiling
 #include "foractline.h"     // BR1: the act line — the page's top undelivered ranges, read in one turn
 #include "fortinyshape.h"   // THETA6 (default on; RIPWIRE_TINY_SHAPE=0 off): the named-location tiny shape
 #include "forbodyptr.h"     // NB1 --bodies=pointer: the first page's bodies are skip rows (l= e= next=), the page ending where it ended
@@ -6130,6 +6131,7 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
         applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn, .fitted = true } );
         forSubjectInto( out, d, 0, budgetLimit );   // QSUBJECT (report-only): a budget the answer fits returns it with its subject while it still fits
     }
+    (void)rw::readnarrow::decoratePointers( out, { .tokens = budgetLimit } );   // READ-NARROW-A (forreadnarrow.h): last, within the budget
     return out;
 }
 
@@ -6698,6 +6700,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
             applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
             forSubjectInto( *early, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
             rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
+            (void)rw::readnarrow::decoratePointers( *early, rw::readnarrow::statedCeiling( *early ) );   // READ-NARROW-A: as below
             std::fwrite( early->data(), 1, early->size(), stdout );
             return r.rc;
         }
@@ -6712,6 +6715,11 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger, served.capBytes ) );   // ANSWER-GRADE: after paging, so no row moves
         forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ), served.capBytes );   // QSUBJECT (report-only): after paging, so no row moves
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
+        // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
+        // logged pointer ranges go in while the page stays within the budget_bytes= it states and CLASS-BUDGET's cap
+        rw::readnarrow::PageCeiling narrowCeiling = rw::readnarrow::statedCeiling( doc );
+        narrowCeiling.bytes = served.capBytes > 0 ? std::min( narrowCeiling.bytes, served.capBytes ) : narrowCeiling.bytes;
+        (void)rw::readnarrow::decoratePointers( doc, narrowCeiling );
         noteWholeAnswerOverCeiling( d.cfg, doc.size() );
         std::fwrite( doc.data(), 1, doc.size(), stdout );
         return r.rc;
