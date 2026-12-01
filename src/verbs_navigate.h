@@ -3128,18 +3128,26 @@ inline Seen fillPrintedRows( const Inputs& in, std::vector<rw::DefLookup>& looks
     return seen;
 }
 
-// The full legend's named-location clauses, present-only.
+// The full legend's named-location clauses, present-only: each clause with the bit that prints it.
 inline std::string legendOf( const Seen& seen )
 {
+    const std::pair<bool, std::string_view> clauses[] = {
+        { seen.end, "e= the last line of the definition, body-inclusive (absent: unknown); p= to e= is the range to read. " },
+        { seen.decl, "decl= the declaration as written, folded to one line" },
+        { seen.decl && !seen.declCut, ". " },
+        { seen.declCut, "; decl_cut=1: cut at 240 bytes. " },
+        { seen.type, "type= the first type decl= writes that a definition in this tree binds, Name@file:L-E (its range), one hop; "
+                     "a type from outside the tree, or one the source does not write (no annotation), gets no type=. " },
+        { seen.typeDefs, "type_defs=N: the type name binds N definitions; type= names no location (the defs call on it lists them). " },
+        { seen.edges, "<edges>: the callers in OTHER non-test files, \"called by file:L name\" (L: the caller's own line), at most 6; shown=K of total=N" },
+        { seen.edges && !seen.edgeFloor, ". " },
+        { seen.edgeFloor, "; floor=1: more than 6, the rest are (+K more) and total= counts the callers the index holds, a floor like in=. " },
+    };
     std::string legend;
-    legend += seen.end ? "e= the last line of the definition, body-inclusive (absent: unknown); p= to e= is the range to read. " : "";
-    legend += !seen.decl ? "" : seen.declCut ? "decl= the declaration as written, folded to one line; decl_cut=1: cut at 240 bytes. " : "decl= the declaration as written, folded to one line. ";
-    legend += seen.type ? "type= the first type decl= writes that a definition in this tree binds, Name@file:L-E (its range), one hop; "
-                          "a type from outside the tree, or one the source does not write (no annotation), gets no type=. "
-                        : "";
-    legend += seen.typeDefs ? "type_defs=N: the type name binds N definitions; type= names no location (the defs call on it lists them). " : "";
-    legend += seen.edges ? "<edges>: the callers in OTHER non-test files, \"called by file:L name\" (L: the caller's own line), at most 6; shown=K of total=N" : "";
-    legend += !seen.edges ? "" : seen.edgeFloor ? "; floor=1: more than 6, the rest are (+K more) and total= counts the callers the index holds, a floor like in=. " : ". ";
+    for( const auto& [ on, text ] : clauses )
+    {
+        legend += on ? text : std::string_view();
+    }
     return legend;
 }
 }   // namespace namedloc
