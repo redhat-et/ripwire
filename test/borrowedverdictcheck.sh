@@ -4,8 +4,8 @@
 #
 # THE DEFECT. `||` binds to the whole `&&` chain, so the FAIL reporter fires when the PASS reporter ITSELF
 # returns non-zero — not only when `cmd` failed. A failed write of the PASS line (a closed stdout, a full
-# disk, a `printf` that cannot reach its pipe) then prints FAIL for an arm that PASSED, and the arm's words
-# are the ones the reader sees. The committed house reporter returns 0 deliberately for this reason:
+# disk, a `printf` that cannot reach its pipe) then runs the FAIL reporter for an arm that PASSED, and the
+# arm's words are the ones the reader sees. The committed house reporter returns 0 deliberately for this reason:
 #     ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write …: %s\n' "$*"; }; return 0; }
 #
 # WHOSE DEFINITION THIS IS, so the two checks can never disagree. test/gateexitcheck.sh arm (G2) OWNS this
@@ -36,7 +36,12 @@
 #                   `|| no` alone, the if/else form, the WRAPPED spelling G2 deliberately leaves alone, the
 #                   chain inside a heredoc body, `&& ok` with no `|| no`, the reverse polarity
 #                   (`&& no … || ok …`, the suite's usual absence spelling: the FAIL arm runs FIRST, so no
-#                   verdict is borrowed), and the same bad chain in a script OUTSIDE a test path.
+#                   verdict is borrowed), a NEGATED reporter on either arm (`&& ! ok … || no …` runs its FAIL
+#                   arm when the PASS reporter SUCCEEDED, and `|| ! no …` hands the next link the inverse of
+#                   the FAIL arm's own status: neither chain borrows a verdict), a brace-group FAIL reporter
+#                   that sits on the NEXT line (`|| {` then `no …; }` — the wrapped population again, spelled
+#                   with a brace instead of a backslash, while the ONE-LINE brace form stays a positive), and
+#                   the same bad chain in a script OUTSIDE a test path.
 #   §3 MUTATION   — the one mutation that creates the defect, applied to a byte-identical pair in ONE run: the
 #                   negative stays silent and its twin fires. Every §2 arm carries one.
 #   §4 ENUMERATIONS — the facet NAME the binary emits, the name in --help's defect-shape list, the name in
@@ -49,8 +54,10 @@
 # STATED FLOORS (no row is not a verdict on these). A PASS reporter the script never defines and does not name
 # like one (a sourced library's `verdict_say`) is not classified, so its chain is not judged. A chain inside a
 # $( ) is not a statement (vacuous-assert's own rule) and is not judged. A chain spelled across continuation
-# lines is G2's printed-not-flagged population and is deliberately no site here either. A script outside a
-# test path is not read for this facet at all (isTestScriptPath), as for vacuous-assert and zero-evidence.
+# lines is G2's printed-not-flagged population and is deliberately no site here either — and the chain ends at
+# the FAIL REPORTER, not at the punctuation before it, so a `|| { no …; }` whose `no` sits on the next line is
+# that same wrapped population (the one-line brace form is not). A script outside a test path is not read for
+# this facet at all (isTestScriptPath), as for vacuous-assert and zero-evidence.
 #
 # Every absence below is read off a delta run that SUCCEEDED (rc 0 or 2 and a <quality-delta root) — the very
 # shape the vacuous-assert facet detects. Operates in temp dirs; the repo is never touched.
@@ -176,7 +183,7 @@ EOF
 )"
 HDR="$HDR
 "
-BVFX="p_bare p_brace p_names p_g2 n_orno n_if n_wrapped n_heredoc n_passonly n_reverse"
+BVFX="p_bare p_brace p_names p_g2 n_orno n_if n_wrapped n_heredoc n_passonly n_reverse n_negpass n_negfail n_brace2"
 for f in $BVFX; do
     printf '%s' "$HDR" >"$WORK/bv/test/$f.sh" || no "could not seed test/$f.sh"
 done
@@ -250,6 +257,25 @@ cat >>"$WORK/bv/test/n_reverse.sh" <<'EOF'
 I="$( "$BIN" --list 2>/dev/null )"
 printf '%s' "$I" | grep -q 'alpha' && no "(I) alpha must be absent" || ok "(I) alpha is absent"
 EOF
+# A NEGATED PASS reporter: `!` inverts what the `||` reads, so the FAIL arm runs when ok SUCCEEDED. Byte-for-byte
+# p_bare with one `!` added, which is the mutation §3 removes.
+cat >>"$WORK/bv/test/n_negpass.sh" <<'EOF'
+K="$( "$BIN" --list 2>/dev/null )"
+printf '%s' "$K" | grep -q 'alpha' && ! ok "(K) alpha is listed" || no "(K) alpha is missing"
+EOF
+# A NEGATED FAIL reporter: the `!` hands whatever follows the inverse of the FAIL arm's own status, so this is
+# not the chain either. Same one-`!` mutation distance from p_bare.
+cat >>"$WORK/bv/test/n_negfail.sh" <<'EOF'
+L="$( "$BIN" --list 2>/dev/null )"
+printf '%s' "$L" | grep -q 'alpha' && ok "(L) alpha is listed" || ! no "(L) alpha is missing"
+EOF
+# A brace-group FAIL reporter the chain reaches only on the NEXT line: the wrapped population, spelled with a
+# brace instead of a backslash. One newline away from p_brace, which stays a positive.
+cat >>"$WORK/bv/test/n_brace2.sh" <<'EOF'
+M="$( "$BIN" --list 2>/dev/null )"
+printf '%s' "$M" | grep -q 'beta' && ok "(M) beta is listed" || {
+    no "(M) beta is missing"; }
+EOF
 cat >>"$WORK/bv/scripts/n_nontest.sh" <<'EOF'
 J="$( "$BIN" --list 2>/dev/null )"
 printf '%s' "$J" | grep -q 'alpha' && ok "(J) alpha is listed" || no "(J) alpha is missing"
@@ -270,6 +296,9 @@ bv_pair n_wrapped p_bare "the WRAPPED spelling G2 counts and deliberately does n
 bv_pair n_heredoc p_bare "the chain is a heredoc BODY, which is data"
 bv_pair n_passonly p_bare "\`&& ok\` with no \`|| no\`: nothing borrows the verdict"
 bv_pair n_reverse p_bare "reverse polarity (\`&& no … || ok …\`): the FAIL arm runs first" facet-only
+bv_pair n_negpass p_bare "a NEGATED PASS reporter (\`&& ! ok …\`): the FAIL arm runs when ok SUCCEEDED"
+bv_pair n_negfail p_bare "a NEGATED FAIL reporter (\`|| ! no …\`): the next link reads the inverse of its status"
+bv_pair n_brace2  p_brace "the brace-group FAIL reporter is on the NEXT line: the wrapped population"
 if [ -z "$( bv_row "test/p_bare.sh" )" ]; then
     no "§3 n_nontest: the mutation twin test/p_bare.sh printed no $NAME row, so the absence in scripts/n_nontest.sh proves nothing"
 else

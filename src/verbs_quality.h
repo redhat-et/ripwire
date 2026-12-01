@@ -1655,9 +1655,10 @@ inline constexpr const char* kQdSchemeLegend =
     "scheme_ambiguous= counts rows it REFUSED to move: the old key of a name that folded across N files "
     "maps to N new keys, so which symbol the ack was written for is unknowable from the ledger; those rows "
     "keep their old key and surface under stale= rather than being fanned out to all N or guessed. "
-    "The same replay re-files a defect-shape ack written while a site value carried two facet bits "
-    "(v0.6.10 and earlier; three since the unchecked-status facet): the row's sites are re-hashed under the "
-    "two-bit rule and an ack at that key moves to the current one, counted in acks_rekeyed_by_scheme= too. ";
+    "The same replay re-files a defect-shape ack written under a RETIRED facet WIDTH: a site value's low bits "
+    "carried the facet in two bits (v0.6.10 and earlier), in three from the unchecked-status facet, and in "
+    "four since the borrowed-verdict facet. The row's sites are re-hashed under every retired width, oldest "
+    "first, and an ack at any of those keys moves to the current one, counted in acks_rekeyed_by_scheme= too. ";
 
 // The sa ROW dictionary — emitted only when there are sa rows. The stale= axis itself is defined in the
 // core paragraph, because the counter is on the root of every report whether or not any row follows it.
@@ -1760,9 +1761,10 @@ inline constexpr const char* kQdCountDriftLegend =
 inline constexpr const char* kQdBorrowedVerdictLegend =
     "borrowed-verdict: a Bash test script that reports a verdict through `cmd && ok \"...\" || no \"...\"` on ONE physical "
     "line. `||` binds to the whole `&&` chain, so the FAIL reporter fires when the PASS reporter ITSELF returns non-zero: a "
-    "failed write of the PASS line (a closed stdout, a full disk) prints FAIL for an arm that PASSED, in that arm's own "
-    "words. Fix: give the PASS reporter a contract it cannot break (`...; return 0`, so the `||` can only read the "
-    "condition), or spell the arm as an if/else or a bare `|| no \"...\"`. Report-only: whether a given chain misreports "
+    "failed write of the PASS line (a closed stdout, a full disk) runs the FAIL reporter for an arm that PASSED, in that "
+    "arm's own words. Fix: give the PASS reporter a contract it cannot break (`...; return 0`, so the `||` can only read "
+    "the condition), or split the two reports so that neither one's status reaches the other: an if/else, or a bare "
+    "`|| no \"...\"` with the `ok \"...\"` as the next statement. Report-only: whether a given chain misreports "
     "depends on that reporter's return contract, which this check does not read. Not a row: the same chain spelled across "
     "backslash-continued lines (the identical construct, left alone on purpose), the reverse polarity (`&& no ... || ok "
     "...`, whose FAIL arm runs first), a chain inside a $( ) or a heredoc body, a PASS reporter the script never defines "
