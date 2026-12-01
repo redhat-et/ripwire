@@ -6044,6 +6044,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );
         }
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
+        (void)rw::readnarrow::decoratePointers( doc, {} );   // READ-NARROW-A (forreadnarrow.h): last; this posture is never paged, so no ceiling
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
     return r.rc;
