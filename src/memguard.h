@@ -61,6 +61,12 @@
 // first entry (a stop in ONE chosen ingest, e.g. the target's after the base fit); peak:N — the Nth post-answer peak
 // reading reads as over the limit; fold:N — the Nth include-closure fold of the process (buildGraph's is the first, the one
 // `--deps` and `--arch=FILE` run again the second) stops at its first component (test/propcostcheck.sh).
+// The one seam that REMOVES readings is a separate variable, so RIPWIRE_TEST_MEMGUARD keeps its only-stricter contract:
+// RIPWIRE_TEST_SOFTLINES=0 drops every time-gated soft reading (the crawl line, the parse line and the pressure signal),
+// so only the hard line between phases (and RIPWIRE_TEST_MEMGUARD's fixed trips) can stop the run. It exists for the gate
+// arms that assert the HARD ingest line exactly (test/memguardcheck.sh B8s/B8bs): on a host slow enough that the ingest
+// outlives the five-second gate, the parse line (half the limit) fires first and the hard line is never what stopped it
+// (macOS CI, 12-01). The hard line, the allocator line (memceiling.h) and the post-answer peak reading are untouched.
 //
 // REPEATABILITY. A crawl stop keeps what the walk had seen, then sorts it. A parse stop keeps the first K slots of the
 // parse ORDER (cache misses, then cache hits, then grammarless files, each largest first, then fileId — or plain fileId
@@ -81,6 +87,7 @@
 #include <string_view>
 
 #include "infra/Diagnostics.h"   // VALIDATE — the environment is external input
+#include "infra/envnumber.h"    // readEnvNumber: RIPWIRE_TEST_SOFTLINES
 #include "infra/fileGraphStop.h"  // FileGraphStopped: a stopped file-graph fold fails the build
 #include "infra/fileSetStore.h"   // guardedFileClosure: the fold asks this guard whether to go on
 #include "infra/os.h"            // rw::os::mem_footprint / mem_physical / mem_cgroup_max / mem_cgroup_unreclaimable / mem_pressure
@@ -233,6 +240,14 @@ inline const TestTrip& testTrip() noexcept
     return trip;
 }
 
+// RIPWIRE_TEST_SOFTLINES, read once: 0 turns the soft readings off (see THE TEST SEAM above), the house spelling of "off"
+// for an on-by-default line (RIPWIRE_MEM_BUDGET_MB=0); any other value is no seam.
+inline bool softLinesOffForTest() noexcept
+{
+    static const bool off = readEnvNumber( "RIPWIRE_TEST_SOFTLINES" ).isZero();
+    return off;
+}
+
 // the time gate runs on the steady clock's own ticks: no conversion on the hot path, only one at compile time
 using GateClock = std::chrono::steady_clock;
 inline constexpr GateClock::rep kCheckIntervalTicks = std::chrono::duration_cast<GateClock::duration>( std::chrono::nanoseconds( kCheckIntervalNs ) ).count();
@@ -281,6 +296,7 @@ class Watch
 public:
     Watch() noexcept
         : trip_( testTrip() )
+        , softLinesOff_( softLinesOffForTest() )
         , hardBytes_( limits().hardBytes )
         , ingestOrdinal_( seamCounters().ingests.fetch_add( 1, std::memory_order_relaxed ) + 1 )
     {
@@ -365,9 +381,14 @@ private:
         return footprint >= minimum && os::mem_pressure() >= 3;
     }
 
-    // true for exactly one caller per five-second slot: the one that moves the deadline forward
+    // true for exactly one caller per five-second slot: the one that moves the deadline forward (never, with the soft lines
+    // off; always, under the eager seam)
     [[nodiscard]] bool claimTimeSlot() noexcept
     {
+        if( softLinesOff_ )
+        {
+            return false;   // RIPWIRE_TEST_SOFTLINES=0: no soft reading at all, so only the hard line can stop the run
+        }
         if( trip_.at == TripAt::Eager )
         {
             return true;   // the eager seam: a real reading every time — the gate's way to reach a REAL stop in well under 5 s
@@ -390,6 +411,7 @@ private:
     }
 
     const TestTrip&             trip_;
+    const bool                  softLinesOff_;
     const std::uint64_t         hardBytes_;
     const std::uint64_t         ingestOrdinal_;
     std::uint64_t               baseFootprint_ = 0;
