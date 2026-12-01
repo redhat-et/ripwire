@@ -201,7 +201,7 @@ struct Fit
 // The first `fit.taken` sites into `doc`, its est_tokens= re-stated, and the clause right after the row-lines clause when a line took one.
 inline void writeSites( std::string& doc, const std::vector<Site>& sites, const Fit& fit, RootNumber est, bool clause )
 {
-    for( std::size_t i = fit.taken; i-- > 0; ) { doc.insert( sites[ i ].at, sites[ i ].text ); }
+    for( std::size_t i = fit.taken; i > 0; --i ) { doc.insert( sites[ i - 1 ].at, sites[ i - 1 ].text ); }   // back to front, no wrap
     if( fit.taken > 0 && est.value != std::string_view::npos ) { doc.replace( est.at, est.len, std::to_string( fit.est ) ); }
     if( !fit.anyLine || !clause ) { return; }
     const std::size_t rows = doc.rfind( rowlines::kRowLinesClause );
