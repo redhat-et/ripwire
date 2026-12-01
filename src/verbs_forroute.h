@@ -257,7 +257,7 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
         x += '"';
     }
     x += page1 ? " page1=\"1\"" : "";
-    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" );
+    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" + forGradeNextFlag( cfg ) );   // a spelled --answer-grade= rides it
     x += "/>";
     return x;
 }
