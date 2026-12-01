@@ -1040,7 +1040,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "next", "name next=: the next page, or (defs=0) the single-name call whose refusal names near names", true, "name", MapHeaderRead::No, {}, "defs" },
     // A named location (owner 12-01, selective by measurement): the range every printed row carries and the whole other-file callers list.
     { "e", "d e=: last line", true, "d", MapHeaderRead::No, {}, "defs" },
-    { "by", "d by=: every caller in another non-test file, file:L name (absent: none, or more than 6; first 3 rows only)", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "by", "d by=: its callers in other non-test files when 1-6, file:L name", true, "d", MapHeaderRead::No, {}, "defs" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },

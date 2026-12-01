@@ -3047,8 +3047,8 @@ inline Seen fillPrintedRows( const Inputs& in, std::vector<rw::DefLookup>& looks
 inline std::string legendOf( const Seen& seen )
 {
     std::string legend;
-    legend += seen.end ? "e= the definition's last line; p= to e= is its range. " : "";
-    legend += seen.by ? "by= every caller in another non-test file, file:L name (absent: none, or more than 6; first 3 rows only). " : "";
+    legend += seen.end ? "e= last line; p= to e= is the range. " : "";
+    legend += seen.by ? "by= its callers in other non-test files when 1-6, file:L name. " : "";
     return legend;
 }
 }   // namespace namedloc
