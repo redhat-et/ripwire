@@ -598,6 +598,7 @@ struct MainDispatch
 #include "verbs_grep.h"
 #include "memceiling.h"          // the memory guard's allocator line (on by default; RIPWIRE_MEM_BUDGET_MB overrides it)
 #include "verbs_forroute.h"       // RT1: a --for question naming its symbol, answered by the verb it asks for (routed, disclosed)
+#include "lookupstop.h"            // S4 STOP-PAGE: an exact callers / defs / grep answer, served as a stop page (finishCompactCapture)
 #include "memguard.h"            // #350 layer 3: the memory guard's limit (installed in main) and its verdicts after ingest
 #include "lsp.h"                 // the --lsp navigation-server section (Phase 1 PoC — docs/LSP.md); after the verb families so it can reuse the shared use-site scan
 
@@ -4556,6 +4557,9 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
         return rc;   // a refusal (or an empty answer) — nothing to rewrite, the exit code says what happened
     }
     const auto emitCaptured = [&doc, rc]() { return emitCapturedDoc( doc, rc ); };
+    // S4 STOP-PAGE (lookupstop.h): an exact callers / defs / grep answer is a stop page — BEFORE the compact dialect, which then
+    // defines the attributes left on it (a dropped gauge takes its reading with it). Off, or not exact: untouched.
+    (void)rw::lookupstop::applyStopPage( doc, cfg.lookupStopSpec );
     // the DEFAULT posture shapes what it can and leaves the rest exactly as it was emitted (cfg.legendDefaulted);
     // only an ASKED --legend=compact refuses an answer the dialect cannot shape
     // forbudget-soft: an explicit --token-budget on a task lens is a SOFT target — the settle never labels it "over"

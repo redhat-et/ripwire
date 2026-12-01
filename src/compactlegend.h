@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the reprice's contract
+#include "lookupstopswitch.h"     // S4 STOP-PAGE: kStopReading — the stop= reading, one text for every verb that prints it
 
 namespace rw
 {
@@ -1043,6 +1044,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // S3 GRADE-REACH (answergrade.h gradeDefsBlock) and S6 SIG-ON-DEFS (defslookup.h defSigLine): runDefs, present-only
     { "set", "name set=exact: every parsed definition the name binds is a row here; set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=)", true, "name", MapHeaderRead::No, {}, "defs" },
     { "sig", "d sig=: the signature up to the body, cut past 90 B with an ellipsis", true, "d", MapHeaderRead::No, {}, "defs" },
+    // S4 STOP-PAGE (lookupstop.h applyStopPage): the stop page's root stop=, present-only, on each verb that serves one
+    { "stop", rw::lookupstop::kStopReading, false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "stop", rw::lookupstop::kStopReading, false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "stop", rw::lookupstop::kStopReading, false, "grep", MapHeaderRead::No, {}, "grep" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },
