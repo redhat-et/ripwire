@@ -7,3 +7,7 @@ session. It is its own opt-in: a plain install and `--hook` register nothing new
 The text lives once, in `hooks/ripwire-workflow.md`; `test/workflowhookcheck.sh` keeps the README block and the hook's output
 byte-identical to it. Measured (docs/EVALS.md, "Session-start workflow text"): the agent's first ripwire command fit the
 question more often with the text (95 % against 58 %, 19 tasks, one model); the token effect is not resolved, and none is claimed.
+
+The text also carries two more lines: before writing a new function, helper or test, run `ripwire . --exemplar="<what it does>"`
+and reuse or imitate what it names; before changing a function's signature or behaviour, run `ripwire . --edit-check=X`.
+`test/workflowhookcheck.sh` asserts both lines in every copy. Not yet measured; no token effect is claimed.

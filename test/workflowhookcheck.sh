@@ -111,6 +111,16 @@ hook()
 # delivered — the additionalContext of HOUT, as `jq -r` prints it (one trailing newline added back), into $TMP/ctx.
 delivered(){ printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.additionalContext' >"$TMP/ctx" 2>/dev/null; }
 
+# The two lines that send the agent to --exemplar before it writes and to --edit-check before it changes a signature
+# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each.
+for copy in "$TEXT" "$TMP/readme_block"; do
+    cn="$( basename "$copy" )"
+    grep -qxF -- '- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names' "$copy" \
+        && ok "$cn names --exemplar before writing" || no "$cn lacks the --exemplar line"
+    grep -qxF -- "- before changing a function's signature or behaviour → \`ripwire . --edit-check=X\`" "$copy" \
+        && ok "$cn names --edit-check before changing a signature" || no "$cn lacks the --edit-check line"
+done
+
 echo "(B) the hook speaks on SessionStart"
 hook "$( payload "$REPO" )" "$HPATH"
 ON_OUT="$HOUT"
@@ -254,6 +264,8 @@ while IFS= read -r v; do
         --impact)        args=( --impact=helper ) ;;
         --grep)          args=( --grep="return x" ) ;;
         --dead-code)     args=( --dead-code ) ;;
+        --exemplar)      args=( --exemplar="return x plus one" ) ;;
+        --edit-check)    args=( --edit-check=helper ) ;;
         --quality-delta) args=( --quality-delta ) ;;
         *) no "the text names \`ripwire . $v\` and this gate has no arm for it: add one"; continue ;;
     esac

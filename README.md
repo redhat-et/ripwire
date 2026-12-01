@@ -33,6 +33,8 @@ Before you open or search any file, run the one command that fits the question, 
 - is X risky to change → `ripwire . --callers=X`
 - find an exact string or literal → `ripwire . --grep="the text"`
 - unused or dead code → `ripwire . --dead-code`
+- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names
+- before changing a function's signature or behaviour → `ripwire . --edit-check=X`
 If the answer already holds what you need, stop there; search on your own only for what it says is missing.
 Read only the lines you need: for `path:L-E` or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit), not the whole file.
 Subagents: start each subagent's prompt with these lines and tell it to work the same way.
