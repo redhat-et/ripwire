@@ -6702,7 +6702,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
             applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
             forSubjectInto( *early, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
             rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
-            (void)rw::readnarrow::decoratePointers( *early, rw::readnarrow::statedCeiling( *early ) );   // READ-NARROW-A: as below
+            (void)rw::readnarrow::decoratePointers( *early, rw::readnarrow::statedCeiling( *early, d.cfg.rowsSpec ) );   // READ-NARROW-A: as below
             std::fwrite( early->data(), 1, early->size(), stdout );
             return r.rc;
         }
@@ -6719,7 +6719,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
         // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
         // logged pointer ranges go in while the page stays within the budget_bytes= it states and CLASS-BUDGET's cap
-        rw::readnarrow::PageCeiling narrowCeiling = rw::readnarrow::statedCeiling( doc );
+        rw::readnarrow::PageCeiling narrowCeiling = rw::readnarrow::statedCeiling( doc, d.cfg.rowsSpec );
         narrowCeiling.bytes = served.capBytes > 0 ? std::min( narrowCeiling.bytes, served.capBytes ) : narrowCeiling.bytes;
         (void)rw::readnarrow::decoratePointers( doc, narrowCeiling );
         noteWholeAnswerOverCeiling( d.cfg, doc.size() );
