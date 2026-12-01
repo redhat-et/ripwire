@@ -197,7 +197,7 @@ n6="$( printf '%s\n' "$rows6" | grep -c 'p="tw/m[1-4].py:1"' )"; b6="$( printf '
 if [ "$n6" -eq 4 ] && [ "$b6" -eq 3 ] && [ "$( printf '%s\n' "$rows6" | sed -n 4p | grep -c ' by=' )" -eq 0 ] && [ "$( printf '%s\n' "$rows6" | sed -n 4p | grep -c ' in="[1-9]' )" -eq 1 ]; then
     ok "R6: 4 definitions, each called from another file: by= on the first 3 printed rows, the 4th (in>=1) has none"
 else no "R6: by= on $b6 of $n6 twin rows (want 3 of 4; the 4th with in>=1): $rows6"; fi
-if grep -q 'd e=: last line' "$TMP/r1.xml" && grep -q 'd by=: every caller' "$TMP/r1.xml" && grep -q "e= the definition's last line" "$TMP/r5.xml" && grep -q 'by= every caller' "$TMP/r5.xml"; then ok "R5: both legends define e= and by="; else no "R5: a legend lacks e= or by=: compact e=$( grep -c 'd e=' "$TMP/r1.xml" ) by=$( grep -c 'd by=' "$TMP/r1.xml" ) full e=$( grep -c 'e= the definition' "$TMP/r5.xml" )"; fi
+if grep -q 'd e=: last line' "$TMP/r1.xml" && grep -q 'd by=: its callers' "$TMP/r1.xml" && grep -q 'e= last line; p= to e=' "$TMP/r5.xml" && grep -q 'by= its callers' "$TMP/r5.xml"; then ok "R5: both legends define e= and by="; else no "R5: a legend lacks e= or by=: compact e=$( grep -c 'd e=' "$TMP/r1.xml" ) by=$( grep -c 'd by=' "$TMP/r1.xml" ) full e=$( grep -c 'e= last line; p= to e=' "$TMP/r5.xml" )"; fi
 if grep -q 'd e=' "$TMP/r3.xml" && ! grep -q 'by=' "$TMP/r3.xml"; then ok "R5: present-only: no by= clause on an answer without one"; else no "R5: solo's legend: e=$( grep -c 'd e=' "$TMP/r3.xml" ) by=$( grep -c 'by=' "$TMP/r3.xml" )"; fi
 if cat "$TMP/r1.xml" "$TMP/r6.xml" | grep -q ' decl=\| type=\|<edges'; then no "R7: a decl=, type= or <edges> on a --defs answer (measured net loss: not printed)"; else ok "R7: no decl=, type= or <edges> (the measured selection)"; fi
 
@@ -205,7 +205,7 @@ echo "-- (K) the kill switch RIPWIRE_DEFS_ENRICH=0: the pre-card answer (no e=, 
 for a in r1 r6; do
     q=leaf; [ "$a" = r6 ] && q=twin
     ( cd "$RF" && RIPWIRE_DEFS_ENRICH=0 "$BIN" "$RF" --no-cache --defs=$q 2>/dev/null ) >"$TMP/${a}off.xml"
-    stripped="$( perl -pe 's/ e="\d+"//g; s/ by="[^"]*"//g; s/ d e=: last line\.//; s/ d by=: every caller[^.]*\.//' "$TMP/$a.xml" )"
+    stripped="$( perl -pe 's/ e="\d+"//g; s/ by="[^"]*"//g; s/ d e=: last line\.//; s/ d by=: its callers[^.]*\.//' "$TMP/$a.xml" )"
     if [ ! -s "$TMP/${a}off.xml" ]; then no "K: OFF printed nothing ($a)"; elif grep -q ' e=\| by=' "$TMP/${a}off.xml"; then no "K: OFF still prints e= or by= ($a)"; elif [ "$stripped" = "$( cat "$TMP/${a}off.xml" )" ]; then ok "K: $a OFF = ON without e=/by= and their clauses, byte for byte"; else no "K: $a OFF differs from ON-minus-enrichment: $( diff <(printf '%s\n' "$stripped" | tr '>' '\n') <(tr '>' '\n' <"$TMP/${a}off.xml") | head -6 )"; fi
 done
 if [ "$( grep -c ' e="' "$TMP/r1.xml" )" -ge 1 ] && [ "$( grep -c ' by="' "$TMP/r6.xml" )" -ge 1 ]; then ok "K premise: ON prints e= and by= ($( grep -o ' by="' "$TMP/r6.xml" | wc -l | tr -d ' ' ) by= on r6)"; else no "K premise: ON printed no e= or no by="; fi
