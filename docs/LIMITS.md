@@ -1804,6 +1804,7 @@ Discloses: `capped`, `importers_capped`, `to_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kByRows` | `3` | — | by= on a name's first 3 printed rows only |
 | `kEvidenceCap` | `20` | OUTPUT | — |
 
 ### `src/verbs_quality.h`
