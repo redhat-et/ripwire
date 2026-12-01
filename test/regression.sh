@@ -669,6 +669,7 @@ for _g in \
     grepseamcheck \
     grepslimcheck \
     greptiercheck \
+    grepzerofallbackcheck \
     guardedwalkcheck \
     guardmsgcheck \
     gvassemblycheck \
