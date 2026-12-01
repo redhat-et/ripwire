@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-01, #516 rebase-landed onto main 4499bc210 (#448, route registrations read as `@route.def` tags captures;
+#   @SeddonShen): RE-PINNED with UPDATE_GOLDEN=1 (hash d8c026b468…f47651c67c). Watched text: kParserVer and
+#   kIngestParserVerMirror 354 -> 360 (rich file tag 361; 356 is #889's and 358 #747's reservation). kCacheVersion 57 and
+#   kQSnapCacheScheme 42 stay: RouteDef records keep their shape and no watched quality.h function moved.
 # 2026-11-30, lane borrowed-verdict merged with origin/main a83ce6783: RE-DERIVED with UPDATE_GOLDEN=1 on the MERGED
 #   sources, again for the reason the 11-28 entry gives: both sides had moved the pin since the merge base 028f02458a
 #   (this lane -> 32501a484c, main -> 65f64fca68), so neither value describes the merged tree and a picked side would be

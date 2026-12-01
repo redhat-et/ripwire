@@ -406,7 +406,14 @@ constexpr std::uint32_t kCacheVersion = 57;           // 57: lane asserted-signa
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 354;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 360;          // bump on any grammar/.scm/extraction change
+                                                      // 360 = 2026-12-01 (#516 rebase-landed, #448, @SeddonShen; above main's 354 (rich 355), #889's reserved 356
+                                                      //   (rich 357) and #747's 358 (rich 359); rich file tag 361): server route registrations are read from
+                                                      //   `@route.def` captures in the JS/TS/TSX and Python tags.scm (ingest_sidecap.h routeDefFromCapture), not
+                                                      //   from a framework-word-gated walk, so a wordless Hono/Koa/Flask server registers its routes. A v354
+                                                      //   blob lacks those RouteDef rows. No record shape changes; kCacheVersion unchanged.
+                                                      //   (The contributor's branch carried 302.)
+                                                      // --- history: 354 ---
                                                       // 354 = 2026-11-27 (lane gskip-1, PLACEHOLDER: above main's 352 (#769, rich 353), the landing renumbers if a lane lands first;
                                                       //   rich file tag 355): a C# generic member call `x.Get<T>()` keeps its receiver (ingest_binds.h
                                                       //   memberOnlyReceiver reads through the generic_name), and a C/C++ function-like #define body's
