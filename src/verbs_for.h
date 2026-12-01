@@ -6036,7 +6036,7 @@ inline rw::answerfirst::AnswerFirstAsk forAnswerFirstAsk( const rw::Config& cfg,
              .tailSameDir = rw::answerfirst::tailSameDirOn() };
 }
 
-inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes );   // QSUBJECT: below, with the page serve points
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t maxEstTokens = 0 );   // QSUBJECT: below, with the page serve points
 
 // The budgeted answer (the fit's, or `u`'s whole capture when it had no root; the caller checked it is whole) in the posture's order.
 inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRender& u, const rw::ForBudgetFitResult& fit, const rw::ForBudgetAsk& ask )
@@ -6092,7 +6092,7 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
     if( wholeFit )
     {
         applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn, .fitted = true } );
-        forSubjectInto( out, d, 0 );   // QSUBJECT (report-only): a budget the answer fits returns it with its subject, as served unbudgeted
+        forSubjectInto( out, d, 0, budgetLimit );   // QSUBJECT (report-only): a budget the answer fits returns it with its subject while it still fits
     }
     return out;
 }
@@ -6285,11 +6285,28 @@ inline GradeFit forGradeFit( const rw::Config& cfg, const rw::ForAnswerLedger& l
 // QSUBJECT (questionsubject.h, card S1): where page 1's legend comment takes the subject clause: before the document legend's
 // trailing note run (forpages.h coreNoteTailAt; compact `<!-- ripwire for schema=` or full `<!-- ripwire lens for `), else before
 // the close of the tiny shape's lead comment (`<!-- root= `). npos on the 1 KiB core legend (θ5: every definition that is not
-// paging or acting is one pointer away, in the full legend) and on a page with no legend comment.
-inline std::size_t forSubjectClauseAt( std::string_view doc ) noexcept
+// paging or acting is one pointer away, in the full legend) and on a page with no legend comment. Only the root's own top-level
+// comments are read (answerfirst::topLevelBlocks, the CDATA-safe scanner): a served body that quotes a legend's opening words is
+// text inside <bodies>, never a place for the clause (CodeRabbit on #914).
+inline std::size_t forSubjectClauseAt( std::string_view doc )
 {
-    const std::size_t docLegend = std::min( doc.find( "<!-- ripwire for schema=ripwire.for/v1" ), doc.find( "<!-- ripwire lens for " ) );
-    const std::size_t open      = docLegend != std::string_view::npos ? docLegend : doc.find( "<!-- root= " );
+    const std::optional<rw::answerfirst::RootBody> rb = rw::answerfirst::rootBody( doc );
+    if( !rb )
+    {
+        return std::string_view::npos;
+    }
+    const std::vector<rw::answerfirst::Block> blocks = rw::answerfirst::topLevelBlocks( doc, rb->openEnd + 1, rb->closeAt );
+    const auto commentOpening = [ & ]( std::initializer_list<std::string_view> leads )
+    {
+        return std::ranges::find_if( blocks, [ & ]( const rw::answerfirst::Block& b )
+        {
+            return b.comment && std::ranges::any_of( leads, [ & ]( std::string_view lead ) { return doc.substr( b.begin ).starts_with( lead ); } );
+        } );
+    };
+    const auto        docLegend = commentOpening( { "<!-- ripwire for schema=ripwire.for/v1", "<!-- ripwire lens for " } );
+    const bool        isDoc     = docLegend != blocks.end();
+    const auto        legend    = isDoc ? docLegend : commentOpening( { "<!-- root= " } );
+    const std::size_t open      = legend == blocks.end() ? std::string_view::npos : legend->begin;
     const std::size_t close     = open == std::string_view::npos ? open : doc.find( " -->", open );
     if( close == std::string_view::npos )
     {
@@ -6300,19 +6317,70 @@ inline std::size_t forSubjectClauseAt( std::string_view doc ) noexcept
     {
         return std::string_view::npos;
     }
-    return docLegend != std::string_view::npos ? open + rw::forpages::detail::coreNoteTailAt( comment ) : close;
+    return isDoc ? open + rw::forpages::detail::coreNoteTailAt( comment ) : close;
+}
+
+// QSUBJECT: the body fold's served bodies (its top-level <fold>'s <b>…</b> elements), which est_tokens= prices at the body rate as one
+// sum (forfold.h renderForBodyFold; estchargecheck #19 reads them the same way) — what forSubjectInto's reprice keeps off the markup rate.
+inline std::size_t forFoldBodyBytes( std::string_view doc )
+{
+    const std::optional<rw::answerfirst::RootBody> rb = rw::answerfirst::rootBody( doc );
+    if( !rb )
+    {
+        return 0;
+    }
+    const std::vector<rw::answerfirst::Block> blocks = rw::answerfirst::topLevelBlocks( doc, rb->openEnd + 1, rb->closeAt );
+    const auto fold = std::ranges::find_if( blocks, []( const rw::answerfirst::Block& b ) { return !b.comment && b.name == "fold"; } );
+    std::size_t bytes = 0;
+    if( fold == blocks.end() )
+    {
+        return bytes;
+    }
+    const std::string_view body = doc.substr( fold->begin, fold->end - fold->begin );
+    for( std::size_t at = body.find( "<b t=" ); at != std::string_view::npos; at = body.find( "<b t=", at ) )
+    {
+        const std::size_t close = body.find( "</b>", at );
+        if( close == std::string_view::npos )
+        {
+            break;
+        }
+        bytes += close + 4 - at;
+        at = close + 4;
+    }
+    return bytes;
+}
+
+// QSUBJECT: re-price the root after `added` subject bytes went in, through the house fixpoint (serialize.h repriceRootAfterCut): the
+// markup the old price covered is the page less its <bodies> (forpages.h rootPriceSpan, pricePage's reader), the body fold's bodies
+// (forFoldBodyBytes) and the attribute; whatever the old number held beyond that markup is carried as already-priced body tokens. So
+// only the added bytes move it, at the markup rate (foractline.h repriceAdded reads a fold's bodies as markup, clamps that remainder
+// to 0 and charges them again: MEASURED on estchargecheck #19's fixture, +92 tokens over a 672 B fold).
+inline void forRepriceSubject( std::string& doc, std::size_t added )
+{
+    const std::optional<rw::forpages::detail::RootPriceSpan> span = rw::forpages::detail::rootPriceSpan( doc );
+    const std::size_t                                        est  = rw::actline::detail::rootEstTokens( doc );
+    const std::size_t                                        held = span ? span->bodyBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
+    if( !span || est == 0 || held > doc.size() )
+    {
+        return;
+    }
+    const std::size_t pricedBefore = doc.size() - added;
+    const std::size_t markupWas    = doc.size() - held;
+    const std::size_t markupTokens = rw::tokensForEmittedBytes( markupWas + span->attrLen, rw::kBytesPerTokenDefault );
+    rw::repriceRootAfterCut( doc, rw::PricedRootInputs{ markupWas, est > markupTokens ? est - markupTokens : 0 }, pricedBefore );
 }
 
 // QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: what the question asks about, as root attributes of page 1 AS SERVED (after
 // paging, the tiny shape and the act line), and the clause that defines them in that page's own legend (forSubjectClauseAt). No row,
-// cut, block or price moves: est_tokens= does not count these bytes (a root attribute of tens of bytes on a default page 1, inside the
-// estimate's band), and a page cut to the budget_bytes= cap its root states (SIZE-PAGE) is served without them when they do not fit
-// under it with `reserveBytes` (the question-sites block) still to come (--help says so). The whole answer (--page-bytes=0) carries
-// them too, and a --token-budget answer carries them only when the budget fits the answer WHOLE (fittedAnswerFirst): a budget the
-// answer fits still returns the unbudgeted answer byte for byte (TOKEN-BUDGET-MONOTONE), and one that had to shed spends nothing on
-// them. Later pages and the JSON / columnar / candidates forms carry none. Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing
-// bound: the answer byte for byte.
-inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes )
+// cut or block moves. est_tokens= PRICES THEM: the added bytes are re-priced as the act line's are (forRepriceSubject, the rule of
+// foractline.h repriceAdded with the fold's bodies kept at their rate), so the root still prices the page as delivered
+// (estchargecheck #19's identity; a 6-file question's file subject and its clause are ~420 B). A page cut to the budget_bytes= cap its
+// root states (SIZE-PAGE) is served without them when they do not fit under it with `reserveBytes` (the question-sites block) still to
+// come (--help says so). The whole answer (--page-bytes=0) carries them too, and a --token-budget answer carries them only when the
+// budget fits the answer WHOLE (fittedAnswerFirst) and the re-priced est_tokens= stays within `maxEstTokens` (the budget's limit; 0 =
+// none), the act line's rule: one that had to shed, or has no room left for them, spends nothing on them. Later pages and the JSON /
+// columnar / candidates forms carry none. Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing bound: the answer byte for byte.
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t maxEstTokens )
 {
     const rw::Config& cfg = d.cfg;
     if( cfg.forPage != 1 || !doc.starts_with( "<ctx" ) || !rw::qsubject::questionSubjectOn( cfg.qsubjectSpec ) )
@@ -6330,6 +6398,11 @@ inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t
     {
         served.insert( at, report.clause );
     }
+    forRepriceSubject( served, served.size() - doc.size() );
+    if( maxEstTokens > 0 && rw::actline::detail::rootEstTokens( served ) > maxEstTokens )
+    {
+        return;   // over the budget's limit with them: the answer as the budget shaped it
+    }
     const std::string_view root = std::string_view( served ).substr( 0, served.find( '>' ) );
     const std::string_view cap  = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetOn() ? rw::attrOf( root, "budget_bytes" ) : std::string_view();
     std::size_t            capBytes = 0;
@@ -6345,7 +6418,10 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
     const rw::Config& cfg = d.cfg;
     const bool        act    = rw::actline::actLineOn();
     const bool        graded = rw::answergrade::answerGradeOn( cfg.answerGradeSpec );   // ANSWER-GRADE needs the finished answer too
-    if( cfg.legendAnswerFirst || !( act || graded || rw::qsites::thetaElevenOn() ) || cfg.json || cfg.columnar || cfg.candidates )
+    // QSUBJECT: the subject is a page-1 insert too, so it alone takes this path (CodeRabbit on #914: with the act line and θ11 both off
+    // the legend-first answer went straight through, without it); off, the guard is the act line's, the grade's and θ11's as before
+    const bool        inserts = act || graded || rw::qsites::thetaElevenOn() || rw::qsubject::questionSubjectOn( cfg.qsubjectSpec );
+    if( cfg.legendAnswerFirst || !inserts || cfg.json || cfg.columnar || cfg.candidates )
     {
         return std::nullopt;
     }

@@ -11,14 +11,19 @@
 #        the first after the cue; at least one routed case is counted)
 #   (N)  NEGATIVE (premise): a question that names nothing prints no subject= — counted
 #   (O)  OFF: --qsubject=off and RIPWIRE_QSUBJECT=0 print no subject attribute and no subject clause; the ON answer less its
-#        attributes and clause is the OFF answer byte for byte; ON != OFF on at least one fixture (the OFF-arm premise) — the
-#        effective switch is printed per arm
+#        attributes and clause is the OFF answer byte for byte but its est_tokens= value, which (E) holds; ON != OFF on at least one
+#        fixture (the OFF-arm premise) — the effective switch is printed per arm
+#   (E)  PRICED: on a <ctx> root that prints subject=, est_tokens= grew by the subject's bytes at the markup rate (2.50 B/token, +-1)
+#        over the OFF answer's — the subject is priced, not riding outside the root's price (estchargecheck #19 holds the exact
+#        identity on a 6-file question) — counted, FAILS on zero
 #   (F)  FLAG OVER ENV: RIPWIRE_QSUBJECT=0 --qsubject=on prints the subject; --qsubject=off under RIPWIRE_QSUBJECT=1 does not
 #   (L)  LEGEND (G4): every page that prints subject= defines it — the clause is in the page's legend, or the page carries the core
 #        legend's pointer and --legend=last (the full legend) carries the clause
-#   (P)  PAGES + FORMS: --page-bytes page 2 and --json carry no subject attribute
-#   (M)  BUDGETED: a --token-budget answer (600 and 100000) less its subject attributes and clause is the RIPWIRE_QSUBJECT=0
-#        budgeted answer byte for byte (the env OFF: a spelled --qsubject=off rides the shed next=, which est_tokens= prices); a budget that fits the whole answer (100000) carries the subject the one-page unbudgeted answer carries — both
+#   (P)  PAGES + FORMS: --page-bytes page 2 and --json carry no subject attribute. Each is read only when it was SERVED: the --json
+#        call exits 0 with parseable JSON (else FAIL); page 2 exits 0 with a page="2" root (counted), or is refused with nothing
+#        printed (a one-page answer, counted apart); served page-2 and JSON answers each FAIL on zero
+#   (M)  BUDGETED: a --token-budget answer (600 and 100000), both calls served (exit 0, a document), less its subject attributes and
+#        clause is the RIPWIRE_QSUBJECT=0 budgeted answer byte for byte, est_tokens= aside (the env OFF: a spelled --qsubject=off rides the shed next=, which est_tokens= prices); a budget that fits the whole answer (100000) carries the subject the one-page unbudgeted answer carries — both
 #        counted, FAIL on zero. Byte-for-byte equality with the unbudgeted answer (TOKEN-BUDGET-MONOTONE) is pinned where it holds
 #        before this change: forselfhookcheck Y3, attribmultidefcheck [S2], xfaliashopcheck, deckclaimcheck
 #   (C)  CARRY (I6): a spelled --qsubject=off rides every re-ask of the answer — each --page-bytes page's next=, the budget's shed
@@ -81,14 +86,14 @@ while IFS=$'\t' read -r q _; do
     RIPWIRE_QSUBJECT=0 rw "$q" --qsubject=on >"$WORK/flagon.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
     RIPWIRE_QSUBJECT=1 rw "$q" --qsubject=off >"$WORK/flagoff.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
     rw "$q" --legend=last >"$WORK/last.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
-    rw "$q" --page-bytes=1500:2 >"$WORK/page2.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
-    rw "$q" --token-budget=600 >"$WORK/budget.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
-    rw "$q" --token-budget=100000 >"$WORK/bigbudget.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --page-bytes=1500:2 >"$WORK/page2.$n.xml"; echo $? >"$WORK/page2.$n.rc"   # status: kept — (P) tells a served page 2 from a refused one
+    rw "$q" --token-budget=600 >"$WORK/budget.$n.xml"; echo $? >"$WORK/budget.$n.rc"   # status: kept — (M) reads only a served answer
+    rw "$q" --token-budget=100000 >"$WORK/bigbudget.$n.xml"; echo $? >"$WORK/bigbudget.$n.rc"   # status: kept — (M) reads only a served answer
     rw "$q" --token-budget=600 --qsubject=off >"$WORK/budgetoff.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
-    RIPWIRE_QSUBJECT=0 rw "$q" --token-budget=600 >"$WORK/budgetenv.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
-    RIPWIRE_QSUBJECT=0 rw "$q" --token-budget=100000 >"$WORK/bigbudgetenv.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    RIPWIRE_QSUBJECT=0 rw "$q" --token-budget=600 >"$WORK/budgetenv.$n.xml"; echo $? >"$WORK/budgetenv.$n.rc"   # status: kept — (M) reads only a served answer
+    RIPWIRE_QSUBJECT=0 rw "$q" --token-budget=100000 >"$WORK/bigbudgetenv.$n.xml"; echo $? >"$WORK/bigbudgetenv.$n.rc"   # status: kept — (M) reads only a served answer
     rw "$q" --page-bytes=1500 --qsubject=off >"$WORK/pageoff.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
-    rw "$q" --json >"$WORK/json.$n.xml"   # status: output only — the python judge below reads every file and fails on what it holds
+    rw "$q" --json >"$WORK/json.$n.xml"; echo $? >"$WORK/json.$n.rc"   # status: kept — (P) reads only a served, parseable --json answer
     if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml"; fi   # status: output only — the python judge below reads every file and fails on what it holds
 done <"$WORK/cases.tsv"
 NEGQ='why is it slow when it starts up'
@@ -97,7 +102,7 @@ RIPWIRE_QSUBJECT=0 rw "$NEGQ" >"$WORK/neg_off.xml"   # status: output only — t
 rc_bad=0; rw 'Where is `Store` defined?' --qsubject=maybe >/dev/null || rc_bad=$?
 rc_nofor=0; ( cd "$FX" && "$BIN" "$FX" --no-cache --qsubject=on >/dev/null 2>&1 ) || rc_nofor=$?
 python3 - "$WORK" "${BASE_BIN:-}" "$rc_bad" "$rc_nofor" <<'PY'
-import sys, re, os, html
+import sys, re, os, html, json
 work, base, rc_bad, rc_nofor = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 WHAT = "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: "
 PARTS = ["; " + WHAT + "nothing was routed, ranked or cut by it", ". route " + WHAT + "the route did not read it",
@@ -114,6 +119,11 @@ def root(doc):
 def attr(tag, name):
     m = re.search(r' ' + name + r'="([^"]*)"', tag); return m.group(1) if m else None
 NEXT = re.compile(r' next="([^"]*)"')
+EST = re.compile(r' est_tokens="(\d+)"')
+def rc(p): return int(open(os.path.join(work, p)).read().strip() or "1")
+def unpriced(doc): return EST.sub(' est_tokens=""', doc)
+def est(doc):
+    m = EST.search(doc[:doc.find(">") + 1]); return int(m.group(1)) if m else None
 def strip(doc):
     # every subject carrier: the routed answer's <route/> and the first <ctx> root (a routed answer's carried page has its own)
     for opener in ("<route ", "<ctx"):
@@ -121,10 +131,10 @@ def strip(doc):
         if i >= 0:
             j = doc.find(">", i) + 1; doc = doc[:i] + ATTR.sub("", doc[i:j]) + doc[j:]
     for part in PARTS: doc = doc.replace(part, "")
-    return doc
+    return unpriced(doc)   # est_tokens= prices the subject's bytes (E), so the ON answer less them is the OFF answer up to its price
 fails = []
 cases = [l.rstrip("\n").split("\t") for l in open(os.path.join(work, "cases.tsv"))]
-seen = dict(S=0, O=0, Odiff=0, F=0, L=0, P=0, M=0, Mfit=0, C=0, B=0, D=0, routed=0)
+seen = dict(S=0, O=0, Odiff=0, F=0, L=0, E=0, Pjson=0, Ppage2=0, Pone=0, M=0, Mfit=0, C=0, B=0, D=0, routed=0)
 for n, (q, want, wtype, wmulti, row) in enumerate(cases, 1):
     on = rd(f"on.{n}.xml"); r = root(on)
     got = (attr(r, "subject") or "", attr(r, "subject_type") or "", attr(r, "subject_multi") or "")
@@ -136,7 +146,12 @@ for n, (q, want, wtype, wmulti, row) in enumerate(cases, 1):
     for arm in ("offflag", "offenv", "flagoff"):
         off = rd(f"{arm}.{n}.xml").replace(" --qsubject=off", ""); seen["O"] += 1
         if ATTR.search(root(off)) or WHAT in off: fails.append(f"O {row} {arm}: a subject attribute or clause under OFF")
-        if strip(on) != off: fails.append(f"O {row} {arm}: ON less its subject is not the OFF answer")
+        if strip(on) != unpriced(off): fails.append(f"O {row} {arm}: ON less its subject is not the OFF answer")
+    off = rd(f"offenv.{n}.xml")
+    if r.startswith("<ctx") and attr(r, "subject") is not None and est(on) is not None:
+        seen["E"] += 1
+        grew, want_e = est(on) - (est(off) or 0), round((len(on.encode()) - len(off.encode())) / 2.50)
+        if abs(grew - want_e) > 1: fails.append(f"E {row}: est_tokens= grew {grew} for {len(on.encode()) - len(off.encode())} subject bytes (want ~{want_e}, markup at 2.50)")
     if on != rd(f"offenv.{n}.xml"): seen["Odiff"] += 1
     fo = rd(f"flagon.{n}.xml").replace(" --qsubject=on", ""); seen["F"] += 1
     if fo != on: fails.append(f"F {row}: RIPWIRE_QSUBJECT=0 --qsubject=on is not the default ON answer")
@@ -149,16 +164,32 @@ for n, (q, want, wtype, wmulti, row) in enumerate(cases, 1):
             if POINTER not in on: fails.append(f"L {row}: subject= printed, no clause and no full-legend pointer")
             elif WHAT not in rd(f"last.{n}.xml"): fails.append(f"L {row}: --legend=last does not define subject=")
     for arm in ("budget", "bigbudget"):
+        b, be = rd(f"{arm}.{n}.xml"), rd(f"{arm}env.{n}.xml")
+        if rc(f"{arm}.{n}.rc") or rc(f"{arm}env.{n}.rc") or not b.startswith("<") or not be.startswith("<"):
+            fails.append(f"M {row} {arm}: no served answer (rc {rc(f'{arm}.{n}.rc')}/{rc(f'{arm}env.{n}.rc')}, {len(b)}/{len(be)} B)"); continue
         seen["M"] += 1
-        if strip(rd(f"{arm}.{n}.xml")) != rd(f"{arm}env.{n}.xml"): fails.append(f"M {row} {arm}: less its subject it is not the OFF budgeted answer")
+        if strip(b) != unpriced(be): fails.append(f"M {row} {arm}: less its subject it is not the OFF budgeted answer")
     if r.startswith("<ctx") and attr(r, "pages") is None and attr(r, "subject") is not None:
         seen["Mfit"] += 1
         big = root(rd(f"bigbudget.{n}.xml"))
         if any(attr(big, a) != attr(r, a) for a in ("subject", "subject_type", "subject_multi")): fails.append(f"M {row}: --token-budget=100000 fits the whole answer and does not carry the unbudgeted subject")
-    for arm in ("page2", "json"):
-        d = rd(f"{arm}.{n}.xml")
-        seen["P"] += 1
-        if ATTR.search(d) and arm != "json" or '"subject"' in d and arm == "json": fails.append(f"P {row} {arm}: carries a subject")
+    j = rd(f"json.{n}.xml")
+    parsed = rc(f"json.{n}.rc") == 0
+    if parsed:
+        try: json.loads(j)
+        except ValueError: parsed = False
+    if not parsed: fails.append(f"P {row} json: no served, parseable --json answer (rc {rc(f'json.{n}.rc')}, {len(j)} B)")
+    else:
+        seen["Pjson"] += 1
+        if '"subject' in j: fails.append(f"P {row} json: carries a subject")
+    p2 = rd(f"page2.{n}.xml")
+    if rc(f"page2.{n}.rc") == 0:
+        if not p2.startswith("<") or attr(root(p2), "page") != "2": fails.append(f"P {row} page2: rc 0 but no page 2 served ({p2[:80]!r})")
+        else:
+            seen["Ppage2"] += 1
+            if ATTR.search(p2): fails.append(f"P {row} page2: carries a subject")
+    elif p2: fails.append(f"P {row} page2: refused (rc {rc(f'page2.{n}.rc')}) yet printed {len(p2)} B")
+    else: seen["Pone"] += 1   # a one-page answer: page 2 does not exist and is refused, nothing printed
     carried = [v for v in NEXT.findall(rd(f"pageoff.{n}.xml")) if "--page-bytes=" in v]
     carried += [v for v in NEXT.findall(rd(f"budgetoff.{n}.xml")) if v.startswith("--for=") and q in html.unescape(v) and " --limit=" not in v and " --offset=" not in v]
     carried += [v for v in NEXT.findall(rd(f"offflag.{n}.xml")) if "--no-verb-route" in v]
@@ -178,7 +209,7 @@ print(f"  (R) --qsubject=maybe rc={rc_bad}; --qsubject=on without --for rc={rc_n
 if rc_bad == 0 or rc_nofor == 0: fails.append("R: a bad --qsubject spec was accepted")
 print(f"  (B) {'SKIP (BASE_BIN unset)' if not base else str(seen['B']) + ' OFF answers vs BASE_BIN'}")
 print("  counts: " + " ".join(f"{k}={v}" for k, v in seen.items()))
-for k in ("S", "O", "Odiff", "F", "L", "P", "M", "Mfit", "C", "D", "routed"):
+for k in ("S", "O", "Odiff", "F", "L", "E", "Pjson", "Ppage2", "M", "Mfit", "C", "D", "routed"):
     if seen[k] == 0: fails.append(f"premise: arm {k} saw 0 cases")
 for f in fails: print("FAIL " + f)
 print("questionsubjectcheck: " + ("FAIL" if fails else "PASS") + f" ({len(cases)} questions, {len(fails)} failures)")
