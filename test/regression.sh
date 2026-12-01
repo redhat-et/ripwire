@@ -486,6 +486,7 @@ for _g in \
     detailcheck \
     diagnoticecheck \
     didyoumeancheck \
+    dirdefaultcheck \
     dispatchordercheck \
     dispatchownercachecheck \
     dmmcheck \
@@ -647,6 +648,7 @@ for _g in \
     githardencheck \
     gitignorecheck \
     gitquotepathcheck \
+    gitreaddeadlinecheck \
     gitstampcheck \
     goinstcheck \
     gointerfacecheck \
@@ -813,6 +815,7 @@ for _g in \
     mcpframehonestycheck \
     mcpgrepdegradedcheck \
     mcphandlecheck \
+    mcphandletablecheck \
     mcpincrementalcheck \
     mcplisttrimcheck \
     mcpmanifestcheck \
@@ -878,6 +881,7 @@ for _g in \
     noaliascheck \
     nocacheevictcheck \
     nodekindcheck \
+    nographverbscheck \
     nongitqmetricscheck \
     nonlocalstatecheck \
     norepogitcheck \
@@ -1241,6 +1245,7 @@ for _g in \
     verifycheck \
     versioncheck \
     versionlabelcheck \
+    vrdeclscanlinearcheck \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \
@@ -1250,6 +1255,7 @@ for _g in \
     whereisnographcheck \
     withgraphcheck \
     withprofilecheck \
+    workflowhookcheck \
     worktreeleakcheck \
     wrapperprefixcheck \
     wrapverbscheck \

@@ -823,6 +823,7 @@ Discloses: `coboost_commits_capped`, `coboost_partners_capped`
 | `kCoBoostMaxPartnerFiles` | `8` | INDEXING | strongest partners only, by (deg desc, path asc) |
 | `kCoBoostMaxSymbolsPerFile` | `3` | INDEXING | per partner file: its top-3 symbols by (lens score desc, id asc) |
 | `kCoTailSameDirMaxFiles` | `20` | — | — |
+| `kGitReadMaxSeconds` | `20` | — | — |
 | `kGitWalkMaxSeconds` | `20` | — | — |
 
 ### `src/gitoracle.h`

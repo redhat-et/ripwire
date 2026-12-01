@@ -2,7 +2,7 @@
 # One row per finding: file TAB check TAB anchor (the trimmed source line; no line numbers, so unrelated edits do not
 # churn it). Sorted. Every row is either a fix still to come or a triaged false positive / accepted finding; a fixed
 # finding's row is deleted, never kept as a record.
-# The nightly advisory run (ci.yml `style` job, schedule/workflow_dispatch) diffs its report against this file with
+# The nightly advisory run (ci.yml `tidy-advisory` job, schedule/workflow_dispatch) diffs its report against this file with
 # scripts/tidyadvisory_diff.py and opens or updates ONE tracking issue (label clang-tidy-advisory) listing the NEW rows.
 # REGENERATE: take the `tidy-advisory` artifact of a nightly or workflow_dispatch run, review its
 # tidy-advisory-baseline-candidate.txt against this file, and commit the rows you accept (or the whole candidate).

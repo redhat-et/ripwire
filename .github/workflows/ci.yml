@@ -52,7 +52,8 @@ name: CI
 # FAILED or was CANCELLED, and passes on success or SKIPPED — a skip is the light plan's design, so one required
 # name works for light and full runs alike. Why: on 2026-11-18 #687 was merged by hand over red checks (zoomcheck,
 # anchorcheck, routecheck, loopconservationcheck, windows-package, xplat-diff) because main had no required status
-# checks. The advisory/report jobs (tidy-advisory-report, report-failure, report-green) are deliberately NOT needed.
+# checks. The advisory/report jobs (tidy-advisory, tidy-advisory-report, report-failure, report-green) are deliberately NOT
+# needed: ci-gate never waits on the hours-long advisory clang-tidy, and its result can never redden ci-gate.
 
 on:
   push:
@@ -144,7 +145,7 @@ jobs:
           release_matrix="$( jq -c '{ include: [ .[] as $leg | range(1;5) as $shard | ($leg + {shard:$shard, shards:4}) ] }' <<<"$legs" )"
           echo "release_matrix=$release_matrix" >> "$GITHUB_OUTPUT"
 
-  # ─── style: one gating clang-format check, one advisory clang-format report, one advisory clang-tidy ───
+  # ─── style: the gating clang-format and clang-tidy checks, plus the advisory clang-format report ─────────
   #
   # CLANG_VERSION is a PIN, not a floor. clang-format's output changes across major releases, so an
   # unpinned checker reports "unformatted" on a tree that was formatted correctly by a different release.
@@ -172,22 +173,22 @@ jobs:
   # refused with evidence; the record is in the commit that wrote these numbers. Read it as a to-triage list,
   # not a queue of defects.
   #
-  # WHERE THE ADVISORY clang-tidy RUNS: on `schedule` (the nightly full matrix against main) and
-  # `workflow_dispatch` only, NOT on push or pull_request. Measured on PR #537's CI: this job took 1 h 57 min,
-  # of which the two GATING clang-tidy/clang-format steps are about 3 min (tidycheck.sh: 17:32:49 to 17:35:38)
-  # and the advisory step is the other ~1 h 55 min (17:35:38 to ~19:30) — one single-threaded clang-tidy
-  # process over five TUs, main.cpp's including the whole header-only program (graph.h alone is 14,470 lines)
-  # under the broad catalogue with clang-analyzer-*'s path-sensitive analysis and a HeaderFilterRegex over
-  # every src/*.h. It is continue-on-error, so it could never fail the check, only delay it, and every PR's
-  # last required check waited on it. Both GATING steps still run on every event, and the job keeps its name
-  # (branch protection may require it). The advisory report now appears in the nightly run's `style` job log
-  # (ci.yml's 05:41 UTC schedule runs the whole job: it has no `if:` and no `needs:`), and a manual dispatch
-  # prints it on demand. The nightly report-failure / report-green jobs are unaffected: the advisory step
-  # still never fails, so it neither opens nor closes their tracking issue. The advisory output is acted on
-  # instead: scripts/tidyadvisory_diff.py diffs it against .clang-tidy-baseline.txt and the tidy-advisory-report
-  # job below keeps ONE issue (label clang-tidy-advisory) listing the NEW rows.
+  # WHERE THE ADVISORY clang-tidy RUNS: in its OWN job, `tidy-advisory` below, on `schedule` (the nightly full matrix
+  # against main) and `workflow_dispatch` only, NOT on push or pull_request. Measured on PR #537's CI: inside this job it
+  # took 1 h 57 min, of which the two GATING clang-tidy/clang-format steps are about 3 min (tidycheck.sh: 17:32:49 to
+  # 17:35:38) and the advisory step the other ~1 h 55 min (17:35:38 to ~19:30) — one single-threaded clang-tidy process
+  # over five TUs, main.cpp's including the whole header-only program (graph.h alone is 14,470 lines) under the broad
+  # catalogue with clang-analyzer-*'s path-sensitive analysis and a HeaderFilterRegex over every src/*.h. That first moved
+  # it off push/pull_request. It then still ran inside `style` on dispatch, where it grew to 2-5 h: on 2026-12-01 every
+  # gating job of the dispatched runs on #908 and #866 was done in ~2.5 h while `style` stayed in_progress, and a merge
+  # that needs every check finished waited hours on a step that can never fail. So it moved out (CI-TIDY-SPLIT): `style`
+  # now holds only what gates (and the advisory clang-format report, seconds) and finishes in minutes on every event;
+  # `tidy-advisory` carries the advisory run, its diff and its artifact. Neither ci-gate nor report-failure/report-green
+  # needs it, so it neither delays nor fails the required check, and it never opens or closes their tracking issue. The
+  # advisory output is acted on instead: scripts/tidyadvisory_diff.py diffs it against .clang-tidy-baseline.txt and the
+  # tidy-advisory-report job keeps ONE issue (label clang-tidy-advisory) listing the NEW rows.
   style:
-    name: style (clang-format gate + advisory clang-tidy)
+    name: style (clang-format gate + clang-tidy gate)
     runs-on: ubuntu-24.04
     env:
       CLANG_VERSION: "22"
@@ -255,12 +256,51 @@ jobs:
       - name: tidyadvisory_diff.py — selftest (the advisory diff's parser)
         run: python3 scripts/tidyadvisory_diff.py --selftest
 
-      # Nightly (`schedule`) and manual (`workflow_dispatch`) runs only: ~1 h 55 min, advisory, never gates —
-      # see the job comment. The report goes to the job log AND to tidy-advisory.txt (with clang-tidy's exit status in
-      # tidy-advisory.rc, so a crashed run is not read as a clean one) for the diff step below.
-      - name: clang-tidy — ADVISORY, never gates (nightly and workflow_dispatch only)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  # ─── tidy-advisory: the broad clang-tidy catalogue, advisory, never gates (nightly and workflow_dispatch only) ──
+  #
+  # Split out of `style` (CI-TIDY-SPLIT, 2026-12-01) so the hours-long single-threaded run no longer holds the gating
+  # style check in_progress — see the style job's comment for the timings. Same triggers as the three steps it carries
+  # had there (schedule + workflow_dispatch; push and pull_request show it SKIPPED), same continue-on-error, same
+  # `tidy-advisory` artifact. ci-gate and report-failure/report-green do NOT need it, so it can neither delay nor fail
+  # the required check; tidy-advisory-report below needs it for the artifact. It repeats style's toolchain install and
+  # compile database (a few minutes, on these two events only) instead of sharing a job with the gate.
+  tidy-advisory:
+    name: tidy-advisory (clang-tidy, never gates)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    env:
+      CLANG_VERSION: "22"   # the SAME pin as style's: the baseline in .clang-tidy-baseline.txt was taken with this major
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # no step in this job pushes or fetches with the token; no step reads git history
+
+      - name: Install clang-tidy (PINNED major — the same install as the style job's; see the comment there)
+        run: |
+          ls /etc/apt/sources.list.d/ || true
+          sudo find /etc/apt/sources.list.d -type f \( -name '*.list' -o -name '*.sources' \) \
+               ! -name 'ubuntu*' -print -delete || true
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh "$CLANG_VERSION" all
+          clang-tidy-"$CLANG_VERSION" --version
+
+      # The same compile database as style's (version.h stamped, no compile) — see the comment on that step.
+      - name: Configure a compile database for clang-tidy
+        run: |
+          cmake -S . -B build-tidy -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build-tidy --target ripwire_version_stamp
+
+      # Hours, advisory, never gates — see the style job's comment. The report goes to the job log AND to tidy-advisory.txt
+      # (with clang-tidy's exit status in tidy-advisory.rc, so a crashed run is not read as a clean one) for the diff step.
+      # timeout-minutes is a STEP limit under the 360-minute job limit: on 2026-12-01 this run passed 6 h on 2 of 2
+      # dispatches and the whole job was CANCELLED. A step timeout instead fails only this continue-on-error step; the
+      # diff step then sees no tidy-advisory.rc and records status=tool-failed (the tracking issue is left untouched),
+      # and the artifact still uploads the partial report.
+      - name: clang-tidy — ADVISORY, never gates
         continue-on-error: true
+        timeout-minutes: 330
         run: |
           rc=0
           clang-tidy-"$CLANG_VERSION" -p build-tidy --quiet \
@@ -274,8 +314,8 @@ jobs:
       # (key = file + check + the trimmed source line, no line numbers), prints the NEW and GONE rows, and writes the
       # tracking-issue body, the status line and a baseline candidate. It exits 0 whatever it finds. Runs even when the
       # advisory step above failed, so status=tool-failed / noinput is on the record instead of a silent skip.
-      - name: clang-tidy — ADVISORY diff against .clang-tidy-baseline.txt (nightly and workflow_dispatch only)
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+      - name: clang-tidy — ADVISORY diff against .clang-tidy-baseline.txt
+        if: ${{ !cancelled() }}
         continue-on-error: true
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -290,8 +330,8 @@ jobs:
       # The report, the diff, the baseline candidate and the issue body: the tracking-issue job below reads status and
       # body from here (it needs no checkout and no toolchain), and a maintainer regenerates .clang-tidy-baseline.txt
       # from tidy-advisory-baseline-candidate.txt. A workflow_dispatch run on a branch yields the same artifact.
-      - name: clang-tidy — upload the advisory report and diff (nightly and workflow_dispatch only)
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+      - name: clang-tidy — upload the advisory report and diff
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: tidy-advisory
@@ -307,7 +347,7 @@ jobs:
 
   # ─── tidy-advisory-report: ONE tracking issue for the advisory clang-tidy's NEW findings (nightly only) ─────
   #
-  # Turns the advisory report into action: when the nightly `style` job's diff finds rows that are not in
+  # Turns the advisory report into action: when the nightly `tidy-advisory` job's diff finds rows that are not in
   # .clang-tidy-baseline.txt, this job opens (or updates the body of) ONE issue labelled clang-tidy-advisory listing
   # them by check with file:line and how to regenerate the baseline; a run with no NEW rows comments on and closes it.
   # It acts ONLY on status=ok: a crashed clang-tidy, a missing report, a missing baseline or an empty report against a
@@ -318,7 +358,7 @@ jobs:
   # Its issues: write is the same single widening report-failure holds (test/g1configcheck.sh [reportperms]).
   tidy-advisory-report:
     name: tidy-advisory-report (open or update the advisory clang-tidy tracking issue)
-    needs: [style]
+    needs: [tidy-advisory]
     if: ${{ !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
     continue-on-error: true
     runs-on: ubuntu-24.04
@@ -341,13 +381,13 @@ jobs:
           title="Advisory clang-tidy: new findings not in .clang-tidy-baseline.txt"
           st=tidy/tidy-advisory.status
           if [ ! -f "$st" ]; then
-            echo "::warning::no tidy-advisory.status in the artifact (the style job did not reach the diff step); the tracking issue is left untouched"
+            echo "::warning::no tidy-advisory.status in the artifact (the tidy-advisory job did not reach the diff step); the tracking issue is left untouched"
             exit 0
           fi
           status="$( sed -n 's/^status=//p' "$st" )"
           new="$( sed -n 's/^new=//p' "$st" )"
           if [ "$status" != ok ]; then
-            echo "::warning::advisory clang-tidy diff status=$status (not ok); the tracking issue is left untouched. See the style job's diff step"
+            echo "::warning::advisory clang-tidy diff status=$status (not ok); the tracking issue is left untouched. See the tidy-advisory job's diff step"
             exit 0
           fi
           case "$new" in ''|*[!0-9]*) echo "::warning::unreadable new= in $st; the tracking issue is left untouched"; exit 0 ;; esac

@@ -1458,7 +1458,7 @@ inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, Lan
     const FileHealth first = measureFileHealth( ts_tree_root_node( tree.get() ), bytes );
     work.spans.clear();
     const bool isRust = rustusebounds::isUseBoundsReparseLang( lang );   // the Rust layer (src/rustusebounds.h): use<..> bounds
-    if( first.errBytes == 0 || ( !isRust && !macroreparse::isMacroReparseLang( lang ) ) )
+    if( first.errBytes == 0 || ( !isRust && !langFacts( lang ).macroReparse ) )
     {
         return first;
     }
@@ -2513,7 +2513,7 @@ inline void fillDefinitionExtent( RawDef& d, const DefCodeNodes& code, const Def
 // The narrower fields saturate on purpose — ppalt (model.h Symbol::ppAlt): a def past 65535 is beyond every triage threshold, and the
 // attribute's claim ("the body carries alternatives") is already made at 1; the nesting profile (model.h Symbol::humps/deepLoc):
 // deepLoc is a floor already, so a clamp there stays honest in the direction the attribute already claims; essential complexity
-// (model.h Symbol::ev) is already saturated inside ev_finalize, 0 outside evCountedLang, matching the emitters' omission rule;
+// (model.h Symbol::ev) is already saturated inside ev_finalize, 0 outside LangFacts::evCounted, matching the emitters' omission rule;
 // QD-TANGLE's steering locals and dispatch share (model.h Symbol::steer, ::dispatchShare); its block facts (model.h TangleBlockFacts).
 inline void fillDefinitionComplexity( RawDef& d, const TagsFile& file, const DefIdentity& id, const DefCodeNodes& code )
 {
@@ -2522,7 +2522,7 @@ inline void fillDefinitionComplexity( RawDef& d, const TagsFile& file, const Def
                                                        : Complexity{ 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, {}, 0u, 0u, 0u, kTangleNoCap, 0u };
     d.cx           = c.cx;
     d.ccx          = c.ccx;
-    d.locals       = c.locals;   // Phase 1: floor count, C/C++ only (model.h localsCountedLang) — 0 elsewhere, never emitted there
+    d.locals       = c.locals;   // Phase 1: floor count, C/C++ only (LangFacts::localsCounted) — 0 elsewhere, never emitted there
     d.ppAlt        = saturatedTo<std::uint16_t>( c.ppAlt );
     d.maxNest      = saturatedTo<std::uint8_t>( c.maxNest );
     d.steer        = saturatedTo<std::uint8_t>( c.steer );

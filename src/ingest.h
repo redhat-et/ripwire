@@ -978,7 +978,7 @@ inline bool astQueryNestsTooDeep( std::string_view query )
 // On-demand re-parse of ONE already-gated function's own byte span [sigStartByte, endByte) — reusing
 // Phase 1's cc_isCountableLocalDecl/cc_declHasStructuredBinding predicates so the SET of declarations this
 // walk visits is provably the same set Phase 1's `locals=` count already covers (no second, silently
-// divergent rule). C/C++ only (model.h::localsCountedLang; the caller must gate on it — this function
+// divergent rule). C/C++ only (LangFacts::localsCounted; the caller must gate on it — this function
 // degrades to an empty result for any other lang rather than assert, since a caller mistake here is a
 // missing finding, not a memory-safety issue). NEVER cached, NEVER promoted into IngestResult/Symbol/the
 // call graph — call sites are expected to be RARE (only functions clearing naminglens.h's size+locals

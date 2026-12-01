@@ -611,7 +611,8 @@ inline std::vector<std::string> editCheckTypeTokens( std::string_view param )
 }
 
 // The raw parameters between the '(' at `open` and its matching ')' (at `closeAt`), each with whether it carries a
-// default. Split at depth-0 commas; '<'/'>' nest only in a TYPE, never after its '=' (a default value may compare).
+// default. Split at depth-0 commas; '<'/'>' nest only in a TYPE, never after its '=' (a default value may compare), except a
+// default's template argument list that editCheckDefaultTemplateClose reads whole.
 struct EditCheckRawParams
 {
     std::vector<std::string_view> text;
@@ -619,6 +620,48 @@ struct EditCheckRawParams
     std::size_t                   closeAt;
     bool                          closed;
 };
+
+// In a default value, the '>' that closes a template argument list opening at the '<' at `lt` (`Pair<int,int>{}`), npos when
+// that '<' reads as a comparison: it must follow a name, and every byte up to its balanced '>' must be one a type list holds
+// (names, digits, blanks, `::`, ',', '*', '&', balanced '(' ')' and nested '<' '>'), and the byte after that '>' must continue a
+// template-id (`{`, `(`, `::`, ',', ')', '>' or the end), not start a declarator name. `x < y, int z = 1` meets the '=' first,
+// `bool b = x < y )` the unbalanced ')', and `bool b = 3 < 4, IP<( 5 > 2 ), 1> q` closes before the name `q`: each stays a
+// comparison, so its comma still splits (CodeRabbit #856). Angles holding any other byte (`IP<-1, 2>{}`) are no template here
+// either: their comma splits as before, and the list that then disagrees with ingest's count is arity_unknown=, disclosed.
+inline std::size_t editCheckDefaultTemplateClose( std::string_view text, std::size_t lt ) noexcept
+{
+    std::size_t before = lt;
+    while( before > 0 && ( text[ before - 1 ] == ' ' || text[ before - 1 ] == '\t' ) )
+    {
+        --before;
+    }
+    if( before == 0 || !namesplit::isIdentChar( text[ before - 1 ] ) )
+    {
+        return std::string_view::npos;
+    }
+    int angle = 0, paren = 0;
+    for( std::size_t i = lt; i < text.size(); ++i )
+    {
+        const char c = text[i];
+        if( !namesplit::isIdentChar( c ) && std::string_view( " \t\r\n:,*&<>()" ).find( c ) == std::string_view::npos )
+        {
+            return std::string_view::npos;
+        }
+        paren += ( c == '(' ) ? 1 : ( c == ')' ) ? -1 : 0;
+        angle += ( c == '<' ) ? 1 : ( c == '>' ) ? -1 : 0;
+        if( paren < 0 )
+        {
+            return std::string_view::npos;
+        }
+        if( angle == 0 )
+        {
+            const std::size_t next = text.find_first_not_of( " \t\r\n", i + 1 );
+            const bool continues   = next == std::string_view::npos || std::string_view( "{(:,)>" ).find( text[ next ] ) != std::string_view::npos;
+            return paren == 0 && continues ? i : std::string_view::npos;
+        }
+    }
+    return std::string_view::npos;
+}
 
 inline EditCheckRawParams editCheckSplitParams( std::string_view text, std::size_t open )
 {
@@ -629,6 +672,12 @@ inline EditCheckRawParams editCheckSplitParams( std::string_view text, std::size
     for( std::size_t i = open + 1; i < text.size() && !raw.closed; ++i )
     {
         const char c        = text[i];
+        const std::size_t templateClose = ( inDefault && depth == 0 && c == '<' ) ? editCheckDefaultTemplateClose( text, i ) : std::string_view::npos;
+        if( templateClose != std::string_view::npos )
+        {
+            i = templateClose;   // a default's template argument list: its commas split nothing
+            continue;
+        }
         const bool atTop    = depth == 0 && ( angle == 0 || inDefault );
         const bool assigns  = c == '=' && depth == 0 && angle == 0 && text.substr( i - 1, 3 ).find( "==" ) == std::string_view::npos
                            && std::string_view( "!<>" ).find( text[ i - 1 ] ) == std::string_view::npos;

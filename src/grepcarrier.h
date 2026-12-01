@@ -12,7 +12,7 @@
 //   * a carrier is an enclosing definition of kind Var (a variable, constant or initialiser) — the parser's kind;
 //   * reads= / reads_at= are the uses verb's role="read" sites for the carrier's NAME (matched by name, the uses verb's own
 //     unit), counted only where that verb can see reads at all: an ingest that captured value uses and a language whose
-//     reads reach the use-site table (countfloor.h valueUsesArmedFor), never a C-family header, whose readers are `.c`
+//     reads reach the use-site table (LangFacts::valueUsesArmed), never a C-family header, whose readers are `.c`
 //     files the uses verb never reads (the countFloorNext rule), and only on a page whose TOP hit sits in such a carrier
 //     (grepCarriersWantReads — the CLI pays a second ingest for them). Anywhere else the attributes are ABSENT: unknown, never 0;
 //   * vals= are the function values the carrier itself stores: value references (valuerefindex.h) made inside the
@@ -23,7 +23,7 @@
 // The CLI (verbs_grep.h) and the MCP grep twin (mcpverbs.h grepEnclosingJson) both call grepCarriers, so the two
 // surfaces cannot disagree about a row.
 
-#include "countfloor.h"      // valueUsesArmedFor — where reads reach the use-site table
+#include "countfloor.h"      // LangFacts::valueUsesArmed — where reads reach the use-site table
 #include "filter.h"          // pathTierIndexOver, compareTierThenPath — the uses verb's base row order
 #include "model.h"
 #include "nextverb.h"        // nextFlag — the root next= spelling
@@ -76,7 +76,7 @@ struct GrepCarrier
 inline bool grepCarrierReadsVisible( const IngestResult& ing, const Symbol& s ) noexcept
 {
     const std::string_view path = s.fileId < ing.files.size() ? std::string_view( ing.files[ s.fileId ] ) : std::string_view();
-    return valueUsesArmedFor( s.lang ) && !path.ends_with( ".h" );
+    return langFacts( s.lang ).valueUsesArmed && !path.ends_with( ".h" );
 }
 
 inline bool isGrepCarrierRow( const IngestResult& ing, const GrepEncRow& row ) noexcept

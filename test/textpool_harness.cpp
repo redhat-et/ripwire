@@ -35,8 +35,10 @@
 
 #include <algorithm>
 #include <atomic>
-#include <memory>
 #include <cstdio>
+#include <format>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -178,6 +180,16 @@ static void armIdsInvisible()
     }
     check( differingIds > kNames / 2, "K", "premise: the two pools gave most names different ids" );
     check( same, "K", "two tables over different ids answer every lookup identically" );
+}
+
+// L. std::formatter: works with both std::format and std::format_to (arbitrary FormatContext).
+static void armFormatter()
+{
+    const rw::InternedText fmtName( std::string_view( "recv_var" ) ), fmtEmpty;
+    std::string            buf;
+    std::format_to( std::back_inserter( buf ), "{}:{}", 42u, fmtName );
+    check( std::format( "--grep={}", fmtName ) == "--grep=recv_var" && std::format( "[{}]", fmtEmpty ) == "[]" && buf == "42:recv_var",
+           "L", "std::format and std::format_to format InternedText (non-empty and empty)" );
 }
 
 int main( int argc, char** argv )
@@ -352,9 +364,10 @@ int main( int argc, char** argv )
         check( !( x == y ) && x == x2 && x.str() == "n900597" && y.str() == "n2694216", "G", "front cache: a slot+tag collision gets two ids" );
     }
 
-    armLookup();   // I
-    armCsr();      // J
+    armLookup();      // I
+    armCsr();         // J
     armIdsInvisible();   // K
+    armFormatter();   // L
 
     std::printf( "textpool: %s\n", gFails == 0 ? "ALL PASS" : "FAILURES" );
     return gFails == 0 ? 0 : 1;

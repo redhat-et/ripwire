@@ -25,7 +25,9 @@
 #   K  CodeRabbit #856 round 1, each beside its twin: K1 a Rust const-expression generic argument; K2 a C macro argument that
 #      expands to nothing; K3 a call that cannot be re-read (withheld, calls_unread=); K4 a Go method expression vs a method
 #      call; K5 a Go call through a parenthesized function value; K6 an unmoved C++ second overload (refused, no decl_pair=);
-#      K7 a C++ overload set declared in full (no decl_pair=); K8 the preview's stale pair read from the spliced bytes.
+#      K7 a C++ overload set declared in full (no decl_pair=); K8 the preview's stale pair read from the spliced bytes;
+#      (#856 follow-up) K9 a C++ default spelling a template argument list; K10 a `...` that is not the list's own tail;
+#      (#891 round 2) K11 a pack `...` inside its own declarator parens, beside `...` in a nested list.
 #
 # Operates on private temp git repos. Needs git and python3.
 set -u
@@ -451,6 +453,184 @@ if [ "$( rc )" = 0 ] && [ -z "$( attr "$out" decl_pair )" ]; then ok "C++ K7: an
 pv="$( cd "$K/pv" && "$BIN" . --no-cache --edit-check=lib.cpp:get --edit-payload="$K/pv.payload" --dry-run 2>"$TMP/err" )"; pvrc=$?
 if [ "$pvrc" = 0 ] && [ "$( attr "$pv" preview )" = 1 ] && [ "$( attr "$pv" decl_pair )" = "lib.h:3" ] && [ "$( attr "$pv" decl_params )" = 1 ]; then ok "K8: the preview's decl_pair=lib.h:3 decl_params=1 is read from the spliced bytes"
 else no "K8: rc=$pvrc preview=$( attr "$pv" preview ) decl_pair='$( attr "$pv" decl_pair )' decl_params='$( attr "$pv" decl_params )', want lib.h:3 / 1: $( head -c 200 "$TMP/err" )"; fi
+
+# ── CR #856 follow-up: the two outside-diff findings of review 6100927745 ───────────────────────────────────────
+# K9  C++: a default value spelling a template argument list (`Pair<int, int> p = Pair<int, int>{}`, `Fn<void(int, int)> f =
+#     Fn<void(int, int)>{}`) is ONE parameter — the list is read (no arity_unknown=) and `take()` / `cbk()` are flagged; its twins
+#     still split after a comparison: one a later '=' stops (`cmp( int, bool b = 1 < 2, int y = 3 )`), one the list's ')' stops
+#     (`cmp2( int, bool b = 1 < 2 )`), one a declarator name after the balanced '>' stops (`fnd( int, bool b = 3 < 4,
+#     IP<( 5 > 2 ), 1> q = {} )`): `cmp()` / `cmp2()` / `fnd()` flagged, one argument not
+# K10 a `...` that is not the list's own tail counts no variadic: a default `"..."` (C++ `fmt()` flagged, `fmt( 1 )` not) and an
+#     ellipsis inside another parameter's type (Go `run( cb func(...int), n int )`: `run( cb )` flagged, `run( cb, 1 )` not)
+K9="$TMP/k9"; mkdir -p "$K9/cpp" "$K9/go"
+cat >"$K9/cpp/k.cpp" <<'EOF'
+template <typename A, typename B> struct Pair { A a; B b; };
+int take( int x, Pair<int, int> p = Pair<int, int>{} )
+{
+    return x + p.a;
+}
+int kuse_none() { return take(); }
+int kuse_one() { return take( 1 ); }
+int cmp( int x, bool b = 1 < 2, int y = 3 )
+{
+    return x + y + b;
+}
+int kuse_cmp_none() { return cmp(); }
+int kuse_cmp_two() { return cmp( 1, true ); }
+int fmt( int n, const char* s = "..." )
+{
+    return n + s[0];
+}
+int kuse_fmt_none() { return fmt(); }
+int kuse_fmt_one() { return fmt( 1 ); }
+template <typename F> struct Fn { int v; };
+int cbk( int x, Fn<void(int, int)> f = Fn<void(int, int)>{} )
+{
+    return x + f.v;
+}
+int kuse_cbk_none() { return cbk(); }
+int kuse_cbk_one() { return cbk( 1 ); }
+int cmp2( int x, bool b = 1 < 2 )
+{
+    return x + b;
+}
+int kuse_cmp2_none() { return cmp2(); }
+int kuse_cmp2_one() { return cmp2( 1 ); }
+template <bool B, int N> struct IP { int v; };
+int fnd( int x, bool b = 3 < 4, IP<( 5 > 2 ), 1> q = {} )
+{
+    return x + b + q.v;
+}
+int kuse_fnd_none() { return fnd(); }
+int kuse_fnd_one() { return fnd( 1 ); }
+EOF
+printf 'module example.com/k9\n\ngo 1.21\n' >"$K9/go/go.mod"
+cat >"$K9/go/k.go" <<'EOF'
+package main
+
+func run(cb func(...int), n int) int {
+	return n
+}
+
+func kuseRunShort(cb func(...int)) int {
+	return run(cb)
+}
+
+func kuseRunOk(cb func(...int)) int {
+	return run(cb, 1)
+}
+EOF
+for d in cpp go; do commit "$K9/$d"; done
+expect "C++ K9 (a default's template argument list)" "$K9/cpp" "k.cpp:take" "kuse_none" "kuse_one" base-misses
+expect "C++ K9 (a default's template argument list holding parens)" "$K9/cpp" "k.cpp:cbk" "kuse_cbk_none" "kuse_cbk_one"
+for sel in take cbk; do
+    out="$( ec "$BIN" "$K9/cpp" "k.cpp:$sel" )"
+    if [ "$( rc )" = 0 ] && [ -n "$( attr "$out" sym )" ] && [ -z "$( attr "$out" arity_unknown )" ]; then ok "C++ K9: $sel's list is read (no arity_unknown=)"
+    else no "C++ K9: $sel rc=$( rc ) sym='$( attr "$out" sym )' arity_unknown='$( attr "$out" arity_unknown )' — a template comma in a default split the list"; fi
+done
+expect "C++ K9 twin (a comparison a later '=' stops)" "$K9/cpp" "k.cpp:cmp" "kuse_cmp_none" "kuse_cmp_two"
+expect "C++ K9 twin (a comparison the list's ')' stops)" "$K9/cpp" "k.cpp:cmp2" "kuse_cmp2_none" "kuse_cmp2_one"
+expect "C++ K9 twin (a comparison a declarator name stops)" "$K9/cpp" "k.cpp:fnd" "kuse_fnd_none" "kuse_fnd_one"
+expect "C++ K10 (a default \"...\" is no variadic tail)" "$K9/cpp" "k.cpp:fmt" "kuse_fmt_none" "kuse_fmt_one" base-misses
+expect "Go K10 (an ellipsis in another parameter's type)" "$K9/go" "k.go:run" "kuseRunShort" "kuseRunOk" base-misses
+
+# ── CR #891 round 2: the pack `...` inside the parameter's own declarator parentheses ─────────────────────────────
+# K11 a function parameter pack whose declarator is parenthesized — `T (*...cb)( int, int )`, `int (*...cb)( T )`,
+#     `T (&...rs)[2]`, `int (S::*...pm)()` — is the list's variadic tail: after `int n = 0` the range is [0, unbounded], so a zero-argument
+#     and a three-argument call are both accepted (each row is SEEN, then not flagged). Its twins, each a `...` that belongs
+#     to a NESTED parameter-type list and so makes no variadic: a function pointer's C varargs (`void (*cb)( int, ... )`,
+#     `void (*cb)( ... )`), a pack inside a template argument's function type (`Fn<void( A... )>`), and a Go function type
+#     whose list starts with a pointer (`cb func(*int, ...int)`): the short call flagged, the full one not.
+K11="$TMP/k11"; mkdir -p "$K11/cpp" "$K11/go"
+cat >"$K11/cpp/k.cpp" <<'EOF'
+int g( int a, int b ) { return a + b; }
+int g1( int a ) { return a; }
+struct S { int m() { return 1; } };
+template <class... T> int fp( int n = 0, T (*...cb)( int, int ) )
+{
+    return n + int( sizeof...( cb ) );
+}
+int kuse_fp_none() { return fp(); }
+int kuse_fp_three() { return fp( 1, g, g ); }
+template <class... T> int fq( int n = 0, int (*...cb)( T ) )
+{
+    return n + int( sizeof...( cb ) );
+}
+int kuse_fq_none() { return fq(); }
+int kuse_fq_three() { return fq( 1, &g1, &g1 ); }
+template <class... T> int fr( int n = 0, T (&...rs)[2] )
+{
+    return n + int( sizeof...( rs ) );
+}
+int ka[2];
+int kuse_fr_none() { return fr(); }
+int kuse_fr_three() { return fr( 1, ka, ka ); }
+template <class... T> int fm( int n = 0, int (S::*...pm)() )
+{
+    return n + int( sizeof...( pm ) );
+}
+int kuse_fm_none() { return fm(); }
+int kuse_fm_three() { return fm( 1, &S::m, &S::m ); }
+int fv( int n, void (*cb)( int, ... ) = nullptr )
+{
+    return n + ( cb != nullptr );
+}
+int kuse_fv_none() { return fv(); }
+int kuse_fv_one() { return fv( 1 ); }
+int fw( int n, void (*cb)( ... ) = nullptr )
+{
+    return n + ( cb != nullptr );
+}
+int kuse_fw_none() { return fw(); }
+int kuse_fw_one() { return fw( 1 ); }
+template <typename F> struct Fn { int v; };
+template <class... A> int ft( int n, Fn<void( A... )> f = {} )
+{
+    return n + f.v;
+}
+int kuse_ft_none() { return ft(); }
+int kuse_ft_one() { return ft( 1 ); }
+EOF
+printf 'module example.com/k11\n\ngo 1.21\n' >"$K11/go/go.mod"
+cat >"$K11/go/k.go" <<'EOF'
+package main
+
+func run2(cb func(*int, ...int), n int) int {
+	return n
+}
+
+func kuseRun2Short(cb func(*int, ...int)) int {
+	return run2(cb)
+}
+
+func kuseRun2Ok(cb func(*int, ...int)) int {
+	return run2(cb, 1)
+}
+EOF
+for d in cpp go; do commit "$K11/$d"; done
+# seen <label> <corpus> <selector> <caller csv>: each caller is a row of the answer — the not-flagged arm below is not vacuous
+seenrows(){
+    local label="$1" dir="$2" sel="$3" want="$4" out w
+    out="$( ec "$BIN" "$dir" "$sel" )"
+    for w in ${want//,/ }; do
+        if printf '%s' "$out" | grep -q "<c n=\"$w\""; then ok "$label: $w is a row (the call was read)"; else no "$label: $w is no row of $sel — the arm would pass blind"; fi
+    done
+}
+# fp is CodeRabbit's own spelling; its `T (` head reads as an ALL-CAPS macro entry (isMacroEntry), so it stays arity_unknown=
+# — never flagged, never a guessed count. fq/fr/fm are READ (no arity_unknown=), so their not-flagged rows test the range.
+for f in fp fq fr fm; do
+    seenrows "C++ K11 (pack declarator ($f))" "$K11/cpp" "k.cpp:$f" "kuse_${f}_none,kuse_${f}_three"
+    expect "C++ K11 (a pack declared inside its declarator parens: $f)" "$K11/cpp" "k.cpp:$f" "" "kuse_${f}_none,kuse_${f}_three"
+done
+for f in fq fr fm; do
+    out="$( ec "$BIN" "$K11/cpp" "k.cpp:$f" )"
+    if [ "$( rc )" = 0 ] && [ -n "$( attr "$out" sym )" ] && [ -z "$( attr "$out" arity_unknown )" ]; then ok "C++ K11: $f's list is read (no arity_unknown=)"
+    else no "C++ K11: $f rc=$( rc ) sym='$( attr "$out" sym )' arity_unknown='$( attr "$out" arity_unknown )' — the not-flagged arm would pass on a wildcard"; fi
+done
+expect "C++ K11 twin (a function pointer's C varargs)" "$K11/cpp" "k.cpp:fv" "kuse_fv_none" "kuse_fv_one"
+expect "C++ K11 twin (a function pointer bare ( ... ) list)" "$K11/cpp" "k.cpp:fw" "kuse_fw_none" "kuse_fw_one"
+expect "C++ K11 twin (a pack inside a template argument's function type)" "$K11/cpp" "k.cpp:ft" "kuse_ft_none" "kuse_ft_one"
+expect "Go K11 twin (a function type whose list starts with a pointer)" "$K11/go" "k.go:run2" "kuseRun2Short" "kuseRun2Ok"
 
 if [ "$seen" -eq 0 ]; then no "no check ran"; fi
 echo "editcheckaritycheck: $seen checks"

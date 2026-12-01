@@ -1704,6 +1704,22 @@ unpaired log-scale spread of B_o is σ ≈ 0.64 (IQR 65K–155K). Paired by task
 needs 23–46 pairs, and this round cannot see it. That is stated now so that a null on a small effect is not read as
 "no effect".
 
+### Session-start workflow text, measured 2026-11-30
+
+The text in `hooks/ripwire-workflow.md` (the README's "start each coding session" block; `skills/install.sh --hook-workflow`
+delivers it as a Claude Code SessionStart hook) was measured in L4 wave 2c: claude-sonnet-5, 19 paired tasks (16 small-repo
+questions, 2 large-repo call-chain questions, 1 edit task), each run with the same skills and CLAUDE.md block, without the text
+and with it delivered by the hook. MEASURED:
+the first ripwire command fit the question in 95 % of sessions with the text (18 of 19) against 58 % without (11 of 19); turns
+fell from 8.1 to 5.3 and wall time from 57 s to 44 s; success was not lower (question score 0.92 without, 0.97 with; every
+question arm 100 % any-gold; the one edit task failed in every arm). NOT RESOLVED: the token effect. On the 18 question tasks
+the paired session-token change was -9.3K [-21.0K, +0.8K] (95 % bootstrap), inside the round's 12K noise bound, so no saving is
+claimed. Limits: one model, 2 tasks per question class, the hook registered through project settings, no session spawned a
+subagent (so the text's subagent lines were not exercised), and the scored text's last line read "fix anything it says got
+worse" (the shipped line adds "or use what it reports to improve the code you touched"; no scored session ran `--quality-delta`).
+Earlier texts, same design: wave 2b (18 tasks) 83 % first-command fit with the hook against 50 %; wave 2a (18 tasks) 61 %
+against 50 %. Gate: `test/workflowhookcheck.sh` (the README block, the file and the hook's output agree byte for byte).
+
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 
 **The mechanism under test.** `--for` becomes terminal by default: after the ranked signatures, the

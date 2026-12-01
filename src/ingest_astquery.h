@@ -2075,9 +2075,9 @@ inline void ur_walkTree( TSNode root, std::uint32_t fileId, std::string_view src
 std::vector<LocalNameFact> collectGatedLocalNames( std::string_view defBytes, std::uint32_t defStartLine, Lang lang )
 {
     std::vector<LocalNameFact> out;
-    if( !localsCountedLang( lang ) || defBytes.empty() )
+    if( !langFacts( lang ).localsCounted || defBytes.empty() )
     {
-        return out;   // MVP scope (model.h::localsCountedLang) — degrade to empty, never assert on a caller mistake
+        return out;   // MVP scope (LangFacts::localsCounted) — degrade to empty, never assert on a caller mistake
     }
     const TSLanguage* grammar = ( lang == Lang::C ) ? tree_sitter_c() : tree_sitter_cpp();
     TSParser* parser = ts_parser_new();

@@ -487,15 +487,14 @@ private:
 
 inline std::string_view leafName( std::string_view n )
 {
-    // after the last separator, else the whole spelling (a find_last_of + 1 would wrap on npos under -fsanitize=integer)
+    // after the last separator, else the whole spelling (guard npos before + 1 so -fsanitize=integer never wraps)
     // A `#` that starts the member (`Router.#addRoute`, a bare `#addRoute`) is TypeScript's private mark, part of the stored name; Ruby's
     // `Owner#name` separator has an identifier byte before it.
-    const auto lastSep = std::ranges::find_last_if( n, []( char c ) { return c == '.' || c == ':' || c == '#'; } );
-    if( lastSep.empty() )
+    const std::size_t at = n.find_last_of( ".:#" );
+    if( at == std::string_view::npos )
     {
         return n;
     }
-    const std::size_t at = std::size_t( lastSep.begin() - n.begin() );
     const bool privateMark = n[at] == '#' && ( at == 0 || n[at - 1] == '.' );
     return n.substr( privateMark ? at : at + 1 );
 }

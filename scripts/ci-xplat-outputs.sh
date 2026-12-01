@@ -68,26 +68,35 @@ TASK="compute the perimeter of a polygon"
 # 20,000 and at 100,000, `churn=` is present and byte-identical to the unbounded run. So this is a STRENGTHENING,
 # not a relaxation: it replaces a cut that moves with load by one that cannot move, and keeps the data.
 # The assertion below is what stops it degrading silently when this repository outgrows the number.
-# AND THE CLOCK BUDGET MUST BE LIFTED TOO, OR THE COMMIT BOUND CHANGES NOTHING (2026-11-30, #897).
-# The two budgets are INDEPENDENT (src/gitmine.h: GitWalkCut::Commits vs GitWalkCut::Time), and the commit cap
-# set below is already the compiled-in default (kGitWalkMaxCommits = 200'000). So exporting it alone is a no-op:
-# on this repository, ~10 K commits, the cap never binds and the 20 s clock (kGitWalkMaxSeconds) always does.
-# Measured after the commit cap landed: this script still produced `history_unread=1 ... after the newest 9996
-# commits` in one run and `... 9981` in the other, i.e. exactly the defect the cap was meant to remove, with the
-# cap in force. `0` is "no limit" in gitWalkBudgetValue's own words; a full walk of a 10 K-commit history costs
-# about a second by the rate table in gitmine.h (kubernetes' 142 K commits in 9.8 s), so there is no wall-clock
-# reason to bound it here, and every reason not to: this script's whole job is byte identity between two runs.
-# AND THE CLOCK CUT CANNOT BE REPRODUCED LOCALLY, SO NO LOCAL CHECK CAN CONFIRM THIS CHANGE. This repository's
-# ~10 K commits walk in UNDER A SECOND on a dev machine (gitmine.h's rate table: kubernetes' 142 K in 9.8 s),
-# the seconds budget is an integer, and 0 already means no limit -- so the smallest value that could cut, 1,
-# does not, and no local run ever discloses the cut. Two byte-identical local runs are therefore CONSISTENT
-# WITH this fix and equally consistent with its absence; they are not evidence either way. The evidence is a
-# CI pair with `history_unread=1 ... after the newest N commits` at DIFFERING N, with the commit cap already
-# in force. (The env plumbing itself is checkable locally: RIPWIRE_GIT_WALK_COMMITS=100 does disclose a cut,
-# and both budgets are read by the same gitWalkBudgetValue.) Two sessions in a row drew the wrong conclusion
-# from a passing local or single-run check here; the defect only exists under load.
-export RIPWIRE_GIT_WALK_SECONDS="${RIPWIRE_GIT_WALK_SECONDS:-0}"
 export RIPWIRE_GIT_WALK_COMMITS="${RIPWIRE_GIT_WALK_COMMITS:-200000}"
+
+# AND THE CLOCK, WHICH IS THE ONE THAT WAS ACTUALLY CUTTING (2026-11-30, correcting the commit above). The two budgets in
+# src/gitmine.h are INDEPENDENT -- GitWalkCut::Commits and GitWalkCut::Time -- and the commit cap above is set to
+# kGitWalkMaxCommits's own value, 200'000, so on a ~10,000-commit repository it never binds and exporting it changed
+# nothing. The binding budget is kGitWalkMaxSeconds = 20, and nothing in scripts/ or .github/ set it. Measured on the same
+# job before and after the cap was exported: `after the newest 9963 commits` vs `9904`, then `9996` vs `9981` -- still cut,
+# still at different points, with the cap in force.
+#
+# 0 is "no limit" in gitBudgetValue's own validation message. Removing the clock makes the walk COMPLETE rather than be
+# disclosed as a floor, so no output carries history_unread at all and the two runs have nothing to differ about. It costs
+# about a second here: gitmine.h's own rate table has kubernetes walking 142,000 commits in 9.8 s.
+#
+# It unbounds the WALK and nothing else. The `git diff` reads in src/prcontext.h used to share this clock, so this export
+# left them with no deadline either (CodeRabbit on #907); they keep their own RIPWIRE_GIT_READ_SECONDS now, finite by
+# default, and this script deliberately does not touch it -- a git that hangs in a diff read should still be cut.
+#
+# Why the cap line above stays: a cap BELOW the history silently empties `churn=`, measured at 5,000 on this repo, and the
+# guard below is what stops that going unnoticed. It guards a hazard; it never fixed the flake.
+#
+# AND THE CLOCK CUT CANNOT BE REPRODUCED LOCALLY, SO NO LOCAL CHECK CAN CONFIRM THIS CHANGE. The seconds budget is an
+# integer and 0 already means no limit, so the smallest value that could cut, 1, does not -- and this repository's ~10 K
+# commits walk in under a second on a dev machine anyway, so no local run ever discloses the cut. Two byte-identical
+# local runs are therefore CONSISTENT WITH this fix and equally consistent with its absence; they are not evidence
+# either way. The evidence is a CI pair disclosing `history_unread=1 ... after the newest N commits` at DIFFERING N,
+# with the commit cap already in force. (The env plumbing alone IS checkable locally: RIPWIRE_GIT_WALK_COMMITS=100 does
+# disclose a cut, and both budgets are read by the same gitWalkBudgetValue.) Two sessions in a row drew the wrong
+# conclusion from a passing local or single-run check here; the defect only exists under load.
+export RIPWIRE_GIT_WALK_SECONDS="${RIPWIRE_GIT_WALK_SECONDS:-0}"
 if _xplat_commits="$( git rev-list --count HEAD 2>/dev/null )" && [ -n "$_xplat_commits" ]; then
     if [ "$RIPWIRE_GIT_WALK_COMMITS" -le "$_xplat_commits" ]; then
         echo "ci-xplat-outputs: RIPWIRE_GIT_WALK_COMMITS=$RIPWIRE_GIT_WALK_COMMITS does not exceed this repository's" \

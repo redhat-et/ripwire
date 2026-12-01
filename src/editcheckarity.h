@@ -270,9 +270,56 @@ inline std::string goReceiverType( std::string_view e )
     return isIdentifier( e ) ? std::string( e ) : std::string();
 }
 
+// C++: is `e[open]` a '(' opening a PACK declarator — ptr-operators (`*`, `&`, `&&`, `^`, `C::*`, cv) and then `...`, as in
+// `T (*...cb)( int )`, `T (&...rs)[2]`, `int (S::*...pm)()`? A parameter-type list (`( int, ... )`, `( ... )`, Go
+// `func(*int, ...int)`) holds a type or no ptr-operator before its ellipsis, so it is no pack declarator (CodeRabbit #891).
+inline bool packDeclaratorGroup( std::string_view e, std::size_t open ) noexcept
+{
+    const auto nameEnd = [ & ]( std::size_t from ) { return std::size_t( std::find_if( e.begin() + from, e.end(), []( char c ) { return !namesplit::isIdentChar( c ) && c != ':'; } ) - e.begin() ); };
+    bool       ptrOp   = false;
+    std::size_t at     = e[ open ] == '(' ? open + 1 : e.size();
+    while( at < e.size() )
+    {
+        const std::size_t word = std::min( e.find_first_not_of( " \t\r\n*&^", at ), e.size() );   // blanks and ptr-operator punctuation
+        ptrOp = ptrOp || e.substr( at, word - at ).find_first_of( "*&^" ) != std::string_view::npos;
+        if( e.substr( word, 3 ) == "..." )
+        {
+            return ptrOp;
+        }
+        const std::size_t      end   = nameEnd( word );
+        const std::string_view name  = e.substr( word, end - word );
+        const bool             scope = name.size() > 2 && name.ends_with( "::" ) && e.substr( std::min( e.find_first_not_of( " \t\r\n", end ), e.size() ), 1 ) == "*";
+        if( !( scope || name == "const" || name == "volatile" ) )
+        {
+            return false;   // a type, a name or the list's end: no pack declarator
+        }
+        at = end;
+    }
+    return false;
+}
+
+// Is the entry's OWN declarator variadic (Go `xs ...T`, C `...`, C++ `Args... args`, `T (*...cb)( int )`)? Only a `...` outside
+// every nested (), [], {} and <> and before a default's '=' counts, or one a depth-0 pack declarator group holds
+// (packDeclaratorGroup): an ellipsis in another parameter's type (`cb func(...int)`, `void (*cb)( int, ... )`) or in a
+// default value (`= "..."`, read no further than its '=') is not this list's tail (CodeRabbit #856, #891).
+inline bool variadicEntry( std::string_view e ) noexcept
+{
+    int depth = 0;
+    for( std::size_t i = 0; i < e.size(); ++i )
+    {
+        const char c = e[i];
+        if( depth == 0 && ( c == '=' || e.substr( i, 3 ) == "..." || packDeclaratorGroup( e, i ) ) )
+        {
+            return c != '=';
+        }
+        depth += ( c == '(' || c == '[' || c == '{' || c == '<' ) ? 1 : ( depth > 0 && ( c == ')' || c == ']' || c == '}' || ( c == '>' && e[ i - 1 ] != '-' ) ) ) ? -1 : 0;
+    }
+    return false;
+}
+
 inline std::uint32_t variadicEntries( const std::vector<std::string_view>& entries ) noexcept
 {
-    return std::uint32_t( std::count_if( entries.begin(), entries.end(), []( std::string_view e ) { return e.find( "..." ) != std::string_view::npos; } ) );
+    return std::uint32_t( std::count_if( entries.begin(), entries.end(), variadicEntry ) );
 }
 
 inline EditCheckArity rangeOf( std::uint32_t n, std::uint32_t optional, bool variadic, EditCheckReceiver receiver ) noexcept

@@ -13,6 +13,8 @@
 #   arch@new_violations the <v> rows without baselined="1"                         (in a normal run AND in both baseline modes)
 #   metrics@note        the definitions it carried are legend now (constant text; the zone_unknown clause beside zone_unknown=)
 #   <v from= to=>, <m path=>   root-relative under the new arch@root; the old spelling was root + "/" + the relative one
+# ADDED AFTER the goldens were recorded: <abi total=> and <ref total=> (2026-11-30). The rebuild in (D) drops them before
+# reconstructing the retirements — see ADDED_SINCE_GOLDEN below — so the goldens stay 5139f7840's own unedited bytes.
 # NOT retired, on purpose: capped= on <abi> and <ref>. It is exactly dropped > 0 (and "a <more> child exists"), but
 # src/pageview.h's truncation vocabulary, rule 3, puts the bit beside every shown= tool-wide and test/truncvocabcheck.sh
 # (A)/(D) gate it; arm (K) keeps that visible here.
@@ -141,9 +143,15 @@ def put( al, after, key, value ):   # insert ( key, value ) after attribute `aft
 def kindsum( al, names ): return str( sum( int( v ) for k, v in al if k in names ) )
 
 # ── the two reconstructions: the OLD payload from the NEW one ───────────────────────────────────────────────────────────
+# ADDED SINCE THE GOLDEN (2026-11-30, truncvocabcheck arm (F)): <abi total=> and <ref total=> — rule 2's spelling of what
+# capped="1" was a cut against. 5139f7840 emitted neither, and its answers are the goldens, so the rebuild drops them before
+# reconstructing the retirements rather than editing bytes the recorded binary never wrote. shown=/dropped= still carry the
+# same values, so nothing else in the rebuild moves.
+ADDED_SINCE_GOLDEN = { "abi": ( "total", ), "ref": ( "total", ) }
 def old_abi( new ):
     def fn( name, al ):
-        d = dict( al )
+        al = [ kv for kv in al if kv[ 0 ] not in ADDED_SINCE_GOLDEN.get( name, () ) ]
+        d  = dict( al )
         if name == "abi":
             if "head" not in d: al = put( al, None, "head", d.get( "at", "" ).split( "+" )[ 0 ][ :9 ] )
             al = put( al, "blobs", "rows", kindsum( al, KINDS ) )

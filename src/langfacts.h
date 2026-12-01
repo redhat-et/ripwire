@@ -549,6 +549,55 @@ struct LangFacts
     /// C, C++, Rust, Go: --edit-check reads each definition's accepted arity range off its signature text with this reader
     /// (editcheckarity.h editCheckArityFromSignature); every other language keeps ingest's arityExact answer.
     ArityReader arityReader = ArityReader::None;
+
+    /// C, C++ (local-variable-indexing plan Phase 1 MVP scope, docs/LOCALS_INDEXING.md): a function's `locals` count is measured and
+    /// reported. C/C++ only: it has the highest locals/function ratio in the survey (5-15/fn vs 3:1 Python, 0.2-0.8 Go/Rust), and
+    /// `locals` is threaded through ingest.cpp's ALREADY C-family-only large-function/deep-nesting complexity walk, so this extends
+    /// shipped code rather than building a new cross-language subsystem. ObjC/ObjC++ is a named fast-follow (ObjC's declaration-statement
+    /// grammar differs enough to want its own fixture pass), not MVP. This is NOT evCounted's set: that one is longer and holds ObjC.
+    /// ANY reader that needs to know whether `locals`/`locals_floor` can be trusted for a given Symbol (serialize.h's --metrics
+    /// emitters, ingest_metrics.h's complexity walk, ingest_astquery.h's Phase-2 local-name walk behind naminglens.h) MUST read this
+    /// column, so the covered-language set can never drift between the call sites. False = `locals=` is absent, never a bare "0".
+    bool localsCounted = false;
+
+    /// Essential-complexity coverage (Symbol::ev, evWhy): 12 of the 20 CODE languages — every one EXCEPT Bash, PHP, Lua, Elixir, Dart,
+    /// Kotlin, GDScript and Clojure. Elixir and Dart landed without joining it, so their ev is withheld; so are GDScript's and Clojure's.
+    /// Bash (the essential-complexity design note, §3.2.8: `break N`/`continue N` take a
+    /// numeric level count, `exit` and `trap` are process-level, and function boundaries are weak — not worth a wrong number). PHP and
+    /// Lua are out for the language-port round's own reason and it is a DISCLOSED NON-GOAL, not an oversight: ev's per-construct weights
+    /// must mirror isDecisionType exactly (the ev <= cx containment depends on it), and neither language's exit vocabulary was measured
+    /// in that round — PHP adds `goto`, `exit`/`die` as expression-position process exits and `match` arms; Lua has `repeat … until`,
+    /// `goto`, and NO `continue` at all. Kotlin joins them for the SAME reason: its decision vocabulary — `when` (pattern-match, not a
+    /// switch), the elvis operator `?:`, `!!` non-null assertion as an implicit-throw exit, and `suspend`-function early-return/
+    /// cancellation shapes — is not yet checked against isDecisionType, so ev would either double-count `when` arms against `if`-chain
+    /// weights or silently omit the elvis/`!!` exits, either way an unmeasured number presented as measured. cx/ccx/nest ARE emitted for
+    /// Kotlin (the shared walk covers `when`, `try`, loops); only ev is withheld, so the reading is "not measured", never "measured
+    /// zero". Markdown/Json/Toml/Yaml/Unknown never carry a cx row, so listing them here would be vacuous either way. ANY reader asking
+    /// whether Symbol::ev/evWhy can be trusted for a def (serialize.h's emitters, ensemble.h's annotation, ingest_metrics.h's walk) MUST
+    /// read this column, for localsCounted's reason: the covered set must never drift between the emitter and any other reader.
+    bool evCounted = false;
+
+    /// C, C++, Objective-C: a member-macro invocation with no trailing `;` (`NAME_OF(Foo)` right before `};`) derails the grammar, and
+    /// macroreparse.h's re-parse blanks it and keeps the second tree when it holds strictly fewer error bytes. C++ includes .cu/.cuh on
+    /// tree_sitter_cuda and .metal, C and Objective-C(++) are the other two: all three grammars derail on the shape and are repaired by
+    /// the blank (test/macroreparsefix holds one fixture per grammar). Read in ingest_sidecap.h measureHealthAdoptingMemberMacroReparse.
+    bool macroReparse = false;
+
+    /// C++, Objective-C, Python: the read/write/type uses of a definition reach the use-site table in an ingest that captured value uses
+    /// (ingest_sidecap.h arms that pass for these three only). In every other language `--uses` lists calls and value references but
+    /// never a read, so the honest follow-up for a NotCalls symbol is the literal scan (countfloor.h countFloorNext, usesRolesUnindexed;
+    /// grepcarrier.h grepCarrierReadsVisible; verbs_navigate.h). False = unarmed: the count says what was NOT read.
+    bool valueUsesArmed = false;
+
+    /// TypeScript, JavaScript, Ruby, Java, C#, C, C++: an @definition.constant capture is kept only for a SCREAMING_SNAKE name
+    /// (ingest_names.h dropConstantCapture). These grammars' constant patterns (queries/*/tags.scm, r3 q10) structurally capture EVERY
+    /// module-level binding of the right shape, so the name gate is what scopes extraction to settings modules / feature-flag tables
+    /// instead of every literal. It is enforced in ingest_names.h because tags-pass predicates did not run before #355 (#match? is wired
+    /// into --match/--lint only — measured; see the note in queries/cpp/tags.scm). Deliberately NOT gated: Python (vendored upstream
+    /// pattern, case-blind since import — existing behavior pinned by constcheck), Go (const/var patterns predate this and Go constants
+    /// are conventionally CamelCase), Rust (const_item/static_item are constants by construction — the keyword, not the case, is the
+    /// evidence), Swift (property_declaration predates this, filtered by isSwiftLocalBinding instead).
+    bool constNeedsScreamingGate = false;
 };
 
 /// The Rust prelude's bare-callable items (std::prelude::v1, every edition): the Option and Result variants a call constructs, and
@@ -606,41 +655,41 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain, .staticLinkage = true,
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .qualifierNamesScope = true,
       .typedInstanceRows = true, .xMacroRows = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::Cpp, .assertionCalls = kCFamilyAssertionCalls,
-      .templateArgumentLists = true, .arityReader = ArityReader::Cpp },
+      .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true },
     { .lang = Lang::Python, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport,
       .instanceReceiver = "self", .underscorePrivacy = true, .leadingDocstring = true,
-      .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls },
+      .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true },
     { .lang = Lang::TypeScript, .overloadSignatures = true, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .namespaceBodies = true, .objectLiteralMembers = true, .containmentOwners = true,
-      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls },
+      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
     { .lang = Lang::Go, .structuralTyping = true, .writtenModule = WrittenModuleRule::PackageDir,
       .memberNeverReachesFreeFunction = true, .moduleCallReachesFunctionsOnly = true, .signatureRows = true,
-      .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .steerDecl = SteerDecl::Go, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go },
+      .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .steerDecl = SteerDecl::Go, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go, .evCounted = true },
     { .lang = Lang::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
       .selectorPathKeywords = true, .instanceReceiver = "self", .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .armOpeners = ArmOpeners::FatArrow,
-      .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .steerDecl = SteerDecl::Rust, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust },
+      .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .steerDecl = SteerDecl::Rust, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true },
     { .lang = Lang::Swift, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily,
-      .lexicalStdQualifier = true, .templateArgumentLists = true },
+      .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true },
     { .lang = Lang::Markdown, .notCode = true, .linkSections = true, .fileEdges = FileEdges::NotApplicable, .defectScan = DefectScan::Markdown },
     { .lang = Lang::JavaScript, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .objectLiteralMembers = true, .containmentOwners = true,
-      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls },
+      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
     { .lang = Lang::Bash, .hashComment = true, .fileEdges = FileEdges::Resolved, .shellScript = true, .defectScan = DefectScan::Bash },
     { .lang = Lang::Java, .basesAsCaptures = true, .samLambdas = true, .samIgnoredMembers = kJavaObjectMethods, .anonymousImplementors = true, .baseImportEvidence = BaseImportEvidence::JvmImport,
       .writtenModule = WrittenModuleRule::DirsOnly,
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::Java, .assertionCalls = kJavaAssertionCalls },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::Java, .assertionCalls = kJavaAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
     { .lang = Lang::Ruby, .classObjectLookup = true, .mixinAncestry = true, .keepsUnshapedSubscript = true, .constantPathReceiver = true,
       .memberSeparator = "#", .writtenModule = WrittenModuleRule::ConstantPath, .instanceReceiver = "self",
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
     { .lang = Lang::Unknown, .notCode = true, .fileEdges = FileEdges::NotApplicable },
     { .lang = Lang::Json, .notCode = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::CSharp, .overloadsWithoutArity = true, .writtenModule = WrittenModuleRule::DirsOnly,
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::CSharp, .assertionCalls = kCSharpAssertionCalls },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::CSharp, .assertionCalls = kCSharpAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
     { .lang = Lang::C, .typeFirstParameters = true, .noNestedNamedFunctions = true, .memberSeparator = "::", .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain,
-      .staticLinkage = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C },
+      .staticLinkage = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true },
     { .lang = Lang::Toml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Yaml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Php, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true },
@@ -700,6 +749,41 @@ static_assert( []() constexpr
     return true;
 }(), "Slice 6c: all 5 columns in kLangFacts must match the exact original language predicate sets" );
 static_assert( !langFacts( Lang::Unknown ).implicitReceiver && !langFacts( Lang::Unknown ).memberNeverReachesFreeFunction );
+
+// Slice 6d compile-time assertions (PR 1/2): the five per-Lang predicates that became columns (localsCountedLang, evCountedLang in
+// model.h; isMacroReparseLang in macroreparse.h; valueUsesArmedFor in countfloor.h; constCaptureNeedsScreamingGate in ingest_names.h)
+// match, for every Lang, the sets those functions spelled. localsCounted and evCounted are DIFFERENT columns on purpose: C and C++
+// are in both, ObjC is in evCounted alone, and a language in neither (Bash, PHP, Lua, Elixir, Dart, Kotlin) says nothing for both.
+static_assert( []() constexpr
+{
+    for( std::size_t i = 0; i < kLangCount; ++i )
+    {
+        const Lang l = static_cast<Lang>( i );
+        const bool expectedLocalsCounted = ( l == Lang::Cpp || l == Lang::C );
+        const bool expectedEvCounted = ( l == Lang::Cpp || l == Lang::C || l == Lang::ObjC || l == Lang::Python ||
+                                         l == Lang::TypeScript || l == Lang::JavaScript || l == Lang::Go || l == Lang::Rust ||
+                                         l == Lang::Swift || l == Lang::Java || l == Lang::Ruby || l == Lang::CSharp );
+        const bool expectedMacroReparse = ( l == Lang::Cpp || l == Lang::C || l == Lang::ObjC );
+        const bool expectedValueUsesArmed = ( l == Lang::Cpp || l == Lang::ObjC || l == Lang::Python );
+        const bool expectedConstNeedsScreamingGate = ( l == Lang::TypeScript || l == Lang::JavaScript || l == Lang::Ruby ||
+                                                       l == Lang::Java || l == Lang::CSharp || l == Lang::C || l == Lang::Cpp );
+
+        const auto& f = kLangFacts[ i ];
+        if( f.localsCounted != expectedLocalsCounted ) return false;
+        if( f.evCounted != expectedEvCounted ) return false;
+        if( f.macroReparse != expectedMacroReparse ) return false;
+        if( f.valueUsesArmed != expectedValueUsesArmed ) return false;
+        if( f.constNeedsScreamingGate != expectedConstNeedsScreamingGate ) return false;
+    }
+    return true;
+}(), "Slice 6d: localsCounted, evCounted, macroReparse, valueUsesArmed and constNeedsScreamingGate in kLangFacts must match the exact language sets the five predicates held" );
+static_assert( !langFacts( Lang::Unknown ).localsCounted && !langFacts( Lang::Unknown ).evCounted && !langFacts( Lang::Unknown ).macroReparse
+                   && !langFacts( Lang::Unknown ).valueUsesArmed && !langFacts( Lang::Unknown ).constNeedsScreamingGate );
+static_assert( !langFacts( static_cast<Lang>( 99 ) ).localsCounted && !langFacts( static_cast<Lang>( 99 ) ).evCounted
+                   && !langFacts( static_cast<Lang>( 99 ) ).macroReparse && !langFacts( static_cast<Lang>( 99 ) ).valueUsesArmed
+                   && !langFacts( static_cast<Lang>( 99 ) ).constNeedsScreamingGate );
+static_assert( langFacts( Lang::ObjC ).evCounted && !langFacts( Lang::ObjC ).localsCounted,
+               "localsCounted and evCounted are two columns: ObjC has the second and not the first (model.h's own fast-follow note)" );
 
 /// The inverse of memberNeverReachesFreeFunction (CPP-FREE-VS-MEMBER): an unqualified call binds a free function only when the
 /// caller's translation unit DECLARES it — in the caller's own file or a file it includes, as the body or as a prototype. A

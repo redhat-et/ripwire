@@ -508,6 +508,28 @@ namespace mcpdetail
     }
 }   // namespace mcpdetail
 
+// H3-A HANDLE-TABLE: the handle resolver's index — one idHash → every NodeId whose STABLE handle identity
+// (handleIdentity + stableHandleId, below) hashes to it. Before this existed, resolveHandleAll re-minted
+// the identity of EVERY symbol on EVERY call, so one `fetch_body` by handle (and one handle-targeted edit)
+// cost symbols × calls; a session that fetched k bodies paid the whole corpus k times.
+//
+// The lists are in ASCENDING id order because the build walks ids ascending and only ever appends, which is
+// exactly what resolveHandleAll's two contracts need: `matches` in id order, and `best` = the LOWEST id
+// among them (front()). That makes the table a pure cost fix — the bytes it serves are the scan's bytes.
+//
+// Shape: `HashMap<K, SmallVec<V,2>>` is the house map-of-small-lists (src/infra/svector.h's own note names it
+// as what this tree leans on hardest — write-once, then read-hot). Two inline slots is the right N here and
+// not a habit: an idHash collides only when two symbols share one `path::scope::name` — a declaration and
+// its definition, or same-scope overloads — so the overwhelming majority of lists hold ONE id and a list past
+// two is a pathology, not a corpus property. The memory is honest and not free: ~one 8-byte key plus one
+// 16-byte list per symbol, which on a corpus the size of llvm-project is tens of MB. It is why the table is
+// LAZY (sharedOnce at the resolver, not built with the index): a session that never resolves a handle never
+// pays for it, and releaseMcpIndexMemory drops it with the `ing` it derives from.
+struct HandleIdTable
+{
+    HashMap<std::uint64_t, rw::SmallVec<NodeId, 2>> byIdHash;
+};
+
 // ---- persistent in-memory index (parse once, reuse across MCP calls) ----
 // The MCP server is long-lived; previously every verb re-parsed the whole tree (~6.5 s each). This caches
 // the assembled {ingest, graph, rank} keyed by root and reuses it INSTANTLY when nothing changed. Staleness
@@ -572,6 +594,17 @@ struct McpIndex
     // (releaseMcpIndexMemory), and the verb fills them with sharedOnce. Before, each call recomputed them (computeImpure 21 ms envoy, 84 ms vscode per `for` call).
     mutable std::optional<std::vector<char>> impure;     // filled by sharedOnce at the verb
     mutable std::optional<QMetrics>          qmetrics;
+
+    // H3-A HANDLE-TABLE (see HandleIdTable above): the idHash → ids map resolveHandleAll looks up instead of
+    // re-minting every symbol's handle identity per call. Same rule as the two MCP-CALL-MEMO slots above — a
+    // pure function of (`ing`, `g`), filled by sharedOnce on first use, dropped by releaseMcpIndexMemory.
+    mutable std::optional<HandleIdTable>     handleIds;
+    // …and what building it cost, in handle identities minted: the exact quantity that used to be
+    // `symbols × handle calls` and is now `symbols × index builds`. Monotone across rebuilds, like
+    // valueRefBuilds above and for the same reader — McpRequestTiming surfaces it as hmint=. A COUNT, so
+    // test/mcphandletablecheck.sh can gate the scaling without a clock. Never an output byte: process
+    // history, not tree state.
+    mutable std::uint64_t                    handleIdMints = 0;
 
     // ── P1-15 incremental-pass disclosure (the `_reingest` envelope field; mcpReingestField below).
     //
@@ -861,6 +894,7 @@ inline void releaseMcpIndexMemory()
     ix.valueRefs.reset();   // it points into `ing` (see McpIndex::valueRefs) — and it is resident bulk too
     ix.impure.reset();      // MCP-CALL-MEMO: derived from the `ing` and `g` released below
     ix.qmetrics.reset();
+    ix.handleIds.reset();   // H3-A HANDLE-TABLE: same — ids into the `ing` released below
     ix.ing   = IngestResult{};
     ix.g     = Graph{};
     std::vector<float>().swap( ix.rank );
@@ -881,9 +915,11 @@ inline std::atomic<std::uint64_t>& mcpRebuildCounter()
 }
 
 // The RIPWIRE_MCP_TIMINGS line of one request, shared by the stdio loop (runMcp) and the HTTP server (runMcpHttp):
-//   ripwire-timing verb=<v> wall_ms=<f> rebuilt=<0|1> vri=<0|1>
+//   ripwire-timing verb=<v> wall_ms=<f> rebuilt=<0|1> vri=<0|1> hmint=<N>
 // rebuilt=1: a full getIndex() rebuild fired while the request was handled (mcpRebuildCounter). vri=1: the request built
-// the value-reference index (McpIndex::valueRefBuilds) — once after every rebuild, never on a warm reuse. Off (the env
+// the value-reference index (McpIndex::valueRefBuilds) — once after every rebuild, never on a warm reuse. hmint=N: how many
+// symbol handle identities the handle resolver minted serving this request (McpIndex::handleIdMints) — N>0 on the request that
+// built the H3-A handle table, 0 on every later handle resolution against the same index. Off (the env
 // unset): no clock read, no counter read, nothing printed. stderr only, after the response is out.
 struct McpRequestTiming
 {
@@ -895,6 +931,7 @@ struct McpRequestTiming
             m_t0          = std::chrono::steady_clock::now();
             m_rebuildAt0  = mcpRebuildCounter().load( std::memory_order_relaxed );
             m_vriAt0      = mcpIndexSlot().valueRefBuilds;
+            m_hmintAt0    = mcpIndexSlot().handleIdMints;
         }
     }
     void emit( std::string_view verb ) const
@@ -906,7 +943,8 @@ struct McpRequestTiming
         const double   wallMs  = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - m_t0 ).count();
         const unsigned rebuilt = mcpRebuildCounter().load( std::memory_order_relaxed ) != m_rebuildAt0 ? 1u : 0u;
         const unsigned vri     = mcpIndexSlot().valueRefBuilds != m_vriAt0 ? 1u : 0u;
-        rw::emitTo( stderr, "ripwire-timing verb={} wall_ms={:.3f} rebuilt={} vri={}\n", verb, wallMs, rebuilt, vri );
+        const std::uint64_t hmint = mcpIndexSlot().handleIdMints - m_hmintAt0;
+        rw::emitTo( stderr, "ripwire-timing verb={} wall_ms={:.3f} rebuilt={} vri={} hmint={}\n", verb, wallMs, rebuilt, vri, hmint );
         std::fflush( stderr );
     }
 
@@ -915,6 +953,7 @@ private:
     std::chrono::steady_clock::time_point m_t0{};
     std::uint64_t                         m_rebuildAt0 = 0;
     std::uint64_t                         m_vriAt0     = 0;
+    std::uint64_t                         m_hmintAt0   = 0;
 };
 
 // P1-15 — the `_reingest` envelope field for a response whose handling ran an INCREMENTAL pass, or "" when
@@ -1484,26 +1523,38 @@ inline std::string handleFor( const McpIndex& ix, NodeId id )
 // arbitrary body among several (F4). `resolveHandleAll` exposes the full colliding set so fetch_body can be
 // HONEST about that ambiguity instead of silently serving the lowest-id body. The caller separately verifies
 // the handle's contentHash against the file's CURRENT bytes (staleness).
-inline NodeId resolveHandleAll( const McpIndex& ix, std::uint64_t idHash, std::vector< NodeId >& matches )
+// H3-A HANDLE-TABLE: one ascending pass over the symbols, minting each one's handle identity ONCE and
+// filing its id under that identity's hash. Appending in id order leaves every list ascending, which is
+// what makes the lookup below byte-equivalent to the scan it replaces.
+inline HandleIdTable buildHandleIdTable( const McpIndex& ix )
 {
     const IngestResult& ing = ix.ing;
-    matches.clear();
-    NodeId best = kNoNode;
+    HandleIdTable       t;
+    t.byIdHash.reserve( ing.symbols.size() );                               // one bucket cascade, not nine (CONTRIBUTING.md §Containers)
+    std::string         canon, path;                                        // reused across ids: two allocations, not 2N
     for( NodeId id = 0; id < NodeId( ing.symbols.size() ); ++id )
     {
-        const Symbol&      s     = ing.symbols[id];
-        std::string        canon, path;
+        const Symbol& s = ing.symbols[id];
         handleIdentity( ix, id, canon, path );                              // R-R: same identity makeHandle minted
-        if( mcpdetail::str64( mcpdetail::stableHandleId( canon, path, s.name ) ) == idHash )
-        {
-            if( best == kNoNode )
-            {
-                best = id; // ids ascend → first match is the lowest; deterministic
-            }
-            matches.push_back( id );
-        }
+        t.byIdHash[ mcpdetail::str64( mcpdetail::stableHandleId( canon, path, s.name ) ) ].push_back( id );
     }
-    return best;
+    ix.handleIdMints += ing.symbols.size();                                 // MEASURE-FIRST: what this build cost
+    return t;
+}
+
+inline NodeId resolveHandleAll( const McpIndex& ix, std::uint64_t idHash, std::vector< NodeId >& matches )
+{
+    matches.clear();
+    // Built on first use and reused until the index is replaced — the same sharedOnce-at-the-reader shape
+    // mcpverbs.h uses for ix.impure and ix.qmetrics, rather than a one-line accessor of its own.
+    const HandleIdTable& t  = sharedOnce( ix.handleIds, [ & ] { return buildHandleIdTable( ix ); } );
+    const auto           it = t.byIdHash.find( idHash );
+    if( it == t.byIdHash.end() )
+    {
+        return kNoNode;
+    }
+    matches.assign( it->second.begin(), it->second.end() );                 // ids ascend in the table → `matches` is the scan's order
+    return matches.front();                                                 // …so front() is the lowest id, the scan's `best`
 }
 
 inline NodeId resolveHandle( const McpIndex& ix, std::uint64_t idHash )
