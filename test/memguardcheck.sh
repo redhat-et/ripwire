@@ -107,12 +107,17 @@ else
     no "(A2) rc=$rc stderr: $( head -c 300 "$TMP/a2.err" )"
 fi
 
-# (A3) CLI, no root, cwd = a directory that is neither home nor system: the usage refusal, unchanged
-( cd "$HOMEDIR/proj" && HOME="$HOMEDIR" "$BIN" --grep=hp >/dev/null 2>"$TMP/a3.err" ); rc=$?
-if [ "$rc" = 1 ] && ! grep -q "no project root" "$TMP/a3.err"; then
-    ok "(A3) a missing root in an ordinary directory keeps the plain usage refusal"
+# (A3) CLI, no root, cwd = a directory that is neither home nor system: flags with no <dir> run on that directory
+# (S5 DIR-DEFAULT, owner 2026-11-30; test/dirdefaultcheck.sh owns the equality with `.`), and bare `ripwire` there
+# keeps the plain usage refusal. Both halves are the contrast to (A1): the guard is what refuses $HOME, not a
+# missing positional.
+( cd "$HOMEDIR/proj" && HOME="$HOMEDIR" "$BIN" --grep=hp --no-cache >"$TMP/a3.out" 2>"$TMP/a3.err" ); rc=$?
+( cd "$HOMEDIR/proj" && HOME="$HOMEDIR" "$BIN" </dev/null >/dev/null 2>"$TMP/a3b.err" ); rcb=$?
+if [ "$rc" = 0 ] && grep -q 'p\.c' "$TMP/a3.out" && ! grep -q "no project root" "$TMP/a3.err" \
+   && [ "$rcb" = 1 ] && grep -qF 'no <dir> given' "$TMP/a3b.err" && ! grep -q "no project root" "$TMP/a3b.err"; then
+    ok "(A3) in an ordinary directory a flag with no root runs on it, and bare \`ripwire\` keeps the plain usage refusal"
 else
-    no "(A3) rc=$rc stderr: $( head -c 200 "$TMP/a3.err" )"
+    no "(A3) rc=$rc stderr: $( head -c 200 "$TMP/a3.err" ) | bare rc=$rcb stderr: $( head -c 120 "$TMP/a3b.err" )"
 fi
 
 # (A4) MCP launched in $HOME, request omits path: the tool answers "no project root", the server stays up

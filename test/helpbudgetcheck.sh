@@ -241,12 +241,13 @@ fi
 # ── (G) a missing <dir> no longer costs a full help document ──────────────────────────────────────────
 # Forgetting the positional path is the single most likely first-run mistake, and it used to print the
 # entire 46 000-token help to stderr. An UNKNOWN FLAG already cost 32 bytes, so the tool always knew the
-# right answer for a mistake — it just did not apply it here.
-"$BIN" --callers=foo >/dev/null 2>"$TMP/err"; eb="$( wc -c <"$TMP/err" | tr -d ' ' )"
-if [ "$eb" -le 4000 ] && grep -q -- '--help' "$TMP/err"; then
-    ok "(G) a missing <dir> costs ${eb} B on stderr (~$(( eb / BYTES_PER_TOKEN )) tokens) and still points at --help"
+# right answer for a mistake — it just did not apply it here. Since S5 DIR-DEFAULT (2026-11-30) a flag with no <dir>
+# runs on the current directory, so the refusal this arm measures is the bare run: no argument at all.
+"$BIN" </dev/null >/dev/null 2>"$TMP/err"; brc=$?; eb="$( wc -c <"$TMP/err" | tr -d ' ' )"
+if [ "$brc" = 1 ] && [ "$eb" -le 4000 ] && grep -q -- '--help' "$TMP/err"; then
+    ok "(G) a missing <dir> costs ${eb} B on stderr (~$(( eb / BYTES_PER_TOKEN )) tokens), exits 1, and still points at --help"
 else
-    no "(G) a missing <dir> printed ${eb} B on stderr — a typo must not cost a help document (and must name --help)"
+    no "(G) a missing <dir> (exit $brc) printed ${eb} B on stderr — the bare run must refuse (exit 1) without a help document, and name --help"
 fi
 
 # ── (J) EVERY row is addressable, not a sample of them ────────────────────────────────────────────────

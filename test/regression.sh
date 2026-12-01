@@ -485,6 +485,7 @@ for _g in \
     detailcheck \
     diagnoticecheck \
     didyoumeancheck \
+    dirdefaultcheck \
     dispatchordercheck \
     dispatchownercachecheck \
     dmmcheck \
@@ -1257,6 +1258,7 @@ for _g in \
     whereisnographcheck \
     withgraphcheck \
     withprofilecheck \
+    workflowhookcheck \
     worktreeleakcheck \
     wrapperprefixcheck \
     wrapverbscheck \

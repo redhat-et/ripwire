@@ -38,7 +38,7 @@ fuzzer needs. This work turns "it didn't crash" into "it's right".
 | `CMakeLists.txt`, `RIPWIRE_FUZZ` | Opt-in, OFF by default, mutually exclusive with `RIPWIRE_ASAN` and `RIPWIRE_TSAN`. Requires Clang, and configure compiles and links a real harness first because some Xcode distributions ship Clang without `libclang_rt.fuzzer_osx.a` |
 | `CMakeLists.txt`, `add_ripwire_fuzzer( NAME LANGUAGE KEY )` | One `ripwire_fuzz_<name>` per grammar, `EXCLUDE_FROM_ALL`, linking only `test/fuzz/fuzz_ingest.cpp` and that grammar's objects; 25 are registered at `09995f4b`, and the umbrella target is `ripwire_fuzzers` |
 | `CMakeLists.txt`, `RIPWIRE_FUZZ_READERS` and `add_ripwire_reader_fuzzer` | The reader fuzzers: one `ripwire_fuzz_reader_<name>` per reader, all linking one instrumented library (`readers_ingest.cpp` is the ingest translation unit). The list is declared **once**, there; umbrella target `ripwire_reader_fuzzers` |
-| `test/fuzz/readers/run.sh` | `replay` runs every committed seed through its reader with no mutation and FAILS on zero inputs executed or on a reader that accepted none of its valid seeds; `fuzz SECONDS [R]` fuzzes one reader at a time. It derives its reader list from CMake, never a hand list — **the model for the sweep-list gap below**. Seeds come from the real writers (`test/fuzz/readers/make_seeds.sh`). No CI step runs the replay today |
+| `test/fuzz/readers/run.sh` | `replay` runs every committed seed through its reader with no mutation and FAILS on zero inputs executed or on a reader that accepted none of its valid seeds; `fuzz SECONDS [R]` fuzzes one reader at a time. It derives its reader list from CMake, never a hand list — **the model `test/fuzz/run.sh` now follows for the grammars (#765)**. Seeds come from the real writers (`test/fuzz/readers/make_seeds.sh`). No CI step runs the replay today |
 | `test/fuzz/run.sh` | The bounded local sweep: 120 s per grammar by default, 4 jobs, inputs up to 64 KiB, artifacts kept on failure. "Not part of normal regression" |
 | `test/fuzz/seeds/<grammar>/valid`, `test/fuzz/seeds/common/utf8.txt` | The seed corpus. Note the extensionless names (trap 4) |
 | `test/cachefuzzcheck.sh` | The existing **correctness** fuzzer, for cache blobs: a fixed table of about 26 byte-level and 5 filesystem-shape mutations; the oracle is output byte-identical to a `--no-cache` run. In the regression loop, and a named CI step under ASan. **The model for everything below:** a fixed table, never a random seed at gate time |
@@ -52,10 +52,9 @@ fuzzer needs. This work turns "it didn't crash" into "it's right".
 
 Two gaps worth knowing before you start, both verified on `main`:
 
-- **`test/fuzz/run.sh` sweeps 17 of the 25 registered grammar targets.** `toml`, `yaml`, `csharp`, `c`,
-  `php`, `lua`, `gdscript` and `proto` have targets and seeds but are not in its hand-written
-  `GRAMMARS` list. `test/g1configcheck.sh` checks the reader list against CMake, but for the grammar
-  runner it greps flags, not coverage. This is the smallest slice in the kit and a good first PR.
+- **Closed by #765: `test/fuzz/run.sh` sweeps every registered target.** It reads the grammar list
+  from the `add_ripwire_fuzzer` lines in `CMakeLists.txt` (it once kept its own list and swept 17 of
+  25), and `test/g1configcheck.sh` compares `run.sh --list` with those lines.
 - **The CSR and PageRank property tests run on Windows only.** They exist under `-DRIPWIRE_TESTS=ON`.
   The Windows CI leg configures with it and runs `ctest` (`.github/workflows/ci.yml`, the "Unit tests
   (ctest …)" step); no Linux or macOS leg and no gate in `test/regression.sh` builds them, yet
@@ -193,9 +192,9 @@ bash test/fuzz/run.sh fuzz 60                  # bounded local sweep: build dir,
    crash or oracle failure becomes a minimized replay input.
 5. **Every bug found** gets its minimized input committed to the replay corpus, and its fix lands
    separately with a red-first arm.
-6. **The sweep list stops drifting.** `test/fuzz/run.sh` covers every registered target, derived from
-   CMake the way `test/fuzz/readers/run.sh` derives `RIPWIRE_FUZZ_READERS`, or states why not;
-   `test/g1configcheck.sh` asserts whichever you choose, as it already does for the readers.
+6. **The sweep list stays derived.** `test/fuzz/run.sh` reads its list from CMake (#765), the way
+   `test/fuzz/readers/run.sh` derives `RIPWIRE_FUZZ_READERS`, and `test/g1configcheck.sh` asserts it;
+   a new fuzzer kind keeps that property.
 7. **The property tests run.** This is #153's PR #531 (`test/csrpagerankcheck.sh`). If it has not
    landed when your oracle does, say so in your PR rather than adding a second gate for the same
    targets.
