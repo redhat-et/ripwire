@@ -14,7 +14,8 @@
 #         p= and n=; every pointer into a code file has e= (ER1 prints none for a doc or config file); the source lines l..e of p= ARE
 #         the twin's body (first line compared without its indent, the form packBodies serves; the last may end before its line does),
 #         and a twin skip row's l= stays or moves up to its declaration's first line
-#   (B4)  NO REFILL: with every <b>/<skip> row and the root's est_tokens=/body_form= taken out, and the clause, the pointer page IS its
+#   (B4)  NO REFILL: with every <b>/<skip> row and the root's est_tokens=/body_form= taken out, and the clause (and the question subject's
+#         attributes and clauses, which ride only a page with room for them), the pointer page IS its
 #         inline twin — the same rows, the same root (pages= withheld_bytes= next= continued=), page 1 ends at the same last row
 #   (B5)  ROUTED: a routed answer (verbs_forroute.h) is byte-identical under --bodies=pointer and still carries its key body inline
 #   (B6)  later pages unchanged: page 2 under --bodies=pointer is page 2 inline, byte for byte
@@ -120,15 +121,24 @@ def rows(doc):
             break
         out.append((m.start(), e + 4, b"b", attrs, b"".join(cd))); i = e + 4
 def bodies(doc): return [r for r in rows(doc) if r[2] == b"b"]
+# the question-subject report (src/questionsubject.h subjectClause): it rides a page only while the page has room for it under its
+# budget_bytes= cap, so a pointer page, smaller than its inline twin, can carry it where the twin had no room. It is no refill.
+SUBJ_ATTR = re.compile(rb' subject(?:_type|_multi)?="[^"]*"')
+SUBJ_CLAUSES = [lead + c for lead in (b"; ", b". route ") for c in (
+    b"subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: nothing was routed, ranked or cut by it",
+    b"subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: the route did not read it",
+    b"subject_type=literal|file|glob: a quoted text, a file or a name pattern", b"subject_multi=1: it asks for every definition")]
 def skeleton(doc):
-    """the page with every <b>/<skip> row a placeholder, the root's est_tokens=/body_form= and the clause taken out"""
+    """the page with every <b>/<skip> row a placeholder, the root's est_tokens=/body_form=/subject attributes, the body_form clause
+    and the subject clauses taken out"""
     out, last = [], 0
     for s, e, *_ in rows(doc):
         out.append(doc[last:s]); out.append(b"\0"); last = e
     t = b"".join(out) + doc[last:]
     t = re.sub(rb'<!-- body_form=pointer: .*? -->', b"", t, count=1, flags=re.S)
+    for c in SUBJ_CLAUSES: t = t.replace(c, b"")
     end = t.index(b">")
-    return re.sub(rb' (est_tokens|body_form)="[^"]*"', b"", t[:end]) + t[end:]
+    return SUBJ_ATTR.sub(b"", re.sub(rb' (est_tokens|body_form)="[^"]*"', b"", t[:end])) + t[end:]
 DOC_EXT = {b"md", b"markdown", b"rst", b"txt", b"adoc", b"html", b"htm", b"json", b"yaml", b"yml", b"toml", b"ini", b"cfg", b"xml"}
 def src_lines(p, l, e, root=None):
     try: L = open(os.path.join(root or SRC, p.decode()), "rb").read().split(b"\n")
