@@ -31,6 +31,9 @@
 #   (N)  determinism and well-formedness
 #   (S)  at scale, when a legacy binary and corpora are handed in (RIPWIRE_SITESAT_REF, RIPWIRE_SITESAT_CORPORA)
 set -u
+# CALLER-RANGE (src/callerrange.h): the goldens are pre-change bytes and this gate's subject is sites_at=, so it reads the
+# rows without the e= / in_at= range; callerrangecheck.sh (R3) proves the kill-switch twin is these rows minus that attribute.
+export RIPWIRE_NO_CALLER_RANGE=1
 BIN="${RIPWIRE_BIN:-${1:-./build/ripwire}}"
 if [ ! -x "$BIN" ]; then echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; fi
 case "$BIN" in /*) ;; *) BIN="$( cd "$( dirname "$BIN" )" && pwd )/$( basename "$BIN" )" ;; esac

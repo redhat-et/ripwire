@@ -159,8 +159,8 @@ else no "(G) wanted 2 Loop rows without overloads=, got: $loops"; fi
 
 echo "=== (H) --uses names the enclosing method by its scoped id ==="
 run --uses=ConventionalFileName
-if [ "$rc" -eq 0 ] && grep -q '<u role="call" p="deb.go:11" in_id="deb.go::Deb::Package"/>' "$TMP/out" \
-   && grep -q '<u role="call" p="other.go:38" in_id="Run"/>' "$TMP/out"; then
+if [ "$rc" -eq 0 ] && grep -q '<u role="call" p="deb.go:11" in_id="deb.go::Deb::Package" in_at="10-13"/>' "$TMP/out" \
+   && grep -q '<u role="call" p="other.go:38" in_id="Run" in_at="35-39"/>' "$TMP/out"; then
     ok "(H) the call in Deb.Package reads in_id=\"deb.go::Deb::Package\"; the free function Run keeps in_id=\"Run\""
 else no "(H) --uses=ConventionalFileName (rc=$rc) lacks the scoped in_id rows"; fi
 

@@ -226,7 +226,7 @@ if has "$TMP/r3t" '<lit s="WIDGET_TABLE_ONLY"'; then
 else no "R3 premise: WIDGET_TABLE_ONLY printed no <lit>"; fi
 run py --for=WIDGET_FLAG_MODE >"$TMP/r3u"
 run py --callers=load_flags >"$TMP/r3uc"
-if has "$TMP/r3uc" 'n="run_flags" p="widgets/flags_run.py:1" via="name"' && has "$TMP/r3u" '<lit s="WIDGET_FLAG_MODE"'; then
+if has "$TMP/r3uc" 'n="run_flags" p="widgets/flags_run.py:1" e="2" via="name"' && has "$TMP/r3u" '<lit s="WIDGET_FLAG_MODE"'; then
     if has "$TMP/r3u" 'n="run_flags"'; then no "R3 unproven caller run_flags printed"; else ok "R3 unproven caller (two load_flags defs) not a row (premise: --callers lists it)"; fi
 else no "R3 premise: --callers=load_flags lists no run_flags or no <lit> fired"; fi
 # R4
