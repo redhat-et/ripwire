@@ -29,6 +29,8 @@
 #  10  literal:  a task that quotes a message literal found only in a .json string table lists its doc and config path-only
 #                rows (no doc= or config= in folded=; round 3: the graded sit lost two items when a quoted message's strings.json
 #                rows folded) and still folds scripts / the same words unquoted still fold config (the quotes are the trigger)
+#                (S2 SUBJECT-ROUTE: by default the quoted question is routed to --grep on the message, complete="1" with its one
+#                file; the fold sub-arms read the --for page under RIPWIRE_QSUBJECT=report)
 #  11  sym wide: TAIL-SYM-WIDE (2026-11-10) names the widened rows (sym=), so arms 1-10 read a widened row as "path-only" on the
 #                pre-card tail (RIPWIRE_TAIL_SYM_WIDE_ROWS=0, fortailwidecheck arm 14's ablation); this arm pins that the fold is
 #                independent of the naming: the default tail lists the same rows and carries the same folded= as that ablation
@@ -100,7 +102,9 @@ while [ $i -lt 20 ]; do
 done
 printf '{"error": {"widget_frobnicate_019": "widget frobnicate helper", "cannot_link": "Link dropped by remote"}}\n' > "$L/conf/s019.json"
 LQ='where does the widget frobnicate helper error get its "Link dropped by remote" text'
-( F="$L"; run "$TMP/l.quoted" "--for=$LQ"; run "$TMP/l.bare" "--for=$( printf '%s' "$LQ" | tr -d '"' )" )
+# S2 SUBJECT-ROUTE: by default the quoted question is a find-literal --grep on its text (l.routed); the fold arm reads the --for
+# page, which the route serves when it reads rule E (RIPWIRE_QSUBJECT=report)
+( F="$L"; run "$TMP/l.routed" "--for=$LQ"; export RIPWIRE_QSUBJECT=report; run "$TMP/l.quoted" "--for=$LQ"; run "$TMP/l.bare" "--for=$( printf '%s' "$LQ" | tr -d '"' )" )
 ( cd "$F" || exit 9; printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"for","arguments":{"path":"%s","task":"%s"}}}\n' "$F" "$Q" \
     | HOME="$TMP/home" TMPDIR="$TMP/" "$BIN" --mcp ) > "$TMP/m.def" 2> "$TMP/m.def.err"
 echo $? > "$TMP/m.def.rc"
@@ -208,6 +212,9 @@ say(lq is not None and "doc" not in fq and "config" not in fq and lit_file and a
     and any(klass(p) == "doc" and not s for p, s in lq[1]), f"10 literal: a quoted message keeps doc and config rows, its .json listed (folded={fq})")
 say(lq is not None and fq.get("script", 0) > 0, f"10 twin: the quoted task still folds scripts (folded={fq})")
 say(lb is not None and fb.get("config", 0) > 0, f"10 twin: the same words unquoted fold config (folded={fb})")
+lr = load("l.routed") or ""
+say('kind="find-literal"' in lr and 'complete="1"' in lr and '<f p="conf/s019.json"><hit l="1"' in lr and 'files="1"' in lr,
+    "10 routed: by default (S2) the quoted message is --grep on it: complete=\"1\", its one file conf/s019.json")
 td2 = tail_of(docs)
 say(td2 is not None and "folded" not in td2[0], "8 docs: a docs question folds nothing")
 sw, ab = tail_of(load("f.sw")), tail_of(load("f.xml"))

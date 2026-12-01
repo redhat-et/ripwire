@@ -65,6 +65,8 @@
 #        was that θ11 is opt-in, so =1 added something. Re-pointed rather than relaxed; the gate's own vacuity guard found it.
 #   (S)  SAME-NAME COMPLETION: a function defined in 12 files is listed once per file past row 8 (the knob-off <sigs> holds >= 9
 #        same-name rows, counted, FAIL on fewer); every tiny line names the method; <= 16 lines
+#   (S2) S2 SUBJECT-ROUTE: every arm above runs under RIPWIRE_QSUBJECT=report (the route reads rule E, so a where-defined question
+#        reaches the --for page the shape is cut from); under the default posture the named-location question is --defs on its symbol
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"   # (O) builds a git repo: no inherited GIT_DIR/agent homes (gitenvhermeticcheck (D))
@@ -76,6 +78,10 @@ command -v xmllint >/dev/null 2>&1 || { echo "tinyshapecheck: xmllint required";
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "tinyshapecheck: BIN=$BIN${BASE_BIN:+ BASE_BIN=$BASE_BIN}"
 unset RIPWIRE_TINY_SHAPE RIPWIRE_TINY_SHAPE_FORCE
+# S2 SUBJECT-ROUTE (--qsubject=on, the default) answers a backticked where-defined question ("Where is `X` defined?") with --defs
+# (src/verbs_forroute.h routeDecisionFor), not the --for page. This gate pins the tiny --for page, so the route reads rule E here
+# (report: subject= is still served, nothing is routed by it); arm (S2) at the end pins the default's --defs route on NAMED.
+export RIPWIRE_QSUBJECT=report
 export HOME="$WORK/home" TMPDIR="$WORK/tmp/"; mkdir -p "$HOME" "$TMPDIR"
 
 F="$WORK/fx"; mkdir -p "$F/pkg" "$F/ev"
@@ -402,6 +408,10 @@ elif 'shape="tiny"' not in a_on.split(">", 1)[0]: no("(S) the same-name question
 else:
     good = len(lines) == min(same_off, 16) and all(l.endswith("area_of_shape") for l in lines) and xml_ok(a_on)
     (ok if good else no)("(S) %d same-name rows in the full answer -> %d tiny lines, all area_of_shape" % (same_off, len(lines)))
+# (S2) the default posture (--qsubject=on) routes NAMED to --defs on page_slug (card S2); the gate's report posture serves it tiny
+s2 = run(BIN, ["--for=" + NAMED], None, None, {"RIPWIRE_QSUBJECT": "on"})
+s2ok = 'kind="where-defined"' in s2 and 'verb="--defs=page_slug"' in s2 and 'p="pkg/util.py:5"' in s2 and 'shape="tiny"' in on[NAMED]
+(ok if s2ok else no)("(S2) the default answer to %r is --defs=page_slug (pkg/util.py:5); under report it is tiny" % NAMED)
 print("tinyshapecheck: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
 sys.exit(1 if bad else 0)
 PY
