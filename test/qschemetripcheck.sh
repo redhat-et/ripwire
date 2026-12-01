@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-01, #516 rebase-landed onto #747's branch (maint/land-747 fb53f4eeb, on main 4499bc210) (#448, route registrations read as `@route.def` tags captures;
+#   @SeddonShen): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 358 -> 360 (rich file tag 361; 356 is #889's and 358 #747's reservation). kCacheVersion 57 and
+#   kQSnapCacheScheme 42 stay: RouteDef records keep their shape and no watched quality.h function moved.
 # 2026-12-01, #747 rebase-landed onto main 4499bc210 (#548 arm 2, Clojure `#(f %)`: an anonymous function literal's symbol
 #   head is a call; @IG-ABHINAV): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 354 -> 358
 #   (rich file tag 359; 356/357 are #889's reservation): queries/clojure/tags.scm gains an anon_fn_lit call pattern and
