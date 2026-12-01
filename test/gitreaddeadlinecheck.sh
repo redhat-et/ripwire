@@ -33,8 +33,10 @@
 #       (the cut is said at 5 s), so the walk variable has no say over them in either direction.
 #   (D) `0` IS "no limit" on the new variable too, as it is on the walk's — opt-in, and honoured: a 25 s
 #       stall under a read budget of 0 is NOT cut, and numstat's own rows are what gets served.
-#   (E) A MALFORMED value keeps the DEFAULT, never "no limit" (gitBudgetValue's VALIDATE): `-1` under the
-#       same 90 s stall is still cut at 20 s. strtoull would otherwise wrap it to an unreachable deadline.
+#   (E) A MALFORMED value keeps the DEFAULT, never "no limit" (gitBudgetValue's VALIDATE): `-1`, `+0` and
+#       a whitespace-padded ` -0` under the same 90 s stall are each still cut at 20 s. strtoull is not the
+#       screen — it skips space and takes a sign, so the last two parsed as a clean 0, which is "no limit"
+#       (CodeRabbit on #913). The digit screen in front of the conversion is what these three pin.
 #   (F) SOURCE: the walk's deadline reaches only the walk, and the read's deadline only prcontext.h's two
 #       readers. This is the structural guard — an edit that re-couples them fails here even if every
 #       behavioural arm above still passes on that day's defaults.
@@ -44,6 +46,11 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-build/ripwire}}"
 case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
+# arm (R) runs its binary from inside the fixture, so a relative RIPWIRE_BASE_BIN has to be resolved HERE, the way $BIN is: resolved
+# later it would name nothing and (R) would go red on a binary that was never found. Its `secs -ge 39` bound means that red could not
+# have been mistaken for a pass, but it is a red about the path and not about the deadline, so it is refused as setup instead.
+case "${RIPWIRE_BASE_BIN:-}" in ''|/*) ;; *) RIPWIRE_BASE_BIN="$PWD/$RIPWIRE_BASE_BIN" ;; esac
+[ -z "${RIPWIRE_BASE_BIN:-}" ] || [ -x "$RIPWIRE_BASE_BIN" ] || { echo "gitreaddeadlinecheck: RIPWIRE_BASE_BIN=$RIPWIRE_BASE_BIN is not executable"; exit 2; }
 [ -x "$BIN" ] || { echo "gitreaddeadlinecheck: no ripwire binary at $BIN"; exit 2; }
 command -v perl >/dev/null 2>&1 || { echo "gitreaddeadlinecheck: perl is required (the per-run timeout)"; exit 2; }
 TMP="$( mktemp -d "${TMPDIR:-/tmp}/rw-gitread.XXXXXX" )"; trap 'rm -rf "$TMP"' EXIT
@@ -126,9 +133,11 @@ check "(D2) ... and numstat's own rows are what gets served, not the tree-level 
       'grep -q "<pr-context [^>]*files=\"[1-9]" "$TMP/out" && ! grep -q "listed from --name-only" "$TMP/err"'
 
 # ── (E) a malformed value keeps the DEFAULT, never "no limit" ──
-stalled 75 "$BIN" --pr-context NUMSTAT_SLEEP=90 RIPWIRE_GIT_READ_SECONDS=-1
-check "(E) read budget \"-1\" keeps the 20 s default rather than becoming no limit (rc=$rc ${secs}s)" \
-      '[ "$rc" = 0 ] && [ "$secs" -lt 60 ] && grep -q "within the 20 s git budget" "$TMP/err"'
+for bad in -1 +0 ' -0'; do
+  stalled 75 "$BIN" --pr-context NUMSTAT_SLEEP=90 "RIPWIRE_GIT_READ_SECONDS=$bad"
+  check "(E) read budget \"$bad\" keeps the 20 s default rather than becoming no limit (rc=$rc ${secs}s)" \
+        '[ "$rc" = 0 ] && [ "$secs" -lt 60 ] && grep -q "within the 20 s git budget" "$TMP/err"'
+done
 
 # ── (F) the source structure: one deadline each, and neither reaches the other's reader ──
 GITMINE="$ROOT/src/gitmine.h"; PRCTX="$ROOT/src/prcontext.h"
