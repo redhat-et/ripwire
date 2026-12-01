@@ -419,17 +419,6 @@ struct NamingLensResult
 inline constexpr std::size_t kConfusableGroupMax = 512;   // beyond this many co-visible names the O(n²) pair scan
 inline constexpr std::size_t kConfusableWindow   = 24;    //   degrades to a sorted-neighbor window — disclosed as a floor
 
-// The pack's LANGUAGE precondition, named so a caller can ask the COVERAGE question — "could this pack
-// evaluate anything in this corpus at all?" — without re-listing the excluded languages. A data or doc
-// language carries no identifier this pack has an opinion about, so its silence is out of scope rather
-// than a clean bill of health, and src/ensemble.h's availability precondition reads exactly this.
-// detail::eligibleSymbol is the only other caller, which is what keeps the list from becoming two
-// copies that can drift apart.
-inline bool namingEvaluableLang( Lang lang ) noexcept
-{
-    return lang != Lang::Json && lang != Lang::Toml && lang != Lang::Yaml && lang != Lang::Proto && lang != Lang::Markdown && lang != Lang::Unknown;
-}
-
 // naming-uninformative thresholds (§9.0a candidate 1). Both are principled, not fitted:
 //   kNameInfoLowIdfThreshold = ln(2) is the EXACT idf value at n = S/2 (ignoring the +0.5 smoothing) —
 //     "this subtoken sits in the majority of the corpus's eligible names", not merely "is frequent".
@@ -490,13 +479,19 @@ struct RuleSink
 // eligibility: the kinds the spec names (functions/methods/vars — params and locals are not indexed,
 // which is exactly what keeps the idiom allow-list roles silent), data/doc languages excluded,
 // prototypes excluded (the definition owns the name), operators/destructors/non-ASCII skipped.
+//
+// The language test is isCodeLang (model.h): a data or doc language carries no identifier this pack has an opinion about, so its silence is out of
+// scope rather than a clean bill of health, and src/ensemble.h's coverage precondition asks the same function, so the pack and the report that says
+// it ran cannot disagree. It replaced namingEvaluableLang (slice 6d, #490), an `!=` chain over Json, Toml, Yaml, Proto, Markdown and Unknown. The two
+// agree on every enumerator and differ only past the enum: for a corrupt Lang byte the chain said true (evaluate the symbol), isCodeLang says
+// false (not a language), so such a symbol is now skipped.
 inline bool eligibleSymbol( const Symbol& s )
 {
     if( s.kind != SymKind::Function && s.kind != SymKind::Method && s.kind != SymKind::Var )
     {
         return false;
     }
-    if( !namingEvaluableLang( s.lang ) )
+    if( !isCodeLang( s.lang ) )
     {
         return false;
     }
