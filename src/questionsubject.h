@@ -33,7 +33,9 @@
 //
 // TRANSCRIPTION LIMITS. Python's `re` reads str as code points; this file reads bytes. Every length and window the rule counts in
 // characters (the 24-character look-back, the 48-character scope reach, the {1,40} / {0,60} runs, the 3-character literal floor) is
-// counted in UTF-8 code points here, and \w / \b take forroute.h's reading of a non-ASCII byte. Lowercasing is ASCII only.
+// counted in UTF-8 code points here, and \w / \b take forroute.h's reading of a non-ASCII byte. Lowercasing is ASCII only. A quoted
+// literal's TEXT is copied from the question, not from the frozen file's scan buffer (whose backtick spans are blanked): which literal
+// binds, and where, is the frozen rule's; only its printed words differ when it quotes a backtick span.
 #pragma once
 
 #include <algorithm>
@@ -564,8 +566,9 @@ struct Candidate
 };
 struct Literal
 {
-    std::string text;
+    std::string text;   // as found in the scan buffer (backtick spans blanked)
     std::size_t pos = 0, end = 0;
+    std::size_t textAt = 0;   // where `text` starts, in the question and the scan buffer alike
 };
 
 inline void blank( std::string& s, std::size_t pos, std::size_t end )
@@ -596,7 +599,9 @@ inline void collectTickCandidates( std::string_view q, std::string& text, std::v
     } );
 }
 
-// "…" / “…” literals of three or more characters, leftmost first; each is blanked in `text`.
+// "…" / “…” literals of three or more characters, leftmost first; each is blanked in `text`. They are FOUND in `text` (backtick spans
+// already blanked, as the frozen rule scans); `textAt` is where each one's text starts, so the reader copies the words from the question
+// as asked (readSubject: `"error: `--quiet`"` reports its backticked words, not the blanks; CodeRabbit on #914).
 [[nodiscard]] inline std::vector<Literal> collectLiterals( std::string& text )
 {
     static constexpr std::string_view kCurlyOpen = "\xE2\x80\x9C", kCurlyClose = "\xE2\x80\x9D";
@@ -611,7 +616,7 @@ inline void collectTickCandidates( std::string_view q, std::string& text, std::v
         if( ( straight || curly ) && closes && codePoints( text, i + open, close ) >= 3 )
         {
             const std::size_t end = close + ( straight ? 1 : 3 );
-            out.push_back( { text.substr( i + open, close - i - open ), i, end } );
+            out.push_back( { text.substr( i + open, close - i - open ), i, end, i + open } );
             blank( text, i, end );
             i = end;
             continue;
@@ -1118,9 +1123,9 @@ inline void bindScopeAndOwner( std::string_view low, const std::vector<Candidate
     const Candidate& p = cands[ pick ];
     for( const Candidate& c : cands )
     {
-        const bool reaches = c.role == Role::Scope && c.pos >= p.end && codePoints( low, p.end, c.pos ) <= 48;
-        const bool between = std::ranges::any_of( plain, [ & ]( std::size_t o ) { return o != pick && p.end <= cands[ o ].pos && cands[ o ].pos < c.pos; } );
-        if( reaches && !between && out.scope.empty() )
+        // the cheap tests first: only a reachable scope, while none is taken, pays for the intervening-name scan (CodeRabbit on #914)
+        const bool reaches = out.scope.empty() && c.role == Role::Scope && c.pos >= p.end && codePoints( low, p.end, c.pos ) <= 48;
+        if( reaches && std::ranges::none_of( plain, [ & ]( std::size_t o ) { return o != pick && p.end <= cands[ o ].pos && cands[ o ].pos < c.pos; } ) )
         {
             out.scope = c.name;
         }
@@ -1196,7 +1201,7 @@ inline void bindScopeAndOwner( std::string_view low, const std::vector<Candidate
     const Cue cue = firstCue( low );
     out.cue       = cue.name;
     out.multi     = asksMulti( low );
-    out.literal   = lits.empty() ? std::string() : lits.front().text;
+    out.literal   = lits.empty() ? std::string() : std::string( q.substr( lits.front().textAt, lits.front().text.size() ) );   // the question's own words
     const Pick pick = pickPrimary( cands, plain, imps, cue );
     if( pick.index == std::string_view::npos )
     {
