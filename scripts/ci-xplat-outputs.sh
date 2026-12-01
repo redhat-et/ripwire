@@ -77,9 +77,13 @@ export RIPWIRE_GIT_WALK_COMMITS="${RIPWIRE_GIT_WALK_COMMITS:-200000}"
 # job before and after the cap was exported: `after the newest 9963 commits` vs `9904`, then `9996` vs `9981` -- still cut,
 # still at different points, with the cap in force.
 #
-# 0 is "no limit" in gitWalkBudgetValue's own validation message. Removing the clock makes the walk COMPLETE rather than be
+# 0 is "no limit" in gitBudgetValue's own validation message. Removing the clock makes the walk COMPLETE rather than be
 # disclosed as a floor, so no output carries history_unread at all and the two runs have nothing to differ about. It costs
 # about a second here: gitmine.h's own rate table has kubernetes walking 142,000 commits in 9.8 s.
+#
+# It unbounds the WALK and nothing else. The `git diff` reads in src/prcontext.h used to share this clock, so this export
+# left them with no deadline either (CodeRabbit on #907); they keep their own RIPWIRE_GIT_READ_SECONDS now, finite by
+# default, and this script deliberately does not touch it -- a git that hangs in a diff read should still be cut.
 #
 # Why the cap line above stays: a cap BELOW the history silently empties `churn=`, measured at 5,000 on this repo, and the
 # guard below is what stops that going unnoticed. It guards a hazard; it never fixed the flake.

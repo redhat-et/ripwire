@@ -49,8 +49,10 @@ seed_repo(){
   gitq "$1" init -q -b main && gitq "$1" config user.email rw@example.invalid && gitq "$1" config user.name ripwire \
     && gitq "$1" add -A && gitq "$1" commit -q -m seed
 }
-# a loaded host can outlive the 20 s git budget and serve no diff at all; these fixtures are tiny, so lift it
-situ(){ ( cd "$1" && shift && RIPWIRE_GIT_WALK_SECONDS=300 "$BIN" . --no-cache "$@" 2>/dev/null ); }
+# a loaded host can outlive the 20 s git budgets and serve no diff at all; these fixtures are tiny, so lift both. The diff reads keep
+# their OWN budget (gitmine.h THE READ BUDGET), and it is the one --situ's changed= list is read under, so lifting the walk
+# alone no longer lifts anything here.
+situ(){ ( cd "$1" && shift && RIPWIRE_GIT_WALK_SECONDS=300 RIPWIRE_GIT_READ_SECONDS=300 "$BIN" . --no-cache "$@" 2>/dev/null ); }
 lineno(){ grep -n -m1 -F -- "$2" "$1" | cut -d: -f1; }
 
 # ── fixture 1: a committed change (parse.py) and an uncommitted edit (engine.py) ────────────────────────
@@ -201,7 +203,7 @@ elif grep -q 'last commit:' "$TMP/e.txt"; then no "(e) a root commit printed a l
 # ── (i) a git log that fails is SAID: `last commit: unread (git log exit 1)`, never the parentless-HEAD silence ──────────
 SHIM="$TMP/shim"; mkdir -p "$SHIM"; REALGIT="$( command -v git )"
 printf '#!/bin/sh\nfor a in "$@"; do case "$a" in --first-parent) exit 1;; esac; done\nexec "%s" "$@"\n' "$REALGIT" > "$SHIM/git"; chmod +x "$SHIM/git"
-( cd "$FX" && PATH="$SHIM:$PATH" RIPWIRE_GIT_WALK_SECONDS=300 "$BIN" . --no-cache --situ 2>/dev/null ) > "$TMP/i.txt"; irc=$?
+( cd "$FX" && PATH="$SHIM:$PATH" RIPWIRE_GIT_WALK_SECONDS=300 RIPWIRE_GIT_READ_SECONDS=300 "$BIN" . --no-cache --situ 2>/dev/null ) > "$TMP/i.txt"; irc=$?
 if [ "$irc" != 0 ] || ! grep -q '^  changed: ' "$TMP/i.txt"; then no "(i) the shimmed run exited $irc or printed no changed: block (the shim broke more than git log)"
 elif grep -qF 'last commit: unread (git log exit 1)' "$TMP/i.txt"; then ok "(i) a failing git log is disclosed: last commit: unread (git log exit 1)"
 else no "(i) a failing git log left no unread disclosure: $( grep -m1 'last commit' "$TMP/i.txt" || echo 'no last commit line' )"; fi
