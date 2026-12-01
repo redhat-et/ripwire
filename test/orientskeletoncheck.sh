@@ -7,9 +7,14 @@
 #   (T)  TRIGGER: every whole-repo orient question below is served the skeleton — counted
 #   (N)  NEVER: topic orient, how-it-works, lookup and change questions (the L4 rows' own wording among them) are never served it,
 #        and each one's answer is the RIPWIRE_SKELETON=0 answer byte for byte — counted
-#   (S)  SHAPE: a skeleton page is well-formed XML, under 5,000 B, prints every row (shown= = dirs=), lists no test, doc, example or
+#   (S)  SHAPE: a skeleton page is well-formed XML, at most 7,000 B, prints every row (shown= = dirs=), lists no test, doc, example or
 #        tool file, names the program entry (main.c:main), splits the directory holding most of the code into ~{lead,lead}
 #        call-graph clusters named by lead-file stems, and on that tree has >= 5 rows with none holding > 40 % of prod_files=
+#   (L)  RANKED TAIL (SKELETON-RANKED-TAIL): after the rows, a <ranked> block of name@path:line rows — counted — with
+#        ranked_shown= = its row count <= ranked_total=; production paths only; no name the page's in= or entry: prints, no row
+#        twice; the entries' reach first (every row main reaches within two calls before any other), each part most-called first
+#        (callers from --graph-query fanin(all,N), non-increasing — counted pairs); a spelled --page-bytes / --token-budget
+#        between the rows alone and the full page keeps the skeleton and shrinks the tail to a prefix within that ceiling
 #   (O)  OFF: --skeleton=off and RIPWIRE_SKELETON=0 serve no skeleton and the same answer (the spelled flag rides its next=, I6,
 #        which est_tokens= prices: both aside); ON != OFF (the OFF-arm premise)
 #   (F)  FLAG OVER ENV: RIPWIRE_SKELETON=0 --skeleton=on serves it; RIPWIRE_SKELETON=1 --skeleton=off does not
@@ -122,7 +127,7 @@ def norm(doc):
 def attr(doc, name):
     m = re.search(r' ' + name + r'="([^"]*)"', doc[:doc.find(">") + 1]); return html.unescape(m.group(1)) if m else None
 fails = []
-seen = dict(T=0, N=0, S=0, O=0, Odiff=0, F=0, X=0, M=0, Mout=0, P=0, B=0, D=0, R=0)
+seen = dict(T=0, N=0, S=0, L=0, Lent=0, Lord=0, Lcut=0, O=0, Odiff=0, F=0, X=0, M=0, Mout=0, P=0, B=0, D=0, R=0)
 pos = [l.rstrip("\n") for l in open(os.path.join(work, "pos.txt"))]
 neg = [l.rstrip("\n") for l in open(os.path.join(work, "neg.txt"))]
 for n, q in enumerate(pos, 1):
@@ -152,7 +157,7 @@ if isskel(doc):
     try: ET.fromstring(doc)
     except ET.ParseError as e: fails.append(f"S not well-formed: {e}")
     if "--" in "".join(re.findall(r"<!--(.*?)-->", doc, re.S)): fails.append("S a double hyphen inside the legend comment")
-    if len(doc.encode()) >= 5000: fails.append(f"S page is {len(doc.encode())} B, not under 5,000")
+    if len(doc.encode()) > 7000: fails.append(f"S page is {len(doc.encode())} B, over 7,000")
     body = doc[doc.find("<![CDATA[") + 9:doc.find("]]>")]
     lines = [l for l in body.split("\n") if l]
     rows = [l for l in lines if not l.startswith("entry:")]
@@ -172,6 +177,55 @@ if isskel(doc):
     if not re.search(r"\| in= \S+@\S+:\d+", body): fails.append("S no in= name@file:line symbol")
 else:
     fails.append("S no skeleton page to check")
+# (L) the ranked tail
+def ranked_rows(d):
+    m = re.search(r"<ranked><!\[CDATA\[\n(.*?)\]\]></ranked>", d, re.S)
+    return [l for l in m.group(1).split("\n") if l] if m else []
+if isskel(doc):
+    rows_l = ranked_rows(doc)
+    seen["L"] += len(rows_l)
+    print(f"  (L) {len(rows_l)} ranked rows, ranked_shown={attr(doc, 'ranked_shown')} ranked_total={attr(doc, 'ranked_total')}")
+    for r in rows_l[:12]: print("      " + r)
+    if attr(doc, "ranked_shown") != str(len(rows_l)) or int(attr(doc, "ranked_total") or 0) < len(rows_l): fails.append("L ranked_shown= / ranked_total= do not match the block")
+    parsed = [re.fullmatch(r"(.+)@([^@:]+):(\d+)", r) for r in rows_l]
+    if not all(parsed): fails.append(f"L a row is not name@path:line: {[r for r, p in zip(rows_l, parsed) if not p][:3]}")
+    names = [p.group(1) for p in parsed if p]
+    paths = [p.group(2) for p in parsed if p]
+    if any(re.match(r"(tests|docs|examples|tools)/", x) for x in paths): fails.append(f"L a non-production path: {paths}")
+    body0 = doc[doc.find("<![CDATA[") + 9:doc.find("]]>")]
+    printed = set(re.findall(r"(\S+)@\S+:\d+", body0.split("\n", 1)[1] if "\n" in body0 else "")) | {e.rsplit(":", 1)[1] for e in re.findall(r"\S+:\w+", body0.split("\n", 1)[0])}
+    if set(names) & printed: fails.append(f"L rows the skeleton already names: {sorted(set(names) & printed)}")
+    if len(set(rows_l)) != len(rows_l): fails.append("L a row printed twice")
+    def gq(expr):
+        out = subprocess.run([binp, fx, "--no-cache", "--graph-query=" + expr, "--top-k=3000"], cwd=fx, capture_output=True).stdout.decode()
+        return {f"{n}@{p}" for n, p in re.findall(r'<s t="[^"]*" n="([^"]*)" p="([^"]*)"', out)}
+    callers = {}
+    for k in range(1, 40):
+        got = gq(f"fanin(all,{k})")
+        if not got: break
+        for r in got: callers[r] = k
+    entry_reach = gq('callees(name("main"),2)')
+    in_entry = [r in entry_reach for r in rows_l]
+    if True in in_entry and False in in_entry and in_entry.index(False) < len(in_entry) - 1 - in_entry[::-1].index(True): fails.append("L an entry-reach row follows a lead-file row")
+    seen["Lent"] = sum(in_entry)
+    pairs = 0
+    for a, b, ea, eb in zip(rows_l, rows_l[1:], in_entry, in_entry[1:]):
+        if ea != eb: continue
+        pairs += 1
+        if callers.get(a, 0) < callers.get(b, 0): fails.append(f"L not most-called first: {a} ({callers.get(a, 0)}) before {b} ({callers.get(b, 0)})")
+    seen["Lord"] = pairs
+    # a ceiling between the rows alone and the full page: the skeleton stays, its tail a shorter prefix within the ceiling
+    for spec in (f"--page-bytes={len(doc.encode()) - 60}", f"--token-budget={int(attr(doc, 'est_tokens')) - 15}"):
+        cut = subprocess.run([binp, fx, "--no-cache", "--for=" + pos[0], spec], cwd=fx, capture_output=True,
+                             env={k: v for k, v in os.environ.items() if k != "RIPWIRE_SKELETON"}).stdout.decode("utf-8", "replace")
+        rc_ = ranked_rows(cut)
+        ok = isskel(cut) and 0 < len(rc_) < len(rows_l) and rows_l[:len(rc_)] == rc_ and attr(cut, "ranked_total") == attr(doc, "ranked_total") \
+            and (len(cut.encode()) <= int(spec.split("=")[1]) if "page-bytes" in spec else int(attr(cut, "est_tokens")) <= int(spec.split("=")[1]))
+        seen["Lcut"] += 1
+        print(f"  (L) {'ok  ' if ok else 'FAIL'} {spec}: skeleton kept, tail {len(rc_)} of {len(rows_l)} rows, {len(cut.encode())} B")
+        if not ok: fails.append(f"L {spec}: not the skeleton with a shorter tail prefix within the ceiling")
+else:
+    fails.append("L no skeleton page to check")
 # (F) flag over env
 seen["F"] += 2
 if not isskel(rd("flag.on")): fails.append("F RIPWIRE_SKELETON=0 --skeleton=on serves no skeleton")
@@ -210,7 +264,7 @@ if rc_nofor == 0: fails.append("R --skeleton=on without --for was accepted")
 seen["D"] += 1
 if rd("det.on") != doc: fails.append("D two default runs differ")
 print("  counts:", seen)
-for k in ("T", "N", "S", "O", "Odiff", "F", "X", "M", "Mout", "P", "R", "D"):
+for k in ("T", "N", "S", "L", "Lent", "Lord", "Lcut", "O", "Odiff", "F", "X", "M", "Mout", "P", "R", "D"):
     if seen[k] == 0: fails.append(f"premise: arm {k} saw nothing")
 if not base: print("  (B) SKIP: BASE_BIN unset")
 for f in fails: print("FAIL", f)

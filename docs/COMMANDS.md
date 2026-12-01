@@ -4795,7 +4795,7 @@ A symbol the index resolves is printed as a selector; subject_type=literal|file|
 
 ### `--skeleton=on|off`
 
-**Answers:** (with --for) answer a subject-less whole-repo orient question with its directory skeleton (on by default): a question such as "map of the codebase: main subsystems, key files, entry points" gets page 1 as one row per directory of production code, its files most-called first and its lead files' top symbols, in about 4.5 KB;
+**Answers:** (with --for) answer a subject-less whole-repo orient question with its directory skeleton (on by default): a question such as "map of the codebase: main subsystems, key files, entry points" gets page 1 as one row per directory of production code, its files most-called first and its lead files' top symbols, in about 4.5 KB, then the symbols the entries and lead files call within two calls, most-called first, to about 7 KB;
 
 a directory that holds a large share of the code is split into its call-graph clusters. The root's next= is the ranked answer instead. off serves the ranked answer, byte for byte. The flag decides over RIPWIRE_SKELETON=0 in both directions; any other value, or the flag without --for, is refused.
 

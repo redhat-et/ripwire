@@ -21,6 +21,7 @@
 // distinct production files calling into it), as many per row as keep the page under kSkeletonPageBytes, and the top symbol of its
 // lead files (a stem-named class or function, else --tree's top-ranked symbol).
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <iterator>   // std::make_move_iterator — a split row's subdirectory rows move in
 #include <string>
@@ -52,6 +53,10 @@ inline constexpr std::size_t   kEntryCap          = 6;      // program + package
 inline constexpr std::size_t   kPackageEntryCap   = 4;
 inline constexpr std::size_t   kRowSymbols        = 2;      // in= symbols per row
 inline constexpr std::uint32_t kNoSplit           = 0xFFFFFFFFu;
+// The ranked tail (SKELETON-RANKED-TAIL, owner 12-01: "coarse first, then ranked, in one page"): the symbols the entries and the
+// rows' lead files call within kTailHops calls, after the rows, filling the page to kSkeletonTailPageBytes.
+inline constexpr std::size_t   kSkeletonTailPageBytes = 7000;
+inline constexpr std::uint8_t  kTailHops              = 2;
 
 // ── the trigger ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // The words an orient question is made of besides its topic: request and question words, the whole-repo scope, the orient nouns and
@@ -489,37 +494,51 @@ inline void splitClusters( const SkeletonInputs& in, std::vector<SkeletonRow>& r
 // entry files at the shallowest depth, at most kEntryCap, as `path:main` / `path`.
 inline constexpr std::string_view kPackageEntryNames[] = { "__init__.py", "__main__.py", "index.ts", "index.js", "lib.rs", "main.rs",
                                                            "main.go", "main.c", "main.cc", "main.cpp" };
-[[nodiscard]] inline std::vector<std::string> entryList( const IngestResult& ing, const Graph& g )
+struct EntryList
+{
+    std::vector<std::string> text;    // the entry: line's items
+    std::vector<NodeId>      seeds;   // the ranked tail's seeds: each program entry, and each package entry file's code symbols
+};
+[[nodiscard]] inline EntryList entryList( const IngestResult& ing, const Graph& g, const ProductionFiles& pf,
+                                          const std::vector<std::vector<NodeId>>& codeSyms )
 {
     MapInventory inv;
     collectInventoryEntries( inv, ing, g.outOff, g.outTargets, [ & ]( std::uint32_t f ) { return rootRelPath( ing, f ); } );
-    std::vector<std::string> out;
+    EntryList out;
     for( const NodeId id : inv.entries )
     {
         const Symbol& s   = ing.symbols[ id ];
         const std::string_view rel = rootRelPath( ing, s.fileId );
-        if( out.size() < kEntryCap && isProductionPath( rel ) )
+        if( out.text.size() < kEntryCap && isProductionPath( rel ) )
         {
-            out.push_back( s.kind == SymKind::ModuleScope ? std::string( rel ) : std::string( rel ) + ":" + s.name );
+            out.text.push_back( s.kind == SymKind::ModuleScope ? std::string( rel ) : std::string( rel ) + ":" + s.name );
+            out.seeds.push_back( id );
         }
     }
-    std::vector<std::string_view> pkg;
+    std::vector<std::uint32_t> pkg;
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         const std::string_view rel = rootRelPath( ing, f );
         if( std::ranges::find( kPackageEntryNames, namesplit::afterLast( rel, "/" ) ) != std::end( kPackageEntryNames ) && isProductionPath( rel ) )
         {
-            pkg.push_back( rel );
+            pkg.push_back( f );
         }
     }
-    std::sort( pkg.begin(), pkg.end(), []( std::string_view a, std::string_view b )
-    { return std::ranges::count( a, '/' ) != std::ranges::count( b, '/' ) ? std::ranges::count( a, '/' ) < std::ranges::count( b, '/' ) : a < b; } );
-    for( std::size_t k = 0, added = 0; k < pkg.size() && added < kPackageEntryCap && out.size() < kEntryCap; ++k )
+    const auto depthOf = [ & ]( std::uint32_t f ) { return std::ranges::count( rootRelPath( ing, f ), '/' ); };
+    std::sort( pkg.begin(), pkg.end(), [ & ]( std::uint32_t a, std::uint32_t b )
+    { return depthOf( a ) != depthOf( b ) ? depthOf( a ) < depthOf( b ) : rootRelPath( ing, a ) < rootRelPath( ing, b ); } );
+    for( std::size_t k = 0, added = 0; k < pkg.size() && added < kPackageEntryCap && out.text.size() < kEntryCap; ++k )
     {
-        if( std::ranges::none_of( out, [ & ]( const std::string& o ) { return o.starts_with( pkg[ k ] ); } ) )
+        const std::string_view rel = rootRelPath( ing, pkg[ k ] );
+        if( std::ranges::none_of( out.text, [ & ]( const std::string& o ) { return o.starts_with( rel ); } ) )
         {
-            out.emplace_back( pkg[ k ] );
+            out.text.emplace_back( rel );
             ++added;
+            if( pf.local[ pkg[ k ] ] != kNoSplit )
+            {
+                const std::vector<NodeId>& syms = codeSyms[ pf.local[ pkg[ k ] ] ];
+                out.seeds.insert( out.seeds.end(), syms.begin(), syms.end() );
+            }
         }
     }
     return out;
@@ -531,15 +550,20 @@ inline constexpr std::string_view kSkeletonLegend =
     "examples, benches, tools or vendored code). entry: program and package entries. Each row: dir/ (N files) its files, most-called "
     "first, path(F) with F = the production files that call into it, +K files not printed; dir ~{a,b}/ = a call-graph cluster of a "
     "large dir named by its two lead files, ~{rest} = its files in small clusters; dir/{N more dirs}/ folds smaller subdirs; in= the "
-    "lead files' top symbols, name@file:line. Root: repo_files= indexed files, prod_files= production files, dirs= rows, shown= rows "
-    "printed, est_tokens= this page, next= the ranked symbol rows instead. Deeper: ask for= about a dir, file or symbol of a row; "
-    "expand= file:sym for a body. -->";
+    "lead files' top symbols, name@file:line. ranked: after the rows, the production symbols the entries and the lead files call "
+    "within two calls, the entries' first, each set most-called first, name@path:line, none already named on the page. Root: "
+    "repo_files= indexed files, prod_files= production files, dirs= rows, shown= rows printed, ranked_shown= of ranked_total= ranked "
+    "symbols printed, est_tokens= this page, next= the ranked symbol rows instead. Deeper: ask for= about a dir, file or symbol of a "
+    "row; expand= file:sym for a body. -->";
 
 struct SkeletonModel
 {
     std::vector<SkeletonRow>   rows;       // display order: rank mass, key breaking ties
     std::vector<std::string>   entries;
     std::vector<std::string>   rowSyms;    // per row: its " | in= …" text
+    std::vector<std::vector<std::uint32_t>> rowLeads;   // per row: the lead files its in= names a symbol of (local indices)
+    std::vector<std::string>   named;      // the symbol names the entry: line and the in= lists print (sorted, unique)
+    std::vector<std::string>   ranked;     // the ranked tail's candidate rows, "name@path:line", in print order
     std::size_t                repoFiles = 0, prodFiles = 0;
 };
 
@@ -576,7 +600,7 @@ struct SkeletonPageAsk
     return out.append( syms ).append( "\n" );
 }
 
-[[nodiscard]] inline std::string pageHead( const SkeletonModel& m, const SkeletonPageAsk& ask, std::size_t shown )
+[[nodiscard]] inline std::string pageHead( const SkeletonModel& m, const SkeletonPageAsk& ask, std::size_t shown, std::size_t rankedShown )
 {
     std::vector<char> buf;   // escapeXml's scratch: each escaped value is appended before the next one reuses it
     std::string       head = "<ctx task=\"";
@@ -586,7 +610,12 @@ struct SkeletonPageAsk
         head.append( " root=\"" ).append( escapeXml( ask.root, buf ) ).append( "\"" );
     }
     head += " shape=\"skeleton\" repo_files=\"" + std::to_string( m.repoFiles ) + "\" prod_files=\"" + std::to_string( m.prodFiles ) + "\" dirs=\""
-          + std::to_string( m.rows.size() ) + "\" shown=\"" + std::to_string( shown ) + "\" est_tokens=\"0\" next=\"";
+          + std::to_string( m.rows.size() ) + "\" shown=\"" + std::to_string( shown ) + "\"";
+    if( !m.ranked.empty() )
+    {
+        head += " ranked_shown=\"" + std::to_string( rankedShown ) + "\" ranked_total=\"" + std::to_string( m.ranked.size() ) + "\"";
+    }
+    head += " est_tokens=\"0\" next=\"";
     head.append( escapeXml( ask.next, buf ) ).append( "\">" );
     head.append( kSkeletonLegend ).append( "<skeleton><![CDATA[\nentry:" );
     for( const std::string& e : m.entries )
@@ -597,6 +626,8 @@ struct SkeletonPageAsk
 }
 
 inline constexpr std::string_view kSkeletonTail = "]]></skeleton></ctx>";
+inline constexpr std::string_view kRankedOpen   = "]]></skeleton><ranked><![CDATA[\n";
+inline constexpr std::string_view kRankedClose  = "]]></ranked></ctx>";
 
 // How many files each row lists: every row first with none (" +N"; rows past the cap are not shown, and shown= says so), then one
 // more file per row, row by row in display order, while the page stays under `room` — so each row gets its share before any row
@@ -642,27 +673,78 @@ inline constexpr std::string_view kSkeletonTail = "]]></skeleton></ctx>";
     return share;
 }
 
-// The page: every row that fits under kSkeletonPageBytes, its files listed as fileShares allots them.
-[[nodiscard]] inline std::string renderPage( const SkeletonInputs& in, const SkeletonModel& m, const SkeletonPageAsk& ask )
+// The page with its first `rankedShown` ranked rows: every skeleton row that fits under kSkeletonPageBytes, its files listed as
+// fileShares allots them, then the ranked block (absent when it prints no row; ranked_shown= / ranked_total= still say so).
+[[nodiscard]] inline std::string renderPage( const SkeletonInputs& in, const SkeletonModel& m, const SkeletonPageAsk& ask,
+                                             const std::vector<std::size_t>& share, std::size_t rankedShown )
 {
-    // est_tokens="0" grows to its priced value (a page under kSkeletonPageBytes prices under 10000 tokens: 3 more digits)
-    constexpr std::size_t          kEstTokensGrowth = 3;
-    const std::size_t              fixed = pageHead( m, ask, m.rows.size() ).size() + kSkeletonTail.size() + kEstTokensGrowth;
-    const std::size_t              room  = kSkeletonPageBytes - std::min( kSkeletonPageBytes, fixed );
-    const std::vector<std::size_t> share = fileShares( in, m, room );
-    std::string                    body;
+    std::string body;
     for( std::size_t r = 0; r < share.size(); ++r )
     {
         body += rowText( in, m.rows[ r ], m.rowSyms[ r ], share[ r ] );
     }
-    std::string page = pageHead( m, ask, share.size() );
+    std::string page = pageHead( m, ask, share.size(), rankedShown );
     appendCdataSafe( body, page );
-    return page.append( kSkeletonTail );
+    if( rankedShown == 0 )
+    {
+        return page.append( kSkeletonTail );
+    }
+    std::string ranked;
+    for( std::size_t k = 0; k < rankedShown; ++k )
+    {
+        ranked.append( m.ranked[ k ] ).append( "\n" );
+    }
+    page.append( kRankedOpen );
+    appendCdataSafe( ranked, page );
+    return page.append( kRankedClose );
 }
 
-// The " | in= name@file:line …" text of a row: the top symbols of its lead files, kRowSymbols of them.
+// The skeleton rows' file shares under kSkeletonPageBytes, computed before the ranked tail exists (m.ranked empty): the rows keep
+// exactly the bytes they had without it, and the ranked block fills the room above them, up to kSkeletonTailPageBytes.
+[[nodiscard]] inline std::vector<std::size_t> rowShares( const SkeletonInputs& in, const SkeletonModel& m, const SkeletonPageAsk& ask )
+{
+    // est_tokens="0" grows to its priced value (a page under kSkeletonTailPageBytes prices under 10000 tokens: 3 more digits)
+    constexpr std::size_t kEstTokensGrowth = 3;
+    const std::size_t     fixed = pageHead( m, ask, m.rows.size(), 0 ).size() + kSkeletonTail.size() + kEstTokensGrowth;
+    const std::size_t     room  = kSkeletonPageBytes - std::min( kSkeletonPageBytes, fixed );
+    return fileShares( in, m, room );
+}
+
+// How many ranked rows the page prints: the most that keep it within kSkeletonTailPageBytes and that `accept` takes (the spelled
+// --page-bytes / --token-budget / --max-tokens ceiling, priced as delivered), largest first; false when not even the rows alone
+// are accepted. `accept` may rewrite the page (it prices est_tokens=); the accepted page is returned through `page`.
+template<class Accept>
+[[nodiscard]] inline bool fitRanked( const SkeletonInputs& in, const SkeletonModel& m, const SkeletonPageAsk& ask,
+                                     const std::vector<std::size_t>& share, Accept&& accept, std::string& page )
+{
+    constexpr std::size_t kEstTokensGrowth = 3;
+    std::size_t           k    = 0;
+    // the rows-only page, plus the ranked block's own tags and ranked_shown='s digits beyond its "0"
+    const std::size_t     base = renderPage( in, m, ask, share, 0 ).size() + kEstTokensGrowth + kRankedOpen.size() + kRankedClose.size()
+                           - kSkeletonTail.size() + std::to_string( m.ranked.size() ).size() - 1;
+    for( std::size_t used = base; k < m.ranked.size() && used + m.ranked[ k ].size() + 1 <= kSkeletonTailPageBytes; ++k )
+    {
+        used += m.ranked[ k ].size() + 1;
+    }
+    page = renderPage( in, m, ask, share, k );
+    if( accept( page ) )
+    {
+        return true;
+    }
+    std::size_t lo = 0, hi = k;   // accept(hi) failed; find the largest accepted count below it
+    while( lo < hi )
+    {
+        const std::size_t mid = lo + ( hi - lo ) / 2;
+        std::string       trial = renderPage( in, m, ask, share, mid );
+        if( accept( trial ) ) { lo = mid + 1; page = std::move( trial ); } else { hi = mid; }
+    }
+    return lo > 0;
+}
+
+// The " | in= name@file:line …" text of a row: the top symbols of its lead files, kRowSymbols of them. `leads` gets those files,
+// `named` their symbols' names.
 [[nodiscard]] inline std::string rowSymbols( const SkeletonInputs& in, const SkeletonRow& row, const std::vector<std::vector<NodeId>>& codeSyms,
-                                             const std::vector<float>& rank )
+                                             const std::vector<float>& rank, std::vector<std::uint32_t>& leads, std::vector<std::string>& named )
 {
     std::string out = " | in=";
     std::size_t n   = 0;
@@ -674,10 +756,97 @@ inline constexpr std::string_view kSkeletonTail = "]]></skeleton></ctx>";
         {
             const Symbol& s = in.ing.symbols[ top ];
             out.append( " " ).append( s.name ).append( "@" ).append( namesplit::afterLast( rel, "/" ) ).append( ":" ).append( std::to_string( s.line ) );
+            leads.push_back( row.files[ k ] );
+            named.push_back( s.name );
             ++n;
         }
     }
     return n == 0 ? out + " -" : out;
+}
+
+// ── the ranked tail ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// The symbols `seeds` call within kTailHops calls (a seed another seed calls counts too), each with its call distance; 0 = not reached.
+[[nodiscard]] inline std::vector<std::uint8_t> calleeHops( const Graph& g, std::size_t S, const std::vector<NodeId>& seeds )
+{
+    std::vector<std::uint8_t> hop( S, 0 );
+    std::vector<NodeId>       frontier = seeds, next;
+    for( std::uint8_t h = 1; h <= kTailHops && !frontier.empty(); ++h )
+    {
+        next.clear();
+        for( const NodeId u : frontier )
+        {
+            for( std::uint32_t k = u < S ? g.outOff[ u ] : 0; u < S && k < g.outOff[ u + 1 ]; ++k )
+            {
+                const NodeId v = g.outTargets[ k ];
+                if( v < S && hop[ v ] == 0 )
+                {
+                    hop[ v ] = h;
+                    next.push_back( v );
+                }
+            }
+        }
+        frontier.swap( next );
+    }
+    return hop;
+}
+
+// Per symbol: its callers (in-degree over resolved calls, each caller once — outTargets is deduped per source).
+[[nodiscard]] inline std::vector<std::uint32_t> callerCounts( const Graph& g, std::size_t S )
+{
+    std::vector<std::uint32_t> callers( S, 0 );
+    for( NodeId u = 0; u < S; ++u )
+    {
+        for( std::uint32_t k = g.outOff[ u ]; k < g.outOff[ u + 1 ]; ++k )
+        {
+            if( const NodeId v = g.outTargets[ k ]; v < S ) { ++callers[ v ]; }
+        }
+    }
+    return callers;
+}
+
+// The ranked tail's rows: the entries' reach first, then the lead files' reach, each most-called first (callers, then rank, then id),
+// production code symbols only, none a name the page already prints, each symbol once.
+[[nodiscard]] inline std::vector<std::string> rankedTail( const IngestResult& ing, const Graph& g, const ProductionFiles& pf, const std::vector<float>& rank,
+                                                          const std::vector<std::vector<NodeId>>& codeSyms, const std::vector<NodeId>& entrySeeds,
+                                                          const std::vector<std::uint32_t>& leadFiles, const std::vector<std::string>& named )
+{
+    const std::size_t S = std::min( { ing.symbols.size(), rank.size(), g.outOff.empty() ? std::size_t( 0 ) : g.outOff.size() - 1 } );
+    const std::vector<std::uint32_t> callers = callerCounts( g, S );
+    std::vector<NodeId> leadSeeds;
+    for( const std::uint32_t f : leadFiles )
+    {
+        leadSeeds.insert( leadSeeds.end(), codeSyms[ f ].begin(), codeSyms[ f ].end() );
+    }
+    std::vector<char>        taken( S, 0 );
+    std::vector<std::string> out;
+    const std::array<const std::vector<NodeId>*, 2> parts{ &entrySeeds, &leadSeeds };
+    for( const std::vector<NodeId>* seeds : parts )
+    {
+        const std::vector<std::uint8_t> hop = calleeHops( g, S, *seeds );
+        std::vector<NodeId>             reach;
+        for( NodeId v = 0; v < S; ++v )
+        {
+            const Symbol& s = ing.symbols[ v ];
+            if( hop[ v ] != 0 && !taken[ v ] && s.fileId < pf.local.size() && pf.local[ s.fileId ] != kNoSplit && isInventoryCodeSymbol( s )
+                && !std::ranges::binary_search( named, s.name ) )
+            {
+                reach.push_back( v );
+            }
+        }
+        std::sort( reach.begin(), reach.end(), [ & ]( NodeId a, NodeId b )
+        {
+            if( callers[ a ] != callers[ b ] ) { return callers[ a ] > callers[ b ]; }
+            if( rank[ a ] != rank[ b ] ) { return rank[ a ] > rank[ b ]; }
+            return a < b;
+        } );
+        for( const NodeId v : reach )
+        {
+            taken[ v ] = 1;
+            const Symbol& s = ing.symbols[ v ];
+            out.push_back( s.name + "@" + std::string( rootRelPath( ing, s.fileId ) ) + ":" + std::to_string( s.line ) );
+        }
+    }
+    return out;
 }
 
 // Each row's files in fan-in order (rank, then path, breaking ties), and the rows in rank-mass order (key breaking ties).
@@ -711,9 +880,10 @@ inline void orderRows( const SkeletonInputs& in, std::vector<SkeletonRow>& rows 
     rows = std::move( ordered );
 }
 
-// The skeleton page for `ask` over the index and its call graph. Deterministic: every order above has a total tie-break, and Louvain's
-// own is node-id order.
-[[nodiscard]] inline std::string skeletonPage( const IngestResult& ing, const Graph& g, const SkeletonPageAsk& ask )
+// The skeleton page for `ask` over the index and its call graph, the largest that `accept` takes (see fitRanked); "" when not even
+// the rows alone are accepted. Deterministic: every order above has a total tie-break, and Louvain's own is node-id order.
+template<class Accept>
+[[nodiscard]] inline std::string skeletonPage( const IngestResult& ing, const Graph& g, const SkeletonPageAsk& ask, Accept&& accept )
 {
     const ProductionFiles            pf      = productionFiles( ing );
     const FileGraph                  fg      = productionFileGraph( ing, g, pf );
@@ -737,12 +907,28 @@ inline void orderRows( const SkeletonInputs& in, std::vector<SkeletonRow>& rows 
     orderRows( in, m.rows );
     for( const SkeletonRow& row : m.rows )
     {
-        m.rowSyms.push_back( rowSymbols( in, row, codeSyms, rank ) );
+        m.rowLeads.emplace_back();
+        m.rowSyms.push_back( rowSymbols( in, row, codeSyms, rank, m.rowLeads.back(), m.named ) );
     }
-    m.entries   = entryList( ing, g );
+    EntryList entries = entryList( ing, g, pf, codeSyms );
+    m.entries   = std::move( entries.text );
     m.repoFiles = ing.files.size();
     m.prodFiles = pf.ids.size();
-    return renderPage( in, m, ask );
+    for( const std::string& e : m.entries )   // the entry: line names `path:main` symbols
+    {
+        if( const std::size_t colon = e.rfind( ':' ); colon != std::string::npos ) { m.named.push_back( e.substr( colon + 1 ) ); }
+    }
+    std::sort( m.named.begin(), m.named.end() );
+    m.named.erase( std::unique( m.named.begin(), m.named.end() ), m.named.end() );
+    const std::vector<std::size_t> share = rowShares( in, m, ask );
+    std::vector<std::uint32_t>     leadFiles;   // the shown rows' lead files, row by row
+    for( std::size_t r = 0; r < share.size(); ++r )
+    {
+        leadFiles.insert( leadFiles.end(), m.rowLeads[ r ].begin(), m.rowLeads[ r ].end() );
+    }
+    m.ranked = rankedTail( ing, g, pf, rank, codeSyms, entries.seeds, leadFiles, m.named );
+    std::string page;
+    return fitRanked( in, m, ask, share, accept, page ) ? page : std::string();
 }
 
 }   // namespace rw::skeleton

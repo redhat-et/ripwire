@@ -6148,8 +6148,9 @@ inline bool forSkeletonFits( const rw::Config& cfg, std::size_t pageBytes, std::
     return bytesFit && budgetFit && ( cfg.maxTokens <= 0 || pageTokens <= std::size_t( cfg.maxTokens ) );
 }
 
-// The skeleton page, written, or nullopt (not eligible, not a whole-repo orient question, or over the spelled ceiling: the ranked
-// answer then serves the call as before, byte for byte). Its next= is this call with --skeleton=off: the ranked rows it replaces.
+// The skeleton page, written, or nullopt (not eligible, not a whole-repo orient question, or its rows alone over the spelled
+// ceiling: the ranked answer then serves the call as before, byte for byte; under it, the ranked tail shrinks to fit). Its next= is
+// this call with --skeleton=off: the ranked rows it replaces.
 inline std::optional<int> runForSkeleton( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
@@ -6164,12 +6165,17 @@ inline std::optional<int> runForSkeleton( const MainDispatch& d )
     next += cfg.tokenBudget > 0 ? " --token-budget=" + std::to_string( cfg.tokenBudget ) : std::string();
     next += cfg.maxTokens > 0 ? " --max-tokens=" + std::to_string( cfg.maxTokens ) : std::string();
     const std::string_view root = cfg.roots.size() == 1 && d.ing.realPaths.empty() ? std::string_view( cfg.roots[0] ) : std::string_view();
-    std::string page = rw::skeleton::skeletonPage( d.ing, d.g, { .task = cfg.forTask, .root = root, .next = next } );
-    rw::forpages::detail::pricePage( page );   // est_tokens= prices the page as delivered, as on every --for page
-    const std::string_view tokens     = rw::attrOf( std::string_view( page ).substr( 0, page.find( '>' ) ), "est_tokens" );
-    std::size_t            pageTokens = 0;
-    (void)std::from_chars( tokens.data(), tokens.data() + tokens.size(), pageTokens );
-    if( !forSkeletonFits( cfg, page.size(), pageTokens ) )
+    // The page as delivered: est_tokens= priced as on every --for page, under the spelled ceiling (the ranked tail shrinks to fit it)
+    const auto accept = [ & ]( std::string& page )
+    {
+        rw::forpages::detail::pricePage( page );
+        const std::string_view tokens     = rw::attrOf( std::string_view( page ).substr( 0, page.find( '>' ) ), "est_tokens" );
+        std::size_t            pageTokens = 0;
+        (void)std::from_chars( tokens.data(), tokens.data() + tokens.size(), pageTokens );
+        return forSkeletonFits( cfg, page.size(), pageTokens );
+    };
+    const std::string page = rw::skeleton::skeletonPage( d.ing, d.g, { .task = cfg.forTask, .root = root, .next = next }, accept );
+    if( page.empty() )
     {
         return std::nullopt;
     }
