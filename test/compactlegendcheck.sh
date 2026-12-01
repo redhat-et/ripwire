@@ -474,6 +474,11 @@ for row in "for|--for=geometry distance" "grep|--grep=distance --grep-in=any" "c
         # THETA11-FLIP (θ11 question-sites block on by default): this pin is the pre-L1 legend byte for byte; the question-sites
         # block is not the legend's and is pinned by test/forqsitescheck.sh, so this one run is RIPWIRE_THETA11=0
         RIPWIRE_THETA11=0 rrun "--for=geometry distance" --legend=full </dev/null >"$TMP/pin.raw"
+    elif [ "$pname" = grep ] || [ "$pname" = callers ]; then
+        # S3 GRADE-REACH (report-only set= grade on --grep / --callers by default): the grade is not the legend's and is pinned
+        # by test/answergradecheck.sh (G1, G4); --answer-grade=off is the pre-grade answer byte for byte, so these pins hold
+        # shellcheck disable=SC2086
+        rrun $pargs --answer-grade=off --legend=full </dev/null >"$TMP/pin.raw"
     else
         # shellcheck disable=SC2086
         rrun $pargs --legend=full </dev/null >"$TMP/pin.raw"
