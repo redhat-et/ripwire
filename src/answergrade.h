@@ -148,6 +148,18 @@ inline std::string gradeAttrs( const Grade& gr )
     return out;
 }
 
+// gradeAttrs's fields as JSON keys, for a JSON root (the MCP callers twin): ` set="floor" why="k:N"` becomes `,"set":"floor","why":"k:N"`,
+// the same names and values from the one spelling above. Its values are a closed set of kind names and counts (no space, `=` or escape).
+inline std::string gradeKeysJson( std::string_view attrs )
+{
+    std::string out;
+    for( const char c : attrs )
+    {
+        out += c == ' ' ? std::string_view( ",\"" ) : c == '=' ? std::string_view( "\":" ) : std::string_view( &c, 1 );
+    }
+    return out;
+}
+
 // The legend: one clause for set=/why=/unproven=, one for the root's class=/answer=/grade=, each present-only. No "--" (they ride
 // inside an XML comment). Never the word "complete". Each clause holds no inner "; ": the default page 1's core legend cuts the
 // schema comment at a "; " boundary (forpages.h coreSchema), so a clause is kept whole or not at all — never half a definition.
@@ -1519,6 +1531,16 @@ inline Grade gradeCallerSet( const IngestResult& ing, const Graph& g, std::span<
     unindexedHits( gr, ing, t0.name );
     gr.set = gr.why.empty() ? SetGrade::Exact : SetGrade::Floor;
     return gr;
+}
+
+// The callers verb's root attributes (S3 GRADE-REACH): gradeCallerSet over the verb's own resolution `matches` and served `window`,
+// spelled by gradeAttrs; "" when the selector is not one function (C1: ranked, so ungraded). One call for both surfaces: the CLI
+// --callers root (verbs_navigate.h chCallerSetGrade) and its MCP twin find_referencing_symbols (mcpverbs.h symbolQueryJson, as gradeKeysJson).
+inline std::string callerSetFields( const IngestResult& ing, const Graph& g, std::span<const NodeId> matches, std::string_view sym, CallerWindow window,
+                                    std::string_view rootDir )
+{
+    const Grade gr = gradeCallerSet( ing, g, matches, sym, window, /*selfHook=*/false, rootDir );
+    return gr.set == SetGrade::Ranked ? std::string() : gradeAttrs( gr );
 }
 
 // The --for caller hop's grade: `callersXml` is the rendered <callers> element; `selfHookXml` the answer's <selfhooks> ("" when

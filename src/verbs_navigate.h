@@ -301,9 +301,8 @@ inline std::string chCallerSetGrade( const MainDispatch& d, std::span<const rw::
     {
         return {};
     }
-    const std::string_view    rootDir = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? std::string_view( cfg.roots[0] ) : std::string_view();
-    const rw::answergrade::Grade gr   = rw::answergrade::gradeCallerSet( d.ing, d.g, matches, sym, { shown, total }, /*selfHook=*/false, rootDir );
-    return gr.set == rw::answergrade::SetGrade::Ranked ? std::string() : rw::answergrade::gradeAttrs( gr );
+    const std::string_view rootDir = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? std::string_view( cfg.roots[0] ) : std::string_view();
+    return rw::answergrade::callerSetFields( d.ing, d.g, matches, sym, { shown, total }, rootDir );
 }
 
 std::optional<int> runCallHierarchy( const MainDispatch& d )
