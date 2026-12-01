@@ -227,8 +227,8 @@ inline void warnNameOnlyStalled( bool timedOut )
 {
     if( timedOut )
     {
-        rw::emitTo( stderr, "ripwire: git diff --name-only did not finish within the {} s git budget (RIPWIRE_GIT_WALK_SECONDS); no changed-file list is "
-                            "served\n", gitWalkMaxSeconds() );
+        rw::emitTo( stderr, "ripwire: git diff --name-only did not finish within the {} s git budget (RIPWIRE_GIT_READ_SECONDS); no changed-file list is "
+                            "served\n", gitReadMaxSeconds() );
     }
 }
 
@@ -242,8 +242,9 @@ inline bool nameOnlyChangedPaths( const std::string& root, const std::string& re
     // uncommitted edits (HEAD against the tree, whose blobs a checkout has). `againstWorkingTree` is false for a diff of two commits.
     const std::string listHead = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
                                + " diff --no-ext-diff --no-textconv --ignore-submodules=dirty --no-renames --name-only ";
-    // Both reads keep ONE deadline (the walk budget): a git that stalls here ends the list as a refusal, never as a partial list.
-    const auto            deadline = gitWalkDeadline();
+    // Both reads keep ONE deadline (the READ budget, gitmine.h THE READ BUDGET — not the walk's, which a caller may set to "no limit"
+    // for a complete history and must not thereby unbound a diff read): a git that stalls here ends the list as a refusal, never as a partial list.
+    const auto            deadline = gitReadDeadline();
     const GitCommandLines listed   = gitCommandLinesBy( listHead + revArgs + ( againstWorkingTree ? " HEAD" : "" ) + " -- 2>/dev/null", deadline );
     if( !listed.isStarted || listed.timedOut || listed.status != 0 )
     {
@@ -268,19 +269,19 @@ inline bool nameOnlyChangedPaths( const std::string& root, const std::string& re
 
 enum class NumstatRead : std::uint8_t { NotStarted, Read, Failed };
 
-// `git diff --numstat` under the walk budget: its rows into out.paths/skippedModeOnly. Failed = the caller falls back to the tree-level list
+// `git diff --numstat` under the read budget: its rows into out.paths/skippedModeOnly. Failed = the caller falls back to the tree-level list
 // (git exited non-zero, or the budget ended it; in both no row is kept: a prefix of the rows is not a list).
 inline NumstatRead readNumstatRows( const std::string& cmd, NumstatDiff& out )
 {
-    const GitCommandLines run = gitCommandLinesBy( cmd, gitWalkDeadline() );
+    const GitCommandLines run = gitCommandLinesBy( cmd, gitReadDeadline() );
     if( !run.isStarted )
     {
         return NumstatRead::NotStarted;
     }
     if( run.timedOut )
     {
-        rw::emitTo( stderr, "ripwire: git diff --numstat did not finish within the {} s git budget (RIPWIRE_GIT_WALK_SECONDS); the changed files are listed from "
-                            "--name-only instead\n", gitWalkMaxSeconds() );
+        rw::emitTo( stderr, "ripwire: git diff --numstat did not finish within the {} s git budget (RIPWIRE_GIT_READ_SECONDS); the changed files are listed from "
+                            "--name-only instead\n", gitReadMaxSeconds() );
         return NumstatRead::Failed;
     }
     if( run.status != 0 )
@@ -315,7 +316,7 @@ inline NumstatDiff numstatChangedPaths( const std::string& root, const std::stri
 
     // F1 (HISTORY-WALK-HANG): `diff --numstat` reads the blobs of both sides, and on a partial clone git parses every object of the
     // promisor pack before it fails on the first absent one (ClickHouse, 5.2 M objects: past 8 minutes). So it is not started there;
-    // the tree-level list is the answer, said once on stderr. A clone that is not partial runs it under the walk budget instead, for a
+    // the tree-level list is the answer, said once on stderr. A clone that is not partial runs it under the read budget instead, for a
     // git that stalls: a read that outlives the budget is dropped whole (a prefix of the rows is not a list) and the tree-level list stands in.
     const bool partial = gitIsPartialClone( root );
     if( !partial )

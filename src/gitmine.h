@@ -985,32 +985,57 @@ enum class GitWalkCut : std::uint8_t { None, Commits, Time };
 inline constexpr std::uint64_t kGitWalkMaxCommits = 200'000;
 inline constexpr std::uint64_t kGitWalkMaxSeconds = 20;
 
-inline constexpr std::uint64_t kGitWalkBudgetCeiling = 1'000'000'000;   // far above any real budget; keeps now() + seconds and maxCommits + 1 in range
+// THE READ BUDGET (A DIFF READ IS NOT THE WALK). prcontext.h's two `git diff` reads — `--numstat` and the `--name-only` list that
+// stands in for it — used to keep the WALK's deadline. So `RIPWIRE_GIT_WALK_SECONDS=0`, which is "no limit" and is the right answer for
+// a caller who wants a walk COMPLETE (scripts/ci-xplat-outputs.sh exports exactly that, so two runs of one script cut the history at the
+// same commit and their outputs agree), silently left those two reads with no deadline at all: a git that hangs or crawls then holds the
+// process inside os::pipeReadSome until the caller's own timeout kills it. Raised by CodeRabbit on #907. They get their own clock here.
+// 20 s is the number the walk starts from and is deliberately the SAME, so a caller who sets neither variable sees what it saw before;
+// RIPWIRE_GIT_READ_SECONDS moves it, 0 = no limit as above — opt-in, and read by nothing else. A cut read is disclosed by its caller:
+// the list is refused or falls back to the tree-level one, never served as the prefix it reached (prcontext.h).
+inline constexpr std::uint64_t kGitReadMaxSeconds = 20;
 
-inline std::uint64_t gitWalkBudgetValue( const char* envName, std::uint64_t fallback ) noexcept
+inline constexpr std::uint64_t kGitBudgetCeiling = 1'000'000'000;   // far above any real budget; keeps now() + seconds and maxCommits + 1 in range
+
+inline std::uint64_t gitBudgetValue( const char* envName, std::uint64_t fallback ) noexcept
 {
     const char* raw = std::getenv( envName );
     if( raw == nullptr || *raw == '\0' )
     {
         return fallback;
     }
+    // external input: anything but a plain run of decimal digits up to the ceiling keeps the default. strtoull is NOT the screen — it
+    // skips leading whitespace and accepts a sign, so " -0", "+0" and " 0" each parse as 0 with no trailing character and a first
+    // character that is not '-'. The budget then became "no limit" on a malformed value, which is the one direction that must never
+    // happen by accident (CodeRabbit on #913; measured: " -0" and "+0" reached the old screen as 0, while " -5" wrapped to
+    // UINT64_MAX - 4 and the ceiling caught it). So every character is screened BEFORE the conversion.
+    for( const char* digit = raw; *digit != '\0'; ++digit )
+    {
+        if( !VALIDATE( *digit >= '0' && *digit <= '9', "RIPWIRE_GIT_WALK_* / RIPWIRE_GIT_READ_* is a run of decimal digits, no sign and no space (0 = no limit)" ) )
+        {
+            return fallback;
+        }
+    }
     char*               end   = nullptr;
     const std::uint64_t value = std::strtoull( raw, &end, 10 );
-    // external input: anything but a plain number up to the ceiling keeps the default (a huge one overflowed the deadline, and
-    // UINT64_MAX + 1 wrapped the commit cap to `git log -n 0`, an empty history read as a clean one)
-    if( !VALIDATE( *end == '\0' && *raw != '-' && value <= kGitWalkBudgetCeiling, "RIPWIRE_GIT_WALK_* is a plain number no larger than 1e9 (0 = no limit)" ) )
+    // the ceiling still has work to do on an all-digit value: a huge one overflowed the deadline, and UINT64_MAX + 1 wrapped the commit
+    // cap to `git log -n 0`, an empty history read as a clean one. `*end` is belt to those braces, since the screen above left no
+    // non-digit for strtoull to stop on except an ERANGE overflow, which the ceiling refuses anyway.
+    if( !VALIDATE( *end == '\0' && value <= kGitBudgetCeiling, "RIPWIRE_GIT_WALK_* / RIPWIRE_GIT_READ_* is a plain number no larger than 1e9 (0 = no limit)" ) )
     {
         return fallback;
     }
     return value;
 }
-inline std::uint64_t gitWalkMaxCommits() noexcept { return gitWalkBudgetValue( "RIPWIRE_GIT_WALK_COMMITS", kGitWalkMaxCommits ); }
-inline std::uint64_t gitWalkMaxSeconds() noexcept { return gitWalkBudgetValue( "RIPWIRE_GIT_WALK_SECONDS", kGitWalkMaxSeconds ); }
-inline std::chrono::steady_clock::time_point gitWalkDeadline() noexcept
+inline std::uint64_t gitWalkMaxCommits() noexcept { return gitBudgetValue( "RIPWIRE_GIT_WALK_COMMITS", kGitWalkMaxCommits ); }
+inline std::uint64_t gitWalkMaxSeconds() noexcept { return gitBudgetValue( "RIPWIRE_GIT_WALK_SECONDS", kGitWalkMaxSeconds ); }
+inline std::uint64_t gitReadMaxSeconds() noexcept { return gitBudgetValue( "RIPWIRE_GIT_READ_SECONDS", kGitReadMaxSeconds ); }
+inline std::chrono::steady_clock::time_point gitBudgetDeadline( std::uint64_t seconds ) noexcept
 {
-    const std::uint64_t seconds = gitWalkMaxSeconds();
     return seconds == 0 ? std::chrono::steady_clock::time_point::max() : std::chrono::steady_clock::now() + std::chrono::seconds( seconds );
 }
+inline std::chrono::steady_clock::time_point gitWalkDeadline() noexcept { return gitBudgetDeadline( gitWalkMaxSeconds() ); }   // the history walk only
+inline std::chrono::steady_clock::time_point gitReadDeadline() noexcept { return gitBudgetDeadline( gitReadMaxSeconds() ); }   // prcontext.h's two diff reads only
 
 // A git read that keeps a deadline. gitCommandLines blocks in fread, so a git that stopped writing, or one that is still working out
 // what to say, holds the caller for as long as it likes. This reads the descriptor with poll (os::pipeReadSome) and, at the deadline,

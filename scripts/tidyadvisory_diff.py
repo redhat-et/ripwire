@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tidyadvisory_diff.py - compare the nightly ADVISORY clang-tidy report against .clang-tidy-baseline.txt.
 
-WHAT IT IS FOR. The advisory clang-tidy step (ci.yml, `style` job; schedule and workflow_dispatch only) reports on
+WHAT IT IS FOR. The advisory clang-tidy step (ci.yml, `tidy-advisory` job; schedule and workflow_dispatch only) reports on
 the broad .clang-tidy catalogue and never gates. A report nobody reads is not a signal, so this script turns a report
 into a diff: NEW rows (not in the baseline) are what the nightly tracking issue lists; GONE rows (in the baseline, no
 longer reported) are baseline entries to prune. It is advisory itself: it always exits 0.
@@ -50,7 +50,7 @@ BASELINE_HEADER = """\
 # One row per finding: file TAB check TAB anchor (the trimmed source line; no line numbers, so unrelated edits do not
 # churn it). Sorted. Every row is either a fix still to come or a triaged false positive / accepted finding; a fixed
 # finding's row is deleted, never kept as a record.
-# The nightly advisory run (ci.yml `style` job, schedule/workflow_dispatch) diffs its report against this file with
+# The nightly advisory run (ci.yml `tidy-advisory` job, schedule/workflow_dispatch) diffs its report against this file with
 # scripts/tidyadvisory_diff.py and opens or updates ONE tracking issue (label clang-tidy-advisory) listing the NEW rows.
 # REGENERATE: take the `tidy-advisory` artifact of a nightly or workflow_dispatch run, review its
 # tidy-advisory-baseline-candidate.txt against this file, and commit the rows you accept (or the whole candidate).
