@@ -2568,11 +2568,12 @@ condArm D31 "MCP impact over a tree with a test, at its DEFAULT posture (compact
 # needle is the reading's own opener, as in (D23)/(D30). Green on the red build by construction, like (D7). Shown able to fail:
 # with the reading spliced into the legend of --callers=run over this corpus, the row's check read the needle as spelled and no
 # <s tested=> row as carried, which is its FAIL.
-cdRun "$TMP/d32.run" "$TESTED" --callers=run --legend=compact
+# S4 STOP-PAGE: test_run is the whole caller set, so the default stop page drops hop_tested=; the control reads the page without it
+cdRun "$TMP/d32.run" "$TESTED" --callers=run --legend=compact --lookup-stop=off
 [ "$( ca carries "$TMP/d32.run" callers:hop_tested )" = 1 ] && [ "$( ca carries "$TMP/d32.run" s:tested )" != 1 ] \
     || no "(D32) control: --callers=run over the tested corpus no longer carries hop_tested= without a tested row, so it proves nothing about the row reading being present-only"
 d32bad=0; d32n=0
-for v in "$TESTED@--callers=run" "$TESTED@--safe-delete=helper" "$REPO@--callers=distance" "$REPO@--impact=distance" "$REPO@"; do
+for v in "$TESTED@--callers=run --lookup-stop=off" "$TESTED@--safe-delete=helper" "$REPO@--callers=distance" "$REPO@--impact=distance" "$REPO@"; do
     dir="${v%%@*}"; args="${v#*@}"
     cdRun "$TMP/d32.c" "$dir" $args --legend=compact
     if [ ! -s "$TMP/d32.c" ]; then

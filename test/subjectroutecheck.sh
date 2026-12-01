@@ -103,7 +103,8 @@ for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
     if not ok: fails.append(f"{arm} {q[:50]}")
     if arm == "N" and on != rep: fails.append(f"N {q[:50]}: ON and report differ on a question that routes as before")
     if arm == "X" and not on.startswith("<!-- ripwire for") and "<ctx " not in on: fails.append(f"X {q[:50]}: the unrouted answer is not the --for answer")
-    if arm == "R" and '<reexports><def n="createStore" p="web/store.ts"' not in on: fails.append(f"R {q[:50]}: the ON answer's <reexports> does not start at createStore's definition")
+    # #866 ANSWER-GRADE: set= may ride <reexports>
+    if arm == "R" and not re.search(r'<reexports(?: set="[a-z]+")?><def n="createStore" p="web/store.ts"', on): fails.append(f"R {q[:50]}: the ON answer's <reexports> does not start at createStore's definition")
     if on != rep: seen["Odiff"] += 1
     if attr(ro, "kind") in LEGEND:
         seen["G"] += 1

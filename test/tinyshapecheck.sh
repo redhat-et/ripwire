@@ -129,9 +129,12 @@ def no(m):
     global bad; bad += 1; print("  FAIL " + m)
 def run(b, args, knob=None, root=None, extra=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_TINY_SHAPE") and k != "RIPWIRE_NO_ROWLINES"}
+    env.setdefault("RIPWIRE_LOOKUP_STOP", "0")   # the ranked tiny page: S4's lookup form (exact where-defined) has its own gate, lookupstopcheck
     env.update(extra or {})
     if knob == "force": env["RIPWIRE_TINY_SHAPE_FORCE"] = "1"
     elif knob is not None: env["RIPWIRE_TINY_SHAPE"] = knob
+    # S2 (#909) answers a plain where-defined question with the defs verb; this gate is the --for tiny page's
+    if any(x.startswith("--for=") for x in args) and "--no-verb-route" not in args: args = list(args) + ["--no-verb-route"]
     p = subprocess.run([b, root or F, "--no-cache"] + args, cwd=root or F, env=env, capture_output=True)
     if p.returncode != 0 or not p.stdout:   # a failed call must not compare equal to another failed call (CodeRabbit on #742)
         no("ripwire %s (knob %s) exited %d with %d B of output: %s" % (" ".join(args), knob, p.returncode, len(p.stdout), p.stderr.decode("utf-8", "replace").strip()[:300]))

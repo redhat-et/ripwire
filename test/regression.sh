@@ -780,6 +780,7 @@ for _g in \
     localitycheck \
     localscountcheck \
     locatoragentcheck \
+    lookupstopcheck \
     loopconservationcheck \
     lpincheck \
     lstiercapcheck \

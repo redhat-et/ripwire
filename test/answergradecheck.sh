@@ -404,6 +404,7 @@ elif wc_seen == len(WHO) and not arm_fail.get("G0"):
 def verb(repo, argv, env_off=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
     env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    env["RIPWIRE_LOOKUP_STOP"] = "0"   # the grade alone: S4's stop page (built on set=exact) has its own gate, lookupstopcheck
     if env_off: env["RIPWIRE_ANSWER_GRADE"] = "0"
     p = subprocess.run([BIN, repo, "--no-cache"] + list(argv), cwd=repo, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
     return p.returncode, p.stdout.decode("utf8", "replace"), p.stderr.decode("utf8", "replace")
