@@ -331,7 +331,7 @@ inline std::string tailPointerText( std::string_view text, std::span<const TailP
         out += s.p;
         out += "\" sym=\"";
         out += s.sym;
-        if( ranged && !s.line.empty() && !s.endLine.empty() ) { rw::readnarrow::logRange( s.p, s.sym, s.line, s.endLine ); }
+        if( ranged && !s.line.empty() && !s.endLine.empty() ) { rw::readnarrow::logRange( { std::string( s.p ), std::string( s.sym ), std::string( s.line ), std::string( s.endLine ) } ); }
         out += s.rank.empty() ? std::string() : "\" r=\"" + std::string( s.rank );
         out += s.kind.empty() ? std::string() : "\" ptr=\"" + std::string( s.kind );
         out += "\"/>";
