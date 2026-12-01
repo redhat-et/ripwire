@@ -88,10 +88,31 @@ counters(){   # counters FIELD DIR -> the summed value over the run's `[mem] md_
         | awk '{ s += $1; n += 1 } END { if( n > 0 ) { print s } }'
 }
 mapOf(){ ( cd "$1" && "$BIN" . --no-cache 2>/dev/null ); }
-# scopeOf NAME MAP -> that section row's sc= value, or "-" when the row carries none
+# scopeOf NAME MAP -> that section row's sc= value, "-" when the row carries none, or MISSING-ROW when the
+# map has no such row at all. The two zero cases MUST stay distinguishable: "-" is also a legitimate WANT (a
+# heading whose expected parent is top level), so collapsing them let an arm pass on a heading the map never
+# emitted -- it compared "-" against "-" and called that agreement. CodeRabbit on #910 caught it.
 scopeOf(){
-    printf '%s' "$2" | grep -o "<s t=\"sec\" n=\"$1\"[^>]*>" | head -1 | grep -o 'sc="[^"]*"' | head -1 | cut -d'"' -f2 \
+    local row
+    row="$( printf '%s' "$2" | grep -o "<s t=\"sec\" n=\"$1\"[^>]*>" | head -1 )"
+    if [ -z "$row" ]; then
+        printf 'MISSING-ROW'
+        return
+    fi
+    printf '%s' "$row" | grep -o 'sc="[^"]*"' | head -1 | cut -d'"' -f2 \
         | awk '{ print } END { if( NR == 0 ) { print "-" } }'
+}
+
+# The control for the fix above: a name the map cannot contain must NOT read as the unscoped "-", or every
+# arm that expects "-" is vacuous. Asserted on the real map, not a fixture, so it cannot rot separately.
+scopeOfSelfTest(){
+    local absent
+    absent="$( scopeOf "ZZ_no_such_heading_$$" "$1" )"
+    if [ "$absent" = "MISSING-ROW" ]; then
+        ok "(S) scopeOf separates a missing row from an unscoped one (absent -> MISSING-ROW, not \"-\")"
+    else
+        no "(S) scopeOf returned '$absent' for a heading the map has no row for - expected MISSING-ROW; every arm wanting \"-\" is vacuous"
+    fi
 }
 
 echo "-- (P1) the hierarchy pass ran at both sizes"
@@ -222,6 +243,7 @@ with open( out + '/expect.txt', 'w' ) as f:
         f.write( '%s %s\n' % ( names[ i ], parent ) )
 " "$TMP/rnd"
 MAPR="$( mapOf "$TMP/rnd" )"
+scopeOfSelfTest "$MAPR"
 rndBad=0; rndSeen=0
 while read -r nm want; do
     got="$( scopeOf "$nm" "$MAPR" )"

@@ -452,7 +452,8 @@ inline std::uint8_t magnitudeOf( const quality::Regression& r, const RowFacts& f
 }
 
 // THE RULE (DESIGN 3.2), first match wins, demote-only: the cause and the tier it WOULD give. Computed, never applied in SIG-0.
-inline std::pair<Cause, Tier> ruleStepOf( const quality::Regression& r, const RowEvidence& evidence, const KindSignals* ks ) noexcept
+inline std::pair<Cause, Tier> ruleStepOf( const quality::Regression& r, const RowEvidence& evidence, const KindSignals* ks,
+                                          bool reachMeasured ) noexcept
 {
     if( evidence.exposure == 0 )
     {
@@ -470,7 +471,12 @@ inline std::pair<Cause, Tier> ruleStepOf( const quality::Regression& r, const Ro
     {
         return { r.kind == "tangle" ? Cause::LengthOnly : Cause::Margin, Tier::Report };
     }
-    if( ks != nullptr && ks->usesReach && evidence.magnitude == 1 && evidence.exposure == 1 )
+    // reachMeasured is required by ABSENT IS NEUTRAL at the top of this file: a fact this build does not have fires NO step.
+    // exposure cannot carry the distinction -- `reached` is false for a MEASURED entry=0 and for an ABSENT entry=-1 alike, so both
+    // read X1, and RowEvidence is size-locked at 4 bytes (DESIGN section 0 row 5) with no room for a fourth signal. Without this
+    // guard a product library with no main (entry stays -1) had its seven-parameter low-fan-in rows reported cause=reach:none
+    // would=report, asserting reach was measured and found absent when it was never measured at all. CodeRabbit on #910.
+    if( ks != nullptr && ks->usesReach && reachMeasured && evidence.magnitude == 1 && evidence.exposure == 1 )
     {
         return { Cause::ReachNone, Tier::Report };
     }
@@ -491,7 +497,7 @@ inline RowJudgement judgeRow( const quality::Regression& r, EvidenceContext& cx 
     j.evidence.exposure         = exposure;
     j.evidence.magnitude        = magnitudeOf( r, j.facts );
     j.evidence.certainty        = 1;   // no named fallback is wired into a row yet (DESIGN 2.3's C0 facts are later lanes')
-    const auto [ cause, tier ]  = ruleStepOf( r, j.evidence, ks );
+    const auto [ cause, tier ]  = ruleStepOf( r, j.evidence, ks, j.facts.entry >= 0 );   // entry == -1 is ABSENT, never a measured "not reached"
     j.evidence.cause            = static_cast<std::uint8_t>( cause );
     j.wouldBe                   = cause == Cause::None ? j.base : tier;
     j.because                   = cause == Cause::None  ? std::string()
