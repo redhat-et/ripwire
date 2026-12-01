@@ -200,7 +200,7 @@ inline constexpr std::string_view kDefsSetLegend =
     "same-named definitions untied, unproven_defs=). ";
 inline constexpr std::string_view kGrepSetLegend =
     "set=exact: complete=1 restated, every occurrence in the indexed tree is a row here. set=floor why=: at least these; why= names what "
-    "withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back). ";
+    "withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N). ";
 
 namespace detail
 {

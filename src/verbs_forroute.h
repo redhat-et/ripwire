@@ -904,7 +904,8 @@ std::optional<std::string> withMcpRouteDispatch( const IngestResult& ing, const 
     std::vector<std::uint32_t>         forChurn;
     RedactCounts                       redactCounts;
     const MainDispatch d{ cfg, ing, g, root, false, ws, fanIn, &fanIn, qmetrics, nullptr, &qmetrics.cbo, &qmetrics.tested, &qmetrics.lcom4,
-                          nullptr, forChurn, redactCounts, nullptr, nullptr, false, nullptr, true };
+                          nullptr, forChurn, redactCounts, nullptr, nullptr, false, nullptr, true, /*pageRowCap=*/-1, /*pageRowsOut=*/nullptr,
+                          /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) };   // S3: as the CLI's dispatch
     return use( d );
 }
 
