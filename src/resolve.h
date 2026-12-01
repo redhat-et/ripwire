@@ -8432,6 +8432,29 @@ struct Narrower
     // "Class::m" → the classes a class-scope `using Base::m;` re-exports `m` from (buildUsingReexports above). Read by
     // ownMethodSet only; empty on a corpus without one, where every probe is the plain canonByName hit it always was.
     const HashMap<std::string, std::vector<std::string>>& usingReexports;
+    // RESOLVE-WORKERS: the flat table is SHARED and read-only here, but (L) call-result typing can ADD a key to it while the
+    // loop runs (a C++ `auto` declaration typed by the call it is initialised from). An insert into a shared hash table is
+    // not a thing N workers may do, so the worker that makes it puts the entry in its OWN overlay and hands the pointer
+    // here. A key is in the base OR the overlay, never both, so this lookup order is the one-table lookup it replaced.
+    // nullptr: no overlay (the build-time Narrower, and every Narrower a one-worker run makes).
+    const HashMap<std::string, FlatRecvType>* const varTypeAdds;
+
+    // the flat table's entry for `key`, the overlay included; nullptr when neither holds it
+    const FlatRecvType* flatRecvTypeOf( const std::string& key ) const noexcept
+    {
+        if( const auto vit = varType.find( key ); vit != varType.end() )
+        {
+            return &vit->second;
+        }
+        if( varTypeAdds != nullptr )
+        {
+            if( const auto oit = varTypeAdds->find( key ); oit != varTypeAdds->end() )
+            {
+                return &oit->second;
+            }
+        }
+        return nullptr;
+    }
 
     // reused key-assembly buffers — one `Narrower` drives the whole (single-threaded) resolve loop, so the
     // `scope::name` / `<fromSymbol>#var` lookup keys are built IN PLACE (clear()+append(), capacity kept) into
@@ -8523,9 +8546,10 @@ struct Narrower
                        const rw::FileSetStore&                              incl,
                        const std::vector<std::uint32_t>&                    symFile,
                        const HashMap<std::string, std::vector<std::string>>& reexports,
-                       const rw::FileSetStore*                              rule3Incl = nullptr ) noexcept
+                       const rw::FileSetStore*                              rule3Incl = nullptr,
+                       const HashMap<std::string, FlatRecvType>*            varAdds   = nullptr ) noexcept
         : canonByName( canon ), varType( vt ), scopedDecls( scoped ), fileIncludes( incl ), rule3Includes( rule3Incl != nullptr ? *rule3Incl : incl ),
-          symFileId( symFile ), usingReexports( reexports ),
+          symFileId( symFile ), usingReexports( reexports ), varTypeAdds( varAdds ),
           identity( canon, incl, symFile ) {}
 
     // append base-10 `n` to `dst` without an intermediate std::to_string allocation (matches to_string bytes).
@@ -10127,12 +10151,12 @@ struct Narrower
         {
             return scopedRecvVarType( r, sit->second );
         }
-        const auto vit = varType.find( keyBind );
-        if( vit == varType.end() || ( vit->second.arrowOnly && !r.viaArrow ) )
+        const FlatRecvType* const flat = flatRecvTypeOf( keyBind );
+        if( flat == nullptr || ( flat->arrowOnly && !r.viaArrow ) )
         {
             return RecvVarType{};   // a smart pointer's pointee (a call result's, train 29) answers `->` only, never `.`
         }
-        return RecvVarType{ vit->second.type, vit->second.writtenQualified, nullptr };
+        return RecvVarType{ flat->type, flat->writtenQualified, nullptr };
     }
 
     // recvVarType's lexical answer: the declaration of the name innermost at the site, and the type its record wrote
