@@ -63,6 +63,7 @@ export RIPWIRE_NO_ROWLINES=1
 # ranked rows as <t p= sym= r=/> pointers in their place. The floor's row quota counts RANKED ENTRIES — a <d> row or such a pointer
 # (XML), a row object or a pointer object (--json) — so the gate reads the answer as shipped; the rules are pinned in their own gates.
 unset RIPWIRE_NO_SIBLING_DEMOTE RIPWIRE_NO_DECL_TWIN
+unset RIPWIRE_QSUBJECT   # QSUBJECT (card S1): the default ON answer; (4)/(4d) normalise the subject out and (4f) holds that strip
 ranked(){ grep -oE '<d |<t [^>]* r="[0-9]+"' | wc -l | tr -d ' '; }
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -217,17 +218,25 @@ a_bytes="$( printf '%s' "$A_OUT" | wc -c | tr -d ' ' )"
 # exactly what they measured; (4b), the WHOLE answer, moves 4300 -> 4600 B by the measured act cost (+221 B here), still far below
 # the 5307 B padded answer. (4e) proves the strip is live (it removed bytes) and that it removed ONLY the act line.
 ACT_STRIP='import re,sys; s=sys.stdin.read(); s=re.sub(r"<act read=\"[^\"]*\"/>","",s); s=re.sub(r"<!-- the act line:.*?-->","",s,flags=re.S); sys.stdout.write(s)'
-A_OUT_NOACT="$( printf '%s' "$A_OUT" | python3 -c "$ACT_STRIP" )"
+# RE-PIN 2026-12-01 (lane qsubject-core, card S1; rule 4): page 1 carries the question's subject — subject="FLOORANCHOR_uniquefn" on the
+# root and its full-legend clause "; subject=: what the question asks about, ... nothing was routed, ranked or cut by it" — +208 B on
+# this answer (measured: 4447 -> 4655 B on macOS; CI's longer /var/folders root: 4686). Report-only by contract (questionsubjectcheck
+# (O)): it names what was asked, it is not padding. By the act line's precedent, (4) and (4d) normalise the attribute and its clause
+# out (SUBJ_STRIP) and keep their 3000 / 3500 B ceilings measuring what they measured; (4b), the WHOLE answer, moves 4600 -> 4800 B by
+# the measured cost; (4f) proves the strip is live and removed ONLY the subject (the RIPWIRE_QSUBJECT=0 answer, est_tokens= aside).
+SUBJ_STRIP='import re,sys; s=sys.stdin.read(); i=s.find(">"); s=re.sub(r" subject(?:_type|_multi)?=\"[^\"]*\"","",s[:i])+s[i:]; w="; subject=: what the question asks about, read from its words (a symbol\x27s selector unless subject_type= names another kind); report-only: nothing was routed, ranked or cut by it"; s=s.replace(w,"").replace("; subject_type=literal|file|glob: a quoted text, a file or a name pattern","").replace("; subject_multi=1: it asks for every definition",""); sys.stdout.write(s)'
+A_OUT_NOACT="$( printf '%s' "$A_OUT" | python3 -c "$ACT_STRIP" | python3 -c "$SUBJ_STRIP" )"
 a_norm_bytes="$( printf '%s' "$A_OUT_NOACT" | python3 -c 'import re,sys; s=sys.stdin.read(); s=re.sub(r"<callers [^>]*>.*?</callers>","",s,flags=re.S); s=re.sub(r"; callers of=:.*?next= lists the whole caller radius","",s,flags=re.S); sys.stdout.write(s)' | sed -E 's/ e="[0-9]+"//g; s/; e= on a d row: the 1-based line where that definition ends, body-inclusive; absent when the extent is not known \(extent_suspect, docs, config\), never 0; l= is the line of the definition.s name, so a definition can start above l=//' \
                  | python3 -c 'import re,sys; s=sys.stdin.read(); s=re.sub(r"<t p=\"[^\"]*\" sym=\"[^\"]*\"/>","",s); m=re.search(r"; tail: [^\]]*?budget-trimmed row\)",s); s=s.replace(m.group(0),"x"*391) if m and len(m.group(0))>391 else s; sys.stdout.write(s)' | wc -c | tr -d ' ' )"
 case "$a_bytes$a_norm_bytes" in *[!0-9]*|'') no "(4) byte counts are not numeric ('$a_bytes' / '$a_norm_bytes')"; a_bytes=999999; a_norm_bytes=999999 ;; esac
 [ "$a_norm_bytes" -lt 3000 ] && ok "(4) the floored bundle without e= and its clause is $a_norm_bytes B (< 3000; pre-fix was 5307 B on this fixture)" \
                              || no "(4) the floored bundle without e= and its clause is $a_norm_bytes B, over the 3000 B ceiling"
-[ "$a_bytes" -lt 4600 ] && ok "(4b) the whole floored bundle is $a_bytes B (< 4600 with e=, the tail page rows, the caller hop, the act line and their legend clauses)" \
-                        || no "(4b) the whole floored bundle is $a_bytes B, over the 4600 B ceiling"
+[ "$a_bytes" -lt 4800 ] && ok "(4b) the whole floored bundle is $a_bytes B (< 4800 with e=, the tail page rows, the caller hop, the act line, the subject and their legend clauses)" \
+                        || no "(4b) the whole floored bundle is $a_bytes B, over the 4800 B ceiling"
 A_OFF="$( RIPWIRE_NO_CALLER_HOP=1 rw --for=FLOORANCHOR_uniquefn --legend=full )"
 A_OFF_ALL="$( RIPWIRE_NO_CALLER_HOP=1 RIPWIRE_NO_ACTLINE=1 rw --for=FLOORANCHOR_uniquefn --legend=full )"
-A_OFF="$( printf '%s' "$A_OFF" | python3 -c "$ACT_STRIP" )"
+A_OFF="$( printf '%s' "$A_OFF" | python3 -c "$ACT_STRIP" | python3 -c "$SUBJ_STRIP" )"
+A_OFF_ALL="$( printf '%s' "$A_OFF_ALL" | python3 -c "$SUBJ_STRIP" )"
 a_off_bytes="$( printf '%s' "$A_OFF" | wc -c | tr -d ' ' )"
 a_on_strip="$( printf '%s' "$A_OUT_NOACT" | python3 -c 'import re,sys; s=sys.stdin.read(); s=re.sub(r"<callers [^>]*>.*?</callers>","",s,flags=re.S); s=re.sub(r"; callers of=:.*?next= lists the whole caller radius","",s,flags=re.S); s=re.sub(r" est_tokens=\"[0-9]+\"","",s); sys.stdout.write(s)' )"
 a_off_strip="$( printf '%s' "$A_OFF" | sed -E 's/ est_tokens="[0-9]+"//g' )"
@@ -247,6 +256,19 @@ if printf '%s' "$A_OUT" | grep -q '<act read="'; then
     fi
 else
     ok "(4e) this answer carries no act line (a binary without it, or RIPWIRE_NO_ACTLINE): (4)/(4d) measure the answer as it is"
+fi
+# (4f) the subject strip is live and exact: on an answer carrying subject= it removed bytes, and what is left is the RIPWIRE_QSUBJECT=0
+# answer (est_tokens= aside: it prices the subject's bytes), so SUBJ_STRIP cannot hide anything but the subject from (4) and (4d).
+A_NOSUBJ="$( RIPWIRE_QSUBJECT=0 rw --for=FLOORANCHOR_uniquefn --legend=full )"
+if printf '%s' "$A_OUT" | grep -q ' subject="'; then
+    a_subj_strip="$( printf '%s' "$A_OUT" | python3 -c "$SUBJ_STRIP" | sed -E 's/ est_tokens="[0-9]+"//g' )"
+    if [ -n "$A_NOSUBJ" ] && [ "${#a_subj_strip}" -lt "${#A_OUT}" ] && [ "$a_subj_strip" = "$( printf '%s' "$A_NOSUBJ" | sed -E 's/ est_tokens="[0-9]+"//g' )" ]; then
+        ok "(4f) the subject strip removed the subject only (${#A_OUT} -> ${#a_subj_strip} chars; what is left is RIPWIRE_QSUBJECT=0's answer)"
+    else
+        no "(4f) the subject strip removed nothing, or the answer minus its subject is not the RIPWIRE_QSUBJECT=0 answer"
+    fi
+else
+    ok "(4f) this answer carries no subject (a binary without it, or RIPWIRE_QSUBJECT=0): (4)/(4d) measure the answer as it is"
 fi
 if printf '%s' "$A_OUT" | grep -q ' e="'; then
     [ "$a_norm_bytes" -lt "$a_bytes" ] \
