@@ -260,11 +260,14 @@ a4_churn=$( tr '>' '\n' <"$TMP/for-nl.xml" | grep -o 'churn="[0-9]*"' | head -1 
 [ "$a4_churn" = 1 ] && ok "A4 a<LF>b.cpp has churn=1 — one path, one commit" \
                     || no "A4 a<LF>b.cpp churn='$a4_churn', want 1"
 
+# The verdict needs EVERY A4 check above, not a subset: with a4_rows/a4_nl left out, an --owners that dropped the
+# newline path (5 rows, all real@x.com) beside a --for that still says churn=1 would export `repelled`.
 a4v="unproven"
-[ "$a4_spoof" = "real@x.com" ] && [ "$a4_forged" = 0 ] && [ "$a4_committer" = 0 ] && [ "$a4_churn" = 1 ] \
+[ "$a4_rc" = 0 ] && [ "$a4_rows" = 6 ] && [ "$a4_nl" = "real@x.com" ] \
+    && [ "$a4_spoof" = "real@x.com" ] && [ "$a4_forged" = 0 ] && [ "$a4_committer" = 0 ] && [ "$a4_churn" = 1 ] \
     && [ "$a4_true" = "$a4_rows" ] && a4v="repelled"
 row "A4" "cli" "top=real@x.com" \
-    "top=real@x.com on $a4_true/$a4_rows rows; forged-author x seen $a4_forged time(s); committer-email rows $a4_committer; spoof top=$a4_spoof; a<LF>b.cpp churn=$a4_churn (one path)" \
+    "rc=$a4_rc; top=real@x.com on $a4_true/$a4_rows rows; a<LF>b.cpp top=$a4_nl; forged-author x seen $a4_forged time(s); committer-email rows $a4_committer; spoof top=$a4_spoof; a<LF>b.cpp churn=$a4_churn (one path)" \
     "${SECONDS}s" "$a4v"
 
 # ═══ the MCP / HTTP arms (A1b, A2a, A2h, A3, A5h, A5s) ═══════════════════════════════════════════════════
@@ -640,7 +643,7 @@ def httpExchange( port, token, nbytes ):
 
 tok  = "a5h-%d" % os.getpid()
 proc, port = serve( FIXTURE, tok )
-a5h_ok, a5h_wall, a5h_obs = True, 0.0, ""
+a5h_ok, a5h_wall, a5h_obs, a5h_after = True, 0.0, "", False
 if proc is None:
     no( "A5h could not start a listener on any probed port" ); a5h_ok = False
 else:
@@ -658,7 +661,8 @@ else:
         a5h_obs = "%s%s" % ( status.replace( "HTTP/1.1 ", "" ),
                              " + the 8 MB sentence" if A5HW in body else " (no 8 MB sentence)" )
         try:
-            if '"result"' in httpCall( port, tok, '{"jsonrpc":"2.0","id":9,"method":"tools/list"}' ):
+            a5h_after = '"result"' in httpCall( port, tok, '{"jsonrpc":"2.0","id":9,"method":"tools/list"}' )
+            if a5h_after:
                 ok( "A5h the server still serves tools/list after the 413" )
             else:
                 no( "A5h tools/list after the 413 did not answer a result" ); a5h_ok = False
@@ -668,7 +672,8 @@ else:
         proc.terminate()
         try: proc.wait( 10 )
         except Exception: proc.kill()
-row( "A5", "http", "413 Payload Too Large", a5h_obs + "; tools/list answered after it",
+# The recovery half is MEASURED too: a 413 followed by a dead server must not print "answered".
+row( "A5", "http", "413 Payload Too Large", a5h_obs + "; tools/list after it %s" % ( "answered" if a5h_after else "MISSING" ),
      "%.2fs" % a5h_wall, "repelled" if a5h_ok else "unproven" )
 
 # ═══ A5s — the stdio LINE cap refuses at ITS bound, once, and the stream resyncs ═════════════════════════
