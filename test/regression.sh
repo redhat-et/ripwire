@@ -549,6 +549,7 @@ for _g in \
     expandsibscheck \
     expandtokencheck \
     expandtopk0check \
+    exploratorystopcheck \
     extentcheck \
     externalvetocheck \
     failuredefaultcheck \

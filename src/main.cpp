@@ -4559,7 +4559,8 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
     const auto emitCaptured = [&doc, rc]() { return emitCapturedDoc( doc, rc ); };
     // S4 STOP-PAGE (lookupstop.h): an exact callers / defs / grep answer is a stop page — BEFORE the compact dialect, which then
     // defines the attributes left on it (a dropped gauge takes its reading with it). Off, or not exact: untouched.
-    (void)rw::lookupstop::applyStopPage( doc, cfg.lookupStopSpec );
+    (void)rw::lookupstop::applyStopPage( doc, { cfg.lookupStopSpec, cfg.exploratoryStopSpec } );   // + EXPLORATORY-STOP: an impact answer's coverage
+    rw::lookupstop::carryExploratorySwitch( doc, cfg.exploratoryStopSpec );   // I6: a spelled --exploratory-stop= rides the impact answer's next=
     // the DEFAULT posture shapes what it can and leaves the rest exactly as it was emitted (cfg.legendDefaulted);
     // only an ASKED --legend=compact refuses an answer the dialect cannot shape
     // forbudget-soft: an explicit --token-budget on a task lens is a SOFT target — the settle never labels it "over"

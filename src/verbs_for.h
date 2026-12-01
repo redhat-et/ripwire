@@ -5944,7 +5944,8 @@ inline std::string reportSwitchNext( const rw::Config& cfg, bool sigs = false )
 // Kept out of forUnbudgetedCall, whose bare form also decides whether a --for is BARE (verbs_forroute.h): the grade shapes no row.
 inline std::string forGradeNextFlag( const rw::Config& cfg )
 {
-    return reportSwitchNext( cfg, /*sigs=*/true );
+    return reportSwitchNext( cfg, /*sigs=*/true )
+         + spelledFlag( "--exploratory-stop=", cfg.exploratoryStopSpec );   // EXPLORATORY-STOP: a --for continuation only (the flag rides --for and --impact)
 }
 
 // The same --for call without its budget: what a shed unit's next= re-asks (the posture flags it was answered under, the ranking's).

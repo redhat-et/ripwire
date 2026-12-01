@@ -11700,8 +11700,9 @@ inline void emitImpactFileRollupXml( std::FILE* out, const IngestResult& ing, co
         return;
     }
     std::vector<char> esc;
-    rw::emitTo( out, "<files files=\"{}\" shown_files=\"{}\" files_capped=\"{}\"{}{}>", r.rows.size(), r.shown, r.capped ? "1" : "0",
-                rw::nextAttrXml( r.next, "files_next" ), impactRollupTypeAttrs( r, /*json=*/false ) );   // L7
+    rw::emitTo( out, "<files files=\"{}\" shown_files=\"{}\" files_capped=\"{}\"{}{}{}>", r.rows.size(), r.shown, r.capped ? "1" : "0",
+                rw::nextAttrXml( r.next, "files_next" ), impactRollupTypeAttrs( r, /*json=*/false ),   // L7
+                r.coveredDepth == 0 ? std::string() : " covered_d=\"" + std::to_string( r.coveredDepth ) + "\"" );   // EXPLORATORY-STOP
     for( std::size_t i = 0; i < r.shown; ++i )
     {
         const std::string_view raw = ing.files[ r.rows[i].fileId ];

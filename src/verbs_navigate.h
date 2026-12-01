@@ -8,6 +8,7 @@
 #include "hopbody.h"   // PATH-HOP-BODY: the middle hops' bodies of a reached --path
 #include "pathroute.h" // PATH-ROUTE v2: the route verdict (hedged / refused name-stitched chain), shared with MCP path_between
 #include "pathanswer.h" // PATH-ANSWER: the one --path answer writer, shared with MCP path_between
+#include "exploratorystopswitch.h" // EXPLORATORY-STOP: exploratoryStopOn — covered_d= on the impact rollup
 #include "typeuse.h"   // L7: --impact of a type seeds its walk from the symbols that name it
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
@@ -3689,6 +3690,7 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + rw::declinedSitesLegend( rw::declinedSitesLegendFlags( imDc.views, /*callersForm=*/true, imDc.cut, cfg.columnar ) ),   // ix2-slice: + the <dc> rows, one per counted call
                  rw::declinedIfaceLegend( imDeclinedIface > 0 ),
                  ( std::string( rw::modScopeLegend( imHasModScope ) )
+                   + std::string( imFiles.coveredDepth > 0 ? rw::exploratorystop::kCoveredLegend : std::string_view() )   // EXPLORATORY-STOP
                    + rw::impactRollupLegend( !imFiles.rows.empty() && !cfg.columnar, imports.umbrella, rw::impactRollupHedged( imFiles ),
                                              !imports.next.empty() && !cfg.columnar, rw::ImpactRollupTypeClauses{ imFiles.typed, imFiles.typeDefs, imFiles.typeCapped } )
                    + rw::defTableLegend( { .table = imAttr.groups.multi(), .cut = imListing.cut, .sole = imAttr.groups.size() == 1 } )   // IMPACT-SOLE-DEF: the one-group row's clause
@@ -3884,6 +3886,15 @@ inline int impactPathOrRefuse( const rw::Config& cfg, const rw::IngestResult& in
                                      "ripwire: --impact symbol not found: ", cfg.impactSym, "--impact=" );   // §B4.2
 }
 
+// EXPLORATORY-STOP (lookupstop.h impactClause): the proven band runImpact prints as covered_d=, on the default posture's XML only (the
+// stop page is that posture's: JSON, columnar and --legend=full answers stay byte-identical to before), and only while the switch is
+// on; 0 prints nothing.
+inline std::uint32_t impactCoveredDepthShown( const rw::Config& cfg, const rw::ImpactFileRollup& files )
+{
+    const bool shown = !cfg.json && !cfg.columnar && cfg.legend == "compact" && rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec );
+    return shown ? rw::impactCoveredDepth( files ) : 0;
+}
+
 std::optional<int> runImpact( const MainDispatch& d )
 {
     using namespace rw;
@@ -3959,6 +3970,7 @@ std::optional<int> runImpact( const MainDispatch& d )
         const rw::ReachAttribution imAttr = rw::attributeReachAnswer( ing, g, seeds, reach );
         std::vector<char>          imNamed;
         rw::attachRollupOfDef( imFiles, ing, imAttr, imNamed );
+        imFiles.coveredDepth = impactCoveredDepthShown( cfg, imFiles );   // EXPLORATORY-STOP
         for( std::size_t i = imPage.begin; i < imPage.end && imAttr.groups.multi(); ++i )
         {
             imAttr.markNamed( imNamed, show[ i ] );

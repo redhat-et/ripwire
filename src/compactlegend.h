@@ -40,6 +40,7 @@
 
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the reprice's contract
 #include "lookupstopswitch.h"     // S4 STOP-PAGE: kStopReading — the stop= reading, one text for every verb that prints it
+#include "exploratorystopswitch.h" // EXPLORATORY-STOP: the impact page's stop= and covered_d= readings
 
 namespace rw
 {
@@ -1048,6 +1049,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "stop", rw::lookupstop::kStopReading, false, "defs", MapHeaderRead::No, {}, "defs" },
     { "stop", rw::lookupstop::kStopReading, false, "callers", MapHeaderRead::No, {}, "callers" },
     { "stop", rw::lookupstop::kStopReading, false, "grep", MapHeaderRead::No, {}, "grep" },
+    // EXPLORATORY-STOP (lookupstop.h impactClause): the coverage page's root stop= and the rollup's covered_d=, present-only
+    { "stop", rw::exploratorystop::kStopReading, false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "covered_d", rw::exploratorystop::kCoveredReading, true, "files", MapHeaderRead::No, {}, "impact" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },

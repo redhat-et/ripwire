@@ -27,19 +27,41 @@
 // root attributes a proven answer drops, and its stop= clause. A new class adds a row (and its kill switch: each card ships its own
 // OFF arm); stop=, its legend reading (compactlegend.h, one row per schema) and test/lookupstopcheck.sh's arms keep their names.
 //
-// SWITCH. On by default (owner rule: the sealed verdict runs on the lane branch, default ON ships in the same PR); --lookup-stop=off or
-// RIPWIRE_LOOKUP_STOP=0 is the kill switch, flag over env both ways (lookupstopswitch.h). Off: every answer byte for byte.
-// Gate: test/lookupstopcheck.sh.
+// EXPLORATORY-STOP (0.7.1, the first exploratory row): a blast-radius / change-risk answer (--impact=SYM, direct or routed) says
+// what it provably COVERS. Its reach is hundreds of symbols deep and its window is always cut, so it is never "exact"; what it can
+// prove is a band: the file rollup (graph.h impactFileRollup) runs d= ascending, so every file of the reach set within K call hops
+// is a row when the first unlisted file is K+1 hops away. The verb prints that K as covered_d= on <files> (only when this switch is
+// on); the rule turns it into words. An uncut answer (no rollup, no window cut) lists every reaching function: the whole reach; a
+// cut window whose rollup is not cut (files_capped="0", a raised --limit) lists every reaching file.
+//   stop="covered: every function that reaches SYM in the indexed call graph is listed, with its file. Read a listed file for a body;
+//         nothing further to search."
+//   stop="covered: every file with a function that reaches SYM in the indexed call graph is listed (N files). Read a listed file
+//         for a body; nothing further to search."
+//   stop="covered to d=K: every file within d=K of SYM in the indexed call graph is listed (F of N files); files_next= lists the
+//         deeper ones."
+// Never when a caller may be missing from the reach itself (declined calls, value uses, interface contracts, slot or pattern
+// dispatch, unproven or unlisted definitions, a hedged ring, a type walk past its budget: kImpactVetoAttrs), never on a FILE
+// selector (its importers are one hop of imports; "which tests to run" needs the importers' importers, and L4 hono-20 / textual-20
+// would stop short), never at K = 0. A by-name row (via="name") is a possible extra, not a missing one: it does not veto a COVERAGE
+// claim. Nothing is dropped: counts_floor= and the gauges stay true of every hop past K.
+//
+// SWITCHES. Each row reads its own switch (each card ships its own OFF arm). On by default (owner rule: the sealed verdict runs on the
+// lane branch, default ON ships in the same PR). --lookup-stop=off / RIPWIRE_LOOKUP_STOP=0 turns the lookup rows off,
+// --exploratory-stop=off / RIPWIRE_EXPLORATORY_STOP=0 the exploratory ones; flag over env both ways. Off: every answer byte for byte.
+// Gates: test/lookupstopcheck.sh, test/exploratorystopcheck.sh.
 #pragma once
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
+#include <system_error>
 #include <span>
 #include <string>
 #include <string_view>
 
 #include "compactlegend.h"     // findCompactRoot — the root element under the legend comment
 #include "lookupstopswitch.h"  // lookupStopOn, the public clause text
+#include "exploratorystopswitch.h" // exploratoryStopOn, the coverage clause text
 #include "serialize.h"         // attrOf
 #include "infra/tablelookup.h" // findByField — the rule whose root names the answer
 
@@ -51,7 +73,7 @@ namespace detail
 
 // Root attributes that name something the rows do not hold: any one keeps the answer a plain page (no stop clause). A value of
 // "0" is "none" (grep prints capped="0").
-inline constexpr std::string_view kVetoAttrs[] = {
+inline constexpr std::string_view kLookupVetoAttrs[] = {
     "capped",       "has_more",     "hits_capped",   "declined_calls",   "declined_iface", "dc_capped",     "value_refs",
     "pattern_dispatch", "slot_calls", "via_macro_capped", "unproven_defs", "impls",         "cross_kind",    "defs_listed",
 };
@@ -63,9 +85,18 @@ inline constexpr std::string_view kCallersDropped[] = {
 // What a defs or grep stop page drops: the follow-up.
 inline constexpr std::string_view kNextDropped[] = { "next" };
 
-[[nodiscard]] inline bool vetoed( std::string_view open )
+// EXPLORATORY-STOP: root attributes that say a caller may be MISSING from an impact answer's reach (a window cut is not one: the
+// band is what survives a cut). declined_calls= (sites left unbound), value_refs= (the function used as a value), impls= /
+// declined_iface= (interface contracts), pattern_dispatch= / slot_calls= (dispatch by table or slot), unproven_defs= /
+// defs_listed= (definitions outside the rows), reaches_hedged= (the slot ring beside reaches=), ring_cut=.
+inline constexpr std::string_view kImpactVetoAttrs[] = {
+    "declined_calls", "value_refs", "impls", "declined_iface", "pattern_dispatch", "slot_calls", "unproven_defs", "defs_listed",
+    "reaches_hedged", "ring_cut", "selector",
+};
+
+[[nodiscard]] inline bool vetoedBy( std::string_view open, std::span<const std::string_view> vetoes )
 {
-    return std::ranges::any_of( kVetoAttrs, [ & ]( std::string_view a )
+    return std::ranges::any_of( vetoes, [ & ]( std::string_view a )
     {
         const std::string_view v = rw::attrOf( open, a );
         return !v.empty() && v != "0";
@@ -135,22 +166,98 @@ inline std::size_t eraseAttr( std::string& doc, std::size_t begin, std::size_t e
     return rw::attrOf( open, "set" ) == "exact" && rw::attrOf( open, "complete" ) == "1" ? std::string( kGrepStop ) : std::string();
 }
 
+// The open tag of the first `<name ` element in `body`, else empty.
+[[nodiscard]] inline std::string_view firstOpenTag( std::string_view body, std::string_view name )
+{
+    const std::string needle = "<" + std::string( name ) + " ";
+    const std::size_t at     = body.find( needle );
+    const std::size_t gt     = at == std::string_view::npos ? std::string_view::npos : body.find( '>', at );
+    return gt == std::string_view::npos ? std::string_view() : body.substr( at, gt + 1 - at );
+}
+
+// rf rows of the rollup `files` element body (from its open tag to </files>) whose d= is at most `k`.
+[[nodiscard]] inline std::size_t rollupRowsWithin( std::string_view files, unsigned k )
+{
+    std::size_t n = 0;
+    for( std::size_t at = files.find( "<rf " ); at != std::string_view::npos; at = files.find( "<rf ", at + 1 ) )
+    {
+        const std::size_t      gt = files.find( '>', at );
+        const std::string_view d  = rw::attrOf( files.substr( at, gt == std::string_view::npos ? std::string_view::npos : gt - at ), "d" );
+        unsigned               v  = 0;
+        if( !d.empty() && std::from_chars( d.data(), d.data() + d.size(), v ).ec == std::errc() && v <= k )
+        {
+            ++n;
+        }
+    }
+    return n;
+}
+
+// EXPLORATORY-STOP, the impact row: the whole reach (no window cut, no rollup), every reaching file (the window is cut, the file
+// rollup is not: files_capped="0"), or the band the verb's covered_d= proves (the rollup is cut).
+[[nodiscard]] inline std::string impactClause( std::string_view body, std::string_view open )
+{
+    const std::string_view of = rw::attrOf( open, "of" );
+    if( of.empty() || rw::attrOf( open, "reaches" ).empty() || rw::attrOf( open, "reaches" ) == "0" )
+    {
+        return {};   // nothing reaches it: a dead-code claim is not this page's to make
+    }
+    const std::string_view files = firstOpenTag( body, "files" );
+    const bool             cut   = rw::attrOf( open, "capped" ) == "1" || rw::attrOf( open, "has_more" ) == "1";
+    if( files.empty() )
+    {
+        return cut ? std::string() : std::string( rw::exploratorystop::kWholePrefix ).append( of ).append( rw::exploratorystop::kWholeSuffix );
+    }
+    if( rw::attrOf( files, "type_capped" ) == "1" )
+    {
+        return {};   // the type walk hit its budget: the type rows are a floor
+    }
+    using namespace rw::exploratorystop;
+    if( rw::attrOf( files, "files_capped" ) == "0" )
+    {
+        return std::string( kFilesPrefix ).append( of ).append( kFilesListed ).append( rw::attrOf( files, "files" ) ).append( kFilesSuffix );
+    }
+    const std::string_view k  = rw::attrOf( files, "covered_d" );
+    unsigned               kd = 0;
+    if( k.empty() || std::from_chars( k.data(), k.data() + k.size(), kd ).ec != std::errc() || kd == 0 )
+    {
+        return {};
+    }
+    const std::size_t      filesAt = body.find( files );
+    const std::size_t      end     = body.find( "</files>", filesAt );
+    const std::size_t      listed  = rollupRowsWithin( body.substr( filesAt, end == std::string_view::npos ? std::string_view::npos : end - filesAt ), kd );
+    return std::string( kBandPrefix ).append( k ).append( kBandWithin ).append( k ).append( kBandOf ).append( of ).append( kBandListed )
+        .append( std::to_string( listed ) ).append( " of " ).append( rw::attrOf( files, "files" ) ).append( kBandSuffix );
+}
+
 }   // namespace detail
 
 // ONE ANSWER CLASS's stop page: the root element it is served under, the clause (empty: not proven whole, no stop page), and the root
 // attributes a stop page drops.
+// The two switches as typed (empty: not typed, the environment decides): each rule reads its own.
+struct StopSwitches
+{
+    std::string_view lookup;        // --lookup-stop= (S4)
+    std::string_view exploratory;   // --exploratory-stop= (EXPLORATORY-STOP)
+};
+
+[[nodiscard]] inline bool lookupRowsOn( const StopSwitches& sw ) noexcept { return lookupStopOn( sw.lookup ); }
+[[nodiscard]] inline bool exploratoryRowsOn( const StopSwitches& sw ) noexcept { return rw::exploratorystop::exploratoryStopOn( sw.exploratory ); }
+
 struct StopRule
 {
     std::string_view root;
     std::string ( *clause )( std::string_view body, std::string_view open );
     std::span<const std::string_view> dropped;
+    std::span<const std::string_view> vetoes;   // root attributes (non-"0") that keep the answer a plain page
+    bool ( *on )( const StopSwitches& ) noexcept;
 };
 
-// The lookup classes (S4). EXPLORATORY-STOP adds its rows here.
+// The lookup classes (S4) and the exploratory ones (EXPLORATORY-STOP).
 inline constexpr StopRule kStopRules[] = {
-    { "callers", &detail::callersClause, detail::kCallersDropped },   // who-calls, the callers verb
-    { "defs",    &detail::defsClause,    detail::kNextDropped },      // where-defined, the defs verb (direct or routed)
-    { "grep",    &detail::grepClause,    detail::kNextDropped },      // find-literal, the grep verb (direct or routed)
+    { "callers", &detail::callersClause, detail::kCallersDropped, detail::kLookupVetoAttrs, &lookupRowsOn },   // who-calls, the callers verb
+    { "defs",    &detail::defsClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn },   // where-defined, the defs verb (direct or routed)
+    { "grep",    &detail::grepClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn },   // find-literal, the grep verb (direct or routed)
+    { "impact",  &detail::impactClause,  {},                      detail::kImpactVetoAttrs, &exploratoryRowsOn },   // blast-radius / change-risk, the impact verb (direct or routed)
 };
 
 // The rule whose root element `doc` (a rendered answer) is served under, else nullptr.
@@ -162,16 +269,16 @@ inline constexpr StopRule kStopRules[] = {
 // THE STOP PAGE of a rendered answer (full dialect, before the compact dialect), in place: when the switch is on, a rule's class serves
 // it and the answer is proven whole (no veto attribute, the rule's clause), the rule's anti-stop root attributes go and stop= rides
 // the root. Returns whether it did; off, no rule, or not proven, `doc` is untouched.
-inline bool applyStopPage( std::string& doc, std::string_view spec )
+inline bool applyStopPage( std::string& doc, const StopSwitches& sw )
 {
     const StopRule* rule = stopRuleOf( doc );
-    if( rule == nullptr || !lookupStopOn( spec ) )
+    if( rule == nullptr || !rule->on( sw ) )
     {
         return false;
     }
     const CompactRootInfo  root   = findCompactRoot( doc );
     const std::string_view open   = std::string_view( doc ).substr( root.openBegin, root.openEnd - root.openBegin );
-    const std::string      clause = detail::vetoed( open ) ? std::string() : rule->clause( std::string_view( doc ).substr( root.openBegin ), open );
+    const std::string      clause = detail::vetoedBy( open, rule->vetoes ) ? std::string() : rule->clause( std::string_view( doc ).substr( root.openBegin ), open );
     if( clause.empty() )
     {
         return false;
@@ -184,6 +291,34 @@ inline bool applyStopPage( std::string& doc, std::string_view spec )
     const bool selfClosing = end >= 2 && doc[ end - 2 ] == '/';
     doc.insert( end - ( selfClosing ? 2 : 1 ), " stop=\"" + clause + "\"" );
     return true;
+}
+
+// INVARIANTS I6 for the impact verb, whose continuations are built where no Config reaches (graph.h, backhops.h): a spelled
+// --exploratory-stop= rides every `*next="--impact=…"` attribute of the rendered answer (next=, all_next=, files_next=,
+// importers_next=, dc_next=, a hub's next=), so the next page is asked the way this one was. Unspelled: untouched. Run on the
+// impact answer only (its continuations are all --impact= calls; --safe-delete= is another verb and takes no such flag).
+inline void carryExploratorySwitch( std::string& doc, std::string_view spec )
+{
+    if( spec.empty() || findCompactRoot( doc ).tag != "impact" )
+    {
+        return;
+    }
+    const std::string add = " --exploratory-stop=" + std::string( spec );
+    constexpr std::string_view kValue = "next=\"--impact=";
+    for( std::size_t at = doc.find( kValue ); at != std::string::npos; at = doc.find( kValue, at + 1 ) )
+    {
+        if( at == 0 || !( doc[ at - 1 ] == ' ' || doc[ at - 1 ] == '_' ) )
+        {
+            continue;   // a longer attribute name that merely ends in the letters (none today), or prose
+        }
+        const std::size_t close = doc.find( '"', at + kValue.size() );
+        if( close == std::string::npos )
+        {
+            return;
+        }
+        doc.insert( close, add );
+        at = close + add.size();
+    }
 }
 
 }   // namespace rw::lookupstop
