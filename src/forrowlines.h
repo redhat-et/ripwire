@@ -47,7 +47,6 @@
 #include <vector>
 
 #include "foranswerfirst.h"   // topLevelBlocks / rootBody — the one CDATA-safe scanner of a --for answer's blocks
-#include "forreadnarrowswitch.h"   // readNarrowAOn — READ-NARROW-A: a page whose sigs go on defines the ranged pointer line
 #include "forrowsform.h"      // rowLinesOn — the switch: --rows= over RIPWIRE_NO_ROWLINES (cli.h reads the same header)
 
 namespace rw::rowlines
@@ -58,12 +57,6 @@ inline constexpr std::string_view kRowLinesClause =
     "<!-- sigs/tail rows are lines: 'P SYMS' is <t p=P sym=SYMS/> (a space between), then tab-separated k=v are its other attributes; "
     "'P:L-E N k=v.. | SIG' is <d p=P l=L e=E n=N k=v..>SIG</d>; values are unescaped; a line starting with &lt; is the row verbatim; "
     "est_tokens= may price the element form: an upper bound -->";
-// READ-NARROW-A (forreadnarrowswitch.h): the line a pointer gets when it carries its row's range. 'P L-E SYMS' (a SPACE before L,
-// where a definition line has a colon: 'P:L-E N' with no signature is a sigx short <d>, so the pointer needs its own spelling to
-// parse back). A clause of its own, written after kRowLinesClause, so that one stays whole and a --legend=ref session (legendseen.h,
-// which removes only text that IS an entry) still drops it; written only when a page holds such a line (or, switched on, its sigs go
-// on to a later page), so the switched-off answer is byte-identical to the one before the ranges.
-inline constexpr std::string_view kRangedPointerClause = "<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->";
 
 // ── the row reader: one open tag, strictly ` name="value"` attributes (values are escaped by the emitter, so they hold no raw '"').
 struct Attr
@@ -211,10 +204,8 @@ inline bool elideSequentialRanks( std::vector<Row>& rows )
     if( attrs.empty() || attrs[ 0 ].name != "p" ) { return std::nullopt; }
     std::string       line = unescaped( attrs[ 0 ].value );
     const std::size_t rest = attrs.size() > 1 && attrs[ 1 ].name == "sym" ? 2 : 1;
-    // READ-NARROW-A: <t p sym l e …/> is `P L-E SYMS` (forfilesyms.h tailPointerText writes l= e= right after sym=)
-    const bool ranged = rest == 2 && attrs.size() > 3 && attrs[ 2 ].name == "l" && attrs[ 3 ].name == "e";
-    if( rest == 2 ) { line.append( " " ).append( ranged ? std::string( attrs[ 2 ].value ) + "-" + std::string( attrs[ 3 ].value ) + " " : std::string() ).append( unescaped( attrs[ 1 ].value ) ); }
-    for( std::size_t i = ranged ? 4 : rest; i < attrs.size(); ++i ) { line.append( "\t" ).append( attrs[ i ].name ).append( "=" ).append( unescaped( attrs[ i ].value ) ); }
+    if( rest == 2 ) { line.append( " " ).append( unescaped( attrs[ 1 ].value ) ); }
+    for( std::size_t i = rest; i < attrs.size(); ++i ) { line.append( "\t" ).append( attrs[ i ].name ).append( "=" ).append( unescaped( attrs[ i ].value ) ); }
     return line;
 }
 // A value a definition line may carry bare: empty, or no whitespace and no leading quote.
@@ -243,32 +234,12 @@ inline bool elideSequentialRanks( std::vector<Row>& rows )
 }
 
 // ── the parse-back: the row a line stands for. It is what a reader of the legend clause does, and the proof each line is held to.
-// READ-NARROW-A: the `L-E ` a ranged pointer line puts before its SYMS ([0-9]+-[0-9]+ then a space); nullopt when there is none.
-struct PointerRange
-{
-    std::string_view first, last;
-    std::size_t      symsAt = 0;   // where SYMS starts after the range
-};
-[[nodiscard]] inline std::optional<PointerRange> pointerRange( std::string_view syms ) noexcept
-{
-    const auto digitsEnd = [ & ]( std::size_t i ) { while( i < syms.size() && syms[ i ] >= '0' && syms[ i ] <= '9' ) { ++i; } return i; };
-    const std::size_t dash  = digitsEnd( 0 );
-    const std::size_t space = dash > 0 && dash < syms.size() && syms[ dash ] == '-' ? digitsEnd( dash + 1 ) : 0;
-    if( space <= dash + 1 || space >= syms.size() || syms[ space ] != ' ' ) { return std::nullopt; }
-    return PointerRange{ syms.substr( 0, dash ), syms.substr( dash + 1, space - dash - 1 ), space + 1 };
-}
 [[nodiscard]] inline std::string parsePointerLine( std::string_view line )
 {
     const std::size_t headEnd = std::min( line.find( '\t' ), line.size() );
     const std::size_t space   = line.substr( 0, headEnd ).find( ' ' );
     std::string       row     = "<t p=\"" + escapedAttr( line.substr( 0, std::min( space, headEnd ) ) ) + "\"";
-    if( space != std::string_view::npos )
-    {
-        const std::string_view syms  = line.substr( space + 1, headEnd - space - 1 );
-        const std::optional<PointerRange> range = pointerRange( syms );
-        row += " sym=\"" + escapedAttr( range ? syms.substr( range->symsAt ) : syms ) + "\"";
-        row += range ? " l=\"" + std::string( range->first ) + "\" e=\"" + std::string( range->last ) + "\"" : std::string();
-    }
+    if( space != std::string_view::npos ) { row += " sym=\"" + escapedAttr( line.substr( space + 1, headEnd - space - 1 ) ) + "\""; }
     for( std::size_t at = headEnd; at < line.size(); )
     {
         const std::size_t      next  = std::min( line.find( '\t', at + 1 ), line.size() );
@@ -416,7 +387,6 @@ struct Section
 struct Applied
 {
     bool rankSeq = false, rowLines = false;
-    bool rangedPointer = false;   // READ-NARROW-A: a line-form pointer carries its range (kRangedPointerClause)
 };
 
 // What a section's COMMENT child does to the line form (lane MR1). The CLI answer-first path lifts its <sigs> notes into the
@@ -436,43 +406,21 @@ enum class SectionComments
     return sec && ( sec->elementsOnly || comments == SectionComments::AsLines );
 }
 
-// READ-NARROW-A: `line`, the line `row` is served as, is a pointer line that spells its range (pointerLine's `P L-E SYMS`); a row
-// served verbatim defines itself.
-[[nodiscard]] inline bool rangedPointerLine( const Row& row, std::string_view line ) noexcept
-{
-    const bool rangedTag = row.tag && row.tag->name == "t" && row.tag->attrs.size() > 3 && row.tag->attrs[ 2 ].name == "l";
-    return rangedTag && !line.starts_with( '<' );
-}
-
-// A section's rows as the CDATA text of the line form, and whether it may be served so (`linable` and the text safe in one CDATA).
-struct SectionLines
-{
-    std::string body;
-    bool        usable = false;
-    bool        rangedPointer = false;   // READ-NARROW-A: a pointer line spells its range (kRangedPointerClause defines it)
-};
-[[nodiscard]] inline SectionLines sectionLines( const Section& sec )
-{
-    SectionLines lines;
-    for( std::size_t i = 0; i < sec.rows.size(); ++i )
-    {
-        const std::string line = lineOf( sec.rows[ i ] );
-        lines.rangedPointer    = lines.rangedPointer || rangedPointerLine( sec.rows[ i ], line );
-        lines.body.append( i > 0 ? "\n" : "" ).append( line );
-    }
-    // a verbatim row holding a newline would split into two lines, and "]]>" would end the CDATA: such a section keeps its elements
-    lines.usable = lines.body.find( "]]>" ) == std::string::npos && std::ranges::count( lines.body, '\n' ) == std::ranges::ssize( sec.rows ) - 1;
-    return lines;
-}
-
 // One top-level <sigs>/<tail> block re-emitted into `out` (verbatim when neither form applies to it).
 inline void encodeSection( std::string_view doc, const answerfirst::Block& b, std::string& out, Applied& applied,
                            SectionComments comments = SectionComments::Keep )
 {
     std::optional<Section> sec = readSection( doc, b );
     const bool rankSeq = sec && b.name == "sigs" && sec->open.find( " rseq=\"" ) == std::string_view::npos && elideSequentialRanks( sec->rows );
-    const SectionLines lines    = linableSection( sec, comments ) ? sectionLines( *sec ) : SectionLines{};
-    const bool         rowLines = lines.usable;
+    const bool linable = linableSection( sec, comments );
+    std::string body;
+    for( std::size_t i = 0; linable && i < sec->rows.size(); ++i )
+    {
+        body.append( i > 0 ? "\n" : "" ).append( lineOf( sec->rows[ i ] ) );
+    }
+    // a verbatim row holding a newline would split into two lines, and "]]>" would end the CDATA: such a section keeps its elements
+    const bool rowLines = linable && body.find( "]]>" ) == std::string::npos
+                       && std::ranges::count( body, '\n' ) == std::ranges::ssize( sec->rows ) - 1;
     if( !rankSeq && !rowLines )
     {
         out.append( doc.substr( b.begin, b.end - b.begin ) );
@@ -481,7 +429,7 @@ inline void encodeSection( std::string_view doc, const answerfirst::Block& b, st
     out.append( sec->open ).append( rankSeq ? " rseq=\"1\">" : ">" );
     if( rowLines )
     {
-        out.append( "<![CDATA[" ).append( lines.body ).append( "]]>" );
+        out.append( "<![CDATA[" ).append( body ).append( "]]>" );
     }
     else
     {
@@ -490,7 +438,6 @@ inline void encodeSection( std::string_view doc, const answerfirst::Block& b, st
     out.append( sec->close );
     applied.rankSeq  = applied.rankSeq || rankSeq;
     applied.rowLines = applied.rowLines || rowLines;
-    applied.rangedPointer = applied.rangedPointer || ( rowLines && lines.rangedPointer );
 }
 
 // Page 1 of several names, on its root, the section that goes on past it (continued=) and the ones that start later (deferred=).
@@ -520,8 +467,7 @@ inline void encodeSection( std::string_view doc, const answerfirst::Block& b, st
 {
     if( rootOpen.find( " page=\"" ) != std::string_view::npos && rootOpen.find( " page=\"1\"" ) == std::string_view::npos ) { return {}; }
     const bool sigsLater = laterPageHolds( rootOpen, "sigs" );
-    return { applied.rankSeq || sigsLater, applied.rowLines || sigsLater || laterPageHolds( rootOpen, "tail" ),
-             applied.rangedPointer || ( sigsLater && readnarrow::readNarrowAOn() ) };
+    return { applied.rankSeq || sigsLater, applied.rowLines || sigsLater || laterPageHolds( rootOpen, "tail" ) };
 }
 
 // Rewrite `doc` (the bytes of a finished answer-first --for answer or of one page of it) in place. Returns whether it changed.
@@ -535,7 +481,7 @@ inline bool encodeRows( std::string& doc, std::string_view rows = {}, SectionCom
     if( !rb ) { return false; }
     Applied     applied;
     std::string out;
-    out.reserve( doc.size() + kRankSeqClause.size() + kRowLinesClause.size() + kRangedPointerClause.size() );
+    out.reserve( doc.size() + kRankSeqClause.size() + kRowLinesClause.size() );
     std::size_t copied = 0;
     for( const answerfirst::Block& b : answerfirst::topLevelBlocks( view, rb->openEnd + 1, rb->closeAt ) )
     {
@@ -548,7 +494,6 @@ inline bool encodeRows( std::string& doc, std::string_view rows = {}, SectionCom
     if( !applied.rankSeq && !applied.rowLines && !clauses.rankSeq && !clauses.rowLines ) { return false; }
     out.append( view.substr( copied, rb->closeAt - copied ) );
     out.append( clauses.rankSeq ? kRankSeqClause : std::string_view() ).append( clauses.rowLines ? kRowLinesClause : std::string_view() );
-    out.append( clauses.rowLines && clauses.rangedPointer ? kRangedPointerClause : std::string_view() );
     out.append( view.substr( rb->closeAt ) );
     doc.swap( out );
     return true;

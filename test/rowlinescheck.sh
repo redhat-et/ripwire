@@ -178,8 +178,8 @@ say(m is not None and differs2(s2[:m.start(0)] + m.group(1) + s2[m.end(0):]),
     "(L1n) [mutation negative control] the r= a continuation page's first row must keep (2500 B pages, page 2, %s), elided: the decode no longer equals the twin"
     % (m.group(0)[m.group(0).rfind(b"r="):].decode() if m else "NO definition line with r= opens <sigs>"))
 
-# (L2) the legend clauses. READ-NARROW-A (forrowlines.h kRangedPointerClause): a page whose sigs hold a pointer line that spells its
-# range ('P L-E SYMS'), or a page 1 whose sigs go on, carries a third clause after the line clause.
+# (L2) the legend clauses. READ-NARROW-A (forreadnarrow.h kRangedPointerClause): a page whose sigs hold a pointer line that spells its
+# range ('P L-E SYMS') carries a third clause, right after the line clause (before </ctx> on a page that has none); no other page does.
 def ranged_lines(b):
     body = sections(b).get(b"sigs", b"")
     if not is_lines(body): return 0
@@ -191,7 +191,7 @@ for n in ANSWERS:
     rs, rl = rs and not later, rl and not later      # a continuation page re-sends no legend: page 1 defined its lines
     want_r = rs or (page1 and re.search(rb' (?:continued|deferred)="(?:[^"]* )?sigs(?: [^"]*)?"', b[:b.index(b">")]) is not None)
     want_l = rl or want_r or (page1 and re.search(rb' (?:continued|deferred)="(?:[^"]* )?tail(?: [^"]*)?"', b[:b.index(b">")]) is not None)
-    want_p = want_l and ((ranged_lines(b) > 0 and not later) or (page1 and re.search(rb' (?:continued|deferred)="(?:[^"]* )?sigs(?: [^"]*)?"', b[:b.index(b">")]) is not None))
+    want_p = ranged_lines(b) > 0
     tailtext = (R.RSEQ_CLAUSE if want_r else b"") + (R.ROWS_CLAUSE if want_l else b"") + (R.RANGED_CLAUSE if want_p else b"") + b"</ctx>"
     okc = b.count(R.RSEQ_CLAUSE) == int(want_r) and b.count(R.ROWS_CLAUSE) == int(want_l) and b.count(R.RANGED_CLAUSE) == int(want_p) and b.rstrip(b"\n").endswith(tailtext)
     say(okc and R.RSEQ_CLAUSE not in off[n] and R.ROWS_CLAUSE not in off[n] and R.RANGED_CLAUSE not in off[n],
