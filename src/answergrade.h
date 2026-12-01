@@ -403,7 +403,8 @@ inline bool hasUnresolvedBase( const IngestResult& ing, NodeId cls )
 inline std::string_view lineAround( std::string_view text, std::size_t at ) noexcept
 {
     const std::size_t prevNewline = at == 0 ? std::string_view::npos : text.rfind( '\n', at - 1 );
-    return rw::lit_detail::lineAt( text, prevNewline + 1 );   // npos + 1 wraps to 0: the first line
+    const std::size_t start = prevNewline == std::string_view::npos ? 0 : prevNewline + 1;   // no newline before: the first line
+    return rw::lit_detail::lineAt( text, start );
 }
 
 // C8 per language (the gap table, RESULT.md §2.1 C8 / §3): a caller set the closure cannot see.
