@@ -282,9 +282,10 @@ inline std::optional<Element> nextElement( std::string_view v, std::size_t from,
 
 namespace detail
 {
-// A --detail page's <bodies shown= total= capped=> counts the <b> rows it SERVES (packtask.h; test/truncvocabcheck.sh (E)). A body either
-// form turned into a skip row is no longer served there, so each such section is restated: shown= the <b> rows left, capped="1" when that
-// is below total= (the section no longer carries every body; the form's clause says where the rest went). A section whose count still
+// A --detail page's <bodies shown= total= capped=> counts the <b> rows it SERVES (packtask.h; test/truncvocabcheck.sh (E)). A body the
+// edit-file form turned into a pointer row is no longer served there, so each such section is restated: shown= the <b> rows left,
+// capped="1" when that is below total= (the section no longer carries every body; the form's clause says where the rest went). The
+// pointer form is not restated (rewritePage). A section whose count still
 // holds keeps its bytes. Found on #486's land: an edit task's --detail=3 page pointed one top-file body and still said shown="3" over two
 // <b> rows. CDATA and comments are stepped over, so a body's text that spells "</bodies>" or "<b " is never read as markup.
 inline void restateBodiesSections( std::string& page )
@@ -385,7 +386,12 @@ inline std::optional<std::string> rewritePage( std::string_view view, const answ
     out.append( form.clause );
     out.append( view.substr( rb.closeAt ) );
     out.insert( rb.openEnd, form.attr );   // the root's open tag is untouched above: its '>' is still at openEnd
-    restateBodiesSections( out );
+    if( form.onlyBodies )
+    {
+        // the edit-file form points one file's bodies on an otherwise inline page, so its <bodies> sections are restated; the pointer
+        // form points every body and keeps its inline twin's skeleton, section tags included (test/bodypointercheck.sh (B4))
+        restateBodiesSections( out );
+    }
     return out;
 }
 // The root of a first page a form may rewrite (an answer-first --for answer, not a continuation page); nullopt otherwise.
