@@ -6588,6 +6588,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
         forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
+        (void)rw::readnarrow::decoratePointers( doc, {} );   // READ-NARROW-A (forreadnarrow.h): last; this posture is never paged, so no ceiling
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
     return r.rc;

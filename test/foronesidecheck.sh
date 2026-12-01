@@ -147,12 +147,17 @@ def rows( t ):
     return sorted( out, key = lambda r: r[0] )
 off, on, names = open( sys.argv[1] ).read(), open( sys.argv[2] ).read(), set( sys.argv[3].split( "," ) )
 exp, at, first = [], 0, True
+# READ-NARROW-A (forreadnarrow.h): a pointer keeps its row's range unless its (p, sym) names two different ones (overloads): no guess
+key = lambda a: ( a.get( "p", "" ).rsplit( ":", 1 )[0] if ":" in a.get( "p", "" ) and a.get( "p", "" ).rsplit( ":", 1 )[1].isdigit() else a.get( "p", "" ), a.get( "n" ) )
+spans = {}
+for _, _, a in rows( off ):
+    if a.get( "n" ) in names and "l" in a and "e" in a: spans.setdefault( key( a ), set() ).add( ( a["l"], a["e"] ) )
 for s, e, a in rows( off ):
     if a.get( "n" ) not in names: continue
     p = a.get( "p", "" ); p = p.rsplit( ":", 1 )[0] if ":" in p and p.rsplit( ":", 1 )[1].isdigit() else p
     # AF4 T-C: the pointer carries its kind (ptr="side"); the legend is compared apart from the rows: its PLACE is the order's
     # (legend-first: before the first pointer; answer-first: lifted into the trailing legend), not the rule's
-    rng = ' l="%s" e="%s"' % ( a["l"], a["e"] ) if "l" in a and "e" in a else ""   # READ-NARROW-A: the pointer keeps its row's range
+    rng = ' l="%s" e="%s"' % ( a["l"], a["e"] ) if "l" in a and "e" in a and len( spans.get( key( a ), () ) ) == 1 else ""
     exp += [ off[at:s], '<t p="%s" sym="%s"%s%s ptr="side"/>' % ( p, a["n"], rng, ' r="%s"' % a["r"] if "r" in a else "" ) ]; at = e; first = False
 exp = "".join( exp ) + off[at:]
 est = lambda s: re.sub( r' est_tokens="\d+"', "", s, count = 1 )
