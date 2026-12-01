@@ -38,7 +38,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   the dead kind's file-scope call evidence (topLevelCalleeNameHashes, read by uncalledBody) is keyed by language family through
 #   the new fileScopeCalleeKey, which joins the manifest, so a top-level call in one family no longer keeps a same-named function
 #   of another family alive and a v42 blob's dead set means something else. kCacheVersion, kParserVer and their mirrors are
-#   untouched: no extraction change. Hash 19bab08f96…d203398d.
+#   untouched: no extraction change. Hash feedc0b0ca…40b0800f.
 # 2026-12-01, #747 rebase-landed onto main 4499bc210 (#548 arm 2, Clojure `#(f %)`: an anonymous function literal's symbol
 #   head is a call; @IG-ABHINAV): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 354 -> 358
 #   (rich file tag 359; 356/357 are #889's reservation): queries/clojure/tags.scm gains an anon_fn_lit call pattern and
