@@ -1837,9 +1837,11 @@ inline constexpr const char* kQdSimilarArgsLegend =
 // which is what puts members=, tokens= and idiom= on a first screen. A clean tree has none.
 inline constexpr const char* kQdCloneLegend =
     "CLONE ROWS name the whole group: members= its ids (sym= on new-clone-of-reused-helper, whose now= is the helper's fan-in), "
-    "tokens= its size in normalized tokens (a near pair's larger member). Overlapping gating exact/near groups merge into one row: "
-    "members=/sym= the union, tokens= the largest component's, idiom= the representative's; two near pairs never merge, so a member "
-    "can sit in two rows. idiom= is a RECOGNIZED BODY SHAPE all members spell, from a closed set of five (threshold-ladder, "
+    "tokens= its size in normalized tokens (a near pair's larger member). sim= % alike, floored: 100 exact, else 2*LCS/(|a|+|b|) "
+    "over the whole normalized bodies (the near matcher's ratio, 80-99); cover= % of a member's own body the copy shares, LCS/|body|, "
+    "least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable. Overlapping gating exact/near groups "
+    "merge into one row: members=/sym= the union, tokens= the largest component's, sim=/cover= the least, idiom= the "
+    "representative's; two near pairs never merge, so a member can sit in two rows. idiom= is a RECOGNIZED BODY SHAPE all members spell, from a closed set of five (threshold-ladder, "
     "switch-name-table, builder-chain, one-statement, call-sequence). idiom= alone changes nothing; a group that ALSO shares no "
     "non-keyword identifier between any two members, sits in pairwise-distinct enclosing contexts, and "
     "stays under 80 normalized tokens is an idiom COLLISION rather than a copy, and is reported minor "
@@ -3260,8 +3262,8 @@ void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRow
     switch( m.shape )
     {
         case QdRowModel::RowShape::Members:
-            rw::emitTo( out, "<r kind=\"duplication\" members=\"{}\" tokens=\"{}\"{}{}/>", ex( m.sym ), r.now, common,
-                        quality::tangleRowAttrs( r, /*json=*/false, ex ) );   // QD-IDIOM-ELEMTYPE: why= when the operand path demoted it
+            rw::emitTo( out, "<r kind=\"duplication\" members=\"{}\" tokens=\"{}\"{}{}{}/>", ex( m.sym ), r.now, common,
+                        quality::cloneRowAttrs( r, /*json=*/false ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );   // QD-IDIOM-ELEMTYPE: why= when the operand path demoted it
             return;
         case QdRowModel::RowShape::SymOnly:
             rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\"{}{}/>", r.kind, ex( m.sym ), common, qdExpandNextAttr( r, m ) );

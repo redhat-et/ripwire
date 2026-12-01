@@ -409,6 +409,7 @@ for _g in \
     clonelexcheck \
     cloneoperandcheck \
     clonepersistcheck \
+    clonesimcheck \
     clsrecvcheck \
     cochangebacktestcheck \
     cochangeboostcheck \
