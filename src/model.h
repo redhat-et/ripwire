@@ -933,7 +933,7 @@ struct Symbol
     // local-variable-indexing plan, Phase 1 (docs/LOCALS_INDEXING.md): a FLOOR count of the def's own
     // local-variable DECLARATORS, populated by the SAME fused-DFS complexity walk that computes cx/ccx/
     // maxNest (ingest.cpp complexityOf/cc_walk) — zero new tree-sitter queries. MVP scope is C/C++ only
-    // (see localsCountedLang below); meaningful for fns/methods only (0 for other kinds, same convention
+    // (see LangFacts::localsCounted); meaningful for fns/methods only (0 for other kinds, same convention
     // as params/maxNest). Counts every `declarator`-fielded child of a `declaration` node whose PARENT is
     // the enclosing `compound_statement` (a direct block-statement local) — this naturally excludes
     // if-init/switch-condition/for-init/catch-clause declarators (their parent is the control-structure
@@ -945,7 +945,7 @@ struct Symbol
     // ambiguous per-declarator name count — see cc_walk's locals-counting block); a type-only declaration
     // with no declarator (a local forward decl, e.g. `struct Foo;`) now correctly counts as 0 rather than
     // the pre-fix "1". `--metrics` emits it as locals="N" locals_floor="1" (never a bare 0 for an
-    // uncovered language — see localsCountedLang).
+    // uncovered language — see LangFacts::localsCounted).
     // u16, SATURATING at 65535 in ingest_model.h::assignSymbols (the cache record keeps the full u32): a def past that many local
     // declarators is beyond every triage threshold, and the count is a floor already. Narrowed from u32 so `steer` below lands in the
     // freed bytes and Symbol does not grow (the static_assert below holds unchanged).
@@ -1021,7 +1021,7 @@ struct Symbol
     // independent CFG reduction (test/essentialcxcheck.sh header): arm weights mirror cx exactly, so a
     // marked switch whose arms include `default:` charges every arm where a residue's E-N+2 charges
     // arms-1 — the same convention on both sides of ev <= cx, disclosed rather than special-cased.
-    // 0 for non-function kinds and for languages evCountedLang excludes (Bash); saturates at 65535 with
+    // 0 for non-function kinds and for languages LangFacts::evCounted excludes (Bash); saturates at 65535 with
     // humps' justification. Emitted iff ev >= 2 (absent on a cx row means EXACTLY 1 — never a bare "1").
     std::uint16_t ev           = 0;
     // evWhy[t] = how many jumps contributed under kEvWhyTagTable[t] (a jump contributes when its
@@ -1211,45 +1211,6 @@ inline bool isDefinitionNotDeclaration( const Symbol& s ) noexcept
 {
     const bool kotlinType = s.lang == Lang::Kotlin && ( s.kind == SymKind::Class || isStructOrNamedType( s.kind ) || s.kind == SymKind::Interface );
     return s.endByte > s.sigEndByte || kotlinType || s.lang == Lang::Ruby;
-}
-
-// local-variable-indexing plan Phase 1 MVP scope (docs/LOCALS_INDEXING.md): C/C++ only — highest
-// locals/function ratio in the survey (5-15/fn vs 3:1 Python, 0.2-0.8 Go/Rust) and `locals` is threaded
-// through ingest.cpp's ALREADY C-family-only large-function/deep-nesting complexity walk, so this extends
-// shipped code rather than building a new cross-language subsystem. ObjC/ObjC++ is a named fast-follow
-// (ObjC's declaration-statement grammar differs enough to want its own fixture pass), not MVP. ANY caller
-// that needs to know whether `locals`/`locals_floor` can be trusted for a given Symbol — serialize.h's
-// --metrics emitter, naminglens.h's Phase-2 local-name walk gate — MUST route through this ONE predicate,
-// so the covered-language set can never drift between the two call sites.
-inline bool localsCountedLang( Lang lang ) noexcept
-{
-    return lang == Lang::Cpp || lang == Lang::C;
-}
-
-// Essential-complexity coverage: 12 of the 18 CODE languages — every one EXCEPT Bash, PHP, Lua, Elixir, Dart and
-// Kotlin (Elixir and Dart landed without joining it, so their ev is withheld the same way). Bash (the
-// essential-complexity design note, §3.2.8: `break N`/`continue N` take a numeric
-// level count, `exit` and `trap` are process-level, and function boundaries are weak — not worth a
-// wrong number). PHP and Lua are out for the language-port round's own reason and it is a DISCLOSED
-// NON-GOAL, not an oversight: ev's per-construct weights must mirror isDecisionType exactly (the ev
-// <= cx containment below depends on it), and neither language's exit vocabulary was measured in
-// that round — PHP adds `goto`, `exit`/`die` as expression-position process exits and `match` arms;
-// Lua has `repeat … until`, `goto`, and NO `continue` at all. Kotlin joins them for the SAME reason:
-// its decision vocabulary — `when` (pattern-match, not a switch), the elvis operator `?:`, `!!`
-// non-null assertion as an implicit-throw exit, and `suspend`-function early-return/cancellation
-// shapes — is not yet checked against isDecisionType, so ev would either double-count `when` arms
-// against `if`-chain weights or silently omit the elvis/`!!` exits, either way an unmeasured number
-// presented as measured. cx/ccx/nest ARE emitted for Kotlin (the shared walk covers `when`, `try`,
-// loops); only ev is withheld, so the reading is "not measured", never "measured zero". Markdown/
-// Json/Toml/Yaml/Unknown never carry a cx row, so listing them here would be vacuous either way. ANY
-// consumer asking whether Symbol::ev/evWhy can be trusted for a def — serialize.h's two emitters,
-// ensemble.h's annotation — MUST route through this ONE predicate, for localsCountedLang's reason:
-// the covered set must never drift between the emitter and any future consumer.
-inline bool evCountedLang( Lang lang ) noexcept
-{
-    return    lang == Lang::Cpp  || lang == Lang::C     || lang == Lang::ObjC || lang == Lang::Python
-           || lang == Lang::TypeScript || lang == Lang::JavaScript || lang == Lang::Go || lang == Lang::Rust
-           || lang == Lang::Swift || lang == Lang::Java || lang == Lang::Ruby || lang == Lang::CSharp;
 }
 
 // local-variable-indexing plan Phase 2 (docs/LOCALS_INDEXING.md): one CAPTURED local-variable NAME,

@@ -46,11 +46,11 @@ struct RawDef
     std::uint32_t ccx       = 0;   // cognitive complexity (nesting-weighted); functions/methods only
     std::uint32_t loc       = 0;   // Q4: physical line span of the def (end line − start line + 1)
     std::uint32_t locals    = 0;   // Phase 1 (local-variable-indexing, docs/LOCALS_INDEXING.md): local-decl
-                                   // count from cc_walk; C/C++ only (see model.h localsCountedLang), 0 elsewhere
+                                   // count from cc_walk; C/C++ only (see LangFacts::localsCounted), 0 elsewhere
     std::uint16_t ppAlt     = 0;   // preproc alternative branches (#else/#elif) inside the def (see model.h Symbol::ppAlt)
     std::uint16_t humps     = 0;   // nesting profile: regions reaching quality::kNestBar (see model.h Symbol::humps)
     std::uint16_t deepLoc   = 0;   // nesting profile: lines inside them, a FLOOR (see model.h Symbol::deepLoc)
-    std::uint16_t ev        = 0;   // essential complexity, a FLOOR (see model.h Symbol::ev); 0 outside evCountedLang
+    std::uint16_t ev        = 0;   // essential complexity, a FLOOR (see model.h Symbol::ev); 0 outside LangFacts::evCounted
     std::array<std::uint8_t, kEvWhyTagCount> evWhy{};   // per-tag contributing-jump counts (model.h kEvWhyTagTable)
     std::uint16_t params    = 0;   // Q4: parameter count (from the def's parameter-list child); fns/methods
     std::uint16_t paramsMin = 0;   // B2.2: the fewest arguments a call can pass (params − defaulted); 0 = no lower bound known
@@ -1782,7 +1782,7 @@ constexpr std::uint32_t kParserVer    = 354;          // bump on any grammar/.sc
                                                       //        ingest gained cudaMemorySpaceQualifierOf
                                                       //        (`__constant__` case-blind, `__device__`/
                                                       //        `__managed__` behind the SCREAMING gate). Keyed on
-                                                      //        Lang::Cpp, NOT on constCaptureNeedsScreamingGate --
+                                                      //        Lang::Cpp, NOT on LangFacts::constNeedsScreamingGate --
                                                       //        that gate also covers TS/JS/Ruby/Java/C#/C, whose
                                                       //        constants bind through non-C-family nodes and would
                                                       //        read as uninitialized and be dropped wholesale.
@@ -1956,7 +1956,7 @@ constexpr std::uint32_t kParserVer    = 354;          // bump on any grammar/.sc
                                                       // 41: Phase 1 (local-variable-indexing,
                                                       //    docs/LOCALS_INDEXING.md): RawDef/Symbol gained a `locals` uint32_t
                                                       //    FLOOR field, populated inside the existing fused cc_walk
-                                                      //    DFS (C/C++ only — model.h localsCountedLang). A FORMAT
+                                                      //    DFS (C/C++ only — LangFacts::localsCounted). A FORMAT
                                                       //    change to the per-file RawDef cache blob (new u32 between
                                                       //    loc and params) → old caches must be rejected, not
                                                       //    misread as an off-by-one on every later field. quality.h's

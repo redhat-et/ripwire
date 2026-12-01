@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # localscountcheck.sh — Phase 1 of the local-variable-indexing plan (docs/LOCALS_INDEXING.md): Symbol/RawDef gained a `locals` uint32_t FLOOR count,
 # populated inside the ALREADY-EXISTING fused cc_walk complexity DFS (ingest.cpp) — C/C++ only (MVP scope,
-# model.h::localsCountedLang). Emitted on `--metrics` as `locals="N" locals_floor="1"` (XML) /
+# LangFacts::localsCounted). Emitted on `--metrics` as `locals="N" locals_floor="1"` (XML) /
 # `"locals":N,"locals_floor":true` (JSON), NEVER a bare `locals="0"` for a language Phase 1 doesn't cover.
 #
 # ── WHAT THIS PINS ───────────────────────────────────────────────────────────────────────────────────
@@ -28,7 +28,7 @@
 #                        real local sharing the same function DOES count (so the arm cannot pass by a
 #                        rule that excludes everything).
 #   3. LANGUAGE-OMISSION — a Python def with real locals emits NO locals=/locals_floor= at all (ABSENT,
-#                        never a bare "0" — Phase 1 MVP scope is C/C++ only, model.h::localsCountedLang).
+#                        never a bare "0" — Phase 1 MVP scope is C/C++ only, LangFacts::localsCounted).
 #   4. STALE-CACHE     — a --cache=PATH blob is built once, its on-disk parserVer field is corrupted to
 #                        simulate a pre-bump blob, and a second run on the SAME cache path is proven to
 #                        (a) name the rejected blob on stderr ("ripwire: cache <path>: parser-version —

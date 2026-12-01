@@ -234,10 +234,10 @@ CX="$( cxof "$BIN" "$FIX" fallback )"
 MET="$( "$BIN" "$FIX" --metrics --no-cache 2>/dev/null )"
 echo "$MET" | grep -q 'n="countdown"[^>]*nest="1"' && ok 'countdown(): nest=1 (the do-block does not deepen nesting either)' \
     || no "countdown(): expected nest=1: $( echo "$MET" | grep -o 'n="countdown"[^>]*nest="[0-9]*"' )"
-# ev= is a DISCLOSED non-goal for Lua (model.h::evCountedLang) — assert the absence, so today's silence
+# ev= is a DISCLOSED non-goal for Lua (LangFacts::evCounted) — assert the absence, so today's silence
 # can never be read as "ev == 0" and a future round that adds ev has to come here and say so.
-echo "$MET" | grep -q 'n="countdown"[^>]*ev="' && no 'countdown(): ev= emitted, but Lua is outside evCountedLang — one of the two is now wrong' \
-    || ok 'countdown(): no ev= attribute (Lua is deliberately outside evCountedLang; "not measured", not zero)'
+echo "$MET" | grep -q 'n="countdown"[^>]*ev="' && no 'countdown(): ev= emitted, but Lua is outside LangFacts::evCounted — one of the two is now wrong' \
+    || ok 'countdown(): no ev= attribute (Lua is deliberately outside LangFacts::evCounted; "not measured", not zero)'
 
 # ═══════════════════════════════════════════════════════════════════════════
 echo

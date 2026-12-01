@@ -33,7 +33,7 @@ for v in ('MAX_HP', 'lowercase_const', 'IDLE', 'RUN', 'FALL',
           'hp', 'sprite', 'velocity', 'spawned', 'weapon_id'):
     assert hero[v].get('t') == 'var', (v, hero[v].attrib)
 # `const lowercase_const` proves GDScript is NOT on the SCREAMING_SNAKE constant gate: the `const`
-# keyword is the evidence, not the case (constCaptureNeedsScreamingGate returns false for GDScript).
+# keyword is the evidence, not the case (LangFacts::constNeedsScreamingGate returns false for GDScript).
 # A signal is a declared member with no SymKind of its own — DISCLOSED as t="var", not dropped.
 assert hero['died'].get('t') == 'var', hero['died'].attrib
 # @export/@onready parse as plain variable_statement + annotations in Godot 4 — one pattern covers all
