@@ -1,0 +1,180 @@
+// forreadnarrow.h — READ-NARROW-A's WRITER (lane READ-NARROW-A, 0.7.1; the switch and the WHY: forreadnarrowswitch.h).
+//
+// DECORATIONS NEVER DISPLACE CONTENT. A sigs pointer row (forfilesyms.h tailPointerText) is made exactly as with the switch off and its
+// replaced row's range is only logged (rangeLog). The answer is planned, paged, fitted and priced as the switched-off one, so it holds
+// the same rows and is cut at the same place. Only then, on the finished page, decoratePointers writes the logged ranges:
+//   element form  <t p="P" sym="S" …/>   gains  l="L" e="E" right after sym= (before r=, so RANKSEQ's elision reads as before);
+//   line form     P S<tab>k=v            becomes P L-E S<tab>k=v (a SPACE before L: 'P:L-E N' with no signature is a sigx short <d>),
+//                 and the page gains kRangedPointerClause, which defines that line, right after the row-lines clause.
+// In page order (rank order: lowest-ranked pointers last), as long as the page stays within its stated ceiling: budget_bytes= (the
+// page-1 cap, every byte the page serves), and/or a token budget against est_tokens=. A page with no stated ceiling (a whole answer)
+// takes every range. est_tokens= gains the element-form price of the ranges written, as it prices the element form, so a token budget
+// at the unbudgeted answer's est_tokens= still returns that answer byte for byte (TOKEN-BUDGET-MONOTONE).
+// A pointer whose p= and sym= name two different logged ranges (two same-named symbols in one file) gets none: no guess.
+// Gate: test/readnarrowacheck.sh.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+#include "forreadnarrowswitch.h"   // rangeLog — the ranges tailPointerText logged
+#include "forrowlines.h"           // kRowLinesClause / unescaped — the line form the clause follows, and its value spelling
+#include "serialize.h"             // tokensForEmittedBytes / kBytesPerTokenDefault — est_tokens='s markup rate
+
+namespace rw::readnarrow
+{
+
+// The line a pointer gets when it carries its row's range. A clause of its own, after kRowLinesClause, so that one stays whole and a
+// --legend=ref session (legendseen.h, which removes only text that IS an entry) still drops it; written only on a page holding such a line.
+inline constexpr std::string_view kRangedPointerClause = "<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->";
+
+// What a page may grow to: npos is no ceiling.
+struct PageCeiling
+{
+    std::size_t bytes  = std::string_view::npos;
+    std::size_t tokens = std::string_view::npos;
+};
+
+namespace detail
+{
+// One logged range, keyed both as a row spells it (escaped) and as a line spells it (unescaped); ambiguous when its key logged two ranges.
+struct Range
+{
+    std::string p, sym, rawP, rawSym, line, endLine;
+    bool        ambiguous = false;
+};
+[[nodiscard]] inline std::vector<Range> loggedRanges()
+{
+    std::vector<Range> out;
+    for( const LoggedRange& r : rangeLog() )
+    {
+        out.push_back( { r.p, r.sym, rowlines::unescaped( r.p ), rowlines::unescaped( r.sym ), r.line, r.endLine } );
+    }
+    std::ranges::sort( out, []( const Range& a, const Range& b ) { return std::tie( a.p, a.sym, a.line, a.endLine ) < std::tie( b.p, b.sym, b.line, b.endLine ); } );
+    out.erase( std::ranges::unique( out, []( const Range& a, const Range& b ) { return a.p == b.p && a.sym == b.sym && a.line == b.line && a.endLine == b.endLine; } ).begin(), out.end() );
+    for( std::size_t i = 0; i + 1 < out.size(); ++i )
+    {
+        if( out[ i ].p == out[ i + 1 ].p && out[ i ].sym == out[ i + 1 ].sym ) { out[ i ].ambiguous = out[ i + 1 ].ambiguous = true; }
+    }
+    return out;
+}
+// The unambiguous range logged for (p, sym), as a row (`raw` false) or a line (`raw` true) spells them; nullptr when there is none.
+[[nodiscard]] inline const Range* rangeOf( const std::vector<Range>& ranges, std::string_view p, std::string_view sym, bool raw ) noexcept
+{
+    const auto it = std::ranges::find_if( ranges, [ & ]( const Range& r ) { return ( raw ? r.rawP : r.p ) == p && ( raw ? r.rawSym : r.sym ) == sym; } );
+    return it == ranges.end() || it->ambiguous ? nullptr : &*it;
+}
+
+// One place a range goes: `at` in the page, `text` inserted there, `elementBytes` the l= e= it is in the element form (est_tokens='s price).
+struct Site
+{
+    std::size_t at = 0;
+    std::string text;
+    std::size_t elementBytes = 0;
+    bool        line = false;
+};
+[[nodiscard]] inline std::string elementRange( const Range& r ) { return " l=\"" + r.line + "\" e=\"" + r.endLine + "\""; }
+
+// Element-form pointers: <t p="P" sym="S" not already ranged.
+inline void elementSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
+{
+    constexpr std::string_view open = "<t p=\"", symAttr = "\" sym=\"";
+    for( std::size_t at = doc.find( open ); at != std::string_view::npos; at = doc.find( open, at + 1 ) )
+    {
+        const std::size_t pEnd = doc.find( '"', at + open.size() );
+        if( pEnd == std::string_view::npos || doc.substr( pEnd, symAttr.size() ) != symAttr ) { continue; }
+        const std::size_t symEnd = doc.find( '"', pEnd + symAttr.size() );
+        if( symEnd == std::string_view::npos || doc.substr( symEnd + 1 ).starts_with( " l=\"" ) ) { continue; }
+        const Range* r = rangeOf( ranges, doc.substr( at + open.size(), pEnd - at - open.size() ), doc.substr( pEnd + symAttr.size(), symEnd - pEnd - symAttr.size() ), false );
+        if( r != nullptr ) { sites.push_back( { symEnd + 1, elementRange( *r ), elementRange( *r ).size(), false } ); }
+    }
+}
+
+// Line-form pointers: a line `P S` (then a tab or the line's end) in the CDATA of a <sigs> or <tail> section. S never starts with a
+// digit, so the range in front of it reads back unambiguously.
+inline void lineSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
+{
+    constexpr std::string_view cdata = "<![CDATA[", cdataEnd = "]]>";
+    for( std::size_t c = doc.find( cdata ); c != std::string_view::npos; c = doc.find( cdata, c + 1 ) )
+    {
+        const std::size_t      lt  = c == 0 ? std::string_view::npos : doc.rfind( '<', c - 1 );
+        const std::string_view tag = lt == std::string_view::npos ? std::string_view() : doc.substr( lt, 6 );
+        const std::size_t      end = doc.find( cdataEnd, c );
+        if( end == std::string_view::npos || !( tag == "<sigs " || tag == "<sigs>" || tag == "<tail " || tag == "<tail>" ) ) { continue; }
+        for( std::size_t ls = c + cdata.size(); ls < end; )
+        {
+            const std::size_t      le    = std::min( doc.find( '\n', ls ), end );
+            const std::string_view head  = doc.substr( ls, std::min( doc.find( '\t', ls ), le ) - ls );
+            const std::size_t      space = head.find( ' ' );
+            const std::string_view sym   = space == std::string_view::npos ? std::string_view() : head.substr( space + 1 );
+            const Range*           r     = sym.empty() || ( sym[ 0 ] >= '0' && sym[ 0 ] <= '9' ) ? nullptr : rangeOf( ranges, head.substr( 0, space ), sym, true );
+            if( r != nullptr ) { sites.push_back( { ls + space + 1, r->line + "-" + r->endLine + " ", elementRange( *r ).size(), true } ); }
+            ls = le + 1;
+        }
+    }
+}
+
+// The root open tag's attribute `name` as a number, and where its digits are; npos when the root has none.
+struct RootNumber
+{
+    std::size_t value = std::string_view::npos, at = 0, len = 0;
+};
+[[nodiscard]] inline RootNumber rootNumber( std::string_view doc, std::string_view name )
+{
+    const std::size_t rootEnd = doc.find( '>' );
+    const std::string key     = " " + std::string( name ) + "=\"";
+    const std::size_t k       = doc.substr( 0, rootEnd ).find( key );
+    if( rootEnd == std::string_view::npos || k == std::string_view::npos ) { return {}; }
+    RootNumber n{ 0, k + key.size(), 0 };
+    for( ; n.at + n.len < rootEnd && doc[ n.at + n.len ] >= '0' && doc[ n.at + n.len ] <= '9'; ++n.len ) { n.value = n.value * 10 + std::size_t( doc[ n.at + n.len ] - '0' ); }
+    return n.len == 0 ? RootNumber{} : n;
+}
+}   // namespace detail
+
+// The page-1 cap the page states (budget_bytes=, SIZE-PAGE: every byte the page serves); none when it states none.
+[[nodiscard]] inline PageCeiling statedCeiling( std::string_view doc ) { return { .bytes = detail::rootNumber( doc, "budget_bytes" ).value }; }
+
+// Write the logged ranges into the finished page `doc`, in page order, while it stays within `ceiling` (see the header). Returns how
+// many it wrote. Switched off, or with nothing logged, it writes none and leaves `doc` as it is.
+inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling )
+{
+    if( !readNarrowAOn() || rangeLog().empty() ) { return 0; }
+    const std::vector<detail::Range> ranges = detail::loggedRanges();
+    std::vector<detail::Site>        sites;
+    detail::elementSites( doc, ranges, sites );
+    detail::lineSites( doc, ranges, sites );
+    std::ranges::sort( sites, {}, &detail::Site::at );
+    const detail::RootNumber est    = detail::rootNumber( doc, "est_tokens" );
+    const bool               clause = doc.find( kRangedPointerClause ) == std::string::npos;
+    std::size_t              taken = 0, bytes = 0, elementBytes = 0, newEst = est.value;
+    bool                     anyLine = false;
+    for( const detail::Site& s : sites )
+    {
+        const std::size_t e     = elementBytes + s.elementBytes;
+        const std::size_t price = est.value == std::string_view::npos ? est.value : est.value + tokensForEmittedBytes( e, kBytesPerTokenDefault );
+        const bool        line  = anyLine || s.line;
+        const std::size_t grown = doc.size() + bytes + s.text.size() + ( line && clause ? kRangedPointerClause.size() : 0 )
+                                + ( price == std::string_view::npos ? 0 : std::to_string( price ).size() - est.len );
+        if( grown > ceiling.bytes || ( ceiling.tokens != std::string_view::npos && price > ceiling.tokens ) ) { break; }
+        ++taken;
+        bytes += s.text.size();
+        elementBytes = e;
+        newEst       = price;
+        anyLine      = line;
+    }
+    for( std::size_t i = taken; i-- > 0; ) { doc.insert( sites[ i ].at, sites[ i ].text ); }
+    if( taken > 0 && est.value != std::string_view::npos ) { doc.replace( est.at, est.len, std::to_string( newEst ) ); }
+    if( anyLine && clause )
+    {
+        const std::size_t rows = doc.rfind( rowlines::kRowLinesClause );
+        const std::size_t at   = rows != std::string::npos ? rows + rowlines::kRowLinesClause.size() : doc.rfind( "</ctx>" );
+        if( at != std::string::npos ) { doc.insert( at, kRangedPointerClause ); }
+    }
+    return taken;
+}
+
+}   // namespace rw::readnarrow

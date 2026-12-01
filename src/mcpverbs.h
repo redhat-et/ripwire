@@ -31,6 +31,7 @@
 #include "foractline.h"    // BR1: actline::insertActLine — the CLI --for's act line, on the MCP `for` bundle
 #include "forkeybody.h"    // PB1: keybody::keyBodyFor — the pack_task bundle's one key body (KB1's pick)
 #include "forqsites.h"     // θ11 (default on, RIPWIRE_THETA11=0 off): the CLI --for's question-sites block, the same one inside this bundle's root
+#include "forreadnarrow.h"   // READ-NARROW-A: decoratePointers — the logged pointer ranges, written into the finished page within its ceiling
 #include "tracelocus.h"    // L4: the shared --from-trace / MCP from_trace bundle assembler (fromTraceBundleText)
 #include "countfloor.h"     // count-floor: a row's callers=/implementors= floor marker and its follow-up (CLI and MCP share it)
 #include "grepcarrier.h"    // L4: a grep enclosing row's carrier reads/vals (CLI and MCP share it)
@@ -2727,6 +2728,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                                                         // pre-stub render (mcp.h validates the closed set before this call)
                                 std::string_view rows = {} )   // MR1: the CLI --rows= twin ("" = RIPWIRE_NO_ROWLINES decides)
 {
+    rw::readnarrow::resetRangeLog();   // READ-NARROW-A (forreadnarrow.h): this call's pointer ranges only
     const std::size_t forBudgetBytes = budgetTokens > 0 ? budgetBytesForTokens( budgetTokens )
                                                         : kForPayloadBudgetBytes;
     const McpIndex&          ix        = getIndex( root );
@@ -3271,6 +3273,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
             insertActLineMcp( std::size_t( budgetTokens ) );   // BR1b: as below
             rw::rowlines::encodeRows( out, rows, rw::rowlines::SectionComments::AsLines );   // MR1: last, as on the CLI (below)
             (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );   // θ11: as below
+            (void)rw::readnarrow::decoratePointers( out, { .tokens = std::size_t( budgetTokens ) } );   // READ-NARROW-A: as below, within budget_tokens
             return out;
         }
         std::string verb;
@@ -3313,6 +3316,9 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // θ11 (forqsites.h; default on, RIPWIRE_THETA11=0 off): the CLI's page-1 block, inside the root, unpriced, under budget_tokens too (its own 1,000 B);
     // this bundle is the whole answer (the file and candidate pages returned above), and the index it reads is the one loaded above
     (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );
+    // READ-NARROW-A (forreadnarrow.h): LAST, on the finished bundle, so every stage above planned it as the switched-off one; the
+    // logged pointer ranges go into its pointer rows (this bundle is whole: no ceiling)
+    (void)rw::readnarrow::decoratePointers( out, {} );
     return out;
 }
 

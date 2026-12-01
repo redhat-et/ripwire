@@ -12,6 +12,7 @@
 #include "foranswerfirst.h" // ITEM R: a finished --for answer serves its ANSWER first (a permutation)
 #include "forsigx.h"        // SIGX (TL1 M1): the sigs rows past rank 10 keep l e n p r on page 1; the rest follows the rows
 #include "forrowlines.h"    // ROWLINES + RANKSEQ (FMT2): the sigs/tail rows of the bytes written are lines in one CDATA
+#include "forreadnarrow.h"   // READ-NARROW-A: decoratePointers — the logged pointer ranges, written into the finished page within its ceiling
 #include "foractline.h"     // BR1: the act line — the page's top undelivered ranges, read in one turn
 #include "fortinyshape.h"   // THETA6 (default on; RIPWIRE_TINY_SHAPE=0 off): the named-location tiny shape
 #include "forbodyptr.h"     // NB1 --bodies=pointer: the first page's bodies are skip rows (l= e= next=), the page ending where it ended
@@ -5851,6 +5852,7 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
         }
         (void)rw::rowlines::encodeRows( out, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): last, on the bytes written; est_tokens= stays the fitted element form's
     }
+    (void)rw::readnarrow::decoratePointers( out, { .tokens = budgetLimit } );   // READ-NARROW-A (forreadnarrow.h): last, within the budget
     return out;
 }
 
@@ -6110,6 +6112,7 @@ std::optional<int> runForLens( const MainDispatch& d )
                 forBodyPointers( d, *early );
                 (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
                 rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
+                (void)rw::readnarrow::decoratePointers( *early, rw::readnarrow::statedCeiling( *early ) );   // READ-NARROW-A: as below
                 std::fwrite( early->data(), 1, early->size(), stdout );
                 return r.rc;
             }
@@ -6121,6 +6124,9 @@ std::optional<int> runForLens( const MainDispatch& d )
             forBodyPointers( d, doc );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
+            // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
+            // logged pointer ranges go in while the page stays within the budget_bytes= it states
+            (void)rw::readnarrow::decoratePointers( doc, rw::readnarrow::statedCeiling( doc ) );
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
             return r.rc;
