@@ -523,9 +523,9 @@ def extract_run_block(block_lines, run_index):
 SCENARIOS = {
     "push":        ("push", "refs/heads/main", "[]", "false", 4),
     "trainmember": ("pull_request", "refs/pull/1/merge", '["train-member"]', "false", 4),
-    "otherpr":     ("pull_request", "refs/pull/2/merge", '["other"]', "true", 24),
-    "dispatch":    ("workflow_dispatch", "refs/heads/main", "[]", "true", 24),
-    "schedule":    ("schedule", "refs/heads/main", "[]", "true", 24),
+    "otherpr":     ("pull_request", "refs/pull/2/merge", '["other"]', "true", 20),
+    "dispatch":    ("workflow_dispatch", "refs/heads/main", "[]", "true", 20),
+    "schedule":    ("schedule", "refs/heads/main", "[]", "true", 20),
 }
 
 def run_decide(script_text, event, ref, labels_json):
