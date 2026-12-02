@@ -319,9 +319,9 @@ identity of the index, and says which one is at fault.
 ##### Index cache location and limits
 
 Set `RIPWIRE_CACHE_DIR` to an existing absolute directory to keep index caches in its private
-`ripwire/` subdirectory. If the override cannot be used, ripwire disables caching for that run.
-With the override unset, ripwire tries the configured `TMPDIR`, then `XDG_CACHE_HOME`, and uses
-its per-user platform temp directory when neither variable is set.
+`ripwire/` subdirectory. An unusable override leaves the automatic cache unavailable for that run.
+With the override unset, ripwire selects the first configured directory from `TMPDIR` and
+`XDG_CACHE_HOME`. When both are unset, it uses the per-user platform temp directory.
 
 The default eviction limits are 2 GiB, 30 days and 4,096 blobs. Use `RIPWIRE_CACHE_MAX_BYTES`
 (bytes or a K/M/G suffix), `RIPWIRE_CACHE_MAX_AGE_DAYS` (whole days) or `RIPWIRE_CACHE_MAX_BLOBS`
