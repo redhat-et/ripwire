@@ -182,7 +182,10 @@ struct Fit
 // The root's est_tokens= and, when the caller passed it, what that number was converged from (the element form's priced markup and
 // body tokens, kept only when it reproduces the number). With it a price with ranges is the root's own fixpoint over the added
 // element bytes, ONE rounding as the switched-off root's; without it, the number plus the added bytes' own rounded price, which can
-// read one token over that (MCP `for`, where a <syms> block rides unpriced, so the page alone cannot say what was priced).
+// read one token over that. Only MCP `for` passes them (a <syms> block rides unpriced there, so the page alone cannot say what was
+// priced). The CLI keeps the sum on EVERY path: its orders and budgets must state one number (--legend=first is a byte permutation of
+// the answer-first answer, a fitting --token-budget is the unbudgeted answer byte for byte: actlinecheck (G)), and its paged pages,
+// priced afresh by pricePage, have no ledger to pass.
 struct StatedPrice
 {
     RootNumber                      est;
