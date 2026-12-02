@@ -162,7 +162,7 @@ MSL
 "$BIN" "$MS" --no-cache >"$TMP/msmap" 2>/dev/null
 miss=""
 for sym in ms_clampT ms_vertex ms_fragment ms_compute; do grep -q "n=\"$sym\"" "$TMP/msmap" || miss="$miss $sym"; done
-[ -z "$miss" ] && ok "template + vertex/fragment/kernel entry points are definitions" || no "MSL definitions missing:$miss"
+if [ -z "$miss" ]; then ok "template + vertex/fragment/kernel entry points are definitions"; else no "MSL definitions missing:$miss"; fi
 "$BIN" "$MS" --no-cache --callers=ms_clampT >"$TMP/msc" 2>/dev/null
 grep -q 'n="ms_compute"' "$TMP/msc" && grep -q 'n="ms_vertex"' "$TMP/msc" \
     && ok "--callers=ms_clampT names the kernel and the vertex function (a template call is an edge)" \

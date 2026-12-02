@@ -2035,13 +2035,13 @@ for dl in cu metal; do
     done
     [ "$dl" = cu ] && sed -i.bak -e 's/^std::string render(/__host__ __device__ std::string render(/' "$dd/logger.cu" && rm -f "$dd/logger.cu.bak"
     n="$( ls "$dd" | grep -c "\.$src\$" )"
-    [ "$n" = 3 ] && ok "(Dx) ($dl) fixture presence guard: 3 .$src files rewritten from the cpp corpus" || no "(Dx) ($dl) fixture holds $n .$src files, want 3"
+    if [ "$n" = 3 ]; then ok "(Dx) ($dl) fixture presence guard: 3 .$src files rewritten from the cpp corpus"; else no "(Dx) ($dl) fixture holds $n .$src files, want 3"; fi
     notproven   dialect/$dl callees "src/plain.$src:finish" "flush src/exporter.$src" "flush src/logger.$src"
     exactproven dialect/$dl callees "src/logger.$src:line"  "fn render src/logger.$src"
     exactproven dialect/$dl callees "src/logger.$src:close" "method flush src/logger.$src;method reset src/logger.$src"
 done
-grep -q '^__host__ __device__ std::string render(' "$TMP/fix/dialect/cu/src/logger.cu" \
-    && ok "(Dx) (cu) the free function carries its CUDA qualifiers (the rewrite took)" || no "(Dx) (cu) the __host__ __device__ rewrite did not take"
+if grep -q '^__host__ __device__ std::string render(' "$TMP/fix/dialect/cu/src/logger.cu"; then ok "(Dx) (cu) the free function carries its CUDA qualifiers (the rewrite took)"
+else no "(Dx) (cu) the __host__ __device__ rewrite did not take"; fi
 
 echo "=== (C) conservation: no call silently disappears ==="
 ROOTS="js ts py go java kt cs cpp dialect/cu dialect/metal swift rb qualannot/py qualannot/ts qualannot/js callresult/go callresult/go6 callresult/go7 callresult/rust callresult/cpp callresult/java callresult/kt callresult/ts callresult/cpp2 callresult/java2 callresult/java3 callresult/kt2 callresult/rust2 callresult/ts2 callresult/kt3 callresult/rust3 callresult/cpp3 callresult/java4 callresult/kt4 callresult/java5 callresult/kt5 callresult/cpp4 callresult/rust4 callresult/cpp5 callresult/rust5 callresult/rust6 callresult/mx_rust callresult/mx_cpp callresult/mx_java callresult/mx_kt callresult/mx_ts callresult/mx_go rsrecv"
