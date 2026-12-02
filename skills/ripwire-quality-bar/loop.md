@@ -13,6 +13,7 @@ Contents: The loop · 1. Zero-setup path · 2. Make your change · 3. Measure th
    already differs from HEAD the pin **refuses**, naming the gating findings it would have swallowed into the
    floor: commit first, or pass `--allow-dirty` to pin anyway, which stamps the absorbed count so every later
    report carries `baseline_absorbed="N"` and a green exit beside it reads "clean *since the pin*".
+   It usually takes seconds, but on a loaded machine it has taken 2–3 minutes: give it a long tool timeout (in Claude Code, Bash `timeout: 600000`) rather than letting it go to the background and polling for the result.
 2. **Make your change.**
 3. **Measure the delta** — `ripwire <dir> --quality-delta --legend=compact` → only the regressions you
    introduced, across the
