@@ -48,7 +48,8 @@ check(){
         elif [ "$gates" = 0 ] && printf '%s' "$r" | grep -q 'sev="minor"' && ! printf '%s' "$r" | grep -q 'gating='; then ok "$lang: $n's row is sev=\"minor\", report-only"
         else no "$lang: $n's row gating is not what the language's row says (GATES=$gates): $r"; fi
     done
-    [ "$seen" -gt 0 ] || no "$lang: premise — the positive arm saw zero rows"
+    # a crashed or silent binary prints no row: the absence arms below would pass blind, so they are not judged at all
+    [ "$seen" -gt 0 ] || { no "$lang: premise — the positive arm saw zero rows; its negative, count and api-unread arms are not judged"; return 0; }
     for n in $neg; do
         r="$( apirows "$out" | grep -E "sym=\"([^\"]*[:.])?$n\"" )"
         if [ -z "$r" ]; then ok "$lang: non-public $n has no row"; else no "$lang: non-public $n has a row: $r"; fi
@@ -106,15 +107,16 @@ class _Hidden:
     def meth2(self, a, b, c): return a
 EOF
 printf 'def helper_t(a, b, c, d): return a\n' > "$P/tests/test_mod.py"
-check python "$( delta py )" "listed flip __init__ meth open_fn" "_hidden unlisted _priv _closed inner meth2 helper_t" 1 0
+check python "$( delta py )" "listed flip __init__ meth open_fn" "_hidden unlisted _priv _closed inner meth2 helper_t" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 # the full legend says why a Python row is sev="minor" (present only when such a row is)
-LF="$( cd "$P" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null )"
+LF="$( cd "$P" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null )"   # status: a crash prints no clause, which FAILs below
 if printf '%s' "$LF" | grep -q 'is sev="minor" whatever its size'; then ok "legend: the report-only clause rides with a minor-by-language row"
 else no "legend: the report-only clause is missing"; fi
 # the same decision's other reader: the --for unused table's public rows (Verdict::declared)
-U="$( cd "$P" && "$BIN" . --no-cache --for="which public functions in pkg/plain.py are unused" 2>/dev/null )"
+U="$( cd "$P" && "$BIN" . --no-cache --for="which public functions in pkg/plain.py are unused" 2>/dev/null )"   # status: a crash prints no table, and the open_fn arm FAILs
 if printf '%s' "$U" | grep -q '<u n="open_fn"'; then ok "unused table: open_fn is a public row"; else no "unused table: open_fn missing: $U"; fi
-for n in meth2 _closed inner; do
+# the absence arms are judged only when the table printed its positive row (a crash prints no table, and would pass them blind)
+printf '%s' "$U" | grep -q '<u n="open_fn"' && for n in meth2 _closed inner; do
     if printf '%s' "$U" | grep -q "<u n=\"$n\""; then no "unused table: non-public $n is a public row"; else ok "unused table: non-public $n is no public row"; fi
 done
 
@@ -163,7 +165,7 @@ function jsLoc(a, b, c, d) { return a; }
 EOF
 printf 'exports.cjsExp = function (a, b, c, d) { return a; };\n' > "$T/src/c.js"
 printf 'declare function dts(a: number, b: number, c: number): number;\n' > "$T/src/g.d.ts"
-check typescript "$( delta ts )" "exp flip listed pub prot jsExp dts cjsExp" "loc priv #hash m jsLoc" 1 1
+check typescript "$( delta ts )" "exp flip listed pub prot jsExp dts cjsExp" "loc priv #hash m jsLoc" 1 1   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── Rust: `pub` in a crate with a library target; pub(crate)/pub(super) and a binary-only crate are not API ──
 repo rs; R="$WORK/rs"; mkdir -p "$R/lib/src" "$R/app/src"
@@ -184,6 +186,8 @@ cat > "$R/app/src/main.rs" <<'EOF'
 pub fn bin_pub(a: i32, b: i32) -> i32 { a + b }
 fn main() { bin_pub(1, 2); }
 EOF
+# a module of a binary-only crate (no src/lib.rs, no [lib]): `pub` reaches only that program, never a consumer
+printf 'pub fn app_pub(a: i32, b: i32) -> i32 { a + b }\n' > "$R/app/src/util.rs"
 mkdir -p "$R/lib/src/bin"   # a library crate's own binary targets: src/bin/*.rs and src/main.rs are programs, not its API
 printf 'pub fn tool_pub(a: i32, b: i32) -> i32 { a + b }\nfn main() { tool_pub(1, 2); }\n' > "$R/lib/src/bin/tool.rs"
 printf 'pub fn main_pub(a: i32, b: i32) -> i32 { a + b }\nfn main() { main_pub(1, 2); }\n' > "$R/lib/src/main.rs"
@@ -205,9 +209,10 @@ cat > "$R/app/src/main.rs" <<'EOF'
 pub fn bin_pub(a: i32, b: i32, c: i32, d: i32) -> i32 { a + b + c + d }
 fn main() { bin_pub(1, 2, 3, 4); }
 EOF
+printf 'pub fn app_pub(a: i32, b: i32, c: i32, d: i32) -> i32 { a + b }\n' > "$R/app/src/util.rs"
 printf 'pub fn tool_pub(a: i32, b: i32, c: i32, d: i32) -> i32 { a + b }\nfn main() { tool_pub(1, 2, 3, 4); }\n' > "$R/lib/src/bin/tool.rs"
 printf 'pub fn main_pub(a: i32, b: i32, c: i32, d: i32) -> i32 { a + b }\nfn main() { main_pub(1, 2, 3, 4); }\n' > "$R/lib/src/main.rs"
-check rust "$( delta rs )" "pub_free flip pub_m" "crate_free priv_free priv_m bin_pub tool_pub main_pub" 1 0
+check rust "$( delta rs )" "pub_free flip pub_m" "crate_free priv_free priv_m bin_pub app_pub tool_pub main_pub" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── Go: a capitalised name, outside internal/ and outside package main ──
 repo go; G="$WORK/go"; mkdir -p "$G/pkg" "$G/internal/x" "$G/cmd/tool"
@@ -235,7 +240,7 @@ EOF
 printf 'package x\nfunc Hidden(a int, b int, c int, d int) int { return a }\n' > "$G/internal/x/b.go"
 printf 'package main\nfunc Helper(a int, b int, c int, d int) int { return a }\nfunc main() { Helper(1, 2, 3, 4) }\n' > "$G/cmd/tool/main.go"
 # FLOOR (not this kind): a Go method's parameter count reads its receiver list `(t *T)`, so Method's growth moves no arity.
-check go "$( delta go )" "Exported" "unexported method Hidden Helper" 1 0
+check go "$( delta go )" "Exported" "unexported method Hidden Helper" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── Java: public/protected members of a public type; an interface's members are public ──
 repo java; J="$WORK/java"; mkdir -p "$J/src"
@@ -267,7 +272,7 @@ class B { public int bm(int a, int b, int c, int d) { return a; } }
 EOF
 printf 'public interface I {\n    default int dm(int a, int b, int c, int d) { return a; }\n}\n' > "$J/src/I.java"
 printf 'public class H { public int hid(int a, int b, int c, int d) { return a; } }\n' > "$J/src/internal/H.java"
-check java "$( delta java )" "pub prot flip dm" "pkg priv bm hid" 1 0
+check java "$( delta java )" "pub prot flip dm" "pkg priv bm hid" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── Kotlin: public by default; private and internal are not API; protected is ──
 repo kt; K="$WORK/kt"; mkdir -p "$K/src"
@@ -298,7 +303,7 @@ open class K {
 }
 private class PK { fun pkm(a: Int, b: Int, c: Int): Int = a }
 EOF
-check kotlin "$( delta kt )" "topPub kflip km kq" "topInt topPriv kp pkm" 1 0
+check kotlin "$( delta kt )" "topPub kflip km kq" "topInt topPriv kp pkm" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── C#: public/protected (and protected internal) members of a public type; internal, private protected, default are not ──
 repo cs; C="$WORK/cs"; mkdir -p "$C/src"
@@ -327,7 +332,7 @@ public class C {
 }
 class D { public int Dm(int a, int b, int c, int d) { return a; } }
 EOF
-check csharp "$( delta cs )" "Pub ProtInt Flip" "PrivProt Int Def Dm" 1 1
+check csharp "$( delta cs )" "Pub ProtInt Flip" "PrivProt Int Def Dm" 1 1   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── Swift: public/open; internal (the default), fileprivate and private are not ──
 repo swift; S="$WORK/swift"; mkdir -p "$S/src"
@@ -358,7 +363,7 @@ open class Op {
 EOF
 # FLOOR (not this kind): a Swift function's parameter count reads 0 (its parameters sit under the declaration, no list node), so
 # swPub's and so's growth moves no arity; a Swift row is a visibility flip.
-check swift "$( delta swift )" "sflip mflip" "swInt swFp si" 1 0
+check swift "$( delta swift )" "sflip mflip" "swInt swFp si" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── CUDA and Metal (both indexed as C++): a .cuh is a header; a Metal kernel/vertex/fragment function is an entry point ──
 repo gpu; U="$WORK/gpu"; mkdir -p "$U/src"
@@ -369,9 +374,9 @@ base gpu
 printf '__device__ inline float dev(float x, float y, float z, float w) { return x; }\n__device__ inline float devFresh(float x) { return x; }\n' > "$U/src/k.cuh"
 printf 'static void hostHelper(int a, int b, int c, int d) {}\n__global__ void kern(float* a) { hostHelper(1, 2, 3, 4); }\n' > "$U/src/k.cu"
 printf 'static float helper(float x, float y, float z, float w) { return x; }\nkernel void addk(device float* a, uint id, uint n, uint m) { a[id] = helper(1, 2, 3, 4); }\n' > "$U/src/k.metal"
-check cuda-metal "$( delta gpu )" "dev addk" "hostHelper helper" 1 1
+check cuda-metal "$( delta gpu )" "dev addk" "hostHelper helper" 1 1   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 # its twin: a tree whose api-surface rows all gate carries no report-only clause (premise: it has rows)
-LG="$( cd "$U" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null )"
+LG="$( cd "$U" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null )"   # status: a crash prints no row, and the premise arm FAILs
 if [ -z "$( apirows "$LG" )" ]; then no "legend twin: premise — the CUDA/Metal tree printed no api-surface row"
 elif printf '%s' "$LG" | grep -q 'is sev="minor" whatever its size'; then no "legend twin: the report-only clause rides on a tree whose rows gate"
 else ok "legend twin: no report-only clause on a tree whose rows gate"; fi
@@ -382,12 +387,12 @@ printf 'class Bk\n  def go(a, b)\n    a\n  end\nend\n' > "$B/lib/bk.rb"
 printf 'def py_fn(a): return a\n' > "$B/lib/m.py"
 base rb
 printf 'class Bk\n  def go(a, b, c, d)\n    a\n  end\nend\n' > "$B/lib/bk.rb"
-ORB="$( delta rb )"
+ORB="$( delta rb )"   # status: 0 or 2; the api-unread check below FAILs when the root lacks the attribute or nothing printed
 if printf '%s' "$ORB" | grep -q 'api-unread="rb"'; then ok "disclosure: a Ruby file is named on the root (api-unread=\"rb\")"
 else no "disclosure: api-unread=\"rb\" missing: $( printf '%s' "$ORB" | grep -oE '<quality-delta[^>]*>' )"; fi
 
 # ── determinism: the same tree twice, byte for byte ──
-D1="$( delta ts )"; D2="$( delta ts )"
+D1="$( delta ts )"; D2="$( delta ts )"   # status: 0 or 2; the next line FAILs on an empty or differing answer
 if [ -n "$D1" ] && [ "$D1" = "$D2" ]; then ok "determinism: two runs byte-identical ($( printf '%s' "$D1" | wc -c | tr -d ' ' ) B)"
 else no "determinism: two runs differ, or printed nothing"; fi
 

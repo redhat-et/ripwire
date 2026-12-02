@@ -37,7 +37,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-02, lane api-surface-langs (on main 44a174986): RE-PINNED with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
 #   publicApi set reads publicapi::apiByNode (one public-API decision for every language) instead of the C/C++-header-only
 #   isPublicApi, so a cached Snapshot's publicApi set means something new: kQSnapCacheScheme 43 -> 44. Blob shape unchanged.
-#   Hash 833624d205…b15c6755.
+#   Hash 833624d205…b15c6755. Rebased onto main f75c4b4b7 (main still at 43, so 44 is free): the watched text did not move, same hash.
 # 2026-12-02, #486 rebase-landed onto #516's stacked branch (maint/land-516-r3, on main d46e04e80; r2 was on maint/land-516-r2) (#452, Swift @main entry type; @SeddonShen): RE-PINNED with
 #   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 57 -> 58 (a def
 #   record gains the entryDecl u8), kParserVer and kIngestParserVerMirror 360 -> 362 (rich file tag 363; 356/358/360 are
