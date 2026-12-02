@@ -39,6 +39,7 @@
 #include "model.h"
 #include "nextverb.h"          // nextFlag, appendNextValueXml — the one next= spelling
 #include "serialize.h"         // lensRowPath (p= as every --for row prints it), defEndLine, lineBreaksOf, servedBodyStart, extractedTextOfUnit
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <charconv>
@@ -133,7 +134,7 @@ inline Lines bodyLines( Rewrite& job, const Symbol& s )
         return { s.line, 0 };
     }
     const std::size_t   at    = servedBodyStart( job.ing, s, f.bytes, /*srcIsDocUnit=*/false );
-    const std::uint32_t first = std::uint32_t( std::lower_bound( f.breaks.begin(), f.breaks.end(), std::uint32_t( at ) ) - f.breaks.begin() ) + 1u;
+    const std::uint32_t first = std::uint32_t( rw::sortutil::lowerBound( f.breaks.begin(), f.breaks.end(), std::uint32_t( at ) ) - f.breaks.begin() ) + 1u;
     return { first <= s.line ? first : s.line, defEndLine( s, f.breaks, f.bytes.size() ) };
 }
 

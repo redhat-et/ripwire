@@ -94,7 +94,7 @@ public:
             {
                 inFiles_.push_back( t.id );
             }
-            if( std::binary_search( scopes.begin(), scopes.end(), std::string_view( t.name ), sortutil::svLess ) )
+            if( rw::sortutil::binarySearch( scopes.begin(), scopes.end(), std::string_view( t.name ), sortutil::svLess ) )
             {
                 named_.push_back( t.id );
             }
@@ -216,7 +216,7 @@ inline std::vector<NodeId> methodSetImplementors( const IngestResult& ing, NodeI
     }
     for( const Symbol& s : ing.symbols )
     {
-        if( ReceiverEvidence::callableKind( s.kind ) && !bodiless( s ) && s.lang == t.lang && std::binary_search( names.begin(), names.end(), std::string_view( s.name ), sortutil::svLess ) )
+        if( ReceiverEvidence::callableKind( s.kind ) && !bodiless( s ) && s.lang == t.lang && rw::sortutil::binarySearch( names.begin(), names.end(), std::string_view( s.name ), sortutil::svLess ) )
         {
             bodied.push_back( s.id );
         }
@@ -312,7 +312,7 @@ inline ContractSeeds widenContractSeeds( const IngestResult& ing, const Graph& g
         for( const NodeId n : named )
         {
             const Symbol& s = ing.symbols[ n ];
-            if( !bodiless( s ) && s.lang == ing.symbols[ c ].lang && std::binary_search( impls.begin(), impls.end(), owners.ownerOf( n ) ) )
+            if( !bodiless( s ) && s.lang == ing.symbols[ c ].lang && rw::sortutil::binarySearch( impls.begin(), impls.end(), owners.ownerOf( n ) ) )
             {
                 implBodies.push_back( n );
             }
@@ -325,7 +325,7 @@ inline ContractSeeds widenContractSeeds( const IngestResult& ing, const Graph& g
     std::sort( sortedSeeds.begin(), sortedSeeds.end() );
     for( const NodeId b : implBodies )
     {
-        if( !std::binary_search( sortedSeeds.begin(), sortedSeeds.end(), b ) )
+        if( !rw::sortutil::binarySearch( sortedSeeds.begin(), sortedSeeds.end(), b ) )
         {
             out.seeds.push_back( b );
         }

@@ -5,6 +5,7 @@
 #include "infra/Diagnostics.h"   // ASSUME
 #include "smallvec.h"        // rw::SmallVec — graph.h byName's value type
 #include "externalnames.h"   // isPythonBuiltin — a conditional def of a builtin's name may leave the builtin bound
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <charconv>
@@ -106,7 +107,7 @@ struct PythonLexicalScopes
         }
         const auto first = rows.begin() + fileRows[ f ];
         const auto last  = rows.begin() + fileRows[ f + 1 ];
-        const auto after = std::upper_bound( first, last, byte, []( std::uint32_t b, const PythonScopeRow& row ) { return b < row.start; } );
+        const auto after = rw::sortutil::upperBound( first, last, byte, []( std::uint32_t b, const PythonScopeRow& row ) { return b < row.start; } );
         std::uint32_t row = after == first ? kPythonModuleRow : std::uint32_t( after - rows.begin() - 1 );
         while( row != kPythonModuleRow && rows[ row ].end <= byte )
         {

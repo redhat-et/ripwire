@@ -1055,7 +1055,7 @@ inline std::vector<std::pair<std::uint32_t, NodeId>> matchNamedIdents( const Ing
         {
             continue;
         }
-        for( auto it = std::lower_bound( exact.begin(), exact.end(), std::string_view( s.name ), nameLess ); it != exact.end() && it->first == s.name; ++it )
+        for( auto it = rw::sortutil::lowerBound( exact.begin(), exact.end(), std::string_view( s.name ), nameLess ); it != exact.end() && it->first == s.name; ++it )
         {
             matches.emplace_back( it->second, s.id );
         }
@@ -1064,7 +1064,7 @@ inline std::vector<std::pair<std::uint32_t, NodeId>> matchNamedIdents( const Ing
             continue;   // only PHP's case-folded kinds are looked up by their lower-cased spelling
         }
         const std::string lower = asciiLower( s.name );
-        for( auto it = std::lower_bound( lowered.begin(), lowered.end(), std::string_view( lower ), nameLess ); it != lowered.end() && it->first == lower; ++it )
+        for( auto it = rw::sortutil::lowerBound( lowered.begin(), lowered.end(), std::string_view( lower ), nameLess ); it != lowered.end() && it->first == lower; ++it )
         {
             if( named[ it->second ].name != s.name )   // an exact spelling was already paired above
             {

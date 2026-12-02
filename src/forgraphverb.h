@@ -29,6 +29,7 @@
 #include "backhops.h"    // DeclinedCrossRule — a builtin-spelled declined call is no crossing (M3)
 #include "infra/emit.h"  // emitTo — the met_bridge disclosure's stderr line
 #include "serialize.h"   // escapeXml
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -741,7 +742,7 @@ inline std::uint32_t applyPathFromUpstreamCut( const IngestResult& ing, const Gr
         {
             for( std::size_t e = g.outOff[ u ]; e < g.outOff[ u + 1 ] && !callsFrom; ++e )
             {
-                callsFrom = proven( e ) && std::ranges::binary_search( from, g.outTargets[ e ] );
+                callsFrom = proven( e ) && rw::sortutil::binarySearch( from, g.outTargets[ e ] );
             }
         }
         if( callsFrom )

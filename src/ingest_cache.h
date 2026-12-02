@@ -2546,7 +2546,7 @@ inline std::optional<std::uint64_t> cacheBlobIdentity( const std::string& path )
 inline std::pair<std::size_t, std::size_t> cacheEntryRange( const std::vector<CacheEntry>& entries, std::uint64_t pathHash ) noexcept
 {
     const auto byHash = []( const CacheEntry& e, std::uint64_t h ) noexcept { return e.pathHash < h; };
-    const auto lo     = std::lower_bound( entries.begin(), entries.end(), pathHash, byHash );
+    const auto lo     = rw::sortutil::lowerBound( entries.begin(), entries.end(), pathHash, byHash );
     auto       hi     = lo;
     while( hi != entries.end() && hi->pathHash == pathHash )
     {

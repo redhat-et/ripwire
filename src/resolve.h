@@ -768,7 +768,7 @@ inline void pythonMemberFiles( const IngestResult& ing, const std::vector<Python
         pkgDir = includerDir( pkgPath );
     }
     const std::string_view includerPath = rootRelPath( ing, inc.fileId );
-    const auto [ lo, hi ] = std::equal_range( sites.begin(), sites.end(), PythonMemberSite{ inc.fileId, inc.byte, 0 },
+    const auto [ lo, hi ] = rw::sortutil::equalRange( sites.begin(), sites.end(), PythonMemberSite{ inc.fileId, inc.byte, 0 },
                                               []( const PythonMemberSite& a, const PythonMemberSite& b ) { return std::tie( a.fileId, a.byte ) < std::tie( b.fileId, b.byte ); } );
     std::string module;
     for( auto it = lo; it != hi; ++it )
@@ -2695,7 +2695,7 @@ inline bool rubyConstIsAbsolute( std::string_view w ) noexcept
 // containing open is on its parent chain (opens are properly nested), so the walk is ancestors only.
 inline std::uint32_t rubyInnermostOpen( const std::vector<RubyOpenRec>& opens, std::uint32_t byte ) noexcept
 {
-    const auto it = std::upper_bound( opens.begin(), opens.end(), byte,
+    const auto it = rw::sortutil::upperBound( opens.begin(), opens.end(), byte,
                                       []( std::uint32_t b, const RubyOpenRec& o ) noexcept { return b < o.startByte; } );
     if( it == opens.begin() )
     {
@@ -3097,7 +3097,7 @@ inline std::vector<std::vector<RubyDirectiveSite>> rubyDirectiveSitesByFile( con
 inline const std::string* rubyMixinDirectiveOf( const std::vector<RubyDirectiveSite>& sites, const std::vector<RubyOpenRec>& opens,
                                                 std::uint32_t derived, const Reference& r ) noexcept
 {
-    auto it = std::upper_bound( sites.begin(), sites.end(), r.startByte,
+    auto it = rw::sortutil::upperBound( sites.begin(), sites.end(), r.startByte,
                                 []( std::uint32_t b, const RubyDirectiveSite& s ) noexcept { return b < s.byte; } );
     while( it != sites.begin() )
     {
@@ -7758,7 +7758,7 @@ struct IdentityNarrower
     {
         const NodeId owner = ids.ownerClass[ hit ];
         return ids.ownerAmbiguous[ hit ] == 0 && owner != kNoNode && ids.enclosingClass[ owner ] != kNoNode
-            && !std::binary_search( nameable.begin(), nameable.end(), owner ) && fileVisibleFrom( callerFile, fileOf( owner, ids ), ids );
+            && !rw::sortutil::binarySearch( nameable.begin(), nameable.end(), owner ) && fileVisibleFrom( callerFile, fileOf( owner, ids ), ids );
     }
 
     // a hit's owning class among the nameable ones? An unknown owner keeps the hit; an ambiguous out-of-line owner is
@@ -7772,13 +7772,13 @@ struct IdentityNarrower
         }
         if( ids.ownerAmbiguous[ member ] == 0 )
         {
-            return std::binary_search( nameable.begin(), nameable.end(), owner );
+            return rw::sortutil::binarySearch( nameable.begin(), nameable.end(), owner );
         }
         const Symbol& m      = ( *ids.symbols )[ member ];
         const auto    scoped = ids.classesByName.find( m.scope );
         return scoped != ids.classesByName.end() && std::ranges::any_of( scoped->second, [ & ]( NodeId c )
         {
-            return fileOf( c, ids ) == m.fileId && std::binary_search( nameable.begin(), nameable.end(), c );
+            return fileOf( c, ids ) == m.fileId && rw::sortutil::binarySearch( nameable.begin(), nameable.end(), c );
         } );
     }
 
@@ -7816,7 +7816,7 @@ struct IdentityNarrower
         const std::uint32_t fromFile = q.fromFile;
         const std::uint32_t defFile  = q.defFile;
         const std::string_view path             = ( *ids.files )[ defFile ];
-        const auto [ firstInclude, endInclude ] = std::ranges::equal_range( ids.includeTargets, fromFile, {}, &ClassIdentity::IncludeTarget::fileId );
+        const auto [ firstInclude, endInclude ] = rw::sortutil::equalRange( ids.includeTargets, fromFile, {}, &ClassIdentity::IncludeTarget::fileId );
         return std::any_of( firstInclude, endInclude, [ & ]( const ClassIdentity::IncludeTarget& include )
         {
             std::string_view target = include.target;
@@ -7935,7 +7935,7 @@ struct IdentityNarrower
     {
         ++ownedAsks;
         const std::span<const NodeId> plausibleHere = plausibleOfName( sameNamed, fileOf( def, ids ), ids );   // defined out of line in another file
-        return std::binary_search( plausibleHere.begin(), plausibleHere.end(), cls );
+        return rw::sortutil::binarySearch( plausibleHere.begin(), plausibleHere.end(), cls );
     }
 
     // plausibleClasses( named, fromFile ) for a name's class list (ClassIdentity::classesByName), kept (plausibleMemo): ascending,
@@ -8133,7 +8133,7 @@ struct IdentityNarrower
         {
             ++clauseReads;
             const std::span<const NodeId> plausibleHere = plausibleOfName( named, fileOf( d, ids ), ids );
-            memo->second = std::binary_search( plausibleHere.begin(), plausibleHere.end(), c );
+            memo->second = rw::sortutil::binarySearch( plausibleHere.begin(), plausibleHere.end(), c );
         }
         return memo->second;
     }
@@ -9148,7 +9148,7 @@ struct Narrower
         {
             for( const auto& [ b, how ] : edges )
             {
-                if( std::binary_search( baseClasses.begin(), baseClasses.end(), b ) )
+                if( rw::sortutil::binarySearch( baseClasses.begin(), baseClasses.end(), b ) )
                 {
                     keep( b, how );
                 }
@@ -9157,7 +9157,7 @@ struct Narrower
         }
         for( NodeId b : baseClasses )
         {
-            const auto at = std::lower_bound( edges.begin(), edges.end(), b, []( const std::pair<NodeId, std::uint8_t>& e, NodeId id ) { return e.first < id; } );
+            const auto at = rw::sortutil::lowerBound( edges.begin(), edges.end(), b, []( const std::pair<NodeId, std::uint8_t>& e, NodeId id ) { return e.first < id; } );
             if( at != edges.end() && at->first == b )
             {
                 keep( b, at->second );
@@ -10490,7 +10490,7 @@ inline void appendSpecializationMembers( CandidateSink<Admit>& sink, std::string
     }
     key.assign( family ).push_back( '<' );
     const auto& specs = scopes.specializationsWithBases;
-    for( auto it = std::lower_bound( specs.begin(), specs.end(), key ); it != specs.end() && it->starts_with( key ); ++it )
+    for( auto it = rw::sortutil::lowerBound( specs.begin(), specs.end(), key ); it != specs.end() && it->starts_with( key ); ++it )
     {
         sink.add( scopes.narrower.methodOnTypeOrBases( *it, r, scopes.chaUp, /*skipSelf=*/false, /*unionOnMulti=*/true ) );
     }

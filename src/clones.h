@@ -1294,7 +1294,7 @@ private:
         const std::uint64_t key = ( std::uint64_t( ia ) << 32 ) | ib;
         if( rerun_ )
         {
-            const auto it = std::lower_bound( lcsKeys_.begin(), lcsKeys_.end(), key );
+            const auto it = rw::sortutil::lowerBound( lcsKeys_.begin(), lcsKeys_.end(), key );
             if( it != lcsKeys_.end() && *it == key )
             {
                 return lcsSims_[ std::size_t( it - lcsKeys_.begin() ) ];
@@ -1351,7 +1351,7 @@ private:
                 {
                     continue;
                 }
-                for( auto p = std::upper_bound( it->second.begin(), it->second.end(), ia ); p != it->second.end(); ++p )
+                for( auto p = rw::sortutil::upperBound( it->second.begin(), it->second.end(), ia ); p != it->second.end(); ++p )
                 {
                     ++st_.rawPairVisits;
                     if( stamp[ *p ] != ia + 1 && inLengthBand( ia, *p ) )

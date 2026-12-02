@@ -552,7 +552,7 @@ inline NodeId classOwnerOf( const IngestResult& ing, NodeId s, std::span<const N
     // rw::sortutil::svLess, never operator<: the order byName is sorted under (classNewMarkReached's sort; portablebuildcheck #6/#6b/#6c).
     using Entry = std::pair<std::string_view, NodeId>;
     const auto nameLess = []( const Entry& a, const Entry& b ) { return rw::sortutil::svLess( a.first, b.first ); };
-    const auto [ lo, hi ] = std::equal_range( byName.begin(), byName.end(), Entry{ owner, 0 }, nameLess );
+    const auto [ lo, hi ] = rw::sortutil::equalRange( byName.begin(), byName.end(), Entry{ owner, 0 }, nameLess );
     NodeId found = kNoNode;
     for( auto it = lo; it != hi; ++it )
     {
@@ -878,7 +878,7 @@ inline std::vector<ClassNewRow> classNewBestRows( const ClassNewScan& s, std::sp
         {
             continue;
         }
-        const auto [ lo, hi ] = std::equal_range( sites.begin(), sites.end(), ClassNewSite{ r.fromSymbol, 0, kNoNode },
+        const auto [ lo, hi ] = rw::sortutil::equalRange( sites.begin(), sites.end(), ClassNewSite{ r.fromSymbol, 0, kNoNode },
                                                   []( const ClassNewSite& a, const ClassNewSite& b ) { return a.caller < b.caller; } );
         for( auto it = lo; it != hi; ++it )
         {

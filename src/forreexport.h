@@ -1902,7 +1902,7 @@ inline Proven leafProof( const IngestResult& ing, const Symbol& s, const std::ve
 // interface member or a function nested in a function or method. `spans` holds those definitions, sorted by file.
 inline bool leafIsMember( const Symbol& s, const std::vector<const Symbol*>& spans )
 {
-    const auto lo = std::ranges::lower_bound( spans, s.fileId, {}, []( const Symbol* t ) { return t->fileId; } );
+    const auto lo = rw::sortutil::lowerBound( spans, s.fileId, {}, []( const Symbol* t ) { return t->fileId; } );
     return s.scope.empty() && std::any_of( lo, spans.end(), [ & ]( const Symbol* t ) { return t->fileId == s.fileId && t != &s && s.line > t->line && s.line < t->line + t->loc; } );
 }
 
@@ -1935,7 +1935,7 @@ inline std::vector<Proven> provenLeafDefs( const IngestResult& ing, std::string_
     for( const Symbol& t : ing.symbols )
     {
         const bool holder = t.kind == SymKind::Class || t.kind == SymKind::Struct || t.kind == SymKind::Interface || t.kind == SymKind::Function || t.kind == SymKind::Method;
-        if( holder && t.loc > 1 && std::ranges::binary_search( leafFiles, t.fileId ) )
+        if( holder && t.loc > 1 && rw::sortutil::binarySearch( leafFiles, t.fileId ) )
         {
             spans.push_back( &t );
         }

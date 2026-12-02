@@ -1087,12 +1087,12 @@ inline bool uncalledBody( const IngestResult& ing, const Graph& g, NodeId i,
     {
         return false; // has at least one caller
     }
-    if( std::binary_search( topLevelCallees.begin(), topLevelCallees.end(), fileScopeCalleeKey( s.lang, s.name ) ) )
+    if( rw::sortutil::binarySearch( topLevelCallees.begin(), topLevelCallees.end(), fileScopeCalleeKey( s.lang, s.name ) ) )
     {
         return false; // W1-S2: invoked from file scope (a top-level script statement) in its own language family (#939) — a use the CSR drops
     }
     // a Python self/cls call can dispatch to this override through an indexed base
-    return !std::binary_search( pythonDispatchIds.begin(), pythonDispatchIds.end(), i );
+    return !rw::sortutil::binarySearch( pythonDispatchIds.begin(), pythonDispatchIds.end(), i );
 }
 
 // A "dead deletion-candidate": has a body, no caller in the indexed tree, not invoked from file scope, not
@@ -1123,7 +1123,7 @@ inline bool isDeadCandidate( const IngestResult& ing, const Graph& g, NodeId i,
     const Symbol& s = ing.symbols[i];
     // Q-DIAL-2: the LANGUAGE calls it (languageInvokedSymbol replaced a blanket header exclusion); issue #494: Drop::drop, run by
     // the compiler at scope exit (rustDropImplMethodIds)
-    if( languageInvokedSymbol( s ) || std::binary_search( dropImplIds.begin(), dropImplIds.end(), i ) )
+    if( languageInvokedSymbol( s ) || rw::sortutil::binarySearch( dropImplIds.begin(), dropImplIds.end(), i ) )
     {
         return false;
     }
@@ -1137,7 +1137,7 @@ inline bool isDeadCandidate( const IngestResult& ing, const Graph& g, NodeId i,
     }
     // P2.2: self-registers via a static initializer the call graph cannot see. A Rust #[test] fn is exempt by the runner rule
     // first (QD-TEST-DEAD's testScope bit) and is ALSO registered (#499's registersItself), so it is counted either way.
-    const bool registered = std::binary_search( registeredMacroIds.begin(), registeredMacroIds.end(), i );
+    const bool registered = rw::sortutil::binarySearch( registeredMacroIds.begin(), registeredMacroIds.end(), i );
     if( !runnerCalls && !registered )
     {
         return true;
@@ -1849,7 +1849,7 @@ inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, c
             for( const NodeId method : it->second )
             {
                 const std::string_view methodName = ing.symbols[ method ].name;
-                const auto             hit        = std::lower_bound( run.begin(), run.end(), methodName, byName );
+                const auto             hit        = rw::sortutil::lowerBound( run.begin(), run.end(), methodName, byName );
                 if( hit != run.end() && hit->second == methodName )
                 {
                     result.push_back( method );
@@ -2102,11 +2102,11 @@ struct MovedBodies
         std::vector<const CloneSketch*> vacated;
         for( const auto& [ key, cid ] : base.moveCidBySym )
         {
-            if( !std::binary_search( held.begin(), held.end(), key ) )
+            if( !rw::sortutil::binarySearch( held.begin(), held.end(), key ) )
             {
                 removed.push_back( cid );
                 const auto sk = base.moveSketchBySym.find( key );
-                if( sk != base.moveSketchBySym.end() && !std::binary_search( current.begin(), current.end(), cid ) )
+                if( sk != base.moveSketchBySym.end() && !rw::sortutil::binarySearch( current.begin(), current.end(), cid ) )
                 {
                     vacated.push_back( &sk->second );
                 }
@@ -2122,12 +2122,12 @@ struct MovedBodies
         {
             return false;
         }
-        if( std::binary_search( removed.begin(), removed.end(), cidOf[i] ) )
+        if( rw::sortutil::binarySearch( removed.begin(), removed.end(), cidOf[i] ) )
         {
-            const auto [ lo, hi ] = std::equal_range( current.begin(), current.end(), cidOf[i] );
+            const auto [ lo, hi ] = rw::sortutil::equalRange( current.begin(), current.end(), cidOf[i] );
             return hi - lo == 1;
         }
-        return std::binary_search( nearMoved.begin(), nearMoved.end(), i );
+        return rw::sortutil::binarySearch( nearMoved.begin(), nearMoved.end(), i );
     }
 
 private:
@@ -2160,7 +2160,7 @@ private:
         {
             const NodeId i = now.sketch[c].first;
             if( i < keyOf.size() && keyOf[i] != 0 && base.locBySym.find( keyOf[i] ) == base.locBySym.end()
-                && !std::binary_search( removed.begin(), removed.end(), now.cid[i] ) )
+                && !rw::sortutil::binarySearch( removed.begin(), removed.end(), now.cid[i] ) )
             {
                 cands.push_back( c );
             }
@@ -2223,7 +2223,7 @@ inline void measureCallableNotItsContainer( const IngestResult& ing, const std::
     std::sort( callableKeys.begin(), callableKeys.end() );
     for( NodeId i = 0; i < ing.symbols.size() && i < keyOf.size() && i < codeLoc.size(); ++i )
     {
-        if( keyOf[i] != 0 && !isCallable( ing.symbols[i].kind ) && std::binary_search( callableKeys.begin(), callableKeys.end(), keyOf[i] ) )
+        if( keyOf[i] != 0 && !isCallable( ing.symbols[i].kind ) && rw::sortutil::binarySearch( callableKeys.begin(), callableKeys.end(), keyOf[i] ) )
         {
             codeLoc[i] = 0;
         }
@@ -6125,7 +6125,7 @@ inline ChangedFiles changedFilesBetween( const std::string& root, const std::str
     std::sort( order.begin(), order.end(), [ & ]( std::size_t a, std::size_t b ) { return rw::sortutil::svLess( changed[a], changed[b] ); } );
     const auto changedIndex = [ & ]( std::string_view path ) -> std::size_t
     {
-        const auto it = std::lower_bound( order.begin(), order.end(), path, [ & ]( std::size_t k, std::string_view p ) { return rw::sortutil::svLess( changed[k], p ); } );
+        const auto it = rw::sortutil::lowerBound( order.begin(), order.end(), path, [ & ]( std::size_t k, std::string_view p ) { return rw::sortutil::svLess( changed[k], p ); } );
         return ( it != order.end() && changed[ *it ] == path ) ? *it : SIZE_MAX;
     };
     const auto readSide = [ & ]( const std::string& sha, std::vector<char>& existsHere, std::vector<std::string>& cmakeDirs,
@@ -6229,7 +6229,7 @@ inline ChangedFiles changedFilesBetween( const std::string& root, const std::str
         for( std::size_t slash = path.find( '/' ); slash != std::string::npos; slash = path.find( '/', slash + 1 ) )
         {
             const std::string dir = path.substr( 0, slash + 1 );
-            if( std::binary_search( cmakeDirs.begin(), cmakeDirs.end(), dir ) )
+            if( rw::sortutil::binarySearch( cmakeDirs.begin(), cmakeDirs.end(), dir ) )
             {
                 list.push_back( dir + "CMakeCache.txt" );
             }
@@ -6759,7 +6759,7 @@ inline void dropNonBaselineKeys( Snapshot& snap, const IngestResult& ing, std::s
     }
     std::sort( dropKeys.begin(), dropKeys.end() );
     const auto dropped = [ & ]( std::uint64_t k ) noexcept
-    { return std::binary_search( dropKeys.begin(), dropKeys.end(), k ); };
+    { return rw::sortutil::binarySearch( dropKeys.begin(), dropKeys.end(), k ); };
     for( gtl::btree_map<std::uint64_t, std::uint32_t>* m : { &snap.maskBySym, &snap.maskReportBySym, &snap.failureDefaultBySym, &snap.placeholderBySym } )
     {
         for( auto it = m->begin(); it != m->end(); )
@@ -6912,7 +6912,7 @@ inline bool everyClonePairHeld( const std::vector<std::string>& ids, const std::
         return false;
     }
     return everyIndexPair( n, [ & ]( std::size_t a, std::size_t b )
-                           { return std::binary_search( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( { ids[a], ids[b] } ) ); } );
+                           { return rw::sortutil::binarySearch( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( { ids[a], ids[b] } ) ); } );
 }
 
 // The delta's side of QD-CLONE-FALSE-GATE (see HeldClonePairSink and the two passes after it): a current clone group is the baseline's when its own
@@ -6921,7 +6921,7 @@ inline bool everyClonePairHeld( const std::vector<std::string>& ids, const std::
 inline bool cloneGroupHeldAtBaseline( const CloneGroup& cg, std::uint64_t h, const std::vector<std::uint64_t>& baseCloneGroups,
                                       const IngestResult& ing, std::string_view root )
 {
-    if( std::binary_search( baseCloneGroups.begin(), baseCloneGroups.end(), h ) )
+    if( rw::sortutil::binarySearch( baseCloneGroups.begin(), baseCloneGroups.end(), h ) )
     {
         return true;
     }
@@ -7002,7 +7002,7 @@ inline bool cloneGroupHeldAcrossRenames( const CloneGroup& cg, const std::vector
     for( std::size_t d = 1; d <= depth; ++d )
     {
         const std::vector<std::string> ids = cloneIdsAtRenameDepth( cg, earlier, d, ing, root );
-        if( std::binary_search( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( ids ) ) || everyClonePairHeld( ids, baseCloneGroups ) )
+        if( rw::sortutil::binarySearch( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( ids ) ) || everyClonePairHeld( ids, baseCloneGroups ) )
         {
             return true;
         }
@@ -7492,7 +7492,7 @@ inline bool baselineFileMaskAtHead( const std::string& root, const IngestResult&
         // The SAME comparator splitNulPaths sorted `tracked` with. A search under a different order than
         // the sort produced is a silent wrong answer — here it would drop a tracked file out of the
         // baseline mask and make its symbols read as new. Both are svLess; neither may change alone.
-        if( std::binary_search( tracked.begin(), tracked.end(), rel, rw::sortutil::svLess ) )
+        if( rw::sortutil::binarySearch( tracked.begin(), tracked.end(), rel, rw::sortutil::svLess ) )
         {
             outMask[f] = 1;
         }
@@ -8540,7 +8540,7 @@ struct BestSinceRow
 template <typename Row>
 inline const Row* findRowByKey( const std::vector<Row>& rows, std::uint64_t key ) noexcept
 {
-    const auto hit = std::ranges::equal_range( rows, key, {}, &Row::key );
+    const auto hit = rw::sortutil::equalRange( rows, key, {}, &Row::key );
     return hit.empty() ? nullptr : &hit.front();
 }
 struct BestSinceStore
@@ -9205,7 +9205,7 @@ inline AckBackfill backfillCloneAckProvenance( gtl::btree_map<std::string, AckRe
             continue;
         }
         const bool wasReconstructed = ( rec.provenance == AckProvenance::Reconstructed );
-        const auto hit              = std::lower_bound( facts.begin(), facts.end(), rec.key,
+        const auto hit              = rw::sortutil::lowerBound( facts.begin(), facts.end(), rec.key,
                                                         []( const CloneIdiomFact& f, std::uint64_t k ) { return f.hash < k; } );
         if( hit == facts.end() || hit->hash != rec.key )
         {
@@ -10209,8 +10209,8 @@ inline std::size_t healDefectSites( Snapshot& base, const IdentityAliases& al )
     std::vector<std::uint64_t> filledTo;
     for( const auto& [ from, to ] : al.toCurrent )
     {
-        const auto lo = std::lower_bound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ from, 0 } );
-        const auto toLo = std::lower_bound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ to, 0 } );
+        const auto lo = rw::sortutil::lowerBound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ from, 0 } );
+        const auto toLo = rw::sortutil::lowerBound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ to, 0 } );
         if( toLo != base.defectSites.end() && toLo->anchor == to )
         {
             continue;
@@ -10334,7 +10334,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
         std::vector<std::uint64_t> add;
         for( const auto& [ from, to ] : al.toCurrent )
         {
-            if( std::binary_search( v.begin(), v.end(), from ) && !std::binary_search( v.begin(), v.end(), to ) )
+            if( rw::sortutil::binarySearch( v.begin(), v.end(), from ) && !rw::sortutil::binarySearch( v.begin(), v.end(), to ) )
             {
                 add.push_back( to );
                 ++moved;
@@ -10361,7 +10361,7 @@ inline void markRenamedDeadRows( std::vector<Regression>& regs, std::size_t from
 {
     for( std::size_t k = from; k < regs.size() && !renamedKeys.empty(); ++k )
     {
-        if( !regs[k].isNewSymbol && std::binary_search( renamedKeys.begin(), renamedKeys.end(), regs[k].key ) )
+        if( !regs[k].isNewSymbol && rw::sortutil::binarySearch( renamedKeys.begin(), renamedKeys.end(), regs[k].key ) )
         {
             regs[k].isNewSymbol = regs[k].isMoved = true;
         }
@@ -10404,7 +10404,7 @@ struct ContentMoves
         {
             const std::uint64_t cid = fresh[a].first;
             const bool          one = ( a == 0 || fresh[ a - 1 ].first != cid ) && ( a + 1 == fresh.size() || fresh[ a + 1 ].first != cid );
-            const auto [ lo, hi ]   = std::equal_range( gone.begin(), gone.end(), std::pair<std::uint64_t, std::uint64_t>{ cid, 0 },
+            const auto [ lo, hi ]   = rw::sortutil::equalRange( gone.begin(), gone.end(), std::pair<std::uint64_t, std::uint64_t>{ cid, 0 },
                                                         []( const auto& x, const auto& y ) { return x.first < y.first; } );
             if( one && hi - lo == 1 )
             {
@@ -10496,7 +10496,7 @@ private:
         for( const auto& [ key, cid ] : base.bodyCidBySym )
         {
             const auto defs = base.defsBySym.find( key );
-            if( defs != base.defsBySym.end() && defs->second == 1 && !std::binary_search( held.begin(), held.end(), std::pair{ key, cid } ) )
+            if( defs != base.defsBySym.end() && defs->second == 1 && !rw::sortutil::binarySearch( held.begin(), held.end(), std::pair{ key, cid } ) )
             {
                 gone.emplace_back( cid, key );
             }
@@ -10581,7 +10581,7 @@ inline AckRemap remapAckIdentity( gtl::btree_map<std::string, AckRecord>& acks, 
         if( alias != al.toCurrent.end() )
         {
             // Same map, two mechanisms — report which one actually moved this row (see IdentityAliases).
-            const bool byScheme = std::binary_search( al.schemeKeys.begin(), al.schemeKeys.end(), rec.key );
+            const bool byScheme = rw::sortutil::binarySearch( al.schemeKeys.begin(), al.schemeKeys.end(), rec.key );
             moves.push_back( { mapKey, alias->second,
                                byScheme ? AckRescueRoute::Scheme : AckRescueRoute::Rename } );
             continue;
@@ -10766,7 +10766,7 @@ inline IdentityHealing healIdentity( Snapshot& base, gtl::btree_map<std::string,
     for( const auto& [ mapKey, rec ] : acks )
     {
         (void) mapKey;
-        if( std::binary_search( amb.begin(), amb.end(), rec.key ) )
+        if( rw::sortutil::binarySearch( amb.begin(), amb.end(), rec.key ) )
         {
             ++h.schemeAmbiguousAcks;
         }
@@ -10952,7 +10952,7 @@ inline std::optional<StaleAckWhy> staleForSetMembership( std::uint64_t key, cons
     {
         return StaleAckWhy::TargetGone;
     }
-    return std::binary_search( liveSet.begin(), liveSet.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
+    return rw::sortutil::binarySearch( liveSet.begin(), liveSet.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
 }
 
 // error-masking and placeholder share one shape: locBySym for existence, then the kind's per-symbol COUNT
@@ -10972,7 +10972,7 @@ inline std::optional<StaleAckWhy> staleForConstructCount( std::uint64_t key, con
 // possible from the ledger alone; see the L2 header comment for why that is the honest classification).
 inline std::optional<StaleAckWhy> staleForCloneKind( std::uint64_t key, const Snapshot& snap )
 {
-    return std::binary_search( snap.cloneGroups.begin(), snap.cloneGroups.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
+    return rw::sortutil::binarySearch( snap.cloneGroups.begin(), snap.cloneGroups.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
 }
 
 // short-horizon-churn: bodyHashBySym (pathQualifiedKey-keyed) is its existence oracle; whether the churn
@@ -11618,7 +11618,7 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
     std::sort( baseUnreadable.begin(), baseUnreadable.end() );
     const auto countOf = []( const std::vector<std::uint64_t>& v, std::uint64_t x )
     {
-        const auto r = std::equal_range( v.begin(), v.end(), x );
+        const auto r = rw::sortutil::equalRange( v.begin(), v.end(), x );
         return static_cast<std::uint32_t>( r.second - r.first );
     };
     // the repo-wide excess still to credit, per identity
@@ -11636,7 +11636,7 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
     }
     const auto baseAnchorCount = [ & ]( std::uint64_t anchor, std::uint64_t site )
     {
-        const auto r = std::equal_range( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ anchor, site } );
+        const auto r = rw::sortutil::equalRange( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ anchor, site } );
         return static_cast<std::uint32_t>( r.second - r.first );
     };
     const auto facetCount = []( const auto& sites, std::uint64_t anchor, defectshape::Facet f, auto keyOf )
@@ -11668,12 +11668,12 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         const DefectSiteAt& at    = nowSites[k];
         k                         = e;
         if( !isRealSite( key.site ) || at.fileId >= ing.files.size()
-            || std::binary_search( baseUnreadable.begin(), baseUnreadable.end(), defectFileAnchor( relForHash( ing.files[ at.fileId ], root ) ) ) )
+            || rw::sortutil::binarySearch( baseUnreadable.begin(), baseUnreadable.end(), defectFileAnchor( relForHash( ing.files[ at.fileId ], root ) ) ) )
         {
             continue;
         }
         const std::uint32_t baseA = baseAnchorCount( key.anchor, key.site );
-        const auto ex = std::lower_bound( excess.begin(), excess.end(), std::pair<std::uint64_t, std::uint32_t>{ key.site, 0 } );
+        const auto ex = rw::sortutil::lowerBound( excess.begin(), excess.end(), std::pair<std::uint64_t, std::uint32_t>{ key.site, 0 } );
         if( headA <= baseA || ex == excess.end() || ex->first != key.site || ex->second == 0 )
         {
             continue;
@@ -11698,7 +11698,7 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         const std::string   rel( relForHash( ing.files[ c.first->fileId ], root ) );
         const bool          isNew = ( owner != kNoNode )
                                       ? !existedAtBaseline( c.anchor )
-                                      : !std::binary_search( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ c.anchor, kDefectFilePresent } );
+                                      : !rw::sortutil::binarySearch( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ c.anchor, kDefectFilePresent } );
         const std::string   sym = ( owner != kNoNode && owner < g.canonId.size() && !g.canonId[owner].empty() ) ? g.canonId[owner] : rel;
         const std::uint64_t rowKey = defectRowKey( c.anchor, c.facet, defectSiteValsOf( nowSites, c.anchor, c.facet, []( const DefectSiteAt& d RW_LIFETIMEBOUND ) -> const DefectSiteKey& { return d.key; } ) );
         regs.push_back( { "defect-shape", sym, was, now, rowKey, !defectshape::facetGatesOnAnyOrigin( c.facet ),
@@ -11771,7 +11771,7 @@ inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResul
             }
             continue;
         }
-        if( !std::binary_search( base.dead.begin(), base.dead.end(), keyByNode[i] ) )
+        if( !rw::sortutil::binarySearch( base.dead.begin(), base.dead.end(), keyByNode[i] ) )
         {
             regs.push_back( { "dead-code", g.canonId[i], 0, 0, keyByNode[i], false, {},
                               !existedAtBaseline( keyByNode[i] ) } );          // origin: born uncalled (new) vs lost its last caller (preexisting)
@@ -13024,7 +13024,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             continue; // overload of an already-reported symbol
         }
 
-        if( !std::binary_search( base.publicApi.begin(), base.publicApi.end(), key ) )
+        if( !rw::sortutil::binarySearch( base.publicApi.begin(), base.publicApi.end(), key ) )
         {
             const bool isNewSymbol = !existedAtBaseline( key );                // SAME oracle the r26 origin axis uses — one source of truth
             if( isNewSymbol || contentMoves.isTarget( key ) )                  // QD-RENAME-IDENTITY: a matched symbol's export is no body fact; counted as before the match
@@ -13063,7 +13063,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                         // regression (probeBodyCost 7->5, selectMonotoneBodySubset 7->5,
                         // liftPackageDirMention 4->3). Drift is not the contract this verb publishes.
         }
-        if( std::binary_search( paramsRowKeys.begin(), paramsRowKeys.end(), key ) )
+        if( rw::sortutil::binarySearch( paramsRowKeys.begin(), paramsRowKeys.end(), key ) )
         {
             continue;   // Q-DIAL-4 — ONE FACT, ONE ROW. The `params` kind already reported this symbol's arity
                         // change, and it is the highest-precision kind in the table (77% TRUE); a second row

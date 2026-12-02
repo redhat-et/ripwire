@@ -3170,7 +3170,7 @@ inline void writeMapCalleeRows( XmlWriter& w, const IngestResult& ing, std::uint
         std::size_t repeats = 1;
         if( nameOnly( e ) )
         {
-            const auto group = std::equal_range( scratch.begin(), scratch.end(), e, rowLess );
+            const auto group = rw::sortutil::equalRange( scratch.begin(), scratch.end(), e, rowLess );
             ASSUME( group.first != group.second, "every via=\"name\" edge of [from, to) was collected into scratch" );
             if( *group.first != e )
             {
@@ -4324,7 +4324,7 @@ inline void writeMapSymbolRow( XmlWriter& w, const IngestResult& ing, const Over
     // legend states the composition (id = p::sc::n) and test/scroundtripcheck.sh proves the composed multiset is byte-identical
     // to the id= multiset this row used to print. Emitted ONLY when a scope exists.
     writeScopeAttr( w, s, esc );
-    if( !stemRows.empty() && std::ranges::binary_search( stemRows, id ) )
+    if( !stemRows.empty() && rw::sortutil::binarySearch( stemRows, id ) )
     {
         w.write( " stem=\"1\"" );   // MAP-STEM: the file's stem-namesake type, added below the top-K cut
     }
@@ -5474,7 +5474,7 @@ inline std::uint32_t defEndLine( const Symbol& s, const std::vector<std::uint32_
         return 0;   // not a code definition with a trusted span, or a span the current bytes cannot hold
     }
     const std::uint32_t lastByte = s.endByte - 1;   // the definition's own last byte; a '\n' there ends ITS line
-    const std::size_t   before   = std::size_t( std::lower_bound( breaks.begin(), breaks.end(), lastByte ) - breaks.begin() );
+    const std::size_t   before   = std::size_t( rw::sortutil::lowerBound( breaks.begin(), breaks.end(), lastByte ) - breaks.begin() );
     const std::uint32_t endLine  = std::uint32_t( before ) + 1u;
     ENSURES( endLine >= 1u, "a line number is 1-based" );
     return endLine >= s.line ? endLine : 0u;
@@ -6393,7 +6393,7 @@ inline void sigsCutRecordFilesFirstRanks( SigsCutReport& cut, const std::vector<
     cut.filesFirstRanks.clear();
     for( const EntryT& e : entries )
     {
-        if( !e.dropped && std::binary_search( movedGlobal.begin(), movedGlobal.end(), e.globalRank ) )
+        if( !e.dropped && rw::sortutil::binarySearch( movedGlobal.begin(), movedGlobal.end(), e.globalRank ) )
         {
             cut.filesFirstRanks.push_back( e.displayRank );
         }
@@ -8101,7 +8101,7 @@ inline std::string_view calleeRowSplitAttr( const std::vector<std::uint32_t>& ou
     }
     const auto b  = outTargets.begin() + outOff[ id ];
     const auto e  = outTargets.begin() + outOff[ std::size_t( id ) + 1 ];
-    const auto it = std::lower_bound( b, e, cid );   // ascending within a source (buildGraph sorts by (from, to))
+    const auto it = rw::sortutil::lowerBound( b, e, cid );   // ascending within a source (buildGraph sorts by (from, to))
     const bool split = it != e && *it == cid && ( *sink.prov )[ std::size_t( it - outTargets.begin() ) ] == 3u;
     if( split && sink.splitLegendCharged != nullptr && !*sink.splitLegendCharged )
     {
@@ -9173,7 +9173,7 @@ inline std::string hopValueRefsAttr( const HopValueRefs* vals, const IngestResul
     {
         return {};
     }
-    const auto at = std::ranges::lower_bound( vals->counts, id, {}, &std::pair<NodeId, std::uint32_t>::first );
+    const auto at = rw::sortutil::lowerBound( vals->counts, id, {}, &std::pair<NodeId, std::uint32_t>::first );
     if( at == vals->counts.end() || at->first != id || at->second == 0 )
     {
         return {};
@@ -10000,7 +10000,7 @@ inline void packCompose( std::FILE* out, const IngestResult& ing,
 
     const auto inSet = [ &relevant ]( NodeId id ) noexcept -> bool
     {
-        const auto it = std::lower_bound( relevant.begin(), relevant.end(), id );
+        const auto it = rw::sortutil::lowerBound( relevant.begin(), relevant.end(), id );
         return it != relevant.end() && *it == id;
     };
 
@@ -10122,7 +10122,7 @@ inline std::size_t composePreCapRowCount( const IngestResult& ing, const std::ve
     std::sort( relevant.begin(), relevant.end() );
     const auto inSet = [ &relevant ]( NodeId id ) noexcept -> bool
     {
-        const auto it = std::lower_bound( relevant.begin(), relevant.end(), id );
+        const auto it = rw::sortutil::lowerBound( relevant.begin(), relevant.end(), id );
         return it != relevant.end() && *it == id;
     };
     std::size_t count = 0;
@@ -10296,7 +10296,7 @@ inline void packRoutes( std::FILE* out, const IngestResult& ing,
 
     const auto inSet = [ &relevant ]( NodeId id ) noexcept -> bool
     {
-        const auto it = std::lower_bound( relevant.begin(), relevant.end(), id );
+        const auto it = rw::sortutil::lowerBound( relevant.begin(), relevant.end(), id );
         return it != relevant.end() && *it == id;
     };
 
@@ -10886,7 +10886,7 @@ inline std::string sigsRowsAtTarget( std::string_view sigsRendered, const SigsCu
         {
             rank = rank * 10 + std::uint32_t( text[ i ] - '0' );
         }
-        if( !std::binary_search( cut.pastTargetRanks.begin(), cut.pastTargetRanks.end(), rank ) )
+        if( !rw::sortutil::binarySearch( cut.pastTargetRanks.begin(), cut.pastTargetRanks.end(), rank ) )
         {
             kept.append( text );
         }
@@ -11063,7 +11063,7 @@ struct LegoTargetedArgs
 // lane ruby-pair: the main-object implementor rows of base `id` (LegoTargetedArgs::mainMixins), in (file, line) order.
 inline std::span<const RubyMainMixinRow> legoMainRowsOf( std::span<const RubyMainMixinRow> rows, NodeId id ) noexcept
 {
-    const auto [ first, last ] = std::ranges::equal_range( rows, id, {}, &RubyMainMixinRow::base );
+    const auto [ first, last ] = rw::sortutil::equalRange( rows, id, {}, &RubyMainMixinRow::base );
     return { first, last };
 }
 
@@ -11697,7 +11697,7 @@ inline void packDeps( std::FILE* out, const IngestResult& ing, int topN,
                 std::vector<std::uint32_t>            memberOf( cycles[c].begin(), cycles[c].end() );
                 std::sort( memberOf.begin(), memberOf.end() );
                 const auto isMember = [ & ]( std::uint32_t f )
-                { return std::binary_search( memberOf.begin(), memberOf.end(), f ); };
+                { return rw::sortutil::binarySearch( memberOf.begin(), memberOf.end(), f ); };
                 for( std::uint32_t src : cycles[c] )
                 {
                     if( src >= cutAdj.size() )
@@ -12416,7 +12416,7 @@ inline void writeJsonMapRow( JsonWriter& w, const IngestResult& ing, const Overl
     w.write( "{\"t\":" );  writeJsonStr( w, symTag( s.kind ), esc );
     w.write( ",\"n\":" );  writeJsonStr( w, s.name, esc );
     if( hasScopeAttr( s ) ) { w.write( ",\"sc\":" );  writeJsonStr( w, s.scope, esc ); }   // row 6: the XML sibling's sc=, one presence rule (hasScopeAttr)
-    if( !stemRows.empty() && std::ranges::binary_search( stemRows, id ) ) { w.write( ",\"stem\":1" ); }   // MAP-STEM: the XML sibling's stem="1"
+    if( !stemRows.empty() && rw::sortutil::binarySearch( stemRows, id ) ) { w.write( ",\"stem\":1" ); }   // MAP-STEM: the XML sibling's stem="1"
     if( rows.overloads[ rowIndex ] > 1 )
     {
         rw::formatTo( num, sizeof( num ), ",\"overloads\":{}", rows.overloads[ rowIndex ] );  w.write( num );

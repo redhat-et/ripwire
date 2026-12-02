@@ -524,7 +524,7 @@ inline std::vector<ChangedSym> intersectHeadChanged( const std::vector<ChangedSy
 
     for( const ChangedSym& s : changed )
     {
-        if( std::binary_search( headKeys.begin(), headKeys.end(), s.key ) )
+        if( rw::sortutil::binarySearch( headKeys.begin(), headKeys.end(), s.key ) )
         {
             out.push_back( s );
         }

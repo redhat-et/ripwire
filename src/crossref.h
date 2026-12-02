@@ -465,7 +465,7 @@ inline std::size_t countAbsent( const std::vector<std::uint64_t>& a, const std::
     std::size_t miss = 0;
     for( std::uint64_t h : a )
     {
-        if( !std::binary_search( b.begin(), b.end(), h ) )
+        if( !rw::sortutil::binarySearch( b.begin(), b.end(), h ) )
         {
             ++miss;
         }
@@ -1033,7 +1033,7 @@ inline std::vector<std::string> windowNewestRefs( std::vector<RefInfo>& refs, st
     }
     const auto newestFirst = []( const RefInfo& a, const RefInfo& b ) { return a.when != b.when ? a.when > b.when : a.name < b.name; };
     const auto pinnedEnd   = std::partition( refs.begin(), refs.end(), [ & ]( const RefInfo& r )
-                                             { return std::binary_search( pinned.begin(), pinned.end(), r.name ); } );
+                                             { return rw::sortutil::binarySearch( pinned.begin(), pinned.end(), r.name ); } );
     std::sort( refs.begin(), pinnedEnd, newestFirst );
     std::sort( pinnedEnd, refs.end(), newestFirst );
     std::vector<std::string> omitted;
@@ -1680,7 +1680,7 @@ inline BatchedBases mergeBasesByOneWalk( const std::string& root, const std::vec
     std::sort( exclusive.begin(), exclusive.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
     const auto indexOf = [ & ]( std::string_view sha ) -> std::size_t
     {
-        const auto at = std::lower_bound( exclusive.begin(), exclusive.end(), sha, []( const auto& e, std::string_view v ) { return sortutil::svLess( e.first, v ); } );
+        const auto at = rw::sortutil::lowerBound( exclusive.begin(), exclusive.end(), sha, []( const auto& e, std::string_view v ) { return sortutil::svLess( e.first, v ); } );
         return ( at != exclusive.end() && at->first == sha ) ? std::size_t( at - exclusive.begin() ) : SIZE_MAX;
     };
     std::vector<std::uint32_t> visitedBy( exclusive.size(), UINT32_MAX );   // the ref index whose walk last reached it
@@ -3271,7 +3271,7 @@ inline void labelJobRows( WhereResult& result, const BranchParseJob& job, std::s
             h.unconfirmed = h.parseWorthy;
             result.branchLabels.textRows += h.parseWorthy ? 1 : 0;
         }
-        h.isDef = confirmed && std::binary_search( defLines.begin(), defLines.end(), h.line );
+        h.isDef = confirmed && rw::sortutil::binarySearch( defLines.begin(), defLines.end(), h.line );
     }
 }
 
@@ -3792,13 +3792,13 @@ inline std::vector<RenameCandidate> renameCandidatesOf( const IngestResult& ing,
     for( const Symbol& s : ing.symbols )
     {
         const std::string path( relForHash( ing.files[ s.fileId ], root ) );
-        if( s.kind == SymKind::Section || s.name == missing || !std::binary_search( changedPaths.begin(), changedPaths.end(), path ) )
+        if( s.kind == SymKind::Section || s.name == missing || !rw::sortutil::binarySearch( changedPaths.begin(), changedPaths.end(), path ) )
         {
             continue;
         }
         const std::vector<std::string> words  = identWordsOf( s.name );
         const std::size_t              shared = std::count_if( words.begin(), words.end(), [ & ]( const std::string& w )
-                                                               { return std::binary_search( missingWords.begin(), missingWords.end(), w ); } );
+                                                               { return rw::sortutil::binarySearch( missingWords.begin(), missingWords.end(), w ); } );
         if( shared * 2 > std::max( words.size(), missingWords.size() ) )
         {
             candidates.push_back( RenameCandidate{ path, s.name, shared } );
@@ -3838,7 +3838,7 @@ inline bool definitionLeftCopy( std::string_view headCopy, std::string_view work
     }
     std::sort( workLines.begin(), workLines.end(), sortutil::svLess );
     return std::any_of( rows.begin(), rows.end(), [ & ]( const WhereHit& row )
-                        { return row.isDef && !std::binary_search( workLines.begin(), workLines.end(), std::string_view( row.text ), sortutil::svLess ); } );
+                        { return row.isDef && !rw::sortutil::binarySearch( workLines.begin(), workLines.end(), std::string_view( row.text ), sortutil::svLess ); } );
 }
 
 // One changed file's rename evidence, gathered once: its HEAD copy, and whether a definition of the missing name
@@ -4057,7 +4057,7 @@ struct TipListings
 
     ListedTree of( const std::string& tip ) const
     {
-        const auto at = std::lower_bound( distinctTips.begin(), distinctTips.end(), tip );
+        const auto at = rw::sortutil::lowerBound( distinctTips.begin(), distinctTips.end(), tip );
         ASSUME( at != distinctTips.end() && *at == tip, "whereis: every ref's tip was listed by listDistinctTips" );
         const std::size_t tipIndex = std::size_t( at - distinctTips.begin() );
         return { rowsByTip[ tipIndex ], whole[ tipIndex ] != 0 };
@@ -4105,7 +4105,7 @@ inline WhereisSites whereisSitesOf( const std::string& root, const std::vector<R
         out.anyEmptyTree = out.anyEmptyTree || !whole;
         for( const RawRow& r : rows )
         {
-            const bool isReplaced = i == 0 && std::binary_search( replaced.begin(), replaced.end(), r.path );
+            const bool isReplaced = i == 0 && rw::sortutil::binarySearch( replaced.begin(), replaced.end(), r.path );
             out.bySha[ r.bSha ].push_back( WhereisSite{ i, r.path, isReplaced } );
         }
     }
@@ -4428,7 +4428,7 @@ inline EvalReport evalStray( const std::string& root, const std::string& labelsP
 
     for( EvalCase& c : labelled )
     {
-        if( std::binary_search( res.refsOmitted.begin(), res.refsOmitted.end(), c.ref ) )
+        if( rw::sortutil::binarySearch( res.refsOmitted.begin(), res.refsOmitted.end(), c.ref ) )
         {
             rep.omittedLabels.push_back( c.ref );   // a ref the window did not read is neither merged nor a miss: unscored, counted
             continue;

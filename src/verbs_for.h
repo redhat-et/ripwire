@@ -2672,7 +2672,7 @@ inline rw::HopValueRefs forHopValueRefs( const rw::IngestResult& ing, const std:
     }
     rw::sortutil::sortUnique( names, rw::sortutil::svLess );
     const auto namesAValue = [ & ]( const rw::Reference& r )
-    { return r.role == rw::RefRole::Value && std::ranges::binary_search( names, std::string_view( r.calleeName ), rw::sortutil::svLess ); };
+    { return r.role == rw::RefRole::Value && rw::sortutil::binarySearch( names, std::string_view( r.calleeName ), rw::sortutil::svLess ); };
     if( names.empty() || !std::ranges::any_of( ing.references, namesAValue ) )   // COST: no value use of any hop name, no index and no byte
     {
         return out;

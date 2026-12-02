@@ -1812,7 +1812,7 @@ inline void foldFieldDefs( std::vector<RawDef>& defs, std::size_t first, Lang la
         if( keep && d.kind == SymKind::Field && lang == Lang::Python )
         {
             const std::string key = d.scope + '\x1f' + d.name;
-            const auto        at  = std::lower_bound( seenPyField.begin(), seenPyField.end(), key );
+            const auto        at  = rw::sortutil::lowerBound( seenPyField.begin(), seenPyField.end(), key );
             keep = at == seenPyField.end() || *at != key;
             if( keep )
             {

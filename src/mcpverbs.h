@@ -4727,7 +4727,7 @@ inline void packConnect( std::FILE* out, const IngestResult& ing, const Graph& g
                 steiner.clear();
                 for( NodeId v : u.nodes )
                 {
-                    if( !std::binary_search( grp.terminals.begin(), grp.terminals.end(), v ) )
+                    if( !rw::sortutil::binarySearch( grp.terminals.begin(), grp.terminals.end(), v ) )
                     {
                         steiner.push_back( v );
                     }

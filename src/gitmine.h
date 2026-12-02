@@ -3974,7 +3974,7 @@ inline std::vector<CoPartner> cochangePartners( const IngestResult& ing, std::st
     for( std::size_t commitIndex = 0; commitIndex < sets.size(); ++commitIndex )
     {
         const std::vector<std::uint32_t>& cs = sets[ commitIndex ];
-        const bool has = std::binary_search( cs.begin(), cs.end(), fid );    // cs is sorted+unique
+        const bool has = rw::sortutil::binarySearch( cs.begin(), cs.end(), fid );    // cs is sorted+unique
         for( std::uint32_t f : cs )
         {
             ++freq[f];
@@ -4246,7 +4246,7 @@ inline bool applyCoChangeBoost( const IngestResult& ing, const std::vector<std::
         }
         for( std::uint32_t k = 0; k < seedFileCount; ++k )
         {
-            if( !std::binary_search( cs.begin(), cs.end(), seedFiles[k] ) )
+            if( !rw::sortutil::binarySearch( cs.begin(), cs.end(), seedFiles[k] ) )
             {
                 continue; // cs is sorted+unique (gitLogFileSets flush)
             }

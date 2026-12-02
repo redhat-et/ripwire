@@ -356,11 +356,11 @@ inline bool declinedListIsIfaceNaming( const IngestResult& ing, std::span<const 
         return false;
     }
     const Symbol& head = ing.symbols[ cand.front() ];
-    if( head.lang != Lang::TypeScript || !std::binary_search( sigNames.begin(), sigNames.end(), head.name, sortutil::svLess ) )
+    if( head.lang != Lang::TypeScript || !rw::sortutil::binarySearch( sigNames.begin(), sigNames.end(), head.name, sortutil::svLess ) )
     {
         return false;
     }
-    return std::binary_search( targetSigNames.begin(), targetSigNames.end(), head.name, sortutil::svLess )
+    return rw::sortutil::binarySearch( targetSigNames.begin(), targetSigNames.end(), head.name, sortutil::svLess )
         || std::any_of( cand.begin(), cand.end(), [ & ]( NodeId c ) { return c < isTarget.size() && isTarget[c]; } );
 }
 

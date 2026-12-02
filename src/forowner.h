@@ -140,7 +140,7 @@ inline std::vector<OwnerCandidate> forOwnerCandidates( const IngestResult& ing, 
             continue;
         }
         std::string key = ownerFoldName( ing.symbols[id].name );
-        if( std::binary_search( words.begin(), words.end(), key ) )
+        if( rw::sortutil::binarySearch( words.begin(), words.end(), key ) )
         {
             found.push_back( OwnerCandidate{ id, i + 1, std::move( key ) } );
         }
@@ -155,10 +155,10 @@ inline std::vector<OwnerCandidate> forOwnerCandidates( const IngestResult& ing, 
         }
     }
     std::sort( headWords.begin(), headWords.end() );
-    std::erase_if( found, [ & ]( const OwnerCandidate& o ) { return !std::binary_search( headWords.begin(), headWords.end(), o.word ); } );
+    std::erase_if( found, [ & ]( const OwnerCandidate& o ) { return !rw::sortutil::binarySearch( headWords.begin(), headWords.end(), o.word ); } );
     // rank order, common words after the rest (stable: rank order inside each group)
     std::stable_partition( found.begin(), found.end(), []( const OwnerCandidate& o )
-                           { return !std::ranges::binary_search( kOwnerCommonWords, std::string_view( o.word ), rw::sortutil::svLess ); } );   // svLess: #345
+                           { return !rw::sortutil::binarySearch( kOwnerCommonWords, std::string_view( o.word ), rw::sortutil::svLess ); } );   // svLess: #345
     return found;
 }
 
@@ -266,13 +266,13 @@ inline std::vector<NodeId> headTierClassRows( const IngestResult& ing, const std
 inline std::vector<NodeId> memberWordDefs( const IngestResult& ing, const std::vector<std::string>& words )
 {
     std::vector<std::string> memberWords = words;
-    std::erase_if( memberWords, []( const std::string& w ) { return std::ranges::binary_search( kOwnerCommonWords, std::string_view( w ), rw::sortutil::svLess ); } );
+    std::erase_if( memberWords, []( const std::string& w ) { return rw::sortutil::binarySearch( kOwnerCommonWords, std::string_view( w ), rw::sortutil::svLess ); } );
     std::vector<NodeId> named;
     for( NodeId id = 0; id < ing.symbols.size() && !memberWords.empty(); ++id )
     {
         const SymKind k = ing.symbols[id].kind;
         if( ( k == SymKind::Function || k == SymKind::Method ) && isOwnerCallableDef( ing, id )
-            && std::binary_search( memberWords.begin(), memberWords.end(), ownerFoldName( ing.symbols[id].name ) ) )
+            && rw::sortutil::binarySearch( memberWords.begin(), memberWords.end(), ownerFoldName( ing.symbols[id].name ) ) )
         {
             named.push_back( id );
         }

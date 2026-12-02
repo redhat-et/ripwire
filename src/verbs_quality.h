@@ -4049,8 +4049,8 @@ inline void dropTestOnlySpelledInLibrary( const rw::IngestResult& ing, std::vect
     std::erase_if( testOnly, [ & ]( NodeId id )
     {
         const Symbol& def = ing.symbols[ id ];
-        return std::ranges::binary_search( spelled, std::string_view( def.name ), sortutil::svLess )
-            || std::ranges::binary_search( globbed, quality::pythonModuleTail( rootRelPath( ing, def.fileId ) ), sortutil::svLess );
+        return rw::sortutil::binarySearch( spelled, std::string_view( def.name ), sortutil::svLess )
+            || rw::sortutil::binarySearch( globbed, quality::pythonModuleTail( rootRelPath( ing, def.fileId ) ), sortutil::svLess );
     } );
     sortDeadCodeRows( ing, testOnly );
 }

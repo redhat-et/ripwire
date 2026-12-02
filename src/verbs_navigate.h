@@ -849,7 +849,7 @@ inline SiteNameMatch matchSiteName( const UsesSelector& sel, std::string_view ca
     {
         return { callee == sel.siteMatchName, sel.anyOfTags.empty() ? rw::kNoNode : sel.anyOfTags[ 0 ] };
     }
-    const auto        at = std::ranges::lower_bound( sel.anyOfNames, callee, rw::sortutil::svLess );   // byte order, not the default string_view <
+    const auto        at = rw::sortutil::lowerBound( sel.anyOfNames, callee, rw::sortutil::svLess );   // byte order, not the default string_view <
     const std::size_t k  = std::size_t( at - sel.anyOfNames.begin() );
     return { at != sel.anyOfNames.end() && *at == callee, k < sel.anyOfTags.size() ? sel.anyOfTags[ k ] : rw::kNoNode };
 }
@@ -2033,7 +2033,7 @@ std::optional<int> runAt( const MainDispatch& d )
     // 1-based line holding byte b: the last lineStarts entry at or before b
     const auto lineOfByte = [ & ]( std::uint32_t b ) -> std::uint32_t
     {
-        const auto it = std::upper_bound( seed.lineStarts.begin(), seed.lineStarts.end(), b );
+        const auto it = rw::sortutil::upperBound( seed.lineStarts.begin(), seed.lineStarts.end(), b );
         return std::uint32_t( it - seed.lineStarts.begin() );
     };
 

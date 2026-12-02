@@ -42,6 +42,7 @@
 #include "pydottedpath.h" // epModuleFile, epAttrNames: the one dotted-path resolver (shared with fordottedstring.h)
 #include "resolve.h"      // trimWs
 #include "serialize.h"    // escapeXml
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <array>
@@ -1082,7 +1083,7 @@ inline std::vector<std::vector<EpTarget>> resolveEpTargets( const IngestResult& 
             {
                 continue;
             }
-            const auto fileExports = std::ranges::equal_range( exports, f, {}, &Binding::fileId );
+            const auto fileExports = rw::sortutil::equalRange( exports, f, {}, &Binding::fileId );
             epApplyTargetDef( ing, manifests[m], manifests[m].entries[k], byFile[f], std::span<const Binding* const>( fileExports.begin(), fileExports.end() ),
                               targets[m][k] );
         }

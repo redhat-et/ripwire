@@ -337,7 +337,7 @@ inline void mintModuleScopeOwners( IngestResult& result, std::vector<RawDef>& ra
         }
         const auto begin = ivs.begin() + std::ptrdiff_t( fileDefStart[ r.fileId ] );
         const auto end   = ivs.begin() + std::ptrdiff_t( fileDefStart[ r.fileId + 1 ] );
-        const auto upper = std::upper_bound( begin, end, r.startByte,
+        const auto upper = rw::sortutil::upperBound( begin, end, r.startByte,
                                              []( std::uint32_t pos, const DefIv& iv ) noexcept { return pos < iv.startByte; } );
         if( upper != begin && ( upper - 1 )->maxEnd > r.startByte )
         {
@@ -1098,7 +1098,7 @@ inline void keepMacroNamespaceRenames( const IngestResult& result, std::vector<s
         {
             continue;
         }
-        const auto at = std::ranges::lower_bound( asked, std::string_view( s.name ), sortutil::svLess );
+        const auto at = rw::sortutil::lowerBound( asked, std::string_view( s.name ), sortutil::svLess );
         if( at == asked.end() || *at != s.name )
         {
             continue;
@@ -1115,12 +1115,12 @@ inline void keepMacroNamespaceRenames( const IngestResult& result, std::vector<s
         return a.first != b.first ? a.first < b.first : sortutil::svLess( a.second, b.second );
     };
     std::ranges::sort( fileMacros, fileThenSvLess );
-    const auto slotOf = [ & ]( std::string_view name ) { return std::size_t( std::ranges::lower_bound( asked, name, sortutil::svLess ) - asked.begin() ); };
+    const auto slotOf = [ & ]( std::string_view name ) { return std::size_t( rw::sortutil::lowerBound( asked, name, sortutil::svLess ) - asked.begin() ); };
     std::erase_if( renames, [ & ]( std::uint32_t i )
     {
         const Binding&         b      = result.bindings[ i ];
         const std::size_t      source = slotOf( b.typeName );
-        const bool             local  = std::ranges::binary_search( fileMacros, FileMacro( b.fileId, b.var ), fileThenSvLess );
+        const bool             local  = rw::sortutil::binarySearch( fileMacros, FileMacro( b.fileId, b.var ), fileThenSvLess );
         return local || ( macroNamed[ source ] == 0 && itemNamed[ source ] != 0 );
     } );
 }
@@ -1151,7 +1151,7 @@ inline void retargetRustMacroAliases( IngestResult& result )
         {
             continue;
         }
-        const auto first = std::ranges::lower_bound( renames, r.fileId, {}, [ & ]( std::uint32_t i ) { return result.bindings[ i ].fileId; } );
+        const auto first = rw::sortutil::lowerBound( renames, r.fileId, {}, [ & ]( std::uint32_t i ) { return result.bindings[ i ].fileId; } );
         const Binding* pick = nullptr;
         bool           clash = false;
         for( auto at = first; at != renames.end() && result.bindings[ *at ].fileId == r.fileId; ++at )

@@ -86,6 +86,7 @@
 #define GFX_TIMSORT_HPP
 
 #include <algorithm>
+#include "sortutil.h"   // lowerBound / binarySearch — the house ordered search
 #include <cstddef>
 #include <functional>
 #include <iterator>
@@ -215,7 +216,7 @@ class TimSort {
         }
         for (; start < hi; ++start) {
             GFX_TIMSORT_ASSERT(lo <= start);
-            auto pos = std::ranges::upper_bound(lo, start, std::invoke(proj, *start), comp, proj);
+            auto pos = rw::sortutil::upperBound(lo, start, std::invoke(proj, *start), comp, proj);
             rotateRight(pos, std::ranges::next(start));
         }
     }
@@ -395,7 +396,7 @@ class TimSort {
         GFX_TIMSORT_ASSERT(lastOfs < ofs);
         GFX_TIMSORT_ASSERT(ofs <= len);
 
-        return std::ranges::lower_bound(base + (lastOfs + 1), base + ofs, key, comp, proj) - base;
+        return rw::sortutil::lowerBound(base + (lastOfs + 1), base + ofs, key, comp, proj) - base;
     }
 
     template <typename T, typename Iter, typename Compare, typename Projection>
@@ -446,7 +447,7 @@ class TimSort {
         GFX_TIMSORT_ASSERT(lastOfs < ofs);
         GFX_TIMSORT_ASSERT(ofs <= len);
 
-        return std::ranges::upper_bound(base + (lastOfs + 1), base + ofs, key, comp, proj) - base;
+        return rw::sortutil::upperBound(base + (lastOfs + 1), base + ofs, key, comp, proj) - base;
     }
 
     static void rotateLeft(iter_t first, iter_t last) {

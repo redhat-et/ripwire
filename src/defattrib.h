@@ -137,7 +137,7 @@ inline std::vector<NodeId> tsContractSignatures( const IngestResult& ing )
     // The innermost owner span holding `s` in its own file; kNoNode for a method no owner span holds.
     const auto ownerOf = [ & ]( const Symbol& s ) noexcept
     {
-        const auto first = std::lower_bound( owners.begin(), owners.end(), s.fileId,
+        const auto first = rw::sortutil::lowerBound( owners.begin(), owners.end(), s.fileId,
                                              []( const Span& o, std::uint32_t f ) noexcept { return o.fileId < f; } );
         NodeId        best    = kNoNode;
         std::uint32_t bestLen = 0xFFFFFFFFu;
@@ -183,7 +183,7 @@ inline std::vector<NodeId> tsContractSignatures( const IngestResult& ing )
     std::erase_if( bodyless, [ & ]( NodeId id )
     {
         const Symbol& s = ing.symbols[id];
-        return std::binary_search( bodied.begin(), bodied.end(), Owned{ ownerOf( s ), s.fileId, s.name }, byOwnerThenName );
+        return rw::sortutil::binarySearch( bodied.begin(), bodied.end(), Owned{ ownerOf( s ), s.fileId, s.name }, byOwnerThenName );
     } );
     return bodyless;
 }
@@ -193,7 +193,7 @@ inline std::size_t defGroupTsImplementation( const IngestResult& ing, std::span<
                                              std::span<const NodeId> contracts )
 {
     const Symbol& d = ing.symbols[ matches[i] ];
-    if( std::binary_search( contracts.begin(), contracts.end(), matches[i] ) )
+    if( rw::sortutil::binarySearch( contracts.begin(), contracts.end(), matches[i] ) )
     {
         return i;   // an interface / abstract / ambient member: a contract, not a declaration of a body
     }
@@ -419,7 +419,7 @@ inline RowDefTokens rowDefTokensFrom( std::vector<DefTie>& ties, std::span<const
     out.off.push_back( 0 );
     for( const NodeId r : rows )
     {
-        auto it = std::lower_bound( ties.begin(), ties.end(), r, []( const DefTie& t, NodeId n ) noexcept { return t.node < n; } );
+        auto it = rw::sortutil::lowerBound( ties.begin(), ties.end(), r, []( const DefTie& t, NodeId n ) noexcept { return t.node < n; } );
         for( ; it != ties.end() && it->node == r; ++it )
         {
             if( out.tok.size() > out.off.back() && ( out.tok.back() >> 2 ) == it->group )
@@ -485,7 +485,7 @@ struct ReachBits
 
     std::size_t denseOf( NodeId n ) const noexcept
     {
-        const auto [ first, last ] = std::equal_range( dense.begin(), dense.end(), n );
+        const auto [ first, last ] = rw::sortutil::equalRange( dense.begin(), dense.end(), n );
         return first == last ? SIZE_MAX : std::size_t( first - dense.begin() );
     }
     // fold u's reaches into its caller c across one edge of tie `mark`; true when c gained a bit
@@ -1028,7 +1028,7 @@ struct ReachAttribution
 
     std::size_t indexOf( NodeId n ) const noexcept
     {
-        const auto [ first, last ] = std::equal_range( reach.begin(), reach.end(), n );
+        const auto [ first, last ] = rw::sortutil::equalRange( reach.begin(), reach.end(), n );
         return first == last ? SIZE_MAX : std::size_t( first - reach.begin() );
     }
     std::string ofDefXml( NodeId n ) const

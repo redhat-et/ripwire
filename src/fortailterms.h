@@ -101,7 +101,7 @@ inline std::vector<std::string> tailTaskTerms( std::string_view task )
     for( std::string& w : raw )
     {
         const bool digits = std::ranges::all_of( w, []( char c ) { return c >= '0' && c <= '9'; } );
-        if( w.size() < 3 || digits || std::ranges::binary_search( kTailTermStop, std::string_view( w ), rw::sortutil::svLess ) )
+        if( w.size() < 3 || digits || rw::sortutil::binarySearch( kTailTermStop, std::string_view( w ), rw::sortutil::svLess ) )
         {
             continue;
         }
