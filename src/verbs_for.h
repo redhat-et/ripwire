@@ -1068,6 +1068,27 @@ inline void noteGradeOmitted( const GradeFit& fit, std::string_view limit, std::
     }
 }
 
+// The byte cap the graded page (with the reserve still to come) is over: the cap a SIZE-PAGE cut states as budget_bytes= first, then
+// CLASS-BUDGET's page-1 class cap, which holds whether or not the root states one. nullopt: the page fits under both.
+struct GradeCapHit
+{
+    std::string_view limit;       // the name noteGradeOmitted prints
+    std::size_t      value = 0;
+};
+inline std::optional<GradeCapHit> gradeOverByteCap( const std::string& graded, const GradeFit& fit )
+{
+    const std::size_t served = graded.size() + fit.reserveBytes;
+    if( const std::optional<RootCount> cap = fit.pageCapped ? rootCountOf( graded, "budget_bytes" ) : std::nullopt; cap && served > cap->n )
+    {
+        return GradeCapHit{ .limit = "budget_bytes", .value = cap->n };
+    }
+    if( fit.capBytes > 0 && served > fit.capBytes )
+    {
+        return GradeCapHit{ .limit = "the class cap", .value = fit.capBytes };
+    }
+    return std::nullopt;
+}
+
 // Grade the served page AFTER paging (or fitting), so the page plan, the core legend and every row are the ungraded answer's.
 // The bytes added are priced into est_tokens= at the markup rate. Report-only: the grade never takes room an answer byte needs,
 // so where it does not fit — over the page cap the root states, or past a token limit — the page is served ungraded, and
@@ -1104,15 +1125,9 @@ inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGra
         noteGradeOmitted( fit, "the token limit", fit.tokenLimit );   // no root price to hold the grade to the limit: served ungraded (CodeRabbit #968)
         return;
     }
-    if( const std::optional<RootCount> cap = fit.pageCapped ? rootCountOf( graded, "budget_bytes" ) : std::nullopt;
-        cap && graded.size() + fit.reserveBytes > cap->n )
+    if( const std::optional<GradeCapHit> over = gradeOverByteCap( graded, fit ) )
     {
-        noteGradeOmitted( fit, "budget_bytes", cap->n );
-        return;
-    }
-    if( fit.capBytes > 0 && graded.size() + fit.reserveBytes > fit.capBytes )
-    {
-        noteGradeOmitted( fit, "the class cap", fit.capBytes );   // CLASS-BUDGET: page 1's class cap holds stated or not
+        noteGradeOmitted( fit, over->limit, over->value );
         return;
     }
     doc = std::move( graded );

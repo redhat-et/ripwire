@@ -12,9 +12,10 @@
 #include "defattrib.h"        // defGroupsOf — the ONE definition-group rule (type_defs= counts groups as defs= does)
 #include "defslookup.h"       // DefLookup / DefRow / DeclType — the rows this fills
 #include "foraliashop.h"      // aliashop_for_detail::declText — the one declaration-text reader (fold, redact, cut)
+#include "forroute.h"         // forroute::lastSegment — a qualified name's last segment (after ::, . or #)
 #include "graph.h"            // resolveAllByNameQualified, namespaceCompatible
 #include "infra/envnumber.h"  // readEnvNumber — the one environment-number reader every knob shares
-#include "infra/namesplit.h"  // namesplit::afterLast — a qualified name's last segment
+#include "infra/namesplit.h"  // namesplit::isIdentChar — a declaration head's word bytes
 #include "lexical.h"          // lexicalScanText
 #include "memberowner.h"      // MemberOwners — the owner a type= never names
 #include "model.h"            // isTypedDeclLang
@@ -120,12 +121,6 @@ inline std::vector<std::pair<std::size_t, std::string_view>> writtenNames( std::
         at = end;
     }
     return names;
-}
-
-// The last segment of a qualified name (`ns::Owner` -> `Owner`, `pkg.Owner` -> `Owner`).
-inline std::string_view lastSegment( std::string_view name ) noexcept
-{
-    return namesplit::afterLast( namesplit::afterLast( name, "::" ), "." );
 }
 
 // The words a declaration head spends on kind and visibility: a head made of these and the name says nothing the row's t= and n=
@@ -267,7 +262,7 @@ struct NotTypes
 // a Go receiver `( s *Server )` names its own class, not a type it uses), a generic parameter, a declarator, or a place no type is written.
 inline bool notAType( const Symbol& s, const NotTypes& notTypes, std::string_view decl, std::size_t at, std::string_view name )
 {
-    const std::string_view leaf = lastSegment( name );
+    const std::string_view leaf = forroute::lastSegment( name );
     return leaf == s.name || ( !notTypes.ownerLeaf.empty() && leaf == notTypes.ownerLeaf ) || std::ranges::contains( notTypes.generics, name )
         || declaratorAt( s, decl, at + name.size() ) || !typeWrittenAt( s, decl, at );
 }
@@ -276,7 +271,7 @@ inline bool notAType( const Symbol& s, const NotTypes& notTypes, std::string_vie
 // compatible language here (a proto message or a C struct named like a Java or Rust name is no type of it).
 inline void typeHop( const IngestResult& ing, const Symbol& s, std::string_view owner, DeclType& out )
 {
-    const NotTypes notTypes{ lastSegment( owner ), genericParams( s.name, out.decl ) };
+    const NotTypes notTypes{ forroute::lastSegment( owner ), genericParams( s.name, out.decl ) };
     for( const auto& [ at, name ] : writtenNames( out.decl ) )
     {
         if( notAType( s, notTypes, out.decl, at, name ) )
