@@ -2904,32 +2904,6 @@ inline std::size_t macroBlankedFileCount( const IngestResult& ing ) noexcept
     return std::size_t( std::ranges::count_if( ing.fileHealth, isMacroBlankedHealth ) );
 }
 
-// The macro-edges round's honesty post-pass: a call-SHAPED reference (bare name, no receiver, no explicit
-// qualifier) whose name UNIQUELY names an indexed C-family `#define` (see the uniqueness guard in the
-// function body) is re-tagged RefRole::Macro, so no surface labels such an expansion role="call". Runs
-// over the ASSEMBLED corpus — a per-file parse (and
-// therefore the per-file cache record, which stores role=Call) cannot know another file's #defines — at
-// BOTH ingest exits: the end of ingest() and the end of mergeWorkspaceIngests (a macro defined in one root,
-// invoked from another). Idempotent and deterministic (one ordered pass, membership in a name set built
-// from ing.symbols in id order). Restricted to C-family on BOTH sides: only C-family grammars have
-// `#define`, and a same-named Python/JS call must not inherit a macro tag it cannot mean.
-inline bool macroRefLang( Lang lang ) noexcept
-{
-    switch( lang )
-    {
-        case Lang::Cpp:
-        case Lang::C:
-        case Lang::ObjC:
-        {
-            return true;   // the grammars that have `#define` (ingest.cpp constCaptureNeedsScreamingGate's shape)
-        }
-        default:
-        {
-            return false;
-        }
-    }
-}
-
 // The UNIQUENESS GUARD's evidence (verifier collision refutation, round A5 fix): per C-family symbol
 // name, bit 1 = an indexed macro def carries it, bit 2 = a NON-macro def (a real function, method, class
 // ctor, or a callable var) carries it too. Only a name whose flags are EXACTLY 1 is "uniquely a macro".
@@ -2944,7 +2918,7 @@ inline MacroNameScan scanMacroNames( const IngestResult& ing )
     MacroNameScan scan;
     for( const Symbol& s : ing.symbols )
     {
-        if( macroRefLang( s.lang ) )
+        if( langFacts( s.lang ).preprocessorDefine )
         {
             const char bit = ( s.kind == SymKind::Macro ) ? char( 1 ) : char( 2 );
             scan.flags[ s.name ] = char( scan.flags[ s.name ] | bit );
@@ -2954,6 +2928,15 @@ inline MacroNameScan scanMacroNames( const IngestResult& ing )
     return scan;
 }
 
+// The macro-edges round's honesty post-pass: a call-SHAPED reference (bare name, no receiver, no explicit
+// qualifier) whose name UNIQUELY names an indexed C-family `#define` (see the uniqueness guard in the
+// function body) is re-tagged RefRole::Macro, so no surface labels such an expansion role="call". Runs
+// over the ASSEMBLED corpus — a per-file parse (and
+// therefore the per-file cache record, which stores role=Call) cannot know another file's #defines — at
+// BOTH ingest exits: the end of ingest() and the end of mergeWorkspaceIngests (a macro defined in one root,
+// invoked from another). Idempotent and deterministic (one ordered pass, membership in a name set built
+// from ing.symbols in id order). Restricted to C-family on BOTH sides: only C-family grammars have
+// `#define` (LangFacts::preprocessorDefine), and a same-named Python/JS call must not inherit a macro tag it cannot mean.
 inline void retagMacroCallReferences( IngestResult& ing )
 {
     // UNIQUENESS GUARD (verifier collision refutation, round A5 fix): the retag has NO visibility model —
@@ -2974,7 +2957,7 @@ inline void retagMacroCallReferences( IngestResult& ing )
         {
             continue;
         }
-        if( r.recv != RecvKind::None || !r.qualifier.empty() || !macroRefLang( r.lang ) )
+        if( r.recv != RecvKind::None || !r.qualifier.empty() || !langFacts( r.lang ).preprocessorDefine )
         {
             continue;   // a receiver-qualified or scope-qualified call cannot be a macro invocation
         }
