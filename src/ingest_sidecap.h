@@ -502,7 +502,9 @@ inline HttpMethod jsMethodProperty( TSNode objNode, std::string_view src )
 // What a registrar call's receiver identifier was BOUND to in this file (CodeRabbit 6136091149 on #942), read
 // from the `const|let|var name = value` declarations of each enclosing program / statement_block, nearest first.
 // Each block reads at most kReceiverDeclScan statements, so a file of N registrations stays O(N) (the
-// childwalkscalecheck rule); a receiver declared further down, or bound as a parameter or an import, is Unbound.
+// childwalkscalecheck rule); a receiver declared further down, or bound as a parameter or an import, is Unbound, and a
+// parameter between the call and an outer declaration shadows it. A write after the declaration is not read
+// (`let cache = new Map(); cache = express()` keeps MapStore): IDEAS_LIST ROUTE-RECEIVER-PROVENANCE.
 enum class ReceiverBinding : std::uint8_t
 {
     Unbound,    // no declaration in reach: the name is the only evidence
@@ -568,7 +570,11 @@ struct DeclaredValue
 inline DeclaredValue declaredValue( TSNode stmt, std::string_view name, std::string_view src, TSTreeCursor& cur )
 {
     DeclaredValue out;
-    if( !kindIs( ts_node_type( stmt ), "lexical_declaration" ) && !kindIs( ts_node_type( stmt ), "variable_declaration" ) )
+    if( kindIs( ts_node_type( stmt ), "export_statement" ) )
+    {
+        stmt = fieldChild( stmt, NodeField::Declaration );   // `export const http = express()` declares as its unexported twin
+    }
+    if( ts_node_is_null( stmt ) || ( !kindIs( ts_node_type( stmt ), "lexical_declaration" ) && !kindIs( ts_node_type( stmt ), "variable_declaration" ) ) )
     {
         return out;
     }
@@ -582,11 +588,30 @@ inline DeclaredValue declaredValue( TSNode stmt, std::string_view name, std::str
     return out;
 }
 
+// Does `scope` (a function's parameter list, an arrow's lone parameter, a catch clause's binding) bind `name`? Such a
+// binding shadows every declaration further out, so the lookup stops there (CodeRabbit 6149224310 on #966).
+inline bool parameterBinds( TSNode scope, std::string_view name, std::string_view src )
+{
+    for( const NodeField field : { NodeField::Parameters, NodeField::Parameter } )
+    {
+        const TSNode params = fieldChild( scope, field );
+        if( !ts_node_is_null( params ) && std::ranges::binary_search( jsPatternNames( params, src ), name ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline ReceiverBinding receiverBinding( TSNode call, std::string_view name, std::string_view src )
 {
     constexpr int kReceiverDeclScan = 64;
     for( TSNode block = ts_node_parent( call ); !ts_node_is_null( block ); block = ts_node_parent( block ) )
     {
+        if( parameterBinds( block, name, src ) )
+        {
+            return ReceiverBinding::Unbound;   // `function configure( http )`: the parameter, not an outer `http`, reaches the call
+        }
         if( !kindIs( ts_node_type( block ), "program" ) && !kindIs( ts_node_type( block ), "statement_block" ) )
         {
             continue;
@@ -608,7 +633,8 @@ inline ReceiverBinding receiverBinding( TSNode call, std::string_view name, std:
     return ReceiverBinding::Unbound;
 }
 
-// May `name.VERB( '/path', handler )` be a registration? Never on a client library or a proven Map; a generic
+// May `name.VERB( '/path', handler )` be a registration? Never on a client library, a client instance this file made
+// (`const api = axios.create()`, CodeRabbit 6148679866) or a proven Map; a generic
 // client-sounding name (`http`, `client`, `request`) only when this file made it (`const http = express()`).
 inline bool receiverMayRegister( TSNode call, std::string_view name, std::string_view src )
 {
@@ -618,7 +644,7 @@ inline bool receiverMayRegister( TSNode call, std::string_view name, std::string
         return false;
     }
     const ReceiverBinding bound = receiverBinding( call, name, src );
-    return bound != ReceiverBinding::MapStore && ( client == nullptr || bound == ReceiverBinding::Made );
+    return bound != ReceiverBinding::MapStore && bound != ReceiverBinding::ClientMade && ( client == nullptr || bound == ReceiverBinding::Made );
 }
 
 // #448: the tags queries capture the registrar shapes (`@route.def`); this arm re-checks what a query

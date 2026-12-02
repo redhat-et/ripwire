@@ -136,6 +136,16 @@ defsRow "(#942) nearmiss_client.js: axios and http = require('http') register no
   "s/require('http')/express()/" 1
 defsRow "(#942) generic_receiver.js: http = express() registers both routes" "$SERVER/generic_receiver.js" 2 \
   "s/= express()/= require('http')/" 0
+# (#964/#966 CodeRabbit) the binding is the one that reaches the call: an exported declaration counts, a client
+# INSTANCE (`axios.create()`) never registers whatever its name, and a parameter shadows an outer declaration both ways
+defsRow "(#964) exported_receiver.js: export const http = express() registers" "$SERVER/exported_receiver.js" 1 \
+  "s/= express()/= require('http')/" 0
+defsRow "(#964) client_instance.js: api = axios.create() registers nothing" "$SERVER/client_instance.js" 0 \
+  "s/axios.create()/require('express')()/" 1
+defsRow "(#966) shadow_client.js: a parameter http shadows the outer express(): only /outer" "$SERVER/shadow_client.js" 1 \
+  "s/configure(http)/configure(other)/" 2
+defsRow "(#966) shadow_store.js: a parameter cache shadows the outer new Map(): /mounted registers" "$SERVER/shadow_store.js" 1 \
+  "s/mount(cache)/mount(other)/" 0
 
 # (c) the deliberately AMBIGUOUS case (loadItem -> /items/42, matches BOTH item DEFs) — NO edge
 printf '%s' "$SINGLE" | grep -q 'to="get_item_by_id"' \
