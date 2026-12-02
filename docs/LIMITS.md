@@ -153,6 +153,14 @@ Discloses: `alias_depth_capped`
 | --- | --- | --- | --- |
 | `kAliasHopDepth` | `4` | — | hops past the asked alias (a runaway guard; real chains are 1-3) |
 
+### `src/answergrade.h`
+
+Discloses: `capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kClosureFileCap` | `64` | — | hit files the closure classifies; past it the grade is set="floor" why="unscanned:N" |
+
 ### `src/argtypepick.h`
 
 Discloses: **none**

@@ -257,7 +257,7 @@ inline std::string routeElementXml( const rw::Config& cfg, rw::forroute::RouteKi
         x += '"';
     }
     x += page1 ? " page1=\"1\"" : "";
-    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" );
+    x += rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + " --no-verb-route" + forGradeNextFlag( cfg ) );   // a spelled --answer-grade= rides it
     x += "/>";
     return x;
 }
@@ -353,7 +353,7 @@ std::optional<std::string> forEarlyStopPage( const MainDispatch& d, const std::s
     const std::string_view windowClause = attrOf( open, "windows" ) == "1" ? rw::kForCompactWindowHandoffLegend : std::string_view{};
     const std::string legend = "<!-- ripwire for schema=ripwire.for/v1 (page 1, early): task= the query, at= this commit"
                              + std::string( rw::kForCompactSubjectCallerHopLegend ) + std::string( windowClause ) + " -->";
-    const std::string call = forUnbudgetedCall( cfg );
+    const std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg );
     return rw::forpages::earlyFirstPage( doc, { .pageBytes = cfg.forPageBytes, .page = 1, .call = call }, keyGroupEndBlock( doc, lead->index ), legend );
 }
 
@@ -450,6 +450,29 @@ struct RoutedCount
 {
     std::size_t stream = 0, rows = 0, rowBytes = 0;
 };
+// ANSWER-GRADE: the bytes of the spelled ` --answer-grade=V` that routeElementXml appended to a <route> element's next= (its last
+// flag, forGradeNextFlag). They are not counted: the grade is report-only, so a spelled flag never changes the row window a routed
+// answer fits to, nor whether it routes (CodeRabbit #954). Only that suffix: the same text inside the --for= task is the task's own
+// bytes and stays counted (CodeRabbit #968).
+inline std::size_t routeGradeFlagBytes( std::string_view open )
+{
+    constexpr std::string_view kNext = " next=\"";
+    const std::size_t          next  = open.find( kNext );
+    const std::size_t          close = next == std::string_view::npos ? next : open.find( '"', next + kNext.size() );
+    if( close == std::string_view::npos )
+    {
+        return 0;
+    }
+    const std::string_view value = open.substr( next + kNext.size(), close - next - kNext.size() );
+    for( const std::string_view flag : { std::string_view( " --answer-grade=on" ), std::string_view( " --answer-grade=off" ) } )
+    {
+        if( value.ends_with( flag ) )
+        {
+            return flag.size();
+        }
+    }
+    return 0;
+}
 inline RoutedCount routedCount( std::string_view doc )
 {
     while( !doc.empty() && doc.back() == '\n' )
@@ -469,6 +492,10 @@ inline RoutedCount routedCount( std::string_view doc )
         if( b.comment || ( b.name == "bodies" && open.find( " of=\"key\"" ) != std::string_view::npos ) )
         {
             c.stream -= b.end - b.begin;
+        }
+        else if( b.name == "route" )
+        {
+            c.stream -= routeGradeFlagBytes( open );
         }
         else if( b.name != "route" && b.name != "text_only" && b.name != "def" )
         {

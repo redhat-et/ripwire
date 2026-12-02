@@ -10,7 +10,9 @@
 #   (Cn) NEGATIVE: the off answer's page 1 exceeds the budget_bytes= it states (the defect the cap fixes) on at least one question
 #   (I)  NO ITEM LEAVES PAGE 1 FOR THE CAP (budget-serves-answers: optional attributes are shed before an item, and the default cap
 #        sheds neither): the default page 1 is the off page 1 byte for byte but for the budget_bytes= and est_tokens= digits — the
-#        same rows, the same withheld_bytes=, the same next=; overflow is on page 2 by that next=, never dropped
+#        same rows, the same withheld_bytes=, the same next=; overflow is on page 2 by that next=, never dropped. Both pages are read
+#        UNGRADED (test/lib/ungrade.py): ANSWER-GRADE is report-only, and a grade that does not fit under the cap is served without it
+#        (verbs_for.h applyAnswerGrade), which moves no row — a where-is question's class= did exactly that on this repo (CodeRabbit #954 round)
 #   (In) NEGATIVE: the RIPWIRE_PAGE_BUDGET=50 arm's page 1 is NOT its off page 1 so masked (a cap that cuts moves rows) — (I) can fail
 #   (P)  ROW IDENTITY: following the root next= chain, the pages' tail rows joined equal the --page-bytes=0 answer's tail rows, in
 #        order, no row twice — the cut never loses or repeats a row
@@ -56,6 +58,8 @@ ok "$BIN" --version >"$WORK/ver_on.txt" 2>&1
 ok env RIPWIRE_PAGE_BUDGET=0 "$BIN" --version >"$WORK/ver_off.txt" 2>&1
 python3 - "$WORK" "$BIN" "${#QS[@]}" <<'PY'
 import os, re, subprocess, sys
+sys.path.insert(0, os.path.abspath(os.path.join('test', 'lib')))   # cwd is $ROOT
+from ungrade import ungrade
 work, binp, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
 fails = 0
 def say(ok, msg):
@@ -83,7 +87,7 @@ for i in range(n):
         cap_seen += 1
     if ob is not None and len(off.encode()) > int(ob): cap_neg += 1
     # (I) / (In)
-    digits = lambda t: re.sub(r'\sest_tokens="\d+"', ' est_tokens="#"', re.sub(r'\sbudget_bytes="\d+"', ' budget_bytes="#"', t, count=1), count=1)
+    digits = lambda t: re.sub(r'\sest_tokens="\d+"', ' est_tokens="#"', re.sub(r'\sbudget_bytes="\d+"', ' budget_bytes="#"', ungrade(t), count=1), count=1)
     if paged(on):
         say(digits(on) == digits(off) and attr(root(on), 'next') == attr(root(off), 'next'),
             f'(I) q{i}: page 1 is the off page 1 but for the cap digits: no row leaves it, withheld_bytes="{attr(root(on), "withheld_bytes")}" == "{attr(root(off), "withheld_bytes")}", next= kept')

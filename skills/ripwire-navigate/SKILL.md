@@ -38,6 +38,7 @@ backticks>"` answers with `--callers` / `--uses` / `--impact`; `warn="1"` = a li
 Run the one verb that fits, then stop; read source only for the rows that matter, and only their lines: for `path:L-E`
 or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit in Claude Code), not the whole file.
 `counts_floor="1"` = a floor, not a total. `amb="K"` = K calls resolved by name to several definitions — read the source when the target matters.
+On a `--for` callers block, `set="exact"` = every caller in the indexed tree: stop; `set="floor" why=` = at least these.
 Name-based edges miss dynamic dispatch, callbacks and macros: a high-rank symbol with no edges can be a dispatch hub.
 
 ## Reference files

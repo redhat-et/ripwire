@@ -136,10 +136,14 @@ git status --porcelain 2>/dev/null | grep -vE '^\?\? (build|asan|tsan)' | LC_ALL
 # 2026-11-27 train/m5-1126-4 merge: BOTH landed, so BOTH counters moved -- --max-tokens 27->28 (theta6)
 # and --top-k 15->16 (#780). The merged pins are 28 and 16, which is NEITHER side's pair; both were
 # derived by running the two greps below on the merged tree, not taken from either branch.
+# lane/answer-grade-r (CodeRabbit #954, 2026-12-02, 28->29): ONE new read, --for's. `forGradeFit` (src/verbs_for.h) reads cfg.maxTokens
+# (under --detail, beside cfg.tokenBudget) only to BOUND the report-only answer grade: a grade that would take est_tokens= past the
+# budget is not served. It reads it only under --detail, the existing isForDetailBudget carve-out (src/cli.h): --for's row keeps
+# honorsMaxTokens=false, and no verb starts or stops honouring the flag. A re-pin, not a column change.
 MAXSITES="$( grep -c 'cfg\.maxTokens\|c\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' )"
 TOPSITES="$( grep -c 'cfg\.topK\|c\.topK'           src/main.cpp src/verbs_*.h src/mcpserver.h 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' )"
-[ "$MAXSITES" = 28 ] && ok "(A) --max-tokens has 28 read sites outside cli.h (grep 'cfg\\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h)" \
-                     || no "(A) --max-tokens read sites moved 28 -> $MAXSITES: a verb gained or lost the budget, so kShapingVerbs' honorsMaxTokens column must be re-decided (and this number re-pinned)"
+[ "$MAXSITES" = 29 ] && ok "(A) --max-tokens has 29 read sites outside cli.h (grep 'cfg\\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h)" \
+                     || no "(A) --max-tokens read sites moved 29 -> $MAXSITES: a verb gained or lost the budget, so kShapingVerbs' honorsMaxTokens column must be re-decided (and this number re-pinned)"
 [ "$TOPSITES" = 16 ] && ok "(A) --top-k has 16 read sites outside cli.h" \
                      || no "(A) --top-k read sites moved 16 -> $TOPSITES: re-decide kShapingVerbs' honorsTopK column and re-pin this number"
 # no OTHER file may read them: a third file would be a verb family this table has never heard of.
