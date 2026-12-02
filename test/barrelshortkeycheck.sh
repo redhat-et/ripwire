@@ -417,7 +417,7 @@ run "$S" "$TMP/d5.xml" "--for=where is formatDate defined, it is used as Wrong.f
 run "$S" "$TMP/d6u.xml" "--for=definition of WidgetPtr, the name lookup is empty" && {
 # The whole price is read from the answer with READ-NARROW-A off: its pointer ranges are decorations added AFTER the fit, within the
 # ceiling the fit left (decorations never displace content), so they never move the price at which U fits whole or is held.
-( cd "$S" && RIPWIRE_READ_NARROW_A=0 HOME="$TMP" "$BIN" "$S" --no-cache "--for=definition of WidgetPtr, the name lookup is empty" </dev/null >"$TMP/d6o.xml" 2>/dev/null )
+( cd "$S" && RIPWIRE_READ_NARROW_A=0 HOME="$TMP" "$BIN" "$S" --no-cache "--for=definition of WidgetPtr, the name lookup is empty" </dev/null >"$TMP/d6o.xml" 2>/dev/null )   # status: the whole price read from it is the verdict; none read FAILs D6
 d6w=$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[1] ); import softbudget; print( softbudget.whole_price( sys.argv[2] ) or 0 )' "$ROOT/test/lib" "$TMP/d6o.xml" )
 if [ "${d6w:-0}" -le 1 ]; then no "D6 whole price of the unbudgeted answer: none read ($d6w)"
 else

@@ -38,7 +38,7 @@ PLAIN="rank symbols by pagerank and serialize the map"
 rw(){ RIPWIRE_ROUTING=0 "$BIN" src --no-cache "$@" 2>/dev/null; }   # the OFF switch
 on(){ "$BIN" src --no-cache "$@" 2>/dev/null; }                      # the default
 rw --for="$EDIT" >"$WORK/edit.off";  on --for="$EDIT" >"$WORK/edit.on";  on --for="$EDIT" >"$WORK/edit.on2"
-RIPWIRE_READ_NARROW_A=0 rw --for="$EDIT" >"$WORK/edit.off.nr"; RIPWIRE_READ_NARROW_A=0 on --for="$EDIT" >"$WORK/edit.on.nr"
+RIPWIRE_READ_NARROW_A=0 rw --for="$EDIT" >"$WORK/edit.off.nr"; RIPWIRE_READ_NARROW_A=0 on --for="$EDIT" >"$WORK/edit.on.nr"   # status: the pages are the verdict; judge (J6) FAILs an empty one
 rw --for="$PLAIN" >"$WORK/plain.off"; on --for="$PLAIN" >"$WORK/plain.on"
 rw --for="$EDIT" --page-bytes=12000:2 >"$WORK/p2.off"; on --for="$EDIT" --page-bytes=12000:2 >"$WORK/p2.on"
 rw --for="$EDIT" --bodies=inline >"$WORK/il.off"; on --for="$EDIT" --bodies=inline >"$WORK/il.on"
