@@ -32,7 +32,7 @@ namespace
 inline bool isDecisionType( const char* t, Lang lang ) noexcept
 {
     return    kindIs( t, "if_statement" )       || kindIs( t, "if_expression" )
-           || kindIs( t, "for_statement" )      || kindIs( t, "for_range_loop" )
+           || kindIs( t, "for_statement" )      || kindIs( t, "enhanced_for_statement" )      || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )   || kindIs( t, "for_expression" )
            || kindIs( t, "while_statement" )    || kindIs( t, "while_expression" )
            || ( kindIs( t, "do_statement" ) && lang != Lang::Lua ) || kindIs( t, "loop_expression" )
@@ -107,7 +107,7 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
 inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
 {
     return    kindIs( t, "if_statement" )      || kindIs( t, "if_expression" )
-           || kindIs( t, "for_statement" )     || kindIs( t, "for_range_loop" )
+           || kindIs( t, "for_statement" )     || kindIs( t, "enhanced_for_statement" )     || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )  || kindIs( t, "for_expression" )
            || kindIs( t, "while_statement" )   || kindIs( t, "while_expression" )
            || ( kindIs( t, "do_statement" ) && lang != Lang::Lua ) || kindIs( t, "loop_expression" )
@@ -1585,7 +1585,7 @@ inline bool ev_ctrlKindFor( const char* t, Lang lang, CtrlKind& kindOut ) noexce
         return true;
     }
     // loops (Swift's do_statement is a TRY and is handled below)
-    if(    kindIs( t, "for_statement" )       || kindIs( t, "for_range_loop" )
+    if(    kindIs( t, "for_statement" )       || kindIs( t, "enhanced_for_statement" )       || kindIs( t, "for_range_loop" )
         || kindIs( t, "for_in_statement" )    || kindIs( t, "for_expression" )
         || kindIs( t, "while_statement" )     || kindIs( t, "while_expression" )
         || kindIs( t, "loop_expression" )     || kindIs( t, "foreach_statement" )
