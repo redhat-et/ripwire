@@ -29,11 +29,10 @@
 namespace rw::readhint
 {
 
-// RIPWIRE_READ_HINT=1 turns Read= on; any other value, or unset, leaves every answer as it was (the shared knob reader decides "1").
+// RIPWIRE_READ_HINT=1 turns Read= on; any other value ("01" too), or unset, leaves every answer as it was: the raw text must be "1".
 [[nodiscard]] inline bool readHintOn() noexcept
 {
-    const EnvNumber v = readEnvNumber( "RIPWIRE_READ_HINT" );
-    return v.parsed && v.value == 1;
+    return readEnvNumber( "RIPWIRE_READ_HINT" ).text == "1";
 }
 
 inline constexpr unsigned kReadHintMargin = 3;
@@ -55,9 +54,11 @@ namespace detail
 }
 }   // namespace detail
 
-// "P:L-E,P:L-E" (the act line's read= value) -> "P offset=O limit=N|P offset=O limit=N"; "" when any item does not parse back.
+// "P:L-E,P:L-E" (the act line's read= value) -> "P offset=O limit=N|P offset=O limit=N"; "" when any item does not parse back, or
+// when a path holds '|' (the item separator: Read= would not split back into its paths; the act line excludes ',' the same way).
 [[nodiscard]] inline std::string readParams( std::string_view actValue )
 {
+    if( actValue.find( '|' ) != std::string_view::npos ) { return {}; }
     std::string out;
     for( std::size_t at = 0; at <= actValue.size(); )
     {

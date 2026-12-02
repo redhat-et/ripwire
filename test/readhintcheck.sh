@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # readhintcheck.sh — READ-HINT H1 (src/forreadhint.h): under RIPWIRE_READ_HINT=1 a `--for` act line carries its own ranges once more as
 # Claude Code Read parameters, <act read="P:L-E,…" Read="P offset=O limit=N|…"/>, O = max(1, L-3), N = (E+3) - O + 1. Off (unset, or any
-# value but 1) every answer is the answer served before the pass existed. The ORACLE re-derives Read= from the act line's read= in
+# value but the text 1, '01' too) every answer is the answer served before the pass existed. The ORACLE re-derives Read= from the act line's read= in
 # Python, so the binary is checked against the rule as written, not against itself.
 #
 #   (R1) DERIVED FROM ONE SOURCE: on every ON answer that has an act line, Read= is present and equals the oracle's derivation of that
@@ -18,6 +18,7 @@
 #        from the GROWN read= (refreshActReadHint), not the three-row one
 #   (R7) THE TINY SHAPE and MCP `for` carry Read= with its clause, derived the same way
 #   (R8) determinism, xmllint clean, no newline outside CDATA, on every ON answer
+#   (R9) A PATH WITH '|': an act line listing a path that holds '|' (the Read= item separator) carries no Read= (macOS/Linux)
 #   (X)  MUTATION CONTROLS: the checker reds a moved offset, a dropped item, a wrong limit and a dropped clause
 # Red on a binary without the pass (main ace637eed, an ancestor of the base bac0afa49: 28 FAIL lines): (R1) finds no Read= on any act line.
 set -u
@@ -190,11 +191,23 @@ say(modscope_rows > 0, "(R3) non-vacuous: the Python fixture's module scope appe
 SRC = os.path.join(REPO, "src")
 for task in ("rank symbols by pagerank and serialize the map", "edit routing ranged read wrap hook brief"):
     argv = [SRC, "--no-cache", "--for=" + task]
-    u, z, y = run(argv), run(argv, "0"), run(argv, "yes")
-    say(len(u) > 0 and u == z == y and b' Read="' not in u and CLAUSE not in u and CORE not in u,
-        "(R4) %s: unset == RIPWIRE_READ_HINT=0 == RIPWIRE_READ_HINT=yes, no Read=, no clause" % task[:30])
+    u, z, y, o1 = run(argv), run(argv, "0"), run(argv, "yes"), run(argv, "01")
+    say(len(u) > 0 and u == z == y == o1 and b' Read="' not in u and CLAUSE not in u and CORE not in u,
+        "(R4) %s: unset == RIPWIRE_READ_HINT=0 == =yes == =01 (only the text 1 opts in), no Read=, no clause" % task[:30])
     if BASE:
         say(u == run(argv, binary=BASE), "(R4) %s: OFF == BASE_BIN's default answer, byte for byte" % task[:30])
+
+# (R9) A PATH HOLDING '|' (the Read= item separator): the act line lists it, Read= is withheld (it would not split back). Windows
+# cannot name such a file: the arm says so instead of passing.
+if os.name == "nt":
+    print("SKIP: (R9) a path holding '|' cannot be created on Windows (KNOWN platform limit, arm runs on macOS/Linux)")
+else:
+    pipe_root = os.path.join(W, "pipe"); pp = os.path.join(pipe_root, "pkg", "cache|old.py")
+    os.makedirs(os.path.dirname(pp), exist_ok=True); open(pp, "w").write(FIX["py"][1])
+    pon = run([pipe_root, "--no-cache", "--for=" + FIX["py"][2]], "1")
+    pacts = acts(pon)
+    say(len(pacts) > 0 and all(b"|" in r for r, _, _ in pacts) and all(h is None for _, h, _ in pacts),
+        "(R9) a ranged path with '|': %d act line(s) list it, none carries Read= (%s)" % (len(pacts), b";".join(e for _, _, e in pacts)[:200]))
 
 # (R6) the edit form: appendActRanges grew read=, Read= follows it
 edit = None
