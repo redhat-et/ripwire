@@ -385,8 +385,14 @@ if [ -d "$extractedDir/skills" ]; then
     activated=0
     if [ -z "${RIPWIRE_NO_ACTIVATE:-}" ]; then
         if [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ]; then
-            if bash "$skillsShareDir/install.sh" >/dev/null 2>&1; then
+            # The activation stays quiet except for its workflow-hook outcome: a "skipped the workflow hook" line, and
+            # before a registration that failed, the skills/install.sh: lines that say why (that skip line points above).
+            if claudeAct="$( bash "$skillsShareDir/install.sh" 2>&1 )"; then
                 echo "install.sh: activated the ripwire skills for Claude Code (${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills)"
+                printf '%s\n' "$claudeAct" | awk '
+                    /^skills\/install\.sh: / { why = why $0 "\n"; next }
+                    /^skipped the workflow hook/ { if( $0 ~ /registering it failed/ ) { printf "%s", why } print }
+                    { why = "" }'
                 activated=$(( activated + 1 ))
             else
                 echo "install.sh: could not activate the Claude Code skills; run: bash \"$skillsShareDir/install.sh\"" >&2
