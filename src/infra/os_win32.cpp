@@ -2385,6 +2385,7 @@ std::FILE* popen( const char* command, const char* mode )
         errno = EINVAL;
         return nullptr;
     }
+    noteChildSpawn();   // os::system reaches this too, so each child is counted once
     // The script is written through the handle CREATE_NEW returned — no second open of a name another process could
     // have replaced in between — and closed before bash opens it.
     std::string   scriptPath( PATH_MAX, '\0' );

@@ -34,6 +34,7 @@
 // `stampAt`/`atAttr` are simply never called from it.
 
 #include "quality.h"   // gitHeadSha / gitOneLine — the SAME git plumbing --abi's own head= already uses
+#include "infra/rootworker.h"   // RootWorkerSlot — the early status probe's worker
 
 #include <climits>
 #include <mutex>
@@ -65,11 +66,9 @@ namespace stampdetail
 {
 struct DirtySlot
 {
-    std::mutex  lock;
-    std::string root;
-    std::thread worker;          // joinable: a probe is pending for `root`
-    std::string porcelain;       // written by the worker, read after its join
-    bool        isAnswered = false;
+    RootWorkerSlot worker;            // the early probe (infra/rootworker.h)
+    std::string    porcelain;         // written by the worker, read after its join
+    bool           isAnswered = false;
 };
 
 inline DirtySlot& dirtySlot()
@@ -77,24 +76,12 @@ inline DirtySlot& dirtySlot()
     static DirtySlot slot;
     return slot;
 }
-
-// The pending worker for `root`, handed to the caller (it joins); an empty thread when there is none for that root.
-inline std::thread takeWorker( const std::string* root )
-{
-    DirtySlot&                        slot = dirtySlot();
-    const std::lock_guard<std::mutex> guard( slot.lock );
-    if( !slot.worker.joinable() || ( root != nullptr && *root != slot.root ) )
-    {
-        return {};
-    }
-    return std::move( slot.worker );
-}
 }   // namespace stampdetail
 
 // The porcelain for `root`: the early probe's when one is pending for exactly this root, else a fresh inline probe.
 inline std::string dirtyPorcelainJoined( const std::string& root )
 {
-    std::thread worker = stampdetail::takeWorker( &root );
+    std::thread worker = takeRootWorker( stampdetail::dirtySlot().worker, &root );
     if( !worker.joinable() )
     {
         return dirtyPorcelain( root );
@@ -153,44 +140,16 @@ public:
         {
             return;
         }
-        stampdetail::DirtySlot&           slot = stampdetail::dirtySlot();
-        const std::lock_guard<std::mutex> guard( slot.lock );
-        if( slot.worker.joinable() )
+        stampdetail::DirtySlot& slot = stampdetail::dirtySlot();
+        startRootWorker( slot.worker, root, [ &slot ] { slot.isAnswered = false; }, [ &slot, probeRoot = root ]
         {
-            return;   // one probe per process
-        }
-        slot.root       = root;
-        slot.isAnswered = false;
-        try
-        {
-            slot.worker = std::thread( [ &slot, probeRoot = root ]()
-            {
-                try
-                {
-                    slot.porcelain  = dirtyPorcelain( probeRoot );
-                    slot.isAnswered = true;
-                }
-                catch( ... )   // a throw crossing this thread boundary would be std::terminate
-                {
-                    slot.isAnswered = false;
-                }
-            } );
-        }
-        catch( ... )   // no thread: stampAt probes inline, exactly as before
-        {
-            DISCLOSE( Diagnostics::answerUnchanged, "the early status probe could not start a thread, so stampAt probes inline: same bytes" );
-        }
+            slot.porcelain  = dirtyPorcelain( probeRoot );
+            slot.isAnswered = true;
+        } );
     }
     DirtyPrefetch( const DirtyPrefetch& )            = delete;
     DirtyPrefetch& operator=( const DirtyPrefetch& ) = delete;
-    ~DirtyPrefetch()
-    {
-        std::thread worker = stampdetail::takeWorker( nullptr );
-        if( worker.joinable() )
-        {
-            worker.join();
-        }
-    }
+    ~DirtyPrefetch() { joinRootWorker( stampdetail::dirtySlot().worker ); }
 };
 
 // The stamp value itself: "<9-hex-char sha>[+dirty]", or "" when `root` is not a git repo with a resolvable
@@ -278,7 +237,9 @@ inline std::string stampAt( const std::string& root )
     {
         return {}; // not a git repo / no HEAD
     }
-    const bool dirty = !dirtyPorcelainJoined( root ).empty();   // C1-STAMP: the early probe's answer when one is pending (above)
+    // QD-SPAWN-DIET: a tracked diff this run already saw is a non-empty porcelain, so it needs no second child; anything
+    // else (clean, unknown, a failed diff) still asks the porcelain, which also sees untracked files (gitcallmemo.h).
+    const bool dirty = gitcallmemo::trackedTreeDiffers( root ) || !dirtyPorcelainJoined( root ).empty();   // C1-STAMP: the early probe's answer when one is pending (above)
     return sha.substr( 0, 9 ) + ( dirty ? "+dirty" : "" ) + ( isShallow( root ) ? "+shallow" : "" );
 }
 

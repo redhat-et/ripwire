@@ -108,7 +108,8 @@ LEGIT_RC="$( rc_of )"
 awk '/^inline bool gitIsAncestor\(/,/^}/' "$QSRC" | grep -q 'isBareCommitSha( ancestor )' \
     && ok "gitIsAncestor guards its operands with isBareCommitSha at the sink" \
     || no "gitIsAncestor does not guard its operands — a future caller can reintroduce the hole"
-MAT="$( awk '/^inline std::string materializeCommitTree\(/,/^}/' "$QSRC" )"
+# QD-SPAWN-DIET: the archive command itself lives in archiveCommitInto, which materializeCommitTree hands the resolved rev
+MAT="$( awk '/^inline std::string materializeCommitTree\(/,/^}/; /^inline CommitExtract archiveCommitInto\(/,/^}/' "$QSRC" )"
 printf '%s' "$MAT" | grep -q 'gitResolveCommitSha( root, committish )' \
     && ok "materializeCommitTree resolves the revision through rev-parse --verify" \
     || no "materializeCommitTree still passes the caller's raw committish to git archive"
