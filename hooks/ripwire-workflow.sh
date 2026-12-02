@@ -16,7 +16,8 @@
 # PROMPT-INJECTION POSTURE. The injected text is that file, read as is. Nothing from the payload reaches it: the cwd is only
 # handed to `git -C` to ask whether it is a work tree.
 #
-# OFF SWITCH. RIPWIRE_WORKFLOW_HOOK=0 (or off) silences it; unset, on or 1 speaks; any other value is read as off. Silent too
+# OFF SWITCH. RIPWIRE_WORKFLOW_HOOK=0 (or off) silences it; unset, on or 1 speaks; any other value, the empty one included, is
+# read as off. Silent too
 # outside a git work tree, inside .git, and with no ripwire on PATH (the text tells the agent to run it). Writes no file.
 #
 # Contract (code.claude.com/docs/en/hooks): SessionStart JSON on stdin; context = exit 0 plus
@@ -24,7 +25,7 @@
 # Every path exits 0. Install: skills/install.sh --hook-workflow. Gate: test/workflowhookcheck.sh.
 set -u
 
-case "${RIPWIRE_WORKFLOW_HOOK:-on}" in
+case "${RIPWIRE_WORKFLOW_HOOK-on}" in   # `-`, not `:-`: only UNSET defaults to on; a set-but-empty value is off
     on|1) ;;
     *) exit 0 ;;
 esac
