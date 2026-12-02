@@ -1025,6 +1025,7 @@ for _g in \
     rankbycheck \
     reachcheck \
     readabilitycheck \
+    readhintcheck \
     readmedriftcheck \
     readmeexamplecheck \
     readnudgecheck \
