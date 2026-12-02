@@ -24,7 +24,7 @@ tool.
 ## When to reach for it (instead of blind grep / whole-file reads)
 
 - Landing cold in a repo or subsystem — "what's here, how is it organized, what matters"
-- "Where is the code for X" — a task, feature, or concept in your own words
+- "Where is the code for X" — a task, feature, or concept, in the question as asked
 - A change is proposed — what breaks, who calls it, which tests must run
 - Resuming work after compaction / a new session on in-flight work
 - Reviewing code you did not write (fresh eyes), or pre-commit change vetting
@@ -36,7 +36,7 @@ questions — ripwire shines on specific technical asks.
 
 ```bash
 ripwire <dir> --report            # architecture summary: modules, god-files, cycles, top symbols
-ripwire <dir> --for="<task in your own words>"   # ranked task lens: what to touch first, with 1-hop edges
+ripwire <dir> --for="<the user's question, word for word>"   # ranked task lens: what to touch first, with 1-hop edges
 ripwire <dir> --callers=someFunc --legend=compact  # who calls it (blast radius)
 ripwire <dir> --test-gate --legend=compact         # which tests must run before committing
 ripwire <dir> --tree --legend=compact              # file-by-file: top symbols per file
