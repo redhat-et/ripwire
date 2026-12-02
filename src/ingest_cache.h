@@ -409,7 +409,8 @@ constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 362;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 364;          // bump on any grammar/.scm/extraction change
+                                                      // 364 = 2026-12-03 (#875: Lua ev coverage, repeat loops and transparent do blocks; above 362 / reserved rich 363, reserving rich 365).
                                                       // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
                                                       //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets
                                                       //   RawDef::entryDecl (ingest_names.h swiftDeclCarriesMainAttr), with kCacheVersion 58 for the record byte.

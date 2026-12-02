@@ -1584,13 +1584,13 @@ inline bool ev_ctrlKindFor( const char* t, Lang lang, CtrlKind& kindOut ) noexce
         kindOut = CtrlKind::Branch;
         return true;
     }
-    // loops (Swift's do_statement is a TRY and is handled below)
+    // loops (Swift's do_statement is a TRY handled below; Lua's is a plain scope block)
     if(    kindIs( t, "for_statement" )       || kindIs( t, "for_range_loop" )
         || kindIs( t, "for_in_statement" )    || kindIs( t, "for_expression" )
         || kindIs( t, "while_statement" )     || kindIs( t, "while_expression" )
         || kindIs( t, "loop_expression" )     || kindIs( t, "foreach_statement" )
-        || kindIs( t, "repeat_while_statement" )
-        || ( kindIs( t, "do_statement" ) && lang != Lang::Swift )
+        || kindIs( t, "repeat_while_statement" ) || kindIs( t, "repeat_statement" )
+        || ( kindIs( t, "do_statement" ) && lang != Lang::Swift && lang != Lang::Lua )
         || kindIs( t, "while" )               || kindIs( t, "until" )
         || kindIs( t, "for" )                 || kindIs( t, "while_modifier" )
         || kindIs( t, "until_modifier" ) )
