@@ -10,3 +10,4 @@
 --eval-skills        maintainer self-eval harness; the router skill names the --eval family as "not an agent moment"
 --eval-stray         maintainer self-eval harness, same class
 --max-file-size      a crawl ceiling, not a question an agent asks; --skipped is the surface that reports its effect
+--answer-grade       report-only measurement knob (ANSWER-GRADE #968): the grade rides on the answer by default; on/off is a harness switch, not a question an agent asks — same call as skillinstallcheck's UNROUTED entry
