@@ -534,6 +534,29 @@ inline std::size_t routeGradeFlagBytes( std::string_view open )
     }
     return 0;
 }
+// ANSWER-GRADE x S3 GRADE-REACH: the bytes of the verb root's grade run (answergrade.h gradeAttrs: ` set="V"`, then ` why="..."` and
+// ` unproven="N"` when they ride, adjacent). Not counted, as routeGradeFlagBytes is not: the grade is report-only, so --answer-grade=on
+// never moves the row window a routed answer fits to, nor the room left for its carried page (answergradecheck A11d).
+inline std::size_t rootGradeAttrBytes( std::string_view rootOpen )
+{
+    std::size_t at = rootOpen.find( " set=\"" );
+    if( at == std::string_view::npos )
+    {
+        return 0;
+    }
+    std::size_t bytes = 0;
+    for( const std::string_view attr : { std::string_view( " set=\"" ), std::string_view( " why=\"" ), std::string_view( " unproven=\"" ) } )
+    {
+        const std::size_t close = rootOpen.substr( at ).starts_with( attr ) ? rootOpen.find( '"', at + attr.size() ) : std::string_view::npos;
+        if( close == std::string_view::npos )
+        {
+            break;
+        }
+        bytes += close + 1 - at;
+        at = close + 1;
+    }
+    return bytes;
+}
 inline RoutedCount routedCount( std::string_view doc )
 {
     while( !doc.empty() && doc.back() == '\n' )
@@ -546,7 +569,7 @@ inline RoutedCount routedCount( std::string_view doc )
     {
         return { doc.size(), 0, 0 };
     }
-    RoutedCount c{ doc.size() - root.openBegin, 0, 0 };
+    RoutedCount c{ doc.size() - root.openBegin - rootGradeAttrBytes( doc.substr( root.openBegin, root.openEnd - root.openBegin ) ), 0, 0 };
     for( const rw::answerfirst::Block& b : rw::answerfirst::topLevelBlocks( doc, root.openEnd, closeAt ) )
     {
         const std::string_view open = doc.substr( b.begin, doc.find( '>', b.begin ) + 1 - b.begin );
