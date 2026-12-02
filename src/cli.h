@@ -2974,7 +2974,7 @@ inline constexpr char kHelpTail[] =
         "                               no row leaves.\n"
         "                               RIPWIRE_PAGE_BUDGET=0 turns it off (the answer before it, byte for byte); 1-100 = that\n"
         "                               percent of the page 1 served without it, >100 = that many bytes.\n"
-        "                               INLINE CAP: when stdout is not a terminal, page 1 at the default page size holds at most\n"
+        "                               INLINE CAP: when stdout is a pipe or a file, page 1 at the default page size holds at most\n"
         "                               28000 B (an agent harness shows about 30000 inline); a --legend=full answer past it is served\n"
         "                               answer-first in pages (--legend=full --page-bytes=12000:K). RIPWIRE_INLINE_CAP_BYTES=0 off.\n"
         "                               Every page's rows, joined, are the whole answer's rows byte for byte. --legend=first\n"
