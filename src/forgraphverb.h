@@ -28,6 +28,7 @@
 #include "docparse.h"    // hasGeneratedMarker / readWholeFile — a generated or copied file's banner (CALLERS-TWO-COPY-BIND)
 #include "backhops.h"    // DeclinedCrossRule — a builtin-spelled declined call is no crossing (M3)
 #include "infra/emit.h"  // emitTo — the met_bridge disclosure's stderr line
+#include "selectorrecover.h"   // X2 3b: receiverSpelling / impactPathSelect / fileCalledDefs — a resolvable selector is answered
 #include "serialize.h"   // escapeXml
 
 #include <algorithm>
@@ -215,6 +216,67 @@ inline std::optional<std::string> callersRefusedPick( const IngestResult& ing, s
     return std::move( two->spelling );
 }
 
+// X2 3b NOTFOUND (selectorrecover.h): the rows of a selector that bound nothing as typed and that the index can still resolve — a
+// receiver spelling read as `T.m` (`bound` holds it and `sym` moves onto it, as a narrowed bind does), or, for CALLERS, an indexed file
+// path: that file's definitions another file calls (or every definition in it when none is called from outside, so count="0" says so).
+// nullopt: no recovery (off, or nothing binds) — the caller refuses with today's page.
+inline std::optional<CallHierarchyRows> recoveredRows( const IngestResult& ing, const Graph& g, std::string_view& sym, bool wantCallers,
+                                                       std::string& bound, const ValueRefIndex* valueIndex )
+{
+    if( !notFoundRecoverOn() )
+    {
+        return std::nullopt;
+    }
+    if( std::string spelled = receiverSpelling( sym ); !spelled.empty() )
+    {
+        CallHierarchyRows rows = callHierarchyRows( ing, g, spelled, wantCallers, valueIndex );
+        if( rows.matches.empty() )
+        {
+            return std::nullopt;
+        }
+        rows.respelled = std::string( sym );
+        bound          = std::move( spelled );
+        sym            = bound;
+        return rows;
+    }
+    const ImpactPathSelect file = wantCallers ? impactPathSelect( ing, sym ) : ImpactPathSelect{};
+    if( file.file == kNoFile )
+    {
+        return std::nullopt;
+    }
+    CallHierarchyRows rows;
+    rows.matches = fileCalledDefs( ing, g, file.file );
+    if( rows.matches.empty() )
+    {
+        rows.matches = fileDefinitions( ing, file.file );
+    }
+    if( rows.matches.empty() )
+    {
+        return std::nullopt;
+    }
+    rows           = callHierarchyRowsOf( ing, g, std::move( rows ), wantCallers, valueIndex );
+    rows.fileScope = std::string( rootRelPath( ing, file.file ) );
+    return rows;
+}
+
+// X2 3b: the root's file= (and the legend clause that defines it, present only with it) when a --callers selector named a FILE.
+inline std::string fileScopeAttrXml( std::string_view file )
+{
+    std::vector<char> esc;
+    return file.empty() ? std::string() : " file=\"" + std::string( escapeXml( file, esc ) ) + "\"";
+}
+inline std::string fileScopeKeyJson( std::string_view file )
+{
+    return file.empty() ? std::string() : ",\"file\":\"" + jsonStr( file ) + "\"";
+}
+inline constexpr std::string_view kFileScopeVerbLegend =
+    "file=: of= names an indexed FILE, not a symbol, so the answer is the callers of that file's definitions that another file calls "
+    "(defs= groups; a caller in the same file is a row too). ";
+inline std::string_view fileScopeVerbLegend( bool on ) noexcept
+{
+    return on ? kFileScopeVerbLegend : std::string_view();
+}
+
 // GV-PATH-BIND + CALLERS-TWO-COPY: the ONE binder of the one-hop rows every surface serves — the CLI --callers/--callees and MCP
 // find_referencing_symbols / find_symbol / the callers verb. The rows of `sym`; for a CALLERS selector that binds nothing as typed and that
 // callersRefusedPick binds to one source definition, the rows of that definition's own spelling: `bound` holds it, `sym` is moved
@@ -229,7 +291,7 @@ inline CallHierarchyRows callHierarchyRowsNarrowed( const IngestResult& ing, con
     std::optional<std::string> pick = wantCallers && rows.matches.empty() ? callersRefusedPick( ing, sym, copies ) : std::nullopt;
     if( !pick )
     {
-        return rows;
+        return rows.matches.empty() ? recoveredRows( ing, g, sym, wantCallers, bound, valueIndex ).value_or( std::move( rows ) ) : rows;
     }
     CallHierarchyRows narrowedRows = callHierarchyRows( ing, g, *pick, wantCallers, valueIndex );
     if( narrowedRows.matches.empty() )
