@@ -6274,17 +6274,26 @@ inline std::size_t forSitesBytes( const rw::ForAnswerLedger& ledger ) noexcept
 {
     return ledger.questionSites.empty() ? 0 : ledger.questionSites.size() + 1;
 }
+
+// The est_tokens= limit a page-1 insert must stay within: --token-budget, the --max-tokens ceiling under --detail, the tighter of the
+// two when both are set; 0 = none. The grade (forGradeFit) and the subject (forSubjectInto) share it, so neither pushes the other
+// past the budget (answergradecheck A10: a --signatures-only budget the grade fitted went over it with the subject spliced after).
+inline std::size_t forInsertTokenLimit( const rw::Config& cfg )
+{
+    const std::size_t target  = cfg.tokenBudget;
+    const std::size_t ceiling = cfg.maxTokens > 0 && cfg.detail > 0 ? std::size_t( cfg.maxTokens ) : 0;
+    return target > 0 && ceiling > 0 ? std::min( target, ceiling ) : std::max( target, ceiling );
+}
+
 // ANSWER-GRADE: the limit the grade fits under on the page served: a page SIZE-PAGE cut states its cap as budget_bytes=, and the
 // grade fits under it with `reserveBytes` still to come, or is not served (pagebudgetcheck (K)/(O): budget_bytes= is never raised).
 // A budget answered on this path (--signatures-only renders its own fit) bounds the grade as runForLensFitted's does: the grade rides
 // only while est_tokens= with it stays within the limit (CodeRabbit #954).
 inline GradeFit forGradeFit( const rw::Config& cfg, const rw::ForAnswerLedger& ledger )
 {
-    const std::size_t target  = cfg.tokenBudget;
-    const std::size_t ceiling = cfg.maxTokens > 0 && cfg.detail > 0 ? std::size_t( cfg.maxTokens ) : 0;
     return { .pageCapped   = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetKnob().on,
              .reserveBytes = forSitesBytes( ledger ),
-             .tokenLimit   = target > 0 && ceiling > 0 ? std::min( target, ceiling ) : std::max( target, ceiling ),
+             .tokenLimit   = forInsertTokenLimit( cfg ),
              .asked        = cfg.answerGradeSpec == rw::answergrade::kOn };
 }
 
@@ -6385,8 +6394,9 @@ inline void forRepriceSubject( std::string& doc, std::size_t added )
 // (estchargecheck #19's identity; a 6-file question's file subject and its clause are ~420 B). A page cut to the budget_bytes= cap its
 // root states (SIZE-PAGE) is served without them when they do not fit under it with `reserveBytes` (the question-sites block) still to
 // come (--help says so). The whole answer (--page-bytes=0) carries them too, and a --token-budget answer carries them only when the
-// budget fits the answer WHOLE (fittedAnswerFirst) and the re-priced est_tokens= plus the held blocks' price stays within `maxEstTokens` (the budget's limit; 0 =
-// none), the act line's rule: one that had to shed, or has no room left for them, spends nothing on them. Later pages and the JSON /
+// budget fits the answer WHOLE (fittedAnswerFirst) and the re-priced est_tokens= plus the held blocks' price stays within
+// `maxEstTokens` (0 = none; every page-1 path passes the budget's limit, forInsertTokenLimit, the grade's own), the act line's rule:
+// one that had to shed, or has no room left for them, spends nothing on them. Later pages and the JSON /
 // columnar / candidates forms carry none. Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing bound: the answer byte for byte.
 inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t maxEstTokens )
 {
@@ -6449,7 +6459,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
         }
         // ANSWER-GRADE: the same grade as the answer-first posture's, so the two stay byte permutations (foranswerfirstcheck CL4)
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
-        forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1 );   // QSUBJECT: report-only
+        forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
@@ -6552,7 +6562,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
             {
                 applyAnswerGrade( *tiny, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
-                forSubjectInto( *tiny, d, 0 );   // QSUBJECT (report-only): after the shape, which keeps its own root attributes
+                forSubjectInto( *tiny, d, 0, forInsertTokenLimit( d.cfg ) );   // QSUBJECT (report-only): after the shape, which keeps its own root attributes
                 rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
                 std::fwrite( tiny->data(), 1, tiny->size(), stdout );
                 return r.rc;
@@ -6575,7 +6585,7 @@ std::optional<int> runForLens( const MainDispatch& d )
                 forBodyPointers( d, *early );
                 (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
                 applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
-                forSubjectInto( *early, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1 );   // QSUBJECT: report-only
+                forSubjectInto( *early, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
                 rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
                 std::fwrite( early->data(), 1, early->size(), stdout );
                 return r.rc;
@@ -6588,7 +6598,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             forBodyPointers( d, doc );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
             applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after paging, so no row moves
-            forSubjectInto( doc, d, sitesBytes );   // QSUBJECT (report-only): after paging, so no row moves
+            forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ) );   // QSUBJECT (report-only): after paging, so no row moves
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
