@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-02, train 0.7.1 (integration/train-071, on main 44a174986 + #968): RE-PIN ONLY, kQSnapCacheScheme unchanged. #979
+#   (SEARCH-KERNEL) re-pinned on its older base (kCacheVersion 57 / kParserVer 358); on this tip the watched text is main's
+#   58/362 plus #979's std:: -> rw::sortutil ordered searches in pythonDispatchedMethodIds, isDeadCandidate, uncalledBody and
+#   measureCallableNotItsContainer (the same order and results; searchkernelcheck's differential arm). No snapshot meaning moved.
+#   The hash was RE-DERIVED on the train tip, not taken from either side: 736c6681c0…3087dd43.
 # 2026-12-02, #486 rebase-landed onto #516's stacked branch (maint/land-516-r3, on main d46e04e80; r2 was on maint/land-516-r2) (#452, Swift @main entry type; @SeddonShen): RE-PINNED with
 #   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 57 -> 58 (a def
 #   record gains the entryDecl u8), kParserVer and kIngestParserVerMirror 360 -> 362 (rich file tag 363; 356/358/360 are
