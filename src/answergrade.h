@@ -51,6 +51,7 @@
 #include "fortinyshape.h"    // S3 GRADE-REACH: tinyshape::detail::namedSymbols — the tiny page's named symbol
 #include "graph.h"           // resolveAllByNameQualified / edgeIndex
 #include "infra/namesplit.h" // isIdentChar
+#include "infra/sortutil.h"  // equalRange / binarySearch — the house ordered search (searchcallcheck)
 #include "ingest.h"          // spanTiersOfFiles / spanTierAt / kDefaultMaxFileBytes
 #include "mapinventory.h"    // isInventoryCodeSymbol
 #include "model.h"
@@ -1403,7 +1404,7 @@ struct LeafRefs
     std::pair<std::size_t, std::size_t> lineRange( std::uint32_t f, std::uint32_t line ) const
     {
         const auto key = []( const Ref& r ) { return std::pair( r.fileId, r.line ); };
-        const auto [ lo, hi ] = std::ranges::equal_range( refs, std::pair( f, line ), {}, key );
+        const auto [ lo, hi ] = rw::sortutil::equalRange( refs, std::pair( f, line ), {}, key );
         return { std::size_t( lo - refs.begin() ), std::size_t( hi - refs.begin() ) };
     }
     // an import statement's token: its reference (if any) is consumed with it
@@ -1483,7 +1484,7 @@ struct LiteralClosure
     bool provenCall( const Reference& r, std::uint32_t refIndex ) const
     {
         return provenEdgeInto( g, r.fromSymbol, targets )
-            && !std::ranges::binary_search( g.unresolvedSites, std::pair<NodeId, std::uint32_t>( r.fromSymbol, refIndex ) );
+            && !rw::sortutil::binarySearch( g.unresolvedSites, std::pair<NodeId, std::uint32_t>( r.fromSymbol, refIndex ) );
     }
 
     // (iv) the call token at `at` is qualified by an import of a module outside the tree, one no enclosing function rebinds
