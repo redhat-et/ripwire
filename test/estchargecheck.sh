@@ -49,6 +49,16 @@ export RIPWIRE_NO_CORE_LEGEND=1
 export RIPWIRE_NO_ROWLINES=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
+# THE HISTORY WALK'S CLOCK IS OFF HERE (ESTCHARGE-NONDET, 2026-12-02). Every --metrics/--for answer prints churn=/amp= from a
+# `git log` walk with a 20 s wall-clock budget (gitmine.h THE BUDGET). On a loaded machine that clock fires even on this
+# 10 K-commit repo (0.5 s idle): measured, 8 of 8 `taskpolicy -b` copies cut it at 1361-3019 commits on the --no-cache run
+# and 4914-8267 on the warm one. The cut is DISCLOSED in the answer (history_unread=, "the prefix reached moves with machine
+# load, so two runs can differ"), and --no-cache never reads a stored cut, so #7's cold/warm pair compared two different
+# prefixes: the #7 reds on #950 and #956 (macOS Release, gate 868-1003 s). This gate prices answers; it never tests the
+# budget (historywalkcheck (T) and gitreaddeadlinecheck do), so it reads the WHOLE walk, as scripts/ci-xplat-outputs.sh does.
+# Only the walk is unbounded: a git that hangs is still ended by the call harness's per-call budget (CALL_BUDGET below).
+# #7L proves both halves: the pair differs without this line under a slow git, and agrees with it.
+export RIPWIRE_GIT_WALK_SECONDS=0
 export RIPWIRE_TESTLIB="$ROOT/test/lib"   # softbudget.py: the soft-target readers, shared helpers (CHECKLIST 32)
 unset RIPWIRE_NO_HEAD_RR                  # lane hrr: the head reorder is ON here unless an arm's twin sets it (rwm)
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -784,19 +794,89 @@ fi
 est_7(){
 # ── #7: determinism — every shape's reported est_tokens is identical run-to-run (est_tokens now derives
 #    from measured emitted bytes, so this also guards the measurement path against order/alloc noise). ──
+#    A mismatch names its shape, both est_tokens, both exit codes and the first differing bytes on its own FAIL line:
+#    the CI summary keeps only failure-shaped lines, and two CI reds (#950, #956) said only "a shape" (ESTCHARGE-NONDET).
+#    A cut history walk is NOT an acceptable difference here: the walk's clock is off for this gate (the export at the top),
+#    so a history_unread= on either side is a failure in its own right, named as such.
 det=1
 for entry in "${SHAPES[@]}"; do
     label="${entry%%:*}"; rest="${entry#*:}"; args="${rest#*:}"
     # shellcheck disable=SC2086
-    rwcall src $args --no-cache >"$TMP/d1.out" 2>/dev/null
-    # shellcheck disable=SC2086
-    rw src $args >"$TMP/d2.out" 2>/dev/null
-    A="$( est_of "$TMP/d1.out" )"; C="$( est_of "$TMP/d2.out" )"
-    [ -n "$A" ] && [ "$A" = "$C" ] || { echo "    $label: $A vs $C"; det=0; }
-    cmp -s "$TMP/d1.out" "$TMP/d2.out" || { echo "    $label: output not byte-identical run-to-run"; det=0; }
+    pair7 d7 "" $args
+    pair7_same "#7 $label ($args)" d7 || det=0
 done
 [ "$det" = 1 ] && ok "#7 every payload shape is deterministic (est_tokens + full bytes identical run-to-run)" \
     || no "#7 a payload shape is non-deterministic"
+}
+
+# pair7 TAG CACHE ARGS… — #7's pair for one shape: a cold `--no-cache` run, then a warm one (on CACHE when it is set, else on
+# the shared `rw` cache), into $TMP/TAG.cold / TAG.warm, their exit codes into $TMP/TAG.rc.
+pair7(){
+    local tag=$1 cache=$2 rc1 rc2
+    shift 2
+    rwcall src "$@" --no-cache >"$TMP/$tag.cold" 2>/dev/null; rc1=$?
+    if [ -n "$cache" ]; then rwcall src "$@" --cache="$cache" >"$TMP/$tag.warm" 2>/dev/null; else rw src "$@" >"$TMP/$tag.warm" 2>/dev/null; fi
+    rc2=$?
+    echo "$rc1 $rc2" >"$TMP/$tag.rc"
+}
+# pair7_same WHAT TAG — 0 when TAG's pair is the same answer: both est_tokens present and equal, same exit code, the same bytes,
+# and no cut history walk on either side. Otherwise one FAIL line naming WHAT, both est_tokens, both exit codes, both sizes,
+# the cut (if any) and the first differing bytes of each side (the CI summary keeps only failure-shaped lines).
+pair7_same(){
+    local what=$1 c="$TMP/$2.cold" w="$TMP/$2.warm" rcs a e at from cut
+    rcs="$( cat "$TMP/$2.rc" )"; a="$( est_of "$c" )"; e="$( est_of "$w" )"
+    cut="$( grep -aoE 'hit its budget after the newest [0-9]+ commits' "$c" "$w" | sed -E 's/.*newest ([0-9]+).*/\1/' | tr '\n' '/' )"; cut="${cut%/}"
+    if [ -n "$a" ] && [ "$a" = "$e" ] && [ "${rcs% *}" = "${rcs#* }" ] && cmp -s "$c" "$w" && ! grep -q 'history_unread' "$c" "$w"; then
+        return 0
+    fi
+    at="$( cmp "$c" "$w" 2>/dev/null | sed -nE 's/.* (byte|char) ([0-9]+).*/\2/p' )"
+    from=$(( ${at:-1} > 60 ? ${at:-1} - 60 : 1 ))
+    no "$what: cold --no-cache vs warm — est $a/$e rc ${rcs/ //} bytes $( bytes_of "$c" )/$( bytes_of "$w" ) history_cut=${cut:-none} first diff at byte ${at:-none}: cold «$( tail -c +"$from" "$c" | head -c 160 | tr '\n\t' '  ' )» warm «$( tail -c +"$from" "$w" | head -c 160 | tr '\n\t' '  ' )»"
+    return 1
+}
+
+est_7l(){
+# ── #7L: #7 under a slow git (ESTCHARGE-NONDET) — the pair must agree when git is slow, and only the walk's clock is why it did not.
+#    A git shim stands in for a loaded machine: the record walk (`-z --raw`) prints a prefix of git's real answer, goes silent
+#    for SLOWGIT_SLEEP s, then prints the rest; each walk's prefix is a different size (the cut "moves with machine load").
+#    (a) PREMISE: with a 2 s walk budget the clock must fire on both runs of the pair and the pair must differ (#950's red). A shim that never slowed the walk makes (b) vacuous, so (a) counting no cut is a FAIL, not a pass.
+#    (b) the gate's own setting (RIPWIRE_GIT_WALK_SECONDS=0, exported at the top): git silent for longer than the DEFAULT
+#        budget (20 s) and still the pair is the same answer, with no history_unread=. Without the export it is #950's red.
+#    Its own TMPDIR and cache files: the qchurn blob a walk stores must not reach, or come from, any other section.
+local shim="$TMP/slowgit" realgit
+realgit="$( command -v git )"
+mkdir -p "$shim" "$TMP/cache7l"
+cat >"$shim/git" <<SH
+#!/bin/sh
+case " \$* " in
+  *" -z "*" --raw "*|*" -z --raw "*)
+    n=\$( cat "\$SLOWGIT_COUNT" 2>/dev/null || echo 0 ); n=\$(( n + 1 )); echo "\$n" >"\$SLOWGIT_COUNT"
+    "$realgit" "\$@" | perl -e 'my ( \$n, \$s ) = @ARGV; my \$b; while( \$n > 0 ) { my \$r = sysread( STDIN, \$b, \$n < 65536 ? \$n : 65536 ) or last; syswrite( STDOUT, \$b ); \$n -= \$r } sleep \$s; while( sysread( STDIN, \$b, 65536 ) ) { syswrite( STDOUT, \$b ) }' \$(( n % 2 == 1 ? 8000 : 160000 )) "\${SLOWGIT_SLEEP:-4}"
+    exit 0 ;;
+esac
+exec "$realgit" "\$@"
+SH
+chmod +x "$shim/git"
+# (a) the premise: the default arithmetic of a loaded runner, shrunk to a 2 s budget and a 4 s silence
+( export PATH="$shim:$PATH" TMPDIR="$TMP/cache7l" SLOWGIT_COUNT="$TMP/slowgit.a" RIPWIRE_GIT_WALK_SECONDS=2
+  pair7 d7la "$TMP/7la.cache" --top-k=10 --metrics )
+walks_a="$( cat "$TMP/slowgit.a" 2>/dev/null || echo 0 )"
+cut_a="$( grep -aoE 'hit its budget after the newest [0-9]+ commits' "$TMP/d7la.cold" "$TMP/d7la.warm" | sed -E 's/.*newest ([0-9]+).*/\1/' | tr '\n' '/' )"
+if [ "$walks_a" -ge 2 ] && grep -q 'history_unread' "$TMP/d7la.cold" && grep -q 'history_unread' "$TMP/d7la.warm" \
+   && ! cmp -s "$TMP/d7la.cold" "$TMP/d7la.warm"; then
+    ok "#7L (a) premise: under the slow git a 2 s walk budget cut both runs (cold/warm at ${cut_a%/} commits, $walks_a walks) and the pair differs"
+else
+    no "#7L (a) premise: the slow-git shim did not cut both runs apart (walks=$walks_a, cuts=${cut_a:-none}, pair $( cmp -s "$TMP/d7la.cold" "$TMP/d7la.warm" && echo same || echo differs )) — (b) would prove nothing"
+fi
+# (b) the gate's setting against a git silent for longer than the default 20 s budget
+( export PATH="$shim:$PATH" TMPDIR="$TMP/cache7l" SLOWGIT_COUNT="$TMP/slowgit.b" SLOWGIT_SLEEP=21
+  pair7 d7lb "$TMP/7lb.cache" --top-k=10 --metrics )
+walks_b="$( cat "$TMP/slowgit.b" 2>/dev/null || echo 0 )"
+if [ "$walks_b" -ge 1 ] && pair7_same "#7L (b) RIPWIRE_GIT_WALK_SECONDS=${RIPWIRE_GIT_WALK_SECONDS-unset}, git silent 21 s" d7lb; then
+    ok "#7L (b) the gate's walk setting: git silent 21 s mid-walk ($walks_b walk), and the cold/warm pair is the same answer with no cut"
+elif [ "$walks_b" -lt 1 ]; then
+    no "#7L (b) premise: no record walk went through the slow-git shim (walks=$walks_b) — the arm proved nothing"
+fi
 }
 
 est_8(){
@@ -2765,11 +2845,13 @@ fi
 # vanishing, and a section listed in no chain (or two) fails the gate before anything runs.
 # Chain weights (s, warm cache, one local run): #11 ~45 + A7R 9 + A7D 12 (f_for.out, the A7R corpus and a7r_out);
 # #11 sweep ~38; #15 31 + #16 7 + #17 1 (root_attr/root_est/band15); #1..#10 ~38 (SHAPES, $label.out, E_MAP);
-# #5 8 + #5b 11 + #5c + #5d 3 (mapbytes_of; #5d's legend arm reads #5's mt1500.out); #14 19; every other section
+# #5 8 + #5b 11 + #5c + #5d 3 (mapbytes_of; #5d's legend arm reads #5's mt1500.out); #14 19; #7L ~30 (21 s of it a git the
+# arm keeps silent on purpose; its own TMPDIR and cache files); every other section
 # stands alone (<= 8 s). A dependency missed here shows up as a diff between two serial runs in opposite chain orders.
-POOL_ROSTER=( est_1 est_2 est_3 est_4 est_5 est_5b est_5c est_5d est_6 est_7 est_8 est_9 est_10 est_11 est_11_sweep
+POOL_ROSTER=( est_1 est_2 est_3 est_4 est_5 est_5b est_5c est_5d est_6 est_7 est_7l est_8 est_9 est_10 est_11 est_11_sweep
               est_11_a7r est_11_a7d est_11_cdata est_12 est_13 est_14 est_14f est_14g est_c1c2 est_c4 est_15 est_16 est_17 est_18 est_19 )
 POOL_CHAINS=( "est_11 est_11_a7r est_11_a7d" "est_11_sweep" "est_15 est_16 est_17" "est_1 est_2 est_3 est_7 est_8 est_9 est_10"
+              "est_7l"
               "est_5 est_5b est_5c est_5d" "est_14" "est_14f" "est_14g" "est_c1c2" "est_c4" "est_19" "est_18" "est_6"
               "est_4" "est_12" "est_13" "est_11_cdata" )
 for pool_s in "${POOL_ROSTER[@]}"; do
