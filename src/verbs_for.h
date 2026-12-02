@@ -6132,8 +6132,7 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
         forSubjectInto( out, d, 0, budgetLimit );   // QSUBJECT (report-only): a budget the answer fits returns it with its subject while it still fits
     }
     // READ-NARROW-A (forreadnarrow.h): last, within the budget as the fit charges it (est_tokens= plus the held blocks)
-    const rw::PricedRootInputs fitPrice{ .markupBytes = ledger.markupBytes, .bodyTokens = ledger.bodyTokens };   // a whole fit's, kept current above
-    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( budgetLimit, rw::forHeldBlocksPrice( out ) ), wholeFit && ledger.priced ? &fitPrice : nullptr );
+    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( budgetLimit, rw::forHeldBlocksPrice( out ) ) );
     return out;
 }
 
@@ -6590,8 +6589,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
         forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
-        const rw::PricedRootInputs rendered{ .markupBytes = r.ledger.markupBytes, .bodyTokens = r.ledger.bodyTokens };
-        (void)rw::readnarrow::decoratePointers( doc, {}, r.ledger.priced ? &rendered : nullptr );   // READ-NARROW-A (forreadnarrow.h): last; never paged, so no ceiling
+        (void)rw::readnarrow::decoratePointers( doc, {} );   // READ-NARROW-A (forreadnarrow.h): last; this posture is never paged, so no ceiling
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
     return r.rc;
