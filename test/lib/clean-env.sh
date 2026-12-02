@@ -36,8 +36,9 @@ unset RIPWIRE_MAX_MEMORY RIPWIRE_TEST_MEMGUARD RIPWIRE_MEM_BUDGET_MB RIPWIRE_TES
 #     RIPWIRE_GIT_READ_SECONDS changes where every gate's history walk and diff reads get CUT, and `0` removes the
 #     limit altogether. scripts/ci-xplat-outputs.sh exports the walk one deliberately, so a gate suite run from a
 #     shell that sourced a CI environment would be measuring budgets it never chose. An arm that wants a budget
-#     still sets it per command, which is how historywalkcheck, situnamecheck and gitreaddeadlinecheck use them.
-unset RIPWIRE_GIT_WALK_SECONDS RIPWIRE_GIT_WALK_COMMITS RIPWIRE_GIT_READ_SECONDS
+#     still sets it per command, which is how historywalkcheck, situnamecheck and gitreaddeadlinecheck use them. The walk's silence
+#     limit and its slow-walk log threshold (gitmine.h THE BUDGET, WALK-CLOCK-SILENCE) belong to the same family.
+unset RIPWIRE_GIT_WALK_SECONDS RIPWIRE_GIT_WALK_COMMITS RIPWIRE_GIT_READ_SECONDS RIPWIRE_GIT_WALK_SILENCE_SECONDS RIPWIRE_GIT_WALK_LOG_SECONDS
 # (5) THE RUBY BASE-SCOPE SEAM (#325, resolve.h rubyBaseUnscopedTestSeam): forces every Ruby base onto the byName fallback.
 unset RIPWIRE_TEST_RUBY_BASE_UNSCOPED
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX

@@ -4177,7 +4177,7 @@ static std::string_view scipIndexUnreadableReason( const std::string& scipPath )
 //
 // THE WAIT, and why it stays. These two verbs are the walk's only readers, and each prints what it feeds into every row: amp= on
 // both, churn= on --for. (--exemplar used to start it and printed neither; it selects by tested, fan-in and complexity.)
-// Answering without it would lose both, on a timing that varies per run, where the wait is instead bounded: the walk's own budget ends it (gitmine.h THE BUDGET, 20 s from the walk's start, even against a git that went silent),
+// Answering without it would lose both, on a timing that varies per run, where the wait is instead bounded: the walk's own budget ends it (gitmine.h THE BUDGET: 20 s of silence from git, or the 90 s backstop from the walk's start),
 // the budget's clock runs beside the ingest, and a cut is cached, so only the first call after HEAD moves pays it. Every other
 // verb runs no walk here; those that mine history do it themselves, on the same budget.
 static std::vector<std::future<rw::quality::HistoryWalk>> startHistoryWalks( const rw::Config& cfg, bool multiRoot,
@@ -4626,16 +4626,14 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
 // once, after the answer, in the answer's stream when that stream can hold a comment, and always on stderr (gitmine.h THE BUDGET).
 static void discloseGitWalkCuts( const rw::Config& cfg, char** argv )
 {
-    const rw::GitWalkCutReport& cuts = rw::gitWalkCutsToDisclose();
-    const std::uint32_t walks = cuts.walks.load( std::memory_order_relaxed );
-    if( walks == 0 )
+    const rw::GitWalkCutMark cuts = rw::gitWalkCutMark();
+    if( cuts.walks == 0 )
     {
         return;
     }
-    const std::uint64_t commits = cuts.commitsRead.load( std::memory_order_relaxed );
     DISCLOSE( Diagnostics::answerUnchanged, "the walk's numbers are floors and the answer says so",
               "main: a git history walk hit its budget — its counts cover only the newest commits" );
-    const std::string sentence = rw::gitWalkCutSentence( walks, commits );
+    const std::string sentence = rw::gitWalkCutSentence( cuts );
     // The servers' stdout is the protocol, so a comment there is a line no client can parse: they carry the sentence per request in the
     // envelope (`_history_cut`, mcp.h) and here only on stderr.
     if( !cfg.json && !cfg.candidates && !cfg.sarif && !cfg.mcp && !cfg.lsp && cfg.listen.empty() && !certainlyNonXmlAnswer( cfg, argv ) )
@@ -6570,7 +6568,13 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
             const auto         joinWalk      = [ & ]( std::size_t r )
             {
                 quality::HistoryWalk walk = historyWalks[ r ].get();
-                if( walk.raw.cut != GitWalkCut::None )
+                if( walk.raw.cut == GitWalkCut::Silence )
+                {
+                    historyReport.cutCommits += walk.raw.commits.size();
+                    DISCLOSE( historyReport, HistoryReadReport::DisclosureWhy::WalkSilenced,
+                              "main: git went silent during the history walk — churn= and amp= count only the newest commits (floors), and the document says so" );
+                }
+                else if( walk.raw.cut != GitWalkCut::None )
                 {
                     historyReport.cutCommits += walk.raw.commits.size();
                     DISCLOSE( historyReport, HistoryReadReport::DisclosureWhy::WalkCut,
