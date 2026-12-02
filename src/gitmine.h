@@ -1711,7 +1711,7 @@ inline GitLogWalk forEachGitLogRecord( const std::string& root, const std::strin
     // stream whose fields never arrive (the default-format degrade, a test shim's bare lines) stops
     // the read where the old line reader stopped it — at its next unit — instead of blocking to
     // end-of-stream inside one unterminated field.
-    NulFieldStream fields{ .reader = PipeFieldReader( pipe, &gGitWalksAbandoned, gitWalkDeadline(), std::chrono::seconds( gitWalkSilenceSeconds() ) ) };
+    NulFieldStream fields{ .reader = PipeFieldReader( pipe, &gGitWalksAbandoned, { .deadline = gitWalkDeadline(), .silence = std::chrono::seconds( gitWalkSilenceSeconds() ) } ) };
     fields.reader.onPoll = [ & ]() { watch.tick( walk.commitsVisited, fields.reader.longestSilence ); };
     std::string    field;
     std::string    lookahead;

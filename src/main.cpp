@@ -6623,15 +6623,9 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
             const auto         joinWalk      = [ & ]( std::size_t r )
             {
                 quality::HistoryWalk walk = historyWalks[ r ].get();
-                if( walk.raw.cut == GitWalkCut::Silence )
+                if( walk.raw.cut != GitWalkCut::None )
                 {
-                    historyReport.cutCommits += walk.raw.commits.size();
-                    DISCLOSE( historyReport, HistoryReadReport::DisclosureWhy::WalkSilenced,
-                              "main: git went silent during the history walk — churn= and amp= count only the newest commits (floors), and the document says so" );
-                }
-                else if( walk.raw.cut != GitWalkCut::None )
-                {
-                    historyReport.cutCommits += walk.raw.commits.size();
+                    historyReport.noteCut( walk.raw.commits.size(), walk.raw.cut == GitWalkCut::Silence );
                     DISCLOSE( historyReport, HistoryReadReport::DisclosureWhy::WalkCut,
                               "main: the git history walk hit its budget — churn= and amp= count only the newest commits (floors), and the document says so" );
                 }

@@ -33,14 +33,20 @@ class PipeFieldReader
 public:
     using Clock = std::chrono::steady_clock;
 
+    // The two clocks a read keeps: a total `deadline`, and `silence`, the longest the stream may write nothing (zero: no limit).
+    struct Clocks
+    {
+        Clock::time_point deadline = Clock::time_point::max();
+        Clock::duration   silence  = Clock::duration::zero();
+    };
+
     bool            timedOut       = false;   // the total deadline passed
     bool            silenced       = false;   // the stream wrote nothing for `silence`
     Clock::duration longestSilence = Clock::duration::zero();
     std::function<void()> onPoll;
 
-    PipeFieldReader( std::FILE* pipe, const std::atomic<bool>* abandon, Clock::time_point deadline,
-                     Clock::duration silence = Clock::duration::zero() )
-        : pipe_( pipe ), abandon_( abandon ), deadline_( deadline ), silence_( silence ), lastBlockAt_( Clock::now() ), block_( 64u * 1024u ) {}
+    PipeFieldReader( std::FILE* pipe, const std::atomic<bool>* abandon, Clocks clocks )
+        : pipe_( pipe ), abandon_( abandon ), deadline_( clocks.deadline ), silence_( clocks.silence ), lastBlockAt_( Clock::now() ), block_( 64u * 1024u ) {}
 
     bool next( std::string& field )
     {

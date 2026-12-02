@@ -60,20 +60,24 @@ struct HistoryReadReport
     {
         WalkNotRun,    // git did not run (not on PATH, not executable, no popen): the root's stream is empty
         WalkStopped,   // git ran and exited non-zero part-way: the root's stream is a newest-first prefix (possibly empty)
-        WalkCut,       // the backstop or the commit cap ended the walk (gitmine.h THE BUDGET): the root's stream is a newest-first prefix
-        WalkSilenced,  // git wrote nothing for the silence limit (THE BUDGET): a newest-first prefix too, cut where git stalled
+        WalkCut,       // the budget ended the walk (gitmine.h THE BUDGET): the root's stream is a newest-first prefix
     };
     std::uint32_t unreadRoots  = 0;
     std::uint32_t notRunRoots  = 0;
     std::uint32_t stoppedRoots = 0;
     std::uint32_t cutRoots     = 0;
-    std::uint32_t silencedRoots = 0;   // of cutRoots: cut because git went silent
+    std::uint32_t silencedRoots = 0;   // of cutRoots: cut because git went silent (the rest: the backstop or the commit cap)
     std::uint64_t cutCommits   = 0;   // commits the cut roots did read
     void          disclose( DisclosureWhy why ) noexcept
     {
         ++unreadRoots;
-        silencedRoots += why == DisclosureWhy::WalkSilenced ? 1u : 0u;
         ++( why == DisclosureWhy::WalkNotRun ? notRunRoots : why == DisclosureWhy::WalkStopped ? stoppedRoots : cutRoots );
+    }
+    // What one cut root read, and whether its cut was git's silence; its WalkCut disclosure follows.
+    void noteCut( std::uint64_t commitsRead, bool silenced ) noexcept
+    {
+        cutCommits += commitsRead;
+        silencedRoots += silenced ? 1u : 0u;
     }
 };
 
@@ -81,6 +85,25 @@ inline HistoryReadReport& historyRead() noexcept
 {
     static HistoryReadReport report;
     return report;
+}
+
+// The comment form when every unread root was CUT by the budget: it names each limit that fired. A silence cut stops where git stalled;
+// only the backstop (or the commit cap, which shares the sentence) reaches a prefix that moves with machine load.
+inline std::string renderHistoryCutComment( const HistoryReadReport& report )
+{
+    std::string cut = "<!-- history_unread=1: the git history walk behind churn= and amp= hit its budget after the newest "
+                    + std::to_string( report.cutCommits ) + " commits, so churn= and amp= count only those: both are floors, and an absent "
+                      "churn= here is not zero churn.";
+    if( report.silencedRoots != 0 )
+    {
+        cut += " Git wrote nothing for " + std::to_string( gitWalkSilenceSeconds() ) + " s, so the walk stopped where git stalled.";
+    }
+    if( report.silencedRoots != report.cutRoots )
+    {
+        cut += " Where the total time backstop or the commit cap cut it, the prefix reached moves with machine load, so two runs can differ.";
+    }
+    return cut + " RIPWIRE_GIT_WALK_SILENCE_SECONDS, RIPWIRE_GIT_WALK_SECONDS and RIPWIRE_GIT_WALK_COMMITS raise the budget; a stored cut "
+                 "stands until HEAD moves, and a no-cache run walks again. -->";
 }
 
 // "" when every walk was read, so a caller that appends unconditionally keeps its exact bytes on the ordinary path.
@@ -100,21 +123,7 @@ inline std::string renderHistoryUnread( DiscloseAs as )
     }
     if( historyRead().cutRoots == historyRead().unreadRoots )
     {
-        const bool anySilenced = historyRead().silencedRoots != 0;
-        const bool anyBackstop = historyRead().silencedRoots != historyRead().cutRoots;
-        std::string cut = "<!-- history_unread=1: the git history walk behind churn= and amp= hit its budget after the newest "
-                        + std::to_string( historyRead().cutCommits ) + " commits, so churn= and amp= count only those: both are floors, and an absent "
-                          "churn= here is not zero churn.";
-        if( anySilenced )
-        {
-            cut += " Git wrote nothing for " + std::to_string( gitWalkSilenceSeconds() ) + " s, so the walk stopped where git stalled.";
-        }
-        if( anyBackstop )
-        {
-            cut += " Where the total time backstop or the commit cap cut it, the prefix reached moves with machine load, so two runs can differ.";
-        }
-        return cut + " RIPWIRE_GIT_WALK_SILENCE_SECONDS, RIPWIRE_GIT_WALK_SECONDS and RIPWIRE_GIT_WALK_COMMITS raise the budget; a stored cut "
-                     "stands until HEAD moves, and a no-cache run walks again. -->";
+        return renderHistoryCutComment( historyRead() );
     }
     std::string comment = "<!-- history_unread=1: the git history walk behind churn= and amp= could not be read in full in this run (";
     if( historyRead().stoppedRoots + historyRead().cutRoots == 0 )
