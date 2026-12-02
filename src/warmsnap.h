@@ -626,17 +626,24 @@ inline GitInputs collectGitInputs( const std::string& rootReal )
     }
     const std::string cmd = gitCmd( " -C " ) + shSingleQuote( rootReal ) + " rev-parse --absolute-git-dir --git-common-dir 2>/dev/null && "
                           + gitCmd( " -C " ) + shSingleQuote( rootReal ) + " config --list --show-origin -z 2>/dev/null";
-    std::FILE* pipe = os::popen( cmd.c_str(), "r" );
-    std::string bytes;
-    if( pipe != nullptr )
+    // GIT-SPAWN-DIET-2: a cold one-shot --for records this twice (the snapshot's TREE section and the STAMP record); the
+    // second reads the first's child (gitcallmemo.h — the git dir and the config do not move under a one-shot run).
+    const gitcallmemo::Ran inputs = gitcallmemo::remembered( rootReal, cmd, [ &cmd ]
     {
-        char chunk[ 8192 ];
-        for( std::size_t n = std::fread( chunk, 1, sizeof( chunk ), pipe ); n > 0 && bytes.size() < ( 4u << 20 ); n = std::fread( chunk, 1, sizeof( chunk ), pipe ) )
+        std::FILE* pipe = os::popen( cmd.c_str(), "r" );
+        std::string listing;
+        if( pipe != nullptr )
         {
-            bytes.append( chunk, n );
+            char chunk[ 8192 ];
+            for( std::size_t n = std::fread( chunk, 1, sizeof( chunk ), pipe ); n > 0 && listing.size() < ( 4u << 20 ); n = std::fread( chunk, 1, sizeof( chunk ), pipe ) )
+            {
+                listing.append( chunk, n );
+            }
         }
-    }
-    const int rc = pipe != nullptr ? os::pclose( pipe ) : -1;
+        return gitcallmemo::Ran { pipe != nullptr ? os::pclose( pipe ) : -1, std::move( listing ), true };
+    } );
+    const int          rc    = inputs.status;
+    const std::string& bytes = inputs.out;
     if( rc != 0 || bytes.size() >= ( 4u << 20 ) )
     {
         g.usable = false;

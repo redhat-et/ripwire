@@ -19629,3 +19629,63 @@ the verdict.
 - `--quality-delta=e629c8c68..HEAD` gates 0. One one-statement pair is acked as a qd false positive:
   `pathQualifiedKey(relPath, Symbol) | symbolHasStaticLinkage`.
 - The langidentity ceiling falls from 325 to 324.
+
+## Git spawn diet for every one-shot verb (GIT-SPAWN-DIET-2, 2026-12-02)
+
+**Mechanism.** `src/gitcallmemo.h` remembers a git command's whole output for the rest of one process, keyed on the exact
+command line. QD-SPAWN-DIET (#980) armed it for a bare `--quality-delta` only. Now `main.cpp` `dispatchMainBody` arms it for
+every one-shot CLI run over one root, and never for `--mcp`, `--lsp` or a batch. One folded `git rev-parse` answers three
+questions: is the clone shallow, the run's prefix inside the work tree, and HEAD's sha. If its first line is not
+`true`/`false`, each question asks its own command. `status --porcelain` is remembered only when every cache the run writes
+resolves outside the work tree.
+
+**Switches and the count.**
+- `RIPWIRE_NO_GIT_MEMO=1` runs every git question as before. #980's `RIPWIRE_NO_QD_GIT_MEMO=1` does the same.
+- `RIPWIRE_STATS=1` prints `ripwire: stats <verb> git_spawns=N` on stderr: every child the run started, counted at the
+  `os::popen` / `os::system` seam. `<verb>` is the flag without its dashes, `map` for the bare map. The
+  `quality-delta` line is byte-identical to #980's.
+- Gate: `test/gitspawncheck.sh`. It checks per-verb caps on a dirty fixture, the byte-identical memo-off control, a git
+  that refuses the fold, a cache inside the tree, and an MCP server that sees an untracked file appear.
+
+**Git runs per verb** (a PATH shim logs every git argv; cold, then the third warm run). Base is 2552cc65e (#980 rebased on
+main f75c4b4b7); "this" is the commit that adds this section. Stdout and exit code are byte-identical on every row.
+
+| verb | ripwire tree base → this | restic (shallow, one commit) base → this |
+| --- | --- | --- |
+| map, `--callers` | unchanged | unchanged |
+| `--for` | 15/11 → 11/9 | 12/1 → 9/1 |
+| `--situ` | 11/8 → 10/7 | 14/11 → 12/9 |
+| `--test-gate` | 10/7 → 9/6 | 10/7 → 9/6 |
+| `--hotspots` | 12/9 → 10/7 | 10/7 → 8/5 |
+| `--cochange` | 12/9 → 10/7 | 8/5 → 7/4 |
+| `--owners` | 11/8 → 9/6 | 9/6 → 7/4 |
+| `--edit-check` | 14/8 → 11/5 | 3/0 → 3/0 |
+| `--pr-context` | 11/8 → 9/6 | 13/10 → 11/8 |
+| `--merge-scout` | 20/17 → 16/13 | 15/12 → 11/8 |
+| `--handoff` | 16/13 → 14/11 | 15/12 → 13/10 |
+| `--quality-delta` | 18/15 → 18/15 | 15/11 → 15/11 |
+
+What went:
+- The shallow, HEAD and prefix `rev-parse` calls became one folded `rev-parse` (consolidated).
+- Repeat `rev-parse --verify --quiet HEAD` calls, up to 3 per run, are no longer re-run.
+- `--merge-scout` asks `status --porcelain` once instead of twice.
+- A cold `--for` reads the warm snapshot's git inputs once: the snapshot asks under the root's realpath, so the memo
+  arms that spelling too.
+- On the gate's dirty fixture, `--quality-delta`'s HEAD committer epoch is read once instead of three times
+  (19/12 → 16/10 children).
+
+**Wall time** (Release + LTO, base `1d89331563acd790981f611bfeae0c84`, this `f55cf0d7c655af1687b69fd17b27bbe8`, M2,
+base and new interleaved ABAB in a clean `env -i` HOME, load1 11-31 logged per run). The median paired difference is
+new minus base.
+- **Real git, warm, n=5, at load 15-26.** Differences sit inside the run-to-run noise for most verbs. `--for` was
+  -0.31 s on the ripwire tree and -0.15 s on restic. `--merge-scout` was -3.1 s on the ripwire tree (16.4 → 12.8 s).
+  A restic `--quality-delta` re-measure at n=10 read -0.01 s.
+- **Real git, cold, ripwire tree, n=5.** `--for` -2.2 s (8.0 → 6.2 s). `--merge-scout`, `--edit-check` and
+  `--quality-delta` were within noise (+0.2, +1.3, +1.2 s at load 17-31).
+- **Emulated +1 s per git run, restic warm, n=3.** Each removed run is worth about a second:
+  - `--for` -2.4 s, `--situ` -2.7 s, `--hotspots` -2.3 s, `--owners` -2.0 s;
+  - `--pr-context` -2.2 s, `--merge-scout` -4.4 s, `--handoff` -1.6 s, `--test-gate` -1.1 s, `--cochange` -0.9 s;
+  - map, `--callers`, `--edit-check` (0 runs warm) and `--quality-delta` (no change in runs) did not move.
+
+No speed claim is made beyond these rows. The saving scales with the per-spawn cost, which a loaded machine multiplies
+(L4 measured 5-35x).

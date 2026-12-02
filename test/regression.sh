@@ -655,6 +655,7 @@ for _g in \
     gitignorecheck \
     gitquotepathcheck \
     gitreaddeadlinecheck \
+    gitspawncheck \
     gitstampcheck \
     goinstcheck \
     gointerfacecheck \
