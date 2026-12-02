@@ -395,7 +395,7 @@ struct Config
     bool             qualityDelta    = false;              // --quality-delta: report only code-quality regressions vs that baseline (exit 2 if any MAJOR unacked one)
     std::string_view qualityDeltaRange;                    // --quality-delta=REV|A..B (R-I): compare two COMMITTED trees instead of the working
                                                             // tree vs a baseline — the WAVE-level measurement. Same grammar --dmm= takes
-                                                            // (quality::resolveRefSpec owns it), same 13 kinds/gating/ack contract out
+                                                            // (quality::resolveRefSpec owns it), same 14 kinds/gating/ack contract out
     bool             qualityAck      = false;              // --quality-ack[=REASON]: accept the current findings into .ripwire_quality_acks (per-finding ratchet); shares qualityDelta's baseline resolution
     std::string_view qualityAckReason;                     // the reason recorded next to each acked finding
     std::string_view qualityAckOnly;                       // --ack-only=SUBSTR[,SUBSTR]: ack only findings whose kind, canonical id or facet (e.g. format-arity) contains one of these (default: all)
@@ -1951,8 +1951,8 @@ inline constexpr char kHelpHead[] =
         "    --show-stale               (with --quality-delta) print the stale-ack rows and the full header a clean answer collapses\n"
         "                               — a regression-free answer keeps only stale= and stale_by_kind= (its <sa> rows collapsed), and on a tree\n"
         "                               that IS its HEAD only the verdict; either fold only when it saves a quarter of the bytes. Refused alone.\n"
-        "    --quality-delta            before a PR: report ONLY what your change made worse, across 13 kinds\n"
-        "                               — pair with --test-gate. Each kind is measured against the baseline (complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle);\n"
+        "    --quality-delta            before a PR: report ONLY what your change made worse, across 14 kinds\n"
+        "                               — pair with --test-gate. Each kind is measured against the baseline (complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle + coupling);\n"
         "                               every finding is classified by ORIGIN: a symbol that EXISTED at the baseline and got worse (preexisting-worse=\"N\", no attribute on the row) vs one that exists only\n"
         "                               because the code is NEW (new-symbol=\"N\", origin=\"new-symbol\" on the row). A small numeric delta is additionally sev=\"minor\". EXIT 2 ONLY on a major AND unacked row that is\n"
         "                               preexisting-worse, defect-shape format-arity (any origin), a new function at the ceiling or a tangled new one — the gating=\"N\" header count. New-symbol rows are still PRINTED (they are the debt you are adding — read them);\n"
@@ -2011,8 +2011,8 @@ inline constexpr char kHelpHead[] =
         // R-I: the WAVE-level form. Its own row rather than a bracket on the one above, because the floor it
         // compares against is a different KIND of thing (a commit, not a sidecar or the working tree) and the
         // row above spends eight lines on sidecar staleness that this form never touches.
-        "    --quality-delta=REV|A..B   the same 13-kind report between two committed trees — a whole branch at once\n"
-        "                               the same 13-kind report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
+        "    --quality-delta=REV|A..B   the same 14-kind report between two committed trees — a whole branch at once\n"
+        "                               the same 14-kind report between two COMMITTED TREES instead of the working tree vs a baseline — the WAVE-level measurement (=A..B = tree B against tree A;\n"
         "                               =REV = that commit against its FIRST PARENT; an EMPTY side of the range means HEAD). Same grammar --dmm= takes, and A...B is REFUSED rather than read as A..B.\n"
         "                               Use it to measure a whole integration branch at once (--quality-delta=<merge-base>..<head>): per-lane checks each compare against their own baseline and cannot\n"
         "                               see a regression the WAVE introduced. Identical output contract to the bare form — same kinds, gating=\"N\", exit 2, and the same .ripwire_quality_acks ratchet\n"
@@ -2026,11 +2026,11 @@ inline constexpr char kHelpHead[] =
         "                               skipped kinds only add rows), else 6 — partial, never 0; exit 5 only when even the changed files do not fit or cannot stand in for the trees\n"
         "                               (a symlink, an export attribute). --quality-ack (it needs every kind's rows) skips the projection: only a real memory stop refuses it (exit 5, ledger untouched).\n"
         "    --quality-kinds=K[,K...]   (with --quality-delta) run only the named kinds — the replay a partial answer hands back\n"
-        "                               (with --quality-delta or --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the thirteen: api-surface, complexity, dead-code, defect-shape,\n"
+        "                               (with --quality-delta or --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the fourteen: api-surface, complexity, coupling, dead-code, defect-shape,\n"
         "                               duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity. A named kind's rows are\n"
         "                               exactly its rows in a full answer (same code, same bars), except that exact/near clone overlaps merge only when both clone kinds are named; the\n"
         "                               header names the others (kinds_skipped=, skipped_why=\"selector\"), stale acks are judged for the named kinds only, and a pass no named kind needs\n"
-        "                               does not run. An unknown name is refused (exit 1) naming the thirteen; refused beside --quality-ack or --quality-baseline (the MCP quality_delta\n"
+        "                               does not run. An unknown name is refused (exit 1) naming the fourteen; refused beside --quality-ack or --quality-baseline (the MCP quality_delta\n"
         "                               tool has no selector yet).\n"
         "                               A selection the changed files cannot answer (whole-tree kinds, with or without defect-shape) is never pre-empted by the memory\n"
         "                               projection: it runs in full, and only a real memory stop refuses it (exit 5) — so the kinds_next= replay is not degraded again.\n"

@@ -32,6 +32,7 @@
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "countdrift.h"         // the defect-shape kind's nine scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
 #include "arch.h"               // fnv1a64
+#include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
 #include "diffhunks.h"          // DiffHunk + gitDiffHunksVsHead + diffHunksMemoized — THE zero-context hunk primitive (extracted from this header 2026-09-27; situ.h's change-set narrowing is its second consumer)
@@ -422,6 +423,7 @@ struct Snapshot
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
     std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see publicapi::apiByNode)
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
+    CouplingSnap                           coupling;    // v46: the coupling kind's file graph and directory rollup (qcoupling.h); known=false = not recorded
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
     // re-filed this baseline across (healIdentity). Read only by the clone-group hold, which re-spells a moved member at its old path.
     gtl::btree_map<std::string, std::vector<std::string>> renamedFrom;
@@ -518,28 +520,28 @@ inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResul
     }
 }
 
-// ─── THE THIRTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
+// ─── THE FOURTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
 // --quality-kinds=K[,K] runs a subset of the kinds (the replay a degraded --quality-delta=A..B hands back), and the
 // degraded range form runs the subset its changed files can decide. Each kind stays a separately reported, separately
 // skippable unit: the mask decides which passes run and which rows are kept, never how a row is computed — a kind that
 // runs computes its rows with the same code and the same bars as in a full answer. Alphabetical, the order every list
 // of them (kinds_skipped=, the refusal, the help) is spelled in.
 inline constexpr std::string_view kQualityKindNames[] = {
-    "api-surface", "complexity", "dead-code", "defect-shape", "duplication", "error-masking", "nesting",
+    "api-surface", "complexity", "coupling", "dead-code", "defect-shape", "duplication", "error-masking", "nesting",
     "new-clone-of-reused-helper", "params", "placeholder", "short-horizon-churn", "tangle", "verbosity",
 };
 using KindMask = std::uint16_t;
 inline constexpr KindMask kAllKinds = KindMask( ( 1u << std::size( kQualityKindNames ) ) - 1u );
-static_assert( std::size( kQualityKindNames ) == 13 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
-// the kind's bit, or 0 for a name that is not one of the thirteen
+static_assert( std::size( kQualityKindNames ) == 14 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
+// the kind's bit, or 0 for a name that is not one of the fourteen
 inline constexpr KindMask kindBit( std::string_view kind ) noexcept
 {
     const auto* const at = std::find( std::begin( kQualityKindNames ), std::end( kQualityKindNames ), kind );
     return at == std::end( kQualityKindNames ) ? KindMask( 0 ) : KindMask( 1u << ( at - std::begin( kQualityKindNames ) ) );
 }
-// the kinds that need EVERY file of the target tree (dead-code: the whole graph's evidence; the two clone kinds: every
-// body) — what a changed-files answer cannot run
-inline constexpr KindMask kWholeTreeKinds = KindMask( kindBit( "dead-code" ) | kindBit( "duplication" ) | kindBit( "new-clone-of-reused-helper" ) );
+// the kinds that need EVERY file of the target tree (coupling: the whole file graph; dead-code: the whole graph's evidence;
+// the two clone kinds: every body) — what a changed-files answer cannot run
+inline constexpr KindMask kWholeTreeKinds = KindMask( kindBit( "coupling" ) | kindBit( "dead-code" ) | kindBit( "duplication" ) | kindBit( "new-clone-of-reused-helper" ) );
 inline constexpr bool kindSelected( KindMask mask, std::string_view kind ) noexcept { return ( mask & kindBit( kind ) ) != 0; }
 // the kinds of `mask`, alphabetical, joined by `sep`
 inline std::string kindList( KindMask mask, std::string_view sep )
@@ -5007,7 +5009,9 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // entry points), so a v43 blob's public set lacks every such definition and, served here, would read each one as a visibility flip.
 // v45 (2026-12-02, lane api-surface-more, stacked on v44) — no blob shape change; the publicApi SET moved again: Ruby, PHP, Lua,
 // Elixir, Dart, GDScript and Clojure rows now read a surface, so a v44 blob's public set lacks their definitions. Bumped 44 -> 45.
-constexpr std::uint32_t kQSnapCacheScheme = 45;
+// v46 (2026-12-02, lane QD-COUPLING, #845; 44/45 are API-SURFACE-LANGS/-MORE's, train-072 renumbered #990's 45) — a BLOB SHAPE change: the
+// Snapshot gained the coupling record (CouplingSnap, qcoupling.h) after the defect-shape records. A v45 blob is short by it. Bumped 45 -> 46.
+constexpr std::uint32_t kQSnapCacheScheme = 46;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -5157,6 +5161,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
         qsnapPut( buf, d.anchor );
         qsnapPut( buf, d.site );
     }
+    appendCouplingBlob( buf, s.coupling );   // v45 (QD-COUPLING)
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
     qsnapPut( buf, sum );
@@ -5340,7 +5345,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
     };
 
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getTangleKnown() || !getHashMap( s.tangleCapBySym ) || !getTangleCapKnown() || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
-        || !getDefectSites( s.defectSites ) )
+        || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling ) )
     {
         return false;
     }
@@ -7531,6 +7536,10 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     {
         snap.bodyHashBySym = bodyHashesBySym( ing, root );
     }
+    if( kindSelected( scope.kinds, "coupling" ) )
+    {
+        snap.coupling = couplingSnapOf( ing, root );   // QD-COUPLING: the file graph and the directory rollup (qcoupling.h)
+    }
 }
 
 // `scope` (qd-memory-degrade): the kinds this snapshot will be compared for. A pass that feeds only unselected kinds is
@@ -8942,6 +8951,9 @@ struct DeltaExtras
     std::uint32_t            shellCut = 0;        // shell files whose defect-shape scan the nesting budget cut (shell_cut=)
     std::uint32_t            apiUnread = 0;       // api-unread=: one bit per Lang a changed definition is in whose public surface no row reads
     bool                     apiReportOnly = false;   // an api-surface row is sev="minor" only because its language does not gate (ApiSurface::rowsGate)
+    std::uint32_t            couplingUnreadLangs = 0;   // QD-COUPLING: languages whose file edges are not read (coupling_unread_for_lang=)
+    std::string              couplingModules;           // QD-COUPLING: "" | "read" | "unread" — the repo's .ripwire_arch_rules (coupling_modules=)
+    bool                     couplingBaseUnread = false;// QD-COUPLING: the baseline carries no coupling record (a sidecar): coupling_base="unread"
     std::string              ratchetRef;          // the reference point the ratchet read ("" = not consulted: no candidate, or no source)
     std::uint32_t            ratchetJudged = 0;   // symbols judged against their best
     std::uint32_t            ratchetUnread = 0;   // history blobs that could not be measured
@@ -9015,6 +9027,9 @@ struct Regression
     // on every other kind and on a group whose bodies could not be read (neither number is printed then).
     CloneMeasure  cloneMeasure{};
     bool          cloneMerged = false;   // #809: this row is mergeOverlappingCloneRows' union of overlapping exact and near groups
+    // QD-COUPLING — a coupling row's tail (at= ca= ce= i= a= d= cand= cycle= joined= merged= scope=), in emit order; empty on every
+    // other kind (CouplingFinding::attrs, qcoupling.h).
+    std::vector<std::pair<std::string_view, std::string>> attrs;
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -9074,6 +9089,10 @@ inline std::string rowValueText( const Regression& r, std::uint32_t v )
 // test code), so a major one gates like a ceiling row (QD-LESSONS-2, owner 11-21).
 inline bool rowGates( const Regression& r ) noexcept
 {
+    if( r.kind == "coupling" )
+    {
+        return !r.isMinor && r.facet == kCouplingNewCycle;   // QD-COUPLING (#845 ruling): a new cycle gates outside test scope; coupling-change never
+    }
     return !r.isMinor
         && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && r.facet == defectshape::facetName( defectshape::Facet::FormatArity ) ) );
 }
@@ -9097,6 +9116,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "api-surface",                "surface" },   // new-symbol / contract-change
     { "duplication",                "idiom"   },   // the recognized clone-body shape (cloneidiom.h)
     { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict
+    { "coupling",                   "facet"   },   // QD-COUPLING: new-cycle / coupling-change
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
     { "params",                     "similar" },   // QD-SWAP-1117: the longest run of adjacent same-typed parameters (similarargs.h)
     { "complexity",                 "monster" },   // QD-MONSTER-GROWTH: "1" when isMonsterGrowth made (or would make) the row major
@@ -11768,6 +11788,14 @@ inline std::string tangleRowAttrs( const Regression& r, bool json, Escape&& esc 
             out += "\"";
         }
     }
+    for( const auto& [ name, text ] : r.attrs )   // QD-COUPLING: the coupling row's tail
+    {
+        out += json ? ",\"" : " ";
+        out += name;
+        out += json ? "\":\"" : "=\"";
+        out += esc( text );
+        out += "\"";
+    }
     return out;
 }
 
@@ -11793,6 +11821,32 @@ inline std::string ratchetAttrsJson( const DeltaExtras& x )
     std::string out = ",\"ratchet_ref\":\"" + rw::jsonesc::escapeMcp( x.ratchetRef ) + "\",\"ratchet_judged\":" + std::to_string( x.ratchetJudged );
     out += x.ratchetUnread > 0 ? ",\"ratchet_unread\":" + std::to_string( x.ratchetUnread ) : std::string();
     out += x.ratchetCut ? ",\"ratchet_cut\":1" : "";
+    return out;
+}
+
+// QD-COUPLING — the coupling kind's root disclosures, present-only, as { XML, JSON }: the languages whose file edges this build
+// does not read (coupling_unread_for_lang=, never zero rows), whether the repo's .ripwire_arch_rules declared the modules
+// (coupling_modules=), and a baseline with no coupling record (coupling_base="unread": a sidecar, so no coupling row was judged).
+inline std::pair<std::string, std::string> couplingRootAttrs( const DeltaExtras& x )
+{
+    std::pair<std::string, std::string> out;
+    const auto add = [ & ]( std::string_view name, const std::string& value )
+    {
+        out.first += " " + std::string( name ) + "=\"" + value + "\"";
+        out.second += ",\"" + std::string( name ) + "\":\"" + value + "\"";
+    };
+    if( x.couplingUnreadLangs != 0 )
+    {
+        add( "coupling_unread_for_lang", noFileEdgeLangTags( x.couplingUnreadLangs ) );
+    }
+    if( !x.couplingModules.empty() )
+    {
+        add( "coupling_modules", x.couplingModules );
+    }
+    if( x.couplingBaseUnread )
+    {
+        add( "coupling_base", "unread" );
+    }
     return out;
 }
 
@@ -12043,6 +12097,36 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
         paramsRowAt.emplace( r.key, static_cast<std::uint32_t>( regs.size() ) );
         regs.push_back( { "params", cx.g.canonId[ r.at ], was, r.maxParams, r.key, /*isMinor=*/true, similar, isNew, isNew && cx.moved.isMoved( r.at ) } );
         stampLoc( r.at );
+    }
+}
+
+// ── coupling (the fourteenth kind, #845; the facts and the rules are qcoupling.h's) ───────────────────────────────────
+// The target's coupling facts against the baseline's, as rows: sym= is the unit (file, directory, module, or for new-cycle the
+// first file the change put in the cycle), was=/now= are Ca+Ce (new-cycle: the cycle's size), the tail is the finding's attrs.
+// A test-scope new cycle is sev="minor"; rowGates says the rest. The disclosures land in `extras` (the verb's root attributes).
+inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResult& ing, const Snapshot& base, std::string_view root, DeltaExtras* extras )
+{
+    const CouplingSnap    now     = couplingSnapOf( ing, root );
+    const CouplingModules modules = couplingModulesAt( root );
+    if( extras != nullptr )
+    {
+        extras->couplingUnreadLangs = now.unreadLangs;
+        extras->couplingModules     = modules.state;
+        extras->couplingBaseUnread  = !base.coupling.known;
+    }
+    for( CouplingFinding& f : couplingFindings( base.coupling, now, modules, base.renamedFrom ) )
+    {
+        Regression r;
+        r.kind        = "coupling";
+        r.sym         = std::move( f.unit );
+        r.was         = f.was;
+        r.now         = f.now;
+        r.key         = f.key;
+        r.isMinor     = f.reportOnly;
+        r.facet       = std::string( f.facet );
+        r.isNewSymbol = f.isNew;
+        r.attrs       = std::move( f.attrs );
+        regs.push_back( std::move( r ) );
     }
 }
 
@@ -13816,6 +13900,10 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     if( kindSelected( scope.kinds, "defect-shape" ) )
     {
         appendDefectShapeRows( regs, ing, g, base, root, existedAtBaseline, stampLoc, scope.macroOverride, extras != nullptr ? &extras->shellCut : nullptr );   // the twelfth kind (see its doc)
+    }
+    if( kindSelected( scope.kinds, "coupling" ) )
+    {
+        appendCouplingRows( regs, ing, base, root, extras );   // the fourteenth kind (qcoupling.h)
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {

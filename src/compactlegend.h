@@ -1138,6 +1138,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "unscanned_langs", "unscanned_langs=: languages of changed code files defect-shape has no scanner for (it scans C, C++, Python, Bash, Markdown); unknown: git could not list them", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // API-SURFACE-LANGS (src/verbs_quality.h QdRootFields::apiUnread): present when a changed definition is in such a language
     { "api-unread", "api-unread=: languages of changed definitions whose public surface api-surface does not read (no row either way)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_unread_for_lang", "coupling_unread_for_lang=: languages of non-test files whose imports are not read; no coupling row for them (unknown, not unchanged)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_modules", "coupling_modules=read|unread: the repo's .ripwire_arch_rules declared the at=module units, or is present and unusable", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_base", "coupling_base=unread: the baseline has no coupling record (a sidecar); no coupling row was judged", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
@@ -1723,7 +1726,14 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "origin", "r origin=new-symbol: a finding on NEW code; moved: its body left another name or file, never gating (absent: preexisting-worse)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "churn", "r churn=self|ambient|unknown: the edit modifies lines committed inside the churn window (self) or only adds/touches older ones (ambient); unknown: the blame failed (unread_history=); informational", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "idiom", "r idiom=: the recognized clone-body shape of a duplication row", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    // QD-COUPLING (#845): the coupling row's tail (quality.h Regression::attrs, qcoupling.h CouplingFinding::attrs)
+    { "at", "r at=file|dir|module: what a coupling-change row counts over: distinct files, directories (--arch), or .ripwire_arch_rules layers", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "ca", "r ca=/ce=: a coupling row's afferent (what depends on it) / efferent (what it depends on) count, baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines ce=
+    { "i", "r i=/a=/d=: instability Ce/(Ca+Ce), abstractness, distance |A+I-1|, baseline..now (a= d= at=dir only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines a= d=
+    { "cand", "r cand=1: Ca or Ce moved by 3 or more, the first gating candidate; report-only today", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "cycle", "r cycle=: a new-cycle row's files (8, then +N); joined= the files the change put in an existing cycle; merged=N cycles it joined into one", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines joined= merged=
+    { "scope", "r scope=test: a new cycle whose new files are all test code: sev=minor, never gating", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "monster", "r monster=1: over 5x the ccx bar and grew by now-was (10+): major at any %; put the new branch in a helper", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "similar", "r similar=N: the params list is new or grew and holds N>=3 adjacent same-typed params (C/C++); a swapped call compiles; pass a named struct; never gates", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "why", "r why=: a tangle row's risen inputs, a minor clone row's differing operands or shrunk member, an unhandled-arm row's values with no outcome (add the arm or a default), a count-drift row's count against what its list or the tree's name array holds", true, "r", MapHeaderRead::No, {}, "quality-delta" },

@@ -1653,7 +1653,7 @@ function storyCards(s, { kick, head, stories, footText }){
   kicker(s, "// standing on giants", AMBER);
   title(s, "The research inside — classic and current");
   s.addText([
-    { text: "50 repositories + 85 papers folded", options: { color: TEXT, bold: true } },
+    { text: "50 repositories + 92 papers folded", options: { color: TEXT, bold: true } },
     { text: "  ·  and a labelled survey of 240 tools that contributed nothing, which says so — every row with the lesson taken and where it lives: docs/LINEAGE.md", options: { color: MUTED } },
   ], { x: MX, y: 1.58, w: 12.0, h: 0.34, fontFace: SANS, fontSize: 13, margin: 0 });
   const classics = [

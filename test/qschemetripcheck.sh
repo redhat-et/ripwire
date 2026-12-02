@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-02, lane qd-coupling (#845 PR1, on main f75c4b4b7): RE-PINNED with UPDATE_GOLDEN=1. Watched text: serializeSnapshot /
+#   deserializeSnapshot gain the coupling blob (Snapshot::coupling, src/qcoupling.h) and computeSnapshot's kind passes compute it;
+#   the blob shape changed, so kQSnapCacheScheme 43 -> 45 (44 is api-surface-langs's);
+#   train-072 renumbers it 45 -> 46 (45 is api-surface-more's, which lands first).
 # 2026-11-30, lane quad-quality-rescans merged with origin/main 6cbc5cec5: RE-PINNED with UPDATE_GOLDEN=1. Only ONE
 #   side had moved the pin since the merge base 40425ccea — main, 65f64fca68 -> 91316a50c4 — and this lane still carried the
 #   base value while having already moved watched text, which is why qschemetripcheck was red on #868 before this merge. The
