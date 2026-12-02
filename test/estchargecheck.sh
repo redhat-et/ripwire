@@ -1547,6 +1547,36 @@ if [ -n "$mcp_s" ] && [ -z "$mcp_more" ] && [ "$mcp_e" = "$mcp_x" ] && [ "$mcp_s
 else
     no "#11 A9/A10 MCP for twin (R-DEDUP <syms> cut): bytes/est/expected = ${mcp_out:-unreadable} (the cut tail rows are priced, or no <syms> rode)"
 fi
+# ... and not by luck of the checkout path: the root= attribute echoes the path, and at 2.50 B/token the rounding repeats every 5 bytes,
+# so the same call through symlinked roots 1-5 bytes longer meets every residue. A post-fit pass that adds its bytes' own rounded price to
+# the stated number (two roundings) reads one token high on some of them (#922 READ-NARROW-A: 8189 vs 8188 on CI's path only).
+mcp_res=""; mcp_bad=0
+for pad in a ab abc abcd abcde; do
+    ln -sfn "$ROOT" "$TMP/r$pad"
+    python3 - "$FOR_TASK" "$TMP/r$pad/src" >"$TMP/f_mcp_r.in" <<'PYM'
+import json, sys
+print( json.dumps( { "jsonrpc": "2.0", "id": 1, "method": "initialize" } ) )
+print( json.dumps( { "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                     "params": { "name": "for", "arguments": { "path": sys.argv[2], "task": sys.argv[1] } } } ) )
+PYM
+    rwcall --mcp <"$TMP/f_mcp_r.in" >"$TMP/f_mcp_r.json" 2>/dev/null
+    r="$( python3 - "$TMP/f_mcp_r.json" <<'PYR'
+import json, re, sys, os; sys.path.insert( 0, os.environ[ "RIPWIRE_TESTLIB" ] ); from softbudget import strip_appended_bytes
+try:
+    t = json.loads( [ l for l in open( sys.argv[1] ) if l.strip() ][-1] )["result"]["content"][0]["text"].encode()
+    e = int( re.search( rb'est_tokens="(\d+)"', t ).group( 1 ) )
+except Exception:
+    print( "unreadable" ); sys.exit( 0 )
+d = strip_appended_bytes( t ); x = int( len( d ) / 2.50 + 0.5 )
+print( f"{len(d)}:{e}{'=' if e == x else '!='}{x}" )
+PYR
+)"
+    case "$r" in *[0-9]=[0-9]*) ;; *) mcp_bad=$(( mcp_bad + 1 )) ;; esac
+    mcp_res="$mcp_res $r"
+done
+[ "$mcp_bad" -eq 0 ] \
+    && ok "#11 A9/A10 MCP for twin, roots 1-5 bytes longer (every rounding residue): est_tokens = round(bytes/2.50) on all 5 —$mcp_res" \
+    || no "#11 A9/A10 MCP for twin, roots 1-5 bytes longer: $mcp_bad of 5 mispriced (bytes:est vs expected) —$mcp_res"
 # the weak="1" path: a nonsense query trips the weak-score threshold, so the 9-byte attribute is present and
 # the same identity must still hold with it in the document. R9 fix (W3-S, 2026-08-19): a query this weak
 # also has no positive-score body candidates, so buildForAutoBodies now ALWAYS emits the honest
