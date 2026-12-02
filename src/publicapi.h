@@ -103,7 +103,8 @@ inline std::string_view headBeforeName( const Symbol& s, std::string_view src ) 
     return src.substr( from, stop - from );
 }
 
-// Does `head` hold one of `words` as a whole word? A word ending in '(' or '.' matches every word it starts (`pub(crate)`, `exports.f`).
+// Does `head` hold one of `words` as a whole word? A word ending in '(' matches every word it starts (`pub(crate)`); `exports.` needs
+// no prefix rule, since the head stops at the name, so `exports.f`'s head word is `exports.` itself.
 inline bool headHolds( std::string_view head, std::span<const std::string_view> words ) noexcept
 {
     std::size_t at = 0;
@@ -122,7 +123,7 @@ inline bool headHolds( std::string_view head, std::span<const std::string_view> 
         }
         const std::string_view word = head.substr( at, end - at );
         const bool             hit  = std::ranges::any_of( words, [&]( std::string_view w )
-                                                           { return w.ends_with( '(' ) || w.ends_with( '.' ) ? word.starts_with( w ) : word == w; } );
+                                                           { return w.ends_with( '(' ) ? word.starts_with( w ) : word == w; } );
         if( !word.empty() && hit )
         {
             return true;
@@ -546,7 +547,8 @@ inline std::vector<std::uint8_t> apiByNode( const IngestResult& ing, std::string
         }
         const std::string src = docparse::detail::readWholeFile( ing.files[f] ).value_or( std::string() );
         std::vector<std::string_view> names;
-        for( auto it = std::ranges::lower_bound( exports, f, {}, &std::pair<std::uint32_t, std::string_view>::first ); it != exports.end() && it->first == f; ++it )
+        const auto fileIdOf = &std::pair<std::uint32_t, std::string_view>::first;   // the file id, never the name, is the key here
+        for( auto it = std::ranges::lower_bound( exports, f, std::ranges::less{}, fileIdOf ); it != exports.end() && it->first == f; ++it )
         {
             names.push_back( it->second );
         }

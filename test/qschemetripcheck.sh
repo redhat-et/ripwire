@@ -37,7 +37,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-02, lane api-surface-langs (on main 44a174986): RE-PINNED with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
 #   publicApi set reads publicapi::apiByNode (one public-API decision for every language) instead of the C/C++-header-only
 #   isPublicApi, so a cached Snapshot's publicApi set means something new: kQSnapCacheScheme 43 -> 44. Blob shape unchanged.
-#   Hash 833624d205…b15c6755.
+#   Hash 833624d205…b15c6755. Rebased onto main f75c4b4b7 (main still at 43, so 44 is free): the watched text did not move, same hash.
 # 2026-12-02, lane/qd-metric-fixes (QD-METRIC-FIXES): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 362 -> 364 (rich file tag 365): a braceless nested if nests (cc_isElseIfLink) and a C-family /
 #   C# default: arm is no cyclomatic decision (cc_isDefaultArm), so cached ccx/nest/cx/ev values are stale.

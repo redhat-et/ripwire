@@ -696,7 +696,7 @@ inline constexpr std::array<std::string_view, 5> kApiHeaderExts = { ".h", ".hpp"
 inline constexpr std::array<std::string_view, 3> kApiMetalEntryWords = { "kernel", "vertex", "fragment" };
 inline constexpr std::array<std::string_view, 1> kApiMetalFiles      = { ".metal" };
 inline constexpr std::array<std::string_view, 1> kApiExportWords     = { "export" };      // TypeScript
-/// JavaScript: an ES export, or a CommonJS `exports.NAME =` / `module.exports.NAME =` (a word ending '.' matches every word it starts).
+/// JavaScript: an ES export, or a CommonJS `exports.NAME =` / `module.exports.NAME =` (the head before NAME is the word itself).
 inline constexpr std::array<std::string_view, 3> kApiJsExportWords   = { "export", "exports.", "module.exports." };
 inline constexpr std::array<std::string_view, 1> kApiPrivateWords    = { "private" };     // TS, JS, Java, C#, Kotlin
 inline constexpr std::array<std::string_view, 1> kApiRustWords       = { "pub" };
