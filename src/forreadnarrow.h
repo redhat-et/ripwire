@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "forreadnarrowswitch.h"   // rangeLog — the ranges tailPointerText logged
+#include "forpages.h"              // detail::rootPriceSpan — the page's as-delivered price split (pricePage's reader)
 #include "forrowlines.h"           // kRowLinesClause / unescaped — the line form the clause follows, and its value spelling
 #include "serialize.h"             // tokensForEmittedBytes / kBytesPerTokenDefault — est_tokens='s markup rate
 
@@ -179,27 +180,38 @@ struct Fit
     std::size_t taken = 0, est = std::string_view::npos;
     bool        anyLine = false;   // a line-form site is taken: the page needs kRangedPointerClause
 };
-// The root's est_tokens= and, when the caller passed it, what that number was converged from (the element form's priced markup and
-// body tokens, kept only when it reproduces the number). With it a price with ranges is the root's own fixpoint over the added
-// element bytes, ONE rounding as the switched-off root's; without it, the number plus the added bytes' own rounded price, which can
-// read one token over that. Only MCP `for` passes them (a <syms> block rides unpriced there, so the page alone cannot say what was
-// priced). The CLI keeps the sum on EVERY path: its orders and budgets must state one number (--legend=first is a byte permutation of
-// the answer-first answer, a fitting --token-budget is the unbudgeted answer byte for byte: actlinecheck (G)), and its paged pages,
-// priced afresh by pricePage, have no ledger to pass.
+// The root's est_tokens= and what that number was converged from (priced markup bytes and body tokens), kept only when they reproduce
+// the number. With them a price with ranges is the root's own fixpoint over the added element bytes, ONE rounding as the switched-off
+// root's; without them, the number plus the added bytes' own rounded price, which reads one token over that on some byte residues
+// (estchargecheck #11 A9/A10, actlinecheck (G): every root-path residue). The caller's ledger is tried first: the render's (CLI, every
+// unpaged path and both orders, so --legend=first stays a byte permutation of the answer-first answer), MCP `for`'s answerPrice (a
+// <syms> block rides unpriced there, so the page alone cannot say what was priced). Then the page's own as-delivered split: a page
+// re-priced afresh by pricePage reproduces it.
 struct StatedPrice
 {
     RootNumber                      est;
     std::optional<PricedRootInputs> from;
 };
+// The page's own as-delivered split, pricePage's rule (forpages.h): every markup byte at the markup rate, its <bodies> at the body rate.
+[[nodiscard]] inline std::optional<PricedRootInputs> asDeliveredInputs( std::string_view doc )
+{
+    const std::optional<forpages::detail::RootPriceSpan> span = forpages::detail::rootPriceSpan( doc );
+    if( !span ) { return std::nullopt; }
+    return PricedRootInputs{ .markupBytes = doc.size() - span->attrLen - span->bodyBytes,
+                             .bodyTokens  = span->bodyBytes > 0 ? tokensForEmittedBytes( span->bodyBytes, kBytesPerTokenBody ) : 0 };
+}
 [[nodiscard]] inline StatedPrice statedPrice( std::string_view doc, const PricedRootInputs* from )
 {
     StatedPrice p{ .est = rootNumber( doc, "est_tokens" ), .from = std::nullopt };
-    std::size_t n = 0;
-    if( from != nullptr && p.est.value != std::string_view::npos )
+    const auto  reproduces = [ & ]( const PricedRootInputs& in )
     {
-        (void)pricedRootAttrTokens( from->markupBytes, kBytesPerTokenDefault, from->bodyTokens, &n );
-        if( n == p.est.value ) { p.from = *from; }
-    }
+        std::size_t n = 0;
+        (void)pricedRootAttrTokens( in.markupBytes, kBytesPerTokenDefault, in.bodyTokens, &n );
+        return n == p.est.value;
+    };
+    if( p.est.value == std::string_view::npos ) { return p; }
+    if( from != nullptr && reproduces( *from ) ) { p.from = *from; return p; }
+    if( const std::optional<PricedRootInputs> page = asDeliveredInputs( doc ); page && reproduces( *page ) ) { p.from = page; }
     return p;
 }
 [[nodiscard]] inline std::size_t pricedEst( const StatedPrice& price, std::size_t elementBytes )
