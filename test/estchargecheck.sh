@@ -1577,6 +1577,24 @@ done
 [ "$mcp_bad" -eq 0 ] \
     && ok "#11 A9/A10 MCP for twin, roots 1-5 bytes longer (every rounding residue): est_tokens = round(bytes/2.50) on all 5 —$mcp_res" \
     || no "#11 A9/A10 MCP for twin, roots 1-5 bytes longer: $mcp_bad of 5 mispriced (bytes:est vs expected) —$mcp_res"
+# The CLI's own two identities through the same roots, in both orders: --signatures-only at 2.50 and --auto-bodies at the mixed rate.
+# READ-NARROW-A decorates after the render, so its ranges must be priced through the render's ledger on every path (#922: the answer-first
+# page priced them as est + round(added) and read 7689 for 7688 on one residue; the legend-first order is the same bytes permuted).
+cli_res=""; cli_bad=0
+for pad in a ab abc abcd abcde; do
+    for shape in --signatures-only --auto-bodies; do
+        for order in af --legend=first; do
+            if [ "$order" = af ]; then ord=( --page-bytes=0 ); else ord=( --legend=first ); fi   # paging is the answer-first order's only
+            rwcall "$TMP/r$pad/src" --for="$FOR_TASK" "$shape" "${ord[@]}" --cache="$TMP/r$pad.cli.cache" >"$TMP/f_cli_r.out" 2>/dev/null
+            if [ "$shape" = --signatures-only ]; then r="$( selfconsistent "$TMP/f_cli_r.out" )"; else r="$( mixedconsistent "$TMP/f_cli_r.out" )"; fi \
+                || { cli_bad=$(( cli_bad + 1 )); r="MISPRICED:${r:-unreadable}"; }
+            cli_res="$cli_res ${shape#--}/${order#--}:${r// /,}"
+        done
+    done
+done
+[ "$cli_bad" -eq 0 ] \
+    && ok "#11 A9/A10 CLI --for, roots 1-5 bytes longer, both orders: --signatures-only and --auto-bodies identities hold on all 20" \
+    || no "#11 A9/A10 CLI --for, roots 1-5 bytes longer: $cli_bad of 20 mispriced —$cli_res"
 # the weak="1" path: a nonsense query trips the weak-score threshold, so the 9-byte attribute is present and
 # the same identity must still hold with it in the document. R9 fix (W3-S, 2026-08-19): a query this weak
 # also has no positive-score body candidates, so buildForAutoBodies now ALWAYS emits the honest

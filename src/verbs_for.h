@@ -5765,6 +5765,14 @@ inline std::string forUnbudgetedCall( const rw::Config& cfg )
 
 // One render of the posture into buffers: its stdout (the answer), its stderr (the notices: a render the budget re-runs says
 // them once), its ledger and its exit code. `stdoutCaptured` false: no buffer to render into (nothing was rendered).
+// READ-NARROW-A (forreadnarrow.h): decorate a finished --for page, its ranges priced through the render's ledger when it is priced (the
+// root's own fixpoint, one rounding; statedPrice falls to the page's own split, then to the sum, when the ledger no longer reproduces it).
+inline std::size_t decorateRendered( std::string& doc, rw::readnarrow::PageCeiling ceiling, const rw::ForAnswerLedger& ledger )
+{
+    const rw::PricedRootInputs rendered{ .markupBytes = ledger.markupBytes, .bodyTokens = ledger.bodyTokens };
+    return rw::readnarrow::decoratePointers( doc, ceiling, ledger.priced ? &rendered : nullptr );
+}
+
 struct ForPostureRender
 {
     bool                          stdoutCaptured = false;
@@ -5853,7 +5861,8 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
         (void)rw::rowlines::encodeRows( out, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): last, on the bytes written; est_tokens= stays the fitted element form's
     }
     // READ-NARROW-A (forreadnarrow.h): last, within the budget as the fit charges it (est_tokens= plus the held blocks)
-    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( budgetLimit, rw::forHeldBlocksPrice( out ) ) );
+    const rw::PricedRootInputs fitPrice{ .markupBytes = ledger.markupBytes, .bodyTokens = ledger.bodyTokens };   // a whole fit's, kept current above
+    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( budgetLimit, rw::forHeldBlocksPrice( out ) ), wholeFit && ledger.priced ? &fitPrice : nullptr );
     return out;
 }
 
@@ -6045,7 +6054,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );
         }
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
-        (void)rw::readnarrow::decoratePointers( doc, {} );   // READ-NARROW-A (forreadnarrow.h): last; this posture is never paged, so no ceiling
+        (void)decorateRendered( doc, {}, r.ledger );   // READ-NARROW-A (forreadnarrow.h): last; never paged, so no ceiling
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
     return r.rc;
@@ -6114,7 +6123,7 @@ std::optional<int> runForLens( const MainDispatch& d )
                 forBodyPointers( d, *early );
                 (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
                 rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
-                (void)rw::readnarrow::decoratePointers( *early, rw::readnarrow::statedCeiling( *early, d.cfg.rowsSpec ) );   // READ-NARROW-A: as below
+                (void)decorateRendered( *early, rw::readnarrow::statedCeiling( *early, d.cfg.rowsSpec ), r.ledger );   // READ-NARROW-A: as below
                 std::fwrite( early->data(), 1, early->size(), stdout );
                 return r.rc;
             }
@@ -6127,8 +6136,9 @@ std::optional<int> runForLens( const MainDispatch& d )
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
-            // logged pointer ranges go in while the page stays within the budget_bytes= it states
-            (void)rw::readnarrow::decoratePointers( doc, rw::readnarrow::statedCeiling( doc, d.cfg.rowsSpec ) );
+            // logged pointer ranges go in while the page stays within the budget_bytes= it states, priced through the render's ledger
+            // (both orders the same number; a page pricePage re-priced falls to its own as-delivered split: statedPrice)
+            (void)decorateRendered( doc, rw::readnarrow::statedCeiling( doc, d.cfg.rowsSpec ), r.ledger );
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
             return r.rc;
