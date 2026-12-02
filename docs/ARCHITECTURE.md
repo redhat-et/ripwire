@@ -312,7 +312,7 @@ grammar gaps survive — the `%` unique-name inside a path, a column-0 comment i
 the Godot 3 RPC keywords still reserved — and none is patched (guardrail G3). Recovery is LOCAL, so a
 file holding them still yields every definition and call edge; `test/gdscriptcheck.sh` asserts that
 survival rather than the failure. `preload`/`load("res://…")` resolution is NOT implemented, so a `.gd`
-file is never a node in the `--deps`/`--arch` graph and `dependencyCapable()` is not claimed for it.
+file is never a node in the `--deps`/`--arch` graph and `dependencyDialect()` (`depdialect.h`) returns `None` for it.
 `extends` produces NO inheritance edge yet either: the base name is not captured, so a subclass and
 its base are unrelated in the graph and `--uses` on the base reports no `role="extends"` site.
 `.tscn`, `.tres` and `.gdshader` are not indexed.

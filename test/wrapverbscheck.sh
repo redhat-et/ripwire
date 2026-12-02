@@ -28,6 +28,8 @@
 # Does NOT edit regression.sh.
 
 set -u
+# the blurb checks below read the default (prefix-diet) block; an exported OFF switch prints the pre-diet one (CodeRabbit #911)
+unset RIPWIRE_PREFIX_FULL
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
@@ -323,7 +325,10 @@ else
 fi
 # fix1 N1: the range the agent is told to Read must have an END. `--defs` prints only a start line (p=FILE:LINE), so the
 # blurb must not offer it as a range source; a `--for` row's l=..e= (or --expand's printed body) does give one.
-if grep -qF -- 'l=`..`e=' "$TMP/blurb_claude" && ! grep -qF -- 'p=FILE:LINE' "$TMP/blurb_claude" && ! grep -qF -- '--defs' "$TMP/blurb_claude"; then
+# PREFIX-DIET (2026-11-29): the slim blurb spells the range as `l`..`e` and offers --defs=NAME only for a single-name lookup, never on
+# an edit/Read line.
+if { grep -qF -- 'l=`..`e=' "$TMP/blurb_claude" || grep -qF -- '`l`..`e`' "$TMP/blurb_claude"; } && ! grep -qF -- 'p=FILE:LINE' "$TMP/blurb_claude" \
+   && ! grep -E -- 'Edit|Read' "$TMP/blurb_claude" | grep -qF -- '--defs'; then
     ok "claude's blurb names a range with an end (l=..e= of a --for row) and does not offer --defs's start-only line"
 else
     no "claude's blurb must name l=..e= and must not offer --defs / p=FILE:LINE as a range (it has no end line)"
@@ -337,7 +342,7 @@ for _peer in $_peers; do
 done
 
 # the body must carry the load-bearing verbs of the use-when protocol
-for _needle in '--for=' '--pack-task=' '--from-trace=' '--callers=' '--impact=' '--uses=' \
+for _needle in '--for=' '--pack-task=' '--callers=' '--impact=' '--uses=' \
                '--edit-check=' '--exemplar=' '--quality-delta' '--test-gate' 'counts_floor'; do
     if grep -qF -- "$_needle" "$TMP/blurb_claude"; then
         ok "blurb names $_needle"
@@ -450,7 +455,7 @@ echo "=== 7. agent surfaces ask for the compact legend (A1-2, owner decision 202
 # --callers/--uses/--impact answer, and byte-identical rows either way); --for never does (its compact legend is its
 # own, and the first call of a session wants the full one). The verb list is the shipped policy, spelled here so a
 # blurb edit that drops the flag on one of them is red, not a judgement call.
-COMPACT_VERBS="callers impact uses expand exemplar quality-delta test-gate pack-task from-trace edit-check"
+COMPACT_VERBS="callers impact uses expand exemplar quality-delta test-gate pack-task edit-check defs"
 BT='`'
 "$BIN" wrap claude 2>/dev/null | blurb_body >"$TMP/blurb7"
 [ -s "$TMP/blurb7" ] || no "7 presence: no blurb body to inspect"

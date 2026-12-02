@@ -2,10 +2,9 @@
 name: ripwire-orient
 description: >
   Landing COLD in an unfamiliar repo or subsystem, or about to open several files for one question: map
-  first, read only what it ranks highest — main subsystems, entry points, 'how does X work / where is
-  Y'. Also recover context after compaction, retrieve saved docs (--recall), divide code for subagents
-  (--partition), save gotchas (--note-add). NAMED symbol → navigate. Stop at the first rung that
-  answers.
+  first, read only what ranks highest — subsystems, entry points, 'how does X work / where is Y'. Also
+  recover context after compaction (--recall), divide code for subagents (--partition). NAMED symbol →
+  navigate. Stop at the first rung that answers.
 allowed-tools: Bash, Read
 ---
 

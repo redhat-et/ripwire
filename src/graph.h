@@ -9,7 +9,7 @@
 #include "pageview.h"            // LB-H: kImportReachRowCap — the import tier's display cap lives with the rest of the truncation vocabulary
 #include "nextverb.h"            // cut-fix E: nextFlag / nextAttrXml — the import tier's importers_next=
 #include "graphlegend.h"         // M15: graphGaugeAttrXml/Json + kGraphCountFloorAttrXml/Json — graphCountFloorAttrXml( g ) below
-#include "lintrules.h"           // langOfPath / dependencyCapable — the file-language classification
+#include "lintrules.h"           // langOfPath / dependencyDialect — the file-language classification
                                  // restrictDependencyHealth() needs (owns the extension table, kept in sync
                                  // by hand with ingest.cpp's kLangTable per its own header comment)
 #include "infra/sparseCsr.h"     // first-party infra math (src/infra/)
@@ -17159,7 +17159,7 @@ inline DepHealth dependencyHealth( const rw::FileAdjacency& adj )
 }
 
 // §P9.4: recompute CCD/ACD/NCCD restricted to DEPENDENCY-CAPABLE files (a file whose language has no
-// #include/import syntax — see lintrules.h::dependencyCapable — can only ever be an isolated single-node
+// #include/import syntax — see depdialect.h::dependencyDialect — can only ever be an isolated single-node
 // component, so counting it in N drags NCCD toward 0 for a reason unrelated to actual coupling; measured on
 // this repo: 385/760 files are .sh/.md, nccd=0.27 "horizontal" over all files vs ~1.1-1.25 restricted to
 // C-family — the denominator was making the verdict). A file's OWN transitive-closure size doesn't depend

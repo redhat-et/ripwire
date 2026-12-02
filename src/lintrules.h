@@ -206,7 +206,7 @@ inline Lang langOfPath( std::string_view path ) noexcept
 // propagation_cost N dilutes both toward 0 for no structural reason (measured on this repo: 385 of 760
 // files are .sh/.md, nccd=0.27 "horizontal" over all files vs ~1.1-1.25 "vertical" over the 233 C-family
 // files alone — the denominator was making the verdict, not the arithmetic). Derived empirically from
-// ingest.cpp's captureIncludes(): every language below has a node-type branch there (Cpp/C/ObjC's
+// ingest.cpp's captureIncludes(): every language dependencyDialect maps to a dialect has a node-type branch there (Cpp/C/ObjC's
 // preproc_include/#import, Python/TS/JS's import_statement(_from), Rust's use_declaration/mod_item,
 // Go/Swift/Java's import_declaration — Java shares that node-type SPELLING with Go/Swift so it is
 // captured too, even though only best-effort resolved — and C#'s using_directive (captured via @import.path since #358); PHP's
@@ -244,37 +244,9 @@ inline Lang langOfPath( std::string_view path ) noexcept
 // file-include edges this graph is built from, and inventing a node for one would put a name with no
 // in-repo file behind it into a denominator that propagation_cost divides by.
 //
-// DART stays FALSE, and that is now a decision rather than a `default:`. Every language above was decided by name
-// except Dart, which reached `false` through the default when it was appended (70611d7a); -Wswitch-enum named it.
-// The rule this function states is "has a node-type branch in captureIncludes", and Dart has none: no Dart row in
-// ingest_relations.h's kImportContainersByLang, no `import_or_export`/`library_import` branch in directiveTargetOf,
-// no Dart Step-A in resolve.h. Measured 2026-09-16 on a two-file probe (`import 'util.dart';` beside a C++ pair):
-// --deps printed the C++ `<inc t="b.h"/>` row and nothing for the Dart file, and dep_langs= did not name dart. So a
-// Dart file cannot carry an edge today, and counting it would dilute ccd/acd/nccd exactly as .md/.sh once did. When
-// Dart import capture lands, this case and dependencyDialect's move in the same commit, and without the default a
-// reviewer sees them. GDSCRIPT stays FALSE for the same reason (PR #233, which left this function untouched on purpose):
-// `preload`/`load("res://…")` resolution is a later round, so no `.gd` file carries a dependency edge yet, and claiming
-// capability without edges would make the dep_files= denominator lie.
-/// Return whether this language has syntax-backed dependency extraction for dependency rules.
-inline bool dependencyCapable( Lang lang ) noexcept
-{
-    switch( lang )
-    {
-        case Lang::Cpp: case Lang::C: case Lang::ObjC:
-        case Lang::Python: case Lang::TypeScript: case Lang::JavaScript:
-        case Lang::Rust: case Lang::Go: case Lang::Swift:
-        case Lang::Java: case Lang::CSharp: case Lang::Php:
-        case Lang::Bash: case Lang::Ruby: case Lang::Lua: case Lang::Elixir:
-        case Lang::Kotlin:
-            return true;
-        case Lang::Dart:   // no import capture yet — see the DART paragraph above
-        case Lang::GDScript:   // no preload/load capture yet — the same paragraph
-        case Lang::Clojure:    // no namespace/import extraction yet
-        case Lang::Json: case Lang::Toml: case Lang::Yaml: case Lang::Proto: case Lang::Markdown: case Lang::Unknown:
-            return false;
-    }
-    return false;   // a byte past the enum
-}
+// The predicate itself is `dependencyDialect( l ) != DepDialect::None` (depdialect.h): the capable set and the dialect map were two switches
+// that agreed on every enumerator, so slice 6d (#490) deleted the copy. DART and GDSCRIPT, the two languages with code and no capability,
+// are decided by name in depdialect.h, with the paragraph that records why.
 
 // DepDialect + dependencyDialect now live in depdialect.h: the import-capture round (#358) picks a
 // specifier normaliser per dialect from the ingest TU, which cannot include this header. The enum's
@@ -310,12 +282,12 @@ inline std::string langTagsWhere( Pred holds )
 }
 
 // The capable SET, as the terse output labels, comma-joined in Lang-enum order — derived from
-// dependencyCapable() and langTag() so it can never drift from the predicate it documents. `--deps
+// dependencyDialect() and langTag() so it can never drift from the predicate it documents. `--deps
 // <health dep_langs=>` publishes it: a `dep_files=` denominator that changed between two releases is
 // otherwise an unexplained number, and this makes the set that produced it readable off the same line.
 inline std::string dependencyCapableLangTags()
 {
-    return langTagsWhere( []( Lang l ) { return l != Lang::Unknown && dependencyCapable( l ); } );
+    return langTagsWhere( []( Lang l ) { return l != Lang::Unknown && dependencyDialect( l ) != DepDialect::None; } );
 }
 
 // One mask, built once, shared by --deps <health> (graph.h::dependencyHealth) and --arch's
@@ -326,7 +298,7 @@ inline std::vector<char> dependencyCapableMask( const IngestResult& ing )
     std::vector<char> mask( ing.files.size(), 0 );
     for( std::size_t f = 0; f < ing.files.size(); ++f )
     {
-        mask[f] = dependencyCapable( langOfPath( ing.files[f] ) ) ? 1 : 0;
+        mask[f] = dependencyDialect( langOfPath( ing.files[f] ) ) != DepDialect::None ? 1 : 0;
     }
     return mask;
 }

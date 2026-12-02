@@ -1960,7 +1960,7 @@ std::string includePathOf( std::string_view spelling, bool& isAngleOut )
 //
 // Bash / Lua / Ruby / Elixir each spell a real FILE dependency, and each of the four spells it as an
 // ordinary CALL rather than a reserved statement — which is why `directiveTargetOf` had no branch for
-// them and why lintrules.h's dependencyCapable() called all four false. That was a fact about this
+// them and why the dependency-capable set (depdialect.h::dependencyDialect) called all four None. That was a fact about this
 // extractor, never about the languages: `source lib.sh`, `require "a.b"`, `require_relative "x"` and
 // `alias MyApp.Foo` all name a file the way `#include "x.h"` does. The call-shaped spelling is the whole
 // difficulty, because `call_expression`/`function_call`/`call`/`command` are node types EVERY grammar

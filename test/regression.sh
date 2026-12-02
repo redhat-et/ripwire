@@ -339,6 +339,7 @@ for _g in \
     atomscheck \
     attribmultidefcheck \
     attrvocabcheck \
+    auditregresscheck \
     barrelshortkeycheck \
     baselinecheck \
     baselinedirtycheck \
@@ -950,6 +951,7 @@ for _g in \
     prcontextcheck \
     prconvergecheck \
     precedencecheck \
+    prefixbudgetcheck \
     preludevetocheck \
     preproccondcheck \
     preprocdeadscalecheck \
@@ -1025,6 +1027,7 @@ for _g in \
     readabilitycheck \
     readmedriftcheck \
     readmeexamplecheck \
+    readnudgecheck \
     recallanchorcheck \
     recallboundarycheck \
     recallbudgetcheck \

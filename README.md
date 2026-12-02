@@ -11,7 +11,8 @@
 
 **The ripgrep of AI context. A map before your agent reads the repo — and a check on what it writes.**
 
-<p align="center"><a href="https://trendshift.io/repositories/217924?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-217924"><img src="https://trendshift.io/api/badge/trendshift/repositories/217924/weekly?language=C%2B%2B" alt="Trendshift: C++ Repository of the Week badge for redhat-et/ripwire" width="250" height="55"></a></p>
+<p align="center"><a href="https://trendshift.io/repositories/217924?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-217924"><img src="https://trendshift.io/api/badge/trendshift/repositories/217924/weekly?language=C%2B%2B" alt="Trendshift: C++ Repository of the Week badge for redhat-et/ripwire" width="250" height="55"></a>
+<a href="https://glama.ai/mcp/servers/redhat-et/ripwire"><img src="https://glama.ai/mcp/servers/redhat-et/ripwire/badges/score.svg" alt="redhat-et/ripwire MCP server"></a></p>
 
 Ranked, deterministic call graph: what to touch, what it breaks, which tests to run. On the edit: blast
 radius, tests that reach it, thirteen quality kinds reporting only what got worse, forgotten co-changes, fields

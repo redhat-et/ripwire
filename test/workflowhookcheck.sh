@@ -147,6 +147,7 @@ offarm(){ if [ -z "$HOUT" ]; then ok "$1: no output"; off=$(( off + 1 )); else n
 hook "$( payload "$REPO" )" "$HPATH" RIPWIRE_WORKFLOW_HOOK=0;    offarm "RIPWIRE_WORKFLOW_HOOK=0"
 hook "$( payload "$REPO" )" "$HPATH" RIPWIRE_WORKFLOW_HOOK=off;  offarm "RIPWIRE_WORKFLOW_HOOK=off"
 hook "$( payload "$REPO" )" "$HPATH" RIPWIRE_WORKFLOW_HOOK=yse;  offarm "RIPWIRE_WORKFLOW_HOOK=yse (an unknown value is off)"
+hook "$( payload "$REPO" )" "$HPATH" RIPWIRE_WORKFLOW_HOOK=;     offarm "RIPWIRE_WORKFLOW_HOOK= (set but empty is off, not the unset default)"
 hook "$( payload "$PLAIN" )" "$HPATH";                           offarm "outside a git work tree"
 hook "$( payload "$REPO/.git" )" "$HPATH";                       offarm "inside .git"
 hook "$( payload "$REPO" )" "$NORW";                             offarm "no ripwire on PATH"
@@ -157,7 +158,7 @@ hook '{not json' "$HPATH"
 hook "$( payload "$REPO" )" "$HPATH" RIPWIRE_WORKFLOW_HOOK=1
 [ "$HOUT" = "$ON_OUT" ] \
     && ok "RIPWIRE_WORKFLOW_HOOK=1 speaks, byte-identical to the default" || no "RIPWIRE_WORKFLOW_HOOK=1 differs from the default"
-[ "$off" -ge 7 ] && [ -n "$ON_OUT" ] && [ "$ON_OUT" != "$( printf '%s' "$( payload "$REPO" )" | env HOME="$FHOME" PATH="$HPATH" RIPWIRE_WORKFLOW_HOOK=0 "$BASHBIN" "$HOOK" )" ] \
+[ "$off" -ge 8 ] && [ -n "$ON_OUT" ] && [ "$ON_OUT" != "$( printf '%s' "$( payload "$REPO" )" | env HOME="$FHOME" PATH="$HPATH" RIPWIRE_WORKFLOW_HOOK=0 "$BASHBIN" "$HOOK" )" ] \
     && ok "premise: ON output differs from OFF ($off OFF arms seen silent)" || no "premise: ON == OFF, or only $off OFF arms seen"
 EVIL="$TMP/repo\"; echo pwned; \$(touch $TMP/owned)"
 mkdir -p "$EVIL" && git -C "$EVIL" init -q
@@ -227,7 +228,8 @@ delivered; cmp -s "$TMP/ctx" "$TEXT" \
     && ok "the registered command prints the text" || no "the registered command did not print the text"
 CFG="$TMP/cfg-both"; mkdir -p "$CFG"
 inst "$CFG" --hook --hook-workflow; reg "$CFG/settings.json"
-nudge="$( "$JQ" '[.hooks.PreToolUse[]?.hooks[]? | select(.command | endswith("/hooks/ripwire-nudge.sh"))] | length' "$CFG/settings.json" )"
+# the script out of hook_cmd's quotes first (as dequote above): a checkout under a spaced path registers it single-quoted
+nudge="$( "$JQ" '[.hooks.PreToolUse[]?.hooks[]? | select(.command | sub("^'"'"'"; "") | sub("'"'"'$"; "") | endswith("/hooks/ripwire-nudge.sh"))] | length' "$CFG/settings.json" )"
 [ "$IRC" = 0 ] && [ "$WF" = 1 ] && [ "$nudge" = 1 ] && ok "--hook --hook-workflow: both installed in one run" \
     || no "--hook --hook-workflow: rc $IRC, workflow $WF, nudge $nudge"
 CFG="$TMP/cfg-codex"; mkdir -p "$CFG"

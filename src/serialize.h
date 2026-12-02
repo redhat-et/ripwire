@@ -15,8 +15,9 @@
 #include "arch.h"        // P3: builtinLayer() — the file-node layer= tag
 #include "memberowner.h"   // QUALNAME-1: MemberOwners — the <d> row folds a member's sc= into n="Owner.name"
 #include "graph.h"     // H6/F2: definitionCountOfName — the ONE resolver behind --lego's defs= single-pick disclosure
+#include "langfacts.h"   // #404: langFacts(l).legoContract — which type definitions' --lego <m> contract is read
 #include "graphlegend.h"   // R-E fix (2026-08-19): rw::rootRelPathsLegend — the ONE root= definition
-#include "lintrules.h"   // §P9.4: langOfPath / dependencyCapable — packDeps' dep_files= denominator
+#include "lintrules.h"   // §P9.4: langOfPath / dependencyCapableMask — packDeps' dep_files= denominator
 #include "langfacts.h"   // index-alias-const: LangFacts::aliasTargetDefs picks the C++ alias clause over the Go named-type one
 #include "resolve.h"     // S6-C: canonicalId() — the `id=` canonical symbol string (shared with the resolver)
 #include "redact.h"      // deterministic secret redaction of emitted body content (opt-out --no-redact)
@@ -4831,14 +4832,11 @@ inline void packSource( std::FILE* out, const IngestResult& ing, const std::vect
 // Order matters twice: redaction runs on the EMITTED extent (the prefix before '{' / ';') so a secret
 // inside a body we never print is not counted, and it runs BEFORE the kMaxSig cap so a secret straddling
 // the cap cannot survive as a half-visible prefix.
-inline std::string cleanSig( const char* data, std::size_t a, std::size_t b, RedactCounts* redact )
+//
+// cleanSigText is the rendering alone, for a span that is all signature (a Go interface's method_elem, whose `{` opens a
+// type literal, not a body); cleanSig below cuts at the body first and renders what is left.
+inline std::string cleanSigText( std::string_view raw, RedactCounts* redact )
 {
-    std::string_view raw( data + a, b - a );
-    if( const std::size_t stop = raw.find_first_of( "{;" ); stop != std::string_view::npos )
-    {
-        raw = raw.substr( 0, stop );
-    }
-
     std::string redacted;
     if( redact != nullptr && redactSecrets( raw, redacted, *redact ) )
     {
@@ -4892,6 +4890,12 @@ inline std::string cleanSig( const char* data, std::size_t a, std::size_t b, Red
         sig += "\xE2\x80\xA6";
     }
     return sig;
+}
+
+inline std::string cleanSig( const char* data, std::size_t a, std::size_t b, RedactCounts* redact )
+{
+    const std::string_view span( data + a, b - a );
+    return cleanSigText( span.substr( 0, span.find_first_of( "{;" ) ), redact );   // npos: no body, the whole span
 }
 
 // purity hint from the signature alone (no ingest/cache change): `constexpr`/`consteval` (≈ provably
@@ -10419,12 +10423,15 @@ inline void packGraphBlock( std::FILE* out, const IngestResult& ing, const std::
 // as real method symbols with a signature span the tags query pins correctly. Measured: C++/ObjC in-class
 // methods are captured soundly (SymKind::Method, correct sigStartByte/sigEndByte). For TS/Java/Rust the
 // interface's OWN members are NOT captured as method symbols the same way — scanning the iface span there
-// grabs the interface's own declaration line and emits garbage (`<m>interface Animal</m>`). Declarative
-// allow-list (not a scattered if): emit <m> only for langs where the surface is correct; suppress it (emit
-// the <impl> list alone) elsewhere. A correct empty contract beats a broad wrong one.
-inline bool legoMethodContractSound( Lang lang ) noexcept
+// grabs the interface's own declaration line and emits garbage (`<m>interface Animal</m>`). Go (#404): an
+// interface's method_elem rows are methods scoped to the interface (ingest_names.h kScopeOwners type_spec),
+// so its contract is sound; a Go struct's methods are declared by receiver OUTSIDE its body, so a struct keeps
+// the caveat. Declarative (langfacts.h legoContract, not a scattered if): emit <m> only where the surface is
+// correct; suppress it (emit the <impl> list alone) elsewhere. A correct empty contract beats a broad wrong one.
+inline bool legoMethodContractSound( const Symbol& type ) noexcept
 {
-    return lang == Lang::Cpp || lang == Lang::ObjC;
+    const LegoContract reach = langFacts( type.lang ).legoContract;
+    return reach == LegoContract::EveryType || ( reach == LegoContract::InterfacesOnly && type.kind == SymKind::Interface );
 }
 
 // §A9.4 — the suppression above, SAID OUT LOUD on the targeted verb. A Rust `trait Vehicle` with two
@@ -10439,6 +10446,21 @@ inline bool legoMethodContractSound( Lang lang ) noexcept
 inline const char* legoContractCaveat( bool isContractExtracted, bool isTargeted ) noexcept
 {
     return ( isTargeted && !isContractExtracted ) ? "\" methods=\"0\" caveat=\"not-extracted-for-lang" : "";
+}
+
+// #404 + #947 CodeRabbit: the Go interface clause of the NAMED verb's legend, its own comment beside kLegoLegend (which stays
+// one closed literal, byte-identical on every other language's answer), present exactly when the target is a Go interface
+// whose contract is read. No double hyphen: it rides an XML comment. CLI and MCP share it.
+inline constexpr const char* kLegoGoInterfaceLegendComment =
+    "<!-- ripwire lego: a Go interface's <m> rows ARE read, off its own body: the methods it declares there. A Go interface's "
+    "embedded interfaces and type-set terms (~T constraints) are not read, so its <m> rows are a floor on its method set; "
+    "unread_elems=N counts those N elements when present. -->";
+
+inline const char* legoGoInterfaceLegendComment( const Symbol& focus ) noexcept
+{
+    return langFacts( focus.lang ).legoContract == LegoContract::InterfacesOnly && legoMethodContractSound( focus )
+               ? kLegoGoInterfaceLegendComment
+               : "";
 }
 
 // lane lego-unread-for-lang — the SIBLING of the caveat above, for the other half of the answer. The method
@@ -10482,10 +10504,220 @@ inline std::string legoTargetedImplementorsAttrs( Lang lang, std::size_t directC
     return unread ? out + " implementors_unread_for_lang=\"" + langTag( lang ) + "\"" : out;
 }
 
+// Go's lexical units the --lego body scans below must step over whole (#947 CodeRabbit). A comment at `i` moves `i` past it and
+// returns true; `sawNewline` is set when a /* */ comment held a newline (the spec reads such a comment as one). Go block
+// comments do not nest. A line comment stops AT its newline, left to the caller.
+inline bool goSkipComment( std::string_view src, std::size_t& i, bool& sawNewline ) noexcept
+{
+    const char next = i + 1 < src.size() ? src[ i + 1 ] : '\0';
+    if( src[ i ] != '/' || ( next != '/' && next != '*' ) )
+    {
+        return false;
+    }
+    const std::string_view closer = next == '/' ? "\n" : "*/";
+    const std::size_t      close  = src.find( closer, i + 2 );
+    const std::size_t      stop   = close == std::string_view::npos ? src.size() : close + ( next == '/' ? 0 : closer.size() );
+    sawNewline                    = next == '*' && src.substr( i, stop - i ).find( '\n' ) != std::string_view::npos;
+    i                             = stop;
+    return true;
+}
+
+// A Go string, raw string or rune literal at `i`: moves `i` past it and returns true (an unterminated interpreted literal
+// stops at its line's end). False, `i` unmoved, when none starts there.
+inline bool goSkipLiteral( std::string_view src, std::size_t& i ) noexcept
+{
+    const char quote = src[ i ];
+    if( quote != '"' && quote != '\'' && quote != '`' )
+    {
+        return false;
+    }
+    const bool raw = quote == '`';
+    for( ++i; i < src.size() && src[ i ] != quote && ( raw || src[ i ] != '\n' ); i += !raw && src[ i ] == '\\' && i + 1 < src.size() ? 2u : 1u )
+    {
+    }
+    i += i < src.size() && src[ i ] == quote ? 1u : 0u;
+    return true;
+}
+
+// The byte offset of the `{` that opens a Go type's body inside its span, or type.endByte when there is none: searched from
+// the declaration's start (a Go type_spec has no body field, so its sigEndByte is its endByte), stepping over comments and
+// literals (`type I /* { } */ interface { … }`) and a type parameter list (`[T interface{ ~int }]`), so neither a comment's
+// brace nor a constraint's is read as the body's.
+inline std::size_t legoBodyOpenBrace( std::string_view src, const Symbol& type )
+{
+    const std::string_view span = src.substr( 0, std::min<std::size_t>( type.endByte, src.size() ) );
+    std::size_t            i    = type.sigEndByte < type.endByte ? type.sigEndByte : type.sigStartByte;
+    int bracketDepth = 0;
+    bool sawNewline  = false;
+    while( i < span.size() )
+    {
+        if( goSkipComment( span, i, sawNewline ) || goSkipLiteral( span, i ) )
+        {
+            continue;
+        }
+        if( span[ i ] == '{' && bracketDepth == 0 )
+        {
+            return i;
+        }
+        bracketDepth += span[ i ] == '[' ? 1 : ( span[ i ] == ']' && bracketDepth > 0 ? -1 : 0 );
+        ++i;
+    }
+    return type.endByte;
+}
+
+// The members --lego lists as a type's method contract (<m>), in symbol order: a method in the type's file whose signature
+// starts inside the type's span, whose OWN nearest class-like scope is the type, and whose signature span reads in the file.
+// FIX #2 (nested-class over-list): span-containment alone lists a method of a class NESTED inside the iface (that method's
+// span sits within the iface's span too), so the scope must BE the iface — Symbol::scope carries exactly that (the nearest
+// enclosing class/struct name; enclosingScopeOf in ingest). Outer::Nested::nestedMethod (scope "Nested") is excluded.
+// #404 (Go): the scope walker stops at the type_spec, so two kinds of method are scoped to a named Go interface without
+// being its own: one of an interface LITERAL written in a member's signature (`Visit(n interface{ Pos() int })`), which sits
+// inside a strictly wider member signature, and one a type parameter's constraint declares (`type Box[T interface{ Key()
+// string }] interface { … }`, #947 CodeRabbit), which starts before the body's `{`. Neither is listed.
+inline std::vector<const Symbol*> legoContractMembers( const IngestResult& ing, const Symbol& type, std::string_view src )
+{
+    const std::size_t firstByte = langFacts( type.lang ).legoContract == LegoContract::InterfacesOnly
+                                      ? legoBodyOpenBrace( src, type ) + 1
+                                      : type.sigStartByte;
+    std::vector<const Symbol*> members;
+    for( const Symbol& m : ing.symbols )
+    {
+        if( m.kind != SymKind::Method || m.fileId != type.fileId || m.id == type.id || m.scope != type.name )
+        {
+            continue;
+        }
+        if( m.sigStartByte < firstByte || m.sigStartByte >= type.endByte || m.sigEndByte <= m.sigStartByte || m.sigEndByte > src.size() )
+        {
+            continue;
+        }
+        members.push_back( &m );
+    }
+    const auto insideAnotherMember = [ & ]( const Symbol* m ) noexcept
+    {
+        return std::any_of( members.begin(), members.end(), [ m ]( const Symbol* o )
+                            { return o->sigStartByte <= m->sigStartByte && m->sigEndByte <= o->sigEndByte
+                                  && o->sigEndByte - o->sigStartByte > m->sigEndByte - m->sigStartByte; } );
+    };
+    std::vector<const Symbol*> own;
+    own.reserve( members.size() );
+    std::copy_if( members.begin(), members.end(), std::back_inserter( own ), [ & ]( const Symbol* m ) { return !insideAnotherMember( m ); } );
+    return own;
+}
+
+// A contract member's <m> text. A Go interface's member is a method_elem: it has no body, so its whole span is the signature
+// and a `{` or `;` in it belongs to a type literal (`Walk(n interface{ Pos() int }) bool`, #947 CodeRabbit), never a body's.
+inline std::string legoMemberSig( std::string_view src, const Symbol& type, const Symbol& member, RedactCounts* redact )
+{
+    return langFacts( type.lang ).legoContract == LegoContract::InterfacesOnly
+               ? cleanSigText( src.substr( member.sigStartByte, member.sigEndByte - member.sigStartByte ), redact )
+               : cleanSig( src.data(), member.sigStartByte, member.sigEndByte, redact );
+}
+
+// One flag per byte of [bodyStart, bodyEnd): 1 where a listed member's signature span covers it. A span wholly outside the
+// body covers none of it (and must not be subtracted from: an unsigned wrap there wrote far past the mask, #947 CodeRabbit).
+inline std::vector<char> legoMemberCoveredBytes( const std::vector<const Symbol*>& members, std::size_t bodyStart, std::size_t bodyEnd )
+{
+    std::vector<char> covered( bodyEnd - bodyStart, 0 );
+    for( const Symbol* m : members )
+    {
+        if( m->sigEndByte <= bodyStart || m->sigStartByte >= bodyEnd )
+        {
+            continue;
+        }
+        const std::size_t lo = m->sigStartByte < bodyStart ? 0 : m->sigStartByte - bodyStart;
+        const std::size_t hi = m->sigEndByte   > bodyEnd   ? covered.size() : m->sigEndByte - bodyStart;
+        std::fill( covered.begin() + static_cast<std::ptrdiff_t>( lo ), covered.begin() + static_cast<std::ptrdiff_t>( hi ), char( 1 ) );
+    }
+    return covered;
+}
+
+// Count the Go interface elements in `body` (the bytes after the opening `{`) that no listed member covers. An element ends
+// where Go's own grammar ends it: at a `;`, or at a newline that follows a token able to end one (the spec's semicolon
+// insertion: an identifier, a literal, `)`, `]` or `}`), so `~int |` wrapped onto a second line stays one union. Only the
+// body's own depth counts: a nested `{…}` (`~struct{ X int }`) is part of its element, and the walk ends at the body's own
+// closing `}`. Comments and literals are stepped over whole (goSkipComment, goSkipLiteral).
+inline int legoCountUncoveredElems( std::string_view body, const std::vector<char>& covered )
+{
+    int  count    = 0;
+    int  depth    = 0;
+    bool pending  = false;   // uncovered element text seen since the last boundary
+    bool endsElem = false;   // the last token read could end an element at a newline
+    const auto boundary = [ & ]() noexcept { count += pending ? 1 : 0; pending = false; endsElem = false; };
+    for( std::size_t i = 0; i < body.size(); )
+    {
+        if( covered[ i ] )
+        {
+            boundary();   // a listed member is an element of its own
+            ++i;
+            continue;
+        }
+        bool sawNewline = false;
+        if( goSkipLiteral( body, i ) )
+        {
+            pending  = true;   // a literal is a token, and one that can end an element
+            endsElem = true;
+            continue;
+        }
+        if( goSkipComment( body, i, sawNewline ) )
+        {
+            if( sawNewline && depth == 0 && endsElem )
+            {
+                boundary();
+            }
+            continue;
+        }
+        const char c = body[ i++ ];
+        if( c == ' ' || c == '\t' || c == '\r' )
+        {
+            continue;
+        }
+        if( depth == 0 && ( c == '\n' || c == ';' || c == '}' ) )
+        {
+            if( c == ';' || c == '}' || endsElem )
+            {
+                boundary();
+            }
+            if( c == '}' )
+            {
+                return count;
+            }
+            continue;
+        }
+        if( c == '\n' )
+        {
+            continue;
+        }
+        depth   += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( ( c == ')' || c == ']' || c == '}' ) && depth > 0 ? -1 : 0 );
+        pending  = true;
+        endsElem = namesplit::isIdentChar( c ) || c == ')' || c == ']' || c == '}' || static_cast<unsigned char>( c ) >= 0x80;
+    }
+    boundary();
+    return count;
+}
+
+// Count the interface body elements that legoContractMembers does NOT list: embedded interfaces and type-set terms
+// (e.g. `~int | ~float64`). Returns 0 when every body element is listed. The source must already be loaded.
+inline int legoUnreadElems( std::string_view src, const Symbol& type, const std::vector<const Symbol*>& members )
+{
+    if( src.empty() || type.endByte <= type.sigStartByte )
+    {
+        return 0;
+    }
+    const std::size_t bodyOpen = legoBodyOpenBrace( src, type );
+    // The body is (bodyOpen, bodyEnd) exclusive of the opening brace.
+    const std::size_t bodyStart = bodyOpen + 1;
+    const std::size_t bodyEnd   = std::min<std::size_t>( type.endByte, src.size() );
+    if( bodyOpen >= type.endByte || bodyStart >= bodyEnd )
+    {
+        return 0;
+    }
+    return legoCountUncoveredElems( src.substr( bodyStart, bodyEnd - bodyStart ), legoMemberCoveredBytes( members, bodyStart, bodyEnd ) );
+}
+
 // --lego's ROLE order over the tower (graph.h applyNameTower), view-local: the answer to "--lego=NAME" is a TYPE with
 // something to show, so every type kind (Class/Struct/Interface/named type) shares ONE rung, and on it the keys are,
 // in order: at least one implementor (the <impl> rows); a method contract that is extracted (legoMethodContractSound —
-// no not-extracted caveat, its <m> rows are read; today a C++ / Objective-C definition, decided by the language alone,
+// no not-extracted caveat, its <m> rows are read; today a C++ / Objective-C definition or a Go interface, decided by the language and kind,
 // so it must NOT outrank an implementor: a data-only C++ class would beat a Rust trait that has implementors,
 // rv-pr432-delta B1); then the tower's own key — kind rank (an Interface above a
 // Class), the leading symbol's language (the tower's own front among the tied, CodeRabbit #440), then the tower's incoming
@@ -10521,7 +10753,7 @@ inline std::vector<NodeId> legoRoleOrder( const IngestResult& ing, const std::ve
         const Symbol& s      = ing.symbols[ id ];
         const bool    isType = namespaceCompatible( RefRole::Type, s.kind );   // graph.h's one statement of "a type definition"
         keys.push_back( RoleKey{ isType ? typeRung : towerRanks[ i ], isType && id < implementors.size() && !implementors[ id ].empty(),
-                                 isType && legoMethodContractSound( s.lang ), towerRanks[ i ], i, id } );
+                                 isType && legoMethodContractSound( s ), towerRanks[ i ], i, id } );
     }
     const auto ahead = []( const RoleKey& a, const RoleKey& b ) noexcept
     {
@@ -10994,7 +11226,7 @@ inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector
         const NodeId  id   = ifaces[k];
         const Symbol& isym = ing.symbols[id];
 
-        const bool  isContractExtracted = legoMethodContractSound( isym.lang );
+        const bool  isContractExtracted = legoMethodContractSound( isym );
         const char* caveatAttr          = legoContractCaveat( isContractExtracted, focusId != kNoNode );   // §A9.4
         // H6/F2 (capture-audit 2026-09-04): the TARGETED form resolves a bare name through resolveFocus,
         // which then picked the LOWEST-ID definition. `--lego=size` (6 definitions in 4 files) therefore answered
@@ -11037,15 +11269,8 @@ inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector
             hdr += " implementors_floor=\"1\"";
             hdr += rw::nextAttrXml( nextFlag( "--uses=", isym.name ), "floor_next" );
         }
-        hdr += ">";
-        w.write( "<iface n=\"" );  w.write( escapeXml( isym.name, esc ) );
-        if( withPaths ) { w.write( "\" p=\"" );  w.write( escapeXml( pathRel( isym.fileId ), esc ) ); }
-        w.write( caveatAttr );
-        w.write( hdr );
-
-        // contract: the interface's own method signatures (what a brick must implement) — only where the
-        // language captures them soundly (see legoMethodContractSound). Read the iface's file once; emit
-        // up to a few method sigs whose span sits inside the class span (or ALL of them for --lego=TYPE).
+        // Load the file and compute the member list BEFORE writing <iface> so unread_elems can ride on it.
+        std::vector<const Symbol*> contractMembers;
         if( isContractExtracted )
         {
             if( isym.fileId != loadedFile )
@@ -11063,33 +11288,35 @@ inline void packLego( std::FILE* out, const IngestResult& ing, const std::vector
                     std::fclose( in );
                 }
             }
+            contractMembers = legoContractMembers( ing, isym, src );
+            // a Go interface (InterfacesOnly) only: C++/ObjC access labels and `= 0` tails are not elements <m> leaves out.
+            // NAMED target only, as caveat= is: the ranked (--for) taste stays byte-identical (#947 CodeRabbit).
+            const int unread = focusId != kNoNode && langFacts( isym.lang ).legoContract == LegoContract::InterfacesOnly
+                                   ? legoUnreadElems( src, isym, contractMembers )
+                                   : 0;
+            if( unread > 0 )
+            {
+                hdr += " unread_elems=\"" + std::to_string( unread ) + "\"";
+            }
+        }
+        hdr += ">";
+        w.write( "<iface n=\"" );  w.write( escapeXml( isym.name, esc ) );
+        if( withPaths ) { w.write( "\" p=\"" );  w.write( escapeXml( pathRel( isym.fileId ), esc ) ); }
+        w.write( caveatAttr );
+        w.write( hdr );
+
+        // contract: the interface's own method signatures (what a brick must implement) — only where the
+        // language captures them soundly (see legoMethodContractSound). Read the iface's file once; emit
+        // up to a few method sigs whose span sits inside the class span (or ALL of them for --lego=TYPE).
+        if( isContractExtracted )
+        {
             const int maxMethods = ( focusId != kNoNode ) ? 64 : 6;   // targeted verb = full contract; --for = a taste
             int shown = 0;
-            for( const Symbol& m : ing.symbols )
+            for( const Symbol* member : contractMembers )
             {
-                if( m.kind != SymKind::Method || m.fileId != isym.fileId || m.id == id )
-                {
-                    continue;
-                }
-                if( m.sigStartByte < isym.sigStartByte || m.sigStartByte >= isym.endByte )
-                {
-                    continue; // inside the class span
-                }
-                // FIX #2 (nested-class over-list): span-containment alone lists a method of a class NESTED
-                // inside the iface (that method's span sits within the iface's span too). Require the method's
-                // OWN nearest class-like scope to BE the iface — Symbol::scope carries exactly that (the nearest
-                // enclosing class/struct name; enclosingScopeOf in ingest). scope==name ⇒ the iface owns it;
-                // Outer::Nested::nestedMethod (scope "Nested") is correctly excluded from Outer's contract.
-                if( m.scope != isym.name )
-                {
-                    continue;
-                }
-                if( m.sigEndByte <= m.sigStartByte || m.sigEndByte > src.size() )
-                {
-                    continue;
-                }
+                const Symbol& m = *member;
                 if( ++shown > maxMethods ) { w.write( "<!-- +more methods -->" ); break; }
-                const std::string sig = cleanSig( src.data(), m.sigStartByte, m.sigEndByte, redact );
+                const std::string sig = legoMemberSig( src, isym, m, redact );
                 if( !sig.empty() )
                 {
                     const bool mp = pureFromSig( sig, m.lang ) && !( impure && m.id < impure->size() && (*impure)[m.id] );
@@ -11345,7 +11572,7 @@ inline void packDeps( std::FILE* out, const IngestResult& ing, int topN,
     // dep_langs= (kParserVer 81) is the DENOMINATOR'S OWN DISCLOSURE, and the reason it exists is that
     // this line's numbers moved on the day four languages joined the capable set. `dep_files="750"` is
     // not a comparable quantity across builds unless the set behind it is stated, and until now it was
-    // stated only in a source comment. It is derived from dependencyCapable() + langTag() in one loop
+    // stated only in a source comment. It is derived from dependencyDialect() + langTag() in one loop
     // (lintrules.h::dependencyCapableLangTags), so it cannot drift from the predicate it describes, and
     // it is the SAME predicate --arch's propagation_cost N and --cochange's dep_capable= are built on.
     const std::string depLangs = rw::dependencyCapableLangTags();

@@ -828,6 +828,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // span holds the full legend comment between <ctx> and its first child, and kLegoLegend spells caveat="…" in it, so
     // a head read fired on every --lego answer (compactlegendcheck (D7) caught it on --lego=Point).
     { "caveat",            "methods=0 caveat=not-extracted-for-lang: no <m> contract read for this language", true, "iface" },
+    { "unread_elems",      "unread_elems=N: N embedded interfaces or type-set terms the <m> contract does not list", true, "iface" },
     // lane lego-unread-for-lang (serialize.h legoImplementorsUnreadAttr, on the <iface> row): the caveat above is about
     // the <m> ROWS; this one is about the COUNT. An honesty term rather than a per-verb reading, so it reads here beside
     // counts_floor= — implementors= is not short here, it was never measured, and a reader who has only "a zero is none

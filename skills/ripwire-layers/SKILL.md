@@ -1,9 +1,9 @@
 ---
 name: ripwire-layers
 description: >
-  Architecture HEALTH and ENFORCEMENT — 'is this a dependency mess / does the UI reach into the database
-  / enforce module boundaries in CI?': cycles, the godfile, propagation cost (how far a touch ripples),
-  --arch rules with a baseline gate. Overview without gating → orient. One pass answers it.
+  Architecture HEALTH and ENFORCEMENT — 'is this a dependency mess / enforce module boundaries in CI?':
+  cycles, the godfile, propagation cost, --arch rules with a baseline gate. Overview → orient. One pass
+  answers it.
 allowed-tools: Bash, Read
 ---
 

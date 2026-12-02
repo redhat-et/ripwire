@@ -2,7 +2,7 @@
 # deplangscheck.sh — kParserVer 81: the DEPENDENCY-CAPABLE SET is disclosed, and every consumer of it
 # reads the SAME predicate.
 #
-# WHY THIS GATE EXISTS. `dependencyCapable()` is not a local switch: it is the denominator of `--deps`'s
+# WHY THIS GATE EXISTS. The capable set (`dependencyDialect( l ) != DepDialect::None`, depdialect.h) is not a local switch: it is the denominator of `--deps`'s
 # ccd/acd/nccd and dep_files=, of `--arch`'s propagation_cost, and — through its PAIR form — the predicate
 # that decides whether `--cochange`'s surprising= is even defined for a row. Adding four languages to it
 # moved every one of those numbers on any corpus holding Bash, Ruby, Lua or Elixir. A number that moves
@@ -172,7 +172,7 @@ grep -q 'resolve in the SAME dialect' "$TMP/colegend" \
 
 # ── (G) THE TWO EXTENSION TABLES MUST AGREE ───────────────────────────────────────────────────────────
 # A language is dependency-capable in TWO places and they are not the same file: lintrules.h::langOfPath
-# maps an extension to a Lang (which dependencyCapable() then judges), and resolve.h::includeLangOf maps
+# maps an extension to a Lang (which dependencyDialect() then judges), and resolve.h::includeLangOf maps
 # the SAME extension to the dialect its Step-A resolves in. Adding a language means editing both, and
 # forgetting the second one produces the exact defect this whole round fixed — a file counted in the
 # dependency DENOMINATOR whose directives can never resolve, i.e. a language that looks supported and
@@ -186,6 +186,7 @@ import re, sys, pathlib
 root = pathlib.Path(sys.argv[1])
 lint = (root / "src" / "lintrules.h").read_text(encoding="utf-8")
 res  = (root / "src" / "resolve.h").read_text(encoding="utf-8")
+dial = (root / "src" / "depdialect.h").read_text(encoding="utf-8")
 
 m = re.search(r'inline constexpr LintExtRow kLintExtRows\[\] = \{(.*?)\n\};', lint, re.S)   # hoisted out of langOfPath, deduced extent
 if not m:
@@ -197,12 +198,16 @@ if not m:
     print("  FAIL  (G) could not read resolve.h::includeLangOf's extension table"); sys.exit(1)
 extToDialect = dict(re.findall(r'\{\s*"(\.[A-Za-z0-9]+)",\s*IncludeLang::(\w+)\s*\}', m.group(1)))
 
-m = re.search(r'inline bool dependencyCapable\( Lang lang \) noexcept\s*\{(.*?)\n\}', lint, re.S)
+# The capable set IS dependencyDialect( l ) != None (slice 6d, #490, deleted the second switch that used to carry it): read it off the
+# one switch. Comments go first (they name languages), then every run of `case Lang::X:` labels is paired with the dialect it returns.
+m = re.search(r'inline DepDialect dependencyDialect\( Lang lang \) noexcept\s*\{(.*?)\n\}', dial, re.S)
 if not m:
-    print("  FAIL  (G) could not read lintrules.h::dependencyCapable"); sys.exit(1)
-body = m.group(1)
-truePart = body.split("return true;")[0]
-capable = set(re.findall(r'Lang::(\w+)', truePart))
+    print("  FAIL  (G) could not read depdialect.h::dependencyDialect"); sys.exit(1)
+body = re.sub(r'//[^\n]*', '', m.group(1))
+capable = set()
+for labels, dialect in re.findall(r'((?:case Lang::\w+:\s*)+)return DepDialect::(\w+);', body):
+    if dialect != "None":
+        capable |= set(re.findall(r'Lang::(\w+)', labels))
 
 if len(extToLang) < 20 or len(extToDialect) < 15 or len(capable) < 10:
     print(f"  FAIL  (G) a table parsed suspiciously small (ext->lang={len(extToLang)} ext->dialect={len(extToDialect)} capable={len(capable)}) — the arm would pass vacuously")
