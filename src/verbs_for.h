@@ -1052,28 +1052,8 @@ struct GradeFit
     std::size_t reserveBytes = 0;       // what is appended after the grade under that cap (the question-sites block)
     std::size_t tokenLimit   = 0;       // a --token-budget / --max-tokens limit the answer's price must stay within (0: none)
     bool        asked        = false;   // --answer-grade=on was typed: a grade that does not fit is named on stderr
-    const rw::ForAnswerLedger* ledger = nullptr;   // the render's converged price ledger (null: none), which prices the grade exactly
     bool        fitted       = false;   // the limit is a fitted budget's (runForLensFitted): it holds est_tokens= plus the held blocks' price
 };
-
-// est_tokens= with `addedBytes` more priced markup. Through the render's converged ledger when it reproduces the printed number: the
-// emitter's own fixpoint over the combined markup, so the rounding and the number's own digits are charged once, as for any other
-// markup (CodeRabbit #954: rounding the added bytes apart could price one token under). Else the added bytes at the markup rate.
-inline std::size_t gradedEstTokens( std::size_t printed, std::size_t addedBytes, const rw::ForAnswerLedger* ledger )
-{
-    std::size_t was = 0;
-    if( ledger != nullptr && ledger->priced )
-    {
-        (void)rw::pricedRootAttrTokens( ledger->markupBytes, rw::kBytesPerTokenDefault, ledger->bodyTokens, &was );
-    }
-    if( ledger == nullptr || !ledger->priced || was != printed )
-    {
-        return printed + rw::tokensForEmittedBytes( addedBytes, rw::kBytesPerTokenDefault );
-    }
-    std::size_t now = 0;
-    (void)rw::pricedRootAttrTokens( ledger->markupBytes + addedBytes, rw::kBytesPerTokenDefault, ledger->bodyTokens, &now );
-    return now;
-}
 
 // A grade that did not fit: the page is served ungraded (report-only, so the answer is the one without it, byte for byte). A grade the
 // caller asked for by name is named on stderr, outside the capped XML, with the limit that bound (CodeRabbit #866); a default-on
@@ -1107,7 +1087,9 @@ inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGra
     if( const std::optional<RootCount> est = rootCountOf( graded, "est_tokens" ) )
     {
         // the held block's own bytes stay out of the root's price: forHeldBlocksPrice charges the graded block whole, once
-        const std::size_t priced = gradedEstTokens( est->n, added.total - added.held, fit.ledger );
+        // priced apart at the markup rate, so test/lib/ungrade.py inverts it exactly (relevancefloorcheck (4f)); repricing through the
+        // render's ledger fixpoint (CodeRabbit #954) is card AG-LEDGER-PRICE
+        const std::size_t priced = est->n + rw::tokensForEmittedBytes( added.total - added.held, rw::kBytesPerTokenDefault );
         // a fitted budget's own price (ForBudgetFitter::fitsWhole): est_tokens= plus the blocks it holds (budgetmonotonecheck (b)); a
         // budget answered without the fitter (--signatures-only) bounds est_tokens= alone
         if( fit.tokenLimit > 0 && priced + ( fit.fitted ? rw::forHeldBlocksPrice( graded ) : 0 ) > fit.tokenLimit )
@@ -6090,7 +6072,7 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
     // a block the budget cut is no longer the set its grade describes.
     if( wholeFit )
     {
-        applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn, .ledger = &ledger, .fitted = true } );
+        applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn, .fitted = true } );
     }
     return out;
 }
@@ -6277,8 +6259,7 @@ inline GradeFit forGradeFit( const rw::Config& cfg, const rw::ForAnswerLedger& l
     return { .pageCapped   = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetKnob().on,
              .reserveBytes = forSitesBytes( ledger ),
              .tokenLimit   = target > 0 && ceiling > 0 ? std::min( target, ceiling ) : std::max( target, ceiling ),
-             .asked        = cfg.answerGradeSpec == rw::answergrade::kOn,
-             .ledger       = &ledger };
+             .asked        = cfg.answerGradeSpec == rw::answergrade::kOn };
 }
 
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
