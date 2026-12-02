@@ -978,6 +978,7 @@ for _g in \
     qchurnmemocheck \
     qdclonepaircheck \
     qdconstructscheck \
+    qdcouplingcheck \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \

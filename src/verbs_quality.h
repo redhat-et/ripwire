@@ -1454,7 +1454,7 @@ std::optional<int> refuseForeignAckSelection( const rw::Config& cfg, const rw::q
 // this prose either: several gates grep the header counters (regressions=, gating=, stale=) and a
 // quoted example here would be matched ahead of the real one.
 
-// Always. The verb, the thirteen kinds, the three axes, the exit predicate, and the two counters that are
+// Always. The verb, the fourteen kinds, the three axes, the exit predicate, and the two counters that are
 // printed even at zero. Every row in the document — finding rows and stale-ack rows alike — carries
 // kind=, so it is defined here rather than in either conditional row dictionary.
 // P8 (L7): the bar= literals in emitRow mirror quality.h's constants — pinned here so a moved bar cannot drift the row
@@ -1789,6 +1789,25 @@ inline constexpr const char* kQdFailureDefaultLegend =
     "every language: a caller reads the failure as \"none\". A comment on the handler or the value_or line, a log call, or an "
     "if that tests the read first refuses it. ";
 
+// QD-COUPLING (#845) — emitted only when a coupling row is in the document.
+inline constexpr const char* kQdCouplingLegend =
+    "a coupling row is a change the diff made to the file-level import graph. facet=\"new-cycle\": an import cycle new at the "
+    "target, a file that joined an existing one (joined=), or existing cycles merged into one (merged=N); cycle= lists its files "
+    "(8, then +N), sym= is the first file the change put in it, was= is the largest baseline cycle it grew from and now= its size. "
+    "It GATES unless every file the change put in a cycle is test code (sev=\"minor\" scope=\"test\"). "
+    "facet=\"coupling-change\": Ca (what depends on it) or Ce (what it depends on) rose; at= says over what: file (distinct "
+    "in-repo files, the --deps graph), dir (distinct directories, --arch's numbers, with a= abstractness and d= distance) or "
+    "module (the layers the repo's .ripwire_arch_rules declares, in --arch's grammar); ca= ce= i= (instability) a= d= read "
+    "baseline..now, was=/now= are Ca+Ce. Report-only (sev=\"minor\"): cand=\"1\" marks a move of 3 or more in Ca or Ce, the first gating "
+    "candidate. ";
+
+// QD-COUPLING — present-only: rides with coupling_unread_for_lang= / coupling_modules= / coupling_base= on the root.
+inline constexpr const char* kQdCouplingRootLegend =
+    "coupling_unread_for_lang=: languages of non-test files whose imports this build does not read; their files get no "
+    "coupling row, which means unknown, not unchanged. coupling_modules=read: the repo's .ripwire_arch_rules declared the "
+    "at=\"module\" units; unread: it is present but not a regular file or declares no layer. coupling_base=unread: the "
+    "baseline carries no coupling record (a --quality-baseline sidecar), so no coupling row was judged. ";
+
 // QD-TANGLE — emitted only when a tangle row is in the document.
 inline constexpr const char* kQdTangleLegend =
     "a tangle row GATES when the function is new, crossed the bar or its score grew while over it (not a moved body, not test "
@@ -1945,6 +1964,7 @@ struct QualityDeltaLegendParts
     bool                                          ratchetRead             = false;   // D4: ratchet_ref= is on the root
     bool                                          anyImproved             = false;   // QD-CREDIT-ROW: the <improved> section is in the document
     bool                                          shellCut                = false;   // CR712-SHSTATUS-DEPTH: shell_cut= is on the root
+    bool                                          couplingRoot            = false;   // QD-COUPLING: a coupling_* attribute is on the root
 };
 
 // qd-memory-degrade — present-only: each rides only with the attributes it defines. No double dash anywhere in them
@@ -2041,6 +2061,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "coupling"; },                          kQdCouplingLegend },
 };
 
 // Section (5) of emitQualityDeltaLegend: the row dictionary, and its clone-family half. Called only when the document has a row.
@@ -2181,6 +2202,10 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     if( p.shellCut )
     {
         rw::emitRaw( out, kQdShellCutLegend );   // CR712-SHSTATUS-DEPTH
+    }
+    if( p.couplingRoot )
+    {
+        rw::emitRaw( out, kQdCouplingRootLegend );   // QD-COUPLING
     }
 
     if( p.scoped )
@@ -3022,6 +3047,7 @@ struct QdRootFields
     QdRootField history;                 // hwh-fix4 (N1): history a gating kind could not read (unread_history=)
     QdRootField ratchet;                 // D4: the ratchet's reference point and what it could not read
     QdRootField shellCut;                // CR712-SHSTATUS-DEPTH: shell files whose defect-shape scan the nesting budget cut
+    QdRootField coupling;                // QD-COUPLING: coupling_unread_for_lang= coupling_modules= coupling_base= (quality::couplingRootAttrs)
 };
 
 // The root's tail in one order for both formats. `foldAttrs` (XML only) is the stale fold's stale_by_kind=/stale_next=,
@@ -3035,7 +3061,7 @@ std::string qdRootTail( const QdRootFields& f, QdFormat format, std::string_view
         out += field->in( format );
     }
     out += foldAttrs;
-    for( const QdRootField* field : { &f.kinds, &f.history, &f.ratchet, &f.shellCut } )
+    for( const QdRootField* field : { &f.kinds, &f.history, &f.ratchet, &f.shellCut, &f.coupling } )
     {
         out += field->in( format );
     }
@@ -3095,6 +3121,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     f.ratchet               = { quality::ratchetAttrsXml( basis.extras, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ),
                                 quality::ratchetAttrsJson( basis.extras ) };
     f.shellCut              = qdCountField( "shell_cut", basis.extras.shellCut, basis.extras.shellCut != 0 );
+    f.coupling              = fromPair( quality::couplingRootAttrs( basis.extras ) );
     return f;
 }
 
@@ -3420,7 +3447,8 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                               .memorySkippedShare = rep.kd.memorySkipped != 0 && refs.selected != quality::kAllKinds,
                               .historyUnread = basis.historyUnread.any(), .anyRustTestExcluded = basis.rustTestExcluded,
                               .staleTree = refs.staleTree, .ratchetRead = !basis.extras.ratchetRef.empty(),
-                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0 }, out );
+                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0,
+                              .couplingRoot = !rw::quality::couplingRootAttrs( basis.extras ).first.empty() }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
     // prefix is one collision from unverifiable.
