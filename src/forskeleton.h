@@ -514,7 +514,10 @@ inline constexpr std::string_view kPackageEntryNames[] = { "__init__.py", "__mai
         }
     }
     std::sort( pkg.begin(), pkg.end(), []( std::string_view a, std::string_view b )
-    { return std::ranges::count( a, '/' ) != std::ranges::count( b, '/' ) ? std::ranges::count( a, '/' ) < std::ranges::count( b, '/' ) : rw::sortutil::svLess( a, b ); } );
+    {
+        const auto depthA = std::ranges::count( a, '/' ), depthB = std::ranges::count( b, '/' );
+        return depthA != depthB ? depthA < depthB : rw::sortutil::svLess( a, b );
+    } );
     for( std::size_t k = 0, added = 0; k < pkg.size() && added < kPackageEntryCap && out.size() < kEntryCap; ++k )
     {
         if( std::ranges::none_of( out, [ & ]( const std::string& o ) { return o.starts_with( pkg[ k ] ); } ) )
