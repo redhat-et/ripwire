@@ -50,7 +50,7 @@ Two limits apply to nearly everything here and are not repeated in every section
 
 **security — scan skill files for injection / exfiltration patterns (exit 2 = CRITICAL, 1 = WARN,** — [`--scan-skill`](#--scan-skillfile) · [`--scan-skills`](#--scan-skillsdir) · [`--force`](#--force)
 
-**knobs / modes** — [`--rank-by`](#--rank-bypagerankauthorityhubrrfchurnchurn-decay) · [`--in`](#--indir) · [`--format`](#--formatxmlcolumnarrows) · [`--format`](#--formatcandidates) · [`--legend`](#--legendfullcompactdictlastfirst) · [`--page-bytes`](#--page-bytesnk) · [`--rows`](#--rowslineselements) · [`--bodies`](#--bodiesinlinepointer) · [`--qsubject`](#--qsubjectonoff) · [`--skeleton`](#--skeletononoff) · [`--no-verb-route`](#--no-verb-route) · [`--legend-dict`](#--legend-dictcorekey) · [`--legend-have`](#--legend-havehavehave) · [`--legend-seen`](#--legend-seenfile) · [`--json`](#--json) · [`--limit`](#--limitn---offsetm) · [`--exclude`](#--excludesubstr) · [`--map-diff`](#--map-diff) · [`--cache`](#--cachepath) · [`--index-out`](#--index-outbase) · [`--no-cache`](#--no-cache) · [`--no-ignore`](#--no-ignore) · [`--max-file-size`](#--max-file-sizenkmg) · [`--max-memory`](#--max-memorynkmg) · [`--refetch`](#--refetch) · [`--scip`](#--scipindexscip) · [`--pin-census`](#--pin-censusfile) · [`--mcp`](#--mcp) · [`--mcp-legend`](#--mcp-legendwhen) · [`--mcp-tools`](#--mcp-toolslist) · [`--lsp`](#--lsp) · [`--lsp-langmap`](#--lsp-langmapfile) · [`--listen`](#--listenhostport) · [`--mcp-token`](#--mcp-tokent) · [`--allow-remote-edits`](#--allow-remote-edits) · [`--eval-stray`](#--eval-strayfile) · [`--eval`](#--eval) · [`--eval-retrieval`](#--eval-retrieval) · [`--eval-mined`](#--eval-minedfile) · [`--eval-skills`](#--eval-skillsfile) · [`-h`](#-h---help) · [`-v`](#-v---version)
+**knobs / modes** — [`--rank-by`](#--rank-bypagerankauthorityhubrrfchurnchurn-decay) · [`--in`](#--indir) · [`--format`](#--formatxmlcolumnarrows) · [`--format`](#--formatcandidates) · [`--legend`](#--legendfullcompactdictlastfirst) · [`--page-bytes`](#--page-bytesnk) · [`--rows`](#--rowslineselements) · [`--bodies`](#--bodiesinlinepointer) · [`--qsubject`](#--qsubjectonreportoff) · [`--no-verb-route`](#--no-verb-route) · [`--legend-dict`](#--legend-dictcorekey) · [`--legend-have`](#--legend-havehavehave) · [`--legend-seen`](#--legend-seenfile) · [`--json`](#--json) · [`--limit`](#--limitn---offsetm) · [`--exclude`](#--excludesubstr) · [`--map-diff`](#--map-diff) · [`--cache`](#--cachepath) · [`--index-out`](#--index-outbase) · [`--no-cache`](#--no-cache) · [`--no-ignore`](#--no-ignore) · [`--max-file-size`](#--max-file-sizenkmg) · [`--max-memory`](#--max-memorynkmg) · [`--refetch`](#--refetch) · [`--scip`](#--scipindexscip) · [`--pin-census`](#--pin-censusfile) · [`--mcp`](#--mcp) · [`--mcp-legend`](#--mcp-legendwhen) · [`--mcp-tools`](#--mcp-toolslist) · [`--lsp`](#--lsp) · [`--lsp-langmap`](#--lsp-langmapfile) · [`--listen`](#--listenhostport) · [`--mcp-token`](#--mcp-tokent) · [`--allow-remote-edits`](#--allow-remote-edits) · [`--eval-stray`](#--eval-strayfile) · [`--eval`](#--eval) · [`--eval-retrieval`](#--eval-retrieval) · [`--eval-mined`](#--eval-minedfile) · [`--eval-skills`](#--eval-skillsfile) · [`-h`](#-h---help) · [`-v`](#-v---version)
 
 ---
 
@@ -965,7 +965,9 @@ $ ./build/ripwire . --path=main,rankGraphTeleport
 
 ### `--defs=NAME[,NAME...]`
 
-**Answers:** list the definitions each name binds (up to 16 names), with the spelling that picks each alone per definition: file:line, kind, class=source|test, callers, and sel= — paste it into any SYM verb
+**Answers:** list the definitions each name binds (up to 16 names), with the spelling that picks each alone per definition: file:line, kind, class=source|test, callers, and sel= — paste it into any SYM verb.
+
+RIPWIRE_DEFS_DECL=typed (off by default) adds, on the first row of a 1-2 definition answer in C, C++ (CUDA, Metal), Rust, Go, Java or C#, decl= (its head as written, cut at 120 B) and type=Name@file:L-E (one hop)
 
 **Try it**
 
@@ -4783,21 +4785,11 @@ docs/EVALS.md]]>
 - pointer serves each one (fold, key, slice member, follow) as the skip row that names it, <skip p= n= l= e= bytes= next=>, l..e its source lines, next= the --expand that serves it, and the page ends at the row it ended at with the bodies (no later row moves up).
 - any other value, or the flag without --for, is refused.
 
-### `--qsubject=on|off`
+### `--qsubject=on|report|off`
 
-**Answers:** (with --for) the report-only subject= on the root of page 1, on by default: what the question asks about, read from its words.
+**Answers:** (with --for) what the question asks about, read from its words, on by default: the subject= on the root of page 1, and the route reads it.
 
-A symbol the index resolves is printed as a selector; subject_type=literal|file|glob marks a quoted text, a file or a name pattern instead; subject_multi="1" marks a question that asks for every definition. A routed answer carries them on <route>. Nothing is routed, ranked or cut by them, and a page with no room for them under its budget_bytes= goes without; a --token-budget answer carries them only when the budget fits the whole answer. off prints none of them, the rest byte for byte the same. The flag decides over RIPWIRE_QSUBJECT=0 in both directions; any other value, or the flag without --for, is refused.
-
-**Caveats (stated by the binary):**
-
-- any other value, or the flag without --for, is refused.
-
-### `--skeleton=on|off`
-
-**Answers:** (with --for) answer a subject-less whole-repo orient question with its directory skeleton (on by default): a question such as "map of the codebase: main subsystems, key files, entry points" gets page 1 as one row per directory of production code, its files most-called first and its lead files' top symbols, in about 4.5 KB;
-
-a directory that holds a large share of the code is split into its call-graph clusters. The root's next= is the ranked answer instead. off serves the ranked answer, byte for byte. The flag decides over RIPWIRE_SKELETON=0 in both directions; any other value, or the flag without --for, is refused.
+A symbol the index resolves is printed as a selector; subject_type=literal|file|glob marks a quoted text, a file or a name pattern instead; subject_multi="1" marks a question that asks for every definition. A routed answer carries them on <route>. On, a question that asks where a plain-named subject is defined is answered by the defs verb, one that asks where a quoted text is produced by the grep verb, and the call-graph routes take the subject, not the last backticked name. report prints subject= and routes as before. A page with no room for subject= under its budget_bytes= goes without, and a --token-budget answer carries it only when the budget fits the whole answer. off prints none of it and routes as before. The flag decides over RIPWIRE_QSUBJECT (0 or off, report) in every direction; any other value, or the flag without --for, is refused.
 
 **Caveats (stated by the binary):**
 
@@ -4848,7 +4840,7 @@ _The session legend dictionary the MCP server serves as ripwire://legend-dict/fu
 
 ```
 $ ./build/ripwire . --legend-dict
-ripwire legend dictionary ripwire.dict/v1 dictv=cdafd0fbb68500ff entries=1353
+ripwire legend dictionary ripwire.dict/v1 dictv=0f2e1f930a600bef entries=1361
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)

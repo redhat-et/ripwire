@@ -2356,7 +2356,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                     // honorsPaging), through the same mcpPageArgs window grep/impact/uses/whereis use.
                     resp = pagedResult( [ & ]( McpPageArgs pg )
                     {
-                        const std::string j = symbolQueryJson( path, symbol, name == "find_referencing_symbols", pg );
+                        const std::string j = symbolQueryJson( path, symbol, name == "find_referencing_symbols", pg, redactPtr );
                         // Review M5: both twins answer a miss — find_referencing_symbols is --callers, find_symbol --callees.
                         return j.empty() ? notFoundAnswered( notFoundSym( symbol ),
                                                              NotFoundAnswer{ name == "find_referencing_symbols" ? "callers" : "callees",

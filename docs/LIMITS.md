@@ -324,6 +324,15 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kMaxDepth` | `24` | — | each hop (a word, a variable, a stage, a call) adds one |
 
+### `src/defsdecl.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kDeclCapBytes` | `120` | — | decl= is cut here (decl_cut="1"): a head, not a body |
+| `kDeclGroupsMax` | `2` | — | a named-location answer: at most 2 definition groups for the name |
+
 ### `src/defslookup.h`
 
 Discloses: `alts_capped`, `to_capped`

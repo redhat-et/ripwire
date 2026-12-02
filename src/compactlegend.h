@@ -1042,6 +1042,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // A named location (owner 12-01, selective by measurement): the range every printed row carries and the whole other-file callers list.
     { "e", "d e=: last line", true, "d", MapHeaderRead::No, {}, "defs" },
     { "by", "d by=: its callers in other non-test files when 1-6, file:L name", true, "d", MapHeaderRead::No, {}, "defs" },
+    // DEFS-DECL-TYPED (RIPWIRE_DEFS_DECL, src/defsdecl.h): the first row of a 1-2 definition answer, typed languages.
+    { "decl", "d decl=: its declaration as written, one line", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "decl_cut", "d decl_cut=1: decl= cut at 120 bytes", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "type", "d type=Name@file:L-E: the first type decl= writes that one in-tree definition binds", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "type_defs", "d type_defs=N: that name binds N definitions; type= has no location", true, "d", MapHeaderRead::No, {}, "defs" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },

@@ -69,6 +69,7 @@
 #include "pathroute.h"     // PATH-ROUTE v2: the route verdict, the CLI --path's own predicate
 #include "pathanswer.h"    // PATH-ANSWER: the CLI --path's own answer writer
 #include "defslookup.h"    // D2 part 5: pathAltsOf — path_between's inline alternatives, as on the CLI
+#include "defsdecl.h"      // DEFS-DECL-TYPED: find_symbol's symbol object carries the CLI --defs row's decl / type keys
 
 #include <filesystem>      // §B6 M3: the shared root-path existence/directory check (mcpRootRefusal below)
 #include <functional>
@@ -799,7 +800,7 @@ inline std::string symbolQueryNotes( bool anyVia, bool anyLink, bool anyMiss )
 }
 
 inline std::string symbolQueryJson( const std::string& root, const std::string& name, bool referencingOnly,
-                                    McpPageArgs page = {} )
+                                    McpPageArgs page = {}, RedactCounts* redact = nullptr )
 {
     const McpIndex&     ix  = getIndex( root );
     const IngestResult& ing = ix.ing;
@@ -935,7 +936,9 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     {
         out += "\"root\":\"" + mcpdetail::jsonEscape( root ) + "\",";
     }
-    out += "\"symbol\":" + symObj( chRows.matches.front(), false );
+    // DEFS-DECL-TYPED (RIPWIRE_DEFS_DECL): the CLI --defs row's decl / type keys, by the same rule and helper (surface parity)
+    out += "\"symbol\":" + symObj( chRows.matches.front(), false,
+                                    referencingOnly ? std::string() : defsdecl::symbolKeysJson( ing, g, name, chRows.matches.front(), redact ) );
     // §P10.6 / A6, in the CLI's own key names: defs= = definitions the name resolved to (the rows below are
     // the UNION of all of their neighbours), count= = the un-windowed row total, hop_tested/hop_untested =
     // the partition over that full set.
@@ -6670,7 +6673,7 @@ inline BatchSub runBatchSub( const std::string& root, const std::string& obj, in
         {
             return bad( missingField( "find_symbol" ) );
         }
-        r.payload = symbolQueryJson( root, symbol, false, pageParse.page );   // M13: the batch arm pages these too
+        r.payload = symbolQueryJson( root, symbol, false, pageParse.page, redactPtr );   // M13: the batch arm pages these too; decl= is source text
         if( r.payload.empty() )
         {
             return bad( symbolMissing( "find_symbol", symbol ) );

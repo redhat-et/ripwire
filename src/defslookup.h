@@ -43,6 +43,49 @@ inline constexpr std::size_t kDefRowsCap = kDefTableCap;
 // --defs takes at most this many names in one call (one index load).
 inline constexpr std::size_t kDefsNamesMax = 16;
 
+// DEFS-DECL-TYPED (defsdecl.h): a named-location row's declaration head and its one type hop; empty unless RIPWIRE_DEFS_DECL selects it.
+struct DeclType
+{
+    std::string decl;               // decl=: the head as written, one line (foraliashop.h declText), cut at defsdecl::kDeclCapBytes
+    bool        declCut  = false;   // decl_cut=1: decl= was cut
+    std::string type;               // type=: the first in-tree type decl= writes, Name@file:L-E (one group) or Name (several)
+    std::size_t typeDefs = 0;       // type_defs=N: the type name binds N definition groups (type= then names no location)
+};
+
+// The four keys, absent when empty, in either dialect: XML attributes (the --defs row) or JSON keys (its --json row and MCP
+// find_symbol's symbol object) — one spelling for every surface.
+inline void declTypeKeys( std::string& out, const DeclType& d, bool json )
+{
+    std::vector<char> esc;
+    const auto key = [ & ]( std::string_view name, std::string_view value, bool text )
+    {
+        if( json )
+        {
+            out += ",\"" + std::string( name ) + "\":" + ( text ? "\"" + jsonStr( value ) + "\"" : std::string( value ) );
+        }
+        else
+        {
+            out += " " + std::string( name ) + "=\"" + std::string( text ? escapeXml( value, esc ) : value ) + "\"";
+        }
+    };
+    if( !d.decl.empty() )
+    {
+        key( "decl", d.decl, true );
+    }
+    if( d.declCut )
+    {
+        key( "decl_cut", "1", false );
+    }
+    if( !d.type.empty() )
+    {
+        key( "type", d.type, true );
+    }
+    if( d.typeDefs > 1 )
+    {
+        key( "type_defs", std::to_string( d.typeDefs ), false );
+    }
+}
+
 struct DefRow
 {
     std::uint32_t group     = 0;       // the DefGroups index
@@ -55,6 +98,7 @@ struct DefRow
     // (verbs_navigate.h namedloc::fillPrintedRows); empty elsewhere, so --path's <alts> are unchanged.
     std::uint32_t endLine   = 0;       // e=: the definition's last line, body-inclusive (serialize.h defEndLine); 0 = unknown
     std::string   by;                  // by=: its 1..6 callers in other non-test files, "file:L name, ..." (empty: none, more, or not filled)
+    DeclType      declType;            // decl= / type=: the defs verb's selected row only (defsdecl.h fillSelectedRows)
 };
 
 struct DefLookup
@@ -426,6 +470,7 @@ inline void defRowXml( std::string& out, const IngestResult& ing, const DefLooku
     {
         out += " e=\"" + std::to_string( r.endLine ) + "\"";
     }
+    declTypeKeys( out, r.declType, /*json=*/false );
     if( !r.by.empty() )
     {
         out += " by=\"" + std::string( escapeXml( r.by, esc ) ) + "\"";
@@ -449,6 +494,7 @@ inline void defRowJson( std::string& out, const IngestResult& ing, const DefLook
         out += ",\"decl_only\":1";
     }
     aliasTargetAttrsJson( out, aliasTargetText( ing, s, redact ) );
+    declTypeKeys( out, r.declType, /*json=*/true );
     out += "}";
 }
 
