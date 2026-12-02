@@ -1134,6 +1134,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "ratchet_ref", "ratchet_ref=TAG ratchet_judged=N: N tangle rows' functions compared with their best since TAG; ratchet_unread= / ratchet_cut=1: versions not measured", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // CR712-SHSTATUS-DEPTH (src/verbs_quality.h QdRootFields::shellCut): present when not 0
     { "shell_cut", "shell_cut=N: shell files whose parse stopped at nesting depth 64; such a file's defect-shape scan is discarded whole", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    // CHECK-DEFAULTS (src/verbs_quality.h QdRootFields::unscannedLangs): present when a changed code file's language has no defect-shape scanner
+    { "unscanned_langs", "unscanned_langs=: languages of changed code files defect-shape has no scanner for (it scans C, C++, Python, Bash, Markdown); unknown: git could not list them", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },

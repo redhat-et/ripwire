@@ -387,7 +387,7 @@ struct Config
     bool             baselineUpdate  = false;              // --baseline-update: merge current violations into baseline (accept new debt), exit 0
     bool             deadCode        = false;              // --dead-code[=DIR]: internal source functions with zero indexed callers (a name-based graph reading, not a confidence score)
     std::string_view deadCodeDir;                          // --dead-code=DIR: restrict scan to DIR — matched as WHOLE path components (a dir, a nested dir, or a filename); a filter naming nothing indexed REFUSES (§P0.3). Leading ./ anchors DIR at the repo root instead of matching that component anywhere (§A10.6)
-    bool             qualityBaseline = false;              // --quality-baseline: snapshot ccx/clones/dead to .ripwire_quality_baseline
+    bool             qualityBaseline = false;              // --quality-baseline: snapshot every kind to .ripwire_quality_baseline
     bool             allowDirty      = false;              // --allow-dirty: let --quality-baseline pin on a tree that DIFFERS from HEAD (H11) — the sidecar is
                                                             // then stamped dirty=1/absorbed=N and every later --quality-delta carries baseline_absorbed=
     bool             showStale       = false;              // --show-stale: with --quality-delta, print the stale-ack rows (and the full header) a
@@ -399,7 +399,7 @@ struct Config
     bool             qualityAck      = false;              // --quality-ack[=REASON]: accept the current findings into .ripwire_quality_acks (per-finding ratchet); shares qualityDelta's baseline resolution
     std::string_view qualityAckReason;                     // the reason recorded next to each acked finding
     std::string_view qualityAckOnly;                       // --ack-only=SUBSTR[,SUBSTR]: ack only findings whose kind, canonical id or facet (e.g. format-arity) contains one of these (default: all)
-    std::string_view qualityKinds;                         // qd-memory-degrade --quality-kinds=K[,K]: run only these kinds of the range form (the names are validated in the verb)
+    std::string_view qualityKinds;                         // qd-memory-degrade --quality-kinds=K[,K]: run only these kinds of either --quality-delta form (the names are validated in the verb)
     std::string_view qualityScope;                         // P1 --scope=GLOB[,GLOB...]: the OWNERSHIP partition for a shared working tree —
                                                             // findings outside it are printed but never gate, and --quality-ack refuses to write them.
                                                             // Grammar + floors: rw::quality's SCOPE block. Only with --quality-delta/--quality-ack (refused elsewhere)
@@ -1765,7 +1765,7 @@ inline constexpr char kHelpHead[] =
         "                               from the corpus rather than invented. propose= is a SUGGESTION, never a safe-to-blind-apply\n"
         "                               rename -- an actual rename needs --uses to prove the complete reference set first. Exit 0\n"
         "                               always: a lens, not a gate. Pages limit=N (offset=M); default 40 rows\n"
-        "    --naming-locals            (with --lint) run the naming rules over local variables too; off by default\n"
+        "    --naming-locals            (with --lint) run the naming rules over C/C++ local variables too; off by default\n"
         "                               OPT-IN --lint MODIFIER (requires --lint; refused alone), OFF by default:\n"
         "                               local-variable-indexing plan Phase 2 (docs/LOCALS_INDEXING.md). Runs the\n"
         "                               naming-short/naming-wordy/naming-underscore/naming-case predicates (same tags, same rule\n"
@@ -1851,8 +1851,8 @@ inline constexpr char kHelpHead[] =
         "                               spelling you passed, so a rules file means the same thing in every checkout\n"
         "    --arch=FILE --baseline     write .ripwire_arch_baseline (accept current debt as baseline), exit 0\n"
         "    --arch=FILE --baseline-update  merge current violations into baseline (accept new debt), exit 0\n"
-        "    --lint                     run the built-in AST checks: c-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout\n"
-        "                               built-in AST checks (c-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout, ...). naming-uninformative\n"
+        "    --lint                     run the built-in AST checks: c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout\n"
+        "                               built-in AST checks (c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout, ...). naming-uninformative\n"
         "                               is ONE-SIDED by design: it fires only when a name's subtokens are ALL corpus-common\n"
         "                               (BM25 idf over the identifier-name corpus) AND its body clears a size floor — a\n"
         "                               high-idf (distinctive) name is never penalised, unlike the withdrawn name<->body rule.\n"
@@ -1939,8 +1939,8 @@ inline constexpr char kHelpHead[] =
         "                               not in count= (code outside the tree may call them; zero means none found here), each with the\n"
         "                               unused-in-file verdict (v=unused|test-only|file-only|unknown, why= names a string, registry,\n"
         "                               decorator or re-export that may reach it); files= of files_total= and shown= of total= disclose caps\n"
-        "    --quality-baseline         snapshot today's complexity, clones and dead code as the floor to measure against\n"
-        "                               snapshot ccx/clones/dead-code to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree). On a tree that\n"
+        "    --quality-baseline         snapshot every kind's findings today as the floor to measure against\n"
+        "                               snapshot every kind to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree). On a tree that\n"
         "                               DIFFERS from HEAD it computes the HEAD delta FIRST and REFUSES (exit 1) rather than pin the debt already in the\n"
         "                               tree as the floor — it names how many gating findings it would absorb and the first of them. Commit, or pass\n"
         "                               --allow-dirty. The pin is stamped with HEAD and with THIS build's identity, and only this build honors it.\n"
@@ -2016,12 +2016,13 @@ inline constexpr char kHelpHead[] =
         "                               (kinds_skipped=, ingest_scope=\"changed-files\", memory_need=, also_skipped=) and kinds_next= replays exactly them. Exit 2 when a row gates (the\n"
         "                               skipped kinds only add rows), else 6 — partial, never 0; exit 5 only when even the changed files do not fit or cannot stand in for the trees\n"
         "                               (a symlink, an export attribute). --quality-ack (it needs every kind's rows) skips the projection: only a real memory stop refuses it (exit 5, ledger untouched).\n"
-        "    --quality-kinds=K[,K...]   (with --quality-delta=A..B) run only the named kinds — the replay a partial answer hands back\n"
-        "                               (with --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the thirteen: api-surface, complexity, dead-code, defect-shape,\n"
-        "                               duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity. The same code\n"
-        "                               and bars apply; exact/near overlaps merge only when both clone kinds are selected. The header names the unselected kinds (kinds_skipped=,\n"
-        "                               skipped_why=\"selector\"); stale acks are judged only for selected kinds, and passes they do not need are skipped. Unknown names are refused\n"
-        "                               (exit 1); also refused beside --quality-ack or --quality-baseline and on the bare form (working tree and MCP have no selector yet).\n"
+        "    --quality-kinds=K[,K...]   (with --quality-delta) run only the named kinds — the replay a partial answer hands back\n"
+        "                               (with --quality-delta or --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the thirteen: api-surface, complexity, dead-code, defect-shape,\n"
+        "                               duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity. A named kind's rows are\n"
+        "                               exactly its rows in a full answer (same code, same bars), except that exact/near clone overlaps merge only when both clone kinds are named; the\n"
+        "                               header names the others (kinds_skipped=, skipped_why=\"selector\"), stale acks are judged for the named kinds only, and a pass no named kind needs\n"
+        "                               does not run. An unknown name is refused (exit 1) naming the thirteen; refused beside --quality-ack or --quality-baseline (the MCP quality_delta\n"
+        "                               tool has no selector yet).\n"
         "                               A selection the changed files cannot answer (whole-tree kinds, with or without defect-shape) is never pre-empted by the memory\n"
         "                               projection: it runs in full, and only a real memory stop refuses it (exit 5) — so the kinds_next= replay is not degraded again.\n"
         "    --dmm[=REV|A..B]           score a change as ONE number in [0,1], so quality trends across commits\n"
@@ -6249,18 +6250,18 @@ inline void validateConfig( Config& c ) noexcept
         c.ok = false;
     }
 
-    // qd-memory-degrade — --quality-kinds selects kinds of the RANGE form only: the working-tree form (and its MCP twin) has
-    // no selector yet, so there it would be a silently ignored flag. Beside --quality-ack it would accept a partial report as
-    // if it were the whole one; beside --quality-baseline it would pin a floor missing every unnamed kind. Refused by name.
+    // qd-memory-degrade — --quality-kinds selects kinds of either --quality-delta form (the working tree since CHECK-DEFAULTS).
+    // Beside --quality-ack it would accept a partial report as if it were the whole one; beside --quality-baseline it would pin
+    // a floor missing every unnamed kind. Refused by name.
     if( !c.qualityKinds.empty() && ( c.qualityAck || c.qualityBaseline ) )
     {
         rw::emitTo( stderr, "ripwire: --quality-kinds runs a subset of the kinds, and {} needs every kind's rows — drop one of the two\n",
                     c.qualityAck ? "--quality-ack" : "--quality-baseline" );
         c.ok = false;
     }
-    else if( !c.qualityKinds.empty() && c.qualityDeltaRange.empty() )
+    else if( !c.qualityKinds.empty() && !c.qualityDelta )
     {
-        rw::emitRaw( stderr, "ripwire: --quality-kinds selects kinds of the range form --quality-delta=A..B (two commits); the working-tree --quality-delta has no kind selector\n" );
+        rw::emitRaw( stderr, "ripwire: --quality-kinds selects the kinds of --quality-delta — pass both (e.g. ripwire <dir> --quality-delta --quality-kinds=defect-shape)\n" );
         c.ok = false;
     }
 

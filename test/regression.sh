@@ -1000,6 +1000,7 @@ for _g in \
     qdspawncheck \
     qdtestdeadcheck \
     qdtype3oncecheck \
+    qdunscannedcheck \
     qextractionkeycheck \
     qmetricscheck \
     qoriginoraclecheck \

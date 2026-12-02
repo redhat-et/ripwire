@@ -41,6 +41,7 @@
 #include "graphlegend.h"   // §H4 §3.4: the ONE counts_floor= marker + shared graph-count legend wording (CLI ≡ MCP)
 #include "crossref.h"      // the shared cross-branch content index (whereis / stray_content)
 #include "qdbestsince.h"   // D4: quality::tangleBestSince — quality_delta's ratchet (CLI parity)
+#include "qdunscanned.h"   // CHECK-DEFAULTS: quality::worktreeUnscannedLangs — quality_delta's unscanned_langs= (CLI parity)
 #include "darkflags.h"     // the shared dark-content gate harvest (flags)
 #include "flipimpact.h"    // the flags verb's `symbol` argument: one gate's flip blast radius
 #include "typeuse.h"       // L7: the impact verb's type tier (CLI ≡ MCP)
@@ -5015,6 +5016,7 @@ struct QualityDeltaOutcome
     // code, so this field is the only way it learns that "gating":0 is a floor over history that could not be read.
     std::string                       historyJson;
     rw::quality::DeltaExtras          extras;   // D4 ratchet source + disclosure, QD-CREDIT-ROW improvements (the CLI's DeltaBasis::extras)
+    std::string                       unscannedLangs;   // CHECK-DEFAULTS: the CLI root's unscanned_langs= twin (quality::worktreeUnscannedLangs), present-only
 };
 
 // §B6 M10 — a CORRUPT sidecar used to read as "no sidecar". readBaseline reports a file that yields no header,
@@ -5117,6 +5119,7 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
     // made it honor sidecars this arm dropped, which is the divergence R3 revoked.
     rw::quality::BaselineSelection baseSel = rw::quality::selectBaseline( root, sidecar, /*removeStaleFile=*/false );
     rw::quality::TreePasses        passes;   // QD-IDENTITY-ONCE: the CLI's sharing, over this `ing` (verbs_quality.h DeltaBasis::passes)
+    bool                           treeIsHead = false;   // CHECK-DEFAULTS: the CLI's DeltaBasis::treeIsHead
     if( !baseSel.isSidecarHonored() )
     {
         // #228 part 1 — the IDENTITY BASIS, through the SAME seam the CLI takes (quality::computeHeadBasis).
@@ -5131,6 +5134,7 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
         }
         baseSel.snapshot       = std::move( basis.snapshot );
         oc.headBasis           = basis.basis;
+        treeIsHead             = basis.treeIsHead();
     }
 
     // R1 IDENTITY: the SAME healing pre-pass the CLI runs, through the one entry point, and BEFORE
@@ -5147,6 +5151,7 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
                                                nullptr, &oc.declinedCallExcluded, &oc.valueRefExcluded, rw::quality::KindScope{}, &historyUnread, &passes, &oc.extras );
     historyUnread.renames = heal.renames.refusedPartial && baseSel.marker == std::string_view( "sidecar" );   // the CLI's own rule
     oc.historyJson = rw::quality::historyUnreadDisclosure( historyUnread ).second;
+    oc.unscannedLangs = rw::quality::worktreeUnscannedLangs( root, ing, root, treeIsHead );   // every kind runs here, defect-shape included
 
     // signal-to-noise round: honor the per-finding ack ratchet exactly like the CLI — the acks sidecar is
     // root-qualified (same SIDECAR LOCATION discipline as the baseline), suppression is reported via `acked`.
@@ -5241,6 +5246,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                     + oc.historyJson
                     + rw::quality::ratchetAttrsJson( oc.extras )
                     + countFieldOrEmpty( "shell_cut", oc.extras.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
+                    + ( oc.unscannedLangs.empty() ? std::string() : ",\"unscanned_langs\":\"" + oc.unscannedLangs + "\"" )   // CHECK-DEFAULTS (QdRootFields::unscannedLangs)
                     + ",\"at\":" + atJson + ",\"r\":[";
     bool first = true;
     for( const rw::quality::Regression& r : oc.regs )
