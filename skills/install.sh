@@ -722,7 +722,7 @@ wantWorkflow=0            # --hook-workflow: the SessionStart workflow hook, its
 wantContributor=0
 wantLocatorAgent=1        # owner ruling 189 (2026-11-22): ON BY DEFAULT for Claude; --no-locator-agent / RIPWIRE_NO_LOCATOR_AGENT opt out
 [ -z "${RIPWIRE_NO_LOCATOR_AGENT:-}" ] || wantLocatorAgent=0
-wantPrefixFull=0          # PREFIX-DIET OFF arm (2026-11-29): --prefix-full / RIPWIRE_PREFIX_FULL install the pre-diet descriptions
+wantPrefixFull=0          # PREFIX-DIET OFF arm (2026-11-29): --prefix-full / a non-empty RIPWIRE_PREFIX_FULL install the pre-diet descriptions (empty = off, as src/wrap.h prefixFullOn)
 [ -z "${RIPWIRE_PREFIX_FULL:-}" ] || wantPrefixFull=1
 explicitPath=""
 for arg in "$@"; do

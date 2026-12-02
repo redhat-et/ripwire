@@ -25,6 +25,7 @@ TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 # The ON arms measure the default: an exported RIPWIRE_PREFIX_FULL (the OFF switch) would turn B, C, D and E's plain re-run
 # into the pre-diet text. The OFF arms set it explicitly per command.
 unset RIPWIRE_PREFIX_FULL
+unset RIPWIRE_NO_LOCATOR_ROUTE   # it drops the locator sentences from the block (locatorRouteOn), so D's pinned pre-diet sha would miss
 fail=0
 ok() { echo "  ok   $*"; }
 no() { echo "  FAIL $*"; fail=1; }
@@ -148,6 +149,12 @@ cmp -s "$TMP/on" "$TMP/off" \
     && no "D: ON and OFF blocks are byte-identical — the switch does nothing" \
     || ok "D: ON (${onBytes} B) and OFF (${offBytes} B) blocks differ"
 
+# an EMPTY RIPWIRE_PREFIX_FULL is off in both places (src/wrap.h prefixFullOn, skills/install.sh): the diet block here, slim skills in E
+RIPWIRE_PREFIX_FULL= "$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into CLAUDE.md ---$/,/^# --- end paste ---$/p' | sed '1d;$d' >"$TMP/empty"   # status: compared with the ON block below
+[ "$onBytes" -gt 0 ] && cmp -s "$TMP/on" "$TMP/empty" \
+    && ok "D: RIPWIRE_PREFIX_FULL= (empty) prints the diet block, as unset" \
+    || no "D: RIPWIRE_PREFIX_FULL= (empty) prints $( wc -c <"$TMP/empty" | tr -d ' ' ) B, not the ${onBytes} B diet block"
+
 echo "=== E. the installer's OFF arm: --prefix-full installs the pre-diet descriptions ==="
 RIPWIRE_NO_LOCATOR_AGENT=1 bash "$SKILLS/install.sh" --prefix-full "$TMP/inst" >"$TMP/inst_full.log" 2>&1; rcF=$?
 read -r nFull fullBytes < <( listing "$TMP/inst" )
@@ -168,6 +175,11 @@ read -r nOn onList < <( listing "$TMP/inst" )
 [ "$rcO" -eq 0 ] && [ "$nOn" -eq "$nSkills" ] && [ "$onList" -eq "$listBytes" ] \
     && ok "E: a plain re-run returns every skill to its slim description (${onList} B)" \
     || no "E: the plain re-run left rc=${rcO}, ${nOn} skills, ${onList} B (want ${nSkills} skills, ${listBytes} B)"
+RIPWIRE_PREFIX_FULL= RIPWIRE_NO_LOCATOR_AGENT=1 bash "$SKILLS/install.sh" "$TMP/inst_empty" >"$TMP/inst_empty.log" 2>&1; rcE=$?
+read -r nEmpty emptyList < <( listing "$TMP/inst_empty" )
+[ "$rcE" -eq 0 ] && [ "${nEmpty:-0}" -eq "$nSkills" ] && [ "${emptyList:-0}" -eq "$listBytes" ] \
+    && ok "E: RIPWIRE_PREFIX_FULL= (empty) installs the slim descriptions (${emptyList} B), as the wrap block above" \
+    || no "E: RIPWIRE_PREFIX_FULL= (empty) left rc=${rcE}, ${nEmpty:-0} skills, ${emptyList:-?} B (want ${nSkills} skills, ${listBytes} B)"
 # a payload without the table (a partial checkout, or a package that left it out) must refuse --prefix-full, not install the
 # slim descriptions and report success; the destination is not touched (CodeRabbit #911)
 STAGE="$TMP/stage/skills"; mkdir -p "$STAGE"; cp "$SKILLS/install.sh" "$STAGE/"; cp -R "$SKILLS/ripwire-router" "$STAGE/"

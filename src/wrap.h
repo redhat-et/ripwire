@@ -450,7 +450,7 @@ inline constexpr std::string_view kBlurbLinesFull[] = {
 // change X" (B sent --callers + --impact in 4 of 6 blast-radius sessions); --defs=NAME for a single-name definition (3,011 ->
 // 670 B mean on its re-runs, same files and symbols); and ONE batched turn for an answer's follow-up Reads/greps (only 14 of 292
 // post-answer turns held more than one tool call).
-// RIPWIRE_PREFIX_FULL (any value) prints the pre-diet text instead (wrapUseWhenBlurbLinesFull): the kill switch and OFF arm.
+// RIPWIRE_PREFIX_FULL (any non-empty value) prints the pre-diet text instead (wrapUseWhenBlurbLinesFull): the kill switch and OFF arm.
 // test/prefixbudgetcheck.sh pins this block's byte budget and the paying classes' trigger words.
 //
 // The closing "defaults to break" lines are stated as PROHIBITIONS, and stated LAST, both on purpose.
@@ -459,7 +459,12 @@ inline constexpr std::string_view kBlurbLinesFull[] = {
 // bidding against it. Last, because actionable content at the END of a long context measures up to
 // +30% stronger (the same finding behind `--order=important-last`). Keep it last if you extend this.
 // wrapverbscheck.sh holds the body to a 10-20 line band.
-[[nodiscard]] inline bool prefixFullOn() noexcept { return std::getenv( "RIPWIRE_PREFIX_FULL" ) != nullptr; }
+// RIPWIRE_PREFIX_FULL set to a NON-EMPTY value prints the pre-diet text; unset or empty is the diet (skills/install.sh's rule too).
+[[nodiscard]] inline bool prefixFullOn() noexcept
+{
+    const char* v = std::getenv( "RIPWIRE_PREFIX_FULL" );
+    return v != nullptr && *v != '\0';
+}
 inline constexpr std::string_view kBlurbLinesDiet[] = {
         "## ripwire — deterministic codebase maps (on PATH as `ripwire`)",
         "Reach for it BEFORE blind grep + whole-file reads; add `--legend=full` when a definition is unclear.",
