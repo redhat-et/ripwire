@@ -621,6 +621,7 @@ LABELS = ("gate", "bg", "noterm", "mid", "grandchild", "fg")
 CLEAN_LABELS = ("gate", "cleaner", "fg")
 BUDGET_T, BUDGET_I, GRACE = 6, 120, 3
 REACH_SEC, FINISH_SEC, STOP_BOUND_SEC, CONTROL_WAIT_SEC, SETTLE_SEC = 20, 30, 15, 8, 3
+LATE_CONTROL_SEC = 45   # the readfirst control's ceiling: event-bound (the probe exits after "late"), so only a starved host waits it
 TIMEOUT_LINE = "TIMEOUT after %ds (declared budget=%ds)" % (BUDGET_T, BUDGET_T)
 
 GATE = r'''#!/usr/bin/env bash
@@ -647,12 +648,14 @@ echo "never reached: $out"
 '''
 
 LATEGATE = r'''#!/usr/bin/env bash
-# pargatescheck's admission probe: records "late" 0.3 s into its run, which a gate stopped at its spawn never reaches
+# pargatescheck's admission probe: records "late" 0.3 s into its run, which a gate stopped at its spawn never reaches,
+# then EXITS, so a run_gate() that waits before it looks at the stop (the readfirst control) returns the moment the
+# probe has shown the window, however long a loaded host took to get it there
 D="$( cd "$( dirname "$0" )/.." && pwd )"; P="$D/pids"
 echo "gate $$" >> "$P"
 sleep 0.3
 echo "late $$" >> "$P"
-exec sleep 30
+exit 0
 '''
 
 CHILD = r'''#!/bin/sh
@@ -695,11 +698,14 @@ PREREVIEW = '''def _stop_group(p):
 # run_gate() as e442a5d8 had it: the stop was checked only after a STOP_POLL_SEC wait, so a gate admitted as the signal
 # was recorded ran that long before anything looked. Re-spelled 2026-09-11 against the file-backed capture; the defect is
 # the ORDER of the two checks, not how the output is collected.
-# The first wait is 3.0 s here, not STOP_POLL_SEC (0.5 s): the arm needs the probe gate (bash start + a 0.3 s sleep, then its
+# The first wait is up to 12 s here, not STOP_POLL_SEC (0.5 s): the arm needs the probe gate (bash start + a 0.3 s sleep, then its
 # "late" line) to get past its 0.3 s mark INSIDE that wait. At 0.5 s the 0.2 s of slack is eaten by process starts on a loaded host
 # (the (I control) admission arm FAILED 3 of 3 runs at load average 9-13 on unmodified main 12056c16, "late recorded: False") and
-# the mutant was stopped before it could show its defect. A longer wait changes no ordering: the defect is still
-# "wait first, look at the stop second"; the fixed run_gate() checks the stop before any wait and is not affected.
+# the mutant was stopped before it could show its defect. 3.0 s still lost that race on overloaded macOS CI runners
+# (TIMING-ARMS-CPU 12-01, release macos-26 shard 2/4: "late recorded: False"). So the wait is now EVENT-bounded, not a guess: the
+# probe exits right after recording "late", _wait_for() returns the moment it does, and 40 s (under the harness's 45 s
+# LATE_CONTROL_SEC) is only the ceiling for a host that cannot start a bash in 40 s. A longer wait changes no ordering: the defect is
+# still "wait first, look at the stop second"; the fixed run_gate() checks the stop before any wait and is not affected.
 READFIRST = '''def run_gate(argv, env, limit):
     deadline = time.monotonic() + limit
     fd, capture = tempfile.mkstemp(prefix="ripwire-pargates-capture-", suffix=".out")
@@ -709,7 +715,7 @@ READFIRST = '''def run_gate(argv, env, limit):
              subprocess.Popen(argv, cwd=root, env=env, stdout=fh, stderr=subprocess.STDOUT,
                               start_new_session=True) as p:
             while True:
-                if _wait_for(p, max(0.0, min(3.0, deadline - time.monotonic()))):
+                if _wait_for(p, max(0.0, min(40.0, deadline - time.monotonic()))):
                     return p.returncode, _capture_read(capture), "exited"
                 if stop_signal is not None:
                     _stop_group(p)
@@ -887,7 +893,7 @@ def run_scenario(sc):
         if sc["mode"] == "timeout":
             wait = FINISH_SEC
         elif sc["mode"] == "injected":
-            wait = STOP_BOUND_SEC           # the copy signals itself
+            wait = STOP_BOUND_SEC if sc["mutation"] is None else LATE_CONTROL_SEC   # the copy signals itself
         elif r["reached"]:
             sig = getattr(signal, sc["mode"])
             ts = time.time()

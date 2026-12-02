@@ -42,21 +42,23 @@
 #       answered 2 would mean the scan found a shadow the set missed, or the reverse.
 #   (B) NEAR-LINEAR SCALING — a generated file at ~190 KB / ~770 KB / ~3.1 MB, where BOTH the declaration
 #       count and the identifier count step 4x, so the input is 4x and a quadratic term is 16x. Each 4x step
-#       must cost at most 8x, the same generous-but-decisive slack test/traceasanlinearcheck.sh uses. Five
-#       reps per size, round-robin across the sizes so a burst of host load lands on one rep of each rather
-#       than every rep of one, and the ratios compare MEDIANS.
+#       must cost at most 8x, the same generous-but-decisive slack test/traceasanlinearcheck.sh uses. Three
+#       reps per size in CPU time, round-robin across the sizes, and the ratios compare each size's MINIMUM.
 #   (C) THE DECL-COUNT DIFFERENTIAL — the 56.5% measurement above, as a bound: the many-declaration corpus
 #       must cost at most 1.6x the symbol-matched twin that keeps its declarations next door.
 #
 # WHY THESE TWO ARMS ARE TIMED AND NOT COUNTED, when the measurement of record above is a counter: there is
 # no instruction counter a shell gate can read on BOTH CI legs. `/usr/bin/time -l` reports one on macOS and
 # not on Linux; `perf stat` needs perf_event access a CI container usually refuses. So the bars here are
-# wall clock with medians and wide slack — the shape test/traceasanlinearcheck.sh already uses for exactly
-# this kind of defect — and the margins are wide enough to survive a loaded host: at load 16-37 the fixed
-# binary read 3.4x / 3.9x against the 8x step cap and 1.06x against the 1.6x differential cap, while the
-# unfixed one read 9.3x and 2.27x in instructions (5.3x / 9.3x counted, 2.20-2.35x timed). A number taken
-# here is a regression bar, not a published delta; the counter above is the published one.
-#   (D) RULE SELF-TESTS — arms B and C decide on integer arithmetic over medians; (D) runs those two rules
+# the child's user+sys CPU time (caprun.py --clock cpu), the next-best thing to a counter: a process that is
+# runnable but waiting for a core accrues none of it. They were WALL medians of 5 until 12-01, and on
+# overloaded macOS runners the wait dominated — B1 read 116 -> 1218 ms ("looks quadratic") for a step that
+# costs 3.4x (TIMING-ARMS-CPU). Noise in CPU time can only ADD cost, never remove it, so each size keeps
+# its MINIMUM of three rather than a median: a quadratic is slow on every rep, so the minimum keeps it. The
+# fixed binary read 3.4x / 3.9x against the 8x step cap and 1.06x against the 1.6x differential cap, the
+# unfixed one 9.3x and 2.27x in instructions (5.3x / 9.3x counted, 2.20-2.35x timed). A number taken here
+# is a regression bar, not a published delta; the counter above is the published one.
+#   (D) RULE SELF-TESTS — arms B and C decide on integer arithmetic over per-size minimums; (D) runs those two rules
 #       on fixed numbers (the pre-fix readings, and a passing post-fix set) so a green B/C cannot come from
 #       an arithmetic slip in the comparison itself.
 #
@@ -104,10 +106,21 @@ capRun(){ python3 "$CAPRUN" "$@" 2>&1 | tail -1; }   # capRun SECONDS [opts] -- 
 if [ ! -f "$CAPRUN" ]; then
     no "P0: the runner test/lib/caprun.py is missing — arms B and C cannot time anything"
 else
-    P1="$( capRun 5 -- sh -c 'exit 3' )"; P2="$( capRun 1 -- sleep 5 )"; P3="$( capRun 5 -- "$TMP/no-such-binary" )"
+    # P1/P3/P4/P5 caps are 30-60 s, not 5: they only stop a hang, and under 8 background copies on an M2 starting even
+    # `sh -c 'exit 3'` took over 5 s (TIMING-ARMS-CPU 12-01) -- a cap that tight is itself a wall-clock arm.
+    P1="$( capRun 30 -- sh -c 'exit 3' )"; P2="$( capRun 1 -- sleep 5 )"; P3="$( capRun 30 -- "$TMP/no-such-binary" )"
     case "$P1" in "rc=3 "*) ok "P1: an exit status passes through the runner ($P1)" ;; *) no "P1: the runner did not report rc=3: $P1" ;; esac
     case "$P2" in "TIMEOUT "*) ok "P2: the runner enforces its cap ($P2)" ;; *) no "P2: the runner did not time out a 5 s sleep under a 1 s cap: $P2" ;; esac
     case "$P3" in "EXECFAIL "*) ok "P3: a command that cannot start is EXECFAIL, never a timing" ;; *) no "P3: a missing command was not reported as EXECFAIL: $P3" ;; esac
+    # P4/P5: the arms below time with --clock cpu. A process that only WAITS accrues no CPU (P4: a 1 s sleep reads under
+    # 300 ms), and one that works does (P5: a 0.4 s busy loop reads at least 200 ms) -- so a samples row can be neither
+    # wall time in disguise nor a clock stuck at its 1 ms floor.
+    P4="$( capRun 30 --clock cpu -- sleep 1 )"
+    P5="$( capRun 60 --clock cpu -- python3 -c 'import time
+t = time.process_time()
+while time.process_time() - t < 0.4: pass' )"
+    case "$P4" in "rc=0 ms="*) [ "${P4#rc=0 ms=}" -lt 300 ] && ok "P4: --clock cpu does not count waiting (a 1 s sleep reads $P4)" || no "P4: a 1 s sleep read $P4 under --clock cpu -- the clock counts waiting" ;; *) no "P4: --clock cpu did not time a sleep: $P4" ;; esac
+    case "$P5" in "rc=0 ms="*) [ "${P5#rc=0 ms=}" -ge 200 ] && ok "P5: --clock cpu counts work (a 0.4 s busy loop reads $P5)" || no "P5: a 0.4 s busy loop read $P5 under --clock cpu -- the clock misses work" ;; *) no "P5: --clock cpu did not time a busy loop: $P5" ;; esac
 fi
 
 # ===================================================================================================
@@ -194,14 +207,15 @@ samplesOk=1
 # --stdout/--stderr go to the runner's own sinks, not to this shell: the map is one long line with NO
 # trailing newline (G4), so letting it share stdout with the runner would glue the XML onto the "rc=0 ms="
 # line and `tail -1` would hand back a result nothing can parse.
-timedMap(){ capRun 60 --cwd "$TMP" --stdout /dev/null --stderr /dev/null -- "$BIN" "$1" --no-cache; }
+# --clock cpu: ms= is the child's user+sys CPU time, not wall (the 60 s cap stays wall: a hang may burn no CPU).
+timedMap(){ capRun 60 --cwd "$TMP" --stdout /dev/null --stderr /dev/null --clock cpu -- "$BIN" "$1" --no-cache; }
 msOf(){ case "$1" in "rc=0 ms="*) printf '%s' "${1#rc=0 ms=}" ;; *) printf '%s' "$TIMED_OUT_MS" ;; esac; }
 checkSamples(){ local label="$1" r; shift; for r in "$@"; do
     case "$r" in "rc=0 ms="*|"TIMEOUT "*) ;; *) samplesOk=0; no "B0: a $label run is not a timing sample — $r" ;; esac
 done; }
-medianMs(){ local r; for r in "$@"; do msOf "$r"; echo; done | sort -n | awk '{ v[NR] = $1 } END { print v[ int( ( NR + 1 ) / 2 ) ] }'; }
+minMs(){ local r; for r in "$@"; do msOf "$r"; echo; done | sort -n | head -1; }   # a timeout counts as TIMED_OUT_MS
 allMs(){ local r; for r in "$@"; do printf '%s ' "$( msOf "$r" )"; done; }
-REPS=5
+REPS=3
 
 # ===================================================================================================
 # (B) near-linear scaling: both the declaration count and the identifier count step 4x
@@ -217,14 +231,14 @@ for (( rep = 0; rep < REPS; ++rep )); do
     B1S+=( "$( timedMap "$TMP/s1" )" ); B2S+=( "$( timedMap "$TMP/s2" )" ); B3S+=( "$( timedMap "$TMP/s3" )" )
 done
 checkSamples "1x" "${B1S[@]}"; checkSamples "4x" "${B2S[@]}"; checkSamples "16x" "${B3S[@]}"
-b1=$( medianMs "${B1S[@]}" ); b2=$( medianMs "${B2S[@]}" ); b3=$( medianMs "${B3S[@]}" )
-echo "     samples (ms): 1x [ $( allMs "${B1S[@]}" )]  4x [ $( allMs "${B2S[@]}" )]  16x [ $( allMs "${B3S[@]}" )]"
-echo "     medians of $REPS: 1x ${b1} ms   4x ${b2} ms   16x ${b3} ms"
+b1=$( minMs "${B1S[@]}" ); b2=$( minMs "${B2S[@]}" ); b3=$( minMs "${B3S[@]}" )
+echo "     samples (cpu ms): 1x [ $( allMs "${B1S[@]}" )]  4x [ $( allMs "${B2S[@]}" )]  16x [ $( allMs "${B3S[@]}" )]"
+echo "     min of $REPS (cpu): 1x ${b1} ms   4x ${b2} ms   16x ${b3} ms"
 # B_FLOOR_MS: the 1x cell is ~50 ms, close enough to process-start cost that a fast host could read it as
 # 25 and turn a healthy 3.4x step into a false 7x. Treating anything under the floor as the floor makes the
 # cap no tighter than "4x the floor x 8" and cannot hide a quadratic, which is 16x of a much larger number.
 B_FLOOR_MS=40
-stepOk(){ # $1 = the smaller cell's median ms, $2 = the 4x cell's
+stepOk(){ # $1 = the smaller cell's min ms, $2 = the 4x cell's
     if [ "$1" -ge "$TIMED_OUT_MS" ] || [ "$2" -ge "$TIMED_OUT_MS" ]; then return 1; fi
     local base="$1"; [ "$base" -lt "$B_FLOOR_MS" ] && base="$B_FLOOR_MS"
     [ "$2" -le $(( base * 8 )) ]
@@ -255,11 +269,11 @@ echo "     corpus bytes: hi $( cBytes "$TMP/hi" )   lo $( cBytes "$TMP/lo" )"
 CH=(); CL=()
 for (( rep = 0; rep < REPS; ++rep )); do CH+=( "$( timedMap "$TMP/hi" )" ); CL+=( "$( timedMap "$TMP/lo" )" ); done
 checkSamples "hi" "${CH[@]}"; checkSamples "lo" "${CL[@]}"
-ch=$( medianMs "${CH[@]}" ); cl=$( medianMs "${CL[@]}" )
-echo "     samples (ms): hi [ $( allMs "${CH[@]}" )]  lo [ $( allMs "${CL[@]}" )]"
-echo "     medians of $REPS: hi ${ch} ms   lo ${cl} ms"
+ch=$( minMs "${CH[@]}" ); cl=$( minMs "${CL[@]}" )
+echo "     samples (cpu ms): hi [ $( allMs "${CH[@]}" )]  lo [ $( allMs "${CL[@]}" )]"
+echo "     min of $REPS (cpu): hi ${ch} ms   lo ${cl} ms"
 # The cap is RELATIVE to the lo cell measured in the same minute on the same host, so a loaded box slows
-# both arms together and moves the ratio very little. C_FLOOR_MS keeps a timer-granular lo median from
+# both arms together and moves the ratio very little. C_FLOOR_MS keeps a timer-granular lo minimum from
 # making the cap absurdly tight.
 C_CAP_PCT=160; C_FLOOR_MS=50
 cWithin(){ # $1 = lo ms, $2 = hi ms

@@ -28,7 +28,8 @@
 #       roughly 40 KB / 160 KB / 640 KB / 2.5 MB: each ~4x size step must cost roughly a ~4x time step,
 #       not the ~16x a real O(k^2) would show. Generous slack (8x) keeps this off CI noise while still
 #       catching a genuine quadratic regression, which blows the ratio by 100x+ at the top end. Each size
-#       is timed 5 times, round-robin, and the ratios compare MEDIANS (#352: one stalled sample failed B1).
+#       is timed 3 times in CPU time, round-robin, and the ratios compare each size's MINIMUM (#352: one
+#       stalled sample failed B1; TIMING-ARMS-CPU 12-01: wall medians still read 212 -> 1782 ms on a loaded runner).
 #   (C) REGRESSION — an ordinary single-space ASan frame (test/tracecheck.sh's own fixture) still parses.
 #
 # MUTATION CONTROL: arm B is exactly what a revert to the per-candidate rescan trips — arm A and C still
@@ -37,8 +38,8 @@
 # Re-proven for the median form (#352): a per-word `after.substr( start ).find_first_of( "./" )` rescan planted in
 # scanAsanWordBoundaries measured medians 132 / 1033 / 14094 ms / timeout (40 KB / 160 KB / 640 KB / 2.5 MB) and failed B1, B2 and B3.
 #
-# B3 is RELATIVE (62.5x the run's own 160 KB median; see the comment at B3) so a loaded host cannot flake it; B4 proves the
-# rule on fixed numbers. B3_INJECT_PCT=1200 (test-only) scales the measured 2.5 MB median to simulate the quadratic case.
+# B3 is RELATIVE (62.5x the run's own 160 KB minimum; see the comment at B3) so a loaded host cannot flake it; B4 proves the
+# rule on fixed numbers. B3_INJECT_PCT=1200 (test-only) scales the measured 2.5 MB minimum to simulate the quadratic case.
 #
 # Usage:  bash test/traceasanlinearcheck.sh   |   RIPWIRE_BIN=asan/ripwire bash test/traceasanlinearcheck.sh
 #
@@ -69,10 +70,21 @@ capRun(){ python3 "$CAPRUN" "$@" 2>&1 | tail -1; }   # capRun SECONDS [opts] -- 
 if [ ! -f "$CAPRUN" ]; then
     no "P0: the runner test/lib/caprun.py is missing — arm B cannot time anything"
 else
-    P1="$( capRun 5 -- sh -c 'exit 3' )"; P2="$( capRun 1 -- sleep 5 )"; P3="$( capRun 5 -- "$TMP/no-such-binary" )"
+    # P1/P3/P4/P5 caps are 30-60 s, not 5: they only stop a hang, and under 8 background copies on an M2 starting even
+    # `sh -c 'exit 3'` took over 5 s (TIMING-ARMS-CPU 12-01) -- a cap that tight is itself a wall-clock arm.
+    P1="$( capRun 30 -- sh -c 'exit 3' )"; P2="$( capRun 1 -- sleep 5 )"; P3="$( capRun 30 -- "$TMP/no-such-binary" )"
     case "$P1" in "rc=3 "*) ok "P1: an exit status passes through the runner ($P1)" ;; *) no "P1: the runner did not report rc=3: $P1" ;; esac
     case "$P2" in "TIMEOUT "*) ok "P2: the runner enforces its cap ($P2)" ;; *) no "P2: the runner did not time out a 5 s sleep under a 1 s cap: $P2" ;; esac
     case "$P3" in "EXECFAIL "*) ok "P3: a command that cannot start is EXECFAIL, never a timing" ;; *) no "P3: a missing command was not reported as EXECFAIL: $P3" ;; esac
+    # P4/P5: the arms below time with --clock cpu. A process that only WAITS accrues no CPU (P4: a 1 s sleep reads under
+    # 300 ms), and one that works does (P5: a 0.4 s busy loop reads at least 200 ms) -- so a samples row can be neither
+    # wall time in disguise nor a clock stuck at its 1 ms floor.
+    P4="$( capRun 30 --clock cpu -- sleep 1 )"
+    P5="$( capRun 60 --clock cpu -- python3 -c 'import time
+t = time.process_time()
+while time.process_time() - t < 0.4: pass' )"
+    case "$P4" in "rc=0 ms="*) [ "${P4#rc=0 ms=}" -lt 300 ] && ok "P4: --clock cpu does not count waiting (a 1 s sleep reads $P4)" || no "P4: a 1 s sleep read $P4 under --clock cpu -- the clock counts waiting" ;; *) no "P4: --clock cpu did not time a sleep: $P4" ;; esac
+    case "$P5" in "rc=0 ms="*) [ "${P5#rc=0 ms=}" -ge 200 ] && ok "P5: --clock cpu counts work (a 0.4 s busy loop reads $P5)" || no "P5: a 0.4 s busy loop read $P5 under --clock cpu -- the clock misses work" ;; *) no "P5: --clock cpu did not time a busy loop: $P5" ;; esac
 fi
 
 mkdir -p "$TMP/corpus"
@@ -148,8 +160,9 @@ gen 2500000  "$TMP/patho_2500k.txt"
 TIMED_OUT_MS=99999999
 # A timing is only a sample when the run COMPLETED with rc=0: a crash, a non-zero exit or a command that never started
 # is a failure of this arm, never a fast measurement. timed_trace echoes the runner's line; msOf turns it into a number.
+# --clock cpu: ms= is the child's user+sys CPU time, not wall; the 20 s cap stays wall (a hang may burn no CPU).
 timed_trace(){ # $1 = fixture name -> the runner's one-line result
-    capRun 20 --cwd "$TMP/corpus" -- "$BIN" . --from-trace="$TMP/$1" --no-cache
+    capRun 20 --cwd "$TMP/corpus" --clock cpu -- "$BIN" . --from-trace="$TMP/$1" --no-cache
 }
 msOf(){ # $1 = label, $2 = runner line -> prints ms, or TIMED_OUT_MS for a timeout or a failed run (the B0 loop above records that FAIL)
     case "$2" in
@@ -162,9 +175,12 @@ msOf(){ # $1 = label, $2 = runner line -> prints ms, or TIMED_OUT_MS for a timeo
 # 31 / 65 / 637 / 1382 ms: B1 saw 65 -> 637 (9.8x) and called it quadratic, while the SAME run's next step,
 # 640 KB -> 2.5 MB, cost 2.2x, below even linear (a real O(k^2) turns 637 ms into ~10 s there). The 640 KB run
 # stalled once. So every size is timed REPS times, round-robin across the sizes (a burst of load lands on one
-# rep of every size, not on every rep of one size), and B1-B3 compare MEDIANS: one stalled rep per size, or two,
-# moves nothing. A real quadratic is slow on EVERY rep, so the median keeps it — see the mutation control above.
-REPS=5
+# rep of every size, not on every rep of one size). TIMING-ARMS-CPU (12-01): medians of WALL time still flipped B1
+# (212 -> 1782 ms on an overloaded macOS runner, 8 reds that evening across the timing arms), because on such a host
+# every rep waits. So each sample is now CPU time (a runnable process waiting for a core accrues none), and since CPU
+# noise can only ADD cost, B1-B3 compare each size's MINIMUM of 3. A real quadratic is slow on EVERY rep, so the
+# minimum keeps it — see the mutation control above.
+REPS=3
 R40=(); R160=(); R640=(); R2500=()
 for (( rep = 0; rep < REPS; ++rep )); do
     R40+=( "$( timed_trace patho_40k.txt )" ); R160+=( "$( timed_trace patho_160k.txt )" )
@@ -181,14 +197,14 @@ checkSamples(){ # $1 = label, $2.. = the runner lines of that size
     done
 }
 checkSamples "40 KB" "${R40[@]}"; checkSamples "160 KB" "${R160[@]}"; checkSamples "640 KB" "${R640[@]}"; checkSamples "2.5 MB" "${R2500[@]}"
-medianMs(){ # $1 = label, $2.. = runner lines -> the median ms (a timeout counts as TIMED_OUT_MS, so it can only raise it)
+minMs(){ # $1 = label, $2.. = runner lines -> the minimum CPU ms (a timeout counts as TIMED_OUT_MS: it wins only if every rep timed out)
     local label="$1" r; shift
-    for r in "$@"; do msOf "$label" "$r"; echo; done | sort -n | awk '{ v[NR] = $1 } END { print v[ int( ( NR + 1 ) / 2 ) ] }'
+    for r in "$@"; do msOf "$label" "$r"; echo; done | sort -n | head -1
 }
-ms40=$(medianMs 40k "${R40[@]}"); ms160=$(medianMs 160k "${R160[@]}"); ms640=$(medianMs 640k "${R640[@]}"); ms2500=$(medianMs 2500k "${R2500[@]}")
+ms40=$(minMs 40k "${R40[@]}"); ms160=$(minMs 160k "${R160[@]}"); ms640=$(minMs 640k "${R640[@]}"); ms2500=$(minMs 2500k "${R2500[@]}")
 allMs(){ local r; for r in "$@"; do printf '%s ' "$( msOf x "$r" )"; done; }
-echo "     samples (ms): 40 KB [ $(allMs "${R40[@]}")]  160 KB [ $(allMs "${R160[@]}")]  640 KB [ $(allMs "${R640[@]}")]  2.5 MB [ $(allMs "${R2500[@]}")]"
-echo "     medians of $REPS:"
+echo "     samples (cpu ms): 40 KB [ $(allMs "${R40[@]}")]  160 KB [ $(allMs "${R160[@]}")]  640 KB [ $(allMs "${R640[@]}")]  2.5 MB [ $(allMs "${R2500[@]}")]"
+echo "     min of $REPS (cpu):"
 echo "     40 KB: ${ms40} ms   160 KB: ${ms160} ms   640 KB: ${ms640} ms   2.5 MB: ${ms2500} ms"
 
 # B1-B3 compare real samples only: with a B0 failure above they would compare the sentinel with itself.
@@ -205,15 +221,15 @@ if [ "$samplesOk" = 1 ]; then
     else
         no "B2: 640 KB -> 2.5 MB cost ${ms640}ms -> ${ms2500}ms, more than 12x — looks quadratic"
     fi
-    # B3: the 2.5 MB line must not cost quadratic time. The cap is RELATIVE to this run's own 160 KB median (same
+    # B3: the 2.5 MB line must not cost quadratic time. The cap is RELATIVE to this run's own 160 KB minimum (same
     # host, same load, same minute), scaled linearly by the size ratio (2500000/160000 = 15.6x) and widened by K = 4:
     #     cap = K * max( ms160, B3_FLOOR_MS ) * (2500/160); in integers:  ms2500 * 100 <= base * B3_CAP_PCT, B3_CAP_PCT = 6250
     # (6250 % = 62.5x = 4 * 15.625). WHY NOT AN ABSOLUTE CAP: #641's loaded macOS shard read 40 KB 77 / 160 KB 190 /
     # 640 KB 1250 / 2.5 MB 3395 ms, which failed the old absolute 3000 ms although B1/B2 passed (a loaded host slows every
     # size together). 3395/190 = 17.9x there, 1382/65 = 21x on a quiet run: both far under 62.5x. A real quadratic at
     # 2.5 MB is (2500/160)^2 = 244x the 160 KB time, or a 20 s TIMEOUT (TIMED_OUT_MS), both over the cap. B3_FLOOR_MS keeps a
-    # tiny, timer-granular 160 KB median from making the cap absurdly tight. B3_INJECT_PCT is a TEST-ONLY knob that scales the
-    # measured 2.5 MB median (the mutant arm below proves B3 bites); it is 100 in every real run.
+    # tiny, timer-granular 160 KB minimum from making the cap absurdly tight. B3_INJECT_PCT is a TEST-ONLY knob that scales the
+    # measured 2.5 MB minimum (the mutant arm below proves B3 bites); it is 100 in every real run.
     B3_CAP_PCT=6250; B3_FLOOR_MS=20
     b3Within(){ # $1 = ms160, $2 = ms2500 -> 0 when within the cap
         # A timed-out baseline is not a baseline: with every size at TIMED_OUT_MS the relative cap would scale with the
@@ -225,9 +241,9 @@ if [ "$samplesOk" = 1 ]; then
     ms2500m=$(( ms2500 * ${B3_INJECT_PCT:-100} / 100 ))
     capMs=$(( ( ms160 < B3_FLOOR_MS ? B3_FLOOR_MS : ms160 ) * B3_CAP_PCT / 100 ))
     if b3Within "$ms160" "$ms2500m"; then
-        ok "B3: the 2.5 MB pathological trace parses in ${ms2500m} ms (<= ${capMs} ms = 62.5x this run's 160 KB median of ${ms160} ms)"
+        ok "B3: the 2.5 MB pathological trace parses in ${ms2500m} cpu ms (<= ${capMs} ms = 62.5x this run's 160 KB minimum of ${ms160} ms)"
     else
-        no "B3: the 2.5 MB pathological trace took ${ms2500m} ms, over ${capMs} ms (62.5x the run's own 160 KB median ${ms160} ms) — looks unbounded"
+        no "B3: the 2.5 MB pathological trace took ${ms2500m} cpu ms, over ${capMs} ms (62.5x the run's own 160 KB minimum ${ms160} ms) — looks unbounded"
     fi
     echo "     B3 margin: ${ms2500m} ms of ${capMs} ms cap ($(( ms2500m * 100 / capMs )) % used)"
     # B4 premise self-test of the rule itself on fixed numbers (no timing): the #641 loaded run passes, the quadratic fails.

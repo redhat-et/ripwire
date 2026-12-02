@@ -159,19 +159,86 @@ else
 fi
 
 # ===================================================================================================
-# (E) NO BLOW-UP — the pathological task completes quickly and RSS stays bounded, not proportional to
-# the corpus x term count product the pre-fix tfFlat allocation would have paid
+# (E) NO BLOW-UP — the pathological task stays within a bounded multiple of an ordinary --for's cost
 # ===================================================================================================
-echo "-- (E) the pathological task does not blow up wall time"
-T0=$( date +%s )
-"$BIN" "$TMP" --for="$( terms 20000 )" --no-cache >/dev/null 2>&1
-T1=$( date +%s )
-ELAPSED=$(( T1 - T0 ))
-if [ "$ELAPSED" -le 10 ]; then
-    ok "E1: a 20000-unique-term task completes in ${ELAPSED}s (<=10s) — bounded by the cap, not the paste"
-else
-    no "E1: a 20000-unique-term task took ${ELAPSED}s — looks unbounded"
+# TIMING-ARMS-CPU (12-01). E1 was a 10 s WALL deadline read with `date +%s`. Locally the run takes 4-5 s; on
+# overloaded macOS CI runners it read 12 s and 15 s (two reds in one evening, a rerun hour each) because the
+# wall clock also counts the time the process waits for a core. Two changes keep the arm's power and drop the
+# wait:
+#   1. CPU, not wall. Every sample is the child's user+sys CPU time (test/lib/caprun.py --clock cpu), which a
+#      runnable-but-waiting process does not accrue. caprun's 120 s cap stays wall: a hang may burn no CPU.
+#   2. A same-minute yardstick, not a fixed number of seconds. CPU time still moves with the core the run lands
+#      on: a background (E-core) run costs ~1.8x a P-core one on an M2, and an ASan binary several times more.
+#      So E0 times an ORDINARY --for (an 8-word task) on a ~770 KB generated corpus — work that never touches the
+#      paste path — and E1 bars the 20000-term task at E_CAP_X times that. Measured on an M2 (main 158aaa959):
+#      P-core 3.71 s vs 0.255 s (14.5x), E-core (taskpolicy -b) 7.1 s vs 0.65 s (10.9x) -- the ratio itself moves
+#      with the core type, so the cap keeps the old deadline's headroom (10 s over ~4.5 s, ~2.2x) over the WORST
+#      ratio seen: E_CAP_X = 32. The paste path must cost ~2.2x what it costs today before E1 goes red, under any load.
+# WHY A YARDSTICK AND NOT A RATIO OF TWO PASTE SIZES: the paste path is itself ~quadratic in the task's word
+# count today (5000 -> 10000 -> 20000 terms cost 4.6 / 16.1 / 60.9 e9 instructions; the time is in
+# rw::qsites rawTokens/candidates and GrepScanBatch::expectKeys, outside the 1024-term cap — card
+# FOR-PASTE-QUADRATIC), so a 4x size step already reads ~12x and a new quadratic term could never push it past
+# 16x. A bar on the MAGNITUDE of the pathological run is what catches "this got much worse"; the yardstick only
+# takes the host's speed out of that magnitude. Each side keeps its MINIMUM of E_REPS: CPU noise only adds.
+echo "-- (E) the pathological task's CPU cost is bounded relative to an ordinary --for (same minute, same host)"
+CAPRUN="$ROOT/test/lib/caprun.py"
+TIMED_OUT_MS=99999999
+E_CAP_X=32; E_REPS=3
+# The yardstick corpus lives OUTSIDE $TMP: E1 indexes $TMP itself, and a second corpus there would change E1's own work.
+YARD="$( mktemp -d )"; trap 'rm -rf "$TMP" "$YARD"' EXIT
+python3 - "$YARD" <<'PYEOF'
+import os, sys
+d = sys.argv[1]
+os.makedirs(d, exist_ok=True)
+w = ["/* generated yardstick corpus */\n", "extern void reg( int );\n"]
+for i in range(13000):
+    w.append("static int g_slot_%06d = %d;\n" % (i, i))
+for f in range(65):
+    w.append("static void drive_%06d( void )\n{\n" % f)
+    for k in range(f * 200, f * 200 + 200):
+        w.append("    reg( g_slot_%06d );\n" % k)
+    w.append("}\n")
+open(os.path.join(d, "yard.c"), "w").write("".join(w))
+PYEOF
+TASK_E="$( terms 20000 )"
+cpuRun(){ python3 "$CAPRUN" 120 --stdout /dev/null --stderr /dev/null --clock cpu -- "$@" 2>&1 | tail -1; }
+cpuMs(){ case "$1" in "rc=0 ms="*) printf '%s' "${1#rc=0 ms=}" ;; *) printf '%s' "$TIMED_OUT_MS" ;; esac; }
+ES=(); EP=()
+for (( rep = 0; rep < E_REPS; ++rep )); do
+    ES+=( "$( cpuRun "$BIN" "$YARD" --for="drop the cached entry for a file path" --no-cache )" )
+    EP+=( "$( cpuRun "$BIN" "$TMP" --for="$TASK_E" --no-cache )" )
+done
+eSamplesOk=1
+for r in "${ES[@]}" "${EP[@]}"; do
+    case "$r" in "rc=0 ms="*|"TIMEOUT "*) ;; *) eSamplesOk=0; no "E0: a run is not a timing sample — $r (a failed or unstarted run must never read as cheap)" ;; esac
+done
+eMin(){ local r; for r in "$@"; do cpuMs "$r"; echo; done | sort -n | head -1; }
+yard=$( eMin "${ES[@]}" ); patho=$( eMin "${EP[@]}" )
+echo "     samples (cpu ms): yardstick [ $( for r in "${ES[@]}"; do printf '%s ' "$( cpuMs "$r" )"; done)]  20000 terms [ $( for r in "${EP[@]}"; do printf '%s ' "$( cpuMs "$r" )"; done)]"
+E_FLOOR_MS=100   # a timer-granular yardstick must not make the cap absurdly tight
+eWithin(){ # $1 = yardstick ms, $2 = pathological ms -> 0 when within E_CAP_X x the floored yardstick
+    if [ "$1" -ge "$TIMED_OUT_MS" ] || [ "$2" -ge "$TIMED_OUT_MS" ]; then return 1; fi
+    local base="$1"; [ "$base" -lt "$E_FLOOR_MS" ] && base="$E_FLOOR_MS"
+    [ "$2" -le $(( base * E_CAP_X )) ]
+}
+if [ "$eSamplesOk" = 1 ]; then
+    eCap=$(( ( yard < E_FLOOR_MS ? E_FLOOR_MS : yard ) * E_CAP_X ))
+    if eWithin "$yard" "$patho"; then
+        ok "E1: a 20000-unique-term task costs ${patho} cpu ms, within ${eCap} ms (${E_CAP_X}x an ordinary --for's ${yard} ms) — bounded"
+    else
+        no "E1: a 20000-unique-term task cost ${patho} cpu ms, over ${eCap} ms (${E_CAP_X}x an ordinary --for's ${yard} ms) — looks unbounded"
+    fi
 fi
+# E2: the rule on fixed numbers, so a green E1 is never an arithmetic slip
+en=0
+eRule(){ en=$(( en + 1 )); local got=fail; eWithin "$2" "$3" && got=pass
+         if [ "$got" = "$4" ]; then ok "E2.$en: E1 rule, $1 -> $got"; else no "E2.$en: E1 rule, $1 -> said $got, wanted $4"; fi; }
+eRule "M2 P-core today (yardstick 255, 20000 terms 3705 ms, 14.5x)" 255 3705 pass
+eRule "M2 E-core today (yardstick 650, 20000 terms 7100 ms, 10.9x)" 650 7100 pass
+eRule "the paste path 2.5x costlier (255 -> 9263 ms, 36x)" 255 9263 fail
+eRule "a pathological run that hit the 120 s cap" 255 "$TIMED_OUT_MS" fail
+eRule "a yardstick that hit the cap (a sentinel is not a baseline)" "$TIMED_OUT_MS" "$TIMED_OUT_MS" fail
+[ "$en" = 5 ] || no "E2: expected 5 rule self-tests, ran $en"
 
 if [ "$fail" = 0 ]; then
     echo "ALL PASS"
