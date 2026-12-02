@@ -193,5 +193,41 @@ if [ "$( grep -c '' "$TMP/a" )" -le 1 ]; then ok "output is minified (no stray n
 grep -qi 'CUDA' "$ROOT/README.md" \
     && ok "README advertises CUDA" || no "README does not mention CUDA"
 
+# ── 11) launch forms beyond test/cudafix (generated, so the committed fixture's pins stay put) ─────────
+#     The 4-argument launch `k<<<grid, block, shmem, stream>>>( … )` is a call edge like the 2/3-argument forms;
+#     cooperative_groups code parses clean. A kernel handed to the runtime launch API by pointer
+#     (`cudaLaunchKernel( (void*)k, … )`) is a READ use in the launcher and no call edge: pinned as it stands, a
+#     KNOWN-GAP that fails on the improvement (card CUDA-LAUNCH-API-EDGE), so the fix lane flips it on purpose.
+LF="$TMP/launchforms"; mkdir -p "$LF"
+cat >"$LF/launch.cu" <<'CU'
+#include <cooperative_groups.h>
+namespace cg = cooperative_groups;
+__global__ void lf_streamed( float* d, int n ) { d[0] = 1.0f; }
+__global__ void lf_byPointer( float* d, int n ) { d[0] = 2.0f; }
+__global__ void lf_coop( float* d ) { cg::grid_group g = cg::this_grid(); d[g.thread_rank()] = 0.0f; g.sync(); }
+void lf_launch( float* d, int n, cudaStream_t s )
+{
+    lf_streamed<<<1, 32, 0, s>>>( d, n );
+    void* args[] = { &d, &n };
+    cudaLaunchKernel( (void*)lf_byPointer, dim3( 1 ), dim3( 32 ), args, 0, s );
+}
+CU
+"$BIN" "$LF" --no-cache --callers=lf_streamed >"$TMP/lf1" 2>/dev/null
+grep -q 'n="lf_launch"' "$TMP/lf1" \
+    && ok "--callers=lf_streamed sees the 4-argument launch (<<<grid, block, shmem, stream>>>)" \
+    || { no "--callers=lf_streamed lost the 4-argument launch form"; head -c 400 "$TMP/lf1"; }
+"$BIN" "$LF" --no-cache --grep=lf_coop >"$TMP/lf2" 2>/dev/null
+grep -q '<f p="launch.cu"' "$TMP/lf2" && ! grep -q 'parse_degraded="1"' "$TMP/lf2" \
+    && ok "cooperative_groups code (cg::this_grid, g.sync) parses clean" \
+    || { no "the cooperative_groups file is missing or parse_degraded"; head -c 400 "$TMP/lf2"; }
+"$BIN" "$LF" --no-cache --uses=lf_byPointer --legend=full >"$TMP/lf3" 2>/dev/null
+"$BIN" "$LF" --no-cache --callers=lf_byPointer >"$TMP/lf4" 2>/dev/null
+if grep -q 'role="read" p="launch.cu:10" in_id="lf_launch"' "$TMP/lf3" && ! grep -q '<s [^>]*n="lf_launch"' "$TMP/lf4"; then
+    ok "KNOWN-GAP CUDA-LAUNCH-API-EDGE: cudaLaunchKernel( (void*)k ) is a read use in the launcher, no call edge (pinned as it stands)"
+else
+    no "cudaLaunchKernel( (void*)lf_byPointer ) changed: read use / no caller no longer holds — if it is now a call edge, the gap closed: update this arm and card CUDA-LAUNCH-API-EDGE"
+    head -c 400 "$TMP/lf3"; head -c 400 "$TMP/lf4"
+fi
+
 [ $fail -eq 0 ] && echo "cudacheck: ALL PASS" || echo "cudacheck: FAILURES"
 exit $fail

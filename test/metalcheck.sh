@@ -144,5 +144,36 @@ if [ "$( grep -c '' "$TMP/a" )" -le 1 ]; then ok "output is minified (no stray n
 grep -qi 'Metal' "$ROOT/README.md" \
     && ok "README advertises Metal" || no "README does not mention Metal"
 
+# ── 12) MSL shapes beyond test/metalfix (generated, so the committed fixture's pins stay put) ──────────
+#     A function template is a definition and its call from a kernel an edge; the three entry-point kinds are
+#     definitions. KNOWN-GAP (fails on the improvement, card METAL-CONSTANT-TABLE): a file-scope `constant` table is
+#     not indexed and --uses calls it external — CUDA's `__constant__` twin is indexed (cudacheck §7b).
+MS="$TMP/mslshapes"; mkdir -p "$MS"
+cat >"$MS/shapes.metal" <<'MSL'
+#include <metal_stdlib>
+using namespace metal;
+constant float ms_scaleTable[4] = { 1, 2, 3, 4 };
+template <typename T> T ms_clampT( T v ) { return metal::clamp( v, T(0), T(1) ); }
+struct MsOut { float4 position [[position]]; };
+vertex MsOut ms_vertex( uint vid [[vertex_id]] ) { MsOut o; o.position = float4( ms_clampT( 0.5 ) ); return o; }
+fragment float4 ms_fragment( MsOut in [[stage_in]] ) { return in.position; }
+kernel void ms_compute( device float* out [[buffer(0)]], uint gid [[thread_position_in_grid]] ) { out[gid] = ms_clampT( ms_scaleTable[gid & 3] ); }
+MSL
+"$BIN" "$MS" --no-cache >"$TMP/msmap" 2>/dev/null
+miss=""
+for sym in ms_clampT ms_vertex ms_fragment ms_compute; do grep -q "n=\"$sym\"" "$TMP/msmap" || miss="$miss $sym"; done
+[ -z "$miss" ] && ok "template + vertex/fragment/kernel entry points are definitions" || no "MSL definitions missing:$miss"
+"$BIN" "$MS" --no-cache --callers=ms_clampT >"$TMP/msc" 2>/dev/null
+grep -q 'n="ms_compute"' "$TMP/msc" && grep -q 'n="ms_vertex"' "$TMP/msc" \
+    && ok "--callers=ms_clampT names the kernel and the vertex function (a template call is an edge)" \
+    || { no "--callers=ms_clampT lost a template call edge"; head -c 400 "$TMP/msc"; }
+"$BIN" "$MS" --no-cache --uses=ms_scaleTable --legend=full >"$TMP/msu" 2>/dev/null
+if ! grep -q 'n="ms_scaleTable"' "$TMP/msmap" && grep -q 'uses of="ms_scaleTable" defs="0" external="1"' "$TMP/msu"; then
+    ok "KNOWN-GAP METAL-CONSTANT-TABLE: a file-scope \`constant\` table is not indexed (--uses external=1), pinned as it stands"
+else
+    no "the MSL \`constant\` table changed: if it is now indexed, the gap closed: update this arm and card METAL-CONSTANT-TABLE"
+    head -c 400 "$TMP/msu"
+fi
+
 [ $fail -eq 0 ] && echo "metalcheck: ALL PASS" || echo "metalcheck: FAILURES"
 exit $fail
