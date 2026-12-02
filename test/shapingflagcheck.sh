@@ -140,10 +140,15 @@ git status --porcelain 2>/dev/null | grep -vE '^\?\? (build|asan|tsan)' | LC_ALL
 # (under --detail, beside cfg.tokenBudget) only to BOUND the report-only answer grade: a grade that would take est_tokens= past the
 # budget is not served. It reads it only under --detail, the existing isForDetailBudget carve-out (src/cli.h): --for's row keeps
 # honorsMaxTokens=false, and no verb starts or stops honouring the flag. A re-pin, not a column change.
+# lane/orient-skeleton (2026-12-01, 29->31): TWO new reads, --for's. `forSkeletonFits` (src/verbs_for.h) reads cfg.maxTokens to
+# STAND ASIDE when the skeleton page is over the ceiling (the ranked answer then serves the call, as the demote passes' `held` read
+# already does), and `runForSkeleton` replays an explicit --max-tokens in the page's next=. --for's row keeps honorsMaxTokens=false
+# and no verb starts or stops honouring the flag: a re-pin, not a column change (re-derived by the greps below on the restacked
+# chain tip, CHAIN-RESTACK).
 MAXSITES="$( grep -c 'cfg\.maxTokens\|c\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' )"
 TOPSITES="$( grep -c 'cfg\.topK\|c\.topK'           src/main.cpp src/verbs_*.h src/mcpserver.h 2>/dev/null | awk -F: '{s+=$2} END{print s+0}' )"
-[ "$MAXSITES" = 29 ] && ok "(A) --max-tokens has 29 read sites outside cli.h (grep 'cfg\\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h)" \
-                     || no "(A) --max-tokens read sites moved 29 -> $MAXSITES: a verb gained or lost the budget, so kShapingVerbs' honorsMaxTokens column must be re-decided (and this number re-pinned)"
+[ "$MAXSITES" = 31 ] && ok "(A) --max-tokens has 31 read sites outside cli.h (grep 'cfg\\.maxTokens' src/main.cpp src/verbs_*.h src/mcpserver.h)" \
+                     || no "(A) --max-tokens read sites moved 31 -> $MAXSITES: a verb gained or lost the budget, so kShapingVerbs' honorsMaxTokens column must be re-decided (and this number re-pinned)"
 [ "$TOPSITES" = 16 ] && ok "(A) --top-k has 16 read sites outside cli.h" \
                      || no "(A) --top-k read sites moved 16 -> $TOPSITES: re-decide kShapingVerbs' honorsTopK column and re-pin this number"
 # no OTHER file may read them: a third file would be a verb family this table has never heard of.

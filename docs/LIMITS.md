@@ -779,6 +779,18 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kOwnerNearRows` | `4` | — | (K3): the <d> rows right above that may name the owner |
 
+### `src/forskeleton.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kClusterFloorFiles` | `40` | — | a directory over max(this, kClusterSharePct of production) is clustered |
+| `kClusterMinFiles` | `3` | — | a cluster under this many files joins its directory's ~{rest} row |
+| `kEntryCap` | `6` | — | program + package entries on the entry: line |
+| `kPackageEntryCap` | `4` | — | — |
+| `kSkeletonMaxDirs` | `24` | — | the directory split stops at this many rows (stage 0 shape E) |
+
 ### `src/forslots.h`
 
 Discloses: **none**

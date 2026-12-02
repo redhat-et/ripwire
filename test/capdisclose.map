@@ -245,3 +245,10 @@ kSpreadEdgeMax	none:a shape test, not a cut: a named symbol with more cross-file
 kByRows	none:an attribute budget, not a row cut: --defs prints by= (callers) on a name's first 3 rows only; every row is still printed, and each later row keeps in= (its caller count) for --callers (S2-DEFS-SEL)
 kMaxChainSegments	none:a lexical read bound on one ObjC++ call's `::` chain (ingest_names.h objcxxStdQualifierBefore): past 16 segments the chain is not read as std-rooted and the call keeps the unqualified reference it had before #778, so no answer row is cut
 kReadHintMargin	none:the margin RIPWIRE_READ_HINT=1 adds around each act range in Read= (offset=L-3, limit=E-L+7): it widens a Read parameter, cuts no row, and the legend clause states it ("3 lines of margin")
+# ORIENT-SKELETON: renderPage's rows past the page cap are not shown; pageHead prints dirs= (all rows) beside shown= (the
+# rows listed), and fileShares writes each row's unlisted files as +N.
+kSkeletonPageBytes	sink:pageHead
+kSkeletonMaxDirs	none:a split bound, not a cut: past 24 rows a directory row is no longer split into subdirectories; every file stays counted in its row (ORIENT-SKELETON)
+kRowSymbols	none:an attribute budget, not a row cut: each skeleton row names its top 2 symbols after in=; every row and its file count are still printed (ORIENT-SKELETON)
+kEntryCap	pending:B43 the skeleton's entry: line lists at most 6 program and package entries and does not count the rest (ORIENT-SKELETON follow-up)
+kPackageEntryCap	pending:B43 at most 4 of the entry: line's entries are package entries (__init__.py, index.ts, ...), the rest are not counted (ORIENT-SKELETON follow-up)

@@ -111,3 +111,7 @@ bound a `--for` call with `--signatures-only`, `--token-budget=N` or `--detail=N
 When the ranked rows leave files out, the map ends with `<inv>`: the program entries (`<entry>`, by each language's entry convention)
 and every unshown file, named or counted per directory (`<ls>`). Read it before concluding a file or entry point is
 not there; `--no-inventory` drops it (the rows are unchanged), and so does `--max-tokens` — `--top-k` keeps it.
+
+A subject-less whole-repo question asked with `--for` ("map of the codebase: main subsystems, key files, entry
+points") gets the directory skeleton as page 1: one row per production directory, with its files.
+`--skeleton=off` serves the ranked page instead.
