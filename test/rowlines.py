@@ -170,9 +170,11 @@ def unranged(b):
     The ranges are decorations written on the finished page while it stays under ITS ceiling (src/forreadnarrow.h), so two forms of
     one answer whose ceilings differ (paged vs whole, pointer vs inline bodies, with vs without an extra block) may carry different
     SETS of them. A gate that compares such forms row for row compares them without, and checks with ranges_agree() that no pointer
-    got two different ranges. A key seen twice on one page with two ranges maps to None (never agrees)."""
+    got two different ranges. A key seen twice on one page with two ranges maps to None (never agrees). A pointer spelled inside a
+    CDATA (a served body or signature) is text, not a decoration: it stays, and a change to it still fails a byte comparison."""
     found = {}
     def cut(m):
+        if in_cdata(b, m.start()): return m.group(0)
         k, v = (m.group(2), m.group(3)), (m.group(4), m.group(5))
         found[k] = v if found.get(k, v) == v else None
         return m.group(1)

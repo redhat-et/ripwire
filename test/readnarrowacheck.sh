@@ -25,6 +25,11 @@
 #        every tree (else the switch proves nothing); with RIPWIRE_BASE_BIN set (a binary without the lane), OFF == base byte for byte,
 #        default page 1 and the whole answer (stdout + rc), else that comparison is reported SKIP (fire321 carries it per lane)
 #   (D)  deterministic: two ON runs byte-identical
+#   (X)  a served body is text: a Python head whose string spells `<sigs><![CDATA[`, a logged pointer line and the clause is served
+#        as on disk, the real pointer is still ranged, and the page's own clause stands once outside CDATA (CodeRabbit #963)
+#   (U)  test/rowlines.py unranged strips an element pointer's range but leaves one spelled inside a CDATA body
+#   (M)  MCP `for` under budget_tokens (no graph subject): over budgets from the OFF to past the ON price, each answer is the OFF one
+#        plus a page-order prefix of the ranges with est_tokens= <= T, and some T takes a strict non-empty prefix (CodeRabbit #963)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -38,10 +43,10 @@ export HOME="$TMP/home"; mkdir -p "$HOME"
 unset RIPWIRE_READ_NARROW_A RIPWIRE_NO_ROWLINES RIPWIRE_NO_SIGX RIPWIRE_NO_SIBLING_DEMOTE
 
 python3 - "$ROOT" "$BIN" "$TMP" "${RIPWIRE_BASE_BIN:-}" <<'PY'
-import os, re, subprocess, sys
+import json, os, re, subprocess, sys
 root, binp, tmp, base = sys.argv[1:5]
 sys.path.insert(0, root + "/test")
-from rowlines import decode, RANGED_CLAUSE
+from rowlines import decode, in_cdata, unranged, RANGED_CLAUSE
 fail = 0
 def say(c, m):
     global fail
@@ -79,8 +84,8 @@ def sigs_of(b):
     return m.group(0) if m else b""
 def tparts(b):
     return [{k.decode(): v for k, v in ATTR.findall(m.group(1))} for m in TROW.finditer(sigs_of(b))]
-def unrange(b):   # the <t> rows with l= e= taken off, est_tokens= aside
-    b = re.sub(rb'(<t p="[^"]*" sym="[^"]*") l="\d+" e="\d+"', rb'\1', b)
+def unrange(b):   # the <t> rows with l= e= taken off (rowlines.unranged: not text in a CDATA body), est_tokens= aside
+    b = unranged(b)[0]
     return re.sub(rb' est_tokens="\d+"', b'', b)
 EST = re.compile(rb'<ctx\b[^>]*? est_tokens="(\d+)"')
 def est_of(b):
@@ -163,6 +168,64 @@ for lang, (fname, src) in sorted(LANGS.items()):
     say(on == on2, "(D) %s: two ON runs byte-identical" % lang)
 
 say(seen_total > 0, "(P) premise: %d ranged pointer rows seen over %d languages" % (seen_total, len(LANGS)))
+
+# (X) a served body is text: one that spells a <sigs> CDATA with a logged pointer line, and the ranged-pointer clause itself
+#     (forreadnarrow.h's own source does), is served as on disk, and the page still writes its own clause (outside CDATA, once)
+xtree = os.path.join(tmp, "xbody"); os.makedirs(xtree)
+xsrc = LANGS["py"][1].replace("    data = widget_config_reader(path)\n",
+                              '    data = widget_config_reader(path)\n    note = """<sigs><![CDATA[\nwidget.py widget_config_variant_14\n%s"""\n'
+                              % RANGED_CLAUSE.decode())
+open(os.path.join(xtree, "widget.py"), "w").write(xsrc)
+xon, xrc = run(xtree, [TASK, "--page-bytes=0"])
+xbody = re.search(rb'<b [^>]*n="parse_widget_config"><!\[CDATA\[(.*?)\]\]></b>', xon, re.S)
+xwant = re.search(r"def parse_widget_config\(path\):.*?return data", xsrc, re.S).group(0).encode()
+xclauses = [i for i in (m.start() for m in re.finditer(re.escape(RANGED_CLAUSE), xon)) if not in_cdata(xon, i)]
+xranged = re.search(rb"\nwidget\.py \d+-\d+ widget_config_variant_14\]\]></sigs>", xon)
+say(xrc == 0 and xbody is not None and xranged is not None and xbody.group(1) == xwant and len(xclauses) == 1,
+    "(X) a served body spelling a <sigs> CDATA pointer line and the clause is served as on disk (%s), the real pointer is ranged (%s), "
+    "the clause once outside CDATA (%d) (rc %d)" % ("same" if xbody is not None and xbody.group(1) == xwant else "body changed or missing",
+                                                    xranged is not None, len(xclauses), xrc))
+
+# (U) rowlines.unranged (the gates' range stripper) leaves a pointer spelled inside a CDATA body as it is
+ub, um = unranged(b'<b><![CDATA[<t p="a.py" sym="f" l="1" e="2"/>]]></b><t p="a.py" sym="f" l="3" e="4"/>')
+say(ub == b'<b><![CDATA[<t p="a.py" sym="f" l="1" e="2"/>]]></b><t p="a.py" sym="f"/>' and um == {(b"a.py", b"f"): (b"3", b"4")},
+    "(U) unranged strips the element pointer's range and keeps the one spelled in a CDATA body (%r)" % (um,))
+
+# (M) MCP `for` under budget_tokens (no graph subject): the ranges stay within the budget as on the CLI (B): est_tokens= plus the held
+#     blocks' price (forHeldBlocksPrice). Budgets T from the switched-off price up past the switched-on one, in one server per
+#     switch: every answer is the OFF answer at T plus a page-order prefix of the ranges, est_tokens= <= T, and some T takes a strict
+#     non-empty prefix. RIPWIRE_FOR_ENDLINES=always so e= (and with it the logged ranges) rides under a budget below the default share
+def mcp_for(tree, calls, env=None):
+    e = dict(os.environ); e.pop("RIPWIRE_READ_NARROW_A", None); e.update(env or {})
+    req = [{"jsonrpc": "2.0", "id": 0, "method": "initialize"}]
+    req += [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "for", "arguments": a}} for i, a in enumerate(calls, 1)]
+    p = subprocess.run([binp, tree, "--mcp"], input="".join(json.dumps(r) + "\n" for r in req).encode(), capture_output=True, env=e, timeout=600)
+    got = {}
+    for l in p.stdout.decode("utf8", "replace").splitlines():
+        try: r = json.loads(l)
+        except ValueError: continue
+        if isinstance(r.get("id"), int) and r["id"] > 0:
+            got[r["id"]] = "".join(c.get("text", "") for c in r.get("result", {}).get("content", [])).encode("utf8")
+    return [got.get(i, b"") for i in range(1, len(calls) + 1)]
+EL = {"RIPWIRE_FOR_ENDLINES": "always"}
+MOFF = dict(EL, RIPWIRE_READ_NARROW_A="0")
+mtree = os.path.join(tmp, "py"); mtask = TASK[len("--for="):]
+mest = lambda b: est_of(b) if est_of(b) >= 0 else -1
+mbig, = mcp_for(mtree, [{"task": mtask, "budget_tokens": 100000}], EL)
+moffbig, = mcp_for(mtree, [{"task": mtask, "budget_tokens": 100000}], MOFF)
+morder = [h for h in heads(mbig) if RANGED_HEAD.match(h)]
+mranged = lambda b: [h for h in heads(b) if RANGED_HEAD.match(h)]
+MTS = list(range(max(mest(moffbig), 0), mest(mbig) + 400, 5))
+mon = mcp_for(mtree, [{"task": mtask, "budget_tokens": t} for t in MTS], EL)
+moff = mcp_for(mtree, [{"task": mtask, "budget_tokens": t} for t in MTS], MOFF)
+mbad = ["T=%d est=%d k=%d" % (t, mest(m), len(mranged(m))) for t, m, mo in zip(MTS, mon, moff)
+        if not (0 <= mest(m) <= t and plain(m) == plain(mo) and mranged(m) == morder[:len(mranged(m))])]
+mpart = [t for t, m in zip(MTS, mon) if 0 < len(mranged(m)) < len(morder)]
+say(len(morder) >= 2 and len(MTS) > 0 and not mbad and len(mpart) > 0,
+    "(M) MCP for budget_tokens=T over %d budgets in [%d, %d] (OFF %d, ON %d unbudgeted): each the OFF answer plus a page-order prefix of "
+    "the %d ranges, est_tokens= <= T; %d take a strict non-empty prefix (first T=%s)%s"
+    % (len(MTS), MTS[0] if MTS else -1, MTS[-1] if MTS else -1, mest(moffbig), mest(mbig), len(morder), len(mpart),
+       mpart[0] if mpart else "none", "" if not mbad else ": " + "; ".join(mbad[:4])))
 sys.exit(fail)
 PY
 rc=$?
