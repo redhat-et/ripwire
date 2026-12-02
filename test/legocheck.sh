@@ -10,6 +10,8 @@
 #   animal.ts (TS)   interface Animal -> {Dog, Cat}                + makeAnimal
 #   Animal.java(Java)interface Animal -> {Wolf, Lion}, Cub:Wolf    + AnimalFactory
 #   vehicle.rs(Rust) trait Vehicle    -> {Car, Bike} (impl for T)  + make_vehicle
+#   go/packager.go (Go) interface Packager {Package, ConventionalFileName}, Deb (struct implementing both),
+#                    SignedPackager (embeds Packager only), Walker (a method taking an interface literal)
 #
 # `Animal` is DELIBERATELY shared between TS and Java to regression-test the cross-language
 # merge bug (P1a): the two must resolve to SEPARATE interfaces with own-language impls only.
@@ -27,6 +29,10 @@
 #  10) xmllint: --for and --lego output well-formed
 #  11) mutation-check: a deliberately-wrong assertion FAILS (the gate can detect regressions)
 #  12) --lego=Render: a Rust trait with implementors beats a data-only C++ class of the same name (rv-pr432-delta B1)
+#  16) Go (#404): --lego=Packager reads the interface's own two methods; an embed-only interface lists no <m>; a method of an
+#      interface literal in a signature is not the interface's; a Go struct and a Rust trait keep the caveat
+#  16b) #947 CodeRabbit: the Go body scan skips comments, stops only at the body's own `}`, counts elements by Go's grammar
+#      (a wrapped union is one), and never lists or masks a type parameter constraint's method
 #
 # §P3 (2026-07-28): --for's embedded <lego> block now carries p= on <iface>/<impl> (identity parity with
 # the standalone verb) and is SCOPED to the task's resolved surface. Assertion 2 below was updated: it
@@ -231,7 +237,7 @@ fi
 # ── 15) rv-pr432-delta B1: implementors outrank "contract extracted" on --lego's type rung ───────────────────────
 # Kept in a throwaway corpus, not test/legofix (other gates pin that tree's bytes). A Rust `trait Render` with two
 # implementors and a same-named, data-only C++ class (no methods, no implementors) in a vendored header: the
-# extracted-contract key depends on the LANGUAGE only (C++/ObjC), so it must sort BELOW hasImplementor, or the
+# extracted-contract key depends on the language (C++/ObjC; Go interfaces since #404), so it must sort BELOW hasImplementor, or the
 # empty C++ answer would beat the trait. Red before the key swap, green after.
 XC="$TMP/xlangpick"; mkdir -p "$XC/src" "$XC/ext"
 cat > "$XC/src/render.rs" <<'RS'
@@ -263,6 +269,180 @@ if printf '%s' "$XP" | grep -q '<iface n="Render" [^>]*p="src/render.rs"[^>]*imp
 else
     no "--lego=Render: expected the Rust trait (src/render.rs, implementors=2, Button+Label), got: $XP"
 fi
+
+# ── 16) #404: a Go interface's method contract is read off its own body ──────────────────────────────────────────────
+# langfacts.h legoContract: Go = InterfacesOnly. Red on main: every Go type printed methods="0" caveat="not-extracted-for-lang".
+# What must hold for the contract to be SOUND (not merely present): each <m> is a method signature from the interface's own
+# body — never the `type Packager interface {` line, never an embedded interface's name, never a method of an interface
+# literal written in a parameter type (scoped to the named interface by the scope walker, serialize.h legoContractMembers).
+# Rows are counted by their CLOSING tag: the compact legend spells "<m>" in prose, never "</m>".
+"$BIN" "$CORPUS" --no-cache --lego=Packager           2>/dev/null > "$TMP/lego_go_packager"
+"$BIN" "$CORPUS" --no-cache --lego=SignedPackager     2>/dev/null > "$TMP/lego_go_signed"
+"$BIN" "$CORPUS" --no-cache --lego=ReadSignedPackager 2>/dev/null > "$TMP/lego_go_readsigned"
+"$BIN" "$CORPUS" --no-cache --lego=Number             2>/dev/null > "$TMP/lego_go_number"
+"$BIN" "$CORPUS" --no-cache --lego=Walker             2>/dev/null > "$TMP/lego_go_walker"
+"$BIN" "$CORPUS" --no-cache --lego=Deb                2>/dev/null > "$TMP/lego_go_deb"
+GOP="$( cat "$TMP/lego_go_packager" )"
+if printf '%s' "$GOP" | grep -q '<iface n="Packager" p="go/packager.go" defs="1"'; then
+    ok "--lego=Packager (Go): iface row present, no caveat between p= and defs="
+    NGOM="$( printf '%s' "$GOP" | grep -o '</m>' | wc -l | tr -d ' ' )"
+    if [ "$NGOM" = 2 ]; then
+        ok "--lego=Packager (Go): exactly 2 <m> rows"
+    else
+        no "--lego=Packager (Go): expected 2 <m> rows, got $NGOM: $GOP"
+    fi
+    printf '%s' "$GOP" | grep -q '<m>Package(info \*Info, w io.Writer) error</m>' \
+       && printf '%s' "$GOP" | grep -q '<m>ConventionalFileName(info \*Info) string</m>' \
+        && ok "--lego=Packager (Go): Package + ConventionalFileName signatures read from the interface body" \
+        || no "--lego=Packager (Go): contract rows missing or garbled: $GOP"
+    printf '%s' "$GOP" | grep -Eq '<m[^>]*>[^<]*(interface|type Packager)' \
+        && no "--lego=Packager (Go): the declaration line was passed off as a method: $GOP" \
+        || ok "--lego=Packager (Go): no <m> carries the interface's own declaration line"
+    printf '%s' "$GOP" | grep -q 'unread_elems=' \
+        && no "--lego=Packager (Go): unread_elems should be absent (all body elements are listed methods): $GOP" \
+        || ok "--lego=Packager (Go): no unread_elems (every body element is a listed method)"
+else
+    no "--lego=Packager (Go): expected the iface row without a caveat, got: $GOP"
+fi
+GOS="$( cat "$TMP/lego_go_signed" )"
+if printf '%s' "$GOS" | grep -q '<iface n="SignedPackager" p="go/packager.go" defs="1"'; then
+    printf '%s' "$GOS" | grep -q '</m>' \
+        && no "--lego=SignedPackager (Go, embed only): an embedded interface was passed off as a method: $GOS" \
+        || ok "--lego=SignedPackager (Go, embed only): no <m> row (the embedded Packager is not a method of its own)"
+    printf '%s' "$GOS" | grep -q 'unread_elems="1"' \
+        && ok "--lego=SignedPackager (Go): unread_elems=1 (the embedded Packager is disclosed)" \
+        || no "--lego=SignedPackager (Go): expected unread_elems=\"1\" for the embedded Packager, got: $GOS"
+else
+    no "--lego=SignedPackager (Go): expected the iface row without a caveat, got: $GOS"
+fi
+GORS="$( cat "$TMP/lego_go_readsigned" )"
+if printf '%s' "$GORS" | grep -q '<iface n="ReadSignedPackager" p="go/packager.go" defs="1"'; then
+    NRSOM="$( printf '%s' "$GORS" | grep -o '</m>' | wc -l | tr -d ' ' )"
+    if [ "$NRSOM" = 1 ] && printf '%s' "$GORS" | grep -q '<m>Verify('; then
+        ok "--lego=ReadSignedPackager (Go, mixed): one <m> (Verify), the embed is not a method"
+    else
+        no "--lego=ReadSignedPackager (Go, mixed): expected 1 <m> (Verify), got $NRSOM: $GORS"
+    fi
+    printf '%s' "$GORS" | grep -q 'unread_elems="1"' \
+        && ok "--lego=ReadSignedPackager (Go): unread_elems=1 (the embedded Packager is disclosed)" \
+        || no "--lego=ReadSignedPackager (Go): expected unread_elems=\"1\", got: $GORS"
+else
+    no "--lego=ReadSignedPackager (Go): expected the iface row without a caveat, got: $GORS"
+fi
+GONU="$( cat "$TMP/lego_go_number" )"
+if printf '%s' "$GONU" | grep -q '<iface n="Number" p="go/packager.go" defs="1"'; then
+    printf '%s' "$GONU" | grep -q '</m>' \
+        && no "--lego=Number (Go, type-set): a type term was passed off as a method: $GONU" \
+        || ok "--lego=Number (Go, type-set): no <m> row (type terms are not methods)"
+    printf '%s' "$GONU" | grep -q 'unread_elems="1"' \
+        && ok "--lego=Number (Go): unread_elems=1 (the type-set constraint is disclosed)" \
+        || no "--lego=Number (Go): expected unread_elems=\"1\", got: $GONU"
+else
+    no "--lego=Number (Go): expected the iface row without a caveat, got: $GONU"
+fi
+GOW="$( cat "$TMP/lego_go_walker" )"
+NGOW="$( printf '%s' "$GOW" | grep -o '</m>' | wc -l | tr -d ' ' )"
+# #947 CodeRabbit: a Go method_elem has no body, so its whole span is the signature — the interface literal is printed in full
+# (serialize.h cleanSigText), not cut at its `{` as cleanSig's body rule did (`Walk(n interface`, red on 6577491ca).
+if [ "$NGOW" = 1 ] && printf '%s' "$GOW" | grep -qF '<m>Walk(n interface{ Pos() int }) bool</m>'; then
+    ok "--lego=Walker (Go): one <m>, the whole Walk(n interface{ Pos() int }) bool"
+else
+    no "--lego=Walker (Go): expected exactly one <m>, Walk(n interface{ Pos() int }) bool, got $NGOW: $GOW"
+fi
+printf '%s' "$GOW" | grep -q '<m>Pos()' \
+    && no "--lego=Walker (Go): Pos, a method of the parameter's interface literal, was listed as Walker's: $GOW" \
+    || ok "--lego=Walker (Go): Pos (the parameter's interface literal) is not in Walker's contract"
+printf '%s' "$GOW" | grep -q 'unread_elems=' \
+    && no "--lego=Walker (Go): unread_elems should be absent (the interface literal is inside Walk's signature span): $GOW" \
+    || ok "--lego=Walker (Go): no unread_elems (the interface literal is inside Walk's signature span)"
+grep -q '<iface n="Deb" p="go/packager.go" methods="0" caveat="not-extracted-for-lang"' "$TMP/lego_go_deb" \
+    && ok "--lego=Deb (Go struct): keeps the caveat — its methods are declared by receiver, outside its body" \
+    || no "--lego=Deb (Go struct): expected methods=\"0\" caveat=\"not-extracted-for-lang\", got: $( cat "$TMP/lego_go_deb" )"
+grep -q '<iface n="Vehicle" p="vehicle.rs" methods="0" caveat="not-extracted-for-lang"' "$TMP/lego_vehicle" \
+    && ok "--lego=Vehicle (Rust trait): still carries the caveat (its members are not captured as methods)" \
+    || no "--lego=Vehicle (Rust trait): expected the caveat to stay, got: $VEH"
+"$BIN" "$CORPUS" --no-cache --legend=full --lego=SignedPackager 2>/dev/null \
+    | grep -q "Go interface's embedded interfaces and type-set terms" \
+    && ok "--lego legend states the floor: a Go interface's embedded interfaces and type-set terms are not read" \
+    || no "--lego legend does not state the embedded-interface and type-set-term floor for Go"
+# #947 CodeRabbit: that Go clause rides its own comment on a Go interface target only; a Rust or C++ answer keeps the base
+# legend bytes (red on 6577491ca, where the shared kLegoLegend carried the Go wording on every answer).
+for NONGO in Vehicle Shape; do
+    NGL="$( "$BIN" "$CORPUS" --no-cache --legend=full --lego=$NONGO 2>/dev/null )"
+    if ! printf '%s' "$NGL" | grep -q 'ripwire lego: ONE interface/base type' || ! printf '%s' "$NGL" | grep -q "<iface n=\"$NONGO\""; then
+        no "--lego=$NONGO (not Go): premise — expected the full legend and the $NONGO row, got: $( printf '%s' "$NGL" | head -c 300 )"
+    elif printf '%s' "$NGL" | grep -q "Go interface"; then
+        no "--lego=$NONGO (not Go): the legend carries the Go interface clause"
+    else
+        ok "--lego=$NONGO (not Go): the base legend, with no Go interface clause"
+    fi
+done
+
+# ── 16b) #947 CodeRabbit: the Go body scan reads Go's grammar, not lines and first braces ─────────────────────────────
+# Throwaway corpus (test/legofix bytes are pinned by other gates). Each type is one CodeRabbit finding, red on 6577491ca:
+#   Commented  a `{ }` inside a comment before the body was taken as the body (unread_elems absent; want 1)
+#   Box        a type parameter's constraint method (Key) was listed as Box's <m>, and its span, ending before the body,
+#              wrapped the covered-byte mask's upper bound (rc 133/139); want one <m>, Get() T, and a clean exit
+#   Wrapped    one union written over two lines counted as two elements (want 1)
+#   Mixed      a nested `~struct{ X int }` ended the walk at its own `}` (unread_elems=1; want 2: the term and Other)
+GB="$TMP/gobody"; mkdir -p "$GB"
+cat > "$GB/cr.go" <<'GO'
+package cr
+
+// Commented has a brace inside a comment before its body.
+type Commented /* { } */ interface {
+	Embedded
+}
+
+// Embedded is embedded by Commented.
+type Embedded interface {
+	E() int
+}
+
+// Box's type parameter constraint declares Key; Box's own contract is Get alone.
+type Box[T interface{ Key() string }] interface {
+	Get() T
+}
+
+// Wrapped is one union written across two lines.
+type Wrapped interface {
+	~int |
+		~float64
+}
+
+// Mixed holds a struct type term and an embedded interface.
+type Mixed interface {
+	~struct{ X int }; Other
+}
+
+// Other is embedded by Mixed.
+type Other interface {
+	O()
+}
+GO
+gobody(){ "$BIN" "$GB" --no-cache --lego="$1" 2>/dev/null > "$TMP/gobody_$1"; echo $?; }
+RC="$( gobody Commented )"
+grep -q '<iface n="Commented" p="cr.go" defs="1"[^>]* unread_elems="1"' "$TMP/gobody_Commented" && [ "$RC" = 0 ] \
+    && ok "--lego=Commented (Go): a brace inside a comment is not the body's; unread_elems=1 (Embedded)" \
+    || no "--lego=Commented (Go): expected unread_elems=\"1\" (rc $RC), got: $( grep -o '<iface[^>]*>' "$TMP/gobody_Commented" )"
+RC="$( gobody Box )"
+NBOX="$( grep -o '</m>' "$TMP/gobody_Box" | wc -l | tr -d ' ' )"
+if [ "$RC" = 0 ] && [ "$NBOX" = 1 ] && grep -qF '<m>Get() T</m>' "$TMP/gobody_Box"; then
+    ok "--lego=Box (Go, generic): exits 0 with one <m>, Get() T; the constraint's Key is not Box's"
+else
+    no "--lego=Box (Go, generic): expected rc 0 and one <m> Get() T, got rc $RC, $NBOX rows: $( grep -o '<iface.*</iface>' "$TMP/gobody_Box" )"
+fi
+grep -q 'unread_elems=' "$TMP/gobody_Box" \
+    && no "--lego=Box (Go, generic): unread_elems should be absent (Get is the body's only element)" \
+    || ok "--lego=Box (Go, generic): no unread_elems"
+RC="$( gobody Wrapped )"
+grep -q '<iface n="Wrapped"[^>]* unread_elems="1"' "$TMP/gobody_Wrapped" && [ "$RC" = 0 ] \
+    && ok "--lego=Wrapped (Go): a union wrapped after its | is one element (unread_elems=1)" \
+    || no "--lego=Wrapped (Go): expected unread_elems=\"1\" (rc $RC), got: $( grep -o '<iface[^>]*>' "$TMP/gobody_Wrapped" )"
+RC="$( gobody Mixed )"
+grep -q '<iface n="Mixed"[^>]* unread_elems="2"' "$TMP/gobody_Mixed" && [ "$RC" = 0 ] \
+    && ok "--lego=Mixed (Go): a nested struct term does not end the body; unread_elems=2 (the term and Other)" \
+    || no "--lego=Mixed (Go): expected unread_elems=\"2\" (rc $RC), got: $( grep -o '<iface[^>]*>' "$TMP/gobody_Mixed" )"
 
 # ── 9) MCP `lego` verb parity with --lego=Shape ───────────────────────────────
 if printf '%s' "$SHP" | grep -q '<iface n="Shape"'; then
