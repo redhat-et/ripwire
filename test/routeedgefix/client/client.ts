@@ -36,3 +36,25 @@ export async function loadGreeting() {
 export async function sendFeedback() {
     return fetch('/feedback', { method: 'POST' }); // (#448) wordless Koa JS registrar -> submitFeedback
 }
+
+export async function loadHealth() {
+    return fetch('/health');                      // (#942) generic receiver `http` bound to express() -> getHealth
+}
+
+export async function sendPing() {
+    return axios.post('/ping');                     // (#942) parenthesized handler (pingHandler) -> pingHandler
+}
+
+// The near-miss USES below make the negative arms able to fail: each would match a registration the
+// server side must NOT have, so a false registration shows up as an edge.
+export async function loadDefaults() {
+    return fetch('/defaults');                    // Map.get('/defaults', 'fallback') -> NO edge
+}
+
+export async function loadCached() {
+    return fetch('/cached');                      // (#942) cache = new Map(); cache.get('/cached', fn) -> NO edge
+}
+
+export async function loadStatus() {
+    return fetch('/status');                      // (#942) http = require('http'); http.get('/status', cb) -> NO edge
+}

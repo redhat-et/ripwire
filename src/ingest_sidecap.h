@@ -367,7 +367,7 @@ inline std::string lastArgHandlerName( TSNode argsNode, std::string_view src )
     {
         return {};
     }
-    const TSNode last = ts_node_named_child( argsNode, nc - 1 );
+    const TSNode last = hshape::unwrapSole( ts_node_named_child( argsNode, nc - 1 ), "parenthesized_expression" );   // `( handler )` names handler
     const char*  lt   = ts_node_type( last );
     const auto   text = [ & ]( TSNode nn ) -> std::string_view
     {
@@ -498,6 +498,128 @@ inline HttpMethod jsMethodProperty( TSNode objNode, std::string_view src )
     return method;
 }
 
+// What a registrar call's receiver identifier was BOUND to in this file (CodeRabbit 6136091149 on #942), read
+// from the `const|let|var name = value` declarations of each enclosing program / statement_block, nearest first.
+// Each block reads at most kReceiverDeclScan statements, so a file of N registrations stays O(N) (the
+// childwalkscalecheck rule); a receiver declared further down, or bound as a parameter or an import, is Unbound.
+enum class ReceiverBinding : std::uint8_t
+{
+    Unbound,    // no declaration in reach: the name is the only evidence
+    Module,     // `= require( … )`: a module object (node's http, a client library)
+    MapStore,   // `= new Map()` / `new WeakMap()`: a proven key-value store, never a router
+    ClientMade, // a call or `new` rooted at a client name (`axios.create()`, `request( app )`)
+    Made,       // any other call or `new` (`express()`, `new Hono()`, `Router()`): an app or router instance
+    Other,      // an alias, a literal, an await, no initializer
+};
+
+// The receiver names that mean a client: a library on sight, a generic word only when this file did not make it a server.
+struct ClientName
+{
+    std::string_view name;
+    bool             generic;
+};
+inline constexpr ClientName kClientNames[] = { { "axios", false }, { "fetch", false }, { "$", false },
+                                               { "request", true }, { "client", true }, { "http", true } };
+
+// The leftmost name of a callee chain: `axios.create` → axios, `require( 'express' ).Router` → require; "" when not a name.
+inline std::string_view calleeRootName( TSNode callee, std::string_view src )
+{
+    for( int depth = 0; depth < 32; ++depth )
+    {
+        const bool member = kindIs( ts_node_type( callee ), "member_expression" );
+        if( !member && !kindIs( ts_node_type( callee ), "call_expression" ) )
+        {
+            break;
+        }
+        callee = fieldChild( callee, member ? NodeField::Object : NodeField::Function );
+    }
+    return kindIs( ts_node_type( callee ), "identifier" ) ? nodeTextOf( callee, src ) : std::string_view{};
+}
+
+inline ReceiverBinding bindingOfValue( TSNode value, std::string_view src )
+{
+    value = hshape::unwrapSole( value, "parenthesized_expression" );
+    const bool isCall = kindIs( ts_node_type( value ), "call_expression" );
+    if( !isCall && !kindIs( ts_node_type( value ), "new_expression" ) )
+    {
+        return ReceiverBinding::Other;
+    }
+    const TSNode           callee = fieldChild( value, isCall ? NodeField::Function : NodeField::Constructor );
+    const std::string_view direct = kindIs( ts_node_type( callee ), "identifier" ) ? nodeTextOf( callee, src ) : std::string_view{};
+    if( isCall && direct == "require" )
+    {
+        return ReceiverBinding::Module;
+    }
+    if( !isCall && ( direct == "Map" || direct == "WeakMap" ) )
+    {
+        return ReceiverBinding::MapStore;
+    }
+    return findByField( kClientNames, &ClientName::name, calleeRootName( callee, src ) ) != nullptr ? ReceiverBinding::ClientMade : ReceiverBinding::Made;
+}
+
+// The value a `const|let|var` statement binds `name` to; found=false when the statement does not declare it.
+struct DeclaredValue
+{
+    bool   found = false;
+    TSNode value{};
+};
+
+inline DeclaredValue declaredValue( TSNode stmt, std::string_view name, std::string_view src, TSTreeCursor& cur )
+{
+    DeclaredValue out;
+    if( !kindIs( ts_node_type( stmt ), "lexical_declaration" ) && !kindIs( ts_node_type( stmt ), "variable_declaration" ) )
+    {
+        return out;
+    }
+    forEachNamedChild( stmt, cur, [ & ]( TSNode decl )
+    {
+        const TSNode nm = fieldChild( decl, NodeField::Name );
+        out.found = kindIs( ts_node_type( decl ), "variable_declarator" ) && kindIs( ts_node_type( nm ), "identifier" ) && nodeTextOf( nm, src ) == name;
+        out.value = out.found ? fieldChild( decl, NodeField::Value ) : TSNode{};
+        return !out.found;
+    } );
+    return out;
+}
+
+inline ReceiverBinding receiverBinding( TSNode call, std::string_view name, std::string_view src )
+{
+    constexpr int kReceiverDeclScan = 64;
+    for( TSNode block = ts_node_parent( call ); !ts_node_is_null( block ); block = ts_node_parent( block ) )
+    {
+        if( !kindIs( ts_node_type( block ), "program" ) && !kindIs( ts_node_type( block ), "statement_block" ) )
+        {
+            continue;
+        }
+        int           seen = 0;
+        DeclaredValue hit;
+        ChildCursor   stmtCursor( block );
+        ChildCursor   declCursor( block );
+        forEachNamedChild( block, stmtCursor.cur, [ & ]( TSNode stmt )
+        {
+            hit = declaredValue( stmt, name, src, declCursor.cur );
+            return !hit.found && ++seen < kReceiverDeclScan;
+        } );
+        if( hit.found )
+        {
+            return ts_node_is_null( hit.value ) ? ReceiverBinding::Other : bindingOfValue( hit.value, src );
+        }
+    }
+    return ReceiverBinding::Unbound;
+}
+
+// May `name.VERB( '/path', handler )` be a registration? Never on a client library or a proven Map; a generic
+// client-sounding name (`http`, `client`, `request`) only when this file made it (`const http = express()`).
+inline bool receiverMayRegister( TSNode call, std::string_view name, std::string_view src )
+{
+    const ClientName* client = findByField( kClientNames, &ClientName::name, name );
+    if( client != nullptr && !client->generic )
+    {
+        return false;
+    }
+    const ReceiverBinding bound = receiverBinding( call, name, src );
+    return bound != ReceiverBinding::MapStore && ( client == nullptr || bound == ReceiverBinding::Made );
+}
+
 // #448: the tags queries capture the registrar shapes (`@route.def`); this arm re-checks what a query
 // cannot — the verb table, the leading-'/' first argument (firstPathStringArg's own rule) and a
 // function-valued handler — and pushes the same RouteDef the old text-gated walk did. The client
@@ -519,13 +641,9 @@ void routeDefFromCapture( std::uint32_t fileId, std::string_view src, TSNode n, 
         // string+function shape (axios.get('/x', config), supertest .get)
         {
             const TSNode objN = fieldChild( fn, NodeField::Object );
-            if( !ts_node_is_null( objN ) && kindIs( ts_node_type( objN ), "identifier" ) )
+            if( !ts_node_is_null( objN ) && kindIs( ts_node_type( objN ), "identifier" ) && !receiverMayRegister( n, nodeTextOf( objN, src ), src ) )
             {
-                const std::string_view obj = nodeTextOf( objN, src );
-                if( obj == "axios" || obj == "fetch" || obj == "$" || obj == "request" || obj == "client" || obj == "http" )
-                {
-                    return;
-                }
+                return;
             }
         }
         const TSNode propN      = fieldChild( fn, NodeField::Property );
@@ -541,15 +659,16 @@ void routeDefFromCapture( std::uint32_t fileId, std::string_view src, TSNode n, 
             return;   // no leading-'/' string as the first argument
         }
         // the near-miss discriminator (#448): the LAST argument must be function-valued — an
-        // identifier, a member access or an inline function/arrow. A `Map.get('/x', fallback)` with a
-        // non-function default stops here; `cache.get('/x', fn)` is the measured residual (the
-        // false-positive count on the hono/starlette corpora rides the gate).
+        // identifier, a member access or an inline function/arrow, parenthesized or not. A
+        // `Map.get('/x', fallback)` with a non-function default stops here, and a receiver bound to
+        // `new Map()` in this file stopped above; `this.cache.get('/x', fn)` or an imported cache is the
+        // residual (the false-positive count on the hono/starlette corpora rides the gate).
         const std::uint32_t argCount = ts_node_named_child_count( argsNode );
         if( ts_node_is_null( argsNode ) || argCount < 2 )
         {
             return;
         }
-        const TSNode lastArg = ts_node_named_child( argsNode, argCount - 1 );
+        const TSNode lastArg  = hshape::unwrapSole( ts_node_named_child( argsNode, argCount - 1 ), "parenthesized_expression" );
         const char*  lastKind = ts_node_type( lastArg );
         if( !( kindIs( lastKind, "identifier" ) || kindIs( lastKind, "member_expression" )
                || kindIs( lastKind, "arrow_function" ) || kindIs( lastKind, "function_expression" ) ) )

@@ -4,4 +4,12 @@ const axios = require('axios');
 function fetchData() {
     return axios.get('/api/data', (response) => response.data);
 }
-module.exports = { fetchData };
+// (#942 CodeRabbit) a generic name bound to a MODULE (node's http client) stays a client
+const http = require('http');
+function pingStatus() {
+    return http.get('/status', onStatus);
+}
+function onStatus(res) {
+    return res.statusCode;
+}
+module.exports = { fetchData, pingStatus };

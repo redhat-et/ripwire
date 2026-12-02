@@ -6,4 +6,16 @@ function readSetting(key) {
     return settings.get('/defaults', 'fallback');
 }
 
-module.exports = { readSetting };
+// (#942 CodeRabbit) a receiver this file bound to `new Map()` is a store, never a router, even with a
+// function-valued last argument.
+const cache = new Map();
+
+function readCached() {
+    return cache.get('/cached', computeDefault);
+}
+
+function computeDefault() {
+    return 0;
+}
+
+module.exports = { readSetting, readCached };

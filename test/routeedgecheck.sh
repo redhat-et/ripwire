@@ -97,11 +97,45 @@ printf '%s' "$SINGLE" | grep -q '<route method="POST" path="/feedback" from="sen
   && ok "(#448) wordless Koa JS registrar: POST /feedback sendFeedback->submitFeedback" \
   || no "(#448) missing wordless Koa edge sendFeedback->submitFeedback"
 
-# (#448) near-miss: a leading-'/' string on a framework-free `.get` with a NON-function second
-# argument is a lookup, not a registration
-printf '%s' "$SINGLE" | grep -q 'path="/defaults"' \
-  && no "(#448) near-miss Map.get('/defaults','fallback') registered a route" \
-  || ok "(#448) near-miss: a non-function second argument registers no route"
+# (#942 CodeRabbit) a generic receiver name decides by its BINDING: `const http = express()` registers, and a
+# parenthesized handler `( pingHandler )` is still a handler
+printf '%s' "$SINGLE" | grep -q '<route method="GET" path="/health" from="loadHealth" to="getHealth"/>' \
+  && ok "(#942) generic receiver bound to express(): GET /health loadHealth->getHealth" \
+  || no "(#942) missing edge loadHealth->getHealth (http = express(); http.get registers nothing)"
+printf '%s' "$SINGLE" | grep -q '<route method="POST" path="/ping" from="sendPing" to="pingHandler"/>' \
+  && ok "(#942) parenthesized handler: POST /ping sendPing->pingHandler" \
+  || no "(#942) missing edge sendPing->pingHandler (a parenthesized handler was dropped)"
+
+# (#448, #942) NEAR-MISSES, seen two ways. (1) EDGES: client.ts fetches every near-miss path, so a false
+# registration with a handler the file defines shows up as an edge. (2) DEFS: an edge needs a handler NAME, so a
+# false registration of `settings.get('/defaults', 'fallback')` (no name) is invisible to (1); these rows count the
+# route DEFs themselves (RIPWIRE_STATS `[mem] family routeDefs size=`) on a one-file root. Each DEF row runs a CONTROL
+# copy whose receiver is a router (`express()`) and whose handlers are functions: the control must register, so a
+# probe that sees nothing FAILS instead of passing a zero. The positive row's control swaps the binding the other way
+# (`= require('http')`), so the same name with a client binding must register nothing.
+for p in /defaults /cached /status; do
+  printf '%s' "$SINGLE" | grep -q "path=\"$p\"" \
+    && no "(#448/#942) near-miss $p registered a route (an edge reached it)" \
+    || ok "(#448/#942) near-miss $p: no edge"
+done
+defsIn(){ # FILE [SED-EXPR] -> the route DEF count of that one file (copied, sed-rewritten when given); "" on a failed run
+  local d; d="$( mktemp -d "$TMP/nm.XXXXXX" )"
+  if [ -n "${2:-}" ]; then sed "$2" "$1" >"$d/$( basename "$1" )"; else cp "$1" "$d/"; fi
+  ( cd "$d" && RIPWIRE_STATS=1 "$BIN" . --no-cache >/dev/null 2>"$d.err" </dev/null )   # status: the [mem] line is the verdict; a failed run prints none and the row FAILs
+  grep -o '\[mem\] family routeDefs size=[0-9]*' "$d.err" | sed 's/.*size=//'
+}
+defsRow(){ # LABEL FILE WANT CONTROL-SED CONTROL-WANT
+  local got ctl; got="$( defsIn "$2" )"; ctl="$( defsIn "$2" "$4" )"
+  if [ "$ctl" != "$5" ]; then no "$1: control saw '$ctl' route DEFs, want $5 — the row's premise failed"
+  elif [ "$got" = "$3" ]; then ok "$1: $got route DEFs (control $ctl)"
+  else no "$1: $got route DEFs, want $3 (control $ctl)"; fi
+}
+defsRow "(#448) nearmiss.js: Map lookups register nothing" "$SERVER/nearmiss.js" 0 \
+  "s/new Map()/express()/; s/'fallback'/readSetting/" 2
+defsRow "(#942) nearmiss_client.js: axios and http = require('http') register nothing" "$SERVER/nearmiss_client.js" 0 \
+  "s/require('http')/express()/" 1
+defsRow "(#942) generic_receiver.js: http = express() registers both routes" "$SERVER/generic_receiver.js" 2 \
+  "s/= express()/= require('http')/" 0
 
 # (c) the deliberately AMBIGUOUS case (loadItem -> /items/42, matches BOTH item DEFs) — NO edge
 printf '%s' "$SINGLE" | grep -q 'to="get_item_by_id"' \
@@ -119,8 +153,8 @@ printf '%s' "$SINGLE" | grep -q 'does-not-exist' \
 # unused DEF (no caller) and the dynamic template-literal USE (a KNOWN non-detection) both correctly
 # produce no edge — same "from"/"to" absence check, folded into the count below.
 EDGECOUNT="$( printf '%s' "$SINGLE" | grep -o '<route ' | wc -l | tr -d ' ' )"
-[ "$EDGECOUNT" = "6" ] && ok "single-root: exactly 6 synthesized edges (no more, no fewer)" \
-  || no "single-root: expected 6 route edges, got $EDGECOUNT"
+[ "$EDGECOUNT" = "8" ] && ok "single-root: exactly 8 synthesized edges (no more, no fewer)" \
+  || no "single-root: expected 8 route edges, got $EDGECOUNT"
 
 # ---------------------------------------------------------------------------------------------------
 # form 2: MULTI-ROOT (server and client as two SEPARATE roots — the cross-root evidence case)
@@ -159,8 +193,8 @@ printf '%s' "$MULTI" | grep -q 'does-not-exist' \
   || ok "multi-root: unresolved USE (loadNothing) produced NO edge"
 
 MEDGECOUNT="$( printf '%s' "$MULTI" | grep -o '<route ' | wc -l | tr -d ' ' )"
-[ "$MEDGECOUNT" = "6" ] && ok "multi-root: exactly 6 synthesized edges (no more, no fewer)" \
-  || no "multi-root: expected 6 route edges, got $MEDGECOUNT"
+[ "$MEDGECOUNT" = "8" ] && ok "multi-root: exactly 8 synthesized edges (no more, no fewer)" \
+  || no "multi-root: expected 8 route edges, got $MEDGECOUNT"
 
 # ---------------------------------------------------------------------------------------------------
 # (f) additive-only / G5: a route-free corpus is BYTE-IDENTICAL whether or not the B6.3 detectors ran.
