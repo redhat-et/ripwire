@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -178,20 +179,52 @@ struct Fit
     std::size_t taken = 0, est = std::string_view::npos;
     bool        anyLine = false;   // a line-form site is taken: the page needs kRangedPointerClause
 };
-[[nodiscard]] inline std::size_t pricedEst( RootNumber est, std::size_t elementBytes ) noexcept
+// The root's est_tokens= and, when the caller passed it, what that number was converged from (the element form's priced markup and
+// body tokens, kept only when it reproduces the number). With it a price with ranges is the root's own fixpoint over the added
+// element bytes, ONE rounding as the switched-off root's; without it, the number plus the added bytes' own rounded price, which can
+// read one token over that (MCP `for`, where a <syms> block rides unpriced, so the page alone cannot say what was priced).
+struct StatedPrice
 {
-    return est.value == std::string_view::npos ? est.value : est.value + tokensForEmittedBytes( elementBytes, kBytesPerTokenDefault );
+    RootNumber                      est;
+    std::optional<PricedRootInputs> from;
+};
+[[nodiscard]] inline StatedPrice statedPrice( std::string_view doc, const PricedRootInputs* from )
+{
+    StatedPrice p{ .est = rootNumber( doc, "est_tokens" ), .from = std::nullopt };
+    std::size_t n = 0;
+    if( from != nullptr && p.est.value != std::string_view::npos )
+    {
+        (void)pricedRootAttrTokens( from->markupBytes, kBytesPerTokenDefault, from->bodyTokens, &n );
+        if( n == p.est.value ) { p.from = *from; }
+    }
+    return p;
+}
+[[nodiscard]] inline std::size_t pricedEst( const StatedPrice& price, std::size_t elementBytes )
+{
+    if( price.est.value == std::string_view::npos ) { return price.est.value; }
+    if( !price.from ) { return price.est.value + tokensForEmittedBytes( elementBytes, kBytesPerTokenDefault ); }
+    std::size_t n = 0;
+    (void)pricedRootAttrTokens( price.from->markupBytes + elementBytes, kBytesPerTokenDefault, price.from->bodyTokens, &n );
+    return n;
 }
 // At most `most` of them.
-[[nodiscard]] inline Fit fitSites( std::size_t docBytes, const std::vector<Site>& sites, RootNumber est, bool clause, PageCeiling ceiling,
-                                   std::size_t most )
+// What one pass may take: the sites that fit `ceiling`, at most `most` of them, priced through `from` when the caller kept it (StatedPrice).
+struct Ask
 {
-    Fit         fit{ .est = est.value };
+    PageCeiling             ceiling;
+    std::size_t             most = std::string_view::npos;
+    const PricedRootInputs* from = nullptr;
+};
+[[nodiscard]] inline Fit fitSites( std::size_t docBytes, const std::vector<Site>& sites, const StatedPrice& stated, bool clause, const Ask& ask )
+{
+    const PageCeiling& ceiling = ask.ceiling;
+    const RootNumber& est = stated.est;
+    Fit               fit{ .est = est.value };
     std::size_t bytes = 0, elementBytes = 0;
     for( const Site& s : sites )
     {
-        if( fit.taken == most ) { break; }
-        const std::size_t price = pricedEst( est, elementBytes + s.elementBytes );
+        if( fit.taken == ask.most ) { break; }
+        const std::size_t price = pricedEst( stated, elementBytes + s.elementBytes );
         const bool        line  = fit.anyLine || s.line;
         const std::size_t grown = docBytes + bytes + s.text.size() + ( line && clause ? kRangedPointerClause.size() : 0 )
                                 + ( price == std::string_view::npos ? 0 : std::to_string( price ).size() - est.len );
@@ -219,46 +252,47 @@ inline void writeSites( std::string& doc, const std::vector<Site>& sites, const 
 struct Plan
 {
     std::vector<Site> sites;
-    RootNumber        est;
+    StatedPrice       price;
     bool              clause = false;
     Fit               fit;
 };
-[[nodiscard]] inline Plan planSites( std::string_view doc, const std::vector<Range>& ranges, PageCeiling ceiling, std::size_t most )
+[[nodiscard]] inline Plan planSites( std::string_view doc, const std::vector<Range>& ranges, const Ask& ask )
 {
     Plan plan;
     elementSites( doc, ranges, plan.sites );
     lineSites( doc, ranges, plan.sites );
     std::ranges::sort( plan.sites, {}, &Site::at );
-    plan.est    = rootNumber( doc, "est_tokens" );
+    plan.price  = statedPrice( doc, ask.from );
     plan.clause = doc.find( kRangedPointerClause ) == std::string_view::npos;
-    plan.fit    = fitSites( doc.size(), plan.sites, plan.est, plan.clause, ceiling, most );
+    plan.fit    = fitSites( doc.size(), plan.sites, plan.price, plan.clause, ask );
     return plan;
 }
 // How many ranges a page served in elements takes: as many as its line form takes within the byte ceiling, which counts that form
 // (forpages.h deliveredFirstPage cuts on it too). Both forms list the same pointers in the same order, so --rows=elements and
 // RIPWIRE_NO_ROWLINES=1 decorate the rows the default answer does, and state its est_tokens= (rowlinescheck L1, L8).
-[[nodiscard]] inline std::size_t linesTaken( std::string_view doc, const std::vector<Range>& ranges, PageCeiling ceiling )
+[[nodiscard]] inline std::size_t linesTaken( std::string_view doc, const std::vector<Range>& ranges, const Ask& ask )
 {
     std::string lines( doc );
     (void)rowlines::encodeRows( lines, rowlines::kRowsLines );
-    return planSites( lines, ranges, ceiling, std::string_view::npos ).fit.taken;
+    return planSites( lines, ranges, ask ).fit.taken;
 }
 }   // namespace detail
 
 // Write the logged ranges into the finished page `doc`, in page order, while it stays within `ceiling` (see the header). Returns how
-// many it wrote. Switched off, or with nothing logged, it writes none and leaves `doc` as it is.
-inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling )
+// many it wrote. Switched off, or with nothing logged, it writes none and leaves `doc` as it is. `priced`: what the root's est_tokens=
+// was converged from, when the caller kept it current (its ledger); the ranges are then priced by the root's own fixpoint (StatedPrice).
+inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling, const PricedRootInputs* priced = nullptr )
 {
     if( !readNarrowAOn() || rangeLog().empty() ) { return 0; }
     const std::vector<detail::Range> ranges = detail::loggedRanges();
-    std::size_t                      most   = std::string_view::npos;
+    detail::Ask                      ask{ .ceiling = ceiling, .most = std::string_view::npos, .from = priced };
     if( ceiling.elementsServed && ceiling.bytes != std::string_view::npos )
     {
-        most          = detail::linesTaken( doc, ranges, ceiling );
-        ceiling.bytes = std::string_view::npos;   // the element form itself is larger than the line form budget_bytes= counts
+        ask.most          = detail::linesTaken( doc, ranges, ask );
+        ask.ceiling.bytes = std::string_view::npos;   // the element form itself is larger than the line form budget_bytes= counts
     }
-    const detail::Plan plan = detail::planSites( doc, ranges, ceiling, most );
-    detail::writeSites( doc, plan.sites, plan.fit, plan.est, plan.clause );
+    const detail::Plan plan = detail::planSites( doc, ranges, ask );
+    detail::writeSites( doc, plan.sites, plan.fit, plan.price.est, plan.clause );
     return plan.fit.taken;
 }
 

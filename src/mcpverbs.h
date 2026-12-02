@@ -3266,7 +3266,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     const auto insertActLineMcp = [&out, &answerPrice]( std::size_t limit )
     {
         rw::ForAnswerLedger ledger{ .priced = true, .markupBytes = answerPrice.markupBytes, .bodyTokens = answerPrice.bodyTokens };
-        (void)rw::actline::insertActLine( out, limit, &ledger );
+        if( rw::actline::insertActLine( out, limit, &ledger ) ) { answerPrice.markupBytes = ledger.markupBytes; }   // the price follows the line (READ-NARROW-A reads it)
     };
     // K-WRONGSYM (src/forfilesyms.h): the CLI --for's <syms> goes LAST before </ctx> (after the row blocks and the graph verb below, as on the CLI)
     // DECL-ROW (src/fordeclrow.h): the CLI --for's task-read row blocks, one renderer, before </ctx>, not priced; under a budget the tag is held="budget", as there
@@ -3296,7 +3296,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
             insertActLineMcp( std::size_t( budgetTokens ) );   // BR1b: as below
             rw::rowlines::encodeRows( out, rows, rw::rowlines::SectionComments::AsLines );   // MR1: last, as on the CLI (below)
             (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );   // θ11: as below
-            (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( std::size_t( budgetTokens ), forHeldBlocksPrice( out ) ) );   // READ-NARROW-A: as below, within budget_tokens
+            (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( std::size_t( budgetTokens ), forHeldBlocksPrice( out ) ), &answerPrice );   // READ-NARROW-A: as below, within budget_tokens
             return out;
         }
         std::string verb;
@@ -3340,8 +3340,9 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // this bundle is the whole answer (the file and candidate pages returned above), and the index it reads is the one loaded above
     (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );
     // READ-NARROW-A (forreadnarrow.h): LAST, on the finished bundle, so every stage above planned it as the switched-off one; the
-    // logged pointer ranges go into its pointer rows (this bundle is whole: no ceiling)
-    (void)rw::readnarrow::decoratePointers( out, {} );
+    // logged pointer ranges go into its pointer rows (this bundle is whole: no ceiling), priced through the root's own inputs (answerPrice,
+    // current after insertFileSyms and the act line): the <syms> block rides unpriced, so the page alone cannot say what was priced
+    (void)rw::readnarrow::decoratePointers( out, {}, &answerPrice );
     return out;
 }
 
