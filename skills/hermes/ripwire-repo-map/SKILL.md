@@ -36,7 +36,7 @@ questions — ripwire shines on specific technical asks.
 
 ```bash
 ripwire <dir> --report            # architecture summary: modules, god-files, cycles, top symbols
-ripwire <dir> --for="<the user's question, word for word>"   # ranked task lens: what to touch first, with 1-hop edges
+ripwire <dir> --for='<the question as asked, word for word>'   # ranked task lens: what to touch first, with 1-hop edges
 ripwire <dir> --callers=someFunc --legend=compact  # who calls it (blast radius)
 ripwire <dir> --test-gate --legend=compact         # which tests must run before committing
 ripwire <dir> --tree --legend=compact              # file-by-file: top symbols per file
