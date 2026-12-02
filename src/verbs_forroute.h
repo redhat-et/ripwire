@@ -450,20 +450,28 @@ struct RoutedCount
 {
     std::size_t stream = 0, rows = 0, rowBytes = 0;
 };
-// ANSWER-GRADE: the bytes of a spelled ` --answer-grade=V` in a <route> element's next= (routeElementXml). They are not counted: the grade
-// is report-only, so a spelled flag never changes the row window a routed answer fits to, nor whether it routes (CodeRabbit #954).
+// ANSWER-GRADE: the bytes of the spelled ` --answer-grade=V` that routeElementXml appended to a <route> element's next= (its last
+// flag, forGradeNextFlag). They are not counted: the grade is report-only, so a spelled flag never changes the row window a routed
+// answer fits to, nor whether it routes (CodeRabbit #954). Only that suffix: the same text inside the --for= task is the task's own
+// bytes and stays counted (CodeRabbit #968).
 inline std::size_t routeGradeFlagBytes( std::string_view open )
 {
     constexpr std::string_view kNext = " next=\"";
-    constexpr std::string_view kFlag = " --answer-grade=";
     const std::size_t          next  = open.find( kNext );
-    const std::size_t          at    = next == std::string_view::npos ? next : open.find( kFlag, next + kNext.size() );
-    if( at == std::string_view::npos )
+    const std::size_t          close = next == std::string_view::npos ? next : open.find( '"', next + kNext.size() );
+    if( close == std::string_view::npos )
     {
         return 0;
     }
-    const std::size_t end = open.find_first_of( " \"", at + kFlag.size() );
-    return ( end == std::string_view::npos ? open.size() : end ) - at;
+    const std::string_view value = open.substr( next + kNext.size(), close - next - kNext.size() );
+    for( const std::string_view flag : { std::string_view( " --answer-grade=on" ), std::string_view( " --answer-grade=off" ) } )
+    {
+        if( value.ends_with( flag ) )
+        {
+            return flag.size();
+        }
+    }
+    return 0;
 }
 inline RoutedCount routedCount( std::string_view doc )
 {

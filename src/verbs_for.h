@@ -1099,6 +1099,11 @@ inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGra
         }
         graded.replace( est->at, est->len, std::to_string( priced ) );
     }
+    else if( fit.tokenLimit > 0 )
+    {
+        noteGradeOmitted( fit, "the token limit", fit.tokenLimit );   // no root price to hold the grade to the limit: served ungraded (CodeRabbit #968)
+        return;
+    }
     if( const std::optional<RootCount> cap = fit.pageCapped ? rootCountOf( graded, "budget_bytes" ) : std::nullopt;
         cap && graded.size() + fit.reserveBytes > cap->n )
     {
@@ -2887,10 +2892,12 @@ inline rw::HopValueRefs forHopValueRefs( const rw::IngestResult& ing, const std:
     rw::sortutil::sortUnique( out.counts );
     return out;
 }
-// the hops cut's continuation (` next="--for=TASK"`) — one spelling for the marker and the partial-cut splice
+inline std::string forGradeNextFlag( const rw::Config& cfg );   // the spelled --answer-grade= a continuation carries (defined below)
+// the hops cut's continuation (` next="--for=TASK"`) — one spelling for the marker and the partial-cut splice; a spelled
+// --answer-grade= rides it, as on every other continuation (CodeRabbit #968)
 inline std::string forHopsCutNextAttr( const rw::Config& cfg )
 {
-    return rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) );
+    return rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + forGradeNextFlag( cfg ) );
 }
 rw::ChargedSection forHopsBudgetCutMarker( const rw::Config& cfg, const rw::IngestResult& ing, const std::vector<rw::NodeId>& hopIds )
 {

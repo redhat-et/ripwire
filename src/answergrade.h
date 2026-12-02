@@ -62,6 +62,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <numeric>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -95,15 +96,28 @@ struct Grade
 
     void add( std::string_view kind, std::size_t n = 0 )
     {
+        slot( kind ).n += n;
+    }
+    // two passes that can see the same sites (the callers verb's value rows, the literal scan): the larger count, so the total stays
+    // a floor on DISTINCT sites, never a sum that counts one site twice (CodeRabbit #968)
+    void atLeast( std::string_view kind, std::size_t n )
+    {
+        Why& w = slot( kind );
+        w.n    = std::max( w.n, n );
+    }
+
+private:
+    // the kind's entry, appended (count 0) the first time the kind is seen
+    Why& slot( std::string_view kind )
+    {
         for( Why& w : why )
         {
             if( w.kind == kind )
             {
-                w.n += n;
-                return;
+                return w;
             }
         }
-        why.push_back( Why{ kind, n } );
+        return why.emplace_back( Why{ kind, 0 } );
     }
 };
 
@@ -547,6 +561,13 @@ inline bool implicitCallKind( const IngestResult& ing, const Symbol& s, std::str
     }
 }
 
+// the qualifier `q` (a view into `text`) is a bare name, not a member or path segment: `obj.pkg` / `a->pkg` / `a::pkg` is not the
+// module an `import … as pkg` bound (CodeRabbit #968), so such a receiver earns no import credit
+inline bool bareReceiver( std::string_view text, std::string_view q ) noexcept
+{
+    const std::size_t b = std::size_t( q.data() - text.data() );
+    return !( b >= 1 && text[b - 1] == '.' ) && !( b >= 2 && text[b - 1] == ':' && text[b - 2] == ':' ) && !( b >= 2 && text[b - 1] == '>' && text[b - 2] == '-' );
+}
 // the identifier written right before `.leaf` / `::leaf` at byte `at` (empty when the token is not qualified)
 inline std::string_view qualifierBefore( std::string_view text, std::size_t at ) noexcept
 {
@@ -896,7 +917,10 @@ inline bool importKeywordLine( std::string_view line ) noexcept
 }
 inline ImportToken importTokenAt( std::string_view text, std::size_t at, std::size_t len ) noexcept
 {
-    bool binding = importKeywordLine( lineAround( text, at ) );
+    // the keyword's own statement only: a token after a `;` on that line (`import os; obj.f()`) is another statement (CodeRabbit #968)
+    const std::string_view line   = lineAround( text, at );
+    const std::size_t      column = at - std::size_t( line.data() - text.data() );
+    bool binding = importKeywordLine( line ) && line.substr( 0, column ).find( ';' ) == std::string_view::npos;
     if( !binding )
     {
         // the unmatched `(` / `{` before the token, within a short window: a multi-line import list
@@ -1297,8 +1321,9 @@ struct LeafRefs
     {
         std::uint32_t fileId, line, startByte, index;
     };
-    std::vector<Ref>  refs;
-    std::vector<char> used;
+    std::vector<Ref>           refs;
+    std::vector<char>          used;
+    std::vector<std::uint32_t> nextFree;   // for a used k: an index past k, at or before the first unused one (refs.size(): none left)
 
     LeafRefs( const IngestResult& ing, std::string_view leaf )
     {
@@ -1312,6 +1337,30 @@ struct LeafRefs
         }
         std::ranges::sort( refs, []( const Ref& a, const Ref& b ) { return std::tie( a.fileId, a.line, a.startByte ) < std::tie( b.fileId, b.line, b.startByte ); } );
         used.assign( refs.size(), 0 );
+        nextFree.resize( refs.size() + 1 );
+        std::iota( nextFree.begin(), nextFree.end(), std::uint32_t( 0 ) );
+    }
+    // the first unused index >= k: a consumed prefix is skipped in amortized O(1), so a dense line (40,000 calls from one caller row)
+    // never rewalks its consumed references per token (CodeRabbit #968)
+    std::size_t firstUnused( std::size_t k )
+    {
+        std::size_t r = k;
+        while( r < refs.size() && used[r] )
+        {
+            r = nextFree[r];   // a used index points past itself (markUsed), so the walk only moves forward
+        }
+        for( std::size_t c = k; c < r; )   // path compression: every used index walked now points at r
+        {
+            const std::size_t n = nextFree[c];
+            nextFree[c]         = std::uint32_t( r );
+            c                   = n;
+        }
+        return r;
+    }
+    void markUsed( std::size_t k )
+    {
+        used[k]     = 1;
+        nextFree[k] = std::uint32_t( k + 1 );
     }
     // the references on line `line` of file `f`: one [begin, end) range of the (file, line, byte) order, found by binary search, so a
     // token never walks every reference of the name (CodeRabbit #866: 40,000 references in one file were 1.6e9 steps)
@@ -1325,9 +1374,12 @@ struct LeafRefs
     void consumeAt( std::uint32_t f, std::uint32_t line, std::size_t at )
     {
         const auto [ begin, end ] = lineRange( f, line );
-        for( std::size_t k = begin; k < end; ++k )
+        for( std::size_t k = firstUnused( begin ); k < end; k = firstUnused( k + 1 ) )
         {
-            used[k] = used[k] || refs[k].startByte == at;
+            if( refs[k].startByte == at )
+            {
+                markUsed( k );
+            }
         }
     }
     // the unused reference on this line nearest at or before byte `at` (else the first after it), consumed; SIZE_MAX: none. The line's
@@ -1337,12 +1389,8 @@ struct LeafRefs
     {
         std::size_t pick = SIZE_MAX;
         const auto [ begin, end ] = lineRange( f, line );
-        for( std::size_t k = begin; k < end; ++k )
+        for( std::size_t k = firstUnused( begin ); k < end; k = firstUnused( k + 1 ) )
         {
-            if( used[k] )
-            {
-                continue;
-            }
             const bool after = refs[k].startByte > at;
             pick             = after && pick != SIZE_MAX ? pick : k;
             if( after )
@@ -1352,7 +1400,7 @@ struct LeafRefs
         }
         if( pick != SIZE_MAX )
         {
-            used[pick] = 1;
+            markUsed( pick );
         }
         return pick == SIZE_MAX ? SIZE_MAX : refs[pick].index;
     }
@@ -1375,6 +1423,7 @@ struct LiteralClosure
     LeafRefs                refs;
     std::vector<NodeId>     named;   // symbols named the leaf: their signature spans are definition tokens
     Grade&                  gr;
+    std::size_t             valueUses = 0;   // the scan's value-use tokens: merged with resolverResidues' value rows by atLeast, not summed
 
     LiteralClosure( Grade& grade, const IngestResult& i, const Graph& gg, std::span<const NodeId> t, std::string_view l, std::string_view rootDir )
         : ing( i ), g( gg ), targets( t ), leaf( l ), ext{ i, readGoModule( rootDir ) }, refs( i, l ), gr( grade )
@@ -1405,7 +1454,7 @@ struct LiteralClosure
     bool externalCall( std::uint32_t f, std::string_view text, std::size_t at ) const
     {
         const std::string_view q = qualifierBefore( text, at );
-        return !q.empty() && !ext.shadowedAt( f, at, q ) && ext.proven( f, text, q );
+        return !q.empty() && bareReceiver( text, q ) && !ext.shadowedAt( f, at, q ) && ext.proven( f, text, q );
     }
 
     // a code token with a resolver reference (ing.references[refIndex]): its role decides (ii) / (iii) / (iv) or the refusing kind
@@ -1437,7 +1486,7 @@ struct LiteralClosure
                 gr.add( "mention", 1 );
                 return;
             default:
-                gr.add( "value-use", 1 );   // read, write, value, through, subscript, pattern
+                ++valueUses;   // read, write, value, through, subscript, pattern
                 return;
         }
     }
@@ -1561,6 +1610,10 @@ struct LiteralClosure
         else
         {
             scanFiles( found, order, files, unread );
+        }
+        if( valueUses > 0 )
+        {
+            gr.atLeast( "value-use", valueUses );
         }
         if( unread.unread )
         {
