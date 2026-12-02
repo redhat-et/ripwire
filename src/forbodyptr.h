@@ -190,27 +190,13 @@ inline std::string pointerRow( Rewrite& job, const rowlines::OpenTag& t, std::si
     return x;
 }
 
-// Where the CDATA section or comment starting at `i` ends (past its terminator; `end` when it is not closed), or 0: none starts there.
-inline std::size_t inertEnd( std::string_view v, std::size_t i, std::size_t end ) noexcept
-{
-    constexpr std::string_view kCdata = "<![CDATA[", kCdataEnd = "]]>", kComment = "<!--", kCommentEnd = "-->";
-    const std::string_view at    = v.substr( i );
-    const std::string_view close = at.starts_with( kCdata ) ? kCdataEnd : at.starts_with( kComment ) ? kCommentEnd : std::string_view();
-    if( close.empty() )
-    {
-        return 0;
-    }
-    const std::size_t e = v.find( close, i + kComment.size() );
-    return e == std::string_view::npos ? end : e + close.size();
-}
-
 // The end of the element whose content starts at `from` (just past its open tag): past its "</b>", CDATA stepped over; npos when none.
 inline std::size_t bodyElementEnd( std::string_view v, std::size_t from )
 {
     constexpr std::string_view kClose = "</b>";
     for( std::size_t i = v.find( '<', from ); i != std::string_view::npos; i = v.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( v, i, std::string_view::npos ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( v, i, std::string_view::npos ); past != 0 )
         {
             i = past;
             continue;
@@ -254,7 +240,7 @@ inline std::optional<Element> nextElement( std::string_view v, std::size_t from,
 {
     for( std::size_t i = v.find( '<', from ); i != std::string_view::npos && i < end; i = v.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( v, i, end ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( v, i, end ); past != 0 )
         {
             i = past;
             continue;
