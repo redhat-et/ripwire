@@ -499,7 +499,8 @@ fi
 # The rule was a hand-kept proxy for a missing ignorelist line: std::string's identical `_S_compare`
 # (bits/basic_string.h) had been exempt all along, the top-level <string_view> header never was, and PR #964 walked
 # around all three arms with `std::ranges::binary_search( vector<std::string>, string_view )`. CMakeLists.txt's
-# libstdc++ ignorelist now carries `src:*/include/c\+\+/*/string_view` under [unsigned-integer-overflow] (audited by
+# libstdc++ ignorelist now carries `src:*/include/c\+\+/*/string_view` under [unsigned-integer-overflow] and
+# [implicit-integer-sign-change] (the wrap, then its implicit store into difference_type; audited by
 # test/g1configcheck.sh), and the G1 fixture's test/g1_libstdcxx_probe.cpp runs a default-order string_view sort, a
 # string_view <=> and #964's binary_search on that leg, so the condition these arms approximated is now held directly.
 # svLess stays the house style for string_view order (src/infra/sortutil.h); src/ comments that cite "portablebuildcheck
