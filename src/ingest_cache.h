@@ -415,6 +415,7 @@ constexpr std::uint32_t kParserVer    = 364;          // bump on any grammar/.sc
                                                       //   else-if (cc_isElseIfLink), so it nests: ccx/nest/deep rise to the braced form's. A C-family
                                                       //   `default:` and a C# default switch_section are no decision (cc_isDefaultArm): cx and ev drop by 1
                                                       //   per switch with a default. Caches written by 362 hold the old numbers.
+                                                      // 364 = 2026-12-03 (#875: Lua ev coverage, repeat loops and transparent do blocks; above 362 / reserved rich 363, reserving rich 365).
                                                       // --- history: 362 ---
                                                       // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
                                                       //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets

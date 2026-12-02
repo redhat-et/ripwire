@@ -53,7 +53,7 @@
 #   7. LANGUAGE      — hand-computed values for C++ goto, Python return-in-loop + break-out-of-match,
 #                      Go labelled break + fallthrough, Rust labelled break, Swift guard (counted) vs
 #                      try (not), JS labelled continue + arrow-fn barrier, Java labelled break,
-#                      Ruby redo + block-next, C# goto case.
+#                      Ruby redo + block-next, C# goto case, Lua repeat loops + plain do blocks.
 #   8. HYGIENE       — two cold runs byte-identical; xmllint clean; --json parses; top-level function
 #                      REORDER yields identical per-symbol ev (order independence, stronger than deep=).
 #   9. JSON PARITY   — ev/ev_floor/ev_why on exactly the same rows with the same values; file reader,
@@ -96,6 +96,7 @@ JSDIR="$TMP/js";     mkdir -p "$JSDIR"
 JAVADIR="$TMP/java"; mkdir -p "$JAVADIR"
 RBDIR="$TMP/rb";     mkdir -p "$RBDIR"
 CSDIR="$TMP/cs";     mkdir -p "$CSDIR"
+LUADIR="$TMP/lua";   mkdir -p "$LUADIR"
 
 # ── the C++ fixture ───────────────────────────────────────────────────────────────────────────────────
 # Every ev below is HAND-COUNTED against the §2.2 rule and cross-checked per the reconciliation record
@@ -473,6 +474,91 @@ class EvC {
 }
 EOF
 
+cat >"$LUADIR/ev.lua" <<'EOF'
+local M = {}
+
+function M.while_alone(xs)
+  local j = 1
+  while j <= 10 do
+    if xs[j] then
+      break
+    end
+    j = j + 1
+  end
+  return j
+end
+
+function M.repeat_alone(xs)
+  local j = 1
+  repeat
+    if xs[j] then
+      break
+    end
+    j = j + 1
+  until j > 10
+  return j
+end
+
+function M.repeat_in_if(xs, n, on)
+  local s = 0
+  for i = 1, n do
+    if on then
+      local j = 1
+      repeat
+        if xs[i] == j then
+          break
+        end
+        j = j + 1
+      until j > 10
+      s = s + j
+    end
+  end
+  return s
+end
+
+function M.scope_block(xs, n)
+  local s = 0
+  for i = 1, n do
+    do
+      if xs[i] then
+        break
+      end
+      s = s + 1
+    end
+  end
+  return s
+end
+
+-- The do block must not intercept the break before it crosses the if.
+function M.scope_in_if(xs)
+  for i = 1, #xs do
+    if xs[i] then
+      do
+        break
+      end
+    end
+  end
+end
+
+function M.no_jumps(xs)
+  for i = 1, #xs do
+    if xs[i] then
+      print(i)
+    end
+  end
+end
+
+function M.goto_continue(xs)
+  for i = 1, #xs do
+    if xs[i] then goto continue end
+    print(i)
+    ::continue::
+  end
+end
+
+return M
+EOF
+
 xml(){  "$BIN" "$1" --metrics --no-cache 2>/dev/null; }
 json_map(){ "$BIN" "$1" --metrics --json --no-cache 2>/dev/null; }
 
@@ -485,6 +571,7 @@ JSXML="$(    xml "$JSDIR" )"
 JAVAXML="$(  xml "$JAVADIR" )"
 RBXML="$(    xml "$RBDIR" )"
 CSXML="$(    xml "$CSDIR" )"
+LUAXML="$(   xml "$LUADIR" )"
 
 # row_of <xml> <name>  → the <s …> row for that symbol; attr_of <row> <attr> → value or "" when absent
 row_of(){ printf '%s' "$1" | tr '>' '\n' | grep "n=\"$2\"" | head -1; }
@@ -501,11 +588,14 @@ for spec in \
     "SW:swiftGuardExit" "SW:swiftTryNotCounted" "SW:swiftLoopEscape" \
     "GO:goLabelled" "GO:goFallthrough" "GO:goDefer" \
     "JS:jsLabelled" "JS:jsGenerator" "JS:jsArrowContained" \
-    "JAVA:javaLabelled" "RB:redo_loop" "RB:next_block" "CS:GotoCase" "CS:YieldNotCounted"; do
+    "JAVA:javaLabelled" "RB:redo_loop" "RB:next_block" "CS:GotoCase" "CS:YieldNotCounted" \
+    "LUA:while_alone" "LUA:repeat_alone" "LUA:repeat_in_if" "LUA:scope_block" \
+    "LUA:scope_in_if" "LUA:no_jumps" "LUA:goto_continue"; do
     lang="${spec%%:*}"; sym="${spec#*:}"
     case "$lang" in
         CPP) doc="$CPPXML" ;; PY) doc="$PYXML" ;; RS) doc="$RSXML" ;; SW) doc="$SWXML" ;;
         GO) doc="$GOXML" ;; JS) doc="$JSXML" ;; JAVA) doc="$JAVAXML" ;; RB) doc="$RBXML" ;; CS) doc="$CSXML" ;;
+        LUA) doc="$LUAXML" ;;
     esac
     if [ -n "$( row_of "$doc" "$sym" )" ]; then
         ok "presence: $sym ($lang) is in the map"
@@ -589,12 +679,13 @@ $GOXML
 $JSXML
 $JAVAXML
 $RBXML
-$CSXML"
+$CSXML
+$LUAXML"
 if out="$( printf '%s' "$ALLXML" | tr '>' '\n' | python3 "$TMP/evlecx.py" )"; then
     rowcount="$( printf '%s\n' "$out" | sed -n 1p )"
     viol="$( printf '%s\n' "$out" | sed -n 2p )"
     if [ -n "$rowcount" ] && [ "$rowcount" -gt 20 ] 2>/dev/null && [ -z "$viol" ]; then
-        ok "invariant: ev <= cx on every one of the $rowcount cx-bearing rows across all nine languages"
+        ok "invariant: ev <= cx on every one of the $rowcount cx-bearing rows across all ten languages"
     elif [ -n "$viol" ]; then
         no "invariant: ev > cx somewhere — $viol"
     else
@@ -632,7 +723,7 @@ print( "; ".join( bad ) )
 PYEOF
 if viol="$( printf '%s' "$ALLXML" | tr '>' '\n' | python3 "$TMP/omission.py" )"; then
     [ -z "$viol" ] \
-        && ok "omission B: across all nine maps, ev= is present exactly with ev>=2 and a non-empty ev_why=" \
+        && ok "omission B: across all ten maps, ev= is present exactly with ev>=2 and a non-empty ev_why=" \
         || no "omission B: $viol"
 else
     no "omission B: the reader itself failed to run — this arm proves nothing"
@@ -673,6 +764,21 @@ check_ev "$JAVAXML" javaLabelled        4 "labelled-jump:1"
 check_ev "$RBXML" redo_loop             3 "back-edge:1"
 check_ev "$RBXML" next_block            2 "loop-escape:1"
 check_ev "$CSXML" GotoCase              3 "goto:1"
+
+# Lua: the first four values match their C twins; plain do/block nodes stay transparent.
+check_ev "$LUAXML" while_alone          3 "loop-escape:1"
+check_ev "$LUAXML" repeat_alone         3 "loop-escape:1"
+check_ev "$LUAXML" repeat_in_if         5 "loop-escape:1"
+check_ev "$LUAXML" scope_block          3 "loop-escape:1"
+check_ev "$LUAXML" scope_in_if          3 "loop-escape:1"
+check_ev "$LUAXML" no_jumps             -
+# Known gap (#875): standalone Lua labels are unresolved — a disclosed floor (under-count, never over-count).
+check_ev "$LUAXML" goto_continue        -
+if printf '%s' "$( attr_of "$( row_of "$LUAXML" goto_continue )" ev_why )" | grep -q 'goto'; then
+    no "Lua goto floor: unresolved standalone label contributed a goto tag"
+else
+    ok "Lua goto floor: unresolved standalone label contributes no goto tag"
+fi
 
 # ══ 8. HYGIENE — determinism, well-formedness, order independence ════════════════════════════════════
 A="$( xml "$CPPDIR" )"; B="$( xml "$CPPDIR" )"

@@ -620,14 +620,14 @@ struct LangFacts
     /// column, so the covered-language set can never drift between the call sites. False = `locals=` is absent, never a bare "0".
     bool localsCounted = false;
 
-    /// Essential-complexity coverage (Symbol::ev, evWhy): 12 of the 20 CODE languages — every one EXCEPT Bash, PHP, Lua, Elixir, Dart,
+    /// Essential-complexity coverage (Symbol::ev, evWhy): 13 of the 20 CODE languages — every one EXCEPT Bash, PHP, Elixir, Dart,
     /// Kotlin, GDScript and Clojure. Elixir and Dart landed without joining it, so their ev is withheld; so are GDScript's and Clojure's.
     /// Bash (the essential-complexity design note, §3.2.8: `break N`/`continue N` take a
-    /// numeric level count, `exit` and `trap` are process-level, and function boundaries are weak — not worth a wrong number). PHP and
-    /// Lua are out for the language-port round's own reason and it is a DISCLOSED NON-GOAL, not an oversight: ev's per-construct weights
-    /// must mirror isDecisionType exactly (the ev <= cx containment depends on it), and neither language's exit vocabulary was measured
-    /// in that round — PHP adds `goto`, `exit`/`die` as expression-position process exits and `match` arms; Lua has `repeat … until`,
-    /// `goto`, and NO `continue` at all. Kotlin joins them for the SAME reason: its decision vocabulary — `when` (pattern-match, not a
+    /// numeric level count, `exit` and `trap` are process-level, and function boundaries are weak — not worth a wrong number). PHP is
+    /// out for the language-port round's own reason and it is a DISCLOSED NON-GOAL, not an oversight: ev's per-construct weights
+    /// must mirror isDecisionType exactly (the ev <= cx containment depends on it), and PHP's exit vocabulary was not measured
+    /// in that round — `goto`, `exit`/`die` as expression-position process exits and `match` arms. Lua is covered, with standalone
+    /// goto labels unresolved (a floor, pinned by essentialcxcheck). Kotlin is excluded for the SAME reason: its decision vocabulary — `when` (pattern-match, not a
     /// switch), the elvis operator `?:`, `!!` non-null assertion as an implicit-throw exit, and `suspend`-function early-return/
     /// cancellation shapes — is not yet checked against isDecisionType, so ev would either double-count `when` arms against `if`-chain
     /// weights or silently omit the elvis/`!!` exits, either way an unmeasured number presented as measured. cx/ccx/nest ARE emitted for
@@ -822,7 +822,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Toml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Yaml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Php, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true, .subjectDeclKeywords = kPhpSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords } },
-    { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls, .subjectDeclKeywords = kLuaSubjectKeywords, .api = { .mark = ApiMark::Default, .privateWords = kApiLuaPrivate } },
+    { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls, .evCounted = true, .subjectDeclKeywords = kLuaSubjectKeywords, .api = { .mark = ApiMark::Default, .privateWords = kApiLuaPrivate } },
     { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls, .subjectDeclKeywords = kElixirSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateWords = kApiElixirPrivate } },
     { .lang = Lang::Dart, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true, .subjectDeclKeywords = kDartSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" } },
     { .lang = Lang::Kotlin, .samFromJavaLambdas = true, .trailingLambdaScopeFns = true, .interfaceReadsAsClass = true, .anonymousImplementors = true, .overloadsWithoutArity = true,
@@ -882,7 +882,7 @@ static_assert( !langFacts( Lang::Unknown ).implicitReceiver && !langFacts( Lang:
 // Slice 6d compile-time assertions (PR 1/2): the five per-Lang predicates that became columns (localsCountedLang, evCountedLang in
 // model.h; isMacroReparseLang in macroreparse.h; valueUsesArmedFor in countfloor.h; constCaptureNeedsScreamingGate in ingest_names.h)
 // match, for every Lang, the sets those functions spelled. localsCounted and evCounted are DIFFERENT columns on purpose: C and C++
-// are in both, ObjC is in evCounted alone, and a language in neither (Bash, PHP, Lua, Elixir, Dart, Kotlin) says nothing for both.
+// are in both, ObjC and Lua are in evCounted alone, and a language in neither (Bash, PHP, Elixir, Dart, Kotlin) says nothing for both.
 static_assert( []() constexpr
 {
     for( std::size_t i = 0; i < kLangCount; ++i )
@@ -891,7 +891,7 @@ static_assert( []() constexpr
         const bool expectedLocalsCounted = ( l == Lang::Cpp || l == Lang::C );
         const bool expectedEvCounted = ( l == Lang::Cpp || l == Lang::C || l == Lang::ObjC || l == Lang::Python ||
                                          l == Lang::TypeScript || l == Lang::JavaScript || l == Lang::Go || l == Lang::Rust ||
-                                         l == Lang::Swift || l == Lang::Java || l == Lang::Ruby || l == Lang::CSharp );
+                                         l == Lang::Swift || l == Lang::Java || l == Lang::Ruby || l == Lang::CSharp || l == Lang::Lua );
         const bool expectedMacroReparse = ( l == Lang::Cpp || l == Lang::C || l == Lang::ObjC );
         const bool expectedValueUsesArmed = ( l == Lang::Cpp || l == Lang::ObjC || l == Lang::Python );
         const bool expectedConstNeedsScreamingGate = ( l == Lang::TypeScript || l == Lang::JavaScript || l == Lang::Ruby ||
