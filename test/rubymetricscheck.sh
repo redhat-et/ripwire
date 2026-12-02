@@ -57,6 +57,47 @@ class Widget
   def flat(a, b)
     a + b
   end
+
+  def keyword_loops(xs, ys)
+    hits = 0
+    for x in xs
+      for y in ys
+        if x == y
+          hits += 1
+        end
+      end
+    end
+    hits
+  end
+
+  def block_loops(xs, ys)
+    hits = 0
+    xs.each do |x|
+      ys.each do |y|
+        if x == y
+          hits += 1
+        end
+      end
+    end
+    hits
+  end
+
+  def brace_blocks(xs, ys)
+    hits = 0
+    xs.each { |x| ys.each { |y| hits += 1 if x == y } }
+    hits
+  end
+
+  def via_lambda(xs, ys)
+    hits = 0
+    check = ->(x) {
+      if x == 1
+        hits += 1
+      end
+    }
+    xs.each { |x| check.call(x) }
+    hits
+  end
 end
 RUBY
 
@@ -90,6 +131,26 @@ fi
 if [ "$fx" -eq 0 ]; then ok "branch-free method ccx == 0 (flat)"; else no "branch-free flat ccx should be 0 (got $fx)"; fi
 [ "$fp" -gt 0 ] && ok "branch-free method still counts its params (flat params=$fp)" \
                 || no "branch-free flat params should be > 0 (got $fp)"
+
+# Ruby block nesting (issue #872): a block deepens nesting like a lambda,
+# so block_loops has the same nest as keyword_loops, brace_blocks has nest=2,
+# and cx is unchanged on all of them (a block is not a decision).
+kl_n="$(metric keyword_loops nest)"; bl_n="$(metric block_loops nest)"; bb_n="$(metric brace_blocks nest)"
+kl_c="$(metric keyword_loops cx)"; bl_c="$(metric block_loops cx)"; bb_c="$(metric brace_blocks cx)"
+kl_n="${kl_n:-0}"; bl_n="${bl_n:-0}"; bb_n="${bb_n:-0}"
+kl_c="${kl_c:-0}"; bl_c="${bl_c:-0}"; bb_c="${bb_c:-0}"
+
+[ "$bl_n" -eq "$kl_n" ] && ok "block_loops nest == keyword_loops nest ($bl_n)" \
+                      || no "block_loops nest ($bl_n) should equal keyword_loops nest ($kl_n)"
+
+[ "$bb_n" -eq 2 ] && ok "brace_blocks nest == 2 (got $bb_n)" \
+                  || no "brace_blocks nest should be 2 (got $bb_n)"
+
+[ "$bl_c" -eq "$kl_c" ] && ok "block_loops cx unchanged vs keyword_loops ($bl_c)" \
+                        || no "block_loops cx ($bl_c) should equal keyword_loops cx ($kl_c)"
+
+[ "$bb_c" -eq "$kl_c" ] && ok "brace_blocks cx unchanged vs keyword_loops ($bb_c)" \
+                        || no "brace_blocks cx ($bb_c) should equal keyword_loops cx ($kl_c)"
 
 # determinism: two full runs byte-identical.
 r1="$("$BIN" "$DIR" --metrics --no-cache 2>/dev/null)"
