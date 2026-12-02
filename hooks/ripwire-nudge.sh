@@ -2547,7 +2547,8 @@ readrange_ctx()
             [ .ranges[] | capture("^(?<p>.+):(?<l>[0-9]+)-(?<e>[0-9]+)$")
               | select(.p as $p | $f == $p or ($f | endswith("/" + $p)))
               | (.l | tonumber) as $l | (.e | tonumber) as $e | ([$l - 3, 1] | max) as $o
-              | "offset=\($o) limit=\($e + 3 - $o + 1) (lines \($l)-\($e))" ] | unique | .[-2:]
+              | "offset=\($o) limit=\($e + 3 - $o + 1) (lines \($l)-\($e))" ]
+            | reduce .[] as $x ([]; map(select(. != $x)) + [$x]) | .[-2:]   # dedupe keeping each range at its latest answer
             | if length == 0 then empty else join(" or ") end
           end' "$rtr" 2>/dev/null )" || return 0
     [ -n "$out" ] || return 0

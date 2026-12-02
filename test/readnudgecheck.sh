@@ -63,6 +63,15 @@ out="$( run "$( payload s1 "$REPO/src/mcp.go" '{}' "$TMP/t1.jsonl" )" )"
 if printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null | grep -q 'offset=27 limit=17 (lines 30-40)'
 then ok "(N3) a ripwire MCP result's act range nudges"; else no "(N3) MCP act range: '$out'"; fi
 
+# (N4) the 2 LATEST distinct ranges: three answers range multi.cpp 30-40, 900-910, 120-160 (offsets sort 117 < 27 < 897 as text),
+# then 900-910 again; the nudge names 120-160 and 900-910 in answer order, never the oldest 30-40
+{ for r in 30-40 900-910 120-160 900-910; do
+    tu "M$r" Bash '{"command":"ripwire . --for=multi"}'; tres "M$r" "$( jq -cn --arg t "<ctx><act read=\"src/multi.cpp:$r\"/></ctx>" '$t' )"
+  done; } >"$TMP/t3.jsonl"
+ctx="$( run "$( payload s9 "$REPO/src/multi.cpp" '{}' "$TMP/t3.jsonl" )" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null )"
+if printf '%s' "$ctx" | grep -qF 'Read offset=117 limit=47 (lines 120-160) or offset=897 limit=17 (lines 900-910), not' && ! printf '%s' "$ctx" | grep -q 'lines 30-40'
+then ok "(N4) the 2 latest distinct ranges, in answer order: '$ctx'"; else no "(N4) latest ranges: got '$ctx'"; fi
+
 silent(){   # silent LABEL OUTPUT
     if [ -z "$2" ]; then ok "$1"; else no "$1: got '$2'"; fi
 }
