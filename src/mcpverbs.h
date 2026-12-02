@@ -4022,6 +4022,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     // VERB-DEF-ROWS: the CLI --uses' <def> rows, the same helper (root-relative exactly when the rows below are)
     const std::string  usDefPrefix = ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string();
     const UsesDefTable usDefs      = usesDefTable( ing, defs, usDefPrefix );
+    // CALLER-RANGE (callerrange.h): the CLI --uses rows' in_at=, the same helper and kill switch, so the two surfaces agree
+    const std::vector<std::string> usInAt = useEnclosingRangeAttrs( ing, sites, upw.begin, upw.end, callerRangeOn() );
 
     // USES-FILEGROUP (usesgroup.h): the CLI --uses rows, grouped by the same writer; built before the legend, which defines the
     // group only on an answer that carries one. usDefPrefix is the rows' root prefix too (usRootPrefix below, same value).
@@ -4033,7 +4035,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         const std::string_view up = ing.realPaths.empty() ? sarif::rootRelativeUri( ing.files[ u.fileId ], usDefPrefix ) : std::string_view( ing.files[ u.fileId ] );
         const std::string path = ex( up );
         const std::string in   = ex( u.in );   // §P8: MCP twin of the CLI --uses rename
-        grouper.add( UseRowFields{ refRoleTag( u.role ), path, u.line, in, {} } );
+        const std::string_view inAt = useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin );   // CALLER-RANGE: in_at= beside in_id=, as the CLI
+        grouper.add( UseRowFields{ refRoleTag( u.role ), path, u.line, in, inAt } );
     }
     grouper.finish();
     rw::MemoryStream stream;
@@ -4058,6 +4061,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + memberDeclScanLegend( usDeclCapped )
                     + usDefs.legend   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
                     + usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
+                    + std::string( useEnclosingRangeLegend( usInAt ) )   // CALLER-RANGE: exactly when a row carries in_at=, as the CLI
                     + pageNextLegend( !usNext.empty() ) ).c_str(),   // USES-GQ-NEXT
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
