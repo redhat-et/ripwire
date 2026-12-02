@@ -3275,6 +3275,23 @@ inline bool mapInventoryWanted( const IngestResult& ing, const MapAnnotations& a
     return ann.inventoryTier && !ann.stubSymbols && ing.rootLabels.size() < 2 && ann.maxTokensFit == nullptr;
 }
 
+// #452: an attribute-style entry's own static main(), the callee its convention promises — no edge carries it (the type
+// does not call its own main), so it is appended to that entry's row only. The callees MAIN itself resolves (#486
+// point 3: `run` in the slice's fixture) ride the same row through the ranked writer, so the entry reads
+// "Tool — main — run", never a dead-end main. Writes nothing for any other entry.
+inline void writeEntryMainCalleeRows( XmlWriter& w, const IngestResult& ing, NodeId entryId, const std::vector<std::uint32_t>& outOff,
+                                      const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv,
+                                      const std::vector<std::uint8_t>* outNameOnly, std::vector<char>& esc, std::vector<std::uint32_t>& scratch )
+{
+    const NodeId mainId = inventoryAttrTypeMainCallee( ing, entryId );
+    if( mainId == kNoNode )
+    {
+        return;
+    }
+    w.write( "<c n=\"" );  w.write( escapeXml( ing.symbols[ mainId ].name, esc ) );  w.write( "\"/>" );
+    writeMapCalleeRows( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
+}
+
 // The XML <inv> element: `<inv listed= unlisted=><entry p= n=><c …/></entry>…<ls p= n= f=/>…</inv>`. Entry callees go
 // through writeMapCalleeRows, the ranked rows' own writer, so prov=/via="name"/x= read exactly as they do above.
 template <class PathRel>
@@ -3308,6 +3325,7 @@ inline void writeMapInventoryXml( XmlWriter& w, const IngestResult& ing, const M
         w.write( "<entry p=\"" );  w.write( escapeXml( pathRel( s.fileId ), esc ) );
         w.write( "\" n=\"" );      w.write( escapeXml( s.name, esc ) );  w.write( "\">" );
         writeMapCalleeRows( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
+        writeEntryMainCalleeRows( w, ing, id, outOff, outTargets, outProv, outNameOnly, esc, scratch );
         w.write( "</entry>" );
     }
     for( const MapInventoryDir& d : inv.dirs )
@@ -12358,6 +12376,28 @@ inline void writeJsonCalleeObjects( JsonWriter& w, const IngestResult& ing, std:
 }
 
 
+// The JSON twin of writeEntryMainCalleeRows (#452): the attribute-style entry's own static main() and the callees MAIN
+// resolves (#486 point 3), appended to the entry's "c" array after its own callee objects. Writes nothing for any other
+// entry.
+inline void writeEntryMainCalleeObjects( JsonWriter& w, const IngestResult& ing, NodeId entryId, const std::vector<std::uint32_t>& outOff,
+                                         const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv,
+                                         const std::vector<std::uint8_t>* outNameOnly, std::string& esc )
+{
+    const NodeId mainId = inventoryAttrTypeMainCallee( ing, entryId );
+    if( mainId == kNoNode )
+    {
+        return;
+    }
+    // no leading comma when the entry's own callee list is empty (the main object then opens the array)
+    w.write( outOff[ entryId + 1 ] > outOff[ entryId ] ? ",{\"n\":" : "{\"n\":" );  writeJsonStr( w, ing.symbols[ mainId ].name, esc );
+    w.write( "}" );
+    if( outOff[ mainId + 1 ] > outOff[ mainId ] )
+    {
+        w.write( "," );
+        writeJsonCalleeObjects( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc );
+    }
+}
+
 // D7: the JSON twin of writeMapInventoryXml — `,"inv":{"listed":L,"unlisted":U,"entry":[{"p":…,"n":…,"c":[…]}],
 // "ls":[{"p":…,"n":N,"f":[…]}]}` after the "r" array. The callee objects spell exactly what a "r" row's "c" array does.
 template <class PathRel>
@@ -12382,6 +12422,7 @@ inline void writeMapInventoryJson( JsonWriter& w, const IngestResult& ing, const
         w.write( ",\"n\":" );                    writeJsonStr( w, s.name, esc );
         w.write( ",\"c\":[" );
         writeJsonCalleeObjects( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc );
+        writeEntryMainCalleeObjects( w, ing, id, outOff, outTargets, outProv, outNameOnly, esc );
         w.write( "]}" );
     }
     w.write( "],\"ls\":[" );
