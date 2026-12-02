@@ -1030,7 +1030,7 @@ for i in range(n):
         site32("def.ppAlt", 9 * 4); site32("def.params", 13 * 4)
         if "def.paramsMin" not in pmin and struct.unpack_from("<I", blob, p + 13 * 4)[0] >= 1:   # B2.2 pair rule: a def with params >= 1
             pmin["def.paramsMin"] = (p + 14 * 4, struct.unpack_from("<I", blob, p + 14 * 4)[0], struct.unpack_from("<I", blob, p + 13 * 4)[0])
-        skip(17 * 4 + 10 + 2 * 4); site("def.kind"); site("def.lang"); s(); s(); skip(8)   # #452: +1 u8 (entryDecl) after scopeRootsStd; #150: +1 u8 (scopeRootsStd); cache v26: +2 u32 (fnScopeStart/End) before kind; cache v33: +1 u32 (paramsMin) after params; cache v54: steer u8 + deepDispatch u32 + nestArmCut u8 after maxNest; cache v55: maxBlock10 u32 + cross u8 after nestArmCut
+        skip(17 * 4 + 9); site("def.entryDecl"); skip(2 * 4); site("def.kind"); site("def.lang"); s(); s(); skip(8)   # #452: +1 u8 (entryDecl) after scopeRootsStd; #150: +1 u8 (scopeRootsStd); cache v26: +2 u32 (fnScopeStart/End) before kind; cache v33: +1 u32 (paramsMin) after params; cache v54: steer u8 + deepDispatch u32 + nestArmCut u8 after maxNest; cache v55: maxBlock10 u32 + cross u8 after nestArmCut
         has_key = blob[p]; skip(1 + (8 if has_key else 0))               # cache v50: clone-key presence u8, then the u64 key when 1
         skip(4); tok = u32(); tf_w = u8(); skip(tok * (idx_w + tf_w))   # cache v56: dlWeighted u32, tokenCount u32, tfWidth u8, then the rows
     for _ in range(u32()):                                                # refs
@@ -1109,7 +1109,7 @@ else:
 # The same three runs cover the FLAG bytes (a bool the writer stores as 0 or 1). `r.u8() != 0` read a 2 as true: a doctored
 # `trailingLambda` byte made a Kotlin call without a trailing lambda drop its Java candidates (CodeRabbit on PR #441). (a) the
 # values 2 and 255 must refuse that record, (c) the other legal value (1 - orig) must be accepted.
-for cls in ("ref.forwarded", "ref.trailingLambda", "bind.isFromAssignment", "ffi.lowConf", "include.isAngle"):
+for cls in ("def.entryDecl", "ref.forwarded", "ref.trailingLambda", "bind.isFromAssignment", "ffi.lowConf", "include.isAngle"):   # def.entryDecl: #452's @main byte (CodeRabbit 6149224310)
     if cls not in sites:
         print(f"{cls}\tflag\tABSENT\t-\t-\t-")
         continue

@@ -204,7 +204,8 @@ printf 'class Tool\n  def self.main\n    1\n  end\nend\nTool.main\n' >"$Q/lib/to
 printf 'class App {\n    func main() {}\n}\n' >"$Q/lib/App.swift"
 # the entry's main also CONSTRUCTS the type and calls a method on it (#486 pt 2): the attribute is the claim,
 # a reference must not veto the entry; run/go also pin main's own callees riding the row (#486 pt 3)
-printf '@main\nstruct Tool {\n    static func main() {\n        run()\n        Tool().go()\n    }\n\n    func go() {}\n}\n\nfunc run() {}\n' >"$Q/lib/Tool.swift"
+# a local `func main()` inside one of Tool's methods, declared BEFORE the entry's own main, is not the entry's callee (CodeRabbit 6149224310)
+printf '@main\nstruct Tool {\n    static func helper() {\n        func main() { wrong() }\n        main()\n    }\n\n    static func main() {\n        run()\n        Tool().go()\n    }\n\n    func go() {}\n}\n\nfunc run() {}\n\nfunc wrong() {}\n' >"$Q/lib/Tool.swift"
 # the same attribute on an EXTENSION (no `name:` field — no new type) must not claim an entry
 printf 'struct S {}\n@main\nextension S {\n    func go() {}\n}\n' >"$Q/lib/Ext.swift"
 # a second @main type (#486 pt 7): two entries is a Swift package's normal shape
@@ -235,13 +236,16 @@ if [ "$QE" = 'bin/run.sh:main bin/tool.py:main lib/Outer.swift:Outer lib/Second.
 entryRowOf() { awk -v pat="<entry p=\"$1\" n=\"$2\">" 'index($0, pat) { s = $0; i = index(s, pat); t = substr(s, i); j = index(t, "</entry>"); print substr(t, 1, j + 7) }' "$TMP/langs.out"; }
 TOOLROW="$( entryRowOf lib/Tool.swift Tool )"
 if printf '%s' "$TOOLROW" | grep -q '<c n="main"/>' && printf '%s' "$TOOLROW" | grep -q '<c n="run"/>'; then ok "(Q) a @main entry's row carries its static main and main's own callees"; else fail "(Q) the Tool entry row lost main/run [$TOOLROW]"; fi
+if [ -n "$TOOLROW" ] && ! printf '%s' "$TOOLROW" | grep -q '<c n="wrong"/>'; then ok "(Q) a local func main() inside a method is not the entry's callee (no wrong in Tool's row)"; else fail "(Q) Tool's row took a method's local main [$TOOLROW]"; fi
 OUTERROW="$( entryRowOf lib/Outer.swift Outer )"
 if [ -n "$OUTERROW" ] && ! printf '%s' "$OUTERROW" | grep -q '<c n='; then ok "(Q) a main nested one type deeper belongs to Inner: Outer's row carries no main (#486 pt 6)"; else fail "(Q) Outer's row wrongly carries a nested main [$OUTERROW]"; fi
 # the same rows in JSON (#486 pt 3)
 "$BIN" "$Q" --no-cache --top-k=5 --json >"$TMP/langs.json" 2>/dev/null
 if grep -q '"p":"lib/Tool.swift","n":"Tool"' "$TMP/langs.json" 2>/dev/null; then ok "(Q) the JSON inventory carries the @main entry"; else fail "(Q) the JSON inventory lost the Tool entry"; fi
-JSONTOOL="$( awk 'index($0, "\"p\":\"lib/Tool.swift\",\"n\":\"Tool\"") { s = $0; i = index(s, "\"p\":\"lib/Tool.swift\",\"n\":\"Tool\""); print substr(s, i, 400) }' "$TMP/langs.json" )"
-if printf '%s' "$JSONTOOL" | grep -q '"n":"main"' && printf '%s' "$JSONTOOL" | grep -q '"n":"run"'; then ok "(Q) the JSON entry row carries main and its callees too"; else fail "(Q) the JSON Tool row lost main/run [$JSONTOOL]"; fi
+# the Tool entry object only: from its "p" up to the `]}` closing its callee array. The JSON writes no line break and
+# prog.c:main follows Tool, so a fixed 400-byte window could reach that entry's "n":"main" (CodeRabbit 6149224310)
+JSONTOOL="$( awk 'index($0, "\"p\":\"lib/Tool.swift\",\"n\":\"Tool\"") { s = $0; i = index(s, "\"p\":\"lib/Tool.swift\",\"n\":\"Tool\""); t = substr(s, i); j = index(t, "]}"); print (j ? substr(t, 1, j + 1) : "") }' "$TMP/langs.json" )"
+if printf '%s' "$JSONTOOL" | grep -q '"n":"main"' && printf '%s' "$JSONTOOL" | grep -q '"n":"run"' && ! printf '%s' "$JSONTOOL" | grep -q '"n":"wrong"'; then ok "(Q) the JSON entry row carries main and its callees too (no method-local main's)"; else fail "(Q) the JSON Tool row lost main/run or took wrong [$JSONTOOL]"; fi
 # --ignore-tests renumbers symbols: the entry fact must ride the remap or a wrong type gets named (#486 pt 1)
 "$BIN" "$Q" --ignore-tests --no-cache --top-k=5 >"$TMP/igt.out" 2>/dev/null
 QI="$( grep -o '<entry p="[^"]*" n="[^"]*"' "$TMP/igt.out" | sed 's/<entry p="\([^"]*\)" n="\([^"]*\)"/\1:\2/' | tr '\n' ' ' )"

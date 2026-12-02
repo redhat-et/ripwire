@@ -192,10 +192,29 @@ inline bool isInventoryEntryShape( const IngestResult& ing, const Symbol& s, Nod
 // kNoNode when the type declares no main (an unsatisfiable Swift program, or one the parser missed): nothing
 // is invented. Membership is DIRECT — the main's definition sits inside the entry type's own byte span
 // (Swift methods carry no scope name on their Symbol) and inside no OTHER type nested in it, so another
-// file's main, a sibling type's main and one nested a level deeper (`@main struct Outer { struct Inner {
-// static func main() } }`, #486 point 6) never ride an entry row. A NON-STATIC main is accepted: the index
+// file's main, a sibling type's main, one nested a level deeper (`@main struct Outer { struct Inner {
+// static func main() } }`, #486 point 6) and a local `func main()` inside one of the entry's methods (CodeRabbit
+// 6149224310) never ride an entry row. A NON-STATIC main is accepted: the index
 // does not carry a static bit, Swift itself rejects the program at compile time, and the row claims only
 // what the attribute declared.
+// Symbols [lo, hi] are the entry's file. Does a type or function OTHER than the entry and the candidate, inside the entry's span,
+// also contain `mainId`? Then the main belongs to that inner scope (Inner's own main, a method's local func), not to the entry.
+inline bool ownedByInnerScope( const IngestResult& ing, NodeId lo, NodeId hi, NodeId entryId, NodeId mainId ) noexcept
+{
+    const Symbol& s = ing.symbols[ entryId ];
+    const Symbol& m = ing.symbols[ mainId ];
+    for( NodeId t = lo; t <= hi; ++t )
+    {
+        const Symbol& n = ing.symbols[ t ];
+        if( t != entryId && t != mainId && ( n.kind == SymKind::Class || n.kind == SymKind::Function ) && n.sigStartByte > s.sigStartByte
+            && n.endByte <= s.endByte && m.sigStartByte >= n.sigStartByte && m.sigStartByte < n.endByte )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline NodeId inventoryAttrTypeMainCallee( const IngestResult& ing, NodeId entryId )
 {
     const Symbol& s = ing.symbols[ entryId ];
@@ -214,20 +233,7 @@ inline NodeId inventoryAttrTypeMainCallee( const IngestResult& ing, NodeId entry
         {
             continue;
         }
-        // a main nested one type deeper belongs to Inner, not Outer: reject when any OTHER type whose span
-        // sits inside the entry's also contains this main
-        bool nested = false;
-        for( NodeId t = lo; t <= hi; ++t )
-        {
-            const Symbol& n = ing.symbols[ t ];
-            if( t != entryId && n.kind == SymKind::Class && n.sigStartByte > s.sigStartByte && n.endByte <= s.endByte
-                && m.sigStartByte >= n.sigStartByte && m.sigStartByte < n.endByte )
-            {
-                nested = true;
-                break;
-            }
-        }
-        if( !nested )
+        if( !ownedByInnerScope( ing, lo, hi, entryId, id ) )
         {
             return id;
         }

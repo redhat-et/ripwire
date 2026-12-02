@@ -2231,6 +2231,30 @@ inline bool rustItemCarriesMockAttr( TSNode item, std::string_view src )
     } );
 }
 
+// Does a direct child of `n` of kind `groupKind` (C# `attribute_list`, Swift `modifiers`) hold an `attribute` that
+// `matches`? Two cursors, never ts_node_child( n, i ): the attribute walk runs while the group walk is mid-iteration, and
+// an indexed walk is O(C^2) on a comment flood (test/childwalkscalecheck.sh B24, B40).
+template< std::size_t N, class Pred >
+inline bool childGroupHasAttribute( TSNode n, const char ( &groupKind )[N], const Pred& matches )
+{
+    bool        found = false;
+    ChildCursor groups( n );
+    ChildCursor attrs( n );
+    forEachChild( n, groups.cur, [ & ]( TSNode group )
+    {
+        if( kindIs( ts_node_type( group ), groupKind ) )
+        {
+            forEachChild( group, attrs.cur, [ & ]( TSNode attr )
+            {
+                found = kindIs( ts_node_type( attr ), "attribute" ) && matches( attr );
+                return !found;
+            } );
+        }
+        return !found;
+    } );
+    return found;
+}
+
 // #452: does this Swift type declaration carry the `@main` attribute — the language's program-entry
 // convention (`@main struct Tool { static func main() { … } }`)? Node shape VERIFIED with --match probes
 // on alex-pinkus/tree-sitter-swift, not assumed (the grammar's own names differ from what a guess would
@@ -2244,24 +2268,8 @@ inline bool swiftDeclCarriesMainAttr( TSNode decl, std::string_view src ) noexce
     {
         return false;   // an extension (or otherwise not a new-type declaration): never the entry
     }
-    const auto isModifiers = []( const char* k ) { return kindIs( k, "modifiers" ); };
-    for( std::uint32_t ch = 0; ch < ts_node_child_count( decl ); ++ch )
-    {
-        TSNode c = ts_node_child( decl, ch );
-        if( !isModifiers( ts_node_type( c ) ) )
-        {
-            continue;
-        }
-        for( std::uint32_t a = 0; a < ts_node_child_count( c ); ++a )
-        {
-            TSNode attr = ts_node_child( c, a );
-            if( kindIs( ts_node_type( attr ), "attribute" ) && nodeTextOf( attr, src ) == "@main" )
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    // a cursor walk: the indexed one was O(C^2) on every Swift type without @main (childwalkscalecheck B40, CodeRabbit 6149224310)
+    return childGroupHasAttribute( decl, "modifiers", [ & ]( TSNode attr ) { return nodeTextOf( attr, src ) == "@main"; } );
 }
 
 // Python `class Test<Something>` — the unittest/pytest convention. The character after `Test` MUST be
@@ -2296,26 +2304,11 @@ inline bool csharpNodeCarriesTestAttr( TSNode n, std::string_view src ) noexcept
 {
     // O(children) at both levels — and this runs on every ANCESTOR of a def (anySelfOrAncestor), so the
     // declaration_list and the compilation_unit scan their whole child lists too: `public /*…*/ void M()`
-    // measured 37x its control at 16 000 comments (test/childwalkscalecheck.sh, arm B24). Two cursors:
-    // the attribute_list walk runs while the declaration walk is mid-iteration.
-    bool        marked = false;
-    ChildCursor lists( n );
-    ChildCursor attrs( n );
-    forEachChild( n, lists.cur, [ & ]( TSNode list )
+    // measured 37x its control at 16 000 comments (test/childwalkscalecheck.sh, arm B24).
+    return childGroupHasAttribute( n, "attribute_list", [ & ]( TSNode attr )
     {
-        if( !kindIs( ts_node_type( list ), "attribute_list" ) )
-        {
-            return true;
-        }
-        forEachChild( list, attrs.cur, [ & ]( TSNode attr )
-        {
-            marked =    kindIs( ts_node_type( attr ), "attribute" )
-                     && csharpAttrIsTestMarker( nodeTextOf( fieldChild( attr, NodeField::Name ), src ) );
-            return !marked;
-        } );
-        return !marked;
+        return csharpAttrIsTestMarker( nodeTextOf( fieldChild( attr, NodeField::Name ), src ) );
     } );
-    return marked;
 }
 
 // Python's rule, written as its own pass because the two halves are ORDERED: a `def test_*` counts
