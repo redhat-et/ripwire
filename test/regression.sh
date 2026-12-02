@@ -1132,6 +1132,7 @@ for _g in \
     scoutheadconflictcheck \
     scoutkeycheck \
     scroundtripcheck \
+    searchkernelcheck \
     seedboundscheck \
     selectorchaincheck \
     selectorhonestycheck \
