@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # searchcallcheck.sh — every ordered search in src/ goes through the house family in src/infra/sortutil.h
-# (rw::sortutil::lowerBound / upperBound / equalRange / binarySearch: branchless, prefetching past a byte-size
-# threshold, svLess for text under the default comparator). No std::lower_bound / upper_bound / equal_range /
-# binary_search, plain or std::ranges::, anywhere in src/ outside sortutil.h — called, named as a function object,
-# or pulled in by a using-declaration. A mention inside a // comment is not code and is not counted.
+# (rw::sortutil::lowerBound / upperBound / equalRange / binarySearch: branchless for integer keys, std's bisection
+# for text and structs, svLess for text under the default comparator). No std::lower_bound / upper_bound /
+# equal_range / binary_search, plain or std::ranges::, anywhere in src/ outside sortutil.h — called, named as a
+# function object, or pulled in by a using-declaration. A mention inside a // comment is not code and is not counted.
+# VENDORED: src/infra/timsort.hpp (gfx::timsort) is exempt — it stays upstream's text plus its recorded LOCAL PATCH,
+# test/timsortcheck.sh compiles it standalone, and it has no call site in src/ (timsortcheck arm I).
 #
 # PLANTED CONTROLS run first, through the same scanner: a fixture tree with one violation of each spelling must be
 # flagged on exactly those lines, and a comment mention and a sortutil.h body must not be. A scanner that flags
@@ -39,7 +41,7 @@ for d, dirs, files in os.walk(root):
         for n, line in enumerate(open(p, encoding='utf-8', errors='replace'), 1):
             code = line.split('//', 1)[0]
             uses += len(house.findall(code))
-            if rel.replace(os.sep, '/').endswith('infra/sortutil.h'):
+            if rel.replace(os.sep, '/').endswith(('infra/sortutil.h', 'infra/timsort.hpp')):
                 continue
             if bad.search(code):
                 print(f'{rel}:{n}:{line.strip()[:160]}')
