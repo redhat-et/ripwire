@@ -36,6 +36,7 @@
 #include "questionsubject.h"   // qsubject::bindSubject / readSubject — S1's subject binder
 #include "serialize.h"         // escapeXml / appendCdataSafe
 #include "infra/namesplit.h"   // namesplit::isIdentChar / afterLast / leadingComponents
+#include "infra/sortutil.h"    // sortutil::svLess — the portable string_view order (portablebuildcheck #6c)
 #include "mention.h"           // mention_detail::pathStem — a file's stem (cluster names, the stem-named top symbol)
 #include "resolve.h"           // includerDir — a path's directory
 
@@ -513,7 +514,7 @@ inline constexpr std::string_view kPackageEntryNames[] = { "__init__.py", "__mai
         }
     }
     std::sort( pkg.begin(), pkg.end(), []( std::string_view a, std::string_view b )
-    { return std::ranges::count( a, '/' ) != std::ranges::count( b, '/' ) ? std::ranges::count( a, '/' ) < std::ranges::count( b, '/' ) : a < b; } );
+    { return std::ranges::count( a, '/' ) != std::ranges::count( b, '/' ) ? std::ranges::count( a, '/' ) < std::ranges::count( b, '/' ) : rw::sortutil::svLess( a, b ); } );
     for( std::size_t k = 0, added = 0; k < pkg.size() && added < kPackageEntryCap && out.size() < kEntryCap; ++k )
     {
         if( std::ranges::none_of( out, [ & ]( const std::string& o ) { return o.starts_with( pkg[ k ] ); } ) )
