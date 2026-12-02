@@ -58,6 +58,10 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"; mkdir -p "$HOME" "$TMP/ts"
+# QSUBJECT (#914) is report-only and re-priced by its own rule (forRepriceSubject): its subject= rides both sides of every twin, and
+# its rounding (+79 on the off answer, +80 on the on answer here) composes with READ-NARROW-A's range price to read 2 tokens off
+# (e)'s one-token estimate of the one-side rewrite. The twins here are the rewrite's alone (train 0.7.1).
+export RIPWIRE_QSUBJECT=0
 
 cat >"$TMP/ts/chain.ts" <<'EOF'
 export function alpha_start(n: number): number {

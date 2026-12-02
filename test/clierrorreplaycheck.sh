@@ -111,7 +111,8 @@ nodir_argv=(
     '--callers=compose --legend=compact'                   # 24-hono-06
     '--callers=terraform.Context.Plan --legend=compact'    # 58-ld-terraform-08
 )
-nodir_rc=( 1 0 0 )   # the explicit `ripwire . ARGV` exit: a file path is no --callers symbol (that session's own next call)
+nodir_rc=( 0 0 0 )   # the explicit `ripwire . ARGV` exit. A file path was no --callers symbol (exit 1, that session's own next call)
+                     # until INLINE-GUARD 3b (#977) answered it as file=: the callers of the file's definitions (train 0.7.1)
 a_n=0; b_n=0
 for k in "${!nodir_argv[@]}"; do
     line="${nodir_argv[$k]}"

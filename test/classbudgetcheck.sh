@@ -93,7 +93,9 @@ def rows(t):
     body = re.sub(r"(<!\[CDATA\[.*?\]\]>)|<!--.*?-->", lambda m: m.group(1) or "", t, flags=re.S)
     for cd in re.findall(r"<(?:sigs|tail)\b[^>]*><!\[CDATA\[(.*?)\]\]>", body, flags=re.S):   # row lines; a body's CDATA is source text
         for line in cd.split("\n"):
-            m = re.match(r"([^\s:]+)(?::\d+-\d+)?\s+([^\s|]+)", line)
+            # READ-NARROW-A (#963): a ranged tail pointer spells 'P L-E SYMS'; its range rides only where the page has room for it
+            # (never under a full class cap), so the row is P and its first SYM with or without one (train 0.7.1)
+            m = re.match(r"([^\s:]+)(?::\d+-\d+)?\s+(?:\d+-\d+\s+)?([^\s|]+)", line)
             if m and not line.startswith("<"):
                 keys.append(("line", m.group(1), m.group(2)))
     flat = re.sub(r"<!\[CDATA\[.*?\]\]>", "", body, flags=re.S)
