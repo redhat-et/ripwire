@@ -10,7 +10,9 @@ Not changed: a Go struct keeps the caveat (its methods are declared by receiver,
 Java, Rust and the other languages that had it. The ranked `<lego>` section of `--for` lists only interfaces with
 implementors and is byte-identical on the measured trees.
 
-Limits: an embedded interface is not read, so a Go interface's `<m>` rows are the methods its own body declares (the full
-legend says so): an interface that only embeds others lists none. A method of an interface literal written in a member's
-signature (`Walk(n interface{ Pos() int })`) is not listed as the interface's. A signature with an inline type literal
-prints cut at its first `{`, as it already does on every other signature surface.
+Limits: an embedded interface is not read, so a Go interface's `<m>` rows are the methods its own body declares (a Go
+target's full legend says so in its own clause; every other language's legend is unchanged): an interface that only embeds
+others lists none, and the named verb counts the elements it leaves out as `unread_elems=N`. A method of an interface literal
+written in a member's signature (`Walk(n interface{ Pos() int })`), or one a type parameter's constraint declares
+(`type Box[T interface{ Key() string }] interface { … }`), is not listed as the interface's. The `<m>` row prints a Go
+method's whole signature, inline type literals included; the other signature surfaces still cut at the first `{`.
