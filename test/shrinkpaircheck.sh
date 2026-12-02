@@ -108,7 +108,11 @@ rows(){ qd "$1" | tr '<' '\n' | grep -E '^r kind="(duplication|new-clone-of-reus
 # onerow <label> <rows>: the reuse row stands for the group, so no duplication row is printed beside it (QD-METRIC-FIXES)
 onerow()
 {
-    case "$2" in *'r kind="duplication"'*) no "$1: a duplication row co-fired beside the reuse row";; *) ok "$1: one clone, one row";; esac
+    case "$2" in
+        *'r kind="duplication"'*)               no "$1: a duplication row co-fired beside the reuse row";;
+        *'r kind="new-clone-of-reused-helper"'*) ok "$1: one clone, one row";;
+        *)                                       no "$1: no reuse row to stand for the group (an empty answer proves nothing)";;
+    esac
 }
 # demotes <label> <rows> <why substring>...: both clone rows exist, are minor, do not gate, and carry every why substring
 demotes()
