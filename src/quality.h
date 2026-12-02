@@ -3411,7 +3411,7 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
 constexpr std::uint32_t kIngestCacheVersionMirror   = 58;   // MUST equal ingest.cpp's kCacheVersion (gated); 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
-constexpr std::uint32_t kIngestParserVerMirror    = 362;  // MUST equal ingest.cpp's kParserVer   (gated)
+constexpr std::uint32_t kIngestParserVerMirror    = 364;  // MUST equal ingest.cpp's kParserVer   (gated)
                                                           // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen): Swift @main entry type; rich 363.
                                                           // 360 = 2026-12-01 (#516 rebase-landed, #448, @SeddonShen): route registrations read as @route.def
                                                           //   tags captures; rich 361 (above main's 354, #889's 356 and #747's 358).
@@ -8707,6 +8707,7 @@ struct Regression
     std::string why;
     std::string fix;
     std::string locals;
+    std::uint32_t cloneTokens = 0;   // QD-METRIC-FIXES: a new-clone-of-reused-helper row's group token count, emitted tokens="N" (0 = none)
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -8724,6 +8725,35 @@ struct Regression
 inline const char* originValue( const Regression& r ) noexcept
 {
     return !r.isNewSymbol ? nullptr : r.isMoved ? "moved" : "new-symbol";
+}
+
+// One clone, one row (QD-METRIC-FIXES): new-clone-of-reused-helper is reported only on a group the duplication kind
+// also reports (the same new-group gate, plus a reused helper), so each of its rows co-fired a duplication row on the
+// same member-set key. The reuse row is the stronger claim and stays; it takes the duplication row's tokens= and that
+// row is dropped. A group with no reuse row keeps its duplication row, and a run without both kinds selected is untouched.
+inline void subsumeDuplicationByReuse( std::vector<Regression>& regs )
+{
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> dupTokens;   // (group key, tokens) of every duplication row
+    for( const Regression& r : regs )
+    {
+        if( r.kind == "duplication" )
+        {
+            dupTokens.emplace_back( r.key, r.now );
+        }
+    }
+    std::ranges::sort( dupTokens );
+    std::vector<std::uint64_t> subsumed;
+    for( Regression& r : regs )
+    {
+        const auto it = std::ranges::lower_bound( dupTokens, std::pair<std::uint64_t, std::uint32_t>( r.key, 0u ) );
+        if( r.kind == "new-clone-of-reused-helper" && it != dupTokens.end() && it->first == r.key )
+        {
+            r.cloneTokens = it->second;
+            subsumed.push_back( r.key );
+        }
+    }
+    std::ranges::sort( subsumed );
+    std::erase_if( regs, [ &subsumed ]( const Regression& r ) { return r.kind == "duplication" && std::ranges::binary_search( subsumed, r.key ); } );
 }
 
 // A row's was= / now= as every surface prints it (metricValueText).
@@ -12567,10 +12597,9 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     //     be present in the baseline's bodyHashBySym ("a symbol absent from the baseline is a first write,
     //     never a REwrite"), so this kind can never produce a new-symbol row. Recorded explicitly below
     //     rather than derived, so the invariant is visible at the push site.
-    //   placeholder — ALWAYS new-symbol by construction, the mirror image of churn: the finding is the added
-    //     stub or TODO comment, which did not exist at the baseline whatever symbol it lands in. A placeholder
-    //     is an unfinished statement about new code, never evidence that something that worked got worse, so
-    //     it is printed and never gates.
+    //   placeholder — origin is the symbol's, like the per-symbol kinds; the kind never gates whatever the
+    //     origin: a stub or TODO is an unfinished statement, never evidence that something that worked got
+    //     worse, so a row in a symbol that existed at the baseline is sev="minor" (printed, never gating).
     //
     // WHAT "PREEXISTING" CANNOT DETECT (stated in the XML comment + --help too): identity is the
     // root-relative canonId `path::scope::name`, so a symbol that was RENAMED or MOVED to another file reads
@@ -13095,9 +13124,10 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     // ack identity (kind, key) and the magnitude it ratchets on stay what they were.
     //
     // PLACEHOLDER (the eleventh kind) rides the same pass: a stub or TODO the change ADDED, per symbol, the same
-    // grew-vs-baseline count. It is new-symbol BY CONSTRUCTION — the finding is the added placeholder itself,
-    // code that did not exist at the baseline — so it is marked origin="new-symbol" on every row and never
-    // gates, whatever symbol it lands in (the same way short-horizon-churn is preexisting by construction).
+    // grew-vs-baseline count. It never gates: the finding is the added placeholder itself, a statement about
+    // unfinished code, not something that worked getting worse. ORIGIN is the symbol's own, like every kind:
+    // origin="new-symbol" only when the symbol is new; in a symbol that existed the row is sev="minor" instead,
+    // which is what keeps it from gating (the minor tier, as the report-only defect-shape facets use it).
     {
         // qd-memory-degrade: the construct pass only for its two kinds — without them every count reads 0 and no row is made
         const ConstructCounts  noCounts;
@@ -13139,7 +13169,8 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             const std::uint32_t wasStub = countIn( base.placeholderBySym, key );
             if( nowStub > wasStub )
             {
-                regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, false, {}, true } );   // new-symbol by construction (above)
+                const bool existed = existedAtBaseline( key );   // origin tells the truth; an existing symbol's row is minor so it never gates
+                regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, existed, {}, !existed } );
                 stampLoc( i );
             }
         }
@@ -13407,6 +13438,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     {
         std::erase_if( regs, [ &scope ]( const Regression& r ) { return !kindSelected( scope.kinds, r.kind ); } );
     }
+    subsumeDuplicationByReuse( regs );
     std::sort( regs.begin(), regs.end(), []( const Regression& a, const Regression& b )
     { return a.kind != b.kind ? a.kind < b.kind : a.sym < b.sym; } );
     if( historyUnreadOut )

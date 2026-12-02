@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-02, lane/qd-metric-fixes (QD-METRIC-FIXES): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 362 -> 364 (rich file tag 365): a braceless nested if nests (cc_isElseIfLink) and a C-family /
+#   C# default: arm is no cyclomatic decision (cc_isDefaultArm), so cached ccx/nest/cx/ev values are stale.
+#   kCacheVersion 58 and kQSnapCacheScheme 43 unchanged (no record shape moved).
 # 2026-12-02, #486 rebase-landed onto #516's stacked branch (maint/land-516-r3, on main d46e04e80; r2 was on maint/land-516-r2) (#452, Swift @main entry type; @SeddonShen): RE-PINNED with
 #   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 57 -> 58 (a def
 #   record gains the entryDecl u8), kParserVer and kIngestParserVerMirror 360 -> 362 (rich file tag 363; 356/358/360 are
