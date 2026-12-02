@@ -268,9 +268,12 @@ for i in range(count):
     facts[path] = (incs, binds)
 
 # Derive enum values from their declarations; do not mistake a Type/VarDecl for an Import.
-model = re.sub(r'//[^\n]*', '', pathlib.Path(sys.argv[3], 'src/model.h').read_text())
+model = ''.join(re.sub(r'//[^\n]*', '', pathlib.Path(sys.argv[3], 'src', header).read_text()) + '\n' for header in ('lang.h', 'model.h'))
 def enum_value(enum, name):
-    body = re.search(r'enum class ' + enum + r'\s*:\s*std::uint8_t\s*\{([^}]+)\}', model).group(1)
+    found = re.search(r'enum class ' + enum + r'\s*:\s*std::uint8_t\s*\{([^}]+)\}', model)
+    if not found:
+        raise SystemExit('enum ' + enum + ' not found in lang.h or model.h')
+    body = found.group(1)
     names = [s.strip() for s in body.split(',') if s.strip()]
     return names.index(name)
 py = enum_value('Lang', 'Python'); imp = enum_value('LocalBindKind', 'Import')
