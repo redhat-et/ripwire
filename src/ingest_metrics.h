@@ -146,10 +146,11 @@ inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
            // NOTE: Ruby `elsif` is intentionally NOT here — like a C-family else-if / Python elif_clause it is a
            // flat +1 that does not deepen nesting; it is handled in the elif_clause/else_clause branch of cc_walk.
 }
-inline bool cc_isNestingOnly( const char* t ) noexcept   // raises nesting, scores nothing (lambdas/closures)
+inline bool cc_isNestingOnly( const char* t, Lang lang ) noexcept   // raises nesting, scores nothing (lambdas/closures)
 {
     return    kindIs( t, "lambda_expression" ) || kindIs( t, "lambda" )
-           || kindIs( t, "closure_expression" );
+           || kindIs( t, "closure_expression" )
+           || ( lang == Lang::Ruby && ( kindIs( t, "block" ) || kindIs( t, "do_block" ) ) );
 }
 
 // A node's source text, or "" when the node is null or its byte range does not lie inside `src`. The
@@ -2437,7 +2438,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             }
             continue;
         }
-        if( cc_isNestingOnly( t ) )
+        if( cc_isNestingOnly( t, lang ) )
         {
             cc_noteDepth( n, nesting, nesting + 1, acc, frame.chain );   // a lambda/closure body deepens nesting
             collectChildren( n, cursor.cur, kids );
