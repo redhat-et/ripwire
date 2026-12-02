@@ -715,6 +715,8 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "copy_next",         "copy_next=: the callers call on the first copy_p= copy", false, "callers", MapHeaderRead::No, {}, "callers" },
     // S3 GRADE-REACH (answergrade.h gradeCallerSet; verbs_navigate.h chCallerSetGrade): the callers root's set=, present-only
     { "set",               "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven", false, "callers", MapHeaderRead::No, {}, "callers" },
+    // X2 3b NOTFOUND (src/forgraphverb.h kFileScopeVerbLegend), present-only: a --callers selector that named an indexed FILE
+    { "file",              "file=: of= names an indexed FILE, not a symbol: the callers of its definitions another file calls (defs= groups; a same-file caller is a row too)", false, "callers", MapHeaderRead::No, {}, "callers" },
     // CALLSITE-AT (2026-10-09): a callers row's call sites (editcheck.h rowCallSites); keyed to the callers schema, so the
     // map's own <s> rows never read it. The columnar form names the same list as its sites_at column.
     { "sites_at",          "<s sites_at=>: its leaf-name calls not proven elsewhere, as [file:]line (p=: def line, default file); not proof each binds", true, "s", MapHeaderRead::No, {}, "callers" },

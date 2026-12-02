@@ -823,7 +823,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     // collected with a second pass in the callee direction — one computation each, never a hand-rolled walk.
     const CallHierarchyRows chCallers = referencingOnly
                                             ? CallHierarchyRows{}
-                                            : rw::callHierarchyRows( ing, g, name, /*wantCallers=*/true, &valueRefIndexOf( ix ) );
+                                            : rw::callHierarchyRows( ing, g, sqName, /*wantCallers=*/true, &valueRefIndexOf( ix ) );   // X2 3b: the bound spelling
     const std::vector<NodeId>& calledBy = referencingOnly ? chRows.rows : chCallers.rows;
     const std::vector<NodeId>& calls    = chRows.rows;
 
@@ -951,6 +951,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     // stay (mcpattrparitycheck), and count_of names the array they total, right beside them
     // (test/mcptwinclaimscheck.sh (C)). find_referencing_symbols has one array, so it needs no label.
     out += ( chRows.narrowed.empty() ? std::string() : ",\"narrowed\":\"" + mcpdetail::jsonEscape( chRows.narrowed.front() ) + "\"" )   // GV-PATH-BIND: the CLI JSON root's key
+         + fileScopeKeyJson( chRows.fileScope )   // X2 3b: the CLI JSON root's file key
          + sourceCopyKeysJson( ing, chRows.copies )   // CALLERS-TWO-COPY-BIND: the CLI JSON root's copy_p / copy_next
          + ",\"defs\":" + std::to_string( chRows.matches.size() )
          + ",\"count\":" + std::to_string( rowTotal )
@@ -1009,7 +1010,8 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     out += symbolQueryNotes( anyVia, anyLink, anyMiss );
     out += nextFieldJson( splitArmLegend( anySplit ), "split_note" );   // attrib-multidef Q1: likewise for "prov":"split"
     out += nextFieldJson( viaImplLegend( anyImpl ), "impl_note" );      // lane L6: likewise for "via":"impl"
-    out += nextFieldJson( narrowedVerbLegend( !chRows.narrowed.empty() ), "narrowed_note" );   // CALLERS-TWO-COPY: the CLI legend's narrowed= reading, only with the key
+    out += nextFieldJson( narrowedVerbLegend( !chRows.narrowed.empty() ), "narrowed_note" );
+    out += nextFieldJson( fileScopeVerbLegend( !chRows.fileScope.empty() ), "file_note" );   // X2 3b: the CLI legend's file= reading, only with the key   // CALLERS-TWO-COPY: the CLI legend's narrowed= reading, only with the key
     out += nextFieldJson( std::string( viaMacroLegend( anyMacro ) ) + viaMacroCappedLegend( chRows.viaMacroWithheld > 0 ), "via_macro_note" );   // BX1 FIX 2; + the ceiling
     out += nextFieldJson( sourceCopyLegend( !chRows.copies.empty() ), "copy_note" );   // CALLERS-TWO-COPY-BIND: likewise for copy_p / copy_next
     out += declinedSitesJson( sqDc, referencingOnly, /*mcp=*/true );   // lane declined-sites: the CLI <dc> rows, never in calls/calledBy or count
