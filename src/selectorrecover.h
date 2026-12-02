@@ -123,10 +123,12 @@ inline ImpactPathSelect impactPathSelect( const IngestResult& ing, std::string_v
     return out;
 }
 
-// A name a FILE:NAME selector spells: a bare identifier (letters, digits, `_`, `$`), not a synthesized row such as <file-scope>.
-[[nodiscard]] inline bool fileDefNameSpellable( std::string_view name ) noexcept
+// A definition of `file` a FILE:NAME selector spells: its name a bare identifier (letters, digits, `_`, `$`), not a synthesized row
+// such as <file-scope>.
+[[nodiscard]] inline bool spellableDefIn( const Symbol& s, std::uint32_t file ) noexcept
 {
-    return !name.empty() && std::ranges::all_of( name, []( char c ) { return namesplit::isIdentChar( c ) || c == '$'; } );
+    const auto identByte = []( char c ) { return namesplit::isIdentChar( c ) || c == '$'; };
+    return s.fileId == file && !s.name.empty() && std::ranges::all_of( s.name, identByte );
 }
 
 // The distinct definition names of `file`, in order of first definition line, each once.
@@ -135,7 +137,7 @@ inline ImpactPathSelect impactPathSelect( const IngestResult& ing, std::string_v
     std::vector<const Symbol*> defs;
     for( const Symbol& s : ing.symbols )
     {
-        if( s.fileId == file && fileDefNameSpellable( s.name ) )
+        if( spellableDefIn( s, file ) )
         {
             defs.push_back( &s );
         }
@@ -158,7 +160,7 @@ inline ImpactPathSelect impactPathSelect( const IngestResult& ing, std::string_v
     std::vector<NodeId> out;
     for( const Symbol& s : ing.symbols )
     {
-        if( s.fileId == file && fileDefNameSpellable( s.name ) )
+        if( spellableDefIn( s, file ) )
         {
             out.push_back( s.id );
         }
