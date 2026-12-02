@@ -22,7 +22,7 @@
 #     with no gating row (never 0). Exit 5 with nothing on stdout only when even the changed files do not fit, or when
 #     the changed files cannot stand in for the trees (a symlink, an export attribute) — named on one line.
 #   * When memory suffices the degraded path is unreachable: output byte-identical to the build before it (L, T).
-#   * --quality-kinds=K[,K] (range form only) runs exactly those kinds (the replay's selector): kinds_skipped=
+#   * --quality-kinds=K[,K] (range form, and the working-tree form since CHECK-DEFAULTS) runs exactly those kinds (the replay's selector): kinds_skipped=
 #     skipped_why="selector"; stale acks are checked for the selected kinds only.
 #
 # SEAMS (RIPWIRE_TEST_MEMGUARD, memguard.h): crawl:N and parse:N count per INGEST (each ingest's own Watch), so (E) depends
@@ -40,8 +40,9 @@
 #   (F) even the changed files do not fit (hard line after the base ingest, and every later reading): exit 5; the
 #       pre-check refusal says the changed files were NOT tried, never that they "did not fit" (review C3).
 #   (G) near misses under project:1: an empty diff, a rename-only diff, a non-code-only diff, and A..A.
-#   (H) --quality-kinds: unknown kind refused naming the 12; refused beside --quality-ack and on the bare form; each
-#       single kind = (A)'s rows of that kind; all 12 named = byte-identical to no flag.
+#   (H) --quality-kinds: unknown kind refused naming the 12; refused beside --quality-ack; each single kind = (A)'s rows of
+#       that kind; all 12 named = byte-identical to no flag; on the working-tree form (CHECK-DEFAULTS) a selected kind's rows
+#       are the full working-tree answer's rows of it, and all 13 named = that answer byte for byte.
 #   (I) --quality-ack is never pre-empted by the projection (review C2: project:1 acks in full, the same ledger as an
 #       unpressured ack); a real stop (crawl:12) refuses it (exit 5) and leaves the ledger untouched.
 #   (J) --scope naming an unchanged file under pressure is not refused as "names nothing indexed".
@@ -353,18 +354,35 @@ qd "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity --quality-ac
 if [ "$RC" = 1 ] && [ ! -e "$FX/.ripwire_quality_acks" ] && grep -q -- '--quality-kinds.*--quality-ack\|--quality-ack.*--quality-kinds' "$WORK/e" && ! grep -q 'unknown flag' "$WORK/e"; then
     ok "(H) --quality-kinds beside --quality-ack is refused (exit 1) naming both flags, no ledger written"
 else no "(H) with --quality-ack rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
-# S3: the selector is the range form's (the bare form's MCP twin has no such field yet) — refused by name on the bare form
-qd "$BIN" . --quality-delta --quality-kinds=complexity --no-cache
-if [ "$RC" = 1 ] && [ ! -s "$WORK/o" ] && grep -q -- '--quality-kinds' "$WORK/e" && grep -q 'A\.\.B' "$WORK/e" && ! grep -q 'unknown flag' "$WORK/e"; then
-    ok "(H) --quality-kinds on the bare (working-tree) form is refused (exit 1) naming the range form"
-else no "(H) bare form: rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
+# CHECK-DEFAULTS: the selector runs on the bare (working-tree) form too. FW holds the target as an uncommitted change over the
+# base commit (a soft reset), so its full working-tree answer has rows of several kinds; a selected kind's rows are exactly
+# that answer's rows of the kind, the header names the other twelve as the caller's (skipped_why="selector"), and all
+# thirteen named is the unselected answer byte for byte.
+qd "$BIN" . --quality-kinds=complexity --no-cache
+if [ "$RC" = 1 ] && [ ! -s "$WORK/o" ] && grep -q -- '--quality-kinds.*--quality-delta' "$WORK/e" && ! grep -q 'unknown flag' "$WORK/e"; then
+    ok "(H) --quality-kinds without --quality-delta is refused (exit 1) naming both flags"
+else no "(H) --quality-kinds alone: rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
+FW="$WORK/fw"; cp -R "$FX" "$FW"; g "$FW" reset -q --soft HEAD~1
+qdin "$FW" "$BIN" . --quality-delta --no-cache; wrc=$RC; cp "$WORK/o" "$WORK/W.xml"
+[ -n "$( rows "$WORK/W.xml" complexity )" ] && [ -n "$( rows "$WORK/W.xml" error-masking )" ] \
+    && ok "(H) presence: the working-tree answer has complexity and error-masking rows (rc=$wrc)" \
+    || no "(H) presence: the working-tree answer lacks complexity or error-masking rows (rc=$wrc): $( head -c 300 "$WORK/e" )"
+for k in complexity error-masking; do
+    qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$k" --no-cache
+    if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/W.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ] \
+       && [ "$( attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -c . )" = 12 ] && ! attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -qx "$k"; then
+        ok "(H) working tree --quality-kinds=$k: exactly the full answer's $k rows, the other 12 in kinds_skipped= (selector)"
+    else no "(H) working tree --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/W.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why ) skipped=$( attr "$WORK/o" kinds_skipped ) stderr: $( head -c 200 "$WORK/e" )"; fi
+done
+qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$ALL13" --no-cache
+if [ "$RC" = "$wrc" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/W.xml"; then ok "(H) working tree, all 13 named: byte-identical to no selector"; else no "(H) working tree, all 13 named: rc=$RC (want $wrc) or output differs"; fi
 for k in api-surface complexity dead-code defect-shape duplication error-masking nesting new-clone-of-reused-helper params placeholder verbosity; do
     qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$k" --no-cache
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ]; then ok "(H) --quality-kinds=$k: exactly (A)'s $k rows"
     else no "(H) --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/A.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why )"; fi
 done
 qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$ALL13" --no-cache
-if [ "$RC" = "$ARC" ] && cmp -s "$WORK/o" "$WORK/A.xml"; then ok "(H) all 12 named: byte-identical to no selector"; else no "(H) all 12 named: rc=$RC or output differs from (A)"; fi
+if [ "$RC" = "$ARC" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/A.xml"; then ok "(H) all 12 named: byte-identical to no selector"; else no "(H) all 12 named: rc=$RC or output differs from (A)"; fi
 
 # ── (I) --quality-ack: the projection never pre-empts it (C2); a real stop refuses it ───────────────────────────
 # Each run acks in its own copy of the fixture, so the ledgers compare. ackl: the ledger's ack lines (no header).
@@ -608,6 +626,34 @@ if grep -q '^ack dead-code' "$FSS/.ripwire_quality_acks" 2>/dev/null; then
     else no "(S) rc=$RC sa rows: $( grep -o '<sa [^>]*>' "$WORK/o" | head -c 300 )"; fi
 else
     no "(S) premise: --quality-ack --ack-only=dead-code wrote no dead-code ack"
+fi
+# CHECK-DEFAULTS, the working-tree twin: ack the target's dead-code rows, put the tracked tree back to the base (the untracked ledger stays), so
+# every dead-code ack is finding-gone; the full answer reports them (premise), the complexity selection must not
+FSW="$WORK/fsw"; cp -R "$FX" "$FSW"; g "$FSW" reset -q --soft HEAD~1
+( cd "$FSW" && TMPDIR="$WORK/tmp" "$BIN" . --quality-delta --quality-ack --ack-only=dead-code --no-cache >/dev/null 2>&1 )   # status: the premise below needs dead-code acks in the ledger
+g "$FSW" reset -q --hard HEAD
+qdin "$FSW" "$BIN" . --quality-delta --show-stale --no-cache
+if grep -q '^ack dead-code' "$FSW/.ripwire_quality_acks" 2>/dev/null && grep -q '<sa [^>]*kind="dead-code' "$WORK/o"; then
+    qdin "$FSW" "$BIN" . --quality-delta --quality-kinds=complexity --show-stale --no-cache
+    if { [ "$RC" = 0 ] || [ "$RC" = 2 ]; } && grep -q '<quality-delta ' "$WORK/o" && ! grep -q '<sa [^>]*kind="dead-code' "$WORK/o"; then
+        ok "(S) working tree --quality-kinds=complexity: a finding-gone dead-code ack is not reported (stale acks judged for the selected kinds only; rc=$RC)"
+    else no "(S) working tree rc=$RC sa rows: $( grep -o '<sa [^>]*>' "$WORK/o" | head -c 300 ) stderr: $( head -c 200 "$WORK/e" )"; fi
+else
+    no "(S) premise: no finding-gone dead-code ack in the full working-tree answer (rc=$RC): $( grep -o '<sa [^>]*>' "$WORK/o" | head -c 300 )"
+fi
+# ... and on a tree that IS its HEAD with stale acks, the root-line verdict fold never drops kinds_skipped=: ack every row of
+# the uncommitted target, put the tracked tree back to the base (the untracked ledger stays) and commit the ledger, so every
+# complexity ack's finding is gone
+FSV="$WORK/fsv"; cp -R "$FX" "$FSV"; g "$FSV" reset -q --soft HEAD~1
+( cd "$FSV" && TMPDIR="$WORK/tmp" "$BIN" . --quality-delta --quality-ack --no-cache >/dev/null 2>&1 )   # status: the premise below needs stale complexity acks
+g "$FSV" reset -q --hard HEAD; g "$FSV" add .ripwire_quality_acks; g "$FSV" commit -qm acks
+qdin "$FSV" "$BIN" . --quality-delta --quality-kinds=complexity --no-cache
+if grep -q '^ack complexity' "$FSV/.ripwire_quality_acks" 2>/dev/null && [ "$( attr "$WORK/o" stale )" != 0 ] && [ -n "$( attr "$WORK/o" stale )" ]; then
+    [ "$( attr "$WORK/o" skipped_why )" = selector ] && [ -n "$( attr "$WORK/o" kinds_skipped )" ] \
+        && ok "(S) identity tree with stale complexity acks, --quality-kinds=complexity: kinds_skipped= kept (no root-line fold)" \
+        || no "(S) identity tree, --quality-kinds=complexity: kinds_skipped=\"$( attr "$WORK/o" kinds_skipped )\" skipped_why=\"$( attr "$WORK/o" skipped_why )\": $( head -c 300 "$WORK/o" | tail -c 200 )"
+else
+    no "(S) premise: no stale complexity ack on the committed tree (stale=\"$( attr "$WORK/o" stale )\", rc=$RC)"
 fi
 
 # ── (T) S2: a limit near (above) the measured peak answers in full ─────────────────────────────────────────────

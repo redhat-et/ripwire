@@ -2370,6 +2370,9 @@ if printf '%s' "$LEG" | grep -q '<quality-delta '; then
     else no "$L: the legend does not say 'report-only by facet, not by size' — sev=minor is otherwise defined as a small numeric delta"; fi
     if printf '%s' "$LEG" | grep -q 'f-strings are not checked'; then ok "$L: the legend names the Python formats it does not check"
     else no "$L: the legend does not say '%-formatting and f-strings are not checked' (no row is not a verdict on them)"; fi
+    # CHECK-DEFAULTS (audit U6): format-arity reads the std::/fmt::/rw:: format family, not printf (defectshape.h header)
+    if printf '%s' "$LEG" | grep -q 'nor the C printf family (printf, fprintf, snprintf)'; then ok "$L: the legend names the C printf family as not checked"
+    else no "$L: the legend does not name the C printf family among the formats it does not check"; fi
 else
     no "$L: the --legend=full delta run produced no <quality-delta root"
 fi

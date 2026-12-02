@@ -2167,7 +2167,7 @@ $ ./build/ripwire . --naming-consistency --limit=8
 
 ### `--naming-locals`
 
-**Answers:** (with --lint) run the naming rules over local variables too;
+**Answers:** (with --lint) run the naming rules over C/C++ local variables too;
 
 off by default OPT-IN --lint MODIFIER (requires --lint; refused alone), OFF by default: local-variable-indexing plan Phase 2 (docs/LOCALS_INDEXING.md). Runs the naming-short/naming-wordy/naming-underscore/naming-case predicates (same tags, same rule bodies as the existing Symbol-scoped checks) against LOCAL variable names too, C/C++ only, but ONLY inside a function that already clears an EXISTING size/complexity gate (loc>80 OR nest>4 OR ccx>=15 -- the shipped large-function/deep-nesting thresholds) AND has locals>=8 (measured floor: median locals=9 among this repo's own 377 gated functions) -- never a whole-corpus local-name sweep. naming-short additionally requires the local's own declDepth>=2 (nested, not the function's own outermost block). Deliberately breaks the lens's stated invariant that an un-indexed local can never be flagged -- read the WITHDRAWN note atop src/naminglens.h before relying on this. NOT default-enabled inside a plain --lint run and not a candidate for it yet: the plan's own hard blocker (a hand-curated fixture corpus AND a manual real-corpus audit for idiomatic-short-name skew -- i/j/k/buf/tmp/ err) has not run. Exit 0 always; findings ride the same naming-* tallies/floors as --lint
 
@@ -2476,13 +2476,13 @@ $ ./build/ripwire . --arch=test/archfix/rules.txt
 
 ### `--lint`
 
-**Answers:** run the built-in AST checks: c-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout built-in AST checks (c-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout, ...).
+**Answers:** run the built-in AST checks: c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout built-in AST checks (c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout, ...).
 
 naming-uninformative is ONE-SIDED by design: it fires only when a name's subtokens are ALL corpus-common (BM25 idf over the identifier-name corpus) AND its body clears a size floor — a high-idf (distinctive) name is never penalised, unlike the withdrawn name<->body rule. Each <rule> row's applicability is per-LANGUAGE, not per-file-content: a rule whose registered languages (see --lint-catalog) intersect NONE of the corpus' languages carries applicable="0" (its count="0" is then structural inertness, not a measurement), and the root tallies inert_rules="N"; see --lint-catalog for the full registry
 
 **Try it**
 
-_Built-in AST checks (c-cast, goto, unsafe-c-fn, ...)._
+_Built-in AST checks (c-style-cast, goto, unsafe-c-fn, ...)._
 
 ```
 $ ./build/ripwire . --lint
@@ -2946,7 +2946,7 @@ $ ./build/ripwire . --dead-code=src
 
 ### `--quality-baseline`
 
-**Answers:** snapshot today's complexity, clones and dead code as the floor to measure against snapshot ccx/clones/dead-code to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree).
+**Answers:** snapshot every kind's findings today as the floor to measure against snapshot every kind to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree).
 
 On a tree that DIFFERS from HEAD it computes the HEAD delta FIRST and REFUSES (exit 1) rather than pin the debt already in the tree as the floor — it names how many gating findings it would absorb and the first of them. Commit, or pass --allow-dirty. The pin is stamped with HEAD and with THIS build's identity, and only this build honors it.
 
@@ -2963,7 +2963,7 @@ $ ./build/ripwire . --quality-baseline
 
 **Caveats (stated by the binary):**
 
-- snapshot today's complexity, clones and dead code as the floor to measure against snapshot ccx/clones/dead-code to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree).
+- snapshot every kind's findings today as the floor to measure against snapshot every kind to .ripwire_quality_baseline (run BEFORE a change, on a CLEAN tree).
 - On a tree that DIFFERS from HEAD it computes the HEAD delta FIRST and REFUSES (exit 1) rather than pin the debt already in the tree as the floor — it names how many gating findings it would absorb and the first of them.
 
 ### `--allow-dirty`
@@ -3066,9 +3066,9 @@ $ ./build/ripwire . --quality-delta
 
 ### `--quality-kinds=K[,K...]`
 
-**Answers:** (with --quality-delta=A..B) run only the named kinds — the replay a partial answer hands back (with --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the thirteen: api-surface, complexity, dead-code, defect-shape, duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity.
+**Answers:** (with --quality-delta) run only the named kinds — the replay a partial answer hands back (with --quality-delta or --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the thirteen: api-surface, complexity, dead-code, defect-shape, duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity.
 
-A named kind's rows are exactly its rows in a full answer (same code, same bars); the header names the others (kinds_skipped=, skipped_why="selector"), stale acks are judged for the named kinds only, and a pass no named kind needs does not run. An unknown name is refused (exit 1) naming the thirteen; refused beside --quality-ack or --quality-baseline and on the bare form (the working-tree form and the MCP quality_delta tool have no selector yet). A selection the changed files cannot answer (whole-tree kinds, with or without defect-shape) is never pre-empted by the memory projection: it runs in full, and only a real memory stop refuses it (exit 5) — so the kinds_next= replay is not degraded again.
+A named kind's rows are exactly its rows in a full answer (same code, same bars); the header names the others (kinds_skipped=, skipped_why="selector"), stale acks are judged for the named kinds only, and a pass no named kind needs does not run. An unknown name is refused (exit 1) naming the thirteen; refused beside --quality-ack or --quality-baseline (the MCP quality_delta tool has no selector yet). A selection the changed files cannot answer (whole-tree kinds, with or without defect-shape) is never pre-empted by the memory projection: it runs in full, and only a real memory stop refuses it (exit 5) — so the kinds_next= replay is not degraded again.
 
 **Try it**
 
@@ -3085,7 +3085,7 @@ $ ./build/ripwire . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity,dead
 
 - the header names the others (kinds_skipped=, skipped_why="selector"), stale acks are judged for the named kinds only, and a pass no named kind needs does not run.
 - An unknown name is refused (exit 1) naming the thirteen;
-- refused beside --quality-ack or --quality-baseline and on the bare form (the working-tree form and the MCP quality_delta tool have no selector yet).
+- refused beside --quality-ack or --quality-baseline (the MCP quality_delta tool has no selector yet).
 
 ### `--dmm[=REV|A..B]`
 
@@ -4863,7 +4863,7 @@ _The session legend dictionary the MCP server serves as ripwire://legend-dict/fu
 
 ```
 $ ./build/ripwire . --legend-dict
-ripwire legend dictionary ripwire.dict/v1 dictv=c0252039c05aa01e entries=1354
+ripwire legend dictionary ripwire.dict/v1 dictv=e823d792dcaeac19 entries=1355
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)

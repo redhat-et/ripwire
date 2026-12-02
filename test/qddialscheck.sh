@@ -641,7 +641,7 @@ OCL="$( cd "$CLEAN" && "$BIN" . --quality-delta --no-cache --legend=compact 2>/d
 SDICT="$( "$BIN" --legend-dict 2>/dev/null )"; SDRC=$?
 { [ "$SDRC" = 0 ] && printf '%s' "$SDICT" | grep -q 'r similar=N: '; } \
     && ok "similar: the session dictionary holds the similar= reading (dictv= moved once)" || no "similar: --legend-dict has no similar= reading (rc $SDRC)"
-# (kinds) --quality-kinds= selects kinds of the range form only: commit the after state in a copy and read HEAD~1..HEAD.
+# (kinds) --quality-kinds= on the range form: commit the after state in a copy and read HEAD~1..HEAD.
 SAK="$WORK/similar-kinds"; cp -R "$SA" "$SAK"
 ( cd "$SAK" && git add -A >/dev/null 2>&1 && git commit -qm after >/dev/null 2>&1 )
 OSR="$( cd "$SAK" && "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache 2>/dev/null )"; SRRC=$?

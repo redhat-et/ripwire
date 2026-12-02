@@ -1086,6 +1086,7 @@ struct DeltaBasis
     // the fast one was refused for a reason the caller can act on. nullptr = the attribute is absent, which is
     // the ordinary archived comparison every git-HEAD marker has always meant. See quality::HeadBasis.
     const char* headBasis = nullptr;
+    bool        treeIsHead = false;   // CHECK-DEFAULTS: the identity basis with no file HEAD lacks, so nothing changed (worktreeUnscannedLangs)
     // Every CURRENT-tree clone group's (member-set hash, idiom verdict) — computeDelta already had both in
     // hand, so this is a copy rather than a second clone pass. Consumed ONLY by the legacy-ack backfill
     // (quality::backfillCloneAckProvenance) on the --quality-ack path; a read-only --quality-delta fills it
@@ -1179,6 +1180,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
     // and reports "…ignored" instead. When the unlink FAILS (read-only parent dir) this arm degrades to the
     // read-only story — marker "…ignored", one DISCLOSE from the seam — because the pin is still
     // on disk; `isStaleFileOnDisk()` is the fact, and the fatal message words itself from it, not the intent.
+    refs.kinds    = refs.selected;   // CHECK-DEFAULTS: the kinds selector runs here too (applyKindSelector); every kind when absent
     out.deltaRoot = std::string( cfg.rootPath );
     out.baseSel   = quality::selectBaseline( root, baselineFile, /*removeStaleFile=*/true );
     if( !out.baseSel.isSidecarHonored() )
@@ -1198,6 +1200,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
         }
         out.baseSel.snapshot   = std::move( basis.snapshot );
         out.headBasis          = basis.basis;
+        out.treeIsHead         = basis.treeIsHead();
         if( basis.notAtHead != 0 )
         {
             // The basis is stated where it is not the obvious one: these files are in the tree and in the graph,
@@ -1236,7 +1239,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
     out.extras.bestSince = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
     out.extras.baseBodies = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, "HEAD", relPaths ); };   // QD-SHRINK-PAIR
     out.regs = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, &out.registerMacroExcluded, &out.apiNewSurface,
-                                      &out.cloneIdioms, &out.declinedCallExcluded, &out.valueRefExcluded, quality::KindScope{}, &out.historyUnread, &out.passes, &out.extras );
+                                      &out.cloneIdioms, &out.declinedCallExcluded, &out.valueRefExcluded, quality::KindScope{ refs.kinds }, &out.historyUnread, &out.passes, &out.extras );
     out.rustTestExcluded = out.registerMacroExcluded > 0 && quality::anyRustTestScopeDef( d.ing );
     // hwh-fix4 (N1): against a pinned sidecar the rename record re-files baseline rows; refused on a partial clone, it is unread history
     out.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
@@ -1504,6 +1507,28 @@ inline constexpr const char* kQdShellCutLegend =
 
 static_assert( rw::shstatus::kMaxShellNest == 64, "kQdShellCutLegend's and compactlegend.h's shell_cut= sentences say depth 64" );
 
+// CHECK-DEFAULTS (audit U1) — present-only: rides with unscanned_langs= on the root (QdRootFields::unscannedLangs), absent when every
+// changed code file was scanned. The kind's own "not checked" sentences print only beside a defect-shape row, so this is the one
+// place a clean answer says what it did not read.
+inline constexpr const char* kQdUnscannedLangsLegend =
+    "unscanned_langs= lists, alphabetically, the languages of this change's code files that defect-shape has no scanner for (it "
+    "scans C, C++, Python, Bash and Markdown only), so no defect-shape row there is no verdict; \"unknown\": git could not list "
+    "the changed files. ";
+
+// The five languages the sentence above (and compactlegend.h's unscanned_langs= entry) names are exactly LangFacts' scanned set.
+inline constexpr bool kQdDefectScanLangsAreTheNamedFive = []
+{
+    std::size_t scanned = 0;
+    for( const rw::LangFacts& facts : rw::kLangFacts )
+    {
+        scanned += facts.defectScan != rw::DefectScan::None ? 1u : 0u;
+    }
+    return scanned == 5 && rw::langFacts( rw::Lang::C ).defectScan != rw::DefectScan::None && rw::langFacts( rw::Lang::Cpp ).defectScan != rw::DefectScan::None
+        && rw::langFacts( rw::Lang::Python ).defectScan != rw::DefectScan::None && rw::langFacts( rw::Lang::Bash ).defectScan != rw::DefectScan::None
+        && rw::langFacts( rw::Lang::Markdown ).defectScan != rw::DefectScan::None;
+}();
+static_assert( kQdDefectScanLangsAreTheNamedFive, "kQdUnscannedLangsLegend and compactlegend.h's unscanned_langs= name the five languages defect-shape scans" );
+
 // The macro FAMILIES, and why a member of one cannot be judged dead — printed only when the run actually
 // excluded something, because on a repo with no such macro the roster explains an empty set.
 inline constexpr const char* kQdRegisterMacroLegend =
@@ -1523,8 +1548,8 @@ inline constexpr const char* kQdRustTestLegend =
 // — a name a hand-edited config carries is not free text this attribute repeats).
 inline constexpr const char* kQdRegisterMacroWarnLegend =
     "config-warnings= is a FLOOR, never gating and printed only when non-zero: it counts two DISCLOSED "
-    ".ripwire_config problems, each also written to stderr — an unrecognized key (the only key this file "
-    "reads is register_macros) and a register_macros= name that matched no indexed symbol, either a typo or "
+    ".ripwire_config problems, each also written to stderr — an unrecognized key (the keys this file "
+    "reads are register_macros and vendored_paths) and a register_macros= name that matched no indexed symbol, either a typo or "
     "a macro this corpus does not use. Neither refuses the run; a misconfigured exemption is not a broken "
     "tree, but a silent one used to read as a working one. ";
 
@@ -1698,7 +1723,7 @@ inline constexpr const char* kQdDefectShapeLegend =
     "in the anchor, the innermost definition or, for top-level code, the file (then sym= is the path). "
     "format-arity gates on any origin: a placeholder/argument mismatch is a defect, not debt. utf8-cut, "
     "dedup-first and vacuous-assert are always sev=\"minor\": report-only by facet, not by size. Python "
-    "percent-formatting and f-strings are not checked, nor a format held in a named constant, a macro or a "
+    "percent-formatting and f-strings are not checked, nor the C printf family (printf, fprintf, snprintf), nor a format held in a named constant, a macro or a "
     "runtime wrapper, a pack expansion, an argument that may be a macro (a name the file #defines, a function-like "
     "macro the tree defines, or an ALL_CAPS name called; an object-like macro defined only in another file is not "
     "seen), a call with a preprocessor directive inside it or under a literal #if 0 (#if false, #if (0), #if 0 && X "
@@ -1945,6 +1970,7 @@ struct QualityDeltaLegendParts
     bool                                          ratchetRead             = false;   // D4: ratchet_ref= is on the root
     bool                                          anyImproved             = false;   // QD-CREDIT-ROW: the <improved> section is in the document
     bool                                          shellCut                = false;   // CR712-SHSTATUS-DEPTH: shell_cut= is on the root
+    bool                                          unscannedLangs          = false;   // CHECK-DEFAULTS: unscanned_langs= is on the root
 };
 
 // qd-memory-degrade — present-only: each rides only with the attributes it defines. No double dash anywhere in them
@@ -2182,6 +2208,10 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     {
         rw::emitRaw( out, kQdShellCutLegend );   // CR712-SHSTATUS-DEPTH
     }
+    if( p.unscannedLangs )
+    {
+        rw::emitRaw( out, kQdUnscannedLangsLegend );   // CHECK-DEFAULTS
+    }
 
     if( p.scoped )
     {
@@ -2244,7 +2274,7 @@ inline void emitRegisterMacroConfigWarnings( const rw::quality::RegisterMacroCon
     };
     if( !diag.unrecognizedKeys.empty() )
     {
-        rw::emitTo( stderr, "ripwire: .ripwire_config has an unrecognized key (the only key this file reads is register_macros): {}\n",
+        rw::emitTo( stderr, "ripwire: .ripwire_config has an unrecognized key (the keys this file reads are register_macros and vendored_paths): {}\n",
                       joined( diag.unrecognizedKeys ).c_str() );
     }
     if( !diag.inertNames.empty() )
@@ -2424,7 +2454,7 @@ int runQualityBaselinePin( const MainDispatch& d, const std::string& baselineFil
 // branches, one of which was 298 lines. That one body is now runQualityDelta below; the residual
 // runQualityViews keeps only --dead-code. ONE extraction, verbatim: the 298-line body is unsplit, because
 // its interior is a sequential pipeline over shared locals, not independent arms.
-// qd-memory-degrade: --quality-kinds=K[,K] (range form only; cli.h refuses it elsewhere) — the kinds to run. The vocabulary
+// qd-memory-degrade: --quality-kinds=K[,K] (cli.h refuses it beside --quality-ack and --quality-baseline) — the kinds to run. The vocabulary
 // is quality.h's, so an unknown name is refused here, before any tree is read. nullopt when absent or valid.
 std::optional<int> applyKindSelector( const rw::Config& cfg, RefPairDelta& refs )
 {
@@ -2442,10 +2472,31 @@ std::optional<int> applyKindSelector( const rw::Config& cfg, RefPairDelta& refs 
     return 1;
 }
 
+// L2 stale acks under --quality-kinds: only the selected kinds' acks are judged, against a snapshot of those kinds (`snapshotOf`
+// takes the KindScope): a dead-code ack read against a snapshot that never computed the dead set would read finding-gone, which
+// is false (R9). Every kind selected: the whole ledger against the whole snapshot, the answer every form has always given.
+template<class SnapshotOf>
+std::vector<rw::quality::StaleAck> staleAcksOfKinds( const gtl::btree_map<std::string, rw::quality::AckRecord>& acks, rw::quality::KindMask selected,
+                                                     SnapshotOf&& snapshotOf )
+{
+    using namespace rw;
+    if( selected == quality::kAllKinds )
+    {
+        return quality::computeStaleAcks( acks, snapshotOf( quality::KindScope{} ) );
+    }
+    gtl::btree_map<std::string, quality::AckRecord> selectedAcks;
+    for( const auto& [ mapKey, rec ] : acks )
+    {
+        if( quality::kindSelected( selected, std::string_view( rec.kind ).substr( 0, rec.kind.find( ':' ) ) ) )   // the kind, without an origin facet
+        {
+            selectedAcks.emplace( mapKey, rec );
+        }
+    }
+    return selectedAcks.empty() ? std::vector<quality::StaleAck>{} : quality::computeStaleAcks( selectedAcks, snapshotOf( quality::KindScope{ selected } ) );
+}
+
 // L2 stale acks in the range form. A changed-files answer holds no whole target tree to check the ledger against, so it
-// judges none (also_skipped= says so). Under --quality-kinds only the selected kinds' acks are judged, against a snapshot of
-// those kinds: a dead-code ack read against a snapshot that never computed the dead set would read finding-gone, which is
-// false (R9). Every kind selected: the ledger and snapshot every range answer has always used.
+// judges none (also_skipped= says so).
 std::vector<rw::quality::StaleAck> refPairStaleAcks( const gtl::btree_map<std::string, rw::quality::AckRecord>& acks, const RefPairDelta& refs )
 {
     using namespace rw;
@@ -2453,20 +2504,8 @@ std::vector<rw::quality::StaleAck> refPairStaleAcks( const gtl::btree_map<std::s
     {
         return {};
     }
-    if( refs.selected == quality::kAllKinds )
-    {
-        return quality::computeStaleAcks( acks, quality::computeSnapshot( refs.target().ing, refs.target().g, refs.target().root ) );
-    }
-    gtl::btree_map<std::string, quality::AckRecord> selectedAcks;
-    for( const auto& [ mapKey, rec ] : acks )
-    {
-        if( quality::kindSelected( refs.selected, std::string_view( rec.kind ).substr( 0, rec.kind.find( ':' ) ) ) )   // the kind, without an origin facet
-        {
-            selectedAcks.emplace( mapKey, rec );
-        }
-    }
-    return selectedAcks.empty() ? std::vector<quality::StaleAck>{}
-                                : quality::computeStaleAcks( selectedAcks, quality::computeSnapshot( refs.target().ing, refs.target().g, refs.target().root, nullptr, { refs.selected } ) );
+    return staleAcksOfKinds( acks, refs.selected, [ & ]( const quality::KindScope& ks )
+                             { return quality::computeSnapshot( refs.target().ing, refs.target().g, refs.target().root, nullptr, ks ); } );
 }
 
 // qd-memory-degrade — what an answer that did not run every kind says about it, built ONCE for both emitters (the
@@ -2482,10 +2521,6 @@ KindsDisclosure kindsDisclosure( const rw::Config& cfg, const RefPairDelta& refs
 {
     using namespace rw;
     KindsDisclosure out;
-    if( !refPair )
-    {
-        return out;
-    }
     const auto add = [ & ]( std::string_view name, const std::string& value, bool list )
     {
         out.xml += " " + std::string( name ) + "=\"" + value + "\"";
@@ -2520,6 +2555,10 @@ KindsDisclosure kindsDisclosure( const rw::Config& cfg, const RefPairDelta& refs
         {
             add( "memory_skipped", quality::kindList( out.memorySkipped, "," ), true );
         }
+    }
+    if( !refPair )
+    {
+        return out;   // CHECK-DEFAULTS: the working tree has a selector but no memory degrade and no peak disclosure
     }
     if( refs.degraded )
     {
@@ -3022,6 +3061,7 @@ struct QdRootFields
     QdRootField history;                 // hwh-fix4 (N1): history a gating kind could not read (unread_history=)
     QdRootField ratchet;                 // D4: the ratchet's reference point and what it could not read
     QdRootField shellCut;                // CR712-SHSTATUS-DEPTH: shell files whose defect-shape scan the nesting budget cut
+    QdRootField unscannedLangs;          // CHECK-DEFAULTS: changed code files' languages defect-shape has no scanner for
 };
 
 // The root's tail in one order for both formats. `foldAttrs` (XML only) is the stale fold's stale_by_kind=/stale_next=,
@@ -3035,7 +3075,7 @@ std::string qdRootTail( const QdRootFields& f, QdFormat format, std::string_view
         out += field->in( format );
     }
     out += foldAttrs;
-    for( const QdRootField* field : { &f.kinds, &f.history, &f.ratchet, &f.shellCut } )
+    for( const QdRootField* field : { &f.kinds, &f.history, &f.ratchet, &f.shellCut, &f.unscannedLangs } )
     {
         out += field->in( format );
     }
@@ -3066,7 +3106,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     using namespace rw;
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
-    const bool          deadRan = !c.refPair || quality::kindSelected( c.refs.kinds, "dead-code" );   // dead-code's side counts exist only when it ran
+    const bool          deadRan = quality::kindSelected( c.refs.kinds, "dead-code" );   // dead-code's side counts exist only when it ran
     const auto          fromPair = []( std::pair<std::string, std::string> p ) { return QdRootField{ std::move( p.first ), std::move( p.second ) }; };
     std::vector<char>   esc;
     QdRootFields        f;
@@ -3095,6 +3135,16 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     f.ratchet               = { quality::ratchetAttrsXml( basis.extras, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ),
                                 quality::ratchetAttrsJson( basis.extras ) };
     f.shellCut              = qdCountField( "shell_cut", basis.extras.shellCut, basis.extras.shellCut != 0 );
+    // CHECK-DEFAULTS (audit U1): read only when defect-shape ran — a selection without it already names it in kinds_skipped=
+    if( quality::kindSelected( c.refs.kinds, "defect-shape" ) )
+    {
+        const std::string langs = c.refPair ? quality::unscannedLangsOf( quality::rangeChangedPaths( c.root, c.refs.baseSha, c.refs.targetSha ), c.refs.target().ing, c.refs.target().root )
+                                            : quality::worktreeUnscannedLangs( c.root, c.judgedIndex, c.cfg.rootPath, basis.treeIsHead );
+        if( !langs.empty() )
+        {
+            f.unscannedLangs = { " unscanned_langs=\"" + langs + "\"", ",\"unscanned_langs\":\"" + langs + "\"" };
+        }
+    }
     return f;
 }
 
@@ -3356,7 +3406,8 @@ struct QdStaleFold
 
 // The identity-tree verdict's precondition: a working-tree answer whose floor is this tree's own snapshot
 // (head_basis="identity") with no scope, foreign or accepted ack, config warning, absorbed debt, new public surface,
-// unreadable sidecar line or shell scan the nesting budget cut (shell_cut=, CR721) to disclose — so the root line alone
+// unreadable sidecar line, shell scan the nesting budget cut (shell_cut=, CR721), kind selection or unscanned language
+// (CHECK-DEFAULTS) to disclose — so the root line alone
 // loses nothing.
 bool qdNothingElseToDisclose( const QdReport& rep )
 {
@@ -3364,7 +3415,8 @@ bool qdNothingElseToDisclose( const QdReport& rep )
     const DeltaBasis&   basis = c.basis;
     return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity"
         && !c.scope.active() && c.part.foreignAcks.empty() && c.part.ackedCount == 0 && rep.configDiag.total() == 0 && rep.baselineAbsorbed == 0
-        && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0;
+        && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0
+        && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty();
 }
 
 // The stale fold this answer could ship (whether it PAYS is emitQualityDeltaXml's to measure), or nullopt when it has a
@@ -3381,9 +3433,9 @@ std::optional<QdStaleFold> qdStaleFold( const QdReport& rep, const Escape& ex )
     const std::string kinds  = quality::staleByKindValue( rep.staleAcks );   // shared with the MCP twin (lane lean2b)
     // A range replay names the two commits this answer compared (CR721), not the symbolic range: HEAD~1..HEAD followed after
     // HEAD moved would compare another pair. It carries the --quality-kinds selector too, so the replay lists the stale acks
-    // of the kinds this answer counted and no others. The working-tree replay stays the bare verb.
+    // of the kinds this answer counted and no others, in either form.
     std::string replay = c.refPair ? "--quality-delta=" + c.refs.baseSha + ".." + c.refs.targetSha : std::string( "--quality-delta" );
-    if( c.refPair && !c.cfg.qualityKinds.empty() )
+    if( !c.cfg.qualityKinds.empty() )
     {
         replay += " " + rw::nextFlag( "--quality-kinds=", c.cfg.qualityKinds );
     }
@@ -3420,7 +3472,8 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                               .memorySkippedShare = rep.kd.memorySkipped != 0 && refs.selected != quality::kAllKinds,
                               .historyUnread = basis.historyUnread.any(), .anyRustTestExcluded = basis.rustTestExcluded,
                               .staleTree = refs.staleTree, .ratchetRead = !basis.extras.ratchetRef.empty(),
-                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0 }, out );
+                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0,
+                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty() }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
     // prefix is one collision from unverifiable.
@@ -3616,7 +3669,8 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     // the clone and construct passes the delta already ran (QD-IDENTITY-ONCE), so it writes basis.passes — here, in view.
     std::vector<quality::StaleAck> staleAcks = basis.acks.empty() ? std::vector<quality::StaleAck>{}
                                              : refPair            ? refPairStaleAcks( basis.acks, refs )
-                                                                  : quality::computeStaleAcks( basis.acks, quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, {}, &basis.passes ) );
+                                                                  : staleAcksOfKinds( basis.acks, refs.selected, [ & ]( const quality::KindScope& ks )
+                                                                                      { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.passes ); } );
     const QdComparison comparison{ .cfg = cfg, .root = d.root, .refs = refs, .basis = basis, .scope = scope, .part = part,
                                    .judgedIndex = judgedIndex, .refPair = refPair, .diffFileCount = diffFileCount };
     const QdReport     report = computeQdReport( comparison, std::move( staleAcks ), baselineFile );

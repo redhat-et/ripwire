@@ -990,6 +990,7 @@ for _g in \
     qdrenameidentitycheck \
     qdtestdeadcheck \
     qdtype3oncecheck \
+    qdunscannedcheck \
     qextractionkeycheck \
     qmetricscheck \
     qoriginoraclecheck \

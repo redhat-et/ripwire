@@ -106,15 +106,16 @@ constexpr std::uint32_t   kShortHorizonDays        = 14;   // "new code rewritte
 constexpr std::uint32_t   kShortHorizonMinCommits  = 2;    // only flag a symbol whose FILE already had ≥2 commits in the window (a genuine rewrite churn, not a first touch)
 constexpr std::uint32_t   kReusedHelperMinFanin    = 3;    // "cross-file reuse declining": a NEW clone of a helper whose fan-in ≥ this is a reuse-connectivity regression (GitClear)
 
-// Signal-to-noise round (2026-07-13, quality-delta noise rules) — MATERIALITY TIERS. A numeric
-// regression whose DELTA (now − was) is below the kind's tier is reported sev="minor" and does not gate exit 2
-// by itself: a +1-ccx edit to an already-over-the-bar function is a regression by the letter but noise that
-// drowns the material findings a refine loop should chase. 0 = the kind has no minor tier (any delta is major).
-// Presence kinds (duplication / dead-code / api-surface / error-masking / churn / reuse-decline) and nesting
-// (every +1 nest is structural erosion) stay major. HEURISTICS like the bars: defensible, documented, judged.
-constexpr std::uint32_t   kMinorCcxDelta   = 3;    // complexity: delta < 3 → minor
-constexpr std::uint32_t   kMinorLocDelta   = 10;   // verbosity:  delta < 10 LOC → minor
-constexpr std::uint32_t   kMinorParamDelta = 2;    // params:     +1 param → minor; +2 or more → major
+// Signal-to-noise round (2026-07-13, quality-delta noise rules) — MATERIALITY TIERS. For params, a regression
+// whose DELTA (now − was) is below the tier is reported sev="minor" and does not gate exit 2 by itself. Complexity
+// and verbosity no longer decide major/minor by delta: since Q-DIAL-3 (below) they are growth-tiered
+// (numericRegressionIsMajor ignores minorDelta for them), and their two deltas live on only as the drop an <improved>
+// entry needs (creditMetricFall). 0 = the kind has no minor tier (any delta is major). Presence kinds (duplication /
+// dead-code / api-surface / error-masking / churn / reuse-decline) and nesting (every +1 nest is structural erosion)
+// stay major. HEURISTICS like the bars: defensible, documented, judged.
+constexpr std::uint32_t   kMinorCcxDelta   = 3;    // complexity: a fall of 3 or more is <improved>
+constexpr std::uint32_t   kMinorLocDelta   = 10;   // verbosity:  a fall of 10 LOC or more is <improved>
+constexpr std::uint32_t   kMinorParamDelta = 2;    // params:     +1 param → minor; +2 or more → major (and a fall of 2 is <improved>)
 
 // Q-DIAL-3 (2026-09-10) — GROWTH IS A SIGNAL, and the bar alone was not one. `now > was && now > BAR` says
 // nothing about how much this change added: audit lane Q1 measured the median growth of a GATING complexity
@@ -663,7 +664,7 @@ inline bool isValidMacroToken( std::string_view token ) noexcept
 }
 
 // F-13 (audit 2026-09-02) — readRegisterMacrosConfig's two return lists: the valid names, and every KEY
-// token seen that was not "register_macros". The second list used to be thrown away at the point of
+// token seen that was neither "register_macros" nor "vendored_paths". The second list used to be thrown away at the point of
 // discovery (a bare `continue`), which is how a typo like `register_macrs = …` silently restored the false
 // positives the real key exists to remove — nothing on stderr, no header attribute, an inert config that
 // LOOKED live. Kept as two vectors rather than one struct-per-line list: every consumer wants "the name
@@ -685,7 +686,7 @@ struct RegisterMacrosConfig
 // line, '#' full-line comments, blank lines ignored; a line with no '=' at all carries no key/value shape
 // this file defines anything for, so it is left alone rather than guessed at (same "never throws, never
 // guesses" posture as the malformed-token skip below). A line that DOES have that shape but whose key is
-// not "register_macros" is a candidate directive with the wrong name — recorded in unrecognizedKeys rather
+// neither of the two is a candidate directive with the wrong name — recorded in unrecognizedKeys rather
 // than silently skipped (F-13) — and a malformed/non-identifier value token is dropped rather than
 // accepted. Absent/unreadable/empty file yields two empty lists — INERTNESS CONTRACT: no config file
 // changes nothing about this run's set of exempted names (kBuiltinRegisterMacros still applies), and an
@@ -7039,12 +7040,49 @@ inline std::vector<std::string> cFamilyMacroNames( const IngestResult& ing )
     return names;
 }
 
-// The defect-shape scanner a file goes through. qd's lint extension table (langOfPath) has no Markdown row, since no lint
-// rule reads prose, so a Markdown path is classified here: it goes through count-drift.
-inline DefectScan defectScanOf( std::string_view rel )
+// The language a file's defect-shape scanner is chosen by. qd's lint extension table (langOfPath) has no Markdown row, since
+// no lint rule reads prose, so a Markdown path is classified here: it goes through count-drift.
+inline Lang defectLangOf( std::string_view rel )
 {
     const std::string ext = docparse::lowerExtOf( rel );
-    return langFacts( ext == ".md" || ext == ".markdown" ? Lang::Markdown : langOfPath( rel ) ).defectScan;
+    return ext == ".md" || ext == ".markdown" ? Lang::Markdown : langOfPath( rel );
+}
+// The defect-shape scanner a file goes through.
+inline DefectScan defectScanOf( std::string_view rel )
+{
+    return langFacts( defectLangOf( rel ) ).defectScan;
+}
+
+// unscanned_langs= (CHECK-DEFAULTS, audit U1): the languages of a change's indexed CODE files that the defect-shape kind has no
+// scanner for (defectScanOf is None), as tags (langTag), alphabetical and comma-joined; "" when every changed code file was
+// scanned, which is how a C, C++, Python or Bash change keeps every byte it had. `changedRel` are the changed paths, relative to
+// `rootPath`; a path the index does not hold is not counted, since no kind judged it. Non-code files (config, Markdown) are not
+// counted either: no kind reads them as code.
+inline std::string unscannedLangs( const IngestResult& ing, std::string_view rootPath, const std::vector<std::string>& changedRel )
+{
+    std::vector<std::string_view> changed( changedRel.begin(), changedRel.end() );
+    rw::sortutil::sortUnique( changed, rw::sortutil::svLess );
+    std::vector<std::string_view> tags;
+    for( const std::string& file : ing.files )
+    {
+        const std::string_view rel = relForHash( file, rootPath );
+        if( !std::binary_search( changed.begin(), changed.end(), rel, rw::sortutil::svLess ) )
+        {
+            continue;
+        }
+        const Lang lang = defectLangOf( rel );
+        if( !langFacts( lang ).notCode && langFacts( lang ).defectScan == DefectScan::None )
+        {
+            tags.emplace_back( langTag( lang ) );
+        }
+    }
+    rw::sortutil::sortUnique( tags, rw::sortutil::svLess );
+    std::string out;
+    for( const std::string_view tag : tags )
+    {
+        out.append( out.empty() ? "" : "," ).append( tag );
+    }
+    return out;
 }
 
 // The tree-wide tables the defect-shape scanners judge a file against, from one read of the C-family files.
@@ -7536,6 +7574,9 @@ struct HeadBasis
     bool        identity  = false;   // true: the baseline is this working tree's own snapshot (see above)
     const char* basis     = nullptr; // static storage; head_basis= value, or nullptr when the attribute is absent
     std::size_t notAtHead = 0;       // crawled files HEAD does not track (identity basis only); 0 = none
+
+    // The identity basis with no file HEAD lacks: nothing differs from HEAD, so no file changed (worktreeUnscannedLangs).
+    bool treeIsHead() const { return identity && notAtHead == 0; }
 };
 
 // `passes` (QD-IDENTITY-ONCE): under the identity basis the snapshot reads `ing` itself, so a caller that will
