@@ -38,6 +38,7 @@
 #include "docparse.h"           // docparse::detail::readWholeFile — THE canonical whole-file byte read (commentcoherence.h names it that); reused rather than re-rolled, see forEachSymbolBody
 #include "filter.h"             // B10.1a: isTestPath — the general test-dir convention behind isTestScriptPath
 #include "memguard.h"           // #387: loadRefTree reads the hard line between a commit's ingest and its graph
+#include "infra/rootworker.h"   // RootWorkerSlot — QD-SPAWN-DIET: the early HEAD archive's worker
 #include "infra/Diagnostics.h"  // DISCLOSE — the degrade path when git archive/ingest fails (no-op under NDEBUG; a gate-visible degrade line needs its own fprintf)
 #include "infra/namesplit.h"    // afterLast — a path's last component (isConftestFile, pythonModuleTail), not a third hand-rolled basename
 #include "infra/jsonesc.h"      // L2 — rw::jsonesc::escapeMcp for staleAcksJsonArray's kind= field (the same posture serialize.h's jsonStr uses)
@@ -60,10 +61,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>      // std::memcpy / std::memcmp — POD (de)serialization of the qsnap blob
+#include <charconv>     // archivePipeInto: each side's exit status
 #include <filesystem>
 #include <fstream>
 #include <functional>   // D4: BestSinceSource — the verb hands computeDelta its history reader
 #include <limits>       // std::numeric_limits<std::size_t>::max() — "no count cap" sentinel (evictOldCacheFamily)
+#include <thread>       // QD-SPAWN-DIET: the early HEAD archive's worker (infra/rootworker.h)
 #include <mutex>        // Phase-M: serialize concurrent ingest() (prefetch worker vs request thread)
 #include <optional>     // L2 — computeStaleAcks' per-kind dispatch: nullopt = "not stale"
 #include <sstream>
@@ -2906,10 +2909,8 @@ using rw::gitResolveCommitSha;
 // Run one short git query against `root` and return its whitespace-trimmed output (expected single-line), or
 // "" on any failure. The shared shape behind gitHeadSha / gitWindowRefSha — `tail` is everything after
 // `git -C <root>` INCLUDING redirects (so a caller can pipe, e.g. "rev-list HEAD 2>/dev/null | tail -1").
-inline std::string gitOneLineCmd( const std::string& root, const std::string& tail )
-{
-    return gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " " + tail;
-}
+// (gitOneLineCmd itself lives in gitcallmemo.h since QD-SPAWN-DIET: it is also that memo's key.)
+using rw::gitOneLineCmd;
 
 inline std::string gitOneLine( const std::string& root, const std::string& tail )
 {
@@ -3221,8 +3222,13 @@ inline bool gitRepoHasHistory( const std::string& root )
     {
         return false;   // git cannot find a repository from here, so it is not asked (gitrootfacts.h; re-read every call, never stale)
     }
-    const std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
-                          + " rev-parse --verify --quiet HEAD 2>/dev/null";
+    const std::string cmd = gitOneLineCmd( root, std::string( gitcallmemo::kHeadTail ) );
+    if( gitcallmemo::isArmedFor( root ) )
+    {
+        // QD-SPAWN-DIET: the remembered (folded) HEAD answer. `--verify --quiet` prints the sha exactly when it exits 0,
+        // so "printed a line" is the same test as the exit-status-and-a-line test below.
+        return !popenTrimmed( cmd ).empty();
+    }
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
     if( !pipe )
     {
@@ -5402,13 +5408,14 @@ struct TmpTreeGuard
 // What materializeCommitTree hands back: the temp root, or EMPTY — the one field every caller reads as "no tree". It is
 // the DISCLOSE sink for the four ways the tree is not made; each caller then refuses, or marks its own answer.
 //
-// ARCHIVE AND EXTRACT ARE TWO SEPARATE COMMANDS, EACH CHECKED ON ITS OWN EXIT STATUS — not one shell pipeline
-// (mergescout.h's own commitTreeIsEmpty comment first named the ambiguity this closes). `git archive … | tar -x …`
-// piped straight through reports the PIPELINE's exit status as `tar`'s alone (no `pipefail`): that reads 0
-// whether the tar stream had zero entries because the tree is genuinely empty OR because `git archive` failed
-// upstream and piped nothing downstream at all — `tar -x` on an empty stream is not itself an error. Writing the
-// archive to a file first, then extracting that file as its own command, makes ArchiveFailed mean what it says:
-// git's own exit status, independent of whatever tar does with the result. A caller can then trust that a
+// ARCHIVE AND EXTRACT ARE EACH CHECKED ON THEIR OWN EXIT STATUS (mergescout.h's own commitTreeIsEmpty comment first
+// named the ambiguity this closes). `git archive … | tar -x …` piped straight through reports the PIPELINE's exit
+// status as `tar`'s alone (no `pipefail`): that reads 0 whether the tar stream had zero entries because the tree is
+// genuinely empty OR because `git archive` failed upstream and piped nothing downstream at all — `tar -x` on an empty
+// stream is not itself an error. r27 wrote the archive to a file and extracted it as a second command; QD-SPAWN-DIET
+// keeps ONE pipe (one child instead of two, no intermediate .tar written and re-read) and has each side report its
+// own status on a third descriptor (archiveCommitInto), so ArchiveFailed still means what it says: git's own exit
+// status, independent of whatever tar does with the result. A caller can then trust that a
 // materialize which returns a non-empty root really READ the tree, so an ingest of that root coming back empty is
 // the tree's own content (no supported files, every path excluded, or a genuinely empty commit), never a masked
 // archive failure — indexCommittish no longer needs a second, indirect signal (the removed commitTreeIsEmpty) to
@@ -5465,9 +5472,95 @@ inline std::string crawlSkipDirPathspecs()
     return specs;
 }
 
-inline std::string materializeCommitTree( const std::string& root, const std::string& committish, const char* tag, bool pruneCrawlSkipDirs = false )
+// How one archive-and-extract attempt ended (archiveCommitInto). Only Extracted leaves a tree behind.
+enum class CommitExtract : std::uint8_t
+{
+    Extracted,
+    TempDirUnavailable,
+    ArchiveFailed,
+    ExtractFailed,
+};
+
+// Each side's exit status, as the pipe reported it on descriptor 3 ("a<N>" for git archive, "t<N>" for tar); -1 when a
+// side never reported (the shell could not start, or died first) — which reads as that side failing.
+struct ArchivePipeStatus
+{
+    int archiveRc = -1;
+    int extractRc = -1;
+};
+
+inline ArchivePipeStatus archivePipeInto( const std::string& archiveCmd, const std::string& tmpRoot )
+{
+    // `-f -` reads stdin: GNU tar treats a Windows drive colon in -f as a remote host.
+    const std::string cmd = "{ { " + archiveCmd + " 2>/dev/null; echo \"a$?\" >&3; } | tar -x -f - -C " + shSingleQuote( tmpRoot )
+                          + " >/dev/null 2>&1; echo \"t$?\" >&3; } 3>&1 >/dev/null";
+    ArchivePipeStatus status;
+    const std::string said = popenTrimmed( cmd );
+    for( std::size_t from = 0; from < said.size(); )
+    {
+        const std::size_t      lineEnd = std::min( said.find( '\n', from ), said.size() );
+        const std::string_view line    = std::string_view( said ).substr( from, lineEnd - from );
+        int                    value   = -1;
+        const bool             isRc    = line.size() >= 2 && std::from_chars( line.data() + 1, line.data() + line.size(), value ).ec == std::errc();
+        if( isRc && line[0] == 'a' )
+        {
+            status.archiveRc = value;
+        }
+        else if( isRc && line[0] == 't' )
+        {
+            status.extractRc = value;
+        }
+        from = lineEnd + 1;
+    }
+    return status;
+}
+
+// Archive the resolved commit `rev` and extract it into a fresh `tmpRoot` (a stale leftover of a crashed run is removed
+// first). On any outcome but Extracted nothing is left behind. Says nothing itself: materializeCommitTree discloses, and
+// the HEAD prefetch (HeadTreePrefetch) only drops a failed attempt so the inline call can fail, and say so, as before.
+inline CommitExtract archiveCommitInto( const std::string& root, const std::string& rev, const std::string& tmpRoot, bool pruneCrawlSkipDirs )
 {
     namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto      freshDir = [ &tmpRoot, &ec ] { fs::remove_all( fs::path( tmpRoot ), ec ); return fs::create_directories( fs::path( tmpRoot ), ec ) || !ec; };
+    if( !freshDir() )
+    {
+        return CommitExtract::TempDirUnavailable;
+    }
+    const std::string archiveCmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " archive --format=tar " + shSingleQuote( rev ) + " -- ";
+    // The pruned archive is an optimisation, never a new way to fail: git refuses an exclude-only pathspec over an
+    // EMPTY tree ("pathspec … did not match any files", measured on git 2.50), which is a legal base. Any refusal of
+    // the pruned form falls back to the plain archive, whose exit status then decides as it always did.
+    // A tree with a symlink is archived whole (see crawlSkipDirPathspecs: a link into a pruned subtree would dangle).
+    ArchivePipeStatus status;
+    const bool        tryPruned = pruneCrawlSkipDirs && treeHasNoSymlink( root, rev );
+    if( tryPruned )
+    {
+        status = archivePipeInto( archiveCmd + crawlSkipDirPathspecs(), tmpRoot );
+    }
+    if( ( !tryPruned || status.archiveRc != 0 ) && ( !tryPruned || freshDir() ) )
+    {
+        status = archivePipeInto( archiveCmd, tmpRoot );
+    }
+    const CommitExtract outcome = status.archiveRc != 0 ? CommitExtract::ArchiveFailed
+                                : status.extractRc != 0 ? CommitExtract::ExtractFailed
+                                                        : CommitExtract::Extracted;
+    if( outcome != CommitExtract::Extracted )
+    {
+        std::error_code e;
+        fs::remove_all( fs::path( tmpRoot ), e );
+    }
+    return outcome;
+}
+
+// The temp root a materialized `tag` tree lives at: pid-suffixed (concurrent runs never collide) under the cache ladder.
+inline std::string commitTreeTmpRoot( const char* tag )
+{
+    return cacheDirLadder() + "/ripwire-" + tag + "-" + std::to_string( os::getpid() );
+}
+
+inline std::string materializeCommitTree( const std::string& root, const std::string& committish, const char* tag, bool pruneCrawlSkipDirs = false )
+{
     MaterializedTree tree;
 
     // r27 (Lane C routing) — RESOLVE THE REVISION FIRST. `git archive --output=FILE` really does write a file
@@ -5497,56 +5590,136 @@ inline std::string materializeCommitTree( const std::string& root, const std::st
         }
     }
 
-    std::error_code ec;
-    std::string tmpRoot = cacheDirLadder() + "/ripwire-" + tag + "-" + std::to_string( os::getpid() );   // not const: moved out on return
-    fs::remove_all( fs::path( tmpRoot ), ec );                 // stale leftover from a crashed prior run
-    if( !fs::create_directories( fs::path( tmpRoot ), ec ) && ec )
+    tree.root = commitTreeTmpRoot( tag );
+    switch( archiveCommitInto( root, rev, tree.root, pruneCrawlSkipDirs ) )
     {
-        DISCLOSE( tree, MaterializedTree::DisclosureWhy::TempDirUnavailable, "quality: cannot create commit-tree temp dir" );
-        return tree.root;
+        case CommitExtract::Extracted:
+            break;
+        case CommitExtract::TempDirUnavailable:
+            DISCLOSE( tree, MaterializedTree::DisclosureWhy::TempDirUnavailable, "quality: cannot create commit-tree temp dir" );
+            break;
+        case CommitExtract::ArchiveFailed:
+            DISCLOSE( tree, MaterializedTree::DisclosureWhy::ArchiveFailed, "quality: git archive failed — committed tree unavailable" );
+            break;
+        case CommitExtract::ExtractFailed:
+            DISCLOSE( tree, MaterializedTree::DisclosureWhy::ExtractFailed, "quality: tar extract failed — committed tree unavailable" );
+            break;
     }
-
-    // Two SEPARATE commands, each checked on its own exit status (see the struct comment above for why: a
-    // piped `archive | tar -x` masks a failed archive behind tar's own, unrelated, successful exit on an
-    // empty stream). The intermediate .tar is a sibling of tmpRoot under the same cache ladder, named off the
-    // same tag+pid tmpRoot already is (so it inherits the same per-process uniqueness contract §3619 documents
-    // for tmpRoot itself), and is removed here regardless of outcome — it is never part of what the caller's
-    // TmpTreeGuard owns.
-    const std::string archiveFile = tmpRoot + ".tar";
-    const std::string archiveCmd  = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
-                                  + " archive --format=tar --output=" + shSingleQuote( archiveFile ) + " " + shSingleQuote( rev ) + " -- ";
-    // The pruned archive is an optimisation, never a new way to fail: git refuses an exclude-only pathspec over an
-    // EMPTY tree ("pathspec … did not match any files", measured on git 2.50), which is a legal base. Any refusal of
-    // the pruned form falls back to the plain archive, whose exit status then decides as it always did.
-    // A tree with a symlink is archived whole (see crawlSkipDirPathspecs: a link into a pruned subtree would dangle).
-    const bool archivedPruned = pruneCrawlSkipDirs && treeHasNoSymlink( root, rev )
-                             && os::system( ( archiveCmd + crawlSkipDirPathspecs() + " 2>/dev/null" ).c_str() ) == 0;
-    if( !archivedPruned && os::system( ( archiveCmd + " 2>/dev/null" ).c_str() ) != 0 )
-    {
-        DISCLOSE( tree, MaterializedTree::DisclosureWhy::ArchiveFailed, "quality: git archive failed — committed tree unavailable" );
-        std::error_code e;
-        fs::remove_all( fs::path( tmpRoot ), e );
-        fs::remove( fs::path( archiveFile ), e );
-        return tree.root;
-    }
-
-    // Feed the file through stdin: GNU tar treats a Windows drive colon in -f as a remote host.
-    const std::string extractCmd = "tar -x -f - -C " + shSingleQuote( tmpRoot ) + " < " + shSingleQuote( archiveFile ) + " 2>/dev/null";
-    const int         extractRc  = os::system( extractCmd.c_str() );
-    std::error_code   rmEc;
-    fs::remove( fs::path( archiveFile ), rmEc );   // never leave the intermediate .tar behind, success or failure
-    if( extractRc != 0 )
-    {
-        DISCLOSE( tree, MaterializedTree::DisclosureWhy::ExtractFailed, "quality: tar extract failed — committed tree unavailable" );
-        std::error_code e;
-        fs::remove_all( fs::path( tmpRoot ), e );
-        return tree.root;
-    }
-    // The intermediate .tar this function wrote is never handed back — `rmEc` above already removed it
-    // (best-effort; a leftover .tar sibling is cache-ladder litter the sweep still reclaims, never something
-    // a caller reads: ingest() below only ever walks `tmpRoot`, a directory, not a `.tar` sibling of it).
-    return tmpRoot;
+    return tree.root;
 }
+
+// ─── QD-SPAWN-DIET: the HEAD tree archived BESIDE the working-tree ingest ───────────────────────────────────────────
+// A cold bare --quality-delta archived and extracted HEAD only after it had ingested the working tree, on the main thread
+// (restic: ~1.5 s of git archive + tar, then the HEAD ingest). Neither reads anything the other writes, so main.cpp
+// starts it on a worker before the working-tree ingest and computeHeadSnapshot takes the extracted tree where it used
+// to make it (takePrefetchedHeadTree). The worker asks only what that inline path would have asked anyway (the HEAD
+// facts and the tracked diff, remembered by gitcallmemo.h for the same run), and archives only when the run will need
+// the tree: HEAD resolves, no HEAD snapshot is cached for this sha (a warm run archives nothing), the tracked tree
+// differs from HEAD (a clean tree takes the identity basis instead), and the repository is not a partial clone (that
+// path's blob check and its disclosures stay inline). A failed attempt leaves nothing and says nothing: the inline call
+// then fails as before, with its own disclosure. Whoever does not take the tree, this owner removes it.
+//
+// main.cpp starts it only when the memo is armed (a one-shot CLI bare --quality-delta over one root), no baseline sidecar
+// exists (a sidecar at HEAD answers without the tree), no memory limit is set (the guard's phase order stays as it was)
+// and the cache directory lies outside the work tree, so the crawl cannot see the temp tree being written.
+inline bool workingTreeMatchesHead( const std::string& root );   // defined with computeHeadBasis below
+
+namespace headprefetch
+{
+struct Slot
+{
+    RootWorkerSlot worker;     // the early archive (infra/rootworker.h)
+    std::string    rev;        // the commit the worker archived ("" = nothing to take); written by it, read after the join
+    std::string    tmpRoot;
+};
+
+inline Slot& slot()
+{
+    static Slot s;
+    return s;
+}
+
+// The worker's body: archive HEAD into the qhead temp root when the run will read it; leaves rev/tmpRoot set on success.
+inline void archiveHeadIfNeeded( Slot& s, const std::string& root, const std::string& qsnapExcl )
+{
+    const std::string headSha = gitRepoHasHistory( root ) ? gitHeadSha( root ) : std::string();
+    if( headSha.empty() )
+    {
+        return;
+    }
+    os::stat_t cached {};
+    if( os::stat( qsnapCachePath( cacheRootKeyHex( root ), qsnapExcl, headSha ).c_str(), &cached ) == 0 || workingTreeMatchesHead( root ) || gitIsPartialClone( root ) )
+    {
+        return;
+    }
+    const std::string rev     = gitResolveCommitSha( root, "HEAD" );
+    std::string       tmpRoot = commitTreeTmpRoot( "qhead" );   // not const: moved into the slot
+    if( !rev.empty() && archiveCommitInto( root, rev, tmpRoot, /*pruneCrawlSkipDirs=*/false ) == CommitExtract::Extracted )
+    {
+        s.rev     = rev;
+        s.tmpRoot = std::move( tmpRoot );
+    }
+}
+
+// Remove whatever tree is still parked in the slot (never taken, or not the commit asked for). Called after the join.
+inline void dropParkedTree( Slot& s )
+{
+    if( !s.tmpRoot.empty() )
+    {
+        std::error_code e;
+        std::filesystem::remove_all( std::filesystem::path( s.tmpRoot ), e );
+    }
+    s.rev.clear();
+    s.tmpRoot.clear();
+}
+}   // namespace headprefetch
+
+// The prefetched HEAD tree of `root`, extracted from exactly the commit HEAD resolves to now (materializeCommitTree's own
+// question, remembered for the run), handed to the caller (who then owns its removal), or "" — no prefetch for this root,
+// it archived nothing, or it archived another commit (that tree is removed here). No prefetch: no git child either.
+inline std::string takePrefetchedHeadTree( const std::string& root )
+{
+    headprefetch::Slot& s      = headprefetch::slot();
+    std::thread         worker = takeRootWorker( s.worker, &root );
+    if( !worker.joinable() )
+    {
+        return {};
+    }
+    worker.join();
+    if( !s.rev.empty() && s.rev == gitResolveCommitSha( root, "HEAD" ) )
+    {
+        s.rev.clear();
+        return std::exchange( s.tmpRoot, std::string() );
+    }
+    headprefetch::dropParkedTree( s );
+    return {};
+}
+
+// RAII owner of the early HEAD archive (above): starts it when `isWanted`, and on finish()/destruction joins it and removes
+// a tree nobody took, so no worker and no temp tree outlive the run that started them.
+class HeadTreePrefetch
+{
+public:
+    HeadTreePrefetch( const std::string& root, const std::vector<std::string>& excludes, std::size_t maxFileBytes, bool isWanted )
+    {
+        if( !isWanted )
+        {
+            return;
+        }
+        headprefetch::Slot& s = headprefetch::slot();
+        startRootWorker( s.worker, root, [ &s ] { s.rev.clear(); s.tmpRoot.clear(); },
+                         [ &s, probeRoot = root, qsnapExcl = qsnapExclHex( excludes, maxFileBytes ) ] { headprefetch::archiveHeadIfNeeded( s, probeRoot, qsnapExcl ); } );
+    }
+    HeadTreePrefetch( const HeadTreePrefetch& )            = delete;
+    HeadTreePrefetch& operator=( const HeadTreePrefetch& ) = delete;
+    void finish()
+    {
+        headprefetch::Slot& s = headprefetch::slot();
+        joinRootWorker( s.worker );
+        headprefetch::dropParkedTree( s );
+    }
+    ~HeadTreePrefetch() { finish(); }
+};
 
 // ─── ONE ref-spec parse, shared by every verb that compares two TREES ───────────────────────────────────
 //
@@ -5768,7 +5941,13 @@ inline std::pair<Snapshot, bool> computeHeadSnapshot( const std::string& root, c
 
     // 2) materialize HEAD into a private temp dir under the hardened cache ladder (per-user; not the repo).
     //    A unique suffix (pid) keeps concurrent runs from colliding. Cleaned up via RAII teardown.
-    const std::string tmpRoot = materializeCommitTree( root, "HEAD", "qhead" );
+    //    QD-SPAWN-DIET: the tree main.cpp's HeadTreePrefetch already extracted beside the working-tree ingest, when it
+    //    extracted exactly the commit HEAD resolves to now; else made here, as always.
+    std::string tmpRoot = takePrefetchedHeadTree( root );   // not const: the inline fallback replaces it
+    if( tmpRoot.empty() )
+    {
+        tmpRoot = materializeCommitTree( root, "HEAD", "qhead" );
+    }
     if( tmpRoot.empty() )
     {
         return { Snapshot {}, false };
@@ -7378,7 +7557,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
 inline bool workingTreeMatchesHead( const std::string& root )
 {
     const std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " diff --no-ext-diff --no-textconv --ignore-submodules=dirty --quiet HEAD -- . >/dev/null 2>&1";
-    return os::system( cmd.c_str() ) == 0;
+    return gitcallmemo::trackedDiffStatus( root, [ &cmd ] { return os::system( cmd.c_str() ); } ) == 0;   // QD-SPAWN-DIET: asked once per armed run
 }
 
 // Split one `sep`-separated git listing (NUL for a -z form, '\n' for a line one) into SORTED root-relative

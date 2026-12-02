@@ -3,6 +3,7 @@
 #include "infra/sortutil.h"   // sortUnique
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "gitstampstore.h"  // C1-STAMP: the stored answers to the small git questions a served --for asks
+#include "gitcallmemo.h"    // QD-SPAWN-DIET: the HEAD facts a bare --quality-delta asks, once per process
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 #include <format>            // gitWalkCutSentence
 
@@ -261,7 +262,7 @@ inline std::string sinceUnresolvedRefusal( std::string_view value, std::string_v
 // G3 arm) and no high byte ever sign-changed — but one fread per 64 KB instead of one locked fgetc per byte. The
 // per-byte read was 55% of a --whereis on a 137-branch checkout (one `git ls-tree -r` per branch, cli-floor
 // 2026-10-08), and every git one-liner in the tool reads through here.
-inline std::string popenTrimmed( const std::string& cmd )
+inline std::string popenTrimmedChild( const std::string& cmd )
 {
     PROFILE_SCOPE_DESCRIBE( "gitmine: popenTrimmed (one shell + git child, block read)" );
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
@@ -282,6 +283,19 @@ inline std::string popenTrimmed( const std::string& cmd )
         out.pop_back();
     }
     return out;
+}
+
+inline bool isBareCommitSha( std::string_view s ) noexcept;   // defined below: THE object-name gate
+
+// QD-SPAWN-DIET: a question the armed one-shot bare --quality-delta already asked is answered from gitcallmemo.h's table
+// (unarmed — every other run — this is popenTrimmedChild).
+inline std::string popenTrimmed( const std::string& cmd )
+{
+    if( std::optional<std::string> known = gitcallmemo::answer( cmd, popenTrimmedChild, isBareCommitSha ) )
+    {
+        return std::move( *known );
+    }
+    return popenTrimmedChild( cmd );
 }
 
 // ─── r27 (Lane C routing) — the OBJECT-NAME gate on every token that reaches a git argv ────────────────

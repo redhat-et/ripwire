@@ -43,6 +43,7 @@
 // Pure logic selects on the constexpr facts with `if constexpr`, so both branches are type-checked on every CI leg
 // and the non-native one cannot rot.
 
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -88,6 +89,14 @@ inline constexpr bool kLinux   = kTarget == Target::Linux;
 
 // the directory watcher's drain batch: a poll that fills it means "call again".
 inline constexpr int kDirwatchBatch = 32;
+
+// ── child-process count (QD-SPAWN-DIET) ────────────────────────────────────────────────────────────────────────
+// Every child this process starts through os::popen or os::system, counted at the seam. A child's cost is the exec
+// chain (sh, then git's own launcher), and on a loaded machine that cost dominates a verb that runs its children one
+// after another; RIPWIRE_STATS prints the count (`quality-delta git_spawns=`) so a gate can pin it.
+inline std::atomic<std::int64_t> gChildSpawns { 0 };
+inline std::int64_t childSpawnCount() { return gChildSpawns.load( std::memory_order_relaxed ); }
+inline void         noteChildSpawn()  { gChildSpawns.fetch_add( 1, std::memory_order_relaxed ); }
 
 }   // namespace rw::os
 
@@ -411,9 +420,9 @@ template<class FsPath>
 [[gnu::always_inline]] inline uid_t      getuid()                                                  { return ::getuid(); }
 [[gnu::always_inline]] inline int        kill( pid_t pid, int sig )                                { return ::kill( pid, sig ); }
 [[gnu::always_inline]] inline pid_t      waitpid( pid_t pid, int* status, int options )            { return ::waitpid( pid, status, options ); }
-[[gnu::always_inline]] inline std::FILE* popen( const char* command, const char* mode )            { return ::popen( command, mode ); }
+[[gnu::always_inline]] inline std::FILE* popen( const char* command, const char* mode )            { noteChildSpawn(); return ::popen( command, mode ); }
 [[gnu::always_inline]] inline int        pclose( std::FILE* stream )                               { return ::pclose( stream ); }
-[[gnu::always_inline]] inline int        system( const char* command )                             { return ::system( command ); }
+[[gnu::always_inline]] inline int        system( const char* command )                             { noteChildSpawn(); return ::system( command ); }
 
 // Read what a popen'd stream has ready, waiting at most `timeoutMs`: the byte count, 0 at end of stream, kPipeNothingYet when
 // the wait ended with nothing, -1 on error. It reads the descriptor beneath stdio, so a caller uses this and never stdio on

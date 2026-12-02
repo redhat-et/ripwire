@@ -987,6 +987,7 @@ for _g in \
     qdrangecheck \
     qdrefpaircheck \
     qdrenameidentitycheck \
+    qdspawncheck \
     qdtestdeadcheck \
     qdtype3oncecheck \
     qextractionkeycheck \
