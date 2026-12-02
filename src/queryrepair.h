@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <span>
 #include <string>
@@ -216,23 +217,49 @@ struct RepairParser
     }
 };
 
-// The integer a fanin()/cx() threshold names: `N`, `>=N`, `>N` (N+1), `=N`, `==N`. -1 when it names none.
-inline long repairThreshold( std::string_view lit )
+// How a fanin()/cx() threshold was written: a bare `N` (the strict grammar's own reading, >= N), an explicit `>=N` / `>N`
+// (at least N, N+1), or `=N` / `==N` (exactly N, which the strict grammar has no filter for).
+enum class RepairCmp : std::uint8_t
 {
-    long bump = 0;
-    if( lit.starts_with( ">=" ) || lit.starts_with( "==" ) ) { lit.remove_prefix( 2 ); }
-    else if( lit.starts_with( '>' ) ) { lit.remove_prefix( 1 ); bump = 1; }
-    else if( lit.starts_with( '=' ) ) { lit.remove_prefix( 1 ); }
+    Bare,
+    AtLeast,
+    Equal,
+};
+struct RepairThreshold
+{
+    long      value = -1;   // -1 when the literal names no threshold
+    RepairCmp cmp   = RepairCmp::Bare;
+};
+inline RepairThreshold readRepairThreshold( std::string_view lit )
+{
+    RepairThreshold t;
+    long            bump = 0;
+    if( lit.starts_with( ">=" ) ) { lit.remove_prefix( 2 ); t.cmp = RepairCmp::AtLeast; }
+    else if( lit.starts_with( "==" ) ) { lit.remove_prefix( 2 ); t.cmp = RepairCmp::Equal; }
+    else if( lit.starts_with( '>' ) ) { lit.remove_prefix( 1 ); t.cmp = RepairCmp::AtLeast; bump = 1; }
+    else if( lit.starts_with( '=' ) ) { lit.remove_prefix( 1 ); t.cmp = RepairCmp::Equal; }
     if( lit.empty() || lit.size() > 9 || !std::ranges::all_of( lit, []( char ch ) { return std::isdigit( static_cast<unsigned char>( ch ) ) != 0; } ) )
     {
-        return -1;
+        return t;
     }
     long value = 0;
     if( std::from_chars( lit.data(), lit.data() + lit.size(), value ).ec != std::errc{} )   // <= 9 digits, checked above
     {
-        return -1;
+        return t;
     }
-    return value + bump;
+    t.value = value + bump;
+    return t;
+}
+// A fan-in threshold read as "no callers": a bare 0 (fanin(all,0) as the traces meant it) or an explicit =0 / ==0. An explicit
+// >=0 keeps the strict reading (every symbol).
+inline bool isNoCallersThreshold( const RepairThreshold& t ) noexcept
+{
+    return t.value == 0 && t.cmp != RepairCmp::AtLeast;
+}
+// `all` in a set position: the bare word, or all with no argument (`all()`); all(x) has no strict form.
+inline bool isRepairAll( const RepairNode& n ) noexcept
+{
+    return ( n.op == "all" && n.args.empty() ) || ( n.op.empty() && n.lit == "all" );
 }
 
 inline bool isRepairFilter( const std::string& op )
@@ -243,11 +270,11 @@ inline bool isRepairFilter( const std::string& op )
 // A fan-in-zero filter over every symbol (fanin(all,0) / fanin(0) / fan-in:0): and() hoists it into one not().
 inline bool isFaninZeroOnAll( const RepairNode& n )
 {
-    if( n.op != "fanin" || n.args.empty() || n.args.size() > 2 || !n.args.back().op.empty() || repairThreshold( n.args.back().lit ) != 0 )
+    if( n.op != "fanin" || n.args.empty() || n.args.size() > 2 || !n.args.back().op.empty() || !isNoCallersThreshold( readRepairThreshold( n.args.back().lit ) ) )
     {
         return false;
     }
-    return n.args.size() == 1 || n.args[0].op == "all" || ( n.args[0].op.empty() && n.args[0].lit == "all" );
+    return n.args.size() == 1 || isRepairAll( n.args[0] );
 }
 
 inline std::string repairSet( const RepairNode& n, RepairState& st );
@@ -290,14 +317,16 @@ inline std::string repairFilter( const RepairNode& n, RepairState& st )
         st.ok = st.ok && arg.find( '"' ) == std::string::npos;
         return "file(" + set + ",\"" + arg + "\")";
     }
-    const long threshold = repairThreshold( arg );
-    st.ok = st.ok && threshold >= 0;
-    if( n.op == "fanin" && threshold == 0 )
+    const RepairThreshold threshold = readRepairThreshold( arg );
+    st.ok = st.ok && threshold.value >= 0;
+    if( n.op == "fanin" && isNoCallersThreshold( threshold ) )
     {
         st.faninZero = true;
         return "not(" + set + ",fanin(all,1))";
     }
-    return n.op + "(" + set + "," + std::to_string( threshold ) + ")";
+    const std::string atLeast = n.op + "(" + set + "," + std::to_string( threshold.value ) + ")";
+    // exactly N: at least N less at least N+1 (the strict filters keep >= N)
+    return threshold.cmp == RepairCmp::Equal ? "not(" + atLeast + "," + n.op + "(all," + std::to_string( threshold.value + 1 ) + "))" : atLeast;
 }
 
 // and()/or() of any arity; and() lifts its fan-in-zero arms into a single not( …, fanin(all,1) ).
@@ -357,7 +386,7 @@ inline std::string repairClosure( const RepairNode& n, RepairState& st )
     std::string out = n.op + "(" + repairSet( n.args[0], st );
     if( n.args.size() == 2 )
     {
-        const long depth = n.args[1].op.empty() ? repairThreshold( n.args[1].lit ) : -1;
+        const long depth = n.args[1].op.empty() ? readRepairThreshold( n.args[1].lit ).value : -1;
         st.ok = st.ok && depth >= 0;
         out += "," + std::to_string( depth );
     }
@@ -375,6 +404,7 @@ inline std::string repairSet( const RepairNode& n, RepairState& st )
     }
     if( n.op == "all" )
     {
+        st.ok = st.ok && n.args.empty();   // all(x) names no strict set: dropping x would answer another question
         return "all";
     }
     if( n.op == "name" )
