@@ -325,7 +325,7 @@ sys.exit( 0 if n > 0 else 1 )
 PY
 done
 # rw ROOT ARGS… — run against one fixture root (every selector below is relative to that root's `.`)
-rw(){ local r="$1" d="$CORPUS/$1"; shift; case "$r" in callresult/*|qualannot/*|rsrecv|rsreexp|rsmodalias) d="$TMP/fix/$r" ;; esac; ( cd "$d" && "$BIN" . --no-cache "$@" 2>/dev/null ); }
+rw(){ local r="$1" d="$CORPUS/$1"; shift; case "$r" in callresult/*|qualannot/*|dialect/*|rsrecv|rsreexp|rsmodalias) d="$TMP/fix/$r" ;; esac; ( cd "$d" && "$BIN" . --no-cache "$@" 2>/dev/null ); }
 
 # ── the one reader every predicate shares ─────────────────────────────────────────────────────────────────────
 # parse.py MODE FILE [ARGS] — prints one line per row; NOROOT when the document has no answer about a symbol.
@@ -2023,8 +2023,28 @@ proven    $QA/py callees aug.py:aug_both_branches "fn bump aug.py:123"          
 notproven $QA/js callees aug.js:augJs  "bump aug.js:1"                            # [N] JS `x += 1` leaves a primitive
 proven    $QA/js callees aug.js:augNone "method bump aug.js:1"                    # guard
 
+echo "=== (Dx) the C++ dialects: CUDA (.cu/.cuh) and Metal (.metal) keep the C++ arms (I) and (Qs) ==="
+# kLangTable indexes both as C++ (CUDA on the tree_sitter_cuda grammar object), so the receiver-evidence rules are the C++ ones.
+# The cpp corpus is rewritten per dialect: same classes and calls, CUDA's free function `__host__ __device__`, Metal's headers `.h`.
+for dl in cu metal; do
+    dd="$TMP/fix/dialect/$dl/src"; mkdir -p "$dd" || { no "(Dx) cannot create the $dl corpus"; continue; }
+    case "$dl" in cu) src=cu; hdr=cuh ;; metal) src=metal; hdr=h ;; esac
+    for f in "$CORPUS"/cpp/src/*.cpp "$CORPUS"/cpp/src/*.hpp; do
+        b="$( basename "$f" )"; case "$b" in *.cpp) o="${b%.cpp}.$src" ;; *.hpp) o="${b%.hpp}.$hdr" ;; esac
+        sed -e "s/\.hpp\"/.$hdr\"/" "$f" >"$dd/$o"
+    done
+    [ "$dl" = cu ] && sed -i.bak -e 's/^std::string render(/__host__ __device__ std::string render(/' "$dd/logger.cu" && rm -f "$dd/logger.cu.bak"
+    n="$( ls "$dd" | grep -c "\.$src\$" )"
+    if [ "$n" = 3 ]; then ok "(Dx) ($dl) fixture presence guard: 3 .$src files rewritten from the cpp corpus"; else no "(Dx) ($dl) fixture holds $n .$src files, want 3"; fi
+    notproven   dialect/$dl callees "src/plain.$src:finish" "flush src/exporter.$src" "flush src/logger.$src"
+    exactproven dialect/$dl callees "src/logger.$src:line"  "fn render src/logger.$src"
+    exactproven dialect/$dl callees "src/logger.$src:close" "method flush src/logger.$src;method reset src/logger.$src"
+done
+if grep -q '^__host__ __device__ std::string render(' "$TMP/fix/dialect/cu/src/logger.cu"; then ok "(Dx) (cu) the free function carries its CUDA qualifiers (the rewrite took)"
+else no "(Dx) (cu) the __host__ __device__ rewrite did not take"; fi
+
 echo "=== (C) conservation: no call silently disappears ==="
-ROOTS="js ts py go java kt cs cpp swift rb qualannot/py qualannot/ts qualannot/js callresult/go callresult/go6 callresult/go7 callresult/rust callresult/cpp callresult/java callresult/kt callresult/ts callresult/cpp2 callresult/java2 callresult/java3 callresult/kt2 callresult/rust2 callresult/ts2 callresult/kt3 callresult/rust3 callresult/cpp3 callresult/java4 callresult/kt4 callresult/java5 callresult/kt5 callresult/cpp4 callresult/rust4 callresult/cpp5 callresult/rust5 callresult/rust6 callresult/mx_rust callresult/mx_cpp callresult/mx_java callresult/mx_kt callresult/mx_ts callresult/mx_go rsrecv"
+ROOTS="js ts py go java kt cs cpp dialect/cu dialect/metal swift rb qualannot/py qualannot/ts qualannot/js callresult/go callresult/go6 callresult/go7 callresult/rust callresult/cpp callresult/java callresult/kt callresult/ts callresult/cpp2 callresult/java2 callresult/java3 callresult/kt2 callresult/rust2 callresult/ts2 callresult/kt3 callresult/rust3 callresult/cpp3 callresult/java4 callresult/kt4 callresult/java5 callresult/kt5 callresult/cpp4 callresult/rust4 callresult/cpp5 callresult/rust5 callresult/rust6 callresult/mx_rust callresult/mx_cpp callresult/mx_java callresult/mx_kt callresult/mx_ts callresult/mx_go rsrecv"
 for r in $ROOTS; do
     rf="$( printf '%s' "$r" | tr '/' '_' )"   # a nested root (callresult/go) writes a flat file name
     if ! rw "$r" --pin-census="$TMP/$rf.tsv" >"$TMP/$rf.map.xml"; then no "(C) ($r) the census run exited non-zero"; continue; fi
@@ -2056,6 +2076,8 @@ exactnames py    callees src/tui/uses.py:clone     "fn Styles.copy src/tui/css/s
 exactnames go    callees src/result.go:fromValue   "method Chars.Get src/util/chars.go"
 exactnames kt    callees src/app/Pump.kt:param     "fn Tank.spill src/app/Pump.kt"
 exactnames cpp   callees src/logger.cpp:close      "method Base::flush src/logger.cpp;method Logger::reset src/logger.cpp"
+exactnames dialect/cu    callees src/logger.cu:close    "method Base::flush src/logger.cu;method Logger::reset src/logger.cu"
+exactnames dialect/metal callees src/logger.metal:close "method Base::flush src/logger.metal;method Logger::reset src/logger.metal"
 exactnames rb    callees lib/app/logger.rb:line    "method Helpers#stamp lib/app/helpers.rb"
 exactnames rsrecv callees src/app.rs:typed_param   "method Book::spin src/model.rs"
 

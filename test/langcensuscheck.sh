@@ -90,12 +90,12 @@ fieldOf(){ printf '%s' "$1" | sed -n "s/.*$2=\"\([0-9]*\)\".*/\1/p"; }
 check(){
     local lang="$1" wantFiles="$2" wantSyms="$3"
     local row; row="$( rowOf "$lang" )"
-    if [ -z "$row" ]; then no "arm1: no <lang n=\"$lang\"> row at all (want files=$wantFiles symbols=$wantSyms)"; return; fi
+    if [ -z "$row" ]; then no "${ARM:-arm1}: no <lang n=\"$lang\"> row at all (want files=$wantFiles symbols=$wantSyms)"; return; fi
     local gotFiles gotSyms; gotFiles="$( fieldOf "$row" files )"; gotSyms="$( fieldOf "$row" symbols )"
     if [ "$gotFiles" = "$wantFiles" ] && [ "$gotSyms" = "$wantSyms" ]; then
-        ok "arm1: $lang files=$gotFiles symbols=$gotSyms (exact)"
+        ok "${ARM:-arm1}: $lang files=$gotFiles symbols=$gotSyms (exact)"
     else
-        no "arm1: $lang files=$gotFiles symbols=$gotSyms (want files=$wantFiles symbols=$wantSyms) — $row"
+        no "${ARM:-arm1}: $lang files=$gotFiles symbols=$gotSyms (want files=$wantFiles symbols=$wantSyms) — $row"
     fi
 }
 check py 3 6
@@ -134,6 +134,32 @@ for lang in py rs rb go; do
     if [ "$s" -lt "$f" ] 2>/dev/null; then no "arm5: $lang symbols=$s < files=$f (looks swapped)"; allok=0; fi
 done
 [ "$allok" = 1 ] && ok "arm5: no row has symbols < files (files=/symbols= are not transposed)"
+
+# ── arm 6: the C++ dialects — CUDA (.cu/.cuh) and Metal (.metal) are counted, under "cpp" ────────────
+#    kLangTable (src/ingest.cpp) indexes both as C++ on purpose (one call namespace across dual-compile
+#    headers), so the census folds them into the cpp row: one .cpp + one .cu + one .cuh + one .metal file
+#    is cpp files=4, with every definition counted, and no row of their own. A dialect file that went
+#    uncounted (an extension dropped from the table) or a split row appearing without the docs saying so
+#    both fail here.
+DIA="$TMP/dialects"
+mkdir -p "$DIA/src" || { echo "langcensuscheck: cannot create the dialect corpus"; exit 2; }
+printf 'int hostOne( int x ) { return x + 1; }\n' > "$DIA/src/host.cpp"
+printf '__device__ float devOne( float x ) { return x; }\n__global__ void kernOne( float* d ) { d[0] = devOne( d[0] ); }\nvoid launchOne( float* d ) { kernOne<<<1, 32>>>( d ); }\n' > "$DIA/src/kern.cu"
+printf '#pragma once\n__host__ __device__ inline float bothOne( float x ) { return x * 2.0f; }\n' > "$DIA/src/both.cuh"
+printf '#include <metal_stdlib>\nusing namespace metal;\nfloat shadeOne( float x ) { return x; }\nkernel void computeOne( device float* out [[buffer(0)]], uint gid [[thread_position_in_grid]] ) { out[gid] = shadeOne( 1.0 ); }\n' > "$DIA/src/shade.metal"
+( cd "$DIA" && git init -q . && git add -A && git -c user.email=gate@example.invalid -c user.name=gate commit -qm init ) \
+  || { echo "langcensuscheck: could not create the dialect corpus git repo"; exit 2; }
+OUT="$( "$BIN" "$DIA" --skipped --no-cache 2>/dev/null )"
+[ -n "$OUT" ] || { echo "langcensuscheck: --skipped produced no output on the dialect corpus"; exit 2; }
+# host.cpp 1 + kern.cu 3 + both.cuh 1 + shade.metal 2 definitions
+ARM=arm6 check cpp 4 7
+for lang in cuda cu metal; do
+    if [ -z "$( rowOf "$lang" )" ]; then ok "arm6: no separate <lang n=\"$lang\"> row (the dialect is counted under cpp)"
+    else no "arm6: a <lang n=\"$lang\"> row appeared — the dialect left the cpp row; update this arm and the docs together — $( rowOf "$lang" )"; fi
+done
+ORDER="$( printf '%s' "$OUT" | grep -o '<lang n="[a-z]*"' | sed 's/<lang n="//;s/"//' | tr '\n' ',' )"
+[ "$ORDER" = "cpp," ] && ok "arm6: the dialect corpus has exactly one language row (cpp)" \
+    || no "arm6: the dialect corpus has language rows $ORDER (want exactly cpp,)"
 
 [ "$fail" -eq 0 ] && { echo "ALL PASS"; exit 0; }
 echo "FAILURES PRESENT"; exit 1
