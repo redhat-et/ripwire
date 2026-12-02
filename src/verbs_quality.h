@@ -1851,7 +1851,7 @@ inline constexpr const char* kQdCloneLegend =
 // when a body was unreadable). Registered present-only in test/legend_over_target.tsv (qd-clone-sim).
 inline constexpr const char* kQdCloneSimLegend =
     "sim= % alike, floored: 100 exact, else 2*LCS/(|a|+|b|) over the whole normalized bodies (the near matcher's ratio, 80-99); "
-    "cover= % of a member's own body the copy shares, LCS/|body|, least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable. ";
+    "cover= % of a member's own body the copy shares, LCS/|body|, least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable, changed since the scan, or past 4096 tokens. ";
 
 // #809 — printed only when a row IS a merge of overlapping exact and near groups (quality.h mergeOverlappingCloneRows sets
 // Regression::cloneMerged), so an answer without one keeps its legend bytes.

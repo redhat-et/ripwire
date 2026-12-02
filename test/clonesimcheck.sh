@@ -21,6 +21,8 @@
 #   (s4) MERGED family (exact calcDup + near calcNear, #809): one row, sim=/cover= the near component's (the smallest), tokens= the
 #        largest component's
 #   (s5) NEGATIVE: the checker run over a row with sim= stripped, and over a row with sim="100" on a near pair, FAILS
+#   (s7) BOUND: a near pair of bodies past kType3MaxTokensForLcs (4096 normalized tokens) is reported with sim= and cover= absent
+#        (unmeasured), so the report-time LCS costs no more per pair than the detector's own compare
 #   (s6) FULL LEGEND, present-only: the sim=/cover= reading rides on both the exact (s1) and the merged (s4) answer; the merge
 #        reading rides on the merged answer only, so an answer without a merged row keeps those bytes
 #
@@ -133,12 +135,14 @@ qd > "$TMP/s4.xml"
 "$BIN" "$REPO" --quality-delta --legend=full > "$TMP/s4full.xml" 2>/dev/null
 python3 "$CHK" "$TMP/s4.xml" > "$TMP/s4.rows"; rc=$?
 nearSim=$(head -1 "$TMP/s2.rows" | cut -f3); nearCover=$(head -1 "$TMP/s2.rows" | cut -f4)
+# tokens= of a merged row is its LARGEST component's (quality.h Regression::cloneTokens), not a sum: the exact (s1) and near (s2) rows'
+exTok=$(head -1 "$TMP/s1.rows" | cut -f2); nearTok=$(head -1 "$TMP/s2.rows" | cut -f2); maxTok=$(( exTok > nearTok ? exTok : nearTok ))
 if [ "$rc" -eq 0 ] && [ "$(wc -l < "$TMP/s4.rows")" -eq 1 ] \
    && awk -F'\t' -v s="$nearSim" -v c="$nearCover" '$5 != "calc | calcDup | calcNear" || $3 != s || $4 != c { exit 1 }' "$TMP/s4.rows" \
-   && [ "$(cut -f2 "$TMP/s4.rows")" -ge "$(cut -f2 "$TMP/s1.rows" | head -1)" ]; then
-    ok "(s4) merged exact+near family: one row, sim=$nearSim cover=$nearCover (the near component's), tokens=$(cut -f2 "$TMP/s4.rows") (largest component)"
+   && [ "$(cut -f2 "$TMP/s4.rows")" -eq "$maxTok" ]; then
+    ok "(s4) merged exact+near family: one row, sim=$nearSim cover=$nearCover (the near component's), tokens=$(cut -f2 "$TMP/s4.rows") (the largest component: exact $exTok, near $nearTok)"
 else
-    no "(s4) merged family: expected one calc|calcDup|calcNear row carrying the near pair's sim=$nearSim cover=$nearCover (rc=$rc): $(cat "$TMP/s4.rows")"
+    no "(s4) merged family: expected one calc|calcDup|calcNear row carrying the near pair's sim=$nearSim cover=$nearCover and tokens=$maxTok (max of exact $exTok, near $nearTok) (rc=$rc): $(cat "$TMP/s4.rows")"
 fi
 cp "$TMP/util.base" "$REPO/src/util.cpp"
 
@@ -173,6 +177,39 @@ then
 else
     no "(s3) partial copy: expected cover<sim<100 from one shared-token count (rc=$rc): $(cat "$TMP/s3.rows")"
 fi
+
+# ── (s7) BOUND: a near pair whose bodies pass the matcher's kType3MaxTokensForLcs (4096 normalized tokens) is still reported, its
+#    sim= and cover= absent (unmeasured): the report-time LCS stays within the detector's own per-pair cost bar (CodeRabbit #957) ──
+python3 - "$REPO/src/big.cpp" <<'PY'
+import random, sys
+# ~5,100 normalized tokens of varied statements (a repetitive body is cut as stop-grams); the near copy differs in its FIRST lines,
+# since the matcher compares the first 4096 tokens only and drops a pair that reads identical there
+r = random.Random(7)
+T = ["total += a;", "total -= b;", "total ^= ( total << 1 );", "if( total > a ) { total = b; }", "while( total < 0 ) { total += 3; }",
+     "for( int i = 0; i < b; ++i ) { total *= 2; }", "total = ( a + b ) * total;", "total = f( total, a );", "total = g( b );",
+     "if( a == b ) { return total; }", "total = total % ( b + 1 );", "{ int t = total; total = t - a; }", "total = !total;",
+     "total = total ? a : b;", "total |= a & b;", "switch( a ) { case 1: total = 2; break; default: break; }", "total = h( a, b, total );",
+     "do { total--; } while( total > b );", "total = ( total >> 2 ) + ( a << 3 );", "if( !a ) { total = 0; } else { total = 1; }"]
+body = "".join("    " + r.choice(T) + "\n" for _ in range(450))
+calc = "int bigCalc( int a, int b )\n{\n    int total = 0;\n" + body + "    return total;\n}\n"
+near = "int bigNear( int a, int b )\n{\n    int total = 0;\n    int scratch = total + a;\n" + body + "    return total;\n}\n"
+open(sys.argv[1], "w").write("int f( int, int );\nint g( int );\nint h( int, int, int );\n" + calc + near)
+PY
+qd > "$TMP/s7.xml"
+if python3 - "$TMP/s7.xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+rows = [r.attrib for r in ET.parse(sys.argv[1]).iter("r") if r.get("kind") == "duplication" and "bigCalc" in (r.get("members") or "")]
+assert rows, "no bigCalc|bigNear duplication row"
+for r in rows:
+    print(r.get("tokens"), r.get("sim"), r.get("cover"), r.get("members"), file=sys.stderr)
+    assert int(r["tokens"]) > 4096 and r.get("sim") is None and r.get("cover") is None, r
+PY
+then
+    ok "(s7) a near pair past 4096 tokens: reported ($(grep -o 'kind="duplication"[^>]*bigCalc[^>]*' "$TMP/s7.xml" | grep -o 'tokens="[0-9]*"' | head -1)), sim=/cover= absent (unmeasured)"
+else
+    no "(s7) a near pair past 4096 tokens: expected its duplication row with no sim=/cover=: $(grep -o '<r kind="duplication"[^>]*bigCalc[^>]*>' "$TMP/s7.xml" | head -c 400)"
+fi
+rm "$REPO/src/big.cpp"
 
 # ── (s0) premise: every state above read clone rows (the checker exits 3 on none) ──
 seen=$(cat "$TMP/s1.rows" "$TMP/s2.rows" "$TMP/s3.rows" "$TMP/s4.rows" | grep -Ec '^(duplication|new-clone-of-reused-helper)'"$(printf '\t')")
