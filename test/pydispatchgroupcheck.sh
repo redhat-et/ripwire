@@ -31,7 +31,7 @@
 #   (B) SCALING — the fixture at four sizes, each 2x the last (S names dispatched on one base, S subclasses
 #       of that base, so the defect costs Theta( S^2 ) and the fix Theta( S )). B1 bars the 4x size step at
 #       8x time; B2 bars the 8x size step at 20x (2.5x linear). The bars are RELATIVE — each run's own
-#       smallest median is the baseline — because this is a wall-clock arm on a shared host and an absolute
+#       smallest minimum is the baseline — because this is a timing arm on a shared host and an absolute
 #       cap flakes the moment the box is loaded (test/traceasanlinearcheck.sh B3 learned the same thing on
 #       #641). Both measurement runs below are medians of 3, the SAME fixtures, one host:
 #         calibration, load avg ~20-28 on 18 cores:
@@ -76,10 +76,31 @@ capRun(){ python3 "$CAPRUN" "$@" 2>&1 | tail -1; }   # capRun SECONDS [opts] -- 
 if [ ! -f "$CAPRUN" ]; then
     no "P0: the runner test/lib/caprun.py is missing — arm B cannot time anything"
 else
-    P1="$( capRun 5 -- sh -c 'exit 3' )"; P2="$( capRun 1 -- sleep 5 )"; P3="$( capRun 5 -- "$TMP/no-such-binary" )"
+    # P1/P3/P4/P5 caps are 30-60 s, not 5: they only stop a hang, and under 8 background copies on an M2 starting even
+    # `sh -c 'exit 3'` took over 5 s (TIMING-ARMS-CPU 12-01) -- a cap that tight is itself a wall-clock arm.
+    P1="$( capRun 30 -- sh -c 'exit 3' )"; P2="$( capRun 1 -- sleep 5 )"; P3="$( capRun 30 -- "$TMP/no-such-binary" )"
     case "$P1" in "rc=3 "*) ok "P1: an exit status passes through the runner ($P1)" ;; *) no "P1: the runner did not report rc=3: $P1" ;; esac
     case "$P2" in "TIMEOUT "*) ok "P2: the runner enforces its cap ($P2)" ;; *) no "P2: the runner did not time out a 5 s sleep under a 1 s cap: $P2" ;; esac
     case "$P3" in "EXECFAIL "*) ok "P3: a command that cannot start is EXECFAIL, never a timing" ;; *) no "P3: a missing command was not reported as EXECFAIL: $P3" ;; esac
+    # P4/P5: the arms below time with --clock cpu. A process that only WAITS accrues no CPU (P4: a 1 s sleep reads under
+    # 300 ms), and one that works does (P5: a 0.4 s busy loop reads at least 200 ms) -- so a samples row can be neither
+    # wall time in disguise nor a clock stuck at its 1 ms floor.
+    P4="$( capRun 30 --clock cpu -- sleep 1 )"
+    P5="$( capRun 60 --clock cpu -- python3 -c 'import time
+t = time.process_time()
+while time.process_time() - t < 0.4: pass' )"
+    p4ms=-1; case "$P4" in "rc=0 ms="*) p4ms="${P4#rc=0 ms=}" ;; esac
+    p5ms=-1; case "$P5" in "rc=0 ms="*) p5ms="${P5#rc=0 ms=}" ;; esac
+    if [ "$p4ms" -ge 0 ] && [ "$p4ms" -lt 300 ]; then
+        ok "P4: --clock cpu does not count waiting (a 1 s sleep reads $P4)"
+    else
+        no "P4: a 1 s sleep read '$P4' under --clock cpu -- the clock counts waiting, or did not time it"
+    fi
+    if [ "$p5ms" -ge 200 ]; then
+        ok "P5: --clock cpu counts work (a 0.4 s busy loop reads $P5)"
+    else
+        no "P5: a 0.4 s busy loop read '$P5' under --clock cpu -- the clock misses work, or did not time it"
+    fi
 fi
 
 # ===================================================================================================
@@ -173,12 +194,14 @@ done
 # per-run 120 s ceiling (the fixed implementation needs ~1.1 s at S=20000) turns "it never came back" into
 # an explicit, ranked-huge number instead of killing the harness out from under this gate.
 TIMED_OUT_MS=99999999
-timedSnap(){ capRun 120 --cwd "$TMP/s$1" -- "$BIN" . --no-cache --quality-baseline; }
+# --clock cpu: ms= is the child's user+sys CPU time, not wall; the 120 s cap stays wall (a hang may burn no CPU).
+timedSnap(){ capRun 120 --cwd "$TMP/s$1" --clock cpu -- "$BIN" . --no-cache --quality-baseline; }
 msOf(){ case "$1" in "rc=0 ms="*) printf '%s' "${1#rc=0 ms=}" ;; *) printf '%s' "$TIMED_OUT_MS" ;; esac; }
 
 # REPS round-robin across the sizes, so a burst of host load lands on one rep of every size rather than on
-# every rep of one size, and the bars compare MEDIANS (test/traceasanlinearcheck.sh #352: one stalled
-# sample failed a single-sample arm). A real quadratic is slow on every rep, so a median keeps it.
+# every rep of one size. Each sample is CPU time, not wall (TIMING-ARMS-CPU 12-01: wall ratio arms flipped on
+# overloaded macOS runners, where every rep waits for a core), and since CPU noise can only ADD cost the bars
+# compare each size's MINIMUM. A real quadratic is slow on every rep, so the minimum keeps it.
 REPS=3
 R2500=(); R5000=(); R10000=(); R20000=()
 for (( rep = 0; rep < REPS; ++rep )); do
@@ -196,12 +219,12 @@ checkSamples(){ # $1 = label, $2.. = runner lines. A failed or unstarted run mus
     done
 }
 checkSamples 2500 "${R2500[@]}"; checkSamples 5000 "${R5000[@]}"; checkSamples 10000 "${R10000[@]}"; checkSamples 20000 "${R20000[@]}"
-medianMs(){ local r; for r in "$@"; do msOf "$r"; echo; done | sort -n | awk '{ v[NR] = $1 } END { print v[ int( ( NR + 1 ) / 2 ) ] }'; }
+minMs(){ local r; for r in "$@"; do msOf "$r"; echo; done | sort -n | head -1; }   # a timeout counts as TIMED_OUT_MS
 allMs(){ local r; for r in "$@"; do printf '%s ' "$( msOf "$r" )"; done; }
-ms2500=$( medianMs "${R2500[@]}" ); ms5000=$( medianMs "${R5000[@]}" )
-ms10000=$( medianMs "${R10000[@]}" ); ms20000=$( medianMs "${R20000[@]}" )
-echo "     samples (ms): 2500 [ $(allMs "${R2500[@]}")]  5000 [ $(allMs "${R5000[@]}")]  10000 [ $(allMs "${R10000[@]}")]  20000 [ $(allMs "${R20000[@]}")]"
-echo "     medians of $REPS: 2500: ${ms2500} ms   5000: ${ms5000} ms   10000: ${ms10000} ms   20000: ${ms20000} ms"
+ms2500=$( minMs "${R2500[@]}" ); ms5000=$( minMs "${R5000[@]}" )
+ms10000=$( minMs "${R10000[@]}" ); ms20000=$( minMs "${R20000[@]}" )
+echo "     samples (cpu ms): 2500 [ $(allMs "${R2500[@]}")]  5000 [ $(allMs "${R5000[@]}")]  10000 [ $(allMs "${R10000[@]}")]  20000 [ $(allMs "${R20000[@]}")]"
+echo "     min of $REPS (cpu): 2500: ${ms2500} ms   5000: ${ms5000} ms   10000: ${ms10000} ms   20000: ${ms20000} ms"
 
 # B1_CAP_PCT / B2_CAP_PCT are percentages so the whole comparison stays in shell integers. B1: a 4x size
 # step at 8x time (linear is ~4x; the pre-fix walk measured 9.17x). B2: an 8x size step at 20x time, i.e.
