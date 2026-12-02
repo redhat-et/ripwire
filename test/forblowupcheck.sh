@@ -170,10 +170,16 @@ fi
 #   2. A same-minute yardstick, not a fixed number of seconds. CPU time still moves with the core the run lands
 #      on: a background (E-core) run costs ~1.8x a P-core one on an M2, and an ASan binary several times more.
 #      So E0 times an ORDINARY --for (an 8-word task) on a ~770 KB generated corpus — work that never touches the
-#      paste path — and E1 bars the 20000-term task at E_CAP_X times that. Measured on an M2 (main 158aaa959):
-#      P-core 3.71 s vs 0.255 s (14.5x), E-core (taskpolicy -b) 7.1 s vs 0.65 s (10.9x) -- the ratio itself moves
+#      paste path — and E1 bars the 20000-term task at E_CAP_X times that. Measured on an M2 (main 22574c41d):
+#      P-core 2.20 s vs 0.253 s (8.7x), E-core (taskpolicy -b) 3.65 s vs 0.63 s (5.8x) -- the ratio itself moves
 #      with the core type, so the cap keeps the old deadline's headroom (10 s over ~4.5 s, ~2.2x) over the WORST
-#      ratio seen: E_CAP_X = 32. The paste path must cost ~2.2x what it costs today before E1 goes red, under any load.
+#      ratio seen: E_CAP_X = 19. The paste path must cost ~2.2x what it costs today before E1 goes red, under any load.
+#   3. The 20000-term task goes in on STDIN, as an MCP `for` call (the same front door arm D uses), never on argv.
+#      It is ~240 KB, and Linux caps ONE argv string at MAX_ARG_STRLEN = 128 KB (macOS caps only the total): the
+#      first CPU version put it on python3's argv and every Linux leg failed E0 with "Argument list too long"
+#      (#959). The old wall arm put it on ripwire's argv and timed the failed exec, so on Linux it never measured
+#      anything. An agent pasting that much text reaches ripwire through MCP anyway. E0 also requires the answer
+#      to carry terms_capped="1": a run that never reached the paste path must not read as cheap.
 # WHY A YARDSTICK AND NOT A RATIO OF TWO PASTE SIZES: the paste path is itself ~quadratic in the task's word
 # count today (5000 -> 10000 -> 20000 terms cost 4.6 / 16.1 / 60.9 e9 instructions; the time is in
 # rw::qsites rawTokens/candidates and GrepScanBatch::expectKeys, outside the 1024-term cap — card
@@ -183,9 +189,11 @@ fi
 echo "-- (E) the pathological task's CPU cost is bounded relative to an ordinary --for (same minute, same host)"
 CAPRUN="$ROOT/test/lib/caprun.py"
 TIMED_OUT_MS=99999999
-E_CAP_X=32; E_REPS=3
+E_CAP_X=19; E_REPS=3
 # The yardstick corpus lives OUTSIDE $TMP: E1 indexes $TMP itself, and a second corpus there would change E1's own work.
-YARD="$( mktemp -d )"; trap 'rm -rf "$TMP" "$YARD"' EXIT
+# The MCP request and answers (EIO) stay outside $TMP for the same reason: ~240 KB of qterm text in the indexed
+# corpus made each rep's paste path costlier than the last (3.2 -> 5.6 -> 8.4 s).
+YARD="$( mktemp -d )"; EIO="$( mktemp -d )"; trap 'rm -rf "$TMP" "$YARD" "$EIO"' EXIT
 python3 - "$YARD" <<'PYEOF'
 import os, sys
 d = sys.argv[1]
@@ -200,15 +208,26 @@ for f in range(65):
     w.append("}\n")
 open(os.path.join(d, "yard.c"), "w").write("".join(w))
 PYEOF
-TASK_E="$( terms 20000 )"
+python3 - "$EIO/e_req.json" <<'PYEOF'
+import json, sys
+task = " ".join("qterm%06d" % i for i in range(20000))
+open(sys.argv[1], "w").write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                         "params": {"name": "for", "arguments": {"task": task}}}) + "\n")
+PYEOF
 cpuRun(){ python3 "$CAPRUN" 120 --stdout /dev/null --stderr /dev/null --clock cpu -- "$@" 2>&1 | tail -1; }
+cpuRunMcp(){ python3 "$CAPRUN" 120 --stdin "$EIO/e_req.json" --stdout "$EIO/e_out.$1" --stderr /dev/null --clock cpu -- "$BIN" "$TMP" --mcp --no-cache 2>&1 | tail -1; }
 cpuMs(){ case "$1" in "rc=0 ms="*) printf '%s' "${1#rc=0 ms=}" ;; *) printf '%s' "$TIMED_OUT_MS" ;; esac; }
 ES=(); EP=()
 for (( rep = 0; rep < E_REPS; ++rep )); do
     ES+=( "$( cpuRun "$BIN" "$YARD" --for="drop the cached entry for a file path" --no-cache )" )
-    EP+=( "$( cpuRun "$BIN" "$TMP" --for="$TASK_E" --no-cache )" )
+    EP+=( "$( cpuRunMcp "$rep" )" )
 done
 eSamplesOk=1
+for (( rep = 0; rep < E_REPS; ++rep )); do
+    if ! grep -q 'terms_capped=\\"1\\"' "$EIO/e_out.$rep" 2>/dev/null; then
+        eSamplesOk=0; no "E0: 20000-term MCP run $rep did not answer with terms_capped=\"1\" — it never reached the paste path ($( head -c 160 "$EIO/e_out.$rep" 2>/dev/null ))"
+    fi
+done
 for r in "${ES[@]}" "${EP[@]}"; do
     case "$r" in "rc=0 ms="*|"TIMEOUT "*) ;; *) eSamplesOk=0; no "E0: a run is not a timing sample — $r (a failed or unstarted run must never read as cheap)" ;; esac
 done
@@ -233,9 +252,9 @@ fi
 en=0
 eRule(){ en=$(( en + 1 )); local got=fail; eWithin "$2" "$3" && got=pass
          if [ "$got" = "$4" ]; then ok "E2.$en: E1 rule, $1 -> $got"; else no "E2.$en: E1 rule, $1 -> said $got, wanted $4"; fi; }
-eRule "M2 P-core today (yardstick 255, 20000 terms 3705 ms, 14.5x)" 255 3705 pass
-eRule "M2 E-core today (yardstick 650, 20000 terms 7100 ms, 10.9x)" 650 7100 pass
-eRule "the paste path 2.5x costlier (255 -> 9263 ms, 36x)" 255 9263 fail
+eRule "M2 P-core today (yardstick 253, 20000 terms 2202 ms, 8.7x)" 253 2202 pass
+eRule "M2 E-core today (yardstick 628, 20000 terms 3645 ms, 5.8x)" 628 3645 pass
+eRule "the paste path 2.5x costlier (253 -> 5505 ms, 21.8x)" 253 5505 fail
 eRule "a pathological run that hit the 120 s cap" 255 "$TIMED_OUT_MS" fail
 eRule "a yardstick that hit the cap (a sentinel is not a baseline)" "$TIMED_OUT_MS" "$TIMED_OUT_MS" fail
 [ "$en" = 5 ] || no "E2: expected 5 rule self-tests, ran $en"
