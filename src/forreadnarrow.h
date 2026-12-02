@@ -206,7 +206,9 @@ struct Fit
 // (estchargecheck #11 A9/A10, actlinecheck (G): every root-path residue). The caller's ledger is tried first: the render's (CLI, every
 // unpaged path and both orders, so --legend=first stays a byte permutation of the answer-first answer), MCP `for`'s answerPrice (a
 // <syms> block rides unpriced there, so the page alone cannot say what was priced). Then the page's own as-delivered split: a page
-// re-priced afresh by pricePage reproduces it.
+// re-priced afresh by pricePage reproduces it. `elementGap`: the bytes the page's element form holds over it (a page served in lines,
+// rowlines::encodeRows' saving; 0 for the element form itself): the split is then the element form's, the one its RIPWIRE_NO_ROWLINES=1
+// twin reproduces, so both forms state one est_tokens= (rowlinescheck L8) on every byte residue.
 struct StatedPrice
 {
     RootNumber                      est;
@@ -220,7 +222,7 @@ struct StatedPrice
     return PricedRootInputs{ .markupBytes = doc.size() - span->attrLen - span->bodyBytes,
                              .bodyTokens  = span->bodyBytes > 0 ? tokensForEmittedBytes( span->bodyBytes, kBytesPerTokenBody ) : 0 };
 }
-[[nodiscard]] inline StatedPrice statedPrice( std::string_view doc, const PricedRootInputs* from )
+[[nodiscard]] inline StatedPrice statedPrice( std::string_view doc, const PricedRootInputs* from, std::ptrdiff_t elementGap = 0 )
 {
     StatedPrice p{ .est = rootNumber( doc, "est_tokens" ), .from = std::nullopt };
     const auto  reproduces = [ & ]( const PricedRootInputs& in )
@@ -231,7 +233,12 @@ struct StatedPrice
     };
     if( p.est.value == std::string_view::npos ) { return p; }
     if( from != nullptr && reproduces( *from ) ) { p.from = *from; return p; }
-    if( const std::optional<PricedRootInputs> page = asDeliveredInputs( doc ); page && reproduces( *page ) ) { p.from = page; }
+    std::optional<PricedRootInputs> page = asDeliveredInputs( doc );
+    if( page && elementGap != 0 )   // the encode moved only <sigs>/<tail> rows and the clauses: markup bytes, not body bytes
+    {
+        page->markupBytes = static_cast<std::size_t>( static_cast<std::ptrdiff_t>( page->markupBytes ) + elementGap );
+    }
+    if( page && reproduces( *page ) ) { p.from = page; }
     return p;
 }
 [[nodiscard]] inline std::size_t pricedEst( const StatedPrice& price, std::size_t elementBytes )
@@ -249,6 +256,7 @@ struct Ask
     PageCeiling             ceiling;
     std::size_t             most = std::string_view::npos;
     const PricedRootInputs* from = nullptr;
+    std::ptrdiff_t          elementGap = 0;   // statedPrice: the page's element form over its served bytes
 };
 [[nodiscard]] inline Fit fitSites( std::size_t docBytes, const std::vector<Site>& sites, const StatedPrice& stated, bool clause, const Ask& ask )
 {
@@ -295,7 +303,7 @@ struct Plan
 {
     Plan plan;
     pointerSites( doc, ranges, plan.sites );   // in page order
-    plan.price  = statedPrice( doc, ask.from );
+    plan.price  = statedPrice( doc, ask.from, ask.elementGap );
     plan.clause = markupCommentAt( doc, kRangedPointerClause ) == std::string_view::npos;
     plan.fit    = fitSites( doc.size(), plan.sites, plan.price, plan.clause, ask );
     return plan;
@@ -307,18 +315,21 @@ struct Plan
 {
     std::string lines( doc );
     (void)rowlines::encodeRows( lines, rowlines::kRowsLines );
-    return planSites( lines, ranges, ask ).fit.taken;
+    Ask asLines = ask;
+    asLines.elementGap = static_cast<std::ptrdiff_t>( doc.size() ) - static_cast<std::ptrdiff_t>( lines.size() );   // priced as `doc` is
+    return planSites( lines, ranges, asLines ).fit.taken;
 }
 }   // namespace detail
 
 // Write the logged ranges into the finished page `doc`, in page order, while it stays within `ceiling` (see the header). Returns how
 // many it wrote. Switched off, or with nothing logged, it writes none and leaves `doc` as it is. `priced`: what the root's est_tokens=
 // was converged from, when the caller kept it current (its ledger); the ranges are then priced by the root's own fixpoint (StatedPrice).
-inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling, const PricedRootInputs* priced = nullptr )
+// `elementGap`: for a page served in lines, the bytes its element form holds over it (StatedPrice), so it prices as its twin does.
+inline std::size_t decoratePointers( std::string& doc, PageCeiling ceiling, const PricedRootInputs* priced = nullptr, std::ptrdiff_t elementGap = 0 )
 {
     if( !readNarrowAOn() || rangeLog().empty() ) { return 0; }
     const std::vector<detail::Range> ranges = detail::loggedRanges();
-    detail::Ask                      ask{ .ceiling = ceiling, .most = std::string_view::npos, .from = priced };
+    detail::Ask                      ask{ .ceiling = ceiling, .most = std::string_view::npos, .from = priced, .elementGap = elementGap };
     if( ceiling.elementsServed && ceiling.bytes != std::string_view::npos )
     {
         ask.most          = detail::linesTaken( doc, ranges, ask );

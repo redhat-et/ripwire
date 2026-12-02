@@ -6035,10 +6035,20 @@ inline std::string forUnbudgetedCall( const rw::Config& cfg )
 // them once), its ledger and its exit code. `stdoutCaptured` false: no buffer to render into (nothing was rendered).
 // READ-NARROW-A (forreadnarrow.h): decorate a finished --for page, its ranges priced through the render's ledger when it is priced (the
 // root's own fixpoint, one rounding; statedPrice falls to the page's own split, then to the sum, when the ledger no longer reproduces it).
-inline std::size_t decorateRendered( std::string& doc, rw::readnarrow::PageCeiling ceiling, const rw::ForAnswerLedger& ledger )
+// `elementGap`: a page served in lines, the bytes its element form holds over it (encodeRowsGap), so it prices as its twin does.
+inline std::size_t decorateRendered( std::string& doc, rw::readnarrow::PageCeiling ceiling, const rw::ForAnswerLedger& ledger,
+                                     std::ptrdiff_t elementGap = 0 )
 {
     const rw::PricedRootInputs rendered{ .markupBytes = ledger.markupBytes, .bodyTokens = ledger.bodyTokens };
-    return rw::readnarrow::decoratePointers( doc, ceiling, ledger.priced ? &rendered : nullptr );
+    return rw::readnarrow::decoratePointers( doc, ceiling, ledger.priced ? &rendered : nullptr, elementGap );
+}
+// FMT2 (forrowlines.h) on a page about to be decorated: its rows encoded, returning the bytes its element form holds over the encoded
+// page (the clauses count against it), so decorateRendered prices it as its RIPWIRE_NO_ROWLINES=1 twin (rowlinescheck L8).
+inline std::ptrdiff_t encodeRowsGap( std::string& doc, std::string_view rowsSpec )
+{
+    const std::size_t elementBytes = doc.size();
+    (void)rw::rowlines::encodeRows( doc, rowsSpec );
+    return static_cast<std::ptrdiff_t>( elementBytes ) - static_cast<std::ptrdiff_t>( doc.size() );
 }
 
 struct ForPostureRender
@@ -6569,6 +6579,21 @@ inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t
     doc = std::move( served );
 }
 
+// The legend-first posture's whole answer as printed (runForLensLegendFirstAct; runForLensFullCapped within the inline cap, which is
+// that answer byte for byte): the act line, the grade, the subject, the question sites, then READ-NARROW-A's ranges.
+inline void finishLegendFirstPage( const MainDispatch& d, std::string& doc, ForPostureRender& r )
+{
+    if( rw::actline::actLineOn() )
+    {
+        (void)rw::actline::insertActLine( doc, 0, &r.ledger );
+    }
+    // ANSWER-GRADE: the same grade as the answer-first posture's, so the two stay byte permutations (foranswerfirstcheck CL4)
+    applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
+    forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
+    rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
+    (void)decorateRendered( doc, {}, r.ledger );   // READ-NARROW-A (forreadnarrow.h): last; never paged, so no ceiling
+}
+
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
@@ -6590,15 +6615,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
     std::string doc = r.out->bytes;
     if( capturedWhole( r.out ) )
     {
-        if( act )
-        {
-            (void)rw::actline::insertActLine( doc, 0, &r.ledger );
-        }
-        // ANSWER-GRADE: the same grade as the answer-first posture's, so the two stay byte permutations (foranswerfirstcheck CL4)
-        applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
-        forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
-        rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
-        (void)decorateRendered( doc, {}, r.ledger );   // READ-NARROW-A (forreadnarrow.h): last; never paged, so no ceiling
+        finishLegendFirstPage( d, doc, r );
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
     return r.rc;
@@ -6707,11 +6724,11 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
         if( std::optional<std::string> early = forEarlyStopPage( d, doc ) )   // RT2 ES: a proven leading block ends page 1
         {
             forBodyPointers( d, *early );
-            (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
+            const std::ptrdiff_t earlyGap = encodeRowsGap( *early, d.cfg.rowsSpec );
             applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
             forSubjectInto( *early, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
             rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
-            (void)decorateRendered( *early, rw::readnarrow::statedCeiling( *early, d.cfg.rowsSpec ), r.ledger );   // READ-NARROW-A: as below
+            (void)decorateRendered( *early, rw::readnarrow::statedCeiling( *early, d.cfg.rowsSpec ), r.ledger, earlyGap );   // READ-NARROW-A: as below
             std::fwrite( early->data(), 1, early->size(), stdout );
             return r.rc;
         }
@@ -6722,7 +6739,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
             return 1;
         }
         forBodyPointers( d, doc, served.pointBodies );
-        (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
+        const std::ptrdiff_t rowsGap = encodeRowsGap( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger, served.capBytes ) );   // ANSWER-GRADE: after paging, so no row moves
         forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ), served.capBytes );   // QSUBJECT (report-only): after paging, so no row moves
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
@@ -6731,7 +6748,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
         // the render's ledger (both orders the same number; a page pricePage re-priced falls to its own as-delivered split: statedPrice)
         rw::readnarrow::PageCeiling narrowCeiling = rw::readnarrow::statedCeiling( doc, d.cfg.rowsSpec );
         narrowCeiling.bytes = served.capBytes > 0 ? std::min( narrowCeiling.bytes, served.capBytes ) : narrowCeiling.bytes;
-        (void)decorateRendered( doc, narrowCeiling, r.ledger );
+        (void)decorateRendered( doc, narrowCeiling, r.ledger, rowsGap );
         noteWholeAnswerOverCeiling( d.cfg, doc.size() );
         std::fwrite( doc.data(), 1, doc.size(), stdout );
         return r.rc;
@@ -6778,11 +6795,7 @@ inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
         return std::nullopt;
     }
     std::string doc = r.out->bytes;
-    if( rw::actline::actLineOn() )
-    {
-        (void)rw::actline::insertActLine( doc, 0, &r.ledger );
-    }
-    rw::qsites::appendQuestionSites( doc, r.ledger, cfg.forPage );
+    finishLegendFirstPage( d, doc, r );   // the legend-first answer as runForLensLegendFirstAct prints it, measured against the cap
     if( doc.size() <= forInlineCapBytes( paged ) )
     {
         replayForPostureNotices( r );
