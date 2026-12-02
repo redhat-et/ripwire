@@ -24,6 +24,9 @@
 #       PREMISE: the arms count the registrations they inspected and FAIL on zero (#607)
 #   (E) every `ripwire .` command the text names is a verb this gate runs on a fixture repo with the real binary (a new verb in
 #       the text without an arm here fails), and each one runs
+#   (V) VERBATIM-Q (2026-12-02): the how/where line asks for the user's question word for word (V1); no shipped text under
+#       hooks/, skills/, docs/ or README.md asks for it "in your (own) words" (V2, counting the files it scanned); the text
+#       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
@@ -390,6 +393,43 @@ while IFS= read -r v; do
         *) no "\`ripwire . $vn\` rc $r: $eh" ;;
     esac
 done <"$TMP/verbs"
+
+echo "(V) the --for line asks for the user's question as asked (lane VERBATIM-Q, X4 lever 1, 2026-12-02)"
+# (V1) the how/where line of the text asks for the question word for word, not a paraphrase
+nhow="$( grep -c 'how does X work' "$TEXT" )"
+if [ "$nhow" = 1 ] && grep 'how does X work' "$TEXT" | grep -q 'word for word'; then
+    ok "(V1) the text's one how-does-X-work line asks for the user's question word for word"
+else
+    no "(V1) $nhow how-does-X-work line(s) in the text; the line: $( grep 'how does X work' "$TEXT" | head -1 )"
+fi
+# (V2) no shipped text asks for a paraphrase: hooks/, skills/, docs/ and README.md. PREMISE: the files scanned are counted.
+nscan=0; para=""
+while IFS= read -r f; do
+    nscan=$(( nscan + 1 ))
+    if grep -q -E 'in your (own )?words' "$f"; then para="$para ${f#"$ROOT"/}"; fi
+done < <( find "$ROOT/hooks" "$ROOT/skills" "$ROOT/docs" -type f \( -name '*.md' -o -name '*.sh' -o -name '*.txt' \) 2>/dev/null; echo "$ROOT/README.md" )
+if [ "$nscan" -gt 0 ] && [ -z "$para" ]; then
+    ok "(V2) $nscan shipped text files scanned, none asks for the question \"in your (own) words\""
+else
+    no "(V2) $nscan files scanned; still asking for a paraphrase:${para:- (none, but nothing was scanned)}"
+fi
+# (V3) size pin: the text grows by at most 16 B over the 1,455 B it held before VERBATIM-Q (main d46e04e80)
+tb="$( wc -c <"$TEXT" | tr -d ' ' )"
+[ "$tb" -le $(( 1455 + 16 )) ] \
+    && ok "(V3) the text is $tb B, at most 16 B over the 1,455 B before VERBATIM-Q" \
+    || no "(V3) the text is $tb B, more than 16 B over the 1,455 B before VERBATIM-Q"
+# (V4) route pin on the fixture repo with the binary under test: a verbatim how question naming two symbols in backticks
+#      gets the --for page (not a verb route); a verbatim where-defined question naming one still ranks that definition first.
+#      (BUILD asked for the second to route to --defs: no --for route to --defs exists on main d46e04e80; recorded in the PR.)
+VQ="$( cd "$REPO" && "$BIN" . --for='how does `caller_one` use `helper`?' 2>/dev/null )"
+case "$VQ" in
+    *'<ctx '*'schema="ripwire.for/v1"'*) ok "(V4) a verbatim how question with two backticked symbols gets the --for page" ;;
+    *) no "(V4) the verbatim how question was not answered by the --for page: $( printf '%s' "$VQ" | grep -v '^<!--' | head -c 160 )" ;;
+esac
+VW="$( cd "$REPO" && "$BIN" . --for='where is `helper` defined?' 2>/dev/null | grep -v '^<!--' | grep -o 'app\.py:[0-9-]* [A-Za-z_]*' | head -1 )"
+[ "$VW" = "app.py:1-2 helper" ] \
+    && ok "(V4) a verbatim where-defined question ranks the named definition first ($VW)" \
+    || no "(V4) the verbatim where-defined question's first row is [$VW], not helper's definition app.py:1-2"
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"
