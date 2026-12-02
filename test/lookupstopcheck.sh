@@ -224,9 +224,10 @@ ro = root_open(on); st = attr(ro, "stop")
 print("  (L4) --grep literal OFF set=%s complete=%s ON stop=%r next=%r" % (attr(root_open(off), "set"), attr(root_open(off), "complete"), st, attr(ro, "next")))
 if attr(root_open(off), "set") != "exact": no("(L4) premise: the literal scan is not set=exact")
 else:
-    # orch 12-01: the grep stop page drops only a next= that continues the scan; one naming another verb (--uses=, --at=) stays
+    # orch 12-01: the grep stop page drops only a next= that continues the scan; one naming another verb (--uses=, --at=, the
+    # honest-lex --regex= reading of a regex-shaped literal) stays
     onx, offx = attr(ro, "next"), attr(root_open(off), "next")
-    keep = offx is not None and not offx.startswith(("--grep=", "--regex="))
+    keep = offx is not None and not offx.startswith("--grep=")
     print("  (L4) OFF next=%r -> ON next=%r (cross-verb, kept: %s)" % (offx, onx, keep))
     if offx is None: no("(L4) premise: the OFF literal answer prints no next= (the keep rule is untested)")
     (ok if st == "complete: every occurrence in the indexed tree." and onx == (offx if keep else None) and rows(on, "hit") == rows(off, "hit") else no)("(L4) an exact grep answer is a stop page, a cross-verb next= kept, hits unchanged")

@@ -88,7 +88,9 @@ inline constexpr std::string_view kCallersDropped[] = {
 inline constexpr std::string_view kNextDropped[] = { "next" };
 // The follow-ups that continue a grep's own scan (another page of the same search). A grep stop page drops only these: a next= naming
 // another verb (--uses= of the carrier, --at= of the top hit) is a different question, not a further search, and stays (orch 12-01).
-inline constexpr std::string_view kGrepOwnNext[] = { "--grep=", "--regex=" };
+// --regex= is not one here: only a literal scan is ever exact, and its --regex= next= is the honest-lex hint (a regex-shaped
+// literal's regex reading, verbs_grep.h grepRootNext; honestlexcheck B2b/B11), a regex scan's continuation never reaching here.
+inline constexpr std::string_view kGrepOwnNext[] = { "--grep=" };
 
 // EXPLORATORY-STOP: root attributes that say a caller may be MISSING from an impact answer's reach (a window cut is not one: the
 // band is what survives a cut). declined_calls= (sites left unbound), value_refs= (the function used as a value), impls= /
