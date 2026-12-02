@@ -163,7 +163,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE= -DRIPWIRE_TESTS=ON
 cmake --build build -j
 ```
 
-Add `-DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_C_COMPILER=clang-cl` for the Clang front end. CI builds both
+Add `-DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_C_COMPILER=clang-cl` for the Clang front end. `clang-cl` is an
+optional component of that workload: tick **C++ Clang tools for Windows** in the installer, or the Clang
+configure fails. CI builds both
 front ends on every full run; the `windows` job in `.github/workflows/ci.yml` shows the exact commands.
 
 The gates are `bash` scripts: run them from **Git Bash** (it ships with Git for Windows), passing the
@@ -178,7 +180,7 @@ ones, so use it for a gate that won't run natively, not as your everyday build.
 
 **MinGW-w64 GCC is not supported yet.** The tree does not build with it (MSYS2, WinLibs and the GCC
 bundled with Code::Blocks or Dev-C++ all hit the same errors), and no CI leg covers it. Adding that
-support is open as a help-wanted issue: #970.
+support is open as a help-wanted issue: [#970](https://github.com/redhat-et/ripwire/issues/970).
 
 The maintainers don't develop on Windows, so CI is what checks these steps. If one of them is wrong on
 your machine, please open an issue with your toolchain and the exact error; a Windows user's report is
