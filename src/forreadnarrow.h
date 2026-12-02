@@ -96,16 +96,6 @@ inline void elementSite( std::string_view doc, std::size_t at, const std::vector
     const Range* r = rangeOf( ranges, doc.substr( at + open.size(), pEnd - at - open.size() ), doc.substr( pEnd + symAttr.size(), symEnd - pEnd - symAttr.size() ), false );
     if( r != nullptr ) { sites.push_back( { symEnd + 1, elementRange( *r ), elementRange( *r ).size(), false } ); }
 }
-// Element-form pointers: every `<t p="` outside CDATA and comments (a served body may spell a pointer row; it stays as on disk).
-inline void elementSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
-{
-    for( std::size_t at = doc.find( '<' ); at != std::string_view::npos; at = doc.find( '<', at + 1 ) )
-    {
-        if( const std::size_t past = rowlines::inertEnd( doc, at, doc.size() ); past != 0 ) { at = past - 1; }   // past > at: search on from its end
-        else if( doc.substr( at ).starts_with( "<t p=\"" ) ) { elementSite( doc, at, ranges, sites ); }
-    }
-}
-
 // A CDATA that starts at `c` is a <sigs> or <tail> section's rows (the line form puts its CDATA right after the section's open tag).
 [[nodiscard]] inline bool rowSectionCdata( std::string_view doc, std::size_t c ) noexcept
 {
@@ -123,20 +113,45 @@ inline void lineSite( std::string_view doc, std::size_t ls, std::size_t le, cons
     const Range* r = rangeOf( ranges, head.substr( 0, space ), head.substr( space + 1 ), true );
     if( r != nullptr ) { sites.push_back( { ls + space + 1, r->line + "-" + r->endLine + " ", elementRange( *r ).size(), true } ); }
 }
-// Line-form pointers: every pointer line in the CDATA of a <sigs> or <tail> section.
-inline void lineSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
+// Line-form pointers: every pointer line in the ONE CDATA opening at `c`, a <sigs> or <tail> section's rows.
+inline void sectionLineSites( std::string_view doc, std::size_t c, const std::vector<Range>& ranges, std::vector<Site>& sites )
 {
     constexpr std::string_view cdata = "<![CDATA[", cdataEnd = "]]>";
-    for( std::size_t c = doc.find( cdata ); c != std::string_view::npos; c = doc.find( cdata, c + 1 ) )
+    const std::size_t          end   = doc.find( cdataEnd, c );
+    for( std::size_t ls = c + cdata.size(); end != std::string_view::npos && ls < end; )
     {
-        const std::size_t end = doc.find( cdataEnd, c );
-        for( std::size_t ls = c + cdata.size(); end != std::string_view::npos && rowSectionCdata( doc, c ) && ls < end; )
-        {
-            const std::size_t le = std::min( doc.find( '\n', ls ), end );
-            lineSite( doc, ls, le, ranges, sites );
-            ls = le + 1;
-        }
+        const std::size_t le = std::min( doc.find( '\n', ls ), end );
+        lineSite( doc, ls, le, ranges, sites );
+        ls = le + 1;
     }
+}
+// Every pointer on the page, in both forms: one walk over its markup that steps over each CDATA and comment whole, so a served body
+// or signature that spells a pointer row, a <sigs> CDATA or a clause stays as on disk. Of the CDATA, only a <sigs> or <tail>
+// section's own is read, as its rows (line form); an element `<t p="` is read only as markup (element form).
+inline void pointerSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
+{
+    for( std::size_t at = doc.find( '<' ); at != std::string_view::npos; at = doc.find( '<', at + 1 ) )
+    {
+        const std::size_t past = rowlines::inertEnd( doc, at, doc.size() );
+        if( past == 0 )
+        {
+            if( doc.substr( at ).starts_with( "<t p=\"" ) ) { elementSite( doc, at, ranges, sites ); }
+            continue;
+        }
+        if( doc.substr( at ).starts_with( "<![CDATA[" ) && rowSectionCdata( doc, at ) ) { sectionLineSites( doc, at, ranges, sites ); }
+        at = past - 1;   // past > at: search on from its end
+    }
+}
+// Where the comment `comment` opens as markup on the page, not as text inside a CDATA or another comment (a served body may spell
+// a clause: forreadnarrow.h's own kRangedPointerClause does); npos when the page has none.
+[[nodiscard]] inline std::size_t markupCommentAt( std::string_view doc, std::string_view comment ) noexcept
+{
+    for( std::size_t at = doc.find( '<' ); at != std::string_view::npos; at = doc.find( '<', at + 1 ) )
+    {
+        if( doc.substr( at ).starts_with( comment ) ) { return at; }
+        if( const std::size_t past = rowlines::inertEnd( doc, at, doc.size() ); past != 0 ) { at = past - 1; }
+    }
+    return std::string_view::npos;
 }
 
 // The root open tag's attribute `name` as a number, and where its digits are; npos when the root has none.
@@ -170,6 +185,11 @@ struct RootNumber
 [[nodiscard]] inline PageCeiling tokenCeiling( std::size_t budgetTokens, std::size_t heldTokens ) noexcept
 {
     return { .tokens = budgetTokens > heldTokens ? budgetTokens - heldTokens : 0 };
+}
+// A whole answer's ceiling: tokenCeiling under a token budget, none without one (budgetTokens 0).
+[[nodiscard]] inline PageCeiling budgetCeiling( std::size_t budgetTokens, std::size_t heldTokens ) noexcept
+{
+    return budgetTokens > 0 ? tokenCeiling( budgetTokens, heldTokens ) : PageCeiling{};
 }
 
 namespace detail
@@ -258,7 +278,7 @@ inline void writeSites( std::string& doc, const std::vector<Site>& sites, const 
     for( std::size_t i = fit.taken; i > 0; --i ) { doc.insert( sites[ i - 1 ].at, sites[ i - 1 ].text ); }   // back to front, no wrap
     if( fit.taken > 0 && est.value != std::string_view::npos ) { doc.replace( est.at, est.len, std::to_string( fit.est ) ); }
     if( !fit.anyLine || !clause ) { return; }
-    const std::size_t rows = doc.rfind( rowlines::kRowLinesClause );
+    const std::size_t rows = markupCommentAt( doc, rowlines::kRowLinesClause );
     const std::size_t at   = rows != std::string::npos ? rows + rowlines::kRowLinesClause.size() : doc.rfind( "</ctx>" );
     if( at != std::string::npos ) { doc.insert( at, kRangedPointerClause ); }
 }
@@ -274,11 +294,9 @@ struct Plan
 [[nodiscard]] inline Plan planSites( std::string_view doc, const std::vector<Range>& ranges, const Ask& ask )
 {
     Plan plan;
-    elementSites( doc, ranges, plan.sites );
-    lineSites( doc, ranges, plan.sites );
-    std::ranges::sort( plan.sites, {}, &Site::at );
+    pointerSites( doc, ranges, plan.sites );   // in page order
     plan.price  = statedPrice( doc, ask.from );
-    plan.clause = doc.find( kRangedPointerClause ) == std::string_view::npos;
+    plan.clause = markupCommentAt( doc, kRangedPointerClause ) == std::string_view::npos;
     plan.fit    = fitSites( doc.size(), plan.sites, plan.price, plan.clause, ask );
     return plan;
 }

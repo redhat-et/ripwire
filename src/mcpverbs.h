@@ -3317,9 +3317,10 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // this bundle is the whole answer (the file and candidate pages returned above), and the index it reads is the one loaded above
     (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );
     // READ-NARROW-A (forreadnarrow.h): LAST, on the finished bundle, so every stage above planned it as the switched-off one; the
-    // logged pointer ranges go into its pointer rows (this bundle is whole: no ceiling), priced through the root's own inputs (answerPrice,
-    // current after insertFileSyms and the act line): the <syms> block rides unpriced, so the page alone cannot say what was priced
-    (void)rw::readnarrow::decoratePointers( out, {}, &answerPrice );
+    // logged pointer ranges go into its pointer rows (this bundle is whole: no byte ceiling; under budget_tokens, the held branch's
+    // token ceiling above), priced through the root's own inputs (answerPrice, current after insertFileSyms and the act line): the
+    // <syms> block rides unpriced, so the page alone cannot say what was priced. Gate: test/readnarrowacheck.sh (M).
+    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::budgetCeiling( std::size_t( budgetTokens ), forHeldBlocksPrice( out ) ), &answerPrice );
     return out;
 }
 
