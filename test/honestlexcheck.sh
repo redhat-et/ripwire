@@ -170,7 +170,12 @@ root() { grep -o '<grep [^>]*>' | head -1; }
 # never complete=); the literal-hint path (pattern_meta=, next= the regex verb) is pinned on hlxp|hlxr, which p.c holds literally.
 printf 'int hlxpr = hlxp|hlxr;\n' > "$R/p.c"
 o="$( g --grep='hlxa|hlxb' | root )"
-if printf '%s' "$o" | grep -q 'literal_hits="0"' && printf '%s' "$o" | grep -q 'hits="2"'; then ok "B1 a|b with no literal hit → its regex reading (literal_hits=0, both words hit)"; else no "B1 $o"; fi
+# B1 reads the in-index count by its own name, ' hits=' — a bare 'hits="2"' also matches unindexed_hits="2" (CodeRabbit #973)
+b1_regex_reading(){ printf '%s' "$1" | grep -qF ' literal_hits="0"' && printf '%s' "$1" | grep -qF ' hits="2"'; }
+if b1_regex_reading "$o"; then ok "B1 a|b with no literal hit → its regex reading (literal_hits=0, both words hit)"; else no "B1 $o"; fi
+b1_near='<grep pattern="hlxa|hlxb" literal_hits="0" hits="0" unindexed_hits="2"'
+if b1_regex_reading "$b1_near"; then no "B1 premise: the predicate reads unindexed_hits=\"2\" as the in-index count: $b1_near"
+else ok "B1 premise: the predicate refuses a near-miss root whose 2 is unindexed_hits= (hits=\"0\")"; fi
 if printf '%s' "$o" | grep -q 'complete='; then no "B2 the regex reading claims complete=: $o"; else ok "B2 the regex reading never claims complete="; fi
 o="$( g --grep='hlxp|hlxr' | root )"   # status: the answer root/legend text is the verdict; a refusal prints none and the arm FAILs
 if printf '%s' "$o" | grep -q 'pattern_meta="|"' && ! printf '%s' "$o" | grep -q 'literal_hits='; then ok "B1b a|b with a literal hit stays literal → pattern_meta=|"; else no "B1b $o"; fi

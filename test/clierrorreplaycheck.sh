@@ -20,7 +20,8 @@
 #   (E) a query with no repair (an unknown operator) keeps the parser's own three-line message
 #   (F) the cases the implicit root must NOT take, as replayed here: --listen, a $HOME cwd, an empty positional, a run
 #       validateConfig refuses
-#   (G) no suggestion that would itself be refused or mean something else: an unresolved name, a `::` name, prose, all(x); a
+#   (G) no suggestion that would itself be refused or mean something else: an unresolved name, a `::` name, prose, all(x), a
+#       quoted "all" (a name, never the whole set); a
 #       threshold keeps its comparator (=N is exactly N, an explicit >=0 is every symbol); a 10 000-deep expression is refused by
 #       name, no crash
 #   (H) each literal --grep alternation: the answer is its regex reading (hits > 0, literal_hits="0", no complete=, the
@@ -231,8 +232,13 @@ for e in 'callers(nosuchthing)' 'callers(path::join)' 'functions with no callers
 done
 # (G) a threshold keeps its comparator: =N / ==N is exactly N (at least N less at least N+1; the strict filters keep >= N), an
 #     explicit >=0 keeps every symbol (only a bare or equal 0 reads as "no callers"), and all(x) has no strict form
-gt_expr=( 'cx:==2'                    'cx:=2'                    'fanin:==3'                       'fanin:>=0'      'fanin:==0'             'cx:>2'      'all(name("nosuchthing"))' 'and(fanin(all(name("nosuchthing")),0),kind(all,fn))' )
-gt_want=( 'not(cx(all,2),cx(all,3))' 'not(cx(all,2),cx(all,3))' 'not(fanin(all,3),fanin(all,4))' 'fanin(all,0)'   'not(all,fanin(all,1))' 'cx(all,3)'  ''                         '' )
+#     A QUOTED "all" is a name, never the whole set (CodeRabbit #973): no symbol here is named all, so callers("all") and
+#     callers('all') get no suggestion (name("all") does not resolve) where the quotes used to fall away into callers(all);
+#     a bare top-level all still reads as the whole set.
+gt_expr=( 'cx:==2'                    'cx:=2'                    'fanin:==3'                       'fanin:>=0'      'fanin:==0'             'cx:>2'      'all(name("nosuchthing"))' 'and(fanin(all(name("nosuchthing")),0),kind(all,fn))'
+          'callers("all")' "callers('all')" 'all kind:fn' )
+gt_want=( 'not(cx(all,2),cx(all,3))' 'not(cx(all,2),cx(all,3))' 'not(fanin(all,3),fanin(all,4))' 'fanin(all,0)'   'not(all,fanin(all,1))' 'cx(all,3)'  ''                         ''
+          ''               ''               'and(all,kind(all,fn))' )
 gt_n=0
 for i in "${!gt_expr[@]}"; do
     e="${gt_expr[$i]}"; want="${gt_want[$i]}"
@@ -313,6 +319,21 @@ if grep -o '<grep [^>]*' "$UH/warm.out" | grep -qF ' literal_hits="0"'; then
     chmod 644 "$UH/tree/b.ts" 2>/dev/null
 else
     no "(H) unreadable premise: with every file readable the alternation does not take its regex reading: $( grep -o '<grep [^>]*' "$UH/warm.out" | head -c 300 )"
+fi
+
+# (H) the regex reading is a regex answer in full: an engine that gives up on a file REFUSES it, as every --regex does — exit 1,
+#     the file named on stderr, no answer on stdout (no literal_hits="0" root). Reachable only through the fault switch, which
+#     NDEBUG compiles out (the probe below is regexguardcheck's).
+RIPWIRE_FAULT_CHARGE_BUFFER=1 "$BIN" "$REPO" --top-k=5 --pack-signatures --no-cache >/dev/null 2>"$TMP/hx_probe.err"
+if grep -aq 'open_memstream failed' "$TMP/hx_probe.err"; then
+    ( cd "$REPO" && RIPWIRE_FAULT_REGEX_MATCH=1 "$BIN" . --grep='class HTTPException|HTTPException =|function HTTPException' --no-cache >"$TMP/hx.out" 2>"$TMP/hx.err" ); hxrc=$?
+    if [ "$hxrc" = 1 ] && [ ! -s "$TMP/hx.out" ] && grep -aqE 'refused, no hit is reported: .* first src/' "$TMP/hx.err"; then
+        ok "(H) an abandoned regex reading refuses (exit 1, the file named on stderr, no answer)"
+    else
+        no "(H) abandoned regex reading: exit $hxrc, stdout $( wc -c <"$TMP/hx.out" | tr -d ' ' ) B, stderr: $( grep -av '^\[' "$TMP/hx.err" | head -c 300 )"
+    fi
+else
+    printf '  INFO  (H) abandoned regex reading: fault switches are compiled out (NDEBUG); the refusal is regexguardcheck'"'"'s contract\n'
 fi
 
 echo "replayed=$replayed (want 11: 3 missing <dir> + 6 --graph-query + 2 --grep alternations)"

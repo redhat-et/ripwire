@@ -19,6 +19,7 @@
 //   a filter without its set                           file("x") → file(all,"x");  kind(fn) → kind(all,fn)
 //   an unquoted or 'single-quoted' literal             file(all,src/utils)    → file(all,"src/utils")
 //   a bare word where a set goes                       callers(foo)           → callers(name("foo"))
+//   (a QUOTED "all" is such a name too, never the whole set: callers("all") → callers(name("all")))
 //   spelling variants                                  fan-in|fan_in → fanin, complexity → cx, function → fn, …
 //   fan-in ZERO — fanin(S,N) keeps fan-in >= N, so N=0 is the one threshold that filters nothing, and nobody writes
 //   it meaning that:                                   fanin(S,0)             → not(S,fanin(all,1))
@@ -52,6 +53,7 @@ struct RepairNode
     std::string             op;
     std::string             lit;
     std::vector<RepairNode> args;
+    bool                    isQuoted = false;   // lit was written "…" or '…': a name or a value, never the keyword `all`
 };
 
 // What a repair pass learned beside its text: whether it has a strict form at all, and whether it re-read a fan-in 0.
@@ -159,7 +161,8 @@ struct RepairParser
     {
         RepairNode n;
         skipWs();
-        n.lit = pos < src.size() && ( src[pos] == '"' || src[pos] == '\'' ) ? quotedLiteral() : bareLiteral( stopAtSpace );
+        n.isQuoted = pos < src.size() && ( src[pos] == '"' || src[pos] == '\'' );
+        n.lit      = n.isQuoted ? quotedLiteral() : bareLiteral( stopAtSpace );
         return n;
     }
 
@@ -396,11 +399,11 @@ inline std::string repairClosure( const RepairNode& n, RepairState& st )
 // Any node in a SET position, written in the strict grammar; `st.ok` latches false when it has no strict form.
 inline std::string repairSet( const RepairNode& n, RepairState& st )
 {
-    if( n.op.empty() )   // a bare word where a set goes: `all`, else the symbol of that name (an unknown `op(…)` is no name)
+    if( n.op.empty() )   // a word where a set goes: an unquoted `all`, else the symbol of that name (an unknown `op(…)` is no name)
     {
         const auto nameChar = []( char ch ) { return std::isalnum( static_cast<unsigned char>( ch ) ) || std::strchr( "_.:$", ch ) != nullptr; };
         st.ok = st.ok && std::ranges::all_of( n.lit, nameChar );
-        return n.lit == "all" ? n.lit : "name(\"" + n.lit + "\")";
+        return n.lit == "all" && !n.isQuoted ? n.lit : "name(\"" + n.lit + "\")";   // callers("all") names a symbol all
     }
     if( n.op == "all" )
     {
