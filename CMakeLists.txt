@@ -1220,6 +1220,16 @@ if(RIPWIRE_ASAN)
       CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_CXX_LINK_EXECUTABLE}")
     message(STATUS "RIPWIRE_ASAN: using the ClangCL driver for Windows sanitizer links")
   endif()
+  # The standard-library half of the G1 fixture (test/g1_libstdcxx_probe.cpp): default-order string compares with the
+  # shorter operand on the left — the input that reaches libstdc++'s `_S_compare` size_type wrap — built with exactly
+  # ripwire's G1 flags and libstdc++ ignorelist (it joins the same three lists) and run by ripwire_asan_fixture before
+  # the self-run. It goes red on the Linux asan leg the moment a libstdc++ header carrying the idiom is missing from
+  # the ignorelist, without waiting for ripwire's own code to reach that compare. Inert on libc++ (macOS), which has no
+  # such wrap. EXCLUDE_FROM_ALL: only the fixture target builds it.
+  add_executable(ripwire_g1_libstdcxx_probe EXCLUDE_FROM_ALL test/g1_libstdcxx_probe.cpp)
+  list(APPEND RIPWIRE_RUNTIME_COMPILE_TARGETS ripwire_g1_libstdcxx_probe)
+  list(APPEND RIPWIRE_RUNTIME_LINK_TARGETS ripwire_g1_libstdcxx_probe)
+  list(APPEND RIPWIRE_OWNED_CXX_TARGETS ripwire_g1_libstdcxx_probe)
   foreach(_t IN LISTS RIPWIRE_RUNTIME_COMPILE_TARGETS)
     target_compile_options(${_t} PRIVATE ${RIPWIRE_G1_SANITIZERS}
       -fno-sanitize-recover=all ${_ripwire_no_omit_frame_pointer} ${_ripwire_asan_opt_debug})
@@ -1290,8 +1300,13 @@ if(RIPWIRE_ASAN)
       "ASAN_OPTIONS=${_ripwire_asan_options}"
       "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
       "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan_suppressions.txt"
+      $<TARGET_FILE:ripwire_g1_libstdcxx_probe>
+    COMMAND ${CMAKE_COMMAND} -E env
+      "ASAN_OPTIONS=${_ripwire_asan_options}"
+      "UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1"
+      "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/lsan_suppressions.txt"
       $<TARGET_FILE:ripwire> ${CMAKE_CURRENT_SOURCE_DIR}/test/fixture --no-cache
-    DEPENDS ripwire
+    DEPENDS ripwire ripwire_g1_libstdcxx_probe
     COMMENT "Run the G1 fixture with the platform leak-detection policy")
 endif()
 
