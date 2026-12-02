@@ -758,6 +758,20 @@ struct ExternalQualifier
                 return false;
         }
     }
+    // a function around byte `at` binds `q` itself (a parameter, an assignment, a loop variable): there `q` is that local, not the file's
+    // import of the name, so the import earns the call no credit (`def f(q): q.run()` beside `import ext as q`; CodeRabbit #954)
+    bool shadowedAt( std::uint32_t fileId, std::size_t at, std::string_view q ) const
+    {
+        return std::ranges::any_of( ing.bindings, [ & ]( const Binding& b )
+        {
+            if( b.fileId != fileId || b.fromSymbol == kNoNode || b.kind == LocalBindKind::Import || b.var != q )
+            {
+                return false;
+            }
+            const Symbol& scope = ing.symbols[b.fromSymbol];
+            return scope.sigStartByte <= at && at < scope.endByte;
+        } );
+    }
     bool pythonImportIsExternal( std::uint32_t fileId, std::string_view q ) const
     {
         for( const Binding& b : ing.bindings )
@@ -990,59 +1004,79 @@ inline std::optional<std::string> nameBuildHitText( const IngestResult& ing, std
     return text;
 }
 
-// C/C++: `##` token pastes whose literal fragment (≥ 3 bytes, next to the paste) is a prefix or suffix of the leaf — a macro that can
-// build the name (`do_##n` and `do_paste`). The paste leaves no token of the name, so the literal scan never sees the call.
-inline BuiltSites pasteBuildsLeaf( const IngestResult& ing, std::string_view leaf )
+// a name-building scan's hit, read back: the needle still at the offset the scan saw it at, else the file changed since the scan and
+// the hit is disclosed (why=unread), never classified on other bytes (CodeRabbit #954)
+inline bool nameBuildHitStill( std::string_view text, std::size_t at, std::string_view needle, UnreadSink& unread )
 {
-    constexpr std::size_t kMinFragment = 3;
-    BuiltSites            out;
-    const GrepCollection  found    = nameBuildScan( ing, "##", out.unread );
-    std::uint32_t         lastFile = UINT32_MAX;
+    if( at <= text.size() && text.substr( at ).starts_with( needle ) )
+    {
+        return true;
+    }
+    DISCLOSE( unread, UnreadSink::DisclosureWhy::NameBuildScan, "answergrade: a name-building hit file changed after the scan (why=unread)" );
+    return false;
+}
+
+// One name-building scan for `pat`: each hit read back (a doc file skipped when `skipDocs`), checked still in place, and counted when
+// `siteAt( text, hitByte )` says it builds the leaf; every stop and every changed or unreadable hit file is disclosed to the result.
+template <class SiteAt>
+BuiltSites nameBuildSites( const IngestResult& ing, std::string_view pat, bool skipDocs, SiteAt&& siteAt )
+{
+    BuiltSites                 out;
+    const GrepCollection       found    = nameBuildScan( ing, std::string( pat ), out.unread );
+    std::uint32_t              lastFile = UINT32_MAX;
     std::optional<std::string> text;
     for( const GrepRawHit& h : found.raw )
     {
         if( h.fileId != lastFile )
         {
             lastFile = h.fileId;
-            text     = nameBuildHitText( ing, h.fileId, /*skipDocs=*/false, out.unread );
+            text     = nameBuildHitText( ing, h.fileId, skipDocs, out.unread );
         }
-        if( !text )
+        if( text && nameBuildHitStill( *text, h.byteOffset, pat, out.unread ) )
         {
-            continue;
-        }
-        const std::string_view line = lineAround( *text, h.byteOffset );
-        for( std::size_t at = line.find( "##" ); at != std::string_view::npos; at = line.find( "##", at + 2 ) )
-        {
-            std::size_t b = at;
-            while( b > 0 && line[b - 1] == ' ' )
-            {
-                --b;
-            }
-            std::size_t bs = b;
-            while( bs > 0 && isWordByte( line[bs - 1] ) )
-            {
-                --bs;
-            }
-            std::size_t e = at + 2;
-            while( e < line.size() && line[e] == ' ' )
-            {
-                ++e;
-            }
-            std::size_t ee = e;
-            while( ee < line.size() && isWordByte( line[ee] ) )
-            {
-                ++ee;
-            }
-            const std::string_view before = line.substr( bs, b - bs );
-            const std::string_view after  = line.substr( e, ee - e );
-            if( ( before.size() >= kMinFragment && before.size() < leaf.size() && leaf.starts_with( before ) )
-                || ( after.size() >= kMinFragment && after.size() < leaf.size() && leaf.ends_with( after ) ) )
-            {
-                ++out.n;
-            }
+            out.n += siteAt( std::string_view( *text ), std::size_t( h.byteOffset ) ) ? 1 : 0;
         }
     }
     return out;
+}
+
+// the `##` at byte `at` of `t` pastes a literal fragment (>= 3 bytes, next to it) that is a prefix or suffix of the leaf. The walks stop
+// at a newline (neither a blank nor a word byte), so they stay on the paste's own line.
+inline bool pasteBuildsAt( std::string_view t, std::size_t at, std::string_view leaf ) noexcept
+{
+    constexpr std::size_t kMinFragment = 3;
+    std::size_t           b            = at;
+    while( b > 0 && t[b - 1] == ' ' )
+    {
+        --b;
+    }
+    std::size_t bs = b;
+    while( bs > 0 && isWordByte( t[bs - 1] ) )
+    {
+        --bs;
+    }
+    std::size_t e = at + 2;
+    while( e < t.size() && t[e] == ' ' )
+    {
+        ++e;
+    }
+    std::size_t ee = e;
+    while( ee < t.size() && isWordByte( t[ee] ) )
+    {
+        ++ee;
+    }
+    const std::string_view before = t.substr( bs, b - bs );
+    const std::string_view after  = t.substr( e, ee - e );
+    return ( before.size() >= kMinFragment && before.size() < leaf.size() && leaf.starts_with( before ) )
+        || ( after.size() >= kMinFragment && after.size() < leaf.size() && leaf.ends_with( after ) );
+}
+
+// C/C++: `##` token pastes whose literal fragment (>= 3 bytes, next to the paste) is a prefix or suffix of the leaf — a macro that can
+// build the name (`do_##n` and `do_paste`). The paste leaves no token of the name, so the literal scan never sees the call. The scan
+// yields one hit per `##`, and each hit judges its own paste: a line of two pastes is two sites at most, never one counted twice.
+inline BuiltSites pasteBuildsLeaf( const IngestResult& ing, std::string_view leaf )
+{
+    return nameBuildSites( ing, "##", /*skipDocs=*/false, [ & ]( std::string_view t, std::size_t at ) { return pasteBuildsAt( t, at, leaf ); } );
 }
 
 
@@ -1111,23 +1145,10 @@ inline std::vector<std::size_t> segmentCuts( std::string_view leaf, std::size_t 
 // how many non-doc hits of `seg` build a template, as its head or its tail (one literal scan)
 inline BuiltSites templateSites( const IngestResult& ing, std::string_view seg, bool head )
 {
-    BuiltSites                 out;
-    const GrepCollection       found    = nameBuildScan( ing, std::string( seg ), out.unread );
-    std::uint32_t              lastFile = UINT32_MAX;
-    std::optional<std::string> text;
-    for( const GrepRawHit& h : found.raw )
+    return nameBuildSites( ing, seg, /*skipDocs=*/true, [ & ]( std::string_view t, std::size_t at )
     {
-        if( h.fileId != lastFile )
-        {
-            lastFile = h.fileId;
-            text     = nameBuildHitText( ing, h.fileId, /*skipDocs=*/true, out.unread );
-        }
-        if( text && h.byteOffset + seg.size() <= text->size() )
-        {
-            out.n += ( head ? headTemplateAt( *text, h.byteOffset, seg.size() ) : tailTemplateAt( *text, h.byteOffset, seg.size() ) ) ? 1 : 0;
-        }
-    }
-    return out;
+        return head ? headTemplateAt( t, at, seg.size() ) : tailTemplateAt( t, at, seg.size() );
+    } );
 }
 // Python / TS / JS (and any language): a string template that can build the leaf at run time — a quoted name segment joined by `+`
 // (`"do_" + cmd`, `x + "_handler"`), or the literal head of an f-string / template literal (`f"do_{x}"`, `` `on${e}` ``). The
@@ -1309,7 +1330,9 @@ struct LeafRefs
             used[k] = used[k] || refs[k].startByte == at;
         }
     }
-    // the unused reference on this line nearest at or before byte `at` (else the first after it), consumed; SIZE_MAX: none
+    // the unused reference on this line nearest at or before byte `at` (else the first after it), consumed; SIZE_MAX: none. The line's
+    // references ascend by byte, so the last unused one at or before `at` is the nearest, and the walk ends at the first unused one past
+    // it: a later reference never replaces that first after-token pick (CodeRabbit #954)
     std::size_t take( std::uint32_t f, std::uint32_t line, std::size_t at )
     {
         std::size_t pick = SIZE_MAX;
@@ -1320,8 +1343,12 @@ struct LeafRefs
             {
                 continue;
             }
-            const bool nearer = pick == SIZE_MAX || refs[pick].startByte > at || ( refs[k].startByte <= at && refs[k].startByte >= refs[pick].startByte );
-            pick              = nearer ? k : pick;
+            const bool after = refs[k].startByte > at;
+            pick             = after && pick != SIZE_MAX ? pick : k;
+            if( after )
+            {
+                break;
+            }
         }
         if( pick != SIZE_MAX )
         {
@@ -1374,6 +1401,13 @@ struct LiteralClosure
             && !std::ranges::binary_search( g.unresolvedSites, std::pair<NodeId, std::uint32_t>( r.fromSymbol, refIndex ) );
     }
 
+    // (iv) the call token at `at` is qualified by an import of a module outside the tree, one no enclosing function rebinds
+    bool externalCall( std::uint32_t f, std::string_view text, std::size_t at ) const
+    {
+        const std::string_view q = qualifierBefore( text, at );
+        return !q.empty() && !ext.shadowedAt( f, at, q ) && ext.proven( f, text, q );
+    }
+
     // a code token with a resolver reference (ing.references[refIndex]): its role decides (ii) / (iii) / (iv) or the refusing kind
     void referenceToken( std::uint32_t refIndex, std::uint32_t f, std::string_view text, std::size_t at )
     {
@@ -1387,7 +1421,7 @@ struct LiteralClosure
                 {
                     gr.add( "macro", 1 );   // a macro body calls it: the macro's own callers are the real ones (macro_rules!)
                 }
-                else if( !provenCall( r, refIndex ) && !ext.proven( f, text, qualifierBefore( text, at ) ) )
+                else if( !provenCall( r, refIndex ) && !externalCall( f, text, at ) )
                 {
                     gr.add( "declined", 1 );
                 }
