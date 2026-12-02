@@ -950,6 +950,7 @@ for _g in \
     prcontextcheck \
     prconvergecheck \
     precedencecheck \
+    prefixbudgetcheck \
     preludevetocheck \
     preproccondcheck \
     preprocdeadscalecheck \
@@ -979,6 +980,7 @@ for _g in \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \
+    qdfilescopecheck \
     qdgitrenamehealcheck \
     qdkindcountcheck \
     qdmonstercheck \
@@ -1025,6 +1027,7 @@ for _g in \
     readabilitycheck \
     readmedriftcheck \
     readmeexamplecheck \
+    readnudgecheck \
     recallanchorcheck \
     recallboundarycheck \
     recallbudgetcheck \

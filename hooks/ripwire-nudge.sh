@@ -10,6 +10,8 @@
 # thing the control arm does not get. The design record below describes a mechanism that is GONE; it
 # is kept because a measured negative whose reasoning is deleted gets rebuilt by the next person.
 #
+# SECOND EXCEPTION, 2026-12-01: §READRANGE (near the end) names the lines of a ripwire-ranged file on its first whole-file
+# Read; RIPWIRE_READ_NUDGE=0 turns it off.
 # ONE OPT-IN EXCEPTION, 2026-11-26: §FIRSTEDIT (near the end of the file), off unless `first_edit=1`. Then the first
 # source edit of a treatment session gets the computed edit-check of the symbol it touches — an answer, not a tip —
 # under a hard deadline; control records the moment and stays silent. Every other PreToolUse call still says nothing.
@@ -2500,17 +2502,75 @@ then
     fi
 fi
 
+# ═══════════════════════════════════════════════════════════════════════════════════════════════════
+# §READRANGE — A WHOLE-FILE READ OF A FILE A RIPWIRE ANSWER RANGED (lane READ-RANGE-HOOK, 2026-12-01)
+# Owner 12-01: "agents should be able to read just the range/parts of the file they actually care about". A `--for` page
+# names the ranges it expects read next on its act line (<act read="P:L-E,…"/>, src/foractline.h). On the first Read of
+# such a file that has NO offset/limit, this says which lines: one short additionalContext, e.g.
+#   ripwire ranged cache.cpp: Read offset=117 limit=47 (lines 120-160), not the whole file.
+# It never blocks, never sets permissionDecision, never rewrites the Read (no updatedInput): the Read runs as asked.
+# WHERE THE RANGES COME FROM: this session's own transcript (transcript_path), the record of every answer the agent
+# received — act lines of ripwire Bash calls and ripwire MCP results — so nothing new is stored. Only act ranges (the
+# --for page's definition targets), never literal-hit rows: after --grep agents already read windows narrower than the
+# enclosing function (RANGE-EVERYWHERE stage 0, 12-01). At most the 2 latest ranges in that file.
+# SILENT WHEN: the Read has offset or limit; the file was already Read or edited in this session (tool_use rows in the
+# transcript other than this call's own id); no answer ranged it; this session already nudged that file (mkdir marker);
+# RIPWIRE_READ_NUDGE=0; jq or the transcript is missing or unreadable; any parse fails. Every failure exits 0, no stdout.
+# The STAGE-0 room (tmp/orch-1201/read-hint/EMUL.md): 30 whole-file + 15 wide Reads of a ranged file in 357 L4 sessions.
+# Gate: test/readnudgecheck.sh (recorded hook JSON + synthetic transcripts).
+rr_ctx=""
+readrange_ctx()
+{
+    [ "${RIPWIRE_READ_NUDGE:-1}" = 0 ] && return 0
+    command -v jq >/dev/null 2>&1 || return 0
+    local rfile rtid rtr ranged out key
+    { IFS= read -r -d '' rfile; IFS= read -r -d '' rtid; IFS= read -r -d '' rtr; } < <( printf '%s' "$input" | jq -j '
+        if (.tool_input | type) == "object" and (.tool_input | has("offset") or has("limit") | not)
+        then [ .tool_input.file_path, .tool_use_id, .transcript_path ] | map((. // "" | tostring) + "\u0000") | add
+        else empty end' 2>/dev/null )
+    [ -n "${rfile:-}" ] && [ -n "${rtr:-}" ] && [ -r "$rtr" ] || return 0
+    case "$rfile" in /*) ;; *) return 0 ;; esac
+    out="$( jq -rn --arg f "$rfile" --arg tid "${rtid:-}" '
+        def txt: if type == "string" then . elif type == "array" then map(.text? // "" | tostring) | join("") else "" end;
+        def rw($u): ($u | test("^mcp__ripwire__")) or ($u | test("^Bash\u0001(.*[\\s/;&|(])?ripwire(\\s|$)"));
+        reduce ( inputs | select(type == "object" and ((.isSidechain // false) | not)) | .message.content? | arrays | .[]
+                 | select(type == "object") ) as $b
+          ( { uses: {}, ranges: [], touched: false };
+            if $b.type == "tool_use" then
+                .uses[$b.id // ""] = (($b.name // "") + "\u0001" + (($b.input.command? // "") | tostring))
+                | if ($b.id // "") != $tid and (($b.input.file_path? // "") == $f)
+                     and (($b.name // "") | test("^(Read|Edit|Write|MultiEdit|NotebookEdit)$")) then .touched = true else . end
+            elif $b.type == "tool_result" and rw(.uses[$b.tool_use_id // ""] // "") then
+                .ranges += [ $b.content | txt | scan("<act read=\"([^\"]*)\"") | .[0] | split(",")[] ]
+            else . end )
+        | if .touched then empty else
+            [ .ranges[] | capture("^(?<p>.+):(?<l>[0-9]+)-(?<e>[0-9]+)$")
+              | select(.p as $p | $f == $p or ($f | endswith("/" + $p)))
+              | (.l | tonumber) as $l | (.e | tonumber) as $e | ([$l - 3, 1] | max) as $o
+              | "offset=\($o) limit=\($e + 3 - $o + 1) (lines \($l)-\($e))" ]
+            | reduce .[] as $x ([]; map(select(. != $x)) + [$x]) | .[-2:]   # dedupe keeping each range at its latest answer
+            | if length == 0 then empty else join(" or ") end
+          end' "$rtr" 2>/dev/null )" || return 0
+    [ -n "$out" ] || return 0
+    key="$( printf '%s' "$rfile" | cksum | tr -c '0-9\n' '_' )"
+    mkdir "${TMPDIR:-/tmp}/ripwire-nudge.${session}.readrange.${key%%_*}" 2>/dev/null || return 0
+    rr_ctx="ripwire ranged ${rfile##*/}: Read $out, not the whole file."
+    nudge="read-range"; nudged=1
+}
+[ "$tool_name" = Read ] && readrange_ctx 2>/dev/null
+
 meter_log "$mclass" "$( meter_family "$mclass" )" "$nudged" "$nudge" "$mdetail"
 # ---- §RETIRED (2026-09-02): the PreToolUse path ENDS here. It writes one meter row and exits 0. Its stdout is EMPTY on
-#      every tool call it observes but ONE, and that one only in a session whose CHECK arm is on (§FACTORIAL): the first
-#      source edit, which carries the §FIRSTEDIT check above. The one-time tips and the sweep escalation that used to be built below are gone — see §RETIRED at
+#      every tool call it observes but TWO: the first source edit in a session whose CHECK arm is on (§FACTORIAL), which
+#      carries the §FIRSTEDIT check above, and the first whole-file Read of a file a ripwire answer ranged (§READRANGE,
+#      RIPWIRE_READ_NUDGE=0 turns it off). The one-time tips and the sweep escalation that used to be built below are gone — see §RETIRED at
 #      the top of this file for the readout that retired them and for what stayed.
 #
 #      This is a CONTRACT, not an incidental property, and test/hookcheck.sh asserts both halves: every other PreToolUse
 #      invocation of this hook produces no stdout, and (16) pins the one that does. An advisory hook that is measured to
 #      be inert and keeps talking anyway is just tokens.
-if [ -n "$fe_ctx" ]
+if [ -n "$fe_ctx$rr_ctx" ]
 then
-    jq -cn --arg m "$fe_ctx" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$m}}' 2>/dev/null || true
+    jq -cn --arg m "${fe_ctx:-$rr_ctx}" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$m}}' 2>/dev/null || true
 fi
 exit 0

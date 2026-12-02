@@ -35,6 +35,7 @@ Before you open or search any file, run the one command that fits the question, 
 - find an exact string or literal → `ripwire . --grep="the text"`
 - unused or dead code → `ripwire . --dead-code`
 If the answer already holds what you need, stop there; search on your own only for what it says is missing.
+Read only the lines you need: for `path:L-E` or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit), not the whole file.
 Subagents: start each subagent's prompt with these lines and tell it to work the same way.
 Before you say done: run `ripwire . --quality-delta` and fix anything it says got worse, or use what it reports to improve the code you touched.
 ```
@@ -1849,9 +1850,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>964 gate scripts</b> (counts snapshot 2026-11-30), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>972 gate scripts</b> (counts snapshot 2026-12-01), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **964 gate scripts** at the counts snapshot 2026-11-30 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **972 gate scripts** at the counts snapshot 2026-12-01 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1860,7 +1861,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-11-30 the tool had 495 compile-time caps and 10 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2026-12-01 the tool had 497 compile-time caps and 10 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names

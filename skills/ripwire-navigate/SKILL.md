@@ -1,9 +1,9 @@
 ---
 name: ripwire-navigate
 description: >
-  A symbol you can NAME: who calls it, what it calls, the path from A to B, its full body, or an exact
+  A symbol you can NAME: who calls it, what it calls, the path from A to B, its full body, an exact
   literal/regex match. 'Safe to change or rename X — what breaks downstream?' = the transitive blast
-  radius, not 1-hop callers. Three or more symbols → --connect. Run the one verb that fits, then stop.
+  radius, not 1-hop callers. One verb, then stop.
 allowed-tools: Bash, Read
 ---
 
@@ -35,8 +35,9 @@ backticks>"` answers with `--callers` / `--uses` / `--impact`; `warn="1"` = a li
 
 ## Stop rule and trust
 
-Run the one verb that fits, then stop; read source only for the rows that matter. `counts_floor="1"` = a floor, not a
-total. `amb="K"` = K calls resolved by name to several definitions — read the source when the target matters.
+Run the one verb that fits, then stop; read source only for the rows that matter, and only their lines: for `path:L-E`
+or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit in Claude Code), not the whole file.
+`counts_floor="1"` = a floor, not a total. `amb="K"` = K calls resolved by name to several definitions — read the source when the target matters.
 Name-based edges miss dynamic dispatch, callbacks and macros: a high-rank symbol with no edges can be a dispatch hub.
 
 ## Reference files

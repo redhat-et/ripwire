@@ -10,5 +10,6 @@ Before you open or search any file, run the one command that fits the question, 
 - find an exact string or literal → `ripwire . --grep="the text"`
 - unused or dead code → `ripwire . --dead-code`
 If the answer already holds what you need, stop there; search on your own only for what it says is missing.
+Read only the lines you need: for `path:L-E` or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit), not the whole file.
 Subagents: start each subagent's prompt with these lines and tell it to work the same way.
 Before you say done: run `ripwire . --quality-delta` and fix anything it says got worse, or use what it reports to improve the code you touched.
