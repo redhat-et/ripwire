@@ -115,7 +115,7 @@ for st in clean untracked tracked; do
     at=$( sed -n 's/.* at="\([^"]*\)".*/\1/p' "$TMP/c-$st.out" )
     case $st in clean) want=0;; *) want=1;; esac
     case $at in *+dirty*) got=1;; *) got=0;; esac
-    [ -n "$at" ] && [ "$got" = "$want" ] && ok "C: $st tree -> at=\"$at\"" || no "C: $st tree -> at=\"$at\" (want dirty=$want)"
+    if [ -n "$at" ] && [ "$got" = "$want" ]; then ok "C: $st tree -> at=\"$at\""; else no "C: $st tree -> at=\"$at\" (want dirty=$want)"; fi
     same "c-$st" "c-$st-ctl" "C: $st"
 done
 
