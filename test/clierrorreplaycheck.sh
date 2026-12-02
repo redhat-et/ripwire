@@ -301,7 +301,7 @@ done
 UH="$TMP/unreadalt"; mkdir -p "$UH/tree" "$UH/xdg"
 printf 'export class zqAltTok {}\n' >"$UH/tree/a.ts"
 printf 'export const zqOtherTok = 1\n' >"$UH/tree/b.ts"
-XDG_CACHE_HOME="$UH/xdg" "$BIN" "$UH/tree" --grep='class zqAltTok|zqAltTok =' --legend=compact >"$UH/warm.out" 2>/dev/null
+XDG_CACHE_HOME="$UH/xdg" "$BIN" "$UH/tree" --grep='class zqAltTok|zqAltTok =' --legend=compact >"$UH/warm.out" 2>/dev/null   # status: the root it prints is the verdict; no literal_hits="0" there FAILs the premise below
 if grep -o '<grep [^>]*' "$UH/warm.out" | grep -qF ' literal_hits="0"'; then
     chmod 000 "$UH/tree/b.ts"
     if cat "$UH/tree/b.ts" >/dev/null 2>&1; then
@@ -324,7 +324,7 @@ fi
 # (H) the regex reading is a regex answer in full: an engine that gives up on a file REFUSES it, as every --regex does — exit 1,
 #     the file named on stderr, no answer on stdout (no literal_hits="0" root). Reachable only through the fault switch, which
 #     NDEBUG compiles out (the probe below is regexguardcheck's).
-RIPWIRE_FAULT_CHARGE_BUFFER=1 "$BIN" "$REPO" --top-k=5 --pack-signatures --no-cache >/dev/null 2>"$TMP/hx_probe.err"
+RIPWIRE_FAULT_CHARGE_BUFFER=1 "$BIN" "$REPO" --top-k=5 --pack-signatures --no-cache >/dev/null 2>"$TMP/hx_probe.err"   # status: a probe; its stderr decides whether fault switches are compiled in
 if grep -aq 'open_memstream failed' "$TMP/hx_probe.err"; then
     ( cd "$REPO" && RIPWIRE_FAULT_REGEX_MATCH=1 "$BIN" . --grep='class HTTPException|HTTPException =|function HTTPException' --no-cache >"$TMP/hx.out" 2>"$TMP/hx.err" ); hxrc=$?
     if [ "$hxrc" = 1 ] && [ ! -s "$TMP/hx.out" ] && grep -aqE 'refused, no hit is reported: .* first src/' "$TMP/hx.err"; then
