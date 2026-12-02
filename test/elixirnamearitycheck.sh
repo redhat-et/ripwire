@@ -76,6 +76,7 @@ export RIPWIRE_NO_ROWLINES=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 FIX="$ROOT/test/elixirnamearityfix"
 FIX2="$ROOT/test/elixirresolvefix"
