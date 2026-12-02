@@ -17,7 +17,8 @@
 #       settings.json byte-identical; (D3) a re-run leaves one entry; (D4) --codex, --hermes and an explicit path, with no
 #       flag, print no error and register nothing; (D5) RIPWIRE_WORKFLOW_HOOK= (empty) is off at run time — (C) pins it;
 #       (D6) INSTALL.md's documented hook strip removes the default entry and keeps a user's hook; (D7) without jq a plain
-#       install still succeeds, says it skipped the hook and writes no settings.json; (D8) --hook-workflow with
+#       install still succeeds, says it skipped the hook and writes no settings.json; (D9) neither does a temp file it cannot
+#       create (mk_tmp's exit is contained); (D8) --hook-workflow with
 #       --no-hook-workflow is refused. --hook-workflow keeps its meaning: exactly ONE SessionStart entry and nothing else,
 #       idempotently, keeps other hooks and keys, refreshes a copy registered from another path, composes with --hook;
 #       refused for another client; the registered command, run as Claude Code runs it, prints the text.
@@ -315,6 +316,20 @@ env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$NOJQI" "$BASHBIN" "$ROOT/skill
 [ "$IRC" = 0 ] && [ -d "$CFG/skills" ] && [ ! -e "$CFG/settings.json" ] && grep -q 'skipped the workflow hook: it needs jq' "$TMP/inst.out" \
     && ok "(D7) no jq on PATH: rc 0, skills installed, the hook skipped with a reason, no settings.json" \
     || no "(D7) no jq: rc $IRC, skills $( [ -d "$CFG/skills" ] && echo yes || echo no ), settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent ): $( tail -c 200 "$TMP/inst.out" )"
+
+# (D9) a temp file the default cannot create is skipped, never fatal: mk_tmp exits on failure, and before #974's fix that exit
+#      ended the whole skills install (rc 1) over an optional hook. A mktemp shim first on PATH fails for the settings.json
+#      template and for the template-less fallback, and passes every other call to the real mktemp. PREMISE: the shim saw
+#      at least one refused call, else the arm proves nothing.
+SHIM="$TMP/mktemp-shim"; mkdir -p "$SHIM"; REALMKTEMP="$( PATH="$HPATH" command -v mktemp )"
+printf '#!/bin/sh\ncase "$#:${1-}" in 0:|*settings.json.tmp.*) echo x >>"%s"; exit 1 ;; esac\nexec "%s" "$@"\n' "$SHIM/refused" "$REALMKTEMP" >"$SHIM/mktemp"
+chmod +x "$SHIM/mktemp"
+CFG="$TMP/cfg-notmp"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$SHIM:$HPATH" bash "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+refused="$( wc -l <"$SHIM/refused" 2>/dev/null | tr -d ' ' )"; reg "$CFG/settings.json"
+[ "${refused:-0}" -gt 0 ] && [ "$IRC" = 0 ] && [ -d "$CFG/skills" ] && [ "$WF" = 0 ] && grep -q 'skipped the workflow hook: registering it failed' "$TMP/inst.out" \
+    && ok "(D9) no temp file for settings.json ($refused mktemp call(s) refused): rc 0, skills installed, the hook skipped with a reason" \
+    || no "(D9) no temp file: $refused refused, rc $IRC, skills $( [ -d "$CFG/skills" ] && echo yes || echo no ), $WF workflow entries: $( tail -c 240 "$TMP/inst.out" )"
 
 # --hook-workflow: its own hook-only install, unchanged
 CFG="$TMP/cfg-wf"; mkdir -p "$CFG"
