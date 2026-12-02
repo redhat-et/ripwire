@@ -1467,6 +1467,14 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     const bool scanExhaustive  = collected.cleanScan() && aux.oversizeUnread == 0;   // LARGE-PARTIAL-1: the CLI's oversize term
     const bool windowWhole     = grepPage.begin == 0 && grepPage.end == collected.raw.size();
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
+    // S3 GRADE-REACH: the CLI <grep> root's set=/why=/unproven= (verbs_grep.h grepGrade, answergrade.h gradeGrepListing) as JSON keys
+    // after complete, from the same four conditions — this verb is literal-only, so the regex arm never fires (mcpclidiffcheck LENS2)
+    const std::string grepGrade = !answergrade::answerGradeOn() ? std::string()
+                                : answergrade::gradeKeysJson( answergrade::gradeAttrs( answergrade::gradeGrepListing(
+                                      { .regex       = false,
+                                        .scanClean   = collected.cleanScan() && !ing.memoryStop.isSet() && aux.oversizeUnread == 0,
+                                        .windowWhole = windowWhole,
+                                        .heldBack    = tierReport.suppressedComment + tierReport.suppressedString } ) ) );
 
     // R-H: the CLI tierAttr twin (helper above) — empty when nothing was held back.
     // N2: hits_capped puts the floor on this root through the disclosure (L4's found-not-fixed MCP twin, closed here);
@@ -1497,6 +1505,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                                       /*collectionCapped=*/collected.isBudgetReached )   // H8/N2: the cap hits_capped names floors this root (CLI parity)
                     + ",\"hits_capped\":" + ( collected.isBudgetReached ? "true" : "false" )
                     + ( scanExhaustive && windowWhole && nothingHeldBack && !ing.memoryStop.isSet() ? ",\"complete\":true" : "" )   // notfound-on-cut: a cut index never claims it
+                    + grepGrade
                     // P3 (L7): the CLI grep root's next= — the same three-way rule (verbs_grep.h), mcpclidiffcheck LENS2
                     + nextFieldJson( grepMetaNextOr( pattern, [ & ] { return ( grepPage.end < collected.raw.size() || collected.isBudgetReached )
                                          ? nextFlag( "--grep=", pattern ) + " --offset=" + std::to_string( grepPage.end ) + " --legend=compact"
