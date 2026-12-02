@@ -594,7 +594,14 @@ inline bool parameterBinds( TSNode scope, std::string_view name, std::string_vie
     for( const NodeField field : { NodeField::Parameters, NodeField::Parameter } )
     {
         const TSNode params = fieldChild( scope, field );
-        if( !ts_node_is_null( params ) && std::ranges::binary_search( jsPatternNames( params, src ), name ) )
+        if( ts_node_is_null( params ) )
+        {
+            continue;
+        }
+        // equality, never an ordered search: ranges::less over string vs string_view runs libstdc++'s _S_compare, whose
+        // n1 - n2 wraps in size_type and trips the Linux asan leg's -fsanitize=integer (packtaskcheck ARM E on c08420b6f)
+        const std::vector<std::string> names = jsPatternNames( params, src );
+        if( std::ranges::find( names, name ) != names.end() )
         {
             return true;
         }
