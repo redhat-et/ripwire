@@ -111,14 +111,18 @@ hook()
 # delivered — the additionalContext of HOUT, as `jq -r` prints it (one trailing newline added back), into $TMP/ctx.
 delivered(){ printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.additionalContext' >"$TMP/ctx" 2>/dev/null; }
 
-# The two lines that send the agent to --exemplar before it writes and to --edit-check before it changes a signature
-# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each.
+# The two lines that send the agent to --exemplar before it writes and to --edit-check AFTER it changes a signature
+# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each. --edit-check compares the
+# symbol with git HEAD, so run before the edit it reports status="unchanged": no copy may send the agent there before the edit.
 for copy in "$TEXT" "$TMP/readme_block"; do
     cn="$( basename "$copy" )"
     grep -qxF -- '- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names' "$copy" \
         && ok "$cn names --exemplar before writing" || no "$cn lacks the --exemplar line"
-    grep -qxF -- "- before changing a function's signature or behaviour → \`ripwire . --edit-check=X\`" "$copy" \
-        && ok "$cn names --edit-check before changing a signature" || no "$cn lacks the --edit-check line"
+    grep -qxF -- "- after changing a function's signature or behaviour → \`ripwire . --edit-check=X\` (the callers it now breaks)" "$copy" \
+        && ok "$cn names --edit-check after changing a signature" || no "$cn lacks the --edit-check line"
+    grep -F -- '--edit-check' "$copy" | grep -qiw 'before' \
+        && no "$cn sends the agent to --edit-check before the edit (it reports unchanged against HEAD then)" \
+        || ok "$cn never names --edit-check before the edit"
 done
 
 echo "(B) the hook speaks on SessionStart"

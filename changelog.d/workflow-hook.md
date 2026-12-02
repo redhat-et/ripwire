@@ -9,5 +9,6 @@ byte-identical to it. Measured (docs/EVALS.md, "Session-start workflow text"): t
 question more often with the text (95 % against 58 %, 19 tasks, one model); the token effect is not resolved, and none is claimed.
 
 The text also carries two more lines: before writing a new function, helper or test, run `ripwire . --exemplar="<what it does>"`
-and reuse or imitate what it names; before changing a function's signature or behaviour, run `ripwire . --edit-check=X`.
+and reuse or imitate what it names; after changing a function's signature or behaviour, run `ripwire . --edit-check=X` to see
+the callers it now breaks (it compares the symbol with git HEAD, so before the edit it reports `unchanged`).
 `test/workflowhookcheck.sh` asserts both lines in every copy. Not yet measured; no token effect is claimed.
