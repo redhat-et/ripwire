@@ -3190,12 +3190,7 @@ inline bool gitIsAncestor( const std::string& root, const std::string& ancestor,
 // (HEAD epoch anchors the window — wall-clock is never consulted). "" on any failure (degrade: churn silent).
 inline std::string gitWindowRefSha( const std::string& root, std::uint32_t days )
 {
-    const std::string epochStr = gitOneLine( root, "log --no-ext-diff --no-textconv -1 --format=%ct HEAD 2>/dev/null" );
-    if( epochStr.empty() )
-    {
-        return {};
-    }
-    const std::int64_t headEpoch = std::strtoll( epochStr.c_str(), nullptr, 10 );
+    const std::int64_t headEpoch = gitHeadCommitEpoch( root );   // the ONE reader of HEAD's committer epoch (gitmine.h): 0 on any failure
     if( headEpoch <= 0 )
     {
         return {};
