@@ -17,6 +17,20 @@
 #       for core/u.h: the rename record keeps the file the same unit, so its edges did not change.
 #   (G) a Go-only repo: a Go import added -> coupling_unread_for_lang="go" on the root and zero coupling rows (never zeros).
 #   (H) determinism: (E) run twice over one repo is byte-identical.
+# at="class" (owner 12-02: the primary level, in PR1), each red on main AND on the pre-class lane binary:
+#   (I) a method gains calls into another type -> that type's row: ce 0..1, cbo 0..1. C++ with the class in a .h and the
+#       method defined out of line in a .cpp (the owner is found by the type's unique name), then Python, TypeScript (a method
+#       with no scope: the owner is the type whose span holds it) and Rust (an impl block).
+#   (J) another type starts calling this one -> its row: ca 1..2.
+#   (K) a NEW type that calls an existing one gets no class row; premise: the existing callee's row is there (ca 0..1).
+#   (L) a call whose receiver is unproven (via="name": an untyped parameter) does not count: no class row for the caller,
+#       and the root says coupling_class_unproven_edges="1"; premise: --callees shows the edge as via="name".
+#   (M) three types newly call one -> ca 0..3 cand="1".
+#   (N) determinism ((M) twice, byte-identical) and legend coverage: cbo= and rfc= are defined in the full legend and in
+#       the compact one.
+# the optional .ripwire_arch_rules (owner 12-02: an option, never a warning):
+#   (O) no file: coupling rows, no coupling_modules attribute, and the at= reading names --arch-init.
+#   (P) a malformed file: coupling_modules_error=".ripwire_arch_rules:2: ..." with the parser's reason.
 #
 #   RIPWIRE_BIN=build/ripwire bash test/qdcouplingcheck.sh   # red on a pre-#845 binary: no coupling rows at all
 set -u
@@ -116,6 +130,99 @@ else no "(G) unread disclosures=$uG coupling rows=$nG: $( head -c 400 "$R/qd.out
 R="$( mkE h )"; cp "$R/qd.out" "$TMP/h.first"; qd "$R"
 if [ -s "$TMP/h.first" ] && cmp -s "$TMP/h.first" "$R/qd.out"; then ok "(H) (E) run twice is byte-identical"
 else no "(H) the two runs differ or are empty: $( diff "$TMP/h.first" "$R/qd.out" | head -5 )"; fi
+
+# ── at="class" ───────────────────────────────────────────────────────────────────────────────────────────
+classRow(){ count "$1" "sym=\"$2\"[^>]*at=\"class\"[^>]*$3"; }
+
+# (I) C++: Cache's out-of-line look() starts calling Store::get through a member
+R="$( newRepo icpp )"; ( cd "$R" && put src/store.h 'class Store { public: int get( int k ); };\n' \
+    && put src/store.cpp '#include "store.h"\nint Store::get( int k ) { return k; }\n' \
+    && put src/cache.h 'class Cache { public: int look( int k ); };\n' && put src/cache.cpp '#include "cache.h"\nint Cache::look( int k ) { return k; }\n' \
+    && commit base && put src/cache.h '#include "store.h"\nclass Cache { public: int look( int k ); Store store; };\n' \
+    && put src/cache.cpp '#include "cache.h"\nint Cache::look( int k ) { return store.get( k ); }\n' && commit head ); qd "$R"
+nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
+if [ "$nI" = 1 ] && [ "$( rc "$R" )" = 0 ]; then ok "(I) C++ out-of-line: Cache at=\"class\" ce 0..1 cbo 0..1, report-only"
+else no "(I) C++ Cache class rows=$nI rc=$( rc "$R" ): $( rows "$R" | head -6 )"; fi
+
+# (I) Python
+R="$( newRepo ipy )"; ( cd "$R" && put app/m.py 'class Store:\n    def get(self, k):\n        return k\n\n\nclass Cache:\n    def look(self, k):\n        return k\n' \
+    && commit base && put app/m.py 'class Store:\n    def get(self, k):\n        return k\n\n\nclass Cache:\n    def __init__(self):\n        self.store = Store()\n\n    def look(self, k):\n        return self.store.get(k)\n' \
+    && commit head ); qd "$R"
+nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
+if [ "$nI" = 1 ]; then ok "(I) Python: Cache at=\"class\" ce 0..1 cbo 0..1"; else no "(I) Python Cache class rows=$nI: $( rows "$R" | head -6 )"; fi
+
+# (I) TypeScript (methods carry no scope: the owner is the type whose span holds them)
+R="$( newRepo its )"; ( cd "$R" && put app/m.ts 'export class Store {\n  get(k: string): string { return k; }\n}\nexport class Cache {\n  look(k: string): string { return k; }\n}\n' \
+    && commit base && put app/m.ts 'export class Store {\n  get(k: string): string { return k; }\n}\nexport class Cache {\n  private store: Store = new Store();\n  look(k: string): string { return this.store.get(k); }\n}\n' \
+    && commit head ); qd "$R"
+nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
+if [ "$nI" = 1 ]; then ok "(I) TypeScript: Cache at=\"class\" ce 0..1 cbo 0..1"; else no "(I) TypeScript Cache class rows=$nI: $( rows "$R" | head -6 )"; fi
+
+# (I) Rust (impl blocks)
+R="$( newRepo irs )"; ( cd "$R" && put Cargo.toml '[package]\nname = "c"\nversion = "0.1.0"\n' \
+    && put src/lib.rs 'pub struct Store {}\nimpl Store { pub fn get(&self, k: u32) -> u32 { k } }\npub struct Cache { pub n: u32 }\nimpl Cache { pub fn look(&self, k: u32) -> u32 { k } }\n' \
+    && commit base && put src/lib.rs 'pub struct Store {}\nimpl Store { pub fn get(&self, k: u32) -> u32 { k } }\npub struct Cache { store: Store }\nimpl Cache { pub fn look(&self, k: u32) -> u32 { self.store.get(k) } }\n' \
+    && commit head ); qd "$R"
+nI="$( classRow "$R" Cache 'ce="0[.][.]1"[^>]*cbo="0[.][.]1"' )"
+if [ "$nI" = 1 ]; then ok "(I) Rust: Cache at=\"class\" ce 0..1 cbo 0..1"; else no "(I) Rust Cache class rows=$nI: $( rows "$R" | head -6 )"; fi
+
+# (J) a second type starts calling Store
+R="$( newRepo j )"; ( cd "$R" && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass Cache { public: Store s; int look( int k ) { return s.get( k ); } };\nclass Report { public: int show( int k ) { return k; } };\n' \
+    && commit base && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass Cache { public: Store s; int look( int k ) { return s.get( k ); } };\nclass Report { public: Store s; int show( int k ) { return s.get( k ); } };\n' \
+    && commit head ); qd "$R"
+nJ="$( classRow "$R" Store 'ca="1[.][.]2"' )"
+if [ "$nJ" = 1 ]; then ok "(J) Report starts calling Store: Store at=\"class\" ca 1..2"; else no "(J) Store ca rows=$nJ: $( rows "$R" | head -6 )"; fi
+
+# (K) a new type: no row of its own; the existing type it calls has one
+R="$( newRepo k )"; ( cd "$R" && put src/s.h 'class Store { public: int get( int k ) { return k; } };\n' && commit base \
+    && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass Fresh { public: Store s; int use( int k ) { return s.get( k ); } };\n' && commit head ); qd "$R"
+pK="$( classRow "$R" Store 'ca="0[.][.]1"' )"; nK="$( count "$R" 'sym="Fresh"[^>]*at="class"' )"
+if [ "$pK" = 1 ]; then ok "(K) premise: the existing callee Store has its row (ca 0..1)"; else no "(K) premise: Store rows=$pK: $( rows "$R" | head -6 )"; fi
+if [ "$pK" = 1 ] && [ "$nK" = 0 ]; then ok "(K) the new type Fresh has no class row"; else no "(K) Fresh class rows=$nK (premise rows=$pK)"; fi
+
+# (L) a by-name call does not count, and is disclosed
+R="$( newRepo l )"; ( cd "$R" && put app/m.py 'class Gear:\n    def frob(self):\n        return 1\n\n\nclass Runner:\n    def run(self, x):\n        return 0\n\n\nclass Owner:\n    def go(self):\n        return 0\n' \
+    && commit base && put app/m.py 'class Gear:\n    def frob(self):\n        return 1\n\n\nclass Runner:\n    def run(self, x):\n        return x.frob()\n\n\nclass Owner:\n    def __init__(self):\n        self.g = Gear()\n\n    def go(self):\n        return self.g.frob()\n' \
+    && commit head ); qd "$R"
+pL="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --callees=run --no-cache 2>/dev/null | grep -c 'n="Gear.frob"[^>]*via="name"' )"
+nL="$( count "$R" 'sym="Runner"[^>]*at="class"' )"; oL="$( classRow "$R" Owner 'ce="0[.][.]1"' )"; dL="$( grep -c 'coupling_class_unproven_edges="1"' "$R/qd.out" )"
+if [ "$pL" -ge 1 ]; then ok "(L) premise: Runner.run -> Gear.frob is a via=\"name\" edge"; else no "(L) premise: no via=\"name\" edge seen (count=$pL)"; fi
+if [ "$pL" -ge 1 ] && [ "$nL" = 0 ] && [ "$oL" = 1 ] && [ "$dL" = 1 ]; then ok "(L) the by-name call adds no Runner row; Owner's proven call does; the root says coupling_class_unproven_edges=\"1\""
+else no "(L) Runner rows=$nL Owner rows=$oL disclosure=$dL: $( rows "$R" | head -6 ) $( grep -o '<quality-delta [^>]*>' "$R/qd.out" | head -1 )"; fi
+
+# (M) a Ca jump of 3 at class level
+mkM(){
+    local R; R="$( newRepo "$1" )"
+    ( cd "$R" && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass A { public: int f( int k ) { return k; } };\nclass B { public: int f( int k ) { return k; } };\nclass C { public: int f( int k ) { return k; } };\n' \
+        && commit base && put src/s.h 'class Store { public: int get( int k ) { return k; } };\nclass A { public: Store s; int f( int k ) { return s.get( k ); } };\nclass B { public: Store s; int f( int k ) { return s.get( k ); } };\nclass C { public: Store s; int f( int k ) { return s.get( k ); } };\n' \
+        && commit head ); qd "$R"; printf '%s' "$R"
+}
+R="$( mkM m )"
+nM="$( classRow "$R" Store 'ca="0[.][.]3"[^>]*cand="1"' )"
+if [ "$nM" = 1 ] && [ "$( gating "$R" )" = 0 ]; then ok "(M) three new callers: Store at=\"class\" ca 0..3 cand=\"1\", gating 0"; else no "(M) Store cand rows=$nM gating=$( gating "$R" ): $( rows "$R" | head -6 )"; fi
+firstAt="$( rows "$R" | grep 'facet="coupling-change"' | head -1 | grep -o 'at="[a-z]*"' )"
+if [ "$firstAt" = 'at="class"' ]; then ok "(M) class rows lead the coupling-change rows"; else no "(M) the first coupling-change row is $firstAt"; fi
+
+# (N) determinism + legend coverage
+cp "$R/qd.out" "$TMP/m.first"; qd "$R"
+if [ -s "$TMP/m.first" ] && cmp -s "$TMP/m.first" "$R/qd.out"; then ok "(N) (M) run twice is byte-identical"; else no "(N) the two runs differ: $( diff "$TMP/m.first" "$R/qd.out" | head -4 )"; fi
+full="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full 2>/dev/null | grep -o '<!--.*-->' | tr -d '\n' )"
+nF="$( printf '%s' "$full" | grep -c 'cbo= the coupled' )"; nR="$( printf '%s' "$full" | grep -c 'rfc= its methods' )"; nC="$( grep -c 'cbo=/rfc=' "$R/qd.out" )"
+if [ "$nF" = 1 ] && [ "$nR" = 1 ] && [ "$nC" = 1 ]; then ok "(N) cbo= and rfc= are defined in the full and the compact legend"; else no "(N) full cbo=$nF rfc=$nR compact=$nC"; fi
+
+# ── the optional .ripwire_arch_rules ──────────────────────────────────────────────────────────────────────
+# (O) no file: an option in the at= reading, no root attribute
+R="$( mkM o )"
+nO="$( grep -c 'coupling_modules' "$R/qd.out" )"; hO="$( grep -c 'subsystems declared in the optional .ripwire_arch_rules (--arch-init writes one)' "$R/qd.out" )"
+if [ "$( rows "$R" | grep -c . )" -ge 1 ] && [ "$nO" = 0 ] && [ "$hO" = 1 ]; then ok "(O) no rules file: no coupling_modules attribute; the at= reading offers --arch-init"
+else no "(O) coupling_modules mentions=$nO hint=$hO rows=$( rows "$R" | grep -c . )"; fi
+
+# (P) a malformed file: the parser's path:line reason on the root
+R="$( newRepo p )"; ( cd "$R" && put .ripwire_arch_rules 'layer core = lib/\nlayr ui = app/\n' && put lib/hub.h 'int hub();\n' && put app/a.c 'int a() { return 1; }\n' \
+    && commit base && put app/a.c '#include "../lib/hub.h"\nint a() { return hub(); }\n' && commit head ); qd "$R"
+nP="$( grep -c 'coupling_modules_error="[.]ripwire_arch_rules:2: unrecognized keyword' "$R/qd.out" )"
+if [ "$nP" = 1 ]; then ok "(P) a malformed rules file: coupling_modules_error=\".ripwire_arch_rules:2: unrecognized keyword ...\""
+else no "(P) error attr=$nP: $( grep -o '<quality-delta [^>]*>' "$R/qd.out" | head -1 )"; fi
 
 if [ "$fail" = 0 ]; then echo "qdcouplingcheck: ALL PASS"; exit 0; fi
 echo "qdcouplingcheck: SOME FAILED"; exit 1

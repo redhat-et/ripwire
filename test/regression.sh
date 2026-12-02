@@ -327,6 +327,7 @@ for _g in \
     apisurfacelangcheck \
     archcheck \
     archhonestcheck \
+    archinitcheck \
     archmetricscheck \
     archunqualifiedcheck \
     argvdiffcheck \

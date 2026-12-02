@@ -8,12 +8,16 @@
 //                    unless every file the change put in a cycle is test code (test scope: report-only).
 //                    A cycle is the one yes/no fact in the set (pt-act's noise study on #845: 18 real merge
 //                    pairs, no cycle moved), and cycles predict defects and change-proneness (Oyetoyan et al.).
-//   coupling-change  Ca (afferent: who depends on it) and Ce (efferent: what it depends on) rose, at three
-//                    granularities, each row saying which with at=:
+//   coupling-change  Ca (afferent: who depends on it) and Ce (efferent: what it depends on) rose, at four
+//                    granularities, each row saying which with at=, in this order:
+//                      class   the PRIMARY level (owner 12-02): distinct other types, from the proven call edges between
+//                              their members (couplingClassesOf), with cbo= (Chidamber & Kemerer 1994: the coupled types
+//                              as one set) and rfc= (its methods plus the distinct methods they call). Only for a type
+//                              that existed at the baseline;
 //                      file    distinct in-repo files, from the same load-time graph --deps reads;
 //                      dir     distinct directories, with I/A/D — src/arch.h computeModuleMetrics, --arch's numbers;
-//                      module  distinct layers the repo declares in its `.ripwire_arch_rules` (the --arch grammar),
-//                              because a directory is often, not always, a subsystem.
+//                      module  distinct layers the repo declares in its OPTIONAL `.ripwire_arch_rules` (the --arch
+//                              grammar; `--arch-init` writes one), for subsystems that do not line up with directories.
 //                    REPORT-ONLY. cand="1" marks |dCa| or |dCe| >= 3, the first gating candidate #845 ruled on.
 //                    A row says the change made coupling GROW on an existing unit (El Emam et al. 2001: size
 //                    confounds the absolute levels, so the level alone is never the finding).
@@ -23,11 +27,11 @@
 //
 // The baseline half (CouplingSnap) is computed from the base tree qd already ingests, in computeSnapshot, and is
 // stored in the qsnap/qbase blob beside the per-symbol records: no git walk of its own. The target half is the same
-// function over the target index, so both sides are one rule.
+// function over the target index, so both sides are one rule. The class facts need the call graph, so computeSnapshot
+// and appendCouplingRows add them with couplingClassesOf beside it.
 //
-// SEAM (PR2): class-level coupling (CBO/RFC, type-to-type Ca/Ce) is another CouplingAt value with its own facts in
-// CouplingSnap and its own pass in couplingFindings; the finding record, the row adapter and the legend already
-// carry an at= that is not fixed to these three.
+// SEAM: a further granularity is another CouplingAt value with its own facts in CouplingSnap and its own pass in
+// couplingFindings, as at="class" was added; the finding record, the row adapter and the legend carry any at=.
 
 #include "model.h"
 #include "graph.h"              // resolveStructuralIncludeAdj, rustContainmentCut, sccCycles — the --deps graph and its cycle cut
@@ -70,6 +74,14 @@ struct CouplingSnap
     std::vector<std::uint64_t> fileHashes;      // sorted fnv1a64 of EVERY file's relative path: "the file existed"
     std::vector<CouplingDir>   dirs;            // sorted by path
     std::uint32_t              unreadLangs = 0; // bit i = Lang( i ): languages of non-test files whose edges are not read
+    // at="class" (couplingClassesOf): the type graph, method→method and method→type call edges rolled up to the owning types
+    bool                       classKnown = false;     // recorded by a binary that computes it (a v45 blob: false)
+    std::vector<std::string>   classIds;               // sorted "path\x1fname": every non-test type with an owner fact
+    std::vector<std::uint32_t> classRfc;               // parallel: C&K RFC = distinct own methods + distinct methods they call
+    std::vector<std::uint64_t> classEdges;             // sorted unique ( from << 32 | to ), indices into classIds, from != to
+    std::uint32_t              classUnreadLangs = 0;   // bit i = Lang( i ): has types but no method was mapped to an owner
+    std::uint32_t              classNameEdges   = 0;   // cross-type call edges left out: bound by name alone, split or inferred
+    std::vector<std::uint32_t> classLine;              // NEVER SERIALIZED: parallel to classIds, the type's 1-based line (the row locator)
 };
 
 inline std::uint64_t packCouplingEdge( std::uint32_t from, std::uint32_t to ) noexcept
@@ -180,6 +192,244 @@ inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view ro
     return snap;
 }
 
+// ── at="class": the type graph ───────────────────────────────────────────────────────────────────────────────────
+// A type is a class, struct or interface symbol outside test scope. Its members are the callables (methods, and Python's
+// functions) it owns, found the way --metrics' lcom4 groups them (graph.h fillQMetricsLcom4: the member's scope names a type
+// in the same file), widened twice: a member defined apart from its type (a C++ .cpp, a Rust impl or Go method in another
+// file) names a type no other type of that name shares (one resolution, never a guess between two), and a member with no scope (TypeScript methods) belongs to the innermost type
+// whose span holds it. Edges are the call graph's, read only where the resolver PROVED the target: a via="name" edge (the
+// receiver unproven), a split arm and an inferred one-implementor edge are left out and counted (classNameEdges), since
+// counting them lets a common method name couple unrelated types. Test code is out of the graph: a test calling a type is
+// not the coupling a design review asks about.
+namespace couplingclass
+{
+inline bool isTypeKind( SymKind k ) noexcept
+{
+    return k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface;
+}
+inline bool isCallableKind( SymKind k ) noexcept
+{
+    return k == SymKind::Function || k == SymKind::Method;
+}
+// the languages whose members are often defined in another file than their type (a .cpp, an impl block in another module,
+// a Go method beside its package's type, a Swift/Kotlin extension, a C# partial class): a member whose scope names no type
+// in its own file belongs to the one type of that name in the tree, when there is exactly one
+inline bool definesMembersApart( Lang l ) noexcept
+{
+    return l == Lang::Cpp || l == Lang::C || l == Lang::ObjC || l == Lang::Rust || l == Lang::Go || l == Lang::Swift || l == Lang::Kotlin || l == Lang::CSharp;
+}
+// the last segment of a scope ("ns::Outer::Inner" or "pkg.Outer" -> the innermost name)
+inline std::string_view lastScopeSegment( std::string_view scope ) noexcept
+{
+    const std::size_t colon = scope.rfind( "::" );
+    const std::size_t dot   = scope.rfind( '.' );
+    std::size_t       cut   = std::string_view::npos;
+    if( colon != std::string_view::npos )
+    {
+        cut = colon + 2;
+    }
+    if( dot != std::string_view::npos && ( cut == std::string_view::npos || dot + 1 > cut ) )
+    {
+        cut = dot + 1;
+    }
+    return cut == std::string_view::npos ? scope : scope.substr( cut );
+}
+// a type's display name: its scope when the scope already ends in the name (Python spells a class's scope as itself),
+// else scope::name, else the bare name
+inline std::string typeName( const Symbol& s )
+{
+    if( s.scope.empty() || s.scope == s.name )
+    {
+        return std::string( s.name );
+    }
+    if( lastScopeSegment( s.scope ) == std::string_view( s.name ) )
+    {
+        return std::string( s.scope );
+    }
+    return std::string( s.scope ) + "::" + std::string( s.name );
+}
+// true when the edge's target was proven: not via="name", not a markdown link, not a split arm, not an inferred implementor
+inline bool isProvenEdge( const Graph& g, std::size_t e ) noexcept
+{
+    if( e < g.outNameOnly.size() && g.outNameOnly[e] != 0 )
+    {
+        return false;
+    }
+    return !( e < g.outProv.size() && ( g.outProv[e] == 3u || g.outProv[e] == kProvImpl ) );
+}
+} // namespace couplingclass
+
+// The class facts of one indexed tree into `snap` (its class* fields). `g` is that tree's call graph.
+inline void couplingClassesOf( CouplingSnap& snap, const IngestResult& ing, const Graph& g, std::string_view root )
+{
+    using namespace couplingclass;
+    snap.classKnown = true;
+    const std::size_t symbolCount = ing.symbols.size();
+    const std::size_t fileCount   = ing.files.size();
+    std::vector<char> testFile( fileCount, 0 );
+    for( std::size_t f = 0; f < fileCount; ++f )
+    {
+        testFile[f] = isTestPath( relForHash( ing.files[f], root ) ) ? 1 : 0;
+    }
+
+    // the types, in symbol order first; identities sorted below
+    std::vector<NodeId>                              typeSyms;
+    std::vector<std::vector<NodeId>>                 typesInFile( fileCount );
+    std::vector<std::pair<std::string, NodeId>>      byName;   // sorted (bare name, type symbol) for the out-of-line fallback
+    for( const Symbol& s : ing.symbols )
+    {
+        if( isTypeKind( s.kind ) && s.fileId < fileCount && testFile[ s.fileId ] == 0 )
+        {
+            typeSyms.push_back( s.id );
+            typesInFile[ s.fileId ].push_back( s.id );
+            byName.emplace_back( std::string( s.name ), s.id );
+        }
+    }
+    std::sort( byName.begin(), byName.end() );
+    const auto uniqueByName = [ & ]( std::string_view name ) -> NodeId
+    {
+        const auto lo = std::lower_bound( byName.begin(), byName.end(), name, []( const std::pair<std::string, NodeId>& a, std::string_view b ) { return a.first < b; } );
+        if( lo == byName.end() || lo->first != name || ( lo + 1 != byName.end() && ( lo + 1 )->first == name ) )
+        {
+            return kNoNode;   // none, or two types share the name: no guess between them
+        }
+        return lo->second;
+    };
+
+    // owner type symbol of every symbol (a type owns itself), kNoNode = no owner
+    std::vector<NodeId> ownerSym( symbolCount, kNoNode );
+    std::uint32_t       typedLangs = 0, ownedLangs = 0;
+    for( const NodeId t : typeSyms )
+    {
+        ownerSym[t] = t;
+        typedLangs |= std::uint32_t( 1 ) << static_cast<std::uint32_t>( ing.symbols[t].lang );
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        if( !isCallableKind( s.kind ) || s.fileId >= fileCount || testFile[ s.fileId ] != 0 )
+        {
+            continue;
+        }
+        NodeId owner = kNoNode;
+        if( !s.scope.empty() )
+        {
+            const std::string_view seg = lastScopeSegment( s.scope );
+            for( const NodeId t : typesInFile[ s.fileId ] )
+            {
+                if( std::string_view( ing.symbols[t].name ) == seg )
+                {
+                    owner = t;   // lcom4's rule: the scope names a type in the same file (first, lowest id)
+                    break;
+                }
+            }
+            if( owner == kNoNode && definesMembersApart( s.lang ) )
+            {
+                owner = uniqueByName( seg );   // `int Store::get()` in a .cpp, an `impl Store` or a Go method in another file
+            }
+        }
+        if( owner == kNoNode )
+        {
+            std::uint32_t span = 0xFFFFFFFFu;   // the innermost type whose span holds the member
+            for( const NodeId t : typesInFile[ s.fileId ] )
+            {
+                const Symbol& ts = ing.symbols[t];
+                if( t != s.id && ts.sigStartByte <= s.sigStartByte && s.endByte <= ts.endByte && ts.endByte - ts.sigStartByte < span )
+                {
+                    owner = t;
+                    span  = ts.endByte - ts.sigStartByte;
+                }
+            }
+        }
+        if( owner != kNoNode )
+        {
+            ownerSym[ s.id ] = owner;
+            ownedLangs |= std::uint32_t( 1 ) << static_cast<std::uint32_t>( ing.symbols[ owner ].lang );
+        }
+    }
+    snap.classUnreadLangs = typedLangs & ~ownedLangs;
+
+    // identities: sorted, and each type symbol's slot (two symbols with one identity — a re-opened type — share a slot)
+    std::vector<std::pair<std::string, NodeId>> ids;
+    ids.reserve( typeSyms.size() );
+    for( const NodeId t : typeSyms )
+    {
+        ids.emplace_back( couplingRel( ing.files[ ing.symbols[t].fileId ], root ) + '\x1f' + typeName( ing.symbols[t] ), t );
+    }
+    std::sort( ids.begin(), ids.end() );
+    std::vector<std::uint32_t> slotOfType( symbolCount, 0xFFFFFFFFu );
+    for( const auto& [ id, t ] : ids )
+    {
+        if( snap.classIds.empty() || snap.classIds.back() != id )
+        {
+            snap.classIds.push_back( id );
+            snap.classLine.push_back( ing.symbols[t].line );
+        }
+        slotOfType[t] = std::uint32_t( snap.classIds.size() - 1 );
+    }
+    const auto slotOf = [ & ]( NodeId sym ) -> std::uint32_t
+    {
+        return sym < symbolCount && ownerSym[sym] != kNoNode ? slotOfType[ ownerSym[sym] ] : 0xFFFFFFFFu;
+    };
+
+    // edges rolled up to types, and RFC's response set: own member names + the distinct callables they call
+    const std::uint32_t                     classCount = std::uint32_t( snap.classIds.size() );
+    std::vector<std::vector<std::uint64_t>> response( classCount );
+    const auto memberKey = [ & ]( NodeId sym ) -> std::uint64_t
+    {
+        const Symbol&       s    = ing.symbols[sym];
+        const std::uint32_t slot = slotOf( sym );
+        const std::uint64_t name = fnv1a64( s.name ) & 0xFFFFFFFFu;   // a declaration and its definition are one method
+        return slot != 0xFFFFFFFFu ? ( std::uint64_t( 1 ) << 63 ) | ( std::uint64_t( slot ) << 32 ) | name : ( std::uint64_t( s.fileId ) << 32 ) | name;
+    };
+    const std::size_t outRows = g.outOff.empty() ? 0 : std::min( symbolCount, g.outOff.size() - 1 );
+    for( NodeId a = 0; a < symbolCount; ++a )
+    {
+        const std::uint32_t from = slotOf( a );
+        if( from == 0xFFFFFFFFu )
+        {
+            continue;
+        }
+        const bool isMember = isCallableKind( ing.symbols[a].kind );
+        if( isMember )
+        {
+            response[from].push_back( memberKey( a ) );
+        }
+        if( a >= outRows )
+        {
+            continue;
+        }
+        for( std::uint32_t e = g.outOff[a]; e < g.outOff[ std::size_t( a ) + 1 ]; ++e )
+        {
+            const NodeId b = g.outTargets[e];
+            if( b >= symbolCount || testFile[ ing.symbols[b].fileId ] != 0 )
+            {
+                continue;
+            }
+            const std::uint32_t to = slotOf( b );
+            if( !isProvenEdge( g, e ) )
+            {
+                snap.classNameEdges += to != 0xFFFFFFFFu && to != from ? 1u : 0u;
+                continue;
+            }
+            if( isMember && isCallableKind( ing.symbols[b].kind ) )
+            {
+                response[from].push_back( memberKey( b ) );
+            }
+            if( to != 0xFFFFFFFFu && to != from )
+            {
+                snap.classEdges.push_back( packCouplingEdge( from, to ) );
+            }
+        }
+    }
+    rw::sortutil::sortUnique( snap.classEdges );
+    snap.classRfc.resize( classCount );
+    for( std::uint32_t c = 0; c < classCount; ++c )
+    {
+        rw::sortutil::sortUnique( response[c] );
+        snap.classRfc[c] = std::uint32_t( response[c].size() );
+    }
+}
+
 // ── the blob form (appended to the qsnap blob; quality.h serializeSnapshot / deserializeSnapshot) ──────────────────
 namespace couplingblob
 {
@@ -266,6 +516,17 @@ inline void appendCouplingBlob( std::string& buf, const CouplingSnap& s )
         put( buf, d.abstractTypes );
         put( buf, std::uint8_t( d.unknown ? 1 : 0 ) );
     }
+    // v46: the class facts (classLine is the target's locator, never stored)
+    put( buf, std::uint8_t( s.classKnown ? 1 : 0 ) );
+    put( buf, s.classUnreadLangs );
+    put( buf, s.classNameEdges );
+    put( buf, std::uint32_t( s.classIds.size() ) );
+    for( std::size_t c = 0; c < s.classIds.size(); ++c )
+    {
+        putText( buf, s.classIds[c] );
+        put( buf, s.classRfc[c] );
+    }
+    putWords( buf, s.classEdges );
 }
 
 // false on any short or malformed record (the caller rejects the whole blob, the qsnap way)
@@ -303,15 +564,33 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
         }
         d.unknown = unknown != 0;
     }
-    return true;
+    std::uint8_t  classKnown = 0;
+    std::uint32_t classCount = 0;
+    if( !get( p, end, classKnown ) || !get( p, end, s.classUnreadLangs ) || !get( p, end, s.classNameEdges ) || !get( p, end, classCount )
+        || std::uint64_t( end - p ) / ( sizeof( std::uint32_t ) * 2 ) < classCount )
+    {
+        return false;
+    }
+    s.classKnown = classKnown != 0;
+    s.classIds.resize( classCount );
+    s.classRfc.resize( classCount );
+    for( std::uint32_t c = 0; c < classCount; ++c )
+    {
+        if( !getText( p, end, s.classIds[c] ) || !get( p, end, s.classRfc[c] ) || ( c > 0 && !( s.classIds[c - 1] < s.classIds[c] ) ) )
+        {
+            return false;
+        }
+    }
+    return getWords( p, end, s.classEdges, classCount );
 }
 
 // ── the comparison ───────────────────────────────────────────────────────────────────────────────────────────────
-enum class CouplingAt : std::uint8_t { File, Dir, Module };   // PR2 adds Class
+enum class CouplingAt : std::uint8_t { Class, File, Dir, Module };   // the emit order: class first, the primary level
 inline constexpr std::string_view couplingAtName( CouplingAt at ) noexcept
 {
     switch( at )
     {
+        case CouplingAt::Class:  return "class";
         case CouplingAt::File:   return "file";
         case CouplingAt::Dir:    return "dir";
         case CouplingAt::Module: return "module";
@@ -327,7 +606,10 @@ inline constexpr std::size_t      kCouplingCycleShown     = 8;   // a cycle row 
 struct CouplingFinding
 {
     std::string_view facet;          // kCouplingNewCycle | kCouplingChange
-    std::string      unit;           // the file, directory or module (new-cycle: the first file the change put in the cycle)
+    std::string      unit;           // the type, file, directory or module (new-cycle: the first file the change put in the cycle)
+    std::string      path;           // at="class": the type's root-relative file (the row's p= locator); "" otherwise
+    std::uint32_t    line = 0;       // at="class": the type's 1-based line
+    std::uint8_t     rank = 0;       // the emit order within the kind: 0 new-cycle, then 1 + CouplingAt
     std::uint32_t    was = 0;        // coupling-change: Ca+Ce at the baseline; new-cycle: the largest baseline cycle it grew from
     std::uint32_t    now = 0;        // coupling-change: Ca+Ce now; new-cycle: the cycle's size now
     std::uint64_t    key = 0;        // the ack identity
@@ -403,6 +685,7 @@ inline bool changeFinding( CouplingAt at, std::string_view unit, std::uint32_t c
     out.now   = ca1 + ce1;
     out.isNew = isNew;
     out.reportOnly = true;   // sev="minor": coupling-change never gates, so it is never counted as a major preexisting-worse row
+    out.rank       = std::uint8_t( 1 + std::uint8_t( at ) );
     out.key   = fnv1a64( std::string( "coupling\x1f" ) + std::string( couplingAtName( at ) ) + '\x1f' + std::string( unit ) );
     out.attrs.emplace_back( "at", std::string( couplingAtName( at ) ) );
     out.attrs.emplace_back( "ca", countMove( ca0, ca1 ) );
@@ -460,6 +743,78 @@ inline void appendFileFindings( const CouplingSnap& base, const std::vector<std:
             markCandidate( f, was.ca[u], was.ce[u], is.ca[u], is.ce[u] );
             out.push_back( std::move( f ) );
         }
+    }
+}
+
+// at="class": per type that existed at the baseline, distinct types on each side (ca/ce), their union (cbo, Chidamber & Kemerer)
+// and the response set (rfc). A row when any of the four rose; a new type has none (El Emam et al. 2001: report growth on an
+// existing unit, never a level). `baseIds` are the baseline identities re-spelled at their current paths.
+struct ClassCounts
+{
+    std::vector<std::uint32_t> ca, ce, cbo;
+};
+inline ClassCounts classCounts( const std::vector<std::uint64_t>& edges, std::uint32_t classCount )
+{
+    ClassCounts                c{ std::vector<std::uint32_t>( classCount, 0 ), std::vector<std::uint32_t>( classCount, 0 ), std::vector<std::uint32_t>( classCount, 0 ) };
+    std::vector<std::uint64_t> neighbours;   // ( c << 32 | other ), both directions, for cbo's union
+    neighbours.reserve( edges.size() * 2 );
+    for( const std::uint64_t e : edges )
+    {
+        ++c.ce[ couplingEdgeFrom( e ) ];
+        ++c.ca[ couplingEdgeTo( e ) ];
+        neighbours.push_back( e );
+        neighbours.push_back( packCouplingEdge( couplingEdgeTo( e ), couplingEdgeFrom( e ) ) );
+    }
+    rw::sortutil::sortUnique( neighbours );
+    for( const std::uint64_t n : neighbours )
+    {
+        ++c.cbo[ couplingEdgeFrom( n ) ];
+    }
+    return c;
+}
+inline void appendClassFindings( const CouplingSnap& base, const std::vector<std::string>& baseIds, const CouplingSnap& now, std::vector<CouplingFinding>& out )
+{
+    std::vector<std::pair<std::string_view, std::uint32_t>> wasAt;   // sorted (identity now, baseline slot)
+    wasAt.reserve( baseIds.size() );
+    for( std::uint32_t c = 0; c < baseIds.size(); ++c )
+    {
+        wasAt.emplace_back( baseIds[c], c );
+    }
+    std::sort( wasAt.begin(), wasAt.end() );
+    const ClassCounts was = classCounts( base.classEdges, std::uint32_t( base.classIds.size() ) );
+    const ClassCounts is  = classCounts( now.classEdges, std::uint32_t( now.classIds.size() ) );
+    for( std::uint32_t c = 0; c < now.classIds.size(); ++c )
+    {
+        const std::string& id = now.classIds[c];
+        const auto it = std::lower_bound( wasAt.begin(), wasAt.end(), std::string_view( id ), []( const std::pair<std::string_view, std::uint32_t>& a, std::string_view b ) { return a.first < b; } );
+        if( it == wasAt.end() || it->first != id )
+        {
+            continue;   // a new type: no row
+        }
+        const std::uint32_t b = it->second;
+        if( is.ca[c] <= was.ca[b] && is.ce[c] <= was.ce[b] && is.cbo[c] <= was.cbo[b] && now.classRfc[c] <= base.classRfc[b] )
+        {
+            continue;
+        }
+        const std::size_t sep = id.find( '\x1f' );
+        CouplingFinding   f;
+        f.facet      = kCouplingChange;
+        f.unit       = id.substr( sep + 1 );
+        f.path       = id.substr( 0, sep );
+        f.line       = c < now.classLine.size() ? now.classLine[c] : 0;
+        f.was        = was.ca[b] + was.ce[b];
+        f.now        = is.ca[c] + is.ce[c];
+        f.reportOnly = true;
+        f.rank       = std::uint8_t( 1 + std::uint8_t( CouplingAt::Class ) );
+        f.key        = fnv1a64( std::string( "coupling\x1f" "class\x1f" ) + id );
+        f.attrs.emplace_back( "at", std::string( couplingAtName( CouplingAt::Class ) ) );
+        f.attrs.emplace_back( "ca", countMove( was.ca[b], is.ca[c] ) );
+        f.attrs.emplace_back( "ce", countMove( was.ce[b], is.ce[c] ) );
+        f.attrs.emplace_back( "i", ratioMove( instability( was.ca[b], was.ce[b] ), instability( is.ca[c], is.ce[c] ) ) );
+        f.attrs.emplace_back( "cbo", countMove( was.cbo[b], is.cbo[c] ) );
+        f.attrs.emplace_back( "rfc", countMove( base.classRfc[b], now.classRfc[c] ) );
+        markCandidate( f, was.ca[b], was.ce[b], is.ca[c], is.ce[c] );
+        out.push_back( std::move( f ) );
     }
 }
 
@@ -642,11 +997,13 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
 } // namespace couplingdetail
 
 // The repo's declared modules: `.ripwire_arch_rules` at the target root, read only when it is a regular file (a link is not
-// followed). `state` is "" when there is none, "read" when its layers were loaded, "unread" when it is present and unusable.
+// followed). The file is OPTIONAL: class, file and dir rows need none. `state` is "" when there is none, "read" when its layers
+// were loaded, "error" when it is present and unusable, and then `error` is the reason, "path:line: why" (the parser's own).
 struct CouplingModules
 {
     ArchRules   rules;
     std::string state;
+    std::string error;
 };
 inline constexpr std::string_view kCouplingRulesFile = ".ripwire_arch_rules";
 inline CouplingModules couplingModulesAt( std::string_view root )
@@ -659,13 +1016,29 @@ inline CouplingModules couplingModulesAt( std::string_view root )
     {
         return out;
     }
+    out.state = "error";
     if( !std::filesystem::is_regular_file( st ) )
     {
-        out.state = "unread";
+        out.error = std::string( kCouplingRulesFile ) + ": not a regular file";
         return out;
     }
     out.rules = parseArchRules( path.string() );
-    out.state = out.rules.loaded && !out.rules.layerNames.empty() ? "read" : "unread";
+    if( out.rules.parseError )
+    {
+        out.error = std::string( kCouplingRulesFile ) + ":" + std::to_string( out.rules.parseErrorLine ) + ": " + out.rules.parseErrorWhy;
+    }
+    else if( !out.rules.loaded )
+    {
+        out.error = std::string( kCouplingRulesFile ) + ": cannot be read";
+    }
+    else if( out.rules.layerNames.empty() )
+    {
+        out.error = std::string( kCouplingRulesFile ) + ": declares no layer";
+    }
+    else
+    {
+        out.state = "read";
+    }
     return out;
 }
 
@@ -679,10 +1052,10 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
     {
         return out;
     }
-    std::vector<std::string> basePaths = base.paths;   // re-spelled at the current paths; order changes, so edges re-map below
+    std::vector<std::string>                         basePaths = base.paths;   // re-spelled at the current paths; order changes, so edges re-map below
+    std::vector<std::pair<std::string, std::string>> earlierToNow;             // sorted (earlier path, current path)
     if( !renamedFrom.empty() )
     {
-        std::vector<std::pair<std::string, std::string>> earlierToNow;
         for( const auto& [ current, earlier ] : renamedFrom )
         {
             for( const std::string& e : earlier )
@@ -701,6 +1074,21 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
         }
     }
     couplingdetail::appendCycleFindings( base, basePaths, now, out );
+    if( base.classKnown && now.classKnown )
+    {
+        std::vector<std::string> baseIds = base.classIds;   // "path\x1fname", the path re-spelled like basePaths
+        for( std::string& id : baseIds )
+        {
+            const std::size_t sep = id.find( '\x1f' );
+            const auto        it  = std::lower_bound( earlierToNow.begin(), earlierToNow.end(), std::string_view( id ).substr( 0, sep ),
+                                                      []( const std::pair<std::string, std::string>& x, std::string_view y ) { return x.first < y; } );
+            if( it != earlierToNow.end() && it->first == std::string_view( id ).substr( 0, sep ) )
+            {
+                id = it->second + id.substr( sep );
+            }
+        }
+        couplingdetail::appendClassFindings( base, baseIds, now, out );
+    }
     couplingdetail::appendFileFindings( base, basePaths, now, out );
     couplingdetail::appendDirFindings( base, now, out );
     if( modules.state == "read" )
