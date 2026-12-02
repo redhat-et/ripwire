@@ -1544,7 +1544,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
 // an agent sent `--grep="A|B|C"`, the literal scan matched the bars as text and answered hits=0 complete=1, and the
 // agent ignored next=--regex= and re-ran its native Grep. So a LITERAL pattern with a bare | between words
 // (grepPatternMeta's "|" piece) whose literal scan found NOTHING — no indexed hit, no unindexed hit, nothing held back by a
-// span tier, no and/not terms — answers with its regex reading (grepMetaRegex, the same regex next= names) and says so
+// span tier, no and/not terms, every indexed file read whole — answers with its regex reading (grepMetaRegex, the same regex next= names) and says so
 // in literal_hits=. The zero is checked on the literal scan itself, so a pattern without that piece, or one the literal
 // reading matched, is answered exactly as before; a pattern with no regex reading the parser accepts keeps the literal
 // zero. complete= stays honest: the regex answer never claims it (emitGrepAnswer's scanExhaustive).
@@ -1562,8 +1562,10 @@ int emitGrepReport( const MainDispatch& d )
         localPhases = collectGrepScanPhases( cfg, d.ing );
         literal     = &localPhases;
     }
-    const bool literalZero = literal->found.raw.empty() && literal->aux.hits.empty() && literal->terms.empty() && !literal->found.isBudgetReached
-                          && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0;
+    // the zero must be a TOTAL: a literal scan that skipped an unreadable indexed file, degraded, or left an oversize file unread
+    // (found.cleanScan(), aux.oversizeUnread: scanExhaustive's read arms) keeps its own answer, which discloses that shortfall
+    const bool literalZero = literal->found.raw.empty() && literal->aux.hits.empty() && literal->terms.empty() && literal->found.cleanScan()
+                          && literal->aux.oversizeUnread == 0 && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0;
     const std::string alternation = literalZero ? rw::grepMetaRegex( cfg.grep ) : std::string();
     if( alternation.empty() )
     {

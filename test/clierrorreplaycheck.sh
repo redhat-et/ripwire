@@ -20,11 +20,13 @@
 #   (E) a query with no repair (an unknown operator) keeps the parser's own three-line message
 #   (F) the cases the implicit root must NOT take, as replayed here: --listen, a $HOME cwd, an empty positional, a run
 #       validateConfig refuses
-#   (G) no suggestion that would itself be refused or mean something else: an unresolved name, a `::` name, prose; a
-#       10 000-deep expression is refused by name, no crash
+#   (G) no suggestion that would itself be refused or mean something else: an unresolved name, a `::` name, prose, all(x); a
+#       threshold keeps its comparator (=N is exactly N, an explicit >=0 is every symbol); a 10 000-deep expression is refused by
+#       name, no crash
 #   (H) each literal --grep alternation: the answer is its regex reading (hits > 0, literal_hits="0", no complete=, the
 #       attribute defined in both legends); a bar the literal scan DOES match, and a pattern with no bar, answer as
-#       before (complete="1", no literal_hits=). Red on a binary without the fallback.
+#       before (complete="1", no literal_hits=). Red on a binary without the fallback. A literal scan that could not read an
+#       indexed file keeps its literal answer and its unread_files= (its zero is no total).
 # Premise: every arm counts what it replayed and FAILs on zero; (A)+(D)+(H) must replay all 11 trace commands.
 #
 #   bash test/clierrorreplaycheck.sh [BIN]
@@ -227,6 +229,22 @@ for e in 'callers(nosuchthing)' 'callers(path::join)' 'functions with no callers
         no "(G) '$e': exit $grc, stderr: $( head -c 300 "$TMP/ge" )"
     fi
 done
+# (G) a threshold keeps its comparator: =N / ==N is exactly N (at least N less at least N+1; the strict filters keep >= N), an
+#     explicit >=0 keeps every symbol (only a bare or equal 0 reads as "no callers"), and all(x) has no strict form
+gt_expr=( 'cx:==2'                    'cx:=2'                    'fanin:==3'                       'fanin:>=0'      'fanin:==0'             'cx:>2'      'all(name("nosuchthing"))' 'and(fanin(all(name("nosuchthing")),0),kind(all,fn))' )
+gt_want=( 'not(cx(all,2),cx(all,3))' 'not(cx(all,2),cx(all,3))' 'not(fanin(all,3),fanin(all,4))' 'fanin(all,0)'   'not(all,fanin(all,1))' 'cx(all,3)'  ''                         '' )
+gt_n=0
+for i in "${!gt_expr[@]}"; do
+    e="${gt_expr[$i]}"; want="${gt_want[$i]}"
+    ( cd "$REPO" && "$BIN" . --graph-query="$e" >/dev/null 2>"$TMP/gt" ); gtrc=$?
+    got="$( head -1 "$TMP/gt" | sed -n "s/.* — nearest valid form: --graph-query='\([^']*\)'.*/\1/p" )"
+    if [ "$gtrc" = 1 ] && [ "$got" = "$want" ] && { [ -n "$want" ] || grep -q '^  grammar: ' "$TMP/gt"; }; then
+        gt_n=$(( gt_n + 1 )); ok "(G) '$e' -> ${want:-no suggestion, the parser message}"
+    else
+        no "(G) '$e': exit $gtrc, suggested '$got', want '${want:-none}'"
+    fi
+done
+[ "$gt_n" = "${#gt_expr[@]}" ] || no "(G) premise: $gt_n of ${#gt_expr[@]} comparator cases passed"
 deep="$( python3 -c 'print("cx(" * 10000 + "all" + ",1)" * 10000)' )"
 ( cd "$REPO" && ulimit -s 2048 && "$BIN" . --graph-query="$deep" >/dev/null 2>"$TMP/gd" ); drc=$?
 if [ "$drc" = 1 ] && grep -qF 'nests deeper than' "$TMP/gd"; then
@@ -272,6 +290,30 @@ for e in 'a|b' 'class HTTPException'; do
     fi
 done
 [ "$h_n" = 5 ] || no "(H) premise: $h_n of 5 cases passed"
+# (H) a literal zero is a TOTAL only when the literal scan read every indexed file: indexed warm, then one file made unreadable,
+#     the zero-hit alternation keeps the literal answer and its unread_files= disclosure (no regex reading, no literal_hits=)
+UH="$TMP/unreadalt"; mkdir -p "$UH/tree" "$UH/xdg"
+printf 'export class zqAltTok {}\n' >"$UH/tree/a.ts"
+printf 'export const zqOtherTok = 1\n' >"$UH/tree/b.ts"
+XDG_CACHE_HOME="$UH/xdg" "$BIN" "$UH/tree" --grep='class zqAltTok|zqAltTok =' --legend=compact >"$UH/warm.out" 2>/dev/null
+if grep -o '<grep [^>]*' "$UH/warm.out" | grep -qF ' literal_hits="0"'; then
+    chmod 000 "$UH/tree/b.ts"
+    if cat "$UH/tree/b.ts" >/dev/null 2>&1; then
+        printf '  SKIP  (H) unreadable: chmod 000 does not stop this user reading the file (root?)\n'
+    else
+        XDG_CACHE_HOME="$UH/xdg" "$BIN" "$UH/tree" --grep='class zqAltTok|zqAltTok =' --legend=compact >"$UH/cold.out" 2>/dev/null; uhrc=$?
+        uroot="$( grep -o '<grep [^>]*' "$UH/cold.out" )"
+        if [ "$uhrc" = 0 ] && printf '%s' "$uroot" | grep -qF ' unread_files="1"' && ! printf '%s' "$uroot" | grep -qF 'literal_hits' \
+           && printf '%s' "$uroot" | grep -qF ' hits="0"'; then
+            ok "(H) unreadable indexed file: the zero-hit alternation keeps its literal answer (hits=\"0\", unread_files=\"1\", no literal_hits=)"
+        else
+            no "(H) unreadable indexed file: exit $uhrc, root: $( printf '%s' "$uroot" | head -c 300 )"
+        fi
+    fi
+    chmod 644 "$UH/tree/b.ts" 2>/dev/null
+else
+    no "(H) unreadable premise: with every file readable the alternation does not take its regex reading: $( grep -o '<grep [^>]*' "$UH/warm.out" | head -c 300 )"
+fi
 
 echo "replayed=$replayed (want 11: 3 missing <dir> + 6 --graph-query + 2 --grep alternations)"
 [ "$replayed" = 11 ] || no "premise: replayed $replayed trace commands, not 11"
