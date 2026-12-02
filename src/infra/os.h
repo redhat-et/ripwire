@@ -93,7 +93,7 @@ inline constexpr int kDirwatchBatch = 32;
 // ── child-process count (QD-SPAWN-DIET) ────────────────────────────────────────────────────────────────────────
 // Every child this process starts through os::popen or os::system, counted at the seam. A child's cost is the exec
 // chain (sh, then git's own launcher), and on a loaded machine that cost dominates a verb that runs its children one
-// after another; RIPWIRE_STATS prints the count (`quality-delta git_spawns=`) so a gate can pin it.
+// after another; the caller's stats line prints the count so a gate can pin it.
 inline std::atomic<std::int64_t> gChildSpawns { 0 };
 inline std::int64_t childSpawnCount() { return gChildSpawns.load( std::memory_order_relaxed ); }
 inline void         noteChildSpawn()  { gChildSpawns.fetch_add( 1, std::memory_order_relaxed ); }
