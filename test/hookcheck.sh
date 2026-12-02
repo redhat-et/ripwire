@@ -274,8 +274,9 @@ if [ -x "$REALBIN" ]; then
         && ok "SessionStart: hookEventName is SessionStart" || no "SessionStart: wrong/missing hookEventName"
     printf '%s' "$OUT3I" | grep -qi 'deny\|"permissionDecision"' \
         && no "SessionStart: must not carry a permission decision" || ok "SessionStart: no permission decision"
-    # the injected text is the wrap blurb: it must carry the prohibition block, which is the whole point
-    printf '%s' "$OUT3I" | grep -q 'Do NOT open a file you have not located first' \
+    # the injected text is the wrap blurb: it must carry the prohibition block, which is the whole point (the phrase is one both
+    # the slim default and the RIPWIRE_PREFIX_FULL text carry; the prefix diet dropped "Do NOT open a file you have not located first")
+    printf '%s' "$OUT3I" | grep -q 'Do NOT read a whole file to understand one symbol' \
         && ok "SessionStart: injects the wrap blurb's prohibition block" \
         || no "SessionStart: injected text is missing the prohibitions (drifted from src/wrap.h?)"
     OUT3I2="$( printf '%s' "$SS_JSON" | PATH="$WITH_REAL" TMPDIR="$T3I" bash "$HOOK" --session-start )"; RC3I2=$?
@@ -339,7 +340,7 @@ if [ -x "$REALBIN" ]; then
     T3I4P="$TMP/t3i4pos"; mkdir -p "$T3I4P"
     SS_POS_JSON='{"session_id":"sspos","cwd":"'"$REPO"'","source":"startup"}'
     OUT3I4P="$( printf '%s' "$SS_POS_JSON" | PATH="$WITH_REAL" TMPDIR="$T3I4P" bash "$HOOK" --session-start )"; RC3I4P=$?
-    [ "$RC3I4P" -eq 0 ] && printf '%s' "$OUT3I4P" | grep -q 'Do NOT open a file you have not located first' \
+    [ "$RC3I4P" -eq 0 ] && printf '%s' "$OUT3I4P" | grep -q 'Do NOT read a whole file to understand one symbol' \
         && ok "SessionStart positive control: a real work tree still gets the primer" \
         || no "SessionStart positive control: exit=$RC3I4P out=[$( printf '%s' "$OUT3I4P" | head -c 160 )] — the bare/.git arms above prove nothing"
     # ── (3i6) HOOK-DEDUP (2026-11-24): with the block pasted into CLAUDE.md AND the hook installed, the primer sent the same

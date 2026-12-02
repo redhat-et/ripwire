@@ -950,6 +950,7 @@ for _g in \
     prcontextcheck \
     prconvergecheck \
     precedencecheck \
+    prefixbudgetcheck \
     preludevetocheck \
     preproccondcheck \
     preprocdeadscalecheck \
