@@ -119,8 +119,18 @@ else
     P5="$( capRun 60 --clock cpu -- python3 -c 'import time
 t = time.process_time()
 while time.process_time() - t < 0.4: pass' )"
-    case "$P4" in "rc=0 ms="*) [ "${P4#rc=0 ms=}" -lt 300 ] && ok "P4: --clock cpu does not count waiting (a 1 s sleep reads $P4)" || no "P4: a 1 s sleep read $P4 under --clock cpu -- the clock counts waiting" ;; *) no "P4: --clock cpu did not time a sleep: $P4" ;; esac
-    case "$P5" in "rc=0 ms="*) [ "${P5#rc=0 ms=}" -ge 200 ] && ok "P5: --clock cpu counts work (a 0.4 s busy loop reads $P5)" || no "P5: a 0.4 s busy loop read $P5 under --clock cpu -- the clock misses work" ;; *) no "P5: --clock cpu did not time a busy loop: $P5" ;; esac
+    p4ms=-1; case "$P4" in "rc=0 ms="*) p4ms="${P4#rc=0 ms=}" ;; esac
+    p5ms=-1; case "$P5" in "rc=0 ms="*) p5ms="${P5#rc=0 ms=}" ;; esac
+    if [ "$p4ms" -ge 0 ] && [ "$p4ms" -lt 300 ]; then
+        ok "P4: --clock cpu does not count waiting (a 1 s sleep reads $P4)"
+    else
+        no "P4: a 1 s sleep read '$P4' under --clock cpu -- the clock counts waiting, or did not time it"
+    fi
+    if [ "$p5ms" -ge 200 ]; then
+        ok "P5: --clock cpu counts work (a 0.4 s busy loop reads $P5)"
+    else
+        no "P5: a 0.4 s busy loop read '$P5' under --clock cpu -- the clock misses work, or did not time it"
+    fi
 fi
 
 # ===================================================================================================
