@@ -409,7 +409,11 @@ constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 362;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 364;          // bump on any grammar/.scm/extraction change
+                                                      // 364 = 2026-12-02 (#873 Lua, PLACEHOLDER: above main's 362 (rich 363), the landing renumbers if a lane lands first; rich file
+                                                      //   tag 365): the QD-TANGLE steering walk reads Lua (langfacts.h SteerDecl::Lua): a `local` is a slot, an `a = …` a write, `t[i]`
+                                                      //   a subscript, so a Lua function's steer= and its block facts move. A v362 blob holds Lua steer 0. kCacheVersion unchanged.
+                                                      // --- history: 362 ---
                                                       // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
                                                       //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets
                                                       //   RawDef::entryDecl (ingest_names.h swiftDeclCarriesMainAttr), with kCacheVersion 58 for the record byte.

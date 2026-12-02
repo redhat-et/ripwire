@@ -2,7 +2,7 @@
 """tanglefixtures.py STAGE DIR — write the tanglecheck.sh fixture tree for one history stage.
 
 STAGE: v1 (the tagged release), wip then c2 (two commits of a side branch merged --no-ff after it), wt (the working tree the gate
-judges).
+judges). lua: the four steer shapes below in Lua, alone (steerluacheck.sh, #873).
 Each function lives in its own file so a row's p= names it alone. Shapes (C++):
   tangled   — new in wt: a depth-6 region, a steering flag set inside it and read 60 statements later (a row).
   sequential — new in wt: 150 flat statements (score 0, no row).
@@ -162,6 +162,44 @@ def steerscope():
             + after + "    return total;\n}\n")
 
 
+# The steer shapes in Lua (#873, steerluacheck.sh): the same bodies, `local` for the declarations and `t[i]` for the index.
+def lua_fn(sig, decls, loop, gap, test):
+    # 30 statements, the loop that writes, `gap` statements, the test, 30 more
+    def pad(op, n):
+        return "".join(f"    total = total {op} {k}\n" for k in range(n))
+    return (f"local function {sig}\n    local total = 0\n{decls}" + pad("+", 30) + loop + pad("* 2 +", gap) + test
+            + pad("-", 30) + "    return total\nend\n")
+
+
+def lua_steer(name, gap):
+    return lua_fn(f"{name}(xs)", "    local seen = false\n",
+                  "    for _, x in ipairs(xs) do\n        if x == 3 then\n            seen = true\n        end\n    end\n", gap,
+                  "    if seen then\n        total = total + 1\n    end\n")
+
+
+def lua_steerlocals():
+    # steer() with six `local` declarations as the gap: six statements, too near (a `local v = 1` is one, not its inner assignment too)
+    return lua_steer("steerlocals", 0).replace("    if seen then", "".join(f"    local v{k} = {k}\n" for k in range(6)) + "    if seen then")
+
+
+def lua_steerelseif():
+    # steerfar's flag tested by an `elseif` (Lua's own statement, not a nested if): counted
+    return lua_steer("steerelseif", 12).replace("    if seen then", "    if total == 0 then\n        total = 1\n    elseif seen then")
+
+
+def lua_steercursor():
+    return lua_fn("steercursor(xs, limit)", "    local pos = 1\n",
+                  "    for _, x in ipairs(xs) do\n        if x == 3 then\n            pos = pos + 2\n        end\n    end\n", 12,
+                  "    if pos < limit and xs[pos] == 3 then\n        total = total + 1\n    end\n")
+
+
+def lua_steerscope():
+    return lua_fn("steerscope(xs)", "",
+                  "    do\n        local a = 0\n        for _, x in ipairs(xs) do\n            if x == 3 then\n                a = a + 1\n"
+                  "            end\n        end\n        total = total + a\n    end\n", 12,
+                  "    for a = 0, 10 do\n        if a == 5 then\n            break\n        end\n        total = total + a\n    end\n")
+
+
 def armnest():
     arms = ""
     for k in range(6):
@@ -187,6 +225,14 @@ def armnest():
 def main():
     stage, d = sys.argv[1], sys.argv[2]
     os.makedirs(os.path.join(d, "src"), exist_ok=True)
+    if stage == "lua":
+        write(d, "steerfar.lua", lua_steer("steerfar", 12))
+        write(d, "steernear.lua", lua_steer("steernear", 0))
+        write(d, "steerlocals.lua", lua_steerlocals())
+        write(d, "steerelseif.lua", lua_steerelseif())
+        write(d, "steercursor.lua", lua_steercursor())
+        write(d, "steerscope.lua", lua_steerscope())
+        return
     hdr = "#include <vector>\n"
     extra = {"v1": 0, "wip": -35, "c2": 3, "wt": 6}[stage]
     write(d, "creep.cpp", hdr + creep(extra))

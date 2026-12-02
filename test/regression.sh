@@ -1177,6 +1177,7 @@ for _g in \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    steerluacheck \
     straynographcheck \
     strkerncheck \
     structlayoutcheck \
