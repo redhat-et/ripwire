@@ -1569,8 +1569,11 @@ inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int min
 //   cover = LCS/|body|: how much of a member's own body the copy shares, the least over the members (LCS over the larger body), so a
 //           200-token body sharing 40 tokens reads 20.
 // An exact group (type 2) has one normalized stream: 100 and 100, no file read. Integer arithmetic, floored; a pure function of the
-// token streams (interning order never reaches a length). The LCS is exact, not the minhash estimate. {0, 0} = unmeasured (a member
-// whose body could not be read): the row prints neither number rather than a guess.
+// token streams (interning order never reaches a length). The LCS is exact, not the minhash estimate. {0, 0} = unmeasured: the row
+// prints neither number rather than a guess, when a member's body could not be read, its span no longer fits the file read now (the
+// file changed since the scan: a clamped span would measure a fragment as the whole body), or it is longer than the matcher's own
+// kType3MaxTokensForLcs (the cost bar: the bit-parallel LCS is |a|*|b|/64 word steps per pair, so the bound keeps a reported row as
+// cheap as the detector's compare; under it the whole body is measured).
 struct CloneMeasure
 {
     std::uint8_t simPct   = 0;
@@ -1591,13 +1594,17 @@ inline CloneMeasure measureCloneGroup( const CloneGroup& cg, const IngestResult&
         {
             return {};
         }
-        const Symbol&               s   = ing.symbols[id];
+        const Symbol& s = ing.symbols[id];
+        if( !VALIDATE( s.sigEndByte <= s.endByte && s.endByte <= bytes.size(), "clone measure: a member's span past the file read now" ) )
+        {
+            return {};
+        }
         std::vector<std::uint32_t>& out = streams.emplace_back();
         for( const std::string& t : normalizeTokens( bytes, s.sigEndByte, s.endByte, usesHashLineComments( s.lang ) ) )
         {
             out.push_back( ids.emplace( t, std::uint32_t( ids.size() ) ).first->second );
         }
-        if( out.empty() )
+        if( out.empty() || out.size() > kType3MaxTokensForLcs )
         {
             return {};
         }

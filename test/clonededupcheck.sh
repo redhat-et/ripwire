@@ -115,11 +115,21 @@ EOF
 
 "$GOLD" "$REPO" --quality-delta --legend=full >"$TMP/g_qd_edit" 2>/dev/null; rcGold=$?
 "$BIN"  "$REPO" --quality-delta --legend=full >"$TMP/n_qd_edit" 2>/dev/null; rcEdit=$?
-normalize_clone_legend(){ awk '{ sub(/CLONE ROWS .*idiom= alone changes nothing;/, "CLONE ROWS idiom= alone changes nothing;"); print }' "$1"; }
+# The fields a golden binary from before LAND-809 also prints: the revised clone legend reads as one, the full legend's sim=/cover=
+# definitions and the attributes LAND-809 added (sim= and cover= on every clone row, tokens= on a new-clone-of-reused-helper row) come off; (b) checks those on their own.
+normalize_clone_legend(){ perl -pe 's/CLONE ROWS .*?idiom= alone changes nothing;/CLONE ROWS idiom= alone changes nothing;/; s/ sim= % alike, .*?(?= -->)//; s/ (?:sim|cover)="\d+"//g; s/(<r kind="new-clone-of-reused-helper"[^>]*?) tokens="\d+"/$1/g' "$1"; }
 
 [ "$rcGold" -eq 2 ] && [ "$rcEdit" -eq 2 ] && cmp -s <(normalize_clone_legend "$TMP/g_qd_edit") <(normalize_clone_legend "$TMP/n_qd_edit") \
-    && ok "(b) --quality-delta matches golden after introducing an exact clone, apart from the revised clone legend" \
+    && ok "(b) --quality-delta matches golden after introducing an exact clone, apart from the revised clone legend, its sim=/cover= definitions and LAND-809's sim= cover= tokens=" \
     || no "(b) --quality-delta failed or changed the exact-clone report (exits $rcGold/$rcEdit): $(diff <(normalize_clone_legend "$TMP/g_qd_edit") <(normalize_clone_legend "$TMP/n_qd_edit") | head -5)"
+# the attributes the comparison above sets aside, on the new binary's rows: an exact group reads sim="100" cover="100" on both kinds,
+# and the reused-helper row's tokens= is the duplication row's
+dupTok="$( grep -o '<r kind="duplication"[^>]*>' "$TMP/n_qd_edit" | grep -o ' tokens="[0-9]*"' | head -1 )"
+helperRow="$( grep -o '<r kind="new-clone-of-reused-helper"[^>]*>' "$TMP/n_qd_edit" | head -1 )"
+[ -n "$dupTok" ] && printf '%s' "$helperRow" | grep -qF -- "$dupTok" \
+    && [ "$( grep -oE '<r kind="(duplication|new-clone-of-reused-helper)"[^>]*>' "$TMP/n_qd_edit" | grep -c ' sim="100" cover="100"' )" -ge 2 ] \
+    && ok "(b) the exact clone's rows read sim=\"100\" cover=\"100\", and the reused-helper row carries the group's$dupTok" \
+    || no "(b) the exact clone's rows lack sim=\"100\" cover=\"100\" or the reused-helper tokens= ($dupTok): $helperRow"
 
 grep -q '<r kind="duplication"' "$TMP/n_qd_edit" \
     && ok "(b) new binary reports a 'duplication' regression for the new clone (consumer #1 fires)" \
