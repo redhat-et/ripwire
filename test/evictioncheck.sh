@@ -645,10 +645,11 @@ fi
 # (ci.yml: "the cache-eviction sweep must really evict on Windows"): within cacheDirLadder()'s body, EVERY
 # `return` must hand back `os::rebased_path( … )`, never a bare spelling.
 # RED on the pre-fix source (two bare returns, no rebase in the body at all), GREEN on the fixed one.
-QH="$ROOT/src/quality.h"
+# cacheDirLadder() lives in src/cachedir.h since WALK-CLOCK-SILENCE (the git walk log shares the directory).
+QH="$ROOT/src/cachedir.h"
 ladderbody="$( awk '/^inline std::string cacheDirLadder\(\)/{f=1} f{print} f&&/^}/{exit}' "$QH" )"
 if [ -z "$ladderbody" ]; then
-    no "(m) could not extract cacheDirLadder()'s body from src/quality.h — the arm is not observing what it claims"
+    no "(m) could not extract cacheDirLadder()'s body from src/cachedir.h — the arm is not observing what it claims"
 else
     returns="$( printf '%s\n' "$ladderbody" | grep -c -E '^[[:space:]]*return[[:space:]]'                   || true )"
     rebased="$( printf '%s\n' "$ladderbody" | grep -c -E '^[[:space:]]*return os::rebased_path\('          || true )"
