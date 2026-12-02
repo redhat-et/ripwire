@@ -965,7 +965,9 @@ $ ./build/ripwire . --path=main,rankGraphTeleport
 
 ### `--defs=NAME[,NAME...]`
 
-**Answers:** list the definitions each name binds (up to 16 names), with the spelling that picks each alone per definition: file:line, kind, class=source|test, callers, and sel= — paste it into any SYM verb
+**Answers:** list the definitions each name binds (up to 16 names), with the spelling that picks each alone per definition: file:line, kind, class=source|test, callers, and sel= — paste it into any SYM verb.
+
+RIPWIRE_DEFS_DECL=typed (off by default) adds, on the first row of a 1-2 definition answer in C, C++ (CUDA, Metal), Rust, Go, Java or C#, decl= (its head as written, cut at 120 B) and type=Name@file:L-E (one hop)
 
 **Try it**
 
@@ -4838,7 +4840,7 @@ _The session legend dictionary the MCP server serves as ripwire://legend-dict/fu
 
 ```
 $ ./build/ripwire . --legend-dict
-ripwire legend dictionary ripwire.dict/v1 dictv=29b1c59fcbc85734 entries=1357
+ripwire legend dictionary ripwire.dict/v1 dictv=0f2e1f930a600bef entries=1361
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)

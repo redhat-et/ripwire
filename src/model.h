@@ -269,6 +269,13 @@ inline constexpr bool isDocLang( Lang l ) noexcept
 {
     return l == Lang::Markdown;
 }
+// A language whose every declaration writes its type (DEFS-DECL-TYPED, defsdecl.h): C++ (CUDA and Metal are Lang::Cpp), C, Rust, Go,
+// Java and C#. The ONE spelling of the RIPWIRE_DEFS_DECL=typed selection.
+inline constexpr Lang kTypedDeclLangs[] = { Lang::Cpp, Lang::C, Lang::Rust, Lang::Go, Lang::Java, Lang::CSharp };
+inline constexpr bool isTypedDeclLang( Lang l ) noexcept
+{
+    return std::ranges::contains( kTypedDeclLangs, l );
+}
 
 // short lang label — the terse XML/JSON attribute (lang="cpp|py|ts|go|rs|swift|objc|js|sh|java|rb|md|json|cs|c|toml|yaml|php|lua|ex|dart|kt|gd|clj|proto").
 // The canonical home for this switch: previously duplicated privately in htmlexport.h, moved here so a THIRD

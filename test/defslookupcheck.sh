@@ -13,7 +13,12 @@
 # printed sel= re-resolved by another verb to one definition (C), file:name / Owner.name spellings (D), zero found (E), over
 # the 16-row cap with --offset paging (F), several names in one call (G), the JSON twin spelling every row as the XML does (J),
 # --path alternatives present only when the pick is not provably unique (P), a named location's end line e= and other-file callers
-# by= (R), the RIPWIRE_DEFS_ENRICH=0 kill switch (K).
+# by= (R), the RIPWIRE_DEFS_ENRICH=0 kill switch (K), and DEFS-DECL-TYPED's decl= / type= under RIPWIRE_DEFS_DECL (X, X1, X12).
+# RED-FIRST (X, 2026-12-02): on the base c05a59827 every positive X arm fails (no decl= / type= / legend clause, no MCP keys); the
+# negatives that pass there vacuously (bare head, 3 groups, second row, Python/TS under typed, external type, present-only legend)
+# were each failed by a mutant of src/defsdecl.h (recorded in the PR): rowSelected without the <= 2 groups test, typeHop without
+# the owner test, every printed row instead of the first, isTypedDeclLang always true, bareHead always false, the kill switch ignored,
+# typeHop without the language test, without the declarator test, without the generic-parameter test.
 #
 # Usage:  test/defslookupcheck.sh [BIN]   (BIN falls back to RIPWIRE_BIN, then build/ripwire). Exits non-zero on any failure.
 
@@ -211,6 +216,261 @@ done
 if [ "$( grep -c ' e="' "$TMP/r1.xml" )" -ge 1 ] && [ "$( grep -c ' by="' "$TMP/r6.xml" )" -ge 1 ]; then ok "K premise: ON prints e= and by= ($( grep -o ' by="' "$TMP/r6.xml" | wc -l | tr -d ' ' ) by= on r6)"; else no "K premise: ON printed no e= or no by="; fi
 
 for f in r1 r3 r4 r5 r6 r1off; do xmllint --noout "$TMP/$f.xml" 2>/dev/null || no "R: $f.xml is not well-formed"; done
+
+echo "-- (X) DEFS-DECL-TYPED (X5, owner 12-02): RIPWIRE_DEFS_DECL=typed adds decl= and one type= on the first row of a 1-2 group answer, typed languages"
+# One root per language so a type name binds only its own fixture's definition. Each arm names what it saw; a negative counts its rows.
+XF="$TMP/xfix"; mkdir -p "$XF/cpp" "$XF/amb" "$XF/rs" "$XF/go" "$XF/java" "$XF/cs" "$XF/py" "$XF/ts" "$XF/cuda" "$XF/metal"
+cat >"$XF/cpp/dog.h" <<'EOF'
+struct Animal
+{
+    int legs;
+};
+
+struct Dog : public Animal
+{
+    int age;
+    void bark();
+};
+
+struct Foo
+{
+    int x;
+};
+
+class Owner
+{
+public:
+    Owner( const Owner& other );
+    Dog make() const;
+    void merge( const Owner& other );
+};
+EOF
+cat >"$XF/cpp/dog.cpp" <<'EOF'
+#include "dog.h"
+#include <string>
+
+const Dog kRex{};
+const std::string label = "x";
+
+void Dog::bark()
+{
+    age = age + 1;
+}
+
+Owner::Owner( const Owner& other )
+{
+}
+
+Dog Owner::make() const
+{
+    return kRex;
+}
+
+void Owner::merge( const Owner& other )
+{
+}
+
+static const char* const kVeryLongDeclarationName_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = "x";
+EOF
+for i in 1 2 3; do printf '#include "dog.h"\n\nDog trio()\n{\n    return Dog();\n}\n' >"$XF/cpp/trio$i.cpp"; done
+for i in 1 2; do printf '#include "dog.h"\n\nDog duo()\n{\n    return Dog();\n}\n' >"$XF/cpp/duo$i.cpp"; done
+printf 'struct Twin\n{\n    int a;\n};\n' >"$XF/amb/a.h"
+printf 'struct Twin\n{\n    int b;\n};\n' >"$XF/amb/b.h"
+printf '#include "a.h"\n\nconst Twin pair{};\n' >"$XF/amb/use.cpp"
+cat >"$XF/rs/lib.rs" <<'EOF'
+pub struct Dog {
+    pub age: u32,
+}
+
+pub fn make_dog(name: &str) -> Dog {
+    Dog { age: name.len() as u32 }
+}
+EOF
+cat >"$XF/go/main.go" <<'EOF'
+package main
+
+import "net"
+
+type Config struct {
+	Port int
+}
+
+type Server struct {
+	cfg *Config
+}
+
+func (s *Server) Use(c *Config) error {
+	s.cfg = c
+	return nil
+}
+
+func Listen(l net.Listener) {
+}
+EOF
+printf 'class Dog {\n    int age;\n}\n\nclass Kennel {\n    static final Dog CHAMP = new Dog();\n}\n' >"$XF/java/Kennel.java"
+printf 'class Dog\n{\n    public int Age;\n}\n\nclass Kennel\n{\n    public Dog Resident { get; set; }\n}\n' >"$XF/cs/Kennel.cs"
+printf 'class Cat:\n    pass\n\n\ndef adopt_cat(name: str) -> Cat:\n    return Cat()\n' >"$XF/py/pets.py"
+printf 'export class Bird {\n  wings = 2;\n}\n\nexport function adoptBird(name: string): Bird {\n  return new Bird();\n}\n' >"$XF/ts/pets.ts"
+printf 'struct SimParams\n{\n    float gravity;\n    float damping;\n};\n' >"$XF/cuda/particles.cuh"
+printf '#include "particles.cuh"\n\n__constant__ SimParams cudaParams;\n' >"$XF/cuda/particles.cu"
+cat >"$XF/metal/store.metal" <<'EOF'
+#include <metal_stdlib>
+using namespace metal;
+
+struct Store
+{
+    float value;
+};
+
+constant Store gStore = { 1.0 };
+
+void fill( thread Store& s )
+{
+    s.value = 2.0;
+}
+
+kernel void run( device Store* out [[buffer(0)]] )
+{
+    fill( out[0] );
+}
+EOF
+# xrun LANG MODE ARGS...: --defs on one language root under RIPWIRE_DEFS_DECL=MODE ("-" = unset)
+xrun(){ local l="$1" m="$2"; shift 2
+    if [ "$m" = - ]; then ( cd "$XF/$l" && env -u RIPWIRE_DEFS_DECL "$BIN" "$XF/$l" --no-cache "$@" 2>/dev/null )
+    else ( cd "$XF/$l" && RIPWIRE_DEFS_DECL="$m" "$BIN" "$XF/$l" --no-cache "$@" 2>/dev/null ); fi; }
+drow(){ body "$1" | grep -o '<d [^>]*>' | sed -n "${2:-1}p"; }
+attr(){ printf '%s' "$1" | grep -o " $2=\"[^\"]*\"" | sed "s/^ $2=\"//; s/\"\$//; s/&lt;/</g; s/&gt;/>/g; s/&quot;/\"/g; s/&amp;/\\&/g"; }   # the value, XML entities read
+xeq(){ # xeq TAG ROW ATTR WANT
+    local got; got="$( attr "$2" "$3" )"
+    if [ "$got" = "$4" ]; then ok "$1: $3=\"$4\""; else no "$1: $3 is [$got], want [$4]: $2"; fi; }
+xnone(){ # xnone TAG FILE ATTR: the answer prints no ATTR= on any row, and has at least one row (premise)
+    local n; n="$( body "$2" | grep -o '<d [^>]*>' | grep -c . )"
+    if [ "$n" -eq 0 ]; then no "$1: premise: no <d> row at all"; elif body "$2" | grep -q " $3=\""; then no "$1: a row carries $3=: $( body "$2" | grep -o '<d [^>]*>' | head -3 )"; else ok "$1: none of $n row(s) carries $3="; fi; }
+
+xrun cpp typed --defs=kRex >"$TMP/x2.xml"; r="$( drow "$TMP/x2.xml" )"
+xeq "X2 C++ variable" "$r" decl "const Dog kRex{}"; xeq "X2 C++ variable" "$r" type "Dog@dog.h:6-10"
+xrun cpp typed --defs=make >"$TMP/x3a.xml"; r="$( drow "$TMP/x3a.xml" )"
+xeq "X3 C++ out-of-class method" "$r" decl "Dog Owner::make() const"; xeq "X3 C++ out-of-class method" "$r" type "Dog@dog.h:6-10"
+xrun rs typed --defs=make_dog >"$TMP/x3b.xml"; r="$( drow "$TMP/x3b.xml" )"
+xeq "X3 Rust fn" "$r" decl "pub fn make_dog(name: &str) -> Dog"; xeq "X3 Rust fn" "$r" type "Dog@lib.rs:1-3"
+xrun go typed --defs=Use >"$TMP/x3c.xml"; r="$( drow "$TMP/x3c.xml" )"
+xeq "X3 Go method (receiver *Server skipped: its own type)" "$r" type "Config@main.go:5-7"
+if printf '%s' "$( attr "$r" decl )" | grep -q 'func (s \*Server) Use(c \*Config) error'; then ok "X3 Go method: decl= is the head as written"; else no "X3 Go method decl: $r"; fi
+xrun java typed --defs=CHAMP >"$TMP/x3d.xml"; r="$( drow "$TMP/x3d.xml" )"
+xeq "X3 Java field" "$r" decl "static final Dog CHAMP = new Dog()"; xeq "X3 Java field" "$r" type "Dog@Kennel.java:1-3"
+xrun cs typed --defs=Resident >"$TMP/x3e.xml"; r="$( drow "$TMP/x3e.xml" )"
+xeq "X3 C# property" "$r" decl "public Dog Resident { get; set; }"; xeq "X3 C# property" "$r" type "Dog@Kennel.cs:1-4"
+
+xrun cpp typed --defs=Foo >"$TMP/x4a.xml"; xnone "X4 bare head (struct Foo)" "$TMP/x4a.xml" decl
+xrun cpp typed --defs=Dog >"$TMP/x4b.xml"; r="$( drow "$TMP/x4b.xml" )"
+xeq "X4 class with a base" "$r" decl "struct Dog : public Animal"; xeq "X4 class with a base" "$r" type "Animal@dog.h:1-4"
+
+xrun cpp typed --defs=Owner::Owner >"$TMP/x5.xml"; r="$( drow "$TMP/x5.xml" )"
+if printf '%s' "$r" | grep -q ' decl="Owner::Owner( const Owner&amp; other )"' && ! printf '%s' "$r" | grep -q ' type='; then ok "X5 own class: the copy constructor's decl= prints and no type=Owner"; else no "X5 own class: $r"; fi
+xrun cpp typed --defs=merge >"$TMP/x5b.xml"; r="$( drow "$TMP/x5b.xml" )"
+if [ "$( attr "$r" decl )" = "void Owner::merge( const Owner& other )" ] && ! printf '%s' "$r" | grep -q ' type='; then ok "X5 own class: Owner::merge( const Owner& ) prints decl= and no type=Owner (its owner, not a type it uses)"; else no "X5 own class (merge): $r"; fi
+
+xrun amb typed --defs=pair >"$TMP/x6a.xml"; r="$( drow "$TMP/x6a.xml" )"
+if [ "$( attr "$r" type )" = Twin ] && [ "$( attr "$r" type_defs )" = 2 ]; then ok "X6 ambiguous type: type=\"Twin\" type_defs=\"2\", no location"; else no "X6 ambiguous: $r"; fi
+xrun cpp typed --defs=label >"$TMP/x6b.xml"; r="$( drow "$TMP/x6b.xml" )"
+if [ "$( attr "$r" decl )" = 'const std::string label = "x"' ] && ! printf '%s' "$r" | grep -q ' type='; then ok "X6 external type: std::string -> decl= and no type="; else no "X6 external std::string: $r"; fi
+xrun go typed --defs=Listen >"$TMP/x6c.xml"; r="$( drow "$TMP/x6c.xml" )"
+if [ -n "$( attr "$r" decl )" ] && ! printf '%s' "$r" | grep -q ' type='; then ok "X6 external type: net.Listener -> decl= and no type="; else no "X6 external net.Listener: $r"; fi
+
+xrun cpp typed --defs=trio >"$TMP/x7a.xml"
+if [ "$( body "$TMP/x7a.xml" | grep -c '<name q="trio" defs="3"' )" -eq 1 ]; then xnone "X7 three definition groups" "$TMP/x7a.xml" decl; else no "X7 premise: trio is not 3 groups"; fi
+xrun cpp typed --defs=duo >"$TMP/x7b.xml"
+if [ -n "$( attr "$( drow "$TMP/x7b.xml" 1 )" decl )" ] && [ -n "$( drow "$TMP/x7b.xml" 2 )" ] && [ -z "$( attr "$( drow "$TMP/x7b.xml" 2 )" decl )" ]; then ok "X7 two groups: decl= on the first row only"; else no "X7 duo: $( body "$TMP/x7b.xml" | grep -o '<d [^>]*>' )"; fi
+
+xrun py typed --defs=adopt_cat >"$TMP/x8a.xml"; xnone "X8 Python under typed" "$TMP/x8a.xml" decl
+xrun ts typed --defs=adoptBird >"$TMP/x8b.xml"; xnone "X8 TypeScript under typed" "$TMP/x8b.xml" decl
+xrun py 1 --defs=adopt_cat >"$TMP/x8c.xml"; r="$( drow "$TMP/x8c.xml" )"
+xeq "X8 Python under =1" "$r" decl "def adopt_cat(name: str) -> Cat"; xeq "X8 Python under =1" "$r" type "Cat@pets.py:1-2"
+xrun ts 1 --defs=adoptBird >"$TMP/x8d.xml"; r="$( drow "$TMP/x8d.xml" )"
+if [ -n "$( attr "$r" decl )" ] && [ "$( attr "$r" type )" = "Bird@pets.ts:1-3" ]; then ok "X8 TypeScript under =1: decl= and type=Bird@pets.ts:1-3"; else no "X8 TS =1: $r"; fi
+xrun cpp 1 --defs=kRex >"$TMP/x8e.xml"
+if grep -q ' decl="' "$TMP/x2.xml" && cmp -s "$TMP/x2.xml" "$TMP/x8e.xml"; then ok "X8 =1 on a typed language = typed, byte for byte"; else no "X8 =1 differs from typed on C++, or typed printed no decl= (premise)"; fi
+
+xrun cuda typed --defs=cudaParams >"$TMP/x9a.xml"; r="$( drow "$TMP/x9a.xml" )"
+xeq "X9 CUDA __constant__" "$r" decl "__constant__ SimParams cudaParams"; xeq "X9 CUDA __constant__" "$r" type "SimParams@particles.cuh:1-5"
+xrun metal typed --defs=Store >"$TMP/x9b.xml"; xrun metal - --defs=Store >"$TMP/x9boff.xml"
+if [ -s "$TMP/x9b.xml" ] && cmp -s "$TMP/x9b.xml" "$TMP/x9boff.xml"; then ok "X9 Metal: --defs=Store is unchanged under typed (a bare struct head)"; else no "X9 Metal --defs=Store changed: $( drow "$TMP/x9b.xml" )"; fi
+xrun metal typed --defs=fill >"$TMP/x9d.xml"; r="$( drow "$TMP/x9d.xml" )"
+xeq "X9 Metal: type= survives the thread address space (thread Store& s; DESIGN section 6 pin)" "$r" type "Store@store.metal:4-7"
+xrun metal typed --defs=run >"$TMP/x9c.xml"; r="$( drow "$TMP/x9c.xml" )"
+xeq "X9 Metal: type= survives the device address space (device Store* out)" "$r" type "Store@store.metal:4-7"
+# KNOWN-GAP pin: a Metal program-scope `constant Store gStore` is not indexed (extraction, not this lever): no row, either switch value.
+xrun metal typed --defs=gStore >"$TMP/x9e.xml"
+if grep -q 'found="0"' "$TMP/x9e.xml"; then ok "X9 KNOWN-GAP: a Metal program-scope constant global is not indexed (found=0); flip this pin when it is"; else no "X9 KNOWN-GAP flipped: gStore now has a row: $( drow "$TMP/x9e.xml" )"; fi
+
+xrun cpp typed --defs=kVeryLongDeclarationName_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --legend=full >"$TMP/x10.xml"
+r="$( drow "$TMP/x10.xml" )"; d="$( attr "$r" decl )"
+if [ "$( attr "$r" decl_cut )" = 1 ] && [ "$( printf '%s' "$d" | LC_ALL=C wc -c | tr -d ' ' )" -eq 123 ]; then ok "X10 cut: decl= is 120 B + the ellipsis, decl_cut=\"1\""; else no "X10 cut: $( printf '%s' "$d" | LC_ALL=C wc -c ) B: $r"; fi
+if grep -q 'decl_cut=1: cut at 120 bytes' "$TMP/x10.xml"; then ok "X10 the full legend states the 120 B cut when a row is cut"; else no "X10 full legend lacks the decl_cut clause"; fi
+xrun cpp typed --defs=kRex --legend=full >"$TMP/x10b.xml"
+if grep -q 'decl= its declaration as written' "$TMP/x10b.xml" && ! grep -q 'decl_cut' "$TMP/x10b.xml"; then ok "X10 present-only: an uncut decl= carries no decl_cut clause"; else no "X10 present-only decl_cut"; fi
+if grep -q 'd decl=: its declaration' "$TMP/x2.xml" && grep -q 'd type=Name@file:L-E' "$TMP/x2.xml" && ! grep -q 'decl_cut\|type_defs' "$TMP/x2.xml"; then ok "X10 compact legend: decl= and type= defined, no decl_cut/type_defs clause"; else no "X10 compact legend on rex: $( grep -o '<!--.*-->' "$TMP/x2.xml" | head -c 400 )"; fi
+
+xrun cpp typed --defs=Foo --legend=full >"$TMP/x11.xml"; xrun cpp - --defs=Foo --legend=full >"$TMP/x11off.xml"
+if [ -s "$TMP/x11.xml" ] && cmp -s "$TMP/x11.xml" "$TMP/x11off.xml"; then ok "X11 legend present-only: an answer with no decl= is byte-identical to OFF (full legend)"; else no "X11: typed Foo differs from OFF"; fi
+
+echo "-- (X13-X15) no wrong type=: a namesake of another language, a parameter's name, a generic parameter (each names an in-tree type here)"
+mkdir -p "$XF/mix" "$XF/param" "$XF/gen" "$XF/genj"
+printf 'syntax = "proto3";\n\nmessage Type {\n  int32 v = 1;\n}\n' >"$XF/mix/bag.proto"
+printf 'class Holder {\n    public final Type getType() {\n        return null;\n    }\n}\n' >"$XF/mix/Holder.java"
+printf 'struct key\n{\n    int v;\n};\n\nunsigned lookupPort( const char* key )\n{\n    return 0;\n}\n' >"$XF/param/port.cpp"
+printf 'pub struct T {\n    pub v: u32,\n}\n\npub struct Out {\n    pub v: u32,\n}\n\npub fn wrap<T: Clone>(v: T) -> Out {\n    Out { v: 0 }\n}\n' >"$XF/gen/lib.rs"
+printf 'class T {\n}\n\nclass Out {\n}\n\nclass Conv {\n    public static <T> Out convert(T in) {\n        return null;\n    }\n}\n' >"$XF/genj/Conv.java"
+xrun mix typed --defs=getType >"$TMP/x13.xml"; r="$( drow "$TMP/x13.xml" )"
+if [ "$( attr "$r" decl )" = "public final Type getType()" ] && ! printf '%s' "$r" | grep -q ' type='; then ok "X13 a proto message Type is no type of a Java method (language-incompatible): decl= and no type="; else no "X13 language: $r"; fi
+xrun param typed --defs=lookupPort >"$TMP/x14.xml"; r="$( drow "$TMP/x14.xml" )"
+if [ "$( attr "$r" decl )" = "unsigned lookupPort( const char* key )" ] && ! printf '%s' "$r" | grep -q ' type='; then ok "X14 a parameter's name (key) is no type even where a struct key exists: decl= and no type="; else no "X14 declarator: $r"; fi
+xrun gen typed --defs=wrap >"$TMP/x15.xml"; r="$( drow "$TMP/x15.xml" )"
+xeq "X15 a Rust generic parameter T is skipped (an in-tree struct T exists)" "$r" type "Out@lib.rs:5-7"
+xrun genj typed --defs=convert >"$TMP/x15j.xml"; r="$( drow "$TMP/x15j.xml" )"
+xeq "X15 a Java generic parameter <T> after a modifier is skipped (an in-tree class T exists)" "$r" type "Out@Conv.java:4-5"
+
+echo "-- (X1) OFF: unset and =0 are the same bytes, and ON minus decl=/type= and their clauses = OFF (each query, both legends)"
+nx=0
+for q in cpp:kRex cpp:make cpp:Dog cpp:Owner::Owner cpp:duo cpp:label amb:pair rs:make_dog go:Use java:CHAMP cs:Resident cuda:cudaParams metal:fill; do
+    l="${q%%:*}"; n="${q#*:}"
+    for lg in compact full; do
+        xrun "$l" - --defs="$n" --legend=$lg >"$TMP/o1.xml"; ( cd "$XF/$l" && RIPWIRE_DEFS_DECL=0 "$BIN" "$XF/$l" --no-cache --defs="$n" --legend=$lg 2>/dev/null ) >"$TMP/o0.xml"
+        xrun "$l" typed --defs="$n" --legend=$lg >"$TMP/on.xml"
+        perl -pe 's/ decl="[^"]*"//g; s/ decl_cut="1"//g; s/ type="[^"]*"//g; s/ type_defs="\d+"//g; s/ d decl=: [^.]*\.//; s/ d decl_cut=1: [^.]*\.//; s/ d type=Name\@file:L-E: [^.]*\.//; s/ d type_defs=N: [^.]*\.//; s/decl= its declaration as written, one line(; decl_cut=1: cut at 120 bytes)?\. //; s/type= the first type decl= writes[^.]*\. //; s/type_defs=N: that name binds[^.]*\. //' "$TMP/on.xml" >"$TMP/onx.xml"
+        if [ ! -s "$TMP/o1.xml" ] || ! cmp -s "$TMP/o1.xml" "$TMP/o0.xml"; then no "X1 $q ($lg): unset and =0 differ or are empty"
+        elif grep -q ' decl=\| type=' "$TMP/o1.xml"; then no "X1 $q ($lg): OFF prints decl= or type="
+        elif ! cmp -s "$TMP/onx.xml" "$TMP/o1.xml"; then no "X1 $q ($lg): ON minus decl/type != OFF: $( diff <(tr '>' '\n' <"$TMP/onx.xml") <(tr '>' '\n' <"$TMP/o1.xml") | head -4 )"
+        elif ! grep -q ' decl="' "$TMP/on.xml"; then no "X1 premise: typed printed no decl= on $q ($lg), so the comparison proves nothing"
+        else nx=$(( nx + 1 )); fi
+    done
+done
+if [ "$nx" -eq 26 ]; then ok "X1: 26 of 26 answers: unset = 0, no decl=/type= OFF, ON minus them = OFF"; else no "X1: $nx of 26 answers held"; fi
+( cd "$XF/cpp" && RIPWIRE_DEFS_DECL=typed RIPWIRE_DEFS_ENRICH=0 "$BIN" "$XF/cpp" --no-cache --defs=kRex 2>/dev/null ) >"$TMP/xk.xml"
+( cd "$XF/cpp" && RIPWIRE_DEFS_ENRICH=0 "$BIN" "$XF/cpp" --no-cache --defs=kRex 2>/dev/null ) >"$TMP/xk0.xml"
+( cd "$XF/cpp" && RIPWIRE_DEFS_DECL=typed "$BIN" "$XF/cpp" --no-cache --defs=kRex 2>/dev/null ) >"$TMP/xk1.xml"
+if [ -s "$TMP/xk.xml" ] && cmp -s "$TMP/xk.xml" "$TMP/xk0.xml" && grep -q ' decl="' "$TMP/xk1.xml"; then ok "X1: RIPWIRE_DEFS_ENRICH=0 wins over RIPWIRE_DEFS_DECL=typed (the pre-#943 answer)"; else no "X1: the kill switch does not win over typed (or typed printed no decl= without it: premise)"; fi
+
+echo "-- (X12) the same keys on --json and MCP find_symbol (surface parity), nothing with the switch off"
+xrun cpp typed --defs=kRex --json >"$TMP/xj.json"; xrun cpp - --defs=kRex --json >"$TMP/xj0.json"
+mcpq(){ printf '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}\n{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_symbol","arguments":{"path":"%s","symbol":"%s"}}}\n' "$XF/$1" "$2" \
+    | ( cd "$XF/$1" && perl -e 'alarm 120; exec @ARGV' "$BIN" --mcp 2>/dev/null ) | tail -1; }
+RIPWIRE_DEFS_DECL=typed mcpq cpp kRex >"$TMP/xm.json"; env -u RIPWIRE_DEFS_DECL bash -c "$( declare -f mcpq ); XF='$XF' BIN='$BIN' mcpq cpp kRex" >"$TMP/xm0.json"
+par="$( python3 - "$TMP/x2.xml" "$TMP/xj.json" "$TMP/xj0.json" "$TMP/xm.json" "$TMP/xm0.json" <<'PY'
+import html, json, re, sys
+x = open(sys.argv[1]).read(); row = re.search(r'<d [^>]*>', re.sub(r'<!--.*?-->', '', x, flags=re.S)).group(0)
+xa = {k: html.unescape(v) for k, v in re.findall(r' (decl|type)="([^"]*)"', row)}
+j = json.load(open(sys.argv[2]))["names"][0]["rows"][0]; j0 = json.load(open(sys.argv[3]))["names"][0]["rows"][0]
+def mcp(p):
+    t = json.loads(open(p).read())["result"]["content"][0]["text"]; return json.loads(t)["symbol"]
+m = mcp(sys.argv[4]); m0 = mcp(sys.argv[5])
+ja = {k: j[k] for k in ("decl", "type") if k in j}; ma = {k: m[k] for k in ("decl", "type") if k in m}
+off = [k for k in ("decl", "type", "decl_cut", "type_defs") if k in j0 or k in m0]
+print("ok" if len(xa) == 2 and xa == ja == ma and not off else f"xml={xa} json={ja} mcp={ma} off_keys={off}")
+PY
+)"
+if [ "$par" = ok ]; then ok "X12: XML row, --json row and MCP find_symbol's symbol carry the same decl/type (2 keys); OFF carries none on either"; else no "X12 parity: $par"; fi
+for f in x2 x3a x3b x3c x3d x3e x4b x5 x5b x13 x14 x15 x15j x6a x7b x8c x9a x9c x9d x9e x10 x10b; do xmllint --noout "$TMP/$f.xml" 2>/dev/null || no "X: $f.xml is not well-formed"; done
 
 [ "$fail" -eq 0 ] && echo "defslookupcheck: OK" || echo "defslookupcheck: FAILURES above"
 exit "$fail"

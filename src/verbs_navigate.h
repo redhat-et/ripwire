@@ -14,6 +14,7 @@
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
 #include "infra/envnumber.h"   // readEnvNumber: the RIPWIRE_DEFS_ENRICH=0 kill switch
+#include "defsdecl.h"   // DEFS-DECL-TYPED: decl= / type= on a named-location row (RIPWIRE_DEFS_DECL)
 #include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
@@ -2951,7 +2952,9 @@ std::optional<int> runExternalSurface( const MainDispatch& d )
 // theta6 tiny shape gave that question when it helps — the range to read (e=, every row) and, on a name's first kByRows printed rows,
 // its callers in other non-test files (by=) when they are 1..kByMax, the whole list. Measured on the 105 lookups and priced on the
 // L4 census (ORCH tmp/orch-1201/s2-fix/EMUL.md): a declaration head or a type hop on these rows cost more carried tokens than the
-// follow-on reads they removed, so neither is printed. RIPWIRE_DEFS_ENRICH=0 is the kill switch: the pre-card answer, byte for byte. ──
+// follow-on reads they removed on that (mostly Python/TypeScript) census, so neither is printed by default; RIPWIRE_DEFS_DECL=typed
+// prints them on the first row of a 1-2 definition answer in a typed language (defsdecl.h, X5). RIPWIRE_DEFS_ENRICH=0 is the kill
+// switch: the pre-card answer, byte for byte. ──
 namespace namedloc
 {
 inline constexpr std::size_t kByRows = 3;                              // by= on a name's first 3 printed rows only
@@ -2961,14 +2964,6 @@ inline constexpr std::size_t kByMax  = rw::tinyshape::kSpreadEdgeMax;   // the w
 inline bool enrichOn() noexcept
 {
     return !rw::readEnvNumber( "RIPWIRE_DEFS_ENRICH" ).isZero();
-}
-
-// The last line of `s` against its file (serialize.h defEndLine), or 0 = unknown.
-inline std::uint32_t endLineOf( const rw::IngestResult& ing, const rw::Symbol& s )
-{
-    std::string              scratch;
-    const std::string* const text = rw::lexicalScanText( ing, s.fileId, scratch );
-    return text == nullptr ? 0 : rw::defEndLine( s, rw::lineBreaksOf( *text ), text->size() );
 }
 
 struct Inputs
@@ -3034,7 +3029,7 @@ inline Seen fillPrintedRows( const Inputs& in, std::vector<rw::DefLookup>& looks
         std::size_t       printed = 0;
         for( rw::DefRow& r : std::span( L.rows ).subspan( first, std::min( first + pageRows, L.defs() ) - first ) )
         {
-            r.endLine = endLineOf( in.ing, in.ing.symbols[ r.rep ] );
+            r.endLine = rw::defsdecl::endLineOf( in.ing, in.ing.symbols[ r.rep ] );
             r.by      = printed++ < kByRows ? callersBy( in, L, r ) : std::string();
             seen.end  = seen.end || r.endLine > 0;
             seen.by   = seen.by || !r.by.empty();
@@ -3111,6 +3106,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     const std::size_t offset = names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0;   // --offset pages one name's rows
     const MemberOwners owners( ing );
     const namedloc::Seen seen = cfg.json || !namedloc::enrichOn() ? namedloc::Seen{} : namedloc::fillPrintedRows( { ing, d.g, owners }, looks, offset, pageRows );
+    const defsdecl::Seen declSeen = defsdecl::fillSelectedRows( ing, owners, looks, offset, d.redactPtr );   // --json too
     const bool         singleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     std::vector<char>  esc;
     bool               anyProvenMiss = false, anyCut = false, anyMissing = false, anyBodyless = false, anyUnproven = false, anyData = false, anyAlias = false;
@@ -3214,6 +3210,7 @@ std::optional<int> runDefs( const MainDispatch& d )
                   "the file could not be read. ";
     }
     legend += namedloc::legendOf( seen );
+    legend += defsdecl::legendOf( declSeen );
     if( anyCut )
     {
         legend += "shown=K offset=M: rows M..M+K of defs=; next= pages the rest. ";
