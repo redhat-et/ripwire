@@ -460,20 +460,25 @@ if [ "$nscan" -gt 0 ] && [ -z "$dq" ]; then
 else
     no "(V5) $nscan files scanned; a double-quoted verbatim-question --for clause in:${dq:- (none, but nothing was scanned)}"
 fi
-# (V3) size pin: the text grows by at most 16 B over the 1,455 B it held before VERBATIM-Q (main d46e04e80)
+# (V3) size pin: the text grows by at most 16 B over the 1,695 B it held before VERBATIM-Q (main aededf5ef; it was 1,455 B on
+#      d46e04e80, then #949's --exemplar / --edit-check lines landed first: train 0.7.1)
 tb="$( wc -c <"$TEXT" | tr -d ' ' )"
-[ "$tb" -le $(( 1455 + 16 )) ] \
-    && ok "(V3) the text is $tb B, at most 16 B over the 1,455 B before VERBATIM-Q" \
-    || no "(V3) the text is $tb B, more than 16 B over the 1,455 B before VERBATIM-Q"
+[ "$tb" -le $(( 1695 + 16 )) ] \
+    && ok "(V3) the text is $tb B, at most 16 B over the 1,695 B before VERBATIM-Q" \
+    || no "(V3) the text is $tb B, more than 16 B over the 1,695 B before VERBATIM-Q"
 # (V4) route pin on the fixture repo with the binary under test: a verbatim how question naming two symbols in backticks
 #      gets the --for page (not a verb route); a verbatim where-defined question naming one still ranks that definition first.
-#      (BUILD asked for the second to route to --defs: no --for route to --defs exists on main d46e04e80; recorded in the PR.)
+#      (BUILD asked for the second to route to --defs: no --for route to --defs existed on main d46e04e80. S2 SUBJECT-ROUTE #909
+#      added one: the where-defined question is now answered by `--defs=helper`, its row <d n="helper" p="app.py:1" e="2">; that
+#      row counts as the definition ranked first, in either form. Train 0.7.1.)
 VQ="$( cd "$REPO" && "$BIN" . --for='how does `caller_one` use `helper`?' 2>/dev/null )"
 case "$VQ" in
     *'<ctx '*'schema="ripwire.for/v1"'*) ok "(V4) a verbatim how question with two backticked symbols gets the --for page" ;;
     *) no "(V4) the verbatim how question was not answered by the --for page: $( printf '%s' "$VQ" | grep -v '^<!--' | head -c 160 )" ;;
 esac
-VW="$( cd "$REPO" && "$BIN" . --for='where is `helper` defined?' 2>/dev/null | grep -v '^<!--' | grep -o 'app\.py:[0-9-]* [A-Za-z_]*' | head -1 )"
+VW="$( cd "$REPO" && "$BIN" . --for='where is `helper` defined?' 2>/dev/null | perl -pe 's/<!--.*?-->//g' \
+       | sed -E 's#<d n="([A-Za-z_]+)"[^>]* p="(app\.py):([0-9]+)"[^>]* e="([0-9]+)"#\2:\3-\4 \1#' \
+       | grep -o 'app\.py:[0-9-]* [A-Za-z_]*' | head -1 )"
 [ "$VW" = "app.py:1-2 helper" ] \
     && ok "(V4) a verbatim where-defined question ranks the named definition first ($VW)" \
     || no "(V4) the verbatim where-defined question's first row is [$VW], not helper's definition app.py:1-2"
