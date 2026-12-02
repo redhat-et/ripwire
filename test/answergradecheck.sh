@@ -36,6 +36,10 @@
 #         <reexports> bytes stay out of the root's est_tokens= (the fitter prices that held block whole); a spelled --answer-grade=off
 #         does not change a routed answer's fit (its carried page is the env-off answer's, flag aside). A2 also FAILs an adversarial
 #         <callers> with no set= (ungraded is not refused), and A4 counts the bodied definitions INSIDE <sigs>, not dup_def( anywhere
+#   (A11) CodeRabbit #968 (A11a-c red on the 547f96654 binary): a call after `;` on an import line is judged as a call, not an import
+#         binding; `obj.q.leaf()` beside `import external as q` earns no import credit (an attribute is not the module); one value use
+#         is value-use:1, not counted by both the callers verb's value rows and the literal scan; a routed answer's grade (its carried
+#         page's too) moves no row: the ON answer minus the grade is the env-off answer (A11d, a premise-checked guard, green before)
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -46,8 +50,9 @@ command -v xmllint >/dev/null 2>&1 || { echo "answergradecheck: xmllint required
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "answergradecheck: BIN=$BIN"
 unset RIPWIRE_ANSWER_GRADE
-python3 -I - "$BIN" "$WORK" <<'PY'
+python3 -I - "$BIN" "$WORK" "$ROOT" <<'PY'
 import os, re, subprocess, sys
+sys.path.insert(0, os.path.join(sys.argv[3], "test", "lib")); from ungrade import ungrade   # the ON-minus-grade oracle (A11d)
 BIN, WORK = sys.argv[1], sys.argv[2]
 fail = [0]
 def ok(m): print("  PASS  " + m)
@@ -472,6 +477,37 @@ if not carried:
     no("(A10) premise: no caller count routed with a carried page")
 else:
     (ok if not rt_bad else no)("(A10) a routed answer under --answer-grade=off is the env-off answer, the flag and est_tokens= aside")
+
+# ── (A11) CodeRabbit #968 (A11a/b/c red on the 547f96654 binary) ───────────────────────────────────────────────────────────
+# a statement after `;` on an import line is not part of the import: its call is judged as a call (not an import binding)
+semi = fixture("importsemi", py_two("load_config", "def load_config():\n    return 1\n",
+                                    {"pkg/c.py": "def boot(obj):\n    import os; obj.load_config()\n    return os\n"}))
+s, w = callers_set(run(semi, "load_config")[1])
+(ok if s == "floor" else no)("(A11a) `import os; obj.load_config()`: the call after `;` is not an import binding: set=%s why=%s (want floor)" % (s, w))
+# an attribute named like an import (`obj.pkg`) is not the imported module: no external-call credit
+attr = fixture("attrq", py_two("refresh_widget", "def refresh_widget(x):\n    return x\n",
+                               {"pkg/c.py": "import external as q\n\n\ndef indirect(obj):\n    return obj.q.refresh_widget()\n"}))
+s, w = callers_set(run(attr, "refresh_widget")[1])
+(ok if s == "floor" else no)("(A11b) `obj.q.refresh_widget()` beside `import external as q`: set=%s why=%s (want floor; control (A10) noshadow is exact)" % (s, w))
+# one value use is one unproven site: the callers verb's value rows and the literal scan do not both count it
+vu = fixture("valueuse", c_two("vu_fn", {"v.c": "int vu_fn(int x);\nint (*fp)(int);\nvoid set_fp(void)\n{\n    fp = vu_fn;\n}\n"}))
+s, w = callers_set(run(vu, "vu_fn")[1])
+(ok if s == "floor" and re.search(r"(^|,)value-use:1(,|$)", w) else no)("(A11c) one `fp = vu_fn;` value use: why=%s (want value-use:1)" % w)
+# the grade on a routed answer's carried page never changes the rows: the ON answer minus the grade is the env-off answer
+rt_on_bad = []; rt_on_carried = []
+for n in range(100, 150, 10):
+    rt = os.path.join(WORK, "routed%03d" % n)
+    _, r_on, _ = run(rt, "who calls `rt_fn`?", unpaged_flag=False, routed=True)
+    _, r_env, _ = run(rt, "who calls `rt_fn`?", env_off=True, unpaged_flag=False, routed=True)
+    if "<route " in r_on and ' page="1"' in r_on and 'set="' in r_on:
+        rt_on_carried.append(n)
+    if ungrade(r_on) != r_env:
+        rt_on_bad.append(n)
+print("  (A11d) routed graded fixtures carrying a page: %s; ON minus the grade != env-off at: %s" % (rt_on_carried, rt_on_bad))
+if not rt_on_carried:
+    no("(A11d) premise: no graded routed answer carried a page")
+else:
+    (ok if not rt_on_bad else no)("(A11d) a routed answer's grade (its carried page's too) moves no row: ON minus the grade is the env-off answer")
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
