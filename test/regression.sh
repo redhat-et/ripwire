@@ -326,6 +326,7 @@ for _g in \
     answergradecheck \
     archcheck \
     archhonestcheck \
+    archinitcheck \
     archmetricscheck \
     archunqualifiedcheck \
     argvdiffcheck \

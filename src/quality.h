@@ -364,7 +364,7 @@ struct Snapshot
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
     std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see isPublicApi)
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
-    CouplingSnap                           coupling;    // v45: the coupling kind's file graph and directory rollup (qcoupling.h); known=false = not recorded
+    CouplingSnap                           coupling;    // v45/v46: the coupling kind's file graph, directory rollup and type graph (qcoupling.h); known=false = not recorded
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
     // re-filed this baseline across (healIdentity). Read only by the clone-group hold, which re-spells a moved member at its old path.
     gtl::btree_map<std::string, std::vector<std::string>> renamedFrom;
@@ -4955,7 +4955,9 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // read each one as newly dead on an untouched file; it is rejected. Bumped 42 -> 43. kParserVer stays: no extraction change.
 // v45 (2026-12-02, lane QD-COUPLING, #845; 44 is lane API-SURFACE-LANGS') — a BLOB SHAPE change: the Snapshot gained the coupling
 // record (CouplingSnap, qcoupling.h) after the defect-shape records. A v43 blob is short by it. Bumped 43 -> 45.
-constexpr std::uint32_t kQSnapCacheScheme = 45;
+// v46 (2026-12-02, same lane, owner: class level in PR1) — the coupling record gained the at="class" facts (type identities, RFC,
+// type edges, the unread-language mask and the unproven-edge count). A v45 blob is short by them. Bumped 45 -> 46.
+constexpr std::uint32_t kQSnapCacheScheme = 46;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -7312,6 +7314,10 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
         addDeadSet( snap, ing, g, root, fileInBaseline );   // sorted below with the rest; its order of insertion never reaches a reader
     }
     addKindPasses( snap, ing, root, fileInBaseline, scope, passes );
+    if( kindSelected( scope.kinds, "coupling" ) )
+    {
+        couplingClassesOf( snap.coupling, ing, g, root );   // QD-COUPLING at="class": the type graph needs the call graph addKindPasses has not
+    }
 
     dropNonBaselineKeys( snap, ing, root, fileInBaseline );   // IDENTITY BASIS membership, on the two key-built maps
 
@@ -8653,7 +8659,11 @@ struct DeltaExtras
     std::vector<Improvement> improved;
     std::uint32_t            shellCut = 0;        // shell files whose defect-shape scan the nesting budget cut (shell_cut=)
     std::uint32_t            couplingUnreadLangs = 0;   // QD-COUPLING: languages whose file edges are not read (coupling_unread_for_lang=)
-    std::string              couplingModules;           // QD-COUPLING: "" | "read" | "unread" — the repo's .ripwire_arch_rules (coupling_modules=)
+    bool                     couplingRows = false;      // QD-COUPLING: a coupling row is in the answer (the row-borne disclosures below ride with one)
+    std::string              couplingModules;           // QD-COUPLING: "" | "read" | "error" — the repo's optional .ripwire_arch_rules (coupling_modules=)
+    std::string              couplingModulesError;      // QD-COUPLING: "path:line: why" when "error" (coupling_modules_error=)
+    std::uint32_t            couplingClassUnreadLangs = 0;   // QD-COUPLING: languages with types but no owner fact (coupling_class_unread_for_lang=)
+    std::uint32_t            couplingClassNameEdges   = 0;   // QD-COUPLING: cross-type edges left out of at="class" (coupling_class_unproven_edges=)
     bool                     couplingBaseUnread = false;// QD-COUPLING: the baseline carries no coupling record (a sidecar): coupling_base="unread"
     std::string              ratchetRef;          // the reference point the ratchet read ("" = not consulted: no candidate, or no source)
     std::uint32_t            ratchetJudged = 0;   // symbols judged against their best
@@ -8722,6 +8732,7 @@ struct Regression
     // QD-COUPLING — a coupling row's tail (at= ca= ce= i= a= d= cand= cycle= joined= merged= scope=), in emit order; empty on every
     // other kind (CouplingFinding::attrs, qcoupling.h).
     std::vector<std::pair<std::string_view, std::string>> attrs;
+    std::uint8_t unitRank = 0;   // QD-COUPLING: the order within the kind (0 new-cycle, 1 class, 2 file, 3 dir, 4 module); 0 on every other kind
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -11458,28 +11469,48 @@ inline std::string ratchetAttrsJson( const DeltaExtras& x )
     return out;
 }
 
-// QD-COUPLING — the coupling kind's root disclosures, present-only, as { XML, JSON }: the languages whose file edges this build
-// does not read (coupling_unread_for_lang=, never zero rows), whether the repo's .ripwire_arch_rules declared the modules
-// (coupling_modules=), and a baseline with no coupling record (coupling_base="unread": a sidecar, so no coupling row was judged).
-inline std::pair<std::string, std::string> couplingRootAttrs( const DeltaExtras& x )
+// QD-COUPLING — the coupling kind's root disclosures, present-only, as { XML, JSON }. Always: the languages whose file edges this
+// build does not read (coupling_unread_for_lang=, never zero rows) and a baseline with no coupling record (coupling_base="unread":
+// a sidecar, so no coupling row was judged). Only beside a coupling row, so a clean answer pays nothing: the optional
+// .ripwire_arch_rules was read (coupling_modules="read") or is unusable (coupling_modules_error="path:line: why"), the languages
+// whose types have no owner fact (coupling_class_unread_for_lang=), and the cross-type call edges at="class" left out because
+// the resolver did not prove them (coupling_class_unproven_edges=N: by name alone, a split arm, an inferred implementor).
+template <class Escape>
+inline std::pair<std::string, std::string> couplingRootAttrs( const DeltaExtras& x, Escape&& esc )
 {
     std::pair<std::string, std::string> out;
     const auto add = [ & ]( std::string_view name, const std::string& value )
     {
-        out.first += " " + std::string( name ) + "=\"" + value + "\"";
-        out.second += ",\"" + std::string( name ) + "\":\"" + value + "\"";
+        out.first += " " + std::string( name ) + "=\"" + std::string( esc( value ) ) + "\"";
+        out.second += ",\"" + std::string( name ) + "\":\"" + rw::jsonesc::escapeMcp( value ) + "\"";
     };
     if( x.couplingUnreadLangs != 0 )
     {
         add( "coupling_unread_for_lang", noFileEdgeLangTags( x.couplingUnreadLangs ) );
     }
-    if( !x.couplingModules.empty() )
-    {
-        add( "coupling_modules", x.couplingModules );
-    }
     if( x.couplingBaseUnread )
     {
         add( "coupling_base", "unread" );
+    }
+    if( !x.couplingRows )
+    {
+        return out;
+    }
+    if( x.couplingModules == "read" )
+    {
+        add( "coupling_modules", x.couplingModules );
+    }
+    if( !x.couplingModulesError.empty() )
+    {
+        add( "coupling_modules_error", x.couplingModulesError );
+    }
+    if( x.couplingClassUnreadLangs != 0 )
+    {
+        add( "coupling_class_unread_for_lang", langTagsWhere( [ & ]( Lang l ) { return ( ( x.couplingClassUnreadLangs >> static_cast<std::uint32_t>( l ) ) & 1u ) != 0; } ) );
+    }
+    if( x.couplingClassNameEdges != 0 )
+    {
+        add( "coupling_class_unproven_edges", std::to_string( x.couplingClassNameEdges ) );
     }
     return out;
 }
@@ -11638,29 +11669,39 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
 // The target's coupling facts against the baseline's, as rows: sym= is the unit (file, directory, module, or for new-cycle the
 // first file the change put in the cycle), was=/now= are Ca+Ce (new-cycle: the cycle's size), the tail is the finding's attrs.
 // A test-scope new cycle is sev="minor"; rowGates says the rest. The disclosures land in `extras` (the verb's root attributes).
-inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResult& ing, const Snapshot& base, std::string_view root, DeltaExtras* extras )
+inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root, DeltaExtras* extras )
 {
-    const CouplingSnap    now     = couplingSnapOf( ing, root );
+    CouplingSnap now = couplingSnapOf( ing, root );
+    couplingClassesOf( now, ing, g, root );
     const CouplingModules modules = couplingModulesAt( root );
-    if( extras != nullptr )
-    {
-        extras->couplingUnreadLangs = now.unreadLangs;
-        extras->couplingModules     = modules.state;
-        extras->couplingBaseUnread  = !base.coupling.known;
-    }
+    std::size_t           rowCount = 0;
     for( CouplingFinding& f : couplingFindings( base.coupling, now, modules, base.renamedFrom ) )
     {
         Regression r;
         r.kind        = "coupling";
         r.sym         = std::move( f.unit );
+        r.path        = std::move( f.path );
+        r.line        = f.line;
         r.was         = f.was;
         r.now         = f.now;
         r.key         = f.key;
         r.isMinor     = f.reportOnly;
         r.facet       = std::string( f.facet );
         r.isNewSymbol = f.isNew;
+        r.unitRank    = f.rank;
         r.attrs       = std::move( f.attrs );
         regs.push_back( std::move( r ) );
+        ++rowCount;
+    }
+    if( extras != nullptr )
+    {
+        extras->couplingUnreadLangs      = now.unreadLangs;
+        extras->couplingBaseUnread       = !base.coupling.known;
+        extras->couplingRows             = rowCount > 0;
+        extras->couplingModules          = modules.state;
+        extras->couplingModulesError     = modules.error;
+        extras->couplingClassUnreadLangs = now.classUnreadLangs;
+        extras->couplingClassNameEdges   = now.classNameEdges;
     }
 }
 
@@ -13235,7 +13276,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     }
     if( kindSelected( scope.kinds, "coupling" ) )
     {
-        appendCouplingRows( regs, ing, base, root, extras );   // the fourteenth kind (qcoupling.h)
+        appendCouplingRows( regs, ing, g, base, root, extras );   // the fourteenth kind (qcoupling.h)
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {
@@ -13496,7 +13537,17 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         std::erase_if( regs, [ &scope ]( const Regression& r ) { return !kindSelected( scope.kinds, r.kind ); } );
     }
     std::sort( regs.begin(), regs.end(), []( const Regression& a, const Regression& b )
-    { return a.kind != b.kind ? a.kind < b.kind : a.sym < b.sym; } );
+    {
+        if( a.kind != b.kind )
+        {
+            return a.kind < b.kind;
+        }
+        if( a.unitRank != b.unitRank )
+        {
+            return a.unitRank < b.unitRank;   // QD-COUPLING: class, file, dir, module (0 on every other kind)
+        }
+        return a.sym != b.sym || a.kind != "coupling" ? a.sym < b.sym : a.path < b.path;   // two types of one name: by file
+    } );
     if( historyUnreadOut )
     {
         *historyUnreadOut = historyUnread;

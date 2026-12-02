@@ -5209,7 +5209,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                     + oc.historyJson
                     + rw::quality::ratchetAttrsJson( oc.extras )
                     + countFieldOrEmpty( "shell_cut", oc.extras.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
-                    + rw::quality::couplingRootAttrs( oc.extras ).second                     // QD-COUPLING (QdRootFields::coupling)
+                    + rw::quality::couplingRootAttrs( oc.extras, []( std::string_view s ) { return std::string( s ); } ).second                     // QD-COUPLING (QdRootFields::coupling)
                     + ",\"at\":" + atJson + ",\"r\":[";
     bool first = true;
     for( const rw::quality::Regression& r : oc.regs )
