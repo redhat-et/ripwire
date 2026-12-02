@@ -1025,6 +1025,7 @@ for _g in \
     readabilitycheck \
     readmedriftcheck \
     readmeexamplecheck \
+    readnudgecheck \
     recallanchorcheck \
     recallboundarycheck \
     recallbudgetcheck \
