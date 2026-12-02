@@ -1444,7 +1444,7 @@ struct ResolveWorker : ResolveRefs
             const auto macroDef = [ & ]( NodeId c )
             {
                 return symKind[ c ] == SymKind::Macro && langCompatible( symLang[ c ], r.lang )
-                    && ( pathMacro ? recvEv.types.rustRule3Proves( r, c, {} ) : ( ing.symbols[ c ].internalLinkage == 0 || macroRefLang( symLang[ c ] ) || symFileId[ c ] == r.fileId
+                    && ( pathMacro ? recvEv.types.rustRule3Proves( r, c, {} ) : ( ing.symbols[ c ].internalLinkage == 0 || langFacts( symLang[ c ] ).preprocessorDefine || symFileId[ c ] == r.fileId
                          || rustMacroScopeOf( ing, symFileId[ c ], macroScopes ).holds( ing.files[ r.fileId ] )
                          || ( langFacts( r.lang ).rule3NameProof == Rule3NameProof::RustUse && recvEv.types.rustRule3Proves( r, c, ownerIsClass( c ) ) ) ) );
             };
@@ -1730,7 +1730,7 @@ struct ResolveWorker : ResolveRefs
             // binds to the indexed macros of its name, every one: a `macro_rules!` is in scope textually or crate-wide by #[macro_export], which
             // the function-name rules below (FE-A reach, Rule 3's import closure) do not model, so they would drop it for a same-named function.
             bool macroBound = false;
-            if( !scipPinned && !canonical && r.role == RefRole::Macro && it != byName.end() && !macroRefLang( r.lang ) )
+            if( !scipPinned && !canonical && r.role == RefRole::Macro && it != byName.end() && !langFacts( r.lang ).preprocessorDefine )
             {
                 for( NodeId c : it->second )
                 {

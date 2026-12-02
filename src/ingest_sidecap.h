@@ -2028,7 +2028,7 @@ inline bool isCFamilyTypeSpecifier( Lang lang, TSNode node ) noexcept
 // function prototype with no body of its own adopts that definition's body. `body` comes back unchanged otherwise.
 inline TSNode annotatedSiblingBody( TSNode body, Lang lang, SymKind kind, TSNode roleNode, std::string_view src ) noexcept
 {
-    if( !ts_node_is_null( body ) || !macroRefLang( lang ) || !( kind == SymKind::Function || kind == SymKind::Method )
+    if( !ts_node_is_null( body ) || !langFacts( lang ).preprocessorDefine || !( kind == SymKind::Function || kind == SymKind::Method )
         || !kindIs( ts_node_type( roleNode ), "function_declarator" ) )
     {
         return body;

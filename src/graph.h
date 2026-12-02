@@ -2048,7 +2048,7 @@ inline void collapseDeclarationsOfName( const IngestResult& ing, bool multiRoot,
         // EDGE-PRELUDE-VETO: a macro of a language without #define (a Rust `macro_rules!`, which owns no body span) is no prototype of a
         // same-named function: it stays, so a `name!(..)` site still finds it (it marks no definition either: it evicts nothing)
         const Symbol& s = ing.symbols[ id ];
-        if( isDefinitionNotDeclaration( s ) || !keyHasDefinition[ keyOf( id ) ] || ( s.kind == SymKind::Macro && !macroRefLang( s.lang ) ) )
+        if( isDefinitionNotDeclaration( s ) || !keyHasDefinition[ keyOf( id ) ] || ( s.kind == SymKind::Macro && !langFacts( s.lang ).preprocessorDefine ) )
         {
             kept.push_back( id );
         }
