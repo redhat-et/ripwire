@@ -6284,6 +6284,17 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     rw::gitstampcache::Session gitStampSession;
     gitStampSession.arm( root, isStampedFor && !cfg.noCache );
     const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isStampedFor && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
+    // QD-SPAWN-DIET: a one-shot bare --quality-delta over one root asks each HEAD fact once (gitcallmemo.h), and archives HEAD
+    // on a worker beside the working-tree ingest when the run will read that tree (quality.h HeadTreePrefetch).
+    const bool                 isBareQd = cfg.qualityDelta && cfg.qualityDeltaRange.empty() && !cfg.qualityBaseline && !multiRoot
+                                       && verbPrec.winner != nullptr && std::string_view( verbPrec.winner ) == "--quality-delta";
+    rw::gitcallmemo::Session   qdGitMemo;
+    qdGitMemo.arm( root, isBareQd );
+    rw::os::stat_t             sidecarStat {};
+    rw::quality::HeadTreePrefetch qdHeadPrefetch( root, cfg.excludes, cfg.maxFileBytes,
+                                                  qdGitMemo.isArmed() && cfg.maxMemoryBytes == 0
+                                                  && rw::os::stat( rw::quality::baselinePath( root ).c_str(), &sidecarStat ) != 0
+                                                  && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
     std::vector<std::future<quality::HistoryWalk>> historyWalks = startHistoryWalks( cfg, multiRoot, ws, root );
     // Declared after the futures, so it runs before they join: FileGraphStopped unwinds this function, and a join here would
     // hold the refusal until the log ends (the same wait the refusals below abandon; memguardcheck B21b).
@@ -6752,6 +6763,12 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // runQualityViews, in the order that chain evaluated them.
     if( std::optional<int> handled = runQualityDelta( dsp ) )
     {
+        qdHeadPrefetch.finish();   // joined first, so the count below includes every child it started
+        if( std::getenv( "RIPWIRE_STATS" ) )
+        {
+            // QD-SPAWN-DIET: every child this run started (os::popen / os::system); on this path each is a git command
+            rw::emitTo( stderr, "ripwire: stats quality-delta git_spawns={}\n", rw::os::childSpawnCount() );
+        }
         return *handled;
     }
 
