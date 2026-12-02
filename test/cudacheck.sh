@@ -221,11 +221,13 @@ grep -q '<f p="launch.cu"' "$TMP/lf2" && ! grep -q 'parse_degraded="1"' "$TMP/lf
     && ok "cooperative_groups code (cg::this_grid, g.sync) parses clean" \
     || { no "the cooperative_groups file is missing or parse_degraded"; head -c 400 "$TMP/lf2"; }
 "$BIN" "$LF" --no-cache --uses=lf_byPointer --legend=full >"$TMP/lf3" 2>/dev/null
-"$BIN" "$LF" --no-cache --callers=lf_byPointer >"$TMP/lf4" 2>/dev/null
-if grep -q 'role="read" p="launch.cu:10" in_id="lf_launch"' "$TMP/lf3" && ! grep -q '<s [^>]*n="lf_launch"' "$TMP/lf4"; then
+"$BIN" "$LF" --no-cache --callers=lf_byPointer >"$TMP/lf4" 2>/dev/null; rc4=$?
+# the absent-caller half needs an answer: a failed query (rc != 0, or no <callers answer) would pass the negative grep vacuously
+if grep -q 'role="read" p="launch.cu:10" in_id="lf_launch"' "$TMP/lf3" && [ "$rc4" -eq 0 ] && grep -q '<callers' "$TMP/lf4" \
+   && ! grep -q '<s [^>]*n="lf_launch"' "$TMP/lf4"; then
     ok "KNOWN-GAP CUDA-LAUNCH-API-EDGE: cudaLaunchKernel( (void*)k ) is a read use in the launcher, no call edge (pinned as it stands)"
 else
-    no "cudaLaunchKernel( (void*)lf_byPointer ) changed: read use / no caller no longer holds — if it is now a call edge, the gap closed: update this arm and card CUDA-LAUNCH-API-EDGE"
+    no "cudaLaunchKernel( (void*)lf_byPointer ) changed (callers rc=$rc4): read use / no caller no longer holds — if it is now a call edge, the gap closed: update this arm and card CUDA-LAUNCH-API-EDGE"
     head -c 400 "$TMP/lf3"; head -c 400 "$TMP/lf4"
 fi
 
