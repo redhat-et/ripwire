@@ -1727,8 +1727,9 @@ inline constexpr const char* kQdUnhandledArmLegend =
     "ends a value-returning function with no else, so an unmatched value returns None (an Enum this file defines is checked "
     "for coverage). p= is the first new site's line and why= what is left without an outcome. Fix: add the arm, or a "
     "default/else/*) that states the decision. Not checked: an enum defined outside the indexed tree or under #if, a switch "
-    "over an int, a comment in the switch that states the omission, a Python enum from another module, TypeScript (no "
-    "never-check reading) and Rust (the compiler checks match): no row there is no verdict. ";
+    "over an int, a comment in the switch that states the omission, a Python enum from another module, a chain of range "
+    "tests (score >= 90 ... elif score >= 80: only equality against a closed set is read), TypeScript (no never-check "
+    "reading) and Rust (the compiler checks match): no row there is no verdict. ";
 
 // Emitted only when a defect-shape zero-evidence row is in the document (beside kQdDefectShapeLegend): the shape, its
 // twin rule, and the floors.
@@ -1740,7 +1741,8 @@ inline constexpr const char* kQdZeroEvidenceLegend =
     "whose claim IS emptiness ([ -z ], [ ! -s ] and no text compared), a statement a vacuous-assert shape already names. "
     "Fix: add the positive twin - assert the answer holds the row or root the absence is judged in. Not checked: a twin "
     "reached only through a helper's parameterized path ($TMP/$1.out), a verdict echoed by a helper (say $(hasnt ...)), and a "
-    "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. ";
+    "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. One line, "
+    "one row: when the arm also chains `&& ok ... || no ...`, this row stands for the line and no borrowed-verdict row is added. ";
 
 // Emitted only when a defect-shape count-drift row is in the document (beside kQdDefectShapeLegend): the two checks and
 // the floors.
@@ -1765,13 +1767,19 @@ inline constexpr const char* kQdBorrowedVerdictLegend =
     "depends on that reporter's return contract, which this check does not read. Not a row: the same chain spelled across "
     "backslash-continued lines (the identical construct, left alone on purpose), the reverse polarity (`&& no ... || ok "
     "...`, whose FAIL arm runs first), a chain inside a $( ) or a heredoc body, a PASS reporter the script never defines "
-    "and does not name like one, and a script outside a test path: no row there is no verdict. ";
+    "and does not name like one, a script outside a test path, and a line a zero-evidence or vacuous-assert row already "
+    "names (one line, one row: that row is the deeper defect): no row there is no verdict. ";
 
-// Emitted only when a placeholder row is in the document: why every one of them carries origin="new-symbol",
-// including one that landed in a symbol that existed at the baseline.
+// Emitted only when a new-clone-of-reused-helper row is in the document: why no duplication row stands beside it.
+inline constexpr const char* kQdReusedCloneLegend =
+    "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
+    "row is printed beside it. sym= is the member list, now= the reused helper's fan-in, tokens= the group's shared "
+    "normalized-token count. ";
+
+// Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
-    "placeholder is new-symbol by construction: the finding is the stub or TODO the change added, never "
-    "something that existed getting worse, so it never gates. ";
+    "placeholder never gates: the finding is the stub or TODO the change added, never something that existed getting "
+    "worse. origin= is the symbol's own; on one that existed at the baseline it is sev=\"minor\". ";
 
 // Emitted only when an error-masking row is sev="minor" — the one way that kind is ever minor, so the
 // sentence explains a state the reader is looking at and costs nothing on any other report.
@@ -2039,6 +2047,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && r.isMinor; },      kQdMaskReportOnlyLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && !r.facet.empty(); }, kQdFailureDefaultLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
     { []( const rw::quality::Regression& r ) { return !r.call.empty(); },                               kQdUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )

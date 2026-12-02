@@ -992,6 +992,7 @@ for _g in \
     qdfilescopecheck \
     qdgitrenamehealcheck \
     qdkindcountcheck \
+    qdmetricfixcheck \
     qdmonstercheck \
     qdrangecheck \
     qdrefpaircheck \
