@@ -8853,7 +8853,8 @@ inline const char* originValue( const Regression& r ) noexcept
 // One clone, one row (QD-METRIC-FIXES): new-clone-of-reused-helper is reported only on a group the duplication kind
 // also reports (the same new-group gate, plus a reused helper), so each of its rows co-fired a duplication row on the
 // same member-set key. The reuse row is the stronger claim and stays; it takes the duplication row's tokens= and that
-// row is dropped. A group with no reuse row keeps its duplication row, and a run without both kinds selected is untouched.
+// row is dropped. A group with no reuse row keeps its duplication row. It runs before --quality-kinds selection, so
+// --quality-kinds=duplication prints no row for a group the full answer reports as new-clone-of-reused-helper.
 inline void subsumeDuplicationByReuse( std::vector<Regression>& regs )
 {
     std::vector<std::pair<std::uint64_t, std::uint32_t>> dupTokens;   // (group key, tokens) of every duplication row
@@ -13779,6 +13780,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     }
     demoteShrinkOnlyClones( regs, shrinkCands, ing, g, keyByNode, root, extras );   // QD-SHRINK-PAIR
 
+    subsumeDuplicationByReuse( regs );   // before the selection below, so a selected kind's rows stay exactly its rows in a full answer
     // qd-memory-degrade: only the selected kinds' rows. A pass shared by two kinds (error-masking and placeholder, the
     // two clone kinds) or read by another kind (params, which api-surface's one-fact-one-row rule reads) ran for the
     // selected one; drop its unselected rows here. A single clone kind retains its per-group rows.
@@ -13786,7 +13788,6 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     {
         std::erase_if( regs, [ &scope ]( const Regression& r ) { return !kindSelected( scope.kinds, r.kind ); } );
     }
-    subsumeDuplicationByReuse( regs );   // QD-METRIC-FIXES (one clone, one row), then LAND-809's display order
     std::sort( regs.begin(), regs.end(), regressionDisplayLess );
     if( historyUnreadOut )
     {

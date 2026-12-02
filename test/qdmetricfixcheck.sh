@@ -5,7 +5,8 @@
 #   §1 BRACELESS NESTING — `if (a) if (b) if (c) x;` was read as an else-if chain (ccx 3, nest 1) because the walk took
 #      ANY if whose parent is an if as an else-if. An else-if is the parent's ALTERNATIVE; a braceless body is its
 #      CONSEQUENCE and nests (SonarSource: ccx 6, nest 3, exactly the braced form). Asserted per language whose grammar
-#      allows a braceless body (C, C++, Objective-C, CUDA, Java, JavaScript, TypeScript, C#, PHP, Dart, Kotlin). The
+#      allows a braceless body (C, C++, Objective-C, CUDA, Java, JavaScript, TypeScript, C#, PHP, Dart, Kotlin), and in
+#      Bash, whose then-body statements are the if's own children. The
 #      twin negative: a real `else if` chain stays flat (ccx 3, nest 1) in every one of them that flattens it, and in
 #      Go, Swift and Rust, whose bodies always take braces.
 #   §2 CYCLOMATIC default: — McCabe counts decisions: a switch with N case labels and a default: has N+1 paths and N
@@ -145,6 +146,14 @@ EOF
 cat > "$M/n.rs" <<'EOF'
 fn chain(a: bool, b: bool, c: bool) -> i32 { let mut x = 0; if a { x = 1 } else if b { x = 2 } else if c { x = 3 }; x }
 EOF
+cat > "$M/o.sh" <<'EOF'
+nested() {
+    if [ "$1" = a ]
+    then
+        if [ "$2" = b ]; then echo x; fi
+    fi
+}
+EOF
 T="$WORK/metrics.tsv"
 metrics "$M" > "$T"
 
@@ -165,6 +174,14 @@ for f in a.c b.cpp c.m d.cu E.java f.js g.ts H.cs i.php j.dart k.kt; do
     fi
 done
 [ "$langs" -ge 11 ] || no "§1 only $langs of 11 languages had both functions indexed"
+# Bash: an if inside a then-body is a direct child of the outer if_statement (no block node between), so it was
+# read as an else-if too. if +1, nested if +2 = ccx 3, nest 2.
+oc="$( field "$T" o.sh nested 4 )"; on="$( field "$T" o.sh nested 5 )"
+if [ "$oc" = 3 ] && [ "$on" = 2 ]; then
+    ok "§1 o.sh: an if inside a Bash then-body nests (ccx 3, nest 2)"
+else
+    no "§1 o.sh: nested ccx='$oc' nest='$on' (want 3/2)"
+fi
 
 echo "-- §1 negative: an else-if chain stays flat"
 flat=0

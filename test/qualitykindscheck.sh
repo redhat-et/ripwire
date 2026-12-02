@@ -6,7 +6,8 @@
 #   new-clone-of-reused-helper — a NEW clone of an existing helper with fan-in ≥ 3 (reuse-connectivity decline)
 # plus (§5) error-masking's two widened shapes, log-only and rethrow-only, per language — gating in Python,
 # report-only (sev="minor") elsewhere — and (§6) the eleventh kind, placeholder (an added stub or TODO),
-# which is new-symbol by construction and never gates.
+# which never gates: its origin is the symbol's own, and a row in a symbol that existed is sev="minor"
+# (QD-METRIC-FIXES; until then every row read origin="new-symbol", true or not).
 #
 # Each kind must fire ONLY on a regression vs baseline (never on pre-existing debt) and preserve the
 # quality-delta exit-2 contract. Uses git-init fixtures + the auto-vs-HEAD baseline path (same idiom as
@@ -1040,7 +1041,7 @@ class Base(abc.ABC):
         raise NotImplementedError
 '
 qd_pair stub_py a.py "$PHB" "$PHE"
-qd_has  "placeholder (python)" placeholder other new-symbol
+qd_has  "placeholder (python)" placeholder other minor        # `other` existed at the baseline: no origin, report-only
 qd_has  "placeholder (python)" placeholder later new-symbol
 qd_none "placeholder (python)" placeholder untouched "a TODO the change did not add"
 qd_none "placeholder (python)" placeholder tracked   "the TODO names an issue"
@@ -1050,8 +1051,8 @@ qd_none "placeholder (python)" placeholder area      "an @abstractmethod raise i
 qd_none "placeholder (python)" placeholder perimeter "a bare NotImplementedError METHOD body is the abstract-by-convention interface"
 if [ "$QD_RC" = 0 ]; then ok "placeholder (python): placeholder rows never gate (exit 0)"; else no "placeholder (python): should exit 0 (got $QD_RC)"; fi
 if printf '%s' "$QD_OUT" | grep -q 'gating="0"'; then ok "placeholder (python): gating=0 on the header"; else no "placeholder (python): gating should be 0"; fi
-( cd "$WORK/stub_py" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null ) | grep -q 'placeholder is new-symbol by construction' \
-    && ok "placeholder (python): the full legend says why every placeholder row is new-symbol" \
+( cd "$WORK/stub_py" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null ) | grep -q "placeholder never gates: the finding is the stub or TODO the change added" \
+    && ok "placeholder (python): the full legend says why no placeholder row gates, whatever its origin" \
     || no "placeholder (python): the full legend does not define the placeholder origin rule"
 
 # 6b) the other spellings, one fixture each: every row new-symbol, exit 0.
