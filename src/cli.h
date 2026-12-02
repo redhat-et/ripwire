@@ -2994,6 +2994,9 @@ inline constexpr char kHelpTail[] =
         "                               makes every cap the page 1 served without it, so no row leaves.\n"
         "                               RIPWIRE_PAGE_BUDGET=0 turns both off (the answer before them, byte for byte); 1-100 = that\n"
         "                               percent of the page 1 served without it, >100 = that many bytes.\n"
+        "                               INLINE CAP: when stdout is not a terminal, page 1 at the default page size holds at most\n"
+        "                               28000 B (an agent harness shows about 30000 inline); a --legend=full answer past it is served\n"
+        "                               answer-first in pages (--legend=full --page-bytes=12000:K). RIPWIRE_INLINE_CAP_BYTES=0 off.\n"
         "                               Every page's rows, joined, are the whole answer's rows byte for byte. --legend=first\n"
         "                               (legend-first, unpaged) and --token-budget= (a shed, not a page) do not page.\n"
         "                               ROWS AS LINES: the answer-first answer serves the rows of <sigs> and <tail> as text lines in\n"
@@ -5171,6 +5174,13 @@ static inline void validateLegendModifier( Config& c ) noexcept
         c.legend            = kDefaultLegendPosture;
         c.legendAnswerFirst = false;
     }
+    // X2 INLINE-GUARD 3a: --legend=full WITH --page-bytes is the answer-first, paged form of the full-legend answer — the form a --legend=full
+    // answer over the inline cap is served in (verbs_for.h runForLensFullCapped), whose next= spells it. Without --page-bytes, --legend=full
+    // stays legend-first and whole, byte for byte.
+    if( c.legend == "full" && !c.pageBytesSpec.empty() && !c.forTask.empty() )
+    {
+        c.legendAnswerFirst = true;
+    }
     // r2-LO: legend=ref is a SESSION posture — definitions sent once per server process, after the session read the
     // dictionary (legenddict.h). A CLI run is one answer with no session to have been served anything, so a ref answer
     // here would point at definitions its reader never received. Refused, naming both places ref and the dictionary live.
@@ -5450,7 +5460,7 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
 [[nodiscard]] inline const char* pageBytesConflict( const Config& c ) noexcept
 {
     if( c.forTask.empty() )                                     { return mapPageEligible( c ) ? nullptr : "pages a --for answer or the bare map only"; }
-    if( !c.legendAnswerFirst )                                  { return "pages the answer-first order only (not --legend=first, full or dict)"; }
+    if( !c.legendAnswerFirst )                                  { return "pages the answer-first order only (not --legend=first)"; }
     if( c.tokenBudget > 0 || ( c.maxTokens > 0 && c.detail > 0 ) ) { return "does not combine with a token budget, which sheds the answer instead"; }
     if( c.json || c.columnar || c.candidates )                  { return "pages the XML answer only"; }
     if( c.pageLimit > 0 || c.pageOffset > 0 )                   { return "does not combine with --limit/--offset, the file-grain page"; }

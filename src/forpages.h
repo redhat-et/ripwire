@@ -89,6 +89,9 @@ struct PageAsk
     std::function<bool( std::string&, std::size_t )> leadForCut;
     bool                                    rowsCut       = false;
     std::size_t                             todayEnd      = 0;
+    // X2 INLINE-GUARD 3a SPILL (outputceiling.h inlineCapBytes): page 1 as served — root, rows as lines, legend, reserveBytes — is at most
+    // this many bytes; a page over it is re-cut at the last row cut that fits (inlineCapPlan). 0: no such cap (today's page).
+    std::size_t      inlineCapBytes = 0;
 };
 
 struct PageResult
@@ -956,6 +959,34 @@ namespace detail
     doc.swap( led );   // the reordered answer is not a stream this pass reads: the plan as it was (st still views `doc`'s bytes)
     return planned;
 }
+// X2 INLINE-GUARD 3a SPILL: the plan `planned` (budgetedPlan's), with page 1 held to ask.inlineCapBytes. A page 1 within it — every
+// default-posture page, and any answer that never spilled — is returned unchanged, so nothing under the cap moves a byte. A page 1
+// over it is re-cut by the page budget's own cut (capPlan: the last cut that fits, never later than the plan's page 1 ends), and the
+// root's budget_bytes= states the cap; every later page is the same window from the new page 1 end, so the pages joined are the whole
+// answer. A first unit larger than the cap is served whole, its size stated (as a unit larger than a page is).
+[[nodiscard]] inline std::pair<PagePlan, PageAsk> inlineCapPlan( Stream& st, std::pair<PagePlan, PageAsk> planned )
+{
+    auto& [ plan, ask ] = planned;
+    if( ask.inlineCapBytes == 0 )
+    {
+        return planned;
+    }
+    const bool        whole  = plan.ends.size() == 1 || plan.wholeFirst;
+    const std::size_t served = whole ? deliveredWhole( st, ask ) : deliveredFirstPage( st, ask, plan.ends ) + ask.reserveBytes;
+    st.gone                  = shedFor( st, plan.ends );
+    if( served <= ask.inlineCapBytes )
+    {
+        return planned;
+    }
+    ask.capBytes   = ask.inlineCapBytes;
+    ask.capPercent = 0;
+    plan           = capPlan( st, ask, std::move( plan ) );
+    if( plan.ends.size() > 1 && !plan.wholeFirst )
+    {
+        ask.capBytes = std::max( ask.capBytes, plannedFirstBytes( st, ask, plan ) );
+    }
+    return planned;
+}
 }   // namespace detail
 
 // Cut one finished answer-first --for document to the asked page, in place. See the header.
@@ -963,7 +994,7 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
 {
     std::optional<detail::Stream> st = asked.pageBytes == 0 ? std::nullopt : detail::readStream( doc );
     if( !st ) { return {}; }
-    const auto [ plan, ask ] = detail::answerPlan( doc, st, asked );
+    const auto [ plan, ask ] = detail::inlineCapPlan( *st, detail::answerPlan( doc, st, asked ) );   // 3a SPILL: within the inline cap
     const std::vector<std::size_t>& ends  = plan.ends;
     const std::size_t               pages = ends.size();
     if( ask.page == 0 || ask.page > pages || ( pages == 1 && ask.page != 1 ) ) { return { PageResult::Outcome::PastLast, pages }; }

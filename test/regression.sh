@@ -724,6 +724,7 @@ for _g in \
     includeprecisecheck \
     indexoutcheck \
     infraportcheck \
+    inlinecapcheck \
     isolateprovenancecheck \
     javamethodrefcheck \
     javarubycheck \
