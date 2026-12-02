@@ -26,7 +26,9 @@
 #       the text without an arm here fails), and each one runs
 #   (V) VERBATIM-Q (2026-12-02): the how/where line asks for the user's question word for word (V1); no shipped text under
 #       hooks/, skills/, docs/ or README.md asks for it "in your (own) words" (V2, counting the files it scanned); the text
-#       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4)
+#       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4);
+#       the clause is single-quoted, `--for='<the question as asked, word for word>'`, in the text (V1) and no shipped
+#       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
@@ -395,10 +397,12 @@ while IFS= read -r v; do
 done <"$TMP/verbs"
 
 echo "(V) the --for line asks for the user's question as asked (lane VERBATIM-Q, X4 lever 1, 2026-12-02)"
-# (V1) the how/where line of the text asks for the question word for word, not a paraphrase
+# (V1) the how/where line of the text asks for the question word for word, not a paraphrase, in the exact single-quoted
+#      clause the owner approved 2026-12-02 (CodeRabbit round): single quotes keep a backtick or $ in the question inert
+VCLAUSE="--for='<the question as asked, word for word>'"
 nhow="$( grep -c 'how does X work' "$TEXT" )"
-if [ "$nhow" = 1 ] && grep 'how does X work' "$TEXT" | grep -q 'word for word'; then
-    ok "(V1) the text's one how-does-X-work line asks for the user's question word for word"
+if [ "$nhow" = 1 ] && grep 'how does X work' "$TEXT" | grep -qF -- "\`ripwire . $VCLAUSE\`"; then
+    ok "(V1) the text's one how-does-X-work line carries the exact clause \`ripwire . $VCLAUSE\`"
 else
     no "(V1) $nhow how-does-X-work line(s) in the text; the line: $( grep 'how does X work' "$TEXT" | head -1 )"
 fi
@@ -412,6 +416,18 @@ if [ "$nscan" -gt 0 ] && [ -z "$para" ]; then
     ok "(V2) $nscan shipped text files scanned, none asks for the question \"in your (own) words\""
 else
     no "(V2) $nscan files scanned; still asking for a paraphrase:${para:- (none, but nothing was scanned)}"
+fi
+# (V5) no shipped text double-quotes the verbatim-question clause: inside "..." a backtick or $ the user typed would run in
+#      the shell. Scans hooks/, skills/, docs/, README.md and src/wrap.h; PREMISE: the files scanned are counted, zero FAILS.
+nscan=0; dq=""
+while IFS= read -r f; do
+    nscan=$(( nscan + 1 ))
+    if grep -q -E -- '--for=\\?"<[^"]*(word for word|as asked)' "$f"; then dq="$dq ${f#"$ROOT"/}"; fi
+done < <( find "$ROOT/hooks" "$ROOT/skills" "$ROOT/docs" -type f \( -name '*.md' -o -name '*.sh' -o -name '*.txt' \) 2>/dev/null; echo "$ROOT/README.md"; echo "$ROOT/src/wrap.h" )
+if [ "$nscan" -gt 0 ] && [ -z "$dq" ]; then
+    ok "(V5) $nscan shipped text files scanned, none double-quotes the verbatim-question --for clause"
+else
+    no "(V5) $nscan files scanned; a double-quoted verbatim-question --for clause in:${dq:- (none, but nothing was scanned)}"
 fi
 # (V3) size pin: the text grows by at most 16 B over the 1,455 B it held before VERBATIM-Q (main d46e04e80)
 tb="$( wc -c <"$TEXT" | tr -d ' ' )"
