@@ -12,6 +12,7 @@
 // mcp.h/main.cpp concern-split). Includes mcpindex.h; included by mcp.h (runMcp dispatches here).
 
 #include "mcpindex.h"
+#include "callerrange.h"   // CALLER-RANGE: a calledBy row's "e", the CLI callers row's e=
 #include "memguard.h"        // #350: quality_baseline refuses an ingest the memory guard cut
 #include "nextverb.h"       // P3 (L7): next= on the MCP impact root (CLI parity)
 #include "handoffwindow.h"  // BAND DC: directRootAllNext — all_next= on a windowing callers / impact answer (CLI parity)
@@ -872,6 +873,9 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     bool anySplit = false;   // a row carried "prov":"split" — the answer then carries split_note, its reading
     bool anyImpl  = false;   // lane L6: a row carried "via":"impl" — the answer then carries impl_note, its reading
     bool anyMacro = false;   // BX1 FIX 2: a row carried "via":"macro:NAME" — the answer then carries via_macro_note, its reading
+    bool anyEnd   = false;   // CALLER-RANGE: a calledBy row carried "e" — the answer then carries e_note, its reading
+    DefEndLines        calledByEnds( ing );   // CALLER-RANGE (callerrange.h): the CLI callers row's e=, each file read once
+    DefEndLines* const calledByEndsOn = callerRangeOn() ? &calledByEnds : nullptr;
     const auto rowArray = [ & ]( const std::vector<NodeId>& ids, const PageWindow& w, bool callersSide ) -> std::string
     {
         const OneHopAttribution& at = callersSide ? calledByAttr : callsAttr;
@@ -888,7 +892,8 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
             anyMacro = anyMacro || macroRow;
             a += withRowSites( symObj( ids[i], at.nameOnly( i ) && !macroRow, ofDefKeyJson( at.groups, at.tokens, i ) + splitArmKeyJson( at.splitArm( i ) )
                                                                  + ( at.viaImpl( i ) ? ",\"via\":\"impl\"" : "" )   // lane L6: the CLI row's via="impl"
-                                                                 + viaMacroKeyJson( ing, at.viaMacro( i ) ) ),
+                                                                 + viaMacroKeyJson( ing, at.viaMacro( i ) )
+                                                                 + callerEndKeyJson( callersSide ? calledByEndsOn : nullptr, ids[ i ], anyEnd ) ),   // CALLER-RANGE
                                calledBySites, i - w.begin, callersSide );
         }
         a += "]";
@@ -1004,6 +1009,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     out += declinedSitesJson( sqDc, referencingOnly, /*mcp=*/true );   // lane declined-sites: the CLI <dc> rows, never in calls/calledBy or count
     out += nextFieldJson( declinedSitesLegend( declinedSitesLegendFlags( sqDc, referencingOnly, sqDcCut ), /*mcp=*/true ), "declined_note" );   // their reading, only when they ride
     out += nextFieldJson( callSitesAtLegend( calledBySites.any, calledBySites.anyCut, kCallSitesPerRowCap ), "sites_note" );   // CALLSITE-AT: its reading, only when a row carries it (nextFieldJson: "" -> no key, JSON-escaped)
+    out += nextFieldJson( anyEnd ? kCallerEndLegend : std::string_view(), "e_note" );   // CALLER-RANGE: its reading, only when a row carries "e"
     // Reference-as-value round: the CLI's <vrs> window, the same rows (callhierarchy.h computed them once): valueRefs =
     // where the symbol is USED AS A VALUE (the --callers side), valueCallees = what it stores/passes and may call
     // through (the --callees side, find_symbol only). Absent when empty; value_refs is the callers-side count, beside
@@ -4096,6 +4102,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     // VERB-DEF-ROWS: the CLI --uses' <def> rows, the same helper (root-relative exactly when the rows below are)
     const std::string  usDefPrefix = ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string();
     const UsesDefTable usDefs      = usesDefTable( ing, defs, usDefPrefix );
+    // CALLER-RANGE (callerrange.h): the CLI --uses rows' in_at=, the same helper and kill switch, so the two surfaces agree
+    const std::vector<std::string> usInAt = useEnclosingRangeAttrs( ing, sites, upw.begin, upw.end, callerRangeOn() );
 
     rw::MemoryStream stream;
     std::FILE* const mem = stream.open();
@@ -4117,7 +4125,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
-                    + usDefs.legend ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usDefs.legend
+                    + std::string( useEnclosingRangeLegend( usInAt ) ) ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS; CALLER-RANGE
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
                   graphCountDisclosure( rw::graphGaugeClauses( ix.g ) ).c_str(),
@@ -4146,6 +4155,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         {
             rw::emitTo( mem, " in_id=\"{}\"", ex( u.in ).c_str() ); // §P8: MCP twin of the CLI --uses rename
         }
+        rw::emitTo( mem, "{}", useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin ) );   // CALLER-RANGE: in_at= beside in_id=, as the CLI
         rw::emitRaw( mem, "/>" );
     }
     rw::emitRaw( mem, "</uses>" );

@@ -715,6 +715,8 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // map's own <s> rows never read it. The columnar form names the same list as its sites_at column.
     { "sites_at",          "<s sites_at=>: its leaf-name calls not proven elsewhere, as [file:]line (p=: def line, default file); not proof each binds", true, "s", MapHeaderRead::No, {}, "callers" },
     { "sites_total",       "<s sites_total=N>: N sites, sites_at= lists the first 16; next= (the uses verb) lists all", true, "s", MapHeaderRead::No, {}, "callers" },
+    // CALLER-RANGE (callerrange.h kCallerEndLegend): a callers row's last line, keyed to the callers schema (the map's <s> has none)
+    { "e",                 "<s e=>: its last line, body-inclusive, so p= to e= is one ranged Read; absent=unknown, never 0", true, "s", MapHeaderRead::No, {}, "callers" },
     // STRING-IMPORT (fordottedstring.h): the --callers element keeps no comment in the compact layer, so each attribute it prints is defined
     // here, ELEMENT-qualified (<dotted_strings>/<ds>) and keyed to the callers schema; --for keeps the element's own comment.
     { "hedge",             "<dotted_strings hedge=>: the whole claim: a string in the source names a shown symbol; no edge, in no count or est_tokens; whether an import sink loads it is not traced", true, "dotted_strings", MapHeaderRead::No, {}, "callers" },
@@ -1524,6 +1526,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "via_macro", "via_macro=N: N counted rows reach of= through a function-like macro (via=macro:NAME on each; the columnar form lists them last)", true, "uses", MapHeaderRead::No, {}, "uses" },
     // lane bx2-fix2-ceiling (callhierarchy.h macroCeiling): present only when the per-macro ceiling withheld a row.
     { "via_macro_capped", "via_macro_capped=N: N more rows reach of= via a macro, not listed (one per file per macro, at most 16 files; not in count=)", false, "uses", MapHeaderRead::No, {}, "uses" },
+    // CALLER-RANGE (callerrange.h kUseEnclosingRangeLegend): the enclosing symbol's lines, on its first row of the page
+    { "in_at", "<u in_at=L-E>: in_id='s name line to last line, on its first row of the page only; absent=unknown, never 0", true, "u", MapHeaderRead::No, {}, "uses" },
     { "via_macro_next", "via_macro_next=: lists the macro with most of them whole", false, "uses", MapHeaderRead::No, {}, "uses" },
     { "via_macro_capped", "via_macro_capped=N: N more rows reach of= via a macro, not listed (one per file per macro, at most 16 files; not in count=)", false, "callers", MapHeaderRead::No, {}, "callers" },
     { "via_macro_next", "via_macro_next=: lists the macro with most of them whole", false, "callers", MapHeaderRead::No, {}, "callers" },

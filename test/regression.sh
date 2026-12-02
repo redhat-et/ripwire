@@ -374,6 +374,7 @@ for _g in \
     cachereservecheck \
     cachesplitcheck \
     calleerowfilecheck \
+    callerrangecheck \
     callerscheck \
     callformcheck \
     callsrankordercheck \

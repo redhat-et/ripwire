@@ -37,6 +37,7 @@
 #include "forrowlines.h"       // readOpenTag, unescaped — the one strict open-tag reader of a --for answer
 #include "model.h"
 #include "nextverb.h"          // nextFlag, appendNextValueXml — the one next= spelling
+#include "sourcelines.h"       // SourceLines, sourceLinesOf — a file's bytes and line breaks, read once per rewrite
 #include "serialize.h"         // lensRowPath (p= as every --for row prints it), defEndLine, lineBreaksOf, servedBodyStart, extractedTextOfUnit
 
 #include <algorithm>
@@ -70,14 +71,8 @@ struct Applied
 
 namespace detail
 {
-// One file's bytes and line breaks, read once per rewrite (a page names a handful of files).
-struct Source
-{
-    std::uint32_t              fileId = 0;
-    bool                       ok     = false;
-    std::string                bytes;
-    std::vector<std::uint32_t> breaks;
-};
+// One file's bytes and line breaks, read once per rewrite (a page names a handful of files): sourcelines.h, shared with callerrange.h.
+using Source = SourceLines;
 // One rewrite: the index, the root p= is printed relative to, the files read so far, and what it changed.
 struct Rewrite
 {
@@ -88,15 +83,7 @@ struct Rewrite
 };
 inline const Source& sourceOf( Rewrite& job, std::uint32_t fileId )
 {
-    if( const auto it = std::ranges::find( job.cache, fileId, &Source::fileId ); it != job.cache.end() )
-    {
-        return *it;
-    }
-    Source& s = job.cache.emplace_back();
-    s.fileId  = fileId;
-    s.ok      = readCloneSourceFile( job.ing, fileId, s.bytes );
-    s.breaks  = s.ok ? lineBreaksOf( s.bytes ) : std::vector<std::uint32_t>{};
-    return s;
+    return sourceLinesOf( job.cache, job.ing, fileId );
 }
 
 // The symbol a row names by p= n= l= (values unescaped; p= as lensRowPath prints it), the lowest NodeId when several match; kNoNode when

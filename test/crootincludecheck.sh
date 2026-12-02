@@ -38,6 +38,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0
@@ -145,7 +146,7 @@ if noedge_from t/q.c; then ok "R7 unproven roots: source/q.h and lib/q.h never b
 if noedge_from sub/e.c; then ok "R8 a ../ escape above the crawl root stays unresolved"; else no "R8 escape bound a file"; fi
 if edge sub/deep/main.c core/x.h; then ok "R9 file graph: sub/deep/main.c → core/x.h (the root include)"; else no "R9 file edge main.c → core/x.h missing"; fi
 if grep -q '<callers schema="ripwire.callers/v1" of="helper" defs="3" count="1" ' "$TMP/callers.out" \
-   && grep -qE '<s t="fn" n="main_fn" p="sub/deep/main.c:2" of_def="2"' "$TMP/callers.out" \
+   && grep -qE '<s t="fn" n="main_fn" p="sub/deep/main.c:2" e="2" of_def="2"' "$TMP/callers.out" \
    && ! grep -qE '<s t="fn" n="main_fn"[^>]*(via=|prov=)' "$TMP/callers.out" && ! grep -q 'via="declined"' "$TMP/callers.out"; then
   ok "R9 call graph: main.c's helper() binds core/x.h's helper alone, unhedged — Rule 3 reads the root include (main declined it)"
 else no "R9 main.c's helper() is not bound to core/x.h alone through the root include"; sed -n '1,20p' "$TMP/callers.out" | sed 's/<!--.*-->//' | head -c 1200; echo; fi

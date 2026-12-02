@@ -709,7 +709,7 @@ USESK="$( cd "$SFIX" && "$BIN" . --uses=scored --no-cache 2>/dev/null )"
 # the expectation, DERIVED from --uses: the call-role lines enclosed by caller $1, ascending, comma-joined.
 # `sort -nu`, not `sort -n`: sites= is the set of LINES TO OPEN, so two calls on one line are one site while
 # --uses (which counts occurrences, one row per site) prints that line twice.
-uses_call_lines(){ printf '%s' "$USESK" | grep -oE '<u role="call" p="[^"]+:[0-9]+" in_id="'"$1"'"/>' \
+uses_call_lines(){ printf '%s' "$USESK" | grep -oE '<u role="call" p="[^"]+:[0-9]+" in_id="'"$1"'"( in_at="[0-9]+-[0-9]+")?/>' \
                    | sed -E 's/^.*:([0-9]+)" in_id.*$/\1/' | sort -nu | paste -sd, - | tr -d '\n'; }
 K_ROWS="$( printf '%s' "$OUTK" | grep -oE '<c [^>]*incompatible="1"[^>]*/>' )"
 if [ -z "$K_ROWS" ]; then

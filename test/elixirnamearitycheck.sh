@@ -76,6 +76,7 @@ export RIPWIRE_NO_ROWLINES=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 FIX="$ROOT/test/elixirnamearityfix"
 FIX2="$ROOT/test/elixirresolvefix"
@@ -250,11 +251,11 @@ grep -q 'route="name-exact(' "$TMP/for_word.xml" && [ "$( firstd "$TMP/for_word.
 
 # ── (E) use-sites: nested-module import and same-named attribute reads (reachesAny) ─────────────────────
 "$BIN" "$F" --uses=Outer.Inner --no-cache >"$TMP/uses_inner.xml" 2>/dev/null
-grep -q '<u role="import" p="lib/user.ex:2" in_id="User"/>' "$TMP/uses_inner.xml" \
+grep -q '<u role="import" p="lib/user.ex:2" in_id="User" in_at="1-5"/>' "$TMP/uses_inner.xml" \
     && ok "(E) --uses=Outer.Inner lists the \`alias Outer.Inner\` import row of the nested module" \
     || no "(E) nested-module import row missing: $( grep -oE '<u [^>]*/>' "$TMP/uses_inner.xml" | tr '\n' ' ' )"
 "$BIN" "$F" '--uses=Attrs.A::@limit' --no-cache >"$TMP/uses_limit.xml" 2>/dev/null
-grep -q 'count="1"' "$TMP/uses_limit.xml" && grep -q '<u role="read" p="lib/outer.ex:11" in_id="lib/outer.ex::Attrs.A::limit/0"/>' "$TMP/uses_limit.xml" \
+grep -q 'count="1"' "$TMP/uses_limit.xml" && grep -q '<u role="read" p="lib/outer.ex:11" in_id="lib/outer.ex::Attrs.A::limit/0" in_at="11-11"/>' "$TMP/uses_limit.xml" \
     && ! grep -q 'Attrs.B' "$TMP/uses_limit.xml" \
     && ok "(E) --uses=Attrs.A::@limit: one read row, Attrs.B's same-named @limit kept apart by the qualifier" \
     || no "(E) attribute read rows wrong: $( grep -oE '<uses [^>]*>|<u [^>]*/>' "$TMP/uses_limit.xml" | tr '\n' ' ' )"

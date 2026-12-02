@@ -23,6 +23,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 DIR="$( mktemp -d )"; trap 'rm -rf "$DIR"' EXIT
 fail=0
@@ -219,13 +220,13 @@ grep -q 'of_def=' "$DIR/c8_callers.body" && grep -q 'of_def=' "$DIR/c8_impact.bo
 say $? "(8) [C] --callers/--impact=render: rows still carry of_def" "(8) [C] of_def went missing on a multi-group answer"
 
 # ── (9) [C] lossless: with the <def> rows stripped the body is the parent's (pinned from 57b4c3ee3) ─────────────────
-PIN_USES='<uses schema="ripwire.uses/v1" of="area" defs="1" external="0" count="2" root="R" graph_ambiguous="0" graph_unresolved="0" counts_floor="1"><u role="call" p="use.py:5" in_id="room"/><u role="read" p="use.py:1"/></uses>'
+PIN_USES='<uses schema="ripwire.uses/v1" of="area" defs="1" external="0" count="2" root="R" graph_ambiguous="0" graph_unresolved="0" counts_floor="1"><u role="call" p="use.py:5" in_id="room" in_at="4-5"/><u role="read" p="use.py:1"/></uses>'
 if [ -s "$DIR/p1_uses.body" ]; then
     got="$( strip p1_uses )"
     [ "$got" = "$PIN_USES" ]
     say $? "(9) [C] --uses=area minus its <def> row is the parent's answer byte for byte" "(9) [C] --uses=area stripped: '$got'"
 fi
-PIN_CALLERS='<callers schema="ripwire.callers/v1" of="area" defs="1" count="1" root="R" hop_tested="0" hop_untested="1" graph_ambiguous="0" graph_unresolved="0" counts_floor="1" next="--uses=area"><s t="fn" n="room" p="use.py:4" sites_at="5"/></callers>'
+PIN_CALLERS='<callers schema="ripwire.callers/v1" of="area" defs="1" count="1" root="R" hop_tested="0" hop_untested="1" graph_ambiguous="0" graph_unresolved="0" counts_floor="1" next="--uses=area"><s t="fn" n="room" p="use.py:4" e="5" sites_at="5"/></callers>'
 if [ -s "$DIR/p1_callers.body" ]; then
     got="$( strip p1_callers )"
     [ "$got" = "$PIN_CALLERS" ]

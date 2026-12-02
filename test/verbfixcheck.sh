@@ -25,6 +25,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 DIR="$( mktemp -d )"; trap 'rm -rf "$DIR"' EXIT
 fail=0
@@ -121,9 +122,9 @@ hasnt "$a" 't1.c' "(F3.7) [N] ... and never t1.c's"
 echo "[F2] the callers and uses verbs see through a function-like macro"
 a="$( rw m --callers=get_cb1 )"
 b="$( body "$a" )"
-has "$b" '<s t="macro" n="get_cb" p="q.h:2" role="macro" sites_at="2"/><s t="fn" n="direct" p="q.c:6" sites_at="8"/>' "(F2.1) [C] the direct rows lead, unchanged (the macro row stays)"
-has "$b" '<s t="fn" n="start_a" p="a.c:3" via="macro:get_cb"/>' "(F2.2) [P] a caller of the macro is a row, via=\"macro:get_cb\""
-has "$b" '<s t="macro" n="get_cb_twice" p="q.h:3" role="macro" via="macro:get_cb"/>' "(F2.3) [P] a macro calling the macro is a row too"
+has "$b" '<s t="macro" n="get_cb" p="q.h:2" e="2" role="macro" sites_at="2"/><s t="fn" n="direct" p="q.c:6" e="9" sites_at="8"/>' "(F2.1) [C] the direct rows lead, unchanged (the macro row stays)"
+has "$b" '<s t="fn" n="start_a" p="a.c:3" e="6" via="macro:get_cb"/>' "(F2.2) [P] a caller of the macro is a row, via=\"macro:get_cb\""
+has "$b" '<s t="macro" n="get_cb_twice" p="q.h:3" e="3" role="macro" via="macro:get_cb"/>' "(F2.3) [P] a macro calling the macro is a row too"
 hasnt "$b" 'n="start_b"' "(F2.4) [N] BX2: the FIRST macro hop only — start_b calls get_cb_twice, which calls get_cb: two macros away, not listed"
 has "$b" 'count="4"' "(F2.5) [P] count= counts the see-through rows"
 rows="$( count "$b" '<s t=' )"
@@ -141,17 +142,17 @@ has "$a" '\"via\":\"macro:get_cb\"' "(F2.12) [P] MCP find_referencing_symbols ca
 has "$a" 'via_macro_note' "(F2.13) [P] ... and its reading"
 a="$( rw m --uses=get_cb1 )"
 b="$( body "$a" )"
-has "$b" '<u role="call" p="q.h:2" in_id="get_cb"/><u role="call" p="q.c:8" in_id="direct"/>' "(F2.14) [C] the direct use rows lead, unchanged"
-has "$b" 'p="a.c:5" in_id="start_a" via="macro:get_cb"/>' "(F2.15) [P] --uses appends the macro's call site, via=\"macro:get_cb\""
+has "$b" '<u role="call" p="q.h:2" in_id="get_cb" in_at="2-2"/><u role="call" p="q.c:8" in_id="direct" in_at="6-9"/>' "(F2.14) [C] the direct use rows lead, unchanged"
+has "$b" 'p="a.c:5" in_id="start_a" in_at="3-6" via="macro:get_cb"/>' "(F2.15) [P] --uses appends the macro's call site, via=\"macro:get_cb\""
 hasnt "$b" 'in_id="start_b"' "(F2.16) [N] BX2: ... not through a second macro"
-has "$b" 'p="q.h:3" in_id="get_cb_twice" via="macro:get_cb"/>' "(F2.17) [P] ... and the chain macro's own body site"
+has "$b" 'p="q.h:3" in_id="get_cb_twice" in_at="3-3" via="macro:get_cb"/>' "(F2.17) [P] ... and the chain macro's own body site"
 has "$b" 'count="4"' "(F2.18) [P] --uses count= counts them"
 has "$b" 'via_macro="2"' "(F2.19) [P] --uses root: via_macro=\"2\""
 has "$a" 'via_macro=' "(F2.20) [P] the compact legend reads via_macro="
 a="$( rw m --uses=get_cb1 --format=columnar )"
 has "$a" 'via_macro="2"' "(F2.21) [P] columnar --uses keeps the rows and says via_macro=\"2\""
 a="$( body "$( rw h --callers=vec_index )" )"
-if [ "$a" = '<callers schema="ripwire.callers/v1" of="vec_index" defs="1" count="4" root="h" hop_tested="0" hop_untested="4" graph_ambiguous="0" graph_unresolved="0" counts_floor="1" next="--uses=vec_index"><def ix="1" t="fn" p="vec.h:1" bodyless="1"/><s t="fn" n="t4" p="lone.c:2" sites_at="2"/><s t="fn" n="t3" p="other.c:3" sites_at="3"/><s t="fn" n="t1" p="t1.c:3" sites_at="3"/><s t="fn" n="t2" p="t2.c:3" sites_at="3"/></callers>' ]; then
+if [ "$a" = '<callers schema="ripwire.callers/v1" of="vec_index" defs="1" count="4" root="h" hop_tested="0" hop_untested="4" graph_ambiguous="0" graph_unresolved="0" counts_floor="1" next="--uses=vec_index"><def ix="1" t="fn" p="vec.h:1" bodyless="1"/><s t="fn" n="t4" p="lone.c:2" e="2" sites_at="2"/><s t="fn" n="t3" p="other.c:3" e="3" sites_at="3"/><s t="fn" n="t1" p="t1.c:3" e="3" sites_at="3"/><s t="fn" n="t2" p="t2.c:3" e="3" sites_at="3"/></callers>' ]; then
     ok "(F2.22) [C] an answer with no macro row is the parent's, byte for byte"
 else
     no "(F2.22) [C] an answer with no macro row changed: $a"

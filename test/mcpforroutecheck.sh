@@ -215,7 +215,10 @@ QU='Where is `target_fn` used?'
 M0="$( mcpfor "$DIR/wide" "$QU" )"; MO="$( mcpfor "$DIR/wide" "$QU" ',"offset":100' )"
 ( cd "$DIR" && "$BIN" "$DIR/wide" --for="$QU" --offset=100 2>/dev/null ) >"$DIR/f1cli.out"
 NX="$( printf '%s' "$M0" | python3 -c 'import html,re,sys; d=re.sub(r"<!--.*?-->","",sys.stdin.read(),flags=re.S); m=re.search(r"<[A-Za-z][^>]*>",d); n=re.search(r"\snext=\"([^\"]*)\"",m.group(0)) if m else None; sys.stdout.write(html.unescape(n.group(1)) if n else "")' )"
-[ "$NX" = "--for='Where is \`target_fn\` used?' --offset=100" ]
+# The window's size follows the routed page's bytes (CALLER-RANGE's in_at= on each of the 120 one-row callers took it from 100
+# to 90 rows), so next= is pinned to where THIS page stopped: its own <u> row count, never fewer than 40.
+K0="$( printf '%s' "$M0" | python3 -c 'import re,sys; print(len(re.findall(r"<u role=\\?\"", re.sub(r"<!--.*?-->", "", sys.stdin.read(), flags=re.S))))' )"
+[ "${K0:-0}" -ge 40 ] && [ "$NX" = "--for='Where is \`target_fn\` used?' --offset=$K0" ]
 say $? "(t4) [P] MCP for: a windowed routed answer's root next= continues it" "(t4) [P] MCP root next= is '$NX'"
 [ "$( attr "$( printf '%s' "$MO" | routeOf )" verb )" = "--uses=target_fn --offset=100" ] && [ "$( printf '%s' "$MO" | rows )" = "$( rows <"$DIR/f1cli.out" )" ]
 say $? "(t4) [P] MCP for offset=100: the routed continuation, rows equal the CLI's --for=Q --offset=100" "(t4) [P] MCP offset answer: '$( printf '%s' "$MO" | routeOf )'"

@@ -65,6 +65,7 @@ export PYTHONDONTWRITEBYTECODE=1
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 CORPUS="$ROOT/test/fcallforwardfix"
 fail=0
@@ -170,7 +171,7 @@ for nm in rpc patch Klass nestedOnly dup; do
 done
 LAPPLY="$( grep -n 'localDecl.apply(' "$CORPUS/js/route.js" | head -1 | cut -d: -f1 )"
 D="$( run js --uses=localDecl )"
-if printf '%s' "$D" | grep -qF "<u role=\"call\" p=\"route.js:$LAPPLY\" in_id=\"viaApply\"/>"; then ok "(U2) --uses=localDecl lists the kept forward localDecl.apply as a call site"; else no "(U2) --uses=localDecl should list route.js:$LAPPLY as a call site: ${D:0:300}"; fi
+if printf '%s' "$D" | grep -qF "<u role=\"call\" p=\"route.js:$LAPPLY\" in_id=\"viaApply\" in_at=\"$(( LAPPLY - 1 ))-$(( LAPPLY + 1 ))\"/>"; then ok "(U2) --uses=localDecl lists the kept forward localDecl.apply as a call site"; else no "(U2) --uses=localDecl should list route.js:$LAPPLY as a call site: ${D:0:300}"; fi
 LCALL="$( grep -n 'handleRequest.call(' "$CORPUS/js/route.js" | head -1 | cut -d: -f1 )"
 LBIND="$( grep -n 'onlyBound.bind(' "$CORPUS/js/route.js" | head -1 | cut -d: -f1 )"
 D="$( run js --callers=handleRequest )"; C="$( root_tag "$D" callers )"
