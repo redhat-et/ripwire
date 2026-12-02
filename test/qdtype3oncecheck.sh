@@ -111,8 +111,10 @@ run_qd clean2
 # WITHOUT them. Premise: both calls must print at least one non-[mem] stats line, or the stderr compare would be vacuous.
 # The `[verbfs] …` lines (src/verbfs.h) report the per-index record's state: the first call computes and writes it, the next
 # serves it. The `[warmsnap] …` lines (src/warmsnap*.h) likewise report that the second call was served from the warm snapshot.
-# Both differ by design, as [mem] does; stdout, rc and every other stats line are still compared byte for byte.
-nomem(){ grep -v -e '^\[mem\] ' -e '^\[verbfs\] ' -e '^\[warmsnap\] ' "$TMP/$1.err" > "$TMP/$1.err.nomem" || true; }
+# The `ripwire: stats quality-delta git_spawns=N` line (QD-SPAWN-DIET) counts git children, and a call that finds its cache
+# stale revalidates it with one or two more (ls-files --others, config) — cache state, not the answer.
+# All three differ by design, as [mem] does; stdout, rc and every other stats line are still compared byte for byte.
+nomem(){ grep -v -e '^\[mem\] ' -e '^\[verbfs\] ' -e '^\[warmsnap\] ' -e '^ripwire: stats quality-delta git_spawns=' "$TMP/$1.err" > "$TMP/$1.err.nomem" || true; }
 nomem clean; nomem clean2
 if [ ! -s "$TMP/clean.err.nomem" ] || [ ! -s "$TMP/clean2.err.nomem" ]; then
     no "D: premise — a clean-tree call printed no stats line outside [mem] (the stderr compare would be vacuous)"
