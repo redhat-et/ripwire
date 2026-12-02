@@ -840,7 +840,9 @@ for _g in \
     mcpw2fixcheck \
     mcpw3fixcheck \
     mcpwatchercheck \
+    mdanchorscalecheck \
     mdembedcheck \
+    mdscopescalecheck \
     mdsectioncheck \
     memceilingcheck \
     memguardcheck \
@@ -1007,6 +1009,7 @@ for _g in \
     qualitykindscheck \
     qualityorigincheck \
     qualitypanelcheck \
+    qualityrescanlinearcheck \
     qualityscopecheck \
     qualitysignalcheck \
     qualitystalecheck \
@@ -1139,6 +1142,7 @@ for _g in \
     shrinkpaircheck \
     sibliftcheck \
     sidecarsymlinkcheck \
+    sigcheck \
     sigredactcheck \
     sincecheck \
     sincecochangecheck \
