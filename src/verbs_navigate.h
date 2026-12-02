@@ -2998,6 +2998,40 @@ inline DefsRecovery recoverDefs( const MainDispatch& d, std::string_view typed, 
     return out;
 }
 
+// The recovery of a single --defs name that binds nothing (recoverDefs), applied to the run's `names` and `looks`; empty when none.
+inline DefsRecovery recoverDefsInto( const MainDispatch& d, std::vector<std::string_view>& names, std::vector<rw::DefLookup>& looks, std::size_t pageRows )
+{
+    if( names.size() != 1 || !looks[0].matches.empty() || looks[0].dataDefs != 0 || !rw::notFoundRecoverOn() )
+    {
+        return {};
+    }
+    DefsRecovery out = recoverDefs( d, names[0], pageRows );
+    if( !out.looks.empty() )
+    {
+        names = out.names;   // views into out.spellings: the caller keeps `out` alive for the run
+        looks = out.looks;
+    }
+    return out;
+}
+// The root's file= (and file_defs= when the file has more names than the page lists) of a file-recovered --defs answer; "" otherwise.
+inline std::string defsFileScopeAttr( const DefsRecovery& r, bool json )
+{
+    if( r.fileScope.empty() )
+    {
+        return {};
+    }
+    const bool        over = r.fileDefs > r.names.size();
+    std::vector<char> esc;
+    return json ? ",\"file\":\"" + rw::jsonStr( r.fileScope ) + "\"" + ( over ? ",\"file_defs\":" + std::to_string( r.fileDefs ) : std::string() )
+                : " file=\"" + std::string( rw::escapeXml( r.fileScope, esc ) ) + "\"" + ( over ? " file_defs=\"" + std::to_string( r.fileDefs ) + "\"" : std::string() );
+}
+inline std::string_view defsFileScopeLegend( bool on ) noexcept
+{
+    return on ? "file=: the selector named an indexed FILE, not a symbol, so each <name> is one of that file's definitions, spelled FILE:NAME, in line "
+                "order (at most 16; file_defs= counts them all when there are more). "
+              : std::string_view();
+}
+
 // --defs=NAME[,NAME…] (lane D2 DEFS-LOOKUP): which definitions each name binds — src/defslookup.h lookupDefs, the one lookup
 // --path's inline alternatives read too. One index load for up to kDefsNamesMax names; a single name that binds nothing gets
 // the shared refusal (selectorrefuse.h), a missing name among several a defs="0" row whose next= is that refusal.
@@ -3047,13 +3081,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     {
         looks.push_back( lookupDefs( ing, d.g, n, names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0, pageRows ) );
     }
-    const DefsRecovery recovered = names.size() == 1 && looks[0].matches.empty() && looks[0].dataDefs == 0 && rw::notFoundRecoverOn()
-                                       ? recoverDefs( d, names[0], pageRows ) : DefsRecovery{};
-    if( !recovered.looks.empty() )
-    {
-        names = recovered.names;
-        looks = recovered.looks;
-    }
+    const DefsRecovery recovered = recoverDefsInto( d, names, looks, pageRows );   // X2 3b: a single name that binds nothing, recovered
     if( names.size() == 1 && looks[0].matches.empty() && looks[0].dataDefs == 0 )
     {
         return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "defs", { { "of", std::string( names[0] ) } }, {},
@@ -3139,13 +3167,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     {
         rootAttr = cfg.json ? ",\"root\":\"" + jsonStr( cfg.roots[0] ) + "\"" : " root=\"" + std::string( escapeXml( cfg.roots[0], esc ) ) + "\"";
     }
-    if( !recovered.fileScope.empty() )   // X2 3b: the file the selector named; file_defs= only when its names are more than the page lists
-    {
-        const bool over = recovered.fileDefs > recovered.names.size();
-        rootAttr = ( cfg.json ? ",\"file\":\"" + jsonStr( recovered.fileScope ) + "\"" + ( over ? ",\"file_defs\":" + std::to_string( recovered.fileDefs ) : std::string() )
-                              : " file=\"" + std::string( escapeXml( recovered.fileScope, esc ) ) + "\"" + ( over ? " file_defs=\"" + std::to_string( recovered.fileDefs ) + "\"" : std::string() ) )
-                 + rootAttr;
-    }
+    rootAttr = defsFileScopeAttr( recovered, cfg.json ) + rootAttr;   // X2 3b: file= (and file_defs=) when the selector named a file
     if( cfg.json )
     {
         rw::emitTo( stdout, "{{\"schema\":\"ripwire.defs/v1\"{},\"names\":[{}]}}\n", rootAttr, body );
@@ -3188,11 +3210,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     {
         legend += "unproven_defs=K: same-named definitions a file:name spelling found and could not tie to that file; not in defs= or the rows. ";
     }
-    if( !recovered.fileScope.empty() )
-    {
-        legend += "file=: the selector named an indexed FILE, not a symbol, so each <name> is one of that file's definitions, spelled FILE:NAME, in line "
-                  "order (at most 16; file_defs= counts them all when there are more). ";
-    }
+    legend += defsFileScopeLegend( !recovered.fileScope.empty() );
     rw::emitTo( stdout, "{}-->{}<defs schema=\"ripwire.defs/v1\"{}>{}</defs>", legend, rw::rootRelPathsLegend( singleRoot ), rootAttr, body );
     return 0;
 }

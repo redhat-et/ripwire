@@ -17,6 +17,7 @@
 // RIPWIRE_NOTFOUND_RECOVER=0 restores the not-found page byte for byte.
 #include "graph.h"                 // selectorRootTail, rootRelPath
 #include "infra/envnumber.h"       // readEnvNumber — the shared knob reader
+#include "infra/namesplit.h"        // isIdentChar — the ONE ASCII identifier byte
 #include "model.h"
 #include <algorithm>
 #include <cstddef>
@@ -125,7 +126,7 @@ inline ImpactPathSelect impactPathSelect( const IngestResult& ing, std::string_v
 // A name a FILE:NAME selector spells: a bare identifier (letters, digits, `_`, `$`), not a synthesized row such as <file-scope>.
 [[nodiscard]] inline bool fileDefNameSpellable( std::string_view name ) noexcept
 {
-    return !name.empty() && std::ranges::all_of( name, []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '$'; } );
+    return !name.empty() && std::ranges::all_of( name, []( char c ) { return namesplit::isIdentChar( c ) || c == '$'; } );
 }
 
 // The distinct definition names of `file`, in order of first definition line, each once.

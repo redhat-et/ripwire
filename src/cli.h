@@ -5101,10 +5101,7 @@ static inline void validateLegendModifier( Config& c ) noexcept
     // X2 INLINE-GUARD 3a: --legend=full WITH --page-bytes is the answer-first, paged form of the full-legend answer — the form a --legend=full
     // answer over the inline cap is served in (verbs_for.h runForLensFullCapped), whose next= spells it. Without --page-bytes, --legend=full
     // stays legend-first and whole, byte for byte.
-    if( c.legend == "full" && !c.pageBytesSpec.empty() && !c.forTask.empty() )
-    {
-        c.legendAnswerFirst = true;
-    }
+    c.legendAnswerFirst = c.legendAnswerFirst || ( c.legend == "full" && !c.pageBytesSpec.empty() && !c.forTask.empty() );
     // r2-LO: legend=ref is a SESSION posture — definitions sent once per server process, after the session read the
     // dictionary (legenddict.h). A CLI run is one answer with no session to have been served anything, so a ref answer
     // here would point at definitions its reader never received. Refused, naming both places ref and the dictionary live.
