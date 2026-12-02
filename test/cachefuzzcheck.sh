@@ -947,7 +947,7 @@ fi
 #       Lang-indexed shift): no sanitizer report AND cached_records = N-1, and the (c) mutants under the same
 #       binary: cached_records = N. That is the LIVENESS half — a sanitizer-clean run over a cache the ASan binary
 #       never loaded (a key mismatch, an earlier refusal) would otherwise pass while proving nothing.
-# The enumerator counts are DERIVED from src/model.h, not written here, so appending an enumerator without
+# The enumerator counts are DERIVED from src/lang.h (Lang) and src/model.h (the rest), not written here, so appending an enumerator without
 # moving its k*Count constant turns (c)'s last-enumerator control red instead of going unnoticed.
 #
 # The same three runs cover the 16-BIT FIELDS the writer stores in a u32 slot (readDef's ppAlt and params,
@@ -979,18 +979,19 @@ else
     GOOD_RECORDS=""
 fi
 
-python3 - "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
+python3 - "$ROOT/src/lang.h" "$ROOT/src/model.h" "$EDIR/good.cache" "$EDIR" >"$EDIR/plan.tsv" 2>"$EDIR/plan.err" <<'PYEOF'
 import re, struct, sys
 
-model_path, good_path, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
+lang_path, model_path, good_path, outdir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 # comments stripped FIRST: an enumerator's own comment may spell a brace (LocalBindKind's "spans {0,0}"), and a
-# brace match run over the raw text stops there and under-counts the enum
-src = re.sub(r"//[^\n]*", "", open(model_path, encoding="utf-8").read())
+# brace match run over the raw text stops there and under-counts the enum. The pool is lang.h THEN model.h: Lang lives
+# in the first (#892), the rest in the second, and each enum is searched across both so the layout may move again.
+src = "\n".join(re.sub(r"//[^\n]*", "", open(p, encoding="utf-8").read()) for p in (lang_path, model_path))
 
 def enumerator_count(name):
     m = re.search(r"enum\s+class\s+" + name + r"\s*:\s*std::uint8_t\s*\{(.*?)\}\s*;", src, re.S)
     if not m:
-        raise SystemExit(f"enum {name} not found in model.h")
+        raise SystemExit(f"enum {name} not found in lang.h or model.h")
     names = [t.strip() for t in m.group(1).split(",") if t.strip()]
     if not names or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", t) for t in names):
         raise SystemExit(f"enum {name}: unexpected enumerator list {names}")
