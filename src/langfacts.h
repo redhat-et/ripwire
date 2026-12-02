@@ -20,10 +20,13 @@
 //   * Reading a language past the enum (a corrupt cache byte) answers the all-default row, like the other enum-indexed tables.
 //
 // WHAT IS NOT HERE. Hooks (an algorithm that differs over the tree or the graph) and family-owned sparse rows live beside their
-// shared handler (reports/lang-specific-layer.md §2); this header holds only the values. It includes nothing but model.h, so both
-// translation units (ingest.cpp and main.cpp) can read it.
+// shared handler (reports/lang-specific-layer.md §2); this header holds only the values. It includes nothing but lang.h (and
+// infra/enumcount.h), so model.h can include it and read a column itself; both translation units (ingest.cpp and main.cpp) read it
+// through model.h. THE DIRECTION: lang.h <- langfacts.h <- model.h <- everything else. This header must never include model.h
+// (test/langidentitycheck.sh's "include direction" arm fails if it does).
 
-#include "model.h"
+#include "infra/enumcount.h"   // rw::enumTableAt — the enum-indexed table read behind langFacts( l )
+#include "lang.h"
 
 #include <algorithm>
 #include <array>
