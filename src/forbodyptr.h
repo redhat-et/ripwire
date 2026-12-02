@@ -287,7 +287,7 @@ inline void restateBodiesSections( std::string& page )
     std::vector<Edit> edits;
     for( std::size_t i = page.find( '<' ); i != std::string::npos; i = page.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( page, i, page.size() ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( page, i, page.size() ); past != 0 )
         {
             i = past;
             continue;
@@ -301,7 +301,7 @@ inline void restateBodiesSections( std::string& page )
         std::size_t served = 0, j = i + open->size;
         for( j = page.find( '<', j ); j != std::string::npos && !std::string_view( page ).substr( j ).starts_with( kClose ); j = page.find( '<', j ) )
         {
-            if( const std::size_t past = inertEnd( page, j, page.size() ); past != 0 )
+            if( const std::size_t past = rowlines::inertEnd( page, j, page.size() ); past != 0 )
             {
                 j = past;
                 continue;
