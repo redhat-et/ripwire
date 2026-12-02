@@ -16,7 +16,7 @@ TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 # found scripts/install.sh's Claude-skills block (`${CLAUDE_CONFIG_DIR:-$HOME/.claude}`) reads it the
 # same as skills/install.sh, so an ambient CLAUDE_CONFIG_DIR leaked past the HOME= override here too.
 unset CODEX_HOME AGENTS_HOME HERMES_HOME CLAUDE_CONFIG_DIR RIPWIRE_DATA_HOME \
-      RIPWIRE_NO_ACTIVATE RIPWIRE_SKIP_CPU_CHECK RIPWIRE_CPUINFO RIPWIRE_NO_LOCATOR_AGENT
+      RIPWIRE_NO_ACTIVATE RIPWIRE_SKIP_CPU_CHECK RIPWIRE_CPUINFO RIPWIRE_NO_LOCATOR_AGENT RIPWIRE_NO_WORKFLOW_HOOK
 FAKE="$TMP/fake"; mkdir -p "$FAKE" "$TMP/assets/ripwire-0.3.6-macos-arm64/skills/ripwire-router" "$TMP/assets/ripwire-0.3.6-macos-arm64/hooks"
 
 printf '#!/bin/sh\necho "ripwire 0.3.6 (Release, Test)"\n' >"$TMP/assets/ripwire-0.3.6-macos-arm64/ripwire"
@@ -30,6 +30,8 @@ mkdir -p "$TMP/assets/ripwire-0.3.6-macos-arm64/skills/agents"
 cp "$ROOT/skills/agents/ripwire-locator.md" "$TMP/assets/ripwire-0.3.6-macos-arm64/skills/agents/"
 printf '%s\n' '#!/bin/sh' >"$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/ripwire-nudge.sh"
 printf '%s\n' '#!/bin/sh' >"$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/ripwire-codex-nudge.sh"
+# the workflow hook and its text, real (release.yml packages hooks/ whole): a Claude activation registers it by default (E4)
+cp "$ROOT/hooks/ripwire-workflow.sh" "$ROOT/hooks/ripwire-workflow.md" "$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/"
 chmod +x "$TMP/assets/ripwire-0.3.6-macos-arm64/skills/install.sh" "$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/"*.sh
 tar -C "$TMP/assets" -czf "$TMP/assets/ripwire-0.3.6-macos-arm64.tar.gz" ripwire-0.3.6-macos-arm64
 ( cd "$TMP/assets" && shasum -a 256 ripwire-0.3.6-macos-arm64.tar.gz >ripwire-0.3.6-macos-arm64.tar.gz.sha256 )
@@ -132,8 +134,10 @@ done
 # for it") leaned on the word ships. The installer now ACTIVATES the skills for each agent it can
 # actually detect and prints one receipt line per agent. Three properties this arm pins:
 #   * detection drives it — an agent that is not installed is never given a skills directory;
-#   * hooks are NEVER activated automatically. They carry a data-capture disclosure the user must
-#     read and accept, so they stay an explicit opt-in no matter how convenient auto-arming would be;
+#   * the ADVISORY hooks are NEVER activated automatically. They carry a data-capture disclosure the user
+#     must read and accept, so they stay an explicit opt-in no matter how convenient auto-arming would be.
+#     The one hook a Claude activation registers is the workflow text (default since 2026-12-02, lane
+#     WORKFLOW-DEFAULT), which records nothing; RIPWIRE_NO_WORKFLOW_HOOK=1 passed to the one-liner skips it;
 #   * RIPWIRE_NO_ACTIVATE=1 stages without activating, for scripted and image builds.
 # The version-mismatch arm above deliberately leaves a 0.2.2 binary in the fixture. Restore a pristine
 # 0.3.6 archive before driving the installer for real, or every arm below fails for that reason instead
@@ -193,11 +197,19 @@ grep -q "install.sh" "$TMP/e.out" \
     && ok "(E3) no agent detected: the manual activation command is still printed" \
     || no "(E3) no agent detected and the run did not say how to activate skills by hand"
 
-# (E4) Hooks are NEVER auto-registered — they carry a data-capture disclosure the user must accept.
-[ ! -f "$EH1/.claude/settings.json" ] \
-    && ok "(E4) the one-liner never registers hooks on its own (settings.json untouched)" \
-    || no "(E4) the installer registered hooks without the user opting in: $( cat "$EH1/.claude/settings.json" )"
-grep -qi 'hook' "$TMP/e.out" || true
+# (E4) The advisory hooks are NEVER auto-registered — they carry a data-capture disclosure the user must accept. The one
+#      entry the Claude activation writes is the workflow hook (WORKFLOW-DEFAULT, 2026-12-02), staged before activation so
+#      a FIRST install registers it, at the staged path; RIPWIRE_NO_WORKFLOW_HOOK=1 leaves settings.json untouched.
+E4_ALL="$( jq '[.hooks // {} | .[]?[]?.hooks[]?] | length' "$EH1/.claude/settings.json" 2>/dev/null )"
+E4_WF="$( jq -r '[.hooks.SessionStart[]?.hooks[]?.command] | join(" ")' "$EH1/.claude/settings.json" 2>/dev/null )"
+{ [ "$E4_ALL" = 1 ] && [ "$E4_WF" = "$TMP/prefix-e1/share/ripwire/hooks/ripwire-workflow.sh" ]; } \
+    && ok "(E4) the one-liner's first install registers exactly one hook: the staged workflow hook (no advisory hook)" \
+    || no "(E4) one-liner settings.json: ${E4_ALL:-no file} hook commands, SessionStart [$E4_WF] (want 1, the staged ripwire-workflow.sh): $( head -c 300 "$EH1/.claude/settings.json" 2>/dev/null )"
+EH4="$TMP/home-noworkflow"; mkdir -p "$EH4/.claude"
+run_install "$EH4" "$TMP/prefix-e4" RIPWIRE_NO_WORKFLOW_HOOK=1
+{ [ "$E_RC" -eq 0 ] && [ -e "$EH4/.claude/skills/ripwire-router" ] && [ ! -e "$EH4/.claude/settings.json" ]; } \
+    && ok "(E4) RIPWIRE_NO_WORKFLOW_HOOK=1 reaches the activation: skills active, settings.json untouched" \
+    || no "(E4) RIPWIRE_NO_WORKFLOW_HOOK=1: rc $E_RC, settings.json $( [ -e "$EH4/.claude/settings.json" ] && echo written || echo absent )"
 
 # (E5) The escape hatch for scripted/image builds.
 EH5="$TMP/home-noact"; mkdir -p "$EH5/.claude"

@@ -38,3 +38,7 @@ unset RIPWIRE_GIT_WALK_SECONDS RIPWIRE_GIT_WALK_COMMITS RIPWIRE_GIT_READ_SECONDS
 # (5) THE RUBY BASE-SCOPE SEAM (#325, resolve.h rubyBaseUnscopedTestSeam): forces every Ruby base onto the byName fallback.
 unset RIPWIRE_TEST_RUBY_BASE_UNSCOPED
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX
+# (6) INSTALLER OPT-OUTS. RIPWIRE_NO_WORKFLOW_HOOK skips the workflow hook a Claude install registers by default
+#     (lane WORKFLOW-DEFAULT, 2026-12-02); exported in the caller's shell it would turn every gate that counts that
+#     install's settings.json entries red, or green for the wrong reason.
+unset RIPWIRE_NO_WORKFLOW_HOOK

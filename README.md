@@ -40,9 +40,9 @@ Subagents: start each subagent's prompt with these lines and tell it to work the
 Before you say done: run `ripwire . --quality-delta` and fix anything it says got worse, or use what it reports to improve the code you touched.
 ```
 
-To have Claude Code receive it at the start of every session, run `skills/install.sh --hook-workflow` (from a prebuilt
-install: `bash ~/.local/share/ripwire/skills/install.sh --hook-workflow`). It registers a SessionStart hook that adds this
-same text; nothing is registered without that flag. With the text, agents chose the right first command more often:
+Claude Code gets this text on its own: installing ripwire for Claude Code registers a SessionStart hook that adds it to
+every new session. To skip it, install with `--no-hook-workflow` (or `RIPWIRE_NO_WORKFLOW_HOOK=1` for the one-line
+installer); `RIPWIRE_WORKFLOW_HOOK=0` turns it off later. With the text, agents chose the right first command more often:
 [how it was measured](docs/EVALS.md#session-start-workflow-text-measured-2026-11-30).
 
 **Want every detail?** [The reference guide](docs/REFERENCE_GUIDE.md) covers install, commands, output
@@ -1143,7 +1143,8 @@ detects** (Claude Code, Codex), printing one line per agent saying what it did. 
 seventeen are for using the tool; the one about compiling ripwire itself (`ripwire-opt-remarks`,
 `audience: contributor` in its front matter) stays staged unless you pass `--contributor` to
 `skills/install.sh`. An agent that is not
-installed is never given a skills directory, hooks are never registered without an explicit `--hook`,
+installed is never given a skills directory, the advisory hooks are never registered without an explicit `--hook`
+(for Claude Code the activation registers only the session-start workflow hook; `RIPWIRE_NO_WORKFLOW_HOOK=1` skips it),
 and `RIPWIRE_NO_ACTIVATE=1` stages without activating for image builds. For Claude Code the activation also installs
 the `ripwire-locator` subagent (`~/.claude/agents/`); `RIPWIRE_NO_LOCATOR_AGENT=1`, or `--no-locator-agent` to
 `skills/install.sh`, leaves it out. When no agent is detected the

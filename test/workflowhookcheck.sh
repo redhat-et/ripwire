@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # workflowhookcheck.sh — gate for the session-start workflow text: hooks/ripwire-workflow.md (the single source), the README
-# block that shows it to people, and hooks/ripwire-workflow.sh, the OPT-IN Claude Code SessionStart hook that gives it to the agent
-# (skills/install.sh --hook-workflow). Written before the hook and the installer flag existed (lane WORKFLOW-W3B, 2026-11-30).
+# block that shows it to people, and hooks/ripwire-workflow.sh, the Claude Code SessionStart hook that gives it to the agent
+# (registered by default since 2026-12-02, lane WORKFLOW-DEFAULT; skills/install.sh --hook-workflow alone, --no-hook-workflow to
+# skip it). Written before the hook and the installer flag existed (lane WORKFLOW-W3B, 2026-11-30).
 #
 # What it must do, and must never do, and the arms that hold it:
 #   (A) the text, the README block and (when WORKFLOW_TEXT_REF names one) an outside copy agree BYTE FOR BYTE; the README holds
@@ -10,10 +11,17 @@
 #       (jq -r adds back the one trailing newline the hook drops, as the measured delivery did), with jq and without it
 #   (C) OFF arms: RIPWIRE_WORKFLOW_HOOK=0|off|typo, outside a git work tree, inside .git, no ripwire on PATH give no output and
 #       rc 0, and ON differs from OFF (COMMON_RULES GATE-CONTRACT 1); a hostile cwd cannot reach the text
-#   (D) the installer: a plain skills install and `--hook` alone register NO workflow entry (the OFF arm: never without its own
-#       flag); --hook-workflow registers exactly ONE SessionStart entry, idempotently, keeps other hooks and keys, refreshes a
-#       copy registered from another path, composes with --hook; refused for another client; the registered command, run as
-#       Claude Code runs it, prints the text. PREMISE: the arms count the registrations they inspected and FAIL on zero (#607)
+#   (D) the installer. DEFAULT ON for Claude (lane WORKFLOW-DEFAULT, 2026-12-02): (D1) a plain skills install, --claude and
+#       --hook alone each register exactly ONE workflow entry, and it is the only entry a plain install writes; (D2) the
+#       opt-out (--no-hook-workflow, RIPWIRE_NO_WORKFLOW_HOOK=1) registers nothing: no settings.json on a fresh home, a user's
+#       settings.json byte-identical; (D3) a re-run leaves one entry; (D4) --codex, --hermes and an explicit path, with no
+#       flag, print no error and register nothing; (D5) RIPWIRE_WORKFLOW_HOOK= (empty) is off at run time — (C) pins it;
+#       (D6) INSTALL.md's documented hook strip removes the default entry and keeps a user's hook; (D7) without jq a plain
+#       install still succeeds, says it skipped the hook and writes no settings.json; (D8) --hook-workflow with
+#       --no-hook-workflow is refused. --hook-workflow keeps its meaning: exactly ONE SessionStart entry and nothing else,
+#       idempotently, keeps other hooks and keys, refreshes a copy registered from another path, composes with --hook;
+#       refused for another client; the registered command, run as Claude Code runs it, prints the text.
+#       PREMISE: the arms count the registrations they inspected and FAIL on zero (#607)
 #   (E) every `ripwire .` command the text names is a verb this gate runs on a fixture repo with the real binary (a new verb in
 #       the text without an arm here fails), and each one runs
 #
@@ -21,7 +29,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
-unset RIPWIRE_WORKFLOW_HOOK
+unset RIPWIRE_WORKFLOW_HOOK RIPWIRE_NO_WORKFLOW_HOOK
 TEXT="$ROOT/hooks/ripwire-workflow.md"
 HOOK="$ROOT/hooks/ripwire-workflow.sh"
 README="$ROOT/README.md"
@@ -166,7 +174,7 @@ hook "$( payload "$EVIL" )" "$HPATH"
 [ "$HOUT" = "$ON_OUT" ] && [ ! -e "$TMP/owned" ] && ok "a hostile cwd gives byte-identical output and runs nothing" \
     || no "a hostile cwd changed the output or ran a command"
 
-echo "(D) the installer registers it only with --hook-workflow"
+echo "(D) the installer registers it by default for Claude Code; --no-hook-workflow skips it"
 inspected=0; wfseen=0
 # reg SETTINGS — WF = workflow entries (any event), ALL = hook commands of every event, both counted into the premise totals.
 reg()
@@ -181,14 +189,129 @@ reg()
 }
 inst(){ _cfg="$1"; shift; env HOME="$FHOME" CLAUDE_CONFIG_DIR="$_cfg" PATH="$HPATH" bash "$ROOT/skills/install.sh" "$@" >"$TMP/inst.out" 2>&1; IRC=$?; }
 
+# (D1) the default: a plain skills install, --claude and --hook alone
 CFG="$TMP/cfg-plain"; mkdir -p "$CFG"
 inst "$CFG"; reg "$CFG/settings.json"
-[ "$IRC" = 0 ] && [ "$WF" = 0 ] && ok "plain skills install: rc 0, no workflow entry ($ALL hook commands in settings)" \
-    || no "plain skills install: rc $IRC, $WF workflow entries"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] && [ "$ALL" = 1 ] \
+    && ok "(D1) plain skills install: rc 0, one workflow entry, and it is the only hook entry in settings.json" \
+    || no "(D1) plain skills install: rc $IRC, $WF workflow entries, $ALL hook commands (want 1 and 1)"
+"$JQ" -e '(.hooks | keys) == ["SessionStart"] and .hooks.SessionStart[0].matcher == "startup|clear|compact"' "$CFG/settings.json" >/dev/null 2>&1 \
+    && ok "(D1) the default entry is SessionStart (matcher startup|clear|compact), no other event" \
+    || no "(D1) settings after a plain install: $( head -c 300 "$CFG/settings.json" 2>/dev/null )"
+grep -q 'RIPWIRE_WORKFLOW_HOOK=0' "$TMP/inst.out" && grep -q -- '--no-hook-workflow' "$TMP/inst.out" \
+    && ok "(D1) the default install discloses the entry, its run-time switch and the install-time opt-out" \
+    || no "(D1) no disclosure of the default entry: $( head -c 200 "$TMP/inst.out" )"
+CFG="$TMP/cfg-claude"; mkdir -p "$CFG"
+inst "$CFG" --claude; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "(D1) --claude: rc 0, one workflow entry" || no "(D1) --claude: rc $IRC, $WF workflow entries"
 CFG="$TMP/cfg-hook"; mkdir -p "$CFG"
 inst "$CFG" --hook; reg "$CFG/settings.json"
-[ "$IRC" = 0 ] && [ "$ALL" -gt 0 ] && [ "$WF" = 0 ] && ok "--hook alone: $ALL hook commands registered, none of them the workflow hook" \
-    || no "--hook alone: rc $IRC, $ALL hook commands, $WF workflow entries (want >0 and 0)"
+[ "$IRC" = 0 ] && [ "$ALL" -gt 1 ] && [ "$WF" = 1 ] \
+    && ok "(D1) --hook alone: $ALL hook commands registered, exactly one of them the workflow hook" \
+    || no "(D1) --hook alone: rc $IRC, $ALL hook commands, $WF workflow entries (want >1 and 1)"
+CFG="$TMP/cfg-primer"; mkdir -p "$CFG"
+inst "$CFG" --hook-subagent-primer; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$ALL" -gt 0 ] && [ "$WF" = 0 ] \
+    && ok "(D1) --hook-subagent-primer alone stays its own narrow installer: $ALL hook command(s), no workflow entry" \
+    || no "(D1) --hook-subagent-primer alone: rc $IRC, $ALL hook commands, $WF workflow entries (want >0 and 0)"
+
+# (D3) a re-run of the default leaves one entry
+CFG="$TMP/cfg-plain"
+inst "$CFG"; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] && grep -q 'already registered' "$TMP/inst.out" \
+    && ok "(D3) plain install re-run: still exactly one entry, reported as already registered" \
+    || no "(D3) plain install re-run: rc $IRC, $WF workflow entries"
+CFG="$TMP/cfg-hook"
+inst "$CFG" --hook; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "(D3) --hook re-run: still exactly one workflow entry" || no "(D3) --hook re-run: rc $IRC, $WF workflow entries"
+
+# (D2) the opt-out writes nothing
+CFG="$TMP/cfg-optout"; mkdir -p "$CFG"
+inst "$CFG" --no-hook-workflow
+[ "$IRC" = 0 ] && [ ! -e "$CFG/settings.json" ] && [ -d "$CFG/skills" ] && grep -q 'skipped the workflow hook' "$TMP/inst.out" \
+    && ok "(D2) --no-hook-workflow: rc 0, skills installed, no settings.json written (as a plain install before the default)" \
+    || no "(D2) --no-hook-workflow: rc $IRC, settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent ): $( head -c 200 "$TMP/inst.out" )"
+CFG="$TMP/cfg-optenv"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$HPATH" RIPWIRE_NO_WORKFLOW_HOOK=1 bash "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+[ "$IRC" = 0 ] && [ ! -e "$CFG/settings.json" ] && [ -d "$CFG/skills" ] \
+    && ok "(D2) RIPWIRE_NO_WORKFLOW_HOOK=1 (the curl installers' pass-through): rc 0, no settings.json" \
+    || no "(D2) RIPWIRE_NO_WORKFLOW_HOOK=1: rc $IRC, settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent )"
+CFG="$TMP/cfg-optuser"; mkdir -p "$CFG"
+printf '{"theme":"dark","hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"/x/mine.sh"}]}]}}\n' >"$CFG/settings.json"
+cp "$CFG/settings.json" "$TMP/optuser.before"
+inst "$CFG" --no-hook-workflow
+[ "$IRC" = 0 ] && cmp -s "$CFG/settings.json" "$TMP/optuser.before" \
+    && ok "(D2) --no-hook-workflow over a user's settings.json: byte-identical" \
+    || no "(D2) --no-hook-workflow changed a user's settings.json (rc $IRC)"
+CFG="$TMP/cfg-optenvwf"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$HPATH" RIPWIRE_NO_WORKFLOW_HOOK=1 bash "$ROOT/skills/install.sh" --hook-workflow >"$TMP/inst.out" 2>&1; IRC=$?
+reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "(D2) an explicit --hook-workflow wins over RIPWIRE_NO_WORKFLOW_HOOK in the environment" \
+    || no "(D2) RIPWIRE_NO_WORKFLOW_HOOK=1 --hook-workflow: rc $IRC, $WF workflow entries (want 1)"
+CFG="$TMP/cfg-hookopt"; mkdir -p "$CFG"
+inst "$CFG" --hook --no-hook-workflow; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$ALL" -gt 0 ] && [ "$WF" = 0 ] \
+    && ok "(D2) --hook --no-hook-workflow: $ALL advisory hook commands, no workflow entry" \
+    || no "(D2) --hook --no-hook-workflow: rc $IRC, $ALL hook commands, $WF workflow entries (want >0 and 0)"
+
+# (D8) contradictory flags are refused before anything is installed
+CFG="$TMP/cfg-contra"; mkdir -p "$CFG"
+inst "$CFG" --hook-workflow --no-hook-workflow
+[ "$IRC" = 2 ] && [ ! -e "$CFG/settings.json" ] && [ ! -e "$CFG/skills" ] \
+    && ok "(D8) --hook-workflow --no-hook-workflow: refused (rc 2), nothing written" \
+    || no "(D8) --hook-workflow --no-hook-workflow: rc $IRC"
+
+# (D4) other clients, with no flag: no error, nothing registered in Claude's settings
+for client in --codex --hermes "$TMP/explicit-skills"; do
+    CFG="$TMP/cfg-other"; rm -rf "$CFG"; mkdir -p "$CFG"
+    env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" AGENTS_HOME="$TMP/agents" CODEX_HOME="$TMP/codex" HERMES_HOME="$TMP/hermes" \
+        PATH="$HPATH" bash "$ROOT/skills/install.sh" "$client" >"$TMP/inst.out" 2>"$TMP/inst.err"; IRC=$?
+    [ "$IRC" = 0 ] && [ ! -s "$TMP/inst.err" ] && [ ! -e "$CFG/settings.json" ] && ! grep -q 'workflow' "$TMP/inst.out" \
+        && ok "(D4) ${client##*/} with no flag: rc 0, no error, no Claude settings.json, no workflow line" \
+        || no "(D4) ${client##*/}: rc $IRC, stderr [$( head -c 160 "$TMP/inst.err" )], settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent )"
+done
+CFG="$TMP/cfg-codexopt"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" AGENTS_HOME="$TMP/agents" CODEX_HOME="$TMP/codex" PATH="$HPATH" \
+    bash "$ROOT/skills/install.sh" --codex --no-hook-workflow >"$TMP/inst.out" 2>"$TMP/inst.err"; IRC=$?
+[ "$IRC" = 0 ] && [ ! -s "$TMP/inst.err" ] && [ ! -e "$CFG/settings.json" ] \
+    && ok "(D4) --codex --no-hook-workflow: accepted (the opt-out of a Claude-only hook is a no-op there)" \
+    || no "(D4) --codex --no-hook-workflow: rc $IRC, stderr [$( head -c 160 "$TMP/inst.err" )]"
+
+# (D6) INSTALL.md's documented hook strip ("**3. Hooks**"), run as written, removes the default entry and keeps a user's hook
+SHOME="$TMP/striphome"; mkdir -p "$SHOME"
+env HOME="$SHOME" CLAUDE_CONFIG_DIR="$SHOME/.claude" CODEX_HOME="$SHOME/.codex" PATH="$HPATH" bash "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+"$JQ" '.hooks.SessionStart += [{matcher:"startup",hooks:[{type:"command",command:"/x/mine.sh"}]}]' "$SHOME/.claude/settings.json" >"$TMP/s6" 2>/dev/null \
+    && mv "$TMP/s6" "$SHOME/.claude/settings.json"
+reg "$SHOME/.claude/settings.json"; wfBefore="$WF"
+STRIP="$( awk '/^\*\*3\. Hooks\*\*/{s=1} s&&/^```bash$/{c=1;next} c&&/^```$/{exit} c' "$ROOT/INSTALL.md" )"
+if [ -z "$STRIP" ]; then
+    no "(D6) INSTALL.md has no \`\`\`bash block after \"**3. Hooks**\" — the strip this arm runs is gone"
+else
+    ( cd "$TMP" && env HOME="$SHOME" CLAUDE_CONFIG_DIR="$SHOME/.claude" CODEX_HOME="$SHOME/.codex" PATH="$HPATH" sh -c "$STRIP" ) >"$TMP/strip.out" 2>&1
+    reg "$SHOME/.claude/settings.json"
+    mine="$( "$JQ" '[.. | objects | select(.command? == "/x/mine.sh")] | length' "$SHOME/.claude/settings.json" 2>/dev/null )"
+    [ "$IRC" = 0 ] && [ "$wfBefore" = 1 ] && [ "$WF" = 0 ] && [ "$mine" = 1 ] \
+        && ok "(D6) the documented strip removes the default workflow entry ($wfBefore before, 0 after) and keeps the user's hook" \
+        || no "(D6) strip: install rc $IRC, workflow entries $wfBefore before, $WF after, user hook kept $mine (want 1, 0, 1)"
+fi
+
+# (D7) without jq the default is skipped, never fatal: the skills still install and settings.json is not created
+NOJQI="$TMP/nojq-install"; mkdir -p "$NOJQI"
+for d in /bin /usr/bin; do
+    for t in "$d"/*; do
+        n="${t##*/}"; [ "$n" = jq ] || [ -e "$NOJQI/$n" ] || ln -s "$t" "$NOJQI/$n"
+    done
+done
+CFG="$TMP/cfg-nojq"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$NOJQI" "$BASHBIN" "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+[ "$IRC" = 0 ] && [ -d "$CFG/skills" ] && [ ! -e "$CFG/settings.json" ] && grep -q 'skipped the workflow hook: it needs jq' "$TMP/inst.out" \
+    && ok "(D7) no jq on PATH: rc 0, skills installed, the hook skipped with a reason, no settings.json" \
+    || no "(D7) no jq: rc $IRC, skills $( [ -d "$CFG/skills" ] && echo yes || echo no ), settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent ): $( tail -c 200 "$TMP/inst.out" )"
+
+# --hook-workflow: its own hook-only install, unchanged
 CFG="$TMP/cfg-wf"; mkdir -p "$CFG"
 printf '{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/x/other.sh"}]}]}}\n' >"$CFG/settings.json"
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"

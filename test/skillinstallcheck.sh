@@ -945,9 +945,10 @@ else
     # entries plus three legend-seen). It was 3,3,3,3 until owner ruling 111 (2026-11-20) made the legend-seen
     # hook part of a --hook install. The CLAIM is "after", and it is unchanged: INSTALL.md's documented strip is a
     # regex over /hooks/ripwire-*.sh, so it already removes the new hook's entries too, quoted space path included.
-    { [ "$cntBefore" = "8,6,8,6" ] && [ "$cntAfter" = "0,0,0,0" ]; } \
+    # 9 Claude entries since 2026-12-02 (lane WORKFLOW-DEFAULT): a --hook install also registers the workflow hook.
+    { [ "$cntBefore" = "9,6,9,6" ] && [ "$cntAfter" = "0,0,0,0" ]; } \
         && ok "(R) the documented hook strip removes ripwire's entries from Claude and Codex configs, space path and ordinary path alike" \
-        || no "(R) hook strip: ripwire entries before $cntBefore, after $cntAfter (settings, hooks.json for the space-path home, then the ordinary home; want 8,6,8,6 then 0,0,0,0)"
+        || no "(R) hook strip: ripwire entries before $cntBefore, after $cntAfter (settings, hooks.json for the space-path home, then the ordinary home; want 9,6,9,6 then 0,0,0,0)"
     otherKept="$( jq --arg c "$mine" '[.. | objects | select(.command? == $c)] | length' "$S/home/.claude/settings.json" 2>/dev/null ),$( jq --arg c "$mine" '[.. | objects | select(.command? == $c)] | length' "$S/home/.codex/hooks.json" 2>/dev/null )"
     [ "$otherKept" = "1,1" ] \
         && ok "(R) the same strip keeps a user's own hook (quoted, with spaces) in both files" \
