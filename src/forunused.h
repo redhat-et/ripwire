@@ -54,6 +54,7 @@
 #include "lexical.h" // splitRouteWords, routeLower
 #include "lintrules.h" // langOfPath
 #include "model.h"
+#include "publicapi.h" // publicapi::judge — the one public-surface decision, rustLibraryTargetAbove
 #include "quality.h" // pythonDecoratedDef, pythonRunnerRoot, languageInvokedSymbol, symbolHasStaticLinkage, isHeaderPath
 #include "serialize.h" // escapeXml
 #include "infra/tablelookup.h" // isOneOf
@@ -378,59 +379,35 @@ inline bool cTypeMentionNotDefinition( const Symbol& s, std::string_view src ) n
     return twoLines.find( '{' ) == std::string_view::npos && src.substr( ls, e1 - ls ).find( "typedef" ) == std::string_view::npos;
 }
 
-inline bool jsIsExported( const IngestResult& ing, const Symbol& s, std::string_view src, std::span<const std::string_view> exportedNames ) noexcept
-{
-    (void)ing;
-    if( std::ranges::binary_search( exportedNames, std::string_view( s.name ), sortutil::svLess ) )
-    {
-        return true;
-    }
-    const std::size_t ls = lineStartOf( src, s.sigStartByte );
-    return src.substr( ls ).starts_with( "export " );
-}
-
-inline bool sigOpensPub( const Symbol& s, std::string_view src ) noexcept
-{
-    const std::size_t ls = lineStartOf( src, s.sigStartByte );
-    return s.sigStartByte <= src.size() && trimWs( src.substr( ls, s.sigStartByte - ls + 4 ) ).starts_with( "pub" );
-}
-
 inline bool sigOpensRestrictedPub( const Symbol& s, std::string_view src ) noexcept
 {
     const std::size_t ls = lineStartOf( src, s.sigStartByte );
     return s.sigStartByte <= src.size() && trimWs( src.substr( ls, s.sigStartByte - ls + 5 ) ).starts_with( "pub(" );
 }
 
-// Is the def a public row of its language? `owner` is the class symbol of a method, when the file holds one.
+// Is the def a public row of its language? `owner` is the class symbol of a method, when the file holds one. The answer is
+// publicapi.h's one decision (Verdict::declared: the def's own export mark, or its class's for a TS/JS member with none), for the
+// languages this table serves; a C-family def's mark is its linkage (not `static`), which is this table's question for C and C++.
 inline bool isPublicDef( const IngestResult& ing, const Symbol& s, std::string_view src, std::span<const std::string_view> jsExports, const Symbol* owner ) noexcept
 {
-    if( !rowKind( s ) || ( s.kind != SymKind::Class && !isStructOrNamedType( s.kind ) && s.kind != SymKind::Interface && quality::languageInvokedSymbol( s ) ) )
+    (void)ing;
+    if( !rowKind( s ) || ( s.kind != SymKind::Class && !isStructOrNamedType( s.kind ) && s.kind != SymKind::Interface && quality::languageInvokedSymbol( s ) )
+        || !std::ranges::contains( kServedLangs, s.lang ) )
     {
         return false;
     }
-    switch( s.lang )
+    if( langFacts( s.lang ).api.mark == ApiMark::HeaderFile )
     {
-        case Lang::Python:
-            return !s.name.starts_with( '_' ) && !scopeTail( s ).starts_with( '_' );
-        case Lang::Go:
-            return !s.name.empty() && s.name.front() >= 'A' && s.name.front() <= 'Z';
-        case Lang::Rust:
-            return sigOpensPub( s, src );
-        case Lang::TypeScript:
-        case Lang::JavaScript:
-            if( isMemberDef( s ) )
-            {
-                const std::size_t ls = lineStartOf( src, s.sigStartByte );
-                const std::string_view head = trimWs( src.substr( ls, s.sigStartByte > ls ? s.sigStartByte - ls + 8 : 8 ) );
-                return owner != nullptr && jsIsExported( ing, *owner, src, jsExports ) && !s.name.starts_with( '#' ) && !head.starts_with( "private" ) && !head.starts_with( "protected" );
-            }
-            return jsIsExported( ing, s, src, jsExports );
-        case Lang::C:
-        case Lang::Cpp:
-            return !quality::symbolHasStaticLinkage( s, src );
-        default:
-            return false;
+        return !quality::symbolHasStaticLinkage( s, src );
     }
+    const publicapi::ApiFile file{ .src = src, .listed = jsExports };
+    publicapi::Enclosing     in;
+    if( owner != nullptr )
+    {
+        const publicapi::Verdict o = publicapi::judge( *owner, file, {} );
+        in = { .present = true, .declared = o.declared, .api = o.api, .isInterface = owner->kind == SymKind::Interface };
+    }
+    return publicapi::judge( s, file, in ).declared;
 }
 
 // ---- the hedges a def carries before any scan: the language's own ways of reaching it ----
@@ -2148,44 +2125,10 @@ inline SniffedText readTextUnlessBinary( const std::string& path )
     return { std::move( out ), false };
 }
 
-// A `[lib]` table header on its own line (comments and spacing allowed): `[lib]`, `[ lib ]`.
-inline bool cargoHasLib( std::string_view toml ) noexcept
-{
-    for( std::size_t ls = 0; ls < toml.size(); )
-    {
-        const std::size_t le = std::min( toml.find( '\n', ls ), toml.size() );
-        std::string_view t = trimWs( toml.substr( ls, le - ls ) );
-        ls = le + 1;
-        if( !t.starts_with( '[' ) || t.starts_with( "[[" ) )
-        {
-            continue;
-        }
-        t = trimWs( t.substr( 1, t.find( ']' ) == std::string_view::npos ? std::string_view::npos : t.find( ']' ) - 1 ) );
-        if( t == "lib" )
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 // a `pub` def in a crate with a library target (src/lib.rs or a `[lib]` table): consumers outside the tree may use it. An unreadable Cargo.toml hedges.
 inline bool inRustLibCrate( std::string_view diskAbs )
 {
-    namespace fs = std::filesystem;
-    std::string dir( diskAbs );
-    std::error_code ec;
-    for( std::size_t sl = dir.rfind( '/' ); sl != std::string::npos && sl > 0; sl = dir.rfind( '/' ) )
-    {
-        dir.resize( sl );
-        if( fs::is_regular_file( dir + "/Cargo.toml", ec ) )
-        {
-            // a `[lib]` table names a library target wherever its `path` points; else Cargo's default src/lib.rs
-            const std::optional<std::string> toml = readText( dir + "/Cargo.toml" );
-            return fs::is_regular_file( dir + "/src/lib.rs", ec ) || !toml || cargoHasLib( *toml );
-        }
-    }
-    return false;
+    return publicapi::rustLibraryTargetAbove( diskAbs, {}, false );
 }
 
 // A package.json that publishes something: a main, module, exports, types or bin, or a name and a version (npm's default entry), and not `"private": true`. Its exported defs have consumers outside the tree.

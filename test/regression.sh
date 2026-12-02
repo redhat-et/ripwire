@@ -324,6 +324,7 @@ for _g in \
     anchorcheck \
     anchorhonestycheck \
     answergradecheck \
+    apisurfacelangcheck \
     archcheck \
     archhonestcheck \
     archmetricscheck \

@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-02, lane api-surface-langs (on main 44a174986): RE-PINNED with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
+#   publicApi set reads publicapi::apiByNode (one public-API decision for every language) instead of the C/C++-header-only
+#   isPublicApi, so a cached Snapshot's publicApi set means something new: kQSnapCacheScheme 43 -> 44. Blob shape unchanged.
+#   Hash 833624d205…b15c6755.
 # 2026-12-02, #486 rebase-landed onto #516's stacked branch (maint/land-516-r3, on main d46e04e80; r2 was on maint/land-516-r2) (#452, Swift @main entry type; @SeddonShen): RE-PINNED with
 #   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 57 -> 58 (a def
 #   record gains the entryDecl u8), kParserVer and kIngestParserVerMirror 360 -> 362 (rich file tag 363; 356/358/360 are
@@ -825,7 +829,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   So no entry an older blob can hold means anything different here: what counts as dead, a clone group's
 #   identity and the serialized fields are untouched. The population grows by one zero-valued key per file that
 #   holds a top-level call, and that growth is INERT — a commit that ADDS such a file reports regressions="0"
-#   api-new-surface="0" (measured), because an owner is excluded from isPublicApi, isDeadCandidate, codeLocByNode
+#   api-new-surface="0" (measured), because an owner is excluded from the public-API decision, isDeadCandidate, codeLocByNode
 #   and computeDelta's churn arm, and its metrics are all 0, which is under every bar. Independently, the v14
 #   producer identity (a SHA-256 over every file under src/ and queries/) is folded into qsnapExclHex AND the
 #   sidecar header, so a blob or baseline written by 755f9026 (producer 819ef2bf…) is never named or believed by
