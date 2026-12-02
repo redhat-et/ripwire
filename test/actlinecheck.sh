@@ -278,6 +278,17 @@ def runenv(argv, **env):
     return subprocess.run([BIN] + argv, capture_output=True, env=e, stdin=subprocess.DEVNULL).stdout
 a1 = runenv([SRC, "--no-cache", "--for=" + TASK, "--page-bytes=0"], **nosx); a2 = runenv([SRC, "--no-cache", "--for=" + TASK, "--legend=first"], **nosx)
 say(len(a1) > 0 and a1 != a2 and sorted(a1) == sorted(a2), "(G) --legend=first is a byte permutation of the answer-first whole answer (no SIGX/TAIL_SAMEDIR/ROWLINES), line and clause included")
+# ... on every rounding residue, not only this checkout's: root= echoes the absolute path and est_tokens= rounds at 2.50 B/token, so the
+# same pair through symlinked roots 1-5 bytes longer meets every residue (#922: the two orders priced the pointer ranges by different
+# rules and parted by one token on 1 path length in 5, CI's)
+perm_bad = []
+for pad in ("a", "ab", "abc", "abcd", "abcde"):
+    link = os.path.join(W, "g" + pad)
+    if not os.path.islink(link): os.symlink(REPO, link)
+    r = os.path.join(link, "src")
+    b1 = runenv([r, "--no-cache", "--for=" + TASK, "--page-bytes=0"], **nosx); b2 = runenv([r, "--no-cache", "--for=" + TASK, "--legend=first"], **nosx)
+    if not ( len(b1) > 0 and b1 != b2 and sorted(b1) == sorted(b2) ): perm_bad.append("%d B root" % len(r))
+say(not perm_bad, "(G) the permutation holds through roots 1-5 bytes longer (every est_tokens= rounding residue)%s" % ( ": broken at " + ", ".join(perm_bad) if perm_bad else "" ))
 nf = runenv([SRC, "--no-cache", "--for=" + TASK, "--page-bytes=0"], RIPWIRE_NO_BODY_FOLD="1")
 say(bool(wact) and act_of(decode(nf)) and act_of(decode(nf))[0][0] == wact[0][0], "(G) the fold-off twin carries the same read= (the line reads the ranked rows only)")
 for flag in ("--json",):
