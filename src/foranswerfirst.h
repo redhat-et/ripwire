@@ -731,7 +731,7 @@ inline constexpr std::size_t kSameDirHeadRank = 5;
     const auto near = [ & ]( const Block& r )
     {
         const std::string_view p = attrOf( view.substr( r.begin, view.find( '>', r.begin ) + 1 - r.begin ), "p" );
-        return !p.empty() && std::ranges::binary_search( dirs, pathDirOf( p ), rw::sortutil::svLess );
+        return !p.empty() && rw::sortutil::binarySearch( dirs, pathDirOf( p ), rw::sortutil::svLess );
     };
     std::string out( view.substr( 0, rows[ kGuardTailRows ].begin ) );
     for( const bool pass : { true, false } )

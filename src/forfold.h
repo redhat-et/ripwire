@@ -176,7 +176,7 @@ inline constexpr std::string_view kFoldCtorNames[] = { "__init__", "constructor"
 static_assert( std::ranges::is_sorted( kFoldCtorNames, rw::sortutil::svLess ), "kFoldCtorNames is binary-searched: keep it sorted" );
 inline bool isConstructorName( std::string_view member, std::string_view cls ) noexcept
 {
-    return member == cls || std::ranges::binary_search( kFoldCtorNames, member, rw::sortutil::svLess );
+    return member == cls || rw::sortutil::binarySearch( kFoldCtorNames, member, rw::sortutil::svLess );
 }
 // One body through packBodies (the --expand body shape, no callee rows: the empty CSR has no out-edge for any id), unwrapped from
 // its <bodies> envelope: the legend comments packBodies writes ahead of the envelope (an extent-suspect body's reading) stay in

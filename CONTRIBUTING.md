@@ -505,6 +505,16 @@ every input the tool ever sees, costs nothing in release, and tells the optimize
 - A new SIMD string kernel goes in the same header, with its NEON, AVX2 and scalar paths side by side and the scalar
   twin as the oracle that `test/strkerncheck.sh` runs it against.
 
+### Ordered search
+
+- **Search a sorted table with `rw::sortutil::lowerBound / upperBound / equalRange / binarySearch`
+  (`src/infra/sortutil.h`), never `std::(ranges::)lower_bound` and friends.** Same contracts as std (iterator form and
+  range form, comparator, projection, constexpr); `test/searchkernelcheck.sh` holds both kernels to std on every call
+  shape, and `test/searchcallcheck.sh` fails on a new std:: site in `src/`.
+- The kernel is picked by key type: an integer, enum, pointer or pair of those runs branchless; text and structs run
+  std's own bisection, which the branchless loop did not beat over a string compare. A default-comparator text search
+  compares through `svLess`.
+
 **The global allocator.** On macOS `operator new` of 256 KiB or more goes through mmap and munmap
 (`src/largealloc.cpp`, the one file that replaces it, with the reason, the alternatives measured and what it does
 not route). So never `free()` what `new` returned, and read a macOS peak knowing a big array is returned at delete.

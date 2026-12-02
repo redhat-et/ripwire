@@ -1594,7 +1594,7 @@ namespace detail
 
 inline bool hasName( const std::vector<std::string>& sorted, std::string_view n )
 {
-    return std::binary_search( sorted.begin(), sorted.end(), n, rw::sortutil::svLess );
+    return rw::sortutil::binarySearch( sorted.begin(), sorted.end(), n, rw::sortutil::svLess );
 }
 
 inline std::string textOf( const Tree& t, std::uint32_t node );

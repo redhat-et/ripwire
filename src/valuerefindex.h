@@ -694,7 +694,7 @@ std::vector<std::uint32_t> memberCalls( const IngestResult& ing, const Holds& ho
     {
         const Reference& r = ing.references[i];
         if( r.role == RefRole::Call && r.memberCall && slotJoinsByFieldName( r.lang ) && holds.contains( r.calleeName )
-            && !std::ranges::binary_search( methods, std::string_view( r.calleeName ), rw::sortutil::svLess ) )
+            && !rw::sortutil::binarySearch( methods, std::string_view( r.calleeName ), rw::sortutil::svLess ) )
         {
             out.push_back( i );
         }
@@ -1253,7 +1253,7 @@ public:
     // The resolved targets of value reference `refIdx` (an index into ing.references).
     std::vector<NodeId> targetsOf( std::uint32_t refIdx ) const
     {
-        const auto it = std::lower_bound( m_values.begin(), m_values.end(), refIdx );
+        const auto it = rw::sortutil::lowerBound( m_values.begin(), m_values.end(), refIdx );
         if( it == m_values.end() || *it != refIdx )
         {
             return {};
@@ -1598,7 +1598,7 @@ private:
                 skipped( i, r );
                 continue;
             }
-            const bool        named = std::ranges::binary_search( names, std::string_view( r.calleeName ), rw::sortutil::svLess );
+            const bool        named = rw::sortutil::binarySearch( names, std::string_view( r.calleeName ), rw::sortutil::svLess );
             const std::string leaf  = leafOf( r );
             if( !named && r.memberPath().empty() && !( sc == 'a' && registrars.contains( leaf ) ) )
             {
@@ -2299,7 +2299,7 @@ public:
         {
             m_ownerDone[d]   = 1;
             const Symbol& s  = m_ing.symbols[d];
-            auto          it = std::ranges::upper_bound( m_spans, std::pair( s.fileId, s.sigStartByte ), std::less<>(),
+            auto          it = rw::sortutil::upperBound( m_spans, std::pair( s.fileId, s.sigStartByte ), std::less<>(),
                                                          []( const ClassSpan& c ) { return std::pair( c.fileId, c.begin ); } );
             for( ; it != m_spans.begin(); )
             {
@@ -3107,7 +3107,7 @@ struct VrViaRows
             return;
         }
         std::vector<std::uint32_t>& s  = sites[ static_cast<std::size_t>( grouped - rows.begin() ) ];
-        const auto                  at = std::ranges::lower_bound( s, v );
+        const auto                  at = rw::sortutil::lowerBound( s, v );
         if( at == s.end() || *at != v )
         {
             s.insert( at, v );
@@ -3180,7 +3180,7 @@ inline std::vector<SlotSiteRow> slotSiteRows( const IngestResult& ing, const Val
         for( const std::uint32_t c : idx.slots().callsIn( f ) )
         {
             const Reference& cr = ing.references[c];
-            if( std::ranges::binary_search( answered, ( std::uint64_t( cr.fileId ) << 32 ) | cr.startByte ) )
+            if( rw::sortutil::binarySearch( answered, ( std::uint64_t( cr.fileId ) << 32 ) | cr.startByte ) )
             {
                 continue;
             }
@@ -3282,11 +3282,11 @@ public:
         }
         if( r.role == RefRole::Value )
         {
-            return !std::binary_search( m_accepted.begin(), m_accepted.end(), refIndex );   // decorator rows included: never accepted
+            return !rw::sortutil::binarySearch( m_accepted.begin(), m_accepted.end(), refIndex );   // decorator rows included: never accepted
         }
         if( ( r.role == RefRole::Read || r.role == RefRole::Write ) && !m_sites.empty() )
         {
-            return std::binary_search( m_sites.begin(), m_sites.end(), ( std::uint64_t( r.fileId ) << 32 ) | r.startByte );
+            return rw::sortutil::binarySearch( m_sites.begin(), m_sites.end(), ( std::uint64_t( r.fileId ) << 32 ) | r.startByte );
         }
         return false;
     }

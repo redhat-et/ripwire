@@ -175,7 +175,7 @@ inline std::size_t spliceInitSlots( std::string& sigs, const IngestResult& ing, 
         {
             continue;   // a depth-cut record or a slot fact names nothing (name = "")
         }
-        for( auto it = std::ranges::lower_bound( byId, std::pair<NodeId, std::size_t>{ r.fromSymbol, 0 } ); it != byId.end() && it->first == r.fromSymbol; ++it )
+        for( auto it = rw::sortutil::lowerBound( byId, std::pair<NodeId, std::size_t>{ r.fromSymbol, 0 } ); it != byId.end() && it->first == r.fromSymbol; ++it )
         {
             refsOf[it->second].push_back( i );
             any = true;
@@ -355,7 +355,7 @@ inline std::size_t spliceSlotJoinRows( std::string& sigs, const IngestResult& in
     const bool joinable = std::ranges::any_of( ing.references, [ & ]( const Reference& r )
     {
         return r.role == RefRole::Value
-            && ( std::ranges::binary_search( fnNames, std::string_view( r.calleeName ), rw::sortutil::svLess )
+            && ( rw::sortutil::binarySearch( fnNames, std::string_view( r.calleeName ), rw::sortutil::svLess )
                  || ( structRow && ( !r.memberPath().empty() || ( !r.qualifier.empty() && r.qualifier[0] == kValueRefSlotParamScope ) ) ) );
     } );
     if( !joinable )

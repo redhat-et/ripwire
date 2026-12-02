@@ -105,7 +105,7 @@ inline std::optional<Endpoints> twoNamedEndpoints( const IngestResult& ing, std:
             return std::nullopt;
         }
     }
-    if( std::ranges::any_of( placed[0], [&]( NodeId id ) { return std::ranges::binary_search( placed[1], id ); } ) )
+    if( std::ranges::any_of( placed[0], [&]( NodeId id ) { return rw::sortutil::binarySearch( placed[1], id ); } ) )
     {
         return std::nullopt; // one definition answers both names
     }
@@ -279,7 +279,7 @@ inline void resolveSeeds( const IngestResult& ing, const Graph& g, std::vector<R
     std::vector<std::vector<NodeId>> sameName( rows.size() );
     for( const Symbol& s : ing.symbols )
     {
-        if( !std::ranges::binary_search( wantedFiles, s.fileId ) )
+        if( !rw::sortutil::binarySearch( wantedFiles, s.fileId ) )
         {
             continue;
         }
@@ -362,7 +362,7 @@ inline bool seedIsKept( const Sides& s, const Row& r )
 {
     for( const NodeId id : r.seeds )
     {
-        if( std::ranges::binary_search( s.endpoints, id ) || std::ranges::binary_search( s.onPath, id ) )
+        if( rw::sortutil::binarySearch( s.endpoints, id ) || rw::sortutil::binarySearch( s.onPath, id ) )
         {
             return true;
         }

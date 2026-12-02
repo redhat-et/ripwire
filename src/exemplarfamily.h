@@ -464,7 +464,7 @@ inline std::string scopeMembers( const IngestResult& ing, std::vector<ExemplarMe
     {
         // the directories under `a` are one contiguous run of the sorted dirs
         std::size_t n = 0;
-        for( auto it = std::ranges::lower_bound( dirs, a, sortutil::svLess ); it != dirs.end() && it->starts_with( a ); ++it )
+        for( auto it = rw::sortutil::lowerBound( dirs, a, sortutil::svLess ); it != dirs.end() && it->starts_with( a ); ++it )
         {
             n += inScope( *it, a ) ? 1 : 0;
         }
@@ -883,7 +883,7 @@ inline std::optional<ExemplarFamily> registryOf( const Symbol& s, std::string_vi
         return std::nullopt; // a function that merely contains a map literal is not a registry
     }
     const std::string_view openerType = lastIdent( opener.substr( 0, opener.size() - ( opener.empty() ? 0 : 1 ) ) );
-    if( !openerType.empty() && std::ranges::binary_search( structNames, openerType, sortutil::svLess ) )
+    if( !openerType.empty() && rw::sortutil::binarySearch( structNames, openerType, sortutil::svLess ) )
     {
         return std::nullopt;
     }
@@ -1714,7 +1714,7 @@ inline std::vector<std::uint32_t> unitIdsOf( const std::vector<std::uint64_t>& k
     ids.reserve( keys.size() );
     for( const std::uint64_t k : keys )
     {
-        ids.push_back( std::uint32_t( std::ranges::lower_bound( distinct, k ) - distinct.begin() ) );
+        ids.push_back( std::uint32_t( rw::sortutil::lowerBound( distinct, k ) - distinct.begin() ) );
     }
     return ids;
 }
@@ -1872,7 +1872,7 @@ struct TouchForms
 // Credit one hit of unit `unit` to file `f`: false when the unit is one of the file's own members' (not a mention); a unit counts once.
 inline bool creditUnit( const TouchUnits& u, std::uint32_t unit, std::uint32_t f, std::vector<std::uint32_t>& stamp, ExemplarTouch& out )
 {
-    if( std::ranges::binary_search( u.homes, std::pair( unit, f ) ) )
+    if( rw::sortutil::binarySearch( u.homes, std::pair( unit, f ) ) )
     {
         return false;
     }
@@ -1899,7 +1899,7 @@ inline ExemplarTouch scanTouchFile( std::uint32_t f, std::string_view txt, const
         {
             return;
         }
-        for( auto it = std::ranges::lower_bound( u.forms, std::pair( h, std::uint32_t( 0 ) ) ); it != u.forms.end() && it->first == h; ++it )
+        for( auto it = rw::sortutil::lowerBound( u.forms, std::pair( h, std::uint32_t( 0 ) ) ); it != u.forms.end() && it->first == h; ++it )
         {
             if( !creditUnit( u, it->second, f, stamp, out ) )
             {
@@ -2031,7 +2031,7 @@ inline ExemplarTouchList exemplarTouchList( const IngestResult& ing, const Exemp
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         const std::string_view rel = rootRelPath( ing, f );
-        if( touchSkipPath( rel ) || std::ranges::binary_search( memberFiles, f ) )
+        if( touchSkipPath( rel ) || rw::sortutil::binarySearch( memberFiles, f ) )
         {
             continue;
         }

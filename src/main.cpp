@@ -1674,7 +1674,7 @@ inline UnservedDefs unservedDefsOf( const rw::IngestResult& ing, const std::vect
             continue;
         }
         ++u.requested;
-        if( std::binary_search( served.begin(), served.end(), id ) )
+        if( rw::sortutil::binarySearch( served.begin(), served.end(), id ) )
         {
             continue;
         }
@@ -1731,7 +1731,7 @@ inline std::size_t expandOffsetCut( const rw::IngestResult& ing, const std::vect
         served.push_back( b.id );
     }
     std::sort( served.begin(), served.end() );
-    const auto  isUnserved = [ & ]( rw::NodeId id ) { return id < ing.symbols.size() && ing.symbols[id].kind != rw::SymKind::ModuleScope && !std::binary_search( served.begin(), served.end(), id ); };
+    const auto  isUnserved = [ & ]( rw::NodeId id ) { return id < ing.symbols.size() && ing.symbols[id].kind != rw::SymKind::ModuleScope && !rw::sortutil::binarySearch( served.begin(), served.end(), id ); };
     const auto  first      = std::ranges::find_if( requested, isUnserved );
     const auto  unserved   = std::size_t( std::ranges::count_if( requested, isUnserved ) );
     return unserved > kMaxUnservedSelectors && first != requested.end() ? std::size_t( first - requested.begin() ) : 0;

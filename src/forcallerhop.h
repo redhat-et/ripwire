@@ -43,6 +43,7 @@
 #include "sarif.h"           // rootRelativeUri
 #include "serialize.h"       // escapeXml
 #include "valuerefs.h"       // VrRender
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -560,7 +561,7 @@ struct FirstHopProof
                 continue;
             }
             const NodeId to = g.outTargets[e];
-            const auto   it = std::ranges::lower_bound( byId, to, {}, &std::pair<NodeId, std::uint32_t>::first );
+            const auto   it = rw::sortutil::lowerBound( byId, to, {}, &std::pair<NodeId, std::uint32_t>::first );
             if( it != byId.end() && it->first == to && provenAt( it->second ) )
             {
                 return true;

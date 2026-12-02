@@ -248,7 +248,7 @@ inline Holding parseHolding( std::string_view bytes )
     const EntryIndex& idx = entryIndex();
     for( std::size_t id = 0; id < legenddict::kEntryCount; ++id )
     {
-        if( std::binary_search( named.begin(), named.end(), std::string_view( idx.hash[ id ] ), rw::sortutil::svLess ) ) { h.held[ id ] = 1; ++h.known; }
+        if( rw::sortutil::binarySearch( named.begin(), named.end(), std::string_view( idx.hash[ id ] ), rw::sortutil::svLess ) ) { h.held[ id ] = 1; ++h.known; }
     }
     return h;
 }

@@ -36,6 +36,7 @@
 #include "model.h"
 #include "nextverb.h"    // nextFlag — dc_next= pastes as one argv element
 #include "valuerefs.h"   // VrRender / vrPath — the rows' path spelling; escapeXml / jsonStr through serialize.h
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -173,7 +174,7 @@ inline std::vector<DeclinedSiteView> declinedSiteViews( const IngestResult& ing,
     }
     const auto groupOfNode = [ & ]( NodeId n ) -> std::uint32_t
     {
-        const auto it = std::lower_bound( groupOf.begin(), groupOf.end(), std::pair<NodeId, std::uint32_t>( n, 0u ) );
+        const auto it = rw::sortutil::lowerBound( groupOf.begin(), groupOf.end(), std::pair<NodeId, std::uint32_t>( n, 0u ) );
         return it != groupOf.end() && it->first == n ? it->second : UINT32_MAX;
     };
     std::vector<char> groupHit( groups.size(), 0 );

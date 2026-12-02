@@ -164,7 +164,7 @@ static_assert( std::is_sorted( std::begin( kUnindexedProseExts ), std::end( kUni
 
 inline bool isMarkdownGrammarExtension( std::string_view extLower ) noexcept
 {
-    return std::binary_search( std::begin( kMarkdownGrammarExts ), std::end( kMarkdownGrammarExts ), extLower, rw::sortutil::svLess );
+    return rw::sortutil::binarySearch( std::begin( kMarkdownGrammarExts ), std::end( kMarkdownGrammarExts ), extLower, rw::sortutil::svLess );
 }
 
 // THE INDEX'S question: this build carries the file as a document — a markdown-grammar file or an
@@ -255,7 +255,7 @@ inline SphinxTxt sphinxConfDeclaresTxt( std::string_view conf ) noexcept
 inline bool isProseExtension( std::string_view extLower ) noexcept
 {
     return isIndexedDocExtension( extLower )
-        || std::binary_search( std::begin( kUnindexedProseExts ), std::end( kUnindexedProseExts ), extLower, rw::sortutil::svLess );
+        || rw::sortutil::binarySearch( std::begin( kUnindexedProseExts ), std::end( kUnindexedProseExts ), extLower, rw::sortutil::svLess );
 }
 
 // ── .ipynb (Jupyter) — pull every "source" cell's text out of the JSON ──────────────────────────────

@@ -309,7 +309,7 @@ inline bool lspByteAt( const LspDoc& d, std::uint32_t line, std::uint32_t ch, st
 inline bool lspLineCol( const LspDoc& d, std::size_t byte, std::uint32_t& line, std::uint32_t& ch )
 {
     if( !d.ok || d.starts.empty() || byte > d.bytes.size() ) return false;
-    const auto it = std::upper_bound( d.starts.begin(), d.starts.end(), byte );
+    const auto it = rw::sortutil::upperBound( d.starts.begin(), d.starts.end(), byte );
     const std::size_t idx = ( it == d.starts.begin() ) ? 0 : static_cast<std::size_t>( it - d.starts.begin() - 1 );
     line = static_cast<std::uint32_t>( idx );
     ch   = static_cast<std::uint32_t>( byte - d.starts[ idx ] );

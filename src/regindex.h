@@ -1010,7 +1010,7 @@ inline std::string renderRegRows( const IngestResult& ing, std::span<const NodeI
         {
             out += " capped=\"1\"" + nextAttrXml( nextFlag( "--grep=", ks.name ) );
         }
-        if( std::ranges::binary_search( idx.cut, std::string_view( ks.name ), rw::sortutil::svLess ) )
+        if( rw::sortutil::binarySearch( idx.cut, std::string_view( ks.name ), rw::sortutil::svLess ) )
         {
             out += " cut=\"1\"";
         }

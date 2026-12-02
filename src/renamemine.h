@@ -673,11 +673,11 @@ inline CalibrationReport scoreRenamePairs( const IngestResult& ing, RenameHarves
 
     const auto nameIsIndexed = [ & ]( const std::string& name )
     {
-        return std::binary_search( allNames.begin(), allNames.end(), name );
+        return rw::sortutil::binarySearch( allNames.begin(), allNames.end(), name );
     };
     const auto eligibleNamed = [ & ]( const std::string& name ) -> const Symbol*
     {
-        const auto it = std::lower_bound( eligible.begin(), eligible.end(), name,
+        const auto it = rw::sortutil::lowerBound( eligible.begin(), eligible.end(), name,
                                           []( const Symbol* s, const std::string& n ) { return s->name < n; } );
         return ( it != eligible.end() && (*it)->name == name ) ? *it : nullptr;
     };

@@ -1910,7 +1910,7 @@ inline bool isLanguageBuiltinName( bool hasPython, bool hasJsTs, std::string_vie
 {
     const auto listed = []( std::span<const std::string_view> table, std::string_view n ) noexcept
     {
-        return std::binary_search( table.begin(), table.end(), n, sortutil::svLess );   // portablebuildcheck #6: never the default sv comparator
+        return rw::sortutil::binarySearch( table.begin(), table.end(), n, sortutil::svLess );   // portablebuildcheck #6: never the default sv comparator
     };
     return ( hasPython && listed( kPythonBuiltinNames, name ) ) || ( hasJsTs && listed( kJsTsBuiltinNames, name ) );
 }
@@ -1920,7 +1920,7 @@ inline bool isLanguageBuiltinName( bool hasPython, bool hasJsTs, std::string_vie
 inline bool isCorroborated( const ResolveContext& ctx, std::uint32_t at )
 {
     const std::uint32_t lo = at > kCorroborateWin ? at - kCorroborateWin : 1;
-    const auto          it = std::lower_bound( ctx.resolving.begin(), ctx.resolving.end(), lo );
+    const auto          it = rw::sortutil::lowerBound( ctx.resolving.begin(), ctx.resolving.end(), lo );
     return it != ctx.resolving.end() && *it <= at + kCorroborateWin;
 }
 

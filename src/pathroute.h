@@ -346,7 +346,7 @@ private:
             }
             std::ranges::sort( m_byNameNames, sortutil::svLess );   // the explicit byte comparator (portablebuildcheck #6)
         }
-        const auto [ lo, hi ] = std::ranges::equal_range( m_byNameNames, std::string_view( m_ing.symbols[v].name ), sortutil::svLess );
+        const auto [ lo, hi ] = rw::sortutil::equalRange( m_byNameNames, std::string_view( m_ing.symbols[v].name ), sortutil::svLess );
         return std::max<std::uint64_t>( std::uint64_t( hi - lo ), 1 );   // byNameCandidates' own count, >= 1
     }
 
@@ -461,7 +461,7 @@ inline FewestUnprovenChain pathFewestUnproven( const IngestResult& ing, const Gr
         }
     }
     sortutil::sortUnique( equal );
-    out.equalCount = std::uint32_t( equal.size() - std::size_t( std::ranges::binary_search( equal, out.chain ) ? 1 : 0 ) );
+    out.equalCount = std::uint32_t( equal.size() - std::size_t( rw::sortutil::binarySearch( equal, out.chain ) ? 1 : 0 ) );
     return out;
 }
 
