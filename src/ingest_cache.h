@@ -416,6 +416,9 @@ constexpr std::uint32_t kParserVer    = 364;          // bump on any grammar/.sc
                                                       //   `default:` and a C# default switch_section are no decision (cc_isDefaultArm): cx and ev drop by 1
                                                       //   per switch with a default. Caches written by 362 hold the old numbers.
                                                       // 364 = 2026-12-03 (#875: Lua ev coverage, repeat loops and transparent do blocks; above 362 / reserved rich 363, reserving rich 365).
+                                                      // 364 = 2026-12-02 (#873 Lua, PLACEHOLDER: above main's 362 (rich 363), the landing renumbers if a lane lands first; rich file
+                                                      //   tag 365): the QD-TANGLE steering walk reads Lua (langfacts.h SteerDecl::Lua): a `local` is a slot, an `a = …` a write, `t[i]`
+                                                      //   a subscript, so a Lua function's steer= and its block facts move. A v362 blob holds Lua steer 0. kCacheVersion unchanged.
                                                       // --- history: 362 ---
                                                       // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
                                                       //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets

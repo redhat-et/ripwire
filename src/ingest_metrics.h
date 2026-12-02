@@ -432,6 +432,7 @@ inline constexpr std::pair<std::string_view, TangleKind> kTangleKinds[] = {
     { "raw_string_literal", TangleKind::PrimLiteral }, { "character_literal", TangleKind::PrimLiteral },
     { "subscript_expression", TangleKind::Subscript }, { "subscript", TangleKind::Subscript }, { "index_expression", TangleKind::Subscript },
     { "element_access_expression", TangleKind::Subscript }, { "array_access", TangleKind::Subscript },
+    { "bracket_index_expression", TangleKind::Subscript },
 };
 inline TangleKind tangleKindOf( const char* t ) noexcept
 {
@@ -898,6 +899,36 @@ inline void steer_pythonAssignment( CcAccum& acc, TSNode n, std::string_view src
     steer_declare( acc, left, prim, src );
 }
 
+// Lua: `local a, b = 1, {}` (#873). The names and the values sit in the declaration's own assignment_statement, a variable_list and an
+// expression_list; a bare `local a` holds the variable_list directly. Primitive by the matching initializer; a `<const>` or `<close>`
+// name (its attribute follows it in the list) only shadows.
+inline void steer_luaDeclaration( CcAccum& acc, TSNode n, Lang lang, std::string_view src )
+{
+    const TSNode assign = firstChildOfType( n, "assignment_statement" );
+    const TSNode names  = firstChildOfType( ts_node_is_null( assign ) ? n : assign, "variable_list" );
+    const TSNode values = ts_node_is_null( assign ) ? TSNode{} : firstChildOfType( assign, "expression_list" );
+    if( ts_node_is_null( names ) )
+    {
+        return;
+    }
+    const std::uint32_t scopeEnd = steer_scopeEndOf( n, lang );
+    const std::uint32_t kids     = ts_node_named_child_count( names );
+    std::uint32_t       valueAt  = 0;
+    for( std::uint32_t i = 0; i < kids; ++i )
+    {
+        const TSNode name = ts_node_named_child( names, i );
+        if( !kindIs( ts_node_type( name ), "identifier" ) )
+        {
+            continue;   // the attribute of the name before it
+        }
+        const TSNode next   = i + 1u < kids ? ts_node_named_child( names, i + 1u ) : TSNode{};
+        const bool   shadow = !ts_node_is_null( next ) && kindIs( ts_node_type( next ), "attribute" );
+        const TSNode value  = ts_node_is_null( values ) ? TSNode{} : ts_node_named_child( values, valueAt );
+        ++valueAt;
+        steer_declare( acc, name, !shadow && !ts_node_is_null( value ) && tangleKindOf( ts_node_type( value ) ) == TangleKind::PrimLiteral, src, scopeEnd );
+    }
+}
+
 // The declaration shapes, per grammar. True when `n` was a declaration (its children are still walked: an initializer can write).
 // A Go `var` spec whose declaration (through a grouped `var ( … )` list) starts a top-level block: the spec itself starts after `var`.
 inline bool steer_goVarTop( const CcAccum& acc, TSNode spec ) noexcept
@@ -980,7 +1011,30 @@ inline bool steer_noteDeclaration( CcAccum& acc, TSNode n, const char* t, Lang l
         steer_declare( acc, fieldChild( n, NodeField::Pattern ), prim, src, steer_scopeEndOf( n, lang ) );
         return true;
     }
+    if( shape == SteerDecl::Lua && kindIs( t, "variable_declaration" ) )
+    {
+        steer_luaDeclaration( acc, n, lang, src );
+        return true;
+    }
     return false;
+}
+
+// The target list of an `a, b = …` assignment_statement: Go's `left` field, else Lua's variable_list (the grammar names no field).
+inline TSNode steer_assignTargets( TSNode n ) noexcept
+{
+    const TSNode left = fieldChild( n, NodeField::Left );
+    if( !ts_node_is_null( left ) )
+    {
+        return left;
+    }
+    return firstChildOfType( n, "variable_list" );
+}
+// Lua's `local a = 1` wraps an assignment_statement that is the declaration's own: no write (the slot was just declared) and no
+// second statement on the clock.
+inline bool steer_isDeclarationsAssignment( TSNode n, const char* t ) noexcept
+{
+    const TSNode decl = kindIs( t, "assignment_statement" ) ? parentOf( n ) : TSNode{};   // Go's own assignment_statement has `left`
+    return !ts_node_is_null( decl ) && ts_node_is_null( fieldChild( n, NodeField::Left ) ) && kindIs( ts_node_type( decl ), "variable_declaration" );
 }
 
 // A write to a bare name, in any steered grammar: assignment (plain and compound) and increment/decrement.
@@ -1006,9 +1060,9 @@ inline void steer_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
     {
         steer_write( acc, fieldChild( n, NodeField::Left ), src );
     }
-    else if( kindIs( t, "assignment_statement" ) )   // Go: `a, b = …` / `a += …`
+    else if( kindIs( t, "assignment_statement" ) && !steer_isDeclarationsAssignment( n, t ) )   // Go: `a, b = …` / `a += …`; Lua: `a, b = …`
     {
-        const TSNode left = fieldChild( n, NodeField::Left );
+        const TSNode left = steer_assignTargets( n );
         const std::uint32_t names = ts_node_is_null( left ) ? 0u : ts_node_named_child_count( left );
         for( std::uint32_t i = 0; i < names; ++i )
         {
@@ -1031,8 +1085,8 @@ inline void steer_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
 // `x[i] += …`, `x.n++`), by a mutator call on it (`x.push_back( … )`, `x.add( … )`; the name list the labelled census used), and by
 // `&x` (C, C++) or `&mut x` (Rust) passed as an argument. It is READ by any other mention, except a plain `=` target and a name that
 // only spells a member, a qualified name's segment or a keyword argument (crossQuietChild).
-inline constexpr std::array<std::string_view, 6> kCrossAccessKinds = { "field_expression", "member_expression", "selector_expression", "attribute",
-                                                                         "field_access", "member_access_expression" };
+inline constexpr std::array<std::string_view, 7> kCrossAccessKinds = { "field_expression", "member_expression", "selector_expression", "attribute",
+                                                                         "field_access", "member_access_expression", "dot_index_expression" };
 inline bool cross_isAccess( const char* t ) noexcept
 {
     return std::ranges::contains( kCrossAccessKinds, std::string_view( t ) ) || tangleKindOf( t ) == TangleKind::Subscript;
@@ -1129,9 +1183,9 @@ inline void cross_noteWrite( CcAccum& acc, TSNode n, const char* t, std::string_
         }
         return;
     }
-    if( kindIs( t, "assignment_statement" ) )   // Go: `x.f, y[i] = …`
+    if( kindIs( t, "assignment_statement" ) )   // Go and Lua: `x.f, y[i] = …`
     {
-        const TSNode        left  = fieldChild( n, NodeField::Left );
+        const TSNode        left  = steer_isDeclarationsAssignment( n, t ) ? TSNode{} : steer_assignTargets( n );
         const std::uint32_t names = ts_node_is_null( left ) ? 0u : ts_node_named_child_count( left );
         for( std::uint32_t i = 0; i < names; ++i )
         {
@@ -1207,20 +1261,28 @@ inline TSNode cross_quietChild( TSNode n, const char* t, std::string_view src )
             if( kindIs( t, "assignment_expression" ) || kindIs( t, "assignment" ) || kindIs( t, "assignment_statement" ) )
             {
                 const std::string_view op = nodeFieldText( n, NodeField::Operator, src );
-                return op.empty() || op == "=" ? fieldChild( n, NodeField::Left ) : TSNode{};
+                return op.empty() || op == "=" ? steer_assignTargets( n ) : TSNode{};
             }
             return kindIs( t, "attribute" ) ? fieldChild( n, NodeField::Attribute ) : TSNode{};
         case 'f': return kindIs( t, "field_access" ) ? fieldChild( n, NodeField::Field ) : TSNode{};
         case 'k': return kindIs( t, "keyword_argument" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
-        case 'm':
-            return kindIs( t, "method_invocation" ) || kindIs( t, "member_access_expression" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
+        case 'm': return kindIs( t, "method_invocation" ) || kindIs( t, "member_access_expression" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
         case 'q': return kindIs( t, "qualified_identifier" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
         case 's': return kindIs( t, "scoped_identifier" ) ? fieldChild( n, NodeField::Name ) : TSNode{};
         default:  return TSNode{};
     }
 }
+// Lua's `t.f` and `t:m`: the field or method name is no read either (#873).
+inline TSNode cross_luaQuietChild( TSNode n, const char* t ) noexcept
+{
+    if( kindIs( t, "dot_index_expression" ) )
+    {
+        return fieldChild( n, NodeField::Field );
+    }
+    return kindIs( t, "method_index_expression" ) ? fieldChild( n, NodeField::Method ) : TSNode{};
+}
 // A quiet list (`a, b = …`) quiets its names too.
-inline constexpr std::array<std::string_view, 3> kCrossQuietListKinds = { "expression_list", "pattern_list", "tuple_pattern" };
+inline constexpr std::array<std::string_view, 4> kCrossQuietListKinds = { "expression_list", "pattern_list", "tuple_pattern", "variable_list" };
 // Which children of a node the walk pushes quiet: the one cross_quietChild names, or all of a quiet list's.
 struct CrossQuiet
 {
@@ -1234,9 +1296,15 @@ inline CrossQuiet cross_quietOf( bool blocksOn, bool frameQuiet, TSNode n, const
     {
         return {};
     }
-    return { cross_quietChild( n, t, src ), frameQuiet && std::ranges::contains( kCrossQuietListKinds, std::string_view( t ) ) };
+    TSNode quiet = cross_quietChild( n, t, src );
+    if( ts_node_is_null( quiet ) )
+    {
+        quiet = cross_luaQuietChild( n, t );
+    }
+    return { quiet, frameQuiet && std::ranges::contains( kCrossQuietListKinds, std::string_view( t ) ) };
 }
 
+inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view src );   // a branch's condition reads, below
 // Per named node, before the walk dispatches on it: the statement clock, then a declaration or a write (steering walks only).
 inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, std::string_view src )
 {
@@ -1244,7 +1312,7 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
     {
         return;
     }
-    if( steer_isStatement( t ) )
+    if( steer_isStatement( t ) && !steer_isDeclarationsAssignment( n, t ) )
     {
         ++acc.stmt;
     }
@@ -1258,6 +1326,10 @@ inline void steer_noteNode( CcAccum& acc, TSNode n, const char* t, Lang lang, st
         cross_noteWrite( acc, n, t, src );   // QD-TANGLE BLOCK FACTS: a member or element write, a mutator call, `&x` passed on
     }
     acc.declTop = false;
+    if( kindIs( t, "elseif_statement" ) )
+    {
+        steer_noteCondition( acc, n, src );   // Lua's elseif is a sibling arm, not a nested if, and carries its own condition (#873)
+    }
 }
 
 // A branch's condition: every identifier it reads (a member's own name and a callee's name are not reads of a local). The
@@ -1340,7 +1412,12 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
         {
             only = fieldChild( c, NodeField::Expression );
         }
-        else if( kindIs( t, "call_expression" ) || kindIs( t, "call" ) || kindIs( t, "method_invocation" ) || kindIs( t, "invocation_expression" ) )
+        else if( kindIs( t, "dot_index_expression" ) || kindIs( t, "method_index_expression" ) )   // Lua `t.f`, `t:m`: the table
+        {
+            only = ts_node_named_child_count( c ) > 0 ? ts_node_named_child( c, 0 ) : TSNode{};
+        }
+        else if( kindIs( t, "call_expression" ) || kindIs( t, "call" ) || kindIs( t, "method_invocation" ) || kindIs( t, "invocation_expression" )
+                 || kindIs( t, "function_call" ) )
         {
             only = fieldChild( c, NodeField::Arguments );
         }

@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-02, #873 Lua steering locals (PLACEHOLDER numbers, the landing renumbers if a lane lands first): RE-PINNED with
+#   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 362 -> 364 (rich file tag 365): the QD-TANGLE steer walk
+#   reads Lua (langfacts.h SteerDecl::Lua), so a Lua function's steer= and block facts move. kCacheVersion and kQSnapCacheScheme
+#   stay: no record changes shape and no watched quality.h function moved.
+#   The hash was RE-DERIVED on main 44a174986 (over #486's 362): 76d04c407a…099cfca5.
 # 2026-12-03, #875 (PR #972), rebased onto upstream/main f75c4b4b7: RE-DERIVED with UPDATE_GOLDEN=1 on the final sources.
 #   kParserVer and kIngestParserVerMirror 362 -> 364 (above historical rich 363; reserved rich 365): Lua ev coverage,
 #   repeat loops and transparent do blocks. ONE-PARSE stamps both lean and rich blobs with 364.
