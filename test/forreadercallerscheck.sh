@@ -36,6 +36,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 unset RIPWIRE_NO_READER_CALLERS   # CR 4540061440: an inherited off switch would empty every ordinary arm (O1 sets it per command)
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "forreadercallerscheck: BIN=$BIN"
 fail=0

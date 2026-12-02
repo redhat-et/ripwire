@@ -37,6 +37,7 @@
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+unset RIPWIRE_NO_CALLER_RANGE   # this gate's rows carry the --callers e= / --uses in_at= ranges: an exported kill switch must not drop them
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 FIX="$ROOT/test/goscopefix"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
