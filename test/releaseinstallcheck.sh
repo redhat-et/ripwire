@@ -210,6 +210,30 @@ run_install "$EH4" "$TMP/prefix-e4" RIPWIRE_NO_WORKFLOW_HOOK=1
 { [ "$E_RC" -eq 0 ] && [ -e "$EH4/.claude/skills/ripwire-router" ] && [ ! -e "$EH4/.claude/settings.json" ]; } \
     && ok "(E4) RIPWIRE_NO_WORKFLOW_HOOK=1 reaches the activation: skills active, settings.json untouched" \
     || no "(E4) RIPWIRE_NO_WORKFLOW_HOOK=1: rc $E_RC, settings.json $( [ -e "$EH4/.claude/settings.json" ] && echo written || echo absent )"
+grep -qx 'skipped the workflow hook (--no-hook-workflow / RIPWIRE_NO_WORKFLOW_HOOK); an entry registered earlier is left as it is' "$TMP/e.out" \
+    && ok "(E4) the one-liner shows the activation's workflow-hook skip line" \
+    || no "(E4) the activation's workflow-hook skip line did not reach the one-liner's output: $( tr '\n' ' ' <"$TMP/e.out" | cut -c1-240 )"
+# (E4b) a workflow hook the activation could not register reaches the one-liner's user, the reason first: a mktemp shim
+#       refuses the settings.json template and the template-less fallback (the installer's own `mktemp -d` passes).
+#       PREMISE: the shim refused at least one call. And the activation stays quiet otherwise: the E1 run's output
+#       carries none of skills/install.sh's per-skill lines.
+E4SHIM="$TMP/e4-mktemp-shim"; mkdir -p "$E4SHIM"
+printf '#!/bin/sh\ncase "$#:${1-}" in 0:|*settings.json.tmp.*) echo x >>"%s"; exit 1 ;; esac\nexec "%s" "$@"\n' "$E4SHIM/refused" "$( command -v mktemp )" >"$E4SHIM/mktemp"
+chmod +x "$E4SHIM/mktemp"
+EH4B="$TMP/home-wf-notmp"; mkdir -p "$EH4B/.claude"
+PATH="$E4SHIM:$PATH" run_install "$EH4B" "$TMP/prefix-e4b"
+E4B_REF="$( wc -l <"$E4SHIM/refused" 2>/dev/null | tr -d ' ' )"
+E4B_WHY="$( grep -n '^skills/install\.sh: could not create a temporary file for ' "$TMP/e.out" | head -1 | cut -d: -f1 )"
+E4B_SKIP="$( grep -n '^skipped the workflow hook: registering it failed (the reason is above); the rest of the install stands$' "$TMP/e.out" | head -1 | cut -d: -f1 )"
+{ [ "${E4B_REF:-0}" -gt 0 ] && [ "$E_RC" -eq 0 ] && [ -e "$EH4B/.claude/skills/ripwire-router" ] && [ -n "$E4B_WHY" ] && [ -n "$E4B_SKIP" ] && [ "$E4B_WHY" -lt "$E4B_SKIP" ]; } \
+    && ok "(E4b) a failed workflow-hook registration ($E4B_REF mktemp call(s) refused) reaches the one-liner: reason, then the skip line; rc 0, skills active" \
+    || no "(E4b) failed registration: ${E4B_REF:-0} refused, rc $E_RC, reason line [${E4B_WHY:-none}], skip line [${E4B_SKIP:-none}]: $( tr '\n' ' ' <"$TMP/e.out" | cut -c1-300 )"
+
+run_install "$EH1" "$TMP/prefix-e1"
+E4C="$( grep -c -E '^(installed |done\. |skills/install\.sh will add)' "$TMP/e.out" )"
+[ "$E_RC" -eq 0 ] && [ "$E4C" = 0 ] && grep -q '^install.sh: activated the ripwire skills for Claude Code' "$TMP/e.out" \
+    && ok "(E4b) a clean activation stays quiet: the receipt line, none of skills/install.sh's own lines" \
+    || no "(E4b) the clean activation leaked $E4C skills/install.sh line(s) (rc $E_RC)"
 
 # (E5) The escape hatch for scripted/image builds.
 EH5="$TMP/home-noact"; mkdir -p "$EH5/.claude"
