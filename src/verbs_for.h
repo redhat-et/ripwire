@@ -5972,14 +5972,15 @@ struct ForBudgetFit
 // The report switches a continuation carries (INVARIANTS I6): a spelled --answer-grade= (the set= grade) and, on an answer that
 // prints signature lines (`sigs`: --defs, --for), a spelled --def-sigs=, so the next page is asked the way this one was; unspelled,
 // the environment decides there too and nothing is added. The callers, defs and grep verbs' own next= use it as --for's does.
-inline std::string spelledFlag( std::string_view flag, std::string_view spec )
-{
-    return spec.empty() ? std::string() : " " + rw::nextFlag( flag, spec );
-}
+// (rw::spelledNextFlag, nextverb.h: the one " --flag=VALUE when spelled" helper --skeleton= and --qsubject= use too.)
 inline std::string reportSwitchNext( const rw::Config& cfg, bool sigs = false )
 {
-    return spelledFlag( "--answer-grade=", cfg.answerGradeSpec ) + ( sigs ? spelledFlag( "--def-sigs=", cfg.defSigsSpec ) : std::string() )
-         + spelledFlag( "--lookup-stop=", cfg.lookupStopSpec );   // S4 STOP-PAGE: a spelled --lookup-stop= continues the same way
+    std::string next = rw::spelledNextFlag( "--answer-grade=", cfg.answerGradeSpec );
+    if( sigs )
+    {
+        next += rw::spelledNextFlag( "--def-sigs=", cfg.defSigsSpec );
+    }
+    return next + rw::spelledNextFlag( "--lookup-stop=", cfg.lookupStopSpec );   // S4 STOP-PAGE: a spelled --lookup-stop= continues the same way
 }
 
 // ANSWER-GRADE: a spelled --answer-grade= rides every continuation (a page's next=, a shed unit's next=), so a page asked ungraded
@@ -5988,7 +5989,7 @@ inline std::string reportSwitchNext( const rw::Config& cfg, bool sigs = false )
 inline std::string forGradeNextFlag( const rw::Config& cfg )
 {
     return reportSwitchNext( cfg, /*sigs=*/true )
-         + spelledFlag( "--exploratory-stop=", cfg.exploratoryStopSpec );   // EXPLORATORY-STOP: a --for continuation only (the flag rides --for and --impact)
+         + rw::spelledNextFlag( "--exploratory-stop=", cfg.exploratoryStopSpec );   // EXPLORATORY-STOP: a --for continuation only (the flag rides --for and --impact)
 }
 
 // QSUBJECT: a SPELLED --qsubject rides every re-ask of this answer (each page's next=, the early page's, the budget's shed next=, the
