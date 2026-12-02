@@ -30,6 +30,12 @@
 #         --answer-grade=on with --format=candidates is refused (--json already refused the flag); the routed answer's fallback next= carries a spelled
 #         --answer-grade=off; the where-does word limit counts U+00A0 as whitespace (Python's str.split()). A0's identity no
 #         longer normalizes budget_bytes= (the cap never moves)
+#   (A10) CodeRabbit #954 (each red on the 4df3479a3 binary): one `##` paste on a line of two is one name-key site (name-key:1, not 2);
+#         a Python parameter that shadows the file's `import external as q` earns `q.leaf()` no import credit (floor why=declined; the
+#         unshadowed twin stays exact); --signatures-only --token-budget=B serves the grade only while est_tokens= <= B; the grade's
+#         <reexports> bytes stay out of the root's est_tokens= (the fitter prices that held block whole); a spelled --answer-grade=off
+#         does not change a routed answer's fit (its carried page is the env-off answer's, flag aside). A2 also FAILs an adversarial
+#         <callers> with no set= (ungraded is not refused), and A4 counts the bodied definitions INSIDE <sigs>, not dup_def( anywhere
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -58,16 +64,17 @@ def fixture(name, files):
         open(f, "w").write(t)
     return d
 
-def run(repo, task, env_off=False, argv=(), extra_env=None, default_posture=False):
-    """the whole answer with its whole legend; default_posture: the shipped CLI page 1 (core legend, default paging, tiny shape)"""
+def run(repo, task, env_off=False, argv=(), extra_env=None, default_posture=False, unpaged_flag=True, routed=False):
+    """the whole answer with its whole legend; default_posture: the shipped CLI page 1 (core legend, default paging, tiny shape);
+    unpaged_flag=False leaves --page-bytes=0 out (a budget refuses it); routed: the verb route stays on"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
     env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
     if not default_posture: env["RIPWIRE_NO_CORE_LEGEND"] = "1"
     os.makedirs(env["TMPDIR"], exist_ok=True); os.makedirs(env["HOME"], exist_ok=True)
     if env_off: env["RIPWIRE_ANSWER_GRADE"] = "0"
     if extra_env: env.update(extra_env)
-    page = [] if default_posture else ["--page-bytes=0"]
-    p = subprocess.run([BIN, repo, "--no-cache", "--no-verb-route"] + page + ["--for=" + task] + list(argv), cwd=repo, env=env,
+    page = [] if default_posture or not unpaged_flag else ["--page-bytes=0"]
+    p = subprocess.run([BIN, repo, "--no-cache"] + ([] if routed else ["--no-verb-route"]) + page + ["--for=" + task] + list(argv), cwd=repo, env=env,
                        capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
     return p.returncode, p.stdout.decode("utf8", "replace"), p.stderr.decode("utf8", "replace")
 
@@ -171,6 +178,9 @@ ADV = [
      "var doc = `\n\"example.net/q\"\n`\n"}), "RawFoo", ("declined",)),
  ("a name in more than 64 hit files (A8)", dict(c_two("capfn", {}), **{"n%02d.c" % i: "/* capfn is documented here */\nint other_%02d(void)\n{\n    return %d;\n}\n" % (i, i)
      for i in range(70)}), "capfn", ("unscanned",)),
+ ("one ## paste of two on a line builds the name (A10)", c_two("do_work", {"m.c": "#define BUILD(a,b) do_ ## a ## b\n"}), "do_work", ("name-key",)),
+ ("Python parameter shadows an external import (A10)", py_two("refresh_widget", "def refresh_widget(x):\n    return x\n",
+     {"pkg/c.py": "import external as q\n\n\ndef indirect(q):\n    return q.refresh_widget()\n"}), "refresh_widget", ("declined",)),
  ("Go block comment holding an import line (A9)", dict(GO_RAWFOO, **{"app/c.go": "package app\n\n/*\nimport q \"example.net/q\"\n*/\nimport \"example.net/thing\"\n\n"
      "func Via(q thing.Doer) int {\n\treturn q.RawFoo(3)\n}\n"}), "RawFoo", ("declined",)),
 ]
@@ -252,6 +262,8 @@ for label, files, task, kinds in ADV:
     adv_seen += 1
     if s == "exact":
         no("(A2) adversarial `%s` (%s): set=exact" % (task, label)); continue
+    if s not in ("floor", "ranked"):   # CodeRabbit #954: an ungraded <callers> is not a refusal
+        no("(A2) adversarial `%s` (%s): <callers> carries set=%s (want floor or ranked)" % (task, label, s)); continue
     refused += 1
     if kinds and s == "floor" and not any(re.search(r"(^|,)" + k + r"(:|,|$)", w) for k in kinds):
         no("(A2) adversarial `%s` (%s): floor why=%s, want one of %s" % (task, label, w, ",".join(kinds)))
@@ -268,7 +280,11 @@ s, w = callers_set(on.get("extq Go aliased import q", ""))
 
 d1 = re.search(r'<sigs\b[^>]* set="([a-z]+)"(?: why="([^"]*)")?', on.get("defs unique name", ""))
 d2 = re.search(r'<sigs\b[^>]* set="([a-z]+)"(?: why="([^"]*)")?', on.get("defs two definitions", ""))
-rows2 = on.get("defs two definitions", "").count("dup_def(")
+# CodeRabbit #954: the bodied dup_def definitions INSIDE the graded <sigs> block, one per path (a prototype row spans one line; the
+# auto bodies print a definition again outside the block)
+sigs2 = re.search(r'<sigs\b[^>]*>(.*?)</sigs>', on.get("defs two definitions", ""), re.S)
+rows2 = len(set(m.group(1) for m in re.finditer(r'(?m)^(?:<!\[CDATA\[)?(\S+):(\d+)-(\d+) dup_def\b', sigs2.group(1) if sigs2 else "")
+                if int(m.group(3)) > int(m.group(2))))
 print("  (A4) unique name: sigs set=%s; two definitions: sigs set=%s why=%s, dup_def signatures printed %d"
       % (d1.group(1) if d1 else "none", d2.group(1) if d2 else "none", d2.group(2) if d2 else "", rows2))
 # CodeRabbit #866: both grades must EXIST (an implementation that grades no definitions block must not pass)
@@ -393,6 +409,69 @@ for sep, n, want in (("\u00a0", 21, False), (" ", 18, True)):
     rc, a, e = run(rx, q)
     m = re.match(r"<ctx\b[^>]*>", a); got = bool(m) and ' class="where-defined"' in m.group(0)
     (ok if m and got == want else no)("(A9) `where does` + %d words joined by %r: class=where-defined %s (want %s)" % (n + 4, sep, got, want))
+
+# ── (A10) CodeRabbit #954 (each red on the 4df3479a3 binary) ───────────────────────────────────────────────────────────────────
+s, w = callers_set(on.get("adv one ## paste of two on a line builds the name (A10)", ""))
+(ok if s == "floor" and re.search(r"(^|,)name-key:1(,|$)", w) else no)("(A10) `do_ ## a ## b`: one matching paste is one site: why=%s (want name-key:1)" % w)
+s, w = callers_set(on.get("adv Python parameter shadows an external import (A10)", ""))
+(ok if s == "floor" and re.search(r"(^|,)declined:1(,|$)", w) else no)("(A10) `def indirect(q): q.refresh_widget()` beside `import external as q`: why=%s (want declined:1)" % w)
+noshadow = fixture("noshadow", py_two("refresh_widget", "def refresh_widget(x):\n    return x\n",
+                                      {"pkg/c.py": "import external as q\n\n\ndef indirect():\n    return q.refresh_widget()\n"}))
+s, w = callers_set(run(noshadow, "refresh_widget")[1])
+(ok if s == "exact" else no)("(A10) control: the same call with no parameter q keeps the import credit: set=%s (want exact)" % s)
+# a budget answered without the fitter (--signatures-only): the grade rides only while est_tokens= stays within it
+def est_of(a):
+    m = re.search(r' est_tokens="(\d+)"', a); return int(m.group(1)) if m else None
+# (a budget well above both prices: the same answer shape the probes below get, only the budget's own digits differ)
+_, so_off, _ = run(defsfix, "only_def", env_off=True, argv=("--signatures-only", "--token-budget=1000"), unpaged_flag=False)
+_, so_on, _ = run(defsfix, "only_def", argv=("--signatures-only", "--token-budget=1000"), unpaged_flag=False)
+b_seen = []
+if est_of(so_off) is None or est_of(so_on) is None or est_of(so_on) <= est_of(so_off) + 1:
+    no("(A10) premise: --signatures-only --token-budget answers priced, the grade adding tokens (off %s on %s)" % (est_of(so_off), est_of(so_on)))
+else:
+    for B in (est_of(so_off) + 2, (est_of(so_off) + est_of(so_on)) // 2, est_of(so_on) - 2, est_of(so_on) + 20):
+        rc, a, e = run(defsfix, "only_def", argv=("--signatures-only", "--token-budget=%d" % B), unpaged_flag=False)
+        _, a_off, _ = run(defsfix, "only_def", env_off=True, argv=("--signatures-only", "--token-budget=%d" % B), unpaged_flag=False)
+        graded = ' set="' in a
+        b_seen.append((B, est_of(a), graded))
+        if graded and est_of(a) > B:
+            no("(A10) --signatures-only --token-budget=%d: graded at est_tokens=%s, past the budget" % (B, est_of(a)))
+        if not graded and a != a_off:
+            no("(A10) --signatures-only --token-budget=%d: ungraded but not the OFF answer" % B)
+    print("  (A10) --signatures-only budgets (B, est_tokens, graded):", b_seen)
+    if not any(g for _, _, g in b_seen) or all(g for _, _, g in b_seen):
+        no("(A10) premise: the budgets did not both grade and refuse the grade (%s)" % b_seen)
+    elif not arm_fail.get("A10"):
+        ok("(A10) --signatures-only --token-budget: graded only within the budget, ungraded == OFF")
+# <reexports> is a held block, priced outside the root's est_tokens=: its grade attributes do not move the root's price
+_, rx_on, _ = run(rx3, "where is Gadget defined")
+_, rx_off, _ = run(rx3, "where is Gadget defined", env_off=True)
+ro, rf = re.search(r'<reexports\b[^>]*>', rx_on), re.search(r'<reexports\b[^>]*>', rx_off)
+if not ro or not rf or ro.group(0) == rf.group(0) or est_of(rx_on) is None:
+    no("(A10) premise: the re-export answer carries a graded <reexports> and an est_tokens=")
+else:
+    root_added = len(rx_on) - len(rx_off) - (len(ro.group(0)) - len(rf.group(0)))
+    want, got = int(root_added / 2.5 + 0.5), est_of(rx_on) - est_of(rx_off)
+    (ok if abs(got - want) <= 1 else no)("(A10) <reexports> grade bytes (%d) stay out of est_tokens=: est moved %d, the root-priced %d B price %d"
+                                         % (len(ro.group(0)) - len(rf.group(0)), got, root_added, want))
+# a spelled --answer-grade=off rides the <route next=> but is not counted toward the routed fit: 120 callers carry a page whose size
+# would shrink by the flag's bytes
+# (the head's size depends on the fixture's path, so several caller counts are tried; each must agree, and one must carry a page)
+flagless = lambda x: re.sub(r' est_tokens="\d+"', "", x.replace(" --answer-grade=off", ""))
+carried = []; rt_bad = []
+for n in range(100, 150, 10):
+    rt = fixture("routed%03d" % n, dict([("lib.c", "int rt_fn(int x)\n{\n    return x;\n}\n")] + [("c%03d.c" % i, "int rt_fn(int x);\nint caller_%03d(void)\n{\n    return rt_fn(%d);\n}\n" % (i, i)) for i in range(n)]))
+    _, r_flag, _ = run(rt, "who calls `rt_fn`?", argv=("--answer-grade=off",), unpaged_flag=False, routed=True)
+    _, r_env, _ = run(rt, "who calls `rt_fn`?", env_off=True, unpaged_flag=False, routed=True)
+    if "<route " in r_env and ' page="1"' in r_env:
+        carried.append(n)
+    if flagless(r_flag) != flagless(r_env):
+        rt_bad.append((n, "<route " in r_flag, "<route " in r_env))
+print("  (A10) routed fixtures carrying a page: %s; flag != env-off at (n, routed flag, routed env): %s" % (carried, rt_bad))
+if not carried:
+    no("(A10) premise: no caller count routed with a carried page")
+else:
+    (ok if not rt_bad else no)("(A10) a routed answer under --answer-grade=off is the env-off answer, the flag and est_tokens= aside")
 
 # refusals (house shape: exit 1, empty stdout, one stderr sentence)
 for argv, what in ((["--answer-grade=maybe"], "a bad value"), (["--answer-grade="], "an empty value")):
