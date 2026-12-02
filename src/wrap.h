@@ -229,7 +229,8 @@ inline void wrapPrintSkillsLine( std::FILE* out, const std::string_view agent, c
     // because it is the only lever here that intercepts a default at the moment it is chosen: a skill
     // fires only if the agent recognizes a moment AND spends a call to load it, whereas reaching for
     // Read costs nothing. Still a SEPARATE command, never folded into the line above — opt-in is the
-    // hook's design contract, and hookcheck.sh asserts a bare install never touches settings.json.
+    // hook's design contract, and hookcheck.sh asserts a bare install registers none of its entries (since 2026-12-02 a bare
+    // Claude install writes one settings.json entry, the workflow hook: test/workflowhookcheck.sh (D)).
     // openclaw was the case that proved this has to be a column: it shares Codex's skills root, so any
     // rule inferring "codex-shaped" from a non-empty skills flag hands it a --codex --hook line for a
     // hook slot it does not have. A row now states it.

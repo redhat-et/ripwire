@@ -14,12 +14,16 @@
 # that same cross-agent root (openclaw's own "compatibility skill root"); it has no hook slot.
 # The legend-seen hook REWRITES ripwire commands (it adds --legend-seen=<session file>). It is ON BY DEFAULT with a
 # --hook install, and with --opencode, whose only hook it is (owner ruling 111, 2026-11-20) — a plain skills install
-# still touches no settings.json, and --hook-subagent-primer alone still installs only its own hook. --no-hook-legend-seen installs the advisory entries without it, RIPWIRE_LEGEND_SEEN=0 turns it off at
+# never registers it, and --hook-subagent-primer alone still installs only its own hook. --no-hook-legend-seen installs the advisory entries without it, RIPWIRE_LEGEND_SEEN=0 turns it off at
 # run time, and it keeps its own flag for a hook-only install:
 # skills/install.sh --hook-legend-seen (Claude), --codex --hook-legend-seen, or --opencode --hook-legend-seen.
 # The subagent primer (a SubagentStart hook: the two-line ripwire brief in every subagent's context) is its own opt-in
-# too, Claude only: skills/install.sh --hook-subagent-primer. So is the workflow hook (a SessionStart hook: the text of
-# hooks/ripwire-workflow.md, the README's "start each coding session" block, in every new session): --hook-workflow.
+# too, Claude only: skills/install.sh --hook-subagent-primer.
+# The workflow hook (a SessionStart hook: the text of hooks/ripwire-workflow.md, the README's "start each coding session"
+# block, in every new session) is ON BY DEFAULT for Claude Code (owner decision 2026-12-02, lane WORKFLOW-DEFAULT): a Claude
+# skills install and a --hook install register it, and it is the only entry a plain skills install writes to settings.json.
+# --no-hook-workflow, or RIPWIRE_NO_WORKFLOW_HOOK=1 in the environment (which the curl installers pass through), skips it;
+# RIPWIRE_WORKFLOW_HOOK=0 turns it off at run time. --hook-workflow keeps its meaning: that hook alone, hook-only.
 # A Claude skills install also installs the ripwire-locator subagent into ${CLAUDE_CONFIG_DIR:-~/.claude}/agents/ (lane LC1,
 # owner rulings 185/189): --no-locator-agent, or RIPWIRE_NO_LOCATOR_AGENT=1 in the environment (which the curl installers
 # pass through when they activate the skills), skips it; a copy installed earlier is left where it is.
@@ -298,7 +302,7 @@ install_claude_route()
 }
 
 # ── The single-entry registrations (the two SubagentStart ones: the routing note below, the opt-in primer further down;
-# the opt-in SessionStart workflow hook) share one test and one merge. event_names EVENT SETTINGS SCRIPT: is an entry
+# the default-on SessionStart workflow hook) share one test and one merge. event_names EVENT SETTINGS SCRIPT: is an entry
 # naming SCRIPT, from any copy, registered under EVENT? merge_event_hook EVENT MATCHER SETTINGS SCRIPT CMD WHAT WAS:
 # refresh that entry's command in place, or add exactly one (MATCHER, timeout 5); print "ripwire WHAT WAS" only once the
 # file is really written (the D1 lesson at install_claude_route). Neither touches another event or another script's entry.
@@ -457,9 +461,9 @@ install_claude_subagent_primer()
 
 # ── install_claude_workflow SETTINGS — register hooks/ripwire-workflow.sh (lane WORKFLOW-W3B, 2026-11-30).
 # A SessionStart hook: it puts the workflow text (hooks/ripwire-workflow.md, byte-identical to the README block people are
-# asked to give their agent; test/workflowhookcheck.sh) into each new, cleared or compacted session. Its own opt-in, NOT part
-# of --hook: it was measured on its own (docs/EVALS.md, "Session-start workflow text"), and --hook carries the meter's
-# data-capture disclosure, which this hook does not need. Idempotent the way install_claude_subagent_primer is.
+# asked to give their agent; test/workflowhookcheck.sh) into each new, cleared or compacted session. ON BY DEFAULT for Claude
+# since 2026-12-02 (install_workflow_default); --hook-workflow still registers it alone. It records nothing, so it carries
+# none of --hook's data-capture disclosure. Idempotent the way install_claude_subagent_primer is.
 install_claude_workflow()
 {
     [ -f "$( dirname "$src" )/hooks/ripwire-workflow.md" ] || {
@@ -468,7 +472,7 @@ install_claude_workflow()
     }
     claude_hook_cmd ripwire-workflow.sh "workflow hook" || return 1
     register_event_hook SessionStart "startup|clear|compact" "$1" ripwire-workflow.sh "$hookCmdOut" "workflow hook" \
-"skills/install.sh --hook-workflow will add this OPT-IN, advisory-only entry to $1:
+"skills/install.sh will add this advisory-only entry to $1 (on by default for Claude Code; --no-hook-workflow skips it):
   hooks.SessionStart += [{ matcher: \"startup|clear|compact\", hooks: [{ type: \"command\", command: \"$hookCmdOut\" }] }]
   behavior: adds the ripwire workflow text (hooks/ripwire-workflow.md, the README's block, about 1.3 KB) to the
             context of each new, cleared or compacted session. Cannot block anything; silent outside a git work
@@ -718,7 +722,9 @@ wantHook=0
 wantLegendSeen=1          # owner ruling 111 (2026-11-20): the legend-seen hook is ON BY DEFAULT with a hook install
 legendSeenOnly=0          # --hook-legend-seen: install THAT hook and nothing else (the pre-111 invocation, kept)
 wantSubagentPrimer=0
-wantWorkflow=0            # --hook-workflow: the SessionStart workflow hook, its own opt-in (never part of --hook)
+wantWorkflow=1            # owner decision 2026-12-02: the SessionStart workflow hook is ON BY DEFAULT for a Claude install
+workflowOnly=0            # --hook-workflow: install THAT hook and nothing else (the pre-default invocation, kept)
+noWorkflowFlag=0          # --no-hook-workflow; RIPWIRE_NO_WORKFLOW_HOOK (non-empty, below) skips it too
 wantContributor=0
 wantLocatorAgent=1        # owner ruling 189 (2026-11-22): ON BY DEFAULT for Claude; --no-locator-agent / RIPWIRE_NO_LOCATOR_AGENT opt out
 [ -z "${RIPWIRE_NO_LOCATOR_AGENT:-}" ] || wantLocatorAgent=0
@@ -731,7 +737,8 @@ for arg in "$@"; do
         --hook-legend-seen) legendSeenOnly=1; wantLegendSeen=1 ;;
         --no-hook-legend-seen) wantLegendSeen=0 ;;
         --hook-subagent-primer) wantSubagentPrimer=1 ;;
-        --hook-workflow) wantWorkflow=1 ;;
+        --hook-workflow) workflowOnly=1 ;;
+        --no-hook-workflow) noWorkflowFlag=1 ;;
         --opencode) mode="opencode"; explicitMode=1 ;;
         --contributor) wantContributor=1 ;;
         --no-locator-agent) wantLocatorAgent=0 ;;
@@ -758,6 +765,14 @@ if [ "$legendSeenOnly" -eq 1 ] && [ "$wantLegendSeen" -eq 0 ]; then
     echo "skills/install.sh: --hook-legend-seen and --no-hook-legend-seen contradict each other; pass one" >&2
     exit 2
 fi
+if [ "$workflowOnly" -eq 1 ] && [ "$noWorkflowFlag" -eq 1 ]; then
+    echo "skills/install.sh: --hook-workflow and --no-hook-workflow contradict each other; pass one" >&2
+    exit 2
+fi
+# The environment opt-out is for the curl installers, which run this script without flags; an explicit --hook-workflow wins.
+if [ "$noWorkflowFlag" -eq 1 ] || { [ -n "${RIPWIRE_NO_WORKFLOW_HOOK:-}" ] && [ "$workflowOnly" -eq 0 ]; }; then
+    wantWorkflow=0
+fi
 
 # ── RULING 111: the default, applied where this installer registers the --hook entries. Called from every --hook
 #    path and from --opencode (whose only hook IS this one). NOT from a plain skills install, which touches no
@@ -772,9 +787,34 @@ install_legend_seen_default()
     esac
 }
 
+# ── WORKFLOW-DEFAULT (owner decision 2026-12-02): the default, applied where a Claude skills install or a --hook install
+#    ends. NOT from the narrow single-hook installers (--hook-subagent-primer, --hook-legend-seen alone), whose footprint
+#    their gates pin. It never fails the run: without jq, without the hook files beside this checkout (a release that
+#    stages none) or with a settings.json it cannot merge, it says so and the rest of the install stands.
+#    test/workflowhookcheck.sh (D1)-(D7).
+install_workflow_default()
+{
+    [ "$mode" = "claude" ] || return 0
+    if [ "$wantWorkflow" -eq 0 ]; then
+        echo "skipped the workflow hook (--no-hook-workflow / RIPWIRE_NO_WORKFLOW_HOOK); an entry registered earlier is left as it is"
+        return 0
+    fi
+    find_jq
+    if [ -z "$jqBin" ]; then
+        echo "skipped the workflow hook: it needs jq on PATH to merge settings.json safely; install jq and re-run this installer to add it"
+        return 0
+    fi
+    if [ ! -f "$( dirname "$src" )/hooks/ripwire-workflow.sh" ] || [ ! -f "$( dirname "$src" )/hooks/ripwire-workflow.md" ]; then
+        echo "skipped the workflow hook: hooks/ripwire-workflow.sh is not beside $src"
+        return 0
+    fi
+    claude_settings_for --hook-workflow
+    install_claude_workflow "$settings" || true
+}
+
 # --hook-subagent-primer and --hook-workflow are hook-only and Claude-only (SubagentStart and this SessionStart text are
 # Claude Code hooks): they never install skills. They compose with each other, --hook and --hook-legend-seen in one run.
-if [ "$wantSubagentPrimer" -eq 1 ] || [ "$wantWorkflow" -eq 1 ]; then
+if [ "$wantSubagentPrimer" -eq 1 ] || [ "$workflowOnly" -eq 1 ]; then
     case "$mode" in
         # RULING 111 applies to a --hook install, so it reaches here only WITH --hook: each flag is its own narrow
         # single-hook installer and subagentprimercheck (N) asserts that footprint ("registers no other event").
@@ -782,6 +822,7 @@ if [ "$wantSubagentPrimer" -eq 1 ] || [ "$wantWorkflow" -eq 1 ]; then
         claude) if [ "$wantHook" -eq 1 ]; then
                     install_claude_hook
                     install_legend_seen_default claude
+                    [ "$workflowOnly" -eq 1 ] || install_workflow_default
                 elif [ "$legendSeenOnly" -eq 1 ]; then
                     install_claude_legend_seen_hook
                 fi
@@ -789,12 +830,12 @@ if [ "$wantSubagentPrimer" -eq 1 ] || [ "$wantWorkflow" -eq 1 ]; then
                     claude_settings_for --hook-subagent-primer
                     install_claude_subagent_primer "$settings" || exit 1
                 fi
-                if [ "$wantWorkflow" -eq 1 ]; then
+                if [ "$workflowOnly" -eq 1 ]; then
                     claude_settings_for --hook-workflow
                     install_claude_workflow "$settings" || exit 1
                 fi ;;
         *) [ "$wantSubagentPrimer" -eq 0 ] || echo "skills/install.sh: --hook-subagent-primer is a Claude Code hook (SubagentStart); it takes --claude (the default) only" >&2
-           [ "$wantWorkflow" -eq 0 ] || echo "skills/install.sh: --hook-workflow is a Claude Code hook (SessionStart); it takes --claude (the default) only" >&2
+           [ "$workflowOnly" -eq 0 ] || echo "skills/install.sh: --hook-workflow is a Claude Code hook (SessionStart); it takes --claude (the default) only" >&2
            exit 2 ;;
     esac
     exit 0
@@ -802,7 +843,7 @@ fi
 # --hook-legend-seen is hook-only too, for the client named (Claude by default): it never installs skills.
 if [ "$legendSeenOnly" -eq 1 ]; then
     case "$mode" in
-        claude)              [ "$wantHook" -eq 0 ] || install_claude_hook; install_claude_legend_seen_hook ;;
+        claude)              [ "$wantHook" -eq 0 ] || { install_claude_hook; install_workflow_default; }; install_claude_legend_seen_hook ;;
         codex|codex-legacy)  [ "$wantHook" -eq 0 ] || install_codex_hook; install_codex_legend_seen_hook ;;
         opencode)            install_opencode_legend_seen_hook ;;
         *) echo "skills/install.sh: --hook-legend-seen takes --claude (the default), --codex or --opencode" >&2; exit 2 ;;
@@ -824,6 +865,7 @@ fi
 if [ "$wantHook" -eq 1 ] && [ "$explicitMode" -eq 0 ]; then
     install_claude_hook
     install_legend_seen_default claude
+    install_workflow_default
     exit 0
 fi
 
@@ -1205,6 +1247,9 @@ if [ "$wantHook" -eq 1 ]; then
         path) echo "skills/install.sh: --hook needs --claude or --codex, not an explicit skill path" >&2; exit 2 ;;
     esac
 fi
+# A Claude skills install registers the workflow hook by default (WORKFLOW-DEFAULT above); after --hook, so its disclosure
+# prints after the advisory hooks' own.
+install_workflow_default
 
 # A skill that FAILED above makes the whole run fail, after everything else it was asked to do (#334).
 [ "$failed" -eq 0 ] || exit 1

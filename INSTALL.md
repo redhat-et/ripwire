@@ -20,7 +20,8 @@ The installer:
 - stages the agent skills and hooks under `~/.local/share/ripwire/`;
 - activates the skills for each agent it finds on the machine (Claude Code, Codex, and Hermes with
   [initial support](#skills)) and prints one line per agent;
-- never registers hooks and never edits your shell profile.
+- registers one hook for Claude Code, the session-start workflow text (see below), and no other hook;
+- never edits your shell profile.
 
 Linux builds run on RHEL 8 and later; every release is smoke-tested on RHEL 9 before it publishes.
 
@@ -42,6 +43,7 @@ reports x86-64; the installer sends it to a native arm64 shell, where the arm64 
 | `RIPWIRE_SKIP_CPU_CHECK=1` | Skip the x86-64-v3 CPU check. The binary is still test-run before it is installed. |
 | `RIPWIRE_NO_ACTIVATE=1` | Stage the skills without activating them. |
 | `RIPWIRE_NO_LOCATOR_AGENT=1` | Activate the Claude Code skills without the `ripwire-locator` subagent. |
+| `RIPWIRE_NO_WORKFLOW_HOOK=1` | Activate the Claude Code skills without the session-start workflow hook. |
 
 Then try it in a repository:
 
@@ -91,6 +93,11 @@ For Claude Code the installer also puts the `ripwire-locator` subagent in `${CLA
 The main conversation can hand it a code lookup: it runs ripwire in its own context and returns only the file ranges
 to edit, so the full answer does not stay in the main conversation. Pass `--no-locator-agent` (or set
 `RIPWIRE_NO_LOCATOR_AGENT=1`) to leave it out; a file already at that path that the installer did not write is kept.
+
+For Claude Code the installer also registers a SessionStart hook in `settings.json` that adds the README's workflow text
+to each new session. It is advisory only and records nothing. Pass `--no-hook-workflow` (or set
+`RIPWIRE_NO_WORKFLOW_HOOK=1`) to skip it; `RIPWIRE_WORKFLOW_HOOK=0` turns it off later. It needs `jq`; without it the
+installer skips the hook and says so.
 
 Hermes and openclaw support is initial. CI checks what the installers write on disk. For Hermes, a contributor
 also ran the installer and the MCP registration against a real Hermes install when support landed
@@ -179,7 +186,7 @@ done
 
 A skill you copied by hand carries no marker, so this keeps it; delete that copy yourself.
 
-**3. Hooks** (only if you ran `--hook`). This removes ripwire's entries (the SubagentStart routing note among them)
+**3. Hooks**. This removes ripwire's entries (the session-start workflow hook and, if you ran `--hook`, the advisory hooks)
 from Claude Code's `settings.json` and Codex's `hooks.json`, keeps every other hook, and saves a `.bak` copy of each file first.
 
 ```bash

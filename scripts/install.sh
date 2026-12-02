@@ -347,6 +347,14 @@ if [ -d "$extractedDir/skills" ]; then
     chmod +x "$skillsShareDir/install.sh" 2>/dev/null || true
 
     echo "install.sh: staged agent skills at $skillsShareDir"
+    # The hooks are staged BEFORE the activation below: a Claude Code activation registers the workflow hook by default
+    # (skills/install.sh, lane WORKFLOW-DEFAULT 2026-12-02), and it registers the copy staged here. Staged after, a first
+    # install found no hook to register, while an upgrade found the previous release's and registered it.
+    if [ -d "$extractedDir/hooks" ]; then
+        rm -rf "$hooksShareDir"
+        cp -R "$extractedDir/hooks" "$hooksShareDir"
+        chmod +x "$hooksShareDir/"*.sh 2>/dev/null || true
+    fi
 
     # ── ACTIVATE, don't hand the user a menu (2026-09-06) ──────────────────────────────────────────
     # This block used to print four commands and stop: activate for Claude Code, or for Codex, then
@@ -361,15 +369,17 @@ if [ -d "$extractedDir/skills" ]; then
     # never given a skills directory — inventing ~/.claude on a machine with no Claude Code would be
     # this installer writing somebody else's config.
     #
-    # TWO THINGS THIS DELIBERATELY DOES NOT DO. It never registers HOOKS: those carry a data-capture
-    # disclosure (raw paths, patterns and commands into a local log with no retention limit) that a
-    # user must read and accept, and no amount of convenience justifies arming that silently — they
-    # stay behind an explicit `--hook`. And it never fails the install over an activation: the binary
-    # is the product, so a symlink that cannot be written degrades to the manual line, exactly like a
-    # release with no bundled skills does.
+    # TWO THINGS THIS DELIBERATELY DOES NOT DO. It never registers the ADVISORY HOOKS: those carry a
+    # data-capture disclosure (raw paths, patterns and commands into a local log with no retention limit)
+    # that a user must read and accept, and no amount of convenience justifies arming that silently — they
+    # stay behind an explicit `--hook`. (The one hook a Claude activation does register is the workflow
+    # text, by default since 2026-12-02: it records nothing; RIPWIRE_NO_WORKFLOW_HOOK=1 skips it.) And it
+    # never fails the install over an activation: the binary is the product, so a symlink that cannot be
+    # written degrades to the manual line, exactly like a release with no bundled skills does.
     #
     # RIPWIRE_NO_LOCATOR_AGENT=1 reaches skills/install.sh through the environment and leaves the Claude Code
     # ripwire-locator subagent out of the Claude activation (owner ruling 189); test/locatoragentcheck.sh (I).
+    # RIPWIRE_NO_WORKFLOW_HOOK=1 reaches it the same way and leaves the workflow hook out; test/releaseinstallcheck.sh (E4).
     # RIPWIRE_NO_ACTIVATE=1 stages without activating, for image builds and scripted installs that
     # provision agent homes later. test/releaseinstallcheck.sh arms (E1)-(E6) pin all of it.
     activated=0
@@ -406,9 +416,6 @@ if [ -d "$extractedDir/skills" ]; then
         echo "    Hermes:      bash \"$skillsShareDir/install.sh\" --hermes"
     fi
     if [ -d "$extractedDir/hooks" ]; then
-        rm -rf "$hooksShareDir"
-        cp -R "$extractedDir/hooks" "$hooksShareDir"
-        chmod +x "$hooksShareDir/"*.sh 2>/dev/null || true
         echo "  Optional advisory hooks:"
         echo "    Claude Code: bash \"$skillsShareDir/install.sh\" --hook"
         echo "    Codex:       bash \"$skillsShareDir/install.sh\" --codex --hook"
