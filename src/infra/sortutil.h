@@ -1,5 +1,6 @@
 #pragma once
 
+#include "platform.h"
 #include "radixSort.h"
 
 #include <algorithm>
@@ -9,6 +10,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
+#include <ranges>
+#include <string>
+#include <type_traits>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -58,12 +64,249 @@ inline void sortUnique( Container& values, Less less = {} )
     values.erase( std::unique( values.begin(), values.end() ), values.end() );
 }
 
+// ── ORDERED SEARCH: the house lower/upper bound, equal range and membership test ───────────────────────────────────
+// EVERY search over a sorted sequence in src/ goes through these four (test/searchcallcheck.sh keeps std::lower_bound /
+// upper_bound / equal_range / binary_search, plain or std::ranges::, from coming back). Same contracts as std, exactly:
+// lowerBound = the first element not less than key (end when all are less; duplicates → the first of them), upperBound =
+// the first element greater than key, equalRange = [lowerBound, upperBound), binarySearch = lowerBound lands on an
+// equivalent element. Two call shapes, each matching its std twin argument for argument:
+//   iterator form  lowerBound( first, last, key [, comp [, proj]] )   — comp( elem, key ) as std::lower_bound calls it
+//   range form     lowerBound( range, key [, comp [, proj]] )         — std::ranges::lower_bound's shape
+// so a call site migrates by renaming, and a heterogeneous comparator that compiled against std compiles here.
+//
+// TWO KERNELS, chosen at compile time by the KEY type (MEASURED on the M2 by bench/bench_search_ab.cpp; the tables and
+// the method are in the lane's RESULT.md):
+//
+//   BRANCHLESS — for a cheap key (arithmetic, enum, pointer, or a std::pair of those). algorithmica.org's
+//   hpc/data-structures/binary-search branchless variant, NOT Eytzinger (the tables stay in sorted order): halve the
+//   remaining length every step and advance the base by `half` when the probe is still left of the answer. The
+//   advance is a conditional select (csel on arm64, cmov on x86-64 — RW_UNPREDICTABLE keeps x86 clang from turning it
+//   back into a branch), so a lookup costs ceil(log2 n) dependent loads and no mispredictions; the last step
+//   `base += pred( *base )` turns "the last candidate" into std's answer (it is what makes n == 1 and "all less → end"
+//   come out right). u32 keys on the M2: 0.45-0.92x std::lower_bound from 1 KB to 128 MB tables.
+//
+//   BISECT — for every other key (text, structs): the classic branchy halving std::lower_bound itself runs. A text
+//   compare is a memcmp whose latency dwarfs a mispredict, and the branchy loop lets the core speculate the next
+//   compare; the branchless loop serialises them and measured 1.0-1.27x SLOWER than std over svLess. So text stays on
+//   the std algorithm — owned here, the same speed.
+//
+// No prefetch variant: prefetching both next probes (algorithmica's x86 win) measured 1.07-1.74x SLOWER than the
+// plain branchless loop on the M2 at every table size from 1 KB to 128 MB, so it was dropped rather than dispatched.
+//
+// TEXT ORDER: when the comparator is the default (std::less<> / std::ranges::less) and a side of the compare is a
+// std::string or std::string_view, the kernel compares with svLess instead — the SAME total order operator< defines,
+// without libstdc++'s size subtraction (see svCompare above), so a default-comparator text search is sanitizer-safe.
+namespace search_detail
+{
+
+template<class T>
+inline constexpr bool isStdText = std::is_same_v<std::remove_cvref_t<T>, std::string> || std::is_same_v<std::remove_cvref_t<T>, std::string_view>;
+
+template<class Comp>
+inline constexpr bool isDefaultLess = std::is_same_v<Comp, std::less<>> || std::is_same_v<Comp, std::ranges::less>;
+
+template<class T>
+inline constexpr bool isScalarKey = std::is_arithmetic_v<T> || std::is_enum_v<T> || std::is_pointer_v<T>;
+
+// A key whose compare is a few integer instructions: the branchless kernel's domain.
+template<class T>
+struct CheapKey : std::bool_constant<isScalarKey<std::remove_cvref_t<T>>>
+{
+};
+template<class A, class B>
+struct CheapKey<std::pair<A, B>> : std::bool_constant<isScalarKey<std::remove_cv_t<A>> && isScalarKey<std::remove_cv_t<B>>>
+{
+};
+template<class T>
+inline constexpr bool isCheapKey = CheapKey<std::remove_cvref_t<T>>::value;
+
+// The comparator the kernel actually calls: the caller's, or svLess when the default would compare text.
+template<class Comp>
+struct HouseLess
+{
+    [[no_unique_address]] Comp comp;
+
+    template<class A, class B>
+    constexpr bool operator()( const A& a, const B& b ) const
+    {
+        if constexpr( isDefaultLess<std::remove_cvref_t<Comp>> && ( isStdText<A> || isStdText<B> ) && std::is_convertible_v<const A&, std::string_view> &&
+                      std::is_convertible_v<const B&, std::string_view> )
+        {
+            return svLess( std::string_view( a ), std::string_view( b ) );
+        }
+        else
+        {
+            return static_cast<bool>( std::invoke( comp, a, b ) );
+        }
+    }
+};
+
+// The first position in [base, base + len) where `pred` is false, `pred` partitioned true-then-false. Branchless.
+template<class It, class Pred>
+constexpr It partitionPointBranchless( It base, std::size_t len, Pred& pred )
+{
+    using Diff = std::iter_difference_t<It>;
+    if( len == 0 )
+    {
+        return base;
+    }
+    while( len > 1 )
+    {
+        const std::size_t half = len / 2;
+        len -= half;
+        const bool right = pred( base[ Diff( half - 1 ) ] );
+        if( std::is_constant_evaluated() )
+        {
+            base += right ? Diff( half ) : Diff( 0 );
+        }
+        else
+        {
+            base += RW_UNPREDICTABLE( right ) ? Diff( half ) : Diff( 0 );   // a select, not a branch (platform.h)
+        }
+    }
+    return base + Diff( pred( *base ) );
+}
+
+// The same partition point by the classic branchy bisection (std::lower_bound's own loop).
+template<class It, class Pred>
+constexpr It partitionPointBisect( It first, std::size_t len, Pred& pred )
+{
+    using Diff = std::iter_difference_t<It>;
+    while( len > 0 )
+    {
+        const std::size_t half = len / 2;
+        const It          mid  = first + Diff( half );
+        if( pred( *mid ) )
+        {
+            first = mid + Diff( 1 );
+            len -= half + 1;
+        }
+        else
+        {
+            len = half;
+        }
+    }
+    return first;
+}
+
+// Which kernel a search runs: chosen by key type (production), or one forced (the differential test proves both exact
+// on every shape, whichever the key type would pick).
+enum class Variant : std::uint8_t { ByKey, Branchless, Bisect };
+
+template<Variant V, class Key, class It, class Pred>
+constexpr It runPartition( It base, std::size_t len, Pred& pred )
+{
+    if constexpr( V == Variant::Branchless || ( V == Variant::ByKey && isCheapKey<Key> ) )
+    {
+        return partitionPointBranchless( base, len, pred );
+    }
+    else
+    {
+        return partitionPointBisect( base, len, pred );
+    }
+}
+
+template<Variant V, class It, class Key, class Comp, class Proj>
+constexpr It lowerBoundN( It first, std::size_t len, const Key& key, Comp& comp, Proj& proj )
+{
+    const HouseLess<Comp&> less{ comp };
+    auto pred = [ & ]( const auto& elem ) { return less( std::invoke( proj, elem ), key ); };
+    return runPartition<V, Key>( first, len, pred );
+}
+
+template<Variant V, class It, class Key, class Comp, class Proj>
+constexpr It upperBoundN( It first, std::size_t len, const Key& key, Comp& comp, Proj& proj )
+{
+    const HouseLess<Comp&> less{ comp };
+    auto pred = [ & ]( const auto& elem ) { return !less( key, std::invoke( proj, elem ) ); };
+    return runPartition<V, Key>( first, len, pred );
+}
+
+template<Variant V, class It, class Key, class Comp, class Proj>
+constexpr std::pair<It, It> equalRangeN( It first, std::size_t len, const Key& key, Comp& comp, Proj& proj )
+{
+    const It lo = lowerBoundN<V>( first, len, key, comp, proj );
+    const std::size_t done = std::size_t( lo - first );
+    return { lo, upperBoundN<V>( lo, len - done, key, comp, proj ) };
+}
+
+template<Variant V, class It, class Key, class Comp, class Proj>
+constexpr bool binarySearchN( It first, std::size_t len, const Key& key, Comp& comp, Proj& proj )
+{
+    const It at = lowerBoundN<V>( first, len, key, comp, proj );
+    const HouseLess<Comp&> less{ comp };
+    return at != first + std::iter_difference_t<It>( len ) && !less( key, std::invoke( proj, *at ) );
+}
+
+template<class It>
+constexpr std::size_t spanOf( It first, It last )
+{
+    return std::size_t( last - first );
+}
+
+}   // namespace search_detail
+
+// ── iterator form: std::lower_bound( first, last, key, comp ) and friends, plus an optional projection ──
+template<std::random_access_iterator It, class Key, class Comp = std::less<>, class Proj = std::identity>
+constexpr It lowerBound( It first, It last, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    return search_detail::lowerBoundN<search_detail::Variant::ByKey>( first, search_detail::spanOf( first, last ), key, comp, proj );
+}
+
+template<std::random_access_iterator It, class Key, class Comp = std::less<>, class Proj = std::identity>
+constexpr It upperBound( It first, It last, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    return search_detail::upperBoundN<search_detail::Variant::ByKey>( first, search_detail::spanOf( first, last ), key, comp, proj );
+}
+
+template<std::random_access_iterator It, class Key, class Comp = std::less<>, class Proj = std::identity>
+constexpr std::pair<It, It> equalRange( It first, It last, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    return search_detail::equalRangeN<search_detail::Variant::ByKey>( first, search_detail::spanOf( first, last ), key, comp, proj );
+}
+
+template<std::random_access_iterator It, class Key, class Comp = std::less<>, class Proj = std::identity>
+constexpr bool binarySearch( It first, It last, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    return search_detail::binarySearchN<search_detail::Variant::ByKey>( first, search_detail::spanOf( first, last ), key, comp, proj );
+}
+
+// ── range form: std::ranges::lower_bound( range, key, comp, proj ) and friends ──
+template<std::ranges::random_access_range R, class Key, class Comp = std::ranges::less, class Proj = std::identity>
+constexpr std::ranges::borrowed_iterator_t<R> lowerBound( R&& range, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    const auto first = std::ranges::begin( range );
+    return search_detail::lowerBoundN<search_detail::Variant::ByKey>( first, std::size_t( std::ranges::distance( range ) ), key, comp, proj );
+}
+
+template<std::ranges::random_access_range R, class Key, class Comp = std::ranges::less, class Proj = std::identity>
+constexpr std::ranges::borrowed_iterator_t<R> upperBound( R&& range, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    const auto first = std::ranges::begin( range );
+    return search_detail::upperBoundN<search_detail::Variant::ByKey>( first, std::size_t( std::ranges::distance( range ) ), key, comp, proj );
+}
+
+template<std::ranges::random_access_range R, class Key, class Comp = std::ranges::less, class Proj = std::identity>
+constexpr std::ranges::borrowed_subrange_t<R> equalRange( R&& range, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    const auto [ lo, hi ] = search_detail::equalRangeN<search_detail::Variant::ByKey>( std::ranges::begin( range ),
+                                                                                          std::size_t( std::ranges::distance( range ) ), key, comp, proj );
+    return { lo, hi };
+}
+
+template<std::ranges::random_access_range R, class Key, class Comp = std::ranges::less, class Proj = std::identity>
+constexpr bool binarySearch( R&& range, const Key& key, Comp comp = {}, Proj proj = {} )
+{
+    return search_detail::binarySearchN<search_detail::Variant::ByKey>( std::ranges::begin( range ), std::size_t( std::ranges::distance( range ) ), key,
+                                                                          comp, proj );
+}
+
 // The element of `sorted` (ascending by `proj` under `less`) whose projection equals `key`, nullptr when none: the
-// lower_bound-then-equality pair, spelled once.
+// lowerBound-then-equality pair, spelled once.
 template< class Range, class Key, class Less = std::ranges::less, class Proj = std::identity >
 inline auto findSorted( Range& sorted, const Key& key, Less less = {}, Proj proj = {} ) -> decltype( &*std::ranges::begin( sorted ) )
 {
-    const auto it = std::ranges::lower_bound( sorted, key, less, proj );
+    const auto it = lowerBound( sorted, key, less, proj );
     return it != std::ranges::end( sorted ) && std::invoke( proj, *it ) == key ? &*it : nullptr;
 }
 

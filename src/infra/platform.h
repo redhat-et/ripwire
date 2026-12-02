@@ -161,6 +161,19 @@
 #define RW_PREFETCH_READ_NT(addr)  ( (void)0 )
 #endif
 
+// RW_UNPREDICTABLE( cond ) — tell the optimizer a condition is a coin flip, so a select on it stays a conditional move
+// instead of becoming a branch. x86-64 clang otherwise turns sortutil.h's branchless search step (`base += right ? half : 0`)
+// back into a jb (its cmov-conversion heuristic assumes the branch predicts); arm64 keeps csel either way. Where the
+// builtin is missing it is the bare condition — the code stays correct, only the codegen hint is lost.
+#if defined( __has_builtin )
+#if __has_builtin( __builtin_unpredictable )
+#define RW_UNPREDICTABLE(cond)     __builtin_unpredictable( cond )
+#endif
+#endif
+#ifndef RW_UNPREDICTABLE
+#define RW_UNPREDICTABLE(cond)     ( cond )
+#endif
+
 // Diagnostics.h provides ASSUME, EXPECTS, ENSURES, DASSERT, UNREACHABLE, VALIDATE, PANIC, and
 // DISCLOSE. Included here, not merely alongside, because this header is
 // the one every infra consumer already takes for the attribute macros and the
