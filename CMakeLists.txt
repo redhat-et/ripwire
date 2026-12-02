@@ -1072,7 +1072,7 @@ file(WRITE "${_ripwire_bash_ignorelist}"
 # find twin) partway through cachefuzzcheck's qsnap ASan sweep. This is library-internal, intentional, and
 # not UB — nothing in ripwire can avoid it short of not calling find/rfind. libc++ has no such wrap, which
 # is why macOS never saw it and why this entry is inert (but must still parse) on the Apple leg.
-# Scoped as narrowly as the mechanism allows: these THREE libstdc++ headers' code, this ONE check. Every
+# Scoped as narrowly as the mechanism allows: these FOUR libstdc++ string headers' code (this one and the three below), this ONE check. Every
 # other integer and conversion check stays on for our own code, including in the same translation units.
 #
 # The re-smoke on the same Ubuntu 24.04 / clang 18 / libstdc++ image found std::basic_string carrying the
@@ -1087,6 +1087,17 @@ file(WRITE "${_ripwire_bash_ignorelist}"
 # both are absent on libc++, which is why the Apple leg never saw them and why these entries are inert
 # (but must still parse) on macOS. With the three entries in place the Linux ASan self-run exits 0 with
 # empty stderr and cachefuzzcheck's 13 UBSan arms go green.
+#
+# string_view (the top-level header, spelled c\+\+ like <format> below): std::basic_string_view's own `_S_compare`
+# (c++/14/string_view:575) is the same `__n1 - __n2` in size_type as basic_string.h's, reached whenever an ordered
+# compare has the SHORTER operand on the left and a common prefix — string_view `<`/`<=>`, a default-comparator
+# std::sort over string_view, and std::string vs std::string_view (the string converts and compares as a view). Defined
+# C++, not UB, and absent on libc++; std::string's identical twin was exempt above from the start, only this header was
+# not. Until now the tree routed every such compare through rw::sortutil::svLess and test/portablebuildcheck.sh #6/#6b/
+# #6c policed that by hand; PR #964 (route.def captures) still reached it through `std::ranges::binary_search( vector<
+# std::string>, string_view )` in parameterBinds and aborted the Linux asan leg with
+#   string_view:575:38: runtime error: unsigned integer overflow: 1 - 2 cannot be represented in type 'size_type'
+# The exemption retires that rule: the fixture's test/g1_libstdcxx_probe.cpp now holds this entry on the Linux leg.
 # <format> / <print> (libstdc++ 14): the formatting scanner spells "npos" as an int -1 converted to size_t
 # (c++/14/format:3903 under GCC 14.2, reached from std::print via vprint_nonunicode) — a DEFINED conversion the
 # Clang-only integer group flags as suspicious, in library code this tree does not own; exempted the way
@@ -1102,6 +1113,7 @@ file(WRITE "${_ripwire_libstdcxx_ignorelist}"
   "[unsigned-integer-overflow]\nsrc:*/bits/string_view.tcc\n"
   "src:*/bits/basic_string.h\n"
   "src:*/bits/basic_string.tcc\n"
+  "src:*/include/c\\+\\+/*/string_view\n"
   "src:*/include/c\\+\\+/*/format\n"
   "src:*/include/c\\+\\+/*/print\n"
   "[implicit-integer-sign-change]\nsrc:*/include/c\\+\\+/*/format\n"

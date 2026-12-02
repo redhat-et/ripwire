@@ -65,19 +65,23 @@ bashScanCount="$( grep -c 'fun:scan' "$CMAKE" )"
 # planted `src:*/bits/basic_string.tcc`.
 occurrences(){ grep -o -- "$1" "$CMAKE" | wc -l | tr -d ' '; }
 scannerUnsignedSectionCount="$( occurrences '\[unsigned-integer-overflow\]' )"
-# M1/N1: the file-scoped rules in the whole build — EXACTLY THREE, all libstdc++ headers carrying the same
+# M1/N1: the file-scoped STRING rules in the whole build — EXACTLY FOUR, all libstdc++ headers carrying the same
 # deliberate-wrap idiom, all under the one `[unsigned-integer-overflow]` section. Those loops wrap past zero
 # by design (`for (++__size; __size-- > 0;)`, and `_S_compare`'s `__n1 - __n2` in size_type), which G1's
 # Clang-only `integer` group flags and -fno-sanitize-recover=all turns into a hard abort. The first real
 # Linux G1 run died at string_view.tcc:124 from rw::lowerExtensionOf (M1); the re-smoke then died at
 # basic_string.h:490 (_S_compare, reached from a plain std::string operator<= in a sort comparator) and
 # basic_string.tcc:689 (the find/rfind twin) — N1. libc++ has no such wrap, so macOS never saw any of them.
+# The fourth, the top-level <string_view> header (spelled c\+\+ like <format>), carries string_view's own
+# _S_compare twin of basic_string.h:490: PR #964 aborted the Linux asan leg at string_view:575:38 (`1 - 2`) from a
+# std::ranges::binary_search of a string_view over std::string elements. Its entry retired portablebuildcheck #6/#6b/#6c,
+# and the G1 fixture's test/g1_libstdcxx_probe.cpp holds it live on that leg.
 #
 # This arm used to ban `src:` outright, because a file-scoped rule is the easy way to smuggle a whole
 # directory out of the sanitizer. The ban is kept in spirit and tightened in practice: every `src:` entry is
 # enumerated here by exact path and count, and an entry added, dropped or re-pathed reds this gate — which is
 # the whole point of an audited list. The audited set, 2026-09-08 (the std::print floor):
-#   the 3 libstdc++ STRING seams above, under [unsigned-integer-overflow] — unchanged; plus
+#   the 4 libstdc++ STRING seams above, under [unsigned-integer-overflow] (3 until <string_view>, 2026-12-02); plus
 #   the 2 libstdc++ FORMATTING seams, <format> and <print> (spelled c\+\+: LLVM before 18 reads the list as
 #   a regex), each under FOUR checks — [unsigned-integer-overflow], [implicit-integer-sign-change],
 #   [implicit-signed-integer-truncation], [implicit-unsigned-integer-truncation] — 8 rules. The first
@@ -86,17 +90,18 @@ scannerUnsignedSectionCount="$( occurrences '\[unsigned-integer-overflow\]' )"
 #   write through these two headers, so the exemption is what keeps the complete G1 stack running.
 # Section counts move with it: [implicit-integer-sign-change] and [implicit-unsigned-integer-truncation]
 # each open a second list (Swift/tree-sitter before, libstdc++ now); [implicit-signed-integer-truncation]
-# opens its first. 3 + 8 = 11 `src:` occurrences under those two sections, plus below.
+# opens its first. 4 + 8 = 12 `src:` occurrences under those two sections, plus below.
 #
 # WINDOWS FILESYSTEM SEAM (CMakeLists.txt's `if(WIN32)` block): MSVC STL _Is_drive_prefix performs a
 # defined unsigned wrap; third-party header, Windows-only. ONE more `[unsigned-integer-overflow]`
 # section (the bare header path, no function-name pattern — g1configcheck.sh bans `fun:*` outright, so
 # a Windows-only exemption stays file-scoped like every other entry here) and ONE more `src:` occurrence.
-# 11 + 1 = 12 `src:` occurrences, no more.
+# 12 + 1 = 13 `src:` occurrences, no more.
 stringViewRuleCount="$( occurrences 'src:\*/bits/string_view\.tcc' )"
 basicStringHeaderRuleCount="$( occurrences 'src:\*/bits/basic_string\.h' )"
 basicStringTccRuleCount="$( occurrences 'src:\*/bits/basic_string\.tcc' )"
-libstdcxxHeaderRuleCount="$(( stringViewRuleCount + basicStringHeaderRuleCount + basicStringTccRuleCount ))"
+stringViewHeaderRuleCount="$( occurrences 'src:\*/include/c\\\\+\\\\+/\*/string_view' )"
+libstdcxxHeaderRuleCount="$(( stringViewRuleCount + basicStringHeaderRuleCount + basicStringTccRuleCount + stringViewHeaderRuleCount ))"
 formatRuleCount="$( occurrences 'src:\*/include/c\\\\+\\\\+/\*/format' )"
 printRuleCount="$( occurrences 'src:\*/include/c\\\\+\\\\+/\*/print' )"
 formatPrintRuleCount="$(( formatRuleCount + printRuleCount ))"
@@ -111,16 +116,16 @@ if [ "$unsignedTruncationSectionCount" = 2 ] && [ "$balanceCount" = 1 ] \
     && [ "$scannerUnsignedSectionCount" = 3 ] && [ "$bashScanCount" = 1 ] \
     && [ "$signedTruncationSectionCount" = 1 ] \
     && [ "$stringViewRuleCount" = 1 ] && [ "$basicStringHeaderRuleCount" = 1 ] && [ "$basicStringTccRuleCount" = 1 ] \
-    && [ "$libstdcxxHeaderRuleCount" = 3 ] \
+    && [ "$stringViewHeaderRuleCount" = 1 ] && [ "$libstdcxxHeaderRuleCount" = 4 ] \
     && [ "$formatRuleCount" = 4 ] && [ "$printRuleCount" = 4 ] && [ "$formatPrintRuleCount" = 8 ] \
     && [ "$filesystemRuleCount" = 1 ] \
-    && [ "$srcScopedRuleCount" = 12 ] \
+    && [ "$srcScopedRuleCount" = 13 ] \
     && ! grep -Eq 'fun:\*' "$CMAKE"; then
-    ok "dependency policy is limited to audited Tree-sitter core, Swift/bash scanner, the 3 libstdc++ string seams, the 2 formatting seams (<format>/<print>, 4 checks each) and the 1 Windows-only MSVC STL <filesystem> seam"
+    ok "dependency policy is limited to audited Tree-sitter core, Swift/bash scanner, the 4 libstdc++ string seams, the 2 formatting seams (<format>/<print>, 4 checks each) and the 1 Windows-only MSVC STL <filesystem> seam"
 else
-    no "sanitizer exemption policy differs from the audited list (sections uint=$scannerUnsignedSectionCount, src:-scoped=$srcScopedRuleCount of which string_view.tcc=$stringViewRuleCount basic_string.h=$basicStringHeaderRuleCount basic_string.tcc=$basicStringTccRuleCount format=$formatRuleCount print=$printRuleCount filesystem=$filesystemRuleCount; sections sign-change=$swiftSignSectionCount signed-trunc=$signedTruncationSectionCount unsigned-trunc=$unsignedTruncationSectionCount)"
+    no "sanitizer exemption policy differs from the audited list (sections uint=$scannerUnsignedSectionCount, src:-scoped=$srcScopedRuleCount of which string_view.tcc=$stringViewRuleCount basic_string.h=$basicStringHeaderRuleCount basic_string.tcc=$basicStringTccRuleCount string_view=$stringViewHeaderRuleCount format=$formatRuleCount print=$printRuleCount filesystem=$filesystemRuleCount; sections sign-change=$swiftSignSectionCount signed-trunc=$signedTruncationSectionCount unsigned-trunc=$unsignedTruncationSectionCount)"
 fi
-# MUTATION CONTROL (live, not the historical note above): plant a twelfth `src:` entry in a COPY of the file
+# MUTATION CONTROL (live, not the historical note above): plant a fourteenth `src:` entry in a COPY of the file
 # and re-run the identical occurrence extraction over it — the audited count must move. A control over an
 # unmutated copy would pass and prove nothing, so the copy is asserted to differ first.
 mutCmake="$( mktemp -t g1config_mut.XXXXXX )"
