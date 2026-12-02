@@ -149,6 +149,7 @@ kPathRouteRefuseCandsThreshold	none:a threshold disclosed by route_hedged= (Stag
 kPathRouteRefuseNameHops	none:a threshold disclosed by route_hedged= (Stage 0 audit)
 kReaderCallerFanIn	sink:hub
 kReaderCallerRows	sink:more
+kReceiverDeclScan	pending:ROUTE-RECEIVER-PROVENANCE a read bound on a route registrar's receiver lookup (#942): a `const|let|var` declaration past the first 64 statements of its block reads as unbound, so the receiver falls back to its name (a generic http/client/request stays a client, a `new Map()` there is not proven) and the route row is kept or dropped with no attribute saying the bound fired
 kReexportDefCap	pending:B43 SILENT CUT, follow-up card: 0 fires
 kReexportNameCap	pending:B43 SILENT CUT, follow-up card: fired 32 of 140 large-repo calls; 0 of 14 changed when lifted to 1000
 kReexportRowCap	legend
