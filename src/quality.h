@@ -48,7 +48,8 @@
 #include "btree.hpp"              // gtl btree_map — sorted like std::map, cache-friendly nodes (house rule: never std::map)
 #include "infra/dynamic_map.hpp"  // S+tree scratch maps — bounded, no per-operation allocation in hot seen-set paths
 
-#include "infra/os.h"  // rw::os — mkdir/lstat/chmod/getuid for the per-user cache-dir ladder (cacheDirLadder); open/flock/close for
+#include "cachedir.h"  // rw::cacheDirLadder — the per-user cache dir (re-exported below)
+#include "infra/os.h"  // rw::os — open/flock/close for
                        // F-04, the ack ledger's cross-process write lock (SidecarWriteLock); getpid for the HEAD-snapshot temp-dir suffix
 #include <cerrno>      // EWOULDBLOCK — the LOCK_NB retry predicate
 #include <ctime>       // ::nanosleep — the lock's bounded 10 ms poll
@@ -2823,75 +2824,9 @@ inline ContentIdIndex contentIdsBySym( const IngestResult& ing, const Graph& g, 
 // `quality_baseline` verbs call the SAME code (no duplication of the git-archive / stale-vs-HEAD logic). main.cpp
 // re-exports them with `using` aliases so its existing call sites are byte-unchanged.
 
-// S4: shared per-user cache-directory ladder: $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
-// /tmp/ripwire-<uid>, always mode 0700. Keeping our artifacts one level below TMPDIR is a performance
-// boundary as well as a security one: cache hygiene must never enumerate an unbounded shared TMPDIR full of
-// unrelated agent-session files. Returns the dir with NO trailing slash. Deterministic per (user, env).
-//
-// #326 (structural follow-up): the value RETURNED here is what EVERY consumer in the tree builds cache paths
-// from — resolveCacheBlobPath (the choke point nearly every blob path routes through), evictOldCacheFamily/
-// sweepStaleCacheBlobsOnce, slicediff.h/editpreview.h's temp parse roots, crossref.h's blob-batch listing,
-// ingest_docpass.h's doc-bridge cache, and main.cpp's remote-clone cache all take this string and either hand
-// it straight to os:: calls (already correctly rebased internally, no bug there) or to something OUTSIDE the
-// os:: layer — std::filesystem, a bare std::fopen — that is not. `--doctor`'s cache-dir check used to be the
-// one LOCAL fix (rebasing only its own copy of this string before use); rebasing HERE instead makes every one
-// of those consumers correct by construction, with none of them needing to know this ever mattered. os::
-// mkdir/lstat/chmod below still verify the PRE-rebase spelling (harmless either way — rebased_path is a no-op
-// on an already-native path, since NativePath's own dispatch only fires on a leading "/tmp" or "/dev/null"),
-// so the verification logic is unchanged; only the RETURN value is now the spelling every downstream reader
-// needs. Identity on POSIX (rebased_path is `return path;` there), and identity on Windows for the two
-// TMPDIR/XDG_CACHE_HOME tiers too UNLESS the value they hold is itself "/tmp"-shaped (a plausible real case:
-// Git Bash sets TMPDIR=/tmp) — rebasing unconditionally, regardless of which tier produced the string, is
-// what makes that case correct too, rather than special-casing only the hardcoded third tier.
-//
-// #334, THE WINDOWS LAST RUNG, RULED AND KEPT: the third tier's "/tmp" rebases to GetTempPathW, whose documented order
-// is TMP, TEMP, USERPROFILE, then the Windows directory. So with TMPDIR, TEMP and TMP all unset the cache lands in the
-// profile root (%USERPROFILE%\ripwire-<uid>), not %LOCALAPPDATA%. That is kept: it is what every Win32 program calls
-// "temp" in that environment, it is per-user, --doctor's cache-dir row discloses it, and a Windows-only
-// %LOCALAPPDATA%\ripwire rung would break this ladder's one-shape-everywhere rule for an environment Windows itself
-// never produces (it sets TEMP and TMP per user). README's Windows section says where the cache goes.
-inline std::string cacheDirLadder()
-{
-    std::string d;
-    const char* tmpDir = std::getenv( "TMPDIR" );
-    if( tmpDir && *tmpDir )
-    {
-        d = tmpDir;
-        while( d.size() > 1 && d.back() == '/' )
-        {
-            d.pop_back();
-        }
-        d += "/ripwire";
-    }
-    else if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
-    {
-        d = std::string( xdgCache ) + "/ripwire";
-    }
-    else
-    {
-        d = "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) );
-    }
-
-    const int mkdirRc = os::mkdir( d.c_str(), 0700 );
-    os::stat_t st {};
-    if( mkdirRc == 0 || ( os::lstat( d.c_str(), &st ) == 0 && S_ISDIR( st.st_mode ) && st.st_uid == os::getuid() ) )
-    {
-        // Win32 chmod propagates inheritable ACLs through the whole cache tree, even when unchanged.
-        // lstat already verifies a protected owner-only DACL; repair only a missing/private-mode mismatch.
-        const bool alreadyOwnerOnly = ( st.st_mode & 0777 ) == 0700;
-        if( ( alreadyOwnerOnly || os::chmod( d.c_str(), 0700 ) == 0 )
-            && os::lstat( d.c_str(), &st ) == 0 && S_ISDIR( st.st_mode ) && st.st_uid == os::getuid()
-            && ( st.st_mode & 0777 ) == 0700 )
-        {
-            return os::rebased_path( d.c_str() );
-        }
-    }
-    // unsafe/unusable candidate: make cache I/O fail closed. Rebased too, for the same reason — Windows'
-    // rebaseDevNull spelling ("|unusable|...", a byte no Win32 filename may hold) is what actually makes it
-    // unopenable there; the raw "/dev/null/..." spelling is only fail-closed by accident (drive-relative,
-    // usually absent) the way the bug this file exists for relied on.
-    return os::rebased_path( "/dev/null/ripwire-cache-unavailable" );
-}
+// S4: cacheDirLadder, the shared per-user cache-directory ladder, lives in cachedir.h (moved down 2026-12-02 so gitmine.h
+// can reach it); every quality::cacheDirLadder spelling resolves through this using-declaration. One definition.
+using rw::cacheDirLadder;
 
 // popen a shell command and return its trimmed stdout ("" on any failure — never crashes). THE one copy of
 // the popen-trim shape is rw::popenTrimmed in gitmine.h (the lower header; moved 2026-09-04 when resolveSinceScope
@@ -6718,7 +6653,7 @@ inline bool deserializeRawCommitStream( const std::string& blob, const std::stri
     constexpr std::size_t kMinCommitRecordBytes = sizeof( RawCommitStream::Commit::epoch ) + sizeof( std::uint32_t );
     constexpr std::size_t kMinPathRecordBytes   = sizeof( std::uint32_t );
     std::uint32_t cutCode = 0;
-    if( !qsnapGet( p, end, cutCode ) || cutCode > std::uint32_t( GitWalkCut::Time ) )
+    if( !qsnapGet( p, end, cutCode ) || cutCode > std::uint32_t( GitWalkCut::Silence ) )
     {
         return false;
     }
@@ -6785,7 +6720,7 @@ inline bool deserializeRawCommitStream( const std::string& blob, const std::stri
 // degrades to an empty stream; no resolvable HEAD to the uncached walk (which itself degrades to an empty stream —
 // gitLogNameOnlyRaw's contract). Thread-safe: every memo it reaches (the HEAD anchor, the toplevel) takes its own
 // mutex, and the blob write is an atomic rename. K51: a walk git could not complete comes back with `unread` set and is never stored.
-// A prefix the BUDGET cut (gitmine.h THE BUDGET) is stored only when it is worth keeping: a Time cut under kMinStoredTimeCutCommits is a git
+// A prefix the BUDGET cut (gitmine.h THE BUDGET) is stored only when it is worth keeping: a clock cut (silence or backstop) under kMinStoredTimeCutCommits is a git
 // that stalled, not a slow repo, and `noCache` (--no-cache) neither reads nor writes any cut, so the flag that asks for a fresh answer gets one.
 inline constexpr std::size_t kMinStoredTimeCutCommits = 1024;
 inline RawCommitStream gitRawCommitStreamCached( const std::string& root, const char* coSince, bool noCache = false )
@@ -6822,6 +6757,7 @@ inline RawCommitStream gitRawCommitStreamCached( const std::string& root, const 
     // The budget is in the key: a prefix cut under one budget must not answer a run that raised it.
     keyMat.push_back( '\x1f' ); keyMat += std::to_string( gitWalkMaxCommits() );
     keyMat.push_back( '\x1f' ); keyMat += std::to_string( gitWalkMaxSeconds() );
+    keyMat.push_back( '\x1f' ); keyMat += std::to_string( gitWalkSilenceSeconds() );
     // The bot policy is in the key: a stream read with bot commits left out must not answer --include-bots, nor the reverse.
     keyMat.push_back( '\x1f' ); keyMat += gitBotPolicyKey();
     const std::string cachePath = shaKeyedCachePath( "qchurn", repoHex, std::string{}, keyMat );
@@ -6845,13 +6781,13 @@ inline RawCommitStream gitRawCommitStreamCached( const std::string& root, const 
         return raw;
     }
     if( raw.cut != GitWalkCut::None
-        && ( noCache || ( raw.cut == GitWalkCut::Time && raw.commits.size() < kMinStoredTimeCutCommits ) ) )
+        && ( noCache || ( raw.cut != GitWalkCut::Commits && raw.commits.size() < kMinStoredTimeCutCommits ) ) )
     {
-        return raw;   // --no-cache keeps no cut; a clock that ran out within the first ~1,000 commits is a stalled git, not a prefix worth keeping until HEAD moves
+        return raw;   // --no-cache keeps no cut; a clock (silence or backstop) that ran out within the first ~1,000 commits is a stalled git, not a prefix worth keeping until HEAD moves
     }
-    // A cut prefix IS stored (a Commits cut, or a Time cut of a slow repo): re-walking would cost the whole budget on every call of a repo
-    // that will only cut again, and the blob carries the cut, so the next answer still discloses it. Where the clock decided, WHICH commits
-    // it reached moves with machine load, so the answer says so (renderHistoryUnread). It is the same prefix until HEAD moves.
+    // A cut prefix IS stored (a Commits cut, or a clock cut of a slow repo): re-walking would cost the whole budget on every call of a repo
+    // that will only cut again, and the blob carries the cut, so the next answer still discloses it. Where the backstop decided, WHICH
+    // commits it reached moves with machine load, so the answer says so (renderHistoryUnread). It is the same prefix until HEAD moves.
     atomicWriteFile( cachePath, serializeRawCommitStream( raw, keyMat ) );         // best-effort; a failed
                                                                                    // write just recomputes next time
     return raw;

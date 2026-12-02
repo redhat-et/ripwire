@@ -237,6 +237,7 @@ inline int pipe_cloexec( int fds[ 2 ] )
 // ── streams over descriptors and memory ────────────────────────────────────────────────────────────────────
 [[gnu::always_inline]] inline std::FILE* fdopen( int fd, const char* mode )                        { return ::fdopen( fd, mode ); }
 [[gnu::always_inline]] inline int        fileno( std::FILE* stream )                               { return ::fileno( stream ); }
+[[gnu::always_inline]] inline int        isatty( int fd )                                          { return ::isatty( fd ); }
 [[gnu::always_inline]] inline ssize_t    getline( char** line, std::size_t* capacity, std::FILE* stream ) { return ::getline( line, capacity, stream ); }
 [[gnu::always_inline]] inline std::FILE* open_memstream( char** buffer, std::size_t* size )        { return ::open_memstream( buffer, size ); }
 // fflush / fclose of a stream open_memstream returned: the POSIX calls themselves. Spelled os:: at a memstream's
@@ -1245,6 +1246,7 @@ int     poll( pollfd* fds, nfds_t count, int timeoutMs );
 // ── streams over descriptors and memory ────────────────────────────────────────────────────────────────────
 std::FILE* fdopen( int fd, const char* mode );
 int        fileno( std::FILE* stream );
+int        isatty( int fd );
 ssize_t    getline( char** line, std::size_t* capacity, std::FILE* stream );
 std::FILE* open_memstream( char** buffer, std::size_t* size );
 int        fflush( std::FILE* stream );   // publishes a memstream's buffer; any other stream: std::fflush

@@ -49,7 +49,8 @@
 #include <vector>
 
 #include <limits.h>    // PATH_MAX (hasEnclosingGitRepo realpath buffer)
-#include "infra/pipefields.h"  // PipeFieldReader — the record walk's deadline-keeping read
+#include "infra/pipefields.h"  // PipeFieldReader — the record walk's deadline- and silence-keeping read
+#include "gitwalklog.h"         // GitWalkWatch — the slow-walk log and the terminal progress line (WALK-CLOCK-SILENCE)
 #include "infra/os.h"  // rw::os::stat — the zero-popen .git walk-up pre-check; popen/pclose/realpath/localtime_r
 #include "gitrootfacts.h"  // gitDiscoveryView — the .git walk-up (hasEnclosingGitRepo) and the toplevel memo's freshness key
 
@@ -985,26 +986,66 @@ inline std::string gitHistoryPolicySentence()
 // The visitor form streams: there is no records vector to keep, which is the point — one record in
 // memory at a time, the whole-history walk costs what it always cost.
 //
-// THE BUDGET (HISTORY-WALK-HANG). No walk runs past a commit count or a wall time; `--since` alone bounded nothing on a repo
-// that commits fast. Rates measured on `-c --no-renames` (git 2.50.1, this Mac): kubernetes' WHOLE history, 142 K commits, 9.8 s
-// (its 18-month window, 12.8 K, 1.0 s); textual 1.7 K, 0.12 s; risingwave 2.5 K, 0.18 s; ClickHouse 10 K in 26 s, 50 K in 112 s,
-// 124 K of the 134 K window still unfinished at 300 s, git itself at 1.9 GB RSS. A walk now reads no blob, so a full clone and a
-// blobless one pay the same. 20 s is twice the slowest whole history that finished in reasonable time and is what an agent
-// tolerates on top of an ingest; the walk runs beside the ingest, so on any big repo most of it is hidden anyway. 200 K commits
-// never trips before the clock on a repo like ClickHouse; it bounds memory on a repo fast enough to beat the clock.
-// RIPWIRE_GIT_WALK_SECONDS and RIPWIRE_GIT_WALK_COMMITS move them (0 = no limit, at most 1e9: a larger or malformed value keeps the default), for a user willing to wait.
+// THE BUDGET (HISTORY-WALK-HANG, WALK-CLOCK-SILENCE). No walk runs past a commit count, a silence or a wall time; `--since` alone
+// bounded nothing on a repo that commits fast. Rates measured on `-c --no-renames` (git 2.50.1, this Mac): kubernetes' WHOLE history,
+// 142 K commits, 9.8 s (its 18-month window, 12.8 K, 1.0 s); textual 1.7 K, 0.12 s; risingwave 2.5 K, 0.18 s; ClickHouse 10 K in 26 s,
+// 50 K in 112 s, 124 K of the 134 K window still unfinished at 300 s, git itself at 1.9 GB RSS. A walk now reads no blob, so a full
+// clone and a blobless one pay the same.
+//   SILENCE (kGitWalkMaxSilenceSeconds, RIPWIRE_GIT_WALK_SILENCE_SECONDS): the walk is cut when git has written NO byte for 20 s; every
+//   block read restarts that clock. This is the cut for a git that hangs. It replaced a 20 s TOTAL clock (owner 2026-12-02: "stop when
+//   git goes quiet"), because a total clock cut a busy machine's walk at a different commit each run: this repo's 10 K-commit window
+//   walks in 0.5 s idle and was cut at 1.4-3 K commits under `taskpolicy -b` x8, so two runs of one question differed
+//   (tmp/orch-1202/estcharge-nondet, #961). Under load git keeps writing, only slower, so a silence clock lets the walk finish and
+//   both runs agree.
+//   BACKSTOP (kGitWalkMaxSeconds, RIPWIRE_GIT_WALK_SECONDS): a git that keeps streaming still ends, at 90 s from the walk's start.
+//   Nothing runs the walk in the background (the one detached child, --help-task --deadline-ms in helpdeadline.h, runs no walk), so
+//   the caller waits for it, and an agent's tool call has a timeout of its own (Claude Code's Bash tool: 120 s by default). A run the
+//   tool kills stores nothing, so a backstop past that timeout would make every cold call on a big repo fail the same way; 90 s leaves
+//   room for the ingest the walk runs beside and still reads about 4x what the old 20 s clock did on ClickHouse.
+//   COMMITS (kGitWalkMaxCommits, RIPWIRE_GIT_WALK_COMMITS): 200 K never trips before the clock on a repo like ClickHouse; it bounds
+//   memory on a repo fast enough to beat it, and it cuts at the same commit every run.
+// Each variable: 0 = no limit, at most 1e9; a larger or malformed value keeps the default. For a user willing to wait.
 // A cut walk is a prefix, newest first, and is DISCLOSED: amp=/churn= by history_unread (historyread.h), every other walk by
-// gitWalkCutsToDisclose, which main() prints once after the answer.
-enum class GitWalkCut : std::uint8_t { None, Commits, Time };
-inline constexpr std::uint64_t kGitWalkMaxCommits = 200'000;
-inline constexpr std::uint64_t kGitWalkMaxSeconds = 20;
+// gitWalkCutsToDisclose, which main() prints once after the answer. A walk slower than kGitWalkLogThresholdSeconds leaves a `running` line
+// in the slow-walk log the moment it crosses it and an end line when it ends, whichever way (gitwalklog.h); a running line with no end
+// line is a process killed mid-walk. A terminal user (stderr a TTY, and only then) sees a progress line every 10 s.
+enum class GitWalkCut : std::uint8_t { None, Commits, Time, Silence };   // Time = the backstop; stored in the qchurn blob, so append only
+inline constexpr std::uint64_t kGitWalkMaxCommits          = 200'000;
+inline constexpr std::uint64_t kGitWalkMaxSeconds          = 90;
+inline constexpr std::uint64_t kGitWalkMaxSilenceSeconds   = 20;
+inline constexpr std::uint64_t kGitWalkLogThresholdSeconds = 30;   // the slow-walk log's threshold (not a cut)
+
+// Which walk a forEachGitLogRecord call is, by the function that runs it: the slow-walk log's git_cmd_kind column (gitwalklog.h).
+enum class GitWalkKind : std::uint8_t
+{
+    Churn,         // gitLogNameOnlyRaw: the 18-month stream behind amp= and churn= (--for, --metrics), and gitCoChangeAndChurn
+    Cochange,      // gitLogFileSets: per-commit file sets (--cochange, co-change partners)
+    Owners,        // gitFileAuthors: --owners, --pr-context authors, the maintenance views
+    Decay,         // gitLogDecayedFileMining: --rank-by=churn-decay
+    ChurnCounts,   // gitChurnCounts: per-file commit counts (--hotspots, --rank-by=churn, plan lanes)
+    DayWindow,     // gitFileCommitCountsInDayWindow: --quality-delta's short-horizon churn
+};
+inline std::string_view gitWalkKindName( GitWalkKind kind ) noexcept
+{
+    switch( kind )
+    {
+        case GitWalkKind::Churn: return "churn";
+        case GitWalkKind::Cochange: return "cochange";
+        case GitWalkKind::Owners: return "owners";
+        case GitWalkKind::Decay: return "decay";
+        case GitWalkKind::ChurnCounts: return "churn_counts";
+        case GitWalkKind::DayWindow: return "day_window";
+    }
+    return "walk";
+}
 
 // THE READ BUDGET (A DIFF READ IS NOT THE WALK). prcontext.h's two `git diff` reads — `--numstat` and the `--name-only` list that
 // stands in for it — used to keep the WALK's deadline. So `RIPWIRE_GIT_WALK_SECONDS=0`, which is "no limit" and is the right answer for
 // a caller who wants a walk COMPLETE (scripts/ci-xplat-outputs.sh exports exactly that, so two runs of one script cut the history at the
 // same commit and their outputs agree), silently left those two reads with no deadline at all: a git that hangs or crawls then holds the
 // process inside os::pipeReadSome until the caller's own timeout kills it. Raised by CodeRabbit on #907. They get their own clock here.
-// 20 s is the number the walk starts from and is deliberately the SAME, so a caller who sets neither variable sees what it saw before;
+// 20 s was the walk's own total clock when this one was split from it (the walk now cuts on silence, THE BUDGET above), so a caller who
+// sets neither variable sees what it saw before; still a TOTAL clock (WALK-CLOCK-SILENCE left it out of scope: card READ-CLOCK-SILENCE).
 // RIPWIRE_GIT_READ_SECONDS moves it, 0 = no limit as above — opt-in, and read by nothing else. A cut read is disclosed by its caller:
 // the list is refused or falls back to the tree-level one, never served as the prefix it reached (prcontext.h).
 inline constexpr std::uint64_t kGitReadMaxSeconds = 20;
@@ -1043,6 +1084,8 @@ inline std::uint64_t gitBudgetValue( const char* envName, std::uint64_t fallback
 }
 inline std::uint64_t gitWalkMaxCommits() noexcept { return gitBudgetValue( "RIPWIRE_GIT_WALK_COMMITS", kGitWalkMaxCommits ); }
 inline std::uint64_t gitWalkMaxSeconds() noexcept { return gitBudgetValue( "RIPWIRE_GIT_WALK_SECONDS", kGitWalkMaxSeconds ); }
+inline std::uint64_t gitWalkSilenceSeconds() noexcept { return gitBudgetValue( "RIPWIRE_GIT_WALK_SILENCE_SECONDS", kGitWalkMaxSilenceSeconds ); }
+inline std::uint64_t gitWalkLogSeconds() noexcept { return gitBudgetValue( "RIPWIRE_GIT_WALK_LOG_SECONDS", kGitWalkLogThresholdSeconds ); }
 inline std::uint64_t gitReadMaxSeconds() noexcept { return gitBudgetValue( "RIPWIRE_GIT_READ_SECONDS", kGitReadMaxSeconds ); }
 inline std::chrono::steady_clock::time_point gitBudgetDeadline( std::uint64_t seconds ) noexcept
 {
@@ -1192,6 +1235,8 @@ struct GitWalkCutReport
 {
     std::atomic<std::uint32_t> walks{ 0 };
     std::atomic<std::uint64_t> commitsRead{ 0 };
+    std::atomic<std::uint32_t> silencedWalks{ 0 };   // of `walks`: cut because git went silent (GitWalkCut::Silence)
+    std::atomic<std::uint32_t> backstopWalks{ 0 };   // of `walks`: cut by the total time backstop (GitWalkCut::Time); the rest hit the commit cap
 };
 inline GitWalkCutReport& gitWalkCutsToDisclose() noexcept
 {
@@ -1202,26 +1247,42 @@ inline GitWalkCutReport& gitWalkCutsToDisclose() noexcept
 // What the process has cut so far, read before and after one unit of work (an MCP request) to say what THAT work cut.
 struct GitWalkCutMark
 {
-    std::uint32_t walks   = 0;
-    std::uint64_t commits = 0;
+    std::uint32_t walks    = 0;
+    std::uint64_t commits  = 0;
+    std::uint32_t silenced = 0;
+    std::uint32_t backstop = 0;
+
+    // What was cut between `since` and this mark (both read off the one monotone report).
+    GitWalkCutMark since( const GitWalkCutMark& earlier ) const noexcept
+    {
+        return GitWalkCutMark{ walks - earlier.walks, commits - earlier.commits, silenced - earlier.silenced, backstop - earlier.backstop };
+    }
 };
 inline GitWalkCutMark gitWalkCutMark() noexcept
 {
     const GitWalkCutReport& report = gitWalkCutsToDisclose();
-    return GitWalkCutMark{ report.walks.load( std::memory_order_relaxed ), report.commitsRead.load( std::memory_order_relaxed ) };
+    return GitWalkCutMark{ report.walks.load( std::memory_order_relaxed ), report.commitsRead.load( std::memory_order_relaxed ),
+                           report.silencedWalks.load( std::memory_order_relaxed ), report.backstopWalks.load( std::memory_order_relaxed ) };
 }
 
 // The one sentence for "N history walks hit their budget": the CLI's stdout comment, its stderr line and the MCP envelope's
-// `_history_cut` all print it. `walks`/`commits` are the cut walks and the commits they read. "" when nothing was cut.
-inline std::string gitWalkCutSentence( std::uint32_t walks, std::uint64_t commits )
+// `_history_cut` all print it, from the cuts of the process (CLI) or of one request (MCP, GitWalkCutMark::since). It names each cause
+// that fired: a silence cut stops where git stalled; only a backstop cut reaches a prefix that moves with machine load, so only an
+// answer that had one says two runs can differ. "" when nothing was cut.
+inline std::string gitWalkCutSentence( const GitWalkCutMark& cut )
 {
-    if( walks == 0 )
+    if( cut.walks == 0 )
     {
         return {};
     }
+    const std::string silencePart = cut.silenced == 0 ? std::string{}
+        : std::format( "; {} of them stopped because git wrote nothing for {} s", cut.silenced, gitWalkSilenceSeconds() );
+    const std::string backstopPart = cut.backstop == 0 ? std::string{}
+        : std::format( "; {} of them ran into the {} s total backstop, and the prefix a backstop reaches moves with machine load, so two runs can differ",
+                       cut.backstop, gitWalkMaxSeconds() );
     return std::format( "history_cut={}: that many git history walks hit their budget and read only the newest commits ({} read in all), so co-change, "
-                        "owner and churn numbers from history in this answer are floors, and the prefix a time cut reaches moves with machine load, so two "
-                        "runs can differ. RIPWIRE_GIT_WALK_SECONDS and RIPWIRE_GIT_WALK_COMMITS raise the budget.", walks, commits );
+                        "owner and churn numbers from history in this answer are floors{}{}. RIPWIRE_GIT_WALK_SILENCE_SECONDS, RIPWIRE_GIT_WALK_SECONDS "
+                        "and RIPWIRE_GIT_WALK_COMMITS raise the budget.", cut.walks, cut.commits, silencePart, backstopPart );
 }
 
 // A refusal that would say "git unavailable / no history" when the history walk was ended by its budget before it read one commit
@@ -1236,7 +1297,7 @@ inline std::string gitWalkCutRefusalCause( const GitWalkCutMark& since = {} )
         return {};
     }
     return "the git history walk hit its budget before it read a commit that answers this (git ran; the history exists but was not read in time) - raise "
-           "RIPWIRE_GIT_WALK_SECONDS or RIPWIRE_GIT_WALK_COMMITS";
+           "RIPWIRE_GIT_WALK_SILENCE_SECONDS, RIPWIRE_GIT_WALK_SECONDS or RIPWIRE_GIT_WALK_COMMITS";
 }
 
 struct GitLogWalk
@@ -1374,8 +1435,11 @@ inline void finishGitLogWalk( std::FILE* pipe, GitLogWalk& walk, GitWalkCutDiscl
         }
         if( cutSink == GitWalkCutDisclosure::ProcessTail )
         {
-            gitWalkCutsToDisclose().walks.fetch_add( 1, std::memory_order_relaxed );
-            gitWalkCutsToDisclose().commitsRead.fetch_add( walk.commitsVisited, std::memory_order_relaxed );
+            GitWalkCutReport& report = gitWalkCutsToDisclose();
+            report.walks.fetch_add( 1, std::memory_order_relaxed );
+            report.commitsRead.fetch_add( walk.commitsVisited, std::memory_order_relaxed );
+            report.silencedWalks.fetch_add( walk.cut == GitWalkCut::Silence ? 1u : 0u, std::memory_order_relaxed );
+            report.backstopWalks.fetch_add( walk.cut == GitWalkCut::Time ? 1u : 0u, std::memory_order_relaxed );
         }
         return;
     }
@@ -1392,6 +1456,30 @@ inline void finishGitLogWalk( std::FILE* pipe, GitLogWalk& walk, GitWalkCutDiscl
         // is reported by the abandon flag instead.
         walk.unread = true;
     }
+}
+
+// The slow-walk log's outcome column (gitwalklog.h): the cut first, then a process that stopped the walk, then a git that failed.
+inline std::string_view gitWalkOutcome( const GitLogWalk& walk ) noexcept
+{
+    switch( walk.cut )
+    {
+        case GitWalkCut::Silence: return "silence_cut";
+        case GitWalkCut::Time: return "total_cap";
+        case GitWalkCut::Commits: return "commit_cap";
+        case GitWalkCut::None: break;
+    }
+    if( gitWalksAbandoned() )
+    {
+        return "abandoned";
+    }
+    return walk.unread ? "failed" : "complete";
+}
+
+// The walk's watch (gitwalklog.h): its slow-walk log lines past RIPWIRE_GIT_WALK_LOG_SECONDS (0: every walk), and a progress line
+// only when stderr is a terminal.
+inline GitWalkWatch gitWalkWatch( std::string_view root, GitWalkKind kind )
+{
+    return GitWalkWatch( root, gitWalkKindName( kind ), gitWalkLogSeconds(), os::isatty( os::fileno( stderr ) ) != 0 );
 }
 
 // The --raw half of one walk: each change is a raw field and then its path. A Signals walk holds the record's changes until
@@ -1602,13 +1690,14 @@ inline void takeGitLogMetaField( GitLogRecord& cur, GitLogWalk& walk, int metaLe
 inline constexpr int kGitLogMetaFields = 5;
 
 template<typename Visitor>
-inline GitLogWalk forEachGitLogRecord( const std::string& root, const std::string& extraArgs, Visitor&& visit,
+inline GitLogWalk forEachGitLogRecord( const std::string& root, const std::string& extraArgs, GitWalkKind kind, Visitor&& visit,
                                        GitWalkCutDisclosure cutSink = GitWalkCutDisclosure::ProcessTail,
                                        GitHistoryUse use = GitHistoryUse::Signals )
 {
     GitLogWalk walk;
     const std::uint64_t maxCommits = gitWalkMaxCommits();
     const std::string cmd = gitLogRecordsCmd( root, extraArgs );
+    GitWalkWatch watch = gitWalkWatch( root, kind );   // started as git is: the slow-walk log's start_utc and its clock (gitwalklog.h)
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
     if( !pipe )
     {
@@ -1622,7 +1711,8 @@ inline GitLogWalk forEachGitLogRecord( const std::string& root, const std::strin
     // stream whose fields never arrive (the default-format degrade, a test shim's bare lines) stops
     // the read where the old line reader stopped it — at its next unit — instead of blocking to
     // end-of-stream inside one unterminated field.
-    NulFieldStream fields{ .reader = PipeFieldReader( pipe, &gGitWalksAbandoned, gitWalkDeadline() ) };
+    NulFieldStream fields{ .reader = PipeFieldReader( pipe, &gGitWalksAbandoned, gitWalkDeadline(), std::chrono::seconds( gitWalkSilenceSeconds() ) ) };
+    fields.reader.onPoll = [ & ]() { watch.tick( walk.commitsVisited, fields.reader.longestSilence ); };
     std::string    field;
     std::string    lookahead;
     bool           haveLookahead = false;
@@ -1744,15 +1834,16 @@ inline GitLogWalk forEachGitLogRecord( const std::string& root, const std::strin
         }
         statusPaths.take( std::move( field ), empties > 0 );
     }
-    if( fields.reader.timedOut )
+    if( fields.reader.silenced || fields.reader.timedOut )
     {
-        walk.cut = GitWalkCut::Time;   // the open record lost its tail: not visited
+        walk.cut = fields.reader.silenced ? GitWalkCut::Silence : GitWalkCut::Time;   // the open record lost its tail: not visited
     }
     else if( walk.cut == GitWalkCut::None )
     {
         closeRecord();
     }
     finishGitLogWalk( pipe, walk, cutSink, anyData && !anyMarker );
+    watch.finish( walk.commitsVisited, fields.reader.longestSilence, gitWalkOutcome( walk ) );
     if( use == GitHistoryUse::Signals )
     {
         noteGitHistoryCensus( walk.census );
@@ -2544,7 +2635,7 @@ inline std::vector<std::vector<std::uint32_t>> gitLogFileSets( const std::string
 
     std::vector<std::uint32_t> cur;
     const auto flush = [ & ]() { recordCommitFileSet( cur, maxFiles, sets, outCensus ); };
-    const GitLogWalk walk = forEachGitLogRecord( root, windowArgs, [ & ]( const GitLogRecord& rec )
+    const GitLogWalk walk = forEachGitLogRecord( root, windowArgs, GitWalkKind::Cochange, [ & ]( const GitLogRecord& rec )
     {
         for( const std::string& p : rec.paths )
         {
@@ -2638,7 +2729,7 @@ inline RawCommitStream gitLogNameOnlyRaw( const std::string& root, const std::st
     RawCommitStream out;
     // F1: HEAD-anchored when `coSince` is a default month window (defaultWindowSince resolves it)
     const std::string extraArgs = "--since=" + shSingleQuote( defaultWindowSince( root, coSince ) ) + " ";
-    const GitLogWalk walk      = forEachGitLogRecord( root, extraArgs, [ & ]( const GitLogRecord& rec )
+    const GitLogWalk walk      = forEachGitLogRecord( root, extraArgs, GitWalkKind::Churn, [ & ]( const GitLogRecord& rec )
     {
         out.commits.push_back( RawCommitStream::Commit{ rec.committerTs, rec.paths } );
     }, GitWalkCutDisclosure::CarriedByCaller );   // main.cpp's amp=/churn= block turns it into history_unread
@@ -2857,7 +2948,7 @@ inline std::vector<std::uint32_t> gitFileCommitCountsInDayWindow( const std::str
     // [cutoff, headEpoch].
     std::vector<std::uint32_t> cur;   // this commit's resolved fileIds (dedup before tally)
     bool passedFloor = false;         // a record older than the window was read: every window commit came before it
-    const GitLogWalk walk = forEachGitLogRecord( root, "", [ & ]( const GitLogRecord& rec )
+    const GitLogWalk walk = forEachGitLogRecord( root, "", GitWalkKind::DayWindow, [ & ]( const GitLogRecord& rec )
     {
         passedFloor |= ( rec.committerTs > 0 ) & ( rec.committerTs < cutoff );   // branch-free: a parsed epoch below the floor
         if( rec.committerTs < cutoff || rec.committerTs > headEpoch )
@@ -3063,7 +3154,7 @@ inline DecayedChurnMined gitLogDecayedFileMining( const std::string& root, const
     // Stream `git log --name-only` through the shared NUL-framed reader: one record per commit, its
     // committer epoch in hand, its paths resolved against the index built above.
     bool anyCommit = false;
-    forEachGitLogRecord( root, windowArgs, [ & ]( const GitLogRecord& rec )
+    forEachGitLogRecord( root, windowArgs, GitWalkKind::Decay, [ & ]( const GitLogRecord& rec )
     {
         anyCommit                 = true;
         const std::int64_t epoch  = rec.committerTs;
@@ -3423,7 +3514,7 @@ inline std::vector<FileOwnership> gitFileAuthors(
         extraArgs = " -- " + shSingleQuote( relPath ) + " ";
     }
 
-    forEachGitLogRecord( root, extraArgs, [ & ]( const GitLogRecord& rec )
+    forEachGitLogRecord( root, extraArgs, GitWalkKind::Owners, [ & ]( const GitLogRecord& rec )
     {
         // The old line frame parsed `email|ts` out of one field and skipped the commit's files when
         // either half was missing or the epoch did not parse. Under the NUL frame the epoch half of
@@ -4409,7 +4500,7 @@ inline bool gitChurnCounts( const std::string& root, const rw::IngestResult& ing
     const std::string windowArgs = rw::historyWindowArgs( root, scope, since );
     // Through THE record walk (forEachGitLogRecord): the same paths, with its --no-renames, its budget and its cut disclosure.
     rw::HashMap<std::string, std::uint32_t> counts;   // repo-relative path → # commits touching it
-    const rw::GitLogWalk walk = rw::forEachGitLogRecord( root, windowArgs, [ & ]( const rw::GitLogRecord& rec )
+    const rw::GitLogWalk walk = rw::forEachGitLogRecord( root, windowArgs, rw::GitWalkKind::ChurnCounts, [ & ]( const rw::GitLogRecord& rec )
     {
         for( const std::string& p : rec.paths )
         {

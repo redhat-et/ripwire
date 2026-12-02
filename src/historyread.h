@@ -17,9 +17,11 @@
 // a prefix changed at least 3 times); the attribute is what stops it reading as the full count. An absent churn= under
 // the attribute is not zero churn. It does NOT mean the repository is damaged beyond that walk, that the other numbers
 // in the document are affected, or that a retry will fail: the failed walk is never cached, so the next call walks again.
-// A THIRD CAUSE, the budget (gitmine.h THE BUDGET): the walk read fine and was ended on purpose at a commit count or a wall
-// time, a prefix like the second cause and FLOORS in the same sense, except that the prefix is cached until HEAD moves.
-// The comment names which cause this run hit. A verb that runs no history walk (a plain map, --callers) never carries it.
+// A THIRD CAUSE, the budget (gitmine.h THE BUDGET): the walk read fine and was ended on purpose — git wrote nothing for the
+// silence limit (a stalled git: the walk stops where git stalled), or the total time backstop or the commit cap fired — a prefix
+// like the second cause and FLOORS in the same sense, except that the prefix is cached until HEAD moves. Only the backstop's
+// prefix moves with machine load, so only a backstop or commit cut says two runs can differ. The comment names which cause
+// this run hit. A verb that runs no history walk (a plain map, --callers) never carries it.
 //
 // NOT COVERED (pre-existing, deferred): the other git walks — --cochange and the MCP cochange tool, --rank-by=churn and
 // --owners — do not yet tell a failed walk from an empty one (CHANGELOG, the K51 entry). A BUDGET cut of those walks IS told,
@@ -45,6 +47,7 @@
 #include <cstdint>
 #include <string>
 
+#include "gitmine.h"     // gitWalkSilenceSeconds — the silence limit a silence cut names
 #include "prconverge.h"   // DiscloseAs — the shared "which spelling does the host accept" enum
 
 namespace rw
@@ -57,16 +60,19 @@ struct HistoryReadReport
     {
         WalkNotRun,    // git did not run (not on PATH, not executable, no popen): the root's stream is empty
         WalkStopped,   // git ran and exited non-zero part-way: the root's stream is a newest-first prefix (possibly empty)
-        WalkCut,       // the budget ended the walk (gitmine.h THE BUDGET): the root's stream is a newest-first prefix
+        WalkCut,       // the backstop or the commit cap ended the walk (gitmine.h THE BUDGET): the root's stream is a newest-first prefix
+        WalkSilenced,  // git wrote nothing for the silence limit (THE BUDGET): a newest-first prefix too, cut where git stalled
     };
     std::uint32_t unreadRoots  = 0;
     std::uint32_t notRunRoots  = 0;
     std::uint32_t stoppedRoots = 0;
     std::uint32_t cutRoots     = 0;
+    std::uint32_t silencedRoots = 0;   // of cutRoots: cut because git went silent
     std::uint64_t cutCommits   = 0;   // commits the cut roots did read
     void          disclose( DisclosureWhy why ) noexcept
     {
         ++unreadRoots;
+        silencedRoots += why == DisclosureWhy::WalkSilenced ? 1u : 0u;
         ++( why == DisclosureWhy::WalkNotRun ? notRunRoots : why == DisclosureWhy::WalkStopped ? stoppedRoots : cutRoots );
     }
 };
@@ -94,9 +100,21 @@ inline std::string renderHistoryUnread( DiscloseAs as )
     }
     if( historyRead().cutRoots == historyRead().unreadRoots )
     {
-        return "<!-- history_unread=1: the git history walk behind churn= and amp= hit its budget after the newest "
-             + std::to_string( historyRead().cutCommits ) + " commits, so churn= and amp= count only those: both are floors, and an absent "
-             "churn= here is not zero churn. RIPWIRE_GIT_WALK_SECONDS and RIPWIRE_GIT_WALK_COMMITS raise the budget. Where the clock cut it, the prefix reached moves with machine load, so two runs can differ; a stored cut stands until HEAD moves, and a no-cache run walks again. -->";
+        const bool anySilenced = historyRead().silencedRoots != 0;
+        const bool anyBackstop = historyRead().silencedRoots != historyRead().cutRoots;
+        std::string cut = "<!-- history_unread=1: the git history walk behind churn= and amp= hit its budget after the newest "
+                        + std::to_string( historyRead().cutCommits ) + " commits, so churn= and amp= count only those: both are floors, and an absent "
+                          "churn= here is not zero churn.";
+        if( anySilenced )
+        {
+            cut += " Git wrote nothing for " + std::to_string( gitWalkSilenceSeconds() ) + " s, so the walk stopped where git stalled.";
+        }
+        if( anyBackstop )
+        {
+            cut += " Where the total time backstop or the commit cap cut it, the prefix reached moves with machine load, so two runs can differ.";
+        }
+        return cut + " RIPWIRE_GIT_WALK_SILENCE_SECONDS, RIPWIRE_GIT_WALK_SECONDS and RIPWIRE_GIT_WALK_COMMITS raise the budget; a stored cut "
+                     "stands until HEAD moves, and a no-cache run walks again. -->";
     }
     std::string comment = "<!-- history_unread=1: the git history walk behind churn= and amp= could not be read in full in this run (";
     if( historyRead().stoppedRoots + historyRead().cutRoots == 0 )

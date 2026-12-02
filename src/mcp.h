@@ -1724,7 +1724,7 @@ inline McpDispatchResult dispatchMcpLine( const std::string& line, int topK, boo
                                      "background snapshot), so it may be incomplete — " + std::string( memguard::kOverride );
                 }
                 const GitWalkCutMark cutsNow  = gitWalkCutMark();
-                const std::string    cutNote  = gitWalkCutSentence( cutsNow.walks - cutsAtEntry.walks, cutsNow.commits - cutsAtEntry.commits );
+                const std::string    cutNote  = gitWalkCutSentence( cutsNow.since( cutsAtEntry ) );
                 // `_history_policy`: what the history-signal tools' walks in THIS request left out (bots) and followed (exact moves)
                 const bool        historyTool = name == "cochange" || name == "situational_awareness" || name == "quality_delta" || name == "rank_by";
                 const std::string historyNote = historyTool ? gitHistoryPolicySentence() : std::string();

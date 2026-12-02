@@ -1268,6 +1268,7 @@ int poll( pollfd* fds, nfds_t count, int timeoutMs )
 // ── streams over descriptors and memory ────────────────────────────────────────────────────────────────────
 std::FILE* fdopen( int fd, const char* mode ) { return ::_fdopen( fd, mode ); }
 int        fileno( std::FILE* stream )        { return ::_fileno( stream ); }
+int        isatty( int fd )                   { return ::_isatty( fd ); }
 
 // getline: POSIX's contract (the line including its '\n', NUL-terminated, the buffer grown with realloc; -1 at EOF
 // before any byte), read under one stream lock with _getc_nolock — never a locked fgetc per byte. LOW-4: while

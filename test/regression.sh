@@ -1263,6 +1263,7 @@ for _g in \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \
+    walksilencecheck \
     warmpeakcheck \
     warmsnapcheck \
     weaksignalcheck \
