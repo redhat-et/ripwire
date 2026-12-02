@@ -16,6 +16,7 @@
 #include "graph.h"            // resolveAllByNameQualified, namespaceCompatible
 #include "infra/envnumber.h"  // readEnvNumber — the one environment-number reader every knob shares
 #include "infra/namesplit.h"  // namesplit::isIdentChar — a declaration head's word bytes
+#include "langfacts.h"        // langFacts( l ).declTypeSpelling — where a declaration head writes its type
 #include "lexical.h"          // lexicalScanText
 #include "memberowner.h"      // MemberOwners — the owner a type= never names
 #include "model.h"            // isTypedDeclLang
@@ -86,7 +87,8 @@ inline bool typeWrittenAt( const Symbol& s, std::string_view decl, std::size_t a
     {
         return false;   // past the initializer (an alias's written target is its type)
     }
-    if( classHead || ( s.lang != Lang::Python && s.lang != Lang::JavaScript ) )
+    const DeclTypeSpelling spelling = langFacts( s.lang ).declTypeSpelling;
+    if( classHead || ( spelling != DeclTypeSpelling::PythonAnnotation && spelling != DeclTypeSpelling::Unwritten ) )
     {
         return true;
     }
@@ -96,7 +98,7 @@ inline bool typeWrittenAt( const Symbol& s, std::string_view decl, std::size_t a
         --k;
     }
     const std::string_view before = decl.substr( 0, k );
-    return s.lang == Lang::Python && ( before.ends_with( ":" ) || before.ends_with( "->" ) || before.ends_with( "[" ) || before.ends_with( "|" ) );
+    return spelling == DeclTypeSpelling::PythonAnnotation && ( before.ends_with( ":" ) || before.ends_with( "->" ) || before.ends_with( "[" ) || before.ends_with( "|" ) );
 }
 
 // The identifier-like names `decl` writes (letters, digits, '_' and the qualifiers ':' '.'), each with its offset; a trailing
@@ -181,11 +183,12 @@ inline bool declaratorAt( const Symbol& s, std::string_view decl, std::size_t en
         ++k;
     }
     const char next = k < decl.size() ? decl[ k ] : '\0';
-    if( s.lang == Lang::Rust || s.lang == Lang::TypeScript || s.lang == Lang::JavaScript || s.lang == Lang::Python )
+    const DeclTypeSpelling spelling = langFacts( s.lang ).declTypeSpelling;
+    if( spelling == DeclTypeSpelling::NameColonType || spelling == DeclTypeSpelling::PythonAnnotation || spelling == DeclTypeSpelling::Unwritten )
     {
         return next == ':' && ( k + 1 >= decl.size() || decl[ k + 1 ] != ':' );
     }
-    if( s.lang == Lang::Go )
+    if( spelling == DeclTypeSpelling::NameThenType )
     {
         return k > end && ( namesplit::isIdentChar( next ) || next == '*' || next == '[' );
     }
@@ -310,7 +313,7 @@ inline DeclType declTypeOf( const IngestResult& ing, const Symbol& s, std::strin
     const std::string* text   = nullptr;
     bool               cut = false, unread = false;
     out.decl = aliashop_for_detail::declText( ing, s, scratch, textOf, text, cut, unread, redact );
-    while( s.lang == Lang::Python && !out.decl.empty() && ( out.decl.back() == ':' || out.decl.back() == ' ' ) )
+    while( langFacts( s.lang ).declTypeSpelling == DeclTypeSpelling::PythonAnnotation && !out.decl.empty() && ( out.decl.back() == ':' || out.decl.back() == ' ' ) )
     {
         out.decl.pop_back();   // a Python head's block colon is punctuation, not declaration
     }
