@@ -154,11 +154,15 @@ o="$( arch "$d" )"; m="$( metrics "$o" )"
 if printf '%s' "$m" | grep -q 'typed_modules="2"' && printf '%s' "$( row "$o" "$d/c" )" | grep -q 'zone="unknown"'; then ok "(A) typeless Go module unknown; typed_modules=2 of its modules"; else no "(A) typeless: $m / $( row "$o" "$d/c" )"; fi
 # NotApplicable: a docs directory draws no edge by decision and keeps its row beside them
 if printf '%s' "$( row "$o" "$d/docs" )" | grep -q ' ca="0" ce="0" types="0" .*zone="n/a"' && ! printf '%s' "$( row "$o" "$d/docs" )" | grep -q no_file_edges; then ok "(A) a docs directory keeps its row"; else no "(A) docs row: $( row "$o" "$d/docs" )"; fi
-if python3 - "$ROOT/src/lintrules.h" "$ROOT/src/langfacts.h" <<'PY'; then ok "(A) fileEdges agrees with dependencyCapable: capable is never NotApplicable, not capable is never Resolved"; else no "(A) fileEdges contradicts dependencyCapable"; fi
+if python3 - "$ROOT/src/depdialect.h" "$ROOT/src/langfacts.h" <<'PY'; then ok "(A) fileEdges agrees with dependencyDialect: capable is never NotApplicable, not capable is never Resolved"; else no "(A) fileEdges contradicts dependencyDialect"; fi
 import re,sys
-lint=open(sys.argv[1]).read(); facts=open(sys.argv[2]).read()
-body=lint[lint.index('inline bool dependencyCapable( Lang lang )'):]
-head=body[:body.index('return true;')]; capable=set(re.findall(r'Lang::(\w+)',head))
+dial=open(sys.argv[1]).read(); facts=open(sys.argv[2]).read()
+# the capable set is dependencyDialect( l ) != None (slice 6d, #490): strip comments, then pair each run of `case Lang::X:` labels with its return
+body=dial[dial.index('inline DepDialect dependencyDialect( Lang lang ) noexcept'):]
+body=re.sub(r'//[^\n]*','',body[:body.index('\n}\n')])
+capable=set()
+for labels,dialect in re.findall(r'((?:case Lang::\w+:\s*)+)return DepDialect::(\w+);',body):
+    if dialect!='None': capable|=set(re.findall(r'Lang::(\w+)',labels))
 table=facts[facts.index('kLangFacts = { {'):]
 rows=re.findall(r'\{ \.lang = Lang::(\w+)(.*?) \},\n',table,re.S)
 assert len(rows)==25 and len(capable)==17,(len(rows),len(capable))

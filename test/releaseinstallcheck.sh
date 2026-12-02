@@ -117,6 +117,12 @@ grep -q 'releaseTag=' "$WORKFLOW" && grep -q 'binary version.*release tag\|relea
     || no "release workflow can still publish a stale-version binary under a newer tag"
 grep -q 'cp -R hooks' "$WORKFLOW" \
     && ok "release workflow packages hooks beside skills" || no "release workflow omits hooks"
+# skills/install.sh --prefix-full refuses without this table, so every packaged payload carries it (CodeRabbit #911)
+for wf in "$WORKFLOW" "$ROOT/.github/workflows/windows-package.yml"; do
+    grep -q 'cp skills/PREFIX_FULL_DESCRIPTIONS.tsv ' "$wf" \
+        && ok "$( basename "$wf" ) packages skills/PREFIX_FULL_DESCRIPTIONS.tsv (--prefix-full)" \
+        || no "$( basename "$wf" ) omits skills/PREFIX_FULL_DESCRIPTIONS.tsv: a prebuilt --prefix-full cannot run"
+done
 
 
 # ── (E) THE INSTALL ENDS READY, NOT WITH A MENU ───────────────────────────────────────────────────

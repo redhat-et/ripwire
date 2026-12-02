@@ -722,6 +722,8 @@ wantWorkflow=0            # --hook-workflow: the SessionStart workflow hook, its
 wantContributor=0
 wantLocatorAgent=1        # owner ruling 189 (2026-11-22): ON BY DEFAULT for Claude; --no-locator-agent / RIPWIRE_NO_LOCATOR_AGENT opt out
 [ -z "${RIPWIRE_NO_LOCATOR_AGENT:-}" ] || wantLocatorAgent=0
+wantPrefixFull=0          # PREFIX-DIET OFF arm (2026-11-29): --prefix-full / a non-empty RIPWIRE_PREFIX_FULL install the pre-diet descriptions (empty = off, as src/wrap.h prefixFullOn)
+[ -z "${RIPWIRE_PREFIX_FULL:-}" ] || wantPrefixFull=1
 explicitPath=""
 for arg in "$@"; do
     case "$arg" in
@@ -733,6 +735,7 @@ for arg in "$@"; do
         --opencode) mode="opencode"; explicitMode=1 ;;
         --contributor) wantContributor=1 ;;
         --no-locator-agent) wantLocatorAgent=0 ;;
+        --prefix-full) wantPrefixFull=1 ;;
         --codex) mode="codex"; explicitMode=1 ;;
         --openclaw) mode="openclaw"; explicitMode=1 ;;
         --codex-legacy) mode="codex-legacy"; explicitMode=1 ;;
@@ -744,6 +747,13 @@ for arg in "$@"; do
     esac
 done
 
+# --prefix-full reads its descriptions from one table beside this script. Checked before anything is installed or removed: a
+# missing or unreadable table would otherwise install the linked (slim) skills and report success for a run that asked for
+# the pre-diet text (CodeRabbit #911). Skills without a line in a readable table keep the normal linked path on purpose.
+if [ "$wantPrefixFull" -eq 1 ] && [ ! -r "$src/PREFIX_FULL_DESCRIPTIONS.tsv" ]; then
+    echo "skills/install.sh: --prefix-full needs $src/PREFIX_FULL_DESCRIPTIONS.tsv, which is missing or unreadable; nothing installed" >&2
+    exit 2
+fi
 if [ "$legendSeenOnly" -eq 1 ] && [ "$wantLegendSeen" -eq 0 ]; then
     echo "skills/install.sh: --hook-legend-seen and --no-hook-legend-seen contradict each other; pass one" >&2
     exit 2
@@ -994,6 +1004,35 @@ for existing in "$dst"/ripwire-*; do
     pruned=$(( pruned + 1 ))
 done
 
+# THE PREFIX-DIET KILL SWITCH (2026-11-29). Every installed skill's description rides in every session's context (Claude Code
+# lists name + description at session start; the body loads only when the skill is invoked). The prefix diet shortened the
+# descriptions to their routing words; --prefix-full / RIPWIRE_PREFIX_FULL=1 installs the pre-diet text instead, from
+# skills/PREFIX_FULL_DESCRIPTIONS.tsv: each listed skill becomes a MARKED COPY (the copy path above: ours on re-run, replaced by
+# the link again on a run without the switch) whose front-matter description is that line. test/prefixbudgetcheck.sh drives it.
+# full_description_for NAME — the pre-diet description for NAME, or nothing when the file has no line for it; false when the
+# table cannot be read (the caller then fails that skill instead of silently installing the slim one).
+full_description_for()
+{
+    awk -F'\t' -v n="$1" '!/^#/ && $1 == n { print $2; exit }' "$src/PREFIX_FULL_DESCRIPTIONS.tsv"
+}
+# install_full_description_copy SRC TARGET NAME DESC — copy SRC to TARGET and set its SKILL.md description to DESC (passed
+# through the environment, so awk applies no escape processing to it); true only when the copy reads back with DESC in it.
+install_full_description_copy()
+{
+    cp -R "${1%/}" "$2" 2>/dev/null || return 1
+    _sk="$2/SKILL.md"
+    mk_tmp "$_sk" || return 1
+    FULLDESC="$4" awk '
+        NR == 1 && $0 == "---" { fm = 1; print; next }
+        fm && $0 == "---" { fm = 0; skip = 0; print; next }
+        fm && /^description:/ { print "description: >"; print "  " ENVIRON["FULLDESC"]; skip = 1; next }
+        fm && skip && /^  / { next }
+        { skip = 0; print }' "$_sk" >"$tmp" || return 1
+    mv "$tmp" "$_sk" || return 1
+    tmp=""
+    grep -qF -- "$4" "$_sk" && printf '%s\n' "$3" >"$2/$copyMarker" 2>/dev/null
+}
+
 # install_skill SRC NAME [NOTE] — link SRC into $dst/NAME, verify the link by its result, fall back to a
 # copy, and say which of the three happened. Returns 1 only when the skill is not usable at all.
 count=0
@@ -1018,10 +1057,26 @@ install_skill()
         kept=$(( kept + 1 ))
         return 0
     fi
+    fullDesc=""
+    if [ "$wantPrefixFull" -eq 1 ] && ! fullDesc="$( full_description_for "$2" )"; then
+        echo "FAILED $2: --prefix-full could not read $src/PREFIX_FULL_DESCRIPTIONS.tsv; $target left as it was" >&2
+        failed=$(( failed + 1 ))
+        return 1
+    fi
     if [ -e "$target" ] || [ -L "$target" ]; then
         remove_ours "$target"
     fi
-    if ln -sfn "$1" "$target" 2>/dev/null && [ -L "$target" ] && [ -f "$target/SKILL.md" ]; then
+    if [ -n "$fullDesc" ]; then
+        if install_full_description_copy "$1" "$target" "$2" "$fullDesc"; then
+            echo "copied $2 -> $target${3:-} (the pre-diet description, --prefix-full; re-run without it to return to the linked skill)"
+            copied=$(( copied + 1 ))
+        else
+            [ -e "$target" ] || [ -L "$target" ] && remove_ours "$target"
+            echo "FAILED $2: the --prefix-full copy did not produce a readable $target/SKILL.md" >&2
+            failed=$(( failed + 1 ))
+            return 1
+        fi
+    elif ln -sfn "$1" "$target" 2>/dev/null && [ -L "$target" ] && [ -f "$target/SKILL.md" ]; then
         echo "installed $2 -> $target${3:-}"
     else
         [ -e "$target" ] || [ -L "$target" ] && remove_ours "$target"

@@ -1629,11 +1629,31 @@ fi
 a11_refuses_twin "#11 A11" "$TMP/pt_bare.out" "$TMP/pt_graph.out"
 # A11U — the UNBUDGETED --with-graph answer (the default budget, a HARD one) is charged by the same predicate, and its
 # uncharged twin is refused: the charge does not depend on an explicit budget being present.
-rw src --pack-task="$FOR_TASK" >"$TMP/ptu_bare.out" 2>/dev/null
-rw src --pack-task="$FOR_TASK" --with-graph >"$TMP/ptu_graph.out" 2>/dev/null
+# CA4-SHAPED OPERATING POINT (2026-11-30). a11_charged needs |graph - bare| >= 5 B to DISCRIMINATE at all, and that
+# margin is a property of the CORPUS, not of the charge: under the hard default budget the block DISPLACES rows, so the
+# net byte change is a small difference of two large numbers. On this repo's own src/ it was -8 B. Moving 3 034 lines out
+# of src/graph.h into src/resolveworker.h — a body move that changes no output — landed it at +4 B, and the arm went red
+# with the charge arithmetic PASSING (4/2.36 = 1.7 B/token against est +2). A fixed task therefore rots this arm into a
+# false failure on any src/ reshuffle, exactly as a fixed PT_TB did for A11 above. The arm now SEARCHES the task ladder
+# for one whose block moves the answer by at least the 5 B the predicate needs, and runs the charge check THERE. The
+# premise (no explicit budget) and the predicate are unchanged; only the operating point tracks the corpus instead of
+# being assumed to discriminate on it. If no task in the ladder qualifies, that is a real failure and it says so.
+PTU_TASK=""
+for _task in "$FOR_TASK" "rank the symbols" "resolve a call" "emit the legend"; do
+    rw src --pack-task="$_task" >"$TMP/ptu_bare.out" 2>/dev/null
+    rw src --pack-task="$_task" --with-graph >"$TMP/ptu_graph.out" 2>/dev/null
+    _pub="$( bytes_of "$TMP/ptu_bare.out" )"; _pug="$( bytes_of "$TMP/ptu_graph.out" )"
+    if awk -v b="$_pub" -v g="$_pug" 'BEGIN{ m = g - b; if (m < 0) m = -m; exit !( m >= 5 ) }'; then PTU_TASK="$_task"; break; fi
+done
+if [ -z "$PTU_TASK" ]; then
+    no "#11 A11U: no task in the ladder moves the unbudgeted --with-graph answer by the 5 B a11_charged needs to tell a charged block from an uncharged one — the arm cannot prove the charge either way"
+    PTU_TASK="$FOR_TASK"
+    rw src --pack-task="$PTU_TASK" >"$TMP/ptu_bare.out" 2>/dev/null
+    rw src --pack-task="$PTU_TASK" --with-graph >"$TMP/ptu_graph.out" 2>/dev/null
+fi
 a11u_msg="$( a11_charged "$TMP/ptu_bare.out" "$TMP/ptu_graph.out" )" \
-    && ok "#11 A11U unbudgeted --pack-task --with-graph: the block is charged — $a11u_msg" \
-    || no "#11 A11U unbudgeted --pack-task --with-graph: est_tokens does not price the block ($a11u_msg)"
+    && ok "#11 A11U unbudgeted --pack-task=\"$PTU_TASK\" --with-graph: the block is charged — $a11u_msg" \
+    || no "#11 A11U unbudgeted --pack-task=\"$PTU_TASK\" --with-graph: est_tokens does not price the block ($a11u_msg)"
 a11_refuses_twin "#11 A11U" "$TMP/ptu_bare.out" "$TMP/ptu_graph.out"
 # A11U NEGATIVE CONTROL 2 (CodeRabbit #721): the graph answer with its <graph> element replaced by EQUAL-LENGTH padding
 # (est_tokens kept). Bytes and est_tokens are those of the charged answer, so the arithmetic still passes and only the

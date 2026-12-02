@@ -1183,7 +1183,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   of them carries an EMPTY include list where a real one exists and must be rejected. Include's RECORD
 #   SHAPE is unchanged (same four fields), so kCacheVersion stays 16 — the 38/39 precedent, where the
 #   extracted SET grew and only parserVer moved. No Snapshot-side function changed, kQSnapCacheScheme
-#   stays 8. The same commit flips lintrules.h::dependencyCapable for those four languages, which moves
+#   stays 8. The same commit flips lintrules.h::dependencyCapable (since folded into depdialect.h::dependencyDialect, #490) for those four languages, which moves
 #   dep_files=/ccd/acd/nccd and --arch's propagation_cost on any corpus holding them; that is disclosed in
 #   the output itself as <health dep_langs=> rather than only here.
 # 2026-09-09, RUBY RECEIVER DEDUPE + DEEP CHAIN (test/rubyrecvcheck.sh): kParserVer 85 -> 86 and

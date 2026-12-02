@@ -1,9 +1,8 @@
 ---
 name: ripwire-mcp
 description: >
-  Wire ripwire into an agent as an MCP server — `ripwire wrap AGENT` (Claude Code, Cursor, Codex,
-  Gemini…) — and choose the server verb mid-task. Also tool HEALTH: an expected symbol missing from the
-  ranked output, the index stale after a rebase, 'is my ripwire setup broken?'
+  Wire ripwire into an agent as an MCP server (`ripwire wrap AGENT`). Also tool HEALTH: an expected symbol
+  missing from the ranked output, the index stale after a rebase, 'is my ripwire setup broken?'
 allowed-tools: Bash, Read
 ---
 

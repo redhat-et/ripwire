@@ -44,7 +44,10 @@
 # 316 -> 312 (slice 6d PR 1/2, #490): localsCountedLang (1 compare) and evCountedLang (3 lines) left model.h for the LangFacts columns
 #   localsCounted and evCounted. isMacroReparseLang, valueUsesArmedFor and constCaptureNeedsScreamingGate were a table, a table and a
 #   switch of `case` labels, so none of them was counted. Measured at this tip with the built binary: 316 before, 312 after.
-ceiling	312
+# 312 -> 311 (slice 6d PR 2/2, #490): namingEvaluableLang's `!=` chain (naminglens.h, one line, six compares) was deleted for isCodeLang;
+#   its two readers (naminglens.h eligibleSymbol, ensemble.h's lexical scope) call isCodeLang. dependencyCapable was a `switch` of `case`
+#   labels and never counted. Measured at this tip with the built binary: 312 before, 311 after (naminglens.h 5 -> 4, nothing else moved).
+ceiling	311
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h

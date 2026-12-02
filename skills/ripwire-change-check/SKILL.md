@@ -1,10 +1,9 @@
 ---
 name: ripwire-change-check
 description: >
-  Merge-SAFETY of an existing diff, yours before you push or a PR you review: blast radius, tests to
-  run, a broken contract (--edit-check=SYM), branch conflicts and landing order, unmerged work stranded
-  on old branches, which ref defines it. Code QUALITY → quality-bar. Even a one-line leaf fix runs
-  --edit-check.
+  Merge-SAFETY of an existing diff, yours before you push or a PR you review: blast radius, tests to run,
+  a broken contract (--edit-check=SYM), branch conflicts and landing order, work stranded on old branches,
+  which ref defines it. Code QUALITY → quality-bar. Even a one-line leaf fix runs --edit-check.
 allowed-tools: Bash, Read
 ---
 

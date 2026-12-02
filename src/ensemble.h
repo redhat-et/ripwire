@@ -493,7 +493,7 @@ inline std::vector<std::uint32_t> rankChurn( const IngestResult& ing, const std:
 //              out of a measurement that never happened. Found by the wave-2 calibration (docs/EVALS.md
 //              §9.6 defect 1) on a 115-file Rust tree, where the verb said three families were evaluated
 //              and two were quiet while one of the three had not been run on a single file.
-//   lexical    the naming pack skips data and doc languages (naminglens::namingEvaluableLang). Audited for
+//   lexical    the naming pack skips data and doc languages (isCodeLang, model.h, which naminglens::detail::eligibleSymbol asks too). Audited for
 //              the same defect and it is reachable in principle, so the precondition is computed the same
 //              way rather than assumed away — the only honest form of "we checked".
 //
@@ -531,7 +531,7 @@ inline void countCoverage( const IngestResult& ing, const std::vector<char>& eli
         {
             ++scan.confusionScope;
         }
-        if( naminglens::namingEvaluableLang( s.lang ) )
+        if( isCodeLang( s.lang ) )
         {
             ++scan.lexicalScope;
         }

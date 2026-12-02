@@ -2,8 +2,8 @@
 name: ripwire-handoff
 description: >
   Brief someone ELSE on a subsystem — 'hand this area off' to a successor, teammate or fresh session:
-  purpose, the 2-3 entry points with bodies, the design docs that say WHY, hotspot/bus-factor risk — a
-  compact pasteable brief, not a wall of source. Understanding it yourself → orient.
+  purpose, entry points, the design docs that say WHY, bus-factor risk, as a pasteable brief.
+  Understanding it yourself → orient.
 allowed-tools: Bash, Read
 ---
 

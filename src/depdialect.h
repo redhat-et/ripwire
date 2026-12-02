@@ -39,7 +39,22 @@ namespace rw
 // would report a real cross-language import pair as "not defined" instead of "found none".
 enum class DepDialect : std::uint8_t { None = 0, CFamily, Web, Python, Rust, Go, Swift, Java, CSharp, Php, Bash, Ruby, Lua, Elixir };
 
-/// Return the dependency dialect of a language, or DepDialect::None when it carries no file dependency.
+// `dependencyDialect( l ) != DepDialect::None` IS the dependency-capable set: the denominator of --deps's dep_files= and ccd/acd/nccd, of --arch's
+// propagation_cost, and (through the pair form, lintrules.h::dependencyPairCapable) of --cochange's surprising=. It used to be asked of a second
+// switch, lintrules.h::dependencyCapable, which agreed with this one on every enumerator and on a byte past the enum, so slice 6d (#490) deleted
+// the copy and the readers ask this. lintrules.h documents what the set counts; the paragraph below is the only record of why two languages that
+// have code are None, and it moved here from above the deleted function, unchanged in substance.
+//
+// DART stays None, and that is a decision rather than a `default:`. Every language was decided by name except Dart, which reached `false`
+// through the default when it was appended (70611d7a); -Wswitch-enum named it. The rule the capable set states is "has a node-type branch
+// in captureIncludes", and Dart has none: no Dart row in ingest_relations.h's kImportContainersByLang, no `import_or_export`/`library_import`
+// branch in directiveTargetOf, no Dart Step-A in resolve.h. Measured 2026-09-16 on a two-file probe (`import 'util.dart';` beside a C++ pair):
+// --deps printed the C++ `<inc t="b.h"/>` row and nothing for the Dart file, and dep_langs= did not name dart. So a Dart file cannot carry an
+// edge today, and counting it would dilute ccd/acd/nccd exactly as .md/.sh once did. When Dart import capture lands, the Dart case below moves
+// in the same commit, and without the default a reviewer sees it. GDSCRIPT stays None for the same reason (PR #233, which left the capable set
+// untouched on purpose): `preload`/`load("res://…")` resolution is a later round, so no `.gd` file carries a dependency edge yet, and claiming
+// capability without edges would make the dep_files= denominator lie.
+/// Return the dependency dialect of a language, or DepDialect::None when it carries no file dependency (which is also "not dependency-capable").
 inline DepDialect dependencyDialect( Lang lang ) noexcept
 {
     switch( lang )
@@ -58,7 +73,7 @@ inline DepDialect dependencyDialect( Lang lang ) noexcept
         case Lang::Lua:                                 return DepDialect::Lua;
         case Lang::Elixir:                              return DepDialect::Elixir;
         case Lang::Clojure:                             // no namespace/import extraction yet
-        case Lang::Dart:                                // not dependency-capable (dependencyCapable's DART paragraph)
+        case Lang::Dart:                                // not dependency-capable (the DART paragraph above)
         case Lang::GDScript:                            // not dependency-capable (the same paragraph)
         case Lang::Json: case Lang::Toml: case Lang::Yaml: case Lang::Proto: case Lang::Markdown: case Lang::Unknown:
                                                         return DepDialect::None;

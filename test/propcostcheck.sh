@@ -103,7 +103,7 @@ fi
 # The .sh that used to be one of these two MOVED at kParserVer 81 — Bash `source`/`.` is now a captured
 # directive and .sh is dependency-capable — so it is no longer a valid negative control and has become the
 # POSITIVE one below. .md is still excluded on purpose (it mints doc→doc link edges but a README that
-# links twelve designs is not twelve files of change amplification — see lintrules.h::dependencyCapable);
+# links twelve designs is not twelve files of change amplification — see lintrules.h's §P9.4 paragraph and depdialect.h::dependencyDialect);
 # .json has no file-level import at all.
 DCAP="$TMP/depcap"
 cp -R "$FIX" "$DCAP"
@@ -125,7 +125,7 @@ DCAP_PC="$( pc "$ARCH_DCAP" )"
     || no "P9.4: --arch propagation_cost shifted to '$DCAP_PC' (expected unchanged $EXPECT) — denominators disagree"
 
 # ── POSITIVE CONTROL for the same denominator (kParserVer 81) — without it, the three assertions above
-# pass just as well on a build where dependencyCapable() returned false for EVERYTHING. Add ONE .sh with
+# pass just as well on a build where dependencyDialect() returned None for EVERYTHING. Add ONE .sh with
 # no edges to the same 9-file fixture: it must now COUNT, so dep_files goes 9 -> 10 and propagation_cost
 # becomes 17/100 = 0.170 (the .sh seeds a root that reaches only itself: +1 numerator, +19 denominator).
 # Both numbers moving together is the "same N" claim proven in the direction that can actually fail.

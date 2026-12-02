@@ -2,9 +2,8 @@
 name: ripwire-graph-query
 description: >
   A call-graph question the fixed verbs can't phrase — 'which high-complexity functions can reach X?',
-  'what has 10+ callers in src/?', 'untested symbols within one hop of main'. --graph-query: a closed
-  expression language — kind, complexity, fan-in, tested filters; a file or cluster; bounded hops;
-  and/or/not.
+  'what has 10+ callers in src/?', 'untested symbols within one hop of main': --graph-query filters kind,
+  complexity, fan-in, tested, file or cluster, bounded hops.
 allowed-tools: Bash, Read
 ---
 
