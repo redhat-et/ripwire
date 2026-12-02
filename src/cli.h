@@ -1985,6 +1985,13 @@ inline constexpr char kHelpHead[] =
         "                               reporter itself returns non-zero, so a failed write of the PASS line prints FAIL for an arm that passed; the\n"
         "                               wrapped spelling is the same construct and deliberately not a row) — report-only, always sev=\"minor\".\n"
         "                               A site is new only when its text occurs more often than in the baseline: a moved one is not.\n"
+        "                               api-surface = the public contract a change can break: a C/C++/Objective-C header (and CUDA .cuh), a Metal kernel/vertex/fragment\n"
+        "                               function, a Python name with no leading _ (only __all__'s names when a module has one literal list), a TS/JS export (or CommonJS\n"
+        "                               exports.NAME), Rust pub in a library crate (not pub(crate), src/bin/ or main.rs), a Go capitalised name outside package main,\n"
+        "                               Java/C# public or protected, Kotlin not private/internal, Swift public/open; a member of a non-public type, a test file and an\n"
+        "                               internal/ directory (Go, Java, Kotlin) are not. A visibility flip or a grown arity on one is a row (a Go method's and a Swift\n"
+        "                               function's arity are not read); it gates for C/C++/Objective-C (CUDA, Metal), TS/JS and C#, and is sev=\"minor\" in the other\n"
+        "                               languages until their precision is measured. api-unread= names the language of a changed definition whose surface it does not read.\n"
         "                               Test-fixture dirs + doc sections are exempt from dead-code/churn; churn needs COMMITTED thrash evidence (rewritten across recent commits AND again by this diff), never the current edit alone\n"
         // §B7.2 (CA4): the strict-sha staleness rule and — the part that matters — the fact that this verb
         // can DELETE a file in the user's tree were disclosed nowhere a user reads before running it. The

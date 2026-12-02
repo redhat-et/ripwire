@@ -1,6 +1,6 @@
 #pragma once
 
-// scale — a PUBLIC contract: it lives in a header, so isPublicApi() answers true for it.
+// scale — a PUBLIC contract: it lives in a header, so publicapi::apiByNode() answers true for it.
 inline int scale( int x, int k )
 {
     return x * k;

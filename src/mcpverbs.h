@@ -5247,6 +5247,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                     + rw::quality::ratchetAttrsJson( oc.extras )
                     + countFieldOrEmpty( "shell_cut", oc.extras.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
                     + ( oc.unscannedLangs.empty() ? std::string() : ",\"unscanned_langs\":\"" + oc.unscannedLangs + "\"" )   // CHECK-DEFAULTS (QdRootFields::unscannedLangs)
+                    + ( oc.extras.apiUnread == 0 ? std::string() : ",\"api-unread\":\"" + rw::publicapi::unreadLangList( oc.extras.apiUnread ) + "\"" )   // API-SURFACE-LANGS (QdRootFields::apiUnread)
                     + ",\"at\":" + atJson + ",\"r\":[";
     bool first = true;
     for( const rw::quality::Regression& r : oc.regs )

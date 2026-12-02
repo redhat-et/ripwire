@@ -1136,6 +1136,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "shell_cut", "shell_cut=N: shell files whose parse stopped at nesting depth 64; such a file's defect-shape scan is discarded whole", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // CHECK-DEFAULTS (src/verbs_quality.h QdRootFields::unscannedLangs): present when a changed code file's language has no defect-shape scanner
     { "unscanned_langs", "unscanned_langs=: languages of changed code files defect-shape has no scanner for (it scans C, C++, Python, Bash, Markdown); unknown: git could not list them", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    // API-SURFACE-LANGS (src/verbs_quality.h QdRootFields::apiUnread): present when a changed definition is in such a language
+    { "api-unread", "api-unread=: languages of changed definitions whose public surface api-surface does not read (no row either way)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
