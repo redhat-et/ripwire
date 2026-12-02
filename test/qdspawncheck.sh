@@ -44,8 +44,8 @@ command -v python3 >/dev/null 2>&1 || { echo "qdspawncheck: python3 missing (gat
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 REALGIT="$( command -v git )"
 fail=0
-ok(){ echo "  PASS  $1"; }
-no(){ echo "  FAIL  $1"; fail=1; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 mkdir -p "$TMP/shim"
 cat > "$TMP/shim/git" <<EOF
@@ -75,7 +75,7 @@ run(){
 n(){ cat "$TMP/$1.n"; }
 shimn(){ wc -l < "$TMP/$1.log" | tr -d ' '; }
 same(){   # same A B what — stdout and exit code byte-identical
-    if cmp -s "$TMP/$1.out" "$TMP/$2.out" && cmp -s "$TMP/$1.rc" "$TMP/$2.rc"; then ok "$3: stdout + exit $(cat "$TMP/$1.rc") byte-identical to the control"
+    if cmp -s "$TMP/$1.out" "$TMP/$2.out" && [ "$( cat "$TMP/$1.rc" )" = "$( cat "$TMP/$2.rc" )" ]; then ok "$3: stdout + exit $(cat "$TMP/$1.rc") byte-identical to the control"
     else no "$3: answer differs from the control"; diff "$TMP/$1.out" "$TMP/$2.out" | head -5; echo "     rc $(cat "$TMP/$1.rc") vs $(cat "$TMP/$2.rc")"; fi
 }
 

@@ -132,10 +132,10 @@ inline bool isArmedFor( const std::string& root )
 }
 
 // The memo's answer to `cmd`, or nullopt when the table is unarmed or `cmd` is not one of its questions for the armed
-// root (the caller then runs it as always). `read` is the caller's own trimmed reader, used for the one child a first
+// root (the caller then runs it as always). `readTrimmed` is the caller's own trimmed reader, used for the one child a first
 // ask starts.
 template <class Reader>
-std::optional<std::string> answer( const std::string& cmd, Reader&& read, ShaTest isSha )
+std::optional<std::string> answer( const std::string& cmd, Reader&& readTrimmed, ShaTest isSha )
 {
     Table& t = table();
     if( !t.isArmed.load( std::memory_order_acquire ) )
@@ -152,7 +152,7 @@ std::optional<std::string> answer( const std::string& cmd, Reader&& read, ShaTes
         }
         if( !t.isFolded )
         {
-            t.facts    = foldedFacts( read( gitOneLineCmd( t.root, std::string( kFoldedTail ) ) ), isSha );
+            t.facts    = foldedFacts( readTrimmed( gitOneLineCmd( t.root, std::string( kFoldedTail ) ) ), isSha );
             t.isFolded = true;
         }
         return tailIndex == 0 ? t.facts.headSha : tailIndex == 1 ? t.facts.shallow : t.facts.prefix;
@@ -168,7 +168,7 @@ std::optional<std::string> answer( const std::string& cmd, Reader&& read, ShaTes
             return known.out;
         }
     }
-    t.remembered.push_back( { cmd, read( cmd ) } );
+    t.remembered.push_back( { cmd, readTrimmed( cmd ) } );
     return t.remembered.back().out;
 }
 
