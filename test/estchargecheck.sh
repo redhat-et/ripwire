@@ -1547,54 +1547,6 @@ if [ -n "$mcp_s" ] && [ -z "$mcp_more" ] && [ "$mcp_e" = "$mcp_x" ] && [ "$mcp_s
 else
     no "#11 A9/A10 MCP for twin (R-DEDUP <syms> cut): bytes/est/expected = ${mcp_out:-unreadable} (the cut tail rows are priced, or no <syms> rode)"
 fi
-# ... and not by luck of the checkout path: the root= attribute echoes the path, and at 2.50 B/token the rounding repeats every 5 bytes,
-# so the same call through symlinked roots 1-5 bytes longer meets every residue. A post-fit pass that adds its bytes' own rounded price to
-# the stated number (two roundings) reads one token high on some of them (#922 READ-NARROW-A: 8189 vs 8188 on CI's path only).
-mcp_res=""; mcp_bad=0
-for pad in a ab abc abcd abcde; do
-    ln -sfn "$ROOT" "$TMP/r$pad"
-    python3 - "$FOR_TASK" "$TMP/r$pad/src" >"$TMP/f_mcp_r.in" <<'PYM'
-import json, sys
-print( json.dumps( { "jsonrpc": "2.0", "id": 1, "method": "initialize" } ) )
-print( json.dumps( { "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                     "params": { "name": "for", "arguments": { "path": sys.argv[2], "task": sys.argv[1] } } } ) )
-PYM
-    rwcall --mcp <"$TMP/f_mcp_r.in" >"$TMP/f_mcp_r.json" 2>/dev/null
-    r="$( python3 - "$TMP/f_mcp_r.json" <<'PYR'
-import json, re, sys, os; sys.path.insert( 0, os.environ[ "RIPWIRE_TESTLIB" ] ); from softbudget import strip_appended_bytes
-try:
-    t = json.loads( [ l for l in open( sys.argv[1] ) if l.strip() ][-1] )["result"]["content"][0]["text"].encode()
-    e = int( re.search( rb'est_tokens="(\d+)"', t ).group( 1 ) )
-except Exception:
-    print( "unreadable" ); sys.exit( 0 )
-d = strip_appended_bytes( t ); x = int( len( d ) / 2.50 + 0.5 )
-print( f"{len(d)}:{e}{'=' if e == x else '!='}{x}" )
-PYR
-)"
-    case "$r" in *[0-9]=[0-9]*) ;; *) mcp_bad=$(( mcp_bad + 1 )) ;; esac
-    mcp_res="$mcp_res $r"
-done
-[ "$mcp_bad" -eq 0 ] \
-    && ok "#11 A9/A10 MCP for twin, roots 1-5 bytes longer (every rounding residue): est_tokens = round(bytes/2.50) on all 5 —$mcp_res" \
-    || no "#11 A9/A10 MCP for twin, roots 1-5 bytes longer: $mcp_bad of 5 mispriced (bytes:est vs expected) —$mcp_res"
-# The CLI's own two identities through the same roots, in both orders: --signatures-only at 2.50 and --auto-bodies at the mixed rate.
-# READ-NARROW-A decorates after the render, so its ranges must be priced through the render's ledger on every path (#922: the answer-first
-# page priced them as est + round(added) and read 7689 for 7688 on one residue; the legend-first order is the same bytes permuted).
-cli_res=""; cli_bad=0
-for pad in a ab abc abcd abcde; do
-    for shape in --signatures-only --auto-bodies; do
-        for order in af --legend=first; do
-            if [ "$order" = af ]; then ord=( --page-bytes=0 ); else ord=( --legend=first ); fi   # paging is the answer-first order's only
-            rwcall "$TMP/r$pad/src" --for="$FOR_TASK" "$shape" "${ord[@]}" --cache="$TMP/r$pad.cli.cache" >"$TMP/f_cli_r.out" 2>/dev/null
-            if [ "$shape" = --signatures-only ]; then r="$( selfconsistent "$TMP/f_cli_r.out" )"; else r="$( mixedconsistent "$TMP/f_cli_r.out" )"; fi \
-                || { cli_bad=$(( cli_bad + 1 )); r="MISPRICED:${r:-unreadable}"; }
-            cli_res="$cli_res ${shape#--}/${order#--}:${r// /,}"
-        done
-    done
-done
-[ "$cli_bad" -eq 0 ] \
-    && ok "#11 A9/A10 CLI --for, roots 1-5 bytes longer, both orders: --signatures-only and --auto-bodies identities hold on all 20" \
-    || no "#11 A9/A10 CLI --for, roots 1-5 bytes longer: $cli_bad of 20 mispriced —$cli_res"
 # the weak="1" path: a nonsense query trips the weak-score threshold, so the 9-byte attribute is present and
 # the same identity must still hold with it in the document. R9 fix (W3-S, 2026-08-19): a query this weak
 # also has no positive-score body candidates, so buildForAutoBodies now ALWAYS emits the honest
@@ -1736,6 +1688,59 @@ if grep -aq '<compose\|<routes' "$TMP/around.out" && [ -n "$AE" ] && [ "$AE" -gt
 else
     no "#11 A12 --around=Config emitted no <compose>/<routes> or no est_tokens — re-anchor this arm on a focus that has one"
 fi
+}
+
+est_11_resid(){
+# ── #11 A9/A10 rounding residues (#922 READ-NARROW-A). Its own section, chained after est_11_a7d, whose selfconsistent and
+# mixedconsistent helpers it reads (the pool's chain rule: a function one section defines and a later one calls).
+# The A9/A10 identities above hold not by luck of the checkout path: the root= attribute echoes the path, and at 2.50 B/token the rounding repeats every 5 bytes,
+# so the same call through symlinked roots 1-5 bytes longer meets every residue. A post-fit pass that adds its bytes' own rounded price to
+# the stated number (two roundings) reads one token high on some of them (#922 READ-NARROW-A: 8189 vs 8188 on CI's path only).
+mcp_res=""; mcp_bad=0
+for pad in a ab abc abcd abcde; do
+    ln -sfn "$ROOT" "$TMP/r$pad"
+    python3 - "$FOR_TASK" "$TMP/r$pad/src" >"$TMP/f_mcp_r.in" <<'PYM'
+import json, sys
+print( json.dumps( { "jsonrpc": "2.0", "id": 1, "method": "initialize" } ) )
+print( json.dumps( { "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                     "params": { "name": "for", "arguments": { "path": sys.argv[2], "task": sys.argv[1] } } } ) )
+PYM
+    rwcall --mcp <"$TMP/f_mcp_r.in" >"$TMP/f_mcp_r.json" 2>/dev/null
+    r="$( python3 - "$TMP/f_mcp_r.json" <<'PYR'
+import json, re, sys, os; sys.path.insert( 0, os.environ[ "RIPWIRE_TESTLIB" ] ); from softbudget import strip_appended_bytes
+try:
+    t = json.loads( [ l for l in open( sys.argv[1] ) if l.strip() ][-1] )["result"]["content"][0]["text"].encode()
+    e = int( re.search( rb'est_tokens="(\d+)"', t ).group( 1 ) )
+except Exception:
+    print( "unreadable" ); sys.exit( 0 )
+d = strip_appended_bytes( t ); x = int( len( d ) / 2.50 + 0.5 )
+print( f"{len(d)}:{e}{'=' if e == x else '!='}{x}" )
+PYR
+)"
+    case "$r" in *[0-9]=[0-9]*) ;; *) mcp_bad=$(( mcp_bad + 1 )) ;; esac
+    mcp_res="$mcp_res $r"
+done
+[ "$mcp_bad" -eq 0 ] \
+    && ok "#11 A9/A10 MCP for twin, roots 1-5 bytes longer (every rounding residue): est_tokens = round(bytes/2.50) on all 5 —$mcp_res" \
+    || no "#11 A9/A10 MCP for twin, roots 1-5 bytes longer: $mcp_bad of 5 mispriced (bytes:est vs expected) —$mcp_res"
+# The CLI's own two identities through the same roots, in both orders: --signatures-only at 2.50 and --auto-bodies at the mixed rate.
+# READ-NARROW-A decorates after the render, so its ranges must be priced through the render's ledger on every path (#922: the answer-first
+# page priced them as est + round(added) and read 7689 for 7688 on one residue; the legend-first order is the same bytes permuted).
+cli_res=""; cli_bad=0
+for pad in a ab abc abcd abcde; do
+    for shape in --signatures-only --auto-bodies; do
+        for order in af --legend=first; do
+            if [ "$order" = af ]; then ord=( --page-bytes=0 ); else ord=( --legend=first ); fi   # paging is the answer-first order's only
+            rwcall "$TMP/r$pad/src" --for="$FOR_TASK" "$shape" "${ord[@]}" --cache="$TMP/r$pad.cli.cache" >"$TMP/f_cli_r.out" 2>/dev/null
+            if [ "$shape" = --signatures-only ]; then r="$( selfconsistent "$TMP/f_cli_r.out" )"; else r="$( mixedconsistent "$TMP/f_cli_r.out" )"; fi \
+                || { cli_bad=$(( cli_bad + 1 )); r="MISPRICED:${r:-unreadable}"; }
+            cli_res="$cli_res ${shape#--}/${order#--}:${r// /,}"
+        done
+    done
+done
+[ "$cli_bad" -eq 0 ] \
+    && ok "#11 A9/A10 CLI --for, roots 1-5 bytes longer, both orders: --signatures-only and --auto-bodies identities hold on all 20" \
+    || no "#11 A9/A10 CLI --for, roots 1-5 bytes longer: $cli_bad of 20 mispriced —$cli_res"
 }
 
 est_12(){
@@ -2811,13 +2816,13 @@ fi
 # strictly in ROSTER order as soon as each prefix is complete: the PASS/FAIL lines and their order are the serial
 # run's. A section whose subshell died before finishing (e.g. a set -u abort) prints its own FAIL line instead of
 # vanishing, and a section listed in no chain (or two) fails the gate before anything runs.
-# Chain weights (s, warm cache, one local run): #11 ~45 + A7R 9 + A7D 12 (f_for.out, the A7R corpus and a7r_out);
+# Chain weights (s, warm cache, one local run): #11 ~45 + A7R 9 + A7D 12 + resid (f_for.out, the A7R corpus, a7r_out, A7D's helpers);
 # #11 sweep ~38; #15 31 + #16 7 + #17 1 (root_attr/root_est/band15); #1..#10 ~38 (SHAPES, $label.out, E_MAP);
 # #5 8 + #5b 11 + #5c + #5d 3 (mapbytes_of; #5d's legend arm reads #5's mt1500.out); #14 19; every other section
 # stands alone (<= 8 s). A dependency missed here shows up as a diff between two serial runs in opposite chain orders.
 POOL_ROSTER=( est_1 est_2 est_3 est_4 est_5 est_5b est_5c est_5d est_6 est_7 est_8 est_9 est_10 est_11 est_11_sweep
-              est_11_a7r est_11_a7d est_11_cdata est_12 est_13 est_14 est_14f est_14g est_c1c2 est_c4 est_15 est_16 est_17 est_18 est_19 )
-POOL_CHAINS=( "est_11 est_11_a7r est_11_a7d" "est_11_sweep" "est_15 est_16 est_17" "est_1 est_2 est_3 est_7 est_8 est_9 est_10"
+              est_11_a7r est_11_a7d est_11_resid est_11_cdata est_12 est_13 est_14 est_14f est_14g est_c1c2 est_c4 est_15 est_16 est_17 est_18 est_19 )
+POOL_CHAINS=( "est_11 est_11_a7r est_11_a7d est_11_resid" "est_11_sweep" "est_15 est_16 est_17" "est_1 est_2 est_3 est_7 est_8 est_9 est_10"
               "est_5 est_5b est_5c est_5d" "est_14" "est_14f" "est_14g" "est_c1c2" "est_c4" "est_19" "est_18" "est_6"
               "est_4" "est_12" "est_13" "est_11_cdata" )
 for pool_s in "${POOL_ROSTER[@]}"; do
