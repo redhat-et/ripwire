@@ -139,12 +139,13 @@ for lang, (fname, src) in sorted(LANGS.items()):
     est_on, est_off = est_of(big), est_of(offbig)
     order = [h for h in heads(big) if RANGED_HEAD.match(h)]
     T = (est_on + est_off) // 2
-    mid, _ = run(tree, [TASK, "--token-budget=%d" % T])
-    offmid, _ = run(tree, [TASK, "--token-budget=%d" % T], {"RIPWIRE_READ_NARROW_A": "0"})
+    mid, midrc = run(tree, [TASK, "--token-budget=%d" % T])
+    offmid, offmidrc = run(tree, [TASK, "--token-budget=%d" % T], {"RIPWIRE_READ_NARROW_A": "0"})
     got = [h for h in heads(mid) if RANGED_HEAD.match(h)]
-    say(len(order) >= 2 and est_off < T < est_on and plain(mid) == plain(offmid) and est_of(mid) <= T and got == order[:len(got)] and len(got) < len(order),
-        "(B) %s: --token-budget=%d (OFF %d, ON %d): the OFF page plus %d of %d ranges, the first in page order, est_tokens=%d <= budget"
-        % (lang, T, est_off, est_on, len(got), len(order), est_of(mid)))
+    say(midrc == 0 and offmidrc == 0 and len(order) >= 2 and est_off < T < est_on and plain(mid) == plain(offmid) and 0 <= est_of(mid) <= T
+        and got == order[:len(got)] and len(got) < len(order),
+        "(B) %s: --token-budget=%d (OFF %d, ON %d): the OFF page plus %d of %d ranges, the first in page order, est_tokens=%d <= budget (rc %d/%d)"
+        % (lang, T, est_off, est_on, len(got), len(order), est_of(mid), midrc, offmidrc))
     at, _ = run(tree, [TASK, "--token-budget=%d" % est_on])
     say(at == big, "(B) %s: --token-budget=%d (the ON answer's est_tokens=) returns that answer byte for byte" % (lang, est_on))
     # (O) OFF: no range, no clause, and the switch moves bytes

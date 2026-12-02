@@ -82,19 +82,25 @@ struct Site
 };
 [[nodiscard]] inline std::string elementRange( const Range& r ) { return " l=\"" + r.line + "\" e=\"" + r.endLine + "\""; }
 
-// Element-form pointers: <t p="P" sym="S" not already ranged.
-inline void elementSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
+// The element pointer `<t p="P" sym="S"` opening at `at` as a site, when it is not already ranged and (P, S) has a logged range.
+inline void elementSite( std::string_view doc, std::size_t at, const std::vector<Range>& ranges, std::vector<Site>& sites )
 {
     constexpr std::string_view open = "<t p=\"", symAttr = "\" sym=\"";
-    for( std::size_t at = doc.find( open ); at != std::string_view::npos; at = doc.find( open, at + 1 ) )
+    const std::size_t          pEnd = doc.find( '"', at + open.size() );
+    if( pEnd == std::string_view::npos || doc.substr( pEnd, symAttr.size() ) != symAttr ) { return; }
+    const std::size_t symEnd = doc.find( '"', pEnd + symAttr.size() );
+    if( symEnd == std::string_view::npos || doc.substr( symEnd + 1 ).starts_with( " l=\"" ) ) { return; }
+    if( const char c = doc[ pEnd + symAttr.size() ]; c >= '0' && c <= '9' ) { return; }   // as lineSite: both forms take the same ranges
+    const Range* r = rangeOf( ranges, doc.substr( at + open.size(), pEnd - at - open.size() ), doc.substr( pEnd + symAttr.size(), symEnd - pEnd - symAttr.size() ), false );
+    if( r != nullptr ) { sites.push_back( { symEnd + 1, elementRange( *r ), elementRange( *r ).size(), false } ); }
+}
+// Element-form pointers: every `<t p="` outside CDATA and comments (a served body may spell a pointer row; it stays as on disk).
+inline void elementSites( std::string_view doc, const std::vector<Range>& ranges, std::vector<Site>& sites )
+{
+    for( std::size_t at = doc.find( '<' ); at != std::string_view::npos; at = doc.find( '<', at + 1 ) )
     {
-        const std::size_t pEnd = doc.find( '"', at + open.size() );
-        if( pEnd == std::string_view::npos || doc.substr( pEnd, symAttr.size() ) != symAttr ) { continue; }
-        const std::size_t symEnd = doc.find( '"', pEnd + symAttr.size() );
-        if( symEnd == std::string_view::npos || doc.substr( symEnd + 1 ).starts_with( " l=\"" ) ) { continue; }
-        if( const char c = doc[ pEnd + symAttr.size() ]; c >= '0' && c <= '9' ) { continue; }   // as lineSite: both forms take the same ranges
-        const Range* r = rangeOf( ranges, doc.substr( at + open.size(), pEnd - at - open.size() ), doc.substr( pEnd + symAttr.size(), symEnd - pEnd - symAttr.size() ), false );
-        if( r != nullptr ) { sites.push_back( { symEnd + 1, elementRange( *r ), elementRange( *r ).size(), false } ); }
+        if( const std::size_t past = rowlines::inertEnd( doc, at, doc.size() ); past != 0 ) { at = past - 1; }   // past > at: search on from its end
+        else if( doc.substr( at ).starts_with( "<t p=\"" ) ) { elementSite( doc, at, ranges, sites ); }
     }
 }
 

@@ -126,15 +126,32 @@ def unrank(body):
     return b"".join(out) + body[at:]
 
 
+def in_cdata(b, at):
+    """Is offset `at` inside a CDATA section (opened before it, not closed by then)?"""
+    o = b.rfind(b"<![CDATA[", 0, at)
+    if o < 0: return False
+    c = b.find(b"]]>", o)
+    return c < 0 or c + 3 > at
+
+
+def without_row_clauses(head):
+    """The page before </ctx> without the legend clauses the line form adds."""
+    ranged = False
+    for c in (RANGED_CLAUSE, ROWS_CLAUSE, RSEQ_CLAUSE):
+        if head.endswith(c): head = head[:-len(c)]; ranged = ranged or c == RANGED_CLAUSE
+    if ranged: return head
+    # a --legend=ref answer (MCP, legendseen.h) drops the row clause it already sent and writes its own notes after the rest, so
+    # the ranged-pointer clause (not a dictionary entry) can sit before them: the last copy outside CDATA is removed (a served
+    # signature or body may spell the clause's bytes, e.g. forreadnarrow.h's own kRangedPointerClause)
+    i = head.rfind(RANGED_CLAUSE)
+    while i >= 0 and in_cdata(head, i): i = head.rfind(RANGED_CLAUSE, 0, i)
+    return head if i < 0 else head[:i] + head[i + len(RANGED_CLAUSE):]
+
+
 def decode(b):
     k = b.rfind(b"</ctx>")
     if k >= 0:
-        head = b[:k]
-        for c in (RANGED_CLAUSE, ROWS_CLAUSE, RSEQ_CLAUSE):
-            if head.endswith(c): head = head[:-len(c)]
-        # a --legend=ref answer (MCP, legendseen.h) drops the row clause it already sent and writes its own notes after the rest, so
-        # the ranged-pointer clause (not a dictionary entry) can sit before them: it is removed wherever it is
-        b = head.replace(RANGED_CLAUSE, b"", 1) + b[k:]
+        b = without_row_clauses(b[:k]) + b[k:]
     for name, s, e, c in reversed(top_sections(b)):
         otag = b[s:e]; body = b[e:c]
         if body.startswith(b"<![CDATA[") and body.endswith(b"]]>") and body.find(b"]]>") == len(body) - 3:
