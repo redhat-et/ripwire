@@ -98,15 +98,14 @@ private:
                 timedOut = true;
                 return false;
             }
-            if( now >= nextStop() )
-            {
-                silenced = true;
-                return false;
-            }
-            const std::int64_t leftMs = std::chrono::duration_cast<std::chrono::milliseconds>( std::min( nextStop() - now, Clock::duration( std::chrono::milliseconds( kPollMs ) ) ) ).count() + 1;
+            // Silence is decided only by a poll that found the pipe EMPTY: a reader that was itself descheduled past the limit reads what
+            // git wrote meanwhile first (a wait of at least 1 ms), so a starved reader is never mistaken for a silent git.
+            const Clock::duration waitFor = std::clamp( nextStop() - now, Clock::duration::zero(), Clock::duration( std::chrono::milliseconds( kPollMs ) ) );
+            const std::int64_t    leftMs  = std::chrono::duration_cast<std::chrono::milliseconds>( waitFor ).count() + 1;
             const long got = os::pipeReadSome( pipe_, block_.data(), block_.size(), static_cast<int>( leftMs ) );
             if( got == os::kPipeNothingYet )
             {
+                silenced = silence_ != Clock::duration::zero() && Clock::now() >= lastBlockAt_ + silence_;
                 continue;
             }
             const auto arrived = Clock::now();
