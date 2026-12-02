@@ -790,8 +790,8 @@ install_legend_seen_default()
 # ── WORKFLOW-DEFAULT (owner decision 2026-12-02): the default, applied where a Claude skills install or a --hook install
 #    ends. NOT from the narrow single-hook installers (--hook-subagent-primer, --hook-legend-seen alone), whose footprint
 #    their gates pin. It never fails the run: without jq, without the hook files beside this checkout (a release that
-#    stages none) or with a settings.json it cannot merge, it says so and the rest of the install stands.
-#    test/workflowhookcheck.sh (D1)-(D7).
+#    stages none), with a settings.json it cannot merge or a temp file it cannot create, it says so and the rest of the
+#    install stands. test/workflowhookcheck.sh (D1)-(D7), (D9).
 install_workflow_default()
 {
     [ "$mode" = "claude" ] || return 0
@@ -808,8 +808,12 @@ install_workflow_default()
         echo "skipped the workflow hook: hooks/ripwire-workflow.sh is not beside $src"
         return 0
     fi
-    claude_settings_for --hook-workflow
-    install_claude_workflow "$settings" || true
+    # In a subshell: claude_settings_for and mk_tmp `exit` on failure (right for an install that asked for this hook), and
+    # in the main shell that exit would end a skills install over an optional hook. The subshell sets its own EXIT trap,
+    # because a subshell does not run the parent's, so a temp file it made is still removed. (#974, CodeRabbit)
+    if ! ( trap cleanup_tmps EXIT; claude_settings_for --hook-workflow; install_claude_workflow "$settings" ); then
+        echo "skipped the workflow hook: registering it failed (the reason is above); the rest of the install stands"
+    fi
 }
 
 # --hook-subagent-primer and --hook-workflow are hook-only and Claude-only (SubagentStart and this SessionStart text are
