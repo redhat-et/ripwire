@@ -1097,7 +1097,14 @@ file(WRITE "${_ripwire_bash_ignorelist}"
 # #6c policed that by hand; PR #964 (route.def captures) still reached it through `std::ranges::binary_search( vector<
 # std::string>, string_view )` in parameterBinds and aborted the Linux asan leg with
 #   string_view:575:38: runtime error: unsigned integer overflow: 1 - 2 cannot be represented in type 'size_type'
-# The exemption retires that rule: the fixture's test/g1_libstdcxx_probe.cpp now holds this entry on the Linux leg.
+# The same line then stores that wrapped size_type into `const difference_type __diff` IMPLICITLY (basic_string.h casts
+# explicitly, which is why its twin needs only the one section), so with the overflow exempt the next report is
+#   string_view:575:33: runtime error: implicit conversion from type 'size_type' ... of value 18446744073709551615
+#   ... to type 'const difference_type' ... changed the value to -1
+# (the fixture probe, CI run 46908500267) — a defined conversion the integer group's implicit-integer-sign-change check
+# flags, exempted for this header the way <format>'s is below. Two sections for string_view, no others: the subtraction
+# and its signed reading are the whole mechanism. The exemption retires that rule: the fixture's
+# test/g1_libstdcxx_probe.cpp now holds both entries on the Linux leg.
 # <format> / <print> (libstdc++ 14): the formatting scanner spells "npos" as an int -1 converted to size_t
 # (c++/14/format:3903 under GCC 14.2, reached from std::print via vprint_nonunicode) — a DEFINED conversion the
 # Clang-only integer group flags as suspicious, in library code this tree does not own; exempted the way
@@ -1116,7 +1123,8 @@ file(WRITE "${_ripwire_libstdcxx_ignorelist}"
   "src:*/include/c\\+\\+/*/string_view\n"
   "src:*/include/c\\+\\+/*/format\n"
   "src:*/include/c\\+\\+/*/print\n"
-  "[implicit-integer-sign-change]\nsrc:*/include/c\\+\\+/*/format\n"
+  "[implicit-integer-sign-change]\nsrc:*/include/c\\+\\+/*/string_view\n"
+  "src:*/include/c\\+\\+/*/format\n"
   "src:*/include/c\\+\\+/*/print\n"
   "[implicit-signed-integer-truncation]\nsrc:*/include/c\\+\\+/*/format\n"
   "src:*/include/c\\+\\+/*/print\n"
