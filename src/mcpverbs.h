@@ -4102,6 +4102,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     // VERB-DEF-ROWS: the CLI --uses' <def> rows, the same helper (root-relative exactly when the rows below are)
     const std::string  usDefPrefix = ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string();
     const UsesDefTable usDefs      = usesDefTable( ing, defs, usDefPrefix );
+    // CALLER-RANGE (callerrange.h): the CLI --uses rows' in_at=, the same helper and kill switch, so the two surfaces agree
+    const std::vector<std::string> usInAt = useEnclosingRangeAttrs( ing, sites, upw.begin, upw.end, callerRangeOn() );
 
     rw::MemoryStream stream;
     std::FILE* const mem = stream.open();
@@ -4123,7 +4125,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
-                    + usDefs.legend ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usDefs.legend
+                    + std::string( useEnclosingRangeLegend( usInAt ) ) ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS; CALLER-RANGE
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
                   graphCountDisclosure( rw::graphGaugeClauses( ix.g ) ).c_str(),
@@ -4152,6 +4155,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
         {
             rw::emitTo( mem, " in_id=\"{}\"", ex( u.in ).c_str() ); // §P8: MCP twin of the CLI --uses rename
         }
+        rw::emitTo( mem, "{}", useEnclosingRangeAttrAt( usInAt, siteIndex - upw.begin ) );   // CALLER-RANGE: in_at= beside in_id=, as the CLI
         rw::emitRaw( mem, "/>" );
     }
     rw::emitRaw( mem, "</uses>" );
