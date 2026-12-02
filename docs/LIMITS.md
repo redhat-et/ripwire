@@ -1320,6 +1320,14 @@ Discloses: **none**
 | `kNotFoundTextFiles` | `512` | — | hit files read for the whole-word test |
 | `kNotFoundTextRows` | `20` | — | <text> rows printed (text_files= counts every file) |
 
+### `src/outputceiling.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kInlineCapBytesDefault` | `28000` | — | — |
+
 ### `src/packtask.h`
 
 Discloses: `capped`, `mention_syms_capped`, `ranking_capped`
