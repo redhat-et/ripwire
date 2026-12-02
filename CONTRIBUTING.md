@@ -170,8 +170,11 @@ The gates are `bash` scripts: run them from **Git Bash** (it ships with Git for 
 `.exe` path, for example `bash test/metricscheck.sh "$PWD/build/ripwire.exe"`. On Windows, CI runs the
 binary, ctest and the determinism and well-formedness checks, not the whole gate suite. A gate that
 assumes a POSIX tool can therefore still fail there, and that failure is a bug worth an issue.
-WSL2 with Ubuntu runs the full suite exactly as [Building on Linux](#building-on-linux) describes, but
-its builds are much slower, so keep it as the fallback for a gate that won't run natively.
+**Second choice: WSL2 with Red Hat's official RHEL image.** Red Hat publishes a RHEL image for WSL2 on
+its [download page](https://developers.redhat.com/products/rhel/download), and the no-cost Red Hat
+Developer subscription covers it. Inside it, the full suite runs as [Building on Linux](#building-on-linux)
+describes, on the same RHEL family CI's `rhel` (ubi9) leg builds. WSL2 builds are much slower than native
+ones, so use it for a gate that won't run natively, not as your everyday build.
 
 **MinGW-w64 GCC is not supported yet.** The tree does not build with it (MSYS2, WinLibs and the GCC
 bundled with Code::Blocks or Dev-C++ all hit the same errors), and no CI leg covers it. Adding that
