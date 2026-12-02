@@ -983,12 +983,19 @@ inline std::size_t forLegendCommentAt( std::string_view doc ) noexcept
 // one that ends in kFullLegendPointer), whose definitions stop at paging and acting: there the clauses are one pointer away, in the
 // full legend, like every other non-paging definition. Read off the page served, so every path (paged, whole, budgeted, legacy
 // order) decides it the same way. Returns the bytes added.
-inline std::size_t gradeInto( std::string& doc, const rw::answergrade::AnswerGradeMarks& marks )
+// The bytes a grade added: all of them, and those inside a block the root's est_tokens= leaves out (<reexports>, a held block the fitter
+// prices on its own, forHeldBlocksPrice), which the root's price must not charge a second time (CodeRabbit #954).
+struct GradeBytes
+{
+    std::size_t total = 0;
+    std::size_t held  = 0;
+};
+inline GradeBytes gradeInto( std::string& doc, const rw::answergrade::AnswerGradeMarks& marks )
 {
     namespace ag = rw::answergrade;
     const std::size_t before = doc.size();
-    const std::size_t blocks = ag::addToOpenTag( doc, "callers", marks.callers ) + ag::addToOpenTag( doc, "sigs", marks.sigs )
-                             + ag::addToOpenTag( doc, "reexports", marks.reexports );   // children of the root, never a nested namesake
+    const std::size_t held   = ag::addToOpenTag( doc, "reexports", marks.reexports );   // children of the root, never a nested namesake
+    const std::size_t blocks = ag::addToOpenTag( doc, "callers", marks.callers ) + ag::addToOpenTag( doc, "sigs", marks.sigs ) + held;
     const std::size_t root   = ag::addToOpenTag( doc, "ctx", marks.root );
     if( blocks + root > 0 && !marks.clauses.empty() )
     {
@@ -1001,7 +1008,7 @@ inline std::size_t gradeInto( std::string& doc, const rw::answergrade::AnswerGra
                         root > 0 && blocks == 0 ? marks.clauses.substr( marks.clauses.find( "; class=" ) ) : marks.clauses );
         }
     }
-    return doc.size() - before;
+    return { doc.size() - before, held };
 }
 
 // A plain count the root states (` key="N"`): where its digits are and their value; nullopt when the root does not state one.
@@ -1045,7 +1052,28 @@ struct GradeFit
     std::size_t reserveBytes = 0;       // what is appended after the grade under that cap (the question-sites block)
     std::size_t tokenLimit   = 0;       // a --token-budget / --max-tokens limit the answer's price must stay within (0: none)
     bool        asked        = false;   // --answer-grade=on was typed: a grade that does not fit is named on stderr
+    const rw::ForAnswerLedger* ledger = nullptr;   // the render's converged price ledger (null: none), which prices the grade exactly
+    bool        fitted       = false;   // the limit is a fitted budget's (runForLensFitted): it holds est_tokens= plus the held blocks' price
 };
+
+// est_tokens= with `addedBytes` more priced markup. Through the render's converged ledger when it reproduces the printed number: the
+// emitter's own fixpoint over the combined markup, so the rounding and the number's own digits are charged once, as for any other
+// markup (CodeRabbit #954: rounding the added bytes apart could price one token under). Else the added bytes at the markup rate.
+inline std::size_t gradedEstTokens( std::size_t printed, std::size_t addedBytes, const rw::ForAnswerLedger* ledger )
+{
+    std::size_t was = 0;
+    if( ledger != nullptr && ledger->priced )
+    {
+        (void)rw::pricedRootAttrTokens( ledger->markupBytes, rw::kBytesPerTokenDefault, ledger->bodyTokens, &was );
+    }
+    if( ledger == nullptr || !ledger->priced || was != printed )
+    {
+        return printed + rw::tokensForEmittedBytes( addedBytes, rw::kBytesPerTokenDefault );
+    }
+    std::size_t now = 0;
+    (void)rw::pricedRootAttrTokens( ledger->markupBytes + addedBytes, rw::kBytesPerTokenDefault, ledger->bodyTokens, &now );
+    return now;
+}
 
 // A grade that did not fit: the page is served ungraded (report-only, so the answer is the one without it, byte for byte). A grade the
 // caller asked for by name is named on stderr, outside the capped XML, with the limit that bound (CodeRabbit #866); a default-on
@@ -1071,16 +1099,18 @@ inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGra
         return;
     }
     std::string       graded = doc;
-    const std::size_t added  = gradeInto( graded, marks );
-    if( added == 0 )
+    const GradeBytes  added  = gradeInto( graded, marks );
+    if( added.total == 0 )
     {
         return;
     }
     if( const std::optional<RootCount> est = rootCountOf( graded, "est_tokens" ) )
     {
-        const std::size_t priced = est->n + rw::tokensForEmittedBytes( added, rw::kBytesPerTokenDefault );
-        // the budget's own price (ForBudgetFitter::fitsWhole): est_tokens= plus the blocks a budget holds (budgetmonotonecheck (b))
-        if( fit.tokenLimit > 0 && priced + rw::forHeldBlocksPrice( graded ) > fit.tokenLimit )
+        // the held block's own bytes stay out of the root's price: forHeldBlocksPrice charges the graded block whole, once
+        const std::size_t priced = gradedEstTokens( est->n, added.total - added.held, fit.ledger );
+        // a fitted budget's own price (ForBudgetFitter::fitsWhole): est_tokens= plus the blocks it holds (budgetmonotonecheck (b)); a
+        // budget answered without the fitter (--signatures-only) bounds est_tokens= alone
+        if( fit.tokenLimit > 0 && priced + ( fit.fitted ? rw::forHeldBlocksPrice( graded ) : 0 ) > fit.tokenLimit )
         {
             noteGradeOmitted( fit, "the token limit", fit.tokenLimit );
             return;
@@ -6060,7 +6090,7 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
     // a block the budget cut is no longer the set its grade describes.
     if( wholeFit )
     {
-        applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn } );
+        applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn, .ledger = &ledger, .fitted = true } );
     }
     return out;
 }
@@ -6238,11 +6268,17 @@ inline std::size_t forSitesBytes( const rw::ForAnswerLedger& ledger ) noexcept
 }
 // ANSWER-GRADE: the limit the grade fits under on the page served: a page SIZE-PAGE cut states its cap as budget_bytes=, and the
 // grade fits under it with `reserveBytes` still to come, or is not served (pagebudgetcheck (K)/(O): budget_bytes= is never raised).
-inline GradeFit forGradeFit( const rw::Config& cfg, std::size_t reserveBytes = 0 )
+// A budget answered on this path (--signatures-only renders its own fit) bounds the grade as runForLensFitted's does: the grade rides
+// only while est_tokens= with it stays within the limit (CodeRabbit #954).
+inline GradeFit forGradeFit( const rw::Config& cfg, const rw::ForAnswerLedger& ledger )
 {
+    const std::size_t target  = cfg.tokenBudget;
+    const std::size_t ceiling = cfg.maxTokens > 0 && cfg.detail > 0 ? std::size_t( cfg.maxTokens ) : 0;
     return { .pageCapped   = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetKnob().on,
-             .reserveBytes = reserveBytes,
-             .asked        = cfg.answerGradeSpec == rw::answergrade::kOn };
+             .reserveBytes = forSitesBytes( ledger ),
+             .tokenLimit   = target > 0 && ceiling > 0 ? std::min( target, ceiling ) : std::max( target, ceiling ),
+             .asked        = cfg.answerGradeSpec == rw::answergrade::kOn,
+             .ledger       = &ledger };
 }
 
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
@@ -6268,7 +6304,7 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );
         }
         // ANSWER-GRADE: the same grade as the answer-first posture's, so the two stay byte permutations (foranswerfirstcheck CL4)
-        applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, forSitesBytes( r.ledger ) ) );
+        applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
         rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
@@ -6316,7 +6352,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             (void)rw::actline::insertActLine( doc, 0, &r.ledger );   // BR1 (foractline.h): into the raw render, as every path does — first
             if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
             {
-                applyAnswerGrade( *tiny, r.ledger.answerGrade, forGradeFit( d.cfg, forSitesBytes( r.ledger ) ) );   // ANSWER-GRADE: after the shape
+                applyAnswerGrade( *tiny, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
                 rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
                 std::fwrite( tiny->data(), 1, tiny->size(), stdout );
                 return r.rc;
@@ -6338,7 +6374,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             {
                 forBodyPointers( d, *early );
                 (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
-                applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, forSitesBytes( r.ledger ) ) );
+                applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
                 rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
                 std::fwrite( early->data(), 1, early->size(), stdout );
                 return r.rc;
@@ -6350,7 +6386,7 @@ std::optional<int> runForLens( const MainDispatch& d )
             }
             forBodyPointers( d, doc );
             (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
-            applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, sitesBytes ) );   // ANSWER-GRADE: after paging, so no row moves
+            applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after paging, so no row moves
             rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
             noteWholeAnswerOverCeiling( d.cfg, doc.size() );
             std::fwrite( doc.data(), 1, doc.size(), stdout );
