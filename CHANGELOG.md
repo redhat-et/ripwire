@@ -516,6 +516,8 @@ reach (declined calls, value uses, interface contracts, slot or pattern dispatch
 selector (its importers are one hop of imports), when the cut falls inside the first hop, nor with `--legend=full` or `--json`.
 `--exploratory-stop=off` (or `RIPWIRE_EXPLORATORY_STOP=0`) serves every answer as before.
 
+`--impact=SYM --legend=full` now carries the same `stop=` coverage clause (and `covered_d=`) as the default legend; before, the full legend dropped it.
+
 ### Changed — the first-edit check gets its own randomized arm, independent of the primer (2x2)
 
 On the owner's ruling, the before-the-first-edit check (`hooks/ripwire-nudge.sh` §FIRSTEDIT) now has its own assignment. That gives four cells: neither, primer only, check only, both.
@@ -1267,6 +1269,8 @@ Page 1 of a default (CLI, no `--legend=`) `--for` answer used to end with the wh
 ### Changed — the workflow text asks for the user's question as asked
 
 The `--for` line in the workflow text, the README block and the orient skills now reads `--for='<the question word for word, each ' as '\''>'` instead of asking for the question or task "in your own words" — single quotes, with each apostrophe written as `'\''`, so a backtick or `$` in the question stays inert instead of running in the shell; the line for a change stays as it was.
+
+The session-start workflow text now sends "add a feature" to `--exemplar` first (changing behaviour keeps `--for`) and names error text and keys on the `--grep` line, at the same 1,711 B; the router skill names `--defs`, `--exemplar` and `--dead-code` for those moments.
 
 ### Changed — a served `--for` no longer re-reads the corpus: the literal scan, the clone pass and the manifest probe answer from a per-index record
 
