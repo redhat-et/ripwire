@@ -152,8 +152,8 @@ printf 'escape-time also works in config files.\n' >> "$LocationDoc"
 LA="$( loc_run --legend=compact )" || no 'L2d over-cap control: command failed'
 LB="$( lit <<<"$LA" )"
 if has "$LB" 's="escape-time" shape="flag"' && has "$LB" 'comment="1" test="1" doc="5"' && has "$LB" 'next="--grep=escape-time"' \
-   && ! has "$LB" '<lo ' && ! has "$LA" 'lo: counted comment, test and doc hit'; then
-    ok 'L2d [G] seven other hits keep the counts and grep pointer'
+   && has "$LB" '<ls ' && ! has "$LB" '<lo ' && ! has "$LA" 'lo: counted comment, test and doc hit'; then
+    ok 'L2d [G] seven other hits keep the counts, source rows and grep pointer'
 else no "L2d wrong over-cap behavior: ${LB:0:700}"; fi
 printf 'const char *option = "escape-time";\n' > "$LOC/opts.c"
 : > "$LOC/tests/test_opts.py"
@@ -161,8 +161,8 @@ printf 'Adjust escape-time here.\nAnother escape-time example.\n' >> "$LocationD
 LA="$( loc_run --legend=compact )" || no 'L2e docs-only over-cap control: command failed'
 LB="$( lit <<<"$LA" )"
 if has "$LB" 's="escape-time" shape="flag"' && has "$LB" 'comment="0" test="0" doc="7"' && has "$LB" 'next="--grep=escape-time"' \
-   && ! has "$LB" '<lo ' && ! has "$LA" 'lo: counted comment, test and doc hit'; then
-    ok 'L2e [G] seven doc hits alone keep the counts and grep pointer'
+   && has "$LB" '<ls ' && ! has "$LB" '<lo ' && ! has "$LA" 'lo: counted comment, test and doc hit'; then
+    ok 'L2e [G] seven doc hits alone keep the counts, source rows and grep pointer'
 else no "L2e wrong docs-only over-cap behavior: ${LB:0:700}"; fi
 # ── L3 ──
 QA="$( run '--for="dependency cycle detected" error' )"; Q="$( lit <<<"$QA" )"
