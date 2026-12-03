@@ -1864,7 +1864,7 @@ $ ./build/ripwire . --deps
 
 **Answers:** dump the whole file/import graph as one uncapped, versioned JSON document the resolved file->file import graph for TOOL consumers (#477): JSON always, with or without --json.
 
-schema=ripwire.graph/v1, schemaVersion= bumps with the key set. nodes are files in crawl order (id, root-relative path, lang); edges are distinct directed includer->included pairs (from, to, role=import), the graph --deps and --arch count, and import edges never carry prov. totals= are TOTALS, never floors: no cap, no paging, and a run that cannot emit the whole document exits non-zero with nothing on stdout. omitted= counts what the graph leaves out by design (lazyEdges, and unresolvedImports: in-repo imports no edge resolved). languages= says per language whether file edges were resolved, unmeasured (Go, Java, Swift: no import read, not zero) or not_applicable. at= is the house stamp, null off git. One root per dump. --role=call and --role=all parse and refuse until the call-edge slice lands.
+schema=ripwire.graph/v1, schemaVersion= bumps with the key set. nodes are files in crawl order (id, root-relative path, lang); edges are distinct directed includer->included pairs (from, to, role=import), the graph --deps and --arch count, and import edges never carry prov. totals= are TOTALS, never floors: no cap, no paging, and a run that cannot emit the whole document exits non-zero with nothing on stdout (so does a path that is not UTF-8, or a stdout that refuses the write). omitted= counts what the graph leaves out (lazyEdges; unresolvedImports: in-repo imports no edge resolved; tsconfigUnread: configs whose extends base is not in the tree). languages= says per language whether file edges were resolved, unmeasured (Go, Java, Swift: not a total, not zero) or not_applicable. at= is the house stamp, null off git. One root per dump. --role=call and --role=all parse and refuse until the call-edge slice lands.
 
 **Shaped by:** `--json`
 
@@ -1872,7 +1872,7 @@ schema=ripwire.graph/v1, schemaVersion= bumps with the key set. nodes are files 
 
 - dump the whole file/import graph as one uncapped, versioned JSON document the resolved file->file import graph for TOOL consumers (#477): JSON always, with or without --json.
 - edges are distinct directed includer->included pairs (from, to, role=import), the graph --deps and --arch count, and import edges never carry prov.
-- totals= are TOTALS, never floors: no cap, no paging, and a run that cannot emit the whole document exits non-zero with nothing on stdout.
+- totals= are TOTALS, never floors: no cap, no paging, and a run that cannot emit the whole document exits non-zero with nothing on stdout (so does a path that is not UTF-8, or a stdout that refuses the write).
 
 ### `--hotspots`
 
