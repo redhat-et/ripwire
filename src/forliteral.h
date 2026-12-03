@@ -196,7 +196,7 @@ inline constexpr std::string_view kForLiteralLegend =
     "fewer), x = an excerpt of a longer one (l= its line ranges: the signature line and a window around each site, an ellipsis "
     "line between them; of= the body's lines; cut=1: a line over 200 bytes was cut; next= the whole body); body=above: printed "
     "above, held: its owner body is past the 3-body cap, not printed. floor=1: scan stopped early or a site "
-    "was not classified (k=?), counts are floors. next= uses grep defaults (grep-in=any includes all tiers). -->";
+    "was not classified (k=?), counts are floors; next= on lit lists every site. -->";
 inline constexpr std::string_view kForCompactLiteralLegend =
     "<!-- ripwire for lit: byte-exact scan for the task's literal (s=, shape=), not in est_tokens (bytes=). ls: a source line with it "
     "(k=string|code|?; in=/ink= its def; lines=a-b adds the lines after). hits=/src= all/source lines (shown=; capped=1: more); "
@@ -204,8 +204,10 @@ inline constexpr std::string_view kForCompactLiteralLegend =
     "cut=1: lines cut; next= whole); body=above|held: printed above|past the 3-body cap. -->";
 static_assert( kForLiteralLegend.find( "--", 4 ) == kForLiteralLegend.size() - 3 && kForCompactLiteralLegend.find( "--", 4 ) == kForCompactLiteralLegend.size() - 3,
                "the only double hyphen in a legend comment is its closing: one inside is not well-formed XML" );
+// Inline on the pages that use it, so adding it does not change the shared dictionary ID.
 inline constexpr std::string_view kForLiteralOtherLegend =
-    "<!-- ripwire for lit: lo: counted comment, test and doc hit outside ls rows. p= root-relative path, l= line. -->";
+    "<!-- ripwire for lit: lo: counted comment, test and doc hit outside ls rows. p= root-relative path, l= line."
+    " These rows and this legend are outside est_tokens. -->";
 
 // present only with shape=dotted|message, so the bytes of a quoted or const fire do not move; the name of the shape is the row's whole
 // reading, the base legend above still defines every other attribute
@@ -276,11 +278,11 @@ inline constexpr std::string_view kForLiteralCutLegend =
     "<!-- ripwire for lit: rows near the answer first: a site in a file or directory of its rows, bodies or the literal's own definitions, or one call "
     "from them (not through a hub). lit_cut=N (printed when the cut moved a row): N read sites not rows, when the sites do not all fit: a vendored, "
     "minified or generated copy beside product sites, a site far from the answer, or a row of another table than the one in the answer's file (with "
-    "none there: the home table, most rows, then a #define list, then most sites outside functions); a registration the reserve holds is kept. "
-    "next= uses grep defaults (grep-in=any includes all tiers). -->";
+    "none there: the home table, most rows, then a #define list, then most sites outside functions); a registration the reserve holds is kept; next= "
+    "lists every site. -->";
 inline constexpr std::string_view kForCompactLiteralCutLegend =
     "<!-- ripwire for lit: near rows first (a file or dir of the answer or the literal's defs, or one call away); lit_cut=N sites not rows: when not "
-    "all fit, far ones, another table, vendored copies. next= uses grep defaults (grep-in=any includes all tiers). -->";
+    "all fit, far ones, another table, vendored copies; next= lists all. -->";
 static_assert( kForLiteralCutLegend.find( "--", 4 ) == kForLiteralCutLegend.size() - 3 && kForCompactLiteralCutLegend.find( "--", 4 ) == kForCompactLiteralCutLegend.size() - 3,
                "the only double hyphen in a legend comment is its closing" );
 
@@ -4744,9 +4746,17 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
     }
 
     std::string& x = out.xml;
+    // Keep the original legend bytes when no other hits were counted.
+    const auto appendGrepLegend = [&]( std::string_view legend )
+    {
+        const auto nextAt = scan.other.hitCount > 0 ? legend.rfind( "; next=" ) : std::string_view::npos;
+        x.append( legend.substr( 0, nextAt ) );
+        if( nextAt != std::string_view::npos ) { x += ". next= uses grep defaults (grep-in=any includes all tiers). -->"; }
+    };
     if( limits.withLegend )
     {
-        x = compactLegend ? std::string( kForCompactLiteralLegend ) : std::string( kForLiteralLegend );
+        if( compactLegend ) { x += kForCompactLiteralLegend; }
+        else                { appendGrepLegend( kForLiteralLegend ); }
         x += !policy.legend.empty() ? policy.legend : ( lit.tryNo > 1 ? kForLiteralKeyLegend : std::string_view() );
         x += policy.boundary == lit_detail::LitBoundary::Flag && lit.tryNo > 1 ? kForLiteralFlagTryLegend : std::string_view();   // the flag clause carries no try= sentence of its own
         x += limits.strongOnly ? kForLiteralStrongLegend : std::string_view();   // the whole task has no cue word: every element of it lists strong rows only
@@ -4772,7 +4782,7 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
     }
     if( cutMovedRow && !limits.cutLegendAbove )
     {
-        x += compactLegend ? kForCompactLiteralCutLegend : kForLiteralCutLegend;   // present only with lit_cut=
+        appendGrepLegend( compactLegend ? kForCompactLiteralCutLegend : kForLiteralCutLegend );   // present only with lit_cut=
         out.cutLegend = true;
     }
     x += "<lit s=\"";
