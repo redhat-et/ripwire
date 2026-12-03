@@ -21,7 +21,7 @@
 //   * counts beside them for what is NOT a handler: comment= (comment sites in source files, and a Python docstring: a triple-quoted
 //     string that is the first statement of a module, class or def body; a string opening a call-argument line is a site),
 //     test= (test or bench paths), doc= (docs, shell scripts, config files). A small set of those hits gets <lo p= l=/> locations
-//     after the source evidence, if it fits. The grep verb lists every site (next=);
+//     after the source evidence, if it fits. Add --grep-in=any to the grep follow-up (next=) to include all hit tiers;
 //   * <b> the whole body of the function or method holding a shown site when it is kForLiteralWholeBodyLines lines or fewer
 //     (at most kForLiteralBodies owners in row order), or <x> an excerpt of a longer one: its signature line plus one window
 //     [site-1, site+5] per shown site (windows merged only where they touch; l= lists the ranges, an ellipsis line sits between
@@ -4875,19 +4875,18 @@ struct TableLiteralOutput
 
     ForLiteralRender finish()
     {
-        std::string_view legend = kForLiteralOtherLegend;
         for( const auto& block : std::span( blocks ).first( count ) )
         {
             // Spend only the room left after all anchors have their source rows.
             const auto& locationFallback = block.xml;   // the counts and grep follow-up stay in the base anchor
             if( !block.withLocations.empty() )
             {
-                const std::size_t addedBytes = block.withLocations.size() - locationFallback.size() + legend.size();
+                // Each location-bearing anchor can start on a separate page.
+                const std::size_t addedBytes = block.withLocations.size() - locationFallback.size() + kForLiteralOtherLegend.size();
                 if( used + addedBytes <= kForTableByteCap )
                 {
                     used += addedBytes;
-                    out.xml += legend;
-                    legend = {};
+                    out.xml += kForLiteralOtherLegend;
                     out.xml += block.withLocations;
                     continue;
                 }
