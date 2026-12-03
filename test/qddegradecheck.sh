@@ -118,8 +118,8 @@ mkfx(){
     g "$R" add -A; g "$R" commit -qm base
 }
 # target: complexity+nesting (grow), verbosity (chatty), params (wide 5->6), api-surface (api_scale 1->2, a header),
-# error-masking (an emptied catch), dead-code (legacy_used loses its caller), duplication + new-clone-of-reused-helper
-# (helper, fan-in 3, copied), placeholder (a TODO, a NotImplementedError stub), defect-shape (a .format arity miss); tangle (sweep, new)
+# error-masking (an emptied catch), dead-code (legacy_used loses its caller), new-clone-of-reused-helper
+# (helper, fan-in 3, copied), duplication (twin_a/twin_b, no reused helper), placeholder (a TODO, a NotImplementedError stub), defect-shape (a .format arity miss); tangle (sweep, new)
 mktarget(){
     local R="$1"
     printf '#pragma once\ninline int api_scale( int a, int b ) { return a * b; }\n' >"$R/src/api.h"
@@ -142,6 +142,10 @@ mktarget(){
         printf 'int drive( int x ) { return use1( x ) + use2( x ) + use3( x ) + wide( 1, 2, 3, 4, 5, 6 ) + grow( x ) + api_scale( x, 2 ) + chatty( x ); }\n'
     } >"$R/src/core.cpp"
     printf 'int helper_copy( int a, int b ) { int s = 0; for( int i = 0; i < a; ++i ) { s += i * b; if( s > 100 ) { s -= b; } } return s + a - b; }\n' >"$R/src/copy.cpp"
+    # a clone pair with NO reused helper: since QD-METRIC-FIXES the helper copy above is one new-clone-of-reused-helper row
+    # (no duplication row beside it), so duplication needs a group of its own to keep (A)'s one-row-per-kind premise
+    printf 'int twin_a( int n ) { int t = 0; for( int k = 0; k < n; ++k ) { if( k %% 3 == 0 ) { t += k * 7; } else { t -= k; } } return t * 2 - n; }\n' >>"$R/src/copy.cpp"
+    printf 'int twin_b( int n ) { int t = 0; for( int k = 0; k < n; ++k ) { if( k %% 3 == 1 ) { t += k * 7; } else { t -= k; } } return t * 2 - n; }\n' >>"$R/src/copy.cpp"
     {   # tangle (a NEW function: a 90-line body whose statements sit at nesting 6 — a new-symbol row, never gating)
         printf 'int sweep( int n )\n{\n    int r = 0;\n    for( int a = 0; a < n; ++a ) {\n        for( int b = 0; b < a; ++b ) {\n'
         printf '            if( a %% 2 ) {\n                while( r < b ) {\n                    if( b %% 3 ) {\n                        for( int c = 0; c < 2; ++c ) {\n'

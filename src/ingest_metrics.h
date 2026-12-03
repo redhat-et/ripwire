@@ -47,7 +47,7 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
            || kindIs( t, "repeat_statement" )   || kindIs( t, "elseif_statement" )
            // PHP 8: each `match` arm is a decision, exactly like C#'s switch_expression_arm and Ruby's
            // `when`. `match_default_expression` is the fall-through arm and is deliberately NOT counted,
-           // matching how a C-family `default:` label is not a decision.
+           // matching how a C-family `default:` label is not a decision (cc_isDefaultArm, applied in cc_walk).
            || kindIs( t, "match_conditional_expression" )
            || kindIs( t, "case_statement" )     || kindIs( t, "match_arm" )
            || kindIs( t, "expression_case" )    || kindIs( t, "communication_case" )
@@ -101,7 +101,9 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
 // switch costs 1 (not 1-per-case), rewarding dispatch tables over deep if/else (the house style).
 // else-if chains are flattened (a C-family else-if = +1, not +1+nesting). Boolean runs collapse:
 // `a && b && c` = +1, `a && b || c` = +2. Reported as `ccx` (raw fact, never a gate).
-// Known approximations: plain C-family `else {}` blocks aren't separately scored; recursion isn't added.
+// `else` (and Python's `else:`, Ruby's `elsif`) is the whitepaper's hybrid increment: +1 with no nesting
+// increment, scored on the else_clause / elif_clause below. Java, C# and Go have no else-clause node, so a plain
+// `else {}` there is not scored (an else-if is: its `if` is the alternative). Known approximation: recursion isn't added.
 // `lang` is read for the SAME single carve-out isDecisionType documents: Lua's `do … end` is a bare scope
 // block, not a loop or a try, so it neither scores nor deepens nesting. Every other language is unchanged.
 inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
@@ -1368,7 +1370,7 @@ inline void steer_noteCondition( CcAccum& acc, TSNode branch, std::string_view s
 // irreducible every control construct STRICTLY BETWEEN it and its target construct; irreducibility then
 // propagates OUTWARD to the function root (stopping at closure/nested-fn boundaries); a marked switch head
 // contributes every arm. ev = 1 + Σ (own cx decision weight of every marked construct). Weights are
-// EXACTLY `isNamed && isDecisionType(t)` — one weight-1 arena node per cyclo-counted decision node and
+// EXACTLY `isNamed && isDecisionType(t) && !cc_isDefaultArm` — one weight-1 arena node per cyclo-counted decision node and
 // never more — which is what makes ev <= cx structural rather than hoped for (boolean operators add to
 // cyclo but never enter the arena, widening the gap only in the safe direction).
 //
@@ -1457,6 +1459,17 @@ inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view 
         }
     }
     return false;
+}
+
+// McCabe counts DECISIONS: a switch over N case labels and a `default:` has N+1 paths and N decisions, so the default
+// arm adds none. A C-family `case_statement` and a C# `switch_section` are one node for both spellings; the default
+// one carries the anonymous `default` token among its direct children (its statements are named children, so a
+// `default` inside them is never seen here). A section that holds `case 1:` and `default:` together IS the default
+// path. Other grammars spell the default arm as its own node (`default_case`, `switch_default`, PHP's
+// `default_statement`), which isDecisionType never names.
+inline bool cc_isDefaultArm( TSNode n, const char* t, std::string_view src ) noexcept
+{
+    return ( kindIs( t, "case_statement" ) || kindIs( t, "switch_section" ) ) && ev_hasAnonKeyword( n, src, "default" );
 }
 
 // one label spelling across the grammars: Rust labels carry a leading tick (`'outer`), Swift statement
@@ -1701,7 +1714,7 @@ inline std::uint32_t ev_noteNode( EvCtx& ctx, TSNode n, const char* t, std::uint
     CtrlKind kind;
     if( ev_ctrlKindFor( t, lang, kind ) )
     {
-        return ev_appendCtrl( ctx, n, kind, std::uint16_t( isDecisionType( t, lang ) ? 1 : 0 ), parentIdx, lang, src );
+        return ev_appendCtrl( ctx, n, kind, std::uint16_t( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ? 1 : 0 ), parentIdx, lang, src );
     }
 
     // ── jumps. Every rule below: resolve the target (ancestors only — the arena already holds them in a
@@ -2184,6 +2197,22 @@ inline TangleBlockScore tangleBlocks_score( const CcAccum& acc ) noexcept
     return out;
 }
 
+// Is the if/if_expression `n` (whose parent is `p`) an else-if link, i.e. the parent if's `alternative`? In the
+// grammars that link the next arm with no else_clause wrapper (Java, C#, Go: `alternative` is the bare if) only the
+// ALTERNATIVE is; an if that is the parent's CONSEQUENCE is a braceless nested body (`if (a) if (b) x;`) and nests,
+// exactly as its braced form does. A grammar with no `alternative` field at all (Swift: no field names, and bodies
+// always take braces) keeps the old reading: an if directly under an if there can only be the else arm.
+inline bool cc_isElseIfLink( TSNode n, TSNode p )
+{
+    if( ts_node_is_null( p ) || !( kindIs( ts_node_type( p ), "if_statement" ) || kindIs( ts_node_type( p ), "if_expression" ) ) )
+    {
+        return false;
+    }
+    constexpr std::string_view kAlternative = "alternative";
+    const bool grammarHasAlternative = ts_language_field_id_for_name( ts_node_language( p ), kAlternative.data(), std::uint32_t( kAlternative.size() ) ) != 0;
+    return !grammarHasAlternative || ts_node_eq( n, fieldChild( p, NodeField::Alternative ) );
+}
+
 // A4-F25: NOT noexcept — the frame-stack vector allocates, so under memory pressure bad_alloc must be
 // allowed to propagate to the per-file degrade catch, not turn into terminate().
 /// Accumulate syntactic complexity and nesting in one iterative walk from start.
@@ -2244,7 +2273,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         steer_noteNode( acc, n, t, lang, src );
         const bool elixirDecision = elixirKeyword == "if" || elixirKeyword == "unless" || elixirKeyword == "for" || elixirKeyword == "with";
         const bool elixirControl = elixirDecision || elixirKeyword == "case" || elixirKeyword == "cond" || elixirKeyword == "receive" || elixirKeyword == "try";
-        if( isNamed && ( isDecisionType( t, lang ) || elixirDecision || ( lang == Lang::Elixir && kindIs( t, "stab_clause" ) ) ) )
+        if( isNamed && ( ( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ) || elixirDecision || ( lang == Lang::Elixir && kindIs( t, "stab_clause" ) ) ) )
         {
             ++acc.cyclo;
         }
@@ -2275,8 +2304,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         {
             const bool   isIf = ( kindIs( t, "if_statement" ) || kindIs( t, "if_expression" ) );
             const TSNode p    = parentOf( n );
-            const bool   elseIf = isIf && !ts_node_is_null( p )
-                                  && ( kindIs( ts_node_type( p ), "if_statement" ) || kindIs( ts_node_type( p ), "if_expression" ) );
+            const bool   elseIf = isIf && cc_isElseIfLink( n, p );
             const std::uint32_t childNest = elseIf ? nesting : nesting + 1;   // else-if doesn't deepen
             acc.cog += elseIf ? 1u : ( 1u + nesting );                           // flat +1 for else-if, else +1+nesting
             cc_noteDepth( n, nesting, childNest, acc, frame.chain );
