@@ -88,7 +88,8 @@ kForLiteralKeyLead	sink:truncateUtf8WithEllipsis
 kForLiteralMessageContent	none:a shape threshold of the literal test, not a cut (Stage 0 audit)
 kForLiteralMessageTries	pending:B43 SILENT CUT, follow-up card: fired 4 of 140; 0 of 4 changed when lifted
 kForLiteralMessageWords	none:a shape threshold of the literal test, not a cut (Stage 0 audit)
-kForLiteralTierFiles	sink:floor
+kForLiteralOtherHits	sink:hitCount
+kForLiteralTierFiles	sink:floor,anyUnclassified
 kForLiteralWholeBodyLines	sink:cut,shownRowCount
 kForLiteralWholeContent	none:a shape threshold of the literal test, not a cut (Stage 0 audit)
 kForOwnerHopRows	sink:capCut,firstCapCut
@@ -106,7 +107,7 @@ kForSelfHookCandidateRows	pending:B43 SILENT CUT, follow-up card: 0 fires
 kForSelfHookMethodRows	sink:shown,partial
 kForSelfHookSiteRows	sink:skipped
 kForTableAnchors	sink:cutLegend
-kForTableByteCap	sink:cutLegend
+kForTableByteCap	sink:cutLegend,locationFallback
 kForTableElementBytes	sink:cutLegend
 kForTableMaxAnchor	none:a shape threshold of the table test, not a cut (Stage 0 audit)
 kForTableOpenerLines	pending:B43 SILENT CUT (audit unsure), follow-up card: 0 fires

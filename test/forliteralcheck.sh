@@ -115,10 +115,46 @@ if has "$L" '<ls p="app/a_table.py" l="3" k="string" in="MODES" ink="var" lines=
     ok "L1c a string site outside any function carries the lines after it (lines=3-5)"
 else no "L1c table row context wrong: ${L:0:600}"; fi
 # ── L2 ──
-if has "$L" 'comment="2"' && has "$L" 'test="1"' && has "$L" 'doc="1"' && ! has "$L" 'p="tests/' && ! has "$L" 'p="README.md"' \
+if has "$L" 'comment="2"' && has "$L" 'test="1"' && has "$L" 'doc="1"' && ! has "$L" '<ls p="tests/' && ! has "$L" '<ls p="README.md"' \
    && ! has "$L" 'in="helper"' && ! has "$L" 'l="7" k='; then
     ok "L2 comment/docstring/test/doc sites counted (2/1/1), never an <ls> row"
 else no "L2 counts or rows wrong: ${L:0:600}"; fi
+# ── L2c/L2d ──
+LOC="$TMP/locations"
+mkdir -p "$LOC/docs" "$LOC/tests"
+git -C "$LOC" init -q
+cat > "$LOC/opts.c" <<'C'
+const char *option = "escape-time";
+// "escape-time" is set in milliseconds.
+int tty_next(const char *s) { return s[0] == "escape-time"[0]; }
+C
+LocationDoc="$LOC/docs/manual & keys.md"
+printf 'escape-time defaults to 500.\n\nSet escape-time before connecting.\nescape-time is in milliseconds.\nSee escape-time below.\n' > "$LocationDoc"
+printf 'option = "escape-time"\n' > "$LOC/tests/test_opts.py"
+loc_run(){ "$BIN" "$LOC" --no-cache '--for=escape-time option read and defined' "$@" </dev/null; }
+location_rows='<lo p="opts.c" l="2"/><lo p="tests/test_opts.py" l="1"/><lo p="docs/manual &amp; keys.md" l="1"/><lo p="docs/manual &amp; keys.md" l="3"/><lo p="docs/manual &amp; keys.md" l="4"/><lo p="docs/manual &amp; keys.md" l="5"/>'
+for loc_legend in compact full; do
+    LA="$( loc_run "--legend=$loc_legend" )" || no "L2c $loc_legend: command failed"
+    LB="$( lit <<<"$LA" )"
+    ln="$( grep -o '<lo ' <<<"$LB" | wc -l | tr -d ' ' )"
+    lb="$( printf '%s' "$LB" | wc -c | tr -d ' ' )"
+    if has "$LB" 's="escape-time" shape="flag"' && has "$LB" 'comment="1" test="1" doc="4"' && [ "$ln" = 6 ] \
+       && has "$LB" "$location_rows" && has "$LB" "bytes=\"$lb\"" && has "$LA" 'lo: counted comment, test and doc hit'; then
+        ok "L2c [P] $loc_legend: six other hits have ordered escaped locations, counted in lit bytes"
+    else no "L2c $loc_legend: wrong locations (lo=$ln): ${LB:0:850}"; fi
+done
+LA_off="$( RIPWIRE_NO_LITERAL_ANCHOR=1 loc_run --legend=full )" || no 'L2c no-anchor control: command failed'
+loc_est="$( grep -o ' est_tokens="[0-9][0-9]*"' <<<"$LA" | head -1 )"
+if [ -n "$loc_est" ] && has "$LA_off" "$loc_est" && ! has "$LA_off" '<lit '; then
+    ok 'L2c literal locations are outside est_tokens'
+else no 'L2c literal locations changed est_tokens'; fi
+printf 'escape-time also works in config files.\n' >> "$LocationDoc"
+LA="$( loc_run --legend=compact )" || no 'L2d over-cap control: command failed'
+LB="$( lit <<<"$LA" )"
+if has "$LB" 's="escape-time" shape="flag"' && has "$LB" 'comment="1" test="1" doc="5"' && has "$LB" 'next="--grep=escape-time"' \
+   && ! has "$LB" '<lo ' && ! has "$LA" 'lo: counted comment, test and doc hit'; then
+    ok 'L2d [G] seven other hits keep the counts and grep pointer'
+else no "L2d wrong over-cap behavior: ${LB:0:700}"; fi
 # ── L3 ──
 QA="$( run '--for="dependency cycle detected" error' )"; Q="$( lit <<<"$QA" )"
 nb="$( grep -o 'n="check_cycle"><!\[CDATA\[' <<<"$QA" | wc -l | tr -d ' ' )"
@@ -136,8 +172,8 @@ QB="$( run '--for="bad things happened here" error' )"; B2="$( lit <<<"$QB" )"
 if has "$B2" 's="bad things happened here" shape="quoted"' && has "$B2" 'comment="4"' \
    && has "$B2" '<ls p="app/errs.py" l="24" k="string" in="fail_hard" ink="fn"' \
    && has "$B2" '<ls p="app/errs.py" l="31" k="string" in="branch_str" ink="fn"' && has "$B2" '<ls p="app/Msg.kt" l="4"' && has "$B2" '<ls p="app/top.gd" l="1" k="string"' \
-   && ! has "$B2" 'p="app/errs.py" l="1"' && ! has "$B2" 'p="app/errs.py" l="6"' && ! has "$B2" 'p="app/errs.py" l="9"' \
-   && ! has "$B2" 'p="app/errs.py" l="17"'; then
+   && ! has "$B2" '<ls p="app/errs.py" l="1"' && ! has "$B2" '<ls p="app/errs.py" l="6"' && ! has "$B2" '<ls p="app/errs.py" l="9"' \
+   && ! has "$B2" '<ls p="app/errs.py" l="17"'; then
     ok "L2b only a first-statement string of a module/class/def body is a docstring (4); a call argument, an if-body string, a Kotlin raw string and a GDScript file-top string are sites"
 else no "L2b docstring position/language wrong: ${B2:0:900}"; fi
 # ── L4b ──
@@ -820,6 +856,10 @@ open(d+"/c.go","w").write("package a\n\nvar TC = map[string]int{\n\t\"k1\": bc_t
 open(d+"/s.go","w").write("package a\n\nfunc bc_one() {}\nfunc bc_two() {}\nfunc bc_three() {}\n")
 PY
   # AF1-fix (2026-11-18): a ~40 KB answer is paged (src/forpages.h); the window arm reads the WHOLE answer
+  # Together these two locations exceed the room left when the fixture lands above 39,200 B.
+  LongDoc="$BW/docs/$( printf '%0500d' 0 | fold -w 200 | paste -sd / - )"
+  mkdir -p "$LongDoc"
+  printf 'bc_one\nbc_one\n' > "$LongDoc/notes.md"
   A="$( cd "$BW" || exit 1; "$BIN" "$BW" --no-cache '--for=register `bc_one` `bc_two` `bc_three`' --page-bytes=0 </dev/null 2>/dev/null )"
   U="$( python3 -I -c '
 import sys,re
@@ -829,6 +869,19 @@ print(sum(el) if len(el)==2 else 0)' <<<"$A" )"
 done
 if [ -n "$T22F" ] && has "$A" '<lit_capped scanned="2" skipped="1"' && has "$A" 'next="--grep=bc_three"' && ! has "$A" '<lit s="bc_three"'; then ok "T22f two elements at ${T22F#* } B (past 39,200): the third anchor is counted in <lit_capped>, not printed"
 else no "T22f byte-cap window: landed=${T22F:-none} $( grep -o '<lit[_a-z]* s=\"[^\"]*\"\|<lit_capped[^>]*>' <<<"$A" | tr '\n' ' ' )"; fi
+if [ -n "$T22F" ] && [ "$U" -le 40000 ] && has "$( lit <<<"$A" )" 'doc="2"' && ! has "$A" '<lo ' \
+   && ! has "$A" 'lo: counted comment, test and doc hit'; then
+    ok 'T22g [G] a counted location cannot displace table anchors at the shared byte cap'
+else no 'T22g expected an over-budget doc location on the first table anchor'; fi
+TL="$TMP/table-location"
+mkdir -p "$TL/docs"
+printf 'package a\n\nconst flag_enabled = 1\nvar Flags = map[string]int{"x": flag_enabled}\n' > "$TL/opts.go"
+printf 'flag_enabled\n' > "$TL/docs/flags.md"
+LA="$( "$BIN" "$TL" --no-cache '--for=register `flag_enabled`' </dev/null )" || no 'T22h table control: command failed'
+LB="$( lit <<<"$LA" )"
+if has "$LB" 's="flag_enabled" shape="table"' && has "$LB" 'doc="1"' && has "$LB" '<lo p="docs/flags.md" l="1"/>'; then
+    ok 'T22h [P] a counted doc hit has a location when the table fits'
+else no 'T22h expected a table location with space left in the byte budget'; fi
 
 # ── T23-T29 (lane TABLE-CONST V2, fix round; [P] RED on e2df59ee): natural task wording, statements in function bodies, the capped note, silent anchors ──
 NF="$TMP/nfix"; mkdir -p "$NF/py" "$NF/src" "$NF/rs" "$NF/go"

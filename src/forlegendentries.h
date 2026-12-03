@@ -177,6 +177,7 @@ const std::string_view kForDocList[] =
     commentBody( rw::keybody::kKeyBodyLegend ),
     // foractline.h (BR1, ruling 178) — the act line's clause; appended, so no existing entry id moves
     commentBody( rw::actline::kActClause ),
+    commentBody( rw::kForLiteralOtherLegend ),
 };
 
 }   // namespace — forlegendentries.h section of main.cpp
