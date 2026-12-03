@@ -1479,14 +1479,6 @@ Discloses: `capped`
 | --- | --- | --- | --- |
 | `kPrDefaultBudgetTokens` | `8000` | — | — |
 
-### `src/qcoupling.h`
-
-Discloses: **none**
-
-| constant | value | class | note |
-| --- | --- | --- | --- |
-| `kCouplingCycleShown` | `8` | — | a cycle row lists at most this many members, then +N |
-
 ### `src/qdbestsince.h`
 
 Discloses: **none**
