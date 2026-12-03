@@ -229,17 +229,26 @@ ACT_STRIP='import re,sys; s=sys.stdin.read(); s=re.sub(r"<act read=\"[^\"]*\"/>"
 UG="$ROOT/test/lib/ungrade.py"
 A_OUT_GRADED="$A_OUT"
 A_OUT="$( printf '%s' "$A_OUT_GRADED" | python3 "$UG" )"
-A_OUT_UGOFF="$( RIPWIRE_ANSWER_GRADE=0 rw --for=FLOORANCHOR_uniquefn --legend=full )"
 a_graded_bytes="$( printf '%s' "$A_OUT_GRADED" | wc -c | tr -d ' ' )"
 a_bytes="$( printf '%s' "$A_OUT" | wc -c | tr -d ' ' )"
-if [ "$A_OUT" = "$A_OUT_UGOFF" ] && [ "$a_bytes" -lt "$a_graded_bytes" ]; then
-    ok "(4f) the ungrade is live and exact: $a_graded_bytes -> $a_bytes B, and the result is the RIPWIRE_ANSWER_GRADE=0 answer"
-elif [ "$A_OUT" = "$A_OUT_UGOFF" ] && printf '%s' "$A_OUT_UGOFF" | grep -q 'set="exact"'; then
+# TRAIN 0.7.1 (QSUBJECT #914 over ANSWER-GRADE, both by design): QSUBJECT re-prices the root's whole markup after the grade went in
+# (verbs_for.h forRepriceSubject, the house fixpoint), so the grade's own rounded price (applyAnswerGrade, the one ungrade.py takes
+# off) is not recoverable to the token from the subject-carrying answer: est_tokens= reads 1 off on 2 of every 5 root lengths
+# (measured over 20 fixture roots; CI's Linux and macOS roots both hit it). (4f) proves the ungrade on the subject-free twin, where
+# the grade is priced once, as ungrade.py reads it; (4h) below holds the subject strip.
+A_OUT_G1S0="$( RIPWIRE_QSUBJECT=0 rw --for=FLOORANCHOR_uniquefn --legend=full )"
+A_OUT_G0S0="$( printf '%s' "$A_OUT_G1S0" | python3 "$UG" )"
+A_OUT_UGOFF="$( RIPWIRE_QSUBJECT=0 RIPWIRE_ANSWER_GRADE=0 rw --for=FLOORANCHOR_uniquefn --legend=full )"
+a_g1s0_bytes="$( printf '%s' "$A_OUT_G1S0" | wc -c | tr -d ' ' )"
+a_g0s0_bytes="$( printf '%s' "$A_OUT_G0S0" | wc -c | tr -d ' ' )"
+if [ "$A_OUT_G0S0" = "$A_OUT_UGOFF" ] && [ "$a_g0s0_bytes" -lt "$a_g1s0_bytes" ]; then
+    ok "(4f) the ungrade is live and exact: $a_g1s0_bytes -> $a_g0s0_bytes B, and the result is the RIPWIRE_ANSWER_GRADE=0 answer (both RIPWIRE_QSUBJECT=0)"
+elif [ "$A_OUT_G0S0" = "$A_OUT_UGOFF" ] && printf '%s' "$A_OUT_UGOFF" | grep -q 'set="exact"'; then
     no "(4f) the RIPWIRE_ANSWER_GRADE=0 answer still carries set= (the OFF switch did not reach the binary)"
-elif [ "$A_OUT" = "$A_OUT_UGOFF" ]; then
+elif [ -n "$A_OUT_UGOFF" ] && [ "$A_OUT_G0S0" = "$A_OUT_UGOFF" ]; then
     ok "(4f) this answer carries no grade (a binary without it, or the grade off): (4)/(4b)/(4d) measure the answer as it is"
 else
-    no "(4f) the answer minus the grade ($a_bytes B) is not the RIPWIRE_ANSWER_GRADE=0 answer (${#A_OUT_UGOFF} chars): ungrade.py and the grade disagree"
+    no "(4f) the answer minus the grade ($a_g0s0_bytes B) is not the RIPWIRE_ANSWER_GRADE=0 answer (${#A_OUT_UGOFF} chars): ungrade.py and the grade disagree"
 fi
 # CHAIN-RESTACK 2026-12-01 (S1 over ANSWER-GRADE, both by design): the answer carries the grade AND the subject. The grade is
 # taken out first (A_OUT is the ungraded answer, still with its subject), then (4)/(4d) strip the subject too (SUBJ_STRIP), so

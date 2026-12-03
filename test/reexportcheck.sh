@@ -123,13 +123,17 @@ ask "--for=add a new built-in filter command" >"$TMP/n1.xml"
 if ungraded "$TMP/n1.xml" | grep -q '<reexports>'; then no "N1 no code-shaped name: no block"; else ok "N1 no code-shaped name: no block"; fi
 ask --json "--for=where Boom used in main.rs is defined" >"$TMP/n2.json"
 if grep -q 'reexports' "$TMP/n2.json"; then no "N1 --json carries no block"; else ok "N1 --json carries no block"; fi
-( cd "$FIX" || exit 1; RIPWIRE_NO_REEXPORT_HOPS=1 HOME="$TMP" "$BIN" "$FIX" --no-cache "--for=where Boom used in main.rs is defined" </dev/null 2>/dev/null ) >"$TMP/off.xml"
+# TRAIN 0.7.1 (QSUBJECT #914): QSUBJECT re-prices the root's whole markup after the grade went in (verbs_for.h forRepriceSubject),
+# so ungrade.py's own-price est_tokens= correction is 1 off at some root lengths (measured: 1 of 6 fixture roots; CI's macOS root).
+# N1's three answers are read with RIPWIRE_QSUBJECT=0, where the grade is priced once; the subject is questionsubjectcheck's.
+( cd "$FIX" || exit 1; RIPWIRE_QSUBJECT=0 RIPWIRE_NO_REEXPORT_HOPS=1 HOME="$TMP" "$BIN" "$FIX" --no-cache "--for=where Boom used in main.rs is defined" </dev/null 2>/dev/null ) >"$TMP/off.xml"
 # AF2 A (built by AF1, 2026-11-18): the answer-first default lifts the comments that are DIRECT CHILDREN of <reexports> into the
 # trailing document legend, so "exactly the block" is the block plus those notes wherever they now sit. They are read off the
 # legend-first twin (inside its <reexports>), each removed once; nothing else may differ.
-ask --legend=first "--for=where Boom used in main.rs is defined" >"$TMP/r1.first.xml"
-python3 "$UG" "$TMP/off.xml" "$TMP/r1.xml" "$TMP/r1.first.xml"   # N1 compares the answers byte for byte: ungraded, as above
-python3 - "$TMP/r1.xml" "$TMP/r1.first.xml" >"$TMP/r1.stripped" <<'PY_N1'
+RIPWIRE_QSUBJECT=0 ask --legend=first "--for=where Boom used in main.rs is defined" >"$TMP/r1.first.xml"
+RIPWIRE_QSUBJECT=0 ask "--for=where Boom used in main.rs is defined" >"$TMP/r1.n1.xml"
+python3 "$UG" "$TMP/off.xml" "$TMP/r1.n1.xml" "$TMP/r1.first.xml"   # N1 compares the answers byte for byte: ungraded, as above
+python3 - "$TMP/r1.n1.xml" "$TMP/r1.first.xml" >"$TMP/r1.stripped" <<'PY_N1'
 import re, sys
 s, first = ( open( p, encoding="utf-8" ).read() for p in sys.argv[ 1:3 ] )
 b = re.search( r"<reexports>(.*)</reexports>", first, re.S )

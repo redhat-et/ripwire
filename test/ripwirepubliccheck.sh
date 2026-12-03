@@ -921,6 +921,10 @@ PAIR_ALLOW = frozenset( (
     ( 'test/docscommandscheck.sh', 'sym@file.ext' ),
     ( 'test/docscommandscheck.sh', 'symbol@file.ext' ),
     ( 'test/showcase_capture.py', 'symbol@file.ext' ),
+    # X5 DEFS-DECL-TYPED (#981, train 0.7.1): defslookupcheck X9 pins the type= hop's own `Type@file.ext:L-E` label on its
+    # CUDA and Metal fixtures (.cuh and .metal read as TLDs); fixture labels, exempted by exact pair.
+    ( 'test/defslookupcheck.sh', 'SimParams@particles.cuh' ),
+    ( 'test/defslookupcheck.sh', 'Store@store.metal' ),
     # #777 HISTORY-HONESTY (train m5-1126-4): gitmine.h's kBotAuthorEmails / agent-trailer tables name the PUBLIC
     # automation identities that commit without a `[bot]` suffix (GitHub Actions, Renovate, Dependabot) and the
     # agents' published Co-Authored-By addresses. They are product data the history walks match against, not
