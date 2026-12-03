@@ -1960,7 +1960,7 @@ inline std::optional<Grade> gradeListedDefs( const IngestResult& ing, std::strin
 }
 
 // The tiny page (fortinyshape.h tinyAnswer): its <sigs> CDATA lines `P:L-E N[ | SIG]` and the question's named symbol (the first
-// listed row whose name's last segment a named symbol shares — the tiny detector's own match). nullopt: no tiny <sigs>, or no
+// listed row that defines a named symbol as qualified — fortinyshape.h rowNamesSymbol, the lookup form's own match). nullopt: no tiny <sigs>, or no
 // listed row names a named symbol, or the leaf has no bodied definition.
 inline std::optional<Grade> gradeTinyPage( const IngestResult& ing, std::string_view task, std::string_view tinyDoc )
 {
@@ -1995,17 +1995,11 @@ inline std::optional<Grade> gradeTinyPage( const IngestResult& ing, std::string_
         }
         rows.push_back( ListedRow{ std::string( loc.substr( 0, colon ) ), l } );
         const std::string_view name = line.substr( sp + 1, line.find( " | ", sp + 1 ) - sp - 1 );
-        const std::string_view seg  = rw::forroute::lastSegment( name );
-        if( named.empty() && !seg.empty() )
+        if( named.empty() )
         {
-            for( const std::string& sym : syms )
-            {
-                if( rw::forroute::lastSegment( sym ) == seg )
-                {
-                    named = sym;
-                    break;
-                }
-            }
+            // the selector as qualified (CodeRabbit #984): a row `B::run` grades no question about `A::run`
+            const auto hit = std::ranges::find_if( syms, [ & ]( const std::string& sym ) { return rw::tinyshape::detail::rowNamesSymbol( name, sym ); } );
+            named = hit == syms.end() ? std::string() : *hit;
         }
     }
     if( named.empty() )

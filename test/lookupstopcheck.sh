@@ -264,6 +264,24 @@ print("  (L5) tiny floor: OFF shape=%s grade=%s ON stop=%s" % (attr(rf, "shape")
 if attr(rf, "grade") in (None, "exact"): no("(L5) premise: the 21-definition tiny page is not a floor (grade=%s shape=%s)" % (attr(rf, "grade"), attr(rf, "shape")))
 elif attr(root_open(on), "stop") or on != off: no("(L5) a floor where-defined page printed stop= / moved")
 else: ok("(L5) a floor where-defined page (grade=%s) is served as before" % attr(rf, "grade"))
+# (L5q) CodeRabbit #984: a qualified selector is graded as qualified — `Alpha.runIt` is not defined by the one row `Beta.runIt`, so the
+# page never says stop= naming it (red on 49b3af707: stop="exact: every definition of Alpha.runIt …" over a Beta.runIt row). Control:
+# `Beta.runIt` itself is still a stop page (the arm counts both sides and FAILs on a missing premise).
+qrepo = fixture("tinyqual", {"src/beta.ts": "export class Beta {\n  runIt(a: number): number {\n    return a + 1;\n  }\n}\n",
+                             "src/app.ts": "import { Beta } from './beta';\n\nexport function go(): number {\n  return new Beta().runIt(2);\n}\n"})
+qual_seen = 0; qual_bad = 0
+for argv in ([], ["--no-verb-route"]):
+    on, _ = three(qrepo, ["--for=Where is `Beta.runIt` defined?"] + argv, "for qualified control " + " ".join(argv))
+    ctl = attr(root_open(on), "stop")
+    on, _ = three(qrepo, ["--for=Where is `Alpha.runIt` defined?"] + argv, "for qualified other owner " + " ".join(argv))
+    ro = root_open(on); st = attr(ro, "stop")
+    print("  (L5q) %-16s control Beta.runIt stop=%s | Alpha.runIt stop=%r grade=%s shape=%s" % (" ".join(argv) or "default", bool(ctl), st, attr(ro, "grade"), attr(ro, "shape")))
+    if not ctl or "Beta.runIt" not in ctl: no("(L5q) premise: the Beta.runIt control is not a stop page (%s)" % " ".join(argv)); continue
+    qual_seen += 1
+    if st and "Alpha.runIt" in st: qual_bad += 1; no("(L5q) %s: stop= names Alpha.runIt over a Beta.runIt row" % (" ".join(argv) or "default"))
+    elif attr(ro, "grade") == "exact" and "Alpha.runIt" not in on.split("<sigs", 1)[-1]: qual_bad += 1; no("(L5q) Alpha.runIt graded exact over Beta.runIt rows")
+if qual_seen == 0: no("(L5q) premise: no qualified pair compared")
+elif qual_bad == 0: ok("(L5q) a qualified selector's stop= is never served over another owner's rows (%d postures)" % qual_seen)
 
 # ── (L0) the switch ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 print("  (L0) calls compared %d, ON != OFF on %d" % tuple(off_identity))
