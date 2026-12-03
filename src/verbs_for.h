@@ -6621,7 +6621,7 @@ inline void forRepriceSubject( std::string& doc, std::size_t added )
 {
     const std::optional<rw::forpages::detail::RootPriceSpan> span = rw::forpages::detail::rootPriceSpan( doc );
     const std::size_t                                        est  = rw::actline::detail::rootEstTokens( doc );
-    const std::size_t                                        held = span ? span->bodyBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
+    const std::size_t                                        held = span ? span->bodyBytes + span->locationBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
     if( !span || est == 0 || held > doc.size() )
     {
         return;

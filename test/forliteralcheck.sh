@@ -260,6 +260,10 @@ PC="$( run --for=APPTOOL_RENDER_MODE | lit | noLegend )"; PF="$( run --for=APPTO
 literalGrepHint='next= uses grep defaults (grep-in=any includes all tiers).'
 if has "$LF" "$literalGrepHint"; then ok 'L11a the full literal legend explains how to include all grep tiers'
 else no 'L11a full literal legend lacks the all-tier grep hint'; fi
+LZ="$( run --for=APPTOOL_BIG_FLAG --legend=full --page-bytes=0 )"
+if has "$( lit <<<"$LZ" )" 'comment="0" test="0" doc="0"' && has "$LZ" 'counts are floors; next= on lit lists every site. -->'; then
+    ok 'L11b the full literal legend keeps its original bytes with zero other hits'
+else no 'L11b the full literal legend changed with zero other hits'; fi
 # train 42b T-4 (rv-mf1-lit-delta N3): the compact form names every attribute the element prints (hits= src= shown= capped= shape=
 # bytes= next= and T-3's cut=) (SIZE-1: body=above|held only beside a body= row) and says of= is the body's line range, never "whole": the ceiling moved 340 -> 450 for those names only; CR harvest 42b: 450 -> 470 for body=held (the cap's disclosure)
 if [ "${#LC}" -le 470 ] && [ "${#LC}" -ge 250 ] && [ "${#LF}" -ge 700 ] && has "$LF" 'docs, shell, config' && [ "$LC" != "MISSING" ] \
@@ -887,11 +891,13 @@ if [ -n "$T22F" ] && [ "$U" -le 40000 ] && has "$LB" 's="bc_one"' && has "$LB" '
    && ! has "$A" 'lo: counted comment, test and doc hit'; then
     ok 'T22g [G] a counted location cannot displace table anchors at the shared byte cap'
 else no 'T22g expected an over-budget doc location on the first table anchor'; fi
-# Reserve 280 bytes before padding the path. Check the actual remaining room with and without the second legend.
-if [ -n "$T22F" ] && [ "$U" -lt 39720 ]; then
+# Leave room for the first location and its legend before padding the second location's path.
+# The check measures the actual remaining room with and without the second legend.
+legendReserve=335
+if [ -n "$T22F" ] && [ "$U" -lt "$((40000 - legendReserve))" ]; then
     : > "$LongDoc/notes.md"
     printf 'bc_one\n' > "$BW/docs/first.md"
-    SecondDoc="docs/$( printf "%0*d" "$((40000 - U - 280))" 0 | fold -w 200 | paste -sd / - )/second.md"
+    SecondDoc="docs/$( printf "%0*d" "$((40000 - U - legendReserve))" 0 | fold -w 200 | paste -sd / - )/second.md"
     mkdir -p "$BW/${SecondDoc%/*}"
     printf 'bc_two\n' > "$BW/$SecondDoc"
     PA="$( cd "$BW" || exit 1; "$BIN" "$BW" --no-cache '--for=register `bc_one` `bc_two` `bc_three`' --page-bytes=0 </dev/null 2>/dev/null )"
@@ -930,6 +936,23 @@ if has "$PL1" 'page="1"' && ! has "$PL1" 'lo: counted comment, test and doc hit'
    && ! has "$PL" '<lo p="docs/flags.md" l="1"/>' && has "$PL" 'lo: counted comment, test and doc hit'; then
     ok 'T22i [P] a later table location carries its legend when the first page lacks it'
 else no 'T22i a separate table location page did not carry its legend'; fi
+if python3 -I -c '
+import re, sys, xml.etree.ElementTree as ET
+page = sys.stdin.buffer.read().rstrip(b"\n")
+root = ET.fromstring(page)
+rows = re.findall(rb"<lo p=\"[^\"]*\" l=\"[0-9]+\"/>", page)
+legends = re.findall(rb"<!-- ripwire for lit: lo: .*?-->", page)
+assert int(root.attrib["page"]) > 1 and root.find("./lit/lo") is not None
+assert len(rows) == len(legends) == 1 and root.find("bodies") is None
+markup = len(page) - sum(map(len, rows + legends))
+assert int(root.attrib["est_tokens"]) == (4 * markup + 5) // 10
+' <<<"$PL"; then
+    ok 'T22k [P] a continuation prices its markup without the location and its legend'
+else no 'T22k continuation charged the location or its legend'; fi
+LD="$( "$BIN" "$TL" --legend-dict </dev/null )" || no 'T22l dictionary command failed'
+if has "$LD" 'ripwire legend dictionary ripwire.dict/v1 dictv=' && ! has "$LD" 'lo: counted comment, test and doc hit'; then
+    ok 'T22l [G] the inline location legend leaves the shared dictionary unchanged'
+else no 'T22l the inline location legend entered the shared dictionary'; fi
 
 # ── T23-T29 (lane TABLE-CONST V2, fix round; [P] RED on e2df59ee): natural task wording, statements in function bodies, the capped note, silent anchors ──
 NF="$TMP/nfix"; mkdir -p "$NF/py" "$NF/src" "$NF/rs" "$NF/go"
@@ -1707,16 +1730,22 @@ if has "$L" 'src="46" shown="3" capped="1"' && has "$L" 'lit_cut="43"' && [ "$n_
     ok "D2 [P] capped: near rows only (settings.cpp, settings.h, defaults.cpp), lit_cut=43 counts the far ones"
 else no "D2 cap: far rows=$n_far $( grep -o '<lit [^>]*>' <<<"$L" )"; fi
 # D3 [P] both cut legends explain the grep follow-up. The default call prints these cut sites.
+if has "$L" 'comment="0" test="0" doc="0"' && has "$A" 'vendored copies; next= lists all. -->'; then
+    ok 'D3a the compact cut legend keeps its original bytes with zero other hits'
+else no 'D3a the compact cut legend changed with zero other hits'; fi
+printf 'worker_slots\n' > "$DF/manual.md"
+A="$( dq 'worker_slots default' )"; L="$( lits <<<"$A" )"
 G="$( cd "$DF" && "$BIN" "$DF" --no-cache --grep=worker_slots </dev/null 2>/dev/null )"
 nleg="$( grep -o 'lit_cut=N sites not rows' <<<"$A" | wc -l | tr -d ' ' )"
 FL="$( cd "$DF" && "$BIN" "$DF" --no-cache '--for=worker_slots default' --legend=full </dev/null 2>/dev/null )"
-if [ "$nleg" = "1" ] && has "$A" "vendored copies. $literalGrepHint" && has "$L" 'next="--grep=worker_slots"' \
+if [ "$nleg" = "1" ] && has "$A" "vendored copies. $literalGrepHint" && has "$L" 'doc="1"' && has "$L" 'next="--grep=worker_slots"' \
    && has "$G" 'src/fuzz/gen/session.cpp' && has "$G" 'aaa/scripts/ci_jobs.py' && has "$G" 'zzz/far/readers.cpp'; then
     ok "D3 [P] lit_cut legend once; next= --grep=worker_slots lists the cut sites (fuzz table, CI script, far readers)"
 else no "D3 next line: legend x$nleg; grep ${#G} B"; fi
 if has "$FL" 'lit_cut=N (printed when the cut moved a row): N read sites not rows' && has "$FL" "the reserve holds is kept. $literalGrepHint" \
    && ! has "$FL" 'lit_cut=N sites not rows'; then ok 'D3b [P] the full cut legend carries its own all-tier grep hint'
 else no "D3b full legend: $( grep -o '<!-- ripwire for lit: [a-z ]*' <<<"$FL" | tr '\n' '|' )"; fi
+rm "$DF/manual.md"
 # D4 [P] an authored static/ file (Django's admin JS) is product code, not a copy: every site fits, so nothing is cut and its row stays (rv F6)
 Q="$( lits <<<"$( dq 'queue_depth default' )" )"
 if has "$Q" 's="queue_depth" shape="table"' && has "$Q" '<ls p="static/js/pool.js"' && ! has "$Q" 'lit_cut='; then ok "D4 [P] uncapped: the authored static/ row stays, nothing cut"
