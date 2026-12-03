@@ -39,6 +39,7 @@
 // est_tokens, after every byte of the ordinary answer: no auto-served body pays for it. XML only: --json, columnar, --candidates and multi-root answers carry none.
 #include "filetext.h" // FileTextCache — by="init" reads a head's file for the declaration of its name
 #include "filter.h" // isTestSymbol — the test/fixture mark on a row
+#include "forreadnarrowswitch.h" // rw::readnarrow::readNarrowAOn — READ-NARROW-A: a pointer keeps its row's l= e=
 #include "fortailterms.h" // kForFileTailTermsLegend — the tail's tsym= clause, masked with the attribute it defines
 #include "infra/Diagnostics.h" // DISCLOSE — by="init"'s window cut (InitWindowCut)
 #include "infra/namesplit.h" // namesplit::isIdentChar — the one identifier-byte test
@@ -289,7 +290,7 @@ inline bool nameInAnswer( const std::vector<std::string_view>& tokens, std::stri
 {
     if( isTokenName( name ) )
     {
-        return std::ranges::binary_search( tokens, name, rw::sortutil::svLess );
+        return rw::sortutil::binarySearch( tokens, name, rw::sortutil::svLess );
     }
     std::vector<char> esc;
     return !name.empty() && ( spelledIn( text, name ) || spelledIn( text, escapeXml( name, esc ) ) );
@@ -308,10 +309,12 @@ struct TailPointerSpan
     std::size_t at = 0, end = 0;
     std::string_view p, sym, rank;
     std::string_view kind;   // AF4 T-C: ptr= on the pointer ("twin" DECL-TWIN, "side" ONE-SIDE-REACH; "" SIBLING-DEMOTE, the common kind)
+    std::string_view line, endLine;   // READ-NARROW-A: the replaced row's l= and e= ("" when it had none)
 };
 // `text` with each span (in text order) rewritten in place as <t p= sym= r= ptr=/> (r= only when the row had one, ptr= only when the
 // span names a kind), `legend` before the first; "" when `spans` is empty. ONE-SIDE-REACH (foronesidereach.h), SIBLING-DEMOTE
-// (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print through it.
+// (forsiblingdemote.h) and DECL-TWIN (fordecltwin.h) all print through it. READ-NARROW-A: the replaced row's l= e= are LOGGED, not
+// written (forreadnarrowswitch.h), so the answer is planned as the switched-off one; forreadnarrow.h adds them to the finished page.
 // AF4 T-C: the KIND is on the row (ptr=), not read from which legend comment precedes it. Each legend used to label the pointers
 // after it by POSITION, so it could not move: lifted to the trailing legend every <t> read as every kind (AF1's deviation from
 // AF2's spec, results/AF1_ANSWERFIRST_1118/READOUT.md §6). With ptr= the legends define by attribute and may move.
@@ -319,6 +322,7 @@ inline std::string tailPointerText( std::string_view text, std::span<const TailP
 {
     std::string out;
     std::size_t from = 0;
+    const bool ranged = rw::readnarrow::readNarrowAOn();
     for( const TailPointerSpan& s : spans )
     {
         out.append( text.substr( from, s.at - from ) );
@@ -327,6 +331,7 @@ inline std::string tailPointerText( std::string_view text, std::span<const TailP
         out += s.p;
         out += "\" sym=\"";
         out += s.sym;
+        if( ranged && !s.line.empty() && !s.endLine.empty() ) { rw::readnarrow::logRange( { std::string( s.p ), std::string( s.sym ), std::string( s.line ), std::string( s.endLine ) } ); }
         out += s.rank.empty() ? std::string() : "\" r=\"" + std::string( s.rank );
         out += s.kind.empty() ? std::string() : "\" ptr=\"" + std::string( s.kind );
         out += "\"/>";
@@ -446,7 +451,7 @@ public:
     explicit FileLookup( const IngestResult& ing ) : ing_( ing ) {}
     std::uint32_t of( std::string_view p )
     {
-        const auto memoAt = std::ranges::lower_bound( memo_, p, rw::sortutil::svLess, []( const auto& row ) { return std::string_view( row.first ); } );
+        const auto memoAt = rw::sortutil::lowerBound( memo_, p, rw::sortutil::svLess, []( const auto& row ) { return std::string_view( row.first ); } );
         if( memoAt != memo_.end() && memoAt->first == p )
         {
             return memoAt->second;
@@ -460,7 +465,7 @@ public:
             }
             std::ranges::sort( exact_, nameThenIndexLess ); // (path, id): the first file of a spelling is the lowest id, so it wins
         }
-        const auto exact = std::ranges::lower_bound( exact_, p, rw::sortutil::svLess, &std::pair<std::string_view, std::size_t>::first );
+        const auto exact = rw::sortutil::lowerBound( exact_, p, rw::sortutil::svLess, &std::pair<std::string_view, std::size_t>::first );
         const std::uint32_t id = exact != exact_.end() && exact->first == p ? std::uint32_t( exact->second ) : suffixMatch( p );
         memo_.emplace( memoAt, std::string( p ), id );
         return id;
@@ -650,7 +655,7 @@ inline std::vector<Cand> collectCands( const IngestResult& ing, const ShownFiles
     for( const Symbol& s : ing.symbols )
     {
         const auto at = std::ranges::find( sf.files, s.fileId );
-        if( at == sf.files.end() || !candidateKind( s ) || std::ranges::binary_search( sf.shownAt, ( std::uint64_t( s.fileId ) << 32 ) | s.line ) || nameInAnswer( tokens, answer, s.name ) )
+        if( at == sf.files.end() || !candidateKind( s ) || rw::sortutil::binarySearch( sf.shownAt, ( std::uint64_t( s.fileId ) << 32 ) | s.line ) || nameInAnswer( tokens, answer, s.name ) )
         {
             continue;
         }
@@ -689,7 +694,7 @@ inline void creditCallees( const IngestResult& ing, const Graph& g, const Head& 
                 continue;
             }
             const bool split = e < g.outProv.size() && g.outProv[e] == 3u;
-            const auto [lo, hi] = std::ranges::equal_range( candByName, std::string_view( ing.symbols[to].name ), rw::sortutil::svLess, &std::pair<std::string_view, std::size_t>::first );
+            const auto [lo, hi] = rw::sortutil::equalRange( candByName, std::string_view( ing.symbols[to].name ), rw::sortutil::svLess, &std::pair<std::string_view, std::size_t>::first );
             for( auto it = lo; it != hi; ++it )
             {
                 Cand& c = cands[it->second];
@@ -1300,7 +1305,7 @@ inline InitPicks pickInits( const IngestResult& ing, const Graph& g, const Shown
             continue;   // a commented-out or quoted twin (no call stands in it), or a later declaration of a name already read
         }
         const bool shown = rowFor[k] != kNoNode
-                        && std::ranges::binary_search( sf.shownAt, ( std::uint64_t( ing.symbols[ rowFor[k] ].fileId ) << 32 ) | ing.symbols[ rowFor[k] ].line );
+                        && rw::sortutil::binarySearch( sf.shownAt, ( std::uint64_t( ing.symbols[ rowFor[k] ].fileId ) << 32 ) | ing.symbols[ rowFor[k] ].line );
         if( rowFor[k] != kNoNode && !shown && std::ranges::none_of( out, [&]( const InitRow& o ) { return o.callee == rowFor[k] && o.of == heads[ decls[k].head ].name; } ) )
         {
             out.push_back( InitRow { rowFor[k], heads[ decls[k].head ].name, decls[k].file, lineFor[k] } );
@@ -1522,7 +1527,7 @@ inline std::vector<std::string_view> headDefNames( const IngestResult& ing, cons
     for( const NodeId h : head.ids )
     {
         const std::string_view n  = ing.symbols[h].name;
-        const auto             at = std::ranges::lower_bound( names, n, rw::sortutil::svLess );
+        const auto             at = rw::sortutil::lowerBound( names, n, rw::sortutil::svLess );
         if( at == names.end() || *at != n )
         {
             names.insert( at, n );
@@ -1534,7 +1539,7 @@ inline std::vector<std::string_view> headDefNames( const IngestResult& ing, cons
 inline bool anyHeadBind( const IngestResult& ing, const std::vector<std::string_view>& names )
 {
     return std::ranges::any_of( ing.references, [&]( const Reference& r )
-                                { return slotBind( r ) && std::ranges::binary_search( names, std::string_view( r.calleeName ), rw::sortutil::svLess ); } );
+                                { return slotBind( r ) && rw::sortutil::binarySearch( names, std::string_view( r.calleeName ), rw::sortutil::svLess ); } );
 }
 // One head's slot binds, in served order (vrBindLess, then reference order: a total order).
 inline std::vector<std::uint32_t> headBindsInOrder( const IngestResult& ing, const ValueRefIndex& vri, NodeId h )
@@ -1562,7 +1567,7 @@ struct BinderFilter
         }
         const Symbol& s  = ing.symbols[from];
         const auto    is = [&]( const Cand* c ) { return c->id == from; };
-        return candidateKind( s ) && !std::ranges::binary_search( sf.shownAt, ( std::uint64_t( s.fileId ) << 32 ) | s.line )
+        return candidateKind( s ) && !rw::sortutil::binarySearch( sf.shownAt, ( std::uint64_t( s.fileId ) << 32 ) | s.line )
             && !nameInAnswer( tokens, answer, s.name ) && !std::ranges::any_of( picks.byName, is ) && !std::ranges::any_of( picks.byCallee, is );
     }
 };

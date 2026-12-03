@@ -1268,6 +1268,7 @@ int poll( pollfd* fds, nfds_t count, int timeoutMs )
 // ── streams over descriptors and memory ────────────────────────────────────────────────────────────────────
 std::FILE* fdopen( int fd, const char* mode ) { return ::_fdopen( fd, mode ); }
 int        fileno( std::FILE* stream )        { return ::_fileno( stream ); }
+int        isatty( int fd )                   { return ::_isatty( fd ); }
 
 // getline: POSIX's contract (the line including its '\n', NUL-terminated, the buffer grown with realloc; -1 at EOF
 // before any byte), read under one stream lock with _getc_nolock — never a locked fgetc per byte. LOW-4: while
@@ -2385,6 +2386,7 @@ std::FILE* popen( const char* command, const char* mode )
         errno = EINVAL;
         return nullptr;
     }
+    noteChildSpawn();   // os::system reaches this too, so each child is counted once
     // The script is written through the handle CREATE_NEW returned — no second open of a name another process could
     // have replaced in between — and closed before bash opens it.
     std::string   scriptPath( PATH_MAX, '\0' );

@@ -9,6 +9,7 @@
 // the same tokens --edit-check compares declarations by.
 
 #include "infra/namesplit.h"    // namesplit::isIdentChar — the ONE ASCII identifier-byte test
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -173,7 +174,7 @@ struct EditCheckScopeIndex
         {
             return std::nullopt;
         }
-        const std::size_t before = std::size_t( std::lower_bound( changeAt.begin(), changeAt.end(), offset ) - changeAt.begin() );
+        const std::size_t before = std::size_t( rw::sortutil::lowerBound( changeAt.begin(), changeAt.end(), offset ) - changeAt.begin() );
         return before == 0 ? std::vector<std::string>{} : chainAfter[ before - 1 ];
     }
     bool usingDirectiveBefore( std::size_t offset ) const noexcept

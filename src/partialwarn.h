@@ -32,6 +32,7 @@
 
 #include "forroute.h"          // lastSegment — the one "after the last :: . #" cut
 #include "infra/namesplit.h"   // isIdentChar, afterLast, containsWordBoundedBy — the shared byte, cut and walk
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 namespace rw::partialwarn
 {
@@ -449,7 +450,7 @@ struct AnswerFiles
     std::vector<std::string> gap;
     for( const CorpusHit& h : hits )
     {
-        if( !std::ranges::binary_search( sortedAnswerFiles, h.file ) )
+        if( !rw::sortutil::binarySearch( sortedAnswerFiles, h.file ) )
         {
             gap.push_back( h.file );
         }
@@ -702,7 +703,7 @@ inline void nonGapReasons( std::string_view why, std::string& out )
     std::string_view     prev;
     for( const FoldRow& r : cand )
     {
-        if( r.file != prev && foldable( r.file ) && !std::ranges::binary_search( af.files, r.file ) )
+        if( r.file != prev && foldable( r.file ) && !rw::sortutil::binarySearch( af.files, r.file ) )
         {
             fold.push_back( r );
         }

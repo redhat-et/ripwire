@@ -2477,7 +2477,7 @@ inline std::vector<SkillFinding> scanSkillTextOn( std::string_view text, std::si
     // out-of-range read).
     const auto joinedLineOf = [ & ]( std::size_t pos )
     {
-        const auto it = std::upper_bound( joinedLineOffsets.begin(), joinedLineOffsets.end(), pos,
+        const auto it = rw::sortutil::upperBound( joinedLineOffsets.begin(), joinedLineOffsets.end(), pos,
             []( std::size_t value, const std::pair<std::size_t,int>& entry ) noexcept { return value < entry.first; } );
         return it != joinedLineOffsets.begin() ? std::prev( it )->second : 0;
     };

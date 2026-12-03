@@ -52,6 +52,20 @@
 namespace rw::rowlines
 {
 
+// Where the CDATA section or comment starting at `i` ends (past its terminator; `end` when it is not closed), or 0: none starts there.
+inline std::size_t inertEnd( std::string_view v, std::size_t i, std::size_t end ) noexcept
+{
+    constexpr std::string_view kCdata = "<![CDATA[", kCdataEnd = "]]>", kComment = "<!--", kCommentEnd = "-->";
+    const std::string_view at    = v.substr( i );
+    const std::string_view close = at.starts_with( kCdata ) ? kCdataEnd : at.starts_with( kComment ) ? kCommentEnd : std::string_view();
+    if( close.empty() )
+    {
+        return 0;
+    }
+    const std::size_t e = v.find( close, i + kComment.size() );
+    return e == std::string_view::npos ? end : e + close.size();
+}
+
 inline constexpr std::string_view kRankSeqClause = "<!-- sigs rseq=1: a row with no r= has the previous row's r= plus 1 -->";
 inline constexpr std::string_view kRowLinesClause =
     "<!-- sigs/tail rows are lines: 'P SYMS' is <t p=P sym=SYMS/> (a space between), then tab-separated k=v are its other attributes; "

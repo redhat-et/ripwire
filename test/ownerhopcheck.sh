@@ -104,6 +104,10 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$PWD/$BIN"
 FIX="$ROOT/test/ownerhopfix"
+# READ-NARROW-A (src/forreadnarrow.h) writes a sigs pointer's l= e= on the FINISHED answer while it stays under its ceiling, so an
+# answer with owner rows (less room) can carry fewer ranges than its A/B handle. K2SAME, B2K2 and the K2 control compare <sigs>/<tail>
+# without those ranges (test/rowlines.py unranged) and say DIFF when one pointer carries two different ranges (ranges_agree).
+export RW_TESTDIR="$ROOT/test"
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -164,8 +168,11 @@ HJ(){ H hops "$1" >"$2"; local d; d="$( J "d['dups']" <"$2" )"; ndup=$((ndup+1))
 # (qword=) in ON and of NO <h> row in OFF (else K2 would keep it there too); the ON row must be a <d> with the same n=, p= and r=.
 # Every other byte still compares. The control (R/K2-control) below proves the allowance cannot pass a full row no owner names.
 cat > "$TMP/k2same.py" <<'PY'
-import re, sys
-on, off = ( open( f, encoding = "utf-8" ).read() for f in sys.argv[ 1:3 ] )
+import os, re, sys
+sys.path.insert( 0, os.environ[ "RW_TESTDIR" ] )
+from rowlines import unranged, ranges_agree
+( on, ron ), ( off, roff ) = ( ( lambda b: ( b[ 0 ].decode( "utf-8" ), b[ 1 ] ) )( unranged( open( f, "rb" ).read() ) ) for f in sys.argv[ 1:3 ] )
+if not ranges_agree( ron, roff ): print( "DIFF a pointer carries two different READ-NARROW-A ranges" ); sys.exit()
 sect = lambda x, t: ( re.search( r'<%s[ >].*?</%s>' % ( t, t ), x, re.S ) or [ None ] )[ 0 ]
 def callees( x, owners_only ):
     m = re.search( r'<hops\b.*?</hops>', x, re.S ); names = set()
@@ -198,8 +205,11 @@ K2SAME(){ python3 "$TMP/k2same.py" "$1" "$2"; }
 # side only. Allowed, exactly: the budgeted <sigs>/<tail> are byte-identical with docs_dropped= masked; its two values differ by
 # at most the number of owner-named K2 rows K2SAME maps back on the unbudgeted pair; and that number is >= 1 whenever they differ.
 B2K2(){ python3 - "$@" <<'PY'
-import re, subprocess, sys
-on, off = ( open( f, encoding = "utf-8" ).read() for f in sys.argv[ 1:3 ] )
+import os, re, subprocess, sys
+sys.path.insert( 0, os.environ[ "RW_TESTDIR" ] )
+from rowlines import unranged, ranges_agree
+( on, ron ), ( off, roff ) = ( ( lambda b: ( b[ 0 ].decode( "utf-8" ), b[ 1 ] ) )( unranged( open( f, "rb" ).read() ) ) for f in sys.argv[ 1:3 ] )
+if not ranges_agree( ron, roff ): print( "DIFF a pointer carries two different READ-NARROW-A ranges" ); sys.exit()
 sect = lambda x, t: ( re.search( r'<%s[ >].*?</%s>' % ( t, t ), x, re.S ) or [ "" ] )[ 0 ]
 dd = lambda x: int( ( re.search( r'<sigs [^>]*?\bdocs_dropped="(\d+)"', x ) or [ 0, "0" ] )[ 1 ] )
 mask = lambda x: re.sub( r' docs_dropped="\d+"', '', x )
@@ -478,8 +488,10 @@ done
 # itself must still pass with the owner-named row(s) mapped back, so the control is the only thing that changed.
 if [ -n "${K2_ON:-}" ] && [ -n "${K2_OFF:-}" ]; then
     ctl="$( python3 - "$K2_ON" "$K2_OFF" "$TMP/k2ctl.xml" <<'PY'
-import re, sys
-on, off = ( open( f, encoding = "utf-8" ).read() for f in sys.argv[ 1:3 ] )
+import os, re, sys
+sys.path.insert( 0, os.environ[ "RW_TESTDIR" ] )
+from rowlines import unranged
+on, off = ( unranged( open( f, "rb" ).read() )[ 0 ].decode( "utf-8" ) for f in sys.argv[ 1:3 ] )
 m = re.search( r'<hops\b.*?</hops>', on, re.S ); hops = m.group( 0 ) if m else ""
 named = set( re.findall( r'<c [^>]*?\bn="([^"]*)"', hops ) )
 for t in re.finditer( r'<t p="([^"]*)" sym="([^"]*)" r="(\d+)"/>', ( re.search( r'<sigs[ >].*?</sigs>', off, re.S ) or [ "" ] )[ 0 ] ):

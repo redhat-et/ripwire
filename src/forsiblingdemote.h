@@ -38,6 +38,7 @@
 #include "model.h"
 #include "serialize.h" // attrOf
 #include "subjectanchor.h" // subject_detail::hasNameSyntax
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <array>
@@ -283,7 +284,7 @@ inline void resolveWants( const IngestResult& ing, std::vector<RowWant>& wants )
     std::ranges::sort( wantedFiles );
     for( const Symbol& s : ing.symbols )
     {
-        if( !std::ranges::binary_search( wantedFiles, s.fileId ) )
+        if( !rw::sortutil::binarySearch( wantedFiles, s.fileId ) )
         {
             continue;
         }
@@ -361,7 +362,7 @@ inline bool provenPathToSeed( const Graph& g, const SeedReach& sr, NodeId id )
     const auto otherSeed = [&]( NodeId s ) { return s != id && std::ranges::contains( sr.seeds, s ); };
     const auto oneHopFromOther = [&]( const std::vector<std::pair<NodeId, NodeId>>& hop1, NodeId v )
     {
-        const auto [lo, hi] = std::ranges::equal_range( hop1, v, {}, &std::pair<NodeId, NodeId>::first );
+        const auto [lo, hi] = rw::sortutil::equalRange( hop1, v, {}, &std::pair<NodeId, NodeId>::first );
         return std::ranges::any_of( lo, hi, [&]( const auto& e ) { return e.second != id; } );
     };
     bool found = false;
@@ -493,7 +494,8 @@ inline std::string pointerAnswer( std::string_view answer, const std::vector<con
     {
         if( demote[r->pos - 1] != 0 )
         {
-            spans.push_back( { .at = r->at, .end = r->end, .p = attrOf( r->attrs, "p" ), .sym = attrOf( r->attrs, "n" ), .rank = attrOf( r->attrs, "r" ) } );
+            spans.push_back( { .at = r->at, .end = r->end, .p = attrOf( r->attrs, "p" ), .sym = attrOf( r->attrs, "n" ), .rank = attrOf( r->attrs, "r" ),
+                               .line = attrOf( r->attrs, "l" ), .endLine = attrOf( r->attrs, "e" ) } );
         }
     }
     return filesyms_detail::tailPointerText( answer, spans, kSiblingDemoteLegend );

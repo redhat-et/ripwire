@@ -65,7 +65,8 @@ bodycount(){ python3 -c 'import re,sys; t=open(sys.argv[1]).read(); print(len(re
 # (forpagescheck P2). Arm (P) holds the DEFAULT page to present-or-disclosed-deferred for both sections.
 rw --for="$CONC"                  >"$TMP/concpage"
 rw --for="$CONC" --page-bytes=0   >"$TMP/conc"
-rw --for="$CONC" --legend=full    >"$TMP/concfull"
+RIPWIRE_INLINE_CAP_BYTES=0 rw --for="$CONC" --legend=full >"$TMP/concfull"   # the legend-first whole form (SPILL off)
+rw --for="$CONC" --legend=full    >"$TMP/concspill"   # non-tty: over the inline cap this is the answer-first paged form
 rw --for="$CONC" --auto-bodies --page-bytes=0 >"$TMP/optout"
 rw --for="$CONC" --signatures-only --legend=full >"$TMP/sigonly"
 rw --for="$CONC" --no-route       >"$TMP/noroute"
@@ -151,6 +152,23 @@ case "$LEGEND" in
     *--*) no "(3c) the legend contains '--' — ill-formed inside an XML comment" ;;
     *)    ok "(3c) the legend spells no '--' (XML-comment safe)" ;;
 esac
+# (3s) X2 SPILL: the over-cap --legend=full page 1 is answer-first, so its lens legend follows the rows — it must still be ON page 1
+# and define the same root attributes and the expand continuation (G4: every attribute a page emits is defined in that page's legend).
+SPILLLEG="$( python3 -c 'import sys,re
+s=open(sys.argv[1],encoding="utf-8",errors="replace").read()
+c=[x for x in re.findall(r"<!--(.*?)-->",s,re.S) if x.lstrip().startswith("ripwire lens")]
+sys.stdout.write(c[0] if c else "")' "$TMP/concspill" )"
+# Premise first: this query's full answer is over the cap on src (30,640 B at 361264f19), so a non-tty run MUST be the paged form; a
+# whole answer here means SPILL did not fire and the arm below would read nothing.
+if grep -q ' page="1" ' "$TMP/concspill"; then
+    ok "(3s) premise: the over-cap --legend=full answer was served paged (page=\"1\")"
+    miss=""
+    for A in 'bundle=' 'bodies=' 'reason=' 'hops' 'calls' 'expand'; do case "$SPILLLEG" in *"$A"*) ;; *) miss="$miss $A" ;; esac; done
+    [ -z "$miss" ] && ok "(3s) the paged over-cap --legend=full page 1 carries the lens legend and it defines bundle=/bodies=/reason=/hops/calls/expand" \
+                   || no "(3s) the paged over-cap --legend=full page 1 lens legend is missing:${miss:- the whole lens legend}"
+else
+    no "(3s) premise: --legend=full on this over-cap answer was served whole, not paged — SPILL did not fire, so the spill page's legend went unchecked"
+fi
 
 # ── (4) the name-exact route is untouched ───────────────────────────────────────────────────────────────
 grep -q '<hops ' "$TMP/name" \

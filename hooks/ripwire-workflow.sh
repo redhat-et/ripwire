@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hooks/ripwire-workflow.sh — OPT-IN Claude Code SessionStart hook. Gives the agent the ripwire workflow text at the start of
+# hooks/ripwire-workflow.sh — Claude Code SessionStart hook, registered by default (lane WORKFLOW-DEFAULT, 2026-12-02). Gives the agent the ripwire workflow text at the start of
 # each new, cleared or compacted session: which command answers which kind of question, run before opening any file.
 # The text is hooks/ripwire-workflow.md, the same bytes as the block README.md asks people to give their agent by hand;
 # test/workflowhookcheck.sh (A) keeps the two byte-identical and (B) checks this hook delivers exactly that file.
@@ -10,8 +10,8 @@
 #
 # WHY A HOOK OF ITS OWN, NOT THE --hook PRIMER (hooks/ripwire-nudge.sh --session-start). That primer injects the per-agent
 # use-when blurb `ripwire wrap` prints, follows the meter's randomized arm and skips itself when CLAUDE.md already holds the
-# blurb. This text is one fixed file for every session, measured as its own delivery, and installs without the meter:
-# skills/install.sh --hook-workflow, never part of a plain install or of --hook.
+# blurb. This text is one fixed file for every session, measured as its own delivery, and installs without the meter: a Claude
+# skills install and --hook register it by default (--no-hook-workflow skips it); --hook-workflow registers it alone.
 #
 # PROMPT-INJECTION POSTURE. The injected text is that file, read as is. Nothing from the payload reaches it: the cwd is only
 # handed to `git -C` to ask whether it is a work tree.
@@ -22,7 +22,7 @@
 #
 # Contract (code.claude.com/docs/en/hooks): SessionStart JSON on stdin; context = exit 0 plus
 #   {"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}
-# Every path exits 0. Install: skills/install.sh --hook-workflow. Gate: test/workflowhookcheck.sh.
+# Every path exits 0. Install: skills/install.sh (default) or --hook-workflow alone. Gate: test/workflowhookcheck.sh.
 set -u
 
 case "${RIPWIRE_WORKFLOW_HOOK-on}" in   # `-`, not `:-`: only UNSET defaults to on; a set-but-empty value is off

@@ -414,13 +414,21 @@ run "$S" "$TMP/d1b.xml" "--for=what is \`Wrong::formatDate\` here? the lookup is
 skhas   "$TMP/d1b.xml" "D1 sentence, a backquoted :: qualifier"     '<shortkey of="Wrong::formatDate" from="sentence" found="0" rungs="leaf,substring,literal"'
 run "$S" "$TMP/d3.xml" "--for=where does ExprKind come from? --defs finds nothing" && skhas "$TMP/d3.xml" "D3 sentence literal import-as row" '<ld p="rs/src/lib.rs" l="2" shape="import-as">'
 run "$S" "$TMP/d4.xml" "--for=why is the lookup of MAX_WIDGET_COUNT empty" && skhas "$TMP/d4.xml" "D4 sentence CONST key: held=lit" '<rung n="literal" key="MAX_WIDGET_COUNT" held="lit" exact="0"/>'
-run "$S" "$TMP/d5.xml" "--for=where is formatDate defined, it is used as Wrong.formatDate" && skhas "$TMP/d5.xml" "D5 a bare leaf beside its qualified spelling is one name" '<shortkey of="Wrong.formatDate" from="sentence"'
+# S2 SUBJECT-ROUTE: by default this where-defined sentence is answered by --defs=formatDate (subjectroutecheck pins that route); the
+# ladder on the --for page is what D5 reads, so it reads the page S2's switch keeps (--qsubject=report)
+run "$S" "$TMP/d5.xml" "--for=where is formatDate defined, it is used as Wrong.formatDate" --qsubject=report && skhas "$TMP/d5.xml" "D5 a bare leaf beside its qualified spelling is one name" '<shortkey of="Wrong.formatDate" from="sentence"'
 # D6 on both sides of U's whole price (test/lib/softbudget.py whole_price: est_tokens plus the held <shortkey> WITH its own legend
 # comment, as src/forbudgetfit.h charges it). At that price U fits whole: the unbudgeted block byte for byte. Below it the block is
 # held: the held="budget" stub with next=, no rungs. (CodeRabbit #665: the 848 B shortkey legend rode free, so 2000 "fit" a
 # 2369-token answer and the unheld block went out over the budget; red on 1e3b55a75 at B=2000, which printed the rungs.)
-run "$S" "$TMP/d6u.xml" "--for=definition of WidgetPtr, the name lookup is empty" && {
-d6w=$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[1] ); import softbudget; print( softbudget.whole_price( sys.argv[2] ) or 0 )' "$ROOT/test/lib" "$TMP/d6u.xml" )
+# U is read with the question subject off (RIPWIRE_QSUBJECT=0, which rides no next=, so U's price is not a spelled flag's bytes
+# dearer): subject= rides a budgeted answer only when the budget fits the answer
+# WHOLE with it (verbs_for.h forSubjectInto), so it is shed before any held block; the price the fit charges is U's without it.
+RIPWIRE_QSUBJECT=0 run "$S" "$TMP/d6u.xml" "--for=definition of WidgetPtr, the name lookup is empty" && {
+# The whole price is read from the answer with READ-NARROW-A off too: its pointer ranges are decorations added AFTER the fit, within the
+# ceiling the fit left (decorations never displace content), so they never move the price at which U fits whole or is held.
+( cd "$S" && RIPWIRE_QSUBJECT=0 RIPWIRE_READ_NARROW_A=0 HOME="$TMP" "$BIN" "$S" --no-cache "--for=definition of WidgetPtr, the name lookup is empty" </dev/null >"$TMP/d6o.xml" 2>/dev/null )   # status: the whole price read from it is the verdict; none read FAILs D6
+d6w=$( python3 -c 'import sys; sys.path.insert( 0, sys.argv[1] ); import softbudget; print( softbudget.whole_price( sys.argv[2] ) or 0 )' "$ROOT/test/lib" "$TMP/d6o.xml" )
 if [ "${d6w:-0}" -le 1 ]; then no "D6 whole price of the unbudgeted answer: none read ($d6w)"
 else
 run "$S" "$TMP/d6.xml" "--for=definition of WidgetPtr, the name lookup is empty" "--token-budget=$d6w" && {

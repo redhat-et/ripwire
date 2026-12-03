@@ -760,7 +760,7 @@ inline std::vector<ChangedDirRow> changedRowsByDir( const IngestResult& ing, con
 inline bool hasLexicalSiblingIn( const std::vector<ChangedDirRow>& changedByDir, std::string_view cand )
 {
     const std::string_view candDir = siblift_detail::dirOf( cand );
-    const auto             first   = std::lower_bound( changedByDir.begin(), changedByDir.end(), candDir,
+    const auto             first   = rw::sortutil::lowerBound( changedByDir.begin(), changedByDir.end(), candDir,
                                                        []( const ChangedDirRow& row, std::string_view dir ) noexcept { return rw::sortutil::svLess( row.dir, dir ); } );   // svLess: #344, the sort above names the same order
     for( auto it = first; it != changedByDir.end() && it->dir == candDir; ++it )
     {
@@ -872,7 +872,7 @@ inline bool isClassEntryByName( const Symbol& s ) noexcept
 {
     const std::string_view n = s.name;
     if( n.empty() ) { return false; }
-    if( std::ranges::binary_search( kClassEntryNames, n, rw::sortutil::svLess ) || n.front() == '~' ) { return true; }
+    if( rw::sortutil::binarySearch( kClassEntryNames, n, rw::sortutil::svLess ) || n.front() == '~' ) { return true; }
     if( n.size() > 4 && n.starts_with( "__" ) && n.ends_with( "__" ) ) { return true; }
     return !s.scope.empty() && n == scopeLastSegment( s.scope );
 }

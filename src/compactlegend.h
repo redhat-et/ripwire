@@ -39,6 +39,8 @@
 #include <vector>
 
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the reprice's contract
+#include "lookupstopswitch.h"     // S4 STOP-PAGE: kStopReading — the stop= reading, one text for every verb that prints it
+#include "exploratorystopswitch.h" // EXPLORATORY-STOP: the impact page's stop= and covered_d= readings
 
 namespace rw
 {
@@ -711,6 +713,10 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // CALLERS-TWO-COPY-BIND (src/forgraphverb.h kSourceCopyLegend), present-only: beside narrowed=, the copies the bind left out
     { "copy_p",            "copy_p=: beside narrowed=, the other definitions the spelling fits are COPIES (CI/tool dot dir, vendoring dir, demo/generated tier, or a generated/copied banner), so the one source definition answers; p:line each, not counted", false, "callers", MapHeaderRead::No, {}, "callers" },
     { "copy_next",         "copy_next=: the callers call on the first copy_p= copy", false, "callers", MapHeaderRead::No, {}, "callers" },
+    // S3 GRADE-REACH (answergrade.h gradeCallerSet; verbs_navigate.h chCallerSetGrade): the callers root's set=, present-only
+    { "set",               "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven", false, "callers", MapHeaderRead::No, {}, "callers" },
+    // X2 3b NOTFOUND (src/forgraphverb.h kFileScopeVerbLegend), present-only: a --callers selector that named an indexed FILE
+    { "file",              "file=: of= names an indexed FILE, not a symbol: the callers of its definitions another file calls (defs= groups; a same-file caller is a row too)", false, "callers", MapHeaderRead::No, {}, "callers" },
     // CALLSITE-AT (2026-10-09): a callers row's call sites (editcheck.h rowCallSites); keyed to the callers schema, so the
     // map's own <s> rows never read it. The columnar form names the same list as its sites_at column.
     { "sites_at",          "<s sites_at=>: its leaf-name calls not proven elsewhere, as [file:]line (p=: def line, default file); not proof each binds", true, "s", MapHeaderRead::No, {}, "callers" },
@@ -1039,6 +1045,24 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "unproven_defs", "name unproven_defs=K: same-named definitions a file:name spelling could not tie to that file; not in defs=", true, "name", MapHeaderRead::No, {}, "defs" },
     { "shown", "name shown=K offset=M: rows M..M+K of defs=; next= pages the rest", true, "name", MapHeaderRead::No, {}, "defs" },   // also defines offset=
     { "next", "name next=: the next page, or (defs=0) the single-name call whose refusal names near names", true, "name", MapHeaderRead::No, {}, "defs" },
+    // A named location (owner 12-01, selective by measurement): the range every printed row carries and the whole other-file callers list.
+    { "e", "d e=: last line", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "by", "d by=: its callers in other non-test files when 1-6, file:L name", true, "d", MapHeaderRead::No, {}, "defs" },
+    // DEFS-DECL-TYPED (RIPWIRE_DEFS_DECL, src/defsdecl.h): the first row of a 1-2 definition answer, typed languages.
+    { "decl", "d decl=: its declaration as written, one line", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "decl_cut", "d decl_cut=1: decl= cut at 120 bytes", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "type", "d type=Name@file:L-E: the first type decl= writes that one in-tree definition binds", true, "d", MapHeaderRead::No, {}, "defs" },
+    { "type_defs", "d type_defs=N: that name binds N definitions; type= has no location", true, "d", MapHeaderRead::No, {}, "defs" },
+    // S3 GRADE-REACH (answergrade.h gradeDefsBlock) and S6 SIG-ON-DEFS (defslookup.h defSigLine): runDefs, present-only
+    { "set", "name set=exact: every parsed definition the name binds is a row here; set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=)", true, "name", MapHeaderRead::No, {}, "defs" },
+    { "sig", "d sig=: the signature up to the body, cut past 90 B with an ellipsis", true, "d", MapHeaderRead::No, {}, "defs" },
+    // S4 STOP-PAGE (lookupstop.h applyStopPage): the stop page's root stop=, present-only, on each verb that serves one
+    { "stop", rw::lookupstop::kStopReading, false, "defs", MapHeaderRead::No, {}, "defs" },
+    { "stop", rw::lookupstop::kStopReading, false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "stop", rw::lookupstop::kStopReading, false, "grep", MapHeaderRead::No, {}, "grep" },
+    // EXPLORATORY-STOP (lookupstop.h impactClause): the coverage page's root stop= and the rollup's covered_d=, present-only
+    { "stop", rw::exploratorystop::kStopReading, false, "impact", MapHeaderRead::No, {}, "impact" },
+    { "covered_d", rw::exploratorystop::kCoveredReading, true, "files", MapHeaderRead::No, {}, "impact" },
     { "side", "alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint", true, "alts", MapHeaderRead::No, {}, "path" },
     { "decl_only", "alts d decl_only=1: no body (a header declaration or interface contract), not a second definition", true, "d", MapHeaderRead::No, {}, "path" },
     { "sel_proven", "alts d sel_proven=0: no spelling tried binds it alone; its sel= names the file and owner and may bind more than that definition", true, "d", MapHeaderRead::No, {}, "path" },
@@ -1274,6 +1298,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "ref", "hit ref=: first code site (not a comment/string) naming the hit's callerless enclosing def (where it is registered; one site)", true, "hit", MapHeaderRead::No, {}, "grep" },
     { "tier_budget", "tier_budget=: files|bytes cap hit after tier_parsed= of tier_files= hit files; tier counts floors, every row served", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "pattern_meta", "pattern_meta=: regex-shaped pieces of this LITERAL pattern, matched as text; complete=1 and hits= speak of that literal reading only (a zero may mean a regex was meant); next= is then the regex verb on it", false, "grep", MapHeaderRead::No, {}, "grep" },
+    // GREP-WHY (verbs_grep.h emitGrepReport): present only on the regex reading of a literal alternation that matched nothing.
+    { "literal_hits", "literal_hits=0: the pattern as a LITERAL matched nothing and holds a bare | between words, so this is its regex reading (pattern= ran as a regex; never complete=)", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_files_scanned", "unindexed_files_scanned=N: off-index text files also scanned; outside complete=", false, "grep", MapHeaderRead::No, {}, "grep" },
     { "unindexed_hits", "unindexed_hits=N: hits in off-index files, NOT in hits=/total=; listed in the trailing unindexed element", false, "grep", MapHeaderRead::No, {}, "grep" },
     // GREP-SLIM (verbs_grep.h grepSlimOn): the plain <enc> rows the answer leaves out, named and counted.
@@ -1951,7 +1977,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "demoted", "group demoted=1: idiom collision (no shared identifier or context, under 80 tokens, where one-statement and call-sequence leave out parameter names, std:: chains and container words and never demote a parameter-renamed copy); quality-delta: minor", true, "group", MapHeaderRead::No, {}, "clones" },
     // quality-delta: src/verbs_quality.h (range attrs, duplication r row); staleAcksXml in src/quality.h
     { "key", "sa key=/why=: the stale ack's ledger hash / target-gone (names nothing now) or finding-gone (no longer fires)", true, "sa", MapHeaderRead::No, {}, "quality-delta" },   // also defines why=
-    { "members", "r members=/tokens=: a duplication row's clone group (member ids) / their shared normalized-token count", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines tokens=
+    { "members", "r members=: a duplication row's clone member ids (a merged overlap: the union)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    // LAND-809: tokens= rides both clone kinds (new-clone-of-reused-helper prints it beside now= = the helper's fan-in)
+    { "tokens", "r tokens=: clone group size in normalized tokens (near pair: larger member; merged row: largest)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    // sim= and cover= are printed together or not at all (quality.h cloneRowAttrs), so one reading defines both
+    { "sim", "r sim=/cover=: clone % alike (exact 100; near 2*LCS/(|a|+|b|), 80-99) / % of a member's body shared (LCS/|body|); floored, least", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines cover=
     // #228: which git-HEAD floor answered. A zero from a self-comparison and a zero from an archived
     // comparison are different claims, so the attribute is present-only and its ABSENCE is the archived tree.
     { "head_basis", "head_basis=identity: the floor is this tree's own snapshot; archived-index-hidden: refused, a tracked path is skip-worktree/assume-unchanged; absent: the archived HEAD tree", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
@@ -2065,6 +2095,10 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "from", "route from=for kind=who-calls|where-used|direct-radius|transitive verb= task= complete=not-proven next=: this ranked-lens question (task=) was answered by verb= alone, kind= read from its wording; a verb lists call edges and definitions only, so registrations, closures, class installs, macro aliases and declined calls are not in it; next= is the ranked lens answer, unrouted", true, "route" },
     { "warn", "route warn=1 why=: evidence this answer misses something a fold cannot list (macro:FILE:LINE a #define naming it; macro-row:NAME a caller that is a macro, whose callers are not listed; twin-defs:N same-stem definitions; value-hop:N:NAME a caller whose own callers are a floor; target-floor the symbol's callers are a floor, it is called through a slot; text-gap-capped:N / grep-capped the text-only list is cut; kind: no check ran); absent = none found, never proof of completeness", true, "route" },
     { "why", "route why=unchecked: the evidence check could not run, so the absent warn= proves nothing", true, "route", MapHeaderRead::No, "unchecked" },
+    // S2 SUBJECT-ROUTE (forroute.h decideWithSubject): the two kinds read from the question's subject, value-qualified so
+    // a call-graph route's legend is unchanged. No warn= or why= rides them: they read no call-edge evidence.
+    { "kind", "route kind=where-defined: the question asks where its subject is defined; verb= is the defs verb on it, every definition the name binds", true, "route", MapHeaderRead::No, "where-defined" },
+    { "kind", "route kind=find-literal: the question asks where a quoted text is; verb= is the grep verb on it, the lines that hold it", true, "route", MapHeaderRead::No, "find-literal" },
     // RT2 (verbs_forroute.h foldElementXml): the text gap, folded into the routed answer right after <route>. Present-only.
     { "n", "text_only n= capped=1: N files name the symbol as a whole word and no row above lists them (macro aliases, strings, shell, a call the resolver declined); text evidence, not resolved edges; capped=1: only the first 16 are listed", true, "text_only" },
     { "p", "tx p=FILE:LINE: a text-only file and its first whole-word line", true, "tx" },

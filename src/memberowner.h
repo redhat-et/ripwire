@@ -94,7 +94,7 @@ public:
             return containedOwnerOf( s );
         }
         const std::string_view last = scopeLastSegment( s.scope );
-        return !last.empty() && std::binary_search( defined_.begin(), defined_.end(), Key{ s.lang, last }, keyLess )
+        return !last.empty() && rw::sortutil::binarySearch( defined_.begin(), defined_.end(), Key{ s.lang, last }, keyLess )
                    ? std::string_view( s.scope )
                    : std::string_view();
     }

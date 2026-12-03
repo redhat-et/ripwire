@@ -789,7 +789,7 @@ public:
         vrSortUnique( m_fileFed );
         for( RawRef& t : m_filePending )
         {
-            if( std::ranges::binary_search( m_fileFed, t.name ) )
+            if( rw::sortutil::binarySearch( m_fileFed, t.name ) )
             {
                 m_out.push_back( std::move( t ) );
             }
@@ -1595,7 +1595,7 @@ private:
             vrSortUnique( s.fed );   // as the file-scope filter: membership only, s.pending keeps its order
             for( RawRef& t : s.pending )
             {
-                if( std::ranges::binary_search( s.fed, t.name ) )
+                if( rw::sortutil::binarySearch( s.fed, t.name ) )
                 {
                     m_out.push_back( std::move( t ) );
                 }
@@ -1797,10 +1797,10 @@ private:
         for( RawRef& r : m_fwdSites )
         {
             const std::string_view nm = r.name;
-            const bool imported = std::ranges::binary_search( m_relImportNames, nm, rw::sortutil::svLess );
+            const bool imported = rw::sortutil::binarySearch( m_relImportNames, nm, rw::sortutil::svLess );
             // VR-DECLSET: the same file-scope membership test, once per queued forwarded site (the audit's six
             // sites missed this one; it is the same scan over the same vector).
-            const bool declared = std::ranges::binary_search( m_fnDeclNames, nm, rw::sortutil::svLess ) && !vrScopeDeclares( fileScope, nm );
+            const bool declared = rw::sortutil::binarySearch( m_fnDeclNames, nm, rw::sortutil::svLess ) && !vrScopeDeclares( fileScope, nm );
             if( imported || declared )
             {
                 m_out.push_back( std::move( r ) );

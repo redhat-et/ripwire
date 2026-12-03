@@ -66,7 +66,7 @@ struct SparseLabels
     void add( NodeId id, std::string label ) { rows.emplace_back( id, std::move( label ) ); }   // callers walk ids ascending
     std::string_view labelOf( NodeId id ) const noexcept
     {
-        const auto row = std::lower_bound( rows.begin(), rows.end(), id, []( const std::pair<NodeId, std::string>& r, NodeId key ) { return r.first < key; } );
+        const auto row = rw::sortutil::lowerBound( rows.begin(), rows.end(), id, []( const std::pair<NodeId, std::string>& r, NodeId key ) { return r.first < key; } );
         return row != rows.end() && row->first == id ? std::string_view( row->second ) : std::string_view{};
     }
 };
@@ -268,6 +268,13 @@ static_assert( enumCountIsExact<Lang, kLangCount>(), "kLangCount must name the L
 inline constexpr bool isDocLang( Lang l ) noexcept
 {
     return l == Lang::Markdown;
+}
+// A language whose every declaration writes its type (DEFS-DECL-TYPED, defsdecl.h): C++ (CUDA and Metal are Lang::Cpp), C, Rust, Go,
+// Java and C#. The ONE spelling of the RIPWIRE_DEFS_DECL=typed selection.
+inline constexpr Lang kTypedDeclLangs[] = { Lang::Cpp, Lang::C, Lang::Rust, Lang::Go, Lang::Java, Lang::CSharp };
+inline constexpr bool isTypedDeclLang( Lang l ) noexcept
+{
+    return std::ranges::contains( kTypedDeclLangs, l );
 }
 
 // short lang label — the terse XML/JSON attribute (lang="cpp|py|ts|go|rs|swift|objc|js|sh|java|rb|md|json|cs|c|toml|yaml|php|lua|ex|dart|kt|gd|clj|proto").
@@ -549,7 +556,7 @@ inline bool isJsTsBuiltinMember( std::string_view ctor, std::string_view name ) 
     {
         return false;
     }
-    return std::binary_search( b, e, name, rw::sortutil::svLess );
+    return rw::sortutil::binarySearch( b, e, name, rw::sortutil::svLess );
 }
 
 // ABS-3 reference / use-site ROLE: WHAT a reference does at the use site, captured at ingest so a
@@ -1603,7 +1610,7 @@ inline std::string_view rustWrittenQualifierOf( const Reference& r ) noexcept
 // --edit-check's incompatible-caller flags (editCheckIncompatibleFlags), callers_floor= (countfloor.h markUnboundSpellings).
 inline bool forwardCounts( const Reference& r, std::uint32_t refIndex, std::span<const std::uint32_t> keptForwards ) noexcept
 {
-    return !r.forwarded || std::ranges::binary_search( keptForwards, refIndex );
+    return !r.forwarded || rw::sortutil::binarySearch( keptForwards, refIndex );
 }
 
 // A Ruby call whose RECEIVER the code builds (parser version 132, test/rubytypedrecvcheck.sh): `c = Client.new` then `c.get`,
@@ -2693,7 +2700,7 @@ struct IngestResult
 // A callable's tangle inputs: its own facts, and its block facts when the walk measured them (`blocks` = IngestResult::tangleBlocks).
 inline TangleInputs tangleInputsOf( const std::vector<TangleBlockFacts>& blocks, const Symbol& s ) noexcept
 {
-    const auto row = std::lower_bound( blocks.begin(), blocks.end(), s.id, []( const TangleBlockFacts& f, NodeId id ) noexcept { return f.id < id; } );
+    const auto row = rw::sortutil::lowerBound( blocks.begin(), blocks.end(), s.id, []( const TangleBlockFacts& f, NodeId id ) noexcept { return f.id < id; } );
     const bool measured = row != blocks.end() && row->id == s.id;
     const TangleInputs in = tangleInputsFrom( s.loc, s.maxNest, s.deepLoc, s.steer, s.dispatchShare );
     return measured ? tangleWithCap( in, row->maxBlock10, row->cross ) : in;

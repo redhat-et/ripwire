@@ -27,6 +27,8 @@
 //   --for --page-bytes=0   the whole answer by request: printed whole, plus ONE stderr line when it is over the ceiling
 #include <cstddef>
 
+#include "infra/envnumber.h"   // readEnvNumber — the shared knob reader
+
 namespace rw
 {
 
@@ -54,6 +56,21 @@ template <class Units>
         ++page.end;
     }
     return page;
+}
+
+// X2 INLINE-GUARD 3a SPILL (owner OK 12-02): page 1 of a PAGED --for answer that reaches a harness (stdout not a terminal) is at most
+// this many bytes, legend included (forpages.h inlineCapPlan). MEASURED (X2 census): 12 of 25 `--for … --legend=full` answers in L4
+// reached the agent as a 2,000-character preview — a spelled legend keeps the whole legend on page 1, and the row cut counted rows
+// only (31,393 B on ripwire's own tree). 28,000 is the inline limit less the margin a page's fixed part needs; the default posture's
+// page 1 (about 14 KB) never reaches it, so it only re-cuts a page that would spill.
+inline constexpr std::size_t kInlineCapBytesDefault = 28000;
+
+// RIPWIRE_INLINE_CAP_BYTES: unset → kInlineCapBytesDefault; 0 → off (today's page, byte for byte); N → N. A value that is not a whole
+// number keeps the default.
+[[nodiscard]] inline std::size_t inlineCapBytes() noexcept
+{
+    const EnvNumber knob = readEnvNumber( "RIPWIRE_INLINE_CAP_BYTES" );
+    return knob.parsed ? std::size_t( knob.value ) : kInlineCapBytesDefault;
 }
 
 }   // namespace rw

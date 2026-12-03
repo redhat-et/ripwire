@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "infra/os.h"   // os::open + O_NONBLOCK + os::fcntl — scipReadFile's own non-blocking open of the index; os::fstat + S_ISREG —
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
                         // it reads a regular file only; os::close — a descriptor stdio never adopted
 
 namespace rw
@@ -578,7 +579,7 @@ inline void transcribeNonDefResolution( const IngestResult& ing, const std::vect
         return;
     }
     const std::uint64_t key = ( std::uint64_t( fid ) << 32 ) | ( std::uint64_t( occ.startLine ) + 1 );
-    const auto range = std::equal_range( callRefAt.begin(), callRefAt.end(), std::make_pair( key, std::uint32_t( 0 ) ),
+    const auto range = rw::sortutil::equalRange( callRefAt.begin(), callRefAt.end(), std::make_pair( key, std::uint32_t( 0 ) ),
                                          []( const std::pair<std::uint64_t, std::uint32_t>& a, const std::pair<std::uint64_t, std::uint32_t>& b ) noexcept
                                          { return a.first < b.first; } );
     const bool inIndex = tail.kind == ScipDescKind::Local || binding.defSeen.find( occ.symbol ) != binding.defSeen.end();

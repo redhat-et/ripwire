@@ -471,8 +471,10 @@ PY
 rb(){ "$BIN" "$BB" --no-cache "$@" 2>/dev/null; }
 bandRows(){ printf '%s' "$1" | grep -oE '<s t="[^"]*" n="' | wc -l | tr -d ' '; }   # real rows only: the compact legend spells <s t= n= p=> too
 rootTag(){ printf '%s' "$1" | grep -oE "<$2 [^>]*>" | head -1; }
+# S4 STOP-PAGE: these uncut lists are exact caller sets, so the default page says stop= and drops next=; the band arms read the
+# page without it (--lookup-stop=off), and (15s) holds the default stop page on the same 40-row list
 for n in 41 45 50; do
-    A="$( rb --callers=band${n}Hub )"; T="$( rootTag "$A" callers )"
+    A="$( rb --callers=band${n}Hub --lookup-stop=off )"; T="$( rootTag "$A" callers )"
     r="$( bandRows "$A" )"; c="$( attr count "$T" )"; cp="$( attr capped "$T" )"
     if [ "$r" = "$n" ] && [ "$c" = "$n" ] && [ "${cp:-0}" = "0" ] && [ "$( attr next "$T" )" = "--uses=band${n}Hub" ]; then
         ok "(14) total $n is inside the band: all $r rows, capped=${cp:-absent} (uncut), next= stays the uses verb"
@@ -480,10 +482,14 @@ for n in 41 45 50; do
         no "(14) total $n: rows=$r count=$c capped=${cp:-absent} next=$( attr next "$T" ) (want $n rows, uncut)"
     fi
 done
-A40="$( rb --callers=band40Hub )"; T40="$( rootTag "$A40" callers )"
+A40="$( rb --callers=band40Hub --lookup-stop=off )"; T40="$( rootTag "$A40" callers )"
 { [ "$( bandRows "$A40" )" = 40 ] && [ -z "$( attr capped "$T40" )" ] && [ "$( attr next "$T40" )" = "--uses=band40Hub" ] && [ -z "$( attr uses_next "$T40" )" ]; } \
     && ok "(15) total exactly 40: 40 rows, no cap vocabulary, next= the uses verb, no uses_next= (the pre-band shape)" \
     || no "(15) total 40 moved: $T40"
+S40="$( rb --callers=band40Hub )"; U40="$( rootTag "$S40" callers )"
+{ [ "$( bandRows "$S40" )" = 40 ] && [ -n "$( attr stop "$U40" )" ] && [ -z "$( attr next "$U40" )" ] && [ -z "$( attr capped "$U40" )" ]; } \
+    && ok "(15s) the default answer of the same exact 40-row list is the stop page: 40 rows, stop=, no next=, no cap" \
+    || no "(15s) band40Hub default is not the stop page: rows=$( bandRows "$S40" ) $U40"
 A51="$( rb --callers=band51Hub )"; T51="$( rootTag "$A51" callers )"
 { [ "$( bandRows "$A51" )" = 40 ] && [ "$( attr capped "$T51" )" = 1 ] && [ "$( attr next_offset "$T51" )" = 40 ] \
   && [ "$( attr next "$T51" )" = "--callers=band51Hub --offset=40" ] && [ "$( attr uses_next "$T51" )" = "--uses=band51Hub" ]; } \
@@ -573,7 +579,8 @@ echo "=== (22)-(25) C2 callers BYTE band: a callers list whose rows fit 16,000 B
 # surface; past it (arms 2, 16, 17: the same row counts with heavier rows) the 40-row page and next= page stay. The byte band
 # is callers-only: --callees keeps the row band, and a capped callees page now names the next page as next= with expand
 # moved to expand_next= (rv-callers-band N1).
-A121="$( rb --callers=band121Hub )"; T121="$( rootTag "$A121" callers )"
+# S4 STOP-PAGE: as (14)/(15), the band arm reads the page without the stop page
+A121="$( rb --callers=band121Hub --lookup-stop=off )"; T121="$( rootTag "$A121" callers )"
 { [ "$( bandRows "$A121" )" = 121 ] && [ "$( attr count "$T121" )" = 121 ] && [ -z "$( attr capped "$T121" )" ] && [ -z "$( attr has_more "$T121" )" ] \
   && [ "$( attr next "$T121" )" = "--uses=band121Hub" ] && [ -z "$( attr uses_next "$T121" )" ]; } \
     && ok "(22) 121 short callers fit the byte band: all 121 rows, no cap vocabulary, next= the uses verb (the uncut shape)" \

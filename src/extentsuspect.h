@@ -155,7 +155,7 @@ inline bool scopeContradictsContainer( const ExtentDef& d, const ExtentDef* near
     {
         return false;
     }
-    return nearestClass->name != d.scope && std::binary_search( cppClassNames.begin(), cppClassNames.end(), d.scope, rw::sortutil::svLess );
+    return nearestClass->name != d.scope && rw::sortutil::binarySearch( cppClassNames.begin(), cppClassNames.end(), d.scope, rw::sortutil::svLess );
 }
 
 // R4: inside (or itself) a recovered class, or a recovered scopeless member.

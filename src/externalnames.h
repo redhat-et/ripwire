@@ -105,7 +105,7 @@ static_assert( std::is_sorted( std::begin( kShellBuiltinNames ), std::end( kShel
                , "kShellBuiltinNames must be strictly sorted (binary search)" );
 inline bool isShellBuiltinName( std::string_view name ) noexcept
 {
-    return std::binary_search( std::begin( kShellBuiltinNames ), std::end( kShellBuiltinNames ), name, rw::sortutil::svLess );
+    return rw::sortutil::binarySearch( std::begin( kShellBuiltinNames ), std::end( kShellBuiltinNames ), name, rw::sortutil::svLess );
 }
 
 inline constexpr std::string_view kCFamilyStdNames[] = {
@@ -167,11 +167,11 @@ static_assert( std::is_sorted( std::begin( kCFamilyStdNames ), std::end( kCFamil
 
 inline bool isPythonBuiltin( std::string_view name ) noexcept
 {
-    return std::binary_search( std::begin( kPythonBuiltinNames ), std::end( kPythonBuiltinNames ), name, rw::sortutil::svLess );
+    return rw::sortutil::binarySearch( std::begin( kPythonBuiltinNames ), std::end( kPythonBuiltinNames ), name, rw::sortutil::svLess );
 }
 inline bool isCFamilyStdName( std::string_view name ) noexcept
 {
-    return std::binary_search( std::begin( kCFamilyStdNames ), std::end( kCFamilyStdNames ), name, rw::sortutil::svLess );
+    return rw::sortutil::binarySearch( std::begin( kCFamilyStdNames ), std::end( kCFamilyStdNames ), name, rw::sortutil::svLess );
 }
 
 // The INLINE ABI namespaces a standard library implementation opens inside namespace std — the one fact
@@ -477,7 +477,7 @@ static_assert( isStrictlySortedTable( kCppStdReceiverTypes ), "kCppStdReceiverTy
 // #155: the lookup of a strictly sorted table (isStrictlySortedTable), taken as a span so a new table reuses it.
 inline bool inSortedTable( std::span<const std::string_view> table, std::string_view name ) noexcept
 {
-    return std::binary_search( table.begin(), table.end(), name, rw::sortutil::svLess );
+    return rw::sortutil::binarySearch( table.begin(), table.end(), name, rw::sortutil::svLess );
 }
 inline bool isKotlinScopeFunction( std::string_view name ) noexcept
 {
@@ -488,11 +488,11 @@ inline bool isKotlinScopeFunction( std::string_view name ) noexcept
 // is no container of kCppStdElementFirstArg / kCppStdElementSecondArg.
 constexpr int cppStdElementArgIndex( std::string_view name ) noexcept
 {
-    if( std::binary_search( std::begin( kCppStdElementFirstArg ), std::end( kCppStdElementFirstArg ), name, rw::sortutil::svLess ) )
+    if( rw::sortutil::binarySearch( std::begin( kCppStdElementFirstArg ), std::end( kCppStdElementFirstArg ), name, rw::sortutil::svLess ) )
     {
         return 0;
     }
-    return std::binary_search( std::begin( kCppStdElementSecondArg ), std::end( kCppStdElementSecondArg ), name, rw::sortutil::svLess ) ? 1 : -1;
+    return rw::sortutil::binarySearch( std::begin( kCppStdElementSecondArg ), std::end( kCppStdElementSecondArg ), name, rw::sortutil::svLess ) ? 1 : -1;
 }
 static_assert( isStrictlySortedTable( kJsGlobalObjectNames ), "kJsGlobalObjectNames must be strictly sorted (binary search)" );
 static_assert( isStrictlySortedTable( kJsGlobalFunctionNames ), "kJsGlobalFunctionNames must be strictly sorted (binary search)" );
@@ -504,7 +504,7 @@ static_assert( isStrictlySortedTable( kGoBuiltinNames ), "kGoBuiltinNames must b
 enum class JsGlobal : std::uint8_t { None, Object, Function, GlobalObject };
 inline JsGlobal jsGlobalKindOf( std::string_view name ) noexcept
 {
-    const auto holds = [ name ]( std::span<const std::string_view> table ) { return std::ranges::binary_search( table, name, rw::sortutil::svLess ); };
+    const auto holds = [ name ]( std::span<const std::string_view> table ) { return rw::sortutil::binarySearch( table, name, rw::sortutil::svLess ); };
     if( holds( kJsGlobalObjectNames ) )
     {
         return JsGlobal::Object;

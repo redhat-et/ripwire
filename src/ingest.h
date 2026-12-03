@@ -15,6 +15,7 @@
 
 #include "model.h"
 #include "infra/os.h"   // rw::os::realpath — canonicalCrawlRoot and the containment check
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <atomic>       // AstQueryGroup::ellipsisCappedOut — a summed counter across the parallel file walk
 #include <cctype>
@@ -223,7 +224,7 @@ inline bool isNonTextExtension( std::string_view ext ) noexcept
         return a.size() < b.size();
     };
     return ext.empty() || ext == "."
-        || std::binary_search( std::begin( kNonTextExts ), std::end( kNonTextExts ), ext, extLess );
+        || rw::sortutil::binarySearch( std::begin( kNonTextExts ), std::end( kNonTextExts ), ext, extLess );
 }
 
 // The NUL-byte binary heuristic, made public (§R-J): grep's aux-file scan (search.h grepCollectAux) needs
@@ -842,7 +843,7 @@ inline SpanTier spanTierAt( const SpanTierMap& m, std::uint32_t byteOffset ) noe
     }
     // last span whose start is <= byteOffset (std::upper_bound minus one); spans do not overlap, so at
     // most this one can contain the offset.
-    const auto  it    = std::upper_bound( m.startByte.begin(), m.startByte.end(), byteOffset );
+    const auto  it    = rw::sortutil::upperBound( m.startByte.begin(), m.startByte.end(), byteOffset );
     if( it == m.startByte.begin() )
     {
         return SpanTier::Code;

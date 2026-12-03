@@ -34,6 +34,7 @@ command -v python3 >/dev/null 2>&1 || { echo "pagebudgetcheck: python3 required"
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "pagebudgetcheck: BIN=$BIN"
 unset RIPWIRE_PAGE_BUDGET
+export RIPWIRE_CLASS_BUDGET=0   # CLASS-BUDGET off: this gate pins SIZE-PAGE's own cap (test/classbudgetcheck.sh pins the class cap)
 cd "$ROOT" || exit 2
 QS=( "how does the answer-first page cut decide where page 1 ends and what the legend says about it"
      "where is the question-sites block appended and how many bytes may it hold"

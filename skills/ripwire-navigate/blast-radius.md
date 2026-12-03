@@ -94,3 +94,7 @@ two hops away, a read/write that never calls SYM, or an `#include` that pulls it
   finds the *shared caller* joining two symbols — the most common way task symbols relate, which a directed
   `--path` can never see (`--path=A,B` says `reachable="0"` even when `main` calls both). Symbols that can't
   meet within the radius appear honestly in `<unconnected>`.
+
+An `--impact` answer says what it provably covers: `covered_d=K` on the file rollup means every file within K call
+hops is a row, and `stop=` on the root names the coverage. No `stop=` means a caller may be missing (dispatch, value
+uses), so check before concluding. `--exploratory-stop=off` serves the page without both.

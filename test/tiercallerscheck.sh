@@ -155,7 +155,8 @@ def mcp_call(tool, args):
     return json.loads(p.stdout.strip().splitlines()[-1])["result"]["content"][0]["text"]
 
 # ── (1) callers counts ───────────────────────────────────────────────────────────────────────────────────────────
-full = run("--callers=target", "--legend=full")
+# S4 STOP-PAGE: target's caller set is exact, so the default stop page drops hop_tested=/hop_untested=; this arm counts them
+full = run("--callers=target", "--legend=full", "--lookup-stop=off")
 ca = root_attrs(full, "callers")
 crows = srows(full, "callers")
 ctest = [r for r in crows if is_test_path(r[1])]

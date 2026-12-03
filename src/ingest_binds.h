@@ -1480,7 +1480,7 @@ inline void RubyBareCallWalk::sendTargets( std::size_t firstRef, std::size_t end
     for( std::size_t i = firstRef; i < endRef && i < refs_.size() && !sendSites_.empty(); ++i )
     {
         const RawRef& r = refs_[ i ];
-        for( auto site = std::lower_bound( sendSites_.begin(), sendSites_.end(), r.startByte, byStart );
+        for( auto site = rw::sortutil::lowerBound( sendSites_.begin(), sendSites_.end(), r.startByte, byStart );
              r.role == RefRole::Call && site != sendSites_.end() && site->callStart == r.startByte; ++site )
         {
             site->ref = site->method == r.name ? i : site->ref;
@@ -1513,7 +1513,7 @@ inline const RubyTypedSite* RubyBareCallWalk::siteOf( const RawRef& r ) const
     const std::string_view name = r.name;
     const std::string_view bare = name.ends_with( '=' ) ? name.substr( 0, name.size() - 1 ) : name;
     const auto byStart = []( const RubyTypedSite& site, std::uint32_t at ) { return site.callStart < at; };
-    for( auto site = std::lower_bound( typedSites_.begin(), typedSites_.end(), r.startByte, byStart );
+    for( auto site = rw::sortutil::lowerBound( typedSites_.begin(), typedSites_.end(), r.startByte, byStart );
          site != typedSites_.end() && site->callStart == r.startByte; ++site )
     {
         if( site->identReceiver == ident && ( site->method == name || site->method == bare ) )
@@ -5343,7 +5343,7 @@ inline std::string_view cppResultClass( TSNode fn, std::string_view src, bool& a
     const TSNode name = fieldChild( tt, NodeField::Name );
     const TSNode args = namedChildOfKind( tt, { "template_argument_list" } );
     if( ts_node_is_null( name ) || ts_node_is_null( args ) || ts_node_named_child_count( args ) != 1 || !cppQualifiedSpelling( type, src ).starts_with( "std::" )
-        || !std::binary_search( std::begin( externalnames::kCppStdArrowTemplates ), std::end( externalnames::kCppStdArrowTemplates ), nodeTextOf( name, src ) ) )
+        || !rw::sortutil::binarySearch( std::begin( externalnames::kCppStdArrowTemplates ), std::end( externalnames::kCppStdArrowTemplates ), nodeTextOf( name, src ) ) )
     {
         return {};
     }
@@ -7419,7 +7419,7 @@ inline void dropUnreadRustSpines( std::vector<RawBind>& binds, std::size_t first
     {
         RawBind& b = binds[ i ];
         if( b.kind == LocalBindKind::RecvType && b.typeName.empty() && !b.importedName.empty()
-            && !std::binary_search( roots.begin(), roots.end(), std::string_view( b.var ), rw::sortutil::svLess ) )
+            && !rw::sortutil::binarySearch( roots.begin(), roots.end(), std::string_view( b.var ), rw::sortutil::svLess ) )
         {
             b.importedName.assign( std::string_view{} );   // not `= {}`: that picks the `const char*` assignment with a null pointer
         }
@@ -7458,7 +7458,7 @@ inline void pruneRustTombstones( std::vector<RawBind>& binds, std::size_t first 
         {
             return false;
         }
-        const auto [ lo, hi ] = std::equal_range( typed.begin(), typed.end(), Typed{ b.var, 0, 0 } );
+        const auto [ lo, hi ] = rw::sortutil::equalRange( typed.begin(), typed.end(), Typed{ b.var, 0, 0 } );
         return std::none_of( lo, hi, [ & ]( const Typed& t ) { return b.spanStart < t.end && t.start < b.spanEnd; } );
     };
     binds.erase( std::remove_if( binds.begin() + std::ptrdiff_t( first ), binds.end(), hidesNothing ), binds.end() );

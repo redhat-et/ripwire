@@ -12,7 +12,7 @@
 # (widget_shelf_row; the member row says same_as= it). other.py: five more helpers (its first row high, the rest deep).
 # ARMS
 #   (a)  the demoted answer equals the RIPWIRE_NO_SIBLING_DEMOTE=1 answer with exactly the rows the rule picks (recomputed here from the
-#        off answer; K4's proven-path rows named) rewritten as <t p= sym= r=/> (no ptr=: the demote kind), comments compared apart
+#        off answer; K4's proven-path rows named) rewritten as <t p= sym= l= e= r=/> (no ptr=: the demote kind; l= e= the row's range, READ-NARROW-A), comments compared apart
 #        (the on answer's are the off answer's plus the demote legend once), est_tokens= aside
 #   (pk) AF4 T-C: in the answer-first default the demote legend is lifted after the rows (red on f6288ec32, which kept it in <sigs>)
 #   (a2) a plain deep sibling is a pointer: widget_config_variant_04 (pos 11) and other.py's deep rows
@@ -197,7 +197,8 @@ LEG = "<!-- demote: a <t> in sigs with no ptr= is a lower same-file sibling past
 # because where it sits is the order's (legend-first: before the first pointer; answer-first: lifted into the trailing legend)
 exp, at = [], 0
 for k, r in enumerate( pick ):
-    exp += [ off[at:r["s"]], '<t p="%s" sym="%s"%s/>' % ( r["raw"]["p"], r["raw"]["n"], ' r="%s"' % r["raw"]["r"] if "r" in r["raw"] else "" ) ]; at = r["e"]
+    rng = ' l="%s" e="%s"' % ( r["raw"]["l"], r["raw"]["e"] ) if "l" in r["raw"] and "e" in r["raw"] else ""   # READ-NARROW-A: the pointer keeps its row's range
+    exp += [ off[at:r["s"]], '<t p="%s" sym="%s"%s%s/>' % ( r["raw"]["p"], r["raw"]["n"], rng, ' r="%s"' % r["raw"]["r"] if "r" in r["raw"] else "" ) ]; at = r["e"]
 exp = "".join( exp ) + off[at:]
 est = lambda s: re.sub( r' est_tokens="\d+"', "", s, count = 1 )
 nocom = lambda s: re.sub( r"<!--.*?-->", "", est( s ), flags = re.S )
@@ -210,7 +211,7 @@ cat >"$TMP/names.py" <<'PY'
 import re, sys
 t = re.sub( r"<!--.*?-->", "", open( sys.argv[1] ).read(), flags = re.S )
 s = t[t.find( "<sigs" ):t.find( "</sigs>" )]
-print( "ptr " + ",".join( re.findall( r'<t p="[^"]*" sym="([^"]*)"(?: r="\d+")?/>', s ) ) )
+print( "ptr " + ",".join( re.findall( r'<t p="[^"]*" sym="([^"]*)"(?: l="\d+" e="\d+")?(?: r="\d+")?/>', s ) ) )
 print( "rows " + ",".join( re.findall( r'<d [^>]*?\bn="([^"]*)"', s ) ) )
 PY
 

@@ -207,8 +207,11 @@ if [ "$rn" -eq 0 ] && [ "$nn" = 0 ] && [ "$na" = 3 ]; then ok "(i) --no-hook-leg
 else no "(i) --no-hook-legend-seen: rc=$rn legend-seen=$nn nudge=$na (want rc 0, 0 legend-seen, 3 nudge)"; fi
 IP="$TMP/iplain"; mkdir -p "$IP"
 HOME="$IP" PATH="$HPATH" bash "$ROOT/skills/install.sh" >/dev/null 2>&1
-if [ ! -e "$IP/.claude/settings.json" ]; then ok "(i) a plain skills install still writes no settings.json at all — the default rides on a hook install"
-else no "(i) a plain skills install touched settings.json: $( seencount "$IP/.claude/settings.json" ) legend-seen entries"; fi
+# Since 2026-12-02 (lane WORKFLOW-DEFAULT) a plain Claude install writes ONE entry, the workflow hook (workflowhookcheck (D)):
+# the claim here is that the legend-seen default still rides only on a hook install.
+if [ -f "$IP/.claude/settings.json" ] && grep -q 'ripwire-workflow' "$IP/.claude/settings.json" && [ "$( seencount "$IP/.claude/settings.json" )" = 0 ]; then
+    ok "(i) a plain skills install registers no legend-seen entry (its one settings.json entry is the workflow hook) — the default rides on a hook install"
+else no "(i) a plain skills install: settings.json $( [ -f "$IP/.claude/settings.json" ] && echo "with $( seencount "$IP/.claude/settings.json" ) legend-seen entries" || echo "absent: no workflow entry, the arm inspected nothing" )"; fi
 IH="$TMP/ihome"; mkdir -p "$IH"
 HOME="$IH" PATH="$HPATH" bash "$ROOT/skills/install.sh" --hook-legend-seen >"$TMP/i1" 2>&1; r1=$?
 HOME="$IH" PATH="$HPATH" bash "$ROOT/skills/install.sh" --hook-legend-seen >"$TMP/i2" 2>&1; r2=$?

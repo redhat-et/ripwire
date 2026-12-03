@@ -65,7 +65,7 @@ inline NodeId bindRestLabel( const RestLinkIndex& rx, std::string_view label )
     std::string name( 1, '_' );
     name.append( label );
     const auto byName = []( const std::pair<std::string_view, NodeId>& row, std::string_view key ) { return rw::sortutil::svLess( row.first, key ); };
-    const auto hit    = std::lower_bound( rx.labels.begin(), rx.labels.end(), name, byName );   // byName is svLess on the name
+    const auto hit    = rw::sortutil::lowerBound( rx.labels.begin(), rx.labels.end(), name, byName );   // byName is svLess on the name
     return hit != rx.labels.end() && hit->first == name ? hit->second : kNoNode;
 }
 
@@ -77,7 +77,7 @@ inline NodeId bindRestRootDoc( const RestLinkIndex& rx, const FileMap& fileByPat
     std::string dir = lexicalNormalize( includerDir( linkerPath ) );
     for( ;; )
     {
-        if( std::binary_search( rx.sphinxRoots.begin(), rx.sphinxRoots.end(), dir ) )
+        if( rw::sortutil::binarySearch( rx.sphinxRoots.begin(), rx.sphinxRoots.end(), dir ) )
         {
             const std::string path = lexicalNormalize( dir.empty() ? std::string( written ) : dir + "/" + std::string( written ) );
             const auto        hit  = path.empty() ? fileByPath.end() : fileByPath.find( path );

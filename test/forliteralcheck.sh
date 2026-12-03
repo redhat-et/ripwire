@@ -224,7 +224,9 @@ else no "L11 legend sizes wrong: compact=${#LC} full=${#LF} samepayload=$([ "$PC
 MIN="$TMP/min"; mkdir -p "$MIN/web"
 python3 -I -c 'import sys;b="".join("var v%d=a+%d;"%(i,i) for i in range(3000));open(sys.argv[1],"w").write("function minFail(a){"+b+"throw new Error(\"bad things happened here minified\")}\n")' "$MIN/web/m.js"
 printf 'export function ok(){ return 1 }\n' >"$MIN/web/ok.js"
-MO="$( cd "$MIN" && "$BIN" "$MIN" --no-cache '--for=where is the "bad things happened here" error raised' </dev/null 2>/dev/null )"
+# S2 SUBJECT-ROUTE: by default a quoted text with no symbol is ROUTED to --grep (subjectroutecheck L); N1/N2 read the --for page's <lit>
+# block, which S2's switch keeps: --qsubject=report
+MO="$( cd "$MIN" && "$BIN" "$MIN" --no-cache '--for=where is the "bad things happened here" error raised' --qsubject=report </dev/null 2>/dev/null )"   # status: the <x> excerpt is the verdict; a refusal leaves none (MISSING) and N1 FAILs
 MX="$( python3 -I -c 'import sys,re;m=re.search(r"<x [^>]*>.*?</x>",sys.stdin.read(),re.S);print(m.group(0) if m else "MISSING",end="")' <<<"$MO" )"
 if [ "$MX" != "MISSING" ] && [ "${#MX}" -le 3000 ] && has "$MX" 'cut="1"' && has "$MX" 'l="1"' && has "$MX" 'function minFail(a)'; then
     ok "N1 a minified body's excerpt is cut per line (${#MX} B), cut=\"1\" disclosed, the site line kept"
@@ -234,7 +236,7 @@ if ! has "$SX" 'cut="1"'; then ok "N1 twin: short lines are never marked cut"; e
 # ── N2 (train 42b, rv-mf1-lit-delta N2): a trailing comment ending in a colon is no def header, so the next bare string is no docstring ──
 DOC="$TMP/doc"; mkdir -p "$DOC/app"
 printf 'def colon_comment(x):\n    x = x + 1\n    """bad things happened here in a bare mid-body string"""\n    return x\n\n\ndef colon_comment2(x):\n    x = x + 1  # note:\n    """bad things happened here in a bare mid-body string two"""\n    return x\n' >"$DOC/app/d.py"
-DO="$( cd "$DOC" && "$BIN" "$DOC" --no-cache '--for=where is the "bad things happened here" string' </dev/null 2>/dev/null | lit )"
+DO="$( cd "$DOC" && "$BIN" "$DOC" --no-cache '--for=where is the "bad things happened here" string' --qsubject=report </dev/null 2>/dev/null | lit )"   # status: both <ls> rows are the verdict; a refusal leaves neither and N2 FAILs
 if has "$DO" '<ls p="app/d.py" l="9"' && has "$DO" '<ls p="app/d.py" l="3"'; then ok "N2 a mid-body string after a '# note:' comment is a row (l=9), like its twin (l=3)"
 else no "N2 the comment-colon string is not a row: $(grep -o '<ls p="app/d.py" l="[0-9]*"' <<<"$DO" | tr '\n' ' ')"; fi
 # ── R1 (CR 4423843223): the matched line, the context lines and an <x> excerpt are raw source text: a credential in them is redacted ──

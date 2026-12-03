@@ -97,8 +97,9 @@ jobs:
       # release_matrix is computed here, not job-level `if:` on `release`, because the matrix context is
       # not available to a job-level `if:` (only to steps already inside an expanded matrix job — actionlint
       # catches this if it regresses: "context matrix is not allowed here"). Generating it also means there
-      # is exactly ONE source of truth for the full 24-row matrix instead of a second hand-typed copy that
-      # can drift from it: six legs {macos-26 AppleClang, ubuntu gcc, ubuntu clang} x {Release, plain}, each
+      # is exactly ONE source of truth for the full 20-row matrix instead of a second hand-typed copy that
+      # can drift from it: five legs, {ubuntu gcc, ubuntu clang} x {Release, plain} plus macos-26 AppleClang
+      # Release (the macOS plain leg was dropped 2026-12-02: see the `release` job comment), each
       # sharded 4 ways — the same axes `release`'s own job comment documents. LIGHT keeps only the one leg
       # the light set always runs, ubuntu-24.04/Release/clang, all 4 shards (it already carries the
       # det-gate and G4 xmllint checks).
@@ -133,7 +134,6 @@ jobs:
           if [ "$full" = true ]; then
             legs='[
               {"os":"macos-26","flavor":"Release","cc":"appleclang","budget":8},
-              {"os":"macos-26","flavor":"plain","cc":"appleclang","skiplist":".github/pargates-macos-plain-skip.txt","budget":8},
               {"os":"ubuntu-24.04","flavor":"Release","cc":"gcc"},
               {"os":"ubuntu-24.04","flavor":"plain","cc":"gcc"},
               {"os":"ubuntu-24.04","flavor":"Release","cc":"clang"},
@@ -440,8 +440,13 @@ jobs:
     # Clang-only by construction (-Rpass=/-fsave-optimization-record, .profdata/llvm-profdata) and
     # CMakeLists FATAL_ERRORs on anything else, so on a gcc-only Linux leg optremarkscheck's configure arms
     # cannot be expressed and can only skip. macOS covers Clang but not Linux's libc, headers or linker.
-    # Six legs = {macos-26 AppleClang, ubuntu gcc, ubuntu clang} x {Release, plain}: every guardrail is
+    # Five legs = {ubuntu gcc, ubuntu clang} x {Release, plain} + macos-26 AppleClang Release: every guardrail is
     # observed by at least one leg on the OS it matters for, and no leg has to assert the impossible.
+    # The macOS PLAIN leg was dropped 2026-12-02 (owner decision). Measured on runs 46929162876 and 46899525911:
+    # the 9 macOS jobs (8 shards + asan) waited a median 83-97 min for a runner (Linux: 0 min) because they exceed
+    # the account's concurrent macOS cap, so they were the workflow's wall clock (3.5-7.7 h). The plain flavour's
+    # job (DISCLOSE traces compiled in, so degrade-path gates can observe them) is still done on BOTH Linux plain
+    # legs and the rhel plain leg. macOS keeps Release (the toolchain release.yml ships) and asan.
     name: release (${{ matrix.os }}, ${{ matrix.flavor }}, ${{ matrix.cc }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
@@ -456,7 +461,7 @@ jobs:
       # HEAD comparison binary in its own step (a second build, outside every gate budget -- see that step), and
       # runs its slice. Every leg takes 4 shards. macOS took 2 until PR #110, on the grounds that GitHub caps
       # concurrent macOS jobs far lower than Linux; 2 put ~300 gates in each macOS job, doubling the -j 3 contention
-      # every gate there ran under. The cost of 4 is stated rather than hidden: when the eight macOS shard jobs
+      # every gate there ran under. The cost of 4 is stated rather than hidden: when the four macOS shard jobs
       # (plus asan's) exceed the account's concurrent macOS cap, the excess waits for a free runner.
       #
       # The matrix itself is `plan`'s computed output, not a literal list here (see that job's step): its
@@ -609,8 +614,8 @@ jobs:
         # --budget-scale 4: the harness's flat 300 s default is a hang tripwire calibrated on an idle dev machine;
         # here -j 3 on a 4-vCPU runner is a 3-8x multiplier (two gates hit rc=124 at exactly 300 s in the first
         # sharded runs). The scale applies to the default only; GATE_BUDGET_SEC's explicit entries stay as declared.
-        # `skiplist` (macOS plain only): a committed list of platform-independent gates this leg does not run —
-        # see .github/pargates-macos-plain-skip.txt for the measurement and the per-gate reason.
+        # `skiplist`: a leg may name a committed list of platform-independent gates it does not run. No leg names
+        # one since the macOS plain leg (its only user) was dropped 2026-12-02; the hook stays for the next one.
         # --no-alone-retry: pargates' alone retry (default on for --shard) stays off on CI until the owner opts CI in.
         run: python3 test/pargates.py . build/ripwire -j 3 --shard ${{ matrix.shard }}/${{ matrix.shards }} --budget-scale ${{ matrix.budget || 4 }} --no-alone-retry ${{ matrix.skiplist && format('--exclude-list {0}', matrix.skiplist) || '' }}
 

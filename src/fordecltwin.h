@@ -17,6 +17,7 @@
 // "sigs" array). RIPWIRE_NO_DECL_TWIN=1 turns it off (byte identity and the gate's twin).
 #include "forsiblingdemote.h" // siblingDemoteOn, demote_detail::demoteSiblingRowsAs / scanAnswer / AnswerRow / kKeepRowAttrs / taskNameWords, filesyms_detail::tailPointerText / leafName
 #include "serialize.h" // attrOf
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -113,9 +114,10 @@ inline std::string pointDeclTwins( std::string_view task, std::string_view answe
     {
         const std::string name = rowName( r );
         if( oneLineOwnerDecl( r, name ) && !keptRow( r, name, words )
-            && std::ranges::binary_search( bodied, filesyms_detail::leafName( name ) ) )
+            && rw::sortutil::binarySearch( bodied, filesyms_detail::leafName( name ) ) )
         {
-            spans.push_back( { .at = r.at, .end = r.end, .p = attrOf( r.attrs, "p" ), .sym = attrOf( r.attrs, "n" ), .rank = attrOf( r.attrs, "r" ), .kind = "twin" } );
+            spans.push_back( { .at = r.at, .end = r.end, .p = attrOf( r.attrs, "p" ), .sym = attrOf( r.attrs, "n" ), .rank = attrOf( r.attrs, "r" ), .kind = "twin",
+                               .line = attrOf( r.attrs, "l" ), .endLine = attrOf( r.attrs, "e" ) } );
         }
     }
     return filesyms_detail::tailPointerText( answer, spans, kDeclTwinLegend );

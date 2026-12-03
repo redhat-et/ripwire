@@ -28,6 +28,9 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN - build first"; exit 2; }
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home" TMPDIR="$TMP/home/"; mkdir -p "$HOME"
+# S3 GRADE-REACH (#920) grades the hop answer's root (class="who-calls" answer="callers" grade=) because its callers block rides:
+# report-only, and the no-hop twin cannot carry it, so (C)'s byte-for-byte twin reads both answers ungraded (train 0.7.1).
+export RIPWIRE_ANSWER_GRADE=0
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }

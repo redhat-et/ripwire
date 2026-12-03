@@ -185,6 +185,7 @@ import re,sys
 a,b=sys.argv[1:3]
 m=lambda s:re.sub(r' est_tokens="\d+"| at="[^"]*"','',s)
 a=re.sub(r'<callers by="subject".*?</callers>','',a,flags=re.S)
+a=re.sub(r' class="who-calls" answer="callers" grade="[a-z]+"','',a,count=1)   # S3 GRADE-REACH: the hop's grade rides the root with it
 ca=re.sub(r'<!--.*?-->','',m(a),flags=re.S); cb=re.sub(r'<!--.*?-->','',m(b),flags=re.S)
 sys.exit(0 if ca==cb and cb.strip() else 1)
 X

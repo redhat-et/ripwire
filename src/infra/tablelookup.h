@@ -16,6 +16,7 @@
 // storage beats any lookup structure at this size and keeps the call constant-foldable. Do not
 // "optimize" this into a hash without a measurement showing one of these tables grew enough to matter.
 
+#include "sortutil.h"   // lowerBound / binarySearch — the house ordered search
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -72,7 +73,7 @@ constexpr std::size_t findIndexByField( const Table& rows, Key Row::*field, cons
 template< typename Table, typename Row, typename Key, typename Wanted >
 inline const Row* findSortedByField( const Table& rows, Key Row::*field, const Wanted& wanted ) noexcept
 {
-    const auto it = std::lower_bound( std::begin( rows ), std::end( rows ), wanted, [field]( const Row& r, const Wanted& w ) { return r.*field < w; } );
+    const auto it = rw::sortutil::lowerBound( std::begin( rows ), std::end( rows ), wanted, [field]( const Row& r, const Wanted& w ) { return r.*field < w; } );
     return it != std::end( rows ) && ( *it ).*field == wanted ? &*it : nullptr;
 }
 

@@ -181,6 +181,12 @@ inline std::string nextFlag( std::string_view flag, std::string_view value )
     return out;
 }
 
+// " --flag=VALUE" when the caller spelled the flag (`value` non-empty), else nothing: a spelled flag that rides a re-ask's next=.
+inline std::string spelledNextFlag( std::string_view flag, std::string_view value )
+{
+    return value.empty() ? std::string() : " " + nextFlag( flag, value );
+}
+
 // cut-fix E: the NEXT PAGE of a default-windowed listing, as one pasteable call. The --tree/--zoom/--external-surface
 // next= values were spelled `<verb> --offset=N` and dropped the caller's own --limit, so a `--limit=10` page
 // pointed at a default-sized (80/40/100-row) second page: rows past the next ten were served without being asked

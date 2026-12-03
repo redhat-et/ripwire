@@ -40,6 +40,7 @@
 #include "sarif.h"       // rootRelativeUri — p= as the hop rows spell it
 #include "serialize.h"   // escapeXml
 #include "infra/emit.h"  // emitTo / emitRaw
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -342,7 +343,7 @@ inline PathPairs pathReachingPairs( const IngestResult& ing, const Graph& g, std
     {
         const std::string_view o = owners.ownerOf( ing.symbols[n] );
         std::string            f = o.empty() ? std::string() : ownerFoldName( o );
-        return !f.empty() && std::binary_search( words.begin(), words.end(), f ) ? f : std::string();
+        return !f.empty() && rw::sortutil::binarySearch( words.begin(), words.end(), f ) ? f : std::string();
     };
     // The from= owner's word is the key; the to= owner's counts ONLY when no pair (chain or bridge) has a from= owner word. Per
     // pair "from= else to=" let a to= owner shared by every pair (`Loop,matcher.go:scan`, scan is Matcher's) mark them all,

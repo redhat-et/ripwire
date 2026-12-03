@@ -43,6 +43,7 @@
 #include "filter.h"   // isTestSymbol — the shared test-path convention
 #include "resolve.h"  // includerDir — the shared directory-of-a-path splitter
 #include "infra/namesplit.h"   // namesplit::afterLast — the shared basename splitter
+#include "infra/sortutil.h"    // binarySearch — the house ordered search (searchcallcheck)
 #include "nextverb.h"           // nextFlag — the one shell-safe next= argv composer
 
 namespace rw
@@ -178,7 +179,7 @@ inline bool isInventoryEntryShape( const IngestResult& ing, const Symbol& s, Nod
         // extraction (ingest_model.h pushes the id into IngestResult::entryDeclTypes); the type's name is
         // the entry's name, any name fits
         case InventoryEntryStyle::EntryAttrType:
-            return std::binary_search( ing.entryDeclTypes.cbegin(), ing.entryDeclTypes.cend(), id );
+            return rw::sortutil::binarySearch( ing.entryDeclTypes.cbegin(), ing.entryDeclTypes.cend(), id );
         case InventoryEntryStyle::None:              break;
     }
     return false;

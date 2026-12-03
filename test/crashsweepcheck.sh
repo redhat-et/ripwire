@@ -317,12 +317,14 @@ gitmine.h	forEachGitLogRecord	popen	1	closes	the shared --name-only reader: the 
 gitmine.h	gitCommandLines	popen	1	closes	status = pclose after the loop; no exit between
 gitmine.h	gitCommandLinesBy	popen	1	closes	pclose after the poll loop; a read past its deadline hands the pipe to a detached thread that pcloses it, or leaves it to process exit when no thread can start
 infra/os_win32.cpp	system	popen	1	closes	Windows body of os::system (compiled only for Windows): the drain loop has no exit; pclose after it
-gitmine.h	popenTrimmed	popen	1	closes	no exit between popen and pclose
+gitmine.h	popenTrimmedChild	popen	1	closes	no exit between popen and pclose (popenTrimmed answers from gitcallmemo.h or calls this)
 gitoracle.h	loadOracleCache	fopen	1	closes	returns only on a failed open; fclose after the read loop
 gitoracle.h	saveOracleCache	fdopen	1	closes	adopts ExclTempFile's released fd; fclose on its own line; a failed fdopen ::closes the fd
 gitoracle.h	walkGitPatch	popen	1	closes	break-only loops, a drain, then pclose; no return between
+gitwalklog.h	appendGitWalkLogLine	open	1	closes	returns only on a failed open; one write, then close on its own line; no exit between (WALK-CLOCK-SILENCE)
 infra/emit.h	open	open_memstream	1	owned	rw::MemoryStream: the destructor fcloses a stream nobody finished and frees the buffer on every path; finish() closes exactly once
 infra/os.h	spawn_sh	open	1	closes	in the forked child: dup2 onto stdin, close, then exec or _exit
+infra/os.h	popen	popen	1	owned	THE seam, not a passthrough since QD-SPAWN-DIET: it counts the child (noteChildSpawn), then hands the stream straight to its caller, whose own row closes it
 infra/os.h	read_small	open	1	closes	one read, then ::close before the only return past the failed-open one (Linux /proc and /sys files)
 ingest_cache.h	openOnce	open	1	owned	ReadFd's destructor closes it
 ingest_cache.h	saveCache	fdopen	1	closes	adopts ExclTempFile's released fd; fclose on its own line; a failed fdopen ::closes the fd

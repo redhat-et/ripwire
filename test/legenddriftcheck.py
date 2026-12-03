@@ -202,8 +202,11 @@ def extract_flag_tokens_from_legend(legend_text):
     # PACK-TASK-BY-CLASS: "fold" joins for the same documented reason. --pack-task's <sigs> legend (src/packtask.h
     # kPackTaskRankingFoldSentence and the name class's legend) defines the OUTPUT ATTRIBUTE as "fold=N rows past them";
     # there is no --fold flag. Added by NAME, per this list's own rule.
+    # S3 GRADE-REACH: "unproven" joins for the same documented reason. The grep verb's set= reading (src/answergrade.h) defines
+    # the OUTPUT ATTRIBUTE as "tier:N (N comment or string hits held back, unproven=N)"; there is no --unproven flag. Added by NAME,
+    # per this list's own rule.
     placeholder_exclude = {"bodies", "bodyless", "overloads", "files", "hits", "toks", "noedge", "total", "shown", "d", "x", "class",
-                           "fold"}
+                           "fold", "unproven"}
     for match in re.finditer(r'\b([a-z][a-z0-9\-]*)=[NM]\b', legend_text):
         word = match.group(1)
         if word not in placeholder_exclude:
