@@ -950,9 +950,26 @@ assert int(root.attrib["est_tokens"]) == (4 * markup + 5) // 10
     ok 'T22k [P] a continuation prices its markup without the location and its legend'
 else no 'T22k continuation charged the location or its legend'; fi
 LD="$( "$BIN" "$TL" --legend-dict </dev/null )" || no 'T22l dictionary command failed'
-if has "$LD" 'ripwire legend dictionary ripwire.dict/v1 dictv=' && ! has "$LD" 'lo: counted comment, test and doc hit'; then
+newestCapture="$( ls -1 "$ROOT"/docs/captures/COMMANDS_showcase_*.md 2>/dev/null | LC_ALL=C sort | tail -1 )"
+expectedDict="$( grep -m 1 -E '^ripwire legend dictionary ripwire\.dict/v1 dictv=[0-9a-f]{16} entries=[0-9]+$' "$newestCapture" )"
+expectedVersion="${expectedDict#*dictv=}"; expectedVersion="${expectedVersion%% *}"
+LP0="$( run --for=APPTOOL_BIG_FLAG --page-bytes=350:2 )"
+expectedFooter="<about legend=\"ref\" have=\"page1\" dict=\"ripwire --legend-dict\" dictv=\"$expectedVersion\"/></ctx>"
+if [ -n "$expectedDict" ] && [ "${LD%%$'\n'*}" = "$expectedDict" ] && ! has "$LD" 'lo: counted comment, test and doc hit' \
+   && has "$LP0" 'page="2"' && ! has "$LP0" '<lo ' && [[ "$LP0" == *"$expectedFooter" ]]; then
     ok 'T22l [G] the inline location legend leaves the shared dictionary unchanged'
 else no 'T22l the inline location legend entered the shared dictionary'; fi
+for n in {1..20}; do printf 'var disabled%d = flag_disabled // %080d\n' "$n" 0; done >> "$TL/opts.go"
+LFirst="$( "$BIN" "$TL" --no-cache '--for=register `flag_enabled` `flag_disabled`' --page-bytes=4800:1 </dev/null )"
+LPrefix="$( run --for=APPTOOL_RENDER_MODE --page-bytes=2600:1 )"
+qualifiedPrice='est_tokens= excludes lo rows and their legends;'
+if has "$LFirst" 'page="1"' && has "$LFirst" '<lo p="docs/flags.md" l="1"/>' \
+   && has "$LFirst" 'lo: counted comment, test and doc hit' && has "$LFirst" "$qualifiedPrice" && ! has "$LFirst" 'every byte of it' \
+   && has "$LPrefix" 'page="1"' && has "$LPrefix" 'lo: counted comment, test and doc hit' && ! has "$LPrefix" '<lo ' \
+   && has "$LPrefix" "$qualifiedPrice" && ! has "$LPrefix" 'every byte of it' \
+   && has "$PL1" 'est_tokens= prices this page, every byte of it;' && ! has "$PL1" "$qualifiedPrice"; then
+    ok 'T22m [P] the paging legend qualifies the token price only when the page carries locations or their legend'
+else no 'T22m the paging legend does not match the delivered location markup'; fi
 
 # ── T23-T29 (lane TABLE-CONST V2, fix round; [P] RED on e2df59ee): natural task wording, statements in function bodies, the capped note, silent anchors ──
 NF="$TMP/nfix"; mkdir -p "$NF/py" "$NF/src" "$NF/rs" "$NF/go"

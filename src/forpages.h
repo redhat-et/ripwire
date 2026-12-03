@@ -230,14 +230,18 @@ struct PageAt
 
 // The one clause page 1 adds to the document legend. Defines the four root attributes the page carries.
 // AF1-fix: it also defines continued= and deferred= (sectionAttrs), and says what est_tokens= and every OTHER root attribute
-// describe on a page: est_tokens= is the page's own price (pricePage, every byte — a block the whole answer prices outside its
-// est_tokens, such as <shortkey>, is inside a page's), every other root attribute is the whole answer's.
+// describe on a page: est_tokens= is the page's own price, with the literal location exclusion when its legend is present.
+// Every other root attribute is the whole answer's.
+inline constexpr char kPagePriceClause[] = "est_tokens= prices this page, every byte of it;";
+inline constexpr char kPagePriceWithLocationsClause[] = "est_tokens= excludes lo rows and their legends;";
+static_assert( sizeof( kPagePriceWithLocationsClause ) == sizeof( kPagePriceClause ), "price wording must not move page cuts" );
 [[nodiscard]] inline std::string pageClause( std::size_t pageBytes )
 {
     return "<!-- page=K of pages=N: an answer-first page, its rows stopped at a row boundary near " + std::to_string( pageBytes )
          + " B; withheld_bytes= row bytes after this page; continued= the section whose rows go on past this page; deferred= the"
-           " sections that start on a later page, each named once (absent: none); est_tokens= prices this page, every byte of it;"
-           " every other root attribute, and the open tag of a continued or re-opened section, counts the WHOLE answer; root next="
+           " sections that start on a later page, each named once (absent: none); "
+         + kPagePriceClause
+         + " every other root attribute, and the open tag of a continued or re-opened section, counts the WHOLE answer; root next="
            " is the next page: the same rows in the same"
            " order, no legend but what only its rows use (this one defines the rest), ending"
            " <about legend=\"ref\" have=\"page1\"/>; the page-bytes=0 flag is the"
@@ -623,7 +627,16 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
     if( end.openSec != std::string_view::npos ) { out += closeTagOf( st.blocks[ end.openSec ] ); }
     if( act ) { out.append( v.substr( st.actBegin, st.actEnd - st.actBegin ) ); }   // ACT-KEEP: after the last row, never cut
     const std::string legend = capLegend( scope::firstPageLegend( v.substr( legendAt, st.closeAt - legendAt ), st.gone ), ask );   // less what travels
-    out += servedLegend( legend, ask, true );   // θ5: the core legend, its short page clause; CLASS-BUDGET step 1: the pointer
+    const bool locationLegend = !ask.coreLegend && !ask.legendPointer
+        && std::ranges::any_of( st.blocks, [ & ]( const answerfirst::Block& b )
+        { return b.comment && b.end <= end.at && v.substr( b.begin, b.end - b.begin ) == kForLiteralOtherLegend; } );
+    std::string displayed = servedLegend( legend, ask, true );   // θ5: core legend; CLASS-BUDGET step 1: the pointer
+    if( locationLegend )
+    {
+        constexpr std::string_view price = kPagePriceClause;
+        displayed.replace( displayed.rfind( price ), price.size(), kPagePriceWithLocationsClause );
+    }
+    out += displayed;
     out.append( v.substr( st.closeAt ) );
     return out;
 }
