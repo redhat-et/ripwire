@@ -1471,6 +1471,14 @@ Discloses: `ellipsis_capped`, `hits_capped`
 | `kMaxMetavars` | `32` | — | bindings live in a fixed-size env on the stack |
 | `kMaxPatternBytes` | `4096` | — | a pattern is a code SHAPE, not a file |
 
+### `src/pprshadow.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxSeedSupport` | `4096` | — | — |
+
 ### `src/prcontext.h`
 
 Discloses: `capped`
