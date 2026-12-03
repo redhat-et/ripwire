@@ -48,6 +48,7 @@
 
 #include "serialize.h"       // pricedRootAttrTokens / tokensForEmittedBytes — est_tokens= prices the page as delivered
 #include "foranswerfirst.h"  // topLevelBlocks / declaredBlock — the one CDATA-safe scanner of a --for answer's blocks
+#include "forliteral.h"      // kForLiteralOtherLegend — location markup is outside est_tokens (#936)
 #include "legenddict.h"      // detail::aboutPointer — the ref posture's closing pointer
 #include "forpagelegend.h"   // LD1: a clause only a later page uses travels with that page
 #include "nextverb.h"        // nextAttrXml — the ONE next= spelling
@@ -224,14 +225,18 @@ struct PageAt
 
 // The one clause page 1 adds to the document legend. Defines the four root attributes the page carries.
 // AF1-fix: it also defines continued= and deferred= (sectionAttrs), and says what est_tokens= and every OTHER root attribute
-// describe on a page: est_tokens= is the page's own price (pricePage, every byte — a block the whole answer prices outside its
-// est_tokens, such as <shortkey>, is inside a page's), every other root attribute is the whole answer's.
+// describe on a page: est_tokens= is the page's own price, with the literal location exclusion when its legend is present.
+// Every other root attribute is the whole answer's.
+inline constexpr char kPagePriceClause[] = "est_tokens= prices this page, every byte of it;";
+inline constexpr char kPagePriceWithLocationsClause[] = "est_tokens= excludes lo rows and their legends;";
+static_assert( sizeof( kPagePriceWithLocationsClause ) == sizeof( kPagePriceClause ), "price wording must not move page cuts" );
 [[nodiscard]] inline std::string pageClause( std::size_t pageBytes )
 {
     return "<!-- page=K of pages=N: an answer-first page, its rows stopped at a row boundary near " + std::to_string( pageBytes )
          + " B; withheld_bytes= row bytes after this page; continued= the section whose rows go on past this page; deferred= the"
-           " sections that start on a later page, each named once (absent: none); est_tokens= prices this page, every byte of it;"
-           " every other root attribute, and the open tag of a continued or re-opened section, counts the WHOLE answer; root next="
+           " sections that start on a later page, each named once (absent: none); "
+         + kPagePriceClause
+         + " every other root attribute, and the open tag of a continued or re-opened section, counts the WHOLE answer; root next="
            " is the next page: the same rows in the same"
            " order, no legend but what only its rows use (this one defines the rest), ending"
            " <about legend=\"ref\" have=\"page1\"/>; the page-bytes=0 flag is the"
@@ -383,14 +388,38 @@ inline constexpr std::string_view kCoreDemoteClause = "demote: a sigs t with no 
     return ask.coreLegend ? coreLegend( legend, paged ) : legend + pageClause( ask.pageBytes );
 }
 // What a document's price is read from: where the root's est_tokens= attribute sits (the space before it through its closing
-// quote) and the bytes of its <bodies> section (priced at kBytesPerTokenBody; the rest is markup). nullopt: the <ctx> root's open
-// tag carries no est_tokens=. The ONE reader of both, for pricePage and for the act line's repriceAdded (foractline.h; lane BR1C:
+// quote), the bytes of its <bodies> section (priced at kBytesPerTokenBody), and the unpriced literal locations. nullopt: the <ctx> root's open
+// tag carries no est_tokens=. The shared reader for pricePage and for the act line's repriceAdded (foractline.h; lane BR1C:
 // that reprice had grown a 314-token copy of this reader).
 struct RootPriceSpan
 {
-    std::size_t at = 0, attrLen = 0, bodyBytes = 0;
+    std::size_t at = 0, attrLen = 0, bodyBytes = 0, locationBytes = 0;
 };
-[[nodiscard]] inline std::optional<RootPriceSpan> rootPriceSpan( std::string_view doc ) noexcept
+
+[[nodiscard]] inline std::size_t literalLocationBytes( std::string_view doc )
+{
+    if( !doc.contains( "<lo " ) && !doc.contains( kForLiteralOtherLegend ) ) { return 0; }
+    const auto root = answerfirst::rootBody( doc );
+    if( !root ) { return 0; }
+    std::size_t bytes = 0;
+    for( const auto& block : answerfirst::topLevelBlocks( doc, root->openEnd + 1, root->closeAt ) )
+    {
+        if( block.comment && doc.substr( block.begin, block.end - block.begin ) == kForLiteralOtherLegend )
+        {
+            bytes += kForLiteralOtherLegend.size();
+        }
+        else if( block.name == "lit" )
+        {
+            for( const auto& row : answerfirst::childBlocks( doc, block.begin, block.end ) )
+            {
+                if( row.name == "lo" ) { bytes += row.end - row.begin; }
+            }
+        }
+    }
+    return bytes;
+}
+
+[[nodiscard]] inline std::optional<RootPriceSpan> rootPriceSpan( std::string_view doc )
 {
     constexpr std::string_view kKey = " est_tokens=\"";
     const std::size_t rootEnd = doc.find( '>', doc.find( "<ctx" ) );
@@ -401,21 +430,21 @@ struct RootPriceSpan
     const std::size_t bodiesAt  = doc.find( "<bodies" );
     const std::size_t bodiesEnd = bodiesAt == std::string_view::npos ? std::string_view::npos : doc.find( "</bodies>", bodiesAt );
     const std::size_t bodyBytes = bodiesEnd == std::string_view::npos ? 0 : bodiesEnd + std::string_view( "</bodies>" ).size() - bodiesAt;
-    return RootPriceSpan{ at, close + 1 - at, bodyBytes };
+    return RootPriceSpan{ at, close + 1 - at, bodyBytes, literalLocationBytes( doc ) };
 }
 
 // est_tokens= PRICES THE PAGE AS DELIVERED, in the emitter's own two rates: markup at kBytesPerTokenDefault, the <bodies>
 // section at kBytesPerTokenBody, the attribute's own digits inside the markup it prices (pricedRootAttrTokens' fixpoint).
 // Scaling the whole answer's number by the bytes kept was tried first and UNDER-read: formaxtokenscheck (B) priced a
 // --detail=30 page at 4,587 tokens where the scaled number said 4,016, because the bytes a page drops are not the
-// answer's average mix. Every byte of the page is charged, so a block the whole answer leaves unpriced (<lit>,
-// <graph_verb> …) is priced here: a page never claims to be cheaper than it is.
+// answer's average mix. The page charges blocks that the whole answer leaves unpriced (<lit>, <graph_verb> …).
+// The added literal location rows and their inline legend stay outside the token price (#936).
 inline void pricePage( std::string& page )
 {
     const std::optional<RootPriceSpan> s = rootPriceSpan( page );
     if( !s ) { return; }
     // priced afresh, the attribute's own bytes included by the fixpoint
-    page.replace( s->at, s->attrLen, pricedRootAttrTokens( page.size() - s->attrLen - s->bodyBytes, kBytesPerTokenDefault,
+    page.replace( s->at, s->attrLen, pricedRootAttrTokens( page.size() - s->attrLen - s->bodyBytes - s->locationBytes, kBytesPerTokenDefault,
                                                            s->bodyBytes > 0 ? tokensForEmittedBytes( s->bodyBytes, kBytesPerTokenBody ) : 0, nullptr ) );
 }
 } // namespace detail
@@ -575,7 +604,16 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
     out.append( v.substr( st.openEnd + 1, end.at - ( st.openEnd + 1 ) ) );
     if( end.openSec != std::string_view::npos ) { out += closeTagOf( st.blocks[ end.openSec ] ); }
     const std::string legend = capLegend( scope::firstPageLegend( v.substr( legendAt, st.closeAt - legendAt ), st.gone ), ask );   // less what travels
-    out += servedLegend( legend, ask, true );   // θ5: the core legend, its short page clause; CLASS-BUDGET step 1: the pointer
+    const bool locationLegend = !ask.coreLegend && !ask.legendPointer
+        && std::ranges::any_of( st.blocks, [ & ]( const answerfirst::Block& b )
+        { return b.comment && b.end <= end.at && v.substr( b.begin, b.end - b.begin ) == kForLiteralOtherLegend; } );
+    std::string displayed = servedLegend( legend, ask, true );   // θ5: core legend; CLASS-BUDGET step 1: the pointer
+    if( locationLegend )
+    {
+        constexpr std::string_view price = kPagePriceClause;
+        displayed.replace( displayed.rfind( price ), price.size(), kPagePriceWithLocationsClause );
+    }
+    out += displayed;
     out.append( v.substr( st.closeAt ) );
     return out;
 }

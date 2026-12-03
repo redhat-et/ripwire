@@ -20,8 +20,8 @@
 //     error-code table entry) carries the kForLiteralContextLines lines after it (lines=), at most kForLiteralContextRows rows;
 //   * counts beside them for what is NOT a handler: comment= (comment sites in source files, and a Python docstring: a triple-quoted
 //     string that is the first statement of a module, class or def body; a string opening a call-argument line is a site),
-//     test= (test or bench paths), doc= (docs, shell scripts, config files) — counted, never listed as rows here (the grep verb
-//     lists them: next=);
+//     test= (test or bench paths), doc= (docs, shell scripts, config files). A small set of those hits gets <lo p= l=/> locations
+//     after the source evidence, if it fits. Add --grep-in=any to the grep follow-up (next=) to include all hit tiers;
 //   * <b> the whole body of the function or method holding a shown site when it is kForLiteralWholeBodyLines lines or fewer
 //     (at most kForLiteralBodies owners in row order), or <x> an excerpt of a longer one: its signature line plus one window
 //     [site-1, site+5] per shown site (windows merged only where they touch; l= lists the ranges, an ellipsis line sits between
@@ -137,7 +137,8 @@
 
 namespace rw
 {
-inline constexpr std::size_t kForLiteralSiteRows      = 8;      // <ls> rows shown (a runaway guard: shown=/src= count, next= lists all)
+inline constexpr std::size_t kForLiteralSiteRows      = 8;      // <ls> rows shown (a runaway guard: shown=/src= count, next= offers a grep follow-up)
+inline constexpr std::size_t kForLiteralOtherHits     = 6;      // comment/test/doc locations shown as a set, or left to next=
 inline constexpr std::size_t kForLiteralRankedRows    = 256;    // source sites ordered for the rows (past it: counted in src=, not ranked)
 inline constexpr std::size_t kForLiteralContextRows   = 2;      // string sites outside any function served with the lines after them
 inline constexpr std::uint32_t kForLiteralContextLines = 2;     // ...this many lines after the site
@@ -162,7 +163,7 @@ inline constexpr std::size_t kForLiteralRegistrationRows = 2;   // shape=dotted:
 inline constexpr std::size_t kForLiteralFileMaxSegments = 4;    // a dotted word of this many segments or more is a key even when its last one is an extension (`envoy.filters.http.lua`)
 inline constexpr std::size_t kForLiteralKeyLead       = 40;     // a cut row starts this many bytes before the key
 inline constexpr std::size_t kForTableAnchors         = 3;      // shape=table: identifiers of a task scanned, in order, each with a site printing a <lit>
-inline constexpr std::size_t kForTableRows            = 32;     // shape=table: <ls> rows per anchor (next= lists all)
+inline constexpr std::size_t kForTableRows            = 32;     // shape=table: <ls> rows per anchor (next= offers a grep follow-up)
 inline constexpr std::size_t kForTableByteCap         = 40000;  // shape=table: all its <lit> elements together, cut on a row boundary (runaway guard: a 16 KB cap loses ld-nushell-07)
 inline constexpr std::size_t kForTableElementBytes    = 800;    // shape=table: what an element's open tag and legend may add to its rows and bodies; an anchor is not tried with less than this left
 inline constexpr std::size_t kForTableRankedRows      = 4096;   // shape=table: source sites read for a table row and ordered (a registry past the readers in path order must still rank first)
@@ -203,6 +204,10 @@ inline constexpr std::string_view kForCompactLiteralLegend =
     "cut=1: lines cut; next= whole); body=above|held: printed above|past the 3-body cap. -->";
 static_assert( kForLiteralLegend.find( "--", 4 ) == kForLiteralLegend.size() - 3 && kForCompactLiteralLegend.find( "--", 4 ) == kForCompactLiteralLegend.size() - 3,
                "the only double hyphen in a legend comment is its closing: one inside is not well-formed XML" );
+// Inline on the pages that use it, so adding it does not change the shared dictionary ID.
+inline constexpr std::string_view kForLiteralOtherLegend =
+    "<!-- ripwire for lit: lo: counted comment, test and doc hit outside ls rows. p= root-relative path, l= line."
+    " These rows and this legend are outside est_tokens. -->";
 
 // present only with shape=dotted|message, so the bytes of a quoted or const fire do not move; the name of the shape is the row's whole
 // reading, the base legend above still defines every other attribute
@@ -1064,6 +1069,7 @@ struct ForLiteralRender
     bool        tailLegend = false;  // this element carries the tail= legend
     bool        armLegend  = false;  // this element carries the arm= legend
     bool        subLegend  = false;  // this element carries the subscript reg= / lr legend (REG-READER)
+    std::string withLocations{};   // table-mode alternative, selected only after the primary anchors fit
 };
 
 // LIT-SITE-DECOY: what the ranked answer above the block stands on, read to order the literal's sites by nearness to it
@@ -1499,9 +1505,9 @@ inline std::size_t openParenBefore( std::string_view text, std::size_t at ) noex
     const std::size_t stop = std::max( ls, from > kForRegCallBytes ? from - kForRegCallBytes : std::size_t( 0 ) );
     int  depth = 0;
     char quote = 0;
-    for( std::size_t i = from; i-- > stop; )
+    for( std::size_t i = from; i > stop; )
     {
-        const char c = text[i];
+        const char c = text[--i];
         if( quote != 0 )
         {
             quote = c == quote ? 0 : quote;
@@ -4203,6 +4209,198 @@ inline TableReaders tableReadersOf( const IngestResult& ing, const Graph* g, con
     }
     return out;
 }
+
+struct OtherLiteralHits
+{
+    GrepRawHit hits[kForLiteralOtherHits]{};
+    std::size_t hitCount = 0, comments = 0, tests = 0, docs = 0;
+
+    void record( const GrepRawHit& hit, std::size_t& tierCount ) noexcept
+    {
+        if( hitCount < kForLiteralOtherHits )
+        {
+            hits[hitCount] = hit;
+        }
+        ++hitCount;
+        ++tierCount;
+    }
+
+    std::string countAttributes() const
+    {
+        return " comment=\"" + std::to_string( comments ) + "\" test=\"" + std::to_string( tests ) + "\" doc=\"" + std::to_string( docs ) + "\"";
+    }
+
+    template<class RelPath>
+    std::string render( const IngestResult& ing, const RelPath& relPath, std::vector<char>& esc )
+    {
+        if( hitCount > kForLiteralOtherHits )
+        {
+            return {};
+        }
+        const auto kept = std::span( hits ).first( hitCount );
+        // The span-tier pass records comments after the path-tier pass. Restore grepCollect's tier and path order.
+        std::ranges::sort( kept, {}, [ & ]( const GrepRawHit& hit )
+        {
+            const auto fileId = hit.fileId;
+            return std::tuple( pathTierOf( rootRelPath( ing, fileId ) ), std::string_view( ing.files[fileId] ), fileId, hit.byteOffset );
+        } );
+        std::string xml;
+        for( const GrepRawHit& hit : kept )
+        {
+            xml += "<lo p=\"";
+            xml += escapeXml( relPath( hit.fileId ), esc );
+            xml += "\" l=\"" + std::to_string( hit.line ) + "\"/>";
+        }
+        return xml;
+    }
+};
+
+struct LiteralHitScan
+{
+    std::vector<Site> rows;
+    OtherLiteralHits other;
+    OneFileText file;
+    std::size_t longer = 0, mentions = 0;
+    bool anyUnclassified = false;   // an unclassified source site is invisible to comment=, which is then a floor
+};
+
+inline void classifyLiteralSpans( const IngestResult& ing, std::span<Site> src, std::span<const std::uint32_t> srcFiles,
+                                  bool useMemo, LiteralHitScan& scan )
+{
+    std::vector<std::string> tierPaths;
+    for( std::size_t i = 0; i < srcFiles.size() && i < kForLiteralTierFiles; ++i )
+    {
+        tierPaths.push_back( diskPath( ing, srcFiles[i] ) );
+    }
+    const SpanTierBatch batch = spanTiersOfFiles( std::span<const std::string>( tierPaths ), useMemo );
+    for( Site& s : src )
+    {
+        std::size_t idx = SIZE_MAX;
+        for( std::size_t i = 0; i < tierPaths.size(); ++i )
+        {
+            if( srcFiles[i] == s.raw.fileId )
+            {
+                idx = i;
+                break;
+            }
+        }
+        if( idx != SIZE_MAX && idx < batch.perFile.size() && batch.perFile[idx].isParsed )
+        {
+            const SpanTierMap& m = batch.perFile[idx];
+            const SpanTier     t = spanTierAt( m, s.raw.byteOffset );
+            if( t == SpanTier::Comment )
+            {
+                scan.other.record( s.raw, scan.other.comments );
+                continue;
+            }
+            if( t == SpanTier::String && langFacts( langOfPath( ing.files[s.raw.fileId] ) ).leadingDocstring )
+            {
+                // a Python docstring (the first statement of a module / class / def body): documentation, counted with the comments
+                const auto        it    = rw::sortutil::upperBound( m.startByte.begin(), m.startByte.end(), s.raw.byteOffset );
+                const std::size_t start = it == m.startByte.begin() ? 0 : m.startByte[std::size_t( it - m.startByte.begin() ) - 1];
+                if( isPythonDocstringAt( scan.file.of( ing, s.raw.fileId ), start ) )
+                {
+                    scan.other.record( s.raw, scan.other.comments );
+                    continue;
+                }
+            }
+            s.k = t == SpanTier::String ? 's' : 'c';
+            if( s.k == 's' )
+            {
+                const auto& text = scan.file.of( ing, s.raw.fileId );
+                const std::size_t nl   = s.raw.byteOffset == 0 ? std::string::npos : text.rfind( '\n', s.raw.byteOffset - 1 );
+                const std::size_t lead = text.find_first_not_of( " \t", nl == std::string::npos ? 0 : nl + 1 );
+                s.leadInString         = lead != std::string::npos && spanTierAt( m, std::uint32_t( lead ) ) == SpanTier::String;
+            }
+        }
+        else
+        {
+            scan.anyUnclassified = true;   // past kForLiteralTierFiles, or a file the span tier did not parse: k="?"
+        }
+        scan.rows.push_back( s );
+    }
+}
+
+// Path tiers, then the span tier of each source hit file under the classification limit.
+inline LiteralHitScan classifyLiteralHits( const IngestResult& ing, std::span<const GrepRawHit> hits, const LitPolicy& policy,
+                                           std::size_t literalSize, bool useMemo )
+{
+    LiteralHitScan scan;
+    std::vector<Site> src;
+    std::vector<std::uint32_t>    srcFiles;
+    for( const GrepRawHit& r : hits )
+    {
+        const std::string_view p = rootRelPath( ing, r.fileId );
+        const PathTier         t = pathTierOf( p );
+        if( t == PathTier::TestOrBench )
+        {
+            scan.other.record( r, scan.other.tests );
+        }
+        else if( t == PathTier::Doc || isBareWordCodePath( p ) )
+        {
+            scan.other.record( r, scan.other.docs );
+        }
+        else
+        {
+            KeyHit keyHit;
+            if( policy.boundary != LitBoundary::None )
+            {
+                const auto& text = scan.file.of( ing, r.fileId );
+                keyHit = literalHitAt( policy.boundary, text, r.byteOffset, literalSize );
+                if( policy.boundary == LitBoundary::Flag && !keyHit.quoted )
+                {
+                    ++scan.mentions;   // shape=flag: not the whole quoted name (usage text, a longer flag): a mention, counted, never a row
+                    continue;
+                }
+                if( keyHit.longer
+                    && !( policy.tableRows && isArgumentName( text, r.byteOffset, literalSize )
+                          && !registrationCallOf( text, r.byteOffset, regLangCtxOf( langOfPath( ing.files[r.fileId] ) ) ).empty() ) )
+                {
+                    ++scan.longer;
+                    continue;
+                }
+            }
+            if( srcFiles.empty() || srcFiles.back() != r.fileId )
+            {
+                srcFiles.push_back( r.fileId );
+            }
+            src.push_back( Site{ r, '?', keyHit.quoted, {}, keyHit.longer } );
+        }
+    }
+    classifyLiteralSpans( ing, src, srcFiles, useMemo, scan );
+    return scan;
+}
+
+inline void finishLiteralElement( std::string& xml, std::string_view inner, std::string_view locations )
+{
+    const std::size_t openAt = xml.find( "<lit " );
+    // bytes= is the element's own size from its open tag on (the legend comment excluded): a fixed point over its own digits
+    const std::size_t fixed = ( xml.size() - openAt ) + std::string_view( " bytes=\"\"></lit>" ).size() + inner.size() + locations.size();
+    std::size_t       bytes = fixed;
+    while( fixed + std::to_string( bytes ).size() != bytes )   // the digits count themselves: converges in <= 2 steps
+    {
+        bytes = fixed + std::to_string( bytes ).size();
+    }
+    xml += " bytes=\"" + std::to_string( bytes ) + "\">";
+    xml += inner;
+    xml += locations;
+    xml += "</lit>";
+    ENSURES( xml.size() - openAt == bytes, "bytes= is the element's own size" );
+}
+
+inline void finishLiteralRender( ForLiteralRender& out, std::string_view inner, std::string_view locations, bool table )
+{
+    if( table && !locations.empty() )
+    {
+        out.withLocations = out.xml;
+        finishLiteralElement( out.withLocations, inner, locations );
+    }
+    if( !table && !locations.empty() )
+    {
+        out.xml.insert( out.xml.find( "<lit " ), kForLiteralOtherLegend );
+    }
+    finishLiteralElement( out.xml, inner, table ? std::string_view{} : locations );
+}
 }   // namespace lit_detail
 
 // THE BLOCK. `served` = the answer's own bytes after <sigs> (bodies, fold, slot, hops): a body whose <b … l= p= n=> head is in it
@@ -4226,115 +4424,9 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
     {
         return rootArg.empty() ? std::string( ing.files[f] ) : std::string( rw::sarif::rootRelativeUri( ing.files[f], rootPrefix ) );
     };
-    // ── path tiers, then the span tier of every source hit file (bounded, in the scan's order: classified files first) ─────────
     const lit_detail::LitPolicy policy = lit_detail::litPolicyOf( lit.shape );
-    std::uint32_t loadedFile = UINT32_MAX;
-    std::string   loadedText;
-    const auto loadFile = [ & ]( std::uint32_t fileId )
-    {
-        if( loadedFile != fileId )
-        {
-            loadedFile = fileId;
-            loadedText = docparse::detail::readWholeFile( diskPath( ing, fileId ) ).value_or( std::string() );
-        }
-    };
-    std::size_t testHits = 0, docHits = 0, commentHits = 0, longerHits = 0, mentionHits = 0;
-    std::vector<lit_detail::Site> src;
-    std::vector<std::uint32_t>    srcFiles;
-    for( const GrepRawHit& r : collected.raw )
-    {
-        const std::string_view p = rootRelPath( ing, r.fileId );
-        const PathTier         t = pathTierOf( p );
-        if( t == PathTier::TestOrBench )
-        {
-            ++testHits;
-        }
-        else if( t == PathTier::Doc || isBareWordCodePath( p ) )
-        {
-            ++docHits;
-        }
-        else
-        {
-            lit_detail::KeyHit keyHit;
-            if( policy.boundary != lit_detail::LitBoundary::None )
-            {
-                loadFile( r.fileId );
-                keyHit = lit_detail::literalHitAt( policy.boundary, loadedText, r.byteOffset, lit.text.size() );
-                if( policy.boundary == lit_detail::LitBoundary::Flag && !keyHit.quoted )
-                {
-                    ++mentionHits;   // shape=flag: not the whole quoted name (usage text, a longer flag): a mention, counted, never a row
-                    continue;
-                }
-                if( keyHit.longer
-                    && !( policy.tableRows && lit_detail::isArgumentName( loadedText, r.byteOffset, lit.text.size() )
-                          && !lit_detail::registrationCallOf( loadedText, r.byteOffset, lit_detail::regLangCtxOf( langOfPath( ing.files[r.fileId] ) ) ).empty() ) )
-                {
-                    ++longerHits;
-                    continue;
-                }
-            }
-            if( srcFiles.empty() || srcFiles.back() != r.fileId )
-            {
-                srcFiles.push_back( r.fileId );
-            }
-            src.push_back( lit_detail::Site{ r, '?', keyHit.quoted, {}, keyHit.longer } );
-        }
-    }
-    std::vector<std::string> tierPaths;
-    for( std::size_t i = 0; i < srcFiles.size() && i < kForLiteralTierFiles; ++i )
-    {
-        tierPaths.push_back( diskPath( ing, srcFiles[i] ) );
-    }
-    const SpanTierBatch batch = spanTiersOfFiles( std::span<const std::string>( tierPaths ), useMemo );
-    std::vector<lit_detail::Site> rows;
-    bool anyUnclassified = false;   // CR (train 42b harvest): a source site the span tier never saw is invisible to comment=, which is then a floor
-    for( lit_detail::Site& s : src )
-    {
-        std::size_t idx = SIZE_MAX;
-        for( std::size_t i = 0; i < tierPaths.size(); ++i )
-        {
-            if( srcFiles[i] == s.raw.fileId )
-            {
-                idx = i;
-                break;
-            }
-        }
-        if( idx != SIZE_MAX && idx < batch.perFile.size() && batch.perFile[idx].isParsed )
-        {
-            const SpanTierMap& m = batch.perFile[idx];
-            const SpanTier     t = spanTierAt( m, s.raw.byteOffset );
-            if( t == SpanTier::Comment )
-            {
-                ++commentHits;
-                continue;
-            }
-            if( t == SpanTier::String && langFacts( langOfPath( ing.files[s.raw.fileId] ) ).leadingDocstring )
-            {
-                // a Python docstring (the first statement of a module / class / def body): documentation, counted with the comments
-                const auto        it    = rw::sortutil::upperBound( m.startByte.begin(), m.startByte.end(), s.raw.byteOffset );
-                const std::size_t start = it == m.startByte.begin() ? 0 : m.startByte[std::size_t( it - m.startByte.begin() ) - 1];
-                loadFile( s.raw.fileId );
-                if( lit_detail::isPythonDocstringAt( loadedText, start ) )
-                {
-                    ++commentHits;
-                    continue;
-                }
-            }
-            s.k = t == SpanTier::String ? 's' : 'c';
-            if( s.k == 's' )
-            {
-                loadFile( s.raw.fileId );
-                const std::size_t nl   = s.raw.byteOffset == 0 ? std::string::npos : loadedText.rfind( '\n', s.raw.byteOffset - 1 );
-                const std::size_t lead = loadedText.find_first_not_of( " \t", nl == std::string::npos ? 0 : nl + 1 );
-                s.leadInString         = lead != std::string::npos && spanTierAt( m, std::uint32_t( lead ) ) == SpanTier::String;
-            }
-        }
-        else
-        {
-            anyUnclassified = true;   // past kForLiteralTierFiles, or a file the span tier did not parse: k="?"
-        }
-        rows.push_back( s );
-    }
+    auto scan = lit_detail::classifyLiteralHits( ing, collected.raw, policy, lit.text.size(), useMemo );
+    auto& rows = scan.rows;
     // one row per source LINE (a line holding the literal twice is one site), enriched for its owner, then ordered: sites inside a
     // function or method first, string before code before unclassified, the scan's own order within each class
     std::vector<GrepRawHit> all;
@@ -4389,7 +4481,8 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
     std::size_t readSites   = 0;   // shape=table: the source sites read for a table row (read= when fewer than src=)
     if( policy.tableRows )
     {
-        const bool anyMarked = lit_detail::markTableRows( ing, rows, enriched, loadFile, loadedText, longerHits );
+        const auto loadFile = [ & ]( std::uint32_t fileId ) { scan.file.of( ing, fileId ); };
+        const bool anyMarked = lit_detail::markTableRows( ing, rows, enriched, loadFile, scan.file.text, scan.longer );
         const bool keysOk    = !limits.tailKeysOnly || lit_detail::keepTailKeyRows( ing, lit.text, rows, enriched, tailDropped );
         const bool anyRow    = keysOk && ( limits.tailKeysOnly ? std::any_of( rows.begin(), rows.begin() + std::ptrdiff_t( enriched.size() ), []( const lit_detail::Site& r ) { return !r.tbl.empty(); } ) : anyMarked );
         ranked    = enriched.size();
@@ -4653,9 +4746,17 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
     }
 
     std::string& x = out.xml;
+    // Keep the original legend bytes when no other hits were counted.
+    const auto appendGrepLegend = [&]( std::string_view legend )
+    {
+        const auto nextAt = scan.other.hitCount > 0 ? legend.rfind( "; next=" ) : std::string_view::npos;
+        x.append( legend.substr( 0, nextAt ) );
+        if( nextAt != std::string_view::npos ) { x += ". next= uses grep defaults (grep-in=any includes all tiers). -->"; }
+    };
     if( limits.withLegend )
     {
-        x = compactLegend ? std::string( kForCompactLiteralLegend ) : std::string( kForLiteralLegend );
+        if( compactLegend ) { x += kForCompactLiteralLegend; }
+        else                { appendGrepLegend( kForLiteralLegend ); }
         x += !policy.legend.empty() ? policy.legend : ( lit.tryNo > 1 ? kForLiteralKeyLegend : std::string_view() );
         x += policy.boundary == lit_detail::LitBoundary::Flag && lit.tryNo > 1 ? kForLiteralFlagTryLegend : std::string_view();   // the flag clause carries no try= sentence of its own
         x += limits.strongOnly ? kForLiteralStrongLegend : std::string_view();   // the whole task has no cue word: every element of it lists strong rows only
@@ -4681,7 +4782,7 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
     }
     if( cutMovedRow && !limits.cutLegendAbove )
     {
-        x += compactLegend ? kForCompactLiteralCutLegend : kForLiteralCutLegend;   // present only with lit_cut=
+        appendGrepLegend( compactLegend ? kForCompactLiteralCutLegend : kForLiteralCutLegend );   // present only with lit_cut=
         out.cutLegend = true;
     }
     x += "<lit s=\"";
@@ -4695,33 +4796,23 @@ inline ForLiteralRender renderForLiteral( const IngestResult& ing, const ForLite
         x += " capped=\"1\"";
     }
     x += policy.tableRows && out.sites > readSites ? " read=\"" + std::to_string( readSites ) + "\"" : std::string();
-    x += longerHits > 0 ? " longer=\"" + std::to_string( longerHits ) + "\"" : std::string();
+    x += scan.longer > 0 ? " longer=\"" + std::to_string( scan.longer ) + "\"" : std::string();
     x += tailDropped > 0 ? " tail=\"" + std::to_string( tailDropped ) + "\"" : std::string();
     x += weakDropped > 0 ? " weak=\"" + std::to_string( weakDropped ) + "\"" : std::string();
-    x += mentionHits > 0 ? " mention=\"" + std::to_string( mentionHits ) + "\"" : std::string();
+    x += scan.mentions > 0 ? " mention=\"" + std::to_string( scan.mentions ) + "\"" : std::string();
     x += !lit_detail::defaultFieldOf( flag.text ).empty() ? " writes=\"" + std::to_string( flag.writeCount ) + "\"" : std::string();
     x += readers.count > 0 || readers.floor ? " readers=\"" + std::to_string( readers.count ) + "\"" : std::string();
     x += lit.frag ? " frag=\"1\"" : "";
     x += lit.tryNo > 1 ? " try=\"" + std::to_string( lit.tryNo ) + "\"" : std::string();
     x += cutMovedRow ? " lit_cut=\"" + std::to_string( cut.count ) + "\"" : std::string();
-    x += " comment=\"" + std::to_string( commentHits ) + "\" test=\"" + std::to_string( testHits ) + "\" doc=\"" + std::to_string( docHits ) + "\"";
-    if( !collected.cleanScan() || anyUnclassified || flag.writesFloor || readers.floor )
+    x += scan.other.countAttributes();
+    if( !collected.cleanScan() || scan.anyUnclassified || flag.writesFloor || readers.floor )
     {
         x += " floor=\"1\"";
     }
     x += nextAttrXml( nextFlag( "--grep=", lit.text ) );
-    const std::string inner = rowsXml + flag.writesXml + readers.xml + bodiesXml + callers.xml + "</lit>";
-    // bytes= is the element's own size from its open tag on (the legend comment excluded): a fixed point over its own digits
-    const std::size_t openAt = x.find( "<lit " );
-    const std::size_t fixed  = ( x.size() - openAt ) + std::string_view( " bytes=\"\">" ).size() + inner.size();
-    std::size_t       bytes  = fixed;
-    while( fixed + std::to_string( bytes ).size() != bytes )   // the digits count themselves: converges in <= 2 steps
-    {
-        bytes = fixed + std::to_string( bytes ).size();
-    }
-    x += " bytes=\"" + std::to_string( bytes ) + "\">";
-    x += inner;
-    ENSURES( x.size() - openAt == bytes, "bytes= is the element's own size" );
+    const std::string inner = rowsXml + flag.writesXml + readers.xml + bodiesXml + callers.xml;
+    lit_detail::finishLiteralRender( out, inner, scan.other.render( ing, relPath, esc ), policy.tableRows );
     return out;
 }
 
@@ -4785,6 +4876,49 @@ enum class TableTry : std::uint8_t
     Empty,    // tried: no element (no site, no row, or past a cap)
     Printed
 };
+
+struct TableLiteralOutput
+{
+    ForLiteralRender out;
+    ForLiteralRender blocks[kForTableAnchors]{};
+    std::size_t count = 0, used = 0;
+
+    void add( ForLiteralRender&& block )
+    {
+        used += block.xml.size() - block.xml.find( "<lit " );   // element bytes, excluding legend comments
+        out.sites += block.sites;
+        out.bodies += block.bodies;
+        out.cutLegend = out.cutLegend || block.cutLegend;
+        out.tailLegend = out.tailLegend || block.tailLegend;
+        out.armLegend  = out.armLegend || block.armLegend;
+        out.subLegend  = out.subLegend || block.subLegend;
+        blocks[count++] = std::move( block );
+    }
+
+    ForLiteralRender finish()
+    {
+        for( const auto& block : std::span( blocks ).first( count ) )
+        {
+            // Spend only the room left after all anchors have their source rows.
+            const auto& locationFallback = block.xml;   // the counts and grep follow-up stay in the base anchor
+            if( !block.withLocations.empty() )
+            {
+                // Each location-bearing anchor can start on a separate page.
+                const std::size_t addedBytes = block.withLocations.size() - locationFallback.size() + kForLiteralOtherLegend.size();
+                if( used + addedBytes <= kForTableByteCap )
+                {
+                    used += addedBytes;
+                    out.xml += kForLiteralOtherLegend;
+                    out.xml += block.withLocations;
+                    continue;
+                }
+            }
+            out.xml += locationFallback;
+        }
+        return std::move( out );
+    }
+};
+
 struct TableWalk
 {
     const IngestResult& ing;
@@ -4793,8 +4927,8 @@ struct TableWalk
     bool                useMemo, compactLegend;
     const LitAnchors&   anchors;
     TableCue            cue;
-    ForLiteralRender    out;
-    std::size_t         printed = 0, scanned = 0, skipped = 0, used = 0;
+    TableLiteralOutput output;
+    std::size_t         scanned = 0, skipped = 0;
     std::string         firstSkipped;
 
     void skip( const std::string& word )
@@ -4811,14 +4945,15 @@ struct TableWalk
         {
             return TableTry::Unkept;
         }
-        if( printed >= kForTableAnchors || scanned >= kForLiteralCandidates || used + kForTableElementBytes >= kForTableByteCap )
+        if( output.count >= kForTableAnchors || scanned >= kForLiteralCandidates || output.used + kForTableElementBytes >= kForTableByteCap )
         {
             skip( word );
             return TableTry::Empty;
         }
         ++scanned;
-        ForLiteralLimits limits{ kForTableByteCap - used - kForTableElementBytes, out.xml.empty(), cue != TableCue::AnySite || !anchor.firm, out.cutLegend, tail,
-                                 cue == TableCue::StrongRowOnly, out.tailLegend, out.armLegend, out.subLegend };
+        const auto& shown = output.out;
+        ForLiteralLimits limits{ kForTableByteCap - output.used - kForTableElementBytes, output.count == 0, cue != TableCue::AnySite || !anchor.firm, shown.cutLegend, tail,
+                                 cue == TableCue::StrongRowOnly, shown.tailLegend, shown.armLegend, shown.subLegend };
         ForLiteral lit{ word, "table" };
         ForLiteralRender r = renderForLiteral( ing, lit, rootArg, served, redact, useMemo, compactLegend, limits, anchors );
         if( r.noRoom || r.unread )
@@ -4830,15 +4965,7 @@ struct TableWalk
         {
             return TableTry::Empty;
         }
-        ++printed;
-        used += r.xml.size() - r.xml.find( "<lit " );   // element bytes: the legend comments before the first are not
-        out.xml += r.xml;
-        out.sites += r.sites;
-        out.bodies += r.bodies;
-        out.cutLegend = out.cutLegend || r.cutLegend;
-        out.tailLegend = out.tailLegend || r.tailLegend;
-        out.armLegend  = out.armLegend || r.armLegend;
-        out.subLegend  = out.subLegend || r.subLegend;
+        output.add( std::move( r ) );
         return TableTry::Printed;
     }
 };
@@ -4891,7 +5018,7 @@ inline ForLiteralRender renderForTableOfTask( const IngestResult& ing, std::stri
     {
         walk.tryAnchor( anchor, unindexed, /*tail=*/!unindexed );
     }
-    ForLiteralRender out = std::move( walk.out );
+    ForLiteralRender out = walk.output.finish();
     if( walk.skipped > 0 && ( cue != TableCue::StrongRowOnly || !out.xml.empty() ) )   // a no-cue walk that listed no strong row leaves the answer as it was
     {
         out.xml += std::string( kForLiteralCapLegend ) + "<lit_capped scanned=\"" + std::to_string( walk.scanned ) + "\" skipped=\"" + std::to_string( walk.skipped )
