@@ -47,7 +47,7 @@ arc=0; ( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --arch=$F --no-cache > "$R.arch" 2
 if [ "$arc" != 1 ] && grep -q '<arch' "$R.arch"; then ok "(A) --arch parses the written file (exit $arc)"; else no "(A) --arch exit=$arc: $( head -c 300 "$R.arch" )"; fi
 ( cd "$R" && put app/b.c '#include "../lib/hub.h"\nint b() { return hub(); }\n' && put tools/u.c '#include "../lib/hub.h"\nint u() { return hub(); }\n' \
     && put tools/v.c '#include "../lib/hub.h"\nint v() { return hub(); }\n' && commit head \
-    && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache > "$R.qd" 2>/dev/null )
+    && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache > "$R.qd" 2>/dev/null )   # status: (A) needs the module row, so a failed run fails it
 if grep -q 'coupling_modules="read"' "$R.qd" && grep -q 'at="module"' "$R.qd"; then ok "(A) --quality-delta reads its layers: coupling_modules=\"read\" and an at=\"module\" row"
 else no "(A) qd modules: $( grep -o '<quality-delta [^>]*>' "$R.qd" | head -1 )"; fi
 
@@ -94,7 +94,8 @@ R1="$( newRepo h1 )"; R2="$( newRepo h2 )"; layout "$R1"; layout "$R2"; init "$R
 if [ -s "$R1/$F" ] && cmp -s "$R1/$F" "$R2/$F"; then ok "(H) two fresh writes of one layout are byte-identical"; else no "(H) the two files differ"; fi
 
 # ── (I) documented ──────────────────────────────────────────────────────────────────────────────────────
-hI="$( "$BIN" --help 2>/dev/null | grep -c -- '--arch-init' )"; dI="$( grep -c -- '--arch-init' "$ROOT/docs/COMMANDS.md" )"
+hI="$( "$BIN" --help 2>/dev/null | grep -c -- '--arch-init' )";   # status: (I) needs a count >= 1
+ dI="$( grep -c -- '--arch-init' "$ROOT/docs/COMMANDS.md" )"
 if [ "$hI" -ge 1 ] && [ "$dI" -ge 1 ]; then ok "(I) --help ($hI) and docs/COMMANDS.md ($dI) list --arch-init"; else no "(I) --help=$hI COMMANDS.md=$dI"; fi
 
 # ── (J) one top-level directory: its subdirectories ─────────────────────────────────────────────────────

@@ -77,7 +77,7 @@ else no "(B) minor new-cycle rows=$nB scope rows=$sB gating=$( gating "$R" ) rc=
 # ── (C) an existing cycle, untouched ────────────────────────────────────────────────────────────────────
 R="$( newRepo c )"; ( cd "$R" && put src/m.h '#include "n.h"\nint m();\n' && put src/n.h '#include "m.h"\nint n();\n' && put src/z.c 'int z() { return 1; }\n' \
     && commit base && put src/z.c 'int z() { return 2; }\n' && commit head ); qd "$R"
-cyc="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --deps --no-cache 2>/dev/null | grep -o 'cyclic_files="[0-9]*"' | head -1 | grep -o '[0-9]*' )"
+cyc="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --deps --no-cache 2>/dev/null | grep -o 'cyclic_files="[0-9]*"' | head -1 | grep -o '[0-9]*' )"   # status: the (C2) premise needs cyclic_files >= 1
 nC="$( rows "$R" | grep -c . )"
 if [ "${cyc:-0}" -ge 1 ]; then ok "(C2) premise: --deps at the head lists the existing cycle (cyclic_files=$cyc)"; else no "(C2) premise: --deps lists no cycle (cyclic_files=${cyc:-none})"; fi
 # the absence needs an answer: a crashed or silent binary prints no <quality-delta root and must not pass here
@@ -206,7 +206,7 @@ if [ "$pK" = 1 ] && [ "$nK" = 0 ]; then ok "(K) the new type Fresh has no class 
 R="$( newRepo l )"; ( cd "$R" && put app/m.py 'class Gear:\n    def frob(self):\n        return 1\n\n\nclass Runner:\n    def run(self, x):\n        return 0\n\n\nclass Owner:\n    def go(self):\n        return 0\n' \
     && commit base && put app/m.py 'class Gear:\n    def frob(self):\n        return 1\n\n\nclass Runner:\n    def run(self, x):\n        return x.frob()\n\n\nclass Owner:\n    def __init__(self):\n        self.g = Gear()\n\n    def go(self):\n        return self.g.frob()\n' \
     && commit head ); qd "$R"
-pL="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --callees=run --no-cache 2>/dev/null | grep -c 'n="Gear.frob"[^>]*via="name"' )"
+pL="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --callees=run --no-cache 2>/dev/null | grep -c 'n="Gear.frob"[^>]*via="name"' )"   # status: the (L) premise needs the edge
 nL="$( count "$R" 'sym="Runner"[^>]*at="class"' )"; oL="$( classRow "$R" Owner 'ce="0[.][.]1"' )"; dL="$( grep -c 'coupling_class_unproven_edges="1"' "$R/qd.out" )"
 if [ "$pL" -ge 1 ]; then ok "(L) premise: Runner.run -> Gear.frob is a via=\"name\" edge"; else no "(L) premise: no via=\"name\" edge seen (count=$pL)"; fi
 if [ "$pL" -ge 1 ] && [ "$nL" = 0 ] && [ "$oL" = 1 ] && [ "$dL" = 1 ]; then ok "(L) the by-name call adds no Runner row; Owner's proven call does; the root says coupling_class_unproven_edges=\"1\""
@@ -228,7 +228,7 @@ if [ "$firstAt" = 'at="class"' ]; then ok "(M) class rows lead the coupling-chan
 # (N) determinism + legend coverage
 cp "$R/qd.out" "$TMP/m.first"; qd "$R"
 if [ "$nM" = 1 ] && cmp -s "$TMP/m.first" "$R/qd.out"; then ok "(N) (M) run twice is byte-identical, class row included"; else no "(N) the two runs differ or carry no class row (rows=$nM): $( diff "$TMP/m.first" "$R/qd.out" | head -4 )"; fi
-( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full > "$TMP/n.full" 2>/dev/null )
+( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full > "$TMP/n.full" 2>/dev/null )   # status: (N) needs both legend sentences
 full="$( grep -o '<!--.*-->' "$TMP/n.full" | tr -d '\n' )"
 nF="$( printf '%s' "$full" | grep -c 'cbo= the coupled' )"; nR="$( printf '%s' "$full" | grep -c 'rfc= its methods' )"; nC="$( grep -c 'cbo=/rfc=' "$R/qd.out" )"
 if [ "$nF" = 1 ] && [ "$nR" = 1 ] && [ "$nC" = 1 ]; then ok "(N) cbo= and rfc= are defined in the full and the compact legend"; else no "(N) full cbo=$nF rfc=$nR compact=$nC"; fi

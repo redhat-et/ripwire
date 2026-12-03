@@ -95,14 +95,16 @@ ratio(){ # $1 label, $2 small, $3 big, $4 cap
 echo "-- (P) the cost-counter seam"
 mkdir -p "$TMP/p"
 printf 'def only( a ):\n    return a\n' > "$TMP/p/x.py"
-( cd "$TMP/p" && env "$CTR=1" "$BIN" . --quality-baseline --no-cache >/dev/null 2>"$TMP/p.on" )
-( cd "$TMP/p" && "$BIN" . --quality-baseline --no-cache >/dev/null 2>"$TMP/p.off" )
+( cd "$TMP/p" && env "$CTR=1" "$BIN" . --quality-baseline --no-cache >/dev/null 2>"$TMP/p.on" )   # status: P1 fails when the qscan line is missing
+( cd "$TMP/p" && "$BIN" . --quality-baseline --no-cache >/dev/null 2>"$TMP/p.off" ); P_OFF_RC=$?
 if grep -aq 'ripwire: qscan ' "$TMP/p.on"; then
     ok "P1: a run under $CTR=1 emits the qscan line"
 else
     no "P1: no qscan line under $CTR=1 — every arm below would read 0"; head -c 300 "$TMP/p.on"
 fi
-if grep -aq 'ripwire: qscan ' "$TMP/p.off"; then
+if [ "$P_OFF_RC" != 0 ]; then
+    no "P2: the run without the variable failed (rc=$P_OFF_RC), so its silence proves nothing"
+elif grep -aq 'ripwire: qscan ' "$TMP/p.off"; then
     no "P2: a run WITHOUT $CTR emitted the qscan line — the seam is not test-only"
 else
     ok "P2: a run without the variable emits no qscan line"
@@ -128,7 +130,7 @@ mkdir -p "$TMP/a"
 # The sites are reported as NEW only against a baseline that predates the file, so the seed tree is
 # baselined first and `sites.py` arrives after. Its three unchecked-status calls sit on lines 3, 6 and 9.
 printf 'x = 1\n' > "$TMP/a/seed.py"
-( cd "$TMP/a" && "$BIN" . --quality-baseline --no-cache >/dev/null 2>&1 )
+( cd "$TMP/a" && "$BIN" . --quality-baseline --no-cache >/dev/null 2>&1 ) || no "A: the seed --quality-baseline failed (rc=$?)"
 python3 - "$TMP/a/sites.py" <<'PY'
 import sys
 L = ["import subprocess"]
@@ -138,7 +140,7 @@ for i in range(3):
     L.append("    return a")
 open(sys.argv[1], "w").write("\n".join(L) + "\n")
 PY
-OUT_A="$( cd "$TMP/a" && "$BIN" . --quality-delta --no-cache --legend=compact 2>/dev/null )"
+OUT_A="$( cd "$TMP/a" && "$BIN" . --quality-delta --no-cache --legend=compact 2>/dev/null )"   # status: rc 2 expected (new defect rows); A1 fails on an empty or crashed answer
 LINES_A="$( printf '%s' "$OUT_A" | grep -o 'p="sites\.py:[0-9]*"' | grep -o '[0-9]*' | sort -n | uniq | tr '\n' ' ' )"
 if printf '%s' "$OUT_A" | grep -q 'p="sites\.py:3"'; then
     ok "A1: the first site's row names line 3 (lines seen: $LINES_A)"
@@ -197,7 +199,7 @@ for i in range(n):
     L.append("    return a")
 open(sys.argv[1], "w").write("\n".join(L) + "\n")
 PY
-    ( cd "$d" && env "$CTR=1" "$BIN" . --quality-baseline --no-cache >/dev/null 2>"$TMP/r3.$1.err" )
+    ( cd "$d" && env "$CTR=1" "$BIN" . --quality-baseline --no-cache >/dev/null 2>"$TMP/r3.$1.err" )   # status: the B arms fail when a counter is missing
 }
 r3run 150; r3run 600
 B_LB1=$( counterOf defect_line_bytes "$TMP/r3.150.err" ); B_LB4=$( counterOf defect_line_bytes "$TMP/r3.600.err" )
