@@ -40,6 +40,11 @@ rows(){ printf '%s' "$1" | tr '>' '\n' | grep '<r kind="'; }
 nrows(){ rows "$1" | grep -c . | tr -d ' '; }
 crashed(){ case "$RC" in 0|2) return 1;; *) no "$1: ripwire exited rc=$RC (crash or refusal); stderr: $( head -c 300 "$WORK/err" )"; return 0;; esac; }
 flat(){ rows "$1" | tr '\n' ' '; }
+# QD-COUPLING (#990, train-072): moving a function into a NEW sibling file is a real file-coupling change (the old file now
+# depends on the new one), reported as a sev="minor" coupling row that never gates. (C) asks that a move not read as NEW CODE,
+# so it counts every row but those; a coupling row that is not minor still counts.
+coderows(){ rows "$1" | grep -v '^<r kind="coupling" [^>]*sev="minor"'; }
+ncoderows(){ coderows "$1" | grep -c . | tr -d ' '; }
 
 . "$ROOT/test/lib/qdlangsrc.sh"   # LANG_pair / LANG_big, src_of, mainfile
 
@@ -98,7 +103,7 @@ for L in py ts go cpp rs; do
     run "$R"
     if ! crashed "C/$L"; then
         if [ "$MOVED" -lt 1 ]; then no "C/$L: premise — big_fn is not indexed after the move ($MOVED)"
-        elif [ "$RC" = 0 ] && [ "$( nrows "$OUT" )" = 0 ]; then ok "C/$L: moving an over-bar function to a sibling file prints no row (exit 0)"
+        elif [ "$RC" = 0 ] && [ "$( ncoderows "$OUT" )" = 0 ]; then ok "C/$L: moving an over-bar function to a sibling file prints no row but minor coupling (exit 0; $( nrows "$OUT" ) rows)"
         else no "C/$L: a move must not read as new code (rc=$RC rows: $( flat "$OUT" ))"; fi
     fi
 
