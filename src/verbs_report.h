@@ -592,7 +592,7 @@ std::optional<int> runArchViews( const MainDispatch& d )
     // --dump-graph (#477): the same file graph --deps counts, whole, as JSON for a tool. Ahead of --deps (its precedence row).
     if( cfg.dumpGraph )
     {
-        return rw::dumpgraph::runDumpGraph( ing, cfg.rootPath );
+        return rw::dumpgraph::runDumpGraph( ing );
     }
 
     // --deps: the file→file physical dependency view (#include / import counts + targets), heaviest

@@ -8,19 +8,26 @@
 //
 // THE CONTRACT (test/dumpgraphcheck.sh pins each clause):
 //   • nodes are ing.files in crawl order. That order is sorted before ids are assigned (the determinism contract), so an
-//     id is stable for a given tree and two runs are byte-identical by construction. path is root-relative (relForHash).
+//     id is stable for a given tree and two runs are byte-identical by construction. path is relative to the CRAWL root
+//     (rootRelPath), which for a git-URL root is the clone, not the URL. A path whose bytes are not UTF-8 refuses the dump:
+//     a JSON string cannot hold it, and rewriting it could make two files one path.
 //   • edges are DISTINCT directed pairs, (from, to)-sorted. The structural adjacency keeps one entry per directive; a file
 //     that includes the same header twice is still one dependency, so the dump folds them.
 //   • totals are TOTALS. There is no floor: when the document cannot be emitted whole the verb exits non-zero and prints
 //     nothing, so a consumer gets the complete graph or an error, never a quiet prefix.
-//   • omitted counts what this graph leaves out BY DESIGN, so its absence is never mistaken for a zero: lazyEdges (a use
-//     inside a closure, not a load-time dependency) and unresolvedImports (in-repo TS/JS imports no edge resolved).
+//   • omitted counts what this graph leaves out, so its absence is never mistaken for a zero: lazyEdges (a use inside a
+//     closure, not a load-time dependency), unresolvedImports (in-repo directives no edge resolved: TS/JS imports, and a
+//     C/C++ quoted include more than one file could satisfy, which is never guessed) and tsconfigUnread (configs whose
+//     extends base or referenced project is not in the tree, so an alias they declare was never seen: --deps'
+//     tsconfig_unread=).
 //   • a node's lang is the crawl's language for the file (crawlLangOfPath), so a .yml reads yaml; "unknown" is a file
 //     the crawl has no language row for.
 //   • languages reads LangFacts::fileEdges for every language with a node: "unmeasured" (Go, Java, Swift…) means the
-//     imports were never read, which is not the same as "no imports".
+//     language's import graph is not measured, so its edges are not a total and a zero is not "no imports". Go's few
+//     edges through an in-tree go.mod replace can still appear; they are a floor, never the whole.
 //   • import edges carry no prov key. Graph::outProv exists on SYMBOL edges only; the call-edge slice adds it there.
-//   • at is gitstamp::stampAt, null off git — never a made-up sha.
+//   • at is gitstamp::stampAt of the crawl root, null off git — never a made-up sha.
+//   • the exit code says whether the document reached stdout: a failed write exits 1 with a stderr line.
 // schemaVersion stands for the key set; adding, removing or renaming a key bumps it, and the gate's committed set with it.
 #include "graph.h"       // resolveStructuralIncludeAdj, StructuralIncludeAdj — the graph --deps and --arch count
 #include "gitstamp.h"    // stampAt — the house at= stamp
@@ -30,6 +37,7 @@
 #include "serialize.h"   // jsonStr, openChargeStream (RIPWIRE_FAULT_CHARGE_BUFFER reaches this buffer)
 #include "infra/Diagnostics.h"
 #include "infra/emit.h"
+#include "infra/jsonesc.h"   // utf8SeqLen — a path JSON cannot carry is refused, never rewritten
 
 #include <algorithm>
 #include <cstdint>
@@ -57,13 +65,14 @@ struct ImportGraph
     std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;   // distinct (from, to), sorted
     std::uint64_t lazyEdges         = 0;
     std::uint64_t unresolvedImports = 0;
+    std::uint64_t tsconfigUnread    = 0;                          // configs with an unread extends/references target
     bool          isWhole           = true;                       // false: an edge named a file outside the node list
 };
 
 inline ImportGraph collectImportGraph( const IngestResult& ing )
 {
     const StructuralIncludeAdj sa = resolveStructuralIncludeAdj( ing );
-    ImportGraph g{ .lazyEdges = sa.lazyEdges, .unresolvedImports = sa.importsUnresolved };
+    ImportGraph g{ .lazyEdges = sa.lazyEdges, .unresolvedImports = sa.importsUnresolved, .tsconfigUnread = sa.tsExtras.extendsUnread };
     g.edges.reserve( sa.adj.edgeCount() );
     for( std::size_t from = 0; from < sa.adj.size(); ++from )
     {
@@ -115,12 +124,41 @@ inline void writeJsonArray( std::FILE* out, std::string_view key, std::size_t co
     rw::emitRaw( out, "]" );
 }
 
-inline void writeNodes( std::FILE* out, const IngestResult& ing, std::string_view root, std::vector<char>& langSeen )
+inline bool isWholeUtf8( std::string_view s ) noexcept
+{
+    for( std::size_t i = 0; i < s.size(); )
+    {
+        const int len = rw::jsonesc::utf8SeqLen( s.data(), i, s.size() );
+        if( len == 0 )
+        {
+            return false;
+        }
+        i += static_cast<std::size_t>( len );
+    }
+    return true;
+}
+
+// How many node paths are not UTF-8. jsonStr would print U+FFFD for the bad bytes, so two such files could serialise to
+// one path and the graph would merge them; the dump refuses instead.
+inline std::size_t countNonUtf8Paths( const IngestResult& ing ) noexcept
+{
+    std::size_t bad = 0;
+    for( std::uint32_t id = 0; id < ing.files.size(); ++id )
+    {
+        if( !isWholeUtf8( rootRelPath( ing, id ) ) )
+        {
+            ++bad;
+        }
+    }
+    return bad;
+}
+
+inline void writeNodes( std::FILE* out, const IngestResult& ing, std::vector<char>& langSeen )
 {
     writeJsonArray( out, "nodes", ing.files.size(), [ & ]( std::size_t id ) {
         const Lang l = crawlLangOfPath( ing.files[ id ] );
         langSeen[ static_cast<std::size_t>( l ) ] = 1;
-        rw::emitTo( out, "{{\"id\":{},\"path\":\"{}\",\"lang\":\"{}\"}}", id, jsonStr( relForHash( ing.files[ id ], root ) ), langName( l ) );
+        rw::emitTo( out, "{{\"id\":{},\"path\":\"{}\",\"lang\":\"{}\"}}", id, jsonStr( rootRelPath( ing, static_cast<std::uint32_t>( id ) ) ), langName( l ) );
     } );
 }
 
@@ -141,7 +179,7 @@ inline void writeLanguages( std::FILE* out, const std::vector<char>& langSeen )
     } );
 }
 
-inline void writeDump( std::FILE* out, const IngestResult& ing, const ImportGraph& g, std::string_view root, const std::string& at )
+inline void writeDump( std::FILE* out, const IngestResult& ing, const ImportGraph& g, const std::string& at )
 {
     rw::emitTo( out, "{{\"schemaVersion\":{},\"schema\":\"ripwire.graph/v1\",\"role\":\"import\",\"at\":", kSchemaVersion );
     if( at.empty() )
@@ -153,19 +191,27 @@ inline void writeDump( std::FILE* out, const IngestResult& ing, const ImportGrap
         rw::emitTo( out, "\"{}\"", jsonStr( at ) );
     }
     std::vector<char> langSeen( kLangCount, 0 );   // one slot per Lang, Lang::Unknown included (kLangCount names the last enumerator)
-    writeNodes( out, ing, root, langSeen );
+    writeNodes( out, ing, langSeen );
     writeJsonArray( out, "edges", g.edges.size(), [ & ]( std::size_t k ) {
         rw::emitTo( out, "{{\"from\":{},\"to\":{},\"role\":\"import\"}}", g.edges[ k ].first, g.edges[ k ].second );
     } );
-    rw::emitTo( out, ",\"totals\":{{\"nodes\":{},\"edges\":{}}},\"omitted\":{{\"lazyEdges\":{},\"unresolvedImports\":{}}}", ing.files.size(), g.edges.size(),
-                g.lazyEdges, g.unresolvedImports );
+    rw::emitTo( out, ",\"totals\":{{\"nodes\":{},\"edges\":{}}},\"omitted\":{{\"lazyEdges\":{},\"unresolvedImports\":{},\"tsconfigUnread\":{}}}",
+                ing.files.size(), g.edges.size(), g.lazyEdges, g.unresolvedImports, g.tsconfigUnread );
     writeLanguages( out, langSeen );
     rw::emitRaw( out, "}\n" );
 }
 
-// The verb: buffer the whole document, print it only when the buffer is whole. Exit 1 with one stderr line otherwise.
-inline int runDumpGraph( const IngestResult& ing, std::string_view root )
+// The verb: buffer the whole document, print it only when the buffer is whole, and exit 1 with one stderr line when it is
+// not or when stdout does not take it. The root is the crawl's (ing.crawlRoot): cfg.rootPath is the URL for a git-URL root.
+inline int runDumpGraph( const IngestResult& ing )
 {
+    if( const std::size_t bad = countNonUtf8Paths( ing ); bad != 0 )
+    {
+        DISCLOSE( Diagnostics::answerRefused, "runDumpGraph: a node path is not UTF-8 — the dump is refused rather than printing a rewritten path" );
+        rw::emitTo( stderr, "ripwire: --dump-graph found {} file path{} that are not UTF-8, which a JSON string cannot hold, so nothing was "
+                            "printed: a dump is whole or absent\n", bad, bad == 1 ? "" : "s" );
+        return 1;
+    }
     const ImportGraph g = collectImportGraph( ing );
     if( !g.isWhole )
     {
@@ -181,7 +227,7 @@ inline int runDumpGraph( const IngestResult& ing, std::string_view root )
         rw::emitRaw( stderr, "ripwire: --dump-graph could not buffer the document, so nothing was printed: a dump is whole or absent\n" );
         return 1;
     }
-    writeDump( buf, ing, g, root, gitstamp::stampAt( std::string( root ) ) );
+    writeDump( buf, ing, g, gitstamp::stampAt( ing.crawlRoot ) );
     const MemoryStreamBytes bytes = stream.finish();
     if( !bytes.isWhole )
     {
@@ -189,7 +235,14 @@ inline int runDumpGraph( const IngestResult& ing, std::string_view root )
         rw::emitRaw( stderr, "ripwire: --dump-graph could not finish the document, so nothing was printed: a dump is whole or absent\n" );
         return 1;
     }
-    std::fwrite( bytes.bytes.data(), 1, bytes.bytes.size(), stdout );
+    const bool written = std::fwrite( bytes.bytes.data(), 1, bytes.bytes.size(), stdout ) == bytes.bytes.size();
+    const bool flushed = std::fflush( stdout ) == 0;
+    if( !written || !flushed || std::ferror( stdout ) != 0 )
+    {
+        DISCLOSE( Diagnostics::answerRefused, "runDumpGraph: stdout did not take the document — the exit code says so rather than reporting success" );
+        rw::emitRaw( stderr, "ripwire: --dump-graph could not write the document to stdout, so it may be incomplete or absent\n" );
+        return 1;
+    }
     return 0;
 }
 

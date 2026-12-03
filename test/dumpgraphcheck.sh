@@ -11,6 +11,9 @@
 #   (6) ALLOW-LIST: --dump-graph --json is served (same bytes), the walk's other payload verbs still refuse, --role
 #       refuses call/all (naming slice 1), an unknown value, and use without --dump-graph.
 # Plus: per-language fileEdges availability (go is "unmeasured", never zero edges), at= is the house stamp or null.
+# And the review arms (PR #986): (R) a git-URL root dumps paths relative to the clone and stamps it, (W) a failed stdout
+# write exits non-zero, (T) an unread tsconfig base is counted in omitted.tsconfigUnread, (U) a path that is not UTF-8
+# refuses the dump instead of printing a rewritten path.
 # Usage: test/dumpgraphcheck.sh [BIN]   (needs git and python3)
 set -u
 . "$( cd "$( dirname "$0" )" && pwd )/lib/clean-env.sh"
@@ -103,7 +106,7 @@ else no "(3) no floor: rc=$rcf, stdout $( wc -c <"$TMP/f.out" | tr -d ' ' ) B, s
 
 # ── (4) schemaVersion pinned to the field set ─────────────────────────────────────────────────────────────
 # Adding, removing or renaming a key means bumping schemaVersion AND adding its set here. Never edit a set in place.
-SCHEMA_V1='at edges edges[].from edges[].role edges[].to languages languages[].fileEdges languages[].lang nodes nodes[].id nodes[].lang nodes[].path omitted omitted.lazyEdges omitted.unresolvedImports role schema schemaVersion totals totals.edges totals.nodes'
+SCHEMA_V1='at edges edges[].from edges[].role edges[].to languages languages[].fileEdges languages[].lang nodes nodes[].id nodes[].lang nodes[].path omitted omitted.lazyEdges omitted.tsconfigUnread omitted.unresolvedImports role schema schemaVersion totals totals.edges totals.nodes'
 keys="$( python3 -I -c '
 import json, sys
 d = json.load( open( sys.argv[1] ) ); out = set()
@@ -172,6 +175,63 @@ if [ -s "$TMP/ri" ] && cmp -s "$TMP/ri" "$TMP/d1"; then ok "(6) --role=import is
 "$BIN" "$P" "$TMP/nogit" --no-cache --dump-graph >"$TMP/mr.out" 2>"$TMP/mr.err"; rc=$?
 if [ "$rc" -ne 0 ] && [ ! -s "$TMP/mr.out" ] && grep -q -- '--dump-graph' "$TMP/mr.err" && grep -q 'root' "$TMP/mr.err" && ! grep -q 'unknown flag' "$TMP/mr.err"; then ok "(6) two roots refuse: node paths are root-relative, one root per dump"
 else no "(6) two roots: rc=$rc stderr='$( head -c 200 "$TMP/mr.err" )'"; fi
+
+# ── review arms (PR #986) ─────────────────────────────────────────────────────────────────────────────────
+# (R) a git-URL root: cfg.rootPath stays the URL, so paths and at must come from the crawl root (the clone). The clone
+# cache is seeded the way clonecachecheck.sh does it, so no network is reached.
+fnv1a64(){ python3 -I -c '
+import sys
+h = 1469598103934665603
+for b in sys.argv[1].encode( "utf-8" ):
+    h ^= b; h = ( h * 1099511628211 ) & 0xFFFFFFFFFFFFFFFF
+print( "%016x" % h )' "$1"; }
+URL="git@example.invalid:dumpgraph/repo.git"
+XDG="$TMP/xdg"; mkdir -p "$XDG/ripwire"; cp -R "$P" "$XDG/ripwire/ripwire-remote-$( fnv1a64 "$URL" )"
+env -u TMPDIR XDG_CACHE_HOME="$XDG" "$BIN" "$URL" --no-cache --dump-graph >"$TMP/url" 2>"$TMP/url.err"; rc=$?
+if [ "$rc" -eq 0 ] && python3 -I -c '
+import json, sys
+a = json.load( open( sys.argv[1] ) ); b = json.load( open( sys.argv[2] ) )
+assert [ n[ "path" ] for n in a[ "nodes" ] ] == [ n[ "path" ] for n in b[ "nodes" ] ], "node paths differ from a local run"
+assert a[ "at" ] == b[ "at" ] and a[ "at" ] is not None, "at=%r, want %r" % ( a[ "at" ], b[ "at" ] )' "$TMP/url" "$TMP/d1" 2>"$TMP/url.v"
+then ok "(R) a git-URL root: node paths are relative to the clone and at is its stamp"
+else no "(R) git-URL root: rc=$rc $( tail -1 "$TMP/url.v" 2>/dev/null ) $( head -c 200 "$TMP/url.err" )"; fi
+
+# (W) a stdout that cannot be written: the document did not reach the reader, so the exit code must say so. The default
+# posture replays a captured answer through main.cpp's checked write; --json and --legend=full write the dump straight to
+# stdout, so the dump has to check its own write. Every spelling is held to the same outcome.
+for spell in "" --json --legend=full; do
+    run --dump-graph $spell >&- 2>"$TMP/w.err"; rc=$?
+    if [ "$rc" -ne 0 ] && grep -q 'stdout' "$TMP/w.err"; then ok "(W) a closed stdout under --dump-graph ${spell:-(default)} exits $rc with a stderr line"
+    else no "(W) closed stdout under --dump-graph ${spell:-(default)}: rc=$rc stderr='$( head -c 200 "$TMP/w.err" )'"; fi
+done
+if [ -w /dev/full ]; then
+    run --dump-graph --json >/dev/full 2>"$TMP/wf.err"; rc=$?
+    if [ "$rc" -ne 0 ] && grep -q 'stdout' "$TMP/wf.err"; then ok "(W) --json >/dev/full exits $rc with a stderr line"
+    else no "(W) --json /dev/full: rc=$rc stderr='$( head -c 200 "$TMP/wf.err" )'"; fi
+fi
+
+# (T) a tsconfig whose extends base is not in the tree could declare the alias an import uses: the edge is missing for a
+# reason the consumer must see, so omitted.tsconfigUnread counts it (the tsconfig_unread= --deps already discloses).
+T="$TMP/ts"; mkdir -p "$T/src"
+printf '{ "extends": "@acme/tsconfig/base.json", "compilerOptions": { "baseUrl": "." } }\n' >"$T/tsconfig.json"
+printf "import { b } from '~/b';\nexport const a = b;\n" >"$T/src/a.ts"
+printf "import { a } from '~/a';\nexport const b = a;\n" >"$T/src/b.ts"
+"$BIN" "$T" --no-cache --dump-graph >"$TMP/ts.out" 2>/dev/null
+tu="$( python3 -I -c 'import json,sys; print( json.load( open( sys.argv[1] ) )[ "omitted" ].get( "tsconfigUnread" ) )' "$TMP/ts.out" 2>/dev/null )"
+t0="$( python3 -I -c 'import json,sys; print( json.load( open( sys.argv[1] ) )[ "omitted" ].get( "tsconfigUnread" ) )' "$TMP/d1" 2>/dev/null )"
+if [ "$tu" = 1 ] && [ "$t0" = 0 ]; then ok "(T) an unread extends base is omitted.tsconfigUnread=1 (0 on the C++ fixture, never absent)"
+else no "(T) omitted.tsconfigUnread=$tu on the unread base, $t0 on the C++ fixture (want 1 and 0)"; fi
+
+# (U) a path whose bytes are not UTF-8 cannot be a JSON string. Rewriting it (U+FFFD) could make two files one path, so
+# the dump refuses: exit non-zero, nothing on stdout, a stderr line.
+U="$TMP/u"; mkdir -p "$U"; printf 'int x();\n' >"$U/ok.h"
+if ( printf 'int y();\n' >"$U/$( printf 'bad\377.h' )" ) 2>/dev/null && [ "$( ls "$U" | wc -l | tr -d ' ' )" = 2 ]; then
+    "$BIN" "$U" --no-cache --dump-graph >"$TMP/u.out" 2>"$TMP/u.err"; rc=$?
+    if [ "$rc" -ne 0 ] && [ ! -s "$TMP/u.out" ] && grep -q 'UTF-8' "$TMP/u.err"; then ok "(U) a non-UTF-8 path refuses the dump (rc=$rc), never a rewritten path"
+    else no "(U) non-UTF-8 path: rc=$rc stdout=$( wc -c <"$TMP/u.out" | tr -d ' ' )B stderr='$( head -c 200 "$TMP/u.err" )'"; fi
+else
+    skip "(U) this filesystem will not hold a non-UTF-8 filename"
+fi
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME CHECKS FAILED"
 exit "$fail"
