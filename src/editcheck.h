@@ -1147,12 +1147,13 @@ struct RowCallSites
     std::vector<std::size_t>              totals;
     bool                                  any;
     bool                                  anyCut;
+    std::vector<CallSiteAt>               at;   // SITE-TEXT (sitetext.h): the pass's sorted sites, so a row's lines are read from its slice
 };
 
 inline RowCallSites rowCallSites( const IngestResult& ing, std::span<const NodeId> defs, std::span<const NodeId> rows, const VrRender& rr, const Graph& g )
 {
     RowCallSites out{};
-    const std::vector<CallSiteAt> sites = callSitesAt( ing, defs, rows, g );
+    std::vector<CallSiteAt> sites = callSitesAt( ing, defs, rows, g );
     out.tokens.reserve( rows.size() );
     out.totals.reserve( rows.size() );
     for( const NodeId r : rows )
@@ -1164,6 +1165,7 @@ inline RowCallSites rowCallSites( const IngestResult& ing, std::span<const NodeI
         out.anyCut = out.anyCut || mine.size() > out.tokens.back().size();
     }
     ENSURES( out.tokens.size() == rows.size() && out.totals.size() == rows.size(), "one entry per row, in row order" );
+    out.at = std::move( sites );
     return out;
 }
 

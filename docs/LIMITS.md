@@ -1638,6 +1638,15 @@ Discloses: **none**
 | `kSibliftMaxSeed` | `4` | OUTPUT | env values outside [1, kSibliftMax*] mean OFF, never a clamp-and-guess |
 | `kSibliftMaxSib` | `4` | OUTPUT | — |
 
+### `src/sitetext.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kSiteTextLineMaxBytes` | `100` | — | — |
+| `kSiteTextRowsPerPage` | `5` | — | — |
+
 ### `src/situ.h`
 
 Discloses: `partners_capped`, `tests_capped`, `untested_capped`
