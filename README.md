@@ -15,7 +15,7 @@
 <a href="https://glama.ai/mcp/servers/redhat-et/ripwire"><img src="https://glama.ai/mcp/servers/redhat-et/ripwire/badges/score.svg" alt="redhat-et/ripwire MCP server"></a></p>
 
 Ranked, deterministic call graph: what to touch, what it breaks, which tests to run. On the edit: blast
-radius, tests that reach it, thirteen quality kinds reporting only what got worse, forgotten co-changes, fields
+radius, tests that reach it, fourteen quality kinds reporting only what got worse, forgotten co-changes, fields
 read and written, names that resolve more than one way.
 
 **Just want to use it?** Install it with the one line below, then start each coding session by giving your agent this
@@ -131,7 +131,7 @@ measurements are in [docs/EVALS.md](docs/EVALS.md).*
 </details>
 
 <details>
-<summary><b>Fifty years of software-engineering results, and research from last month.</b> 50 repositories and 85 papers folded — McCabe (1976) through to <b>two published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
+<summary><b>Fifty years of software-engineering results, and research from last month.</b> 50 repositories and 94 papers folded — McCabe (1976) through to <b>two published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
 
 Beside those sits a labelled survey of **240 tools** that contributed nothing and says so. The two
 sets are disjoint by construction, so they add rather than nest — a tool that gave a lesson is never
@@ -983,7 +983,7 @@ firing on the same function is corroboration rather than one metric counted twic
 That matters most for code an agent wrote. Empty-catch error masking is **+47%** more common in
 AI-authored commits, a function rewritten again inside two weeks **+15%** more likely, and reuse is
 *declining* as AI's share of commits grows (GitClear, *AI Copilot Code Quality*, 2026). Ten of
-`--quality-delta`'s 13 kinds each target one measured mode like those (the eleventh, `placeholder`,
+`--quality-delta`'s 14 kinds each target one measured mode like those (the eleventh, `placeholder`,
 lists the stubs and TODOs a change adds, and never gates; the twelfth, `defect-shape`, catches four
 defect shapes review kept finding by hand —
 new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled new function,
@@ -992,7 +992,8 @@ is how a 1,000-line function starts; the thirteenth, `tangle`, scores a long fun
 steering locals, with length only amplifying them, so a long orchestrator of named steps stays quiet, and gates an
 unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or grew while over it; a moved body that keeps
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
-tied with another candidate, gates as a new function does), and it reports **only what your
+tied with another candidate, gates as a new function does; the fourteenth, `coupling`, reports a class, file, directory or
+declared subsystem that gained couplings, and gates a new import cycle), and it reports **only what your
 change made worse** — then `--exemplar` shows the pattern in your own repo to copy, and `--test-gate`
 names the tests that must run before "done."
 
@@ -1091,9 +1092,9 @@ Full retrieval tables — including the MRR figures behind the router numbers ab
 ## What it answers
 
 <details>
-<summary><b>203 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
+<summary><b>204 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
 
-Around the core sit 203 long flags advertised in `--help`, across seven families — plus an MCP
+Around the core sit 204 long flags advertised in `--help`, across seven families — plus an MCP
 server, so a coding agent can call any of them mid-task instead of grepping and reading whole files.
 `--help` prints one line per flag (~4.5K tokens); `--help=--FLAG` prints that flag's full entry with
 every caveat, `--help=SECTION` one family, and `--help=all` the whole catalog.
@@ -1695,10 +1696,10 @@ timing-only, and `pmccheck`'s inactive arm now proves that was truly the case.
 ## Standing on the whole field
 
 <details>
-<summary>50 repositories, 85 papers and a 240-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
+<summary>50 repositories, 94 papers and a 240-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
 
 Almost none of the ideas here are new; the combination and the constraints are. Lessons folded from
-**50 repositories and 85 papers** into one deterministic executable, alongside a labelled
+**50 repositories and 94 papers** into one deterministic executable, alongside a labelled
 survey of 240 tools that folded nothing and are catalogued separately — the two sets are disjoint,
 so they add rather than nest. The row-by-row ledger, each with the lesson taken and where it lives, is
 [`docs/LINEAGE.md`](docs/LINEAGE.md). Those three counts are derived from that document's own tables

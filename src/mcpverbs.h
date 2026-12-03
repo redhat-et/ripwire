@@ -4924,7 +4924,7 @@ inline std::string connectText( const std::string& root, const std::vector<std::
 //
 // quality_baseline WRITES the `.ripwire_quality_baseline` sidecar (a side-effect verb, like the edit verbs),
 // stamping the current HEAD sha. quality_delta is READ-ONLY: it reports ONLY what the working tree made WORSE
-// vs the baseline (13 kinds), honoring the exact precedence the CLI --quality-delta uses:
+// vs the baseline (14 kinds), honoring the exact precedence the CLI --quality-delta uses:
 //   (1) an explicit sidecar (from quality_baseline) wins — UNLESS it is STALE (pinned at a different HEAD),
 //   (2) else auto-compare vs git HEAD (computeHeadSnapshot), (3) else degrade with a clear message.
 // Both reuse quality::computeSnapshot / writeBaseline / selectBaseline / computeHeadSnapshot / gitHeadSha /
@@ -5209,6 +5209,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                     + oc.historyJson
                     + rw::quality::ratchetAttrsJson( oc.extras )
                     + countFieldOrEmpty( "shell_cut", oc.extras.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
+                    + rw::quality::couplingRootAttrs( oc.extras, []( std::string_view s ) { return std::string( s ); } ).second                     // QD-COUPLING (QdRootFields::coupling)
                     + ",\"at\":" + atJson + ",\"r\":[";
     bool first = true;
     for( const rw::quality::Regression& r : oc.regs )
@@ -5272,6 +5273,10 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
             {
                 out += ",\"" + std::string( name ) + "\":\"" + mcpdetail::jsonEscape( *text ) + "\"";   // QD-TANGLE (mirrors the XML)
             }
+        }
+        for( const auto& [ name, text ] : r.attrs )
+        {
+            out += ",\"" + std::string( name ) + "\":\"" + mcpdetail::jsonEscape( text ) + "\"";   // QD-COUPLING (mirrors the XML)
         }
         out += "}";
     }

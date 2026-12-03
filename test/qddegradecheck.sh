@@ -86,8 +86,8 @@ echo "qddegradecheck: BIN=$BIN"
 
 LOCAL_KINDS="api-surface complexity defect-shape error-masking nesting params placeholder tangle verbosity"
 LOCAL_CSV="$( echo "$LOCAL_KINDS" | tr ' ' ',' )"
-WHOLE_KINDS="dead-code,duplication,new-clone-of-reused-helper"
-ALL13="api-surface,complexity,dead-code,defect-shape,duplication,error-masking,nesting,new-clone-of-reused-helper,params,placeholder,short-horizon-churn,tangle,verbosity"
+WHOLE_KINDS="coupling,dead-code,duplication,new-clone-of-reused-helper"   # coupling (#845) reads the whole base import graph
+ALL14="api-surface,complexity,coupling,dead-code,defect-shape,duplication,error-masking,nesting,new-clone-of-reused-helper,params,placeholder,short-horizon-churn,tangle,verbosity"
 
 g(){ git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
 
@@ -261,7 +261,7 @@ fi
 
 # ── (E) P0: the guard cut the base commit's FULL ingest (crawl seam: the full tree has more entries than the changed set) ─
 qd RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache; cp "$WORK/o" "$WORK/E.xml"; cp "$WORK/e" "$WORK/E.err"; ERC=$RC
-if [ -s "$WORK/E.xml" ] && [ "$( attr "$WORK/E.xml" kinds_skipped )" = "dead-code,defect-shape,duplication,new-clone-of-reused-helper" ] \
+if [ -s "$WORK/E.xml" ] && [ "$( attr "$WORK/E.xml" kinds_skipped )" = "coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper" ] \
    && [ "$( attr "$WORK/E.xml" ingest_scope )" = changed-files ] && [ "$( ingests )" = 3 ] && [ "$ERC" = "$( degrc "$WORK/E.xml" )" ]; then
     ok "(E) P0: the cut full ingest is never scored; the changed files answer (rc=$ERC); defect-shape skipped (a changed C++ file)"
 else
@@ -303,7 +303,7 @@ for ext in c m h cc hpp; do
     printf 'int one( int v ) { return v + 1; }\n' >"$FX3/src/x.$ext"; g "$FX3" add -A; g "$FX3" commit -qm target
     ( cd "$FX3" && TMPDIR="$WORK/tmp" RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache >"$WORK/E3.xml" 2>/dev/null )
     want="$WHOLE_KINDS"; why="defect-shape stays local"
-    case "$ext" in c|m) ;; *) want="dead-code,defect-shape,duplication,new-clone-of-reused-helper"; why="defect-shape needs the whole macro set" ;; esac
+    case "$ext" in c|m) ;; *) want="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper"; why="defect-shape needs the whole macro set" ;; esac
     if [ "$( attr "$WORK/E3.xml" kinds_skipped )" = "$want" ]; then
         ok "(E3) P0, a changed .$ext file: kinds_skipped=\"$want\" ($why)"
     else no "(E3) P0, a changed .$ext file: kinds_skipped=\"$( attr "$WORK/E3.xml" kinds_skipped )\", want \"$want\""; fi
@@ -363,7 +363,7 @@ for k in api-surface complexity dead-code defect-shape duplication error-masking
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ]; then ok "(H) --quality-kinds=$k: exactly (A)'s $k rows"
     else no "(H) --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/A.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why )"; fi
 done
-qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$ALL13" --no-cache
+qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$ALL14" --no-cache
 if [ "$RC" = "$ARC" ] && cmp -s "$WORK/o" "$WORK/A.xml"; then ok "(H) all 12 named: byte-identical to no selector"; else no "(H) all 12 named: rc=$RC or output differs from (A)"; fi
 
 # ── (I) --quality-ack: the projection never pre-empts it (C2); a real stop refuses it ───────────────────────────
@@ -407,7 +407,7 @@ qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD --json 
 if python3 - "$WORK/o" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d["kinds_skipped"] == ["dead-code", "duplication", "new-clone-of-reused-helper"], d.get("kinds_skipped")
+assert d["kinds_skipped"] == ["coupling", "dead-code", "duplication", "new-clone-of-reused-helper"], d.get("kinds_skipped")
 assert d["skipped_why"] == "memory" and d["ingest_scope"] == "changed-files"
 assert d["also_skipped"] == ["config-warnings", "stale-acks"] and "stale" not in d and "register-macro-excluded" not in d
 assert d["kinds_next"].startswith("--quality-delta=") and "memory_need" in d and "memory_limit" in d
@@ -591,7 +591,7 @@ qd RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --qualit
 if [ "$RC" = 5 ] && [ ! -s "$WORK/o" ] && [ "$( grep -c '^ripwire: [^c]' "$WORK/e" )" = 1 ] && grep -q 'defect-shape' "$WORK/e"; then
     ok "(R) a defect-shape-only selection the changed files cannot decide (a changed C++ file, no whole macro set) refuses (exit 5) — never an empty pass"
 else no "(R) defect-shape-only under a stop: rc=$RC stdout=$( wc -c <"$WORK/o" | tr -d ' ' )B stderr: $( grep '^ripwire: [^c]' "$WORK/e" | head -c 300 )"; fi
-REPLAY_KINDS="dead-code,defect-shape,duplication,new-clone-of-reused-helper"
+REPLAY_KINDS="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper"
 qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$REPLAY_KINDS" --no-cache
 if [ -s "$WORK/o" ] && ! hasattr "$WORK/o" ingest_scope && [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$REPLAY_KINDS" )" ] && [ -n "$( rows "$WORK/o" )" ] \
    && { [ "$RC" = 0 ] || [ "$RC" = 2 ]; }; then
@@ -707,7 +707,7 @@ if [ "$RC" = 6 ] && [ "$( attr "$WORK/o" gating )" = 0 ] && [ -n "$( rows "$WORK
 else no "(V) rc=$RC gating=$( attr "$WORK/o" gating ) rows=$( rows "$WORK/o" | grep -c . )"; fi
 
 # ── (W) C1: a selector's exclusions are not memory cuts ─────────────────────────────────────────────────────────
-others(){ echo "$ALL13" | tr ',' '\n' | grep -vx -e "$1" -e "${2:-}" | paste -sd, -; }   # the 13 kinds without $1 (and $2)
+others(){ echo "$ALL14" | tr ',' '\n' | grep -vx -e "$1" -e "${2:-}" | paste -sd, -; }   # the 14 kinds without $1 (and $2)
 emptyskip(){ grep -q 'skipped *$' "$WORK/e"; }
 qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity --no-cache
 if [ "$( attr "$WORK/o" ingest_scope )" = changed-files ] && [ "$( attr "$WORK/o" kinds_skipped )" = "$( others complexity )" ] \

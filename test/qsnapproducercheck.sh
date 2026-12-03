@@ -171,6 +171,22 @@ def fnv1a64(data):
         h = ((h ^ c) * 1099511628211) & M64
     return h
 
+def coupling(body, cur):
+    u32 = lambda at: struct.unpack_from("<I", body, at)[0]
+    def text(at): return at + 4 + u32(at)
+    def words(at): return at + 4 + 8 * u32(at)
+    unread = u32(cur + 1); cur += 5                             # known u8, unreadLangs u32
+    paths = u32(cur); cur += 4
+    for _ in range(paths): cur = text(cur)
+    for _ in range(3): cur = words(cur)                         # edges, cut, fileHashes
+    cur += 8 * bin(unread).count("1")                           # v47: one digest per unread language, no count
+    dirs = u32(cur); cur += 4
+    for _ in range(dirs): cur = text(cur) + 17                  # ca ce totalTypes abstractTypes (u32 each) + unknown u8
+    cur += 9                                                    # v46: classKnown u8, classUnreadLangs u32, classNameEdges u32
+    classes = u32(cur); cur += 4
+    for _ in range(classes): cur = text(cur) + 4                # the type id + its RFC
+    return words(cur)                                           # classEdges
+
 def parse(path, sha):
     blob = open(path, "rb").read()
     if len(blob) < 32:
@@ -193,6 +209,7 @@ def parse(path, sha):
     cur += 4 + n * 8
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 8   # publicApi
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16  # defectSites (v18): anchor + site per record
+    cur = coupling(body, cur)                                       # the coupling record (v45/v46/v47, src/qcoupling.h appendCouplingBlob)
     if cur != len(body):
         print("structure does not end on the trailer (%d != %d)" % (cur, len(body))); sys.exit(3)
     return body, shaAt, deadAt, dead

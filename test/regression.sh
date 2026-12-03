@@ -326,6 +326,7 @@ for _g in \
     answergradecheck \
     archcheck \
     archhonestcheck \
+    archinitcheck \
     archmetricscheck \
     archunqualifiedcheck \
     argvdiffcheck \
@@ -978,6 +979,7 @@ for _g in \
     qchurnmemocheck \
     qdclonepaircheck \
     qdconstructscheck \
+    qdcouplingcheck \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \

@@ -693,6 +693,8 @@ inline const char* provLabel( std::uint8_t prov ) noexcept
 // lane L6: the attribute a provenance value is spelled under — via="impl" (how the receiver reached the target, like FE-B's
 // via="name"), prov= for every other value. kProvImpl is the value buildGraph writes for an ImplOnly-marked edge.
 inline constexpr std::uint8_t kProvImpl = 6u;
+// C1: the value an edge carries as ONE arm of a k-way split the resolver could not choose between (prov="split")
+inline constexpr std::uint8_t kProvSplit = 3u;
 inline const char* provAttrName( std::uint8_t prov ) noexcept
 {
     return prov == kProvImpl ? "via" : "prov";
