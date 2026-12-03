@@ -1504,6 +1504,21 @@ inline constexpr const char* kQdShellCutLegend =
 
 static_assert( rw::shstatus::kMaxShellNest == 64, "kQdShellCutLegend's and compactlegend.h's shell_cut= sentences say depth 64" );
 
+// API-SURFACE-LANGS — present-only: rides with api-unread= on the root (QdRootFields::apiUnread), absent when no changed definition is in one.
+inline constexpr const char* kQdApiUnreadLegend =
+    "api-unread=: the languages (short tags) of definitions this change added or whose parameter count moved, whose public surface "
+    "api-surface does not read; it made no api-surface row for them either way. ";
+
+// API-SURFACE-LANGS — present-only: rides when an api-surface row is sev="minor" because its language's rows do not gate yet.
+inline constexpr const char* kQdApiReportOnlyLegend =
+    "An api-surface row in Python, Rust, Go, Java, Kotlin or Swift is sev=\"minor\" whatever its size: report-only until that "
+    "language's precision is measured. ";
+static_assert( !rw::langFacts( rw::Lang::Python ).api.rowsGate && !rw::langFacts( rw::Lang::Rust ).api.rowsGate && !rw::langFacts( rw::Lang::Go ).api.rowsGate
+                   && !rw::langFacts( rw::Lang::Java ).api.rowsGate && !rw::langFacts( rw::Lang::Kotlin ).api.rowsGate && !rw::langFacts( rw::Lang::Swift ).api.rowsGate
+                   && rw::langFacts( rw::Lang::Cpp ).api.rowsGate && rw::langFacts( rw::Lang::C ).api.rowsGate && rw::langFacts( rw::Lang::ObjC ).api.rowsGate
+                   && rw::langFacts( rw::Lang::TypeScript ).api.rowsGate && rw::langFacts( rw::Lang::JavaScript ).api.rowsGate && rw::langFacts( rw::Lang::CSharp ).api.rowsGate,
+               "kQdApiReportOnlyLegend and --help name the languages whose api-surface rows do not gate" );
+
 // The macro FAMILIES, and why a member of one cannot be judged dead — printed only when the run actually
 // excluded something, because on a repo with no such macro the roster explains an empty set.
 inline constexpr const char* kQdRegisterMacroLegend =
@@ -1945,6 +1960,8 @@ struct QualityDeltaLegendParts
     bool                                          ratchetRead             = false;   // D4: ratchet_ref= is on the root
     bool                                          anyImproved             = false;   // QD-CREDIT-ROW: the <improved> section is in the document
     bool                                          shellCut                = false;   // CR712-SHSTATUS-DEPTH: shell_cut= is on the root
+    bool                                          apiUnread               = false;   // API-SURFACE-LANGS: api-unread= is on the root
+    bool                                          apiReportOnly           = false;   // API-SURFACE-LANGS: a row is minor by language
 };
 
 // qd-memory-degrade — present-only: each rides only with the attributes it defines. No double dash anywhere in them
@@ -2181,6 +2198,14 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     if( p.shellCut )
     {
         rw::emitRaw( out, kQdShellCutLegend );   // CR712-SHSTATUS-DEPTH
+    }
+    if( p.apiUnread )
+    {
+        rw::emitRaw( out, kQdApiUnreadLegend );   // API-SURFACE-LANGS
+    }
+    if( p.apiReportOnly )
+    {
+        rw::emitRaw( out, kQdApiReportOnlyLegend );   // API-SURFACE-LANGS
     }
 
     if( p.scoped )
@@ -3022,6 +3047,7 @@ struct QdRootFields
     QdRootField history;                 // hwh-fix4 (N1): history a gating kind could not read (unread_history=)
     QdRootField ratchet;                 // D4: the ratchet's reference point and what it could not read
     QdRootField shellCut;                // CR712-SHSTATUS-DEPTH: shell files whose defect-shape scan the nesting budget cut
+    QdRootField apiUnread;               // API-SURFACE-LANGS: languages of changed definitions whose public surface api-surface does not read
 };
 
 // The root's tail in one order for both formats. `foldAttrs` (XML only) is the stale fold's stale_by_kind=/stale_next=,
@@ -3035,7 +3061,7 @@ std::string qdRootTail( const QdRootFields& f, QdFormat format, std::string_view
         out += field->in( format );
     }
     out += foldAttrs;
-    for( const QdRootField* field : { &f.kinds, &f.history, &f.ratchet, &f.shellCut } )
+    for( const QdRootField* field : { &f.kinds, &f.history, &f.ratchet, &f.shellCut, &f.apiUnread } )
     {
         out += field->in( format );
     }
@@ -3095,6 +3121,11 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     f.ratchet               = { quality::ratchetAttrsXml( basis.extras, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ),
                                 quality::ratchetAttrsJson( basis.extras ) };
     f.shellCut              = qdCountField( "shell_cut", basis.extras.shellCut, basis.extras.shellCut != 0 );
+    if( basis.extras.apiUnread != 0 )
+    {
+        const std::string langs = publicapi::unreadLangList( basis.extras.apiUnread );
+        f.apiUnread = { " api-unread=\"" + langs + "\"", ",\"api-unread\":\"" + langs + "\"" };
+    }
     return f;
 }
 
@@ -3364,7 +3395,8 @@ bool qdNothingElseToDisclose( const QdReport& rep )
     const DeltaBasis&   basis = c.basis;
     return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity"
         && !c.scope.active() && c.part.foreignAcks.empty() && c.part.ackedCount == 0 && rep.configDiag.total() == 0 && rep.baselineAbsorbed == 0
-        && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0;
+        && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0
+        && basis.extras.apiUnread == 0;
 }
 
 // The stale fold this answer could ship (whether it PAYS is emitQualityDeltaXml's to measure), or nullopt when it has a
@@ -3420,7 +3452,8 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                               .memorySkippedShare = rep.kd.memorySkipped != 0 && refs.selected != quality::kAllKinds,
                               .historyUnread = basis.historyUnread.any(), .anyRustTestExcluded = basis.rustTestExcluded,
                               .staleTree = refs.staleTree, .ratchetRead = !basis.extras.ratchetRef.empty(),
-                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0 }, out );
+                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0,
+                              .apiUnread = basis.extras.apiUnread != 0, .apiReportOnly = basis.extras.apiReportOnly }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
     // prefix is one collision from unverifiable.

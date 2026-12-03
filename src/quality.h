@@ -36,6 +36,7 @@
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
 #include "diffhunks.h"          // DiffHunk + gitDiffHunksVsHead + diffHunksMemoized — THE zero-context hunk primitive (extracted from this header 2026-09-27; situ.h's change-set narrowing is its second consumer)
 #include "docparse.h"           // docparse::detail::readWholeFile — THE canonical whole-file byte read (commentcoherence.h names it that); reused rather than re-rolled, see forEachSymbolBody
+#include "publicapi.h"          // Q1 api-surface: the one public-surface decision (apiByNode, surfaceUnread)
 #include "filter.h"             // B10.1a: isTestPath — the general test-dir convention behind isTestScriptPath
 #include "memguard.h"           // #387: loadRefTree reads the hard line between a commit's ingest and its graph
 #include "infra/Diagnostics.h"  // DISCLOSE — the degrade path when git archive/ingest fails (no-op under NDEBUG; a gate-visible degrade line needs its own fprintf)
@@ -361,7 +362,7 @@ struct Snapshot
     gtl::btree_map<std::uint64_t, CloneSketch>   moveSketchBySym; // QD-ENTRY-CEILING MOVES — qualityKey → the clone matcher's minhash sketch (cloneSketchOfStream, 128 B) of the same body moveCidBySym identifies, so a body moved WITH a small edit is still recognized (MovedBodies). A sidecar or blob without it recognizes exact moves only
     std::vector<std::uint64_t>             cloneGroups; // sorted hash(sorted member canonIds)
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
-    std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see isPublicApi)
+    std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see publicapi::apiByNode)
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
     // re-filed this baseline across (healIdentity). Read only by the clone-group hold, which re-spells a moved member at its old path.
@@ -527,24 +528,13 @@ inline KindMask parseKindList( std::string_view spec, std::string& bad )
     }
 }
 
-// Q1 api-surface — the PUBLIC/exported contract surface. DEFINITION (deterministic, documented):
-// a symbol is PUBLIC iff it is DECLARED IN A HEADER file (`.h/.hpp/.hh/.hxx`) — the C/C++/ObjC export surface
-// by convention, exactly the convention `isDeadCandidate` already uses ("header-exported by convention").
-// Markdown sections and non-header (translation-unit-local) definitions are NOT public. This is a SET signal:
-// contract drift = a public canonId present now but absent in the baseline (new exported surface), so it needs
-// no MAX aggregation — set membership is overload-collision-proof (multiple overloads collapse to one canonId).
-inline bool isPublicApi( const IngestResult& ing, NodeId i ) noexcept
-{
-    const Symbol& s = ing.symbols[i];
-    if( s.kind == SymKind::Section || s.kind == SymKind::ModuleScope )
-    {
-        return false; // markdown heading / a file's module scope — neither is a code contract
-    }
-    const std::string& p = ing.files[ s.fileId ];
-    const auto ends = [ & ]( std::string_view e )
-    { return p.size() >= e.size() && p.compare( p.size() - e.size(), e.size(), e ) == 0; };
-    return ends( ".h" ) || ends( ".hpp" ) || ends( ".hh" ) || ends( ".hxx" );
-}
+// Q1 api-surface — the PUBLIC/exported contract surface. DEFINITION: publicapi.h's one decision (Verdict::api), read off each
+// language's LangFacts::api row: a C, C++ or Objective-C definition in a header (`.h/.hpp/.hh/.hxx`, and CUDA's `.cuh`) as before,
+// a Metal kernel/vertex/fragment function, and each other language's own export mark (`pub`, `export`, `public`, a capital Go
+// name, a Python name without a leading underscore). Markdown sections and module scopes are never public. publicapi::apiByNode
+// answers it once per tree, one byte per node. This is a SET signal: contract drift = a public canonId present now but absent in
+// the baseline (new exported surface), so it needs no MAX aggregation — set membership is overload-collision-proof (multiple
+// overloads collapse to one canonId).
 
 // Signal-to-noise round — TEST-FIXTURE paths are exempt from the dead-code and short-horizon-churn kinds:
 // symbols in adversarial/golden fixture trees are dead (nothing calls a fixture) and churny (fixtures get
@@ -4951,7 +4941,10 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // evidence (topLevelCalleeNameHashes) is keyed by language family (fileScopeCalleeKey), so a top-level call in one family no
 // longer keeps a same-named function of another family alive. A v42 blob's dead set lacks those symbols and a head scan would
 // read each one as newly dead on an untouched file; it is rejected. Bumped 42 -> 43. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 43;
+// v44 (2026-12-02, lane api-surface-langs) — no blob shape change; the publicApi SET moved. isPublicApi read C/C++ headers only;
+// publicapi.h now reads every language's LangFacts::api row (Python, TS/JS, Rust, Go, Java, Kotlin, C#, Swift, CUDA's .cuh, Metal
+// entry points), so a v43 blob's public set lacks every such definition and, served here, would read each one as a visibility flip.
+constexpr std::uint32_t kQSnapCacheScheme = 44;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -7263,6 +7256,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
         }
     }
     measureCallableNotItsContainer( ing, keyOf, codeLoc );                               // EXTENT-CTOR: the same rule computeDelta applies
+    const std::vector<std::uint8_t> publicByNode = publicapi::apiByNode( ing, root );     // Q1: the public surface, one decision (publicapi.h)
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
         if( i >= g.canonId.size() || g.canonId[i].empty() )
@@ -7292,7 +7286,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
         // (editcheck.h). A COUNT is overload-collision-proof for the opposite reason a MAX is: it is the one
         // number a collision cannot hide. (maskBySym is the other non-MAX kind; it sums for its own reason.)
         { std::uint32_t& slot = snap.defsBySym[ key ];    slot += 1; }
-        if( isPublicApi( ing, i ) )
+        if( publicByNode[i] != 0 )
         {
             snap.publicApi.push_back( key );
         }
@@ -8643,6 +8637,8 @@ struct DeltaExtras
     BaseBodySource           baseBodies;   // QD-SHRINK-PAIR (demoteShrinkOnlyClones): the base commit's bodies of the named files
     std::vector<Improvement> improved;
     std::uint32_t            shellCut = 0;        // shell files whose defect-shape scan the nesting budget cut (shell_cut=)
+    std::uint32_t            apiUnread = 0;       // api-unread=: one bit per Lang a changed definition is in whose public surface no row reads
+    bool                     apiReportOnly = false;   // an api-surface row is sev="minor" only because its language does not gate (ApiSurface::rowsGate)
     std::string              ratchetRef;          // the reference point the ratchet read ("" = not consulted: no candidate, or no source)
     std::uint32_t            ratchetJudged = 0;   // symbols judged against their best
     std::uint32_t            ratchetUnread = 0;   // history blobs that could not be measured
@@ -11790,7 +11786,7 @@ inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResul
 //     can never manufacture a phantom regression (THE trap — do not reintroduce it).
 //   duplication: a clone group whose member-set is not in the baseline.
 //   dead-code: a dead-candidate not in the baseline.
-//   api-surface: a PUBLIC/exported symbol (isPublicApi) whose canonId is not in the baseline set (contract
+//   api-surface: a PUBLIC/exported symbol (publicapi::apiByNode) whose canonId is not in the baseline set (contract
 //     drift — new exported surface; §1c 2606.21804). A SET signal → overload-collision-proof by construction.
 // hwh-fix4 (N1) — the history a gating kind needed and could not read. short-horizon-churn is the one kind whose gating input
 // comes from git history (the window commit counts, the window ref tree, the blame of the edited lines); on a partial clone the
@@ -12467,6 +12463,21 @@ inline void appendTangleRows( std::vector<Regression>& regs, const IngestResult&
     }
 }
 
+// api-unread=: `lang`'s bit when its surface is unread (publicapi::surfaceUnread) and this definition is new, or its per-key MAX
+// parameter count moved (both sides the MAX, so an unchanged overload set reads unchanged); else 0.
+inline std::uint32_t apiUnreadBit( Lang lang, bool existed, const gtl::btree_map<std::uint64_t, std::uint32_t>& wasParams,
+                                   const gtl::btree_map<std::uint64_t, std::uint32_t>& nowParams, std::uint64_t key )
+{
+    if( !publicapi::surfaceUnread( lang ) )
+    {
+        return 0;
+    }
+    const auto was = wasParams.find( key );
+    const auto now = nowParams.find( key );
+    const bool moved = was != wasParams.end() && now != nowParams.end() && was->second != now->second;
+    return !existed || moved ? std::uint32_t( 1 ) << static_cast<unsigned>( lang ) : 0;
+}
+
 // `root` = the ingest root exactly as invoked; every baseline COMPARISON key is the root-relative
 // baselineCanonId (S2) so a committed baseline matches regardless of how the root was spelled on either run.
 // The human-readable `Regression.sym` keeps the FULL g.canonId (display only — never hashed/compared), so the
@@ -13015,13 +13026,22 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     const std::vector<std::uint8_t> trailingDefaults = trailingDefaultByNode( ing );
 
     ScratchMap<std::uint8_t> apiSeen( ing.symbols.size() );
+    const std::vector<std::uint8_t> publicByNode = publicapi::apiByNode( ing, root );
+    std::uint32_t apiUnread = 0;   // api-unread=: the languages of definitions this change added or re-shaped whose surface no row reads
+    bool          apiReportOnly = false;
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
-        if( i >= g.canonId.size() || g.canonId[i].empty() || !isPublicApi( ing, i ) )
+        if( i >= g.canonId.size() || g.canonId[i].empty() )
         {
             continue;
         }
         const std::uint64_t key = keyByNode[i];
+        apiUnread |= apiUnreadBit( ing.symbols[i].lang, existedAtBaseline( key ), base.paramsBySym, nowParamsBySym, key );
+        if( publicByNode[i] == 0 )
+        {
+            continue;
+        }
+        const bool reportOnly = !langFacts( ing.symbols[i].lang ).api.rowsGate;   // sev="minor" where the language's precision is unmeasured
         if( !insertScratchSeen( apiSeen, key ) )
         {
             continue; // overload of an already-reported symbol
@@ -13044,7 +13064,8 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                 }
                 continue;
             }
-            regs.push_back( { "api-surface", g.canonId[i], 0, 0, key, false, "contract-change", false } );   // a visibility flip: it existed, and it is public now
+            regs.push_back( { "api-surface", g.canonId[i], 0, 0, key, reportOnly, "contract-change", false } );   // a visibility flip: it existed, and it is public now
+            apiReportOnly = apiReportOnly || reportOnly;
             stampLoc( i );
             continue;
         }
@@ -13077,8 +13098,14 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         // existing caller still compiles, which is what 113 of this repo's 132 api-surface acks say in those
         // words. Still a row (the contract moved), reported sev="minor".
         const bool trailingDefault = nowParams == pit->second + 1 && i < trailingDefaults.size() && trailingDefaults[i] != 0;
-        regs.push_back( { "api-surface", g.canonId[i], pit->second, nowParams, key, trailingDefault, "contract-change", false } );   // origin: reached only for a symbol already in the baseline public set
+        regs.push_back( { "api-surface", g.canonId[i], pit->second, nowParams, key, trailingDefault || reportOnly, "contract-change", false } );   // origin: reached only for a symbol already in the baseline public set
+        apiReportOnly = apiReportOnly || reportOnly;
         stampLoc( i );
+    }
+    if( extras != nullptr )
+    {
+        extras->apiUnread     = apiUnread;
+        extras->apiReportOnly = apiReportOnly;
     }
 
     // ── §D#4-1 error-masking (GitClear +47%) ──────────────────────────────────────────────────────────────

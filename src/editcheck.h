@@ -20,7 +20,7 @@
 #include "nextverb.h"     // P3 (L7): next= on the root
 #include "graph.h"
 #include "serialize.h"     // escapeXml / symTag
-#include "quality.h"        // computeHeadSnapshot / isPublicApi / baselineCanonId — the SAME qheadsnap/qsnap cache family --quality-delta uses
+#include "quality.h"        // computeHeadSnapshot / baselineCanonId (publicapi::apiByNode via publicapi.h) — the SAME qheadsnap/qsnap cache family --quality-delta uses
 #include "arch.h"           // fnv1a64
 #include "gitstamp.h"       // r26-stamp Task A: gitstamp::atAttr — the at="<sha>[+dirty]" root anchor
 #include "graphlegend.h"    // §H4 §3.4: the shared counts_floor= marker + floor/counting-unit legend tail
@@ -649,13 +649,14 @@ inline EditCheckContract editCheckContractVsHead( const IngestResult& ing, const
     // sharing a baseline key and push_backs `publicApi` PER NODE (so presence in that sorted set is an OR over
     // the group). params was already MAX here; publicness was read off `focus` ALONE under a comment asserting
     // the two can never differ ("every overload shares the same file → same answer"). That assertion is true of
-    // isPublicApi as written today — it is a pure function of the file extension plus the Section kind — but it
+    // the old C/C++-only isPublicApi (a pure function of the file extension plus the Section kind) — but it
     // is a claim about a function in another header, i.e. exactly the kind of "the seam rule stated in a comment"
     // that rots. OR over the group instead: identical answer today, structurally symmetric with the snapshot
     // forever, and one fewer invariant to remember.
+    const std::vector<std::uint8_t> publicByNode = publicapi::apiByNode( ing, root, overloadNodes );   // the snapshot's own decision
     for( NodeId i : overloadNodes )
     {
-        res.nowPublic = res.nowPublic || quality::isPublicApi( ing, i );
+        res.nowPublic = res.nowPublic || publicByNode[i] != 0;
     }
 
     // HEAD baseline — the warm path MUST hit computeHeadSnapshot's own qsnap cache (the ≤100ms budget).

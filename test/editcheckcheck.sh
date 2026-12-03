@@ -149,15 +149,16 @@ fi
 fold_rows "(1v-c) clean tree, 3 callers (default): the fold does not pay, m1 listed" "$( fec mix )" '<c n="m1" p="src/util.ts:'
 fold_rows "(1v-c) clean tree, 3 callers (--legend=full): the rows ride there too (L1)" "$( fec mix --legend=full )" '<c n="m1" p="src/util.ts:'
 # ruling 1 (rv-lean-trio item 1): on a DIRTY tree every caller row rides. RED on 33873861 (folded into rows_next=):
-#   TS — `export` dropped from blend: the contract check is blind to TS publicness (status stays "unchanged"), and
-#        main.ts:go, the importer the edit breaks, is a row;
+#   TS — `export` dropped from blend: main.ts:go, the importer the edit breaks, is a row. (Was blind to TS publicness,
+#        status "unchanged"; since api-surface-langs the check reads a TS export, so it is a public flip, change="public".)
 #   C  — use1 edited to pass a wrong-type argument beside an unchanged prototype: never flagged, and use1 is a row.
 #        (Was a wrong-ARITY edit; since EDIT-CHECK-ARITY a C call at the wrong count is flagged, so the unseen edit is a type.)
 ( cd "$FOLD" && sed 's/^export function blend/function blend/' src/util.ts > src/util.ts.new && mv src/util.ts.new src/util.ts )
 F_D="$( fec blend )"
-printf '%s' "$F_D" | grep -q 'status="unchanged"' && printf '%s' "$F_D" | grep -q 'at="[0-9a-f]*+dirty' \
-    && fold_rows "(1v-d) dirty tree (TS export dropped): every caller rides, main.ts:go listed" "$F_D" '<c n="go" p="src/main.ts:2"/>' \
-    || { no "(1v-d) premise: the TS export drop should read unchanged on a +dirty tree"; printf '%s\n' "$F_D"; }
+printf '%s' "$F_D" | grep -q 'status="contract-change"' && printf '%s' "$F_D" | grep -q 'public_was="1" public_now="0"' \
+    && printf '%s' "$F_D" | grep -q 'at="[0-9a-f]*+dirty' \
+    && fold_rows "(1v-d) dirty tree (TS export dropped, a public flip): every caller rides, main.ts:go listed" "$F_D" '<c n="go" p="src/main.ts:2"/>' \
+    || { no "(1v-d) premise: the TS export drop should read as a public flip (public_was=1 public_now=0) on a +dirty tree"; printf '%s\n' "$F_D"; }
 ( cd "$FOLD" && git checkout -q src/util.ts \
   && sed 's/^int use1(void) { return compute(1, 2); }/int use1(void) { return compute("1", 2); }/' src/calc.c > src/calc.c.new && mv src/calc.c.new src/calc.c )
 F_D="$( fec compute )"
