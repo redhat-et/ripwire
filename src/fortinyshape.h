@@ -537,9 +537,10 @@ inline bool appendRangeLine( std::string& lines, const RangeRow& r, bool withSig
     return !sig.empty();
 }
 
-// S4: whether a listed row named `rowName` is a definition of the question's `sym` AS QUALIFIED: every segment `sym` spells (split on
-// "::", "." and "#", compared last first) is the row name's, so `A::run` never matches a row `B::run` (CodeRabbit #984: stop= named a
-// selector the rows did not define). A bare `run` is its last segment alone, as before; a row printed bare matches no qualified `sym`.
+// S4: whether a listed row named `rowName` may be a definition of the question's `sym` AS QUALIFIED: the segments both spell (split on
+// "::", "." and "#", compared last first) agree, so `A::run` never matches a row `B::run` (CodeRabbit #984: stop= named a selector the
+// rows did not define). A bare `run` is its last segment alone, as before. A row printed with fewer segments (a namespaced C++ free
+// function prints bare) matches: its owner is not on the row, so answergrade.h gradeListedDefs resolves `sym` as qualified instead.
 [[nodiscard]] inline bool rowNamesSymbol( std::string_view rowName, std::string_view sym ) noexcept
 {
     const auto dropSep = []( std::string_view& s )
@@ -549,7 +550,7 @@ inline bool appendRangeLine( std::string& lines, const RangeRow& r, bool withSig
             if( s.ends_with( sep ) ) { s.remove_suffix( sep.size() ); return; }
         }
     };
-    while( !sym.empty() )
+    while( !sym.empty() && !rowName.empty() )
     {
         const std::string_view want = forroute::lastSegment( sym );
         const std::string_view have = forroute::lastSegment( rowName );

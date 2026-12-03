@@ -1931,7 +1931,9 @@ struct ListedRow
 inline std::optional<Grade> gradeListedDefs( const IngestResult& ing, std::string_view leaf, std::span<const ListedRow> rows )
 {
     using namespace detail;
-    const LeafDefs ld = leafDefs( ing, leafOf( leaf ) );
+    // a qualified selector is graded as the resolver binds it (CodeRabbit #984): its own definitions, every one listed, or none at all
+    // (`Alpha.runIt` with only Beta.runIt indexed binds nothing: no grade, so no lookup form)
+    const LeafDefs ld = leafDefs( ing, rw::forroute::lastSegment( leaf ) == leaf ? leafOf( leaf ) : leaf );
     if( ld.bodied == 0 )
     {
         return std::nullopt;
