@@ -37,6 +37,8 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-02, lane qd-coupling (#845 PR1, on main f75c4b4b7): RE-PINNED with UPDATE_GOLDEN=1. Watched text: serializeSnapshot /
 #   deserializeSnapshot gain the coupling blob (Snapshot::coupling, src/qcoupling.h) and computeSnapshot's kind passes compute it;
 #   the blob shape changed, so kQSnapCacheScheme 43 -> 45 (44 is api-surface-langs's).
+#   Then (same lane, owner: class level in PR1) RE-PINNED again: the coupling blob gains the at="class" type facts and computeSnapshot
+#   calls couplingClassesOf, a blob shape change, so kQSnapCacheScheme 45 -> 46.
 # 2026-12-02, #486 rebase-landed onto #516's stacked branch (maint/land-516-r3, on main d46e04e80; r2 was on maint/land-516-r2) (#452, Swift @main entry type; @SeddonShen): RE-PINNED with
 #   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 57 -> 58 (a def
 #   record gains the entryDecl u8), kParserVer and kIngestParserVerMirror 360 -> 362 (rich file tag 363; 356/358/360 are

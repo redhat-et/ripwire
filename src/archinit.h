@@ -240,12 +240,19 @@ inline Plan planFile( const std::vector<std::string>& relPaths, const std::optio
         out.push_back( line );
     }
 
-    // a seed directory no existing layer covers gets an appended line
-    std::vector<std::string> taken = current.layerNames;
-    for( const std::string& dir : seedDirs( relPaths ) )
+    // a seed directory no layer of the file covers gets an appended line. Judged against the file's layers as they were before
+    // this run, and for a catch-all parent (src/ after src/core/) only over the files no more specific seed takes.
+    std::vector<std::string>       taken  = current.layerNames;
+    const ArchRules                before = current;
+    const std::vector<std::string> seeds  = seedDirs( relPaths );
+    for( const std::string& dir : seeds )
     {
-        const bool covered = std::any_of( relPaths.begin(), relPaths.end(), [ & ]( const std::string& p )
-                                          { return p.starts_with( dir ) && archLayerOf( current, p ) >= 0; } );
+        const auto ownedHere = [ & ]( const std::string& p )
+        {
+            return p.starts_with( dir ) && std::none_of( seeds.begin(), seeds.end(), [ & ]( const std::string& e )
+                                                         { return e.size() > dir.size() && e.starts_with( dir ) && p.starts_with( e ); } );
+        };
+        const bool covered = std::any_of( relPaths.begin(), relPaths.end(), [ & ]( const std::string& p ) { return ownedHere( p ) && archLayerOf( before, p ) >= 0; } );
         if( covered )
         {
             continue;

@@ -205,7 +205,7 @@ if [ "$firstAt" = 'at="class"' ]; then ok "(M) class rows lead the coupling-chan
 
 # (N) determinism + legend coverage
 cp "$R/qd.out" "$TMP/m.first"; qd "$R"
-if [ -s "$TMP/m.first" ] && cmp -s "$TMP/m.first" "$R/qd.out"; then ok "(N) (M) run twice is byte-identical"; else no "(N) the two runs differ: $( diff "$TMP/m.first" "$R/qd.out" | head -4 )"; fi
+if [ "$nM" = 1 ] && cmp -s "$TMP/m.first" "$R/qd.out"; then ok "(N) (M) run twice is byte-identical, class row included"; else no "(N) the two runs differ or carry no class row (rows=$nM): $( diff "$TMP/m.first" "$R/qd.out" | head -4 )"; fi
 full="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full 2>/dev/null | grep -o '<!--.*-->' | tr -d '\n' )"
 nF="$( printf '%s' "$full" | grep -c 'cbo= the coupled' )"; nR="$( printf '%s' "$full" | grep -c 'rfc= its methods' )"; nC="$( grep -c 'cbo=/rfc=' "$R/qd.out" )"
 if [ "$nF" = 1 ] && [ "$nR" = 1 ] && [ "$nC" = 1 ]; then ok "(N) cbo= and rfc= are defined in the full and the compact legend"; else no "(N) full cbo=$nF rfc=$nR compact=$nC"; fi
