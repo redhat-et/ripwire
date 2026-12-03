@@ -1053,7 +1053,7 @@ struct GradeFit
     std::size_t tokenLimit   = 0;       // a --token-budget / --max-tokens limit the answer's price must stay within (0: none)
     bool        asked        = false;   // --answer-grade=on was typed: a grade that does not fit is named on stderr
     bool        fitted       = false;   // the limit is a fitted budget's (runForLensFitted): it holds est_tokens= plus the held blocks' price
-    std::size_t capBytes     = 0;       // CLASS-BUDGET: page 1's class cap, over the root's budget_bytes= (an answer may state none)
+    std::size_t capBytes     = 0;       // CLASS-BUDGET + INLINE-GUARD 3a: page 1's cap, over the root's budget_bytes= (an answer may state none)
 };
 
 // A grade that did not fit: the page is served ungraded (report-only, so the answer is the one without it, byte for byte). A grade the
@@ -1085,7 +1085,7 @@ inline std::optional<GradeCapHit> gradeOverByteCap( const std::string& graded, c
     }
     if( fit.capBytes > 0 && served > fit.capBytes )
     {
-        return GradeCapHit{ .limit = "the class cap", .value = fit.capBytes };
+        return GradeCapHit{ .limit = "the page 1 cap", .value = fit.capBytes };   // the class cap or the inline cap, the tighter
     }
     return std::nullopt;
 }
@@ -6287,7 +6287,7 @@ struct ServedForPage
 {
     bool        exists      = true;
     bool        pointBodies = false;
-    std::size_t capBytes    = 0;   // CLASS-BUDGET: page 1's class cap (0: none) — every report-only attribute added after paging fits under it
+    std::size_t capBytes    = 0;   // CLASS-BUDGET + INLINE-GUARD 3a: page 1's tighter cap (0: none) — every report-only attribute added after paging fits under it
 };
 inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0 )
 {
@@ -6322,7 +6322,11 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
         rw::emitTo( stderr, "ripwire: --page-bytes={}:{}: this answer has {} page{} at that size — the root's next= names each one\n",
                     cfg.forPageBytes, cfg.forPage, res.pages, res.pages == 1 ? "" : "s" );
     }
-    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? res.classCapBytes : 0 };
+    // the tighter of the class cap and the inline cap (CodeRabbit #984: an inline spill on a root that states no budget_bytes=, or a
+    // posture with no class cap, still bounds what the caller adds after paging)
+    const std::size_t cap = res.classCapBytes == 0 || res.inlineCapBytes == 0 ? std::max( res.classCapBytes, res.inlineCapBytes )
+                                                                              : std::min( res.classCapBytes, res.inlineCapBytes );
+    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? cap : 0 };
 }
 
 // CL1 (outputceiling.h): --page-bytes=0 is the caller's explicit request for the WHOLE answer (LT1: on every paged verb — --for here,

@@ -92,6 +92,7 @@ struct PageAsk
     // X2 INLINE-GUARD 3a SPILL (outputceiling.h inlineCapBytes): page 1 as served — root, rows as lines, legend, reserveBytes — is at most
     // this many bytes; a page over it is re-cut at the last row cut that fits (inlineCapPlan). 0: no such cap (today's page).
     std::size_t      inlineCapBytes = 0;
+    bool             inlineCapped   = false;   // inlineCapPlan re-cut page 1: capBytes is the inline cap (raised to an oversized first unit)
 };
 
 struct PageResult
@@ -107,6 +108,9 @@ struct PageResult
     std::size_t pages   = 1;
     bool        pointBodies = false;   // CLASS-BUDGET step 2: the caller rewrites this first page's bodies to pointer rows (it was planned so)
     std::size_t classCapBytes = 0;     // CLASS-BUDGET: the cap page 1 was planned to (0: no class cap); what the caller adds after paging fits under it
+    // X2 INLINE-GUARD 3a: the inline cap page 1 is held to, whether or not the root states budget_bytes= (0: none) — the class cap's
+    // twin for what the caller adds after paging (CodeRabbit #984); an oversized first unit's raised cap when the planner re-cut for it
+    std::size_t inlineCapBytes = 0;
 };
 
 namespace detail
@@ -808,6 +812,11 @@ struct PagePlan
     st.gone = shedFor( st, capped.ends );
     return capped;
 }
+// X2 INLINE-GUARD 3a: PageResult::inlineCapBytes for the plan served under `ask`.
+[[nodiscard]] inline std::size_t servedInlineCap( const PageAsk& ask ) noexcept
+{
+    return ask.inlineCapped ? ask.capBytes : ask.inlineCapBytes;
+}
 // The answer served whole: unchanged, or under the core posture with the core legend (θ5).
 [[nodiscard]] inline PageResult servedWhole( std::string& doc, const Stream& st, const PageAsk& ask, std::size_t pages )
 {
@@ -815,7 +824,8 @@ struct PagePlan
     {
         wholeLegendAs( doc, st, ask.legendPointer );
     }
-    return { .outcome = PageResult::Outcome::Whole, .pages = pages, .pointBodies = ask.pointBodies, .classCapBytes = ask.classCap ? ask.capBytes : 0 };
+    return { .outcome = PageResult::Outcome::Whole, .pages = pages, .pointBodies = ask.pointBodies, .classCapBytes = ask.classCap ? ask.capBytes : 0,
+             .inlineCapBytes = servedInlineCap( ask ) };
 }
 } // namespace detail
 
@@ -978,9 +988,10 @@ namespace detail
     {
         return planned;
     }
-    ask.capBytes   = ask.inlineCapBytes;
-    ask.capPercent = 0;
-    plan           = capPlan( st, ask, std::move( plan ) );
+    ask.capBytes     = ask.inlineCapBytes;
+    ask.capPercent   = 0;
+    ask.inlineCapped = true;
+    plan             = capPlan( st, ask, std::move( plan ) );
     if( plan.ends.size() > 1 && !plan.wholeFirst )
     {
         ask.capBytes = std::max( ask.capBytes, plannedFirstBytes( st, ask, plan ) );
@@ -1006,7 +1017,7 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
     detail::pricePage( out );
     doc.swap( out );
     return { .outcome = PageResult::Outcome::Paged, .pages = pages, .pointBodies = ask.page == 1 && ask.pointBodies,
-             .classCapBytes = ask.classCap ? ask.capBytes : 0 };
+             .classCapBytes = ask.classCap ? ask.capBytes : 0, .inlineCapBytes = detail::servedInlineCap( ask ) };
 }
 
 }   // namespace rw::forpages
