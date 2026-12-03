@@ -590,7 +590,23 @@ if ' shape="tiny"' in t2[:800]:
     if sg and sg.group(1) == ' set="exact"' and t2.count("many_def") < 20: no("(G5) a tiny page listing fewer than 20 of 20 definitions printed set=exact")
 else:
     print("  note (G5) 20 definitions: not a tiny page (the full page grades it) — not counted")
-if tiny_seen and not arm_fail.get("G5"): ok("(G5) the tiny page grades the definitions it lists (%d tiny pages)" % tiny_seen)
+# (G5s) CodeRabbit #984: twelve definitions of one name on ONE line (one-line C++ structs): the tiny page lists one row there, so it
+# is a floor naming the 11 it does not list — never exact by the shared path:line (red on 49b3af707: set="exact" grade="exact" and
+# the lookup form's stop=), and defs:K counts the unlisted ones (the old count was every bodied definition, 12).
+same = fixture("tiny-sameline", {"a.cpp": " ".join("struct S%d { int sameLineFn() { return %d; } };" % (i, i) for i in range(12))
+                                 + "\nint useIt(S0& s)\n{\n    return s.sameLineFn();\n}\n"})
+rc3, t3, _ = run(same, "Where is `sameLineFn` defined?", default_posture=True)
+if ' shape="tiny"' in t3[:800]:
+    tiny_seen += 1
+    sg = re.search(r'<sigs shown="(\d+)" total="\d+"( set="[a-z]+")?( why="[^"]*")?', t3)
+    rows3 = len(re.findall(r"(?m)^\S*a\.cpp:\d+", (re.search(r"<sigs [^>]*><!\[CDATA\[(.*?)\]\]>", t3, re.S) or re.match("()", "")).group(1)))
+    print("  (G5s) tiny 12 same-line definitions: %s rows listed, sigs%s%s, stop=%s" % (rows3, sg.group(2) or " (no set=)", sg.group(3) or "", " stop=" in t3[:800]))
+    if rows3 >= 12: no("(G5s) premise: the tiny page lists all 12 same-line definitions (nothing is unlisted)")
+    elif not sg or sg.group(2) != ' set="floor"' or sg.group(3) != ' why="defs:%d"' % (12 - rows3): no("(G5s) %d of 12 same-line definitions listed: want set=floor why=defs:%d" % (rows3, 12 - rows3))
+    elif " stop=" in t3[:800]: no("(G5s) a floor same-line page carries stop=")
+else:
+    no("(G5s) premise: the same-line where-defined question was not served the tiny page")
+if tiny_seen and not arm_fail.get("G5") and not arm_fail.get("G5s"): ok("(G5) the tiny page grades the definitions it lists (%d tiny pages)" % tiny_seen)
 
 # ── (A9) CodeRabbit #866 round 3 (each red on the f2015f8cc binary) ────────────────────────────────────────────────────────────
 # why= prints its kinds in one fixed vocabulary order, whichever file or family met them first

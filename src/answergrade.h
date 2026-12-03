@@ -1936,21 +1936,32 @@ inline std::optional<Grade> gradeListedDefs( const IngestResult& ing, std::strin
     {
         return std::nullopt;
     }
+    // each listed row prints ONE definition: two definitions on one line (one-line classes) are not both printed by one row there
+    // (CodeRabbit #984: twelve same-line definitions graded exact over the one row the tiny page kept). Bodied groups' reps first,
+    // so a row is never spent on a prototype while the body it declares stays unprinted.
+    std::vector<NodeId> order = ld.matches;
+    std::ranges::stable_partition( order, [ & ]( NodeId m ) { return std::ranges::contains( ld.groups.rep, m ); } );
+    std::vector<char>   used( rows.size(), 0 );
     std::vector<NodeId> printed;
-    for( const NodeId m : ld.matches )
+    for( const NodeId m : order )
     {
         const Symbol&          s   = ing.symbols[m];
         const std::string_view rel = rootRelPath( ing, s.fileId );
-        if( std::ranges::any_of( rows, [ & ]( const ListedRow& r ) { return r.line == s.line && r.path == rel; } ) )
+        for( std::size_t i = 0; i < rows.size(); ++i )
         {
-            printed.push_back( m );
+            if( used[i] == 0 && rows[i].line == s.line && rows[i].path == rel )
+            {
+                used[i] = 1;
+                printed.push_back( m );
+                break;
+            }
         }
     }
     Grade gr;
     gr.set = SetGrade::Floor;
-    if( ld.bodiedOutside( printed ) > 0 )
+    if( const std::size_t outside = ld.bodiedOutside( printed ); outside > 0 )
     {
-        gr.add( "defs", ld.bodied );
+        gr.add( "defs", outside );   // defs:K counts the definitions the page does not list (CodeRabbit #984), as the verbs' defs:K does
     }
     if( gr.why.empty() )
     {
