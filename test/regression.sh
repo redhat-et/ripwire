@@ -1282,6 +1282,7 @@ for _g in \
     w3fixlegendcheck \
     walksilencecheck \
     warmpeakcheck \
+    warmrevcheck \
     warmsnapcheck \
     weaksignalcheck \
     whereisnographcheck \
