@@ -1864,6 +1864,14 @@ Discloses: `capped`
 | --- | --- | --- | --- |
 | `kDeadExportedRowsShown` | `100` | — | exported rows printed (shown= capped=1; total= stays whole) |
 
+### `src/warmsnap.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxParallelWorkers` | `256` | — | — |
+
 ### `src/warmsnap_model.h`
 
 Discloses: **none**
