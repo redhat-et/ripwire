@@ -214,12 +214,12 @@ struct StatedPrice
     RootNumber                      est;
     std::optional<PricedRootInputs> from;
 };
-// The page's own as-delivered split, pricePage's rule (forpages.h): every markup byte at the markup rate, its <bodies> at the body rate.
+// Match pricePage (forpages.h): charge markup at the markup rate and <bodies> at the body rate. Exclude literal location bytes.
 [[nodiscard]] inline std::optional<PricedRootInputs> asDeliveredInputs( std::string_view doc )
 {
     const std::optional<forpages::detail::RootPriceSpan> span = forpages::detail::rootPriceSpan( doc );
     if( !span ) { return std::nullopt; }
-    return PricedRootInputs{ .markupBytes = doc.size() - span->attrLen - span->bodyBytes,
+    return PricedRootInputs{ .markupBytes = doc.size() - span->attrLen - span->bodyBytes - span->locationBytes,
                              .bodyTokens  = span->bodyBytes > 0 ? tokensForEmittedBytes( span->bodyBytes, kBytesPerTokenBody ) : 0 };
 }
 [[nodiscard]] inline StatedPrice statedPrice( std::string_view doc, const PricedRootInputs* from, std::ptrdiff_t elementGap = 0 )
