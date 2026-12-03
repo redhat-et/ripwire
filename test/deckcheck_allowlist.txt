@@ -168,3 +168,5 @@
 --no-abbrev	git's own flag ("git log --raw --no-abbrev"), same invocation as --raw above, not a ripwire flag
 --list	test/fuzz/run.sh's own flag ("run.sh --list" prints the grammar list read from the add_ripwire_fuzzer lines), named in changelog.d/fuzz-sweep-list.md and test/g1configcheck.sh, not a ripwire flag
 --prefix-full	skills/install.sh kill switch (and RIPWIRE_PREFIX_FULL=1 for wrap) that installs the pre-diet skill descriptions, quoted in changelog.d/prefix-diet.md, not a ripwire flag
+--delivery	bench/tokenaudit/loop_ledger.py's own flag ("loop_ledger.py --delivery" prints the delivered-vs-used columns), quoted in docs/SUBSTITUTION_METER.md, not a ripwire flag
+--gold	bench/tokenaudit/loop_ledger.py's own flag ("loop_ledger.py --gold FILE" joins a known-item gold set to the delivered rows), quoted in docs/SUBSTITUTION_METER.md, not a ripwire flag

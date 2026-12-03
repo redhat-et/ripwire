@@ -26,7 +26,12 @@
 set -u
 
 root=${1:-.}
-bin=${2:-./build/ripwire}
+# The suite hands the binary over in RIPWIRE_BIN and passes NO positional args (pargates.py runs
+# ["bash", gate] with env RIPWIRE_BIN=...), so a gate that reads only $2 silently tests whatever
+# happens to sit at ./build/ripwire instead of the binary it was told to test. That is the
+# false-green class test/binoverridecheck.sh arm (4) exists to catch, and it caught this one.
+# The positional slot stays $2, this gate's own documented [ROOT] [RIPWIRE_BIN] order.
+bin=${2:-${RIPWIRE_BIN:-./build/ripwire}}
 if [ ! -x "$bin" ]; then
   echo "resolveworkercheck: no binary at $bin" >&2
   exit 2

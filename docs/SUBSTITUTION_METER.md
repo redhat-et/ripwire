@@ -40,6 +40,34 @@ substitution rate = ripwire calls / (ripwire calls + native retrieval calls)
 
 This is a weaker claim than "ripwire makes agents better" and it is measurable, which is the trade.
 
+### What this ledger cannot see, and where that question is answered instead
+
+A tool call is a unit of *choice*, not of *use*. This hook is a **PreToolUse** hook: it is handed the
+tool input, so no row in `substitution.jsonl` records a single byte ripwire ever delivered. Every
+verdict it supports — including §5's `terminal%` in `bench/substitution_report.py` — is therefore an
+*absence*: no native retrieval call followed. It cannot tell a useful answer from an ignored one.
+
+That is a real limit and it has a measured consequence in the literature: arXiv:2611.01718
+("Delivered, Not Used") found resolve rates staying within 0.4 percentage points of a no-memory
+baseline across 8,000 episodes while 51–80% of the *relevant* delivered entries went unused.
+
+The delivered-vs-used question is answered **offline**, by `bench/tokenaudit/loop_ledger.py --delivery`,
+which reads the agent's own Claude Code transcripts — the only instrument in the tree that holds both
+the tool inputs and the tool *results*. Its unit is a **delivered row** (`path:L-E`), and it adds two
+columns this ledger cannot produce: the fraction of an answer's row bytes never cited, and, with
+that script's `--gold`, a known-item form of "the gold row was delivered and never cited". Design and the honest
+limits it does NOT claim are recorded in the script's own header, and the gate is
+`test/deliverymetercheck.sh`. In short: it does not reproduce the paper's 51-80% (that needs a
+relevance judge, which is deliberately dropped), it does not measure whether a used row HELPED
+(citation and outcome come apart), and it replaces no number here -- §5's `terminal%` stands as it is.
+
+**Nothing about this ledger changed for it.** The schema is still v4, no field was added, no row
+content is new, and §5's `terminal%` stands exactly as it is. A live column was considered and
+declined (owner ruling, 2026-11-30): only a small minority of ripwire answers carry rows at all, so a
+hook event, a binary mode and a schema bump would buy a column its own population could barely feed.
+That ruling is also why no `Edit` `old_string` is recorded anywhere — the offline instrument compares
+line *hashes*, never source text.
+
 ## Where the log lives
 
 One **global** file, all repos:
