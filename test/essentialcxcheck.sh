@@ -426,6 +426,8 @@ function jsArrowContained(n) {
 EOF
 
 cat >"$JAVADIR/EvJ.java" <<'EOF'
+import java.util.List;
+
 class EvJ {
     int javaLabelled(int n) {
         int t = 0;
@@ -436,6 +438,19 @@ class EvJ {
             }
         }
         return t;
+    }
+
+    static int enhancedBreak(List<Integer> xs, boolean on) {
+        int s = 0;
+        for (int x : xs) {
+            if (on) {
+                if (x == 3) {
+                    break;
+                }
+                s += x;
+            }
+        }
+        return s;
     }
 }
 EOF
@@ -588,7 +603,7 @@ for spec in \
     "SW:swiftGuardExit" "SW:swiftTryNotCounted" "SW:swiftLoopEscape" \
     "GO:goLabelled" "GO:goFallthrough" "GO:goDefer" \
     "JS:jsLabelled" "JS:jsGenerator" "JS:jsArrowContained" \
-    "JAVA:javaLabelled" "RB:redo_loop" "RB:next_block" "CS:GotoCase" "CS:YieldNotCounted" \
+    "JAVA:javaLabelled" "JAVA:enhancedBreak" "RB:redo_loop" "RB:next_block" "CS:GotoCase" "CS:YieldNotCounted" \
     "LUA:while_alone" "LUA:repeat_alone" "LUA:repeat_in_if" "LUA:scope_block" \
     "LUA:scope_in_if" "LUA:no_jumps" "LUA:goto_continue"; do
     lang="${spec%%:*}"; sym="${spec#*:}"
@@ -761,6 +776,7 @@ check_ev "$GOXML" goFallthrough         3 "fallthrough:1"
 check_ev "$JSXML" jsLabelled            4 "labelled-jump:1"
 check_ev "$JSXML" jsArrowContained      2 "guard-return:1"
 check_ev "$JAVAXML" javaLabelled        4 "labelled-jump:1"
+check_ev "$JAVAXML" enhancedBreak        4 "loop-escape:1"
 check_ev "$RBXML" redo_loop             3 "back-edge:1"
 check_ev "$RBXML" next_block            2 "loop-escape:1"
 check_ev "$CSXML" GotoCase              3 "goto:1"
