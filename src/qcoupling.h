@@ -1076,10 +1076,10 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
         std::vector<std::string> baseIds = base.classIds;   // "path\x1fname", the path re-spelled like basePaths
         for( std::string& id : baseIds )
         {
-            const std::size_t sep = id.find( '\x1f' );
-            const auto        it  = std::lower_bound( earlierToNow.begin(), earlierToNow.end(), std::string_view( id ).substr( 0, sep ),
-                                                      []( const std::pair<std::string, std::string>& x, std::string_view y ) { return rw::sortutil::svLess( x.first, y ); } );
-            if( it != earlierToNow.end() && it->first == std::string_view( id ).substr( 0, sep ) )
+            const std::size_t      sep  = id.find( '\x1f' );
+            const std::string_view path = std::string_view( id ).substr( 0, sep );
+            const auto it = std::lower_bound( earlierToNow.begin(), earlierToNow.end(), path, []( const std::pair<std::string, std::string>& x, std::string_view y ) { return rw::sortutil::svLess( x.first, y ); } );
+            if( it != earlierToNow.end() && it->first == path )
             {
                 id = it->second + id.substr( sep );
             }

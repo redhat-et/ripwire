@@ -29,7 +29,7 @@
 #   (N) determinism ((M) twice, byte-identical), --legend=full well-formed XML, and legend coverage: cbo= and rfc= are defined in the full legend and in
 #       the compact one.
 # the optional .ripwire_arch_rules (owner 12-02: an option, never a warning):
-#   (O) no file: coupling rows, no coupling_modules attribute, and the at= reading names --arch-init.
+#   (O) no file: coupling rows, no coupling_modules attribute, and the at= reading names the arch-init verb.
 #   (P) a malformed file: coupling_modules_error=".ripwire_arch_rules:2: ..." with the parser's reason.
 #
 #   RIPWIRE_BIN=build/ripwire bash test/qdcouplingcheck.sh   # red on a pre-#845 binary: no coupling rows at all
@@ -219,8 +219,8 @@ else no "(N) --legend=full coupling answer: rows=$nFR, xmllint: $( xmllint --noo
 # ── the optional .ripwire_arch_rules ──────────────────────────────────────────────────────────────────────
 # (O) no file: an option in the at= reading, no root attribute
 R="$( mkM o )"
-nO="$( grep -c 'coupling_modules' "$R/qd.out" )"; hO="$( grep -c 'subsystems declared in the optional .ripwire_arch_rules (--arch-init writes one)' "$R/qd.out" )"
-if [ "$( rows "$R" | grep -c . )" -ge 1 ] && [ "$nO" = 0 ] && [ "$hO" = 1 ]; then ok "(O) no rules file: no coupling_modules attribute; the at= reading offers --arch-init"
+nO="$( grep -c 'coupling_modules' "$R/qd.out" )"; hO="$( grep -c 'subsystems declared in the optional .ripwire_arch_rules (the arch-init verb writes one)' "$R/qd.out" )"
+if [ "$( rows "$R" | grep -c . )" -ge 1 ] && [ "$nO" = 0 ] && [ "$hO" = 1 ]; then ok "(O) no rules file: no coupling_modules attribute; the at= reading offers the arch-init verb"
 else no "(O) coupling_modules mentions=$nO hint=$hO rows=$( rows "$R" | grep -c . )"; fi
 
 # (P) a malformed file: the parser's path:line reason on the root
