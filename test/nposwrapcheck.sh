@@ -22,7 +22,7 @@
 #                   in ripwire's own src/: the ?: guard (`== npos ? 0 : … + 1`), the enclosing if (`!= npos`), the early
 #                   return on a WIDER needle (`find( "::" ) == npos` return, then `rfind( ':' ) + 1`), the starts_with /
 #                   ends_with / contains short-circuit, the value found and tested on the line above, a guard in the
-#                   enclosing function of a lambda, the std::min clamp, and, for npos-stored, a tested and a clamped name.
+#                   enclosing function of a lambda or of a local class's method (judged in the OUTERMOST span), the std::min clamp, and, for npos-stored, a tested and a clamped name.
 #   §3 MUTATION   — every §2 negative has a TWIN, the same text with only its guard removed, judged in the SAME run: the
 #                   negative is silent AND its twin fires (an absence off a blind scan proves nothing).
 #   §4 ENUMERATIONS — the two facet names in --help (the defect-shape list and the --ack-only list) and in the compact
@@ -329,6 +329,42 @@ std::string_view viaLambdaT( std::string_view v )
     return open();
 }
 EOF
+# a method of a LOCAL class is its own function span, nested in the enclosing function's: the guard sits in the enclosing
+# function, so the site is judged inside the OUTERMOST span (a nested span is never judged on its own)
+cat >"$WORK/nw/src/n_local.cpp" <<'EOF'
+#include <string_view>
+std::string_view viaLocal( std::string_view v )
+{
+    if( v.find( '>' ) == std::string_view::npos )
+    {
+        return v;
+    }
+    struct Cut
+    {
+        std::string_view v;
+        std::string_view head() const
+        {
+            return v.substr( 0, v.find( '>' ) + 1 );
+        }
+    };
+    return Cut{ v }.head();
+}
+EOF
+cat >"$WORK/nw/src/t_local.cpp" <<'EOF'
+#include <string_view>
+std::string_view viaLocalT( std::string_view v )
+{
+    struct Cut
+    {
+        std::string_view v;
+        std::string_view head() const
+        {
+            return v.substr( 0, v.find( '>' ) + 1 );
+        }
+    };
+    return Cut{ v }.head();
+}
+EOF
 cat >"$WORK/nw/src/n_clamp.cpp" <<'EOF'
 #include <algorithm>
 #include <string_view>
@@ -400,8 +436,8 @@ COMPACT_OUT="$QD_OUT"
 # §0 PREMISE — the run saw sites at all
 NWRAP="$( nw_rows | grep -c "defect=\"$WRAP\"" )"
 NSTORED="$( nw_rows | grep -c "defect=\"$STORED\"" )"
-if [ "$NWRAP" -ge 13 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 13: 5 positives + 8 twins)"
-else no "§0 the run printed $NWRAP $WRAP rows, want >= 13 — the scan judged (almost) nothing"; fi
+if [ "$NWRAP" -ge 14 ]; then ok "§0 the run printed $NWRAP $WRAP rows (want >= 14: 5 positives + 9 twins)"
+else no "§0 the run printed $NWRAP $WRAP rows, want >= 14 — the scan judged (almost) nothing"; fi
 if [ "$NSTORED" -ge 3 ]; then ok "§0 the run printed $NSTORED $STORED rows (want >= 3: 1 positive + 2 twins)"
 else no "§0 the run printed $NSTORED $STORED rows, want >= 3"; fi
 
@@ -427,10 +463,11 @@ nw_pair n_contains t_contains "$WRAP"   "the !contains early return"
 nw_pair n_above    t_above    "$WRAP"   "the same value found and tested on the line above"
 nw_pair n_lambda   t_lambda   "$WRAP"   "a guard in the lambda's enclosing function"
 nw_pair n_clamp    t_clamp    "$WRAP"   "the std::min clamp: the + is not on the find"
+nw_pair n_local    t_local    "$WRAP"   "a local class's method guarded in its enclosing function (the outermost span)"
 nw_pair n_stested  t_stested  "$STORED" "the stored name tested against npos"
 nw_pair n_sbound   t_sbound   "$STORED" "the stored name bounded by a comparison"
-if [ "$PAIRS" = 11 ]; then ok "§3 all 11 negatives silent beside a firing twin"
-else no "§3 $PAIRS of 11 negatives silent beside a firing twin (zero means nothing was judged)"; fi
+if [ "$PAIRS" = 12 ]; then ok "§3 all 12 negatives silent beside a firing twin"
+else no "§3 $PAIRS of 12 negatives silent beside a firing twin (zero means nothing was judged)"; fi
 
 # §5 GATING
 G987="$( nw_row "$WRAP" p_987 )"
