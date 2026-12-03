@@ -23,7 +23,8 @@
 //                    confounds the absolute levels, so the level alone is never the finding).
 //
 // A file in a language whose file edges this build does not read (LangFacts::fileEdges Unmeasured) has no row:
-// its zeros would be the missing data. The answer names those languages (coupling_unread_for_lang=) instead.
+// its zeros would be the missing data. The answer names those languages (coupling_unread_for_lang=) instead: beside a coupling
+// row, or with no row when the change touched one of their files (couplingUnreadTouched), so a clean answer pays nothing.
 //
 // The baseline half (CouplingSnap) is computed from the base tree qd already ingests, in computeSnapshot, and is
 // stored in the qsnap/qbase blob beside the per-symbol records: no git walk of its own. The target half is the same
@@ -42,11 +43,14 @@
 #include "infra/sortutil.h"
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives quality.h writes with
 #include "defectshape.h"        // defectshape::detail::capList — a cycle's file list, the defect rows' list form
+#include "docparse.h"           // docparse::detail::readWholeFile — an unread-language file's bytes, for its language's digest
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -77,6 +81,7 @@ struct CouplingSnap
     std::vector<std::uint64_t> fileHashes;      // sorted fnv1a64 of EVERY file's relative path: "the file existed"
     std::vector<CouplingDir>   dirs;            // sorted by path
     std::uint32_t              unreadLangs = 0; // bit i = Lang( i ): languages of non-test files whose edges are not read
+    std::vector<std::uint64_t> unreadDigest;    // v47, parallel to unreadLangs' set bits (lowest first): those files' paths + bytes
     // at="class" (couplingClassesOf): the type graph, method→method and method→type call edges rolled up to the owning types
     bool                       classKnown = false;     // recorded by a binary that computes it (a v45 blob: false)
     std::vector<std::string>   classIds;               // sorted "path\x1fname": every non-test type with an owner fact
@@ -105,6 +110,54 @@ inline std::string couplingRel( std::string_view path, std::string_view root )
     return rel;
 }
 
+// The digest of each unread language's non-test files (CouplingSnap::unreadDigest): every such file's path and bytes, folded
+// in path order, one word per set bit of `langs`. Two trees whose digests differ for a language changed one of its files, and
+// that change's coupling is unknown (coupling_unread_for_lang= on an answer with no coupling row). An unreadable file folds a
+// fixed word, so it still counts as present.
+inline std::vector<std::uint64_t> unreadLangDigests( const IngestResult& ing, const std::vector<std::string>& rel, std::uint32_t langs )
+{
+    std::vector<std::uint64_t> perLang( 32, 0 );
+    for( std::uint32_t f = 0; f < rel.size(); ++f )
+    {
+        const std::uint32_t bit = isTestPath( rel[f] ) ? 0u : noFileEdgeLangBit( langOfPath( ing.files[f] ) );
+        if( bit == 0 )
+        {
+            continue;
+        }
+        const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
+        std::uint64_t&                   d     = perLang[ std::countr_zero( bit ) ];
+        const std::uint64_t              words[3] = { d, fnv1a64( rel[f] ), bytes ? fnv1a64( *bytes ) : ~std::uint64_t( 0 ) };
+        d = fnv1a64( std::string_view( reinterpret_cast<const char*>( words ), sizeof( words ) ) );
+    }
+    std::vector<std::uint64_t> out;
+    for( std::uint32_t l = 0; l < 32; ++l )
+    {
+        if( ( ( langs >> l ) & 1u ) != 0 )
+        {
+            out.push_back( perLang[l] );
+        }
+    }
+    return out;
+}
+
+// The unread languages whose files a change touched: a digest that differs, or a language on one side only. Both sides must
+// be recorded (known); a baseline without the record answers through coupling_base= instead.
+inline std::uint32_t couplingUnreadTouched( const CouplingSnap& base, const CouplingSnap& now ) noexcept
+{
+    const auto digestOf = []( const CouplingSnap& s, std::uint32_t l )
+    {
+        const std::uint32_t below = s.unreadLangs & ( ( std::uint32_t( 1 ) << l ) - 1 );
+        return s.unreadDigest[ std::popcount( below ) ];
+    };
+    std::uint32_t touched = base.unreadLangs ^ now.unreadLangs;
+    for( std::uint32_t both = base.unreadLangs & now.unreadLangs; both != 0; both &= both - 1 )
+    {
+        const std::uint32_t l = std::uint32_t( std::countr_zero( both ) );
+        touched |= digestOf( base, l ) != digestOf( now, l ) ? std::uint32_t( 1 ) << l : 0u;
+    }
+    return touched;
+}
+
 // The coupling facts of one indexed tree. Edges are the LOAD-TIME graph --deps and --arch read (lazy imports out,
 // un-deduped occurrences folded to one), so a row here and a number there agree.
 inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view root )
@@ -129,6 +182,7 @@ inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view ro
         }
     }
     rw::sortutil::sortUnique( snap.fileHashes );
+    snap.unreadDigest = unreadLangDigests( ing, rel, snap.unreadLangs );
 
     std::vector<std::uint64_t> rawEdges, keptEdges;   // in FILE-id space first
     const std::uint32_t        rows = std::uint32_t( std::min<std::size_t>( sa.adj.size(), fileCount ) );
@@ -498,6 +552,10 @@ inline void appendCouplingBlob( std::string& buf, const CouplingSnap& s )
     words( s.edges );
     words( s.cut );
     words( s.fileHashes );
+    for( const std::uint64_t d : s.unreadDigest )   // v47: one per unreadLangs bit, so no count
+    {
+        qsnapPut( buf, d );
+    }
     qsnapPut( buf, std::uint32_t( s.dirs.size() ) );
     for( const CouplingDir& d : s.dirs )
     {
@@ -562,7 +620,17 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     }
     s.known = known != 0;
     s.paths.resize( pathCount );
-    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, 0 )
+    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, 0 ) )
+    {
+        return false;
+    }
+    const std::uint32_t digestCount = std::uint32_t( std::popcount( s.unreadLangs ) );   // one per bit: at most 32
+    if( !qsnapCountFits( p, end, digestCount, sizeof( std::uint64_t ) ) )
+    {
+        return false;
+    }
+    s.unreadDigest.resize( digestCount );
+    if( !std::all_of( s.unreadDigest.begin(), s.unreadDigest.end(), [ & ]( std::uint64_t& d ) { return qsnapGet( p, end, d ); } )
         || !qsnapGet( p, end, dirCount ) || !qsnapCountFits( p, end, dirCount, sizeof( std::uint32_t ) * 5 ) )
     {
         return false;
