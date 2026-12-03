@@ -155,6 +155,15 @@ if has "$LB" 's="escape-time" shape="flag"' && has "$LB" 'comment="1" test="1" d
    && ! has "$LB" '<lo ' && ! has "$LA" 'lo: counted comment, test and doc hit'; then
     ok 'L2d [G] seven other hits keep the counts and grep pointer'
 else no "L2d wrong over-cap behavior: ${LB:0:700}"; fi
+printf 'const char *option = "escape-time";\n' > "$LOC/opts.c"
+: > "$LOC/tests/test_opts.py"
+printf 'Adjust escape-time here.\nAnother escape-time example.\n' >> "$LocationDoc"
+LA="$( loc_run --legend=compact )" || no 'L2e docs-only over-cap control: command failed'
+LB="$( lit <<<"$LA" )"
+if has "$LB" 's="escape-time" shape="flag"' && has "$LB" 'comment="0" test="0" doc="7"' && has "$LB" 'next="--grep=escape-time"' \
+   && ! has "$LB" '<lo ' && ! has "$LA" 'lo: counted comment, test and doc hit'; then
+    ok 'L2e [G] seven doc hits alone keep the counts and grep pointer'
+else no "L2e wrong docs-only over-cap behavior: ${LB:0:700}"; fi
 # ── L3 ──
 QA="$( run '--for="dependency cycle detected" error' )"; Q="$( lit <<<"$QA" )"
 nb="$( grep -o 'n="check_cycle"><!\[CDATA\[' <<<"$QA" | wc -l | tr -d ' ' )"
@@ -867,19 +876,55 @@ print(sum(el) if len(el)==2 else 0)' <<<"$A" )"
 done
 if [ -n "$T22F" ] && has "$A" '<lit_capped scanned="2" skipped="1"' && has "$A" 'next="--grep=bc_three"' && ! has "$A" '<lit s="bc_three"'; then ok "T22f two elements at ${T22F#* } B (past 39,200): the third anchor is counted in <lit_capped>, not printed"
 else no "T22f byte-cap window: landed=${T22F:-none} $( grep -o '<lit[_a-z]* s=\"[^\"]*\"\|<lit_capped[^>]*>' <<<"$A" | tr '\n' ' ' )"; fi
-if [ -n "$T22F" ] && [ "$U" -le 40000 ] && has "$( lit <<<"$A" )" 'doc="2"' && ! has "$A" '<lo ' \
+LB="$( lit <<<"$A" )"
+if [ -n "$T22F" ] && [ "$U" -le 40000 ] && has "$LB" 's="bc_one"' && has "$LB" 'doc="2"' \
+   && has "$LB" 'next="--grep=bc_one"' && ! has "$A" '<lo ' \
    && ! has "$A" 'lo: counted comment, test and doc hit'; then
     ok 'T22g [G] a counted location cannot displace table anchors at the shared byte cap'
 else no 'T22g expected an over-budget doc location on the first table anchor'; fi
+# Reserve 280 bytes before padding the path. Check the actual remaining room with and without the second legend.
+if [ -n "$T22F" ] && [ "$U" -lt 39720 ]; then
+    : > "$LongDoc/notes.md"
+    printf 'bc_one\n' > "$BW/docs/first.md"
+    SecondDoc="docs/$( printf "%0*d" "$((40000 - U - 280))" 0 | fold -w 200 | paste -sd / - )/second.md"
+    mkdir -p "$BW/${SecondDoc%/*}"
+    printf 'bc_two\n' > "$BW/$SecondDoc"
+    PA="$( cd "$BW" || exit 1; "$BIN" "$BW" --no-cache '--for=register `bc_one` `bc_two` `bc_three`' --page-bytes=0 </dev/null 2>/dev/null )"
+    if python3 -I -c '
+import re, sys
+xml = sys.stdin.buffer.read()
+anchors = re.findall(rb"<lit s=\"bc_(?:one|two)\"[^>]*>.*?</lit>", xml, re.S)
+legends = re.findall(rb"<!-- ripwire for lit: lo: .*?-->", xml)
+second = b"<lo p=\"" + sys.argv[1].encode() + b"\" l=\"1\"/>"
+used = sum(map(len, anchors + legends))
+assert len(anchors) == 2 and len(legends) == 1
+assert b"<lo p=\"docs/first.md\" l=\"1\"/>" in anchors[0]
+assert b"doc=\"1\"" in anchors[1] and b"next=\"--grep=bc_two\"" in anchors[1] and b"<lo " not in anchors[1]
+# Allow one byte for a possible extra digit in the bytes attribute.
+assert used + len(second) + 1 <= 40000 < used + len(second) + len(legends[0])
+' "$SecondDoc" <<<"$PA"; then
+        ok 'T22j [G] the second location drops when its own legend exceeds the shared cap'
+    else no 'T22j expected room for a second location but no room for its legend'; fi
+else no 'T22j byte-cap fixture left too little room to test a second legend'; fi
 TL="$TMP/table-location"
 mkdir -p "$TL/docs"
-printf 'package a\n\nconst flag_enabled = 1\nvar Flags = map[string]int{"x": flag_enabled}\n' > "$TL/opts.go"
-printf 'flag_enabled\n' > "$TL/docs/flags.md"
+printf 'package a\n\nconst flag_enabled = 1\nconst flag_disabled = 2\nvar Flags = map[string]int{"x": flag_enabled, "y": flag_disabled}\n' > "$TL/opts.go"
+printf 'flag_enabled\nflag_disabled\n' > "$TL/docs/flags.md"
 LA="$( "$BIN" "$TL" --no-cache '--for=register `flag_enabled`' </dev/null )" || no 'T22h table control: command failed'
 LB="$( lit <<<"$LA" )"
 if has "$LB" 's="flag_enabled" shape="table"' && has "$LB" 'doc="1"' && has "$LB" '<lo p="docs/flags.md" l="1"/>'; then
     ok 'T22h [P] a counted doc hit has a location when the table fits'
 else no 'T22h expected a table location with space left in the byte budget'; fi
+PL1="$( "$BIN" "$TL" --no-cache '--for=register `flag_enabled` `flag_disabled`' --page-bytes=350:1 </dev/null )"
+for page in {2..12}; do
+    PL="$( "$BIN" "$TL" --no-cache '--for=register `flag_enabled` `flag_disabled`' "--page-bytes=350:$page" </dev/null 2>/dev/null )" || break
+    if has "$PL" '<lo p="docs/flags.md" l="2"/>'; then break; fi
+done
+if has "$PL1" 'page="1"' && ! has "$PL1" 'lo: counted comment, test and doc hit' && has "$PL" "page=\"$page\"" \
+   && has "$PL" '<lit s="flag_disabled"' && has "$PL" '<lo p="docs/flags.md" l="2"/>' \
+   && ! has "$PL" '<lo p="docs/flags.md" l="1"/>' && has "$PL" 'lo: counted comment, test and doc hit'; then
+    ok 'T22i [P] a later table location carries its legend when the first page lacks it'
+else no 'T22i a separate table location page did not carry its legend'; fi
 
 # ── T23-T29 (lane TABLE-CONST V2, fix round; [P] RED on e2df59ee): natural task wording, statements in function bodies, the capped note, silent anchors ──
 NF="$TMP/nfix"; mkdir -p "$NF/py" "$NF/src" "$NF/rs" "$NF/go"
