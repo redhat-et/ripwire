@@ -10,6 +10,8 @@
 
 #include "infra/profileScope.h"
 #include "infra/enumcount.h"   // rw::enumCountIsExact — the compile-time proof beside each k*Count a cache reader validates against
+#include "lang.h"   // Lang, kLangCount — which languages exist (the leaf of the language layer, #892)
+#include "langfacts.h"   // langFacts( l ).<column> — facts about each language; includes lang.h only, never this header
 #include "infra/tablelookup.h"   // rw::findByField — kCallForwarders below
 #include "infra/sortutil.h"  // svLess — JS/TS builtin-member tables below (binary_search, no signed-char wrap)
 #include "smallvec.h"   // rw::SmallVec — THE ONE ALIAS; the per-key span lists and per-file id buckets below
@@ -219,50 +221,6 @@ inline bool isUntestableOwner( SymKind kind ) noexcept
     return kind == SymKind::ModuleScope;
 }
 
-// NOTE: Json sits AFTER Unknown deliberately. serialize.h pins `static_assert( int(Lang::Unknown)==12 )`
-// and sizes contentBytesByLang[13] on it (clamping any lang index >= 13 into the Unknown token-calib
-// bucket — its own designed headroom). Keeping Unknown at 12 lets JSON (a pure-data language with no
-// call graph) land at 13 without disturbing that file. Json is lang-incompatible with everything but
-// itself via langCompatible (graph.h) and emits ZERO references, so it never forms cross-language edges.
-// CSharp is appended AFTER Json for the SAME reason (B6.2): it reuses Json's headroom — index 14 also
-// clamps into the Unknown bucket in serialize.h's contentBytesByLang[13] loop (harmless, additive,
-// zero renumbering of any existing Lang value) — while `bytesPerTokenFor` (a linear scan, not an
-// array index) still picks up its own kTokenCalib entry everywhere else. C is appended AFTER CSharp
-// (L3) for the SAME reason again: index 15 clamps into the identical Unknown-bucket headroom, zero
-// renumbering of Cpp..CSharp. `.h` stays C++-owned (ingest.cpp's kLangTable) — a C header parses
-// acceptably under the C++ grammar and ownership of `.h` between C/C++/ObjC is inherently ambiguous
-// without a project-config signal this tool doesn't have; graph.h's langCompatible bridges Cpp<->C
-// (like the existing Cpp<->ObjC bridge) so a .c definition still resolves against its .h declaration.
-// Toml is appended AFTER C for the SAME reason a FOURTH time: index 16 clamps into the identical
-// Unknown-bucket headroom in serialize.h, zero renumbering of Cpp..C. Like Json it is a pure-data
-// language — lang-incompatible with everything but itself, zero references, zero call edges.
-// Yaml is appended AFTER Toml for the SAME reason a FIFTH time: index 17 clamps into the identical
-// Unknown-bucket headroom in serialize.h, zero renumbering of Cpp..Toml. The third pure-data lane.
-// Php (18) and Lua (19) are appended AFTER Yaml for the SAME reason a SIXTH and SEVENTH time: both
-// clamp into the identical Unknown-bucket headroom in serialize.h, zero renumbering of Cpp..Yaml.
-// UNLIKE Json/Toml/Yaml these two are CODE languages with real call graphs — they are simply the next
-// two free indexes, and APPENDING (never inserting) is what keeps every on-disk cache key stable.
-// Dart (21) is appended AFTER Elixir for the SAME reason an EIGHTH time (test/dartcheck.sh).
-// Kotlin (22) is appended AFTER Dart for a NINTH time: it clamps into the identical Unknown-bucket
-// headroom in serialize.h, zero renumbering of Cpp..Dart. A CODE language with a real call graph,
-// JVM-bridged to Java via graph.h's langCompatible (mirroring the existing Cpp<->ObjC and Cpp<->C
-// bridges) so a mixed Kotlin+Java module (the Android norm) resolves calls across the language
-// boundary instead of dropping every one of them as unresolved.
-// Proto (25, PROTO-INDEX) is appended AFTER Clojure: a Protocol Buffers schema is an interface definition, not code
-// (isCodeLang false): message / enum / service / rpc / enum value definitions, no call sites, lang-incompatible with
-// every language, so a generated Rust or Go name never binds to it as a proven edge (forreexport.h's gen rung links
-// it by name, hedged).
-enum class Lang : std::uint8_t { Cpp, Python, TypeScript, Go, Rust, Swift, ObjC, Markdown, JavaScript, Bash, Java, Ruby, Unknown, Json, CSharp, C, Toml, Yaml, Php, Lua, Elixir, Dart, Kotlin, GDScript, Clojure, Proto };
-// The number of Lang enumerators. MUST stay ( last enumerator + 1 ): any per-language array sized by
-// a LITERAL silently drops the tail when a language is appended, and the drop is invisible because
-// the affected code paths just see a zero. That happened: nonlocalstate.h's filesByLang was a
-// hardcoded 16 while Php(18), Lua(19) and Elixir(20) existed, so --nonlocal-state never disclosed
-// those three as unanalyzed even though kUnanalyzedLangs listed Php and Lua. Size per-language
-// arrays with this, never with a number.
-inline constexpr std::size_t kLangCount = static_cast<std::size_t>( Lang::Proto ) + 1;
-// ...and the cache readers validate every cached Lang byte against it, so a stale kLangCount would also refuse
-// the new language's records. The compile-time proof (infra/enumcount.h) makes the append a build error instead.
-static_assert( enumCountIsExact<Lang, kLangCount>(), "kLangCount must name the LAST Lang enumerator — move it with the append" );
 // The documentation language: a Markdown heading, or a reST/Sphinx title, object directive or label (docparse.h, ingest_rest.h) is
 // Lang::Markdown, and no code grammar mints it. The ONE spelling of "is this a doc unit" (test/langidentity: no per-site compares).
 inline constexpr bool isDocLang( Lang l ) noexcept
@@ -2867,32 +2825,6 @@ inline std::size_t macroBlankedFileCount( const IngestResult& ing ) noexcept
     return std::size_t( std::ranges::count_if( ing.fileHealth, isMacroBlankedHealth ) );
 }
 
-// The macro-edges round's honesty post-pass: a call-SHAPED reference (bare name, no receiver, no explicit
-// qualifier) whose name UNIQUELY names an indexed C-family `#define` (see the uniqueness guard in the
-// function body) is re-tagged RefRole::Macro, so no surface labels such an expansion role="call". Runs
-// over the ASSEMBLED corpus — a per-file parse (and
-// therefore the per-file cache record, which stores role=Call) cannot know another file's #defines — at
-// BOTH ingest exits: the end of ingest() and the end of mergeWorkspaceIngests (a macro defined in one root,
-// invoked from another). Idempotent and deterministic (one ordered pass, membership in a name set built
-// from ing.symbols in id order). Restricted to C-family on BOTH sides: only C-family grammars have
-// `#define`, and a same-named Python/JS call must not inherit a macro tag it cannot mean.
-inline bool macroRefLang( Lang lang ) noexcept
-{
-    switch( lang )
-    {
-        case Lang::Cpp:
-        case Lang::C:
-        case Lang::ObjC:
-        {
-            return true;   // the grammars that have `#define` (ingest.cpp constCaptureNeedsScreamingGate's shape)
-        }
-        default:
-        {
-            return false;
-        }
-    }
-}
-
 // The UNIQUENESS GUARD's evidence (verifier collision refutation, round A5 fix): per C-family symbol
 // name, bit 1 = an indexed macro def carries it, bit 2 = a NON-macro def (a real function, method, class
 // ctor, or a callable var) carries it too. Only a name whose flags are EXACTLY 1 is "uniquely a macro".
@@ -2907,7 +2839,7 @@ inline MacroNameScan scanMacroNames( const IngestResult& ing )
     MacroNameScan scan;
     for( const Symbol& s : ing.symbols )
     {
-        if( macroRefLang( s.lang ) )
+        if( langFacts( s.lang ).preprocessorDefine )
         {
             const char bit = ( s.kind == SymKind::Macro ) ? char( 1 ) : char( 2 );
             scan.flags[ s.name ] = char( scan.flags[ s.name ] | bit );
@@ -2917,6 +2849,15 @@ inline MacroNameScan scanMacroNames( const IngestResult& ing )
     return scan;
 }
 
+// The macro-edges round's honesty post-pass: a call-SHAPED reference (bare name, no receiver, no explicit
+// qualifier) whose name UNIQUELY names an indexed C-family `#define` (see the uniqueness guard in the
+// function body) is re-tagged RefRole::Macro, so no surface labels such an expansion role="call". Runs
+// over the ASSEMBLED corpus — a per-file parse (and
+// therefore the per-file cache record, which stores role=Call) cannot know another file's #defines — at
+// BOTH ingest exits: the end of ingest() and the end of mergeWorkspaceIngests (a macro defined in one root,
+// invoked from another). Idempotent and deterministic (one ordered pass, membership in a name set built
+// from ing.symbols in id order). Restricted to C-family on BOTH sides: only C-family grammars have
+// `#define` (LangFacts::preprocessorDefine), and a same-named Python/JS call must not inherit a macro tag it cannot mean.
 inline void retagMacroCallReferences( IngestResult& ing )
 {
     // UNIQUENESS GUARD (verifier collision refutation, round A5 fix): the retag has NO visibility model —
@@ -2937,7 +2878,7 @@ inline void retagMacroCallReferences( IngestResult& ing )
         {
             continue;
         }
-        if( r.recv != RecvKind::None || !r.qualifier.empty() || !macroRefLang( r.lang ) )
+        if( r.recv != RecvKind::None || !r.qualifier.empty() || !langFacts( r.lang ).preprocessorDefine )
         {
             continue;   // a receiver-qualified or scope-qualified call cannot be a macro invocation
         }

@@ -77,6 +77,18 @@ mkdir -p "$S/pyrepo" "$S/dup/gdscriptfix"
 arm repo-outside-langs-kept 0 'py/pyrepo.repo' -- "$S/base" "$S/base" --repo=py:"$S/pyrepo" --list
 arm duplicate-corpus-id-refused 2 'duplicate corpus id\(s\): gd/gdscriptfix' -- "$S/base" "$S/base" \
     --repo=gd:"$S/dup/gdscriptfix" --list
+# 5. the include direction (#892): langfacts.h must not include model.h, and an arm that reads no include line is a FAIL, not a pass.
+#    LANGIDENTITY_LANGFACTS points the arm at a stand-in file; --list stops after the static checks, so each arm costs a process start.
+printf '#pragma once\n#include "infra/enumcount.h"\n#include "model.h"\n#include "lang.h"\n' > "$S/lf_model.h"
+printf '#pragma once\n#include "lang.h"\n#  include "../src/model.h"\n' > "$S/lf_path.h"
+printf '#pragma once\n// langfacts.h includes nothing: the arm reads no include line from this file\n' > "$S/lf_zero.h"
+printf '#pragma once\n// #include "model.h"  (a comment is not an include)\n#include "infra/enumcount.h"\n#include "lang.h"\n#include <array>\n' > "$S/lf_clean.h"
+arm include-direction-model-h-refused 1 'FAIL  include direction: .* includes "model.h"' LANGIDENTITY_LANGFACTS="$S/lf_model.h" -- "$S/base" "$S/base" --list
+arm include-direction-path-spelling-refused 1 'FAIL  include direction: .* includes "../src/model.h"' LANGIDENTITY_LANGFACTS="$S/lf_path.h" -- "$S/base" "$S/base" --list
+arm include-direction-zero-lines-refused 1 'FAIL  include direction: read ZERO include lines' LANGIDENTITY_LANGFACTS="$S/lf_zero.h" -- "$S/base" "$S/base" --list
+arm include-direction-missing-file-refused 1 'FAIL  include direction: .* is missing' LANGIDENTITY_LANGFACTS="$S/no_such_langfacts.h" -- "$S/base" "$S/base" --list
+arm include-direction-clean-passes 0 'PASS  include direction: .* reads 3 include line\(s\), none is model.h' LANGIDENTITY_LANGFACTS="$S/lf_clean.h" -- "$S/base" "$S/base" --list
+arm include-direction-real-file-passes 0 'PASS  include direction: .*/src/langfacts.h reads [1-9][0-9]* include line' -- "$S/base" "$S/base" --list
 wait
 i=1
 while [ "$i" -le "$NARM" ]; do judge "$i"; i=$(( i + 1 )); done
