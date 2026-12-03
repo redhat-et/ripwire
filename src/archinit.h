@@ -18,7 +18,7 @@
 //   - an existing file that does not parse is refused (exit 1) with the parser's path:line reason and left untouched.
 
 #include "arch.h"        // ArchRules, parseArchRules, archLayerOf — the grammar the file is written in
-#include "pathguard.h"   // createExclTempFile / readRegularFileNoFollow — the write is a no-follow temp + rename
+#include "pathguard.h"   // readRegularFileNoFollow — the existing file is read without following a link
 #include "model.h"
 #include "infra/sortutil.h"
 
@@ -275,13 +275,6 @@ inline Plan planFile( const std::vector<std::string>& relPaths, const std::optio
         plan.text.pop_back();   // a file that ended without a newline and gained no line keeps its last byte
     }
     return plan;
-}
-
-// Write `text` to `path` through a no-follow exclusive temp file and a rename, so a reader never sees half a file.
-inline bool writeFile( const std::string& path, std::string_view text )
-{
-    rw::pathguard::ExclTempFile temp = rw::pathguard::createExclTempFile( path + ".", ".tmp", 0666 );
-    return temp.ok() && temp.write( text ) && temp.commit( path );
 }
 
 } // namespace rw::archinit

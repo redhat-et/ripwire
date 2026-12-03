@@ -647,7 +647,7 @@ int runArchInit( const rw::Config& cfg, const rw::IngestResult& ing, std::string
         rw::emitRaw( stderr, summary.c_str() );
         return 0;
     }
-    if( !same && !archinit::writeFile( path, plan.text ) )
+    if( !same && !quality::atomicWriteFile( path, plan.text ) )   // a no-follow exclusive temp + rename: a reader never sees half a file
     {
         DISCLOSE( Diagnostics::answerRefused, "--arch-init could not write the file: exit 1, one stderr line, the old file intact" );
         rw::emitTo( stderr, "ripwire: --arch-init: could not write {}: {}; any existing file is unchanged\n", path, std::strerror( errno ) );
