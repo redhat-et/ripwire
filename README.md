@@ -27,12 +27,12 @@ ripwire is installed for this repo. Work as an orchestrator: plan and decide in 
 Before you open or search any file, run the one command that fits the question, then read every file range it names in one turn, in parallel:
 - new here, or which parts of the code matter → `ripwire .`
 - how does X work, where is the code for X → `ripwire . --for='<the question word for word, each ' as '\''>'`
-- add a feature or change behaviour → `ripwire . --for="<the change you are making>"` first, then the commands below for the symbols it names
+- add a feature → `ripwire . --exemplar="<the feature>"`, reuse what it names; change behaviour → `ripwire . --for="<the change>"`
 - where is X defined → `ripwire . --defs=X`
 - who calls X → `ripwire . --callers=X`
 - what breaks if I change X → `ripwire . --impact=X`
 - is X risky to change → `ripwire . --callers=X`
-- find an exact string or literal → `ripwire . --grep="the text"`
+- find a literal string, error text or key → `ripwire . --grep="the text"`
 - unused or dead code → `ripwire . --dead-code`
 - about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names
 - after changing a function's signature or behaviour → `ripwire . --edit-check=X` (the callers it now breaks)

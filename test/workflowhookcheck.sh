@@ -30,6 +30,8 @@
 #       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4);
 #       the clause is single-quoted, `--for='<the question word for word, each ' as '\''>'` since VERBATIM-Q-APOSTROPHE, in the text (V1) and no shipped
 #       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
+#   (R) ROUTE-NEVER-CALLED (2026-12-03): the find-literal, add-feature, dead-code and where-defined lines each name their exact
+#       command right after the arrow (--grep, --exemplar, --dead-code, --defs), counting the cue lines found
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
@@ -553,6 +555,23 @@ if [ "$v6fails" = 0 ] && printf '%s\n' "$V6OUT" | grep -q '^BAD 0$'; then
 else
     no "(V6) the clause does not pass every question through intact:"; printf '%s\n' "$V6OUT" | sed 's/^/        /'
 fi
+
+echo "(R) each never-called class names its command on its own line (lane ROUTE-NEVER-CALLED, 2026-12-03)"
+# 37 of 297 ripwire-arm L4 sessions never called ripwire: find-literal 16, add-feature 13, dead-code 7, where-defined 5
+# (tmp/orch-1203/next-hop-census rider a). A trigger works only when it names the call, so the line that carries each class's
+# cue must name that class's exact command. PREMISE: the cue lines found are counted; a missing cue FAILS, not passes.
+ncue=0
+for pair in 'find a literal|`ripwire . --grep=' 'add a feature|`ripwire . --exemplar=' \
+            'unused or dead code|`ripwire . --dead-code`' 'where is X defined|`ripwire . --defs=X`'; do
+    cue="${pair%%|*}"; cmd="${pair#*|}"
+    line="$( grep -F -- "$cue" "$TEXT" | head -1 )"
+    [ -n "$line" ] && ncue=$(( ncue + 1 ))
+    case "$line" in
+        "- $cue"*" → $cmd"*) ok "(R) \"$cue\" names $cmd" ;;
+        *) no "(R) the \"$cue\" line does not name $cmd first after its arrow: ${line:-(no such line)}" ;;
+    esac
+done
+[ "$ncue" = 4 ] && ok "(R) premise: 4 of 4 class cue lines found" || no "(R) premise: $ncue of 4 class cue lines found"
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"

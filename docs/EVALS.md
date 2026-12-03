@@ -1721,6 +1721,9 @@ Earlier texts, same design: wave 2b (18 tasks) 83 % first-command fit with the h
 against 50 %. Gate: `test/workflowhookcheck.sh` (the README block, the file and the hook's output agree byte for byte).
 The line "Read only the lines you need: …" was added on 2026-12-01, after these rounds: no session above saw it, and its
 effect on Read size and session tokens is not measured yet.
+On 2026-12-03 (lane ROUTE-NEVER-CALLED) the add-a-feature line was changed to name `--exemplar` first and the literal line
+to name error text and keys, at the same byte count: 37 of 297 ripwire-arm L4 sessions never called ripwire (find-literal 16,
+add-feature 13, dead-code 7, where-defined 5). Their effect is not measured yet.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 
