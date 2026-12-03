@@ -610,6 +610,8 @@ user CLAUDE.md files. A CLAUDE.md over 4 MiB, which Claude Code skips, does not 
 Codex's primer is unchanged. `ripwire wrap claude` now says pasting the block is the reliable path, since the hook sends
 it only in sessions where the primer is on (not the control arm). `test/hookcheck.sh` (3i6) holds each case.
 
+`ripwire wrap claude` in a repository that has AGENTS.md but no CLAUDE.md now opens its paste block with an `@AGENTS.md` import, so creating CLAUDE.md no longer stops Claude Code from loading the repository's AGENTS.md.
+
 ### Security — the opt-in tool-call router hook no longer approves the call it comments on
 
 `hooks/ripwire-claude-toolroute.sh` is the opt-in Claude Code PreToolUse arm that suggests a ripwire command when the agent reaches for a recursive grep or a source-file Read. When it spoke, it answered `permissionDecision:"allow"` beside its `additionalContext`. In Claude Code, `"allow"` skips the user's permission prompt. So in a session with this hook installed, any Bash or Read call it chose to comment on ran without the prompt the user had configured. That included a compound Bash command whose first segment was a recursive grep (`grep -rn X src/ && <anything>`). The hook now returns `additionalContext` only, and the user's own permission flow decides, as with the other ripwire hooks. The suggestion text is unchanged.
