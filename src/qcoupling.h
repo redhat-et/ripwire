@@ -579,6 +579,18 @@ inline void appendCouplingBlob( std::string& buf, const CouplingSnap& s )
     words( s.classEdges );
 }
 
+// v47: the unread languages' digests, one per set bit of the already-read unreadLangs (no count of their own)
+inline bool readUnreadDigests( const char*& p, const char* end, CouplingSnap& s )
+{
+    const std::uint32_t digestCount = std::uint32_t( std::popcount( s.unreadLangs ) );   // at most 32
+    if( !qsnapCountFits( p, end, digestCount, sizeof( std::uint64_t ) ) )
+    {
+        return false;
+    }
+    s.unreadDigest.resize( digestCount );
+    return std::all_of( s.unreadDigest.begin(), s.unreadDigest.end(), [ &p, end ]( std::uint64_t& d ) { return qsnapGet( p, end, d ); } );
+}
+
 // false on any short or malformed record (the caller rejects the whole blob, the qsnap way)
 inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
 {
@@ -620,18 +632,8 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     }
     s.known = known != 0;
     s.paths.resize( pathCount );
-    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, 0 ) )
-    {
-        return false;
-    }
-    const std::uint32_t digestCount = std::uint32_t( std::popcount( s.unreadLangs ) );   // one per bit: at most 32
-    if( !qsnapCountFits( p, end, digestCount, sizeof( std::uint64_t ) ) )
-    {
-        return false;
-    }
-    s.unreadDigest.resize( digestCount );
-    if( !std::all_of( s.unreadDigest.begin(), s.unreadDigest.end(), [ & ]( std::uint64_t& d ) { return qsnapGet( p, end, d ); } )
-        || !qsnapGet( p, end, dirCount ) || !qsnapCountFits( p, end, dirCount, sizeof( std::uint32_t ) * 5 ) )
+    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, 0 )
+        || !readUnreadDigests( p, end, s ) || !qsnapGet( p, end, dirCount ) || !qsnapCountFits( p, end, dirCount, sizeof( std::uint32_t ) * 5 ) )
     {
         return false;
     }
