@@ -9038,8 +9038,10 @@ inline const char* originValue( const Regression& r ) noexcept
 // One clone, one row (QD-METRIC-FIXES): new-clone-of-reused-helper is reported only on a group the duplication kind
 // also reports (the same new-group gate, plus a reused helper), so each of its rows co-fired a duplication row on the
 // same member-set key. The reuse row is the stronger claim and stays; it takes the duplication row's tokens= and that
-// row is dropped. A group with no reuse row keeps its duplication row. It runs before --quality-kinds selection, so
-// --quality-kinds=duplication prints no row for a group the full answer reports as new-clone-of-reused-helper.
+// row is dropped. A group with no reuse row keeps its duplication row. It is a DISPLAY merge, run by
+// mergeOverlappingCloneRows beside #809's overlap merge: after the ack ratchet, so --quality-ack records both findings
+// and an ack still holds if the reuse evidence goes away, and only when both clone kinds are selected, so
+// --quality-kinds=duplication keeps its per-group rows (the 0.7.1 notes state both).
 inline void subsumeDuplicationByReuse( std::vector<Regression>& regs )
 {
     std::vector<std::pair<std::uint64_t, std::uint32_t>> dupTokens;   // (group key, tokens) of every duplication row
@@ -12931,14 +12933,10 @@ struct CloneOverlapSelection
 
 // Only a surviving gating near group that shares an exact member can join a family. A selector can
 // match that same display view without modifying the original rows and their acknowledgment keys.
-inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses& passes,
-                                       const Graph& g, const IngestResult& ing, std::string_view root, KindMask kinds = kAllKinds,
-                                       CloneOverlapSelection* selection = nullptr )
+inline void mergeOverlappingCloneFamilies( std::vector<Regression>& regs, TreePasses& passes,
+                                           const Graph& g, const IngestResult& ing, std::string_view root,
+                                           CloneOverlapSelection* selection )
 {
-    if( !kindSelected( kinds, "duplication" ) || !kindSelected( kinds, "new-clone-of-reused-helper" ) )
-    {
-        return;
-    }
     std::vector<ShrinkCandidate> cands;
     const auto& exact = passes.exactClones( ing );
     const auto& type3 = passes.type3Clones( ing );
@@ -13082,6 +13080,24 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
     }
     regs.resize( kept );
     std::stable_sort( regs.begin(), regs.end(), regressionDisplayLess );
+}
+
+// The display merges of the clone kinds, both only when both kinds are selected and both after the ack ratchet: #809's
+// overlapping exact+near families, then one clone, one row (subsumeDuplicationByReuse). A selector (--ack-only over the
+// merged view) reads the families and leaves the rows untouched.
+inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses& passes,
+                                       const Graph& g, const IngestResult& ing, std::string_view root, KindMask kinds = kAllKinds,
+                                       CloneOverlapSelection* selection = nullptr )
+{
+    if( !kindSelected( kinds, "duplication" ) || !kindSelected( kinds, "new-clone-of-reused-helper" ) )
+    {
+        return;
+    }
+    mergeOverlappingCloneFamilies( regs, passes, g, ing, root, selection );
+    if( selection == nullptr )
+    {
+        subsumeDuplicationByReuse( regs );
+    }
 }
 
 // QD-REPEATED-DECISION (repeateddecision.h) — a FACET on the complexity and tangle rows already built: when the function's
@@ -14161,7 +14177,6 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     }
     demoteShrinkOnlyClones( regs, shrinkCands, ing, g, keyByNode, root, extras );   // QD-SHRINK-PAIR
 
-    subsumeDuplicationByReuse( regs );   // before the selection below, so a selected kind's rows stay exactly its rows in a full answer
     // qd-memory-degrade: only the selected kinds' rows. A pass shared by two kinds (error-masking and placeholder, the
     // two clone kinds) or read by another kind (params, which api-surface's one-fact-one-row rule reads) ran for the
     // selected one; drop its unselected rows here. A single clone kind retains its per-group rows.

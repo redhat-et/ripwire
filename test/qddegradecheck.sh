@@ -41,7 +41,7 @@
 #       pre-check refusal says the changed files were NOT tried, never that they "did not fit" (review C3).
 #   (G) near misses under project:1: an empty diff, a rename-only diff, a non-code-only diff, and A..A.
 #   (H) --quality-kinds: unknown kind refused naming the 12; refused beside --quality-ack; each single kind = (A)'s rows of
-#       that kind; all 12 named = byte-identical to no flag; on the working-tree form (CHECK-DEFAULTS) a selected kind's rows
+#       that kind (duplication: plus the per-group duplication row of each (A) reuse row); all 12 named = byte-identical to no flag; on the working-tree form (CHECK-DEFAULTS) a selected kind's rows
 #       are the full working-tree answer's rows of it, and all 13 named = that answer byte for byte.
 #   (I) --quality-ack is never pre-empted by the projection (review C2: project:1 acks in full, the same ledger as an
 #       unpressured ack); a real stop (crawl:12) refuses it (exit 5) and leaves the ledger untouched.
@@ -380,7 +380,27 @@ for k in complexity error-masking; do
 done
 qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$ALL14" --no-cache
 if [ "$RC" = "$wrc" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/W.xml"; then ok "(H) working tree, all 13 named: byte-identical to no selector"; else no "(H) working tree, all 13 named: rc=$RC (want $wrc) or output differs"; fi
-for k in api-surface complexity dead-code defect-shape duplication error-masking nesting new-clone-of-reused-helper params placeholder verbosity; do
+# A single clone kind keeps its per-group rows (#809, the 0.7.1 notes): one clone, one row is a merge of the full answer, so
+# --quality-kinds=duplication prints (A)'s duplication rows PLUS the duplication row of each group (A) reports as
+# new-clone-of-reused-helper — exactly one per reuse row, same members, and no other.
+qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=duplication" --no-cache
+if [ "$( attr "$WORK/o" skipped_why )" = selector ] && python3 - "$WORK/o" "$WORK/A.xml" <<'PY'
+import re, sys
+def rows(path, kind):
+    doc = open(path, encoding="utf-8", errors="replace").read()
+    return [m.group(0) for m in re.finditer(r'<r [^>]*/>', doc) if f' kind="{kind}"' in m.group(0)]
+def attr(row, a):
+    m = re.search(f' {a}="([^"]*)"', row)
+    return m.group(1) if m else None
+sel, fullDup, fullReuse = rows(sys.argv[1], "duplication"), rows(sys.argv[2], "duplication"), rows(sys.argv[2], "new-clone-of-reused-helper")
+assert rows(sys.argv[1], "new-clone-of-reused-helper") == [], "a reuse row in a duplication-only answer"
+twins = [r for r in sel if attr(r, "members") in {attr(f, "sym") for f in fullReuse}]
+assert fullReuse and len(twins) == len(fullReuse), (len(twins), len(fullReuse))
+assert fullDup and sorted(r for r in sel if r not in twins) == sorted(fullDup), (sel, fullDup)
+PY
+then ok "(H) --quality-kinds=duplication: exactly (A)'s duplication rows plus one per-group duplication row for each of (A)'s reuse rows"
+else no "(H) --quality-kinds=duplication: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want (A)'s $( rows "$WORK/A.xml" duplication | grep -c . ) + $( rows "$WORK/A.xml" new-clone-of-reused-helper | grep -c . ) per-group twin(s) why=$( attr "$WORK/o" skipped_why )"; fi
+for k in api-surface complexity dead-code defect-shape error-masking nesting new-clone-of-reused-helper params placeholder verbosity; do
     qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$k" --no-cache
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ]; then ok "(H) --quality-kinds=$k: exactly (A)'s $k rows"
     else no "(H) --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/A.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why )"; fi

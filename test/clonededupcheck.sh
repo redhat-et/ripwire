@@ -18,7 +18,9 @@
 #   (b) EDIT-CORRECTNESS — introducing a NEW exact clone of an EXISTING, WELL-REUSED (high-fan-in) helper into
 #       the working tree makes --quality-delta report BOTH a `duplication` regression AND a
 #       `new-clone-of-reused-helper` regression — proving BOTH consumers of the now-shared clone vectors still
-#       receive them (a dedup that dropped one consumer would silently lose a whole regression kind).
+#       receive them (a dedup that dropped one consumer would silently lose a whole regression kind). One clone,
+#       one row (QD-METRIC-FIXES): the full answer prints the reuse row alone, so the duplication consumer is read
+#       through --quality-kinds=duplication, where a single clone kind keeps its per-group rows.
 #   (b2) OVERLAP — only gating exact rows and their directly overlapping gating near rows merge.
 #       Acks cover component findings, and a single-kind selection preserves the per-group rows.
 #   (c) DETERMINISM — --quality-delta on a fixed tree is byte-stable across repeated runs.
@@ -115,6 +117,7 @@ EOF
 
 "$GOLD" "$REPO" --quality-delta --legend=full >"$TMP/g_qd_edit" 2>/dev/null; rcGold=$?
 "$BIN"  "$REPO" --quality-delta --legend=full >"$TMP/n_qd_edit" 2>/dev/null; rcEdit=$?
+"$BIN"  "$REPO" --quality-delta --quality-kinds=duplication --legend=full >"$TMP/n_qd_edit_dup" 2>/dev/null; rcEditDup=$?
 # The fields a golden binary from before LAND-809 also prints: the revised clone legend reads as one, the full legend's sim=/cover=
 # definitions and the attributes LAND-809 added (sim= and cover= on every clone row, tokens= on a new-clone-of-reused-helper row) come off; (b) checks those on their own.
 normalize_clone_legend(){ perl -pe 's/CLONE ROWS .*?idiom= alone changes nothing;/CLONE ROWS idiom= alone changes nothing;/; s/ sim= % alike, .*?(?= -->)//; s/ (?:sim|cover)="\d+"//g; s/(<r kind="new-clone-of-reused-helper"[^>]*?) tokens="\d+"/$1/g' "$1"; }
@@ -123,17 +126,20 @@ normalize_clone_legend(){ perl -pe 's/CLONE ROWS .*?idiom= alone changes nothing
     && ok "(b) --quality-delta matches golden after introducing an exact clone, apart from the revised clone legend, its sim=/cover= definitions and LAND-809's sim= cover= tokens=" \
     || no "(b) --quality-delta failed or changed the exact-clone report (exits $rcGold/$rcEdit): $(diff <(normalize_clone_legend "$TMP/g_qd_edit") <(normalize_clone_legend "$TMP/n_qd_edit") | head -5)"
 # the attributes the comparison above sets aside, on the new binary's rows: an exact group reads sim="100" cover="100" on both kinds,
-# and the reused-helper row's tokens= is the duplication row's
-dupTok="$( grep -o '<r kind="duplication"[^>]*>' "$TMP/n_qd_edit" | grep -o ' tokens="[0-9]*"' | head -1 )"
+# and the reused-helper row's tokens= is the duplication row's (the duplication row read under --quality-kinds=duplication)
+dupTok="$( grep -o '<r kind="duplication"[^>]*>' "$TMP/n_qd_edit_dup" | grep -o ' tokens="[0-9]*"' | head -1 )"
 helperRow="$( grep -o '<r kind="new-clone-of-reused-helper"[^>]*>' "$TMP/n_qd_edit" | head -1 )"
 [ -n "$dupTok" ] && printf '%s' "$helperRow" | grep -qF -- "$dupTok" \
-    && [ "$( grep -oE '<r kind="(duplication|new-clone-of-reused-helper)"[^>]*>' "$TMP/n_qd_edit" | grep -c ' sim="100" cover="100"' )" -ge 2 ] \
+    && [ "$( cat "$TMP/n_qd_edit" "$TMP/n_qd_edit_dup" | grep -oE '<r kind="(duplication|new-clone-of-reused-helper)"[^>]*>' | grep -c ' sim="100" cover="100"' )" -ge 2 ] \
     && ok "(b) the exact clone's rows read sim=\"100\" cover=\"100\", and the reused-helper row carries the group's$dupTok" \
     || no "(b) the exact clone's rows lack sim=\"100\" cover=\"100\" or the reused-helper tokens= ($dupTok): $helperRow"
 
-grep -q '<r kind="duplication"' "$TMP/n_qd_edit" \
-    && ok "(b) new binary reports a 'duplication' regression for the new clone (consumer #1 fires)" \
-    || no "(b) new binary MISSED the 'duplication' regression: $(cat "$TMP/n_qd_edit")"
+[ "$rcEditDup" -eq 2 ] && grep -q '<r kind="duplication" members="calc | calcDup"[^>]*gating="1"' "$TMP/n_qd_edit_dup" \
+    && ok "(b) new binary reports a 'duplication' regression for the new clone (consumer #1 fires; --quality-kinds=duplication)" \
+    || no "(b) new binary MISSED the 'duplication' regression (exit $rcEditDup): $(cat "$TMP/n_qd_edit_dup")"
+! grep -q '<r kind="duplication"' "$TMP/n_qd_edit" \
+    && ok "(b) one clone, one row: the full answer prints no duplication row beside the reused-helper row" \
+    || no "(b) the full answer prints a duplication row beside the reused-helper row: $(grep -o '<r kind="duplication"[^>]*>' "$TMP/n_qd_edit")"
 
 grep -q '<r kind="new-clone-of-reused-helper"' "$TMP/n_qd_edit" \
     && ok "(b) new binary reports 'new-clone-of-reused-helper' (consumer #2 fires — dedup kept BOTH consumers)" \
@@ -156,8 +162,9 @@ int calcMinor( long a, int b )
 EOF
 "$BIN" "$REPO" --quality-delta >"$TMP/n_overlap_minor" 2>/dev/null; rcMinor=$?
 if [ "$rcMinor" -eq 2 ] \
-   && grep -q '<r kind="duplication" members="calc | calcDup"[^>]*gating="1"' "$TMP/n_overlap_minor" \
-   && grep -Eq '<r kind="duplication" members="calc(Dup)? \| calcMinor"[^>]*sev="minor"[^>]*why="different parameter types"' "$TMP/n_overlap_minor"; then
+   && grep -q '<r kind="new-clone-of-reused-helper" sym="calc | calcDup"[^>]*gating="1"' "$TMP/n_overlap_minor" \
+   && grep -Eq '<r kind="new-clone-of-reused-helper" sym="calc(Dup)? \| calcMinor"[^>]*sev="minor"[^>]*why="different parameter types"' "$TMP/n_overlap_minor" \
+   && [ "$( grep -oE '<r kind="(duplication|new-clone-of-reused-helper)"' "$TMP/n_overlap_minor" | wc -l )" -eq 2 ]; then
     ok "(b2) minor near pair stays separate from the gating exact group"
 else
     no "(b2) expected a minor near pair next to the still-gating exact group"

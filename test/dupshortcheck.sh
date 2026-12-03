@@ -13,11 +13,14 @@
 #
 # WHAT THIS GATE PINS
 #   (A) MUST DEMOTE — each named false pair is reported minor (not gating) with idiom="one-statement", on
-#       both clone kinds where the fix carried both.
+#       its new-clone-of-reused-helper row where the fix carried both clone kinds: one clone, one row
+#       (QD-METRIC-FIXES), so such a pair also prints NO duplication row beside it (onerow).
 #   (B) MUST KEEP GATING — each named true pair still gates: the shared-constant pair, the one-line copy, the
 #       two-statement `afterLast` family, the same-file pair, the shared-callee pair, the two-statement copy.
 #   (C) COMMIT-LEVEL — exactly 7037e7e03, e4bd12b94 and 00cb4ac60 reach 0 gating rows; the other replays keep
-#       the counts the brief stated, so nobody over-claims what the idiom removed.
+#       the counts the brief stated, so nobody over-claims what the idiom removed. Since one clone, one row a group
+#       that carries both clone kinds is ONE row, so each count is the brief's less the groups that carried both
+#       (1d604ab41 3 -> 2, 760a433c7 2 -> 1, 3b7931830 14 -> 8).
 #   (D) PREMISE COUNT — the members the replays classified one-statement are counted. 0 FAILS (a classifier
 #       that never fires would pass every keep arm vacuously), and fewer than 16 of the 18 named one-statement
 #       members FAILS.
@@ -46,13 +49,13 @@ echo "dupshortcheck: BIN=$BIN REPO=$REPO"
 COMMITS="7037e7e03 0
 e4bd12b94 0
 00cb4ac60 0
-1d604ab41 3
+1d604ab41 2
 bae4d12f6 1
 c5b45f163 1
 1a009c9f7 4
 dd29aa8c2 1
-760a433c7 2
-3b7931830 14"
+760a433c7 1
+3b7931830 8"
 
 while read -r c _; do
     if ! git -C "$REPO" cat-file -e "$c^{commit}" 2>/dev/null || ! git -C "$REPO" cat-file -e "$c^^{commit}" 2>/dev/null; then
@@ -77,6 +80,15 @@ rows(){ tr '<' '\n' <"$TMP/$1.xml" | grep -E '^r kind="(duplication|new-clone-of
 pairrows(){ rows "$1" | grep -E "${4:-kind=\"duplication\"}" | grep -F "::$2 " | grep -F "::$3\""; pairrows_rev "$@"; }
 pairrows_rev(){ rows "$1" | grep -E "${4:-kind=\"duplication\"}" | grep -F "::$3 " | grep -F "::$2\""; }
 
+# onerow <commit> <memberA> <memberB> — one clone, one row: the pair's reuse row stands alone, no duplication row beside it
+onerow()
+{
+    local r
+    r="$( pairrows "$1" "$2" "$3" )"
+    if [ -z "$r" ]; then ok "$1: $2 | $3 is one row (no duplication row beside its new-clone-of-reused-helper row)"
+    else no "$1: $2 | $3 prints a duplication row beside its new-clone-of-reused-helper row: $r"; fi
+}
+
 # ── (A) must demote ───────────────────────────────────────────────────────────────────────────────────
 demoted()
 {
@@ -92,8 +104,8 @@ demoted()
 demoted 7037e7e03 siteLess          keyLess
 demoted e4bd12b94 errorMaskHitGates sameFamily
 demoted 00cb4ac60 isHandlerShaped   declinedCallMayReach
-demoted 00cb4ac60 isHandlerShaped   isServed
 demoted 00cb4ac60 isHandlerShaped   isServed  'kind="new-clone-of-reused-helper"'
+onerow  00cb4ac60 isHandlerShaped   isServed
 demoted 1d604ab41 shipsViewFlag     varSpansCover
 demoted bae4d12f6 containsAny       namesEvents
 
@@ -108,8 +120,8 @@ gates()
         *)             no "$c: $a | $b stopped gating (${kind#kind=}): $r";;
     esac
 }
-gates 760a433c7 recallBytesForTokens ceilingAllowanceBytes
 gates 760a433c7 recallBytesForTokens ceilingAllowanceBytes 'kind="new-clone-of-reused-helper"'
+onerow 760a433c7 recallBytesForTokens ceilingAllowanceBytes
 gates dd29aa8c2 qualifiedName        callerHopSelector
 gates bae4d12f6 containsAny          isKeyFileToken
 gates c5b45f163 isCQuoteRootProbe    isBareTsSpecifier
