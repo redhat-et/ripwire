@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-03, #875 (PR #972), rebased onto upstream/main 9407cf4fc: RE-DERIVED with UPDATE_GOLDEN=1 on the final sources.
+#   kParserVer and kIngestParserVerMirror 362 -> 364 (above historical rich 363; reserved rich 365): Lua ev coverage,
+#   repeat loops and transparent do blocks. ONE-PARSE stamps both lean and rich blobs with 364.
+#   kCacheVersion 58 and kQSnapCacheScheme 43 are unchanged from upstream: record shapes are unchanged.
 # 2026-12-02, train 0.7.1 (integration/train-071, on main 44a174986 + #968): RE-PIN ONLY, kQSnapCacheScheme unchanged. #979
 #   (SEARCH-KERNEL) re-pinned on its older base (kCacheVersion 57 / kParserVer 358); on this tip the watched text is main's
 #   58/362 plus #979's std:: -> rw::sortutil ordered searches in pythonDispatchedMethodIds, isDeadCandidate, uncalledBody and
