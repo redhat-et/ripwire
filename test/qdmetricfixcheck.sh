@@ -366,11 +366,14 @@ fi
 # ── §5 one line, one row ───────────────────────────────────────────────────────────────────────────────
 echo "-- §5 zero-evidence outranks borrowed-verdict on one line"
 Z="$WORK/ze"; mkdir -p "$Z/base/test" "$Z/after/test"
-HDR='#!/usr/bin/env bash
+HDR="$( cat <<'EOF'
+#!/usr/bin/env bash
 BIN="${1:?}"
 fail=0
 ok(){ printf "  PASS  %s\n" "$*"; }
-no(){ printf "  FAIL  %s\n" "$*"; fail=1; }'
+no(){ printf "  FAIL  %s\n" "$*"; fail=1; }
+EOF
+)"
 printf '%s\n' "$HDR" > "$Z/base/test/detcheck.sh"
 printf '%s\n' "$HDR" > "$Z/base/test/runcheck.sh"
 { printf '%s\n' "$HDR"
