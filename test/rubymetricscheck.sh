@@ -152,6 +152,13 @@ kl_c="${kl_c:-0}"; bl_c="${bl_c:-0}"; bb_c="${bb_c:-0}"
 [ "$bb_c" -eq "$kl_c" ] && ok "brace_blocks cx unchanged vs keyword_loops ($bb_c)" \
                         || no "brace_blocks cx ($bb_c) should equal keyword_loops cx ($kl_c)"
 
+# Ruby arrow lambda (issue #872 follow-up): `->(x) { }` parses as a `lambda` node whose body is a
+# `block`; counting both the lambda and that inner block double-counts nesting. Count the lambda once,
+# so via_lambda's nest reflects a single deepening for the lambda (not two).
+vl_n="$(metric via_lambda nest)"; vl_n="${vl_n:-0}"
+[ "$vl_n" -eq 3 ] && ok "via_lambda nest == 3 (lambda counted once, got $vl_n)" \
+                  || no "via_lambda nest should be 3 (lambda counted once, got $vl_n)"
+
 # determinism: two full runs byte-identical.
 r1="$("$BIN" "$DIR" --metrics --no-cache 2>/dev/null)"
 r2="$("$BIN" "$DIR" --metrics --no-cache 2>/dev/null)"
