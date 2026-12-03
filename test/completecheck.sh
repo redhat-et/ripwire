@@ -227,8 +227,11 @@ grep -q '\\"hits_capped\\":' "$TMP/m2.json" && ! grep -q '\\"complete\\":true' "
 groot(){ grep -o '<grep [^>]*>' | head -1; }
 U="$TMP/unix-window"; mkdir -p "$U/scripts"; printf 'int f(void)\n{\n    return 1;\n}\n' >"$U/a.c"
 for i in 1 2 3; do printf 'proc go {} { unixonly_lit_q 1 }\n' >"$U/scripts/r$i.tcl"; done
-UW="$( cd "$U" && "$BIN" . --no-cache --grep=unixonly_lit_q --limit=1 2>/dev/null )"; UA="$( cd "$U" && "$BIN" . --no-cache --grep=unixonly_lit_q 2>/dev/null )"
-if ! printf '%s' "$UW" | grep -q '<unindexed count="3" shown="1" capped="1"'; then
+UW="$( cd "$U" && "$BIN" . --no-cache --grep=unixonly_lit_q --limit=1 2>/dev/null )"; uw_rc=$?
+UA="$( cd "$U" && "$BIN" . --no-cache --grep=unixonly_lit_q 2>/dev/null )"; ua_rc=$?
+if [ "$uw_rc" != 0 ] || [ "$ua_rc" != 0 ]; then
+    no "grep (12u): a valid literal scan exited $uw_rc (--limit=1) / $ua_rc (whole)"
+elif ! printf '%s' "$UW" | grep -q '<unindexed count="3" shown="1" capped="1"'; then
     no 'grep (12u) premise: the --limit=1 page does not cut the 3-row unindexed listing'; printf '%s' "$UW" | groot
 elif ! printf '%s' "$UA" | groot | grep -q ' complete="1"'; then
     no 'grep (12u) control: the un-limited unindexed listing lost complete="1"'; printf '%s' "$UA" | groot
@@ -237,8 +240,8 @@ elif printf '%s' "$UW" | groot | grep -qE ' complete="1"| set="exact"'; then
 else
     ok 'grep (12u): a cut unindexed listing claims neither complete= nor set="exact"; the whole listing still does'
 fi
-mcp_call "$U" ',"limit":1' | sed 's/"distance"/"unixonly_lit_q"/' | "$BIN" --mcp >"$TMP/mu.json" 2>/dev/null
-mcp_call "$U" '' | sed 's/"distance"/"unixonly_lit_q"/' | "$BIN" --mcp >"$TMP/mua.json" 2>/dev/null
+mcp_call "$U" ',"limit":1' | sed 's/"distance"/"unixonly_lit_q"/' | "$BIN" --mcp >"$TMP/mu.json" 2>/dev/null   # status: output only — the premise/control arm below fails on a reply without the unindexed rows or complete
+mcp_call "$U" '' | sed 's/"distance"/"unixonly_lit_q"/' | "$BIN" --mcp >"$TMP/mua.json" 2>/dev/null   # status: output only — the premise/control arm below fails on a reply without the unindexed rows or complete
 if ! grep -q 'unindexed' "$TMP/mu.json" || ! grep -q '\\"complete\\":true' "$TMP/mua.json"; then
     no 'mcp grep (12u) premise/control: no unindexed rows, or the un-limited call lost complete true'
 elif grep -qE '\\"complete\\":true|\\"set\\":\\"exact\\"' "$TMP/mu.json"; then
