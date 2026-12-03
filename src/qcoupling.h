@@ -38,7 +38,10 @@
 #include "arch.h"               // computeModuleMetrics (Martin Ca/Ce/I/A/D per directory), ArchRules, archLayerOf, fnv1a64
 #include "lintrules.h"          // langOfPath, noFileEdgeLangBit — the languages whose file edges are not read
 #include "filter.h"             // isTestPath — the test scope a new cycle is judged in
+#include "clones.h"             // langBit — a Lang as one bit of a language mask
 #include "infra/sortutil.h"
+#include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives quality.h writes with
+#include "defectshape.h"        // defectshape::detail::capList — a cycle's file list, the defect rows' list form
 
 #include <algorithm>
 #include <cstdint>
@@ -94,8 +97,12 @@ inline std::uint32_t couplingEdgeTo( std::uint64_t e ) noexcept { return std::ui
 // A path as the coupling records spell it: root-relative, "." for the root directory itself.
 inline std::string couplingRel( std::string_view path, std::string_view root )
 {
-    const std::string_view rel = relForHash( path, root );
-    return rel.empty() ? std::string( "." ) : std::string( rel );
+    std::string rel( relForHash( path, root ) );
+    if( rel.empty() )
+    {
+        rel = ".";
+    }
+    return rel;
 }
 
 // The coupling facts of one indexed tree. Edges are the LOAD-TIME graph --deps and --arch read (lazy imports out,
@@ -203,21 +210,34 @@ inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view ro
 // not the coupling a design review asks about.
 namespace couplingclass
 {
-inline bool isTypeKind( SymKind k ) noexcept
+// what a symbol kind is to the type graph: a type, a member a type can own, or neither (a declarative table, one row per kind)
+enum class TypeRole : std::uint8_t { None, Type, Member };
+inline constexpr TypeRole kTypeRoleByKind[] = {
+    TypeRole::Member,   // Function (Python's methods are functions with a class scope)
+    TypeRole::Member,   // Method
+    TypeRole::Type,     // Class
+    TypeRole::Type,     // Struct
+    TypeRole::Type,     // Interface
+    TypeRole::None,     // Var
+    TypeRole::None,     // Section
+    TypeRole::None,     // Macro
+    TypeRole::None,     // Field
+    TypeRole::None,     // Other
+    TypeRole::None,     // ModuleScope
+    TypeRole::None,     // NamedType
+    TypeRole::None,     // Alias
+    TypeRole::None,     // FuncType
+};
+static_assert( std::size( kTypeRoleByKind ) == kSymKindCount, "kTypeRoleByKind: one row per SymKind" );
+inline TypeRole typeRole( SymKind k ) noexcept
 {
-    return k == SymKind::Class || k == SymKind::Struct || k == SymKind::Interface;
-}
-inline bool isCallableKind( SymKind k ) noexcept
-{
-    return k == SymKind::Function || k == SymKind::Method;
+    return kTypeRoleByKind[ static_cast<std::size_t>( k ) ];
 }
 // the languages whose members are often defined in another file than their type (a .cpp, an impl block in another module,
 // a Go method beside its package's type, a Swift/Kotlin extension, a C# partial class): a member whose scope names no type
 // in its own file belongs to the one type of that name in the tree, when there is exactly one
-inline bool definesMembersApart( Lang l ) noexcept
-{
-    return l == Lang::Cpp || l == Lang::C || l == Lang::ObjC || l == Lang::Rust || l == Lang::Go || l == Lang::Swift || l == Lang::Kotlin || l == Lang::CSharp;
-}
+inline constexpr std::uint32_t kMembersApartLangs = langBit( Lang::Cpp ) | langBit( Lang::C ) | langBit( Lang::ObjC ) | langBit( Lang::Rust ) | langBit( Lang::Go )
+                                                  | langBit( Lang::Swift ) | langBit( Lang::Kotlin ) | langBit( Lang::CSharp );
 // the last segment of a scope ("ns::Outer::Inner" or "pkg.Outer" -> the innermost name)
 inline std::string_view lastScopeSegment( std::string_view scope ) noexcept
 {
@@ -259,104 +279,114 @@ inline bool isProvenEdge( const Graph& g, std::size_t e ) noexcept
 }
 } // namespace couplingclass
 
-// The class facts of one indexed tree into `snap` (its class* fields). `g` is that tree's call graph.
-inline void couplingClassesOf( CouplingSnap& snap, const IngestResult& ing, const Graph& g, std::string_view root )
+namespace couplingclass
 {
-    using namespace couplingclass;
-    snap.classKnown = true;
-    const std::size_t symbolCount = ing.symbols.size();
-    const std::size_t fileCount   = ing.files.size();
-    std::vector<char> testFile( fileCount, 0 );
+// The types of a tree (non-test class/struct/interface symbols) and the type that owns each symbol.
+struct Owners
+{
+    std::vector<char>                           testFile;      // per file: 1 = test scope, out of the graph
+    std::vector<NodeId>                         typeSyms;      // the type symbols, in symbol order
+    std::vector<std::vector<NodeId>>            typesInFile;   // per file: its type symbols
+    std::vector<std::pair<std::string, NodeId>> byName;        // sorted (bare name, type symbol): the defined-apart fallback
+    std::vector<NodeId>                         ownerSym;      // per symbol: the owning type (a type owns itself), kNoNode = none
+    std::uint32_t                               typedLangs = 0, ownedLangs = 0;
+};
+
+// The one type of that name in the tree, or kNoNode when there is none or more than one (no guess between two).
+inline NodeId uniqueTypeNamed( const Owners& o, std::string_view name )
+{
+    const auto lo = std::lower_bound( o.byName.begin(), o.byName.end(), name, []( const std::pair<std::string, NodeId>& a, std::string_view b ) { return a.first < b; } );
+    if( lo == o.byName.end() || lo->first != name || ( lo + 1 != o.byName.end() && ( lo + 1 )->first == name ) )
+    {
+        return kNoNode;
+    }
+    return lo->second;
+}
+
+// The type that owns member `s`: its scope names a type in the same file (lcom4's rule), else — defined apart — the one type of
+// that name in the tree, else the innermost type in its file whose span holds it.
+inline NodeId ownerOfMember( const Owners& o, const IngestResult& ing, const Symbol& s )
+{
+    if( !s.scope.empty() )
+    {
+        const std::string_view seg = lastScopeSegment( s.scope );
+        for( const NodeId t : o.typesInFile[ s.fileId ] )
+        {
+            if( std::string_view( ing.symbols[t].name ) == seg )
+            {
+                return t;
+            }
+        }
+        const NodeId apart = ( kMembersApartLangs & langBit( s.lang ) ) != 0 ? uniqueTypeNamed( o, seg ) : kNoNode;
+        if( apart != kNoNode )
+        {
+            return apart;   // `int Store::get()` in a .cpp, an `impl Store` or a Go method in another file
+        }
+    }
+    NodeId        owner = kNoNode;
+    std::uint32_t span  = 0xFFFFFFFFu;
+    for( const NodeId t : o.typesInFile[ s.fileId ] )
+    {
+        const Symbol& ts = ing.symbols[t];
+        if( t != s.id && ts.sigStartByte <= s.sigStartByte && s.endByte <= ts.endByte && ts.endByte - ts.sigStartByte < span )
+        {
+            owner = t;
+            span  = ts.endByte - ts.sigStartByte;
+        }
+    }
+    return owner;
+}
+
+inline Owners ownersOf( const IngestResult& ing, std::string_view root )
+{
+    Owners            o;
+    const std::size_t fileCount = ing.files.size();
+    o.testFile.assign( fileCount, 0 );
     for( std::size_t f = 0; f < fileCount; ++f )
     {
-        testFile[f] = isTestPath( relForHash( ing.files[f], root ) ) ? 1 : 0;
+        o.testFile[f] = isTestPath( relForHash( ing.files[f], root ) ) ? 1 : 0;
     }
-
-    // the types, in symbol order first; identities sorted below
-    std::vector<NodeId>                              typeSyms;
-    std::vector<std::vector<NodeId>>                 typesInFile( fileCount );
-    std::vector<std::pair<std::string, NodeId>>      byName;   // sorted (bare name, type symbol) for the out-of-line fallback
+    o.typesInFile.resize( fileCount );
+    o.ownerSym.assign( ing.symbols.size(), kNoNode );
+    const auto inScope = [ & ]( const Symbol& s ) { return s.fileId < fileCount && o.testFile[ s.fileId ] == 0; };
     for( const Symbol& s : ing.symbols )
     {
-        if( isTypeKind( s.kind ) && s.fileId < fileCount && testFile[ s.fileId ] == 0 )
+        if( typeRole( s.kind ) == TypeRole::Type && inScope( s ) )
         {
-            typeSyms.push_back( s.id );
-            typesInFile[ s.fileId ].push_back( s.id );
-            byName.emplace_back( std::string( s.name ), s.id );
+            o.typeSyms.push_back( s.id );
+            o.typesInFile[ s.fileId ].push_back( s.id );
+            o.byName.emplace_back( std::string( s.name ), s.id );
+            o.ownerSym[ s.id ] = s.id;
+            o.typedLangs |= langBit( s.lang );
         }
     }
-    std::sort( byName.begin(), byName.end() );
-    const auto uniqueByName = [ & ]( std::string_view name ) -> NodeId
-    {
-        const auto lo = std::lower_bound( byName.begin(), byName.end(), name, []( const std::pair<std::string, NodeId>& a, std::string_view b ) { return a.first < b; } );
-        if( lo == byName.end() || lo->first != name || ( lo + 1 != byName.end() && ( lo + 1 )->first == name ) )
-        {
-            return kNoNode;   // none, or two types share the name: no guess between them
-        }
-        return lo->second;
-    };
-
-    // owner type symbol of every symbol (a type owns itself), kNoNode = no owner
-    std::vector<NodeId> ownerSym( symbolCount, kNoNode );
-    std::uint32_t       typedLangs = 0, ownedLangs = 0;
-    for( const NodeId t : typeSyms )
-    {
-        ownerSym[t] = t;
-        typedLangs |= std::uint32_t( 1 ) << static_cast<std::uint32_t>( ing.symbols[t].lang );
-    }
+    std::sort( o.byName.begin(), o.byName.end() );
     for( const Symbol& s : ing.symbols )
     {
-        if( !isCallableKind( s.kind ) || s.fileId >= fileCount || testFile[ s.fileId ] != 0 )
-        {
-            continue;
-        }
-        NodeId owner = kNoNode;
-        if( !s.scope.empty() )
-        {
-            const std::string_view seg = lastScopeSegment( s.scope );
-            for( const NodeId t : typesInFile[ s.fileId ] )
-            {
-                if( std::string_view( ing.symbols[t].name ) == seg )
-                {
-                    owner = t;   // lcom4's rule: the scope names a type in the same file (first, lowest id)
-                    break;
-                }
-            }
-            if( owner == kNoNode && definesMembersApart( s.lang ) )
-            {
-                owner = uniqueByName( seg );   // `int Store::get()` in a .cpp, an `impl Store` or a Go method in another file
-            }
-        }
-        if( owner == kNoNode )
-        {
-            std::uint32_t span = 0xFFFFFFFFu;   // the innermost type whose span holds the member
-            for( const NodeId t : typesInFile[ s.fileId ] )
-            {
-                const Symbol& ts = ing.symbols[t];
-                if( t != s.id && ts.sigStartByte <= s.sigStartByte && s.endByte <= ts.endByte && ts.endByte - ts.sigStartByte < span )
-                {
-                    owner = t;
-                    span  = ts.endByte - ts.sigStartByte;
-                }
-            }
-        }
+        const NodeId owner = typeRole( s.kind ) == TypeRole::Member && inScope( s ) ? ownerOfMember( o, ing, s ) : kNoNode;
         if( owner != kNoNode )
         {
-            ownerSym[ s.id ] = owner;
-            ownedLangs |= std::uint32_t( 1 ) << static_cast<std::uint32_t>( ing.symbols[ owner ].lang );
+            o.ownerSym[ s.id ] = owner;
+            o.ownedLangs |= langBit( ing.symbols[ owner ].lang );
         }
     }
-    snap.classUnreadLangs = typedLangs & ~ownedLangs;
+    return o;
+}
 
-    // identities: sorted, and each type symbol's slot (two symbols with one identity — a re-opened type — share a slot)
+inline constexpr std::uint32_t kNoSlot = 0xFFFFFFFFu;
+
+// snap.classIds (sorted identities "path\x1fname") and classLine; returns each type symbol's slot (two symbols of one identity,
+// a re-opened type, share one).
+inline std::vector<std::uint32_t> assignClassSlots( CouplingSnap& snap, const IngestResult& ing, const Owners& o, std::string_view root )
+{
     std::vector<std::pair<std::string, NodeId>> ids;
-    ids.reserve( typeSyms.size() );
-    for( const NodeId t : typeSyms )
+    ids.reserve( o.typeSyms.size() );
+    for( const NodeId t : o.typeSyms )
     {
         ids.emplace_back( couplingRel( ing.files[ ing.symbols[t].fileId ], root ) + '\x1f' + typeName( ing.symbols[t] ), t );
     }
     std::sort( ids.begin(), ids.end() );
-    std::vector<std::uint32_t> slotOfType( symbolCount, 0xFFFFFFFFu );
+    std::vector<std::uint32_t> slotOfType( ing.symbols.size(), kNoSlot );
     for( const auto& [ id, t ] : ids )
     {
         if( snap.classIds.empty() || snap.classIds.back() != id )
@@ -366,190 +396,173 @@ inline void couplingClassesOf( CouplingSnap& snap, const IngestResult& ing, cons
         }
         slotOfType[t] = std::uint32_t( snap.classIds.size() - 1 );
     }
-    const auto slotOf = [ & ]( NodeId sym ) -> std::uint32_t
-    {
-        return sym < symbolCount && ownerSym[sym] != kNoNode ? slotOfType[ ownerSym[sym] ] : 0xFFFFFFFFu;
-    };
+    return slotOfType;
+}
 
-    // edges rolled up to types, and RFC's response set: own member names + the distinct callables they call
-    const std::uint32_t                     classCount = std::uint32_t( snap.classIds.size() );
-    std::vector<std::vector<std::uint64_t>> response( classCount );
-    const auto memberKey = [ & ]( NodeId sym ) -> std::uint64_t
+// snap.classEdges, classNameEdges and classRfc from the call graph: each proven edge rolled up to (owning type, owning type),
+// and RFC's response set per type: its own member names plus the distinct members it calls.
+inline void rollUpClassEdges( CouplingSnap& snap, const IngestResult& ing, const Graph& g, const Owners& o, const std::vector<std::uint32_t>& slotOfType )
+{
+    const std::size_t symbolCount = ing.symbols.size();
+    const auto        slotOf      = [ & ]( NodeId sym ) { return o.ownerSym[sym] != kNoNode ? slotOfType[ o.ownerSym[sym] ] : kNoSlot; };
+    const auto        memberKey   = [ & ]( NodeId sym ) -> std::uint64_t
     {
-        const Symbol&       s    = ing.symbols[sym];
         const std::uint32_t slot = slotOf( sym );
-        const std::uint64_t name = fnv1a64( s.name ) & 0xFFFFFFFFu;   // a declaration and its definition are one method
-        return slot != 0xFFFFFFFFu ? ( std::uint64_t( 1 ) << 63 ) | ( std::uint64_t( slot ) << 32 ) | name : ( std::uint64_t( s.fileId ) << 32 ) | name;
+        const std::uint64_t name = fnv1a64( ing.symbols[sym].name ) & 0xFFFFFFFFu;   // a declaration and its definition are one method
+        return slot != kNoSlot ? ( std::uint64_t( 1 ) << 63 ) | ( std::uint64_t( slot ) << 32 ) | name : ( std::uint64_t( ing.symbols[sym].fileId ) << 32 ) | name;
     };
-    const std::size_t outRows = g.outOff.empty() ? 0 : std::min( symbolCount, g.outOff.size() - 1 );
-    for( NodeId a = 0; a < symbolCount; ++a )
+    std::vector<std::vector<std::uint64_t>> response( snap.classIds.size() );
+    const std::size_t                       outRows = g.outOff.empty() ? 0 : std::min( symbolCount, g.outOff.size() - 1 );
+    for( NodeId a = 0; a < outRows; ++a )
     {
-        const std::uint32_t from = slotOf( a );
-        if( from == 0xFFFFFFFFu )
+        const std::uint32_t from     = slotOf( a );
+        const bool          isMember = typeRole( ing.symbols[a].kind ) == TypeRole::Member;
+        if( from == kNoSlot )
         {
             continue;
         }
-        const bool isMember = isCallableKind( ing.symbols[a].kind );
         if( isMember )
         {
             response[from].push_back( memberKey( a ) );
         }
-        if( a >= outRows )
-        {
-            continue;
-        }
         for( std::uint32_t e = g.outOff[a]; e < g.outOff[ std::size_t( a ) + 1 ]; ++e )
         {
             const NodeId b = g.outTargets[e];
-            if( b >= symbolCount || testFile[ ing.symbols[b].fileId ] != 0 )
+            if( b >= symbolCount || o.testFile[ ing.symbols[b].fileId ] != 0 )
             {
                 continue;
             }
-            const std::uint32_t to = slotOf( b );
+            const std::uint32_t to       = slotOf( b );
+            const bool          crossing = to != kNoSlot && to != from;
             if( !isProvenEdge( g, e ) )
             {
-                snap.classNameEdges += to != 0xFFFFFFFFu && to != from ? 1u : 0u;
+                snap.classNameEdges += crossing ? 1u : 0u;
                 continue;
             }
-            if( isMember && isCallableKind( ing.symbols[b].kind ) )
+            if( isMember && typeRole( ing.symbols[b].kind ) == TypeRole::Member )
             {
                 response[from].push_back( memberKey( b ) );
             }
-            if( to != 0xFFFFFFFFu && to != from )
+            if( crossing )
             {
                 snap.classEdges.push_back( packCouplingEdge( from, to ) );
             }
         }
     }
     rw::sortutil::sortUnique( snap.classEdges );
-    snap.classRfc.resize( classCount );
-    for( std::uint32_t c = 0; c < classCount; ++c )
+    snap.classRfc.resize( response.size() );
+    for( std::size_t c = 0; c < response.size(); ++c )
     {
         rw::sortutil::sortUnique( response[c] );
         snap.classRfc[c] = std::uint32_t( response[c].size() );
     }
 }
+} // namespace couplingclass
+
+// The class facts of one indexed tree into `snap` (its class* fields). `g` is that tree's call graph.
+inline void couplingClassesOf( CouplingSnap& snap, const IngestResult& ing, const Graph& g, std::string_view root )
+{
+    const couplingclass::Owners        owners     = couplingclass::ownersOf( ing, root );
+    const std::vector<std::uint32_t>   slotOfType = couplingclass::assignClassSlots( snap, ing, owners, root );
+    couplingclass::rollUpClassEdges( snap, ing, g, owners, slotOfType );
+    snap.classKnown       = true;
+    snap.classUnreadLangs = owners.typedLangs & ~owners.ownedLangs;
+}
 
 // ── the blob form (appended to the qsnap blob; quality.h serializeSnapshot / deserializeSnapshot) ──────────────────
-namespace couplingblob
-{
-template <class T>
-inline void put( std::string& buf, T v )
-{
-    buf.append( reinterpret_cast<const char*>( &v ), sizeof( T ) );
-}
-template <class T>
-inline bool get( const char*& p, const char* end, T& out )
-{
-    if( end - p < static_cast<std::ptrdiff_t>( sizeof( T ) ) )
-    {
-        return false;
-    }
-    std::memcpy( &out, p, sizeof( T ) );
-    p += sizeof( T );
-    return true;
-}
-inline void putText( std::string& buf, std::string_view s )
-{
-    put( buf, std::uint32_t( s.size() ) );
-    buf.append( s );
-}
-inline bool getText( const char*& p, const char* end, std::string& out )
-{
-    std::uint32_t n = 0;
-    if( !get( p, end, n ) || std::uint64_t( end - p ) < n )
-    {
-        return false;
-    }
-    out.assign( p, n );
-    p += n;
-    return true;
-}
-inline void putWords( std::string& buf, const std::vector<std::uint64_t>& v )
-{
-    put( buf, std::uint32_t( v.size() ) );
-    for( const std::uint64_t x : v )
-    {
-        put( buf, x );
-    }
-}
-// `limit` bounds an index word's two halves (an edge names two paths); 0 = a plain word
-inline bool getWords( const char*& p, const char* end, std::vector<std::uint64_t>& v, std::uint64_t limit )
-{
-    std::uint32_t n = 0;
-    if( !get( p, end, n ) || std::uint64_t( end - p ) / sizeof( std::uint64_t ) < n )
-    {
-        return false;
-    }
-    v.resize( n );
-    for( std::uint64_t& x : v )
-    {
-        if( !get( p, end, x ) || ( limit != 0 && ( couplingEdgeFrom( x ) >= limit || couplingEdgeTo( x ) >= limit ) ) )
-        {
-            return false;
-        }
-    }
-    return std::is_sorted( v.begin(), v.end() );
-}
-} // namespace couplingblob
-
+// Every field through the blob's own primitives (qsnapio.h). A text is a u32 length then its bytes; a word list is a u32
+// count then its u64s, sorted, and an index word's two halves are bounded by the list it indexes.
 inline void appendCouplingBlob( std::string& buf, const CouplingSnap& s )
 {
-    using namespace couplingblob;
-    put( buf, std::uint8_t( s.known ? 1 : 0 ) );
-    put( buf, s.unreadLangs );
-    put( buf, std::uint32_t( s.paths.size() ) );
+    const auto text = [ &buf ]( std::string_view t )
+    {
+        qsnapPut( buf, std::uint32_t( t.size() ) );
+        buf.append( t );
+    };
+    const auto words = [ &buf ]( const std::vector<std::uint64_t>& v )
+    {
+        qsnapPut( buf, std::uint32_t( v.size() ) );
+        for( const std::uint64_t x : v )
+        {
+            qsnapPut( buf, x );
+        }
+    };
+    qsnapPut( buf, std::uint8_t( s.known ? 1 : 0 ) );
+    qsnapPut( buf, s.unreadLangs );
+    qsnapPut( buf, std::uint32_t( s.paths.size() ) );
     for( const std::string& p : s.paths )
     {
-        putText( buf, p );
+        text( p );
     }
-    putWords( buf, s.edges );
-    putWords( buf, s.cut );
-    putWords( buf, s.fileHashes );
-    put( buf, std::uint32_t( s.dirs.size() ) );
+    words( s.edges );
+    words( s.cut );
+    words( s.fileHashes );
+    qsnapPut( buf, std::uint32_t( s.dirs.size() ) );
     for( const CouplingDir& d : s.dirs )
     {
-        putText( buf, d.path );
-        put( buf, d.ca );
-        put( buf, d.ce );
-        put( buf, d.totalTypes );
-        put( buf, d.abstractTypes );
-        put( buf, std::uint8_t( d.unknown ? 1 : 0 ) );
+        text( d.path );
+        qsnapPut( buf, d.ca );
+        qsnapPut( buf, d.ce );
+        qsnapPut( buf, d.totalTypes );
+        qsnapPut( buf, d.abstractTypes );
+        qsnapPut( buf, std::uint8_t( d.unknown ? 1 : 0 ) );
     }
     // v46: the class facts (classLine is the target's locator, never stored)
-    put( buf, std::uint8_t( s.classKnown ? 1 : 0 ) );
-    put( buf, s.classUnreadLangs );
-    put( buf, s.classNameEdges );
-    put( buf, std::uint32_t( s.classIds.size() ) );
+    qsnapPut( buf, std::uint8_t( s.classKnown ? 1 : 0 ) );
+    qsnapPut( buf, s.classUnreadLangs );
+    qsnapPut( buf, s.classNameEdges );
+    qsnapPut( buf, std::uint32_t( s.classIds.size() ) );
     for( std::size_t c = 0; c < s.classIds.size(); ++c )
     {
-        putText( buf, s.classIds[c] );
-        put( buf, s.classRfc[c] );
+        text( s.classIds[c] );
+        qsnapPut( buf, s.classRfc[c] );
     }
-    putWords( buf, s.classEdges );
+    words( s.classEdges );
 }
 
 // false on any short or malformed record (the caller rejects the whole blob, the qsnap way)
 inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
 {
-    using namespace couplingblob;
-    std::uint8_t  known = 0;
-    std::uint32_t pathCount = 0, dirCount = 0;
-    if( !get( p, end, known ) || !get( p, end, s.unreadLangs ) || !get( p, end, pathCount ) || std::uint64_t( end - p ) / sizeof( std::uint32_t ) < pathCount )
+    const auto text = [ &p, end ]( std::string& out )
+    {
+        std::uint32_t n = 0;
+        if( !qsnapGet( p, end, n ) || std::uint64_t( end - p ) < n )
+        {
+            return false;
+        }
+        out.assign( p, n );
+        p += n;
+        return true;
+    };
+    // `limit` bounds an index word's two halves (an edge names two entries); 0 = a plain word
+    const auto words = [ &p, end ]( std::vector<std::uint64_t>& v, std::uint64_t limit )
+    {
+        std::uint32_t n = 0;
+        if( !qsnapGet( p, end, n ) || !qsnapCountFits( p, end, n, sizeof( std::uint64_t ) ) )
+        {
+            return false;
+        }
+        v.resize( n );
+        for( std::uint64_t& x : v )
+        {
+            if( !qsnapGet( p, end, x ) || ( limit != 0 && ( couplingEdgeFrom( x ) >= limit || couplingEdgeTo( x ) >= limit ) ) )
+            {
+                return false;
+            }
+        }
+        return std::is_sorted( v.begin(), v.end() );
+    };
+    std::uint8_t  known = 0, classKnown = 0;
+    std::uint32_t pathCount = 0, dirCount = 0, classCount = 0;
+    if( !qsnapGet( p, end, known ) || !qsnapGet( p, end, s.unreadLangs ) || !qsnapGet( p, end, pathCount )
+        || !qsnapCountFits( p, end, pathCount, sizeof( std::uint32_t ) ) )
     {
         return false;
     }
     s.known = known != 0;
     s.paths.resize( pathCount );
-    for( std::string& path : s.paths )
-    {
-        if( !getText( p, end, path ) )
-        {
-            return false;
-        }
-    }
-    if( !getWords( p, end, s.edges, pathCount ) || !getWords( p, end, s.cut, pathCount ) || !getWords( p, end, s.fileHashes, 0 ) || !get( p, end, dirCount )
-        || std::uint64_t( end - p ) / ( sizeof( std::uint32_t ) * 5 ) < dirCount )
+    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, 0 )
+        || !qsnapGet( p, end, dirCount ) || !qsnapCountFits( p, end, dirCount, sizeof( std::uint32_t ) * 5 ) )
     {
         return false;
     }
@@ -557,17 +570,15 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     for( CouplingDir& d : s.dirs )
     {
         std::uint8_t unknown = 0;
-        if( !getText( p, end, d.path ) || !get( p, end, d.ca ) || !get( p, end, d.ce ) || !get( p, end, d.totalTypes ) || !get( p, end, d.abstractTypes )
-            || !get( p, end, unknown ) )
+        if( !text( d.path ) || !qsnapGet( p, end, d.ca ) || !qsnapGet( p, end, d.ce ) || !qsnapGet( p, end, d.totalTypes ) || !qsnapGet( p, end, d.abstractTypes )
+            || !qsnapGet( p, end, unknown ) )
         {
             return false;
         }
         d.unknown = unknown != 0;
     }
-    std::uint8_t  classKnown = 0;
-    std::uint32_t classCount = 0;
-    if( !get( p, end, classKnown ) || !get( p, end, s.classUnreadLangs ) || !get( p, end, s.classNameEdges ) || !get( p, end, classCount )
-        || std::uint64_t( end - p ) / ( sizeof( std::uint32_t ) * 2 ) < classCount )
+    if( !qsnapGet( p, end, classKnown ) || !qsnapGet( p, end, s.classUnreadLangs ) || !qsnapGet( p, end, s.classNameEdges ) || !qsnapGet( p, end, classCount )
+        || !qsnapCountFits( p, end, classCount, sizeof( std::uint32_t ) * 2 ) )
     {
         return false;
     }
@@ -576,12 +587,12 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     s.classRfc.resize( classCount );
     for( std::uint32_t c = 0; c < classCount; ++c )
     {
-        if( !getText( p, end, s.classIds[c] ) || !get( p, end, s.classRfc[c] ) || ( c > 0 && !( s.classIds[c - 1] < s.classIds[c] ) ) )
+        if( !text( s.classIds[c] ) || !qsnapGet( p, end, s.classRfc[c] ) || ( c > 0 && !( s.classIds[c - 1] < s.classIds[c] ) ) )
         {
             return false;
         }
     }
-    return getWords( p, end, s.classEdges, classCount );
+    return words( s.classEdges, classCount );
 }
 
 // ── the comparison ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -600,7 +611,6 @@ inline constexpr std::string_view couplingAtName( CouplingAt at ) noexcept
 inline constexpr std::string_view kCouplingNewCycle      = "new-cycle";
 inline constexpr std::string_view kCouplingChange        = "coupling-change";
 inline constexpr std::uint32_t    kCouplingCandidateDelta = 3;   // #845 ruling: |dCa| or |dCe| >= 3 is the first gating candidate
-inline constexpr std::size_t      kCouplingCycleShown     = 8;   // a cycle row lists at most this many members, then +N
 
 // One coupling finding, independent of the row type (quality.h adapts it to a Regression).
 struct CouplingFinding
@@ -909,21 +919,6 @@ inline std::vector<std::vector<std::string>> cyclesOf( const CouplingSnap& s, co
     return out;
 }
 
-inline std::string joinListed( const std::vector<std::string>& v )
-{
-    std::string out;
-    for( std::size_t i = 0; i < v.size() && i < kCouplingCycleShown; ++i )
-    {
-        out += i == 0 ? "" : " ";
-        out += v[i];
-    }
-    if( v.size() > kCouplingCycleShown )
-    {
-        out += " +" + std::to_string( v.size() - kCouplingCycleShown );
-    }
-    return out;
-}
-
 // new-cycle: a target cycle with a file no baseline cycle held, or one that merges two baseline cycles
 inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std::string>& basePaths, const CouplingSnap& now, std::vector<CouplingFinding>& out )
 {
@@ -978,10 +973,10 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
             identity += p;
         }
         f.key = fnv1a64( identity );
-        f.attrs.emplace_back( "cycle", joinListed( cycle ) );
+        f.attrs.emplace_back( "cycle", defectshape::detail::capList( cycle ) );
         if( !joined.empty() && grewFrom.size() > 0 )
         {
-            f.attrs.emplace_back( "joined", joinListed( joined ) );
+            f.attrs.emplace_back( "joined", defectshape::detail::capList( joined ) );
         }
         if( grewFrom.size() >= 2 )
         {

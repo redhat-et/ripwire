@@ -61,7 +61,7 @@ rc(){ cat "$1/qd.rc"; }
 # ── (A) a new cycle outside test scope ──────────────────────────────────────────────────────────────────
 R="$( newRepo a )"; ( cd "$R" && put src/x.h '#include "y.h"\nint x();\n' && put src/y.h 'int y();\n' && commit base \
     && put src/y.h '#include "x.h"\nint y();\n' && commit head ); qd "$R"
-nA="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/x.h src/y.h"[^>]*' )"; gA="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
+nA="$( count "$R" 'facet="new-cycle"[^>]*cycle="src/x.h, src/y.h"[^>]*' )"; gA="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
 if [ "$nA" = 1 ] && [ "$gA" = 1 ] && [ "$( rc "$R" )" = 2 ]; then ok "(A) a new src/ cycle is one new-cycle row that gates (exit 2)"
 else no "(A) new-cycle rows=$nA gating rows=$gA rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
 

@@ -1706,7 +1706,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "ca", "r ca=/ce=: a coupling row's afferent (what depends on it) / efferent (what it depends on) count, baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines ce=
     { "i", "r i=/a=/d=: instability Ce/(Ca+Ce), abstractness, distance |A+I-1|, baseline..now (a= d= at=dir only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines a= d=
     { "cand", "r cand=1: Ca or Ce moved by 3 or more, the first gating candidate; report-only today", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "cycle", "r cycle=: a new-cycle row's files (8, then +N); joined= the files the change put in an existing cycle; merged=N cycles it joined into one", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines joined= merged=
+    { "cycle", "r cycle=: a new-cycle row's files (4, then +N); joined= the files the change put in an existing cycle; merged=N cycles it joined into one", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines joined= merged=
     { "scope", "r scope=test: a new cycle whose new files are all test code: sev=minor, never gating", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "monster", "r monster=1: over 5x the ccx bar and grew by now-was (10+): major at any %; put the new branch in a helper", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "similar", "r similar=N: the params list is new or grew and holds N>=3 adjacent same-typed params (C/C++); a swapped call compiles; pass a named struct; never gates", true, "r", MapHeaderRead::No, {}, "quality-delta" },

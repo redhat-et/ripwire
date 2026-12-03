@@ -1,0 +1,3 @@
+### Added — `ripwire <dir> --arch-init` writes the optional `.ripwire_arch_rules`, and keeps it current
+
+`--arch-init` seeds one `layer` per top-level directory (or per subdirectory, when one directory holds every file), with comment lines explaining the grammar. `--arch-init=-` prints the file without writing it. A rerun never clobbers: every existing line is kept verbatim and in order, a new directory gets one appended `layer` line, a layer that no longer matches any file is kept under a `# stale:` comment, and an unchanged layout leaves the file byte-identical. The answer says `added=`, `stale=` and `unchanged=`. A file that does not parse is refused (exit 1, with the parser's `path:line`) and left untouched. Gate: `test/archinitcheck.sh`.
