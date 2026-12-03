@@ -745,5 +745,77 @@ done
 command -v xmllint >/dev/null 2>&1 && { printf '%s' "$W1" | xmllint --noout - 2>/dev/null \
     && ok 'whereis (18): the dirty-checkout document is well-formed' || no 'whereis (18): the dirty-checkout document fails xmllint'; }
 
+# ── 19) AG-EDGES-984: a SHORT off-index scan never grades exact ────────────────────────────────────────
+# The grep answer also scans the unindexed (unsupported-extension) files and lists their hits. When that scan skipped a file it
+# could not read, or the crawl's candidate rows stopped at 500 a class, the only hit may sit in a file it never read; complete=,
+# set="exact" and stop= ("a further search finds nothing more") were still served (12-03: an unreadable notes.zzz and the 701st
+# .zzz file each held the only other hit). Arms: (19a) control, every off-index file read: the claim stands, so the fixture CAN
+# claim; (19b) an unreadable off-index file: no claim, set="floor" why="short", the skip disclosed; (19c) 701 candidates past the
+# 500 cap: the same, with unindexed_candidates_capped="1"; (19d) the MCP grep twin of 19b/19c; (19e) the routed --for find-literal
+# answer (its one indexed hit graded exact before) carries no stop=. PREMISE: the short arms count the fixtures they could build
+# (an unreadable file needs a non-root user) and FAIL on zero.
+AX="$TMP/aux"; mkdir -p "$AX/ok" "$AX/unread" "$AX/capped"
+for d in ok unread capped; do
+    printf 'def b():\n    raise ValueError("needle phrase qx")\n' >"$AX/$d/b.py"
+    ( cd "$AX/$d" && git init -q . ) >/dev/null 2>&1
+done
+printf 'nothing here\n' >"$AX/ok/notes.zzz"
+printf 'needle phrase qx\n' >"$AX/unread/notes.zzz"; chmod 000 "$AX/unread/notes.zzz"
+for i in $( seq 100 800 ); do printf 'nothing\n' >"$AX/capped/n$i.zzz"; done
+printf 'needle phrase qx\n' >"$AX/capped/z999.zzz"
+# every run's exit status is tested: a non-zero rc prints the reason and yields no root, so every arm that reads it goes red
+groot(){
+    local rc; "$BIN" "$1" --no-cache --grep='needle phrase qx' --grep-in=any >"$TMP/aux.out" 2>/dev/null; rc=$?
+    if [ "$rc" -ne 0 ]; then printf '  NOTE  grep on %s exited %s\n' "${1##*/}" "$rc" >&2; return 0; fi
+    root_of grep <"$TMP/aux.out"
+}
+OKR="$( groot "$AX/ok" )"
+printf '%s' "$OKR" | grep -q ' complete="1".* set="exact".* stop=' \
+    && ok '(19a) control: every off-index file read, the claim stands (complete="1" set="exact" stop=)' \
+    || { no '(19a) control lost its claim: the short arms below cannot fail'; printf '%s\n' "$OKR"; }
+nshort=0
+short_arm(){   # $1 label, $2 dir, $3 the disclosure that must name the cause
+    local r; r="$( groot "$2" )"
+    [ -n "$r" ] && nshort=$(( nshort + 1 ))   # the premise counts answers SEEN, so a crashed or silent binary leaves it at zero
+    if printf '%s' "$r" | grep -q ' hits="1"' && printf '%s' "$r" | grep -q ' set="floor" why="short"' \
+       && printf '%s' "$r" | grep -q "$3" && ! printf '%s' "$r" | grep -qE ' complete="1"| stop='; then
+        ok "$1: no complete=/stop=, set=\"floor\" why=\"short\", $3"
+    else
+        no "$1: a short off-index scan still claims, or lost its disclosure ($3)"; printf '%s\n' "$r"
+    fi
+}
+if [ -r "$AX/unread/notes.zzz" ]; then
+    printf '  SKIP  (19b) chmod 000 does not stop this user reading (root?): no unreadable fixture\n'
+else
+    short_arm '(19b) an unreadable off-index file' "$AX/unread" 'unindexed_files_skipped="1"'
+fi
+short_arm '(19c) off-index candidates past the 500 cap' "$AX/capped" 'unindexed_candidates_capped="1"'
+if [ "$nshort" -gt 0 ]; then ok "(19) PREMISE: $nshort short off-index fixture(s) answered"; else no '(19) PREMISE: no short off-index fixture was answered'; fi
+mcp_aux(){   # $1 dir, $2 out file; an MCP server that exits non-zero leaves the file empty, so the arms reading it go red
+    printf '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"grep","arguments":{"path":"%s","pattern":"needle phrase qx","in":"any"}}}\n' "$1" >"$TMP/aux.req"
+    "$BIN" --mcp <"$TMP/aux.req" >"$2" 2>/dev/null || { printf '  NOTE  mcp grep on %s exited non-zero\n' "${1##*/}" >&2; : >"$2"; }
+}
+mcp_aux "$AX/ok" "$TMP/aux.mok"; mcp_aux "$AX/capped" "$TMP/aux.mcap"
+if grep -q '\\"complete\\":true' "$TMP/aux.mok"; then
+    ok '(19d) mcp control: every off-index file read, complete true'
+else
+    no '(19d) mcp control lost complete true'
+fi
+MCAP="$( cat "$TMP/aux.mcap" )"
+grep -q '\\"unindexed_candidates_capped\\":true' <<<"$MCAP" && ! grep -q '\\"complete\\":true' <<<"$MCAP" && grep -q '\\"set\\":\\"floor\\"' <<<"$MCAP" \
+    && ok '(19d) mcp grep: capped off-index candidates withhold complete and grade set floor' \
+    || { no '(19d) mcp grep: a capped off-index scan still claims complete (or the keys moved)'; printf '%s\n' "$MCAP" | head -c 600; echo; }
+( cd "$AX/capped" && "$BIN" "$AX/capped" --no-cache --for='Where is the string "needle phrase qx" produced?' >"$TMP/aux.rt" 2>/dev/null ) \
+    || { printf '  NOTE  the routed --for run exited non-zero\n' >&2; : >"$TMP/aux.rt"; }
+RT="$( root_of grep <"$TMP/aux.rt" )"
+if printf '%s' "$RT" | grep -q ' hits="1"'; then
+    printf '%s' "$RT" | grep -qE ' stop=| set="exact"' \
+        && { no '(19e) the routed find-literal answer stops on a capped off-index scan'; printf '%s\n' "$RT"; } \
+        || ok '(19e) the routed find-literal answer over a capped off-index scan carries no stop= and no set="exact"'
+else
+    no "(19e) the question was not routed to --grep (no <grep hits=\"1\"> root): the arm saw nothing"; printf '%s\n' "$RT"
+fi
+chmod 600 "$AX/unread/notes.zzz" 2>/dev/null
+
 [ $fail -eq 0 ] && printf 'completecheck: ALL PASS\n' || printf 'completecheck: FAILURES ABOVE\n'
 exit $fail

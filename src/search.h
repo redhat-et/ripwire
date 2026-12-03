@@ -1894,6 +1894,11 @@ struct GrepAuxCollection
     }
     bool hitBudgetSpent() const noexcept { return hitBudgetLeft == 0; }
 
+    // AG-EDGES-984: every candidate this scan owed was read whole — none past the crawl's row cap, none unreadable, no oversize
+    // file left part-read, no budget stop. A short off-index scan may have missed the only hit, so no answer that ran it may say
+    // set=exact / complete= / stop= (an unreadable notes.txt, or the 501st unsupported file, holding the literal served stop=).
+    bool readWhole() const noexcept { return !degraded && !candidatesCapped && filesUnreadable == 0 && oversizeUnread == 0; }
+
     // One stopped --regex candidate: the stopped count, plus the first stopped file's path (what the refusal names).
     // The whole per-file decision lives here, so the scan loop that calls it keeps no branch of its own.
     void noteRegexScanOutcome( bool isAbandoned, const std::string& path )

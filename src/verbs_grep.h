@@ -1213,7 +1213,8 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     //            string row was held back. --grep-in=any (no filtering) keeps the claim, which is what makes
     //            the claim recoverable rather than lost.
     // LARGE-PARTIAL-1: corpus_oversize= files are read by the unindexed scan now; one it could not read whole withholds the claim.
-    const bool scanExhaustive = found.cleanScan() && !cfg.grepRegex && !ing.memoryStop.isSet() && aux.oversizeUnread == 0;   // notfound-on-cut: a cut index never claims it (the CLI refuses one first; this is the twin of the MCP term)
+    // AG-EDGES-984: so does any short off-index scan (aux.readWhole: a capped candidate list, an unreadable file, a budget stop).
+    const bool scanExhaustive = found.cleanScan() && !cfg.grepRegex && !ing.memoryStop.isSet() && aux.readWhole();   // notfound-on-cut: a cut index never claims it (the CLI refuses one first; this is the twin of the MCP term)
     const bool windowWhole    = grepPage.begin == 0 && grepPage.end == hitCount;
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
     const char* const completeAttr = ( scanExhaustive && windowWhole && nothingHeldBack ) ? " complete=\"1\"" : "";
@@ -1222,7 +1223,7 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     const std::string grepGrade = !d.gradeSet || cfg.json ? std::string()
                                 : rw::answergrade::gradeAttrs( rw::answergrade::gradeGrepListing(
                                       { .regex       = cfg.grepRegex,
-                                        .scanClean   = found.cleanScan() && !ing.memoryStop.isSet() && aux.oversizeUnread == 0,
+                                        .scanClean   = found.cleanScan() && !ing.memoryStop.isSet() && aux.readWhole(),
                                         .windowWhole = windowWhole,
                                         .heldBack    = tierReport.suppressedComment + tierReport.suppressedString } ) );
     char              grab[ 192 ];
@@ -1576,9 +1577,9 @@ int emitGrepReport( const MainDispatch& d )
         literal     = &localPhases;
     }
     // the zero must be a TOTAL: a literal scan that skipped an unreadable indexed file, degraded, or left an oversize file unread
-    // (found.cleanScan(), aux.oversizeUnread: scanExhaustive's read arms) keeps its own answer, which discloses that shortfall
+    // (found.cleanScan(), aux.readWhole(): scanExhaustive's read arms) keeps its own answer, which discloses that shortfall
     const bool literalZero = literal->found.raw.empty() && literal->aux.hits.empty() && literal->terms.empty() && literal->found.cleanScan()
-                          && literal->aux.oversizeUnread == 0 && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0;
+                          && literal->aux.readWhole() && literal->tier.suppressedComment == 0 && literal->tier.suppressedString == 0;
     const std::string alternation = literalZero ? rw::grepMetaRegex( cfg.grep ) : std::string();
     if( alternation.empty() )
     {

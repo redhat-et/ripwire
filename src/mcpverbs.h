@@ -1466,7 +1466,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     // R-H adds the tier arm the CLI emitter also adds: a listing that held comment/string rows back did not
     // print every hit it found, so it may not claim to be exhaustive. notfound-on-cut: nor may an index the memory
     // guard cut (the files it never read may hold a hit) — the claim line below carries that fifth term.
-    const bool scanExhaustive  = collected.cleanScan() && aux.oversizeUnread == 0;   // LARGE-PARTIAL-1: the CLI's oversize term
+    const bool scanExhaustive  = collected.cleanScan() && aux.readWhole();   // LARGE-PARTIAL-1 + AG-EDGES-984: the CLI's off-index read term
     const bool windowWhole     = grepPage.begin == 0 && grepPage.end == collected.raw.size();
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
     // S3 GRADE-REACH: the CLI <grep> root's set=/why=/unproven= (verbs_grep.h grepGrade, answergrade.h gradeGrepListing) as JSON keys
@@ -1474,7 +1474,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     const std::string grepGrade = !answergrade::answerGradeOn() ? std::string()
                                 : answergrade::gradeKeysJson( answergrade::gradeAttrs( answergrade::gradeGrepListing(
                                       { .regex       = false,
-                                        .scanClean   = collected.cleanScan() && !ing.memoryStop.isSet() && aux.oversizeUnread == 0,
+                                        .scanClean   = collected.cleanScan() && !ing.memoryStop.isSet() && aux.readWhole(),
                                         .windowWhole = windowWhole,
                                         .heldBack    = tierReport.suppressedComment + tierReport.suppressedString } ) ) );
 

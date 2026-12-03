@@ -1717,7 +1717,7 @@ inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view 
     }
     // a scan that stopped short (degraded, a capped candidate list, a file it could not read) is a floor with no site count
     UnreadSink unread;
-    if( aux.degraded || aux.candidatesCapped || aux.filesUnreadable > 0 || aux.oversizeUnread > 0 )
+    if( !aux.readWhole() )
     {
         DISCLOSE( unread, UnreadSink::DisclosureWhy::AuxScan, "answergrade: the unindexed-file scan did not read every candidate (why=unread)" );
     }
