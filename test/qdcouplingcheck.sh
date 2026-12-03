@@ -26,7 +26,7 @@
 #   (L) a call whose receiver is unproven (via="name": an untyped parameter) does not count: no class row for the caller,
 #       and the root says coupling_class_unproven_edges="1"; premise: --callees shows the edge as via="name".
 #   (M) three types newly call one -> ca 0..3 cand="1".
-#   (N) determinism ((M) twice, byte-identical) and legend coverage: cbo= and rfc= are defined in the full legend and in
+#   (N) determinism ((M) twice, byte-identical), --legend=full well-formed XML, and legend coverage: cbo= and rfc= are defined in the full legend and in
 #       the compact one.
 # the optional .ripwire_arch_rules (owner 12-02: an option, never a warning):
 #   (O) no file: coupling rows, no coupling_modules attribute, and the at= reading names --arch-init.
@@ -207,9 +207,14 @@ if [ "$firstAt" = 'at="class"' ]; then ok "(M) class rows lead the coupling-chan
 # (N) determinism + legend coverage
 cp "$R/qd.out" "$TMP/m.first"; qd "$R"
 if [ "$nM" = 1 ] && cmp -s "$TMP/m.first" "$R/qd.out"; then ok "(N) (M) run twice is byte-identical, class row included"; else no "(N) the two runs differ or carry no class row (rows=$nM): $( diff "$TMP/m.first" "$R/qd.out" | head -4 )"; fi
-full="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full 2>/dev/null | grep -o '<!--.*-->' | tr -d '\n' )"
+( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=full > "$TMP/n.full" 2>/dev/null )
+full="$( grep -o '<!--.*-->' "$TMP/n.full" | tr -d '\n' )"
 nF="$( printf '%s' "$full" | grep -c 'cbo= the coupled' )"; nR="$( printf '%s' "$full" | grep -c 'rfc= its methods' )"; nC="$( grep -c 'cbo=/rfc=' "$R/qd.out" )"
 if [ "$nF" = 1 ] && [ "$nR" = 1 ] && [ "$nC" = 1 ]; then ok "(N) cbo= and rfc= are defined in the full and the compact legend"; else no "(N) full cbo=$nF rfc=$nR compact=$nC"; fi
+# a legend sentence sits inside <!-- -->, where a double dash (a flag name) makes the answer ill-formed XML
+nFR="$( grep -c '<r kind="coupling"' "$TMP/n.full" )"
+if [ "$nFR" -ge 1 ] && xmllint --noout "$TMP/n.full" 2>/dev/null; then ok "(N) --legend=full over a coupling row is well-formed XML"
+else no "(N) --legend=full coupling answer: rows=$nFR, xmllint: $( xmllint --noout "$TMP/n.full" 2>&1 | head -2 )"; fi
 
 # ── the optional .ripwire_arch_rules ──────────────────────────────────────────────────────────────────────
 # (O) no file: an option in the at= reading, no root attribute

@@ -271,11 +271,12 @@ inline std::string typeName( const Symbol& s )
 // true when the edge's target was proven: not via="name", not a markdown link, not a split arm, not an inferred implementor
 inline bool isProvenEdge( const Graph& g, std::size_t e ) noexcept
 {
-    if( e < g.outNameOnly.size() && g.outNameOnly[e] != 0 )
+    const std::uint8_t kind = e < g.outNameOnly.size() ? edgeKindByte( g.outNameOnly[ e ] ) : std::uint8_t( 0 );
+    if( kind == kEdgeName || kind == kEdgeLink )
     {
         return false;
     }
-    return !( e < g.outProv.size() && ( g.outProv[e] == 3u || g.outProv[e] == kProvImpl ) );
+    return !( e < g.outProv.size() && ( g.outProv[ e ] == kProvSplit || g.outProv[ e ] == kProvImpl ) );
 }
 } // namespace couplingclass
 
@@ -295,7 +296,7 @@ struct Owners
 // The one type of that name in the tree, or kNoNode when there is none or more than one (no guess between two).
 inline NodeId uniqueTypeNamed( const Owners& o, std::string_view name )
 {
-    const auto lo = std::lower_bound( o.byName.begin(), o.byName.end(), name, []( const std::pair<std::string, NodeId>& a, std::string_view b ) { return a.first < b; } );
+    const auto lo = std::lower_bound( o.byName.begin(), o.byName.end(), name, []( const std::pair<std::string, NodeId>& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
     if( lo == o.byName.end() || lo->first != name || ( lo + 1 != o.byName.end() && ( lo + 1 )->first == name ) )
     {
         return kNoNode;
@@ -713,7 +714,7 @@ inline void markCandidate( CouplingFinding& f, std::uint32_t ca0, std::uint32_t 
 
 inline int indexOfPath( const std::vector<std::string>& sorted, std::string_view p )
 {
-    const auto it = std::lower_bound( sorted.begin(), sorted.end(), p, []( const std::string& a, std::string_view b ) { return a < b; } );
+    const auto it = std::lower_bound( sorted.begin(), sorted.end(), p, []( const std::string& a, std::string_view b ) { return rw::sortutil::svLess( a, b ); } );
     return it != sorted.end() && *it == p ? int( it - sorted.begin() ) : -1;
 }
 
@@ -790,13 +791,14 @@ inline void appendClassFindings( const CouplingSnap& base, const std::vector<std
     {
         wasAt.emplace_back( baseIds[c], c );
     }
-    std::sort( wasAt.begin(), wasAt.end() );
+    std::sort( wasAt.begin(), wasAt.end(), []( const std::pair<std::string_view, std::uint32_t>& a, const std::pair<std::string_view, std::uint32_t>& b )
+               { return rw::sortutil::svLess( a.first, b.first ) || ( a.first == b.first && a.second < b.second ); } );
     const ClassCounts was = classCounts( base.classEdges, std::uint32_t( base.classIds.size() ) );
     const ClassCounts is  = classCounts( now.classEdges, std::uint32_t( now.classIds.size() ) );
     for( std::uint32_t c = 0; c < now.classIds.size(); ++c )
     {
         const std::string& id = now.classIds[c];
-        const auto it = std::lower_bound( wasAt.begin(), wasAt.end(), std::string_view( id ), []( const std::pair<std::string_view, std::uint32_t>& a, std::string_view b ) { return a.first < b; } );
+        const auto it = std::lower_bound( wasAt.begin(), wasAt.end(), std::string_view( id ), []( const std::pair<std::string_view, std::uint32_t>& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
         if( it == wasAt.end() || it->first != id )
         {
             continue;   // a new type: no row
@@ -1076,7 +1078,7 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
         {
             const std::size_t sep = id.find( '\x1f' );
             const auto        it  = std::lower_bound( earlierToNow.begin(), earlierToNow.end(), std::string_view( id ).substr( 0, sep ),
-                                                      []( const std::pair<std::string, std::string>& x, std::string_view y ) { return x.first < y; } );
+                                                      []( const std::pair<std::string, std::string>& x, std::string_view y ) { return rw::sortutil::svLess( x.first, y ); } );
             if( it != earlierToNow.end() && it->first == std::string_view( id ).substr( 0, sep ) )
             {
                 id = it->second + id.substr( sep );
