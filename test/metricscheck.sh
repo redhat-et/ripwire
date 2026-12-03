@@ -236,11 +236,9 @@ class Probe {
 }
 EOF
 EFXML="$( cd "$EF" && "$BIN" . --metrics 2>/dev/null )"
-EFROWS="$( printf '%s' "$EFXML" | sed 's/<f /
-<f /g; s/<s /
-<s /g' )"
-efrow(){ printf '%s\n' "$EFROWS" | grep "^<s t="method" n="$1" "%; }
-attr(){ printf '%s' "$1" | grep -oE " $2="[^"]*"" | head -1 | sed -E "s/.*="([^"]*)"/\1/"; }
+EFROWS="$( printf '%s' "$EFXML" | sed 's/<f /\n<f /g; s/<s /\n<s /g' )"
+efrow(){ printf '%s\n' "$EFROWS" | grep "^<s t=\"method\" n=\"$1\" "; }
+attr(){ printf '%s' "$1" | grep -oE " $2=\"[^\"]*\"" | head -1 | sed -E "s/.*=\"([^\"]*)\"/\1/"; }
 IFOR="$( efrow indexFor )"; EFOR="$( efrow enhancedFor )"
 IBRK="$( efrow indexBreak )"; EBRK="$( efrow enhancedBreak )"
 [ "$( attr "$IFOR" cx )" = "4" ] && [ "$( attr "$IFOR" ccx )" = "6" ] && [ "$( attr "$IFOR" nest )" = "3" ] \
