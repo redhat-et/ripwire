@@ -650,6 +650,7 @@ for _g in \
     gitignorecheck \
     gitquotepathcheck \
     gitreaddeadlinecheck \
+    gitspawncheck \
     gitstampcheck \
     goinstcheck \
     gointerfacecheck \
@@ -988,6 +989,7 @@ for _g in \
     qdrangecheck \
     qdrefpaircheck \
     qdrenameidentitycheck \
+    qdspawncheck \
     qdtestdeadcheck \
     qdtype3oncecheck \
     qextractionkeycheck \

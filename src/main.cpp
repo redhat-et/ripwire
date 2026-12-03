@@ -4202,6 +4202,35 @@ static bool isOneShotStampedFor( const rw::Config& cfg, bool multiRoot, const ch
     return !multiRoot && cfg.roots.size() == 1 && cfg.helpTask.empty() && winner != nullptr && std::string_view( winner ) == "--for";
 }
 
+// GIT-SPAWN-DIET-2: under RIPWIRE_STATS, `ripwire: stats <verb> git_spawns=N` when the run's dispatch returns — every child it
+// started (os::popen / os::system; on these verbs each is a shell running git), so test/gitspawncheck.sh can pin the count
+// per verb. <verb> is the winning verb's flag without its dashes, `map` for the bare map; --quality-delta keeps #980's line.
+class GitSpawnStatsLine
+{
+public:
+    explicit GitSpawnStatsLine( const char* winner ) : verb( winner != nullptr ? std::string_view( winner ).substr( 2 ) : std::string_view( "map" ) ) {}
+    GitSpawnStatsLine( const GitSpawnStatsLine& )            = delete;
+    GitSpawnStatsLine& operator=( const GitSpawnStatsLine& ) = delete;
+    ~GitSpawnStatsLine()
+    {
+        if( std::getenv( "RIPWIRE_STATS" ) == nullptr )
+        {
+            return;
+        }
+        try
+        {
+            rw::emitTo( stderr, "ripwire: stats {} git_spawns={}\n", verb, rw::os::childSpawnCount() );
+        }
+        catch( ... )   // a destructor that may run while a refusal unwinds: a stats line is never worth std::terminate
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "the stats line is a diagnostic on stderr; stdout and the exit code do not depend on it" );
+        }
+    }
+
+private:
+    std::string_view verb;
+};
+
 static int dispatchMain( const rw::Config& cfg, char** argv );
 static int dispatchMainBody( const rw::Config& cfg, char** argv );
 
@@ -6280,10 +6309,27 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // while the files they depend on read the same (gitstampcache.h), and `git status` starts here, beside the snapshot load,
     // to be joined where stampAt consumes it (gitstamp.h DirtyPrefetch). Both are declared before the walks, so the walks
     // join first, the probe next, and the record is written last, once every answer of this run is in.
+    // GIT-SPAWN-DIET-2: declared first, so destroyed last: its RIPWIRE_STATS line counts every child the objects below joined.
+    const GitSpawnStatsLine    gitSpawnStats( verbPrec.winner );
+    // QD-SPAWN-DIET + GIT-SPAWN-DIET-2: a one-shot CLI run over one root asks each per-process git fact once (gitcallmemo.h),
+    // armed before the early status probe below. Status is remembered only when every cache this run writes resolves outside
+    // the work tree (asked at the first status question): then nothing the run writes can show in it.
+    rw::gitcallmemo::Session   gitMemo;
+    gitMemo.arm( root, !multiRoot && cfg.roots.size() <= 1 );
+    gitMemo.rememberStatusWhen( [ &root, &cfg ] { return rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ); } );
     const bool                 isStampedFor = isOneShotStampedFor( cfg, multiRoot, verbPrec.winner );
     rw::gitstampcache::Session gitStampSession;
     gitStampSession.arm( root, isStampedFor && !cfg.noCache );
     const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isStampedFor && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
+    // QD-SPAWN-DIET: a one-shot bare --quality-delta archives HEAD on a worker beside the working-tree ingest when the run will
+    // read that tree (quality.h HeadTreePrefetch).
+    const bool                 isBareQd = cfg.qualityDelta && cfg.qualityDeltaRange.empty() && !cfg.qualityBaseline && !multiRoot
+                                       && verbPrec.winner != nullptr && std::string_view( verbPrec.winner ) == "--quality-delta";
+    rw::os::stat_t             sidecarStat {};
+    rw::quality::HeadTreePrefetch qdHeadPrefetch( root, cfg.excludes, cfg.maxFileBytes,
+                                                  isBareQd && gitMemo.isArmed() && cfg.maxMemoryBytes == 0
+                                                  && rw::os::stat( rw::quality::baselinePath( root ).c_str(), &sidecarStat ) != 0
+                                                  && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
     std::vector<std::future<quality::HistoryWalk>> historyWalks = startHistoryWalks( cfg, multiRoot, ws, root );
     // Declared after the futures, so it runs before they join: FileGraphStopped unwinds this function, and a join here would
     // hold the refusal until the log ends (the same wait the refusals below abandon; memguardcheck B21b).

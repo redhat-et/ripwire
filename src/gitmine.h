@@ -3,6 +3,7 @@
 #include "infra/sortutil.h"   // sortUnique
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "gitstampstore.h"  // C1-STAMP: the stored answers to the small git questions a served --for asks
+#include "gitcallmemo.h"    // QD-SPAWN-DIET: the HEAD facts a bare --quality-delta asks, once per process
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 #include <format>            // gitWalkCutSentence
 
@@ -261,7 +262,7 @@ inline std::string sinceUnresolvedRefusal( std::string_view value, std::string_v
 // G3 arm) and no high byte ever sign-changed — but one fread per 64 KB instead of one locked fgetc per byte. The
 // per-byte read was 55% of a --whereis on a 137-branch checkout (one `git ls-tree -r` per branch, cli-floor
 // 2026-10-08), and every git one-liner in the tool reads through here.
-inline std::string popenTrimmed( const std::string& cmd )
+inline std::string popenTrimmedChild( const std::string& cmd )
 {
     PROFILE_SCOPE_DESCRIBE( "gitmine: popenTrimmed (one shell + git child, block read)" );
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
@@ -282,6 +283,19 @@ inline std::string popenTrimmed( const std::string& cmd )
         out.pop_back();
     }
     return out;
+}
+
+inline bool isBareCommitSha( std::string_view s ) noexcept;   // defined below: THE object-name gate
+
+// QD-SPAWN-DIET: a question the armed one-shot bare --quality-delta already asked is answered from gitcallmemo.h's table
+// (unarmed — every other run — this is popenTrimmedChild).
+inline std::string popenTrimmed( const std::string& cmd )
+{
+    if( std::optional<std::string> known = gitcallmemo::answer( cmd, popenTrimmedChild, isBareCommitSha ) )
+    {
+        return std::move( *known );
+    }
+    return popenTrimmedChild( cmd );
 }
 
 // ─── r27 (Lane C routing) — the OBJECT-NAME gate on every token that reaches a git argv ────────────────
@@ -2782,16 +2796,22 @@ inline std::int64_t gitHeadCommitEpoch( const std::string& root )
 {
     // G3: the shared reader. `log -1 --format=%ct` prints exactly one line, so the first is the whole
     // answer; gitCommandLines strips the CR/LF tail, and the trailing-space strip is kept for the value.
-    const std::string     cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " log --no-ext-diff --no-textconv -1 --format=%ct HEAD 2>/dev/null";
-    const GitCommandLines res = gitCommandLinesStamped( root, cmd, []( const GitCommandLines& r )
+    // GIT-SPAWN-DIET-2: a one-shot CLI run reads it once (gitcallmemo.h; --quality-delta asked it three times). The first line
+    // is what is remembered — every reading below uses that line and nothing else — and a read the exit path cut is not.
+    const std::string        cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " log --no-ext-diff --no-textconv -1 --format=%ct HEAD 2>/dev/null";
+    const gitcallmemo::Ran   res = gitcallmemo::remembered( root, cmd, [ &root, &cmd ]
     {
-        return r.status == 0 && r.lines.size() == 1 && std::strtoll( r.lines.front().c_str(), nullptr, 10 ) > 0;
+        const GitCommandLines lines = gitCommandLinesStamped( root, cmd, []( const GitCommandLines& r )
+        {
+            return r.status == 0 && r.lines.size() == 1 && std::strtoll( r.lines.front().c_str(), nullptr, 10 ) > 0;
+        } );
+        return gitcallmemo::Ran { lines.status, lines.isStarted && !lines.lines.empty() ? lines.lines.front() : std::string(), !lines.abandoned };
     } );
-    if( !res.isStarted || res.lines.empty() )
+    if( res.out.empty() )
     {
         return 0;
     }
-    std::string out = res.lines.front();
+    std::string out = res.out;
     while( !out.empty() && out.back() == ' ' )
     {
         out.pop_back();
