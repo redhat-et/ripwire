@@ -171,6 +171,23 @@ def fnv1a64(data):
         h = ((h ^ c) * 1099511628211) & M64
     return h
 
+def skipCoupling(body, cur):
+    u32 = lambda: struct.unpack_from("<I", body, cur)[0]
+    cur += 1 + 4                                                   # known u8, unreadLangs u32
+    n = u32(); cur += 4
+    for _ in range(n):                                             # paths: u32 length + bytes
+        cur += 4 + u32()
+    for _ in range(3):                                             # edges, cut, fileHashes: u32 count + u64s
+        cur += 4 + 8 * u32()
+    n = u32(); cur += 4
+    for _ in range(n):                                             # dirs: path, ca, ce, totalTypes, abstractTypes (u32), unknown u8
+        cur += 4 + u32() + 16 + 1
+    cur += 1 + 4 + 4                                               # classKnown u8, classUnreadLangs u32, classNameEdges u32
+    n = u32(); cur += 4
+    for _ in range(n):                                             # classIds (u32 length + bytes) with classRfc u32
+        cur += 4 + u32() + 4
+    return cur + 4 + 8 * u32()                                     # classEdges: u32 count + u64s
+
 def parse(path, sha):
     blob = open(path, "rb").read()
     if len(blob) < 32:
@@ -193,6 +210,7 @@ def parse(path, sha):
     cur += 4 + n * 8
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 8   # publicApi
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16  # defectSites (v18): anchor + site per record
+    cur = skipCoupling(body, cur)                                   # coupling (v44, QD-COUPLING: qcoupling.h appendCouplingBlob)
     if cur != len(body):
         print("structure does not end on the trailer (%d != %d)" % (cur, len(body))); sys.exit(3)
     return body, shaAt, deadAt, dead
