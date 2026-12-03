@@ -257,6 +257,9 @@ legendOf(){ python3 -I -c 'import sys,re;m=re.search(r"<!-- ripwire for lit:.*?-
 noLegend(){ python3 -I -c 'import sys,re;print(re.sub(r"<!-- ripwire for lit:.*?-->","",sys.stdin.read(),flags=re.S),end="")'; }
 LC="$( run --for=APPTOOL_RENDER_MODE | legendOf )"; LF="$( run --for=APPTOOL_RENDER_MODE --legend=full | legendOf )"
 PC="$( run --for=APPTOOL_RENDER_MODE | lit | noLegend )"; PF="$( run --for=APPTOOL_RENDER_MODE --legend=full | lit | noLegend )"
+literalGrepHint='next= uses grep defaults (grep-in=any includes all tiers).'
+if has "$LF" "$literalGrepHint"; then ok 'L11a the full literal legend explains how to include all grep tiers'
+else no 'L11a full literal legend lacks the all-tier grep hint'; fi
 # train 42b T-4 (rv-mf1-lit-delta N3): the compact form names every attribute the element prints (hits= src= shown= capped= shape=
 # bytes= next= and T-3's cut=) (SIZE-1: body=above|held only beside a body= row) and says of= is the body's line range, never "whole": the ceiling moved 340 -> 450 for those names only; CR harvest 42b: 450 -> 470 for body=held (the cap's disclosure)
 if [ "${#LC}" -le 470 ] && [ "${#LC}" -ge 250 ] && [ "${#LF}" -ge 700 ] && has "$LF" 'docs, shell, config' && [ "$LC" != "MISSING" ] \
@@ -1607,7 +1610,7 @@ else no "T42 unread anchor counted twice: $( grep -o '<lit[_a-z]* [^>]*>' <<<"$Q
 
 # ── D (lane LIT-SITE-DECOY; [P] RED on base 6bae81c6, fixture built at runtime): the sites are ordered by nearness to the answer above the block
 # (its rows and bodies, and the literal's own source definitions: same file, same directory, one call away) and, when they do not all fit, the far
-# ones are cut with a disclosed count (lit_cut=) and next= lists every site; a CI, vendored or generated copy is no row beside a product site. ──
+# ones are cut with a disclosed count (lit_cut=) and next= offers a grep follow-up. A CI, vendored or generated copy is no row beside a product site. ──
 DF="$TMP/dfix"; mkdir -p "$DF/src/core" "$DF/src/fuzz/gen" "$DF/aaa/scripts" "$DF/zzz/far" "$DF/src/t1" "$DF/zzz/home" "$DF/static/js" "$DF/tests" "$DF/web/min"
 cat > "$DF/src/core/settings.cpp" <<'CC'
 #define COMMON_SETTINGS(DECLARE) \
@@ -1703,14 +1706,16 @@ if has "$L" 'src="46" shown="3" capped="1"' && has "$L" 'lit_cut="43"' && [ "$n_
    && has "$L" '<ls p="src/core/defaults.cpp" l="2"' && has "$L" '<ls p="src/core/settings.h" l="4"'; then
     ok "D2 [P] capped: near rows only (settings.cpp, settings.h, defaults.cpp), lit_cut=43 counts the far ones"
 else no "D2 cap: far rows=$n_far $( grep -o '<lit [^>]*>' <<<"$L" )"; fi
-# D3 [P] the next-call line: the lit_cut legend names next= as the call that lists every site, and that call prints the cut ones
+# D3 [P] both cut legends explain the grep follow-up. The default call prints these cut sites.
 G="$( cd "$DF" && "$BIN" "$DF" --no-cache --grep=worker_slots </dev/null 2>/dev/null )"
 nleg="$( grep -o 'lit_cut=N sites not rows' <<<"$A" | wc -l | tr -d ' ' )"
 FL="$( cd "$DF" && "$BIN" "$DF" --no-cache '--for=worker_slots default' --legend=full </dev/null 2>/dev/null )"
-if [ "$nleg" = "1" ] && has "$L" 'next="--grep=worker_slots"' && has "$G" 'src/fuzz/gen/session.cpp' && has "$G" 'aaa/scripts/ci_jobs.py' && has "$G" 'zzz/far/readers.cpp'; then
+if [ "$nleg" = "1" ] && has "$A" "vendored copies. $literalGrepHint" && has "$L" 'next="--grep=worker_slots"' \
+   && has "$G" 'src/fuzz/gen/session.cpp' && has "$G" 'aaa/scripts/ci_jobs.py' && has "$G" 'zzz/far/readers.cpp'; then
     ok "D3 [P] lit_cut legend once; next= --grep=worker_slots lists the cut sites (fuzz table, CI script, far readers)"
 else no "D3 next line: legend x$nleg; grep ${#G} B"; fi
-if has "$FL" 'lit_cut=N (printed when the cut moved a row): N read sites not rows' && ! has "$FL" 'lit_cut=N sites not rows'; then ok "D3b [P] --legend=full carries the long lit_cut clause, not the compact one"
+if has "$FL" 'lit_cut=N (printed when the cut moved a row): N read sites not rows' && has "$FL" "the reserve holds is kept. $literalGrepHint" \
+   && ! has "$FL" 'lit_cut=N sites not rows'; then ok 'D3b [P] the full cut legend carries its own all-tier grep hint'
 else no "D3b full legend: $( grep -o '<!-- ripwire for lit: [a-z ]*' <<<"$FL" | tr '\n' '|' )"; fi
 # D4 [P] an authored static/ file (Django's admin JS) is product code, not a copy: every site fits, so nothing is cut and its row stays (rv F6)
 Q="$( lits <<<"$( dq 'queue_depth default' )" )"
