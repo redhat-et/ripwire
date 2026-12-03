@@ -714,8 +714,8 @@ inline void markCandidate( CouplingFinding& f, std::uint32_t ca0, std::uint32_t 
 
 inline int indexOfPath( const std::vector<std::string>& sorted, std::string_view p )
 {
-    const auto it = std::lower_bound( sorted.begin(), sorted.end(), p, []( const std::string& a, std::string_view b ) { return rw::sortutil::svLess( a, b ); } );
-    return it != sorted.end() && *it == p ? int( it - sorted.begin() ) : -1;
+    const std::string* hit = rw::sortutil::findSorted( sorted, p, rw::sortutil::svLess );
+    return hit != nullptr ? int( hit - sorted.data() ) : -1;
 }
 
 // at="file": per path, distinct in-repo files on each side
