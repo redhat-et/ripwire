@@ -1467,7 +1467,9 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     // print every hit it found, so it may not claim to be exhaustive. notfound-on-cut: nor may an index the memory
     // guard cut (the files it never read may hold a hit) — the claim line below carries that fifth term.
     const bool scanExhaustive  = collected.cleanScan() && aux.readWhole();   // LARGE-PARTIAL-1 + AG-EDGES-984: the CLI's off-index read term
-    const bool windowWhole     = grepPage.begin == 0 && grepPage.end == collected.raw.size();
+    // the window arm spans the unindexed list too (the CLI's auxWindow twin): grepAuxJson below windows it the same way (CodeRabbit #984)
+    const PageWindow auxWindow = pageWindow( aux.hits.size(), effectiveRowCap( page.limit, grepRowCap ), page.offset );
+    const bool windowWhole     = grepPage.begin == 0 && grepPage.end == collected.raw.size() && auxWindow.begin == 0 && auxWindow.end == aux.hits.size();
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
     // S3 GRADE-REACH: the CLI <grep> root's set=/why=/unproven= (verbs_grep.h grepGrade, answergrade.h gradeGrepListing) as JSON keys
     // after complete, from the same four conditions — this verb is literal-only, so the regex arm never fires (mcpclidiffcheck LENS2)
@@ -1568,8 +1570,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     // block below is: existing key-order-sensitive gates read up through "hits" first.
     // H4: the SAME window the indexed list obeyed, over this list's own length (the CLI emitter's auxPage
     // twin) — `limit` reached only the hits array before, so a three-row page shipped 29 unindexed rows.
-    out += grepAuxJson( aux.hits, pageWindow( aux.hits.size(), effectiveRowCap( page.limit, grepRowCap ), page.offset ),
-                        singleRootJ, rootPrefixJ );
+    out += grepAuxJson( aux.hits, auxWindow, singleRootJ, rootPrefixJ );
     // R1 (the 2026-08-12 usage mine): the CLI <enc>/<suggest> twins, appended AFTER "hits" so the
     // historic key order three other gates read (files,total,shown,capped) is byte-untouched.
     out += grepEnclosingJson( ix, GrepEncPageJson{ encRowsJ, carriersJ, singleRootJ, rootPrefixJ } );

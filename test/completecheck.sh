@@ -221,6 +221,32 @@ grep -q '\\"hits_capped\\":' "$TMP/m2.json" && ! grep -q '\\"complete\\":true' "
     && ok 'mcp grep MUTATION: limit=1 makes the claim vanish' \
     || no 'mcp grep MUTATION: complete true survived a row cap (or the wrapper shape changed)'
 
+# ── 12u) CodeRabbit #984: the window arm spans the UNINDEXED list too. 0 indexed hits and 3 unindexed (.tcl) hits under --limit=1 /
+# "limit":1: the page shows 1 of 3 unindexed rows, so neither complete= nor set="exact" (red on 49b3af707: complete="1" set="exact"
+# beside <unindexed shown="1" capped="1">). Control: the un-limited call claims both. Premise: the unindexed listing was cut.
+groot(){ grep -o '<grep [^>]*>' | head -1; }
+U="$TMP/unix-window"; mkdir -p "$U/scripts"; printf 'int f(void)\n{\n    return 1;\n}\n' >"$U/a.c"
+for i in 1 2 3; do printf 'proc go {} { unixonly_lit_q 1 }\n' >"$U/scripts/r$i.tcl"; done
+UW="$( cd "$U" && "$BIN" . --no-cache --grep=unixonly_lit_q --limit=1 2>/dev/null )"; UA="$( cd "$U" && "$BIN" . --no-cache --grep=unixonly_lit_q 2>/dev/null )"
+if ! printf '%s' "$UW" | grep -q '<unindexed count="3" shown="1" capped="1"'; then
+    no 'grep (12u) premise: the --limit=1 page does not cut the 3-row unindexed listing'; printf '%s' "$UW" | groot
+elif ! printf '%s' "$UA" | groot | grep -q ' complete="1"'; then
+    no 'grep (12u) control: the un-limited unindexed listing lost complete="1"'; printf '%s' "$UA" | groot
+elif printf '%s' "$UW" | groot | grep -qE ' complete="1"| set="exact"'; then
+    no 'grep (12u): a cut unindexed listing claims complete="1" / set="exact"'; printf '%s' "$UW" | groot
+else
+    ok 'grep (12u): a cut unindexed listing claims neither complete= nor set="exact"; the whole listing still does'
+fi
+mcp_call "$U" ',"limit":1' | sed 's/"distance"/"unixonly_lit_q"/' | "$BIN" --mcp >"$TMP/mu.json" 2>/dev/null
+mcp_call "$U" '' | sed 's/"distance"/"unixonly_lit_q"/' | "$BIN" --mcp >"$TMP/mua.json" 2>/dev/null
+if ! grep -q 'unindexed' "$TMP/mu.json" || ! grep -q '\\"complete\\":true' "$TMP/mua.json"; then
+    no 'mcp grep (12u) premise/control: no unindexed rows, or the un-limited call lost complete true'
+elif grep -qE '\\"complete\\":true|\\"set\\":\\"exact\\"' "$TMP/mu.json"; then
+    no 'mcp grep (12u): "limit":1 over 3 unindexed hits claims complete / set exact'
+else
+    ok 'mcp grep (12u): "limit":1 over 3 unindexed hits claims neither complete nor set exact'
+fi
+
 # ── whereis: the cross-branch claim ────────────────────────────────────────────────────────────────────
 if command -v git >/dev/null 2>&1; then
     R="$TMP/repo"; mkdir -p "$R"

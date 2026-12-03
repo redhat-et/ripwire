@@ -1215,7 +1215,10 @@ int emitGrepAnswer( const MainDispatch& d, const rw::Config& cfg, const GrepScan
     // LARGE-PARTIAL-1: corpus_oversize= files are read by the unindexed scan now; one it could not read whole withholds the claim.
     // AG-EDGES-984: so does any short off-index scan (aux.readWhole: a capped candidate list, an unreadable file, a budget stop).
     const bool scanExhaustive = found.cleanScan() && !cfg.grepRegex && !ing.memoryStop.isSet() && aux.readWhole();   // notfound-on-cut: a cut index never claims it (the CLI refuses one first; this is the twin of the MCP term)
-    const bool windowWhole    = grepPage.begin == 0 && grepPage.end == hitCount;
+    // the window arm spans BOTH lists the page prints: the unindexed rows obey the same window (auxPage below), so a page that cut
+    // them did not print every hit either (CodeRabbit #984: --limit=1 over 3 unindexed hits said complete="1" set="exact")
+    const PageWindow auxWindow = pageWindow( aux.hits.size(), rowCap, cfg.pageOffset );
+    const bool windowWhole    = grepPage.begin == 0 && grepPage.end == hitCount && auxWindow.begin == 0 && auxWindow.end == aux.hits.size();
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
     const char* const completeAttr = ( scanExhaustive && windowWhole && nothingHeldBack ) ? " complete=\"1\"" : "";
     // S3 GRADE-REACH (answergrade.h gradeGrepListing): complete= mapped to set= on the served answer — exact exactly when complete="1"
