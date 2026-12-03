@@ -12897,17 +12897,14 @@ inline void demoteShrinkOnlyClones( std::vector<Regression>& regs, const std::ve
     }
 }
 
+// Display order: by kind, then (QD-COUPLING) the unit within the kind — class, file, dir, module; 0 on every other kind —
+// then by symbol. Two coupling rows of one type name (two files each defining it) order by file; any other tie stays a tie.
 inline bool regressionDisplayLess( const Regression& a, const Regression& b )
 {
-    if( a.kind != b.kind )
-    {
-        return a.kind < b.kind;
-    }
-    if( a.unitRank != b.unitRank )
-    {
-        return a.unitRank < b.unitRank;   // QD-COUPLING: class, file, dir, module (0 on every other kind)
-    }
-    return a.sym != b.sym || a.kind != "coupling" ? a.sym < b.sym : a.path < b.path;   // two types of one name: by file
+    const bool             sameCouplingName = a.kind == "coupling" && b.kind == "coupling" && a.sym == b.sym;
+    const std::string_view aFile            = sameCouplingName ? std::string_view( a.path ) : std::string_view();
+    const std::string_view bFile            = sameCouplingName ? std::string_view( b.path ) : std::string_view();
+    return std::tie( a.kind, a.unitRank, a.sym, aFile ) < std::tie( b.kind, b.unitRank, b.sym, bFile );
 }
 
 inline bool betterCloneRow( const Regression& row, const Regression& best )

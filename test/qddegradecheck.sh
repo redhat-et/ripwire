@@ -374,8 +374,8 @@ qdin "$FW" "$BIN" . --quality-delta --no-cache; wrc=$RC; cp "$WORK/o" "$WORK/W.x
 for k in complexity error-masking; do
     qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$k" --no-cache
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/W.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ] \
-       && [ "$( attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -c . )" = 12 ] && ! attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -qx "$k"; then
-        ok "(H) working tree --quality-kinds=$k: exactly the full answer's $k rows, the other 12 in kinds_skipped= (selector)"
+       && [ "$( attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -c . )" = 13 ] && ! attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -qx "$k"; then
+        ok "(H) working tree --quality-kinds=$k: exactly the full answer's $k rows, the other 13 in kinds_skipped= (selector)"
     else no "(H) working tree --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/W.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why ) skipped=$( attr "$WORK/o" kinds_skipped ) stderr: $( head -c 200 "$WORK/e" )"; fi
 done
 qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$ALL14" --no-cache
