@@ -410,15 +410,16 @@ constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed 
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
 constexpr std::uint32_t kParserVer    = 364;          // bump on any grammar/.scm/extraction change
-                                                      // 364 = 2026-12-02 (QD-METRIC-FIXES; above main's 362, rich 363): two metric VALUE changes in
-                                                      //   ingest_metrics.h. A braceless nested if (`if (a) if (b) x;`) is the parent's consequence, not an
-                                                      //   else-if (cc_isElseIfLink), so it nests: ccx/nest/deep rise to the braced form's. A C-family
-                                                      //   `default:` and a C# default switch_section are no decision (cc_isDefaultArm): cx and ev drop by 1
-                                                      //   per switch with a default. Caches written by 362 hold the old numbers.
-                                                      // 364 = 2026-12-03 (#875: Lua ev coverage, repeat loops and transparent do blocks; above 362 / reserved rich 363, reserving rich 365).
-                                                      // 364 = 2026-12-02 (#873 Lua, PLACEHOLDER: above main's 362 (rich 363), the landing renumbers if a lane lands first; rich file
-                                                      //   tag 365): the QD-TANGLE steering walk reads Lua (langfacts.h SteerDecl::Lua): a `local` is a slot, an `a = …` a write, `t[i]`
-                                                      //   a subscript, so a Lua function's steer= and its block facts move. A v362 blob holds Lua steer 0. kCacheVersion unchanged.
+                                                      // 364 = 2026-12-03, train-072: ONE bump above main's 362 (rich file tag 365) for three changes that land
+                                                      //   together (each was 364 on its own branch):
+                                                      //   - QD-METRIC-FIXES (#985), ingest_metrics.h: a braceless nested if (`if (a) if (b) x;`) is the parent's
+                                                      //     consequence, not an else-if (cc_isElseIfLink), so it nests: ccx/nest/deep rise to the braced form's.
+                                                      //     A C-family `default:` and a C# default switch_section are no decision (cc_isDefaultArm): cx and ev
+                                                      //     drop by 1 per switch with a default.
+                                                      //   - #875 (#972, @HelloItsJustin): Lua ev coverage, repeat loops and transparent do blocks.
+                                                      //   - #873 (#960, @thebrownhuman): the QD-TANGLE steering walk reads Lua (langfacts.h SteerDecl::Lua): a
+                                                      //     `local` is a slot, an `a = …` a write, `t[i]` a subscript, so a Lua function's steer= and its block
+                                                      //     facts move. kCacheVersion unchanged. Caches written by 362 hold the old numbers.
                                                       // --- history: 362 ---
                                                       // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
                                                       //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets

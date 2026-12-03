@@ -78,7 +78,7 @@ struct CouplingSnap
     std::vector<CouplingDir>   dirs;            // sorted by path
     std::uint32_t              unreadLangs = 0; // bit i = Lang( i ): languages of non-test files whose edges are not read
     // at="class" (couplingClassesOf): the type graph, method→method and method→type call edges rolled up to the owning types
-    bool                       classKnown = false;     // recorded by a binary that computes it (a v45 blob: false)
+    bool                       classKnown = false;     // recorded by a binary that computes it (false = not recorded)
     std::vector<std::string>   classIds;               // sorted "path\x1fname": every non-test type with an owner fact
     std::vector<std::uint32_t> classRfc;               // parallel: C&K RFC = distinct own methods + distinct methods they call
     std::vector<std::uint64_t> classEdges;             // sorted unique ( from << 32 | to ), indices into classIds, from != to
@@ -508,7 +508,7 @@ inline void appendCouplingBlob( std::string& buf, const CouplingSnap& s )
         qsnapPut( buf, d.abstractTypes );
         qsnapPut( buf, std::uint8_t( d.unknown ? 1 : 0 ) );
     }
-    // v46: the class facts (classLine is the target's locator, never stored)
+    // v44: the class facts (classLine is the target's locator, never stored)
     qsnapPut( buf, std::uint8_t( s.classKnown ? 1 : 0 ) );
     qsnapPut( buf, s.classUnreadLangs );
     qsnapPut( buf, s.classNameEdges );

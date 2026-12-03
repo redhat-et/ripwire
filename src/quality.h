@@ -435,7 +435,7 @@ struct Snapshot
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
     std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see publicapi::apiByNode)
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
-    CouplingSnap                           coupling;    // v46: the coupling kind's file graph, directory rollup and type graph (qcoupling.h); known=false = not recorded
+    CouplingSnap                           coupling;    // v44: the coupling kind's file graph, directory rollup and type graph (qcoupling.h); known=false = not recorded
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
     // re-filed this baseline across (healIdentity). Read only by the clone-group hold, which re-spells a moved member at its old path.
     gtl::btree_map<std::string, std::vector<std::string>> renamedFrom;
@@ -3477,8 +3477,8 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // that broke that fails the build on the undeclared name rather than passing.
 constexpr std::uint32_t kIngestCacheVersionMirror   = 58;   // MUST equal ingest.cpp's kCacheVersion (gated); 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
 constexpr std::uint32_t kIngestParserVerMirror    = 364;  // MUST equal ingest.cpp's kParserVer   (gated)
-                                                          // 364 = 2026-12-03 (#875: Lua ev coverage, repeat loops and transparent do blocks; reserved rich 365).
-                                                          // 364 = 2026-12-02 (#873 Lua, PLACEHOLDER): the QD-TANGLE steering walk reads Lua; rich 365.
+                                                          // 364 = 2026-12-03, train-072: ONE bump above main's 362 (rich 365) for QD-METRIC-FIXES (#985),
+                                                          //   #875 Lua ev (#972, @HelloItsJustin) and #873 Lua steering locals (#960, @thebrownhuman).
                                                           // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen): Swift @main entry type; rich 363.
                                                           // 360 = 2026-12-01 (#516 rebase-landed, #448, @SeddonShen): route registrations read as @route.def
                                                           //   tags captures; rich 361 (above main's 354, #889's 356 and #747's 358).
@@ -5018,15 +5018,15 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // evidence (topLevelCalleeNameHashes) is keyed by language family (fileScopeCalleeKey), so a top-level call in one family no
 // longer keeps a same-named function of another family alive. A v42 blob's dead set lacks those symbols and a head scan would
 // read each one as newly dead on an untouched file; it is rejected. Bumped 42 -> 43. kParserVer stays: no extraction change.
-// v44 (2026-12-02, lane api-surface-langs) — no blob shape change; the publicApi SET moved. isPublicApi read C/C++ headers only;
-// publicapi.h now reads every language's LangFacts::api row (Python, TS/JS, Rust, Go, Java, Kotlin, C#, Swift, CUDA's .cuh, Metal
-// entry points), so a v43 blob's public set lacks every such definition and, served here, would read each one as a visibility flip.
-// v45 (2026-12-02, lane api-surface-more, stacked on v44) — no blob shape change; the publicApi SET moved again: Ruby, PHP, Lua,
-// Elixir, Dart, GDScript and Clojure rows now read a surface, so a v44 blob's public set lacks their definitions. Bumped 44 -> 45.
-// v46 (2026-12-02, lane QD-COUPLING, #845; 44/45 are API-SURFACE-LANGS/-MORE's, train-072 renumbered #990's 45) — a BLOB SHAPE change: the
-// Snapshot gained the coupling record (CouplingSnap, qcoupling.h) after the defect-shape records (file graph and directory rollup; owner: class level in PR1, so also the at="class" facts: type
-// identities, RFC, type edges, the unread-language mask and the unproven-edge count). A v45 blob is short by it. Bumped 45 -> 46.
-constexpr std::uint32_t kQSnapCacheScheme = 46;
+// v44 (2026-12-03, train-072: ONE bump above main's 43 for three lanes that land together; on their branches they were 44, 45
+// and 45/46) — (a) lane api-surface-langs (#987) and api-surface-more (#991): the publicApi SET moved — isPublicApi read C/C++
+// headers only, publicapi.h now reads every language's LangFacts::api row (Python, TS/JS, Rust, Go, Java, Kotlin, C#, Swift,
+// CUDA's .cuh, Metal entry points; Ruby, PHP, Lua, Elixir, Dart, GDScript and Clojure), so a v43 blob's public set lacks every
+// such definition and, served here, would read each one as a visibility flip; (b) lane QD-COUPLING (#990, #845) — a BLOB SHAPE
+// change: the Snapshot gained the coupling record (CouplingSnap, qcoupling.h) after the defect-shape records (file graph and
+// directory rollup, and the at="class" facts: type identities, RFC, type edges, the unread-language mask and the unproven-edge
+// count). A v43 blob is short by it. Bumped 43 -> 44.
+constexpr std::uint32_t kQSnapCacheScheme = 44;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -5136,7 +5136,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
         qsnapPut( buf, d.anchor );
         qsnapPut( buf, d.site );
     }
-    appendCouplingBlob( buf, s.coupling );   // v45 (QD-COUPLING)
+    appendCouplingBlob( buf, s.coupling );   // v44 (QD-COUPLING)
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
     qsnapPut( buf, sum );
