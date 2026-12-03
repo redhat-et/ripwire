@@ -612,6 +612,14 @@ Discloses: **none**
 | `kForBodyFoldBudgetBytes` | `4000` | — | — |
 | `kForBodyFoldRows` | `3` | — | — |
 
+### `src/forgetattrhop.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kForGetattrHopCap` | `4` | — | — |
+
 ### `src/forgraphverb.h`
 
 Discloses: `path_from_capped`

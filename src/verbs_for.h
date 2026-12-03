@@ -35,6 +35,7 @@
 #include "fordecltwin.h"  // DECL-TWIN: a one-line Owner.member declaration row with a bodied twin becomes a pointer (after SIBLING-DEMOTE)
 #include "forgraphverb.h" // FOR-ROUTE-DECLINED: the graph verb a `path from A to B` / `callers of X` task names, appended
 #include "forctorhop.h" // OWNER-CTOR-HOP: ctor_l=/ctor_calls= on the r=1 method row of a compact-route answer
+#include "forgetattrhop.h" // GETATTR-HOP: ga= on a pointer row naming a Python __getattr__ (names only, never a resolution claim)
 #include "fordispatchhop.h"   // mf1-nx wave 4: a task-named call declined at an interface receiver carries its implementations
 #include "forselfhook.h"      // lane self-hook: a served Python override names where its base classes reach it through self
 #include "forcallerhop.h"   // mf1-nx: a name-exact answer about ONE function carries that function's callers
@@ -672,6 +673,7 @@ struct ForLensHeaderParts
     bool             slotJoinPresent = false;    // IX1-V2 (forslots.h spliceSlotJoinRows): a shown row carries slot_by= / slot_fields=
     bool             slotNamePresent = false;    // fix1 F-4: a printed slot caller carries the field-name-only mark (`~`)
     bool             ctorHopPresent = false;     // OWNER-CTOR-HOP (forctorhop.h): the r=1 row carries ctor_l= (set after the splice)
+    bool             getattrHopPresent = false;  // GETATTR-HOP (forgetattrhop.h): a pointer row carries ga= (set after the splice)
     bool             callerHopPresent = false; // mf1-nx: a name-exact answer whose body candidates are ONE function in the default
                                             // regime (forcallerhop.h forCallerHopTargets), so a <callers> rides and its clause
                                             // defines it; set after construction, cleared with the section
@@ -1119,6 +1121,7 @@ inline std::string peerRowClauses( const ForLensHeaderParts& p, bool compact )
     out += presentOnlyClause( p.slotJoinPresent, compact, rw::kForCompactSlotJoinLegend, rw::kForSlotJoinLegend );   // IX1-V2
     out += presentOnlyClause( p.slotNamePresent, compact, rw::kForCompactSlotNameLegend, rw::kForSlotNameLegend );   // fix1 F-4
     out += presentOnlyClause( p.ctorHopPresent, compact, rw::kForCompactCtorHopLegend, rw::kForCtorHopLegend );
+    out += presentOnlyClause( p.getattrHopPresent, compact, rw::kForCompactGetattrHopLegend, rw::kForGetattrHopLegend );   // GETATTR-HOP
     out += presentOnlyClause( p.regPresent, compact, rw::kForCompactRegLegend, rw::kForRegLegend );   // registrar
     out += presentOnlyClause( p.epPresent, compact, rw::kForCompactEpManifestLegend, rw::kForEpManifestLegend );   // ep-manifest
     out += presentOnlyClause( p.listedPresent, compact, rw::kForCompactListedInLegend, rw::kForListedInLegend );   // manifest-noncode
@@ -5613,6 +5616,19 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             if( rw::spliceCtorHop( sigsStr, ing, g, shownSigIds, answerBodies ) > 0 )
             {
                 headerParts.ctorHopPresent = true;   // the clause rides beside the attributes it defines
+                headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
+            }
+        }
+        // ── GETATTR-HOP (forgetattrhop.h): ga= on the POINTER rows of <sigs> (fordemoteall.h's demoted rows) and of <tail> that name
+        // a Python __getattr__ — mem='s posture and its served-text rule. tailStr is final here (its refill ran above) and both
+        // sections are priced after it (the deep-tail ledger below reads tailStr.size()).
+        if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forGetattrHopOn()
+            && !enrich.surfaceOff && !enrich.hopsCutMarker )
+        {
+            const rw::MemberNamesServed answerBodies = servedAnswerBodies();
+            if( rw::spliceGetattrHop( sigsStr, tailStr, ing, g, flRootArg, answerBodies ) > 0 )
+            {
+                headerParts.getattrHopPresent = true;   // the clause rides beside the attributes it defines
                 headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
             }
         }

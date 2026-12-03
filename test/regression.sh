@@ -599,6 +599,7 @@ for _g in \
     forexemplarcheck \
     forfileanchorcheck \
     forfilesymscheck \
+    forgetattrhopcheck \
     forhdrshapecheck \
     forheadrrcheck \
     forinitslotscheck \
