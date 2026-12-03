@@ -1051,9 +1051,12 @@ qd_none "placeholder (python)" placeholder area      "an @abstractmethod raise i
 qd_none "placeholder (python)" placeholder perimeter "a bare NotImplementedError METHOD body is the abstract-by-convention interface"
 if [ "$QD_RC" = 0 ]; then ok "placeholder (python): placeholder rows never gate (exit 0)"; else no "placeholder (python): should exit 0 (got $QD_RC)"; fi
 if printf '%s' "$QD_OUT" | grep -q 'gating="0"'; then ok "placeholder (python): gating=0 on the header"; else no "placeholder (python): gating should be 0"; fi
-( cd "$WORK/stub_py" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null ) | grep -q "placeholder never gates: the finding is the stub or TODO the change added" \
-    && ok "placeholder (python): the full legend says why no placeholder row gates, whatever its origin" \
-    || no "placeholder (python): the full legend does not define the placeholder origin rule"
+PFULL="$( cd "$WORK/stub_py" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null )"; PFRC=$?
+if [ "$PFRC" = 0 ] && printf '%s' "$PFULL" | grep -q "placeholder never gates: the finding is the stub or TODO the change added"; then
+    ok "placeholder (python): the full legend says why no placeholder row gates, whatever its origin"
+else
+    no "placeholder (python): the full legend does not define the placeholder origin rule (rc=$PFRC)"
+fi
 
 # 6b) the other spellings, one fixture each: every row new-symbol, exit 0.
 qd_pair stub_rs a.rs 'fn keep() -> i32 { 1 }

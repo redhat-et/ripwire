@@ -2200,15 +2200,17 @@ inline TangleBlockScore tangleBlocks_score( const CcAccum& acc ) noexcept
 // Is the if/if_expression `n` (whose parent is `p`) an else-if link, i.e. the parent if's `alternative`? In the
 // grammars that link the next arm with no else_clause wrapper (Java, C#, Go: `alternative` is the bare if) only the
 // ALTERNATIVE is; an if that is the parent's CONSEQUENCE is a braceless nested body (`if (a) if (b) x;`) and nests,
-// exactly as its braced form does. Swift's grammar has no field names, and its bodies always take braces, so an if
-// directly under an if there can only be the else arm.
-inline bool cc_isElseIfLink( TSNode n, TSNode p, Lang lang )
+// exactly as its braced form does. A grammar with no `alternative` field at all (Swift: no field names, and bodies
+// always take braces) keeps the old reading: an if directly under an if there can only be the else arm.
+inline bool cc_isElseIfLink( TSNode n, TSNode p )
 {
     if( ts_node_is_null( p ) || !( kindIs( ts_node_type( p ), "if_statement" ) || kindIs( ts_node_type( p ), "if_expression" ) ) )
     {
         return false;
     }
-    return lang == Lang::Swift || ts_node_eq( n, fieldChild( p, NodeField::Alternative ) );
+    constexpr std::string_view kAlternative = "alternative";
+    const bool grammarHasAlternative = ts_language_field_id_for_name( ts_node_language( p ), kAlternative.data(), std::uint32_t( kAlternative.size() ) ) != 0;
+    return !grammarHasAlternative || ts_node_eq( n, fieldChild( p, NodeField::Alternative ) );
 }
 
 // A4-F25: NOT noexcept — the frame-stack vector allocates, so under memory pressure bad_alloc must be
@@ -2302,7 +2304,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         {
             const bool   isIf = ( kindIs( t, "if_statement" ) || kindIs( t, "if_expression" ) );
             const TSNode p    = parentOf( n );
-            const bool   elseIf = isIf && cc_isElseIfLink( n, p, lang );
+            const bool   elseIf = isIf && cc_isElseIfLink( n, p );
             const std::uint32_t childNest = elseIf ? nesting : nesting + 1;   // else-if doesn't deepen
             acc.cog += elseIf ? 1u : ( 1u + nesting );                           // flat +1 for else-if, else +1+nesting
             cc_noteDepth( n, nesting, childNest, acc, frame.chain );
