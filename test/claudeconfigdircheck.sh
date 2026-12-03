@@ -86,6 +86,10 @@ def targets():
 # descend into while walking somebody's repo. Pinned by content so a new denylist row is reviewed
 # here rather than silently inheriting the exemption.
 DENYLIST_ROW = re.compile( r'"\.git",\s*"\.claude",\s*"\.hg",\s*"\.svn"' )
+# The SECOND exempt shape: a REPOSITORY-relative path to the project's own Claude memory file, checked in the current
+# directory (src/wrap.h wrapAgentsMdImport: an existing ./CLAUDE.md or ./.claude/CLAUDE.md keeps the AGENTS.md import
+# out). It names no config dir at all, so CLAUDE_CONFIG_DIR does not apply. Pinned by content, exactly one row.
+PROJECT_MEMORY_ROW = re.compile( r'fs::exists\(\s*"\.claude/CLAUDE\.md"' )
 GUARD_WINDOW = 8          # lines above a site in which the getenv/expansion may live
 
 def is_comment( line, col ):
@@ -104,7 +108,7 @@ def code_only( line ):
     slashes = line.find( "//" )
     return line if slashes == -1 else line[ :slashes ]
 
-sites, exempt, unguarded = [], [], []
+sites, exempt, unguarded, project_exempt = [], [], [], []
 for path in targets():
     rel   = os.path.relpath( path, ROOT )
     lines = open( path, encoding="utf-8", errors="replace" ).read().splitlines()
@@ -114,6 +118,9 @@ for path in targets():
             continue
         if DENYLIST_ROW.search( line ):
             exempt.append( "%s:%d" % ( rel, i + 1 ) )
+            continue
+        if PROJECT_MEMORY_ROW.search( line ):
+            project_exempt.append( "%s:%d" % ( rel, i + 1 ) )
             continue
         window = "\n".join( code_only( w ) for w in lines[ max( 0, i - GUARD_WINDOW ) : i + 1 ] )
         sites.append( "%s:%d" % ( rel, i + 1 ) )
@@ -141,6 +148,11 @@ if len( exempt ) != 2:
         % ( len( exempt ), ", ".join( exempt ) ) )
 else:
     ok( "(A) exactly 2 crawl-denylist rows exempted (a directory NAME to skip, never a path built)" )
+if len( project_exempt ) != 1:
+    no( "(A) %d repository-relative .claude/CLAUDE.md row(s) exempted, expected exactly 1 (src/wrap.h): %s"
+        % ( len( project_exempt ), ", ".join( project_exempt ) ) )
+else:
+    ok( "(A) exactly 1 repository-relative .claude/CLAUDE.md row exempted (the project's memory file, not a config dir)" )
 
 # ── (A) MUTATION CONTROL. Revert the guard textually in a COPY of every site and require the scan
 #    to go red. An arm that cannot fail is decoration; this proves the shape it looks for is the
@@ -159,7 +171,7 @@ for path in targets():
     lines = reverted.splitlines()
     for i, line in enumerate( lines ):
         col = line.find( ".claude" )
-        if col == -1 or is_comment( line, col ) or DENYLIST_ROW.search( line ):
+        if col == -1 or is_comment( line, col ) or DENYLIST_ROW.search( line ) or PROJECT_MEMORY_ROW.search( line ):
             continue
         if "CLAUDE_CONFIG_DIR" not in "\n".join( code_only( w ) for w in lines[ max( 0, i - GUARD_WINDOW ) : i + 1 ] ):
             mutated += 1
