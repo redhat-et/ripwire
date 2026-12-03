@@ -52,6 +52,7 @@
 #include "forgraphverb.h"            // narrowRefusedSpelling, GraphSubjectForm — stage C's fallback for a refused spelling
 #include "forroute.h"                // detail::isWordAt / isBoundary (Python's \w and \b), detail::forEachBacktickSpan
 #include "graph.h"                   // resolveAllByNameQualified, filePathContainsRootRel — stage C
+#include "infra/namesplit.h"         // trimTrailing — the trailing-whitespace cut without npos + 1
 #include "langfacts.h"               // kLangFacts: the per-language span forms
 #include "lexical.h"                 // routeLower — the ASCII-lowered question
 #include "questionsubjectswitch.h"   // questionSubjectOn
@@ -732,7 +733,7 @@ inline void collectBareNames( std::string_view text, std::vector<Candidate>& out
     const std::string_view w     = low.substr( from, pos - from );
     const auto             phrase = [ ]( std::string_view t )
     {
-        const std::string_view head = t.substr( 0, t.find_last_not_of( " \t\n\r\f\v" ) + 1 );
+        const std::string_view head = namesplit::trimTrailing( t, kSpaceBytes );
         if( head.size() == t.size() || head.empty() )
         {
             return false;   // the phrase must be followed by whitespace
@@ -743,7 +744,7 @@ inline void collectBareNames( std::string_view text, std::vector<Candidate>& out
     {
         return true;
     }
-    const std::string_view noTrail = w.substr( 0, w.find_last_not_of( " \t\n\r\f\v" ) + 1 );
+    const std::string_view noTrail = namesplit::trimTrailing( w, kSpaceBytes );
     if( noTrail.size() == w.size() || noTrail.empty() )
     {
         return false;
@@ -768,7 +769,7 @@ inline void collectBareNames( std::string_view text, std::vector<Candidate>& out
     }
     const std::size_t      from   = codePointsBack( low, pos, 24 );
     const std::string_view before = low.substr( from, pos - from );
-    const std::string_view head   = before.substr( 0, before.find_last_not_of( " \t\n\r\f\v" ) == std::string_view::npos ? 0 : before.find_last_not_of( " \t\n\r\f\v" ) + 1 );
+    const std::string_view head   = namesplit::trimTrailing( before, kSpaceBytes );
     std::string_view       best;
     for( const std::string_view k : kKindWordsBefore )
     {
