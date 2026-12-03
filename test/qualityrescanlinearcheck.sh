@@ -156,7 +156,7 @@ fi
 # first. A cursor that only moves forward has passed line 3 when it reaches g's site; the table does not care.
 mkdir -p "$TMP/a3"
 printf 'x = 1\n' > "$TMP/a3/seed.py"
-( cd "$TMP/a3" && "$BIN" . --quality-baseline --no-cache >/dev/null 2>&1 )
+( cd "$TMP/a3" && "$BIN" . --quality-baseline --no-cache >/dev/null 2>&1 ) || no "A3: the seed --quality-baseline failed (rc=$?)"
 cat > "$TMP/a3/mixed.py" <<'PY'
 import subprocess
 def g( a ):
@@ -169,7 +169,7 @@ def k( a ):
 def f( a ):
     return "{} {}".format( a )
 PY
-OUT_A3="$( cd "$TMP/a3" && "$BIN" . --quality-delta --no-cache --legend=compact 2>/dev/null )"
+OUT_A3="$( cd "$TMP/a3" && "$BIN" . --quality-delta --no-cache --legend=compact 2>/dev/null )"   # status: a format-arity row gates (rc 2); the A3_FMT premise below fails on an empty or crashed answer
 A3_FMT="$( printf '%s' "$OUT_A3" | grep -c 'defect="format-arity"[^>]*p="mixed\.py:' )"
 A3_UNC="$( printf '%s' "$OUT_A3" | grep -o 'defect="unchecked-status"[^>]*p="mixed\.py:[0-9]*"' | grep -o '[0-9]*"$' | tr -d '"' )"
 if [ "$A3_FMT" -ge 1 ] && [ "${A3_UNC:-}" = 3 ]; then
