@@ -516,12 +516,12 @@ for lang, (files, task) in POS.items():
     repo = os.path.join(WORK, "pos-" + lang.replace("+", "p"))
     rc, a, _ = verb(repo, ["--for=Who calls `%s`?" % task])
     if "<route " not in a:
-        print("  note (G2) %s: not routed — not counted" % lang); continue
+        no("(G2) %s: the positive who-calls question was not routed" % lang); continue   # every positive fixture routes (CodeRabbit #984)
     r_seen += 1
     s_, w = root_set(a, "callers")
     if s_ != "exact": no("(G2) routed %s: callers set=%s why=%s (want exact)" % (lang, s_, w))
 print("  (G2) routed who-calls answers seen %d" % r_seen)
-if r_seen == 0: no("(G2) premise: no question was routed")
+if r_seen != len(POS): no("(G2) premise: %d of %d positive questions were routed" % (r_seen, len(POS)))
 elif not arm_fail.get("G2"): ok("(G2) a routed callers answer carries its set= grade (%d)" % r_seen)
 
 # (G3) defs verb
@@ -587,7 +587,10 @@ if ' shape="tiny"' in t2[:800]:
     tiny_seen += 1
     sg = re.search(r'<sigs shown="\d+" total="\d+"( set="[a-z]+")?( why="[^"]*")?', t2)
     print("  (G5) tiny 20 definitions: sigs%s" % ((sg.group(1) or " (no set=)") + (sg.group(2) or "") if sg else " none"))
-    if sg and sg.group(1) == ' set="exact"' and t2.count("many_def") < 20: no("(G5) a tiny page listing fewer than 20 of 20 definitions printed set=exact")
+    # the definition ROWS the tiny page lists (`P:L-E many_def` lines), not name occurrences elsewhere on the page (CodeRabbit #984)
+    cd2 = re.search(r"<sigs [^>]*><!\[CDATA\[(.*?)\]\]>", t2, re.S)
+    rows2 = len(re.findall(r"(?m)^\S+:\d+(?:-\d+)? many_def\b", cd2.group(1))) if cd2 else 0
+    if sg and sg.group(1) == ' set="exact"' and rows2 < 20: no("(G5) a tiny page listing %d of 20 definition rows printed set=exact" % rows2)
 else:
     print("  note (G5) 20 definitions: not a tiny page (the full page grades it) — not counted")
 # (G5s) CodeRabbit #984: twelve definitions of one name on ONE line (one-line C++ structs): the tiny page lists one row there, so it
