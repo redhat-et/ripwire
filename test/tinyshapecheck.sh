@@ -9,7 +9,7 @@
 #   (D)  ON BY DEFAULT: with RIPWIRE_TINY_SHAPE unset the named-location question IS tiny, and RIPWIRE_TINY_SHAPE=1 is the default
 #        answer byte for byte
 #   (T)  KNOB ON, A NAMED LOCATION: a backticked symbol that resolves, confidence="high", no relational cue -> shape="tiny", <= 2048 B,
-#        the act line, >= 1 sigs line "P:L-E N" whose N is the symbol, the tiny clause, one <more next=>, no <bodies>/<tail>/<fold>/
+#        the act line, >= 1 sigs line "P:L-E N" (S6: " | SIG" may follow) whose N is the symbol, the tiny clause, one <more next=>, no <bodies>/<tail>/<fold>/
 #        <hops>, no page= / pages= (one page: no continuation token to break), xmllint clean, no newline outside CDATA
 #   (M)  ESCALATION IN ONE CALL: the <more next=> call, run with the knob ON, returns the knob-OFF default answer byte for byte
 #   (R)  A RELATIONAL QUESTION STAYS FULL: a call-path question naming the same symbol (RT3 keeps it on --for) is the knob-off answer
@@ -65,6 +65,8 @@
 #        was that θ11 is opt-in, so =1 added something. Re-pointed rather than relaxed; the gate's own vacuity guard found it.
 #   (S)  SAME-NAME COMPLETION: a function defined in 12 files is listed once per file past row 8 (the knob-off <sigs> holds >= 9
 #        same-name rows, counted, FAIL on fewer); every tiny line names the method; <= 16 lines
+#   (S2) S2 SUBJECT-ROUTE: every arm above runs under RIPWIRE_QSUBJECT=report (the route reads rule E, so a where-defined question
+#        reaches the --for page the shape is cut from); under the default posture the named-location question is --defs on its symbol
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"   # (O) builds a git repo: no inherited GIT_DIR/agent homes (gitenvhermeticcheck (D))
@@ -76,6 +78,10 @@ command -v xmllint >/dev/null 2>&1 || { echo "tinyshapecheck: xmllint required";
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "tinyshapecheck: BIN=$BIN${BASE_BIN:+ BASE_BIN=$BASE_BIN}"
 unset RIPWIRE_TINY_SHAPE RIPWIRE_TINY_SHAPE_FORCE
+# S2 SUBJECT-ROUTE (--qsubject=on, the default) answers a backticked where-defined question ("Where is `X` defined?") with --defs
+# (src/verbs_forroute.h routeDecisionFor), not the --for page. This gate pins the tiny --for page, so the route reads rule E here
+# (report: subject= is still served, nothing is routed by it); arm (S2) at the end pins the default's --defs route on NAMED.
+export RIPWIRE_QSUBJECT=report
 export HOME="$WORK/home" TMPDIR="$WORK/tmp/"; mkdir -p "$HOME" "$TMPDIR"
 
 F="$WORK/fx"; mkdir -p "$F/pkg" "$F/ev"
@@ -127,11 +133,15 @@ bad = 0
 def ok(m): print("  ok   " + m)
 def no(m):
     global bad; bad += 1; print("  FAIL " + m)
-def run(b, args, knob=None, root=None, extra=None):
+def run(b, args, knob=None, root=None, extra=None, route=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_TINY_SHAPE") and k != "RIPWIRE_NO_ROWLINES"}
+    env.setdefault("RIPWIRE_LOOKUP_STOP", "0")   # the ranked tiny page: S4's lookup form (exact where-defined) has its own gate, lookupstopcheck
     env.update(extra or {})
     if knob == "force": env["RIPWIRE_TINY_SHAPE_FORCE"] = "1"
     elif knob is not None: env["RIPWIRE_TINY_SHAPE"] = knob
+    # S2 (#909) answers a plain where-defined question with the defs verb; this gate is the --for tiny page's
+    # (route=True: arm (S2), which pins that route itself)
+    if not route and any(x.startswith("--for=") for x in args) and "--no-verb-route" not in args: args = list(args) + ["--no-verb-route"]
     p = subprocess.run([b, root or F, "--no-cache"] + args, cwd=root or F, env=env, capture_output=True)
     if p.returncode != 0 or not p.stdout:   # a failed call must not compare equal to another failed call (CodeRabbit on #742)
         no("ripwire %s (knob %s) exited %d with %d B of output: %s" % (" ".join(args), knob, p.returncode, len(p.stdout), p.stderr.decode("utf-8", "replace").strip()[:300]))
@@ -169,7 +179,7 @@ def tiny_problems(t, sym):
     if not re.search(r'<act read="[^"]+"/>', t): p.append("no act line")
     m = re.search(r"<sigs[^>]*><!\[CDATA\[(.*?)\]\]></sigs>", t, re.S)
     lines = m.group(1).split("\n") if m else []
-    if not lines or not all(re.fullmatch(r"\S+:\d+(-\d+)? \S+", l) for l in lines): p.append("sigs lines are not P:L-E N")
+    if not lines or not all(re.fullmatch(r"\S+:\d+(-\d+)? \S+( \| .+)?", l) for l in lines): p.append("sigs lines are not P:L-E N")
     if not any(l.split(" ")[1].split(".")[-1].split("::")[-1] == sym for l in lines): p.append("no line names " + sym)
     if t.count("<more next=") != 1: p.append("not exactly one <more next=>")
     if "<!-- tiny shape" not in t: p.append("no tiny clause")
@@ -312,7 +322,7 @@ if not qx or 'confidence="high"' not in q_off: no("(Q) vacuous: %d callers under
 else: (ok if q_on == q_off else no)("(Q) a caller path holding ]]> (%s) -> the full answer" % qx[0])
 # (U) the tiny <sigs total=> is the full page's: its own <sigs total=>, else the count of its ranked <d> rows (THETA6-FLIP: total= had been
 # read past the <sigs> open tag, off another element)
-m = re.search(r'<sigs shown="(\d+)" total="(\d+)">', on[NAMED]); so = re.search(r"<sigs[^>]*>", off[NAMED])
+m = re.search(r'<sigs shown="(\d+)" total="(\d+)"[^>]*>', on[NAMED]); so = re.search(r"<sigs[^>]*>", off[NAMED])   # S3: set= may follow total=
 want = (re.search(r' total="(\d+)"', so.group(0)) or [None, None])[1] if so else None
 if want is None:
     sec = re.search(r"<sigs[^>]*>(.*?)</sigs>", off[NAMED], re.S); body = sec.group(1) if sec else ""
@@ -402,6 +412,13 @@ elif 'shape="tiny"' not in a_on.split(">", 1)[0]: no("(S) the same-name question
 else:
     good = len(lines) == min(same_off, 16) and all(l.endswith("area_of_shape") for l in lines) and xml_ok(a_on)
     (ok if good else no)("(S) %d same-name rows in the full answer -> %d tiny lines, all area_of_shape" % (same_off, len(lines)))
+# (S2) the default posture (--qsubject=on) routes NAMED to --defs on page_slug (card S2); the gate's report posture serves it tiny
+s2 = run(BIN, ["--for=" + NAMED], None, None, {"RIPWIRE_QSUBJECT": "on"}, route=True)
+s2row = re.search(r'<d n="page_slug"[^>]*>', s2)
+s2ok = 'kind="where-defined"' in s2 and 'verb="--defs=page_slug"' in s2 and 'shape="tiny"' in on[NAMED] and s2row is not None \
+    and all(a in s2row.group(0) for a in ('p="pkg/util.py:5"', ' e="6"')) and ' decl=' not in s2row.group(0)
+(ok if s2ok else no)("(S2) the default answer to %r is --defs=page_slug as a named location (pkg/util.py:5 e=6, no decl=); under report it is tiny: %s"
+                     % (NAMED, s2row.group(0) if s2row else "no page_slug row"))
 print("tinyshapecheck: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
 sys.exit(1 if bad else 0)
 PY

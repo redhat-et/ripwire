@@ -9,7 +9,7 @@
 # to 12,000 B; the MCP twin was left unpaged (forkeybody.h:27, verbs_forroute.h's MCP note). MEASURED on 36a95d732 on the fixtures
 # below: a routed MCP answer printed up to 48,582 B.
 #
-# THE RULE. Count an answer from its root's open tag on, comments (outside CDATA) and KB1's key group set aside: <= 12,000 B,
+# THE RULE. Count an answer from its root's open tag on, comments (outside CDATA), KB1's key group and the root's S3 grade set aside: <= 12,000 B,
 # and <= 24,000 characters as printed. What does not fit is one MCP call away and LOSSLESS, in MCP's own paging contract:
 #   * the verb's rows are WINDOWED (root shown= total= has_more="1" next_offset=K): `for` with offset=K continues them (RT3-F1's
 #     mcpForVerbContinue), each window held to the page too;
@@ -137,6 +137,10 @@ def counted(doc):
         if nm == b"bodies" and b'of="key"' in t:
             body = body.replace(doc[b:e], b"", 1)
     n = len(body)
+    # S3 GRADE-REACH (#920): the root's report-only grade run (set= why= unproven=) is not counted, as the fit does not count it
+    # (verbs_forroute.h rootGradeAttrBytes; answergradecheck A11d: the grade moves no row of the window)
+    g = re.search(rb' set="(?:exact|floor|ranked)"(?: why="[^"]*")?(?: unproven="\d+")?', root.group(0)) if root else None
+    n -= len(g.group(0)) if g else 0
     for m in re.finditer(rb"<!\[CDATA\[.*?\]\]>|<!--.*?-->", body, re.S):
         n -= len(m.group(0)) if m.group(0).startswith(b"<!--") else 0
     return n

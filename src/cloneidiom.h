@@ -1229,7 +1229,7 @@ inline bool idiomSetsDisjoint( const std::vector<std::uint64_t>& a, const std::v
     const std::vector<std::uint64_t>& few  = a.size() <= b.size() ? a : b;
     const std::vector<std::uint64_t>& many = a.size() <= b.size() ? b : a;
     return std::none_of( few.begin(), few.end(),
-                         [ & ]( std::uint64_t h ) { return std::binary_search( many.begin(), many.end(), h ); } );
+                         [ & ]( std::uint64_t h ) { return rw::sortutil::binarySearch( many.begin(), many.end(), h ); } );
 }
 
 // The shape of one member whose file bytes are `bytes`. A body that cannot be read stays None and unread.
@@ -1419,7 +1419,7 @@ inline bool sharesDomainValue( const MemberShape& a, const MemberShape& b, const
     }
     std::vector<std::uint64_t> shared;
     std::ranges::set_intersection( a.valueIds, b.valueIds, std::back_inserter( shared ) );
-    return std::ranges::any_of( shared, [ & ]( std::uint64_t h ) { return !std::ranges::binary_search( fnNames, h ); } );
+    return std::ranges::any_of( shared, [ & ]( std::uint64_t h ) { return !rw::sortutil::binarySearch( fnNames, h ); } );
 }
 
 // Sorted + unique FNV-1a of every function and method name the index holds (operand path (6)'s exemption).
@@ -1471,7 +1471,7 @@ inline std::vector<const MemberShape*> groupShapes( const CloneGroup& gp, const 
     ms.reserve( gp.members.size() );
     for( NodeId m : gp.members )
     {
-        const auto it = std::lower_bound( want.begin(), want.end(), m );
+        const auto it = rw::sortutil::lowerBound( want.begin(), want.end(), m );
         if( it == want.end() || *it != m )
         {
             return {};

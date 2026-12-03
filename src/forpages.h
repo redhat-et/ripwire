@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -51,6 +52,7 @@
 #include "forpagelegend.h"   // LD1: a clause only a later page uses travels with that page
 #include "nextverb.h"        // nextAttrXml — the ONE next= spelling
 #include "forrowlines.h"     // θ5: encodeRows — page 1's refill, and SIZE-PAGE's budget, are measured in the default row form (rows as lines)
+#include "forreadhint.h"     // READ-HINT: kCoreReadHintClause — Read= defined on page 1 when the act line carries it
 #include "graphlegend.h"     // SIZE-PAGE: kForBudgetBytesNote / kForBudgetBytesTargetNote — budget_bytes='s reading, re-read as the page cap
 
 namespace rw::forpages
@@ -74,6 +76,22 @@ struct PageAsk
     std::size_t      capBytes     = 0;
     std::size_t      capPercent   = 0;
     std::size_t      reserveBytes = 0;
+    // CLASS-BUDGET (forpagebudgetswitch.h classCapBytes): capBytes is the question class's cap, and page 1 DEGRADES before a row is cut
+    // (budgetedPlan). The steps it took ride the ask: legendPointer (1: the core legend leaves for kFullLegendPointer) and pointBodies
+    // (2: every body a pointer row, by `bodyPointers` — forbodyptr.h pointBodies, which needs the index; empty: no step 2).
+    bool                                    classCap      = false;
+    bool                                    legendPointer = false;
+    bool                                    pointBodies   = false;
+    std::function<void( std::string& )>     bodyPointers;
+    // Step 3a: when page 1 still has to cut rows (classPlan sets `rowsCut`, and `todayEnd`, where today's page 1 ends), the caller may
+    // reorder the whole answer once (`leadForCut`: a who-calls lookup leads with its small subject callers block, foranswerfirst.h
+    // leadSmallSubjectCallers) and the plan is redone on it — on every page, so each one windows the same document.
+    std::function<bool( std::string&, std::size_t )> leadForCut;
+    bool                                    rowsCut       = false;
+    std::size_t                             todayEnd      = 0;
+    // X2 INLINE-GUARD 3a SPILL (outputceiling.h inlineCapBytes): page 1 as served — root, rows as lines, legend, reserveBytes — is at most
+    // this many bytes; a page over it is re-cut at the last row cut that fits (inlineCapPlan). 0: no such cap (today's page).
+    std::size_t      inlineCapBytes = 0;
 };
 
 struct PageResult
@@ -87,6 +105,8 @@ struct PageResult
     };
     Outcome     outcome = Outcome::NotApplicable;
     std::size_t pages   = 1;
+    bool        pointBodies = false;   // CLASS-BUDGET step 2: the caller rewrites this first page's bodies to pointer rows (it was planned so)
+    std::size_t classCapBytes = 0;     // CLASS-BUDGET: the cap page 1 was planned to (0: no class cap); what the caller adds after paging fits under it
 };
 
 namespace detail
@@ -251,6 +271,7 @@ inline constexpr std::string_view kCoreDemoteClause = "demote: a sigs t with no 
     body += paged ? kCorePageClause : std::string_view();
     body += legend.find( "<!-- root= is the crawl root" ) != std::string_view::npos ? kCoreRootClause : std::string_view();
     body += legend.find( "<!-- the act line:" ) != std::string_view::npos ? kCoreActClause : std::string_view();
+    body += legend.find( readhint::kReadHintClauseHead ) != std::string_view::npos ? readhint::kCoreReadHintClause : std::string_view();
     body += legend.find( "<!-- demote:" ) != std::string_view::npos ? kCoreDemoteClause : std::string_view();
     if( body.empty() )
     {
@@ -337,6 +358,29 @@ inline constexpr std::string_view kCoreDemoteClause = "demote: a sigs t with no 
 [[nodiscard]] inline std::string coreLegend( std::string_view legend, bool paged )
 {
     return coreSchema( legend ) + pagingActLegend( legend, paged );
+}
+// CLASS-BUDGET degrade step 1 (forpagebudgetswitch.h): a page over its class cap carries the pointer to the full legend alone — the
+// schema and paging/act comments leave page 1 (every definition is the same bytes in every answer, one call away: --legend=last), and
+// this answer's data notes stay (coreNoteTailAt: a datum is re-derived by the pointer's call, not read back). The row-line comments
+// are written after paging and stay whole. No legend text is new: the pointer is kFullLegendPointer's clause.
+[[nodiscard]] inline std::string pointerLegend( std::string_view legend )
+{
+    const std::size_t end  = legend.find( "-->" );
+    std::string_view  head = legend.starts_with( "<!--" ) && end != std::string_view::npos ? legend.substr( 0, end ) : std::string_view();
+    while( head.ends_with( ' ' ) || head.ends_with( ';' ) ) { head.remove_suffix( 1 ); }
+    const std::string_view notes = head.substr( coreNoteTailAt( head ) );
+    std::string            out   = "<!-- ";
+    out.append( kFullLegendPointer.substr( 2 ) ).append( notes ).append( " -->" );   // the clause without its "; " lead
+    return out;
+}
+// Page 1's legend under `ask`: the pointer (step 1), the core (θ5), or the document legend and its page clause.
+[[nodiscard]] inline std::string servedLegend( const std::string& legend, const PageAsk& ask, bool paged )
+{
+    if( ask.legendPointer )
+    {
+        return pointerLegend( legend );
+    }
+    return ask.coreLegend ? coreLegend( legend, paged ) : legend + pageClause( ask.pageBytes );
 }
 // What a document's price is read from: where the root's est_tokens= attribute sits (the space before it through its closing
 // quote) and the bytes of its <bodies> section (priced at kBytesPerTokenBody; the rest is markup). nullopt: the <ctx> root's open
@@ -531,7 +575,7 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
     out.append( v.substr( st.openEnd + 1, end.at - ( st.openEnd + 1 ) ) );
     if( end.openSec != std::string_view::npos ) { out += closeTagOf( st.blocks[ end.openSec ] ); }
     const std::string legend = capLegend( scope::firstPageLegend( v.substr( legendAt, st.closeAt - legendAt ), st.gone ), ask );   // less what travels
-    out += ask.coreLegend ? coreLegend( legend, true ) : legend + pageClause( ask.pageBytes );   // θ5: the core legend, its short page clause
+    out += servedLegend( legend, ask, true );   // θ5: the core legend, its short page clause; CLASS-BUDGET step 1: the pointer
     out.append( v.substr( st.closeAt ) );
     return out;
 }
@@ -601,6 +645,10 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
 {
     st.gone       = shedFor( st, ends );
     std::string p = firstPage( st, ask, st.cuts[ ends[ 0 ] ], ends.size() );
+    if( ask.pointBodies && ask.bodyPointers )
+    {
+        ask.bodyPointers( p );   // CLASS-BUDGET step 2, as the caller rewrites the served page (verbs_for.h forBodyPointers)
+    }
     pricePage( p );
     // ALWAYS the line form, whatever --rows= or RIPWIRE_NO_ROWLINES says: the cut must not depend on the row form, so --rows=elements
     // holds the same rows as the default (the row form is a lossless re-spelling: rowlinescheck (L1), mcpforrowscheck (N2))
@@ -649,11 +697,13 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
 }
 
 // θ5: a WHOLE default answer (one page) carries the core legend too; nothing is withheld, so there is nothing to refill.
-inline void coreWhole( std::string& doc, const Stream& st )
+// CLASS-BUDGET step 1 (`pointer`): the pointer to the full legend instead.
+inline void wholeLegendAs( std::string& doc, const Stream& st, bool pointer )
 {
-    const std::size_t legendAt = st.blocks[ st.streamBlocks - 1 ].end;
-    std::string       out( doc, 0, legendAt );
-    out += coreLegend( std::string_view( doc ).substr( legendAt, st.closeAt - legendAt ), false );
+    const std::size_t      legendAt = st.blocks[ st.streamBlocks - 1 ].end;
+    const std::string_view legend   = std::string_view( doc ).substr( legendAt, st.closeAt - legendAt );
+    std::string            out( doc, 0, legendAt );
+    out += pointer ? pointerLegend( legend ) : coreLegend( legend, false );
     out.append( doc, st.closeAt );
     if( out.size() < doc.size() )
     {
@@ -694,7 +744,11 @@ struct PagePlan
     std::string w( st.view );
     if( ask.coreLegend )
     {
-        coreWhole( w, st );
+        wholeLegendAs( w, st, ask.legendPointer );
+    }
+    if( ask.pointBodies && ask.bodyPointers )
+    {
+        ask.bodyPointers( w );
     }
     (void)rowlines::encodeRows( w, rowlines::kRowsLines );
     return w.size() + ask.reserveBytes;
@@ -759,9 +813,9 @@ struct PagePlan
 {
     if( ask.coreLegend )
     {
-        coreWhole( doc, st );
+        wholeLegendAs( doc, st, ask.legendPointer );
     }
-    return { PageResult::Outcome::Whole, pages };
+    return { .outcome = PageResult::Outcome::Whole, .pages = pages, .pointBodies = ask.pointBodies, .classCapBytes = ask.classCap ? ask.capBytes : 0 };
 }
 } // namespace detail
 
@@ -812,8 +866,57 @@ namespace detail
 // a percent cap cut whole 5-6 KB answers and lost their items, mf1-fastify-02, mf1-fzf-05). At the default share (100 %) the cap is
 // today's page 1, or the plan's page 1 as served with the cap stated when it is larger, so the cap never removes a row today serves
 // (measured: any share below lost θ5's refill rows, RESUME step 9). Below 100 % (a measurement arm) the cap cuts.
+// CLASS-BUDGET (forpagebudgetswitch.h): page 1 within its question class's cap (asked.capBytes, stated by budget_bytes=). Today's plan is
+// the start; while page 1 as served is over the cap it degrades in order — (1) the core legend to its pointer, (2) the bodies to pointer
+// rows, (3) rows from the end at a row boundary (capPlan: never later than today's page 1 ends, so every cut row is on page 2; first, a
+// who-calls lookup may lead with its answer block, PageAsk::leadForCut). A page
+// already within the cap is today's page with the cap stated. An answer served whole is paged only when the steps do not bring it under.
+[[nodiscard]] inline std::pair<PagePlan, PageAsk> classPlan( Stream& st, const PageAsk& asked )
+{
+    PageAsk ask       = asked;
+    ask.capBytes      = 0;
+    ask.capPercent    = 0;
+    ask.legendPointer = false;
+    ask.pointBodies   = false;
+    PagePlan plan     = planPages( st, ask );   // today's page 1
+    ask.capBytes      = asked.capBytes;
+    const bool whole  = plan.ends.size() == 1 || plan.wholeFirst;
+    ask.todayEnd      = whole ? st.closeAt : st.cuts[ plan.ends.front() ].at;
+    const auto fits   = [ & ]
+    {
+        return ( whole ? deliveredWhole( st, ask ) : deliveredFirstPage( st, ask, plan.ends ) + ask.reserveBytes ) <= ask.capBytes;
+    };
+    bool fit = fits();
+    if( !fit && ask.coreLegend )
+    {
+        ask.legendPointer = true;   // (1)
+        fit               = fits();
+    }
+    if( !fit && ask.bodyPointers )
+    {
+        ask.pointBodies = true;   // (2)
+        fit             = fits();
+    }
+    if( fit )
+    {
+        st.gone = shedFor( st, plan.ends );
+        return { std::move( plan ), ask };
+    }
+    ask.rowsCut = true;
+    plan = capPlan( st, ask, std::move( plan ) );   // (3)
+    if( plan.ends.size() > 1 && !plan.wholeFirst )
+    {
+        ask.capBytes = std::max( ask.capBytes, plannedFirstBytes( st, ask, plan ) );   // a first cut over the cap is served whole, its size stated
+    }
+    return { std::move( plan ), ask };
+}
+
 [[nodiscard]] inline std::pair<PagePlan, PageAsk> budgetedPlan( Stream& st, const PageAsk& asked )
 {
+    if( asked.classCap && asked.capBytes > 0 )
+    {
+        return classPlan( st, asked );
+    }
     PageAsk ask    = asked;
     ask.capBytes   = 0;
     ask.capPercent = 0;
@@ -838,6 +941,52 @@ namespace detail
     }
     return { std::move( plan ), ask };
 }
+
+// The plan of `doc` (budgetedPlan). CLASS-BUDGET step 3a: when page 1 has to cut rows, the caller's leadForCut may reorder the whole
+// answer once; the plan is then made again on the reordered answer, which `doc` and `st` now hold.
+[[nodiscard]] inline std::pair<PagePlan, PageAsk> answerPlan( std::string& doc, std::optional<Stream>& st, const PageAsk& asked )
+{
+    std::pair<PagePlan, PageAsk> planned = budgetedPlan( *st, asked );
+    if( !planned.second.rowsCut || !asked.leadForCut ) { return planned; }
+    std::string led = doc;
+    if( !asked.leadForCut( led, planned.second.todayEnd ) ) { return planned; }
+    doc.swap( led );
+    if( std::optional<Stream> reread = readStream( doc ) )
+    {
+        st = std::move( reread );
+        return budgetedPlan( *st, asked );
+    }
+    doc.swap( led );   // the reordered answer is not a stream this pass reads: the plan as it was (st still views `doc`'s bytes)
+    return planned;
+}
+// X2 INLINE-GUARD 3a SPILL: the plan `planned` (budgetedPlan's), with page 1 held to ask.inlineCapBytes. A page 1 within it — every
+// default-posture page, and any answer that never spilled — is returned unchanged, so nothing under the cap moves a byte. A page 1
+// over it is re-cut by the page budget's own cut (capPlan: the last cut that fits, never later than the plan's page 1 ends), and the
+// root's budget_bytes= states the cap; every later page is the same window from the new page 1 end, so the pages joined are the whole
+// answer. A first unit larger than the cap is served whole, its size stated (as a unit larger than a page is).
+[[nodiscard]] inline std::pair<PagePlan, PageAsk> inlineCapPlan( Stream& st, std::pair<PagePlan, PageAsk> planned )
+{
+    auto& [ plan, ask ] = planned;
+    if( ask.inlineCapBytes == 0 )
+    {
+        return planned;
+    }
+    const bool        whole  = plan.ends.size() == 1 || plan.wholeFirst;
+    const std::size_t served = whole ? deliveredWhole( st, ask ) : deliveredFirstPage( st, ask, plan.ends ) + ask.reserveBytes;
+    st.gone                  = shedFor( st, plan.ends );
+    if( served <= ask.inlineCapBytes )
+    {
+        return planned;
+    }
+    ask.capBytes   = ask.inlineCapBytes;
+    ask.capPercent = 0;
+    plan           = capPlan( st, ask, std::move( plan ) );
+    if( plan.ends.size() > 1 && !plan.wholeFirst )
+    {
+        ask.capBytes = std::max( ask.capBytes, plannedFirstBytes( st, ask, plan ) );
+    }
+    return planned;
+}
 }   // namespace detail
 
 // Cut one finished answer-first --for document to the asked page, in place. See the header.
@@ -845,7 +994,7 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
 {
     std::optional<detail::Stream> st = asked.pageBytes == 0 ? std::nullopt : detail::readStream( doc );
     if( !st ) { return {}; }
-    const auto [ plan, ask ] = detail::budgetedPlan( *st, asked );
+    const auto [ plan, ask ] = detail::inlineCapPlan( *st, detail::answerPlan( doc, st, asked ) );   // 3a SPILL: within the inline cap
     const std::vector<std::size_t>& ends  = plan.ends;
     const std::size_t               pages = ends.size();
     if( ask.page == 0 || ask.page > pages || ( pages == 1 && ask.page != 1 ) ) { return { PageResult::Outcome::PastLast, pages }; }
@@ -856,7 +1005,8 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
     if( ask.page == 1 && out.size() >= doc.size() ) { return detail::servedWhole( doc, *st, ask, pages ); }   // paging saves nothing on page 1
     detail::pricePage( out );
     doc.swap( out );
-    return { PageResult::Outcome::Paged, pages };
+    return { .outcome = PageResult::Outcome::Paged, .pages = pages, .pointBodies = ask.page == 1 && ask.pointBodies,
+             .classCapBytes = ask.classCap ? ask.capBytes : 0 };
 }
 
 }   // namespace rw::forpages

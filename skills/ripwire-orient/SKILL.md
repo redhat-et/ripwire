@@ -23,7 +23,7 @@ allowed-tools: Bash, Read
 | what past sessions or design docs already say (first: a doc may already answer) | `ripwire <dir> --recall="<the task>"` |
 | the one-call orient: ranked map, subsystems, entries, files the ranking left out (`<inv>`) | `ripwire <dir>` (once per session) |
 | an architecture summary a human reads: modules, god-files by `afferent`, cycles | `ripwire <dir> --report` |
-| "where is the code for X / how does X work" | `ripwire <dir> --for="<the task in your own words>"` |
+| "where is the code for X / how does X work" | `ripwire <dir> --for='<the question as asked, word for word>'` |
 | everything under one budget: ranking + top bodies + callers + notes + tests | `ripwire <dir> --pack-task="<task>" --legend=compact` |
 | a file-by-file view, or cohesive modules | `ripwire <dir> --tree --legend=compact` · `ripwire <dir> --communities --legend=compact` |
 
@@ -35,7 +35,8 @@ thread only when you need the whole map.
 
 Then read lean: `--expand` / `--outline` / `--whereis` / `--callers` answer with no ride-along map. Read every range
 the answer lists (`path:L-E`; a page's `<act read=>` names the top ones) in ONE turn of parallel ranged Reads — not
-whole files, not a grep sweep; search only for what it marks missing.
+whole files, not a grep sweep; search only for what it marks missing. Read only the lines you need: for `path:L-E` or
+`l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit in Claude Code), not the whole file.
 
 **Resuming after a compaction:** `ripwire . --recall="<the task>"` → `ripwire . --situ` (what the tree already changed,
 tests to run) → `ripwire . --notes` (gotchas already paid for). **Learned a gotcha?**

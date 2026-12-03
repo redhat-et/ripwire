@@ -71,6 +71,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "arch.h"
 #include "search.h"
 #include "query.h"
+#include "queryrepair.h"   // CLI-ERRORS: query::reportGraphQueryRefusal — a refused --graph-query names its nearest valid form
 #include "pattern.h"               // R2: the pattern surface's compiler + disclosures (the matcher runs inside the ingest walk)
 #include "verify.h"                // G4 verify-a-claim: the --verify closed claim grammar + verdict/limit vocabularies (runVerify below)
 #include "forpage.h"               // forWidenNext — the ONE spelling of the --for widening page
@@ -571,6 +572,9 @@ struct MainDispatch
     std::size_t*                           pageRowsOut = nullptr;  // PG1: where --grep reports the rows its page window held (the longer list)
     bool                                   grepEncEveryRow = false; // GREP-SLIM: a --grep render read by code, not printed (route evidence):
                                                                     //   every <enc> row, plain ones included (verbs_grep.h grepSlimOn)
+    bool                                   gradeSet = false;        // S3 GRADE-REACH: this verb render IS the answer served (the bare verb, or a
+                                                                    //   routed one) and the grade is on: the callers / defs / grep emitters print
+                                                                    //   set= (answergrade.h). A render read by code, or a --for block's, never does.
 };
 
 }   // namespace — part 1: the shared preamble helpers + the verb-dispatch context
@@ -595,6 +599,7 @@ struct MainDispatch
 #include "verbs_grep.h"
 #include "memceiling.h"          // the memory guard's allocator line (on by default; RIPWIRE_MEM_BUDGET_MB overrides it)
 #include "verbs_forroute.h"       // RT1: a --for question naming its symbol, answered by the verb it asks for (routed, disclosed)
+#include "lookupstop.h"            // S4 STOP-PAGE: an exact callers / defs / grep answer, served as a stop page (finishCompactCapture)
 #include "memguard.h"            // #350 layer 3: the memory guard's limit (installed in main) and its verdicts after ingest
 #include "lsp.h"                 // the --lsp navigation-server section (Phase 1 PoC — docs/LSP.md); after the verb families so it can reuse the shared use-site scan
 
@@ -1670,7 +1675,7 @@ inline UnservedDefs unservedDefsOf( const rw::IngestResult& ing, const std::vect
             continue;
         }
         ++u.requested;
-        if( std::binary_search( served.begin(), served.end(), id ) )
+        if( rw::sortutil::binarySearch( served.begin(), served.end(), id ) )
         {
             continue;
         }
@@ -1727,7 +1732,7 @@ inline std::size_t expandOffsetCut( const rw::IngestResult& ing, const std::vect
         served.push_back( b.id );
     }
     std::sort( served.begin(), served.end() );
-    const auto  isUnserved = [ & ]( rw::NodeId id ) { return id < ing.symbols.size() && ing.symbols[id].kind != rw::SymKind::ModuleScope && !std::binary_search( served.begin(), served.end(), id ); };
+    const auto  isUnserved = [ & ]( rw::NodeId id ) { return id < ing.symbols.size() && ing.symbols[id].kind != rw::SymKind::ModuleScope && !rw::sortutil::binarySearch( served.begin(), served.end(), id ); };
     const auto  first      = std::ranges::find_if( requested, isUnserved );
     const auto  unserved   = std::size_t( std::ranges::count_if( requested, isUnserved ) );
     return unserved > kMaxUnservedSelectors && first != requested.end() ? std::size_t( first - requested.begin() ) : 0;
@@ -4177,7 +4182,7 @@ static std::string_view scipIndexUnreadableReason( const std::string& scipPath )
 //
 // THE WAIT, and why it stays. These two verbs are the walk's only readers, and each prints what it feeds into every row: amp= on
 // both, churn= on --for. (--exemplar used to start it and printed neither; it selects by tested, fan-in and complexity.)
-// Answering without it would lose both, on a timing that varies per run, where the wait is instead bounded: the walk's own budget ends it (gitmine.h THE BUDGET, 20 s from the walk's start, even against a git that went silent),
+// Answering without it would lose both, on a timing that varies per run, where the wait is instead bounded: the walk's own budget ends it (gitmine.h THE BUDGET: 20 s of silence from git, or the 90 s backstop from the walk's start),
 // the budget's clock runs beside the ingest, and a cut is cached, so only the first call after HEAD moves pays it. Every other
 // verb runs no walk here; those that mine history do it themselves, on the same budget.
 static std::vector<std::future<rw::quality::HistoryWalk>> startHistoryWalks( const rw::Config& cfg, bool multiRoot,
@@ -4580,6 +4585,10 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
         return rc;   // a refusal (or an empty answer) — nothing to rewrite, the exit code says what happened
     }
     const auto emitCaptured = [&doc, rc]() { return emitCapturedDoc( doc, rc ); };
+    // S4 STOP-PAGE (lookupstop.h): an exact callers / defs / grep answer is a stop page — BEFORE the compact dialect, which then
+    // defines the attributes left on it (a dropped gauge takes its reading with it). Off, or not exact: untouched.
+    (void)rw::lookupstop::applyStopPage( doc, { cfg.lookupStopSpec, cfg.exploratoryStopSpec } );   // + EXPLORATORY-STOP: an impact answer's coverage
+    rw::lookupstop::carryExploratorySwitch( doc, cfg.exploratoryStopSpec );   // I6: a spelled --exploratory-stop= rides the impact answer's next=
     // the DEFAULT posture shapes what it can and leaves the rest exactly as it was emitted (cfg.legendDefaulted);
     // only an ASKED --legend=compact refuses an answer the dialect cannot shape
     // forbudget-soft: an explicit --token-budget on a task lens is a SOFT target — the settle never labels it "over"
@@ -4626,16 +4635,14 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
 // once, after the answer, in the answer's stream when that stream can hold a comment, and always on stderr (gitmine.h THE BUDGET).
 static void discloseGitWalkCuts( const rw::Config& cfg, char** argv )
 {
-    const rw::GitWalkCutReport& cuts = rw::gitWalkCutsToDisclose();
-    const std::uint32_t walks = cuts.walks.load( std::memory_order_relaxed );
-    if( walks == 0 )
+    const rw::GitWalkCutMark cuts = rw::gitWalkCutMark();
+    if( cuts.walks == 0 )
     {
         return;
     }
-    const std::uint64_t commits = cuts.commitsRead.load( std::memory_order_relaxed );
     DISCLOSE( Diagnostics::answerUnchanged, "the walk's numbers are floors and the answer says so",
               "main: a git history walk hit its budget — its counts cover only the newest commits" );
-    const std::string sentence = rw::gitWalkCutSentence( walks, commits );
+    const std::string sentence = rw::gitWalkCutSentence( cuts );
     // The servers' stdout is the protocol, so a comment there is a line no client can parse: they carry the sentence per request in the
     // envelope (`_history_cut`, mcp.h) and here only on stderr.
     if( !cfg.json && !cfg.candidates && !cfg.sarif && !cfg.mcp && !cfg.lsp && cfg.listen.empty() && !certainlyNonXmlAnswer( cfg, argv ) )
@@ -4681,6 +4688,14 @@ static void discloseHistoryPolicy( const rw::Config& cfg, char** argv )
     }
 }
 
+// S4 STOP-PAGE under a posture the compact capture does not take (--legend=full): a callers, defs or grep answer is captured for its
+// stop page alone (lookupstop.h applyFullStopPage), so both postures serve the same page and differ in the legend only.
+static bool stopPageCaptures( const rw::Config& cfg, char** argv ) noexcept
+{
+    const bool lookupVerb = !cfg.callers.empty() || !cfg.defsSpec.empty() || !cfg.grep.empty();
+    return lookupVerb && !certainlyNonXmlAnswer( cfg, argv ) && rw::lookupstop::lookupStopOn( cfg.lookupStopSpec );
+}
+
 // Does this run's stdout pass through the compact dialect? The one test runWithCompactLegend and the #594 deadline
 // abstention (which prints without running the verb) both ask.
 static bool compactCaptures( const rw::Config& cfg, char** argv ) noexcept
@@ -4712,19 +4727,48 @@ static void emitDeadlineAbstain( const rw::Config& cfg, char** argv, std::string
     std::fflush( stdout );
 }
 
-static int runWithCompactLegend( const rw::Config& cfg, char** argv )
+// The answers that take a capture of their OWN, never the compact one (each leaves the compact path byte-identical).
+struct OwnCapture
 {
-    EXPECTS( !cfg.legendDefaulted || cfg.legend == rw::kDefaultLegendPosture, "a defaulted posture is the registered default" );
+    bool ref  = false;
+    bool seen = false;
+    bool stop = false;
+    [[nodiscard]] bool any() const noexcept { return ref || seen || stop; }
+};
+
+static OwnCapture ownCaptureOf( const rw::Config& cfg, char** argv ) noexcept
+{
+    if( compactCaptures( cfg, argv ) )
+    {
+        return {};
+    }
     // --legend-have= on a verb that emits the compact dialect NATIVELY (--for) needs a capture of its own, and it must
     // NOT be the compact one. Measured 2026-11-16: routing a --for bundle through applyCompactDialect moves it by 290 B
     // (31,457 -> 31,167), which is exactly why nativeCompactLegendVerb excludes it. Reusing that capture to reach the ref
     // stage would have silently rewritten the answer on the way. So this path captures and applies the ref stage ALONE,
     // leaving the compact path byte-identical to a run without the flag.
-    const bool refOnlyCapture = !cfg.legendHave.empty() && !compactCaptures( cfg, argv );
     // LS1: --legend-seen= on a NATIVE-compact verb (--for above all: its answer-first page carries the largest legend) takes
     // the same own capture, for the same reason — the compact path would rewrite the answer on the way.
-    const bool seenOnlyCapture = cfg.legendSeenGiven && !compactCaptures( cfg, argv );
-    if( !compactCaptures( cfg, argv ) && !refOnlyCapture && !seenOnlyCapture )
+    // S4 STOP-PAGE: under --legend=full the lookup verbs take it too, for the stop page (lookupstop.h applyFullStopPage).
+    return { .ref = !cfg.legendHave.empty(), .seen = cfg.legendSeenGiven, .stop = stopPageCaptures( cfg, argv ) };
+}
+
+static int finishOwnCapture( const rw::Config& cfg, const OwnCapture own, std::string& doc, const int rc )
+{
+    if( own.stop )
+    {
+        (void)rw::lookupstop::applyFullStopPage( doc, cfg.lookupStopSpec );
+    }
+    applyCliRefPosture( cfg, doc );
+    applyCliSeenPosture( cfg, doc );   // refused beside --legend-have=, so at most one of the two reduces
+    return emitCapturedDoc( doc, rc );
+}
+
+static int runWithCompactLegend( const rw::Config& cfg, char** argv )
+{
+    EXPECTS( !cfg.legendDefaulted || cfg.legend == rw::kDefaultLegendPosture, "a defaulted posture is the registered default" );
+    const OwnCapture own = ownCaptureOf( cfg, argv );
+    if( !compactCaptures( cfg, argv ) && !own.any() )
     {
         return dispatchMain( cfg, argv );
     }
@@ -4760,11 +4804,9 @@ static int runWithCompactLegend( const rw::Config& cfg, char** argv )
         doc.append( buf, got );
     }
     std::fclose( capture );
-    if( refOnlyCapture || seenOnlyCapture )
+    if( own.any() )
     {
-        applyCliRefPosture( cfg, doc );
-        applyCliSeenPosture( cfg, doc );   // refused beside --legend-have=, so at most one of the two reduces
-        return emitCapturedDoc( doc, rc );
+        return finishOwnCapture( cfg, own, doc, rc );
     }
     return finishCompactCapture( cfg, doc, rc );   // the ref stage runs INSIDE it, after the compact dialect
 }
@@ -6284,6 +6326,17 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     rw::gitstampcache::Session gitStampSession;
     gitStampSession.arm( root, isStampedFor && !cfg.noCache );
     const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isStampedFor && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
+    // QD-SPAWN-DIET: a one-shot bare --quality-delta over one root asks each HEAD fact once (gitcallmemo.h), and archives HEAD
+    // on a worker beside the working-tree ingest when the run will read that tree (quality.h HeadTreePrefetch).
+    const bool                 isBareQd = cfg.qualityDelta && cfg.qualityDeltaRange.empty() && !cfg.qualityBaseline && !multiRoot
+                                       && verbPrec.winner != nullptr && std::string_view( verbPrec.winner ) == "--quality-delta";
+    rw::gitcallmemo::Session   qdGitMemo;
+    qdGitMemo.arm( root, isBareQd );
+    rw::os::stat_t             sidecarStat {};
+    rw::quality::HeadTreePrefetch qdHeadPrefetch( root, cfg.excludes, cfg.maxFileBytes,
+                                                  qdGitMemo.isArmed() && cfg.maxMemoryBytes == 0
+                                                  && rw::os::stat( rw::quality::baselinePath( root ).c_str(), &sidecarStat ) != 0
+                                                  && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
     std::vector<std::future<quality::HistoryWalk>> historyWalks = startHistoryWalks( cfg, multiRoot, ws, root );
     // Declared after the futures, so it runs before they join: FileGraphStopped unwinds this function, and a join here would
     // hold the refusal until the log ends (the same wait the refusals below abandon; memguardcheck B21b).
@@ -6415,6 +6468,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         family( "aliasTargets", ing.aliasTargets );
         family( "fnLocalScopes", ing.fnLocalScopes );
         family( "tangleBlocks", ing.tangleBlocks );
+        family( "entryDeclTypes", ing.entryDeclTypes );
         family( "cloneKeys", ing.cloneKeys );
         family( "references", ing.references );
         family( "includes", ing.includes );
@@ -6572,7 +6626,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
                 quality::HistoryWalk walk = historyWalks[ r ].get();
                 if( walk.raw.cut != GitWalkCut::None )
                 {
-                    historyReport.cutCommits += walk.raw.commits.size();
+                    historyReport.noteCut( walk.raw.commits.size(), walk.raw.cut == GitWalkCut::Silence );
                     DISCLOSE( historyReport, HistoryReadReport::DisclosureWhy::WalkCut,
                               "main: the git history walk hit its budget — churn= and amp= count only the newest commits (floors), and the document says so" );
                 }
@@ -6694,7 +6748,8 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // Phase B7.2: bundle the shared post-graph state; each verb handler below reads what it needs.
     const MainDispatch dsp{ cfg, ing, g, root, multiRoot, ws, fanIn, fanInPtr, qmetrics,
                            ampPtr, cboPtr, testedPtr, lcom4Ptr, impurePtr, forChurn, redactCounts, redactPtr, notesPtr,
-                           notesDegraded, grepPhases.valid ? &grepPhases : nullptr, needsValueUses };
+                           notesDegraded, grepPhases.valid ? &grepPhases : nullptr, needsValueUses, /*pageRowCap=*/-1, /*pageRowsOut=*/nullptr,
+                           /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) };
 
     // Every verb from here on answers from the built graph: its query and its emit are this scope (the self-profile's
     // "after the graph" share; the verbs' own scopes nest inside it).
@@ -6751,6 +6806,12 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // runQualityViews, in the order that chain evaluated them.
     if( std::optional<int> handled = runQualityDelta( dsp ) )
     {
+        qdHeadPrefetch.finish();   // joined first, so the count below includes every child it started
+        if( std::getenv( "RIPWIRE_STATS" ) )
+        {
+            // QD-SPAWN-DIET: every child this run started (os::popen / os::system); on this path each is a git command
+            rw::emitTo( stderr, "ripwire: stats quality-delta git_spawns={}\n", rw::os::childSpawnCount() );
+        }
         return *handled;
     }
 

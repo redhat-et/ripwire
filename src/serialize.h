@@ -3170,7 +3170,7 @@ inline void writeMapCalleeRows( XmlWriter& w, const IngestResult& ing, std::uint
         std::size_t repeats = 1;
         if( nameOnly( e ) )
         {
-            const auto group = std::equal_range( scratch.begin(), scratch.end(), e, rowLess );
+            const auto group = rw::sortutil::equalRange( scratch.begin(), scratch.end(), e, rowLess );
             ASSUME( group.first != group.second, "every via=\"name\" edge of [from, to) was collected into scratch" );
             if( *group.first != e )
             {
@@ -3275,6 +3275,23 @@ inline bool mapInventoryWanted( const IngestResult& ing, const MapAnnotations& a
     return ann.inventoryTier && !ann.stubSymbols && ing.rootLabels.size() < 2 && ann.maxTokensFit == nullptr;
 }
 
+// #452: an attribute-style entry's own static main(), the callee its convention promises — no edge carries it (the type
+// does not call its own main), so it is appended to that entry's row only. The callees MAIN itself resolves (#486
+// point 3: `run` in the slice's fixture) ride the same row through the ranked writer, so the entry reads
+// "Tool — main — run", never a dead-end main. Writes nothing for any other entry.
+inline void writeEntryMainCalleeRows( XmlWriter& w, const IngestResult& ing, NodeId entryId, const std::vector<std::uint32_t>& outOff,
+                                      const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv,
+                                      const std::vector<std::uint8_t>* outNameOnly, std::vector<char>& esc, std::vector<std::uint32_t>& scratch )
+{
+    const NodeId mainId = inventoryAttrTypeMainCallee( ing, entryId );
+    if( mainId == kNoNode )
+    {
+        return;
+    }
+    w.write( "<c n=\"" );  w.write( escapeXml( ing.symbols[ mainId ].name, esc ) );  w.write( "\"/>" );
+    writeMapCalleeRows( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
+}
+
 // The XML <inv> element: `<inv listed= unlisted=><entry p= n=><c …/></entry>…<ls p= n= f=/>…</inv>`. Entry callees go
 // through writeMapCalleeRows, the ranked rows' own writer, so prov=/via="name"/x= read exactly as they do above.
 template <class PathRel>
@@ -3308,6 +3325,7 @@ inline void writeMapInventoryXml( XmlWriter& w, const IngestResult& ing, const M
         w.write( "<entry p=\"" );  w.write( escapeXml( pathRel( s.fileId ), esc ) );
         w.write( "\" n=\"" );      w.write( escapeXml( s.name, esc ) );  w.write( "\">" );
         writeMapCalleeRows( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc, scratch );
+        writeEntryMainCalleeRows( w, ing, id, outOff, outTargets, outProv, outNameOnly, esc, scratch );
         w.write( "</entry>" );
     }
     for( const MapInventoryDir& d : inv.dirs )
@@ -4324,7 +4342,7 @@ inline void writeMapSymbolRow( XmlWriter& w, const IngestResult& ing, const Over
     // legend states the composition (id = p::sc::n) and test/scroundtripcheck.sh proves the composed multiset is byte-identical
     // to the id= multiset this row used to print. Emitted ONLY when a scope exists.
     writeScopeAttr( w, s, esc );
-    if( !stemRows.empty() && std::ranges::binary_search( stemRows, id ) )
+    if( !stemRows.empty() && rw::sortutil::binarySearch( stemRows, id ) )
     {
         w.write( " stem=\"1\"" );   // MAP-STEM: the file's stem-namesake type, added below the top-K cut
     }
@@ -5474,7 +5492,7 @@ inline std::uint32_t defEndLine( const Symbol& s, const std::vector<std::uint32_
         return 0;   // not a code definition with a trusted span, or a span the current bytes cannot hold
     }
     const std::uint32_t lastByte = s.endByte - 1;   // the definition's own last byte; a '\n' there ends ITS line
-    const std::size_t   before   = std::size_t( std::lower_bound( breaks.begin(), breaks.end(), lastByte ) - breaks.begin() );
+    const std::size_t   before   = std::size_t( rw::sortutil::lowerBound( breaks.begin(), breaks.end(), lastByte ) - breaks.begin() );
     const std::uint32_t endLine  = std::uint32_t( before ) + 1u;
     ENSURES( endLine >= 1u, "a line number is 1-based" );
     return endLine >= s.line ? endLine : 0u;
@@ -6393,7 +6411,7 @@ inline void sigsCutRecordFilesFirstRanks( SigsCutReport& cut, const std::vector<
     cut.filesFirstRanks.clear();
     for( const EntryT& e : entries )
     {
-        if( !e.dropped && std::binary_search( movedGlobal.begin(), movedGlobal.end(), e.globalRank ) )
+        if( !e.dropped && rw::sortutil::binarySearch( movedGlobal.begin(), movedGlobal.end(), e.globalRank ) )
         {
             cut.filesFirstRanks.push_back( e.displayRank );
         }
@@ -8101,7 +8119,7 @@ inline std::string_view calleeRowSplitAttr( const std::vector<std::uint32_t>& ou
     }
     const auto b  = outTargets.begin() + outOff[ id ];
     const auto e  = outTargets.begin() + outOff[ std::size_t( id ) + 1 ];
-    const auto it = std::lower_bound( b, e, cid );   // ascending within a source (buildGraph sorts by (from, to))
+    const auto it = rw::sortutil::lowerBound( b, e, cid );   // ascending within a source (buildGraph sorts by (from, to))
     const bool split = it != e && *it == cid && ( *sink.prov )[ std::size_t( it - outTargets.begin() ) ] == 3u;
     if( split && sink.splitLegendCharged != nullptr && !*sink.splitLegendCharged )
     {
@@ -9173,7 +9191,7 @@ inline std::string hopValueRefsAttr( const HopValueRefs* vals, const IngestResul
     {
         return {};
     }
-    const auto at = std::ranges::lower_bound( vals->counts, id, {}, &std::pair<NodeId, std::uint32_t>::first );
+    const auto at = rw::sortutil::lowerBound( vals->counts, id, {}, &std::pair<NodeId, std::uint32_t>::first );
     if( at == vals->counts.end() || at->first != id || at->second == 0 )
     {
         return {};
@@ -10000,7 +10018,7 @@ inline void packCompose( std::FILE* out, const IngestResult& ing,
 
     const auto inSet = [ &relevant ]( NodeId id ) noexcept -> bool
     {
-        const auto it = std::lower_bound( relevant.begin(), relevant.end(), id );
+        const auto it = rw::sortutil::lowerBound( relevant.begin(), relevant.end(), id );
         return it != relevant.end() && *it == id;
     };
 
@@ -10122,7 +10140,7 @@ inline std::size_t composePreCapRowCount( const IngestResult& ing, const std::ve
     std::sort( relevant.begin(), relevant.end() );
     const auto inSet = [ &relevant ]( NodeId id ) noexcept -> bool
     {
-        const auto it = std::lower_bound( relevant.begin(), relevant.end(), id );
+        const auto it = rw::sortutil::lowerBound( relevant.begin(), relevant.end(), id );
         return it != relevant.end() && *it == id;
     };
     std::size_t count = 0;
@@ -10296,7 +10314,7 @@ inline void packRoutes( std::FILE* out, const IngestResult& ing,
 
     const auto inSet = [ &relevant ]( NodeId id ) noexcept -> bool
     {
-        const auto it = std::lower_bound( relevant.begin(), relevant.end(), id );
+        const auto it = rw::sortutil::lowerBound( relevant.begin(), relevant.end(), id );
         return it != relevant.end() && *it == id;
     };
 
@@ -10886,7 +10904,7 @@ inline std::string sigsRowsAtTarget( std::string_view sigsRendered, const SigsCu
         {
             rank = rank * 10 + std::uint32_t( text[ i ] - '0' );
         }
-        if( !std::binary_search( cut.pastTargetRanks.begin(), cut.pastTargetRanks.end(), rank ) )
+        if( !rw::sortutil::binarySearch( cut.pastTargetRanks.begin(), cut.pastTargetRanks.end(), rank ) )
         {
             kept.append( text );
         }
@@ -11063,7 +11081,7 @@ struct LegoTargetedArgs
 // lane ruby-pair: the main-object implementor rows of base `id` (LegoTargetedArgs::mainMixins), in (file, line) order.
 inline std::span<const RubyMainMixinRow> legoMainRowsOf( std::span<const RubyMainMixinRow> rows, NodeId id ) noexcept
 {
-    const auto [ first, last ] = std::ranges::equal_range( rows, id, {}, &RubyMainMixinRow::base );
+    const auto [ first, last ] = rw::sortutil::equalRange( rows, id, {}, &RubyMainMixinRow::base );
     return { first, last };
 }
 
@@ -11697,7 +11715,7 @@ inline void packDeps( std::FILE* out, const IngestResult& ing, int topN,
                 std::vector<std::uint32_t>            memberOf( cycles[c].begin(), cycles[c].end() );
                 std::sort( memberOf.begin(), memberOf.end() );
                 const auto isMember = [ & ]( std::uint32_t f )
-                { return std::binary_search( memberOf.begin(), memberOf.end(), f ); };
+                { return rw::sortutil::binarySearch( memberOf.begin(), memberOf.end(), f ); };
                 for( std::uint32_t src : cycles[c] )
                 {
                     if( src >= cutAdj.size() )
@@ -11927,8 +11945,9 @@ inline void emitImpactFileRollupXml( std::FILE* out, const IngestResult& ing, co
         return;
     }
     std::vector<char> esc;
-    rw::emitTo( out, "<files files=\"{}\" shown_files=\"{}\" files_capped=\"{}\"{}{}>", r.rows.size(), r.shown, r.capped ? "1" : "0",
-                rw::nextAttrXml( r.next, "files_next" ), impactRollupTypeAttrs( r, /*json=*/false ) );   // L7
+    rw::emitTo( out, "<files files=\"{}\" shown_files=\"{}\" files_capped=\"{}\"{}{}{}>", r.rows.size(), r.shown, r.capped ? "1" : "0",
+                rw::nextAttrXml( r.next, "files_next" ), impactRollupTypeAttrs( r, /*json=*/false ),   // L7
+                r.coveredDepth == 0 ? std::string() : " covered_d=\"" + std::to_string( r.coveredDepth ) + "\"" );   // EXPLORATORY-STOP
     for( std::size_t i = 0; i < r.shown; ++i )
     {
         const std::string_view raw = ing.files[ r.rows[i].fileId ];
@@ -12358,6 +12377,28 @@ inline void writeJsonCalleeObjects( JsonWriter& w, const IngestResult& ing, std:
 }
 
 
+// The JSON twin of writeEntryMainCalleeRows (#452): the attribute-style entry's own static main() and the callees MAIN
+// resolves (#486 point 3), appended to the entry's "c" array after its own callee objects. Writes nothing for any other
+// entry.
+inline void writeEntryMainCalleeObjects( JsonWriter& w, const IngestResult& ing, NodeId entryId, const std::vector<std::uint32_t>& outOff,
+                                         const std::vector<NodeId>& outTargets, const std::vector<std::uint8_t>* outProv,
+                                         const std::vector<std::uint8_t>* outNameOnly, std::string& esc )
+{
+    const NodeId mainId = inventoryAttrTypeMainCallee( ing, entryId );
+    if( mainId == kNoNode )
+    {
+        return;
+    }
+    // no leading comma when the entry's own callee list is empty (the main object then opens the array)
+    w.write( outOff[ entryId + 1 ] > outOff[ entryId ] ? ",{\"n\":" : "{\"n\":" );  writeJsonStr( w, ing.symbols[ mainId ].name, esc );
+    w.write( "}" );
+    if( outOff[ mainId + 1 ] > outOff[ mainId ] )
+    {
+        w.write( "," );
+        writeJsonCalleeObjects( w, ing, outOff[ mainId ], outOff[ mainId + 1 ], outTargets, outProv, outNameOnly, esc );
+    }
+}
+
 // D7: the JSON twin of writeMapInventoryXml — `,"inv":{"listed":L,"unlisted":U,"entry":[{"p":…,"n":…,"c":[…]}],
 // "ls":[{"p":…,"n":N,"f":[…]}]}` after the "r" array. The callee objects spell exactly what a "r" row's "c" array does.
 template <class PathRel>
@@ -12382,6 +12423,7 @@ inline void writeMapInventoryJson( JsonWriter& w, const IngestResult& ing, const
         w.write( ",\"n\":" );                    writeJsonStr( w, s.name, esc );
         w.write( ",\"c\":[" );
         writeJsonCalleeObjects( w, ing, outOff[ id ], outOff[ id + 1 ], outTargets, outProv, outNameOnly, esc );
+        writeEntryMainCalleeObjects( w, ing, id, outOff, outTargets, outProv, outNameOnly, esc );
         w.write( "]}" );
     }
     w.write( "],\"ls\":[" );
@@ -12416,7 +12458,7 @@ inline void writeJsonMapRow( JsonWriter& w, const IngestResult& ing, const Overl
     w.write( "{\"t\":" );  writeJsonStr( w, symTag( s.kind ), esc );
     w.write( ",\"n\":" );  writeJsonStr( w, s.name, esc );
     if( hasScopeAttr( s ) ) { w.write( ",\"sc\":" );  writeJsonStr( w, s.scope, esc ); }   // row 6: the XML sibling's sc=, one presence rule (hasScopeAttr)
-    if( !stemRows.empty() && std::ranges::binary_search( stemRows, id ) ) { w.write( ",\"stem\":1" ); }   // MAP-STEM: the XML sibling's stem="1"
+    if( !stemRows.empty() && rw::sortutil::binarySearch( stemRows, id ) ) { w.write( ",\"stem\":1" ); }   // MAP-STEM: the XML sibling's stem="1"
     if( rows.overloads[ rowIndex ] > 1 )
     {
         rw::formatTo( num, sizeof( num ), ",\"overloads\":{}", rows.overloads[ rowIndex ] );  w.write( num );

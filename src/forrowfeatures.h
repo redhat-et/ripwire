@@ -279,14 +279,14 @@ inline std::vector<std::pair<NodeId, NodeId>> declinedPairs( const Graph& g, std
     {
         const NodeId caller = g.declinedSiteCaller[site];
         const std::uint32_t list = g.declinedSiteList[site];
-        if( list == kNoDeclinedList || std::size_t( list ) + 1 >= g.declinedListOff.size() || !std::ranges::binary_search( nodes, caller ) )
+        if( list == kNoDeclinedList || std::size_t( list ) + 1 >= g.declinedListOff.size() || !rw::sortutil::binarySearch( nodes, caller ) )
         {
             continue;
         }
         for( std::uint32_t k = g.declinedListOff[list]; k < g.declinedListOff[list + 1] && k < g.declinedListCand.size(); ++k )
         {
             const NodeId cand = g.declinedListCand[k];
-            if( cand != caller && std::ranges::binary_search( nodes, cand ) )
+            if( cand != caller && rw::sortutil::binarySearch( nodes, cand ) )
             {
                 out.emplace_back( std::min( caller, cand ), std::max( caller, cand ) );
             }
@@ -303,7 +303,7 @@ inline Prov pairProv( const Context& c, NodeId a, NodeId b )
         return Prov::None;
     }
     const Prov direct = std::max( edgeProv( c.g, edgeIndex( c.g, a, b ) ), edgeProv( c.g, edgeIndex( c.g, b, a ) ) );
-    const bool declined = std::ranges::binary_search( c.declined, std::pair<NodeId, NodeId>( std::min( a, b ), std::max( a, b ) ) );
+    const bool declined = rw::sortutil::binarySearch( c.declined, std::pair<NodeId, NodeId>( std::min( a, b ), std::max( a, b ) ) );
     return std::max( direct, declined ? Prov::Declined : Prov::None );
 }
 
@@ -664,7 +664,7 @@ inline std::vector<Line> collectLines( const IngestResult& ing, const RowFeature
         if( unlisted( id ) && id < ing.symbols.size() )
         {
             const Symbol& s = ing.symbols[id];
-            const bool tail = std::ranges::binary_search( tails.tailed, std::pair<std::uint32_t, std::string>( s.fileId, s.name ) );
+            const bool tail = rw::sortutil::binarySearch( tails.tailed, std::pair<std::uint32_t, std::string>( s.fileId, s.name ) );
             lines.push_back( Line { .id = id, .printed = tail ? "tail" : "none" } );
             listed.push_back( id );
         }

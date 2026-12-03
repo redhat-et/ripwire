@@ -366,7 +366,7 @@ inline std::vector<char> pythonStubsWithSource( const IngestResult& ing )
     for( std::size_t fileId = 0; fileId < ing.files.size(); ++fileId )
     {
         const std::string_view path = ing.files[fileId];
-        shadowed[fileId] = path.ends_with( ".pyi" ) && std::binary_search( sources.begin(), sources.end(), path.substr( 0, path.size() - 4 ), rw::sortutil::svLess ) ? 1 : 0;
+        shadowed[fileId] = path.ends_with( ".pyi" ) && rw::sortutil::binarySearch( sources.begin(), sources.end(), path.substr( 0, path.size() - 4 ), rw::sortutil::svLess ) ? 1 : 0;
     }
     return shadowed;
 }
@@ -886,7 +886,7 @@ inline Scan computeNonLocalState( const IngestResult& ing, const Graph& g )
             rc.write = w;
 
             const AccessSite probe{ row.fn, cellIndex, 0, 0, false };
-            const auto       lower = std::lower_bound( sites.begin(), sites.end(), probe,
+            const auto       lower = rw::sortutil::lowerBound( sites.begin(), sites.end(), probe,
                                                        [ ]( const AccessSite& a, const AccessSite& b )
                                                        {
                                                            if( a.fn != b.fn ) { return a.fn < b.fn; }

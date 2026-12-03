@@ -58,6 +58,10 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 command -v python3 >/dev/null 2>&1 || { echo "python3 required"; exit 2; }
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"; mkdir -p "$HOME" "$TMP/ts"
+# QSUBJECT (#914) is report-only and re-priced by its own rule (forRepriceSubject): its subject= rides both sides of every twin, and
+# its rounding (+79 on the off answer, +80 on the on answer here) composes with READ-NARROW-A's range price to read 2 tokens off
+# (e)'s one-token estimate of the one-side rewrite. The twins here are the rewrite's alone (train 0.7.1).
+export RIPWIRE_QSUBJECT=0
 
 cat >"$TMP/ts/chain.ts" <<'EOF'
 export function alpha_start(n: number): number {
@@ -147,19 +151,25 @@ def rows( t ):
     return sorted( out, key = lambda r: r[0] )
 off, on, names = open( sys.argv[1] ).read(), open( sys.argv[2] ).read(), set( sys.argv[3].split( "," ) )
 exp, at, first = [], 0, True
+# READ-NARROW-A (forreadnarrow.h): a pointer keeps its row's range unless its (p, sym) names two different ones (overloads): no guess
+key = lambda a: ( a.get( "p", "" ).rsplit( ":", 1 )[0] if ":" in a.get( "p", "" ) and a.get( "p", "" ).rsplit( ":", 1 )[1].isdigit() else a.get( "p", "" ), a.get( "n" ) )
+spans = {}
+for _, _, a in rows( off ):
+    if a.get( "n" ) in names and "l" in a and "e" in a: spans.setdefault( key( a ), set() ).add( ( a["l"], a["e"] ) )
 for s, e, a in rows( off ):
     if a.get( "n" ) not in names: continue
     p = a.get( "p", "" ); p = p.rsplit( ":", 1 )[0] if ":" in p and p.rsplit( ":", 1 )[1].isdigit() else p
     # AF4 T-C: the pointer carries its kind (ptr="side"); the legend is compared apart from the rows: its PLACE is the order's
     # (legend-first: before the first pointer; answer-first: lifted into the trailing legend), not the rule's
-    exp += [ off[at:s], '<t p="%s" sym="%s"%s ptr="side"/>' % ( p, a["n"], ' r="%s"' % a["r"] if "r" in a else "" ) ]; at = e; first = False
+    rng = ' l="%s" e="%s"' % ( a["l"], a["e"] ) if "l" in a and "e" in a and len( spans.get( key( a ), () ) ) == 1 else ""
+    exp += [ off[at:s], '<t p="%s" sym="%s"%s%s ptr="side"/>' % ( p, a["n"], rng, ' r="%s"' % a["r"] if "r" in a else "" ) ]; at = e; first = False
 exp = "".join( exp ) + off[at:]
 est = lambda s: re.sub( r' est_tokens="\d+"', "", s, count = 1 )
 nocom = lambda s: re.sub( r"<!--.*?-->", "", est( s ), flags = re.S )
 coms = lambda s: sorted( re.findall( r"<!--.*?-->", re.sub( r"<!\[CDATA\[.*?\]\]>", "", s, flags = re.S ), re.S ) )
 print( ( "PASS" if not first and nocom( exp ) == nocom( on ) and coms( on ) == sorted( coms( off ) + [ LEG ] ) else "FAIL" ) + " expected-rewrite" )
 t = mask( on )
-print( "ptr " + ",".join( re.findall( r'<t p="[^"]*" sym="([^",]*)"(?: r="\d+")? ptr="side"/>', t ) ) )
+print( "ptr " + ",".join( re.findall( r'<t p="[^"]*" sym="([^",]*)"(?: l="\d+" e="\d+")?(?: r="\d+")? ptr="side"/>', t ) ) )
 print( "rows " + ",".join( a.get( "n", "" ) for _, _, a in rows( on ) ) )
 PY
 

@@ -147,7 +147,7 @@ inline void countUnlistedNamesakes( const IngestResult& ing, const Graph& g, std
     for( std::size_t i = 0; i < ing.symbols.size(); ++i )
     {
         const Symbol& s = ing.symbols[i];
-        if( searched[i] == 0 && isDefinitionNotDeclaration( s ) && std::ranges::binary_search( names, std::string_view( s.name ), sortutil::svLess ) )
+        if( searched[i] == 0 && isDefinitionNotDeclaration( s ) && rw::sortutil::binarySearch( names, std::string_view( s.name ), sortutil::svLess ) )
         {
             unsearched.push_back( Key{ s.lang, s.kind, s.name } );
         }
@@ -175,7 +175,7 @@ inline void countUnlistedNamesakes( const IngestResult& ing, const Graph& g, std
         hedged.erase( std::ranges::unique( hedged, keyEq ).begin(), hedged.end() );
         for( const Key& key : hedged )
         {
-            per[u][ std::size_t( PathGapKind::Name ) ] += std::ranges::binary_search( unsearched, key, keyLess ) ? 1u : 0u;
+            per[u][ std::size_t( PathGapKind::Name ) ] += rw::sortutil::binarySearch( unsearched, key, keyLess ) ? 1u : 0u;
         }
     }
 }
@@ -525,7 +525,7 @@ public:
     static constexpr std::uint32_t kNoSite = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t siteOf( NodeId caller, std::string_view name ) const
     {
-        for( auto it = std::ranges::lower_bound( calls_, std::pair<NodeId, std::uint32_t>( caller, 0u ) ); it != calls_.end() && it->first == caller; ++it )
+        for( auto it = rw::sortutil::lowerBound( calls_, std::pair<NodeId, std::uint32_t>( caller, 0u ) ); it != calls_.end() && it->first == caller; ++it )
         {
             const Reference& r = ing_.references[ it->second ];
             if( r.calleeName == name && !builtinSpelledCall( r ) )
@@ -740,7 +740,7 @@ private:
             }
             std::ranges::sort( reach_[from] );
         }
-        return std::ranges::binary_search( reach_[from], to );
+        return rw::sortutil::binarySearch( reach_[from], to );
     }
     const IngestResult&                                  ing_;
     const Graph&                                         g_;
@@ -972,13 +972,13 @@ inline PathNearSink pathNearSink( const IngestResult& ing, const Graph& g, std::
                 }
                 const Symbol& ws = ing.symbols[w];
                 const Key     probe{ ws.lang, ws.kind, ws.name, 0 };
-                for( auto it = std::ranges::lower_bound( keys, probe, keyLess ); it != keys.end() && !keyLess( probe, *it ); ++it )
+                for( auto it = rw::sortutil::lowerBound( keys, probe, keyLess ); it != keys.end() && !keyLess( probe, *it ); ++it )
                 {
                     const NodeId u = out.rows[ it->row ].id;
                     const auto   from = g.outTargets.begin() + g.outOff[c];
                     const auto   to   = g.outTargets.begin() + g.outOff[c + 1];
                     // outTargets ascend within a source; the namesake must pass K5 rule 2 (2b/2c)
-                    if( u != w && u != c && !std::binary_search( from, to, u ) )
+                    if( u != w && u != c && !rw::sortutil::binarySearch( from, to, u ) )
                     {
                         ( ownerReach.admits( c, w, u ) ? nameHits : withheld ).emplace_back( c, it->row );
                     }
@@ -1413,7 +1413,7 @@ inline PathBridge pathBridge( const IngestResult& ing, const Graph& g, std::span
             const std::pair<NodeId, std::uint32_t> lo( u, 0u ), hi( u, std::numeric_limits<std::uint32_t>::max() );
             // composed hops: past the general bound, only a narrow declined or container crossing composes like a slot one
             const auto crossNarrow = [ & ]( NodeId to, BridgeVia via, std::size_t fan, std::size_t fwd = 0 ) { if( fan <= kBridgeNarrowFan ) { crossTo( to, via, fan, fwd ); } };
-            for( auto it = std::ranges::lower_bound( declinedBy, lo ); it != declinedBy.end() && *it <= hi; ++it )
+            for( auto it = rw::sortutil::lowerBound( declinedBy, lo ); it != declinedBy.end() && *it <= hi; ++it )
             {
                 bridgeDeclinedCrossings( g, backHops.declinedRule(), it->second, [ & ]( NodeId to, BridgeVia via, std::size_t fan ) { composeOnly ? crossNarrow( to, via, fan ) : crossTo( to, via, fan, 0 ); } );
             }
@@ -1422,7 +1422,7 @@ inline PathBridge pathBridge( const IngestResult& ing, const Graph& g, std::span
                 bridgeHopCrossings( fwdHops, u, /*fieldCalls=*/false, crossNarrow );
                 continue;
             }
-            for( auto it = std::ranges::lower_bound( valueBy, lo ); it != valueBy.end() && *it <= hi; ++it )
+            for( auto it = rw::sortutil::lowerBound( valueBy, lo ); it != valueBy.end() && *it <= hi; ++it )
             {
                 if( vrIsWrapperDecorator( ing.references[ it->second ].fieldName() ) )
                 {
@@ -1434,7 +1434,7 @@ inline PathBridge pathBridge( const IngestResult& ing, const Graph& g, std::span
                     cross( u, targets[t], BridgeVia::Value, targets.size() );
                 }
             }
-            for( auto it = std::ranges::lower_bound( closureOf, lo ); it != closureOf.end() && *it <= hi; ++it )
+            for( auto it = rw::sortutil::lowerBound( closureOf, lo ); it != closureOf.end() && *it <= hi; ++it )
             {
                 cross( u, it->second, BridgeVia::Closure, 1 );
             }
@@ -1445,7 +1445,7 @@ inline PathBridge pathBridge( const IngestResult& ing, const Graph& g, std::span
                 {
                     continue;   // not a by-name edge, or every call of the name is builtin-spelled (K5 rule 1)
                 }
-                auto first = std::ranges::lower_bound( defsByKey, w, [ & ]( NodeId a, NodeId b ) { return sameKey( a, b ) ? false : keyLess( a, b ); } );
+                auto first = rw::sortutil::lowerBound( defsByKey, w, [ & ]( NodeId a, NodeId b ) { return sameKey( a, b ) ? false : keyLess( a, b ); } );
                 auto last  = first;
                 while( last != defsByKey.end() && sameKey( *last, w ) )
                 {
@@ -1613,7 +1613,7 @@ inline PathHandlerRule pathHandlerRule( const IngestResult& ing, const NameKeyHo
         for( std::size_t k = 0; k < site.classes.size(); ++k )
         {
             const std::string h = hr.handlerNameOf( site.classes[k] );
-            if( !std::ranges::binary_search( toNames, std::string_view( h ), sortutil::svLess ) )
+            if( !rw::sortutil::binarySearch( toNames, std::string_view( h ), sortutil::svLess ) )
             {
                 continue;
             }
@@ -1637,7 +1637,7 @@ inline PathHandlerRule pathHandlerRule( const IngestResult& ing, const NameKeyHo
     sortutil::sortUnique( hit, sortutil::svLess );
     for( const NodeId d : dstDefs )
     {
-        if( std::ranges::binary_search( hit, std::string_view( ing.symbols[d].name ), sortutil::svLess ) && hr.classes().ownerOf( d ) != kNoNode )
+        if( rw::sortutil::binarySearch( hit, std::string_view( ing.symbols[d].name ), sortutil::svLess ) && hr.classes().ownerOf( d ) != kNoNode )
         {
             ++out.defs;
             out.listed.push_back( d );

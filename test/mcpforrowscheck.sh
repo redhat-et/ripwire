@@ -47,7 +47,7 @@ BIN="$BIN" BASE="${BASE_BIN:-}" DIR="$DIR" REPO="$ROOT" python3 - <<'PY'
 import json, os, re, subprocess, sys
 BIN, BASE, W, REPO = os.environ["BIN"], os.environ["BASE"], os.environ["DIR"], os.environ["REPO"]
 sys.path.insert(0, os.path.join(REPO, "test"))
-from rowlines import decode, RSEQ_CLAUSE, ROWS_CLAUSE
+from rowlines import decode, RSEQ_CLAUSE, ROWS_CLAUSE, RANGED_CLAUSE
 bad = 0
 
 
@@ -143,8 +143,10 @@ for task, kw, on, off, elem in answers:
     say(elem == off, "(P1) rows=\"elements\" == RIPWIRE_NO_ROWLINES=1 twin: %s" % tag)
     say(len(on) < len(off), "(P1) the line form is shorter: %s" % tag)
     tail = on[on.rfind(b"</tail>") + 7:] if b"</tail>" in on else on
-    say(on.count(ROWS_CLAUSE) == 1 and on.count(RSEQ_CLAUSE) <= 1 and on.endswith(ROWS_CLAUSE + b"</ctx>")
-        and ROWS_CLAUSE not in off and RSEQ_CLAUSE not in off, "(P4) clauses once, last before </ctx>, none on the twin: %s" % tag)
+    # READ-NARROW-A: a ranged pointer line's clause (rowlines.py RANGED_CLAUSE) rides right after the line clause, at most once
+    say(on.count(ROWS_CLAUSE) == 1 and on.count(RSEQ_CLAUSE) <= 1 and on.count(RANGED_CLAUSE) <= 1
+        and on.endswith(ROWS_CLAUSE + (RANGED_CLAUSE if RANGED_CLAUSE in on else b"") + b"</ctx>")
+        and ROWS_CLAUSE not in off and RSEQ_CLAUSE not in off and RANGED_CLAUSE not in off, "(P4) clauses once, last before </ctx>, none on the twin: %s" % tag)
     say(est(on) is not None and est(on) == est(off), "(P5) est_tokens= is the element twin's: %s (%s)" % (tag, est(on)))
 
 # (M1)

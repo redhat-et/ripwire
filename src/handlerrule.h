@@ -175,7 +175,7 @@ public:
         }
         for( const HandlerPostSite& s : m_sites )
         {
-            if( m_ing.references[ s.ref ].fromSymbol != d && std::ranges::binary_search( s.names, std::string_view( m_ing.symbols[d].name ), sortutil::svLess ) )
+            if( m_ing.references[ s.ref ].fromSymbol != d && rw::sortutil::binarySearch( s.names, std::string_view( m_ing.symbols[d].name ), sortutil::svLess ) )
             {
                 out.push_back( s.ref );
             }
@@ -683,7 +683,7 @@ private:
         std::ranges::sort( readerClasses );
         for( const auto& [ name, defs ] : m_methodsByName )
         {
-            if( std::ranges::any_of( defs, [ & ]( NodeId d ) { return std::ranges::binary_search( readerClasses, m_classes.ownerOf( d ) ); } ) )
+            if( std::ranges::any_of( defs, [ & ]( NodeId d ) { return rw::sortutil::binarySearch( readerClasses, m_classes.ownerOf( d ) ); } ) )
             {
                 rule.posters.push_back( name );
             }
@@ -745,7 +745,7 @@ private:
         std::vector<const HandlerRule*> cand;
         for( const HandlerRule& r : m_rules )
         {
-            if( std::ranges::binary_search( anc, r.base ) )
+            if( rw::sortutil::binarySearch( anc, r.base ) )
             {
                 cand.push_back( &r );
             }
@@ -756,7 +756,7 @@ private:
         for( const HandlerRule* r : cand )
         {
             const std::vector<NodeId> rAnc = ancestors( r->base );
-            if( std::ranges::all_of( cand, [ & ]( const HandlerRule* q ) { return q == r || ( q->base != r->base && std::ranges::binary_search( rAnc, q->base ) ); } ) )
+            if( std::ranges::all_of( cand, [ & ]( const HandlerRule* q ) { return q == r || ( q->base != r->base && rw::sortutil::binarySearch( rAnc, q->base ) ); } ) )
             {
                 best = r;
                 break;
@@ -764,7 +764,7 @@ private:
         }
         const bool overridden = best != nullptr && std::ranges::any_of( m_writers, [ & ]( const AttrWriter& w )
         {
-            return w.attr == best->attr && w.owner != best->base && std::ranges::binary_search( anc, w.owner ) && std::ranges::contains( ancestors( w.owner ), best->base );
+            return w.attr == best->attr && w.owner != best->base && rw::sortutil::binarySearch( anc, w.owner ) && std::ranges::contains( ancestors( w.owner ), best->base );
         } );
         return overridden ? nullptr : best;
     }
@@ -809,7 +809,7 @@ private:
             for( const NodeId c : segs.empty() ? std::vector<NodeId>() : classesFor( r, segs ) )
             {
                 // a class posts through a method only its OWN rule's readers define (another rule's poster is not this rule's)
-                if( const HandlerRule* rule = ruleOf( c ); rule != nullptr && std::ranges::binary_search( rule->posters, std::string_view( r.calleeName ), sortutil::svLess ) )
+                if( const HandlerRule* rule = ruleOf( c ); rule != nullptr && rw::sortutil::binarySearch( rule->posters, std::string_view( r.calleeName ), sortutil::svLess ) )
                 {
                     site.classes.push_back( c );
                     site.names.push_back( nameUnder( *rule, c ) );

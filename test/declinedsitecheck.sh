@@ -507,7 +507,8 @@ BASE_ROOTS = [
 ]
 for tag, root, verb, sel, want in BASE_ROOTS:
     x = ask( root, verb, sel )
-    got = { k: v for k, v in ( x.root.attrib.items() if x.root is not None else [] ) if k not in ( "root", "shown_dc", "dc_capped", "dc_next" ) }
+    # S3 GRADE-REACH: set= why= unproven= are the report-only grade's (pinned by test/answergradecheck.sh), not the base literal's
+    got = { k: v for k, v in ( x.root.attrib.items() if x.root is not None else [] ) if k not in ( "root", "shown_dc", "dc_capped", "dc_next", "set", "why", "unproven" ) }
     say( x.ok and x.dc and got == want, "[P] k_root_%s" % tag, "%s --%s=%s: rows ride and every other root attribute is the base literal" % ( tag, verb, sel ),
          "got %s" % { k: ( got.get( k ), want.get( k ) ) for k in set( got ) | set( want ) if got.get( k ) != want.get( k ) } )
 

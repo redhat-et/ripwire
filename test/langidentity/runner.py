@@ -28,8 +28,9 @@ SYMBOL_VERBS = ['--callers', '--callees', '--impact', '--uses', '--whereis', '--
 TOP_PER_LANG = 5
 
 # Map rows are grouped by file with no language attribute, so the "top 5 per language" filter is by extension.
+# CUDA (.cu/.cuh) and Metal (.metal) are indexed as C++ (kLangTable, src/ingest.cpp), so they pick under 'cpp'.
 EXTS = {
-    'cpp': ('.cpp', '.cc', '.cxx', '.hpp', '.hh', '.hxx', '.h'), 'c': ('.c', '.h'), 'py': ('.py', '.pyi'),
+    'cpp': ('.cpp', '.cc', '.cxx', '.hpp', '.hh', '.hxx', '.h', '.cu', '.cuh', '.metal'), 'c': ('.c', '.h'), 'py': ('.py', '.pyi'),
     'ts': ('.ts', '.tsx'), 'js': ('.js', '.jsx', '.mjs', '.cjs'), 'go': ('.go',), 'rs': ('.rs',),
     'swift': ('.swift',), 'objc': ('.m', '.mm', '.h'), 'sh': ('.sh', '.bash'), 'java': ('.java',),
     'rb': ('.rb',), 'cs': ('.cs',), 'php': ('.php', '.phtml'), 'lua': ('.lua',), 'ex': ('.ex', '.exs'),

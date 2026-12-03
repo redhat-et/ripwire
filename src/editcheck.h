@@ -131,11 +131,11 @@ inline std::vector<NodeId> editCheckOwnerNarrowed( const IngestResult& ing, std:
     }
     std::vector<NodeId> named = resolveAllByNameQualified( ing, selector );
     std::sort( named.begin(), named.end() );
-    if( !std::binary_search( named.begin(), named.end(), focus ) )
+    if( !rw::sortutil::binarySearch( named.begin(), named.end(), focus ) )
     {
         return overloadNodes;
     }
-    std::erase_if( overloadNodes, [ & ]( NodeId id ) { return !std::binary_search( named.begin(), named.end(), id ); } );
+    std::erase_if( overloadNodes, [ & ]( NodeId id ) { return !rw::sortutil::binarySearch( named.begin(), named.end(), id ); } );
     return overloadNodes;
 }
 
@@ -676,7 +676,7 @@ inline EditCheckContract editCheckContractVsHead( const IngestResult& ing, const
 
     const auto pit = base.paramsBySym.find( key );
     res.wasParams  = ( pit == base.paramsBySym.end() ) ? 0u : pit->second;
-    res.wasPublic  = std::binary_search( base.publicApi.begin(), base.publicApi.end(), key );
+    res.wasPublic  = rw::sortutil::binarySearch( base.publicApi.begin(), base.publicApi.end(), key );
 
     // the CARDINALITY of the baseline overload set — the one baseline fact none of the MAX-folded kinds can
     // express. computeSnapshot fills defsBySym in the same unconditional loop that fills locBySym, so a key
@@ -1107,8 +1107,7 @@ inline std::vector<CallSiteAt> callSitesAt( const IngestResult& ing, std::span<c
 // One caller's slice of callSitesAt's sorted result (empty when the pass found none for it).
 inline std::span<const CallSiteAt> callSitesOf( std::span<const CallSiteAt> sites, NodeId caller )
 {
-    const auto lo = std::lower_bound( sites.begin(), sites.end(), caller, []( const CallSiteAt& s, NodeId c ) { return s.caller < c; } );
-    const auto hi = std::upper_bound( lo, sites.end(), caller, []( NodeId c, const CallSiteAt& s ) { return c < s.caller; } );
+    const auto [ lo, hi ] = rw::sortutil::equalRange( sites, caller, {}, &CallSiteAt::caller );
     return { lo, hi };
 }
 
@@ -1230,7 +1229,7 @@ inline std::string withRowSites( std::string rowJson, const RowCallSites& sites,
 inline std::string editCheckSiteList( std::span<const std::pair<NodeId, std::uint32_t>> sites, NodeId caller )
 {
     std::string list;
-    for( auto it = std::lower_bound( sites.begin(), sites.end(), std::make_pair( caller, std::uint32_t( 0 ) ) );
+    for( auto it = rw::sortutil::lowerBound( sites.begin(), sites.end(), std::make_pair( caller, std::uint32_t( 0 ) ) );
          it != sites.end() && it->first == caller; ++it )
     {
         if( !list.empty() ) { list += ","; }

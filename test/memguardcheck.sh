@@ -646,20 +646,39 @@ fi
 #      the base one on every OS (the variable is read only by that file), so the old assertion must hold exactly: exit 5,
 #      the ingest line, an empty stdout. A hard line that stopped working would fail here even on a slow host. The allocator
 #      line is off here (RIPWIRE_MEM_BUDGET_MB=0): with it on, it fires first and the phase line would go unasserted.
+#      The time-gated soft lines are off here too (RIPWIRE_TEST_SOFTLINES=0, memguard.h): on a host where the ingest outlives
+#      the five-second gate the parse line (half the limit) fired first and the strict arm lost a race it cannot control
+#      (macOS 26 plain appleclang shard 1/4, #932 run 46660179610 and #940 run 46676699036, 12-01: rc=5, "the memory guard
+#      stopped the parse at the parse line (half of the 64M limit) ... 27 of them parsed"). With the soft readings off only
+#      the hard line can stop the run, so the assertion is as strict as before and no longer timed. (B8se) replays the slow
+#      host on any host: eager:1 takes a real reading on every parsed file, which without the seam cuts the parse at the
+#      parse line ((B8se) premise, and (B12) pins that stop's answer), and with it still exits 5 at the hard ingest line.
 b8strict(){ # rc out err
     [ "$1" = 5 ] && grep -q '^ripwire: memory limit reached during the ingest' "$3" && [ ! -s "$2" ]
 }
-RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8s.out" 2>"$TMP/b8s.err"; rc=$?
+RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off RIPWIRE_TEST_SOFTLINES=0 "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8s.out" 2>"$TMP/b8s.err"; rc=$?
 if b8strict "$rc" "$TMP/b8s.out" "$TMP/b8s.err"; then
     ok "(B8s) with the large-block route off: a real footprint over --max-memory=64M exits 5 with the ingest line"
 else
     no "(B8s) $( b8why "$rc" "$TMP/b8s.out" "$TMP/b8s.err" )"
 fi
-RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off RIPWIRE_TEST_MEMGUARD=crawl:999999999 "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8bs.out" 2>"$TMP/b8bs.err"; rc=$?
+RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off RIPWIRE_TEST_SOFTLINES=0 RIPWIRE_TEST_MEMGUARD=crawl:999999999 "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8bs.out" 2>"$TMP/b8bs.err"; rc=$?
 if b8strict "$rc" "$TMP/b8bs.out" "$TMP/b8bs.err"; then
     ok "(B8bs) with the route off, crawl:999999999 still exits 5 with the ingest line"
 else
     no "(B8bs) the never-firing seam changed the real outcome: $( b8why "$rc" "$TMP/b8bs.out" "$TMP/b8bs.err" )"
+fi
+RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8sp.out" 2>"$TMP/b8sp.err"; rc=$?
+if grep -q '^ripwire: the memory guard stopped the parse at the parse line (half of the 64M limit)' "$TMP/b8sp.err"; then
+    ok "(B8se) premise: eager readings (the slowest host) cut the parse at the parse line on this fixture without the seam (rc=$rc)"
+else
+    no "(B8se) premise: eager readings did not reach the parse line, so the arm below would prove nothing: $( b8why "$rc" "$TMP/b8sp.out" "$TMP/b8sp.err" )"
+fi
+RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off RIPWIRE_TEST_SOFTLINES=0 RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8se.out" 2>"$TMP/b8se.err"; rc=$?
+if b8strict "$rc" "$TMP/b8se.out" "$TMP/b8se.err" && ! grep -q '^ripwire: the memory guard stopped' "$TMP/b8se.err"; then
+    ok "(B8se) RIPWIRE_TEST_SOFTLINES=0 under eager readings: no soft stop, exit 5 with the hard ingest line"
+else
+    no "(B8se) the soft lines were not off, or the hard line did not stop the run: $( b8why "$rc" "$TMP/b8se.out" "$TMP/b8se.err" )"
 fi
 
 # (B8c) THE OVERSHOOT is disclosed on every path the guard's other messages use (owner 2026-11-01: a run that finishes over

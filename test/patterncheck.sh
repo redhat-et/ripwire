@@ -7,8 +7,8 @@
 #
 # The invariants this gate pins, in the order they were designed:
 #
-#   1. ONE pattern, MANY grammars. `foo($A, $B)` is a call in eleven languages; the same string must find
-#      it in all eleven, and the header must NAME which grammars it resolved for (grammars=) and WHAT node
+#   1. ONE pattern, MANY grammars. `foo($A, $B)` is a call in eleven languages and the CUDA and Metal dialects; the same string must find
+#      it in all thirteen files, and the header must NAME which grammars it resolved for (grammars=) and WHAT node
 #      kind it became in each (shapes=). A zero that is really "no grammar could ask the question" is the
 #      §P0.1 defect wearing a different hat.
 #   2. The NODE-KIND GUARD. A clean parse is NOT sufficient (E1 spike, 2026-08-14: ruby's bare `new` and
@@ -51,7 +51,7 @@ patAttrOf(){ grep -oE '<pattern [^>]*>' "$1" | head -1 | grep -oE " $2=\"[^\"]*\
 hitsOf(){ attrOf "$1" hits; }
 
 # ── the multi-language fixture, built in a temp dir ───────────────────────────────────────────────────
-# NOT committed under test/: eleven new source files inside the repo would shift every gate that pins a
+# NOT committed under test/: thirteen new source files inside the repo would shift every gate that pins a
 # corpus-wide count (symbol totals, lint tallies, clone groups). The corpus is the point here, not the
 # location, so it is generated per run and thrown away.
 FIX="$TMP/fix"; mkdir -p "$FIX"
@@ -66,14 +66,17 @@ printf 'def g():\n    foo(1, 2)\n'                             > "$FIX/a.py"
 printf 'package p\n\nfunc g() { foo(1, 2) }\n'                 > "$FIX/a.go"
 printf 'fn g() { foo(1, 2); }\n'                               > "$FIX/a.rs"
 printf 'func g() { foo(1, 2) }\n'                              > "$FIX/a.swift"
-FIXCOUNT=11
-# presence guard (CONTRIBUTING §2, "green while inert"): the fixture must really hold 11 files with the
+# the two C++ dialects: CUDA rides its own grammar object (tree_sitter_cuda, disclosed as cpp/cu), Metal the C++ one
+printf '__global__ void g(float* d){ foo(1, 2); }\n'           > "$FIX/a.cu"
+printf 'kernel void g(device float* d [[buffer(0)]]){ foo(1, 2); }\n' > "$FIX/a.metal"
+FIXCOUNT=13
+# presence guard (CONTRIBUTING §2, "green while inert"): the fixture must really hold $FIXCOUNT files with the
 # call in them, or every count assertion below would pass for the wrong reason.
 n="$( grep -lF 'foo(1, 2)' "$FIX"/* | wc -l | tr -d ' ' )"
 [ "$n" = "$FIXCOUNT" ] && ok "fixture presence guard: $FIXCOUNT files carry the call" \
     || { no "fixture presence guard: $n files carry the call, expected $FIXCOUNT"; }
 
-# ── 1. one pattern, eleven grammars ───────────────────────────────────────────────────────────────────
+# ── 1. one pattern, thirteen files (eleven languages + the CUDA and Metal dialects) ─────────────────────────
 "$BIN" "$FIX" --pattern='foo($A, $B)' >"$TMP/all" 2>"$TMP/allerr"; rc=$?
 if [ "$rc" -eq 0 ]; then ok "two-metavar call pattern: exit 0"; else no "two-metavar call pattern: exit $rc ($( head -c 200 "$TMP/allerr" ))"; fi
 h="$( hitsOf "$TMP/all" )"
@@ -82,7 +85,7 @@ h="$( hitsOf "$TMP/all" )"
 
 # grammars= / shapes= — the §L3 applicability disclosure, in --pattern's own vocabulary
 g="$( patAttrOf "$TMP/all" grammars )"
-for lang in c cpp objc java csharp javascript typescript python go rust swift; do
+for lang in c cpp cpp/cu objc java csharp javascript typescript python go rust swift; do
     case ",$g," in
         *",$lang,"*) ok "grammars= names $lang" ;;
         *)           no "grammars= omits $lang (got: $g)" ;;
@@ -93,6 +96,12 @@ s="$( attrOf "$TMP/all" shapes )"
     || no "shapes= missing — the reader cannot tell what the pattern was interpreted as"
 case "$s" in *"python:call"*) ok "shapes= python:call (the pattern really resolved, not just parsed)" ;;
              *) no "shapes= has no python:call entry (got: $s)" ;; esac
+case "$s" in *"cpp/cu:call_expression"*) ok "shapes= cpp/cu:call_expression (the CUDA grammar resolved the call shape)" ;;
+             *) no "shapes= has no cpp/cu:call_expression entry (got: $s)" ;; esac
+for ext in cu metal; do
+    grep -q "<m p=\"a\.$ext:1\"" "$TMP/all" && ok "foo(\$A, \$B) matched the .$ext file (a C++ dialect is scanned, not skipped)" \
+        || no "foo(\$A, \$B) has no row for a.$ext — the dialect file went unscanned"
+done
 if [ -n "$( patAttrOf "$TMP/all" eligible_files )" ]; then ok "eligible_files= present"; else no "eligible_files= missing"; fi
 if [ -n "$( attrOf "$TMP/all" of_files )" ]; then ok "of_files= present"; else no "of_files= missing"; fi
 

@@ -584,7 +584,7 @@ public:
     // The innermost class whose span holds `m`, kNoNode when none does.
     NodeId ownerOf( const Symbol& m ) const
     {
-        const auto lower = std::ranges::lower_bound( m_classes, m.fileId, {}, [ & ]( NodeId c ) { return m_ing.symbols[c].fileId; } );
+        const auto lower = rw::sortutil::lowerBound( m_classes, m.fileId, {}, [ & ]( NodeId c ) { return m_ing.symbols[c].fileId; } );
         NodeId     best  = kNoNode;
         for( auto it = lower; it != m_classes.end() && m_ing.symbols[ *it ].fileId == m.fileId && m_ing.symbols[ *it ].sigStartByte <= m.sigStartByte; ++it )
         {
@@ -711,7 +711,7 @@ inline void addRenamedImportBases( const IngestResult& ing, std::vector<std::pai
             continue;
         }
         const std::pair written( r.fileId, std::string_view( r.calleeName ) );
-        const auto      hit = std::ranges::equal_range( renamed, written, keyLess, key );
+        const auto      hit = rw::sortutil::equalRange( renamed, written, keyLess, key );
         if( hit.size() == 1 )
         {
             clauses.push_back( Clause{ &r, &hit.front() } );
@@ -757,7 +757,7 @@ inline void addRenamedImportBases( const IngestResult& ing, std::vector<std::pai
         {
             continue;
         }
-        const auto named = std::ranges::equal_range( classes, std::pair( c.entry->member, file ), classKeyLess,
+        const auto named = rw::sortutil::equalRange( classes, std::pair( c.entry->member, file ), classKeyLess,
                                                      []( const auto& t ) { return std::pair( std::get<0>( t ), std::get<1>( t ) ); } );
         if( named.size() == 1 && pythonClassScopeChain( ing, std::get<2>( named.front() ) ).empty() )
         {
@@ -810,7 +810,7 @@ inline std::vector<Ancestor> ancestorsOf( std::span<const std::pair<NodeId, Node
     const auto            seen = [ & ]( NodeId id ) { return id == cls || std::ranges::any_of( out, [ id ]( const Ancestor& a ) { return a.id == id; } ); };
     const auto            expand = [ & ]( NodeId child, std::uint32_t depth )
     {
-        const auto range = std::ranges::equal_range( parents, child, {}, []( const std::pair<NodeId, NodeId>& e ) { return e.first; } );
+        const auto range = rw::sortutil::equalRange( parents, child, {}, []( const std::pair<NodeId, NodeId>& e ) { return e.first; } );
         for( const auto& edge : range )
         {
             if( !seen( edge.second ) )
@@ -948,7 +948,7 @@ private:
     // A probe or fetch of `name` on `recv` earlier in the same function (text order, not control flow).
     bool guardedBefore( NodeId caller, std::string_view recv, std::string_view name, std::uint32_t before )
     {
-        const auto range = std::ranges::equal_range( m_probes, caller, {}, []( const Reference* p ) { return p->fromSymbol; } );
+        const auto range = rw::sortutil::equalRange( m_probes, caller, {}, []( const Reference* p ) { return p->fromSymbol; } );
         for( const Reference* p : range )
         {
             const ParsedFile* file = p->startByte < before ? m_source.parsed( p->fileId ) : nullptr;
@@ -1329,7 +1329,7 @@ inline std::string renderForSelfHooks( const SelfHookInputs& in, std::span<const
             continue;
         }
         // an unproven (by-name) base of cls or of an ancestor may define the name ahead of a proven one: the walk is short, stay silent
-        const auto unproven = [ & ]( NodeId c ) { return std::ranges::binary_search( partial, c ); };
+        const auto unproven = [ & ]( NodeId c ) { return rw::sortutil::binarySearch( partial, c ); };
         if( unproven( cls ) || std::ranges::any_of( bases, [ & ]( const Ancestor& a ) { return unproven( a.id ); } ) )
         {
             continue;

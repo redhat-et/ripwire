@@ -5,9 +5,13 @@
 // `git log -z` terminates every --format field and --name-only path with NUL instead of '\n', and an EMPTY field is the record
 // boundary, so a field is what gets read. This reads the pipe's descriptor itself, in blocks, because a read through stdio cannot
 // keep a deadline against a git that stopped writing. Between blocks, and at least every 100 ms while none arrives, it checks
-// `abandon` (the walkers' stop-at-the-next-unit contract, gitmine.h) and `deadline`. Either one drops a partial field and reads as
-// end of stream, so a caller that must tell them apart consults the flag and `timedOut`. An end of stream inside a field returns
-// that field: a final unterminated field counts. The owner closes the pipe, which is what ends the child.
+// `abandon` (the walkers' stop-at-the-next-unit contract, gitmine.h), `deadline` (a TOTAL cap: `timedOut`) and `silence` (no
+// byte for that long: `silenced`; every block read restarts that clock, and zero turns it off). Any one drops a partial field and
+// reads as end of stream, so a caller that must tell them apart consults the flag, `timedOut` and `silenced`. An end of stream
+// inside a field returns that field: a final unterminated field counts. The owner closes the pipe, which is what ends the child.
+// `longestSilence` is the longest wait between two blocks (or before the first), which is what a silence limit is tuned from.
+// `onPoll`, when set, runs once per block and at least every 100 ms while none arrives, so a caller can watch a long read go by
+// (the walk's still-running log line and its terminal progress line, gitwalklog.h) without a thread of its own.
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -26,10 +31,22 @@ namespace rw
 class PipeFieldReader
 {
 public:
-    bool timedOut = false;
+    using Clock = std::chrono::steady_clock;
 
-    PipeFieldReader( std::FILE* pipe, const std::atomic<bool>* abandon, std::chrono::steady_clock::time_point deadline )
-        : pipe_( pipe ), abandon_( abandon ), deadline_( deadline ), block_( 64u * 1024u ) {}
+    // The two clocks a read keeps: a total `deadline`, and `silence`, the longest the stream may write nothing (zero: no limit).
+    struct Clocks
+    {
+        Clock::time_point deadline = Clock::time_point::max();
+        Clock::duration   silence  = Clock::duration::zero();
+    };
+
+    bool            timedOut       = false;   // the total deadline passed
+    bool            silenced       = false;   // the stream wrote nothing for `silence`
+    Clock::duration longestSilence = Clock::duration::zero();
+    std::function<void()> onPoll;
+
+    PipeFieldReader( std::FILE* pipe, const std::atomic<bool>* abandon, Clocks clocks )
+        : pipe_( pipe ), abandon_( abandon ), deadline_( clocks.deadline ), silence_( clocks.silence ), lastBlockAt_( Clock::now() ), block_( 64u * 1024u ) {}
 
     bool next( std::string& field )
     {
@@ -56,7 +73,13 @@ public:
     }
 
 private:
-    bool stopping() const noexcept { return timedOut || ( abandon_ != nullptr && abandon_->load( std::memory_order_relaxed ) ); }
+    bool stopping() const noexcept { return timedOut || silenced || ( abandon_ != nullptr && abandon_->load( std::memory_order_relaxed ) ); }
+
+    // The next moment a clock decides: the total deadline, or the silence limit counted from the last block.
+    Clock::time_point nextStop() const noexcept
+    {
+        return silence_ == Clock::duration::zero() ? deadline_ : std::min( deadline_, lastBlockAt_ + silence_ );
+    }
 
     bool refill()
     {
@@ -64,18 +87,30 @@ private:
         pos_ = len_ = 0;
         while( !stopping() )
         {
-            const auto now = std::chrono::steady_clock::now();
+            if( onPoll )
+            {
+                onPoll();
+            }
+            const auto now = Clock::now();
+            longestSilence = std::max( longestSilence, now - lastBlockAt_ );
             if( now >= deadline_ )
             {
                 timedOut = true;
                 return false;
             }
-            const std::int64_t leftMs = std::chrono::duration_cast<std::chrono::milliseconds>( std::min( deadline_ - now, std::chrono::steady_clock::duration( std::chrono::milliseconds( kPollMs ) ) ) ).count() + 1;
+            // Silence is decided only by a poll that found the pipe EMPTY: a reader that was itself descheduled past the limit reads what
+            // git wrote meanwhile first (a wait of at least 1 ms), so a starved reader is never mistaken for a silent git.
+            const Clock::duration waitFor = std::clamp( nextStop() - now, Clock::duration::zero(), Clock::duration( std::chrono::milliseconds( kPollMs ) ) );
+            const std::int64_t    leftMs  = std::chrono::duration_cast<std::chrono::milliseconds>( waitFor ).count() + 1;
             const long got = os::pipeReadSome( pipe_, block_.data(), block_.size(), static_cast<int>( leftMs ) );
             if( got == os::kPipeNothingYet )
             {
+                silenced = silence_ != Clock::duration::zero() && Clock::now() >= lastBlockAt_ + silence_;
                 continue;
             }
+            const auto arrived = Clock::now();
+            longestSilence = std::max( longestSilence, arrived - lastBlockAt_ );
+            lastBlockAt_   = arrived;
             if( got <= 0 )
             {
                 return false;
@@ -86,10 +121,12 @@ private:
         return false;
     }
 
-    std::FILE*                            pipe_;
-    const std::atomic<bool>*              abandon_;
-    std::chrono::steady_clock::time_point deadline_;
-    std::vector<char>                     block_;
+    std::FILE*               pipe_;
+    const std::atomic<bool>* abandon_;
+    Clock::time_point        deadline_;
+    Clock::duration          silence_;
+    Clock::time_point        lastBlockAt_;   // when the last block (or EOF) arrived; the reader's construction before the first
+    std::vector<char>        block_;
     std::size_t                           pos_ = 0;
     std::size_t                           len_ = 0;
 };

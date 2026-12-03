@@ -448,7 +448,7 @@ inline std::vector<float> declarationTwinFileMultipliers( const IngestResult& in
     {
         for( std::string_view d = dirOf( p ); !d.empty(); d = dirOf( d ) )
         {
-            if( std::binary_search( manifestDirs.begin(), manifestDirs.end(), d, sortutil::svLess ) )
+            if( rw::sortutil::binarySearch( manifestDirs.begin(), manifestDirs.end(), d, sortutil::svLess ) )
             {
                 return d;
             }
@@ -494,7 +494,7 @@ inline std::vector<float> declarationTwinFileMultipliers( const IngestResult& in
         std::sort( implPackages.begin(), implPackages.end(), sortutil::svLess );
         for( const std::uint32_t f : decls )
         {
-            if( std::binary_search( implPackages.begin(), implPackages.end(), packageDirOf( rootRelPath( ing, f ), manifestDirs ), sortutil::svLess ) )
+            if( rw::sortutil::binarySearch( implPackages.begin(), implPackages.end(), packageDirOf( rootRelPath( ing, f ), manifestDirs ), sortutil::svLess ) )
             {
                 mul[f] = std::min( mul[f], kRankTierDeclTwinMul );
             }
@@ -1018,7 +1018,7 @@ inline void markTranslations( const ProseFiles& prose, std::string_view lowerTas
         sortedLower.push_back( prose.lowerOf[f] );
     }
     std::sort( sortedLower.begin(), sortedLower.end(), rw::sortutil::svLess );
-    const auto has = [ & ]( const std::string& p ) { return std::binary_search( sortedLower.begin(), sortedLower.end(), std::string_view( p ), rw::sortutil::svLess ); };
+    const auto has = [ & ]( const std::string& p ) { return rw::sortutil::binarySearch( sortedLower.begin(), sortedLower.end(), std::string_view( p ), rw::sortutil::svLess ); };
 
     std::vector<RemovalTwin> removal;
     for( const std::uint32_t f : prose.ids )
@@ -1185,6 +1185,25 @@ inline void orderIdsByKeyDescPathAsc( std::vector<std::uint32_t>& ids, const std
                { return key[a] != key[b] ? key[a] > key[b] : paths[a] < paths[b]; } );
 }
 
+// The #452 entry-decl side table is keyed by symbol id — left unremapped, a dropped test def's id shift would
+// re-point a Swift @main entry fact at whatever PRODUCTION symbol inherits the id (maintainer point 1 on #486:
+// `--ignore-tests` named the wrong type). Rides applyIgnoreTests' remap like the refs and binds; the remap is
+// monotone, so the kept ids stay ascending — the sort is free certainty, not a fix.
+inline void remapEntryDeclTypes( std::vector<NodeId>& entryDeclTypes, const std::vector<NodeId>& remap )
+{
+    std::vector<NodeId> kept;
+    kept.reserve( entryDeclTypes.size() );
+    for( const NodeId id : entryDeclTypes )
+    {
+        if( const NodeId nid = id < remap.size() ? remap[ id ] : kNoNode; nid != kNoNode )
+        {
+            kept.push_back( nid );
+        }
+    }
+    std::sort( kept.begin(), kept.end() );
+    entryDeclTypes = std::move( kept );
+}
+
 // remove defs + refs in test files; remap remaining symbol ids to a dense [0,N) range.
 //
 // L8: the DEF side is now SYMBOL-keyed (isTestSymbol), so a `#[cfg(test)] mod` member inside a production
@@ -1259,6 +1278,8 @@ inline void applyIgnoreTests( IngestResult& ing )
         }
         keptBinds.push_back( c );
     }
+
+    remapEntryDeclTypes( ing.entryDeclTypes, remap );
 
     ing.symbols    = std::move( keptSyms );
     ing.references = std::move( keptRefs );

@@ -484,7 +484,7 @@ struct CallResultTypes
     // the Namespace records of file `f`, outermost first
     std::span<const Binding* const> namespacesOf( std::uint32_t f ) const
     {
-        const auto run = std::ranges::equal_range( namespaces, f, std::ranges::less{}, []( const Binding* b ) { return b->fileId; } );
+        const auto run = rw::sortutil::equalRange( namespaces, f, std::ranges::less{}, []( const Binding* b ) { return b->fileId; } );
         return { run.begin(), run.end() };
     }
     // the innermost symbol of `c`'s file whose span strictly holds `c`'s — the class, module or function it is nested in;
@@ -616,7 +616,7 @@ struct CallResultTypes
     std::pair<NodeId, NodeId> symbolsOf( std::uint32_t f ) const
     {
         const auto byFile = []( const Symbol& o ) { return o.fileId; };
-        const auto run    = std::ranges::equal_range( ing.symbols, f, std::ranges::less{}, byFile );
+        const auto run    = rw::sortutil::equalRange( ing.symbols, f, std::ranges::less{}, byFile );
         return { NodeId( run.begin() - ing.symbols.begin() ), NodeId( run.end() - ing.symbols.begin() ) };
     }
     // the innermost symbol of file `f` that `keep` admits and whose span strictly holds byte `pos`; kNoNode when none
@@ -2314,7 +2314,7 @@ struct CallResultTypes
         {
             fileIncludes->forEach( f, [ & ]( const std::uint32_t h )
             {
-                if( std::binary_search( cppUsingFiles.begin(), cppUsingFiles.end(), h ) )
+                if( rw::sortutil::binarySearch( cppUsingFiles.begin(), cppUsingFiles.end(), h ) )
                 {
                     fn( h );
                 }
@@ -3493,7 +3493,7 @@ struct ReceiverEvidence
         {
             return false;
         }
-        const auto row = std::ranges::lower_bound( operatorResult, found[ 0 ], []( NodeId a, NodeId b ) { return a < b; },
+        const auto row = rw::sortutil::lowerBound( operatorResult, found[ 0 ], []( NodeId a, NodeId b ) { return a < b; },
                                                    &std::pair<NodeId, std::string_view>::first );
         return row != operatorResult.end() && row->first == found[ 0 ] && ( row->second == "self" || row->second == cls );
     }
@@ -4307,8 +4307,7 @@ struct ReceiverEvidence
     static std::uint64_t chainKey( std::uint32_t fileId, std::uint32_t at ) noexcept { return hashutil::packPair( fileId, at ); }
     static std::span<const KeyedRecord> recordsAt( const std::vector<KeyedRecord>& list, std::uint64_t key )
     {
-        const auto lo = std::ranges::lower_bound( list, key, {}, &KeyedRecord::key );
-        const auto hi = std::upper_bound( lo, list.end(), key, []( std::uint64_t k, const KeyedRecord& e ) { return k < e.key; } );
+        const auto [ lo, hi ] = rw::sortutil::equalRange( list, key, {}, &KeyedRecord::key );
         return { lo, hi };
     }
     // the records a chain walk reads, in one pass over the bindings: RecvCall, Rust whole-result ReturnType, and the
@@ -4355,7 +4354,7 @@ struct ReceiverEvidence
         for( std::uint32_t i = 0; i < ing.references.size() && !rootKeys.empty(); ++i )
         {
             const std::uint64_t k = chainKey( ing.references[ i ].fileId, ing.references[ i ].startByte );
-            if( std::ranges::binary_search( rootKeys, k ) )
+            if( rw::sortutil::binarySearch( rootKeys, k ) )
             {
                 chainRootRefs.emplace_back( k, i );
             }
@@ -4428,7 +4427,7 @@ struct ReceiverEvidence
         {
             buildChainTables();
         }
-        const auto it = std::ranges::lower_bound( chainAwaitOutputs, cls, {}, &std::pair<NodeId, ChainValue>::first );
+        const auto it = rw::sortutil::lowerBound( chainAwaitOutputs, cls, {}, &std::pair<NodeId, ChainValue>::first );
         if( it == chainAwaitOutputs.end() || it->first != cls || it->second.cls == kNoNode )
         {
             return std::nullopt;
@@ -4520,7 +4519,7 @@ struct ReceiverEvidence
     {
         const std::uint64_t key = chainKey( r.fileId, at );
         std::optional<ChainValue> agreed;
-        for( auto it = std::ranges::lower_bound( chainRootRefs, std::pair{ key, 0u } ); it != chainRootRefs.end() && it->first == key; ++it )
+        for( auto it = rw::sortutil::lowerBound( chainRootRefs, std::pair{ key, 0u } ); it != chainRootRefs.end() && it->first == key; ++it )
         {
             const Reference& root = ing.references[ it->second ];
             if( root.role != RefRole::Call || std::string_view( root.calleeName ) != name || root.lang != r.lang )

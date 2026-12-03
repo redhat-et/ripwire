@@ -242,7 +242,7 @@ inline void markUnboundSpellings( const IngestResult& ing, const RowsOfName& row
 // The plain bound test: the reference's own enclosing symbol is one of the name's bound ids (sorted).
 inline bool fromIsBound( const Reference& r, std::span<const NodeId> ids ) noexcept
 {
-    return r.fromSymbol != kNoNode && std::binary_search( ids.begin(), ids.end(), r.fromSymbol );
+    return r.fromSymbol != kNoNode && rw::sortutil::binarySearch( ids.begin(), ids.end(), r.fromSymbol );
 }
 
 // An inherit clause is bound when the graph listed its DERIVED type as an implementor. graph.h's inheritance pass names
@@ -379,7 +379,7 @@ inline std::vector<char> implementorFloors( const IngestResult& ing, const std::
         [ & ]( NodeId id, std::vector<NodeId>& into ) { into.insert( into.end(), graphImplementors[id].begin(), graphImplementors[id].end() ); } );
     // a clause whose own import binds its base OUTSIDE the tree (Graph::baseOutsideClauses, sorted) is decided, not unbound
     const auto notDecided = [ & ]( const Reference& r )
-    { return !std::binary_search( decidedOutside.begin(), decidedOutside.end(), std::uint32_t( &r - ing.references.data() ) ); };
+    { return !rw::sortutil::binarySearch( decidedOutside.begin(), decidedOutside.end(), std::uint32_t( &r - ing.references.data() ) ); };
     countfloor::markUnboundSpellings( ing, rowsOfName, boundDerived, [ & ]( const Reference& r ) { return ( r.isInherit || r.role == RefRole::Extends ) && notDecided( r ); },
                                       [ & ]( const Reference& r, std::span<const NodeId> ids ) { return countfloor::inheritIsBound( ing, r, ids ); },
                                       {},   // an inherit clause is never a forwarded call

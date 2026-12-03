@@ -1401,7 +1401,7 @@ inline TailTermCands tailTermCands( const FileTail& t, const IngestResult& ing, 
             continue;
         }
         ++fileMatches[row];
-        if( !std::ranges::binary_search( headNames, std::string_view( s.name ), rw::sortutil::svLess ) )
+        if( !rw::sortutil::binarySearch( headNames, std::string_view( s.name ), rw::sortutil::svLess ) )
         {
             out.cands.push_back( { row, std::uint32_t( std::popcount( mask ) ), id < tieRank.size() ? tieRank[id] : 0.0f, id } );
             nameMask.push_back( mask );

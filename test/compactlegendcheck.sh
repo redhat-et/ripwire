@@ -56,6 +56,11 @@ export RIPWIRE_NO_CORE_LEGEND=1
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
+# EXPLORATORY-STOP (src/lookupstop.h impactClause): the coverage page is the default posture's ONLY — stop= and covered_d= (and their
+# present-only readings) ride a compact --impact answer and never --legend=full, so the compact-vs-full arms here would read the page as
+# a moved payload. This gate measures the dialect, so the page is off; test/exploratorystopcheck.sh (E0) proves ON minus those two
+# attributes is OFF byte for byte, and legendcoveragecheck runs with it ON (both readings defined).
+export RIPWIRE_EXPLORATORY_STOP=0
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 # body-fold (train 31): a compact-route --for answer now ends with <fold kind="bodies"> and its present-only clause (forbodyfoldcheck
@@ -474,6 +479,11 @@ for row in "for|--for=geometry distance" "grep|--grep=distance --grep-in=any" "c
         # THETA11-FLIP (θ11 question-sites block on by default): this pin is the pre-L1 legend byte for byte; the question-sites
         # block is not the legend's and is pinned by test/forqsitescheck.sh, so this one run is RIPWIRE_THETA11=0
         RIPWIRE_THETA11=0 rrun "--for=geometry distance" --legend=full </dev/null >"$TMP/pin.raw"
+    elif [ "$pname" = grep ] || [ "$pname" = callers ]; then
+        # S3 GRADE-REACH (report-only set= grade on --grep / --callers by default): the grade is not the legend's and is pinned
+        # by test/answergradecheck.sh (G1, G4); --answer-grade=off is the pre-grade answer byte for byte, so these pins hold
+        # shellcheck disable=SC2086
+        rrun $pargs --answer-grade=off --legend=full </dev/null >"$TMP/pin.raw"   # status: the pin cmp below is the verdict; a refusal prints nothing and fails it
     else
         # shellcheck disable=SC2086
         rrun $pargs --legend=full </dev/null >"$TMP/pin.raw"
@@ -2563,11 +2573,12 @@ condArm D31 "MCP impact over a tree with a test, at its DEFAULT posture (compact
 # needle is the reading's own opener, as in (D23)/(D30). Green on the red build by construction, like (D7). Shown able to fail:
 # with the reading spliced into the legend of --callers=run over this corpus, the row's check read the needle as spelled and no
 # <s tested=> row as carried, which is its FAIL.
-cdRun "$TMP/d32.run" "$TESTED" --callers=run --legend=compact
+# S4 STOP-PAGE: test_run is the whole caller set, so the default stop page drops hop_tested=; the control reads the page without it
+cdRun "$TMP/d32.run" "$TESTED" --callers=run --legend=compact --lookup-stop=off
 [ "$( ca carries "$TMP/d32.run" callers:hop_tested )" = 1 ] && [ "$( ca carries "$TMP/d32.run" s:tested )" != 1 ] \
     || no "(D32) control: --callers=run over the tested corpus no longer carries hop_tested= without a tested row, so it proves nothing about the row reading being present-only"
 d32bad=0; d32n=0
-for v in "$TESTED@--callers=run" "$TESTED@--safe-delete=helper" "$REPO@--callers=distance" "$REPO@--impact=distance" "$REPO@"; do
+for v in "$TESTED@--callers=run --lookup-stop=off" "$TESTED@--safe-delete=helper" "$REPO@--callers=distance" "$REPO@--impact=distance" "$REPO@"; do
     dir="${v%%@*}"; args="${v#*@}"
     cdRun "$TMP/d32.c" "$dir" $args --legend=compact
     if [ ! -s "$TMP/d32.c" ]; then

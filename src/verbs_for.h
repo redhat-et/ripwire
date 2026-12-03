@@ -3,7 +3,7 @@
 #error "verbs_for.h is a SECTION of src/main.cpp's translation unit - include it only from main.cpp (see the verb-family split note there)"
 #endif
 
-#include "outputceiling.h"   // CL1: kOutputCeilingChars — the --page-bytes=0 size line
+#include "outputceiling.h"   // CL1: kOutputCeilingChars — the --page-bytes=0 size line; X2 3a: inlineCapBytes
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
 #include "forliteral.h" // MF1-LIT: a task naming a literal gets its byte-exact sites and owner bodies, appended
@@ -12,12 +12,14 @@
 #include "foranswerfirst.h" // ITEM R: a finished --for answer serves its ANSWER first (a permutation)
 #include "forsigx.h"        // SIGX (TL1 M1): the sigs rows past rank 10 keep l e n p r on page 1; the rest follows the rows
 #include "forrowlines.h"    // ROWLINES + RANKSEQ (FMT2): the sigs/tail rows of the bytes written are lines in one CDATA
+#include "forreadnarrow.h"   // READ-NARROW-A: decoratePointers — the logged pointer ranges, written into the finished page within its ceiling
 #include "foractline.h"     // BR1: the act line — the page's top undelivered ranges, read in one turn
 #include "fortinyshape.h"   // THETA6 (default on; RIPWIRE_TINY_SHAPE=0 off): the named-location tiny shape
 #include "forbodyptr.h"     // NB1 --bodies=pointer: the first page's bodies are skip rows (l= e= next=), the page ending where it ended
 #include "forkeybody.h"     // KB1: the key-symbol body right after the answer block, on page 1 (page 1 does not count it)
 #include "forpages.h"       // AF1: the answer-first --for answer, served in pages (page= pages= withheld_bytes= next=)
 #include "forpagebudgetswitch.h"   // SIZE-PAGE: the page budget knob (RIPWIRE_PAGE_BUDGET)
+#include "lookupgate.h"            // CLASS-BUDGET: lookupClass, the question class that keys page 1's cap
 #include "forbudgetfit.h" // TOKEN-BUDGET-MONOTONE: a budget sheds the unbudgeted answer, it never re-decides its posture
 #include "forowner.h"   // the question's owner (owner-hop's found set) and the one owner body of an explanatory question
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
@@ -42,13 +44,18 @@
 #include "regindex.h"       // registrar: <reg> rows joining a registry key to its registrations
 #include "epmanifest.h"     // ep-manifest: the manifest entry-point groups that register a shown row
 #include "listedin.h"       // manifest-noncode: the build/package/registry manifest lines that list a shown file (creation tasks)
+#include "answergrade.h"     // ANSWER-GRADE: the report-only set= grade on the callers hop and the definitions blocks, class= on the root
+#include "lookupstopswitch.h" // S4 STOP-PAGE: lookupStopOn — the where-defined tiny page's lookup form
 #include "forreexport.h"    // ALIAS-IMPORT: the re-export hop rows of a definition the task names
+#include "questionsubject.h" // QSUBJECT (card S1): the report-only subject= on the root of page 1
+#include "forskeleton.h"     // ORIENT-SKELETON: a whole-repo orient question's page 1 is the directory skeleton
 #include "foraliashop.h"    // XF-ALIAS-HOP: an alias row the task names, followed to what it names
 #include "forfilepage.h"    // FOR-FILE-ANCHOR (#466): the named file's page when the subject IS a file
 #include "forunused.h"      // UNUSED-IN-FILE: the public-def table when the subject asks what is unused in a named file
 #include "forrowfeatures.h" // ROW-FEATURE-DUMP: RIPWIRE_ROW_FEATURES=<path>, the ranker's per-row internals beside the answer's placement (dev only)
 #include "memstats.h"       // FOR-SCAN-ONCE: RIPWIRE_STATS gates the [scan] line (literal asks, corpus reads)
 #include <algorithm>         // std::ranges::find: the ep manifest re-picked from the rows <sigs> emits
+#include <charconv>          // QSUBJECT: the page root's budget_bytes= cap, read back as a number
 #include <optional>          // the redaction-tally snapshots a degraded pre-render restores
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
@@ -912,6 +919,219 @@ inline std::string hopClauses( const ForLensHeaderParts& p, bool compact )
     out += presentOnlyClause( p.dispatchHopPresent, compact, rw::kForCompactDispatchHopLegend, rw::kForDispatchHopLegend );
     out += presentOnlyClause( p.selfHookPresent, compact, rw::kForCompactSelfHookLegend, rw::kForSelfHookLegend );
     return out;
+}
+
+// ANSWER-GRADE (answergrade.h): what the grade reads at the one point every block of the answer is rendered and the root is
+// not priced yet.
+struct AnswerGradeParts
+{
+    const rw::IngestResult&        ing;
+    const rw::Graph&               g;
+    const rw::Config&              cfg;
+    const ForLensHeaderParts&      header;
+    std::string_view               routeNote;     // the route note as computed: name-exact(X)… on the name-exact route
+    const std::vector<rw::NodeId>* printedSigs;   // the rows <sigs> printed (nullptr: <sigs> was not pre-rendered)
+    std::string_view               selfHookXml;
+    std::string_view               rootArg;
+};
+// Grade the callers hop, the name-exact <sigs> head and the re-export chain, and decide the root's class= answer= grade= and the
+// clauses that define them, in this answer's dialect. Nothing is spliced here: the marks ride the ledger to applyAnswerGrade.
+inline rw::answergrade::AnswerGradeMarks computeAnswerGrade( const AnswerGradeParts& p, std::string_view callersXml, std::string_view sigsXml,
+                                                             std::string_view reexportsXml )
+{
+    namespace ag = rw::answergrade;
+    ag::AnswerGradeMarks     marks;
+    std::vector<ag::Grade>   defs;
+    std::optional<ag::Grade> callers;
+    if( !callersXml.empty() )
+    {
+        callers       = ag::gradeCallers( p.ing, p.g, callersXml, p.selfHookXml, p.rootArg );
+        marks.callers = ag::gradeAttrs( *callers );
+    }
+    if( p.printedSigs != nullptr && p.routeNote.starts_with( "name-exact(" ) && sigsXml.starts_with( "<sigs" ) )
+    {
+        if( const std::optional<ag::Grade> gr = ag::gradeNameExactDefs( p.ing, p.routeNote, *p.printedSigs, sigsXml ) )
+        {
+            marks.sigs = ag::gradeAttrs( *gr );
+            defs.push_back( *gr );
+        }
+    }
+    if( const std::optional<ag::Grade> gr = ag::gradeReexports( p.ing, reexportsXml ) )
+    {
+        marks.reexports = ag::gradeAttrs( *gr );
+        defs.push_back( *gr );
+    }
+    marks.root    = ag::rootAttrs( p.cfg.forTask, defs, callers ? &*callers : nullptr );
+    marks.clauses = ag::gradeClauses( marks, p.header.compactLegend );
+    return marks;
+}
+
+// Where the answer's legend comment opens: the compact dialect's `<!-- ripwire for schema=ripwire.for/v1` (appendCompactForLegend)
+// or the full one's `<!-- ripwire lens for ` (forLensHeader), whichever comes first — NOT the document's first comment, which on
+// an answer-first page can be a block's own data note (`<!-- ripwire for decl_rows: …`, forcallerhopcheck P4). npos: neither.
+// The same text quoted inside a printed body (a CDATA section: ripwire's own source spells both) is not the comment.
+inline std::size_t forLegendCommentAt( std::string_view doc ) noexcept
+{
+    const std::size_t compact = rw::answergrade::findOutsideCdata( doc, "<!-- ripwire for schema=ripwire.for/v1" );
+    const std::size_t full    = rw::answergrade::findOutsideCdata( doc, "<!-- ripwire lens for " );
+    return std::min( compact, full );
+}
+
+// The served page, graded: each mark on the first open tag of its block on THIS page (a block paged elsewhere carries its mark
+// there), the clauses LAST among the legend comment's definitions — before its data-note run (forpages.h coreNoteTailAt, the
+// order contract beside forLensHeader's extraNotes) — unless that comment is the 1 KiB core legend (θ5, forpages.h coreLegend: the
+// one that ends in kFullLegendPointer), whose definitions stop at paging and acting: there the clauses are one pointer away, in the
+// full legend, like every other non-paging definition. Read off the page served, so every path (paged, whole, budgeted, legacy
+// order) decides it the same way. Returns the bytes added.
+// The bytes a grade added: all of them, and those inside a block the root's est_tokens= leaves out (<reexports>, a held block the fitter
+// prices on its own, forHeldBlocksPrice), which the root's price must not charge a second time (CodeRabbit #954).
+struct GradeBytes
+{
+    std::size_t total = 0;
+    std::size_t held  = 0;
+};
+inline GradeBytes gradeInto( std::string& doc, const rw::answergrade::AnswerGradeMarks& marks )
+{
+    namespace ag = rw::answergrade;
+    const std::size_t before = doc.size();
+    const std::size_t held   = ag::addToOpenTag( doc, "reexports", marks.reexports );   // children of the root, never a nested namesake
+    const std::size_t blocks = ag::addToOpenTag( doc, "callers", marks.callers ) + ag::addToOpenTag( doc, "sigs", marks.sigs ) + held;
+    const std::size_t root   = ag::addToOpenTag( doc, "ctx", marks.root );
+    if( blocks + root > 0 && !marks.clauses.empty() )
+    {
+        const std::size_t open  = forLegendCommentAt( doc );
+        const std::size_t close = open == std::string::npos ? std::string::npos : doc.find( " -->", open );
+        if( close != std::string::npos
+            && std::string_view( doc ).substr( open, close - open ).find( rw::forpages::detail::kFullLegendPointer ) == std::string_view::npos )
+        {
+            doc.insert( open + rw::forpages::detail::coreNoteTailAt( std::string_view( doc ).substr( open, close - open ) ),
+                        root > 0 && blocks == 0 ? marks.clauses.substr( marks.clauses.find( "; class=" ) ) : marks.clauses );
+        }
+    }
+    return { doc.size() - before, held };
+}
+
+// A plain count the root states (` key="N"`): where its digits are and their value; nullopt when the root does not state one.
+struct RootCount
+{
+    std::size_t at  = 0;   // the first digit
+    std::size_t len = 0;
+    std::size_t n   = 0;
+};
+inline std::optional<RootCount> rootCountOf( std::string_view doc, std::string_view key )
+{
+    const std::size_t rootEnd = doc.find( '>' );
+    const std::string needle  = " " + std::string( key ) + "=\"";
+    const std::size_t at      = doc.find( needle );
+    if( at == std::string_view::npos || at > rootEnd )
+    {
+        return std::nullopt;
+    }
+    RootCount         c{ .at = at + needle.size() };
+    const std::size_t end = doc.find( '"', c.at );
+    if( end == std::string_view::npos || end == c.at || end - c.at > 12 )
+    {
+        return std::nullopt;
+    }
+    c.len = end - c.at;
+    for( const char ch : doc.substr( c.at, c.len ) )
+    {
+        if( ch < '0' || ch > '9' )
+        {
+            return std::nullopt;   // not a plain count: left as stated
+        }
+        c.n = c.n * 10 + std::size_t( ch - '0' );
+    }
+    return c;
+}
+
+// The limits the grade must fit under on the page served.
+struct GradeFit
+{
+    bool        pageCapped   = false;   // the root's budget_bytes= is the page cap (SIZE-PAGE on, the page cut): the grade fits under it
+    std::size_t reserveBytes = 0;       // what is appended after the grade under that cap (the question-sites block)
+    std::size_t tokenLimit   = 0;       // a --token-budget / --max-tokens limit the answer's price must stay within (0: none)
+    bool        asked        = false;   // --answer-grade=on was typed: a grade that does not fit is named on stderr
+    bool        fitted       = false;   // the limit is a fitted budget's (runForLensFitted): it holds est_tokens= plus the held blocks' price
+    std::size_t capBytes     = 0;       // CLASS-BUDGET: page 1's class cap, over the root's budget_bytes= (an answer may state none)
+};
+
+// A grade that did not fit: the page is served ungraded (report-only, so the answer is the one without it, byte for byte). A grade the
+// caller asked for by name is named on stderr, outside the capped XML, with the limit that bound (CodeRabbit #866); a default-on
+// grade adds no stderr line, so a run that never asked reads exactly as before.
+inline void noteGradeOmitted( const GradeFit& fit, std::string_view limit, std::size_t value )
+{
+    DISCLOSE( Diagnostics::answerUnchanged, "report-only: the page served is the ungraded answer, byte for byte",
+              "applyAnswerGrade: the grade did not fit under the page's limit" );
+    if( fit.asked )
+    {
+        rw::emitTo( stderr, "ripwire: --answer-grade=on: the grade did not fit under {}={}, so this page is served ungraded\n", limit, value );
+    }
+}
+
+// The byte cap the graded page (with the reserve still to come) is over: the cap a SIZE-PAGE cut states as budget_bytes= first, then
+// CLASS-BUDGET's page-1 class cap, which holds whether or not the root states one. nullopt: the page fits under both.
+struct GradeCapHit
+{
+    std::string_view limit;       // the name noteGradeOmitted prints
+    std::size_t      value = 0;
+};
+inline std::optional<GradeCapHit> gradeOverByteCap( const std::string& graded, const GradeFit& fit )
+{
+    const std::size_t served = graded.size() + fit.reserveBytes;
+    if( const std::optional<RootCount> cap = fit.pageCapped ? rootCountOf( graded, "budget_bytes" ) : std::nullopt; cap && served > cap->n )
+    {
+        return GradeCapHit{ .limit = "budget_bytes", .value = cap->n };
+    }
+    if( fit.capBytes > 0 && served > fit.capBytes )
+    {
+        return GradeCapHit{ .limit = "the class cap", .value = fit.capBytes };
+    }
+    return std::nullopt;
+}
+
+// Grade the served page AFTER paging (or fitting), so the page plan, the core legend and every row are the ungraded answer's.
+// The bytes added are priced into est_tokens= at the markup rate. Report-only: the grade never takes room an answer byte needs,
+// so where it does not fit — over the page cap the root states, or past a token limit — the page is served ungraded, and
+// budget_bytes= is never moved (it is the cap, not a size).
+inline void applyAnswerGrade( std::string& doc, const rw::answergrade::AnswerGradeMarks& marks, const GradeFit& fit )
+{
+    if( !doc.starts_with( "<ctx" ) )
+    {
+        return;
+    }
+    std::string       graded = doc;
+    const GradeBytes  added  = gradeInto( graded, marks );
+    if( added.total == 0 )
+    {
+        return;
+    }
+    if( const std::optional<RootCount> est = rootCountOf( graded, "est_tokens" ) )
+    {
+        // the held block's own bytes stay out of the root's price: forHeldBlocksPrice charges the graded block whole, once
+        // priced apart at the markup rate, so test/lib/ungrade.py inverts it exactly (relevancefloorcheck (4f)); repricing through the
+        // render's ledger fixpoint (CodeRabbit #954) is card AG-LEDGER-PRICE
+        const std::size_t priced = est->n + rw::tokensForEmittedBytes( added.total - added.held, rw::kBytesPerTokenDefault );
+        // a fitted budget's own price (ForBudgetFitter::fitsWhole): est_tokens= plus the blocks it holds (budgetmonotonecheck (b)); a
+        // budget answered without the fitter (--signatures-only) bounds est_tokens= alone
+        if( fit.tokenLimit > 0 && priced + ( fit.fitted ? rw::forHeldBlocksPrice( graded ) : 0 ) > fit.tokenLimit )
+        {
+            noteGradeOmitted( fit, "the token limit", fit.tokenLimit );
+            return;
+        }
+        graded.replace( est->at, est->len, std::to_string( priced ) );
+    }
+    else if( fit.tokenLimit > 0 )
+    {
+        noteGradeOmitted( fit, "the token limit", fit.tokenLimit );   // no root price to hold the grade to the limit: served ungraded (CodeRabbit #968)
+        return;
+    }
+    if( const std::optional<GradeCapHit> over = gradeOverByteCap( graded, fit ) )
+    {
+        noteGradeOmitted( fit, over->limit, over->value );
+        return;
+    }
+    doc = std::move( graded );
 }
 // FOR-SLOTS (slots=) and OWNER-CTOR-HOP (ctor_l=/ctor_calls=): the two <sigs>-row splices' clauses, then ep-manifest's <ep> clause (epmanifest.h), each present-only, in that order
 inline std::string peerRowClauses( const ForLensHeaderParts& p, bool compact )
@@ -2672,7 +2892,7 @@ inline rw::HopValueRefs forHopValueRefs( const rw::IngestResult& ing, const std:
     }
     rw::sortutil::sortUnique( names, rw::sortutil::svLess );
     const auto namesAValue = [ & ]( const rw::Reference& r )
-    { return r.role == rw::RefRole::Value && std::ranges::binary_search( names, std::string_view( r.calleeName ), rw::sortutil::svLess ); };
+    { return r.role == rw::RefRole::Value && rw::sortutil::binarySearch( names, std::string_view( r.calleeName ), rw::sortutil::svLess ); };
     if( names.empty() || !std::ranges::any_of( ing.references, namesAValue ) )   // COST: no value use of any hop name, no index and no byte
     {
         return out;
@@ -2693,10 +2913,12 @@ inline rw::HopValueRefs forHopValueRefs( const rw::IngestResult& ing, const std:
     rw::sortutil::sortUnique( out.counts );
     return out;
 }
-// the hops cut's continuation (` next="--for=TASK"`) — one spelling for the marker and the partial-cut splice
+inline std::string forGradeNextFlag( const rw::Config& cfg );   // the spelled --answer-grade= a continuation carries (defined below)
+// the hops cut's continuation (` next="--for=TASK"`) — one spelling for the marker and the partial-cut splice; a spelled
+// --answer-grade= rides it, as on every other continuation (CodeRabbit #968)
 inline std::string forHopsCutNextAttr( const rw::Config& cfg )
 {
-    return rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) );
+    return rw::nextAttrXml( rw::nextFlag( "--for=", cfg.forTask ) + forGradeNextFlag( cfg ) );
 }
 rw::ChargedSection forHopsBudgetCutMarker( const rw::Config& cfg, const rw::IngestResult& ing, const std::vector<rw::NodeId>& hopIds )
 {
@@ -5467,6 +5689,19 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             rw::spliceClauseAfter( headerStr, headerParts.compactLegend ? kForCompactLegendFacts : std::string_view(),
                                    headerParts.compactLegend ? rw::kForCompactSameAsLegend : rw::kForSameAsLegend );
         }
+        // ALIAS-IMPORT (forreexport.h): rendered here, before the root is priced, so ANSWER-GRADE can grade it and say so on the
+        // root; emitted where it always was (after the decl rows), from these bytes. XML only.
+        std::string reexportsOut = ( !cfg.json && !cfg.columnar && !cfg.candidates && !d.multiRoot && rw::forReexportOn() )
+                                       ? rw::renderForReexports( ing, cfg.forTask, /*held=*/forHeldBlocksBudget( cfg ) > 0 ) : std::string();
+        // ANSWER-GRADE (answergrade.h, report-only): set= on the callers hop and the definitions blocks, class= answer= grade= on
+        // the root, and their present-only clauses — decided here, where the blocks render, and applied to the served page after
+        // paging (applyAnswerGrade). Off (RIPWIRE_ANSWER_GRADE=0 / --answer-grade=off) every byte is as before.
+        rw::answergrade::AnswerGradeMarks gradeMarks;
+        if( mode.ledger != nullptr && rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) )
+        {
+            gradeMarks = computeAnswerGrade( AnswerGradeParts{ ing, g, cfg, headerParts, routeNoteRaw, sigsPreRendered ? &shownSigIds : nullptr,
+                                                               selfHookXml, flRootArg }, callerHop.xml, sigsStr, reexportsOut );
+        }
         // PR #135: the priced root this header will carry — every late splice and the est_tokens fixpoint, in
         // finishForLensHeaderPriced (above runForLens, with each splice's rationale).
         const ForLensRootFinish rootFinish{
@@ -5512,6 +5747,7 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             mode.ledger->docsAfterCodeRanks = forSigsCut.docsAfterCodeRanks;   // lane DA1: a rows:N shed recounts docs_after_code= by them
             mode.ledger->pastTargetRanks    = forSigsCut.pastTargetRanks;      // lane HN1: and past_target= / files_first= by these
             mode.ledger->filesFirstRanks    = forSigsCut.filesFirstRanks;
+            mode.ledger->answerGrade        = std::move( gradeMarks );   // ANSWER-GRADE: after fillForAnswerLedger, which rebuilds the ledger
         }
 
         StdoutCapture forAnswerBytes( forFileSymsWanted( d ) );   // K-WRONGSYM: the bytes below are read back by appendForFileSyms
@@ -5623,8 +5859,8 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // ALIAS-IMPORT (forreexport.h): the `pub use` / `export … from` hops to a definition the task names; "" when none. XML only, like the block above.
         if( !cfg.json && !cfg.columnar && !cfg.candidates && !d.multiRoot && rw::forReexportOn() )
         {
-            const std::string reexports = rw::renderForReexports( ing, cfg.forTask, /*held=*/forHeldBlocksBudget( cfg ) > 0 );   // CR pre-pass 42b: held under --token-budget
-            std::fwrite( reexports.data(), 1, reexports.size(), stdout );
+            // CR pre-pass 42b: held under --token-budget; rendered before the root was priced (ANSWER-GRADE grades it there)
+            std::fwrite( reexportsOut.data(), 1, reexportsOut.size(), stdout );
         }
         // FOR-SCAN-ONCE (search.h GrepScanBatch): the literal block's candidates are expected from here, so the short key's scan, if it runs,
         // reads the corpus for them too, and the block's own scans share one read; closed after the block (the held collections go with it)
@@ -5749,6 +5985,39 @@ struct ForBudgetFit
     }
 };
 
+// The report switches a continuation carries (INVARIANTS I6): a spelled --answer-grade= (the set= grade) and, on an answer that
+// prints signature lines (`sigs`: --defs, --for), a spelled --def-sigs=, so the next page is asked the way this one was; unspelled,
+// the environment decides there too and nothing is added. The callers, defs and grep verbs' own next= use it as --for's does.
+// (rw::spelledNextFlag, nextverb.h: the one " --flag=VALUE when spelled" helper --skeleton= and --qsubject= use too.)
+inline std::string reportSwitchNext( const rw::Config& cfg, bool sigs = false )
+{
+    std::string next = rw::spelledNextFlag( "--answer-grade=", cfg.answerGradeSpec );
+    if( sigs )
+    {
+        next += rw::spelledNextFlag( "--def-sigs=", cfg.defSigsSpec );
+    }
+    return next + rw::spelledNextFlag( "--lookup-stop=", cfg.lookupStopSpec );   // S4 STOP-PAGE: a spelled --lookup-stop= continues the same way
+}
+
+// ANSWER-GRADE: a spelled --answer-grade= rides every continuation (a page's next=, a shed unit's next=), so a page asked ungraded
+// (or graded over RIPWIRE_ANSWER_GRADE=0) continues the same way; unspelled, the environment decides there too and nothing is added.
+// Kept out of forUnbudgetedCall, whose bare form also decides whether a --for is BARE (verbs_forroute.h): the grade shapes no row.
+inline std::string forGradeNextFlag( const rw::Config& cfg )
+{
+    return reportSwitchNext( cfg, /*sigs=*/true )
+         + rw::spelledNextFlag( "--exploratory-stop=", cfg.exploratoryStopSpec );   // EXPLORATORY-STOP: a --for continuation only (the flag rides --for and --impact)
+}
+
+// QSUBJECT: a SPELLED --qsubject rides every re-ask of this answer (each page's next=, the early page's, the budget's shed next=, the
+// routed answer's), so the continuation prints the subject= the caller chose; RIPWIRE_QSUBJECT rides in the environment and adds
+// nothing. Kept out of forUnbudgetedCall: the verb route fires only on the bare call (verbs_forroute.h), and a spelled switch
+// must not stop it there — it picks the route instead (S2: on reads the subject, report and off read rule E).
+inline std::string forSubjectNextFlag( const rw::Config& cfg )
+{
+    return rw::spelledNextFlag( "--qsubject=", cfg.qsubjectSpec );
+}
+
+
 // The same --for call without its budget: what a shed unit's next= re-asks (the posture flags it was answered under, the ranking's).
 inline std::string forUnbudgetedCall( const rw::Config& cfg )
 {
@@ -5764,6 +6033,24 @@ inline std::string forUnbudgetedCall( const rw::Config& cfg )
 
 // One render of the posture into buffers: its stdout (the answer), its stderr (the notices: a render the budget re-runs says
 // them once), its ledger and its exit code. `stdoutCaptured` false: no buffer to render into (nothing was rendered).
+// READ-NARROW-A (forreadnarrow.h): decorate a finished --for page, its ranges priced through the render's ledger when it is priced (the
+// root's own fixpoint, one rounding; statedPrice falls to the page's own split, then to the sum, when the ledger no longer reproduces it).
+// `elementGap`: a page served in lines, the bytes its element form holds over it (encodeRowsGap), so it prices as its twin does.
+inline std::size_t decorateRendered( std::string& doc, rw::readnarrow::PageCeiling ceiling, const rw::ForAnswerLedger& ledger,
+                                     std::ptrdiff_t elementGap = 0 )
+{
+    const rw::PricedRootInputs rendered{ .markupBytes = ledger.markupBytes, .bodyTokens = ledger.bodyTokens };
+    return rw::readnarrow::decoratePointers( doc, ceiling, ledger.priced ? &rendered : nullptr, elementGap );
+}
+// FMT2 (forrowlines.h) on a page about to be decorated: its rows encoded, returning the bytes its element form holds over the encoded
+// page (the clauses count against it), so decorateRendered prices it as its RIPWIRE_NO_ROWLINES=1 twin (rowlinescheck L8).
+inline std::ptrdiff_t encodeRowsGap( std::string& doc, std::string_view rowsSpec )
+{
+    const std::size_t elementBytes = doc.size();
+    (void)rw::rowlines::encodeRows( doc, rowsSpec );
+    return static_cast<std::ptrdiff_t>( elementBytes ) - static_cast<std::ptrdiff_t>( doc.size() );
+}
+
 struct ForPostureRender
 {
     bool                          stdoutCaptured = false;
@@ -5802,6 +6089,9 @@ inline rw::answerfirst::AnswerFirstAsk forAnswerFirstAsk( const rw::Config& cfg,
     return { .callersLead = rw::subjectCallersCueLeads( cfg.forTask, rw::answerfirst::subjectCallersOf( doc ) ),
              .tailSameDir = rw::answerfirst::tailSameDirOn() };
 }
+
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t maxEstTokens = 0,
+                            std::size_t classCapBytes = 0 );   // QSUBJECT: below, with the page serve points
 
 // The budgeted answer (the fit's, or `u`'s whole capture when it had no root; the caller checked it is whole) in the posture's order.
 inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRender& u, const rw::ForBudgetFitResult& fit, const rw::ForBudgetAsk& ask )
@@ -5851,6 +6141,17 @@ inline std::string fittedAnswerFirst( const MainDispatch& d, const ForPostureRen
         }
         (void)rw::rowlines::encodeRows( out, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): last, on the bytes written; est_tokens= stays the fitted element form's
     }
+    // ANSWER-GRADE: a budget the answer fits WHOLE returns the unbudgeted answer, so it carries the same grade, the same way (after
+    // the rows are encoded), while est_tokens= with it stays within the budget (TOKEN-BUDGET-MONOTONE). A shed answer carries none:
+    // a block the budget cut is no longer the set its grade describes.
+    if( wholeFit )
+    {
+        applyAnswerGrade( out, ledger.answerGrade, GradeFit{ .tokenLimit = budgetLimit, .asked = d.cfg.answerGradeSpec == rw::answergrade::kOn, .fitted = true } );
+        forSubjectInto( out, d, 0, budgetLimit );   // QSUBJECT (report-only): a budget the answer fits returns it with its subject while it still fits
+    }
+    // READ-NARROW-A (forreadnarrow.h): last, within the budget as the fit charges it (est_tokens= plus the held blocks)
+    const rw::PricedRootInputs fitPrice{ .markupBytes = ledger.markupBytes, .bodyTokens = ledger.bodyTokens };   // a whole fit's, kept current above
+    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( budgetLimit, rw::forHeldBlocksPrice( out ) ), wholeFit && ledger.priced ? &fitPrice : nullptr );
     return out;
 }
 
@@ -5865,7 +6166,8 @@ inline int runForLensFitted( const MainDispatch& d )
     const MainDispatch pd{ posture, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
     ForBudgetFit       sink;
-    const std::string  unbudgeted = forUnbudgetedCall( cfg );
+    // ORIENT-SKELETON: a spelled --skeleton rides the shed next= the way --qsubject does (RIPWIRE_SKELETON adds nothing)
+    const std::string  unbudgeted = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );   // a spelled --answer-grade= continues too
     rw::ForBudgetAsk   ask{ .targetTokens  = std::size_t( cfg.tokenBudget ),
                             .ceilingTokens = cfg.detail > 0 && cfg.maxTokens > 0 ? std::size_t( cfg.maxTokens ) : 0u,
                             .continuation  = unbudgeted };
@@ -5925,10 +6227,11 @@ inline bool forPagingApplies( const rw::Config& cfg ) noexcept
 // NB1 (forbodyptr.h, ruling 162): under --bodies=pointer (or RIPWIRE_BODY_POINTERS) the first page served is rewritten to the pointer
 // form, AFTER paging cut it with its bodies in — so it ends at the row it ended at — and before the row lines encode it.
 // θ17 (forbodyptr.h pointEditBodies, default OFF: RIPWIRE_BODIES_EDIT): only an edit task's bodies in its top file become pointer rows.
-inline void forBodyPointers( const MainDispatch& d, std::string& page )
+// CLASS-BUDGET (forpagebudgetswitch.h): `classPointed` — the page budget planned page 1 with its bodies as pointer rows (degrade step 2).
+inline void forBodyPointers( const MainDispatch& d, std::string& page, bool classPointed = false )
 {
     const std::string_view root = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
-    if( d.cfg.forPage == 1 && rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) )
+    if( d.cfg.forPage == 1 && ( classPointed || rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) ) )
     {
         (void)rw::bodyptr::pointBodies( page, d.ing, root );
     }
@@ -5944,25 +6247,74 @@ inline void forBodyPointers( const MainDispatch& d, std::string& page )
 // next= re-asks a whole answer and keeps none. The tiny shape's <more next=> re-asks page 1 the same way (CodeRabbit on #742).
 inline std::string forPageCall( const rw::Config& cfg )
 {
-    std::string call = forUnbudgetedCall( cfg );
+    // ORIENT-SKELETON: a spelled --skeleton rides every page's next= the way --qsubject does, so a continuation of an answer asked
+    // without the skeleton is not answered with it (RIPWIRE_SKELETON rides in the environment and adds nothing)
+    std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );
     if( !cfg.legendDefaulted && !cfg.legend.empty() )
     {
         call += " " + rw::nextFlag( "--legend=", cfg.legend );
     }
     return call;
 }
-// SIZE-PAGE (forpagebudgetswitch.h): page 1 is cut so everything it serves — plus `reserveBytes`, what the caller appends after paging
-// (the question-sites block) — fits the page budget, and the root states the cap (budget_bytes=).
-inline bool serveForPage( const rw::Config& cfg, std::string& doc, std::size_t reserveBytes = 0 )
+// X2 INLINE-GUARD 3a SPILL (outputceiling.h inlineCapBytes): the cap page 1 of THIS call is held to; 0 when it does not apply. It applies
+// at the default page size only — the size every default page's next= spells, so page 2 plans page 1 as page 1 did — and only when
+// stdout is not a terminal (the inline limit is an agent harness's; a person at a terminal reads the page whole). An explicit
+// --page-bytes of another size (0 included) wins, and a --token-budget never reaches here (runForLensFitted sheds instead).
+inline std::size_t forInlineCapBytes( const rw::Config& cfg ) noexcept
 {
+    if( cfg.forPageBytes != rw::forpages::kForPageBytesDefault || rw::os::isatty( rw::os::fileno( stdout ) ) != 0 )
+    {
+        return 0;
+    }
+    return rw::inlineCapBytes();
+}
+// CLASS-BUDGET (forpagebudgetswitch.h): the cap page 1 of THIS call is held to by its question's class (lookupgate.h, the question's
+// words only, so every next= page reads the same one); 0 when the class budget does not apply. It applies to the defaulted CLI posture
+// (the core legend: θ5) at the default page size — the size every default page's next= spells — and nowhere else: a spelled --legend
+// or another --page-bytes keeps today's page.
+inline std::size_t forClassCapBytes( const rw::Config& cfg )
+{
+    if( !rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ) || cfg.forPageBytes != rw::forpages::kForPageBytesDefault )
+    {
+        return 0;
+    }
+    return rw::pagebudget::classCapBytes( rw::lookupgate::isLookup( cfg.forTask ) );
+}
+// SIZE-PAGE (forpagebudgetswitch.h): page 1 is cut so everything it serves — plus `reserveBytes`, what the caller appends after paging
+// (the question-sites block) — fits the page budget, and the root states the cap (budget_bytes=). `exists` false: the asked page does
+// not exist (the refusal is on stderr); `pointBodies`: the class budget planned page 1 with pointer bodies (forBodyPointers applies them).
+struct ServedForPage
+{
+    bool        exists      = true;
+    bool        pointBodies = false;
+    std::size_t capBytes    = 0;   // CLASS-BUDGET: page 1's class cap (0: none) — every report-only attribute added after paging fits under it
+};
+inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0 )
+{
+    const rw::Config& cfg = d.cfg;
     if( !forPagingApplies( cfg ) )
     {
-        return true;
+        return {};
     }
-    const std::string                    call = forPageCall( cfg );
-    const rw::pagebudget::PageBudgetKnob knob = rw::pagebudget::pageBudgetKnob();   // SIZE-PAGE: every page plans with page 1's reserve: one plan
-    const rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ),
-                                     .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes };
+    const std::string                    call     = forPageCall( cfg );
+    const rw::pagebudget::PageBudgetKnob knob     = rw::pagebudget::pageBudgetKnob();   // SIZE-PAGE: every page plans with page 1's reserve: one plan
+    const std::size_t                    classCap = forClassCapBytes( cfg );
+    rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ),
+                               .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes,
+                               .inlineCapBytes = forInlineCapBytes( cfg ) };
+    if( classCap > 0 )
+    {
+        ask.capBytes     = classCap;
+        ask.capPercent   = 0;
+        ask.classCap     = true;
+        // every page plans page 1 the same way, so the pointer rows apply whatever page is asked (forBodyPointers serves page 1 only)
+        const std::string_view root = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? cfg.roots[0] : std::string_view();
+        ask.bodyPointers = [ &d, root ]( std::string& page ) { (void)rw::bodyptr::pointBodies( page, d.ing, root ); };
+        if( rw::lookupgate::lookupClass( cfg.forTask ) == rw::lookupgate::Lookup::WhoCalls )
+        {
+            ask.leadForCut = []( std::string& whole, std::size_t within ) { return rw::answerfirst::leadSmallSubjectCallers( whole, within ); };
+        }
+    }
     const rw::forpages::PageResult res = rw::forpages::pageAnswer( doc, ask );
     const bool exists = res.outcome == rw::forpages::PageResult::Outcome::Paged || cfg.forPage == 1;
     if( !exists )
@@ -5970,7 +6322,7 @@ inline bool serveForPage( const rw::Config& cfg, std::string& doc, std::size_t r
         rw::emitTo( stderr, "ripwire: --page-bytes={}:{}: this answer has {} page{} at that size — the root's next= names each one\n",
                     cfg.forPageBytes, cfg.forPage, res.pages, res.pages == 1 ? "" : "s" );
     }
-    return exists;
+    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? res.classCapBytes : 0 };
 }
 
 // CL1 (outputceiling.h): --page-bytes=0 is the caller's explicit request for the WHOLE answer (LT1: on every paged verb — --for here,
@@ -6009,22 +6361,248 @@ inline bool forTinyShapeEligible( const rw::Config& cfg )
 // The tiny answer for the raw render `doc`, or nullopt (not eligible, or the detector did not fire). Its <more next=> keeps the line
 // rows this call was answered in: an eligible call is in lines, so when the bare call would answer in elements (RIPWIRE_NO_ROWLINES
 // set, overridden by an explicit --rows=lines) the continuation names --rows=lines (CodeRabbit on #742); otherwise it adds nothing.
-// A spelled --legend rides it as on every page's next= (forPageCall).
-inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::string_view doc )
+// A spelled --legend rides it as on every page's next= (forPageCall). `lookup`: S4 STOP-PAGE's lookup form (forTinyLookupStop).
+inline std::optional<std::string> forTinyShape( const rw::Config& cfg, std::string_view doc, bool lookup = false )
 {
     if( !forTinyShapeEligible( cfg ) )
     {
         return std::nullopt;
     }
     const std::string_view rows = rw::rowlines::rowLinesOn() ? "" : " --rows=lines";
-    return rw::tinyshape::tinyAnswer( doc, cfg.forTask, forPageCall( cfg ) + std::string( rows ) + " --page-bytes=" + std::to_string( cfg.forPageBytes ) );
+    return rw::tinyshape::tinyAnswer( doc, cfg.forTask, forPageCall( cfg ) + std::string( rows ) + " --page-bytes=" + std::to_string( cfg.forPageBytes ),
+                                      { .defSigs = rw::defsig::defSigsOn( cfg.defSigsSpec ), .lookup = lookup } );   // S6 SIG-ON-DEFS
+}
+
+// S4 STOP-PAGE (lookupstop.h): a where-defined tiny page whose listed definitions grade exact (`marks`, tinyAnswerGrade) is served in
+// its lookup form — the same rows, no act line, no <more>, no confidence=, stop= on the root — and without the question-sites block
+// (θ11: where the question's words occur, the search the stop clause says is not needed). True when `tiny` became that form.
+// Off (--lookup-stop=off / RIPWIRE_LOOKUP_STOP=0), or any other grade: `tiny` as it was.
+inline bool forTinyLookupStop( const rw::Config& cfg, std::string_view doc, const rw::answergrade::AnswerGradeMarks& marks, std::string& tiny )
+{
+    const bool exactWhereDefined = marks.root.starts_with( " class=\"where-defined\"" ) && marks.root.contains( " grade=\"exact\"" );
+    if( !exactWhereDefined || !rw::lookupstop::lookupStopOn( cfg.lookupStopSpec ) )
+    {
+        return false;
+    }
+    std::optional<std::string> lookup = forTinyShape( cfg, doc, /*lookup=*/true );
+    if( !lookup )
+    {
+        return false;
+    }
+    tiny = std::move( *lookup );
+    return true;
+}
+
+// S3 GRADE-REACH: the tiny page grades the definitions IT lists (answergrade.h gradeTinyPage) — never the full render's <sigs> head,
+// which printed rows the tiny page does not — and the root's answer= grade= follow that block. The render's marks otherwise.
+inline rw::answergrade::AnswerGradeMarks tinyAnswerGrade( const MainDispatch& d, const rw::answergrade::AnswerGradeMarks& rendered, std::string_view tiny )
+{
+    namespace ag = rw::answergrade;
+    if( !ag::answerGradeOn( d.cfg.answerGradeSpec ) )
+    {
+        return rendered;
+    }
+    ag::AnswerGradeMarks           marks = rendered;
+    const std::optional<ag::Grade> gr    = ag::gradeTinyPage( d.ing, d.cfg.forTask, tiny );
+    marks.sigs                           = gr ? ag::gradeAttrs( *gr ) : std::string();
+    marks.root                           = ag::rootAttrs( d.cfg.forTask, gr ? std::span<const ag::Grade>( &*gr, 1 ) : std::span<const ag::Grade>() );
+    return marks;
+}
+
+// θ11: the bytes the question-sites block appends to page 1 after paging (insertBlock's newline included), reserved under the cap
+inline std::size_t forSitesBytes( const rw::ForAnswerLedger& ledger ) noexcept
+{
+    return ledger.questionSites.empty() ? 0 : ledger.questionSites.size() + 1;
+}
+
+// The est_tokens= limit a page-1 insert must stay within: --token-budget, the --max-tokens ceiling under --detail, the tighter of the
+// two when both are set; 0 = none. The grade (forGradeFit) and the subject (forSubjectInto) share it, so neither pushes the other
+// past the budget (answergradecheck A10: a --signatures-only budget the grade fitted went over it with the subject spliced after).
+inline std::size_t forInsertTokenLimit( const rw::Config& cfg )
+{
+    const std::size_t target  = cfg.tokenBudget;
+    const std::size_t ceiling = cfg.maxTokens > 0 && cfg.detail > 0 ? std::size_t( cfg.maxTokens ) : 0;
+    return target > 0 && ceiling > 0 ? std::min( target, ceiling ) : std::max( target, ceiling );
+}
+
+// ANSWER-GRADE: the limit the grade fits under on the page served: a page SIZE-PAGE cut states its cap as budget_bytes=, and the
+// grade fits under it with `reserveBytes` still to come, or is not served (pagebudgetcheck (K)/(O): budget_bytes= is never raised).
+// A budget answered on this path (--signatures-only renders its own fit) bounds the grade as runForLensFitted's does: the grade rides
+// only while est_tokens= with it stays within the limit (CodeRabbit #954).
+// CLASS-BUDGET: `classCapBytes` is page 1's class cap (serveForPage), which holds whether or not the root states one.
+inline GradeFit forGradeFit( const rw::Config& cfg, const rw::ForAnswerLedger& ledger, std::size_t classCapBytes = 0 )
+{
+    return { .pageCapped   = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetKnob().on,
+             .reserveBytes = forSitesBytes( ledger ),
+             .tokenLimit   = forInsertTokenLimit( cfg ),
+             .asked        = cfg.answerGradeSpec == rw::answergrade::kOn,
+             .capBytes     = classCapBytes };
+}
+
+// QSUBJECT (questionsubject.h, card S1): where page 1's legend comment takes the subject clause: before the document legend's
+// trailing note run (forpages.h coreNoteTailAt; compact `<!-- ripwire for schema=` or full `<!-- ripwire lens for `), else before
+// the close of the tiny shape's lead comment (`<!-- root= `). npos on the 1 KiB core legend (θ5: every definition that is not
+// paging or acting is one pointer away, in the full legend) and on a page with no legend comment. Only the root's own top-level
+// comments are read (answerfirst::topLevelBlocks, the CDATA-safe scanner): a served body that quotes a legend's opening words is
+// text inside <bodies>, never a place for the clause (CodeRabbit on #914).
+inline std::size_t forSubjectClauseAt( std::string_view doc )
+{
+    const std::optional<rw::answerfirst::RootBody> rb = rw::answerfirst::rootBody( doc );
+    if( !rb )
+    {
+        return std::string_view::npos;
+    }
+    const std::vector<rw::answerfirst::Block> blocks = rw::answerfirst::topLevelBlocks( doc, rb->openEnd + 1, rb->closeAt );
+    const auto commentOpening = [ & ]( std::initializer_list<std::string_view> leads )
+    {
+        return std::ranges::find_if( blocks, [ & ]( const rw::answerfirst::Block& b )
+        {
+            return b.comment && std::ranges::any_of( leads, [ & ]( std::string_view lead ) { return doc.substr( b.begin ).starts_with( lead ); } );
+        } );
+    };
+    const auto        docLegend = commentOpening( { "<!-- ripwire for schema=ripwire.for/v1", "<!-- ripwire lens for " } );
+    const bool        isDoc     = docLegend != blocks.end();
+    const auto        legend    = isDoc ? docLegend : commentOpening( { "<!-- root= " } );
+    const std::size_t open      = legend == blocks.end() ? std::string_view::npos : legend->begin;
+    const std::size_t close     = open == std::string_view::npos ? open : doc.find( " -->", open );
+    if( close == std::string_view::npos )
+    {
+        return close;
+    }
+    const std::string_view comment = doc.substr( open, close - open );
+    if( comment.find( rw::forpages::detail::kFullLegendPointer ) != std::string_view::npos )
+    {
+        return std::string_view::npos;
+    }
+    return isDoc ? open + rw::forpages::detail::coreNoteTailAt( comment ) : close;
+}
+
+// QSUBJECT: the body fold's served bodies (its top-level <fold>'s <b>…</b> elements), which est_tokens= prices at the body rate as one
+// sum (forfold.h renderForBodyFold; estchargecheck #19 reads them the same way) — what forSubjectInto's reprice keeps off the markup rate.
+// Each body is found and closed by forbodyptr.h's element scan, which steps over CDATA and comments: a served source line that spells
+// "</b>" or "<b t=" is body text, not markup.
+inline std::size_t forFoldBodyBytes( std::string_view doc )
+{
+    const std::optional<rw::answerfirst::RootBody> rb = rw::answerfirst::rootBody( doc );
+    if( !rb )
+    {
+        return 0;
+    }
+    const std::vector<rw::answerfirst::Block> blocks = rw::answerfirst::topLevelBlocks( doc, rb->openEnd + 1, rb->closeAt );
+    const auto fold = std::ranges::find_if( blocks, []( const rw::answerfirst::Block& b ) { return !b.comment && b.name == "fold"; } );
+    std::size_t bytes = 0;
+    if( fold == blocks.end() )
+    {
+        return bytes;
+    }
+    for( std::optional<rw::bodyptr::detail::Element> el = rw::bodyptr::detail::nextElement( doc, fold->begin, fold->end ); el;
+         el = rw::bodyptr::detail::nextElement( doc, el->end, fold->end ) )
+    {
+        bytes += el->body ? el->end - el->at : 0;
+    }
+    return bytes;
+}
+
+// QSUBJECT: re-price the root after `added` subject bytes went in, through the house fixpoint (serialize.h repriceRootAfterCut): the
+// markup the old price covered is the page less its <bodies> (forpages.h rootPriceSpan, pricePage's reader), the body fold's bodies
+// (forFoldBodyBytes) and the attribute; whatever the old number held beyond that markup is carried as already-priced body tokens, and
+// a number that held less carries only the markup it covered. So only the added bytes move it, at the markup rate (foractline.h
+// repriceAdded reads a fold's bodies as markup, clamps that remainder to 0 and charges them again: MEASURED on estchargecheck #19's
+// fixture, +92 tokens over a 672 B fold).
+inline void forRepriceSubject( std::string& doc, std::size_t added )
+{
+    const std::optional<rw::forpages::detail::RootPriceSpan> span = rw::forpages::detail::rootPriceSpan( doc );
+    const std::size_t                                        est  = rw::actline::detail::rootEstTokens( doc );
+    const std::size_t                                        held = span ? span->bodyBytes + forFoldBodyBytes( doc ) + span->attrLen + added : 0;
+    if( !span || est == 0 || held > doc.size() )
+    {
+        return;
+    }
+    const std::size_t pricedBefore = doc.size() - added;
+    const std::size_t markupWas    = doc.size() - held;
+    const std::size_t markupTokens = rw::tokensForEmittedBytes( markupWas + span->attrLen, rw::kBytesPerTokenDefault );
+    // a number under its markup's price left blocks outside it (a whole answer's <syms>, held stubs …): only the markup it covered is
+    // carried, so those blocks stay unpriced and the subject alone is added (MEASURED: clamping instead charged a 17 B subject 92 tokens)
+    const std::size_t covered      = std::size_t( double( est ) * rw::kBytesPerTokenDefault );
+    const rw::PricedRootInputs was = est >= markupTokens ? rw::PricedRootInputs{ markupWas, est - markupTokens }
+                                                         : rw::PricedRootInputs{ covered > span->attrLen ? covered - span->attrLen : 0, 0 };
+    rw::repriceRootAfterCut( doc, was, pricedBefore );
+}
+
+// QSUBJECT (questionsubject.h, card S1) — REPORT-ONLY: what the question asks about, as root attributes of page 1 AS SERVED (after
+// paging, the tiny shape and the act line), and the clause that defines them in that page's own legend (forSubjectClauseAt). No row,
+// cut or block moves. est_tokens= PRICES THEM: the added bytes are re-priced as the act line's are (forRepriceSubject, the rule of
+// foractline.h repriceAdded with the fold's bodies kept at their rate), so the root still prices the page as delivered
+// (estchargecheck #19's identity; a 6-file question's file subject and its clause are ~420 B). A page cut to the budget_bytes= cap its
+// root states (SIZE-PAGE) is served without them when they do not fit under it with `reserveBytes` (the question-sites block) still to
+// come (--help says so). The whole answer (--page-bytes=0) carries them too, and a --token-budget answer carries them only when the
+// budget fits the answer WHOLE (fittedAnswerFirst) and the re-priced est_tokens= plus the held blocks' price stays within
+// `maxEstTokens` (0 = none; every page-1 path passes the budget's limit, forInsertTokenLimit, the grade's own), the act line's rule:
+// one that had to shed, or has no room left for them, spends nothing on them. Later pages and the JSON /
+// columnar / candidates forms carry none. Off (RIPWIRE_QSUBJECT=0 / --qsubject=off), or nothing bound: the answer byte for byte.
+// CLASS-BUDGET: `classCapBytes` is page 1's class cap (serveForPage); the subject fits under it too, stated or not.
+inline void forSubjectInto( std::string& doc, const MainDispatch& d, std::size_t reserveBytes, std::size_t maxEstTokens, std::size_t classCapBytes )
+{
+    const rw::Config& cfg = d.cfg;
+    if( cfg.forPage != 1 || !doc.starts_with( "<ctx" ) || !rw::qsubject::questionSubjectOn( cfg.qsubjectSpec ) )
+    {
+        return;
+    }
+    const rw::qsubject::SubjectReport report = rw::qsubject::subjectReportFor( d.ing, cfg.forTask, false );
+    if( report.attrs.empty() )
+    {
+        return;
+    }
+    std::string served = doc;
+    rw::spliceRootAttrs( served, report.attrs );
+    if( const std::size_t at = forSubjectClauseAt( served ); at != std::string::npos )
+    {
+        served.insert( at, report.clause );
+    }
+    forRepriceSubject( served, served.size() - doc.size() );
+    // the budget's price is est_tokens plus the held blocks' (forHeldBlocksPrice, as the fit and SIGX charge it: budgetmonotonecheck (b))
+    if( maxEstTokens > 0 && rw::actline::detail::rootEstTokens( served ) + rw::forHeldBlocksPrice( served ) > maxEstTokens )
+    {
+        return;   // over the budget's limit with them: the answer as the budget shaped it
+    }
+    const std::string_view root = std::string_view( served ).substr( 0, served.find( '>' ) );
+    const std::string_view cap  = forPagingApplies( cfg ) && rw::pagebudget::pageBudgetOn() ? rw::attrOf( root, "budget_bytes" ) : std::string_view();
+    std::size_t            capBytes = 0;
+    if( !cap.empty() && std::from_chars( cap.data(), cap.data() + cap.size(), capBytes ).ec == std::errc() && served.size() + reserveBytes > capBytes )
+    {
+        return;   // no room under the page's own cap: the page as before
+    }
+    if( classCapBytes > 0 && served.size() + reserveBytes > classCapBytes )
+    {
+        return;   // no room under the class cap
+    }
+    doc = std::move( served );
+}
+
+// The legend-first posture's whole answer as printed (runForLensLegendFirstAct; runForLensFullCapped within the inline cap, which is
+// that answer byte for byte): the act line, the grade, the subject, the question sites, then READ-NARROW-A's ranges.
+inline void finishLegendFirstPage( const MainDispatch& d, std::string& doc, ForPostureRender& r )
+{
+    if( rw::actline::actLineOn() )
+    {
+        (void)rw::actline::insertActLine( doc, 0, &r.ledger );
+    }
+    // ANSWER-GRADE: the same grade as the answer-first posture's, so the two stay byte permutations (foranswerfirstcheck CL4)
+    applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
+    forSubjectInto( doc, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
+    rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
+    (void)decorateRendered( doc, {}, r.ledger );   // READ-NARROW-A (forreadnarrow.h): last; never paged, so no ceiling
 }
 
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    const bool        act = rw::actline::actLineOn();
-    if( cfg.legendAnswerFirst || !( act || rw::qsites::thetaElevenOn() ) || cfg.json || cfg.columnar || cfg.candidates )
+    const bool        act    = rw::actline::actLineOn();
+    const bool        graded = rw::answergrade::answerGradeOn( cfg.answerGradeSpec );   // ANSWER-GRADE needs the finished answer too
+    // QSUBJECT: the subject is a page-1 insert too, so it alone takes this path (CodeRabbit on #914: with the act line and θ11 both off
+    // the legend-first answer went straight through, without it); off, the guard is the act line's, the grade's and θ11's as before
+    const bool        inserts = act || graded || rw::qsites::thetaElevenOn() || rw::qsubject::questionSubjectOn( cfg.qsubjectSpec );
+    if( cfg.legendAnswerFirst || !inserts || cfg.json || cfg.columnar || cfg.candidates )
     {
         return std::nullopt;
     }
@@ -6037,13 +6615,201 @@ inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
     std::string doc = r.out->bytes;
     if( capturedWhole( r.out ) )
     {
-        if( act )
-        {
-            (void)rw::actline::insertActLine( doc, 0, &r.ledger );
-        }
-        rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: the legend-first posture carries the same block
+        finishLegendFirstPage( d, doc, r );
     }
     std::fwrite( doc.data(), 1, doc.size(), stdout );
+    return r.rc;
+}
+
+// ORIENT-SKELETON (forskeleton.h): whether this call may take the skeleton at all — the switch on (--skeleton= over RIPWIRE_SKELETON),
+// page 1 of the XML answer on one root, and nothing asked for another shape or ranking. A --token-budget, --max-tokens or a spelled
+// --page-bytes is no reason to refuse it: the skeleton is served when it fits under that ceiling (a budget the answer fits moves no
+// byte), and the ranked answer, shed or paged as asked, when it does not.
+inline bool forSkeletonEligible( const MainDispatch& d )
+{
+    const rw::Config& cfg = d.cfg;
+    return rw::skeleton::skeletonOn( cfg.skeletonSpec ) && cfg.forPage == 1 && !d.multiRoot && !cfg.json && !cfg.columnar && !cfg.candidates
+        && cfg.detail == 0 && !cfg.signaturesOnly && !cfg.autoBodies && cfg.sections.empty() && !cfg.compress && !cfg.withGraph
+        && !cfg.packBudgetExplicit && cfg.pageLimit == 0 && cfg.pageOffset == 0 && forHeldNextFlags( cfg ).empty();
+}
+
+// The skeleton fits the ceiling the call spelled: --page-bytes=N (0 = the whole answer) in bytes, --token-budget / --max-tokens in
+// the tokens its est_tokens= states. No ceiling spelled: it fits.
+inline bool forSkeletonFits( const rw::Config& cfg, std::size_t pageBytes, std::size_t pageTokens ) noexcept
+{
+    const bool bytesFit  = cfg.pageBytesSpec.empty() || cfg.forPageBytes == 0 || pageBytes <= cfg.forPageBytes;
+    const bool budgetFit = cfg.tokenBudget == 0 || pageTokens <= cfg.tokenBudget;
+    return bytesFit && budgetFit && ( cfg.maxTokens <= 0 || pageTokens <= std::size_t( cfg.maxTokens ) );
+}
+
+// The skeleton page, written, or nullopt (not eligible, not a whole-repo orient question, or over the spelled ceiling: the ranked
+// answer then serves the call as before, byte for byte). Its next= is this call with --skeleton=off: the ranked rows it replaces.
+inline std::optional<int> runForSkeleton( const MainDispatch& d )
+{
+    const rw::Config& cfg = d.cfg;
+    if( !forSkeletonEligible( d ) || !rw::skeleton::asksWholeRepoOrient( d.ing, cfg.forTask ) )
+    {
+        return std::nullopt;
+    }
+    rw::Config off   = cfg;   // the same call, the skeleton off: forPageCall spells it where a page's next= spells a --skeleton
+    off.skeletonSpec = rw::skeleton::kOff;
+    std::string next = forPageCall( off );
+    next += rw::spelledNextFlag( "--page-bytes=", cfg.pageBytesSpec );
+    next += cfg.tokenBudget > 0 ? " --token-budget=" + std::to_string( cfg.tokenBudget ) : std::string();
+    next += cfg.maxTokens > 0 ? " --max-tokens=" + std::to_string( cfg.maxTokens ) : std::string();
+    const std::string_view root = cfg.roots.size() == 1 && d.ing.realPaths.empty() ? std::string_view( cfg.roots[0] ) : std::string_view();
+    std::string page = rw::skeleton::skeletonPage( d.ing, d.g, { .task = cfg.forTask, .root = root, .next = next } );
+    rw::forpages::detail::pricePage( page );   // est_tokens= prices the page as delivered, as on every --for page
+    const std::string_view tokens     = rw::attrOf( std::string_view( page ).substr( 0, page.find( '>' ) ), "est_tokens" );
+    std::size_t            pageTokens = 0;
+    (void)std::from_chars( tokens.data(), tokens.data() + tokens.size(), pageTokens );
+    if( !forSkeletonFits( cfg, page.size(), pageTokens ) )
+    {
+        return std::nullopt;
+    }
+    std::fwrite( page.data(), 1, page.size(), stdout );
+    return 0;
+}
+
+// ITEM R / AF1: the answer-first posture, rendered whole, permuted and served as the asked page (the block runForLens ran inline).
+// nullopt: no whole capture — the caller serves the answer unpermuted (the legend-first paths below it in runForLens).
+inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
+{
+    ForPostureRender r = renderForPostureCaptured( d );
+    // AF1-fix (2026-11-18): a capture that FAILED (a short write or read-back: StdoutCaptured::failed) holds a short, possibly
+    // reordered answer. Item R wrote those bytes anyway, which was an opt-in's corner; as the default it served a malformed
+    // answer — forfilesymscheck (c2), RLIMIT_FSIZE on the capture buffer, printed 8,108 B with the inner stub and </ctx> in
+    // the middle and a truncated root at the end. With stdout restored, the answer is rendered once more STRAIGHT THROUGH:
+    // complete, unpermuted, unpaged, with the posture's own notices (the failed render's are not replayed, or each would
+    // print twice), and the NoWholeCapture disclosure below says so.
+    const bool retry = r.stdoutCaptured && r.out && r.out->failed && r.out->restored && d.cfg.forPage == 1;
+    if( !retry )
+    {
+        replayForPostureNotices( r );
+    }
+    // capturedWhole() is the house predicate and the only correct one here: `restored` means the capture
+    // SUCCEEDED and handed its bytes back. An earlier version of this branch read `!restored`, the exact
+    // inverse, so the permutation never ran and the answer fell through to the write-it-anyway path
+    // below — a complete, unpermuted answer and a silently dead feature.
+    if( r.stdoutCaptured && capturedWhole( r.out ) )
+    {
+        std::string doc = r.out->bytes;
+        (void)rw::actline::insertActLine( doc, 0, &r.ledger );   // BR1 (foractline.h): into the raw render, as every path does — first
+        if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
+        {
+            const rw::answergrade::AnswerGradeMarks marks = tinyAnswerGrade( d, r.ledger.answerGrade, *tiny );
+            const bool stopPage = forTinyLookupStop( d.cfg, doc, marks, *tiny );   // S4: an exact where-defined page, its lookup form
+            applyAnswerGrade( *tiny, marks, forGradeFit( d.cfg, r.ledger ) );   // ANSWER-GRADE: after the shape
+            forSubjectInto( *tiny, d, 0, forInsertTokenLimit( d.cfg ) );   // QSUBJECT (report-only): after the shape, which keeps its own root attributes
+            if( !stopPage )
+            {
+                rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
+            }
+            std::fwrite( tiny->data(), 1, tiny->size(), stdout );
+            return r.rc;
+        }
+        // AF4 T-B: a who-calls question leads with its <callers by="subject"> block (foranswerfirst.h rowBlockOrder)
+        (void)rw::answerfirst::answerFirst( doc, forAnswerFirstAsk( d.cfg, doc ) );
+        // SIGX (TL1 M1, forsigx.h): after the permutation and before paging, so every page size windows the same document
+        if( !d.cfg.signaturesOnly && rw::sigx::sigxOn() )
+        {
+            (void)rw::sigx::compactSigs( doc, &r.ledger );
+        }
+        // KB1 (forkeybody.h): after the permutation and SIGX, before ES and paging, so every page size windows the same document
+        if( !d.cfg.signaturesOnly && rw::keybody::keyBodyOn() )
+        {
+            const std::string_view keyRoot = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
+            (void)rw::keybody::insertKeyBodies( doc, d.ing, d.cfg.forTask, keyRoot, d.redactPtr, &r.ledger );
+        }
+        if( std::optional<std::string> early = forEarlyStopPage( d, doc ) )   // RT2 ES: a proven leading block ends page 1
+        {
+            forBodyPointers( d, *early );
+            const std::ptrdiff_t earlyGap = encodeRowsGap( *early, d.cfg.rowsSpec );
+            applyAnswerGrade( *early, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger ) );
+            forSubjectInto( *early, d, r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1, forInsertTokenLimit( d.cfg ) );   // QSUBJECT: report-only
+            rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
+            (void)decorateRendered( *early, rw::readnarrow::statedCeiling( *early, d.cfg.rowsSpec ), r.ledger, earlyGap );   // READ-NARROW-A: as below
+            std::fwrite( early->data(), 1, early->size(), stdout );
+            return r.rc;
+        }
+        const std::size_t sitesBytes = forSitesBytes( r.ledger );
+        const ServedForPage served = serveForPage( d, doc, sitesBytes );
+        if( !served.exists )
+        {
+            return 1;
+        }
+        forBodyPointers( d, doc, served.pointBodies );
+        const std::ptrdiff_t rowsGap = encodeRowsGap( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
+        applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger, served.capBytes ) );   // ANSWER-GRADE: after paging, so no row moves
+        forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ), served.capBytes );   // QSUBJECT (report-only): after paging, so no row moves
+        rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
+        // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
+        // logged pointer ranges go in while the page stays within the budget_bytes= it states and CLASS-BUDGET's cap, priced through
+        // the render's ledger (both orders the same number; a page pricePage re-priced falls to its own as-delivered split: statedPrice)
+        rw::readnarrow::PageCeiling narrowCeiling = rw::readnarrow::statedCeiling( doc, d.cfg.rowsSpec );
+        narrowCeiling.bytes = served.capBytes > 0 ? std::min( narrowCeiling.bytes, served.capBytes ) : narrowCeiling.bytes;
+        (void)decorateRendered( doc, narrowCeiling, r.ledger, rowsGap );
+        noteWholeAnswerOverCeiling( d.cfg, doc.size() );
+        std::fwrite( doc.data(), 1, doc.size(), stdout );
+        return r.rc;
+    }
+    if( d.cfg.forPage > 1 )   // a continuation page names a cut of the WHOLE answer: without it there is no page to serve
+    {
+        rw::emitTo( stderr, "ripwire: --page-bytes={}:{}: the answer did not buffer whole, so no page of it can be cut; "
+                            "--page-bytes=0 serves the whole answer\n", d.cfg.forPageBytes, d.cfg.forPage );
+        return 1;
+    }
+    if( !retry && r.out && !r.out->bytes.empty() )
+    {
+        std::fwrite( r.out->bytes.data(), 1, r.out->bytes.size(), stdout );
+        return r.rc;
+    }
+    rw::answerfirst::AnswerFirstFallback afSink;
+    DISCLOSE( afSink, rw::answerfirst::AnswerFirstFallback::DisclosureWhy::NoWholeCapture,
+              "runForLens: no whole capture for the default answer — serving it unpermuted" );
+    return std::nullopt;
+}
+
+// X2 INLINE-GUARD 3a SPILL: --legend=full is legend-first and unpaged (AF1), so its whole full legend and every row reached the agent
+// in one answer — 12 of 25 in L4 over the harness's inline limit. When stdout is not a terminal and that answer would be over the
+// inline cap (forInlineCapBytes), it is served as its answer-first PAGED form instead: the same answer permuted, page 1 held to the
+// cap with the whole full legend after its rows, and the rows past the cap one next= away (`--legend=full --page-bytes=12000:2`, which
+// cli.h validateLegendModifier reads as that form). An answer within the cap is the legend-first answer byte for byte (the measuring
+// render is the one runForLensLegendFirstAct prints). nullopt: not this posture, or no capture — the paths below serve it as before.
+inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
+{
+    const rw::Config& cfg   = d.cfg;
+    rw::Config        paged = cfg;
+    paged.legendAnswerFirst = true;
+    paged.pageBytesSpec     = "12000";   // as the next= pages spell it: no tiny shape and no early page, so page 1 plans as page 2 does
+    const bool measured     = rw::actline::actLineOn() || rw::qsites::thetaElevenOn();   // runForLensLegendFirstAct's capture
+    if( cfg.legendAnswerFirst || cfg.legend != "full" || !cfg.pageBytesSpec.empty() || cfg.forPage != 1 || !measured
+        || rw::pageBytesConflict( paged ) != nullptr || forInlineCapBytes( paged ) == 0 )
+    {
+        return std::nullopt;
+    }
+    const rw::RedactCounts redactedBefore = d.redactCounts;
+    ForPostureRender       r              = renderForPostureCaptured( d );
+    if( !r.stdoutCaptured || !r.out || r.out->failed || !capturedWhole( r.out ) )
+    {
+        return std::nullopt;
+    }
+    std::string doc = r.out->bytes;
+    finishLegendFirstPage( d, doc, r );   // the legend-first answer as runForLensLegendFirstAct prints it, measured against the cap
+    if( doc.size() <= forInlineCapBytes( paged ) )
+    {
+        replayForPostureNotices( r );
+        std::fwrite( doc.data(), 1, doc.size(), stdout );
+        return r.rc;
+    }
+    d.redactCounts = redactedBefore;   // the measuring render's tally is discarded with its answer: the run reports the one it prints
+    const MainDispatch pd{ paged, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
+                           d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
+    if( std::optional<int> rc = runForLensAnswerFirst( pd ) )
+    {
+        return rc;
+    }
+    std::fwrite( doc.data(), 1, doc.size(), stdout );   // no whole capture of the paged form: the legend-first answer, as measured
     return r.rc;
 }
 
@@ -6052,6 +6818,10 @@ std::optional<int> runForLens( const MainDispatch& d )
     if( d.cfg.forTask.empty() )
     {
         return std::nullopt;
+    }
+    if( std::optional<int> rc = runForSkeleton( d ) )   // ORIENT-SKELETON: a whole-repo orient question's page 1
+    {
+        return rc;
     }
     if( forBudgetFitsAfterPosture( d ) )
     {
@@ -6066,79 +6836,14 @@ std::optional<int> runForLens( const MainDispatch& d )
     // complete. Only the reordering is missed, so this degrades to 0.6.x behaviour rather than to a failure.
     if( d.cfg.legendAnswerFirst )
     {
-        ForPostureRender r = renderForPostureCaptured( d );
-        // AF1-fix (2026-11-18): a capture that FAILED (a short write or read-back: StdoutCaptured::failed) holds a short, possibly
-        // reordered answer. Item R wrote those bytes anyway, which was an opt-in's corner; as the default it served a malformed
-        // answer — forfilesymscheck (c2), RLIMIT_FSIZE on the capture buffer, printed 8,108 B with the inner stub and </ctx> in
-        // the middle and a truncated root at the end. With stdout restored, the answer is rendered once more STRAIGHT THROUGH:
-        // complete, unpermuted, unpaged, with the posture's own notices (the failed render's are not replayed, or each would
-        // print twice), and the NoWholeCapture disclosure below says so.
-        const bool retry = r.stdoutCaptured && r.out && r.out->failed && r.out->restored && d.cfg.forPage == 1;
-        if( !retry )
+        if( std::optional<int> rc = runForLensAnswerFirst( d ) )
         {
-            replayForPostureNotices( r );
+            return rc;
         }
-        // capturedWhole() is the house predicate and the only correct one here: `restored` means the capture
-        // SUCCEEDED and handed its bytes back. An earlier version of this branch read `!restored`, the exact
-        // inverse, so the permutation never ran and the answer fell through to the write-it-anyway path
-        // below — a complete, unpermuted answer and a silently dead feature.
-        if( r.stdoutCaptured && capturedWhole( r.out ) )
-        {
-            std::string doc = r.out->bytes;
-            (void)rw::actline::insertActLine( doc, 0, &r.ledger );   // BR1 (foractline.h): into the raw render, as every path does — first
-            if( std::optional<std::string> tiny = forTinyShape( d.cfg, doc ) )   // THETA6: a named location is served its ranges only
-            {
-                rw::qsites::appendQuestionSites( *tiny, r.ledger, 1 );   // θ11: page 1's own block, as on the other page-1 paths
-                std::fwrite( tiny->data(), 1, tiny->size(), stdout );
-                return r.rc;
-            }
-            // AF4 T-B: a who-calls question leads with its <callers by="subject"> block (foranswerfirst.h rowBlockOrder)
-            (void)rw::answerfirst::answerFirst( doc, forAnswerFirstAsk( d.cfg, doc ) );
-            // SIGX (TL1 M1, forsigx.h): after the permutation and before paging, so every page size windows the same document
-            if( !d.cfg.signaturesOnly && rw::sigx::sigxOn() )
-            {
-                (void)rw::sigx::compactSigs( doc, &r.ledger );
-            }
-            // KB1 (forkeybody.h): after the permutation and SIGX, before ES and paging, so every page size windows the same document
-            if( !d.cfg.signaturesOnly && rw::keybody::keyBodyOn() )
-            {
-                const std::string_view keyRoot = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
-                (void)rw::keybody::insertKeyBodies( doc, d.ing, d.cfg.forTask, keyRoot, d.redactPtr, &r.ledger );
-            }
-            if( std::optional<std::string> early = forEarlyStopPage( d, doc ) )   // RT2 ES: a proven leading block ends page 1
-            {
-                forBodyPointers( d, *early );
-                (void)rw::rowlines::encodeRows( *early, d.cfg.rowsSpec );
-                rw::qsites::appendQuestionSites( *early, r.ledger, 1 );
-                std::fwrite( early->data(), 1, early->size(), stdout );
-                return r.rc;
-            }
-            const std::size_t sitesBytes = r.ledger.questionSites.empty() ? 0 : r.ledger.questionSites.size() + 1;   // insertBlock's newline
-            if( !serveForPage( d.cfg, doc, sitesBytes ) )
-            {
-                return 1;
-            }
-            forBodyPointers( d, doc );
-            (void)rw::rowlines::encodeRows( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
-            rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
-            noteWholeAnswerOverCeiling( d.cfg, doc.size() );
-            std::fwrite( doc.data(), 1, doc.size(), stdout );
-            return r.rc;
-        }
-        if( d.cfg.forPage > 1 )   // a continuation page names a cut of the WHOLE answer: without it there is no page to serve
-        {
-            rw::emitTo( stderr, "ripwire: --page-bytes={}:{}: the answer did not buffer whole, so no page of it can be cut; "
-                                "--page-bytes=0 serves the whole answer\n", d.cfg.forPageBytes, d.cfg.forPage );
-            return 1;
-        }
-        if( !retry && r.out && !r.out->bytes.empty() )
-        {
-            std::fwrite( r.out->bytes.data(), 1, r.out->bytes.size(), stdout );
-            return r.rc;
-        }
-        rw::answerfirst::AnswerFirstFallback afSink;
-        DISCLOSE( afSink, rw::answerfirst::AnswerFirstFallback::DisclosureWhy::NoWholeCapture,
-                  "runForLens: no whole capture for the default answer — serving it unpermuted" );
+    }
+    if( std::optional<int> rc = runForLensFullCapped( d ) )   // X2 3a: a --legend=full answer over the inline cap is paged
+    {
+        return rc;
     }
     if( std::optional<int> rc = runForLensLegendFirstAct( d ) )
     {

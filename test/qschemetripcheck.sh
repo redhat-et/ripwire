@@ -34,6 +34,27 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-02, train 0.7.1 (integration/train-071, on main 44a174986 + #968): RE-PIN ONLY, kQSnapCacheScheme unchanged. #979
+#   (SEARCH-KERNEL) re-pinned on its older base (kCacheVersion 57 / kParserVer 358); on this tip the watched text is main's
+#   58/362 plus #979's std:: -> rw::sortutil ordered searches in pythonDispatchedMethodIds, isDeadCandidate, uncalledBody and
+#   measureCallableNotItsContainer (the same order and results; searchkernelcheck's differential arm). No snapshot meaning moved.
+#   The hash was RE-DERIVED on the train tip, not taken from either side: 736c6681c0…3087dd43.
+# 2026-12-02, #486 rebase-landed onto #516's stacked branch (maint/land-516-r3, on main d46e04e80; r2 was on maint/land-516-r2) (#452, Swift @main entry type; @SeddonShen): RE-PINNED with
+#   UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 57 -> 58 (a def
+#   record gains the entryDecl u8), kParserVer and kIngestParserVerMirror 360 -> 362 (rich file tag 363; 356/358/360 are
+#   #889/#747/#516). kQSnapCacheScheme 43 unchanged.
+#   The hash was RE-DERIVED on the rebased sources, not taken from either side: 7d18b619ab…7cfdfac.
+# 2026-12-02, #516 rebase-landed onto main d46e04e80 (r3; r2 was on #747's branch maint/land-747 fb53f4eeb) (#448, route registrations read as `@route.def` tags captures;
+#   @SeddonShen): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 358 -> 360 (rich file tag 361; 356 is #889's and 358 #747's reservation). kCacheVersion 57 and
+#   kQSnapCacheScheme 43 (#939's, below) stay: RouteDef records keep their shape and no watched quality.h function moved.
+#   The hash was RE-DERIVED on the rebased sources, not taken from either side: 4a8b1d8cd1…8d435ea.
+# 2026-12-01, lane qd-filescope-family (#939; written on ace637eed, rebased onto main 158aaa959 over #747's parser-358 pin):
+#   RE-DERIVED with UPDATE_GOLDEN=1 on the rebased sources. kQSnapCacheScheme 42 -> 43:
+#   the dead kind's file-scope call evidence (topLevelCalleeNameHashes, read by uncalledBody) is keyed by language family through
+#   the new fileScopeCalleeKey, which joins the manifest, so a top-level call in one family no longer keeps a same-named function
+#   of another family alive and a v42 blob's dead set means something else. kCacheVersion, kParserVer and their mirrors are
+#   main's (kParserVer 358): no extraction change here. Hash 7acb72339c…58f50138.
 # 2026-12-01, #747 rebase-landed onto main 4499bc210 (#548 arm 2, Clojure `#(f %)`: an anonymous function literal's symbol
 #   head is a call; @IG-ABHINAV): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 354 -> 358
 #   (rich file tag 359; 356/357 are #889's reservation): queries/clojure/tags.scm gains an anon_fn_lit call pattern and

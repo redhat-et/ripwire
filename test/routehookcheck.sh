@@ -517,9 +517,15 @@ if [ "$BADRC" -ne 0 ]; then ok "I4c install: it exits non-zero on that path"; el
 # The router is never bundled into a flagless install: --hook stays opt-in, as it always has.
 DEFHOME="$TMP/defhome"; mkdir -p "$DEFHOME"
 HOME="$DEFHOME" bash "$INSTALL" >/dev/null 2>&1
-[ -f "$DEFHOME/.claude/settings.json" ] \
-    && no "I5 install: a flagless install touched settings.json — the router must stay opt-in" \
-    || ok "I5 install: a flagless install never registers the router"
+# Since 2026-12-02 (lane WORKFLOW-DEFAULT) a flagless Claude install writes ONE settings.json entry, the workflow hook
+# (workflowhookcheck (D)); the claim here is that the router is not among them.
+if [ -f "$DEFHOME/.claude/settings.json" ] && grep -q 'ripwire-workflow' "$DEFHOME/.claude/settings.json"; then
+    grep -q 'UserPromptSubmit\|ripwire-nudge' "$DEFHOME/.claude/settings.json" \
+        && no "I5 install: a flagless install registered the router — it must stay opt-in" \
+        || ok "I5 install: a flagless install never registers the router (its one settings.json entry is the workflow hook)"
+else
+    no "I5 install: a flagless install wrote no workflow entry: the arm inspected nothing"
+fi
 # An install that ALREADY had the nudge (a machine set up before 2026-09-02) must still get the router.
 # This is the whole reason install_claude_route is called from both branches of install_claude_hook.
 OLDHOME="$TMP/oldhome"; mkdir -p "$OLDHOME/.claude"

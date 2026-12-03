@@ -323,6 +323,7 @@ for _g in \
     anchorbodycheck \
     anchorcheck \
     anchorhonestycheck \
+    answergradecheck \
     archcheck \
     archhonestcheck \
     archmetricscheck \
@@ -397,8 +398,10 @@ for _g in \
     churndecaycheck \
     churnjoincheck \
     churnjsonstampcheck \
+    classbudgetcheck \
     claudeconfigdircheck \
     clicheck \
+    clierrorreplaycheck \
     clojurecheck \
     clonebandcheck \
     clonecachecheck \
@@ -407,6 +410,7 @@ for _g in \
     clonelexcheck \
     cloneoperandcheck \
     clonepersistcheck \
+    clonesimcheck \
     clsrecvcheck \
     cochangebacktestcheck \
     cochangeboostcheck \
@@ -474,6 +478,7 @@ for _g in \
     defectackschemecheck \
     defectshapecheck \
     defoverdeclcheck \
+    defsigcheck \
     defslookupcheck \
     degradedhintcheck \
     deliverymetercheck \
@@ -550,6 +555,7 @@ for _g in \
     expandsibscheck \
     expandtokencheck \
     expandtopk0check \
+    exploratorystopcheck \
     extentcheck \
     externalvetocheck \
     failuredefaultcheck \
@@ -721,6 +727,7 @@ for _g in \
     includeprecisecheck \
     indexoutcheck \
     infraportcheck \
+    inlinecapcheck \
     isolateprovenancecheck \
     javamethodrefcheck \
     javarubycheck \
@@ -782,6 +789,7 @@ for _g in \
     localitycheck \
     localscountcheck \
     locatoragentcheck \
+    lookupstopcheck \
     loopconservationcheck \
     lpincheck \
     lstiercapcheck \
@@ -900,6 +908,7 @@ for _g in \
     optremarkscheck \
     optremarkshotcheck \
     ordercheck \
+    orientskeletoncheck \
     osswitchcheck \
     oswin32logiccheck \
     outlinecheck \
@@ -981,12 +990,14 @@ for _g in \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \
+    qdfilescopecheck \
     qdgitrenamehealcheck \
     qdkindcountcheck \
     qdmonstercheck \
     qdrangecheck \
     qdrefpaircheck \
     qdrenameidentitycheck \
+    qdspawncheck \
     qdtestdeadcheck \
     qdtype3oncecheck \
     qextractionkeycheck \
@@ -1018,6 +1029,7 @@ for _g in \
     querycachereusecheck \
     querycheck \
     queryfilescancheck \
+    questionsubjectcheck \
     queuehopcheck \
     racymtimecheck \
     radixsimdcheck \
@@ -1025,8 +1037,10 @@ for _g in \
     rankbycheck \
     reachcheck \
     readabilitycheck \
+    readhintcheck \
     readmedriftcheck \
     readmeexamplecheck \
+    readnarrowacheck \
     readnudgecheck \
     recallanchorcheck \
     recallboundarycheck \
@@ -1122,6 +1136,8 @@ for _g in \
     scoutheadconflictcheck \
     scoutkeycheck \
     scroundtripcheck \
+    searchcallcheck \
+    searchkernelcheck \
     seedboundscheck \
     selectorchaincheck \
     selectorhonestycheck \
@@ -1182,6 +1198,7 @@ for _g in \
     subagentprimercheck \
     subagentroutecheck \
     subjectanchorcheck \
+    subjectroutecheck \
     sublistcountcheck \
     subscriptopcheck \
     substrfiltercheck \
@@ -1253,6 +1270,7 @@ for _g in \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \
+    walksilencecheck \
     warmpeakcheck \
     warmsnapcheck \
     weaksignalcheck \

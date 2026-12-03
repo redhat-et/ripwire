@@ -1294,7 +1294,7 @@ private:
         const std::uint64_t key = ( std::uint64_t( ia ) << 32 ) | ib;
         if( rerun_ )
         {
-            const auto it = std::lower_bound( lcsKeys_.begin(), lcsKeys_.end(), key );
+            const auto it = rw::sortutil::lowerBound( lcsKeys_.begin(), lcsKeys_.end(), key );
             if( it != lcsKeys_.end() && *it == key )
             {
                 return lcsSims_[ std::size_t( it - lcsKeys_.begin() ) ];
@@ -1351,7 +1351,7 @@ private:
                 {
                     continue;
                 }
-                for( auto p = std::upper_bound( it->second.begin(), it->second.end(), ia ); p != it->second.end(); ++p )
+                for( auto p = rw::sortutil::upperBound( it->second.begin(), it->second.end(), ia ); p != it->second.end(); ++p )
                 {
                     ++st_.rawPairVisits;
                     if( stamp[ *p ] != ia + 1 && inLengthBand( ia, *p ) )
@@ -1561,6 +1561,75 @@ inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int min
     return out;
 }
 
+
+// LAND-809 (building on #809 by @THEjacob1000) — HOW MUCH OF A CLONE a reported group is, in integer percent, for the rows that name it:
+//   sim   = 2·LCS/(|a|+|b|), the near matcher's own ratio (findClonesType3), over the WHOLE normalized bodies — the matcher caps each
+//           at kType3MaxTokensForLcs for its cost bar, a measure of a few reported groups has none; the least over the group's pairs
+//           with its first member (a near group is a pair, so that one pair);
+//   cover = LCS/|body|: how much of a member's own body the copy shares, the least over the members (LCS over the larger body), so a
+//           200-token body sharing 40 tokens reads 20.
+// An exact group (type 2) has one normalized stream: 100 and 100, no file read. Integer arithmetic, floored; a pure function of the
+// token streams (interning order never reaches a length). The LCS is exact, not the minhash estimate. {0, 0} = unmeasured: the row
+// prints neither number rather than a guess, when a member's body could not be read, its span no longer fits the file read now (the
+// file changed since the scan: a clamped span would measure a fragment as the whole body), or it is longer than the matcher's own
+// kType3MaxTokensForLcs (the cost bar: the bit-parallel LCS is |a|*|b|/64 word steps per pair, so the bound keeps a reported row as
+// cheap as the detector's compare; under it the whole body is measured).
+struct CloneMeasure
+{
+    std::uint8_t simPct   = 0;
+    std::uint8_t coverPct = 0;
+};
+inline CloneMeasure measureCloneGroup( const CloneGroup& cg, const IngestResult& ing )
+{
+    if( cg.type != 3 )
+    {
+        return { 100, 100 };
+    }
+    HashMap<std::string, std::uint32_t>     ids;   // token text -> dense id, the LCS's alphabet (CloneLcsBits indexes by id)
+    std::vector<std::vector<std::uint32_t>> streams;
+    std::string                             bytes;
+    for( const NodeId id : cg.members )
+    {
+        if( id >= ing.symbols.size() || !readCloneSourceFile( ing, ing.symbols[id].fileId, bytes ) )
+        {
+            return {};
+        }
+        const Symbol& s = ing.symbols[id];
+        if( !VALIDATE( s.sigEndByte <= s.endByte && s.endByte <= bytes.size(), "clone measure: a member's span past the file read now" ) )
+        {
+            return {};
+        }
+        std::vector<std::uint32_t>& out = streams.emplace_back();
+        for( const std::string& t : normalizeTokens( bytes, s.sigEndByte, s.endByte, usesHashLineComments( s.lang ) ) )
+        {
+            out.push_back( ids.emplace( t, std::uint32_t( ids.size() ) ).first->second );
+        }
+        if( out.empty() || out.size() > kType3MaxTokensForLcs )
+        {
+            return {};
+        }
+    }
+    CloneMeasure m{ 100, 100 };
+    CloneLcsBits lcs;
+    lcs.load( streams.front() );
+    for( std::size_t k = 1; k < streams.size(); ++k )
+    {
+        const std::size_t shared = lcs.lcs( streams[k] );
+        const std::size_t a = streams.front().size(), b = streams[k].size();
+        m.simPct   = std::min( m.simPct, std::uint8_t( 200 * shared / ( a + b ) ) );
+        m.coverPct = std::min( m.coverPct, std::uint8_t( 100 * shared / std::max( a, b ) ) );
+    }
+    return m;
+}
+// Two measures folded the way a merged row reads them: the least of each; an unmeasured side leaves the whole fold unmeasured.
+inline CloneMeasure leastCloneMeasure( CloneMeasure a, CloneMeasure b ) noexcept
+{
+    if( a.simPct == 0 || b.simPct == 0 )
+    {
+        return {};
+    }
+    return { std::min( a.simPct, b.simPct ), std::min( a.coverPct, b.coverPct ) };
+}
 
 // ── P0-6: from PAIRS to GROUPS, and the corpus duplication percentage ────────────────────────────────
 //

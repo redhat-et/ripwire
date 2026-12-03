@@ -34,10 +34,13 @@
 #include "foranswerfirst.h"    // rootBody — the root's open-tag end and its </ctx>
 #include "forbodiesform.h"     // bodyPointersOn — the switch
 #include "forpages.h"          // detail::pricePage — est_tokens= prices the page as served
+#include "forreadhint.h"       // READ-HINT: readAttr — the act line's Read=, re-derived after the appended ranges
 #include "forrowlines.h"       // readOpenTag, unescaped — the one strict open-tag reader of a --for answer
 #include "model.h"
 #include "nextverb.h"          // nextFlag, appendNextValueXml — the one next= spelling
+#include "packtask.h"          // setOpenTagAttr — a <bodies> section's shown=/capped= restated after its rows changed
 #include "serialize.h"         // lensRowPath (p= as every --for row prints it), defEndLine, lineBreaksOf, servedBodyStart, extractedTextOfUnit
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <charconv>
@@ -132,7 +135,7 @@ inline Lines bodyLines( Rewrite& job, const Symbol& s )
         return { s.line, 0 };
     }
     const std::size_t   at    = servedBodyStart( job.ing, s, f.bytes, /*srcIsDocUnit=*/false );
-    const std::uint32_t first = std::uint32_t( std::lower_bound( f.breaks.begin(), f.breaks.end(), std::uint32_t( at ) ) - f.breaks.begin() ) + 1u;
+    const std::uint32_t first = std::uint32_t( rw::sortutil::lowerBound( f.breaks.begin(), f.breaks.end(), std::uint32_t( at ) ) - f.breaks.begin() ) + 1u;
     return { first <= s.line ? first : s.line, defEndLine( s, f.breaks, f.bytes.size() ) };
 }
 
@@ -190,27 +193,13 @@ inline std::string pointerRow( Rewrite& job, const rowlines::OpenTag& t, std::si
     return x;
 }
 
-// Where the CDATA section or comment starting at `i` ends (past its terminator; `end` when it is not closed), or 0: none starts there.
-inline std::size_t inertEnd( std::string_view v, std::size_t i, std::size_t end ) noexcept
-{
-    constexpr std::string_view kCdata = "<![CDATA[", kCdataEnd = "]]>", kComment = "<!--", kCommentEnd = "-->";
-    const std::string_view at    = v.substr( i );
-    const std::string_view close = at.starts_with( kCdata ) ? kCdataEnd : at.starts_with( kComment ) ? kCommentEnd : std::string_view();
-    if( close.empty() )
-    {
-        return 0;
-    }
-    const std::size_t e = v.find( close, i + kComment.size() );
-    return e == std::string_view::npos ? end : e + close.size();
-}
-
 // The end of the element whose content starts at `from` (just past its open tag): past its "</b>", CDATA stepped over; npos when none.
 inline std::size_t bodyElementEnd( std::string_view v, std::size_t from )
 {
     constexpr std::string_view kClose = "</b>";
     for( std::size_t i = v.find( '<', from ); i != std::string_view::npos; i = v.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( v, i, std::string_view::npos ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( v, i, std::string_view::npos ); past != 0 )
         {
             i = past;
             continue;
@@ -254,7 +243,7 @@ inline std::optional<Element> nextElement( std::string_view v, std::size_t from,
 {
     for( std::size_t i = v.find( '<', from ); i != std::string_view::npos && i < end; i = v.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( v, i, end ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( v, i, end ); past != 0 )
         {
             i = past;
             continue;
@@ -281,6 +270,73 @@ inline std::optional<Element> nextElement( std::string_view v, std::size_t from,
 
 namespace detail
 {
+// A --detail page's <bodies shown= total= capped=> counts the <b> rows it SERVES (packtask.h; test/truncvocabcheck.sh (E)). A body the
+// edit-file form turned into a pointer row is no longer served there, so each such section is restated: shown= the <b> rows left,
+// capped="1" when that is below total= (the section no longer carries every body; the form's clause says where the rest went). The
+// pointer form is not restated (rewritePage). A section whose count still
+// holds keeps its bytes. Found on #486's land: an edit task's --detail=3 page pointed one top-file body and still said shown="3" over two
+// <b> rows. CDATA and comments are stepped over, so a body's text that spells "</bodies>" or "<b " is never read as markup.
+inline void restateBodiesSections( std::string& page )
+{
+    constexpr std::string_view kClose = "</bodies>";
+    struct Edit
+    {
+        std::size_t at = 0, size = 0;
+        std::string tag;
+    };
+    std::vector<Edit> edits;
+    for( std::size_t i = page.find( '<' ); i != std::string::npos; i = page.find( '<', i ) )
+    {
+        if( const std::size_t past = rowlines::inertEnd( page, i, page.size() ); past != 0 )
+        {
+            i = past;
+            continue;
+        }
+        const std::optional<rowlines::OpenTag> open = rowlines::readOpenTag( std::string_view( page ).substr( i ) );
+        if( !open || open->name != "bodies" || open->selfClosing )
+        {
+            i += open ? open->size : 1;
+            continue;
+        }
+        std::size_t served = 0, j = i + open->size;
+        for( j = page.find( '<', j ); j != std::string::npos && !std::string_view( page ).substr( j ).starts_with( kClose ); j = page.find( '<', j ) )
+        {
+            if( const std::size_t past = rowlines::inertEnd( page, j, page.size() ); past != 0 )
+            {
+                j = past;
+                continue;
+            }
+            const std::optional<rowlines::OpenTag> row = rowlines::readOpenTag( std::string_view( page ).substr( j ) );
+            if( kindOf( row ) == Kind::Body )
+            {
+                ++served;
+                j = std::min( bodyElementEnd( page, j + row->size ), page.size() );
+                continue;
+            }
+            j += row ? row->size : 1;
+        }
+        const std::string_view tagText = std::string_view( page ).substr( i, open->size );
+        const std::string_view shown = rw::attrOf( tagText, "shown" ), total = rw::attrOf( tagText, "total" );
+        if( !shown.empty() && shown != std::to_string( served ) )
+        {
+            std::string tag( tagText );
+            setOpenTagAttr( tag, "shown", std::to_string( served ) );
+            std::size_t whole = 0;
+            (void)std::from_chars( total.data(), total.data() + total.size(), whole );
+            if( served < whole )
+            {
+                setOpenTagAttr( tag, "capped", "1" );
+            }
+            edits.push_back( { i, open->size, std::move( tag ) } );
+        }
+        i = j == std::string::npos ? page.size() : j + kClose.size();
+    }
+    for( auto e = edits.rbegin(); e != edits.rend(); ++e )
+    {
+        page.replace( e->at, e->size, e->tag );
+    }
+}
+
 // One form's rewrite of a first page: which elements it points at, how its rows read, and how the page says so.
 struct Form
 {
@@ -318,6 +374,12 @@ inline std::optional<std::string> rewritePage( std::string_view view, const answ
     out.append( form.clause );
     out.append( view.substr( rb.closeAt ) );
     out.insert( rb.openEnd, form.attr );   // the root's open tag is untouched above: its '>' is still at openEnd
+    if( form.onlyBodies )
+    {
+        // the edit-file form points one file's bodies on an otherwise inline page, so its <bodies> sections are restated; the pointer
+        // form points every body and keeps its inline twin's skeleton, section tags included (test/bodypointercheck.sh (B4))
+        restateBodiesSections( out );
+    }
     return out;
 }
 // The root of a first page a form may rewrite (an answer-first --for answer, not a continuation page); nullopt otherwise.
@@ -419,24 +481,50 @@ namespace detail
 }
 // Append the ranges the act line does not already hold to its read= value. False when the page keeps no act line (the act-line
 // producer omits it when a top row has no e=): no element can hold the ranges, so the caller keeps the bodies inline.
-[[nodiscard]] inline bool appendActRanges( std::string& doc, const std::vector<std::string>& ranges )
+// Where the page's top-level act element's read= value sits: [valueAt, valueEnd) and the element's end; nullopt with no act line.
+struct ActValueSpan
+{
+    std::size_t valueAt  = 0;
+    std::size_t valueEnd = 0;
+    std::size_t blockEnd = 0;
+};
+[[nodiscard]] inline std::optional<ActValueSpan> actValueSpan( std::string_view doc )
 {
     constexpr std::string_view kOpen = "<act read=\"";
     const std::optional<answerfirst::RootBody> rb = answerfirst::rootBody( doc );
-    if( !rb ) { return false; }
+    if( !rb ) { return std::nullopt; }
     for( const answerfirst::Block& b : answerfirst::topLevelBlocks( doc, rb->openEnd + 1, rb->closeAt ) )
     {
         if( b.comment || b.name != "act" || doc.compare( b.begin, kOpen.size(), kOpen ) != 0 ) { continue; }
-        const std::size_t valueAt = b.begin + kOpen.size(), valueEnd = doc.find( '"', valueAt );
-        std::string       value   = doc.substr( valueAt, valueEnd - valueAt );
-        for( const std::string& r : ranges )
-        {
-            if( !r.empty() && r.find( ',' ) == std::string::npos && !listedRangeHolds( value, r ) ) { value.append( "," ).append( r ); }
-        }
-        doc.replace( valueAt, valueEnd - valueAt, value );
-        return true;
+        const std::size_t valueAt = b.begin + kOpen.size();
+        return ActValueSpan{ valueAt, doc.find( '"', valueAt ), b.end };
     }
-    return false;
+    return std::nullopt;
+}
+[[nodiscard]] inline bool appendActRanges( std::string& doc, const std::vector<std::string>& ranges )
+{
+    const std::optional<ActValueSpan> at = actValueSpan( doc );
+    if( !at ) { return false; }
+    std::string value = doc.substr( at->valueAt, at->valueEnd - at->valueAt );
+    for( const std::string& r : ranges )
+    {
+        if( !r.empty() && r.find( ',' ) == std::string::npos && !listedRangeHolds( value, r ) ) { value.append( "," ).append( r ); }
+    }
+    doc.replace( at->valueAt, at->valueEnd - at->valueAt, value );
+    return true;
+}
+// READ-HINT (forreadhint.h): re-derive the act element's Read= from its read= value once appendActRanges has grown it — only when
+// the element carries one (the switch was on when insertActLine wrote it), so OFF never reaches the rewrite. Called after the edit
+// form's size decision, which both sides of then saw the same Read= bytes for: the switch never changes which form a page gets.
+inline void refreshActReadHint( std::string& doc )
+{
+    constexpr std::string_view        kAttr = " Read=\"";
+    const std::optional<ActValueSpan> at    = actValueSpan( doc );
+    const std::size_t                 attrAt = at ? doc.find( kAttr, at->valueEnd ) : std::string::npos;
+    if( attrAt == std::string::npos || attrAt >= at->blockEnd ) { return; }
+    const std::size_t attrEnd = doc.find( '"', attrAt + kAttr.size() ) + 1;
+    const std::string attr    = readhint::readAttr( std::string_view( doc ).substr( at->valueAt, at->valueEnd - at->valueAt ) );
+    doc.replace( attrAt, attrEnd - attrAt, attr );
 }
 }   // namespace detail
 
@@ -470,6 +558,7 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
         return {};   // no act line to hold the ranges, or short bodies whose rows, ranges and clause cost more than the bodies (3 of 57
                      // GA1 DEV pages): the page stays inline
     }
+    detail::refreshActReadHint( *out );
     doc.swap( *out );
     forpages::detail::pricePage( doc );
     return job.applied;

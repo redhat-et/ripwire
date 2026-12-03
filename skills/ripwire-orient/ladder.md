@@ -47,7 +47,7 @@ Plain markdown: file + symbol count, call-graph modules (Louvain clusters with l
 ranked by `afferent` (dependents), cycle list, top PageRank symbols. **Read the god-file list carefully** —
 highest-leverage, highest-risk files. For most "orient me" asks this one rung is enough.
 
-**2. Task-relevant code** — `ripwire <dir> --for="<the task in your own words>"`
+**2. Task-relevant code** — `ripwire <dir> --for='<the question as asked, word for word>'`
 Ranked signatures + doc-comments + cx/in metrics by relevance (matches names, docs, AND bodies — not just
 identifiers). This is the rung that answers "where's the code for X".
 **What the bundle serves depends on which way the query routed, and the root says which.**
@@ -111,3 +111,7 @@ bound a `--for` call with `--signatures-only`, `--token-budget=N` or `--detail=N
 When the ranked rows leave files out, the map ends with `<inv>`: the program entries (`<entry>`, by each language's entry convention)
 and every unshown file, named or counted per directory (`<ls>`). Read it before concluding a file or entry point is
 not there; `--no-inventory` drops it (the rows are unchanged), and so does `--max-tokens` — `--top-k` keeps it.
+
+A subject-less whole-repo question asked with `--for` ("map of the codebase: main subsystems, key files, entry
+points") gets the directory skeleton as page 1: one row per production directory, with its files.
+`--skeleton=off` serves the ranked page instead.

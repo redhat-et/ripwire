@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # workflowhookcheck.sh — gate for the session-start workflow text: hooks/ripwire-workflow.md (the single source), the README
-# block that shows it to people, and hooks/ripwire-workflow.sh, the OPT-IN Claude Code SessionStart hook that gives it to the agent
-# (skills/install.sh --hook-workflow). Written before the hook and the installer flag existed (lane WORKFLOW-W3B, 2026-11-30).
+# block that shows it to people, and hooks/ripwire-workflow.sh, the Claude Code SessionStart hook that gives it to the agent
+# (registered by default since 2026-12-02, lane WORKFLOW-DEFAULT; skills/install.sh --hook-workflow alone, --no-hook-workflow to
+# skip it). Written before the hook and the installer flag existed (lane WORKFLOW-W3B, 2026-11-30).
 #
 # What it must do, and must never do, and the arms that hold it:
 #   (A) the text, the README block and (when WORKFLOW_TEXT_REF names one) an outside copy agree BYTE FOR BYTE; the README holds
@@ -10,18 +11,31 @@
 #       (jq -r adds back the one trailing newline the hook drops, as the measured delivery did), with jq and without it
 #   (C) OFF arms: RIPWIRE_WORKFLOW_HOOK=0|off|typo, outside a git work tree, inside .git, no ripwire on PATH give no output and
 #       rc 0, and ON differs from OFF (COMMON_RULES GATE-CONTRACT 1); a hostile cwd cannot reach the text
-#   (D) the installer: a plain skills install and `--hook` alone register NO workflow entry (the OFF arm: never without its own
-#       flag); --hook-workflow registers exactly ONE SessionStart entry, idempotently, keeps other hooks and keys, refreshes a
-#       copy registered from another path, composes with --hook; refused for another client; the registered command, run as
-#       Claude Code runs it, prints the text. PREMISE: the arms count the registrations they inspected and FAIL on zero (#607)
+#   (D) the installer. DEFAULT ON for Claude (lane WORKFLOW-DEFAULT, 2026-12-02): (D1) a plain skills install, --claude and
+#       --hook alone each register exactly ONE workflow entry, and it is the only entry a plain install writes; (D2) the
+#       opt-out (--no-hook-workflow, RIPWIRE_NO_WORKFLOW_HOOK=1) registers nothing: no settings.json on a fresh home, a user's
+#       settings.json byte-identical; (D3) a re-run leaves one entry; (D4) --codex, --hermes and an explicit path, with no
+#       flag, print no error and register nothing; (D5) RIPWIRE_WORKFLOW_HOOK= (empty) is off at run time — (C) pins it;
+#       (D6) INSTALL.md's documented hook strip removes the default entry and keeps a user's hook; (D7) without jq a plain
+#       install still succeeds, says it skipped the hook and writes no settings.json; (D9) neither does a temp file it cannot
+#       create (mk_tmp's exit is contained); (D8) --hook-workflow with
+#       --no-hook-workflow is refused. --hook-workflow keeps its meaning: exactly ONE SessionStart entry and nothing else,
+#       idempotently, keeps other hooks and keys, refreshes a copy registered from another path, composes with --hook;
+#       refused for another client; the registered command, run as Claude Code runs it, prints the text.
+#       PREMISE: the arms count the registrations they inspected and FAIL on zero (#607)
 #   (E) every `ripwire .` command the text names is a verb this gate runs on a fixture repo with the real binary (a new verb in
 #       the text without an arm here fails), and each one runs
+#   (V) VERBATIM-Q (2026-12-02): the how/where line asks for the user's question word for word (V1); no shipped text under
+#       hooks/, skills/, docs/ or README.md asks for it "in your (own) words" (V2, counting the files it scanned); the text
+#       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4);
+#       the clause is single-quoted, `--for='<the question as asked, word for word>'`, in the text (V1) and no shipped
+#       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
-unset RIPWIRE_WORKFLOW_HOOK
+unset RIPWIRE_WORKFLOW_HOOK RIPWIRE_NO_WORKFLOW_HOOK
 TEXT="$ROOT/hooks/ripwire-workflow.md"
 HOOK="$ROOT/hooks/ripwire-workflow.sh"
 README="$ROOT/README.md"
@@ -111,6 +125,20 @@ hook()
 # delivered — the additionalContext of HOUT, as `jq -r` prints it (one trailing newline added back), into $TMP/ctx.
 delivered(){ printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.additionalContext' >"$TMP/ctx" 2>/dev/null; }
 
+# The two lines that send the agent to --exemplar before it writes and to --edit-check AFTER it changes a signature
+# (lane WORKFLOW-EXEMPLAR, 2026-12-01): every copy of the text must carry both, on one line each. --edit-check compares the
+# symbol with git HEAD, so run before the edit it reports status="unchanged": no copy may send the agent there before the edit.
+for copy in "$TEXT" "$TMP/readme_block"; do
+    cn="$( basename "$copy" )"
+    grep -qxF -- '- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names' "$copy" \
+        && ok "$cn names --exemplar before writing" || no "$cn lacks the --exemplar line"
+    grep -qxF -- "- after changing a function's signature or behaviour → \`ripwire . --edit-check=X\` (the callers it now breaks)" "$copy" \
+        && ok "$cn names --edit-check after changing a signature" || no "$cn lacks the --edit-check line"
+    grep -F -- '--edit-check' "$copy" | grep -qiw 'before' \
+        && no "$cn sends the agent to --edit-check before the edit (it reports unchanged against HEAD then)" \
+        || ok "$cn never names --edit-check before the edit"
+done
+
 echo "(B) the hook speaks on SessionStart"
 hook "$( payload "$REPO" )" "$HPATH"
 ON_OUT="$HOUT"
@@ -166,7 +194,7 @@ hook "$( payload "$EVIL" )" "$HPATH"
 [ "$HOUT" = "$ON_OUT" ] && [ ! -e "$TMP/owned" ] && ok "a hostile cwd gives byte-identical output and runs nothing" \
     || no "a hostile cwd changed the output or ran a command"
 
-echo "(D) the installer registers it only with --hook-workflow"
+echo "(D) the installer registers it by default for Claude Code; --no-hook-workflow skips it"
 inspected=0; wfseen=0
 # reg SETTINGS — WF = workflow entries (any event), ALL = hook commands of every event, both counted into the premise totals.
 reg()
@@ -181,14 +209,143 @@ reg()
 }
 inst(){ _cfg="$1"; shift; env HOME="$FHOME" CLAUDE_CONFIG_DIR="$_cfg" PATH="$HPATH" bash "$ROOT/skills/install.sh" "$@" >"$TMP/inst.out" 2>&1; IRC=$?; }
 
+# (D1) the default: a plain skills install, --claude and --hook alone
 CFG="$TMP/cfg-plain"; mkdir -p "$CFG"
 inst "$CFG"; reg "$CFG/settings.json"
-[ "$IRC" = 0 ] && [ "$WF" = 0 ] && ok "plain skills install: rc 0, no workflow entry ($ALL hook commands in settings)" \
-    || no "plain skills install: rc $IRC, $WF workflow entries"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] && [ "$ALL" = 1 ] \
+    && ok "(D1) plain skills install: rc 0, one workflow entry, and it is the only hook entry in settings.json" \
+    || no "(D1) plain skills install: rc $IRC, $WF workflow entries, $ALL hook commands (want 1 and 1)"
+"$JQ" -e '(.hooks | keys) == ["SessionStart"] and .hooks.SessionStart[0].matcher == "startup|clear|compact"' "$CFG/settings.json" >/dev/null 2>&1 \
+    && ok "(D1) the default entry is SessionStart (matcher startup|clear|compact), no other event" \
+    || no "(D1) settings after a plain install: $( head -c 300 "$CFG/settings.json" 2>/dev/null )"
+grep -q 'RIPWIRE_WORKFLOW_HOOK=0' "$TMP/inst.out" && grep -q -- '--no-hook-workflow' "$TMP/inst.out" \
+    && ok "(D1) the default install discloses the entry, its run-time switch and the install-time opt-out" \
+    || no "(D1) no disclosure of the default entry: $( head -c 200 "$TMP/inst.out" )"
+CFG="$TMP/cfg-claude"; mkdir -p "$CFG"
+inst "$CFG" --claude; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "(D1) --claude: rc 0, one workflow entry" || no "(D1) --claude: rc $IRC, $WF workflow entries"
 CFG="$TMP/cfg-hook"; mkdir -p "$CFG"
 inst "$CFG" --hook; reg "$CFG/settings.json"
-[ "$IRC" = 0 ] && [ "$ALL" -gt 0 ] && [ "$WF" = 0 ] && ok "--hook alone: $ALL hook commands registered, none of them the workflow hook" \
-    || no "--hook alone: rc $IRC, $ALL hook commands, $WF workflow entries (want >0 and 0)"
+[ "$IRC" = 0 ] && [ "$ALL" -gt 1 ] && [ "$WF" = 1 ] \
+    && ok "(D1) --hook alone: $ALL hook commands registered, exactly one of them the workflow hook" \
+    || no "(D1) --hook alone: rc $IRC, $ALL hook commands, $WF workflow entries (want >1 and 1)"
+CFG="$TMP/cfg-primer"; mkdir -p "$CFG"
+inst "$CFG" --hook-subagent-primer; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$ALL" -gt 0 ] && [ "$WF" = 0 ] \
+    && ok "(D1) --hook-subagent-primer alone stays its own narrow installer: $ALL hook command(s), no workflow entry" \
+    || no "(D1) --hook-subagent-primer alone: rc $IRC, $ALL hook commands, $WF workflow entries (want >0 and 0)"
+
+# (D3) a re-run of the default leaves one entry
+CFG="$TMP/cfg-plain"
+inst "$CFG"; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] && grep -q 'already registered' "$TMP/inst.out" \
+    && ok "(D3) plain install re-run: still exactly one entry, reported as already registered" \
+    || no "(D3) plain install re-run: rc $IRC, $WF workflow entries"
+CFG="$TMP/cfg-hook"
+inst "$CFG" --hook; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "(D3) --hook re-run: still exactly one workflow entry" || no "(D3) --hook re-run: rc $IRC, $WF workflow entries"
+
+# (D2) the opt-out writes nothing
+CFG="$TMP/cfg-optout"; mkdir -p "$CFG"
+inst "$CFG" --no-hook-workflow
+[ "$IRC" = 0 ] && [ ! -e "$CFG/settings.json" ] && [ -d "$CFG/skills" ] && grep -q 'skipped the workflow hook' "$TMP/inst.out" \
+    && ok "(D2) --no-hook-workflow: rc 0, skills installed, no settings.json written (as a plain install before the default)" \
+    || no "(D2) --no-hook-workflow: rc $IRC, settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent ): $( head -c 200 "$TMP/inst.out" )"
+CFG="$TMP/cfg-optenv"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$HPATH" RIPWIRE_NO_WORKFLOW_HOOK=1 bash "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+[ "$IRC" = 0 ] && [ ! -e "$CFG/settings.json" ] && [ -d "$CFG/skills" ] \
+    && ok "(D2) RIPWIRE_NO_WORKFLOW_HOOK=1 (the curl installers' pass-through): rc 0, no settings.json" \
+    || no "(D2) RIPWIRE_NO_WORKFLOW_HOOK=1: rc $IRC, settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent )"
+CFG="$TMP/cfg-optuser"; mkdir -p "$CFG"
+printf '{"theme":"dark","hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"/x/mine.sh"}]}]}}\n' >"$CFG/settings.json"
+cp "$CFG/settings.json" "$TMP/optuser.before"
+inst "$CFG" --no-hook-workflow
+[ "$IRC" = 0 ] && cmp -s "$CFG/settings.json" "$TMP/optuser.before" \
+    && ok "(D2) --no-hook-workflow over a user's settings.json: byte-identical" \
+    || no "(D2) --no-hook-workflow changed a user's settings.json (rc $IRC)"
+CFG="$TMP/cfg-optenvwf"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$HPATH" RIPWIRE_NO_WORKFLOW_HOOK=1 bash "$ROOT/skills/install.sh" --hook-workflow >"$TMP/inst.out" 2>&1; IRC=$?
+reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$WF" = 1 ] \
+    && ok "(D2) an explicit --hook-workflow wins over RIPWIRE_NO_WORKFLOW_HOOK in the environment" \
+    || no "(D2) RIPWIRE_NO_WORKFLOW_HOOK=1 --hook-workflow: rc $IRC, $WF workflow entries (want 1)"
+CFG="$TMP/cfg-hookopt"; mkdir -p "$CFG"
+inst "$CFG" --hook --no-hook-workflow; reg "$CFG/settings.json"
+[ "$IRC" = 0 ] && [ "$ALL" -gt 0 ] && [ "$WF" = 0 ] \
+    && ok "(D2) --hook --no-hook-workflow: $ALL advisory hook commands, no workflow entry" \
+    || no "(D2) --hook --no-hook-workflow: rc $IRC, $ALL hook commands, $WF workflow entries (want >0 and 0)"
+
+# (D8) contradictory flags are refused before anything is installed
+CFG="$TMP/cfg-contra"; mkdir -p "$CFG"
+inst "$CFG" --hook-workflow --no-hook-workflow
+[ "$IRC" = 2 ] && [ ! -e "$CFG/settings.json" ] && [ ! -e "$CFG/skills" ] \
+    && ok "(D8) --hook-workflow --no-hook-workflow: refused (rc 2), nothing written" \
+    || no "(D8) --hook-workflow --no-hook-workflow: rc $IRC"
+
+# (D4) other clients, with no flag: no error, nothing registered in Claude's settings
+for client in --codex --hermes "$TMP/explicit-skills"; do
+    CFG="$TMP/cfg-other"; rm -rf "$CFG"; mkdir -p "$CFG"
+    env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" AGENTS_HOME="$TMP/agents" CODEX_HOME="$TMP/codex" HERMES_HOME="$TMP/hermes" \
+        PATH="$HPATH" bash "$ROOT/skills/install.sh" "$client" >"$TMP/inst.out" 2>"$TMP/inst.err"; IRC=$?
+    [ "$IRC" = 0 ] && [ ! -s "$TMP/inst.err" ] && [ ! -e "$CFG/settings.json" ] && ! grep -q 'workflow' "$TMP/inst.out" \
+        && ok "(D4) ${client##*/} with no flag: rc 0, no error, no Claude settings.json, no workflow line" \
+        || no "(D4) ${client##*/}: rc $IRC, stderr [$( head -c 160 "$TMP/inst.err" )], settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent )"
+done
+CFG="$TMP/cfg-codexopt"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" AGENTS_HOME="$TMP/agents" CODEX_HOME="$TMP/codex" PATH="$HPATH" \
+    bash "$ROOT/skills/install.sh" --codex --no-hook-workflow >"$TMP/inst.out" 2>"$TMP/inst.err"; IRC=$?
+[ "$IRC" = 0 ] && [ ! -s "$TMP/inst.err" ] && [ ! -e "$CFG/settings.json" ] \
+    && ok "(D4) --codex --no-hook-workflow: accepted (the opt-out of a Claude-only hook is a no-op there)" \
+    || no "(D4) --codex --no-hook-workflow: rc $IRC, stderr [$( head -c 160 "$TMP/inst.err" )]"
+
+# (D6) INSTALL.md's documented hook strip ("**3. Hooks**"), run as written, removes the default entry and keeps a user's hook
+SHOME="$TMP/striphome"; mkdir -p "$SHOME"
+env HOME="$SHOME" CLAUDE_CONFIG_DIR="$SHOME/.claude" CODEX_HOME="$SHOME/.codex" PATH="$HPATH" bash "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+"$JQ" '.hooks.SessionStart += [{matcher:"startup",hooks:[{type:"command",command:"/x/mine.sh"}]}]' "$SHOME/.claude/settings.json" >"$TMP/s6" 2>/dev/null \
+    && mv "$TMP/s6" "$SHOME/.claude/settings.json"
+reg "$SHOME/.claude/settings.json"; wfBefore="$WF"
+STRIP="$( awk '/^\*\*3\. Hooks\*\*/{s=1} s&&/^```bash$/{c=1;next} c&&/^```$/{exit} c' "$ROOT/INSTALL.md" )"
+if [ -z "$STRIP" ]; then
+    no "(D6) INSTALL.md has no \`\`\`bash block after \"**3. Hooks**\" — the strip this arm runs is gone"
+else
+    ( cd "$TMP" && env HOME="$SHOME" CLAUDE_CONFIG_DIR="$SHOME/.claude" CODEX_HOME="$SHOME/.codex" PATH="$HPATH" sh -c "$STRIP" ) >"$TMP/strip.out" 2>&1
+    reg "$SHOME/.claude/settings.json"
+    mine="$( "$JQ" '[.. | objects | select(.command? == "/x/mine.sh")] | length' "$SHOME/.claude/settings.json" 2>/dev/null )"
+    [ "$IRC" = 0 ] && [ "$wfBefore" = 1 ] && [ "$WF" = 0 ] && [ "$mine" = 1 ] \
+        && ok "(D6) the documented strip removes the default workflow entry ($wfBefore before, 0 after) and keeps the user's hook" \
+        || no "(D6) strip: install rc $IRC, workflow entries $wfBefore before, $WF after, user hook kept $mine (want 1, 0, 1)"
+fi
+
+# (D7) without jq the default is skipped, never fatal: the skills still install and settings.json is not created
+NOJQI="$TMP/nojq-install"; mkdir -p "$NOJQI"
+for d in /bin /usr/bin; do
+    for t in "$d"/*; do
+        n="${t##*/}"; [ "$n" = jq ] || [ -e "$NOJQI/$n" ] || ln -s "$t" "$NOJQI/$n"
+    done
+done
+CFG="$TMP/cfg-nojq"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$NOJQI" "$BASHBIN" "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+[ "$IRC" = 0 ] && [ -d "$CFG/skills" ] && [ ! -e "$CFG/settings.json" ] && grep -q 'skipped the workflow hook: it needs jq' "$TMP/inst.out" \
+    && ok "(D7) no jq on PATH: rc 0, skills installed, the hook skipped with a reason, no settings.json" \
+    || no "(D7) no jq: rc $IRC, skills $( [ -d "$CFG/skills" ] && echo yes || echo no ), settings.json $( [ -e "$CFG/settings.json" ] && echo written || echo absent ): $( tail -c 200 "$TMP/inst.out" )"
+
+# (D9) a temp file the default cannot create is skipped, never fatal: mk_tmp exits on failure, and before #974's fix that exit
+#      ended the whole skills install (rc 1) over an optional hook. A mktemp shim first on PATH fails for the settings.json
+#      template and for the template-less fallback, and passes every other call to the real mktemp. PREMISE: the shim saw
+#      at least one refused call, else the arm proves nothing.
+SHIM="$TMP/mktemp-shim"; mkdir -p "$SHIM"; REALMKTEMP="$( PATH="$HPATH" command -v mktemp )"
+printf '#!/bin/sh\ncase "$#:${1-}" in 0:|*settings.json.tmp.*) echo x >>"%s"; exit 1 ;; esac\nexec "%s" "$@"\n' "$SHIM/refused" "$REALMKTEMP" >"$SHIM/mktemp"
+chmod +x "$SHIM/mktemp"
+CFG="$TMP/cfg-notmp"; mkdir -p "$CFG"
+env HOME="$FHOME" CLAUDE_CONFIG_DIR="$CFG" PATH="$SHIM:$HPATH" bash "$ROOT/skills/install.sh" >"$TMP/inst.out" 2>&1; IRC=$?
+refused="$( wc -l <"$SHIM/refused" 2>/dev/null | tr -d ' ' )"; reg "$CFG/settings.json"
+[ "${refused:-0}" -gt 0 ] && [ "$IRC" = 0 ] && [ -d "$CFG/skills" ] && [ "$WF" = 0 ] && grep -q 'skipped the workflow hook: registering it failed' "$TMP/inst.out" \
+    && ok "(D9) no temp file for settings.json ($refused mktemp call(s) refused): rc 0, skills installed, the hook skipped with a reason" \
+    || no "(D9) no temp file: $refused refused, rc $IRC, skills $( [ -d "$CFG/skills" ] && echo yes || echo no ), $WF workflow entries: $( tail -c 240 "$TMP/inst.out" )"
+
+# --hook-workflow: its own hook-only install, unchanged
 CFG="$TMP/cfg-wf"; mkdir -p "$CFG"
 printf '{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/x/other.sh"}]}]}}\n' >"$CFG/settings.json"
 inst "$CFG" --hook-workflow; reg "$CFG/settings.json"
@@ -256,6 +413,8 @@ while IFS= read -r v; do
         --impact)        args=( --impact=helper ) ;;
         --grep)          args=( --grep="return x" ) ;;
         --dead-code)     args=( --dead-code ) ;;
+        --exemplar)      args=( --exemplar="return x plus one" ) ;;
+        --edit-check)    args=( --edit-check=helper ) ;;
         --quality-delta) args=( --quality-delta ) ;;
         *) no "the text names \`ripwire . $v\` and this gate has no arm for it: add one"; continue ;;
     esac
@@ -267,6 +426,62 @@ while IFS= read -r v; do
         *) no "\`ripwire . $vn\` rc $r: $eh" ;;
     esac
 done <"$TMP/verbs"
+
+echo "(V) the --for line asks for the user's question as asked (lane VERBATIM-Q, X4 lever 1, 2026-12-02)"
+# (V1) the how/where line of the text asks for the question word for word, not a paraphrase, in the exact single-quoted
+#      clause the owner approved 2026-12-02 (CodeRabbit round): single quotes keep a backtick or $ in the question inert
+VCLAUSE="--for='<the question as asked, word for word>'"
+nhow="$( grep -c 'how does X work' "$TEXT" )"
+if [ "$nhow" = 1 ] && grep 'how does X work' "$TEXT" | grep -qF -- "\`ripwire . $VCLAUSE\`"; then
+    ok "(V1) the text's one how-does-X-work line carries the exact clause \`ripwire . $VCLAUSE\`"
+else
+    no "(V1) $nhow how-does-X-work line(s) in the text; the line: $( grep 'how does X work' "$TEXT" | head -1 )"
+fi
+# (V2) no shipped text asks for a paraphrase: hooks/, skills/, docs/ and README.md. PREMISE: the files scanned are counted.
+nscan=0; para=""
+while IFS= read -r f; do
+    nscan=$(( nscan + 1 ))
+    if grep -q -E 'in your (own )?words' "$f"; then para="$para ${f#"$ROOT"/}"; fi
+done < <( find "$ROOT/hooks" "$ROOT/skills" "$ROOT/docs" -type f \( -name '*.md' -o -name '*.sh' -o -name '*.txt' \) 2>/dev/null; echo "$ROOT/README.md" )
+if [ "$nscan" -gt 0 ] && [ -z "$para" ]; then
+    ok "(V2) $nscan shipped text files scanned, none asks for the question \"in your (own) words\""
+else
+    no "(V2) $nscan files scanned; still asking for a paraphrase:${para:- (none, but nothing was scanned)}"
+fi
+# (V5) no shipped text double-quotes the verbatim-question clause: inside "..." a backtick or $ the user typed would run in
+#      the shell. Scans hooks/, skills/, docs/, README.md and src/wrap.h; PREMISE: the files scanned are counted, zero FAILS.
+nscan=0; dq=""
+while IFS= read -r f; do
+    nscan=$(( nscan + 1 ))
+    if grep -q -E -- '--for=\\?"<[^"]*(word for word|as asked)' "$f"; then dq="$dq ${f#"$ROOT"/}"; fi
+done < <( find "$ROOT/hooks" "$ROOT/skills" "$ROOT/docs" -type f \( -name '*.md' -o -name '*.sh' -o -name '*.txt' \) 2>/dev/null; echo "$ROOT/README.md"; echo "$ROOT/src/wrap.h" )
+if [ "$nscan" -gt 0 ] && [ -z "$dq" ]; then
+    ok "(V5) $nscan shipped text files scanned, none double-quotes the verbatim-question --for clause"
+else
+    no "(V5) $nscan files scanned; a double-quoted verbatim-question --for clause in:${dq:- (none, but nothing was scanned)}"
+fi
+# (V3) size pin: the text grows by at most 16 B over the 1,695 B it held before VERBATIM-Q (main aededf5ef; it was 1,455 B on
+#      d46e04e80, then #949's --exemplar / --edit-check lines landed first: train 0.7.1)
+tb="$( wc -c <"$TEXT" | tr -d ' ' )"
+[ "$tb" -le $(( 1695 + 16 )) ] \
+    && ok "(V3) the text is $tb B, at most 16 B over the 1,695 B before VERBATIM-Q" \
+    || no "(V3) the text is $tb B, more than 16 B over the 1,695 B before VERBATIM-Q"
+# (V4) route pin on the fixture repo with the binary under test: a verbatim how question naming two symbols in backticks
+#      gets the --for page (not a verb route); a verbatim where-defined question naming one still ranks that definition first.
+#      (BUILD asked for the second to route to --defs: no --for route to --defs existed on main d46e04e80. S2 SUBJECT-ROUTE #909
+#      added one: the where-defined question is now answered by `--defs=helper`, its row <d n="helper" p="app.py:1" e="2">; that
+#      row counts as the definition ranked first, in either form. Train 0.7.1.)
+VQ="$( cd "$REPO" && "$BIN" . --for='how does `caller_one` use `helper`?' 2>/dev/null )"
+case "$VQ" in
+    *'<ctx '*'schema="ripwire.for/v1"'*) ok "(V4) a verbatim how question with two backticked symbols gets the --for page" ;;
+    *) no "(V4) the verbatim how question was not answered by the --for page: $( printf '%s' "$VQ" | grep -v '^<!--' | head -c 160 )" ;;
+esac
+VW="$( cd "$REPO" && "$BIN" . --for='where is `helper` defined?' 2>/dev/null | perl -pe 's/<!--.*?-->//g' \
+       | sed -E 's#<d n="([A-Za-z_]+)"[^>]* p="(app\.py):([0-9]+)"[^>]* e="([0-9]+)"#\2:\3-\4 \1#' \
+       | grep -o 'app\.py:[0-9-]* [A-Za-z_]*' | head -1 )"
+[ "$VW" = "app.py:1-2 helper" ] \
+    && ok "(V4) a verbatim where-defined question ranks the named definition first ($VW)" \
+    || no "(V4) the verbatim where-defined question's first row is [$VW], not helper's definition app.py:1-2"
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"

@@ -3,6 +3,7 @@
 #error "ingest_sidecap.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp (see the ingest-family split note there)"
 #endif
 
+#include "mapinventory.h"  // inventoryEntryStyle: the #452 extraction gate reads the style, not a Lang compare
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 
 // ingest_sidecap.h — parse infrastructure + the fused side-capture passes, moved VERBATIM from
@@ -367,7 +368,7 @@ inline std::string lastArgHandlerName( TSNode argsNode, std::string_view src )
     {
         return {};
     }
-    const TSNode last = ts_node_named_child( argsNode, nc - 1 );
+    const TSNode last = hshape::unwrapSole( ts_node_named_child( argsNode, nc - 1 ), "parenthesized_expression" );   // `( handler )` names handler
     const char*  lt   = ts_node_type( last );
     const auto   text = [ & ]( TSNode nn ) -> std::string_view
     {
@@ -498,6 +499,275 @@ inline HttpMethod jsMethodProperty( TSNode objNode, std::string_view src )
     return method;
 }
 
+// What a registrar call's receiver identifier was BOUND to in this file (CodeRabbit 6136091149 on #942), read
+// from the `const|let|var name = value` declarations of each enclosing program / statement_block, nearest first.
+// Each block reads at most kReceiverDeclScan statements, so a file of N registrations stays O(N) (the
+// childwalkscalecheck rule); a receiver declared further down, or bound as a parameter or an import, is Unbound, and a
+// parameter between the call and an outer declaration shadows it. A write after the declaration is not read
+// (`let cache = new Map(); cache = express()` keeps MapStore): IDEAS_LIST ROUTE-RECEIVER-PROVENANCE.
+enum class ReceiverBinding : std::uint8_t
+{
+    Unbound,    // no declaration in reach: the name is the only evidence
+    Module,     // `= require( … )`: a module object (node's http, a client library)
+    MapStore,   // `= new Map()` / `new WeakMap()`: a proven key-value store, never a router
+    ClientMade, // a call or `new` rooted at a client name (`axios.create()`, `request( app )`)
+    Made,       // any other call or `new` (`express()`, `new Hono()`, `Router()`): an app or router instance
+    Other,      // an alias, a literal, an await, no initializer
+};
+
+// The receiver names that mean a client: a library on sight, a generic word only when this file did not make it a server.
+struct ClientName
+{
+    std::string_view name;
+    bool             generic;
+};
+inline constexpr ClientName kClientNames[] = { { "axios", false }, { "fetch", false }, { "$", false },
+                                               { "request", true }, { "client", true }, { "http", true } };
+
+// The leftmost name of a callee chain: `axios.create` → axios, `require( 'express' ).Router` → require; "" when not a name.
+inline std::string_view calleeRootName( TSNode callee, std::string_view src )
+{
+    for( int depth = 0; depth < 32; ++depth )
+    {
+        const bool member = kindIs( ts_node_type( callee ), "member_expression" );
+        if( !member && !kindIs( ts_node_type( callee ), "call_expression" ) )
+        {
+            break;
+        }
+        callee = fieldChild( callee, member ? NodeField::Object : NodeField::Function );
+    }
+    return kindIs( ts_node_type( callee ), "identifier" ) ? nodeTextOf( callee, src ) : std::string_view{};
+}
+
+inline ReceiverBinding bindingOfValue( TSNode value, std::string_view src )
+{
+    value = hshape::unwrapSole( value, "parenthesized_expression" );
+    const bool isCall = kindIs( ts_node_type( value ), "call_expression" );
+    if( !isCall && !kindIs( ts_node_type( value ), "new_expression" ) )
+    {
+        return ReceiverBinding::Other;
+    }
+    const TSNode           callee = fieldChild( value, isCall ? NodeField::Function : NodeField::Constructor );
+    const std::string_view direct = kindIs( ts_node_type( callee ), "identifier" ) ? nodeTextOf( callee, src ) : std::string_view{};
+    if( isCall && direct == "require" )
+    {
+        return ReceiverBinding::Module;
+    }
+    if( !isCall && ( direct == "Map" || direct == "WeakMap" ) )
+    {
+        return ReceiverBinding::MapStore;
+    }
+    return findByField( kClientNames, &ClientName::name, calleeRootName( callee, src ) ) != nullptr ? ReceiverBinding::ClientMade : ReceiverBinding::Made;
+}
+
+// The value a `const|let|var` statement binds `name` to; found=false when the statement does not declare it.
+struct DeclaredValue
+{
+    bool   found = false;
+    TSNode value{};
+};
+
+inline DeclaredValue declaredValue( TSNode stmt, std::string_view name, std::string_view src, TSTreeCursor& cur )
+{
+    DeclaredValue out;
+    if( kindIs( ts_node_type( stmt ), "export_statement" ) )
+    {
+        stmt = fieldChild( stmt, NodeField::Declaration );   // `export const http = express()` declares as its unexported twin
+    }
+    if( ts_node_is_null( stmt ) || ( !kindIs( ts_node_type( stmt ), "lexical_declaration" ) && !kindIs( ts_node_type( stmt ), "variable_declaration" ) ) )
+    {
+        return out;
+    }
+    forEachNamedChild( stmt, cur, [ & ]( TSNode decl )
+    {
+        const TSNode nm = fieldChild( decl, NodeField::Name );
+        out.found = kindIs( ts_node_type( decl ), "variable_declarator" ) && kindIs( ts_node_type( nm ), "identifier" ) && nodeTextOf( nm, src ) == name;
+        out.value = out.found ? fieldChild( decl, NodeField::Value ) : TSNode{};
+        return !out.found;
+    } );
+    return out;
+}
+
+// Does `scope` (a function's parameter list, an arrow's lone parameter, a catch clause's binding) bind `name`? Such a
+// binding shadows every declaration further out, so the lookup stops there (CodeRabbit 6149224310 on #966).
+inline bool parameterBinds( TSNode scope, std::string_view name, std::string_view src )
+{
+    for( const NodeField field : { NodeField::Parameters, NodeField::Parameter } )
+    {
+        const TSNode params = fieldChild( scope, field );
+        if( ts_node_is_null( params ) )
+        {
+            continue;
+        }
+        // equality, never an ordered search: ranges::less over string vs string_view runs libstdc++'s _S_compare, whose
+        // n1 - n2 wraps in size_type and trips the Linux asan leg's -fsanitize=integer (packtaskcheck ARM E on c08420b6f)
+        const std::vector<std::string> names = jsPatternNames( params, src );
+        if( std::ranges::find( names, name ) != names.end() )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline ReceiverBinding receiverBinding( TSNode call, std::string_view name, std::string_view src )
+{
+    constexpr int kReceiverDeclScan = 64;
+    for( TSNode block = ts_node_parent( call ); !ts_node_is_null( block ); block = ts_node_parent( block ) )
+    {
+        if( parameterBinds( block, name, src ) )
+        {
+            return ReceiverBinding::Unbound;   // `function configure( http )`: the parameter, not an outer `http`, reaches the call
+        }
+        if( !kindIs( ts_node_type( block ), "program" ) && !kindIs( ts_node_type( block ), "statement_block" ) )
+        {
+            continue;
+        }
+        int           seen = 0;
+        DeclaredValue hit;
+        ChildCursor   stmtCursor( block );
+        ChildCursor   declCursor( block );
+        forEachNamedChild( block, stmtCursor.cur, [ & ]( TSNode stmt )
+        {
+            hit = declaredValue( stmt, name, src, declCursor.cur );
+            return !hit.found && ++seen < kReceiverDeclScan;
+        } );
+        if( hit.found )
+        {
+            return ts_node_is_null( hit.value ) ? ReceiverBinding::Other : bindingOfValue( hit.value, src );
+        }
+    }
+    return ReceiverBinding::Unbound;
+}
+
+// May `name.VERB( '/path', handler )` be a registration? Never on a client library, a client instance this file made
+// (`const api = axios.create()`, CodeRabbit 6148679866) or a proven Map; a generic
+// client-sounding name (`http`, `client`, `request`) only when this file made it (`const http = express()`).
+inline bool receiverMayRegister( TSNode call, std::string_view name, std::string_view src )
+{
+    const ClientName* client = findByField( kClientNames, &ClientName::name, name );
+    if( client != nullptr && !client->generic )
+    {
+        return false;
+    }
+    const ReceiverBinding bound = receiverBinding( call, name, src );
+    return bound != ReceiverBinding::MapStore && bound != ReceiverBinding::ClientMade && ( client == nullptr || bound == ReceiverBinding::Made );
+}
+
+// #448: the tags queries capture the registrar shapes (`@route.def`); this arm re-checks what a query
+// cannot — the verb table, the leading-'/' first argument (firstPathStringArg's own rule) and a
+// function-valued handler — and pushes the same RouteDef the old text-gated walk did. The client
+// shapes (fetch / axios.<verb> / requests.<verb>) stay in the walk below; they are route USES.
+void routeDefFromCapture( std::uint32_t fileId, std::string_view src, TSNode n, std::vector<RouteDef>& routeDefs )
+{
+    const auto nodeSrc = [ & ]( TSNode nn ) noexcept -> std::string_view { return nodeTextOf( nn, src ); };
+
+    // the two shapes are disjoint node names (each grammar emits only its own), so the dispatch
+    // needs no Lang:: compare — the langidentity ratchet keeps shared-file predicates at ceiling
+    if( kindIs( ts_node_type( n ), "call_expression" ) )
+    {
+        const TSNode fn = fieldChild( n, NodeField::Function );
+        if( ts_node_is_null( fn ) || !kindIs( ts_node_type( fn ), "member_expression" ) )
+        {
+            return;
+        }
+        // a known client callee is never a registration, even with a matching
+        // string+function shape (axios.get('/x', config), supertest .get)
+        {
+            const TSNode objN = fieldChild( fn, NodeField::Object );
+            if( !ts_node_is_null( objN ) && kindIs( ts_node_type( objN ), "identifier" ) && !receiverMayRegister( n, nodeTextOf( objN, src ), src ) )
+            {
+                return;
+            }
+        }
+        const TSNode propN      = fieldChild( fn, NodeField::Property );
+        const HttpMethod method = httpMethodFromName( nodeSrc( propN ) );
+        if( method == HttpMethod::Unknown )
+        {
+            return;   // not a recognized verb shortcut
+        }
+        const TSNode argsNode = fieldChild( n, NodeField::Arguments );
+        const std::string path = firstPathStringArg( argsNode, src );
+        if( path.empty() )
+        {
+            return;   // no leading-'/' string as the first argument
+        }
+        // the near-miss discriminator (#448): the LAST argument must be function-valued — an
+        // identifier, a member access or an inline function/arrow, parenthesized or not. A
+        // `Map.get('/x', fallback)` with a non-function default stops here, and a receiver bound to
+        // `new Map()` in this file stopped above; `this.cache.get('/x', fn)` or an imported cache is the
+        // residual (the false-positive count on the hono/starlette corpora rides the gate).
+        const std::uint32_t argCount = ts_node_named_child_count( argsNode );
+        if( ts_node_is_null( argsNode ) || argCount < 2 )
+        {
+            return;
+        }
+        const TSNode lastArg  = hshape::unwrapSole( ts_node_named_child( argsNode, argCount - 1 ), "parenthesized_expression" );
+        const char*  lastKind = ts_node_type( lastArg );
+        if( !( kindIs( lastKind, "identifier" ) || kindIs( lastKind, "member_expression" )
+               || kindIs( lastKind, "arrow_function" ) || kindIs( lastKind, "function_expression" ) ) )
+        {
+            return;
+        }
+        routeDefs.push_back( RouteDef{ fileId, ts_node_start_point( n ).row + 1, method, path, lastArgHandlerName( argsNode, src ) } );
+        return;
+    }
+
+    else if( kindIs( ts_node_type( n ), "decorator" ) )
+    {
+        // the capture is on the DECORATOR: one match per decorator, so stacked
+        // decorators each produce exactly one route. The handler name climbs
+        // to the enclosing decorated_definition's function_definition.
+        const TSNode dd = ts_node_parent( n );
+        std::string  handlerName;
+        if( !ts_node_is_null( dd ) && kindIs( ts_node_type( dd ), "decorated_definition" ) )
+        {
+            const TSNode defNode = fieldChild( dd, NodeField::Definition );
+            if( !ts_node_is_null( defNode ) && kindIs( ts_node_type( defNode ), "function_definition" ) )
+            {
+                const TSNode nameNode = fieldChild( defNode, NodeField::Name );
+                if( !ts_node_is_null( nameNode ) )
+                {
+                    handlerName.assign( nodeTextOf( nameNode, src ) );
+                }
+            }
+        }
+        const TSNode expr = ts_node_named_child( n, 0 );
+        if( ts_node_is_null( expr ) || !kindIs( ts_node_type( expr ), "call" ) )
+        {
+            return;
+        }
+        const TSNode fn = fieldChild( expr, NodeField::Function );
+        if( ts_node_is_null( fn ) || !kindIs( ts_node_type( fn ), "attribute" ) )
+        {
+            return;
+        }
+        const std::string_view attrName = nodeTextOf( fieldChild( fn, NodeField::Attribute ), src );
+        const TSNode argsNode = fieldChild( expr, NodeField::Arguments );
+        const std::string path = firstPathStringArg( argsNode, src );
+        if( path.empty() )
+        {
+            return;
+        }
+        HttpMethod method = HttpMethod::Unknown;
+        if( attrName == "route" )
+        {
+            bool hasKeyword = false;
+            const HttpMethod fromKeyword = pyMethodsKeyword( argsNode, src, hasKeyword );
+            method = hasKeyword ? fromKeyword : HttpMethod::Get;
+        }
+        else
+        {
+            method = httpMethodFromName( attrName );
+            if( method == HttpMethod::Unknown )
+            {
+                return;
+            }
+        }
+        routeDefs.push_back( RouteDef{ fileId, ts_node_start_point( n ).row + 1, method, path, handlerName } );
+    }
+}
+
 // One visitor on the shared pre-order stream (streamSideCaptures below). The pass arms only on Python/JS/TS;
 // the SERVER detectors stay gated on a file-level framework signal, so a framework-free file still captures
 // no route DEF and the whole feature stays byte-inert on a framework-free corpus.
@@ -509,8 +779,6 @@ struct RouteCtx
     std::vector<RawRouteUse>*  routeUses = nullptr;
     bool                       py = false;
     bool                       js = false;
-    bool                       pyServerGated = false;
-    bool                       jsServerGated = false;
 };
 
 RouteCtx makeRouteCtx( std::uint32_t fileId, Lang lang, std::string_view src,
@@ -523,9 +791,9 @@ RouteCtx makeRouteCtx( std::uint32_t fileId, Lang lang, std::string_view src,
     cx.routeUses     = &routeUses;
     cx.py            = ( lang == Lang::Python );
     cx.js            = ( lang == Lang::TypeScript || lang == Lang::JavaScript );
-    cx.pyServerGated = cx.py && ( src.find( "fastapi" ) != std::string_view::npos || src.find( "FastAPI" ) != std::string_view::npos
-                                || src.find( "flask" )   != std::string_view::npos || src.find( "Flask" )   != std::string_view::npos );
-    cx.jsServerGated = cx.js && ( src.find( "express" ) != std::string_view::npos || src.find( "fastify" ) != std::string_view::npos );
+    // #448: the SERVER detectors moved to the tags queries (routeDefFromCapture above) — the old
+    // file-level framework gates (express/fastify, flask/fastapi text substrings) are gone with them;
+    // a framework-free file that names a handler registers a route on shape alone now.
     return cx;
 }
 
@@ -534,87 +802,19 @@ void routesVisitNode( RouteCtx& cx, TSNode n, const char* t )
     FUSEPROBE_BUMP( kRoutes );
     const std::uint32_t        fileId        = cx.fileId;
     const std::string_view     src           = cx.src;
-    std::vector<RouteDef>&     routeDefs     = *cx.routeDefs;
     std::vector<RawRouteUse>&  routeUses     = *cx.routeUses;
     const bool                 py            = cx.py;
     const bool                 js            = cx.js;
-    const bool                 pyServerGated = cx.pyServerGated;
-    const bool                 jsServerGated = cx.jsServerGated;
 
     const auto nodeSrc = [ & ]( TSNode nn ) noexcept -> std::string_view { return nodeTextOf( nn, src ); };
 
-        // Python server: @app.get("/path") / @app.route("/path", methods=[...]) directly above a def.
-        if( pyServerGated && kindIs( t, "decorated_definition" ) )
-        {
-            const TSNode defNode = fieldChild( n, NodeField::Definition );
-            std::string  handlerName;
-            if( !ts_node_is_null( defNode ) && kindIs( ts_node_type( defNode ), "function_definition" ) )
-            {
-                const TSNode nameNode = fieldChild( defNode, NodeField::Name );
-                if( !ts_node_is_null( nameNode ) )
-                {
-                    handlerName.assign( nodeSrc( nameNode ) );
-                }
-            }
-            // decorators of ONE definition: the count comes from the input, and a comment between two
-            // decorators is a further child, so the indexed form was O(children²) here too. No scaling arm
-            // exists for it (a decorator flood is not a shape any corpus produces) — this is the
-            // pure-iteration conversion, covered by the byte-identical arms (test/childwalkscalecheck.sh).
-            ChildCursor cursor( n );
-            forEachChild( n, cursor.cur, [ & ]( TSNode dec )
-            {
-                if( !kindIs( ts_node_type( dec ), "decorator" ) )
-                {
-                    return true;
-                }
-                const TSNode expr = ts_node_named_child( dec, 0 );
-                if( ts_node_is_null( expr ) || !kindIs( ts_node_type( expr ), "call" ) )
-                {
-                    return true;
-                }
-                const TSNode fn = fieldChild( expr, NodeField::Function );
-                if( ts_node_is_null( fn ) || !kindIs( ts_node_type( fn ), "attribute" ) )
-                {
-                    return true;
-                }
-                const std::string_view attrName = nodeSrc( fieldChild( fn, NodeField::Attribute ) );
-                const TSNode argsNode = fieldChild( expr, NodeField::Arguments );
-                const std::string path = firstPathStringArg( argsNode, src );
-                if( path.empty() )
-                {
-                    return true;
-                }
-
-                HttpMethod method = HttpMethod::Unknown;
-                if( attrName == "route" )
-                {
-                    bool hasKeyword = false;
-                    const HttpMethod fromKeyword = pyMethodsKeyword( argsNode, src, hasKeyword );
-                    method = hasKeyword ? fromKeyword : HttpMethod::Get;   // Flask default: GET when methods= absent
-                }
-                else
-                {
-                    method = httpMethodFromName( attrName );
-                    if( method == HttpMethod::Unknown )
-                    {
-                        return true; // not a recognized verb shortcut (e.g. .on_event)
-                    }
-                }
-                routeDefs.push_back( RouteDef{ fileId, ts_node_start_point( n ).row + 1, method, path, handlerName } );
-                return true;
-            } );
-        }
-        // JS/TS: ONE dispatch over every call_expression — client shapes (`fetch`, `axios.<verb>`) are
-        // checked FIRST and UNCONDITIONALLY (their callee shape is specific enough to need no file gate),
-        // so a server-gated file's axios/fetch calls are NEVER misread as a route DEF; app.get(...)/
-        // router.post(...) is the gated FALLBACK, tried only when neither client shape matched. This also
-        // fixes the structural trap an `if/else if` split on `jsServerGated` vs `js` would fall into: once
-        // the (possibly file-gated) branch claims a call_expression, an else-if chain never lets the OTHER
-        // shape see that same node.
-        else if( js && kindIs( t, "call_expression" ) )
+        // JS/TS: ONE dispatch        // #448: the server side (`obj.VERB('/path', handler)`) reads as a tags capture now
+        // (routeDefFromCapture above, queries/{javascript,typescript,tsx}/tags.scm); this walk keeps
+        // the CLIENT shapes only — `fetch(...)` and `axios.<verb>(...)` — whose callee shape is
+        // specific enough to have never needed a file gate.
+        if( js && kindIs( t, "call_expression" ) )
         {
             const TSNode fn = fieldChild( n, NodeField::Function );
-            bool handled = false;
 
             if( !ts_node_is_null( fn ) && kindIs( ts_node_type( fn ), "identifier" ) && nodeSrc( fn ) == "fetch" )
             {
@@ -629,7 +829,6 @@ void routesVisitNode( RouteCtx& cx, TSNode n, const char* t )
                     }
                     routeUses.push_back( RawRouteUse{ fileId, ts_node_start_byte( n ), ts_node_start_point( n ).row + 1, method, path } );
                 }
-                handled = true;   // "fetch(...)" is never ALSO a server registrar shape
             }
             else if( !ts_node_is_null( fn ) && kindIs( ts_node_type( fn ), "member_expression" ) )
             {
@@ -647,30 +846,10 @@ void routesVisitNode( RouteCtx& cx, TSNode n, const char* t )
                             routeUses.push_back( RawRouteUse{ fileId, ts_node_start_byte( n ), ts_node_start_point( n ).row + 1, method, path } );
                         }
                     }
-                    handled = true;   // "axios.<verb>(...)" is never ALSO a server registrar shape
-                }
-            }
-
-            // JS/TS server FALLBACK: app.get('/path', handler) / router.post('/path', mw, handler) — last
-            // arg = handler. Only tried when the callee wasn't already claimed by a client shape above, and
-            // only on a file-level framework signal (captureFfi's pybind-gate posture).
-            if( !handled && jsServerGated && !ts_node_is_null( fn ) && kindIs( ts_node_type( fn ), "member_expression" ) )
-            {
-                const TSNode propN     = fieldChild( fn, NodeField::Property );
-                const HttpMethod method = httpMethodFromName( nodeSrc( propN ) );
-                if( method != HttpMethod::Unknown )
-                {
-                    const TSNode argsNode = fieldChild( n, NodeField::Arguments );
-                    const std::string path = firstPathStringArg( argsNode, src );
-                    if( !path.empty() )
-                    {
-                        const std::string handlerName = lastArgHandlerName( argsNode, src );
-                        routeDefs.push_back( RouteDef{ fileId, ts_node_start_point( n ).row + 1, method, path, handlerName } );
-                    }
                 }
             }
         }
-        // Python client: requests.get('/path') / requests.post('/path', json=...)
+                // Python client: requests.get('/path') / requests.post('/path', json=...)
         else if( py && kindIs( t, "call" ) )
         {
             const TSNode fn = fieldChild( n, NodeField::Function );
@@ -1812,7 +1991,7 @@ inline void foldFieldDefs( std::vector<RawDef>& defs, std::size_t first, Lang la
         if( keep && d.kind == SymKind::Field && lang == Lang::Python )
         {
             const std::string key = d.scope + '\x1f' + d.name;
-            const auto        at  = std::lower_bound( seenPyField.begin(), seenPyField.end(), key );
+            const auto        at  = rw::sortutil::lowerBound( seenPyField.begin(), seenPyField.end(), key );
             keep = at == seenPyField.end() || *at != key;
             if( keep )
             {
@@ -2835,6 +3014,13 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
     d.name      = std::move( indexed.name );
     d.kind      = indexed.kind;
     d.testScope = definitionTestScope( file, id, code );
+    // #452: Swift's entry-declaration type — `@main struct Tool { static func main() }`. Judged on the SAME defNode as
+    // testScope (an existing channel, no new walk); only a Swift type declaration can carry it, so every other language
+    // pays one style check.
+    d.entryDecl = ( inventoryEntryStyle( file.le.lang ) == InventoryEntryStyle::EntryAttrType && d.kind == SymKind::Class
+                    && swiftDeclCarriesMainAttr( code.defNode, file.src ) )
+                      ? std::uint8_t( 1 )
+                      : std::uint8_t( 0 );
     // Internal linkage (model.h Symbol::internalLinkage): C and C++ only, read off defNode — the node that owns
     // the storage class and whose ancestors are the enclosing namespaces (ingest_names.h::cppInternalLinkage).
     d.internalLinkage = internalLinkageBit( file.le.lang, code.defNode, file.src );
@@ -3170,7 +3356,8 @@ inline void captureRubyFilePasses( const TagsFile& file, TagsSinks& sinks )
 void captureTagsFacts( TSQueryCursor* cursor, const LangEntry& le, std::uint32_t fileId, std::string_view src, TSNode root,
                        std::vector<RawDef>& defs, std::vector<RawRef>& refs, std::vector<RawBind>& binds, std::vector<Include>& includes,
                        const std::vector<PreprocDeadRange>& ppDead, ExtractShortfall& shortfall, TagsCapture mode = TagsCapture::Full,
-                       std::string_view fileStem = {} )   // the file's stem: the name of a bare `module.exports = <anonymous fn>` (JS)
+                       std::string_view fileStem = {},   // the file's stem: the name of a bare `module.exports = <anonymous fn>` (JS)
+                       std::vector<RouteDef>* routeDefs = nullptr )   // #448: the @route.def capture's sink (a definitions-only pass passes none)
 {
     if( cursor == nullptr )
     {
@@ -3218,6 +3405,21 @@ void captureTagsFacts( TSQueryCursor* cursor, const LangEntry& le, std::uint32_t
             if( !passesStringPredicates( query, match, src ) )
             {
                 continue;
+            }
+            // #448: the route-registration capture — neither a def nor a reference; its pattern yields this one
+            // capture only, so handling it here ends the match.
+            if( match.capture_count == 1 )
+            {
+                uint32_t               capLen = 0;
+                const char*            capName = ts_query_capture_name_for_id( query, match.captures[ 0 ].index, &capLen );
+                if( std::string_view( capName, capLen ) == "route.def" )
+                {
+                    if( routeDefs != nullptr && file.full )
+                    {
+                        routeDefFromCapture( fileId, src, match.captures[ 0 ].node, *routeDefs );
+                    }
+                    continue;
+                }
             }
             const TagsMatch m = readTagsMatch( file, sinks, query, match );
             // Some patterns (e.g. a bare (identifier) @name) carry no @definition/@reference wrapper: a name without a role is

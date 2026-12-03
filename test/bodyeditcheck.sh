@@ -13,7 +13,9 @@
 #   (E4)  other-file bodies unchanged: every <b> element of the OFF page outside the top file is on the ON page byte for byte, in order
 #   (E5)  NOT APPLIED: a non-edit task ("rank symbols ..."), page 2, --bodies=inline, and RIPWIRE_BODY_POINTERS=1 (the pointer form
 #         decides) are byte-identical with the form on (default) and off (RIPWIRE_BODIES_EDIT=0)
-#   (E6)  est_tokens= below the OFF page's; page smaller
+#   (E6)  est_tokens= below the OFF page's; page smaller. Read with RIPWIRE_READ_NARROW_A=0 on both pages: READ-NARROW-A
+#         (src/forreadnarrow.h) writes pointer ranges on the FINISHED page into the room it has left under its ceiling, so the room the
+#         edit form frees can be spent on ranges; the saving the form makes is what the fit decides, before those decorations
 #   (E7)  well formed (xmllint), no newline outside CDATA is checked by xmllint's parse of the minified root, deterministic (two runs)
 #   (E8)  MUTATION NEGATIVE CONTROLS: E2's detector FAILS on the OFF page; E4's FAILS on an ON page with one other-file body removed
 set -u
@@ -36,6 +38,7 @@ PLAIN="rank symbols by pagerank and serialize the map"
 rw(){ RIPWIRE_ROUTING=0 "$BIN" src --no-cache "$@" 2>/dev/null; }   # the OFF switch
 on(){ "$BIN" src --no-cache "$@" 2>/dev/null; }                      # the default
 rw --for="$EDIT" >"$WORK/edit.off";  on --for="$EDIT" >"$WORK/edit.on";  on --for="$EDIT" >"$WORK/edit.on2"
+RIPWIRE_READ_NARROW_A=0 rw --for="$EDIT" >"$WORK/edit.off.nr"; RIPWIRE_READ_NARROW_A=0 on --for="$EDIT" >"$WORK/edit.on.nr"   # status: the pages are the verdict; judge (J6) FAILs an empty one
 rw --for="$PLAIN" >"$WORK/plain.off"; on --for="$PLAIN" >"$WORK/plain.on"
 rw --for="$EDIT" --page-bytes=12000:2 >"$WORK/p2.off"; on --for="$EDIT" --page-bytes=12000:2 >"$WORK/p2.on"
 rw --for="$EDIT" --bodies=inline >"$WORK/il.off"; on --for="$EDIT" --bodies=inline >"$WORK/il.on"
@@ -103,7 +106,12 @@ arm E4 "(E4) other-file bodies are unchanged, in order" "(E4) an other-file body
 for n in plain p2 il; do if same "$WORK/$n.k0" "$WORK/$n.on"; then ok "(E5) $n: byte-identical with the form off"; else no "(E5) $n: the variable changed it"; fi; done
 if same "$WORK/pt.k0" "$WORK/pt.on"; then ok "(E5) RIPWIRE_BODY_POINTERS=1 decides over RIPWIRE_BODIES_EDIT"; else no "(E5) the edit form overrode the pointer form"; fi
 if [ -s "$WORK/pt.on" ] && grep -q 'body_form="pointer"' "$WORK/pt.on"; then ok "(E5) the pointer form is served under both variables"; else no "(E5) no pointer form under both variables"; fi
-arm E6 "(E6) est_tokens= and the page are smaller than OFF" "(E6) est_tokens= or the page did not shrink"
+J6="$( judge "$WORK/edit.off.nr" "$WORK/edit.on.nr" )"
+case " $J6 " in *" E6=1 "*) ok "(E6) est_tokens= and the page are smaller than OFF (pointer ranges off on both)";;
+                *) no "(E6) est_tokens= or the page did not shrink (pointer ranges off on both)";; esac
+for f in edit.off.nr edit.on.nr edit.off edit.on; do   # report-only: what the ranges spend of the saving on the served pages
+    printf '  INFO  (E6) %s: %s B, est_tokens=%s\n' "$f" "$( wc -c <"$WORK/$f" | tr -d ' ' )" "$( grep -o ' est_tokens="[0-9]*"' "$WORK/$f" | head -1 | tr -dc 0-9 )"
+done
 if xmllint --noout "$WORK/edit.on" 2>/dev/null; then ok "(E7) well formed"; else no "(E7) xmllint rejects the ON page"; fi
 if same "$WORK/edit.on" "$WORK/edit.on2"; then ok "(E7) two ON runs byte-identical"; else no "(E7) two ON runs differ"; fi
 M="$( judge "$WORK/edit.off" "$WORK/edit.off" )"

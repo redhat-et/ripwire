@@ -511,9 +511,13 @@ PY_EOF
 # AF1-fix (2026-11-18): re-authored. A block legend spelled `ripwire for lit:` now travels with its <lit> (foranswerfirst.h
 # commentFirstWord), so G sizes the old fixture's <lit> WITH its three legend comments (1,798 + 1,529 B) and the guard rightly
 # declines it (tail row 24 would leave the stop); G is unchanged. This task's <lit> fits with its legend, so G fires again.
+# Train 0.7.1: G judges the permutation's plan, which runs before READ-NARROW-A (#963, src/forreadnarrow.h) writes its pointer
+# ranges, so this pair is captured with RIPWIRE_READ_NARROW_A=0. On this whole answer (--page-bytes=0: no page, so no ceiling) the
+# ranges add ~270 B ahead of <tail> after the guard decided (tail row 24: 11,784 B planned, 12,052 B decorated); on a paged page 1
+# they go in only within the budget_bytes= it states (readnarrowacheck), so they never push a row the plan delivered off the page.
 TASK_L="where is RIPWIRE_NO_SHORT_KEY read"
-cap "$WORK/l_new.xml" "$TASK_L" $OPTIN $WHOLE
-cap "$WORK/l_old.xml" "$TASK_L" $LEGACY
+RIPWIRE_READ_NARROW_A=0 cap "$WORK/l_new.xml" "$TASK_L" $OPTIN $WHOLE
+RIPWIRE_READ_NARROW_A=0 cap "$WORK/l_old.xml" "$TASK_L" $LEGACY
 python3 - "$WORK" <<'PY_AF2'
 import re, sys, os
 W = sys.argv[1]; STOP = 12000; K = 24; bad = 0

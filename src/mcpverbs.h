@@ -31,10 +31,12 @@
 #include "foractline.h"    // BR1: actline::insertActLine — the CLI --for's act line, on the MCP `for` bundle
 #include "forkeybody.h"    // PB1: keybody::keyBodyFor — the pack_task bundle's one key body (KB1's pick)
 #include "forqsites.h"     // θ11 (default on, RIPWIRE_THETA11=0 off): the CLI --for's question-sites block, the same one inside this bundle's root
+#include "forreadnarrow.h"   // READ-NARROW-A: decoratePointers — the logged pointer ranges, written into the finished page within its ceiling
 #include "tracelocus.h"    // L4: the shared --from-trace / MCP from_trace bundle assembler (fromTraceBundleText)
 #include "countfloor.h"     // count-floor: a row's callers=/implementors= floor marker and its follow-up (CLI and MCP share it)
 #include "grepcarrier.h"    // L4: a grep enclosing row's carrier reads/vals (CLI and MCP share it)
 #include "editcheck.h"     // L4: the shared --edit-check / MCP edit_check contract-comparison core (editCheckBundleText)
+#include "answergrade.h"    // S3 GRADE-REACH: callerSetFields — the CLI --callers root's set=/why=/unproven=, on find_referencing_symbols
 #include "callhierarchy.h"  // H14/M13: the shared 1-hop call-hierarchy computation — find_symbol / find_referencing_symbols
 #include "graphlegend.h"   // §H4 §3.4: the ONE counts_floor= marker + shared graph-count legend wording (CLI ≡ MCP)
 #include "crossref.h"      // the shared cross-branch content index (whereis / stray_content)
@@ -69,6 +71,7 @@
 #include "pathroute.h"     // PATH-ROUTE v2: the route verdict, the CLI --path's own predicate
 #include "pathanswer.h"    // PATH-ANSWER: the CLI --path's own answer writer
 #include "defslookup.h"    // D2 part 5: pathAltsOf — path_between's inline alternatives, as on the CLI
+#include "defsdecl.h"      // DEFS-DECL-TYPED: find_symbol's symbol object carries the CLI --defs row's decl / type keys
 
 #include <filesystem>      // §B6 M3: the shared root-path existence/directory check (mcpRootRefusal below)
 #include <functional>
@@ -798,8 +801,10 @@ inline std::string symbolQueryNotes( bool anyVia, bool anyLink, bool anyMiss )
     return out;
 }
 
+// `gradeSet`: this answer is the one served (the live find_referencing_symbols call, or its batch arm, which serves it verbatim;
+// the grade on), so its root carries the CLI --callers root's set= grade. A `for` block's never does (MainDispatch::gradeSet's rule).
 inline std::string symbolQueryJson( const std::string& root, const std::string& name, bool referencingOnly,
-                                    McpPageArgs page = {} )
+                                    McpPageArgs page = {}, RedactCounts* redact = nullptr, bool gradeSet = false )
 {
     const McpIndex&     ix  = getIndex( root );
     const IngestResult& ing = ix.ing;
@@ -819,7 +824,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     // collected with a second pass in the callee direction — one computation each, never a hand-rolled walk.
     const CallHierarchyRows chCallers = referencingOnly
                                             ? CallHierarchyRows{}
-                                            : rw::callHierarchyRows( ing, g, name, /*wantCallers=*/true, &valueRefIndexOf( ix ) );
+                                            : rw::callHierarchyRows( ing, g, sqName, /*wantCallers=*/true, &valueRefIndexOf( ix ) );   // X2 3b: the bound spelling
     const std::vector<NodeId>& calledBy = referencingOnly ? chRows.rows : chCallers.rows;
     const std::vector<NodeId>& calls    = chRows.rows;
 
@@ -935,7 +940,9 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     {
         out += "\"root\":\"" + mcpdetail::jsonEscape( root ) + "\",";
     }
-    out += "\"symbol\":" + symObj( chRows.matches.front(), false );
+    // DEFS-DECL-TYPED (RIPWIRE_DEFS_DECL): the CLI --defs row's decl / type keys, by the same rule and helper (surface parity)
+    out += "\"symbol\":" + symObj( chRows.matches.front(), false,
+                                    referencingOnly ? std::string() : defsdecl::symbolKeysJson( ing, g, name, chRows.matches.front(), redact ) );
     // §P10.6 / A6, in the CLI's own key names: defs= = definitions the name resolved to (the rows below are
     // the UNION of all of their neighbours), count= = the un-windowed row total, hop_tested/hop_untested =
     // the partition over that full set.
@@ -945,6 +952,7 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     // stay (mcpattrparitycheck), and count_of names the array they total, right beside them
     // (test/mcptwinclaimscheck.sh (C)). find_referencing_symbols has one array, so it needs no label.
     out += ( chRows.narrowed.empty() ? std::string() : ",\"narrowed\":\"" + mcpdetail::jsonEscape( chRows.narrowed.front() ) + "\"" )   // GV-PATH-BIND: the CLI JSON root's key
+         + fileScopeKeyJson( chRows.fileScope )   // X2 3b: the CLI JSON root's file key
          + sourceCopyKeysJson( ing, chRows.copies )   // CALLERS-TWO-COPY-BIND: the CLI JSON root's copy_p / copy_next
          + ",\"defs\":" + std::to_string( chRows.matches.size() )
          + ",\"count\":" + std::to_string( rowTotal )
@@ -962,6 +970,11 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
          + symbolQueryNextField( referencingOnly, pwPrimary, rowTotal, page, sqName, chNextSelector )   // P3 (L7): the CLI root's next= (mcpattrparitycheck)
          + nextFieldJson( referencingOnly ? directRootAllNext( "--callers=", sqName, pwPrimary.end < rowTotal, rowTotal ) : std::string(),
                           "all_next" );   // BAND DC: the CLI root's all_next=, by the same rule (callers direction only)
+    // S3 GRADE-REACH: the CLI --callers root's set=/why=/unproven=, the same call over the same window (callers direction only)
+    const std::string sqGrade = gradeSet && referencingOnly ? answergrade::gradeKeysJson( answergrade::callerSetFields( ing, g, chRows.matches, sqSym,
+                                                                    { pwPrimary.end - pwPrimary.begin, rowTotal }, sqSingleRoot ? std::string_view( root ) : std::string_view() ) )
+                                                            : std::string();
+    out += sqGrade;
     if( !referencingOnly && chRows.bodylessDefs > 0 )
     {
         out += ",\"bodyless_defs\":" + std::to_string( chRows.bodylessDefs );
@@ -998,12 +1011,14 @@ inline std::string symbolQueryJson( const std::string& root, const std::string& 
     out += symbolQueryNotes( anyVia, anyLink, anyMiss );
     out += nextFieldJson( splitArmLegend( anySplit ), "split_note" );   // attrib-multidef Q1: likewise for "prov":"split"
     out += nextFieldJson( viaImplLegend( anyImpl ), "impl_note" );      // lane L6: likewise for "via":"impl"
-    out += nextFieldJson( narrowedVerbLegend( !chRows.narrowed.empty() ), "narrowed_note" );   // CALLERS-TWO-COPY: the CLI legend's narrowed= reading, only with the key
+    out += nextFieldJson( narrowedVerbLegend( !chRows.narrowed.empty() ), "narrowed_note" );
+    out += nextFieldJson( fileScopeVerbLegend( !chRows.fileScope.empty() ), "file_note" );   // X2 3b: the CLI legend's file= reading, only with the key   // CALLERS-TWO-COPY: the CLI legend's narrowed= reading, only with the key
     out += nextFieldJson( std::string( viaMacroLegend( anyMacro ) ) + viaMacroCappedLegend( chRows.viaMacroWithheld > 0 ), "via_macro_note" );   // BX1 FIX 2; + the ceiling
     out += nextFieldJson( sourceCopyLegend( !chRows.copies.empty() ), "copy_note" );   // CALLERS-TWO-COPY-BIND: likewise for copy_p / copy_next
     out += declinedSitesJson( sqDc, referencingOnly, /*mcp=*/true );   // lane declined-sites: the CLI <dc> rows, never in calls/calledBy or count
     out += nextFieldJson( declinedSitesLegend( declinedSitesLegendFlags( sqDc, referencingOnly, sqDcCut ), /*mcp=*/true ), "declined_note" );   // their reading, only when they ride
-    out += nextFieldJson( callSitesAtLegend( calledBySites.any, calledBySites.anyCut, kCallSitesPerRowCap ), "sites_note" );   // CALLSITE-AT: its reading, only when a row carries it (nextFieldJson: "" -> no key, JSON-escaped)
+    out += nextFieldJson( callSitesAtLegend( calledBySites.any, calledBySites.anyCut, kCallSitesPerRowCap ), "sites_note" );
+    out += nextFieldJson( sqGrade.empty() ? std::string_view() : answergrade::kCallersSetLegend, "set_note" );   // S3: the CLI legend's set= reading, only with the key   // CALLSITE-AT: its reading, only when a row carries it (nextFieldJson: "" -> no key, JSON-escaped)
     // Reference-as-value round: the CLI's <vrs> window, the same rows (callhierarchy.h computed them once): valueRefs =
     // where the symbol is USED AS A VALUE (the --callers side), valueCallees = what it stores/passes and may call
     // through (the --callees side, find_symbol only). Absent when empty; value_refs is the callers-side count, beside
@@ -1453,6 +1468,14 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
     const bool scanExhaustive  = collected.cleanScan() && aux.oversizeUnread == 0;   // LARGE-PARTIAL-1: the CLI's oversize term
     const bool windowWhole     = grepPage.begin == 0 && grepPage.end == collected.raw.size();
     const bool nothingHeldBack = tierReport.suppressedComment == 0 && tierReport.suppressedString == 0;
+    // S3 GRADE-REACH: the CLI <grep> root's set=/why=/unproven= (verbs_grep.h grepGrade, answergrade.h gradeGrepListing) as JSON keys
+    // after complete, from the same four conditions — this verb is literal-only, so the regex arm never fires (mcpclidiffcheck LENS2)
+    const std::string grepGrade = !answergrade::answerGradeOn() ? std::string()
+                                : answergrade::gradeKeysJson( answergrade::gradeAttrs( answergrade::gradeGrepListing(
+                                      { .regex       = false,
+                                        .scanClean   = collected.cleanScan() && !ing.memoryStop.isSet() && aux.oversizeUnread == 0,
+                                        .windowWhole = windowWhole,
+                                        .heldBack    = tierReport.suppressedComment + tierReport.suppressedString } ) ) );
 
     // R-H: the CLI tierAttr twin (helper above) — empty when nothing was held back.
     // N2: hits_capped puts the floor on this root through the disclosure (L4's found-not-fixed MCP twin, closed here);
@@ -1483,6 +1506,7 @@ inline std::string grepHitsJson( const std::string& root, const std::string& pat
                                       /*collectionCapped=*/collected.isBudgetReached )   // H8/N2: the cap hits_capped names floors this root (CLI parity)
                     + ",\"hits_capped\":" + ( collected.isBudgetReached ? "true" : "false" )
                     + ( scanExhaustive && windowWhole && nothingHeldBack && !ing.memoryStop.isSet() ? ",\"complete\":true" : "" )   // notfound-on-cut: a cut index never claims it
+                    + grepGrade
                     // P3 (L7): the CLI grep root's next= — the same three-way rule (verbs_grep.h), mcpclidiffcheck LENS2
                     + nextFieldJson( grepMetaNextOr( pattern, [ & ] { return ( grepPage.end < collected.raw.size() || collected.isBudgetReached )
                                          ? nextFlag( "--grep=", pattern ) + " --offset=" + std::to_string( grepPage.end ) + " --legend=compact"
@@ -2727,6 +2751,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
                                                         // pre-stub render (mcp.h validates the closed set before this call)
                                 std::string_view rows = {} )   // MR1: the CLI --rows= twin ("" = RIPWIRE_NO_ROWLINES decides)
 {
+    rw::readnarrow::resetRangeLog();   // READ-NARROW-A (forreadnarrow.h): this call's pointer ranges only
     const std::size_t forBudgetBytes = budgetTokens > 0 ? budgetBytesForTokens( budgetTokens )
                                                         : kForPayloadBudgetBytes;
     const McpIndex&          ix        = getIndex( root );
@@ -3241,7 +3266,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     const auto insertActLineMcp = [&out, &answerPrice]( std::size_t limit )
     {
         rw::ForAnswerLedger ledger{ .priced = true, .markupBytes = answerPrice.markupBytes, .bodyTokens = answerPrice.bodyTokens };
-        (void)rw::actline::insertActLine( out, limit, &ledger );
+        if( rw::actline::insertActLine( out, limit, &ledger ) ) { answerPrice.markupBytes = ledger.markupBytes; }   // the price follows the line (READ-NARROW-A reads it)
     };
     // K-WRONGSYM (src/forfilesyms.h): the CLI --for's <syms> goes LAST before </ctx> (after the row blocks and the graph verb below, as on the CLI)
     // DECL-ROW (src/fordeclrow.h): the CLI --for's task-read row blocks, one renderer, before </ctx>, not priced; under a budget the tag is held="budget", as there
@@ -3271,6 +3296,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
             insertActLineMcp( std::size_t( budgetTokens ) );   // BR1b: as below
             rw::rowlines::encodeRows( out, rows, rw::rowlines::SectionComments::AsLines );   // MR1: last, as on the CLI (below)
             (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );   // θ11: as below
+            (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::tokenCeiling( std::size_t( budgetTokens ), forHeldBlocksPrice( out ) ), &answerPrice );   // READ-NARROW-A: as below, within budget_tokens
             return out;
         }
         std::string verb;
@@ -3313,6 +3339,11 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
     // θ11 (forqsites.h; default on, RIPWIRE_THETA11=0 off): the CLI's page-1 block, inside the root, unpriced, under budget_tokens too (its own 1,000 B);
     // this bundle is the whole answer (the file and candidate pages returned above), and the index it reads is the one loaded above
     (void)rw::qsites::insertBlock( out, rw::qsites::questionSitesBlock( ing, task, flRootArg ) );
+    // READ-NARROW-A (forreadnarrow.h): LAST, on the finished bundle, so every stage above planned it as the switched-off one; the
+    // logged pointer ranges go into its pointer rows (this bundle is whole: no byte ceiling; under budget_tokens, the held branch's
+    // token ceiling above), priced through the root's own inputs (answerPrice, current after insertFileSyms and the act line): the
+    // <syms> block rides unpriced, so the page alone cannot say what was priced. Gate: test/readnarrowacheck.sh (M).
+    (void)rw::readnarrow::decoratePointers( out, rw::readnarrow::budgetCeiling( std::size_t( budgetTokens ), forHeldBlocksPrice( out ) ), &answerPrice );
     return out;
 }
 
@@ -4727,7 +4758,7 @@ inline void packConnect( std::FILE* out, const IngestResult& ing, const Graph& g
                 steiner.clear();
                 for( NodeId v : u.nodes )
                 {
-                    if( !std::binary_search( grp.terminals.begin(), grp.terminals.end(), v ) )
+                    if( !rw::sortutil::binarySearch( grp.terminals.begin(), grp.terminals.end(), v ) )
                     {
                         steiner.push_back( v );
                     }
@@ -5122,6 +5153,7 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
     rw::quality::countAckRescues( oc.regs, acks, heal.ackRemap, oc.ackedByRename, oc.ackedByContent );
     oc.identityJson     = rw::quality::identityDisclosure( heal ).second;   // H14: the CLI's own disclosure, verbatim
     oc.ackedCount   = rw::quality::applyAckRatchet( oc.regs, acks );
+    rw::quality::mergeOverlappingCloneRows( oc.regs, passes, g, ing, root );
 
     // L2 — same stale-ack disclosure the CLI's --quality-delta reports (see quality.h's computeStaleAcks):
     // checked against THIS working tree, never the baseline above, so it costs one more computeSnapshot pass
@@ -5266,6 +5298,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
         {
             out += ",\"call\":\"" + mcpdetail::jsonEscape( r.call ) + "\""; // QD-UNCHECKED-STATUS (mirrors the XML)
         }
+        out += rw::quality::cloneRowAttrs( r, /*json=*/true );   // LAND-809 (mirrors the XML)
         for( const auto& [ name, text ] : { std::pair<const char*, const std::string*>{ "why", &r.why }, { "fix", &r.fix }, { "locals", &r.locals } } )
         {
             if( !text->empty() )
@@ -6670,7 +6703,7 @@ inline BatchSub runBatchSub( const std::string& root, const std::string& obj, in
         {
             return bad( missingField( "find_symbol" ) );
         }
-        r.payload = symbolQueryJson( root, symbol, false, pageParse.page );   // M13: the batch arm pages these too
+        r.payload = symbolQueryJson( root, symbol, false, pageParse.page, redactPtr );   // M13: the batch arm pages these too; decl= is source text
         if( r.payload.empty() )
         {
             return bad( symbolMissing( "find_symbol", symbol ) );
@@ -6682,7 +6715,7 @@ inline BatchSub runBatchSub( const std::string& root, const std::string& obj, in
         {
             return bad( missingField( "find_referencing_symbols" ) );
         }
-        r.payload = symbolQueryJson( root, symbol, true, pageParse.page );    // M13: same window as the live verb
+        r.payload = symbolQueryJson( root, symbol, true, pageParse.page, nullptr, answergrade::answerGradeOn() );   // M13: same window as the live verb; S3: its grade
         if( r.payload.empty() )
         {
             return bad( symbolMissing( "find_referencing_symbols", symbol ) );

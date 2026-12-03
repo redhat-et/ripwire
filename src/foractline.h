@@ -54,6 +54,7 @@
 #include "forbudgetfit.h"     // ForAnswerLedger — the render's priced ledger the line re-prices through and keeps current
 #include "foranswerfirst.h"   // rootBody / topLevelBlocks — the one CDATA-safe scanner of a --for answer's blocks
 #include "forpages.h"         // detail::rootPriceSpan — the one reader of where a document's price sits (pricePage's)
+#include "forreadhint.h"      // READ-HINT: readAttr / kReadHintClause — the same ranges as Read parameters (RIPWIRE_READ_HINT=1)
 #include "forrowlines.h"      // readSection — the one strict row reader
 #include "serialize.h"        // attrOf — the one reader of a printed tag's attribute value
 
@@ -178,8 +179,9 @@ inline bool insertActLine( std::string& doc, std::size_t maxEstTokens = 0, ForAn
     const std::size_t clauseAt = lead == blocks.begin() ? rb->openEnd + 1 : std::prev( lead )->end;
     std::string       was      = maxEstTokens > 0 ? doc : std::string();
     const std::size_t before   = doc.size();
-    doc.insert( lineAt, "<act read=\"" + *value + "\"/>" );   // the later position first, so clauseAt still holds
-    doc.insert( clauseAt, kActClause );
+    const std::string readAttr = readhint::readAttr( *value );   // "" unless RIPWIRE_READ_HINT=1: then derived from *value alone
+    doc.insert( lineAt, "<act read=\"" + *value + "\"" + readAttr + "/>" );   // the later position first, so clauseAt still holds
+    doc.insert( clauseAt, readAttr.empty() ? std::string( kActClause ) : std::string( kActClause ).append( readhint::kReadHintClause ) );
     const std::size_t added = doc.size() - before;
     if( ledger != nullptr && ledger->priced )
     {

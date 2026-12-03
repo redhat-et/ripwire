@@ -58,6 +58,7 @@
 #include "serialize.h" // escapeXml
 #include "infra/tablelookup.h" // isOneOf
 #include "valuerefindex.h" // ValueRefIndex::isValueReferenced
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <array>
@@ -381,7 +382,7 @@ inline bool cTypeMentionNotDefinition( const Symbol& s, std::string_view src ) n
 inline bool jsIsExported( const IngestResult& ing, const Symbol& s, std::string_view src, std::span<const std::string_view> exportedNames ) noexcept
 {
     (void)ing;
-    if( std::ranges::binary_search( exportedNames, std::string_view( s.name ), sortutil::svLess ) )
+    if( rw::sortutil::binarySearch( exportedNames, std::string_view( s.name ), sortutil::svLess ) )
     {
         return true;
     }
@@ -676,7 +677,7 @@ inline void hedgeOwnersOfMembers( std::span<Row> rows )
         {
             continue;
         }
-        const auto owner = std::ranges::lower_bound( rows, r.ownerName, sortutil::svLess, &Row::name );
+        const auto owner = rw::sortutil::lowerBound( rows, r.ownerName, sortutil::svLess, &Row::name );
         if( owner != rows.end() && owner->name == r.ownerName && owner->name != r.name )
         {
             owner->why |= kWhyMembers;
@@ -971,7 +972,7 @@ public:
                     lineRead = true;
                 }
                 const std::uint64_t here = ( std::uint64_t( fileId ) << 32 ) | lineNo;
-                if( !commentLine && !( !manifest && std::ranges::binary_search( r->ownLines, here ) ) )
+                if( !commentLine && !( !manifest && rw::sortutil::binarySearch( r->ownLines, here ) ) )
                 {
                     scan.hit( *r, fileId, lineNo, lineText(), at - lineStart, isTest, isTargetOf( scan ), cFamily, manifest );
                 }
@@ -1090,7 +1091,7 @@ private:
 
     Row* find( std::string_view w ) noexcept
     {
-        const auto it = std::ranges::lower_bound( names_, w, sortutil::svLess );
+        const auto it = rw::sortutil::lowerBound( names_, w, sortutil::svLess );
         return it != names_.end() && *it == w ? &rows_[std::size_t( it - names_.begin() )] : nullptr;
     }
 
@@ -1708,7 +1709,7 @@ private:
 
     void markPrefixRows( std::string_view prefix ) noexcept
     {
-        for( auto it = std::ranges::lower_bound( names_, prefix, sortutil::svLess ); it != names_.end() && it->starts_with( prefix ); ++it )
+        for( auto it = rw::sortutil::lowerBound( names_, prefix, sortutil::svLess ); it != names_.end() && it->starts_with( prefix ); ++it )
         {
             rows_[std::size_t( it - names_.begin() )].why |= kWhyBuilt;
         }
@@ -1824,7 +1825,7 @@ private:
         const char close = src[e];
         if( close == q )
         {
-            if( Row* r = find( lit ); r != nullptr && std::ranges::binary_search( r->ownLines, ( std::uint64_t( fileId ) << 32 ) | lineNo ) )
+            if( Row* r = find( lit ); r != nullptr && rw::sortutil::binarySearch( r->ownLines, ( std::uint64_t( fileId ) << 32 ) | lineNo ) )
             {
                 // `T = TypeVar("T")`: the def's own line naming itself is no use of it
             }
@@ -2314,7 +2315,7 @@ inline void walkUnindexed( const IngestResult& ing, ExtraFiles& st, Visit&& visi
             break;
         }
         const std::string rel = it->path().lexically_relative( ing.crawlRoot ).generic_string();
-        if( std::ranges::binary_search( indexed, std::string_view( rel ), sortutil::svLess ) )
+        if( rw::sortutil::binarySearch( indexed, std::string_view( rel ), sortutil::svLess ) )
         {
             continue;
         }
@@ -2587,7 +2588,7 @@ inline FileTable buildFileTable( const IngestResult& ing, const Graph& g, const 
         {
             continue; // the word stays a use: the scan reads this line as one
         }
-        auto it = std::ranges::lower_bound( table.rows, std::string_view( s.name ), sortutil::svLess, &Row::name );
+        auto it = rw::sortutil::lowerBound( table.rows, std::string_view( s.name ), sortutil::svLess, &Row::name );
         if( it == table.rows.end() || it->name != s.name )
         {
             Row fresh;
@@ -2623,7 +2624,7 @@ inline FileTable buildFileTable( const IngestResult& ing, const Graph& g, const 
     {
         for( const std::string_view n : defaultExportedNames( text.src ) )
         {
-            if( const auto it = std::ranges::lower_bound( table.rows, n, sortutil::svLess, &Row::name ); it != table.rows.end() && it->name == n )
+            if( const auto it = rw::sortutil::lowerBound( table.rows, n, sortutil::svLess, &Row::name ); it != table.rows.end() && it->name == n )
             {
                 it->defaultExport = true;
             }
@@ -2708,7 +2709,7 @@ inline void chainWithinFile( const IngestResult& ing, const Graph& g, FileTable&
                 {
                     continue;
                 }
-                const auto it = std::ranges::lower_bound( t.rows, std::string_view( ing.symbols[caller].name ), sortutil::svLess, &Row::name );
+                const auto it = rw::sortutil::lowerBound( t.rows, std::string_view( ing.symbols[caller].name ), sortutil::svLess, &Row::name );
                 if( it != t.rows.end() && it->name == ing.symbols[caller].name && std::ranges::contains( it->defs, caller ) )
                 {
                     edges.push_back( { std::uint32_t( it - t.rows.begin() ), r } );

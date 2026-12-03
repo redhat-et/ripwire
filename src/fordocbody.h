@@ -33,6 +33,7 @@
 #include "recall.h" // recallLensScores, buildSectionGranularBody, loadRecallBody, allocateRecallShares, admitRecallUnits
 #include "sarif.h" // rootPrefixOf / rootRelativeUri — the display path the tail rows print
 #include "serialize.h" // escapeXml, appendCdataSafe, jsonStr
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -345,7 +346,7 @@ struct TermHits
 
     std::size_t firstAtOrAfter( std::size_t pos ) const noexcept
     {
-        return std::size_t( std::ranges::lower_bound( at, pos, {}, &std::pair<std::size_t, std::uint32_t>::first ) - at.begin() );
+        return std::size_t( rw::sortutil::lowerBound( at, pos, {}, &std::pair<std::size_t, std::uint32_t>::first ) - at.begin() );
     }
     // summed weight of the hits at byte positions [from, from + len)
     double within( std::size_t from, std::size_t len ) const noexcept { return prefix[firstAtOrAfter( from + len )] - prefix[firstAtOrAfter( from )]; }

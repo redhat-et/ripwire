@@ -8,6 +8,10 @@
 # Languages with NO fixture directory: none today. List one as "LANG<TAB>-" here, never leave it out.
 cpp	test/massfix
 cpp	test/cppqualfix
+# CUDA and Metal are C++ dialects under the cpp tag (one call namespace across dual-compile headers); each keeps its own
+# corpus so a C++-layer slice that breaks a dialect shows as a DIFF there. Both directories hold only cpp-tagged files.
+cpp	test/cudafix
+cpp	test/metalfix
 c	test/cfix
 c	test/expandsibsfix
 py	test/pymodulealiasfix

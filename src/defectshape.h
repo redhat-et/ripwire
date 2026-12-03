@@ -920,7 +920,7 @@ inline bool inSortedNames( const std::vector<std::string>* names, std::string_vi
     {
         return false;
     }
-    const auto it = std::lower_bound( names->begin(), names->end(), w, []( const std::string& a, std::string_view b ) { return rw::sortutil::svLess( a, b ); } );
+    const auto it = rw::sortutil::lowerBound( names->begin(), names->end(), w, []( const std::string& a, std::string_view b ) { return rw::sortutil::svLess( a, b ); } );
     return it != names->end() && *it == w;
 }
 
@@ -1119,7 +1119,7 @@ inline bool literalContent( std::string_view src, const std::vector<Tok>& toks, 
 // here, so the argument count is no arm's count. Skipped.
 inline bool callHoldsDirective( const std::vector<std::uint32_t>& directives, std::uint32_t open, std::uint32_t close ) noexcept
 {
-    const auto it = std::lower_bound( directives.begin(), directives.end(), open );
+    const auto it = rw::sortutil::lowerBound( directives.begin(), directives.end(), open );
     return it != directives.end() && *it < close;
 }
 
@@ -2673,7 +2673,7 @@ private:
                 const std::string& name = node( f ).name;
                 if( !sh::detail::hasName( runWrappers_, name ) )
                 {
-                    runWrappers_.insert( std::lower_bound( runWrappers_.begin(), runWrappers_.end(), name ), name );
+                    runWrappers_.insert( rw::sortutil::lowerBound( runWrappers_.begin(), runWrappers_.end(), name ), name );
                     grew = true;
                 }
             }
@@ -3785,7 +3785,7 @@ private:
                 continue;
             }
             const ZeroEvidenceFacts& kf     = facts[ki];
-            const bool               shares = std::any_of( kf.leaves.begin(), kf.leaves.end(), [ & ]( std::uint32_t l ) { return std::binary_search( leaves.begin(), leaves.end(), l ); } );
+            const bool               shares = std::any_of( kf.leaves.begin(), kf.leaves.end(), [ & ]( std::uint32_t l ) { return rw::sortutil::binarySearch( leaves.begin(), leaves.end(), l ); } );
             const bool               names  = mentionsAny( kf.text, e.files )
                               || std::any_of( e.vars.begin(), e.vars.end(), [ & ]( const std::string& v ) { return std::find( kf.refs.begin(), kf.refs.end(), v ) != kf.refs.end(); } );
             // a statement that runs the producer itself reads its status, not its text (`RUN >F || no`)
@@ -3811,7 +3811,7 @@ private:
     bool runsIn( const Judgment& k, const std::vector<std::uint32_t>& leaves ) const
     {
         bool       hit = false;
-        const auto see = [ & ]( std::uint32_t c ) { hit = hit || std::binary_search( leaves.begin(), leaves.end(), c ); };
+        const auto see = [ & ]( std::uint32_t c ) { hit = hit || rw::sortutil::binarySearch( leaves.begin(), leaves.end(), c ); };
         if( k.kind == Judgment::Kind::AndOr )
         {
             for( const sh::Item& it : *k.ao )
@@ -4213,7 +4213,7 @@ inline void Script::zeroEvidenceSites( std::vector<std::uint32_t>& at ) const
     const std::vector<ZeroEvidenceFacts> facts = zeroEvidenceFacts();
     for( std::size_t ji = 0; ji < judgments_.size(); ++ji )
     {
-        if( !std::binary_search( named.begin(), named.end(), judgments_[ji].pos ) && zeroEvidence( ji, facts ) )
+        if( !rw::sortutil::binarySearch( named.begin(), named.end(), judgments_[ji].pos ) && zeroEvidence( ji, facts ) )
         {
             at.push_back( judgments_[ji].pos );
         }
@@ -4923,7 +4923,7 @@ inline std::size_t pyScopeEnd( const std::vector<Tok>& toks, const std::vector<S
             end = sp.end;
         }
     }
-    const auto it = std::lower_bound( toks.begin(), toks.end(), end, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
+    const auto it = rw::sortutil::lowerBound( toks.begin(), toks.end(), end, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
     return static_cast<std::size_t>( it - toks.begin() );
 }
 
@@ -5204,7 +5204,7 @@ public:
     // The enums that hold enumerator `m` (def indices, ascending).
     std::vector<std::uint32_t> holding( std::string_view m ) const
     {
-        const auto lo = std::lower_bound( byMember_.begin(), byMember_.end(), m, [ this ]( const Ref& r, std::string_view w ) { return rw::sortutil::svLess( memberOf( r ), w ); } );
+        const auto lo = rw::sortutil::lowerBound( byMember_.begin(), byMember_.end(), m, [ this ]( const Ref& r, std::string_view w ) { return rw::sortutil::svLess( memberOf( r ), w ); } );
         std::vector<std::uint32_t> out;
         for( auto it = lo; it != byMember_.end() && memberOf( *it ) == m; ++it )
         {
@@ -5416,7 +5416,7 @@ inline std::vector<std::string> missingEnumerators( const SwitchArms& arms, cons
     {
         const EnumDef& e = enums.def( d );
         return std::all_of( arms.labels.begin(), arms.labels.end(), [ & ]( const SwitchLabel& l )
-                            { return labelFits( l, e ) && std::binary_search( e.all.begin(), e.all.end(), l.name, rw::sortutil::svLess ); } );
+                            { return labelFits( l, e ) && rw::sortutil::binarySearch( e.all.begin(), e.all.end(), l.name, rw::sortutil::svLess ); } );
     };
     std::erase_if( cands, [ & ]( std::uint32_t d ) { return !holdsAll( d ); } );
     const std::vector<std::string_view>& quals  = arms.labels[0].quals;
@@ -5826,8 +5826,8 @@ inline bool pyBodyStatesNone( std::string_view src, const std::vector<Tok>& toks
 // The tokens of span `sp`: [first, last) indices into `toks` (sorted by byte).
 inline std::pair<std::size_t, std::size_t> tokRangeOf( const std::vector<Tok>& toks, const Span& sp )
 {
-    const auto first = std::lower_bound( toks.begin(), toks.end(), sp.begin, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
-    const auto last  = std::lower_bound( toks.begin(), toks.end(), sp.end, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
+    const auto first = rw::sortutil::lowerBound( toks.begin(), toks.end(), sp.begin, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
+    const auto last  = rw::sortutil::lowerBound( toks.begin(), toks.end(), sp.end, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
     return { static_cast<std::size_t>( first - toks.begin() ), static_cast<std::size_t>( last - toks.begin() ) };
 }
 
@@ -5904,7 +5904,7 @@ inline std::pair<std::string, std::string> pyUnhandledOutcome( bool isMatch, std
         named.push_back( c.text );
     }
     rw::sortutil::sortUnique( named );
-    if( std::binary_search( named.begin(), named.end(), "True", rw::sortutil::svLess ) && std::binary_search( named.begin(), named.end(), "False", rw::sortutil::svLess ) )
+    if( rw::sortutil::binarySearch( named.begin(), named.end(), "True", rw::sortutil::svLess ) && rw::sortutil::binarySearch( named.begin(), named.end(), "False", rw::sortutil::svLess ) )
     {
         return {};
     }

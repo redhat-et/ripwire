@@ -342,7 +342,7 @@ identity of the index, and says which one is at fault.
 
 ### 5. Command families
 
-The `--help` output groups 202 long flags advertised in `--help` into seven families. The `--help=`
+The `--help` output groups 208 long flags advertised in `--help` into seven families. The `--help=`
 column below is the argument that prints one family: `ripwire --help=navigate`. `ripwire
 --help=--FLAG` prints one flag's full text — the caveats, the units, what it refuses and why.
 `ripwire --help=all` is the whole catalog, about 46,000 tokens.
@@ -628,8 +628,8 @@ file, and one row in the extension table.
 | C | `.c`, `.h` | |
 | C++ | `.cc`, `.cpp`, `.cxx`, `.hpp`, and others | Qualified calls and explicit template calls resolve in a precise tier. |
 | Objective-C / Objective-C++ | `.m`, `.mm` | |
-| Metal (MSL) | `.metal` | Indexed with the C++ grammar. |
-| CUDA | `.cu`, `.cuh` | `<<<>>>` launch sites are call edges. |
+| Metal (MSL) | `.metal` | Indexed with the C++ grammar and reported as `lang="cpp"`: one call namespace with the host C++/Objective-C through shared headers. Not linked: a host lookup by string (`newFunctionWithName:`, `makeFunction(name:)`). A `constant` module table is not indexed, and a member call through an address-space-qualified parameter (`thread T& t`) is bound by name only (`via="name"`). |
+| CUDA | `.cu`, `.cuh` | Indexed with the `tree-sitter-cuda` grammar and reported as `lang="cpp"`. `<<<>>>` launch sites (2, 3 and 4 arguments, template kernels) are call edges. A kernel passed to `cudaLaunchKernel` is a read use, not a call edge; a driver-API lookup by string (`cuModuleGetFunction`) is not linked. |
 | Python | `.py` | |
 | TypeScript / JavaScript | `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` | Named imports and default imports resolve. One vendored dependency supplies two of the 27 grammars, `typescript` and `tsx`. `.astro` frontmatter rides this same `Lang` — see its own row below. |
 | Java | `.java` | Qualified `new` calls resolve in a precise tier. |

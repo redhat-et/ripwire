@@ -22,6 +22,7 @@
 // it stays includable from any layer, which is the property that let it be duplicated in the first place.
 
 #include "jsonesc.h"       // utf8SeqLen — fully validating, the decoder both walks below are built on
+#include "sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>       // std::upper_bound — the binary search over kBlankRanges
 #include <cstdint>
@@ -138,7 +139,7 @@ static_assert( blankRangesAreCanonical(),
 inline bool isBlankCodePoint( std::uint32_t codePoint ) noexcept
 {
     // the first row whose `lo` is ABOVE codePoint; the candidate is therefore the row before it.
-    const BlankCodePointRange* above = std::upper_bound(
+    const BlankCodePointRange* above = rw::sortutil::upperBound(
         std::begin( kBlankRanges ), std::end( kBlankRanges ), codePoint,
         []( std::uint32_t probe, const BlankCodePointRange& row ) noexcept { return probe < row.lo; } );
 

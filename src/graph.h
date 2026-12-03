@@ -88,7 +88,7 @@ struct ProvenSite
 // every other site, yes — its name test decides.
 inline bool provenSiteCountsFor( std::span<const ProvenSite> proven, std::uint32_t ref, std::span<const NodeId> defs )
 {
-    auto at = std::lower_bound( proven.begin(), proven.end(), ref, []( const ProvenSite& p, std::uint32_t r ) { return p.ref < r; } );
+    auto at = rw::sortutil::lowerBound( proven.begin(), proven.end(), ref, []( const ProvenSite& p, std::uint32_t r ) { return p.ref < r; } );
     if( at == proven.end() || at->ref != ref )
     {
         return true;
@@ -483,7 +483,7 @@ inline bool edgeNameOnlyInCsr( const std::vector<std::uint32_t>& outOff, const s
     EXPECTS( nameOnly.size() == outTargets.size(), "the kind byte is parallel to outTargets (buildGraph allocates it per edge)" );
     const auto b  = outTargets.begin() + outOff[ from ];
     const auto e  = outTargets.begin() + outOff[ std::size_t( from ) + 1 ];
-    const auto it = std::lower_bound( b, e, to );   // ascending within a source (buildGraph sorts by (from, to))
+    const auto it = rw::sortutil::lowerBound( b, e, to );   // ascending within a source (buildGraph sorts by (from, to))
     return it != e && *it == to && edgeKindByte( nameOnly[ std::size_t( it - outTargets.begin() ) ] ) == want;
 }
 inline bool edgeNameOnly( const Graph& g, NodeId from, NodeId to ) noexcept
@@ -502,7 +502,7 @@ inline std::size_t edgeIndex( const Graph& g, NodeId from, NodeId to ) noexcept
     }
     const auto b  = g.outTargets.begin() + g.outOff[ from ];
     const auto e  = g.outTargets.begin() + g.outOff[ std::size_t( from ) + 1 ];
-    const auto it = std::lower_bound( b, e, to );
+    const auto it = rw::sortutil::lowerBound( b, e, to );
     return ( it != e && *it == to ) ? std::size_t( it - g.outTargets.begin() ) : SIZE_MAX;
 }
 
@@ -865,7 +865,7 @@ inline bool rustOutsideGlobMaySupply( const CallResultTypes& types, const Refere
             return false;   // no glob `use` in the file: nothing but a named `use` or the tree can supply the name
         }
         bool named = false;
-        if( std::ranges::binary_search( facts.useNames, std::string_view( r.calleeName ), sortutil::svLess ) )
+        if( rw::sortutil::binarySearch( facts.useNames, std::string_view( r.calleeName ), sortutil::svLess ) )
         {
             types.forEachRustUseAt( r.fileId, r.startByte, r.calleeName, [ & ]( const Binding& ) { named = true; } );
         }
@@ -1229,7 +1229,7 @@ struct ChaConeMemo
             ancestors_.push_back( std::move( closure ) );
         }
         const std::vector<std::uint32_t>& ids = ancestors_[ ancIndex_[ root ] ];   // resolved NOW, never held across a fill
-        return std::binary_search( ids.begin(), ids.end(), qit->second );
+        return rw::sortutil::binarySearch( ids.begin(), ids.end(), qit->second );
     }
 
     // Is a candidate's enclosing scope inside `cone`? A scope no inheritance fact ever named cannot be in any
@@ -1242,7 +1242,7 @@ struct ChaConeMemo
         }
         const auto                        it  = idOf_.find( scope );
         const std::vector<std::uint32_t>& ids = cones_[ cone.index ];   // resolved NOW, never held across a fill
-        return it != idOf_.end() && std::binary_search( ids.begin(), ids.end(), it->second );
+        return it != idOf_.end() && rw::sortutil::binarySearch( ids.begin(), ids.end(), it->second );
     }
 
 private:
@@ -1571,7 +1571,7 @@ inline bool keepStdQualifiedCandidates( const IngestResult& ing, const Reference
     const auto namesStd = []( std::string_view segment ) -> bool
     {
         return segment == "std"
-            || std::binary_search( std::begin( externalnames::kStdInlineNamespaceNames ), std::end( externalnames::kStdInlineNamespaceNames ),
+            || rw::sortutil::binarySearch( std::begin( externalnames::kStdInlineNamespaceNames ), std::end( externalnames::kStdInlineNamespaceNames ),
                                    segment, rw::sortutil::svLess );
     };
     if( !r.qualifierRootsStd && !namesStd( r.qualifier ) )
@@ -1809,7 +1809,7 @@ inline bool markPreprocessorAlternatives( const IngestResult& ing, const rw::Sma
     bool marked = false;
     for( const NodeId id : ids )
     {
-        if( cFunction( id ) && ing.symbols[ id ].internalLinkage && isDefinitionNotDeclaration( ing.symbols[ id ] ) && std::binary_search( protoFiles.begin(), protoFiles.end(), ing.symbols[ id ].fileId ) )
+        if( cFunction( id ) && ing.symbols[ id ].internalLinkage && isDefinitionNotDeclaration( ing.symbols[ id ] ) && rw::sortutil::binarySearch( protoFiles.begin(), protoFiles.end(), ing.symbols[ id ].fileId ) )
         {
             altBody[ id ] = true;
             marked        = true;
@@ -2091,7 +2091,7 @@ inline bool localDefOutOfReach( const IngestResult& ing, NodeId c, const Referen
     {
         return false;
     }
-    const auto row = std::lower_bound( ing.fnLocalScopes.begin(), ing.fnLocalScopes.end(), c,
+    const auto row = rw::sortutil::lowerBound( ing.fnLocalScopes.begin(), ing.fnLocalScopes.end(), c,
                                        []( const FnLocalScope& f, NodeId id ) noexcept { return f.id < id; } );
     if( row == ing.fnLocalScopes.end() || row->id != c )
     {
@@ -2223,8 +2223,8 @@ struct ReachOutside
     {
         const auto begin = byPlace.begin() + std::ptrdiff_t( n.first );
         const auto end   = byPlace.begin() + std::ptrdiff_t( n.last );
-        const auto lo    = std::lower_bound( begin, end, r.fileId, []( const FnLocalReach& x, std::uint32_t f ) noexcept { return x.fileId < f; } );
-        const auto hi    = std::upper_bound( lo, end, r.startByte,
+        const auto lo    = rw::sortutil::lowerBound( begin, end, r.fileId, []( const FnLocalReach& x, std::uint32_t f ) noexcept { return x.fileId < f; } );
+        const auto hi    = rw::sortutil::upperBound( lo, end, r.startByte,
                                              [ & ]( std::uint32_t at, const FnLocalReach& x ) noexcept { return x.fileId != r.fileId || at < x.start; } );
         for( auto i = hi; i != lo; )
         {
@@ -3571,7 +3571,7 @@ inline PythonScopeFacts buildPythonStarTargets( const IngestResult& ing, const H
     {
         const std::string_view from = inc.fileId < ing.files.size() ? rootRelPath( ing, inc.fileId ) : std::string_view{};
         if( inc.target.empty() || !isPythonSourcePath( from )
-            || std::binary_search( named.begin(), named.end(), ( std::uint64_t( inc.fileId ) << 32 ) | inc.byte ) )
+            || rw::sortutil::binarySearch( named.begin(), named.end(), ( std::uint64_t( inc.fileId ) << 32 ) | inc.byte ) )
         {
             continue;
         }
@@ -4617,7 +4617,7 @@ struct BuiltinMethodGate
             return false;
         }
         const std::span<const std::string_view> table = tableFor( r.lang );   // strictly sorted: externalnames.h's static_asserts
-        return std::binary_search( table.begin(), table.end(), std::string_view( r.calleeName ), rw::sortutil::svLess );
+        return rw::sortutil::binarySearch( table.begin(), table.end(), std::string_view( r.calleeName ), rw::sortutil::svLess );
     }
 
     // The class that owns definition `c`, kNested for a function nested in a function, kNoClass for a top-level free
@@ -4677,7 +4677,7 @@ struct BuiltinMethodGate
         if( fileId < lists.size() )
         {
             const std::vector<std::uint32_t>& named = lists[ fileId ];
-            names = std::binary_search( named.begin(), named.end(), owner );
+            names = rw::sortutil::binarySearch( named.begin(), named.end(), owner );
             if( !names && !named.empty() )
             {
                 const ChaConeMemo::Cone cone = cones.coneFor( className[ owner ] );
@@ -5021,7 +5021,7 @@ struct StdMemberGate
         {
             return kNotStd;
         }
-        const auto it = std::lower_bound( table.begin(), table.end(), std::string_view( r.calleeName ), rw::sortutil::svLess );
+        const auto it = rw::sortutil::lowerBound( table.begin(), table.end(), std::string_view( r.calleeName ), rw::sortutil::svLess );
         if( it == table.end() || *it != r.calleeName )
         {
             return kNotStd;
@@ -5034,7 +5034,7 @@ struct StdMemberGate
     static std::string_view nameAt( std::uint16_t index ) noexcept
     {
         EXPECTS( index < kStdMemberRowStart[ kLangCount ], "a flat index tableIndexOf returned" );
-        const auto        next = std::upper_bound( kStdMemberRowStart.begin(), kStdMemberRowStart.end(), std::size_t( index ) );
+        const auto        next = rw::sortutil::upperBound( kStdMemberRowStart.begin(), kStdMemberRowStart.end(), std::size_t( index ) );
         const std::size_t lang = std::size_t( next - kStdMemberRowStart.begin() ) - 1;
         ASSUME( lang < kLangCount, "an index below the last row start lies inside one row" );
         return kStdMemberNames[ lang ].names[ index - kStdMemberRowStart[ lang ] ];
@@ -5060,7 +5060,7 @@ struct StdMemberGate
     static bool isStdArrowTemplate( std::string_view name ) noexcept
     {
         const std::span<const std::string_view> wrappers( externalnames::kCppStdArrowTemplates );
-        return std::binary_search( wrappers.begin(), wrappers.end(), name, rw::sortutil::svLess );
+        return rw::sortutil::binarySearch( wrappers.begin(), wrappers.end(), name, rw::sortutil::svLess );
     }
     // The pointee a `->` reaches through a declaration whose recorded type text (Binding::importedName: the written type WHOLE,
     // as the parser spelled it) is a standard smart pointer or optional — the final segment of its first template argument:
@@ -7368,7 +7368,7 @@ struct FalseEdgeRules
             case Lang::Go:
             {
                 // only a predeclared function is provably outside the tree; anything else is a local closure or a miss
-                const bool predeclared = std::ranges::binary_search( externalnames::kGoBuiltinNames, std::string_view( r.calleeName ), rw::sortutil::svLess );
+                const bool predeclared = rw::sortutil::binarySearch( externalnames::kGoBuiltinNames, std::string_view( r.calleeName ), rw::sortutil::svLess );
                 return predeclared ? Verdict::External : Verdict::Local;
             }
             case Lang::JavaScript: case Lang::TypeScript:
@@ -10061,7 +10061,7 @@ inline void fillImplementorBound( Graph& g, const std::vector<ImplementorBoundEd
     for( const ImplementorBoundEdge& e : edges )
     {
         const std::vector<NodeId>& kids = g.implementors[ e.base ];
-        const auto                 pos  = std::lower_bound( kids.begin(), kids.end(), e.derived );
+        const auto                 pos  = rw::sortutil::lowerBound( kids.begin(), kids.end(), e.derived );
         ASSUME( pos != kids.end() && *pos == e.derived, "every bound edge was pushed into implementors before the dedup" );
         std::uint8_t& slot = g.implementorBound[ e.base ][ std::size_t( pos - kids.begin() ) ];
         slot = std::min( slot, std::uint8_t( e.bound ) );
@@ -10183,7 +10183,7 @@ struct MarkdownLinkTarget
 inline std::vector<MdLinkIndex::Heading>::const_iterator findMarkdownHeading( const MdLinkIndex& ix, std::uint32_t file, std::string_view slug )
 {
     using Key      = std::pair<std::uint32_t, std::string_view>;
-    const auto hit = std::lower_bound( ix.headings.begin(), ix.headings.end(), Key{ file, slug },
+    const auto hit = rw::sortutil::lowerBound( ix.headings.begin(), ix.headings.end(), Key{ file, slug },
                                        []( const MdLinkIndex::Heading& h, const Key& key ) { return Key{ h.fileId, h.slug } < key; } );
     return hit != ix.headings.end() && hit->fileId == file && hit->slug == slug ? hit : ix.headings.end();
 }
@@ -10207,7 +10207,7 @@ inline bool mdSlugProvablyAbsent( const MdLinkIndex& ix, std::uint32_t file, std
     {
         return false;
     }
-    const auto first       = std::lower_bound( ix.headings.begin(), ix.headings.end(), file,
+    const auto first       = rw::sortutil::lowerBound( ix.headings.begin(), ix.headings.end(), file,
                                                []( const MdLinkIndex::Heading& h, std::uint32_t f ) { return h.fileId < f; } );
     const bool hasHeadings = first != ix.headings.end() && first->fileId == file;
     return hasHeadings || ix.wholeSlug[ file ] != slug;
@@ -10327,7 +10327,7 @@ inline std::vector<std::uint16_t> paramsMinAcrossDeclarations( const IngestResul
         for( const NodeId id : ids )
         {
             const Symbol& s  = ing.symbols[ id ];
-            const auto    it = std::lower_bound( declMin.begin(), declMin.end(), std::pair<std::uint16_t, std::uint16_t>{ s.params, 0 } );
+            const auto    it = rw::sortutil::lowerBound( declMin.begin(), declMin.end(), std::pair<std::uint16_t, std::uint16_t>{ s.params, 0 } );
             if( it != declMin.end() && it->first == s.params )
             {
                 out[ id ] = std::min( out[ id ], it->second );
@@ -10415,7 +10415,7 @@ inline FnLocalReachIndex buildFnLocalReachIndex( const IngestResult& ing, const 
         {
             const Symbol& s = ing.symbols[ c ];
             if( s.fnLocal == 0 ) { continue; }
-            const auto row = std::lower_bound( ing.fnLocalScopes.begin(), ing.fnLocalScopes.end(), c, []( const FnLocalScope& f, NodeId id ) noexcept { return f.id < id; } );
+            const auto row = rw::sortutil::lowerBound( ing.fnLocalScopes.begin(), ing.fnLocalScopes.end(), c, []( const FnLocalScope& f, NodeId id ) noexcept { return f.id < id; } );
             if( row != ing.fnLocalScopes.end() && row->id == c ) { index.rows.push_back( { c, s.fileId, row->start, row->end } ); }
         }
         if( index.rows.size() > first ) { index.rangeOfName.emplace( &ids, std::pair{ first, std::uint32_t( index.rows.size() ) } ); }
@@ -14484,7 +14484,7 @@ inline std::vector<NodeId> resolveAllByWrittenSpelling( const IngestResult& ing,
     std::vector<NodeId> types;
     for( const Symbol& t : ownerFiles.empty() ? std::span<const Symbol>{} : std::span<const Symbol>( ing.symbols ) )
     {
-        if( std::binary_search( ownerFiles.begin(), ownerFiles.end(), t.fileId ) )   // every symbol: a type is an owner, a function a nest
+        if( rw::sortutil::binarySearch( ownerFiles.begin(), ownerFiles.end(), t.fileId ) )   // every symbol: a type is an owner, a function a nest
         {
             types.push_back( t.id );
         }
@@ -16199,7 +16199,7 @@ inline std::string rustChildModuleDir( std::string_view path, const std::vector<
     const std::string_view dir  = includerDir( path );
     std::string_view       stem = dir.empty() ? path : path.substr( dir.size() + 1 );
     stem                        = stem.substr( 0, stem.size() - 3 );   // ".rs", checked by the caller
-    return rustModuleDir( path, !std::binary_search( declaredNames.begin(), declaredNames.end(), stem, sortutil::svLess ) );   // declared by no `mod`: a root
+    return rustModuleDir( path, !rw::sortutil::binarySearch( declaredNames.begin(), declaredNames.end(), stem, sortutil::svLess ) );   // declared by no `mod`: a root
 }
 
 inline bool isRustSourcePath( std::string_view path ) noexcept
@@ -16267,7 +16267,7 @@ inline ContainmentCut rustContainmentCut( const IngestResult& ing, const rw::Fil
             return;
         }
         const auto key = std::make_pair( file, name );
-        const auto it  = std::lower_bound( decls.begin(), decls.end(), key, byKey );
+        const auto it  = rw::sortutil::lowerBound( decls.begin(), decls.end(), key, byKey );
         if( it != decls.end() && it->file == file && it->name == name )
         {
             it->used = true;
@@ -16417,7 +16417,7 @@ inline ContainmentCut rustContainmentCut( const IngestResult& ing, const rw::Fil
                                 const auto first = cutPairs.begin() + std::ptrdiff_t( k ), last = cutPairs.begin() + std::ptrdiff_t( e );
                                 k                = e;
                                 const auto keep  = std::remove_if( row.begin(), row.end(), [ & ]( std::uint32_t g )
-                                                                   { return std::binary_search( first, last, std::make_pair( f, g ) ); } );
+                                                                   { return rw::sortutil::binarySearch( first, last, std::make_pair( f, g ) ); } );
                                 return std::size_t( keep - row.begin() );
                             } );
     }
@@ -16911,7 +16911,22 @@ struct ImpactFileRollup
     std::size_t                typeUsers   = 0;       // L7: symbols seeded by a type mention
     std::size_t                typeDefs    = 0;       // L7: indexed type definitions sharing the spelled name (said when > 1)
     bool                       typeCapped  = false;   // L7: the mention walk hit its budget — type rows are a floor
+    std::uint32_t              coveredDepth = 0;      // EXPLORATORY-STOP: covered_d= printed when > 0 (the CLI verb sets it, switch on)
 };
+
+// EXPLORATORY-STOP: the deepest hop K such that every file of the reach set within K hops is a listed row, for a CUT rollup. The
+// rows run d= ascending (impactFileRollup's sort), so a cut rollup lists every file nearer than the first unlisted one: K is that
+// file's d less one. 0 when there is no band to state: no rows, an uncut rollup (files_capped="0" already says every file is a
+// row; lookupstop.h states that whole), or a cut inside the first hop.
+[[nodiscard]] inline std::uint32_t impactCoveredDepth( const ImpactFileRollup& r ) noexcept
+{
+    if( r.rows.empty() || r.shown == 0 || !r.capped || r.shown >= r.rows.size() )
+    {
+        return 0;
+    }
+    const std::uint32_t firstUnlisted = r.rows[ r.shown ].minDepth;
+    return firstUnlisted == 0 ? 0 : firstUnlisted - 1;
+}
 
 // L7 type-use impact (typeuse.h): what the type tier adds to the rollup. Default (null `typeOnly`) ⇒ no tier, the
 // rollup is byte-identical to before. Spans borrow the caller's TypeUseTier.
@@ -18172,7 +18187,7 @@ inline ConnectResult connectSubgraph( const Graph& g, const std::vector<NodeId>&
         sortutil::sortUnique( nodeScratch );
         for( NodeId v : nodeScratch )
         {
-            if( !std::binary_search( grp.terminals.begin(), grp.terminals.end(), v ) )
+            if( !rw::sortutil::binarySearch( grp.terminals.begin(), grp.terminals.end(), v ) )
             {
                 grp.steiner.push_back( v );
             }
@@ -18470,7 +18485,7 @@ inline NodeId firstTestOnCrossingLegs( const ConnectGroup& grp, std::span<const 
     std::vector<NodeId> nodes( grp.terminals );
     nodes.insert( nodes.end(), grp.steiner.begin(), grp.steiner.end() );
     std::sort( nodes.begin(), nodes.end() );
-    const auto at = [ & ]( NodeId v ) { return std::size_t( std::lower_bound( nodes.begin(), nodes.end(), v ) - nodes.begin() ); };
+    const auto at = [ & ]( NodeId v ) { return std::size_t( rw::sortutil::lowerBound( nodes.begin(), nodes.end(), v ) - nodes.begin() ); };
     std::vector<std::vector<std::uint32_t>> adj( nodes.size() );
     for( const ConnectEdge& e : grp.edges )
     {
@@ -18554,7 +18569,7 @@ inline ConnectResult connectSourceJoint( const IngestResult& ing, const Graph& g
     // beside a source-joined pair (a shorter test path) says nothing about the <unconnected> ones (CodeRabbit #625).
     const auto sourceComponentOf = [ & ]( NodeId t )
     {
-        const auto it = std::lower_bound( res.terminals.begin(), res.terminals.end(), t );
+        const auto it = rw::sortutil::lowerBound( res.terminals.begin(), res.terminals.end(), t );
         return ( it != res.terminals.end() && *it == t ) ? res.componentOf[ std::size_t( it - res.terminals.begin() ) ] : UINT32_MAX;
     };
     // Per LEG, not per group: one group can hold a source-joined pair with a shorter test path beside it AND a test that joins
@@ -18588,7 +18603,11 @@ struct WEdge { NodeId to; double w; };
 // (near-)tie resolves to the LOWER community id (so the result never depends on map iteration), the same
 // fixed 16-pass cap, ankerl insertion-ordered maps. This is the ONE place the algorithm lives, so the
 // single-level and multi-level paths cannot drift.
-inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& adj )
+// `selfLoop` (optional, one per node): the weight a node already holds inside itself — a contracted super-node's internal edges,
+// each counted from both ends — added to its degree (and to the total) the way a self-loop counts in modularity, and never to the
+// link toward a community (it moves with the node). Without it a contracted level sees its super-nodes as light as their cut
+// edges alone, and every level merges more until one group remains (ORIENT-SKELETON's file clusters, forskeleton.h). Null: unchanged.
+inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& adj, const std::vector<double>* selfLoop = nullptr )
 {
     PROFILE_SCOPE_DESCRIBE( "louvainLocalMoving: modularity local-moving passes" );
     const std::uint32_t N = std::uint32_t( adj.size() );
@@ -18605,7 +18624,7 @@ inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& ad
     for( NodeId i = 0; i < N; ++i )
     {
         comm[i] = i;
-        double d = 0.0;
+        double d = selfLoop != nullptr && i < selfLoop->size() ? ( *selfLoop )[i] : 0.0;
         for( const WEdge& e : adj[i] )
         {
             d += e.w;
@@ -19075,7 +19094,7 @@ inline StdMemberCallsMade stdMemberCallsMadeBy( const Graph& g, std::span<const 
     std::vector<char> named( kStdMemberRowStart[ kLangCount ], 0 );
     for( const NodeId s : sources )
     {
-        const auto lo = std::lower_bound( g.stdMemberDeclines.begin(), g.stdMemberDeclines.end(), std::pair<NodeId, std::uint16_t>( s, 0 ) );
+        const auto lo = rw::sortutil::lowerBound( g.stdMemberDeclines.begin(), g.stdMemberDeclines.end(), std::pair<NodeId, std::uint16_t>( s, 0 ) );
         for( auto it = lo; it != g.stdMemberDeclines.end() && it->first == s; ++it )
         {
             ASSUME( it->second < named.size(), "the resolve loop records a kStdMemberNames flat index" );
@@ -19118,7 +19137,7 @@ inline UnresolvedCallsMade unresolvedCallsMadeBy( const IngestResult& ing, const
     std::vector<std::uint32_t> refs;
     for( const NodeId s : sources )
     {
-        const auto lo = std::lower_bound( g.unresolvedSites.begin(), g.unresolvedSites.end(), std::pair<NodeId, std::uint32_t>( s, 0 ) );
+        const auto lo = rw::sortutil::lowerBound( g.unresolvedSites.begin(), g.unresolvedSites.end(), std::pair<NodeId, std::uint32_t>( s, 0 ) );
         for( auto it = lo; it != g.unresolvedSites.end() && it->first == s; ++it )
         {
             ASSUME( it->second < ing.references.size(), "the resolve loop records an ing.references index" );

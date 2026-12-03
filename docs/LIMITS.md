@@ -45,16 +45,16 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-12-01 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-12-02 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 497 | 170 | 314 | **183** |
+| 512 | 176 | 317 | **195** |
 
-Plus 10 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 497 + 10 is the 507 constants this generator parses out of `src/`.
+Plus 11 ranking and apportionment parameters, in their own table below: they are not caps, they
+are not counted as caps, and 512 + 11 is the 523 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 497 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 344 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 512 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 359 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -105,7 +105,7 @@ measurement that chose it; listing them beside truncation caps invites tuning th
 
 The **anchor** column is read from each constant's own trailing comment. **unsourced** means the
 comment cites no measurement — the value came from somewhere, but not from anything a reader can
-check. All 10 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
+check. All 11 read unsourced today, which is the finding, not an omission: `kSpecificMinLen` has
 the widest measured blast radius of any constant in this tree (14 invocations across 9 verbs, per
 `docs/TUNING.md`) and its entire stated provenance is the parenthetical `(aider's)`. Sourcing them
 means editing `src/`; a cited anchor that `docs/EVALS.md` does not contain makes this generator
@@ -120,6 +120,7 @@ refuse to write, so the column cannot be satisfied by pointing at nothing.
 | `kExemplarCcxCeilFactor` | `4` | `src/exemplar.h` | **unsourced** | — |
 | `kForDocTopShareTenths` | `6` | `src/fordocbody.h` | **unsourced** | a file's top-ranked section that does not fit is an excerpt of up to this many tenths of the file's share |
 | `kGeneratedMaxProseShare` | `0.15` | `src/docparse.h` | **unsourced** | of the document's bytes that are its own prose |
+| `kGitWalkLogThresholdSeconds` | `30` | `src/gitmine.h` | **unsourced** | the slow-walk log's threshold (not a cut) |
 | `kNewSymbolCeilingMul` | `4` | `src/quality.h` | **unsourced** | — |
 | `kSpecificMinLen` | `8` | `src/graph.h` | **unsourced** | ≥8 chars …  (aider's) |
 | `kZoneDistanceThreshold` | `0.5` | `src/arch.h` | **unsourced** | \|A+I-1\| past this → classify into pain/useless |
@@ -152,6 +153,14 @@ Discloses: `alias_depth_capped`
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kAliasHopDepth` | `4` | — | hops past the asked alias (a runaway guard; real chains are 1-3) |
+
+### `src/answergrade.h`
+
+Discloses: `capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kClosureFileCap` | `64` | — | hit files the closure classifies; past it the grade is set="floor" why="unscanned:N" |
 
 ### `src/argtypepick.h`
 
@@ -315,6 +324,23 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxDepth` | `24` | — | each hop (a word, a variable, a stage, a call) adds one |
+
+### `src/defsdecl.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kDeclCapBytes` | `120` | — | decl= is cut here (decl_cut="1"): a head, not a body |
+| `kDeclGroupsMax` | `2` | — | a named-location answer: at most 2 definition groups for the name |
+
+### `src/defsigswitch.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kDefSigMaxBytes` | `90` | — | — |
 
 ### `src/defslookup.h`
 
@@ -712,6 +738,8 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kExploratoryCapBytes` | `0` | — | 0 = no class cap: an exploratory page 1 keeps today's page 1 (parked) |
+| `kLookupCapBytes` | `7000` | — | — |
 | `kPageCapPercent` | `100` | OUTPUT | % of today's page 1; a cut row is on page 2 (root next=), disclosed by budget_bytes= page= withheld_bytes= |
 
 ### `src/forqsites.h`
@@ -771,6 +799,18 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kOwnerNearRows` | `4` | — | (K3): the <d> rows right above that may name the owner |
 
+### `src/forskeleton.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kClusterFloorFiles` | `40` | — | a directory over max(this, kClusterSharePct of production) is clustered |
+| `kClusterMinFiles` | `3` | — | a cluster under this many files joins its directory's ~{rest} row |
+| `kEntryCap` | `6` | — | program + package entries on the entry: line |
+| `kPackageEntryCap` | `4` | — | — |
+| `kSkeletonMaxDirs` | `24` | — | the directory split stops at this many rows (stage 0 shape E) |
+
 ### `src/forslots.h`
 
 Discloses: **none**
@@ -824,7 +864,8 @@ Discloses: `coboost_commits_capped`, `coboost_partners_capped`
 | `kCoBoostMaxSymbolsPerFile` | `3` | INDEXING | per partner file: its top-3 symbols by (lens score desc, id asc) |
 | `kCoTailSameDirMaxFiles` | `20` | — | — |
 | `kGitReadMaxSeconds` | `20` | — | — |
-| `kGitWalkMaxSeconds` | `20` | — | — |
+| `kGitWalkMaxSeconds` | `90` | — | — |
+| `kGitWalkMaxSilenceSeconds` | `20` | — | — |
 
 ### `src/gitoracle.h`
 
@@ -852,6 +893,14 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxRows` | `4096` | — | — |
+
+### `src/gitwalklog.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kGitWalkLogMaxBytes` | `1048576` | — | rotate the slow-walk log to .1 past 1 MiB |
 
 ### `src/graph.h`
 
@@ -1319,6 +1368,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kNotFoundTextFiles` | `512` | — | hit files read for the whole-word test |
 | `kNotFoundTextRows` | `20` | — | <text> rows printed (text_files= counts every file) |
+
+### `src/outputceiling.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kInlineCapBytesDefault` | `28000` | — | — |
 
 ### `src/packtask.h`
 
@@ -1796,6 +1853,7 @@ Discloses: `capped`, `importers_capped`, `to_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kByRows` | `3` | — | by= on a name's first 3 printed rows only |
 | `kEvidenceCap` | `20` | OUTPUT | — |
 
 ### `src/verbs_quality.h`

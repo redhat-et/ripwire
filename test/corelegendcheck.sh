@@ -9,7 +9,7 @@
 #   (C0) PREMISE: the fixture answer is paged (>= 2 pages) and its full page-1 legend is over 1 KiB — without both, (C1)/(C3) are
 #        vacuous; the checker COUNTS the legend comments it read and fails on zero
 #   (C1) the default page 1's document legend (every comment after the last row block, less the row-line clauses
-#        forrowlines.h writes after paging) is the schema comment (<= 1024 B, carrying the full-legend pointer) plus at most one
+#        forrowlines.h, and READ-NARROW-A's forreadnarrow.h, write after paging) is the schema comment (<= 1024 B, carrying the full-legend pointer) plus at most one
 #        paging/act comment (<= 512 B)
 #   (C1n) negative control: the same checker on page 1 with the pointer removed fails, and on the --legend=last page 1 (the full
 #        legend, > 1 KiB) fails
@@ -32,7 +32,9 @@
 #   (C4) the switch: RIPWIRE_NO_CORE_LEGEND=1 serves --legend=last's page 1 byte for byte, but for the --legend=compact its next= names (C9)
 #        and the root's est_tokens= / budget_bytes= digits that price and cap it; --page-bytes=0 is unchanged by the core
 #   (C5) ROW IDENTITY under the core: following next= to the last page, every page's <d>/<t> rows joined equal the
-#        --page-bytes=0 answer's rows in order; (C5n) dropping one row makes it fail
+#        --page-bytes=0 answer's rows in order; (C5n) dropping one row makes it fail. A sigs pointer row may differ by READ-NARROW-A's
+#        range alone (src/forreadnarrow.h decoratePointers writes l= e= while the page stays under ITS ceiling, so the whole answer can
+#        carry a range page 1 had no room for): ` l="L" e="E"` after sym= on one side only; a range on both sides must match
 #   (C6) a one-page default answer carries the core legend too, and every default page is well-formed XML
 #   (C8) CORE + PAGING/ACT (owner 11-24, CLAUDE.md G4): every paging/act attribute page 1 carries is DEFINED on page 1 — the root's
 #        page= pages= withheld_bytes= continued= deferred= next= root= at=, the act line's read=, and demote's ptr= when a sigs <t> has
@@ -48,6 +50,7 @@
 set -u
 export RIPWIRE_NO_ROWLINES=1   # (C5)/(C9) read rows as elements; (C1)/(C3)/(C6) also read the line form (env -u below)
 unset RIPWIRE_NO_CORE_LEGEND
+export RIPWIRE_CLASS_BUDGET=0   # CLASS-BUDGET off: this gate pins the core legend page 1 (test/classbudgetcheck.sh pins its pointer step)
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
@@ -105,7 +108,7 @@ python3 - "$WORK" <<'PY'
 import re, sys, os, glob, subprocess, shlex, html
 W = sys.argv[1]; bad = 0
 POINTER = "FULL LEGEND (every definition): this call with the legend=last flag"
-ROWCLAUSES = ("<!-- sigs rseq=1:", "<!-- sigs/tail rows are lines:")
+ROWCLAUSES = ("<!-- sigs rseq=1:", "<!-- sigs/tail rows are lines:", "<!-- 'P L-E SYMS' is")   # READ-NARROW-A: the ranged-pointer line's clause (forreadnarrow.h), written after paging as the other two
 def rd(p): return open(p, encoding="utf-8").read()
 def say(okay, msg):
     global bad
@@ -225,10 +228,24 @@ say(knob != last and unposture(knob) == unposture(last),
 say(rd(W + "/whole.xml") == rd(W + "/whole_knob.xml"), "(C4) --page-bytes=0 is untouched by the core legend")
 ROW = re.compile(r"<d\b[^>]*>.*?</d>|<t\b[^>]*/>", re.S)
 def rows(t): return ROW.findall(re.sub(r"<!--.*?-->", "", t, flags=re.S))
+RANGE = re.compile(r'^(<t\b[^>]*?\ssym="[^"]*") l="\d+" e="\d+"')
+def same_rows(a, b):   # equal, or equal but for one side's READ-NARROW-A range (never two different ranges); returns (ok, rows so differing)
+    if len(a) != len(b): return False, 0
+    ranged = 0
+    for x, y in zip(a, b):
+        if x == y: continue
+        bx, by = RANGE.sub(r"\1", x), RANGE.sub(r"\1", y)
+        if bx != by or (bx != x and by != y): return False, ranged
+        ranged += 1
+    return True, ranged
 joined = [r for k in range(1, pages + 1) for r in rows(rd(f"{W}/core_{k}.xml"))]
 whole = rows(rd(W + "/whole.xml"))
-say(len(whole) > 0 and joined == whole, f"(C5) row identity: {len(joined)} rows over {pages} pages == {len(whole)} whole-answer rows")
-say(joined[:-1] != whole, "(C5n) a page chain with one row dropped fails the identity")
+ok5, rg5 = same_rows(joined, whole)
+say(len(whole) > 0 and ok5, f"(C5) row identity: {len(joined)} rows over {pages} pages == {len(whole)} whole-answer rows ({rg5} differ by a pointer range alone)")
+say(not same_rows(joined[:-1], whole)[0], "(C5n) a page chain with one row dropped fails the identity")
+nrw = sum(1 for r in whole if RANGE.sub(r"\1", r) != r)
+twin = [RANGE.sub(r'\1 l="1" e="2"', r) for r in whole]
+say(nrw == 0 or not same_rows(twin, whole)[0], f"(C5n) a row whose range differs between the two sides fails the identity ({nrw} ranged whole-answer rows)")
 one = rd(W + "/onepage.xml")
 say(' page="' not in one[:one.find(">")] and core_ok(one)[0], "(C6) a one-page default answer is served whole with the core legend")
 lone = rd(W + "/lines_onepage.xml")
@@ -263,7 +280,8 @@ dn = [next_of(rd(f"{W}/core_{k}.xml")) for k in range(1, pages + 1)]
 dn = [x for x in dn if x is not None]
 say(len(dn) >= 1 and not any("--legend" in x for x in dn), f"(C9) {len(dn)} default next= call(s) read, none names a --legend (the default call is unchanged)")
 ljoined = [r for k in range(1, lpn + 1) for r in rows(rd(f"{W}/last_{k}.xml"))]
-say(lpn >= 2 and ljoined == whole, f"(C9) --legend=last chain: {len(ljoined)} rows over {lpn} pages == {len(whole)} whole-answer rows")
+ok9, rg9 = same_rows(ljoined, whole)
+say(lpn >= 2 and ok9, f"(C9) --legend=last chain: {len(ljoined)} rows over {lpn} pages == {len(whole)} whole-answer rows ({rg9} differ by a pointer range alone)")
 sys.exit(1 if bad else 0)
 PY
 [ $? -eq 0 ] || no "an arm above failed"

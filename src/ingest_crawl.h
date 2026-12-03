@@ -687,8 +687,8 @@ FileHealth measureFileHealth( TSNode root, std::string_view bytes )
             h.errBytes += hi > lo ? hi - lo : 0u;
             if( hi > lo && !badUtf8Positions.empty() )
             {
-                const auto lo_it = std::lower_bound( badUtf8Positions.begin(), badUtf8Positions.end(), lo );
-                const auto hi_it = std::lower_bound( lo_it, badUtf8Positions.end(), hi );
+                const auto lo_it = rw::sortutil::lowerBound( badUtf8Positions.begin(), badUtf8Positions.end(), lo );
+                const auto hi_it = rw::sortutil::lowerBound( lo_it, badUtf8Positions.end(), hi );
                 coveredBadUtf8 += std::uint32_t( hi_it - lo_it );
             }
             continue;   // top-most only — see the note above
@@ -1724,7 +1724,7 @@ bool pathInIgnoreSet( const std::vector<std::string>& sorted, std::string_view r
     // duplication clone of docparse's and externalnames' (measured: gating, tokens=35). Found ⟺ the
     // first not-less element is not greater: svLess is the same total order operator< defines, so the
     // vector sorted under operator< above stays sorted under this (infra/sortutil.h's contract).
-    const auto it = std::lower_bound( sorted.begin(), sorted.end(), rel, rw::sortutil::svLess );
+    const auto it = rw::sortutil::lowerBound( sorted.begin(), sorted.end(), rel, rw::sortutil::svLess );
     return it != sorted.end() && !rw::sortutil::svLess( rel, *it );
 }
 

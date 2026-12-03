@@ -26,7 +26,7 @@ text:
 ripwire is installed for this repo. Work as an orchestrator: plan and decide in this conversation, and give each self-contained piece of work (anything needing more than a few file reads) to a subagent with a fresh context.
 Before you open or search any file, run the one command that fits the question, then read every file range it names in one turn, in parallel:
 - new here, or which parts of the code matter → `ripwire .`
-- how does X work, where is the code for X → `ripwire . --for="<the question in your words>"`
+- how does X work, where is the code for X → `ripwire . --for='<the question as asked, word for word>'`
 - add a feature or change behaviour → `ripwire . --for="<the change you are making>"` first, then the commands below for the symbols it names
 - where is X defined → `ripwire . --defs=X`
 - who calls X → `ripwire . --callers=X`
@@ -34,14 +34,17 @@ Before you open or search any file, run the one command that fits the question, 
 - is X risky to change → `ripwire . --callers=X`
 - find an exact string or literal → `ripwire . --grep="the text"`
 - unused or dead code → `ripwire . --dead-code`
+- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names
+- after changing a function's signature or behaviour → `ripwire . --edit-check=X` (the callers it now breaks)
 If the answer already holds what you need, stop there; search on your own only for what it says is missing.
+Read only the lines you need: for `path:L-E` or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit), not the whole file.
 Subagents: start each subagent's prompt with these lines and tell it to work the same way.
 Before you say done: run `ripwire . --quality-delta` and fix anything it says got worse, or use what it reports to improve the code you touched.
 ```
 
-To have Claude Code receive it at the start of every session, run `skills/install.sh --hook-workflow` (from a prebuilt
-install: `bash ~/.local/share/ripwire/skills/install.sh --hook-workflow`). It registers a SessionStart hook that adds this
-same text; nothing is registered without that flag. With the text, agents chose the right first command more often:
+Claude Code gets this text on its own: installing ripwire for Claude Code registers a SessionStart hook that adds it to
+every new session. To skip it, install with `--no-hook-workflow` (or `RIPWIRE_NO_WORKFLOW_HOOK=1` for the one-line
+installer); `RIPWIRE_WORKFLOW_HOOK=0` turns it off later. With the text, agents chose the right first command more often:
 [how it was measured](docs/EVALS.md#session-start-workflow-text-measured-2026-11-30).
 
 **Want every detail?** [The reference guide](docs/REFERENCE_GUIDE.md) covers install, commands, output
@@ -1088,9 +1091,9 @@ Full retrieval tables — including the MRR figures behind the router numbers ab
 ## What it answers
 
 <details>
-<summary><b>202 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
+<summary><b>208 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
 
-Around the core sit 202 long flags advertised in `--help`, across seven families — plus an MCP
+Around the core sit 208 long flags advertised in `--help`, across seven families — plus an MCP
 server, so a coding agent can call any of them mid-task instead of grepping and reading whole files.
 `--help` prints one line per flag (~4.5K tokens); `--help=--FLAG` prints that flag's full entry with
 every caveat, `--help=SECTION` one family, and `--help=all` the whole catalog.
@@ -1142,7 +1145,8 @@ detects** (Claude Code, Codex), printing one line per agent saying what it did. 
 seventeen are for using the tool; the one about compiling ripwire itself (`ripwire-opt-remarks`,
 `audience: contributor` in its front matter) stays staged unless you pass `--contributor` to
 `skills/install.sh`. An agent that is not
-installed is never given a skills directory, hooks are never registered without an explicit `--hook`,
+installed is never given a skills directory, the advisory hooks are never registered without an explicit `--hook`
+(for Claude Code the activation registers only the session-start workflow hook; `RIPWIRE_NO_WORKFLOW_HOOK=1` skips it),
 and `RIPWIRE_NO_ACTIVATE=1` stages without activating for image builds. For Claude Code the activation also installs
 the `ripwire-locator` subagent (`~/.claude/agents/`); `RIPWIRE_NO_LOCATOR_AGENT=1`, or `--no-locator-agent` to
 `skills/install.sh`, leaves it out. When no agent is detected the
@@ -1849,9 +1853,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>972 gate scripts</b> (counts snapshot 2026-12-01), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>993 gate scripts</b> (counts snapshot 2026-12-02), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **972 gate scripts** at the counts snapshot 2026-12-01 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **993 gate scripts** at the counts snapshot 2026-12-02 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1860,7 +1864,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-12-01 the tool had 497 compile-time caps and 10 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2026-12-02 the tool had 512 compile-time caps and 11 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names

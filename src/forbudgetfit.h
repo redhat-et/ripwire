@@ -43,7 +43,9 @@
 #include "nextverb.h"  // nextAttrXml — the cut element's next=
 #include "forpage.h"   // shedRowAttrs, kForPageShedRungMetrics — the one-row page's attribute shed, the same attributes here
 #include "serialize.h" // pricedRootAttrTokens, tokensForEmittedBytes, kBytesPerTokenDefault / kBytesPerTokenBody, attrOf
+#include "answergradeswitch.h" // AnswerGradeMarks — ANSWER-GRADE's after-paging marks ride the ledger
 #include "graphlegend.h" // kForCompactSplitClause / kForSplitClause — the present-only split reading a shed may leave rowless
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <array>
@@ -76,6 +78,7 @@ struct ForAnswerLedger
     std::vector<std::uint32_t> pastTargetRanks;      // the r= of the <sigs> rows past the default target (past_target=; lane HN1)
     std::vector<std::uint32_t> filesFirstRanks;      // the r= of the <sigs> rows the head round-robin moved (files_first=; lane HN1)
     std::string questionSites;   // θ11 (forqsites.h; default on, RIPWIRE_THETA11=0 off): the block the render computed inside its scan batch; page 1 gets it, unpriced
+    rw::answergrade::AnswerGradeMarks answerGrade;   // ANSWER-GRADE (answergrade.h): set=/class= marks the render decided, applied after paging
 };
 
 // The budget asked: a soft target (--token-budget) and/or a ceiling (--max-tokens under --detail). 0 = not asked.
@@ -915,7 +918,7 @@ private:
             if( isSigRow( c.name ) )
             {
                 const std::size_t r = attrNumber( answer_.substr( c.at, tagSpan( answer_, c.at ).end - c.at ), "r" );
-                in.push_back( r > 0 && std::ranges::binary_search( ranks, std::uint32_t( r ) ) ? 1 : 0 );
+                in.push_back( r > 0 && rw::sortutil::binarySearch( ranks, std::uint32_t( r ) ) ? 1 : 0 );
             }
         }
         return in;

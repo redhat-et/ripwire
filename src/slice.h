@@ -221,7 +221,7 @@ static_assert( std::is_sorted( std::begin( kSliceRustReserved ), std::end( kSlic
 
 inline bool sliceIsReservedName( std::string_view text, Lang lang ) noexcept
 {
-    const auto in = []( const auto& tbl, std::string_view t ) noexcept { return std::binary_search( std::begin( tbl ), std::end( tbl ), t, rw::sortutil::svLess ); };
+    const auto in = []( const auto& tbl, std::string_view t ) noexcept { return rw::sortutil::binarySearch( std::begin( tbl ), std::end( tbl ), t, rw::sortutil::svLess ); };
     switch( lang )
     {
         case Lang::Cpp:        return in( kSliceCppReserved, text );    // CUDA/Metal ride Lang::Cpp (kLangTable)
@@ -1533,7 +1533,7 @@ struct SliceRdWalker
             sliceRdJoin( *tryAcc.back(), state );   // any statement of a try body may raise, BEFORE its own defs apply
         }
         const std::uint32_t a = ts_node_start_byte( n ), b = ts_node_end_byte( n );
-        const auto first = std::lower_bound( byteOrder.begin(), byteOrder.end(), a,
+        const auto first = rw::sortutil::lowerBound( byteOrder.begin(), byteOrder.end(), a,
                                              [ & ]( std::uint32_t occIndex, std::uint32_t byte ) { return scan->all[ occIndex ].occ.byte < byte; } );
         for( auto it = first; it != byteOrder.end() && scan->all[ *it ].occ.byte < b; ++it )
         {
@@ -2495,7 +2495,7 @@ inline void sliceComputeReach( SliceScan& scan, TSNode root, const SliceWalkCtx&
         }
         else
         {
-            const auto at = std::lower_bound( unboundNames.begin(), unboundNames.end(), std::string_view( no.name ), rw::sortutil::svLess );
+            const auto at = rw::sortutil::lowerBound( unboundNames.begin(), unboundNames.end(), std::string_view( no.name ), rw::sortutil::svLess );
             w.slotOf[ occIndex ] = std::uint32_t( scan.bindings.size() + std::size_t( at - unboundNames.begin() ) );
         }
     }
@@ -2873,7 +2873,7 @@ inline void sliceFlowExpandFwd( const SliceScan& scan, const std::vector<SliceAn
         {
             const SliceAnchorOcc& useOcc = anchorOccs[ useIndex ];
             if( !useOcc.isUse || !sliceAnchorIsRowed( useOcc )
-                || !std::binary_search( scan.reach[ useIndex ].begin(), scan.reach[ useIndex ].end(), std::uint32_t( defIndex ) ) )
+                || !rw::sortutil::binarySearch( scan.reach[ useIndex ].begin(), scan.reach[ useIndex ].end(), std::uint32_t( defIndex ) ) )
             {
                 continue;
             }
@@ -3143,7 +3143,7 @@ inline std::vector<std::vector<std::uint32_t>> sliceRowReachLines( const SliceSc
         {
             const std::uint32_t defLine = scan.all[ defIndex ].occ.line;
             std::vector<std::uint32_t>& lines = out.back();
-            const auto at = std::lower_bound( lines.begin(), lines.end(), defLine );
+            const auto at = rw::sortutil::lowerBound( lines.begin(), lines.end(), defLine );
             if( at == lines.end() || *at != defLine )
             {
                 lines.insert( at, defLine );
@@ -3193,7 +3193,7 @@ inline std::vector<std::uint32_t> sliceDefUseRowOrder( const SliceScan& scan, co
     lineNames.reserve( scan.all.size() );
     for( const SliceNamedOcc& no : scan.all )
     {
-        if( std::binary_search( localNames.begin(), localNames.end(), std::string_view( no.name ), rw::sortutil::svLess ) )
+        if( rw::sortutil::binarySearch( localNames.begin(), localNames.end(), std::string_view( no.name ), rw::sortutil::svLess ) )
         {
             lineNames.emplace_back( no.occ.line, no.name );
         }
@@ -3207,7 +3207,7 @@ inline std::vector<std::uint32_t> sliceDefUseRowOrder( const SliceScan& scan, co
     for( std::uint32_t rowIndex = 0; rowIndex < rows.size(); ++rowIndex )
     {
         const auto lineLess = []( const std::pair<std::uint32_t, std::string_view>& e, std::uint32_t line ) { return e.first < line; };
-        const auto first    = std::lower_bound( lineNames.begin(), lineNames.end(), rows[ rowIndex ].line, lineLess );
+        const auto first    = rw::sortutil::lowerBound( lineNames.begin(), lineNames.end(), rows[ rowIndex ].line, lineLess );
         auto       last     = first;
         while( last != lineNames.end() && last->first == rows[ rowIndex ].line )
         {
