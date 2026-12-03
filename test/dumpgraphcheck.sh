@@ -101,7 +101,9 @@ RIPWIRE_FAULT_CHARGE_BUFFER=1 run --dump-graph >"$TMP/f.out" 2>"$TMP/f.err"; rcf
 if [ "$rc1" -ne 0 ] || [ ! -s "$TMP/d1" ]; then no "(3) no floor: there is no working dump to fault (rc=$rc1)"
 elif [ "$rcf" -eq 0 ] && cmp -s "$TMP/f.out" "$TMP/d1"; then
     skip "(3) RIPWIRE_FAULT_CHARGE_BUFFER injects nothing in this binary (NDEBUG): CI's plain leg proves this arm"
-elif [ "$rcf" -ne 0 ] && [ ! -s "$TMP/f.out" ] && [ -s "$TMP/f.err" ]; then ok "(3) no floor: a failed buffer exits $rcf with an empty stdout and one stderr line"
+# exactly exit 1 and exactly one user-facing line (a plain build adds DISCLOSE's "[math degraded]" trace, which is not one)
+elif [ "$rcf" -eq 1 ] && [ ! -s "$TMP/f.out" ] && [ "$( grep -c '^ripwire: ' "$TMP/f.err" )" = 1 ] \
+     && [ "$( grep -vc '^\[math degraded\]' "$TMP/f.err" )" = 1 ]; then ok "(3) no floor: a failed buffer exits 1 with an empty stdout and one stderr line"
 else no "(3) no floor: rc=$rcf, stdout $( wc -c <"$TMP/f.out" | tr -d ' ' ) B, stderr '$( head -c 200 "$TMP/f.err" )'"; fi
 
 # ── (4) schemaVersion pinned to the field set ─────────────────────────────────────────────────────────────
