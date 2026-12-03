@@ -406,7 +406,7 @@ constexpr std::uint32_t kCacheVersion = 57;           // 57: lane asserted-signa
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 358;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 359;          // bump on any grammar/.scm/extraction change
                                                       // 358 = 2026-12-01 (#747 rebase-landed, #548 arm 2, @IG-ABHINAV; above main's 354 (rich 355) and #889's
                                                       //   reserved 356 (rich 357); rich file tag 359): an anonymous function literal whose head is a symbol
                                                       //   (`#(cube %)`, also under `^:meta`) is captured as a call of that head, and the C++ head filter
