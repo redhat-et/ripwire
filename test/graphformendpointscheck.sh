@@ -56,6 +56,10 @@ int main( void ) { wide_start(); startEntry(); other_caller(); lonely_start(); b
 C
 # rc-checked run: stdout to $2, rc kept in $TMP/<name>.rc
 run(){ local name="$1"; shift; ( cd "$FX" || exit 1; "$BIN" "$FX" --no-cache "$@" 2>/dev/null ) >"$TMP/$name.xml"; echo $? >"$TMP/$name.rc"; }
+# The bare sides (g2-g4) are the verb's own answer as the path gap embeds it: a standalone --callers= answer also gets S3 GRADE-REACH's
+# root grade (set=) and S4 STOP-PAGE's stop page (stop=, the anti-stop attributes dropped), root-level verdicts of a whole verb
+# answer that the gap's 10-row side does not carry. bare() asks for the verb without them (train 0.7.1).
+bare(){ RIPWIRE_ANSWER_GRADE=0 RIPWIRE_LOOKUP_STOP=0 run "$@"; }
 rc(){ cat "$TMP/$1.rc"; }
 route(){ python3 - "$TMP/$1.xml" <<'PY'
 import re, sys
@@ -111,8 +115,8 @@ if [ "$( rc g1 )" = 0 ] && [ "$facts" = "n=1 reach0=1 gapreach0=1 from=lonely_st
 else no "(g1) rc=$( rc g1 ) facts='$facts'"; fi
 
 # (g2) the two sides are the bare --callees= / --callers= answers
-run g2a --callees=lonely_start --limit=10
-run g2b --callers=target_end --limit=10
+bare g2a --callees=lonely_start --limit=10
+bare g2b --callers=target_end --limit=10
 gap="$( python3 - "$TMP/g1.xml" <<'PY'
 import re, sys
 s = open( sys.argv[1], encoding="utf8", errors="replace" ).read()
@@ -126,8 +130,8 @@ else no "(g2) rc=$( rc g2a )/$( rc g2b ) gap_bytes=${#gap} bare_bytes=${#both}";
 
 # (g3) gap with an empty side: leaf_sink calls nothing, so the path leaf_sink -> startEntry does not exist; the callees side is the bare answer
 run g3 --for="path from leaf_sink to startEntry"
-run g3a --callees=leaf_sink --limit=10
-run g3b --callers=startEntry --limit=10
+bare g3a --callees=leaf_sink --limit=10
+bare g3b --callers=startEntry --limit=10
 gap3="$( python3 - "$TMP/g3.xml" <<'PY'
 import re, sys
 s = open( sys.argv[1], encoding="utf8", errors="replace" ).read()
@@ -143,8 +147,8 @@ else no "(g3) rc=$( rc g3 )/$( rc g3a )/$( rc g3b ) gap_bytes=${#gap3} bare_byte
 # (g4) the cap: wide_start has 12 callees, so its side of the gap shows 10 rows, says so (count= the total, next= the page after), and is the
 # bare --callees --limit=10 answer
 run g4 --for="path from wide_start to target_end"
-run g4a --callees=wide_start --limit=10
-run g4b --callers=target_end --limit=10
+bare g4a --callees=wide_start --limit=10
+bare g4b --callers=target_end --limit=10
 gap4="$( python3 - "$TMP/g4.xml" <<'PY'
 import re, sys
 s = open( sys.argv[1], encoding="utf8", errors="replace" ).read()
