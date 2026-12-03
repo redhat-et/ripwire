@@ -95,28 +95,37 @@ namespace quality
 // STEP of one audited scan — a byte read, a span tested, an entry compared — and the gate compares counts,
 // which are exact, load-free and identical on every host.
 //
-// They cost nothing on a normal run: a `++` on a static counter, no branch and no output. The line is
+// They cost almost nothing on a normal run: one relaxed atomic add, no branch and no output. The line is
 // emitted at static destruction (the alloccount.cpp Reporter shape), to STDERR because stdout is the data
 // stream, and only when the variable is set — so a gate reads it with 2>&1 while every other run is silent.
-// Single-writer by construction: every pass counted here runs on the calling thread of one
-// --quality-delta / --quality-baseline, so plain integers need no atomics. A run that never reaches a pass
+// NOT single-writer: the qsnap prefetch worker runs computeHeadSnapshot on a detached thread while a foreground
+// --quality-delta's computeDelta can run beside it (the worker holds headSnapshotIngestMutex, the foreground only
+// during its own ingest), so two threads can bump one counter. Each field is a std::atomic written with a RELAXED
+// fetch_add (qscanAdd) and read with a relaxed load by the reporter: no ordering is needed, only no lost increments,
+// and a single-threaded run counts exactly what plain integers counted. A run that never reaches a pass
 // reports its counter as 0, which is honest: none counted, not none exists.
 struct QualityScanCounters
 {
-    std::uint64_t defectLineBytes = 0;   // row 3: bytes read turning a defect site's byte offset into a line number
-    std::uint64_t defectOwnerDefs = 0;   // row 3: def spans tested to find a site's innermost enclosing definition
-    std::uint64_t rustDropDefs    = 0;   // row 5: symbols tested for a fn enclosing a Rust Drop::drop method
-    std::uint64_t defectCreditCmp = 0;   // row 8: credited (anchor, facet) entries compared per new defect site
-    std::uint64_t similarRowCmp   = 0;   // row 9: existing regression rows compared per similar-argument key
-    std::uint64_t healFilledCmp   = 0;   // row 10: already-filled target anchors compared per rename alias
-    std::uint64_t nearMoveCmp     = 0;   // row 4 (measured, NOT changed): candidate x vacated sketch compares
-    std::uint64_t shrinkLcsCells  = 0;   // row 6 (measured, NOT changed): LCS DP cells over the shrink-rule pairs
+    std::atomic<std::uint64_t> defectLineBytes { 0 };   // row 3: bytes read turning a defect site's byte offset into a line number
+    std::atomic<std::uint64_t> defectOwnerDefs { 0 };   // row 3: def spans tested to find a site's innermost enclosing definition
+    std::atomic<std::uint64_t> rustDropDefs    { 0 };   // row 5: symbols tested for a fn enclosing a Rust Drop::drop method
+    std::atomic<std::uint64_t> defectCreditCmp { 0 };   // row 8: credited (anchor, facet) entries compared per new defect site
+    std::atomic<std::uint64_t> similarRowCmp   { 0 };   // row 9: existing regression rows compared per similar-argument key
+    std::atomic<std::uint64_t> healFilledCmp   { 0 };   // row 10: already-filled target anchors compared per rename alias
+    std::atomic<std::uint64_t> nearMoveCmp     { 0 };   // row 4 (measured, NOT changed): candidate x vacated sketch compares
+    std::atomic<std::uint64_t> shrinkLcsCells  { 0 };   // row 6 (measured, NOT changed): LCS DP cells over the shrink-rule pairs
 };
 
 inline QualityScanCounters& qualityScanCounters() noexcept
 {
     static QualityScanCounters counters;
     return counters;
+}
+
+// The one write every counted pass makes: relaxed, because a counter orders nothing.
+inline void qscanAdd( std::atomic<std::uint64_t>& counter, std::uint64_t n = 1 ) noexcept
+{
+    counter.fetch_add( n, std::memory_order_relaxed );
 }
 
 // Reported at static destruction, after the verb that filled the counters has returned.
@@ -132,8 +141,10 @@ struct QualityScanCounterReporter
         rw::emitTo( stderr,
                     "ripwire: qscan defect_line_bytes={} defect_owner_defs={} rust_drop_defs={} defect_credit_cmp={}"
                     " similar_row_cmp={} heal_filled_cmp={} near_move_cmp={} shrink_lcs_cells={}\n",
-                    c.defectLineBytes, c.defectOwnerDefs, c.rustDropDefs, c.defectCreditCmp,
-                    c.similarRowCmp, c.healFilledCmp, c.nearMoveCmp, c.shrinkLcsCells );
+                    c.defectLineBytes.load( std::memory_order_relaxed ), c.defectOwnerDefs.load( std::memory_order_relaxed ),
+                    c.rustDropDefs.load( std::memory_order_relaxed ), c.defectCreditCmp.load( std::memory_order_relaxed ),
+                    c.similarRowCmp.load( std::memory_order_relaxed ), c.healFilledCmp.load( std::memory_order_relaxed ),
+                    c.nearMoveCmp.load( std::memory_order_relaxed ), c.shrinkLcsCells.load( std::memory_order_relaxed ) );
     }
 };
 
@@ -1374,7 +1385,7 @@ inline NodeId enclosingDefOf( const DefSpansByFile& spansByFile, std::uint32_t f
     {
         --k;
         const DefSpanAt& d = spans[k];
-        ++qualityScanCounters().defectOwnerDefs;   // row 3's instrument: one def span tested for this one point
+        qscanAdd( qualityScanCounters().defectOwnerDefs );   // row 3's instrument: one def span tested for this one point
         if( d.maxEnd <= startByte )
         {
             break;   // no def of this file at or before `d` reaches the point, so none of them holds it
@@ -2292,7 +2303,7 @@ private:
         const std::size_t              nv    = vacated.size();
         std::vector<std::uint32_t>     sim( cands.size() * nv );   // row = candidate, column = vacated body: matching sketch components
         // row 4's instrument (MEASURED, not changed): the sketch-compare matrix this call fills
-        qualityScanCounters().nearMoveCmp += std::uint64_t( cands.size() ) * std::uint64_t( nv );
+        qscanAdd( qualityScanCounters().nearMoveCmp, std::uint64_t( cands.size() ) * std::uint64_t( nv ) );
         for( std::size_t a = 0; a < cands.size(); ++a )
         {
             for( std::size_t v = 0; v < nv; ++v )
@@ -2309,7 +2320,7 @@ private:
             {
                 continue;
             }
-            qualityScanCounters().nearMoveCmp += std::uint64_t( cands.size() );   // ... and the full-column copy per accepted candidate
+            qscanAdd( qualityScanCounters().nearMoveCmp, std::uint64_t( cands.size() ) );   // ... and the full-column copy per accepted candidate
             for( std::size_t b = 0; b < cands.size(); ++b )
             {
                 col[b] = sim[ b * nv + std::size_t( v ) ];
@@ -2695,7 +2706,7 @@ inline std::vector<NodeId> rustDropImplMethodIds( const IngestResult& ing )
             bool nested = false;   // a fn or method of this file, inside the block, whose body holds the method
             for( NodeId x = 0; x < ing.symbols.size() && !nested; ++x )
             {
-                ++qualityScanCounters().rustDropDefs;   // row 5's instrument: one whole-corpus symbol tested per drop method x block
+                qscanAdd( qualityScanCounters().rustDropDefs );   // row 5's instrument: one whole-corpus symbol tested per drop method x block
                 const Symbol& o = ing.symbols[x];
                 nested = x != i && o.fileId == s.fileId && ( o.kind == SymKind::Function || o.kind == SymKind::Method )
                       && o.sigStartByte >= block->spanStart && o.endByte <= block->spanEnd
@@ -7424,14 +7435,14 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
             {
                 newlineAt.push_back( static_cast<std::uint32_t>( b ) );
             }
-            qualityScanCounters().defectLineBytes += src.size();   // the one pass that replaces every per-site rescan
+            qscanAdd( qualityScanCounters().defectLineBytes, src.size() );   // the one pass that replaces every per-site rescan
         }
         for( const defectshape::Site& st : sites )
         {
             ASSUME( st.startByte < src.size(), "a scanner reports a site at a byte of the file it scanned" );
             const NodeId        owner  = enclosingDefOf( spans, f, st.startByte );
             const std::uint64_t anchor = owner == kNoNode ? fileAnchor : qualityKey( ing, owner, root );
-            qualityScanCounters().defectLineBytes += std::bit_width( newlineAt.size() );   // this site's binary-search probes
+            qscanAdd( qualityScanCounters().defectLineBytes, std::bit_width( newlineAt.size() ) );   // this site's binary-search probes
             const std::uint32_t line   = static_cast<std::uint32_t>( 1 + ( std::ranges::lower_bound( newlineAt, st.startByte ) - newlineAt.begin() ) );
             out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) } );
         }
@@ -10556,7 +10567,7 @@ inline std::size_t healDefectSites( Snapshot& base, const IdentityAliases& al )
         {
             continue;   // nothing to copy: an alias with no recorded sites must not claim the anchor
         }
-        ++qualityScanCounters().healFilledCmp;   // row 10's instrument: already-filled targets compared for this one alias
+        qscanAdd( qualityScanCounters().healFilledCmp );   // row 10's instrument: already-filled targets compared for this one alias
         if( filledTo.contains( to ) )
         {
             continue;
@@ -12079,7 +12090,7 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
         }
         const std::string similar = std::to_string( r.run );
         const auto        row     = paramsRowAt.find( r.key );
-        ++qualityScanCounters().similarRowCmp;   // row 9's instrument: existing rows compared for this one key
+        qscanAdd( qualityScanCounters().similarRowCmp );   // row 9's instrument: existing rows compared for this one key
         if( row != paramsRowAt.end() )
         {
             regs[ row->second ].facet = similar;
@@ -12231,7 +12242,7 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         }
         for( const std::uint32_t idx : at->second )
         {
-            ++qualityScanCounters().defectCreditCmp;   // row 8's instrument: one credited entry compared
+            qscanAdd( qualityScanCounters().defectCreditCmp );   // row 8's instrument: one credited entry compared
             if( credited[ idx ].facet == f )
             {
                 return idx;
@@ -12786,7 +12797,7 @@ inline std::string shrinkOnlyWhy( const std::vector<ShrinkMember>& members, cons
     const auto lcsOf = [ & ]( const std::vector<std::uint32_t>& a, const std::vector<std::uint32_t>& b )
     {
         const std::size_t na = std::min( a.size(), kType3MaxTokensForLcs ), nb = std::min( b.size(), kType3MaxTokensForLcs );
-        qualityScanCounters().shrinkLcsCells += std::uint64_t( na ) * std::uint64_t( nb );   // row 6's instrument (MEASURED, not changed)
+        qscanAdd( qualityScanCounters().shrinkLcsCells, std::uint64_t( na ) * std::uint64_t( nb ) );   // row 6's instrument (MEASURED, not changed)
         return cloneLcsLen( std::span( a ).first( na ), std::span( b ).first( nb ), prev, cur );
     };
     if( std::ranges::any_of( members, []( const ShrinkMember& m ) { return m.head.size() * kShrinkMaxCut < m.base.size(); } ) )

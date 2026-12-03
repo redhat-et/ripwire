@@ -150,6 +150,34 @@ if printf '%s' "$OUT_A" | grep -q 'p="sites\.py:9"'; then
 else
     no "A2: no row named sites.py:9 — lines seen: $LINES_A (a constant or running-counter line number)"
 fi
+# A3 (CR #868): A1/A2's three sites come from ONE scanner pass in rising offset order, so a running newline cursor
+# numbers them right too. Here the passes disagree: scanPython runs format-arity BEFORE unchecked-status, and the
+# format-arity site (f, line 10) sits BELOW the unchecked-status site (g, line 3), so `sites` holds a higher offset
+# first. A cursor that only moves forward has passed line 3 when it reaches g's site; the table does not care.
+mkdir -p "$TMP/a3"
+printf 'x = 1\n' > "$TMP/a3/seed.py"
+( cd "$TMP/a3" && "$BIN" . --quality-baseline --no-cache >/dev/null 2>&1 )
+cat > "$TMP/a3/mixed.py" <<'PY'
+import subprocess
+def g( a ):
+    subprocess.call( [ "true" ] )
+    return a
+def h( a ):
+    return a
+def k( a ):
+    return a
+def f( a ):
+    return "{} {}".format( a )
+PY
+OUT_A3="$( cd "$TMP/a3" && "$BIN" . --quality-delta --no-cache --legend=compact 2>/dev/null )"
+A3_FMT="$( printf '%s' "$OUT_A3" | grep -c 'defect="format-arity"[^>]*p="mixed\.py:' )"
+A3_UNC="$( printf '%s' "$OUT_A3" | grep -o 'defect="unchecked-status"[^>]*p="mixed\.py:[0-9]*"' | grep -o '[0-9]*"$' | tr -d '"' )"
+if [ "$A3_FMT" -ge 1 ] && [ "${A3_UNC:-}" = 3 ]; then
+    ok "A3: the later pass's lower-offset site (unchecked-status, after a format-arity site at line 10) names line 3"
+else
+    no "A3: format-arity rows=$A3_FMT, unchecked-status line=${A3_UNC:-none} (want >=1 and 3) — a later pass's lower offset is mis-numbered, or the fixture no longer fires"
+    printf '%s\n' "$OUT_A3" | head -c 600
+fi
 
 # ===================================================================================================
 # (B) ROW 3 — ONE generated file, 150 then 600 defect sites. The quadratic is per FILE (sites x file
