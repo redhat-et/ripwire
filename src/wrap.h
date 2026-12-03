@@ -499,6 +499,26 @@ inline std::vector<std::string_view> wrapUseWhenBlurbLines( const bool readBefor
     return out;
 }
 
+// WRAP-KEEPS-AGENTS-MD: Claude Code reads AGENTS.md only while no CLAUDE.md exists (https://code.claude.com/docs/en/memory,
+// "When Claude Code reads AGENTS.md"), so a CLAUDE.md created to hold the block hides the repo's AGENTS.md (LR6: envoy lost its
+// 9.5 KB AGENTS.md, vscode its 270 B). In that case only — AGENTS.md here, no CLAUDE.md or .claude/CLAUDE.md here — the block
+// opens with the `@AGENTS.md` import the same page recommends. AGENTS.md is never written; an existing CLAUDE.md gets the block
+// as before. test/wrapverbscheck.sh holds both directions.
+// Prints the note saying why, and returns the lines that open the block ("" when the import does not apply).
+inline std::string_view wrapAgentsMdImport( std::FILE* out, const std::string_view targetFile )
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const bool agentsMd = targetFile == "CLAUDE.md" && fs::is_regular_file( "AGENTS.md", ec ) && !ec;
+    if( !agentsMd || fs::exists( "CLAUDE.md", ec ) || fs::exists( ".claude/CLAUDE.md", ec ) )
+    {
+        return {};
+    }
+    rw::emitRaw( out, "# AGENTS.md is here and CLAUDE.md is not. Claude Code reads AGENTS.md only while no CLAUDE.md exists, so the\n"
+                      "#   block starts with an @AGENTS.md import that keeps it loaded once you create CLAUDE.md. AGENTS.md is unchanged.\n" );
+    return "@AGENTS.md\n\n";
+}
+
 // Print the pasteable context-wiring block for one agent: a comment fence naming the client's own
 // rules file, the shared body as plain lines (they land in a markdown-ish context file, so no `#`
 // prefix — a leading `#` would turn prose into headings on paste), and a closing comment fence.
@@ -513,7 +533,8 @@ inline void wrapPrintBlurb( std::FILE* out, const std::string_view agent )
 
     rw::emitTo( out, "#\n# context wiring — a binary on PATH is invisible to an agent until its rules file says when\n"
                        "# to reach for it. Paste the block below into {}:\n", std::string_view( targetFile.data(), targetFile.size() ) );
-    rw::emitTo( out, "# --- paste into {} ---\n", std::string_view( targetFile.data(), targetFile.size() ) );
+    const std::string_view agentsMdImport = wrapAgentsMdImport( out, targetFile );
+    rw::emitTo( out, "# --- paste into {} ---\n{}", std::string_view( targetFile.data(), targetFile.size() ), agentsMdImport );
     const bool routesSubagents = !blurbRow->subagentBrief.empty();
     const bool locatorRoute    = routesSubagents && locatorRouteOn();
     for( const std::string_view line : wrapUseWhenBlurbLines( blurbRow->readBeforeEdit ) )
