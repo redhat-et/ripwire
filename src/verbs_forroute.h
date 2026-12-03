@@ -435,7 +435,9 @@ inline std::optional<RoutedAnswer> routeQuestion( const MainDispatch& d )
     }
     ra.spelling = ra.rd.sym;
     ra.verb     = renderRoutedVerb( d, ra.rd.kind, ra.spelling );
-    if( routedVerbRefused( ra.verb ) && rw::forroute::lastSegment( ra.rd.sym ) != ra.rd.sym )
+    // P1's spelling fallback is a NAME's (a qualified symbol's last segment); a quoted literal is the text as written, so a zero-hit
+    // literal scan is refused whole — never answered by a scan for its tail ("socket.refused" is not "refused")
+    if( routedVerbRefused( ra.verb ) && ra.rd.kind != rw::forroute::RouteKind::FindLiteral && rw::forroute::lastSegment( ra.rd.sym ) != ra.rd.sym )
     {
         ra.spelling = std::string( rw::forroute::lastSegment( ra.rd.sym ) );
         ra.verb     = renderRoutedVerb( d, ra.rd.kind, ra.spelling );
@@ -695,7 +697,7 @@ inline std::optional<std::string> routedContinuation( const MainDispatch& d, int
     }
     std::string spelling = rd.sym;
     verbOut = renderRoutedVerb( d, rd.kind, spelling );   // d.cfg carries --offset into the verb's own window
-    if( routedVerbRefused( verbOut ) && rw::forroute::lastSegment( rd.sym ) != rd.sym )
+    if( routedVerbRefused( verbOut ) && rd.kind != rw::forroute::RouteKind::FindLiteral && rw::forroute::lastSegment( rd.sym ) != rd.sym )   // a literal: its text whole, as above
     {
         spelling = std::string( rw::forroute::lastSegment( rd.sym ) );
         verbOut  = renderRoutedVerb( d, rd.kind, spelling );

@@ -9,7 +9,9 @@
 #        several definitions (C + C++: defs= counts both), a name with no code shape (TS), one extra clause (C); under report it is not.
 #        A qualified subject (`Req.parseBody`) is not routed: the --for answer's <reexports> / <shortkey> rows prove the qualifier
 #   (L)  FIND-LITERAL: a quoted text and no name is answered by --grep on it (<route kind="find-literal">); a text the tree does not
-#        hold is not routed (the --for answer); under report neither is routed (the RT3 LITERAL veto)
+#        hold is not routed (the --for answer); under report neither is routed (the RT3 LITERAL veto). A dotted literal the tree does
+#        not hold is not routed either, though its last segment has hits: P1's last-segment retry is a name's, never a literal's
+#        (premise: --grep on that segment finds a hit, so the arm cannot pass on a segment the fixture lacks)
 #   (X)  RE-EXPORT: a where-defined question that asks for the import / re-export hops is NOT routed (the --for answer, whose
 #        <reexports> is the chain where the tree has one: the 105-lookup measurement holds that); under report "hops" sent it to --impact
 #   (R)  RELATIVE IMPORT FORM (W1, ld-vscode-08): `f(...)`, imported from `./index.js`, behind an owner, a method and a path word:
@@ -56,6 +58,7 @@ W	Where is `layout_fix` defined, and what is its signature?	where-defined	--defs
 W	Where is `Req.parseBody` defined?	-	-	-
 L	Where is the string "connection refused" produced?	find-literal	--grep='connection refused'	-
 L	Where is the error text "no such message anywhere" raised?	-	-	-
+L	Where is the error text "socket.refused" raised?	-	-	-
 X	How many re-export hops from web/index.ts reach where `createStore` is defined?	-	-	transitive
 R	`AppShell.renderFrame` (web/appShell.ts) calls `createStore(...)`, imported from `./index.js`. Through which re-export hops does that import resolve, and where is the function defined?	-	-	transitive
 E	Who calls the `parseBody` utility function (web/utils/body.ts), as opposed to the `Req.parseBody` method?	who-calls	--callers=web/utils/body.ts:parseBody	who-calls
@@ -79,6 +82,7 @@ while IFS=$'\t' read -r _ q _; do
     rw "$q" --qsubject=off >"$WORK/off.$n.xml" || echo "$n off rc=$?" >>"$WORK/rc.bad"
     if [ -n "${BASE_BIN:-}" ]; then ( cd "$FX" && "$BASE_BIN" "$FX" --no-cache "--for=$q" 2>/dev/null ) >"$WORK/base.$n.xml" || echo "$n base rc=$?" >>"$WORK/rc.bad"; fi
 done <"$WORK/cases.tsv"
+( cd "$FX" && "$BIN" "$FX" --no-cache --grep=refused 2>/dev/null ) >"$WORK/segment.xml" || echo "segment grep rc=$?" >>"$WORK/rc.bad"
 python3 - "$WORK" "${BASE_BIN:-}" <<'PY'
 import sys, re, os
 import xml.dom.minidom
@@ -131,6 +135,10 @@ for n, (arm, q, kon, von, krep) in enumerate(cases, 1):
     if base:
         seen["B"] += 1
         if norm(rd(f"base.{n}.xml")) != norm(rd(f"off.{n}.xml"), "off"): fails.append(f"B {q[:50]}: --qsubject=off is not BASE_BIN's answer")
+# the dotted-literal case's premise: its last segment ("refused") HAS hits, so "not routed" proves the retry was skipped
+seg = re.search(r'<grep [^>]* hits="([0-9]+)"', rd("segment.xml"))
+print(f"  (L) premise: --grep=refused hits={seg.group(1) if seg else '?'} (the segment the dotted literal must not be answered by)")
+if not seg or seg.group(1) == "0": fails.append("premise: the dotted literal's last segment has no hit in the fixture, so its L case proves nothing")
 print(f"  (O) switch: ON = default, OFF arm = --qsubject=report (and RIPWIRE_QSUBJECT=report); ON != report on {seen['Odiff']} of {len(cases)} questions")
 print(f"  (B) {'SKIP (BASE_BIN unset)' if not base else str(seen['B']) + ' --qsubject=off answers vs BASE_BIN'}")
 print("  counts: " + " ".join(f"{k}={v}" for k, v in seen.items()))
