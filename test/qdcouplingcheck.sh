@@ -33,6 +33,11 @@
 # the optional .ripwire_arch_rules (owner 12-02: an option, never a warning):
 #   (O) no file: coupling rows, no coupling_modules attribute, and the at= reading names the arch-init verb.
 #   (P) a malformed file: coupling_modules_error=".ripwire_arch_rules:2: ..." with the parser's reason.
+# the cached coupling record (external input, VALIDATEd on read; this arm keeps the cache ON in a private XDG_CACHE_HOME):
+#   (Q) a HEAD blob whose class record holds zero class ids gains one class edge (0 -> 1), forged by structure with
+#       test/lib/qsnapblob.py: the blob is refused (the cache-corrupt alert, a cold recompute, output byte-identical to a
+#       cold cache) instead of indexing a zero-entry class table (a crash before CR #995 round 2). Premise: the forge fed
+#       one edge (class_edges_fed=1); zero FAILS.
 #
 #   RIPWIRE_BIN=build/ripwire bash test/qdcouplingcheck.sh   # red on a pre-#845 binary: no coupling rows at all
 set -u
@@ -250,6 +255,29 @@ R="$( newRepo p )"; ( cd "$R" && put .ripwire_arch_rules 'layer core = lib/\nlay
 nP="$( grep -c 'coupling_modules_error="[.]ripwire_arch_rules:2: unrecognized keyword' "$R/qd.out" )"
 if [ "$nP" = 1 ]; then ok "(P) a malformed rules file: coupling_modules_error=\".ripwire_arch_rules:2: unrecognized keyword ...\""
 else no "(P) error attr=$nP: $( grep -o '<quality-delta [^>]*>' "$R/qd.out" | head -1 )"; fi
+
+# ── the cached coupling record ───────────────────────────────────────────────────────────────────────────
+# (Q) an edge into a zero-entry class index is refused on read, never indexed
+R="$( newRepo q )"; mkdir -p "$TMP/q.xdg" "$TMP/q.cold"
+qrun(){ ( cd "$R" && env -u TMPDIR XDG_CACHE_HOME="$1" "$BIN" . --quality-delta --legend=compact ); }
+( cd "$R" && put src/a.c 'int a( int k ) { return k; }\n' && put src/b.c 'int b( int k ) { return k + 1; }\n' && commit base \
+    && put src/b.c 'int b( int k ) { return k + 2; }\n' )   # a working-tree edit: the HEAD side is archived, and cached
+qrun "$TMP/q.xdg" > /dev/null 2>&1
+QSHA="$( git -C "$R" rev-parse HEAD )"
+QKEY="$( python3 -c 'import sys
+h=14695981039346656037
+for c in sys.argv[1].encode(): h=((h^c)*1099511628211)&((1<<64)-1)
+print("%016x"%h)' "$QSHA" )"
+QF="$( find "$TMP/q.xdg/ripwire" -maxdepth 2 -type f -name "ripwire-qsnap-*-$QKEY.bin" 2>/dev/null | head -1 )"
+fedQ="$( [ -n "$QF" ] && python3 "$ROOT/test/lib/qsnapblob.py" class-edge-forge "$QF" "$QSHA" "$TMP/q.forged" )"
+if [ "$fedQ" = class_edges_fed=1 ]; then ok "(Q) premise: the forge fed one class edge into the HEAD blob's zero-entry class record"
+else no "(Q) premise: no edge fed (blob '${QF:-none}': $fedQ) — the refusal arm would be vacuous"; fi
+cp "$TMP/q.forged" "$QF" 2>/dev/null
+qrun "$TMP/q.xdg" > "$TMP/q.out" 2> "$TMP/q.err"; rcQ=$?
+qrun "$TMP/q.cold" > "$TMP/q.coldout" 2> /dev/null; rcQC=$?
+if [ "$fedQ" = class_edges_fed=1 ] && [ "$rcQ" = "$rcQC" ] && [ "$rcQ" -lt 128 ] && cmp -s "$TMP/q.coldout" "$TMP/q.out" && grep -q 'HEAD Snapshot cache corrupt' "$TMP/q.err"
+then ok "(Q) the forged record is refused: the corrupt-cache alert, output byte-identical to a cold cache (exit $rcQ)"
+else no "(Q) forged exit=$rcQ cold exit=$rcQC alert=$( grep -c 'cache corrupt' "$TMP/q.err" ): $( diff "$TMP/q.coldout" "$TMP/q.out" | head -3 )"; fi
 
 if [ "$fail" = 0 ]; then echo "qdcouplingcheck: ALL PASS"; exit 0; fi
 echo "qdcouplingcheck: SOME FAILED"; exit 1

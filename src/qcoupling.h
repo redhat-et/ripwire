@@ -605,8 +605,9 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
         p += n;
         return true;
     };
-    // `limit` bounds an index word's two halves (an edge names two entries); 0 = a plain word
-    const auto words = [ &p, end ]( std::vector<std::uint64_t>& v, std::uint64_t limit )
+    // `entryCount` is the size of the index an edge word's two halves name (a zero-entry index admits no edge);
+    // nullopt = a plain word (a file hash), any value
+    const auto words = [ &p, end ]( std::vector<std::uint64_t>& v, std::optional<std::uint32_t> entryCount )
     {
         std::uint32_t n = 0;
         if( !qsnapGet( p, end, n ) || !qsnapCountFits( p, end, n, sizeof( std::uint64_t ) ) )
@@ -616,7 +617,8 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
         v.resize( n );
         for( std::uint64_t& x : v )
         {
-            if( !qsnapGet( p, end, x ) || ( limit != 0 && ( couplingEdgeFrom( x ) >= limit || couplingEdgeTo( x ) >= limit ) ) )
+            if( !qsnapGet( p, end, x )
+                || ( entryCount && !VALIDATE( couplingEdgeFrom( x ) < *entryCount && couplingEdgeTo( x ) < *entryCount, "a cached coupling edge names two entries of its index" ) ) )
             {
                 return false;
             }
@@ -632,7 +634,7 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     }
     s.known = known != 0;
     s.paths.resize( pathCount );
-    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, 0 )
+    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, std::nullopt )
         || !readUnreadDigests( p, end, s ) || !qsnapGet( p, end, dirCount ) || !qsnapCountFits( p, end, dirCount, sizeof( std::uint32_t ) * 5 ) )
     {
         return false;
