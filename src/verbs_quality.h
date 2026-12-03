@@ -1863,9 +1863,10 @@ inline constexpr const char* kQdCouplingLegend =
 
 // QD-COUPLING — present-only: rides with the coupling_* attributes on the root.
 inline constexpr const char* kQdCouplingRootLegend =
-    "coupling_unread_for_lang=: languages of non-test files whose imports this build does not read; their files get no "
-    "coupling row, which means unknown, not unchanged. coupling_base=unread: the baseline carries no coupling record (a "
-    "quality-baseline sidecar), so no coupling row was judged. Beside a coupling row only: coupling_modules=read: at=\"module\" "
+    "coupling_base=unread: the baseline carries no coupling record (a quality-baseline sidecar), so no coupling row was judged. "
+    "Beside a coupling row only: coupling_unread_for_lang=: languages of non-test files whose imports this build does not read; "
+    "their files get no coupling row, which means unknown, not unchanged (with no row, it is there when the change touched one "
+    "of those files); coupling_modules=read: at=\"module\" "
     "rows come from the repo's .ripwire_arch_rules; coupling_modules_error=: that file is present and unusable, with the "
     "parser's path:line reason; coupling_class_unread_for_lang=: languages whose types have no method this build maps to them, "
     "so at=\"class\" is unknown there; coupling_class_unproven_edges=N: cross-type calls at=\"class\" left out because the "

@@ -171,22 +171,21 @@ def fnv1a64(data):
         h = ((h ^ c) * 1099511628211) & M64
     return h
 
-def skipCoupling(body, cur):
-    u32 = lambda: struct.unpack_from("<I", body, cur)[0]
-    cur += 1 + 4                                                   # known u8, unreadLangs u32
-    n = u32(); cur += 4
-    for _ in range(n):                                             # paths: u32 length + bytes
-        cur += 4 + u32()
-    for _ in range(3):                                             # edges, cut, fileHashes: u32 count + u64s
-        cur += 4 + 8 * u32()
-    n = u32(); cur += 4
-    for _ in range(n):                                             # dirs: path, ca, ce, totalTypes, abstractTypes (u32), unknown u8
-        cur += 4 + u32() + 16 + 1
-    cur += 1 + 4 + 4                                               # classKnown u8, classUnreadLangs u32, classNameEdges u32
-    n = u32(); cur += 4
-    for _ in range(n):                                             # classIds (u32 length + bytes) with classRfc u32
-        cur += 4 + u32() + 4
-    return cur + 4 + 8 * u32()                                     # classEdges: u32 count + u64s
+def coupling(body, cur):
+    u32 = lambda at: struct.unpack_from("<I", body, at)[0]
+    def text(at): return at + 4 + u32(at)
+    def words(at): return at + 4 + 8 * u32(at)
+    unread = u32(cur + 1); cur += 5                             # known u8, unreadLangs u32
+    paths = u32(cur); cur += 4
+    for _ in range(paths): cur = text(cur)
+    for _ in range(3): cur = words(cur)                         # edges, cut, fileHashes
+    cur += 8 * bin(unread).count("1")                           # one digest per unread language, no count (#990 fix round)
+    dirs = u32(cur); cur += 4
+    for _ in range(dirs): cur = text(cur) + 17                  # ca ce totalTypes abstractTypes (u32 each) + unknown u8
+    cur += 9                                                    # classKnown u8, classUnreadLangs u32, classNameEdges u32
+    classes = u32(cur); cur += 4
+    for _ in range(classes): cur = text(cur) + 4                # the type id + its RFC
+    return words(cur)                                           # classEdges
 
 def parse(path, sha):
     blob = open(path, "rb").read()
@@ -210,7 +209,7 @@ def parse(path, sha):
     cur += 4 + n * 8
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 8   # publicApi
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16  # defectSites (v18): anchor + site per record
-    cur = skipCoupling(body, cur)                                   # coupling (v44, QD-COUPLING: qcoupling.h appendCouplingBlob)
+    cur = coupling(body, cur)                                       # the coupling record (v44, src/qcoupling.h appendCouplingBlob)
     if cur != len(body):
         print("structure does not end on the trailer (%d != %d)" % (cur, len(body))); sys.exit(3)
     return body, shaAt, deadAt, dead

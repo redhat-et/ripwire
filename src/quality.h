@@ -5025,7 +5025,8 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // such definition and, served here, would read each one as a visibility flip; (b) lane QD-COUPLING (#990, #845) — a BLOB SHAPE
 // change: the Snapshot gained the coupling record (CouplingSnap, qcoupling.h) after the defect-shape records (file graph and
 // directory rollup, and the at="class" facts: type identities, RFC, type edges, the unread-language mask and the unproven-edge
-// count). A v43 blob is short by it. Bumped 43 -> 44.
+// count), and one digest per unread language (paths + bytes of its non-test files, #990 fix round 1). A v43 blob is short by
+// it. Bumped 43 -> 44.
 constexpr std::uint32_t kQSnapCacheScheme = 44;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
@@ -8932,6 +8933,7 @@ struct DeltaExtras
     bool                     apiReportOnly = false;   // an api-surface row is sev="minor" only because its language does not gate (ApiSurface::rowsGate)
     std::uint32_t            couplingUnreadLangs = 0;   // QD-COUPLING: languages whose file edges are not read (coupling_unread_for_lang=)
     bool                     couplingRows = false;      // QD-COUPLING: a coupling row is in the answer (the row-borne disclosures below ride with one)
+    std::uint32_t            couplingUnreadTouched = 0; // QD-COUPLING: unread languages the change touched a non-test file of (couplingUnreadTouched)
     std::string              couplingModules;           // QD-COUPLING: "" | "read" | "error" — the repo's optional .ripwire_arch_rules (coupling_modules=)
     std::string              couplingModulesError;      // QD-COUPLING: "path:line: why" when "error" (coupling_modules_error=)
     std::uint32_t            couplingClassUnreadLangs = 0;   // QD-COUPLING: languages with types but no owner fact (coupling_class_unread_for_lang=)
@@ -11808,9 +11810,10 @@ inline std::string ratchetAttrsJson( const DeltaExtras& x )
     return out;
 }
 
-// QD-COUPLING — the coupling kind's root disclosures, present-only, as { XML, JSON }. Always: the languages whose file edges this
-// build does not read (coupling_unread_for_lang=, never zero rows) and a baseline with no coupling record (coupling_base="unread":
-// a sidecar, so no coupling row was judged). Only beside a coupling row, so a clean answer pays nothing: the optional
+// QD-COUPLING — the coupling kind's root disclosures, present-only, as { XML, JSON }. Always: a baseline with no coupling record
+// (coupling_base="unread": a sidecar, so no coupling row was judged). Only beside a coupling row, so a clean answer pays nothing
+// (owner 12-03, #990): the languages whose file edges this build does not read (coupling_unread_for_lang=, never zero rows; also
+// with no row when the change touched a non-test file of one, else "unknown" would read as "unchanged"), the optional
 // .ripwire_arch_rules was read (coupling_modules="read") or is unusable (coupling_modules_error="path:line: why"), the languages
 // whose types have no owner fact (coupling_class_unread_for_lang=), and the cross-type call edges at="class" left out because
 // the resolver did not prove them (coupling_class_unproven_edges=N: by name alone, a split arm, an inferred implementor).
@@ -11823,9 +11826,9 @@ inline std::pair<std::string, std::string> couplingRootAttrs( const DeltaExtras&
         out.first += " " + std::string( name ) + "=\"" + std::string( esc( value ) ) + "\"";
         out.second += ",\"" + std::string( name ) + "\":\"" + rw::jsonesc::escapeMcp( value ) + "\"";
     };
-    if( x.couplingUnreadLangs != 0 )
+    if( const std::uint32_t langs = x.couplingUnreadLangs | x.couplingUnreadTouched; langs != 0 && ( x.couplingRows || x.couplingUnreadTouched != 0 ) )
     {
-        add( "coupling_unread_for_lang", noFileEdgeLangTags( x.couplingUnreadLangs ) );
+        add( "coupling_unread_for_lang", noFileEdgeLangTags( langs ) );   // | touched: a language the change removed every file of
     }
     if( x.couplingBaseUnread )
     {
@@ -12137,6 +12140,7 @@ inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResul
         extras->couplingUnreadLangs      = now.unreadLangs;
         extras->couplingBaseUnread       = !base.coupling.known;
         extras->couplingRows             = rowCount > 0;
+        extras->couplingUnreadTouched    = base.coupling.known ? couplingUnreadTouched( base.coupling, now ) : 0u;
         extras->couplingModules          = modules.state;
         extras->couplingModulesError     = modules.error;
         extras->couplingClassUnreadLangs = now.classUnreadLangs;

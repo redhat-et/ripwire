@@ -16,6 +16,8 @@
 #   (F) a file move: lib/u.h -> core/u.h (git mv), its includer's path updated -> an at="dir" row for core, and NO at="file" row
 #       for core/u.h: the rename record keeps the file the same unit, so its edges did not change.
 #   (G) a Go-only repo: a Go import added -> coupling_unread_for_lang="go" on the root and zero coupling rows (never zeros).
+#   (G2) a C + Go repo, only a C body edited: no coupling row and no coupling_unread_for_lang (red before #990 fix round 1, when
+#        it rode every answer); (G3) a coupling row in the same repo carries it; (G4) only the Go file edited: no row, still named.
 #   (H) determinism: (E) run twice over one repo is byte-identical.
 # at="class" (owner 12-02: the primary level, in PR1), each red on main AND on the pre-class lane binary:
 #   (I) a method gains calls into another type -> that type's row: ce 0..1, cbo 0..1. C++ with the class in a .h and the
@@ -126,6 +128,25 @@ R="$( newRepo g )"; ( cd "$R" && put go.mod 'module ex\n\ngo 1.21\n' && put a/a.
 uG="$( grep -c 'coupling_unread_for_lang="go"' "$R/qd.out" )"; nG="$( rows "$R" | grep -c . )"
 if [ "$uG" = 1 ] && [ "$nG" = 0 ]; then ok "(G) a Go-only change: coupling_unread_for_lang=\"go\" and no coupling row"
 else no "(G) unread disclosures=$uG coupling rows=$nG: $( head -c 400 "$R/qd.out" )"; fi
+
+# ── (G2)-(G4) a C + Go repo: coupling_unread_for_lang= sits beside a coupling row, or names a touched unread language ─
+# (owner 12-03, #990 fix round 1: moved out of the always-on root group, so a clean answer pays nothing). (G2) is red on the
+# pre-move binary (it printed the attribute on every answer of a repo holding a Go file); (G3)/(G4) keep the disclosure.
+mkCG(){ local r; r="$( newRepo "$1" )"; ( cd "$r" && put lib/u.h 'int u();\n' && put app/m.c '#include "../lib/u.h"\nint m() { return u(); }\n' \
+    && put g/g.go 'package g\n\nfunc G() int { return 1 }\n' && commit base ); printf '%s' "$r"; }
+isQd(){ grep -c '<quality-delta schema=' "$1/qd.out"; }
+R="$( mkCG g2 )"; ( cd "$R" && put app/m.c '#include "../lib/u.h"\nint m() { return u() + 1; }\n' && commit head ); qd "$R"
+uG2="$( grep -c 'coupling_unread_for_lang=' "$R/qd.out" )"; nG2="$( rows "$R" | grep -c . )"; qG2="$( isQd "$R" )"
+if [ "$qG2" = 1 ] && [ "$uG2" = 0 ] && [ "$nG2" = 0 ]; then ok "(G2) a C body edit beside an untouched Go file: no coupling row, no coupling_unread_for_lang"
+else no "(G2) answers=$qG2 unread disclosures=$uG2 coupling rows=$nG2 (want 1 0 0): $( head -c 400 "$R/qd.out" )"; fi
+R="$( mkCG g3 )"; ( cd "$R" && put app/n.c '#include "../lib/u.h"\nint n() { return u(); }\n' && commit head ); qd "$R"
+uG3="$( grep -c 'coupling_unread_for_lang="go"' "$R/qd.out" )"; nG3="$( count "$R" 'sym="lib/u.h"[^>]*at="file"' )"
+if [ "$nG3" = 1 ] && [ "$uG3" = 1 ]; then ok "(G3) a coupling row (lib/u.h ca 1..2) carries coupling_unread_for_lang=\"go\" beside it"
+else no "(G3) lib/u.h file rows=$nG3 unread disclosures=$uG3 (want 1 1): $( rows "$R" | head -4 )"; fi
+R="$( mkCG g4 )"; ( cd "$R" && put g/g.go 'package g\n\nfunc G() int { return 2 }\n' && commit head ); qd "$R"
+uG4="$( grep -c 'coupling_unread_for_lang="go"' "$R/qd.out" )"; nG4="$( rows "$R" | grep -c . )"; qG4="$( isQd "$R" )"
+if [ "$qG4" = 1 ] && [ "$uG4" = 1 ] && [ "$nG4" = 0 ]; then ok "(G4) only a Go file changed: no coupling row, and coupling_unread_for_lang=\"go\" still says unknown"
+else no "(G4) answers=$qG4 unread disclosures=$uG4 coupling rows=$nG4 (want 1 1 0): $( head -c 400 "$R/qd.out" )"; fi
 
 # ── (H) determinism ─────────────────────────────────────────────────────────────────────────────────────
 R="$( mkE h )"; cp "$R/qd.out" "$TMP/h.first"; qd "$R"
