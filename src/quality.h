@@ -3,6 +3,7 @@
 #include "infra/sortutil.h"   // sortUnique
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "langfacts.h"
+#include "infra/sizeparse.h"
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 
 
@@ -4285,15 +4286,18 @@ inline std::vector<CacheBlobStat> evictBySizeBudget( std::vector<CacheBlobStat>&
     }
 
     constexpr std::uintmax_t kMiB = 1024ull * 1024;
+    const bool byteBudget = maxTotalBytes < kMiB;
+    const std::uintmax_t unit = byteBudget ? 1 : kMiB;
+    const std::string budget = std::to_string( maxTotalBytes / unit ) + ( byteBudget ? "-byte" : " MiB" );
     if( evictedCount > 0 )
     {
-        rw::emitTo( stderr, "ripwire: cache {}: over its {} MiB budget — evicted {} blob(s) of other roots or other ripwire builds (this build's blobs for this root are kept)\n",
-                      dir.c_str(), maxTotalBytes / kMiB, evictedCount );
+        rw::emitTo( stderr, "ripwire: cache {}: over its {} budget — evicted {} blob(s) of other roots or other ripwire builds (this build's blobs for this root are kept)\n",
+                      dir.c_str(), budget, evictedCount );
     }
     if( totalBytes > maxTotalBytes )
     {
-        rw::emitTo( stderr, "ripwire: cache {}: this build's blobs for this root are {} MiB, past the {} MiB budget — kept anyway (evicting one costs a full re-parse)\n",
-                      dir.c_str(), pinnedBytes / kMiB, maxTotalBytes / kMiB );
+        rw::emitTo( stderr, "ripwire: cache {}: this build's blobs for this root are {} {}, past the {} budget — kept anyway (evicting one costs a full re-parse)\n",
+                      dir.c_str(), pinnedBytes / unit, byteBudget ? "bytes" : "MiB", budget );
     }
     return kept;
 }
@@ -4492,9 +4496,40 @@ inline void evictOldCacheFamily( const std::string& dir, const std::string& pref
 // both call fs::remove, and a double-remove is a benign no-op (the second just gets ENOENT via the error_code
 // overload). This sweep matches "ripwire-" (not a narrower family prefix), so it also backstops qsnap/qheadsnap
 // blobs that outlive their own keep-2 cap between runs — one dir-wide safety net under the per-family caps.
-constexpr double         kMaxCacheBlobAgeDays = 30.0;
-constexpr std::uintmax_t kMaxCacheDirBytes    = 2ull * 1024 * 1024 * 1024;   // 2 GB
-constexpr std::size_t    kMaxCacheBlobCount   = 4096;                         // bound every future hygiene scan
+inline constexpr double kMaxCacheBlobAgeDays = 30.0;
+inline constexpr std::uintmax_t kMaxCacheDirBytes = 2ull * 1024 * 1024 * 1024;
+inline constexpr std::size_t kMaxCacheBlobCount = 4096;   // bound every future hygiene scan
+
+inline std::size_t cacheLimit( const char* name, std::size_t fallback, bool ( *parse )( const char*, std::size_t& ) noexcept,
+                               std::size_t max = SIZE_MAX )
+{
+    if( const char* value = std::getenv( name ); value && *value )
+    {
+        std::size_t limit = 0;
+        const bool parsed = parse( value, limit );
+        if( VALIDATE( parsed && limit <= max, "invalid cache limit" ) )
+        {
+            return limit;
+        }
+        rw::emitTo( stderr, "ripwire: rejected {}='{}' — using default {}\n", name, value, fallback );
+    }
+    return fallback;
+}
+
+inline std::size_t cacheMaxBlobAgeDays()
+{
+    return cacheLimit( "RIPWIRE_CACHE_MAX_AGE_DAYS", static_cast<std::size_t>( kMaxCacheBlobAgeDays ), rw::parsePosU64, 36500 );
+}
+
+inline std::uintmax_t cacheMaxDirBytes()
+{
+    return cacheLimit( "RIPWIRE_CACHE_MAX_BYTES", kMaxCacheDirBytes, rw::parseByteSize );
+}
+
+inline std::size_t cacheMaxBlobCount()
+{
+    return cacheLimit( "RIPWIRE_CACHE_MAX_BLOBS", kMaxCacheBlobCount, rw::parsePosU64 );
+}
 
 // 2026-09-06 stranger audit: the advisory edit locks (mcpedit.h editLockPath — <cacheDir>/locks/<xx>/ripwire-edit-
 // <hash>.lock, one per distinct target path ever edited) are deliberately never unlinked by their holder, and the
@@ -4565,7 +4600,7 @@ inline void sweepStaleCacheBlobsOnce( const std::string& dir, const std::string&
         return; // only the first saveCache in this process sweeps, and a --no-cache process none (above)
     }
 
-    evictOldCacheFamily( dir, "ripwire-", keepPath, kMaxCacheBlobCount, kMaxCacheBlobAgeDays, kMaxCacheDirBytes );
+    evictOldCacheFamily( dir, "ripwire-", keepPath, cacheMaxBlobCount(), cacheMaxBlobAgeDays(), cacheMaxDirBytes() );
     sweepStaleEditLocks( dir );
 }
 

@@ -6,14 +6,18 @@
 // reaching up into quality.h; quality.h re-exports it with a using-declaration, so quality::cacheDirLadder still resolves.
 
 #include <cstdlib>
+#include <optional>
 #include <string>
+#include <string_view>
 
+#include "infra/Diagnostics.h"   // VALIDATE — external path check
+#include "infra/emit.h"           // rw::emitTo
 #include "infra/os.h"   // rw::os — mkdir/lstat/chmod/getuid/rebased_path
 
 namespace rw
 {
 
-// S4: shared per-user cache-directory ladder: $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
+// S4: shared per-user cache-directory ladder: $RIPWIRE_CACHE_DIR/ripwire → $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
 // /tmp/ripwire-<uid>, always mode 0700. Keeping our artifacts one level below TMPDIR is a performance
 // boundary as well as a security one: cache hygiene must never enumerate an unbounded shared TMPDIR full of
 // unrelated agent-session files. Returns the dir with NO trailing slash. Deterministic per (user, env).
@@ -40,28 +44,71 @@ namespace rw
 // "temp" in that environment, it is per-user, --doctor's cache-dir row discloses it, and a Windows-only
 // %LOCALAPPDATA%\ripwire rung would break this ladder's one-shape-everywhere rule for an environment Windows itself
 // never produces (it sets TEMP and TMP per user). README's Windows section says where the cache goes.
-inline std::string cacheDirLadder()
+struct CacheDirSource
 {
-    std::string d;
-    const char* tmpDir = std::getenv( "TMPDIR" );
-    if( tmpDir && *tmpDir )
+    const char* label = "fallback";
+    const char* location = "the platform temp directory";
+};
+
+// An empty parent selects the per-UID fallback. A rejected override is disengaged.
+inline std::optional<std::string_view> cacheDirParent( CacheDirSource& source )
+{
+    if( const char* overrideDir = std::getenv( "RIPWIRE_CACHE_DIR" ); overrideDir && *overrideDir )
     {
-        d = tmpDir;
-        while( d.size() > 1 && d.back() == '/' )
+        source = { "override", "RIPWIRE_CACHE_DIR" };
+        if( !VALIDATE( os::path_is_absolute( overrideDir ), "RIPWIRE_CACHE_DIR must be absolute" ) )
         {
-            d.pop_back();
+            static const bool reported = [ overrideDir ]
+            {
+                rw::emitTo( stderr, "ripwire: RIPWIRE_CACHE_DIR must be an absolute path — got '{}'\n", overrideDir );
+                return true;
+            }();
+            (void)reported;
+            return std::nullopt;
         }
-        d += "/ripwire";
+        return std::string_view( overrideDir );
     }
-    else if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
+    if( const char* tmpDir = std::getenv( "TMPDIR" ); tmpDir && *tmpDir )
     {
-        d = std::string( xdgCache ) + "/ripwire";
+        source = { "tmpdir", "TMPDIR" };
+        return std::string_view( tmpDir );
     }
-    else
+    if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
     {
-        d = "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) );
+        source = { "xdg", "XDG_CACHE_HOME" };
+        return std::string_view( xdgCache );
+    }
+    source = {};
+    return std::string_view();
+}
+
+inline std::string cacheDirCandidate( std::string_view parent )
+{
+    if( parent.empty() )
+    {
+        return "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) );
+    }
+    while( !parent.empty() && parent.back() == '/' )
+    {
+        parent.remove_suffix( 1 );
+    }
+    return std::string( parent ) + "/ripwire";
+}
+
+inline std::string cacheDirLadder( CacheDirSource* source = nullptr )
+{
+    CacheDirSource selected;
+    const auto parent = cacheDirParent( selected );
+    if( source )
+    {
+        *source = selected;
+    }
+    if( !parent )
+    {
+        return os::rebased_path( "/dev/null/ripwire-cache-unavailable" );
     }
 
+    const std::string d = cacheDirCandidate( *parent );
     const int mkdirRc = os::mkdir( d.c_str(), 0700 );
     os::stat_t st {};
     if( mkdirRc == 0 || ( os::lstat( d.c_str(), &st ) == 0 && S_ISDIR( st.st_mode ) && st.st_uid == os::getuid() ) )
