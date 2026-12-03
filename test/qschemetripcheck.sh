@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-02, lane api-surface-more (stacked on lane/api-surface-langs 3ab4b3965): kQSnapCacheScheme 44 -> 45, no re-pin needed (the
+#   watched text did not move). Ruby, PHP, Lua, Elixir, Dart, GDScript and Clojure rows of LangFacts::api now read a surface, so a
+#   v44 blob's publicApi set lacks their definitions. Hash unchanged.
 # 2026-12-02, lane api-surface-langs (on main 44a174986): RE-PINNED with UPDATE_GOLDEN=1. Watched text: computeSnapshot's
 #   publicApi set reads publicapi::apiByNode (one public-API decision for every language) instead of the C/C++-header-only
 #   isPublicApi, so a cached Snapshot's publicApi set means something new: kQSnapCacheScheme 43 -> 44. Blob shape unchanged.

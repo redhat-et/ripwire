@@ -1535,13 +1535,24 @@ inline constexpr const char* kQdApiUnreadLegend =
 
 // API-SURFACE-LANGS — present-only: rides when an api-surface row is sev="minor" because its language's rows do not gate yet.
 inline constexpr const char* kQdApiReportOnlyLegend =
-    "An api-surface row in Python, Rust, Go, Java, Kotlin or Swift is sev=\"minor\" whatever its size: report-only until that "
-    "language's precision is measured. ";
-static_assert( !rw::langFacts( rw::Lang::Python ).api.rowsGate && !rw::langFacts( rw::Lang::Rust ).api.rowsGate && !rw::langFacts( rw::Lang::Go ).api.rowsGate
-                   && !rw::langFacts( rw::Lang::Java ).api.rowsGate && !rw::langFacts( rw::Lang::Kotlin ).api.rowsGate && !rw::langFacts( rw::Lang::Swift ).api.rowsGate
-                   && rw::langFacts( rw::Lang::Cpp ).api.rowsGate && rw::langFacts( rw::Lang::C ).api.rowsGate && rw::langFacts( rw::Lang::ObjC ).api.rowsGate
-                   && rw::langFacts( rw::Lang::TypeScript ).api.rowsGate && rw::langFacts( rw::Lang::JavaScript ).api.rowsGate && rw::langFacts( rw::Lang::CSharp ).api.rowsGate,
-               "kQdApiReportOnlyLegend and --help name the languages whose api-surface rows do not gate" );
+    "An api-surface row outside C/C++/Objective-C (CUDA, Metal), TS/JS and C# is sev=\"minor\" whatever its size: report-only until "
+    "that language's precision is measured. ";
+// The legend and --help name the gating set; every other language with a read surface is report-only. Proved over the whole table.
+inline constexpr bool apiGatingSetIsTheNamedOne() noexcept
+{
+    for( std::size_t l = 0; l < rw::kLangCount; ++l )
+    {
+        const rw::Lang lang  = static_cast<rw::Lang>( l );
+        const bool     named = lang == rw::Lang::Cpp || lang == rw::Lang::C || lang == rw::Lang::ObjC || lang == rw::Lang::TypeScript
+                            || lang == rw::Lang::JavaScript || lang == rw::Lang::CSharp;
+        if( rw::langFacts( lang ).api.rowsGate != named )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+static_assert( apiGatingSetIsTheNamedOne(), "kQdApiReportOnlyLegend and --help name the languages whose api-surface rows gate" );
 
 // The macro FAMILIES, and why a member of one cannot be judged dead — printed only when the run actually
 // excluded something, because on a repo with no such macro the roster explains an empty set.

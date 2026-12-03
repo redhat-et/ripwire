@@ -4881,7 +4881,9 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // v44 (2026-12-02, lane api-surface-langs) — no blob shape change; the publicApi SET moved. isPublicApi read C/C++ headers only;
 // publicapi.h now reads every language's LangFacts::api row (Python, TS/JS, Rust, Go, Java, Kotlin, C#, Swift, CUDA's .cuh, Metal
 // entry points), so a v43 blob's public set lacks every such definition and, served here, would read each one as a visibility flip.
-constexpr std::uint32_t kQSnapCacheScheme = 44;
+// v45 (2026-12-02, lane api-surface-more, stacked on v44) — no blob shape change; the publicApi SET moved again: Ruby, PHP, Lua,
+// Elixir, Dart, GDScript and Clojure rows now read a surface, so a v44 blob's public set lacks their definitions. Bumped 44 -> 45.
+constexpr std::uint32_t kQSnapCacheScheme = 45;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
