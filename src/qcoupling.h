@@ -296,7 +296,7 @@ struct Owners
 // The one type of that name in the tree, or kNoNode when there is none or more than one (no guess between two).
 inline NodeId uniqueTypeNamed( const Owners& o, std::string_view name )
 {
-    const auto lo = std::lower_bound( o.byName.begin(), o.byName.end(), name, []( const std::pair<std::string, NodeId>& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
+    const auto lo = rw::sortutil::lowerBound( o.byName.begin(), o.byName.end(), name, []( const std::pair<std::string, NodeId>& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
     if( lo == o.byName.end() || lo->first != name || ( lo + 1 != o.byName.end() && ( lo + 1 )->first == name ) )
     {
         return kNoNode;
@@ -747,8 +747,8 @@ inline void appendFileFindings( const CouplingSnap& base, const std::vector<std:
     for( int u = 0; u < unitCount; ++u )
     {
         CouplingFinding f;
-        const bool      existed = std::binary_search( base.fileHashes.begin(), base.fileHashes.end(), fnv1a64( units[u] ) )
-                               || std::binary_search( baseSorted.begin(), baseSorted.end(), units[u] );
+        const bool      existed = rw::sortutil::binarySearch( base.fileHashes.begin(), base.fileHashes.end(), fnv1a64( units[u] ) )
+                               || rw::sortutil::binarySearch( baseSorted.begin(), baseSorted.end(), units[u] );
         if( changeFinding( CouplingAt::File, units[u], was.ca[u], was.ce[u], is.ca[u], is.ce[u], !existed, f ) )
         {
             markCandidate( f, was.ca[u], was.ce[u], is.ca[u], is.ce[u] );
@@ -798,7 +798,7 @@ inline void appendClassFindings( const CouplingSnap& base, const std::vector<std
     for( std::uint32_t c = 0; c < now.classIds.size(); ++c )
     {
         const std::string& id = now.classIds[c];
-        const auto it = std::lower_bound( wasAt.begin(), wasAt.end(), std::string_view( id ), []( const std::pair<std::string_view, std::uint32_t>& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
+        const auto it = rw::sortutil::lowerBound( wasAt.begin(), wasAt.end(), std::string_view( id ), []( const std::pair<std::string_view, std::uint32_t>& a, std::string_view b ) { return rw::sortutil::svLess( a.first, b ); } );
         if( it == wasAt.end() || it->first != id )
         {
             continue;   // a new type: no row
@@ -839,7 +839,7 @@ inline void appendDirFindings( const CouplingSnap& base, const CouplingSnap& now
         {
             continue;
         }
-        const auto it = std::lower_bound( base.dirs.begin(), base.dirs.end(), d.path, []( const CouplingDir& a, const std::string& b ) { return a.path < b; } );
+        const auto it = rw::sortutil::lowerBound( base.dirs.begin(), base.dirs.end(), d.path, []( const CouplingDir& a, const std::string& b ) { return a.path < b; } );
         const bool existed = it != base.dirs.end() && it->path == d.path;
         if( existed && it->unknown )
         {
@@ -898,7 +898,7 @@ inline std::vector<std::vector<std::string>> cyclesOf( const CouplingSnap& s, co
     std::vector<std::uint32_t> from, to;
     for( const std::uint64_t e : s.edges )
     {
-        if( !std::binary_search( s.cut.begin(), s.cut.end(), e ) )
+        if( !rw::sortutil::binarySearch( s.cut.begin(), s.cut.end(), e ) )
         {
             from.push_back( couplingEdgeFrom( e ) );
             to.push_back( couplingEdgeTo( e ) );
@@ -940,7 +940,7 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
         std::vector<int>         grewFrom;
         for( const std::string& p : cycle )
         {
-            const auto it = std::lower_bound( cycleOfPath.begin(), cycleOfPath.end(), p, []( const std::pair<std::string, int>& a, const std::string& b ) { return a.first < b; } );
+            const auto it = rw::sortutil::lowerBound( cycleOfPath.begin(), cycleOfPath.end(), p, []( const std::pair<std::string, int>& a, const std::string& b ) { return a.first < b; } );
             if( it != cycleOfPath.end() && it->first == p )
             {
                 grewFrom.push_back( it->second );
@@ -1063,7 +1063,7 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
         std::sort( earlierToNow.begin(), earlierToNow.end() );
         for( std::string& p : basePaths )
         {
-            const auto it = std::lower_bound( earlierToNow.begin(), earlierToNow.end(), p, []( const std::pair<std::string, std::string>& a, const std::string& b ) { return a.first < b; } );
+            const auto it = rw::sortutil::lowerBound( earlierToNow.begin(), earlierToNow.end(), p, []( const std::pair<std::string, std::string>& a, const std::string& b ) { return a.first < b; } );
             if( it != earlierToNow.end() && it->first == p )
             {
                 p = it->second;
@@ -1078,7 +1078,7 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
         {
             const std::size_t      sep  = id.find( '\x1f' );
             const std::string_view path = std::string_view( id ).substr( 0, sep );
-            const auto it = std::lower_bound( earlierToNow.begin(), earlierToNow.end(), path, []( const std::pair<std::string, std::string>& x, std::string_view y ) { return rw::sortutil::svLess( x.first, y ); } );
+            const auto it = rw::sortutil::lowerBound( earlierToNow.begin(), earlierToNow.end(), path, []( const std::pair<std::string, std::string>& x, std::string_view y ) { return rw::sortutil::svLess( x.first, y ); } );
             if( it != earlierToNow.end() && it->first == path )
             {
                 id = it->second + id.substr( sep );

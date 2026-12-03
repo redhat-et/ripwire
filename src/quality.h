@@ -1380,7 +1380,7 @@ inline NodeId enclosingDefOf( const DefSpansByFile& spansByFile, std::uint32_t f
     const std::vector<DefSpanAt>& spans = spansByFile[ fileId ];
     NodeId                        owner   = kNoNode;
     std::uint32_t                 bestLen = UINT32_MAX;
-    std::size_t                   k       = std::size_t( std::ranges::upper_bound( spans, startByte, {}, &DefSpanAt::start ) - spans.begin() );
+    std::size_t                   k       = std::size_t( rw::sortutil::upperBound( spans, startByte, {}, &DefSpanAt::start ) - spans.begin() );
     while( k > 0 )
     {
         --k;
@@ -7275,7 +7275,7 @@ inline std::string unscannedLangs( const IngestResult& ing, std::string_view roo
     for( const std::string& file : ing.files )
     {
         const std::string_view rel = relForHash( file, rootPath );
-        if( !std::binary_search( changed.begin(), changed.end(), rel, rw::sortutil::svLess ) )
+        if( !rw::sortutil::binarySearch( changed.begin(), changed.end(), rel, rw::sortutil::svLess ) )
         {
             continue;
         }
@@ -7445,7 +7445,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
             const NodeId        owner  = enclosingDefOf( spans, f, st.startByte );
             const std::uint64_t anchor = owner == kNoNode ? fileAnchor : qualityKey( ing, owner, root );
             qscanAdd( qualityScanCounters().defectLineBytes, std::bit_width( newlineAt.size() ) );   // this site's binary-search probes
-            const std::uint32_t line   = static_cast<std::uint32_t>( 1 + ( std::ranges::lower_bound( newlineAt, st.startByte ) - newlineAt.begin() ) );
+            const std::uint32_t line   = static_cast<std::uint32_t>( 1 + ( rw::sortutil::lowerBound( newlineAt, st.startByte ) - newlineAt.begin() ) );
             out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) } );
         }
     }
@@ -9052,7 +9052,7 @@ inline void subsumeDuplicationByReuse( std::vector<Regression>& regs )
     std::vector<std::uint64_t> subsumed;
     for( Regression& r : regs )
     {
-        const auto it = std::ranges::lower_bound( dupTokens, std::pair<std::uint64_t, std::uint32_t>( r.key, 0u ) );
+        const auto it = rw::sortutil::lowerBound( dupTokens, std::pair<std::uint64_t, std::uint32_t>( r.key, 0u ) );
         if( r.kind == "new-clone-of-reused-helper" && it != dupTokens.end() && it->first == r.key )
         {
             r.cloneTokens = it->second;
@@ -9060,7 +9060,7 @@ inline void subsumeDuplicationByReuse( std::vector<Regression>& regs )
         }
     }
     std::ranges::sort( subsumed );
-    std::erase_if( regs, [ &subsumed ]( const Regression& r ) { return r.kind == "duplication" && std::ranges::binary_search( subsumed, r.key ); } );
+    std::erase_if( regs, [ &subsumed ]( const Regression& r ) { return r.kind == "duplication" && rw::sortutil::binarySearch( subsumed, r.key ); } );
 }
 
 // A row's was= / now= as every surface prints it (metricValueText).

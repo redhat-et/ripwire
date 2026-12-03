@@ -4423,7 +4423,7 @@ inline std::vector<Site> Script::sites() const
     {
         const ShLine l    = shSiteLine( src_, at[i] );
         std::string  text = collapseSpaces( l.text );
-        if( i >= zeCount && std::ranges::binary_search( namedLines, l.startByte ) )
+        if( i >= zeCount && rw::sortutil::binarySearch( namedLines, l.startByte ) )
         {
             continue;   // a borrowed-verdict chain on a line another facet names
         }

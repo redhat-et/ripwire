@@ -214,7 +214,7 @@ inline Verdict judge( const Symbol& s, const ApiFile& f, const Enclosing& e ) no
     {
         case ApiMark::Keyword:
             declared = packageWord || headHolds( head, row.words )
-                    || ( !member && std::ranges::binary_search( f.listed, std::string_view( s.name ), sortutil::svLess ) )
+                    || ( !member && rw::sortutil::binarySearch( f.listed, std::string_view( s.name ), sortutil::svLess ) )
                     || ( !member && !row.declarationFiles.empty() && f.rel.ends_with( row.declarationFiles ) )
                     || ( member && ( row.membersByOwner || e.isInterface ) && e.declared );
             break;
@@ -227,7 +227,7 @@ inline Verdict judge( const Symbol& s, const ApiFile& f, const Enclosing& e ) no
         default:
             break;
     }
-    const bool unlisted = !member && f.hasNameList && !std::ranges::binary_search( f.listed, std::string_view( s.name ), sortutil::svLess );
+    const bool unlisted = !member && f.hasNameList && !rw::sortutil::binarySearch( f.listed, std::string_view( s.name ), sortutil::svLess );
     const bool ownerCap = !member || row.mark == ApiMark::CapitalName || e.api;
     return { .declared = declared, .api = declared && !packageWord && !f.packageOnly && !unlisted && ownerCap };
 }
@@ -488,7 +488,7 @@ inline std::vector<NodeId> enclosingOf( const IngestResult& ing, std::vector<Nod
         if( parent[k] == kNoNode && !s.scope.empty() )
         {
             const std::string_view tail = scopeLastSegment( s.scope );
-            const auto hit = std::ranges::lower_bound( types, tail, sortutil::svLess, &std::pair<std::string_view, NodeId>::first );
+            const auto hit = rw::sortutil::lowerBound( types, tail, sortutil::svLess, &std::pair<std::string_view, NodeId>::first );
             parent[k] = hit != types.end() && hit->first == tail && hit->second != ids[k] ? hit->second : kNoNode;
         }
         if( s.endByte > s.sigStartByte )
@@ -511,7 +511,7 @@ inline void judgeFileDefs( const IngestResult& ing, std::span<const NodeId> ids,
         slots.emplace_back( ids[k], k );
     }
     std::ranges::sort( slots );
-    const auto slot = [&]( NodeId id ) { return std::ranges::lower_bound( slots, id, {}, &std::pair<NodeId, std::size_t>::first )->second; };
+    const auto slot = [&]( NodeId id ) { return rw::sortutil::lowerBound( slots, id, {}, &std::pair<NodeId, std::size_t>::first )->second; };
     const auto judgeAt = [&]( auto&& self, std::size_t k ) -> Verdict
     {
         if( state[k] == 2 )
@@ -576,7 +576,7 @@ inline std::vector<std::uint8_t> apiByNode( const IngestResult& ing, std::string
         const std::string src = docparse::detail::readWholeFile( ing.files[f] ).value_or( std::string() );
         std::vector<std::string_view> names;
         const auto fileIdOf = &std::pair<std::uint32_t, std::string_view>::first;   // the file id, never the name, is the key here
-        for( auto it = std::ranges::lower_bound( exports, f, std::ranges::less{}, fileIdOf ); it != exports.end() && it->first == f; ++it )
+        for( auto it = rw::sortutil::lowerBound( exports, f, std::ranges::less{}, fileIdOf ); it != exports.end() && it->first == f; ++it )
         {
             names.push_back( it->second );
         }
