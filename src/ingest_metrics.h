@@ -144,8 +144,16 @@ inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
            // NOTE: Ruby `elsif` is intentionally NOT here — like a C-family else-if / Python elif_clause it is a
            // flat +1 that does not deepen nesting; it is handled in the elif_clause/else_clause branch of cc_walk.
 }
-inline bool cc_isNestingOnly( const char* t, Lang lang ) noexcept   // raises nesting, scores nothing (lambdas/closures)
+inline bool cc_isNestingOnly( const char* t, Lang lang, const char* parentType = nullptr ) noexcept   // raises nesting, scores nothing (lambdas/closures)
 {
+    // Ruby arrow lambda `->(x) { }` parses as a `lambda` node whose body is a `block`: counting both
+    // the lambda and that inner block double-counts nesting (two levels for one construct). Count the
+    // lambda once by treating the inner block as an ordinary (non-raising) node when its parent is a lambda.
+    if( lang == Lang::Ruby && ( kindIs( t, "block" ) || kindIs( t, "do_block" ) )
+        && parentType != nullptr && kindIs( parentType, "lambda" ) )
+    {
+        return false;
+    }
     return    kindIs( t, "lambda_expression" ) || kindIs( t, "lambda" )
            || kindIs( t, "closure_expression" )
            || ( lang == Lang::Ruby && ( kindIs( t, "block" ) || kindIs( t, "do_block" ) ) );
@@ -2333,7 +2341,9 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             }
             continue;
         }
-        if( cc_isNestingOnly( t, lang ) )
+        const TSNode        parentNode = ts_node_parent( n );
+        const char*         parentType = ts_node_is_null( parentNode ) ? nullptr : ts_node_type( parentNode );
+        if( cc_isNestingOnly( t, lang, parentType ) )
         {
             cc_noteDepth( n, nesting, nesting + 1, acc, frame.chain );   // a lambda/closure body deepens nesting
             collectChildren( n, cursor.cur, kids );
