@@ -32,6 +32,7 @@
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "countdrift.h"         // the defect-shape kind's nine scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
 #include "arch.h"               // fnv1a64
+#include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
@@ -5064,47 +5065,7 @@ inline std::string qbodyCachePath( const std::string& repoHex, const std::string
     return shaKeyedCachePath( "qbody", repoHex, exclHex, refSha );
 }
 
-// append one POD to the blob buffer (native layout; see the determinism note above). CONSTRAINED, not merely asserted
-// trivially copyable: a trivially copyable struct can still carry padding bytes, whose values are indeterminate, and a
-// float has more than one byte spelling of one value (-0.0 beside 0.0, many NaNs). Either would write a blob whose
-// bytes differ between two runs over the same facts. Every call site passes a fixed-width integer, and the constraint
-// keeps it that way: has_unique_object_representations is false for any type with padding or a floating-point member.
-template<class T>
-    requires( std::has_unique_object_representations_v<T> && !rw::isPoolId<T> )   // a pool id is 4 unique bytes whose value is thread timing
-inline void qsnapPut( std::string& buf, const T& v )
-{
-    buf.append( reinterpret_cast<const char*>( &v ), sizeof( T ) );
-}
-
-// read one POD, advancing `p`; false (no advance) if fewer than sizeof(T) bytes remain before `end`.
-template<class T>
-inline bool qsnapGet( const char*& p, const char* end, T& out )
-{
-    if( end - p < static_cast<std::ptrdiff_t>( sizeof( T ) ) )
-    {
-        return false;
-    }
-    std::memcpy( &out, p, sizeof( T ) );
-    p += sizeof( T );
-    return true;
-}
-
-// A record COUNT read out of a blob is the blob's claim, not a fact: bound it by the bytes that remain BEFORE
-// anything is sized from it. `minRecordBytes` is the smallest encoding one record can have, so a count that
-// passes cannot reserve more records than the blob could possibly hold. Without it a checksum-valid blob
-// whose count reads 0xFFFFFFFF reached `reserve` — 32 GiB for a u64 vector — and on a host that will not
-// overcommit that is std::bad_alloc, which nothing on the CLI path catches: SIGABRT on every run until the
-// blob was evicted. The twin of loadCache's countFits (ingest_cache.h), for the qsnap-format readers.
-inline bool qsnapCountFits( const char* p, const char* end, std::uint32_t count, std::size_t minRecordBytes ) noexcept
-{
-    if( count <= static_cast<std::size_t>( end - p ) / minRecordBytes )
-    {
-        return true;
-    }
-    DISCLOSE( Diagnostics::answerUnchanged, "the rejected blob is recomputed from the tree: same answer, slower",
-              "quality: a cache blob's record count exceeds its remaining bytes — blob rejected" );
-    return false;
-}
+// qsnapPut / qsnapGet / qsnapCountFits: src/qsnapio.h (shared with qcoupling.h's coupling record).
 
 // Serialize a Snapshot to a self-validating blob: [magic][scheme][cacheVer][parserVer][producer][fnv(headSha)] then each
 // field as a uint32 count followed by its flat records (btree maps in sorted key order, vectors as-is; the

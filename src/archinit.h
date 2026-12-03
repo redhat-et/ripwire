@@ -181,70 +181,61 @@ inline constexpr std::string_view kHeader =
     "#   allow FROM -> TO              once FROM has an allow line, only its allowed targets pass\n"
     "#   deny path FROM_RE -> TO_RE    the same over regexes of root-relative paths\n";
 
-inline Plan planFile( const std::vector<std::string>& relPaths, const std::optional<std::string>& existing )
+// The lines of `text`, without their newlines (a final newline ends the last line, it does not start an empty one).
+inline std::vector<std::string> linesOf( std::string_view text )
 {
-    Plan                     plan;
-    std::vector<std::string> lines;   // the kept lines, managed stale comments removed
-    ArchRules                current;  // the existing layers, in file order, for coverage
-    if( existing )
+    std::vector<std::string> lines;
+    while( !text.empty() )
     {
-        std::string_view rest = *existing;
-        while( !rest.empty() )
-        {
-            const std::size_t nl   = rest.find( '\n' );
-            const std::string_view line = rest.substr( 0, nl );
-            rest = nl == std::string_view::npos ? std::string_view() : rest.substr( nl + 1 );
-            if( line == kStaleComment )
-            {
-                continue;   // re-derived below
-            }
-            lines.emplace_back( line );
-            if( std::optional<LayerLine> layer = layerLineOf( line ) )
-            {
-                current.layerNames.push_back( layer->name );
-                current.layerSubs.push_back( std::move( layer->subs ) );
-            }
-        }
+        const std::size_t nl = text.find( '\n' );
+        lines.emplace_back( text.substr( 0, nl ) );
+        text = nl == std::string_view::npos ? std::string_view() : text.substr( nl + 1 );
     }
-    else
-    {
-        std::string_view rest = kHeader;
-        while( !rest.empty() )
-        {
-            const std::size_t nl = rest.find( '\n' );
-            lines.emplace_back( rest.substr( 0, nl ) );
-            rest = rest.substr( nl + 1 );
-        }
-    }
+    return lines;
+}
 
-    // stale marks above each existing layer line that matches no file
+// Does any file's path contain one of the substrings?
+inline bool matchesAnyFile( const std::vector<std::string>& relPaths, const std::vector<std::string>& subs )
+{
+    return std::any_of( relPaths.begin(), relPaths.end(), [ & ]( const std::string& p )
+                        { return std::any_of( subs.begin(), subs.end(), [ & ]( const std::string& sub ) { return p.find( sub ) != std::string::npos; } ); } );
+}
+
+// The kept lines with a stale comment above each layer line that matches no file (any earlier stale comment dropped first, so
+// the marks are re-derived every run), counting the layers in `plan`. `layers` receives the file's layers in order.
+inline std::vector<std::string> markStale( const std::vector<std::string>& lines, const std::vector<std::string>& relPaths, Plan& plan, ArchRules& layers )
+{
     std::vector<std::string> out;
     out.reserve( lines.size() + 8 );
     for( const std::string& line : lines )
     {
-        if( const std::optional<LayerLine> layer = layerLineOf( line ) )
+        if( line == kStaleComment )
         {
+            continue;
+        }
+        if( std::optional<LayerLine> layer = layerLineOf( line ) )
+        {
+            const bool matches = matchesAnyFile( relPaths, layer->subs );
             ++plan.layers;
-            const bool matches = std::any_of( relPaths.begin(), relPaths.end(), [ & ]( const std::string& p )
-                                              { return std::any_of( layer->subs.begin(), layer->subs.end(), [ & ]( const std::string& s ) { return p.find( s ) != std::string::npos; } ); } );
-            if( matches )
-            {
-                ++plan.unchanged;
-            }
-            else
+            ++( matches ? plan.unchanged : plan.stale );
+            if( !matches )
             {
                 out.emplace_back( kStaleComment );
-                ++plan.stale;
             }
+            layers.layerNames.push_back( layer->name );
+            layers.layerSubs.push_back( std::move( layer->subs ) );
         }
         out.push_back( line );
     }
+    return out;
+}
 
-    // a seed directory no layer of the file covers gets an appended line. Judged against the file's layers as they were before
-    // this run, and for a catch-all parent (src/ after src/core/) only over the files no more specific seed takes.
-    std::vector<std::string>       taken  = current.layerNames;
-    const ArchRules                before = current;
-    const std::vector<std::string> seeds  = seedDirs( relPaths );
+// A `layer` line for each seed directory no layer of the file covers. Coverage is judged against the file's layers as they
+// were before this run, and for a catch-all parent (src/ after src/core/) only over the files no more specific seed takes.
+inline void appendSeeds( std::vector<std::string>& out, const std::vector<std::string>& relPaths, const ArchRules& before, Plan& plan )
+{
+    std::vector<std::string>       taken = before.layerNames;
+    const std::vector<std::string> seeds = seedDirs( relPaths );
     for( const std::string& dir : seeds )
     {
         const auto ownedHere = [ & ]( const std::string& p )
@@ -252,8 +243,7 @@ inline Plan planFile( const std::vector<std::string>& relPaths, const std::optio
             return p.starts_with( dir ) && std::none_of( seeds.begin(), seeds.end(), [ & ]( const std::string& e )
                                                          { return e.size() > dir.size() && e.starts_with( dir ) && p.starts_with( e ); } );
         };
-        const bool covered = std::any_of( relPaths.begin(), relPaths.end(), [ & ]( const std::string& p ) { return ownedHere( p ) && archLayerOf( before, p ) >= 0; } );
-        if( covered )
+        if( std::any_of( relPaths.begin(), relPaths.end(), [ & ]( const std::string& p ) { return ownedHere( p ) && archLayerOf( before, p ) >= 0; } ) )
         {
             continue;
         }
@@ -263,13 +253,18 @@ inline Plan planFile( const std::vector<std::string>& relPaths, const std::optio
             name = layerNameOf( dir ) + "_" + std::to_string( n );
         }
         taken.push_back( name );
-        current.layerNames.push_back( name );
-        current.layerSubs.push_back( { dir } );
         out.push_back( "layer " + name + " = " + dir );
         ++plan.added;
         ++plan.layers;
     }
+}
 
+inline Plan planFile( const std::vector<std::string>& relPaths, const std::optional<std::string>& existing )
+{
+    Plan                     plan;
+    ArchRules                before;   // the file's layers, in file order
+    std::vector<std::string> out = markStale( linesOf( existing ? std::string_view( *existing ) : kHeader ), relPaths, plan, before );
+    appendSeeds( out, relPaths, before, plan );
     for( const std::string& line : out )
     {
         plan.text += line;

@@ -429,7 +429,7 @@ qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD --json 
 if python3 - "$WORK/o" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
-assert d["kinds_skipped"] == ["dead-code", "duplication", "new-clone-of-reused-helper"], d.get("kinds_skipped")
+assert d["kinds_skipped"] == ["coupling", "dead-code", "duplication", "new-clone-of-reused-helper"], d.get("kinds_skipped")
 assert d["skipped_why"] == "memory" and d["ingest_scope"] == "changed-files"
 assert d["also_skipped"] == ["config-warnings", "stale-acks"] and "stale" not in d and "register-macro-excluded" not in d
 assert d["kinds_next"].startswith("--quality-delta=") and "memory_need" in d and "memory_limit" in d
