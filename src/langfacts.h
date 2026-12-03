@@ -210,6 +210,8 @@ struct ApiSurface
     std::span<const std::string_view> programFiles      = {};   // Rust `main.rs`: a file (by name) that is a program's own, not a library's
     bool                              libraryTarget     = false; // Rust: only a crate with a library target has consumers (publicapi.h hook: a manifest read)
     bool                              rowsGate          = false; // a major api-surface row gates; else sev="minor" until the language's precision is measured
+    std::span<const std::string_view> privateSections   = {};   // Ruby: a line holding only one of these makes its class's later members private
+    std::span<const std::string_view> publicSections    = {};   // ...until a line holding only one of these
 };
 
 /// What shared code asks about a language. Every optional column is false for a language that says nothing.
@@ -676,6 +678,11 @@ inline constexpr std::array<std::string_view, 2> kApiSwiftPrivate    = { "privat
 inline constexpr std::array<std::string_view, 1> kApiInternalDirs    = { "internal" };    // Go (enforced), Java and Kotlin (the JVM convention)
 inline constexpr std::array<std::string_view, 1> kApiRustBinDirs     = { "bin" };         // src/bin/: each file a binary target
 inline constexpr std::array<std::string_view, 2> kApiRustProgramFiles = { "main.rs", "build.rs" };
+inline constexpr std::array<std::string_view, 2> kApiRubyPrivate      = { "private", "protected" };   // `private def x`, or a section line
+inline constexpr std::array<std::string_view, 1> kApiRubyPublic       = { "public" };
+inline constexpr std::array<std::string_view, 1> kApiLuaPrivate       = { "local" };
+inline constexpr std::array<std::string_view, 3> kApiElixirPrivate    = { "defp", "defmacrop", "defguardp" };
+inline constexpr std::array<std::string_view, 1> kApiClojurePrivate   = { "(defn-" };      // the head is the form's opening `(defn-`
 
 // ASSERTED vocabularies (LangFacts::assertionCalls), one per framework family. A name is matched only on a call a TEST symbol's own
 // body makes (graph.h assertingTestSymbols), so a production function of the same name is never read as an assertion.
@@ -752,7 +759,8 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::Java, .assertionCalls = kJavaAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .api = { .mark = ApiMark::Keyword, .words = kApiJvmWords, .privateWords = kApiPrivateWords, .packageDirs = kApiInternalDirs } },
     { .lang = Lang::Ruby, .classObjectLookup = true, .mixinAncestry = true, .keepsUnshapedSubscript = true, .constantPathReceiver = true,
       .memberSeparator = "#", .writtenModule = WrittenModuleRule::ConstantPath, .instanceReceiver = "self",
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true,
+      .api = { .mark = ApiMark::Default, .privateWords = kApiRubyPrivate, .privateSections = kApiRubyPrivate, .publicSections = kApiRubyPublic } },
     { .lang = Lang::Unknown, .notCode = true, .fileEdges = FileEdges::NotApplicable },
     { .lang = Lang::Json, .notCode = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::CSharp, .overloadsWithoutArity = true, .writtenModule = WrittenModuleRule::DirsOnly,
@@ -761,15 +769,19 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .staticLinkage = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true, .api = { .mark = ApiMark::HeaderFile, .headers = kApiHeaderExts, .rowsGate = true } },
     { .lang = Lang::Toml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Yaml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
-    { .lang = Lang::Php, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true },
-    { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls },
-    { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls },
-    { .lang = Lang::Dart, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true },
+    { .lang = Lang::Php, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true,
+      .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords } },
+    { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls,
+      .api = { .mark = ApiMark::Default, .privateWords = kApiLuaPrivate } },
+    { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls,
+      .api = { .mark = ApiMark::Default, .privateWords = kApiElixirPrivate } },
+    { .lang = Lang::Dart, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true,
+      .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" } },
     { .lang = Lang::Kotlin, .samFromJavaLambdas = true, .trailingLambdaScopeFns = true, .interfaceReadsAsClass = true, .anonymousImplementors = true, .overloadsWithoutArity = true,
       .baseImportEvidence = BaseImportEvidence::JvmImport, .writtenModule = WrittenModuleRule::DirsOnly,
       .implicitReceiver = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .edgeFamily = Lang::Java, .assertionCalls = kKotlinAssertionCalls, .api = { .mark = ApiMark::Default, .privateWords = kApiPrivateWords, .packageWords = kApiInternalWords, .packageDirs = kApiInternalDirs } },
-    { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls },
-    { .lang = Lang::Clojure, .assertionCalls = kClojureAssertionCalls },
+    { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" } },
+    { .lang = Lang::Clojure, .assertionCalls = kClojureAssertionCalls, .api = { .mark = ApiMark::Default, .privateWords = kApiClojurePrivate } },
     { .lang = Lang::Proto, .generatedSchema = true, .fileEdges = FileEdges::NotApplicable },   // a schema: `import "x.proto"` is not read as a file edge yet
 } };
 

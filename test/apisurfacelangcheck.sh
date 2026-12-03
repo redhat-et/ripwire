@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # apisurfacelangcheck.sh — the api-surface kind of --quality-delta reads each language's own PUBLIC surface (publicapi.h).
 #
-# Before this gate the kind read C/C++ headers only (.h .hpp .hh .hxx): a Python, TypeScript, Rust, Go, Java, Kotlin, C# or
-# Swift change to an exported signature made no row, and nothing said so. Each arm below is one language in its own repo:
+# Before this gate the kind read C/C++ headers only (.h .hpp .hh .hxx): a Python, TypeScript, Rust, Go, Java, Kotlin, C#, Swift,
+# Ruby, PHP, Lua, Elixir, Dart, GDScript or Clojure change to an exported signature made no row, and nothing said so. Each arm
+# below is one language in its own repo:
 #   positive  a PUBLIC def that existed at the base grows two parameters  -> one api-surface contract-change row
 #             a def that was not public becomes public (where the language can spell that on one key) -> a flip row
 #             a NEW public def                                             -> api-new-surface= counts it, no row
 #   negative  the same edits on a def the language keeps private (`_x`, `pub(crate)`, no `export`, `internal`, `private`,
-#             `fileprivate`, Go lower-case, an `internal/` directory (Go, Java), `package main`, Rust src/bin/ and main.rs, a member of a
+#             `fileprivate`, `local`, `defp`, `defn-`, Ruby private sections, Go lower-case, an `internal/` directory (Go, Java), `package main`, Rust src/bin/ and main.rs, a member of a
 #             private type, a nested def, a test file) -> nothing
 #   gating    a major row gates where the language's row says rowsGate (C family, TS/JS, C#); elsewhere it is sev="minor"
 # Premise check: every positive arm counts the rows it saw and FAILs on zero, so a fixture that stops indexing cannot pass blind.
@@ -375,6 +376,118 @@ printf '__device__ inline float dev(float x, float y, float z, float w) { return
 printf 'static void hostHelper(int a, int b, int c, int d) {}\n__global__ void kern(float* a) { hostHelper(1, 2, 3, 4); }\n' > "$U/src/k.cu"
 printf 'static float helper(float x, float y, float z, float w) { return x; }\nkernel void addk(device float* a, uint id, uint n, uint m) { a[id] = helper(1, 2, 3, 4); }\n' > "$U/src/k.metal"
 check cuda-metal "$( delta gpu )" "dev addk" "hostHelper helper" 1 1   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+# ── Ruby: public by default; `private def x`, and a member after a line holding only private/protected (until `public`), are not ──
+repo rb; B="$WORK/rb"; mkdir -p "$B/lib"
+cat > "$B/lib/k.rb" <<'EOF'
+class K
+  def pubm(a, b)
+    a
+  end
+  private def inl(a, b)
+    a
+  end
+  private def rflip(a, b)
+    a
+  end
+  protected
+  def secq(a, b)
+    a
+  end
+  public
+  def reop(a, b)
+    a
+  end
+end
+class _Z
+end
+def toprb(a, b)
+  a
+end
+private def toppriv(a, b)
+  a
+end
+EOF
+base rb
+cat > "$B/lib/k.rb" <<'EOF'
+class K
+  def pubm(a, b, c, d)
+    a
+  end
+  private def inl(a, b, c, d)
+    a
+  end
+  def rflip(a, b)
+    a
+  end
+  def rfresh(a)
+    a
+  end
+  protected
+  def secq(a, b, c, d)
+    a
+  end
+  def rfresh_hidden(a)
+    a
+  end
+  public
+  def reop(a, b, c, d)
+    a
+  end
+end
+class _Z
+end
+def toprb(a, b, c, d)
+  a
+end
+private def toppriv(a, b, c, d)
+  a
+end
+EOF
+# toppriv: a top-level `private def` has no class to hold a section line, so only the word on its own line keeps it out
+check ruby "$( delta rb )" "pubm rflip reop toprb" "inl secq toppriv" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+
+# ── PHP: public by default; private is not (protected is, as in Java and C#) ──
+repo php; H="$WORK/php"; mkdir -p "$H/src"
+printf '<?php\nfunction pf($a, $b) { return $a; }\nclass P {\n  public function pm($a, $b) { return $a; }\n  private function pp($a, $b) { return $a; }\n  protected function pq($a, $b) { return $a; }\n  private function pflip($a, $b) { return $a; }\n  function pd($a, $b) { return $a; }\n}\n' > "$H/src/p.php"
+base php
+printf '<?php\nfunction pf($a, $b, $c, $d) { return $a; }\nfunction pfresh($a) { return $a; }\nclass P {\n  public function pm($a, $b, $c, $d) { return $a; }\n  private function pp($a, $b, $c, $d) { return $a; }\n  protected function pq($a, $b, $c, $d) { return $a; }\n  public function pflip($a, $b) { return $a; }\n  function pd($a, $b, $c, $d) { return $a; }\n  private function pfreshPrivate($a) { return $a; }\n}\n' > "$H/src/p.php"
+check php "$( delta php )" "pf pm pq pflip pd" "pp" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+
+# ── Lua: a module or global function is public; `local function` is not ──
+repo lua; L="$WORK/lua"; mkdir -p "$L/lib"
+printf 'local M = {}\nfunction M.lpub(a, b) return a end\nlocal function lpriv(a, b) return a end\nlocal function lflip(a, b) return a end\nfunction gpub(a, b) return a end\nreturn M\n' > "$L/lib/m.lua"
+base lua
+printf 'local M = {}\nfunction M.lpub(a, b, c, d) return a end\nlocal function lpriv(a, b, c, d) return a end\nfunction lflip(a, b) return a end\nfunction gpub(a, b, c, d) return a end\nfunction M.lfresh(a) return a end\nlocal function lfreshPrivate(a) return a end\nreturn M\n' > "$L/lib/m.lua"
+check lua "$( delta lua )" "lpub lflip gpub" "lpriv" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+
+# ── Elixir: def and defmacro are public; defp, defmacrop and defguardp are not (a name carries its arity) ──
+repo ex; E="$WORK/ex"; mkdir -p "$E/lib"
+printf 'defmodule E do\n  def epub(a, b), do: a\n  defp epriv(a, b), do: a\n  defmacrop emp(a, b), do: a\n  defp eflip(a, b), do: a\n  defmacro emac(a, b), do: a\nend\n' > "$E/lib/e.ex"
+base ex
+printf 'defmodule E do\n  def epub(a, b, c, d), do: a\n  defp epriv(a, b, c, d), do: a\n  defmacrop emp(a, b, c, d), do: a\n  def eflip(a, b), do: a\n  defmacro emac(a, b, c, d), do: a\n  def efresh(a), do: a\n  defp efresh_private(a), do: a\nend\n' > "$E/lib/e.ex"
+check elixir "$( delta ex )" "epub/4 eflip/2 emac/4" "epriv/4 emp/4" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+
+# ── Dart: a leading _ is library-private, for a name and for its class ──
+repo dart; DA="$WORK/dart"; mkdir -p "$DA/lib"
+printf 'int dpub(int a, int b) => a;\nint _dpriv(int a, int b) => a;\nclass D {\n  int dm(int a) => a;\n  int _dp(int a) => a;\n}\nclass _H {\n  int hm(int a) => a;\n}\n' > "$DA/lib/d.dart"
+base dart
+printf 'int dpub(int a, int b, int c, int d) => a;\nint _dpriv(int a, int b, int c, int d) => a;\nint dfresh(int a) => a;\nint _dfresh(int a) => a;\nclass D {\n  int dm(int a, int b, int c) => a;\n  int _dp(int a, int b, int c) => a;\n}\nclass _H {\n  int hm(int a, int b, int c) => a;\n}\n' > "$DA/lib/d.dart"
+check dart "$( delta dart )" "dpub dm" "_dpriv _dp hm" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+
+# ── GDScript: a leading _ is private by convention (and the engine's virtual callbacks) ──
+repo gd; GD="$WORK/gd"; mkdir -p "$GD/scripts"
+printf 'extends Node\nfunc gpub(a, b):\n\treturn a\nfunc _gpriv(a, b):\n\treturn a\n' > "$GD/scripts/g.gd"
+base gd
+printf 'extends Node\nfunc gpub(a, b, c, d):\n\treturn a\nfunc _gpriv(a, b, c, d):\n\treturn a\nfunc gfresh(a):\n\treturn a\nfunc _gfresh(a):\n\treturn a\n' > "$GD/scripts/g.gd"
+check gdscript "$( delta gd )" "gpub" "_gpriv" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+
+# ── Clojure: defn is public; defn- is not ──
+repo clj; CJ="$WORK/clj"; mkdir -p "$CJ/src/c"
+printf '(ns c.core)\n(defn cpub [a b] a)\n(defn- cpriv [a b] a)\n(defn- cflip [a b] a)\n' > "$CJ/src/c/core.clj"
+base clj
+printf '(ns c.core)\n(defn cpub [a b c d] a)\n(defn- cpriv [a b c d] a)\n(defn cflip [a b] a)\n(defn cfresh [a] a)\n(defn- cfresh-private [a] a)\n' > "$CJ/src/c/core.clj"
+check clojure "$( delta clj )" "cpub cflip" "cpriv" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+
 # its twin: a tree whose api-surface rows all gate carries no report-only clause (premise: it has rows)
 LG="$( cd "$U" && "$BIN" . --quality-delta --no-cache --legend=full 2>/dev/null )"   # status: a crash prints no row, and the premise arm FAILs
 if [ -z "$( apirows "$LG" )" ]; then no "legend twin: premise — the CUDA/Metal tree printed no api-surface row"
@@ -382,14 +495,15 @@ elif printf '%s' "$LG" | grep -q 'is sev="minor" whatever its size'; then no "le
 else ok "legend twin: no report-only clause on a tree whose rows gate"; fi
 
 # ── disclosure: a tree holding a language whose surface the kind does not read names it on the root ──
-repo rb; B="$WORK/rb"; mkdir -p "$B/lib"
-printf 'class Bk\n  def go(a, b)\n    a\n  end\nend\n' > "$B/lib/bk.rb"
-printf 'def py_fn(a): return a\n' > "$B/lib/m.py"
-base rb
-printf 'class Bk\n  def go(a, b, c, d)\n    a\n  end\nend\n' > "$B/lib/bk.rb"
-ORB="$( delta rb )"   # status: 0 or 2; the api-unread check below FAILs when the root lacks the attribute or nothing printed
-if printf '%s' "$ORB" | grep -q 'api-unread="rb"'; then ok "disclosure: a Ruby file is named on the root (api-unread=\"rb\")"
-else no "disclosure: api-unread=\"rb\" missing: $( printf '%s' "$ORB" | grep -oE '<quality-delta[^>]*>' )"; fi
+# Protobuf stays unread: its wire contract is field numbers and types, not a definition's visibility or parameter count.
+repo pb; PB="$WORK/pb"; mkdir -p "$PB/proto"
+printf 'syntax = "proto3";\nmessage Req { int32 a = 1; }\nservice Svc { rpc Call(Req) returns (Req); }\n' > "$PB/proto/s.proto"
+printf 'def py_fn(a): return a\n' > "$PB/m.py"
+base pb
+printf 'syntax = "proto3";\nmessage Req { int32 a = 1; int32 b = 2; }\nmessage Fresh { int32 a = 1; }\nservice Svc { rpc Call(Req) returns (Req); }\n' > "$PB/proto/s.proto"
+OPB="$( delta pb )"   # status: 0 or 2; the api-unread check below FAILs when the root lacks the attribute or nothing printed
+if printf '%s' "$OPB" | grep -q 'api-unread="proto"'; then ok "disclosure: a Protobuf file is named on the root (api-unread=\"proto\")"
+else no "disclosure: api-unread=\"proto\" missing: $( printf '%s' "$OPB" | grep -oE '<quality-delta[^>]*>' )"; fi
 
 # ── determinism: the same tree twice, byte for byte ──
 D1="$( delta ts )"; D2="$( delta ts )"   # status: 0 or 2; the next line FAILs on an empty or differing answer

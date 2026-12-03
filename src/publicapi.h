@@ -14,14 +14,16 @@
 //   members    a member with no word of its own is public when the language says members follow their class (TS/JS) or when its
 //              owner is an interface, trait or protocol (whose members take the owner's visibility); every member is capped by its
 //              owner's verdict, except under HeaderFile (a header member is the header's, as before) and CapitalName (Go exports
-//              an identifier wherever it is declared). A definition inside a function body is never API.
+//              an identifier wherever it is declared). A definition inside a function body is never API. A Ruby member after a line
+//              holding only `private` or `protected` in its class (and before a `public` line) is private.
 //   package    a test file, a path under a package-only directory (Go, Java, Kotlin internal/; Rust src/bin/), a program file (Go
 //              `package main`, Rust main.rs and build.rs) or a crate with no library target (Rust) keeps a definition inside its
 //              package: declared, never API.
 // FLOORS, stated: the words must sit on the definition's own line (a modifier on a line above is unread); a Rust method of a trait
 // impl (`impl T for X`) carries no `pub` and reads private; a Swift `public extension` does not lend its members `public`; a JS
 // `module.exports = { a, b }` object is no export list (ES `export`, export lists and `exports.NAME =` are); a Python `__all__` built by anything but one
-// literal list is no list (the name rule applies).
+// literal list is no list (the name rule applies); a Ruby `private :name` call is unread, and a section line inside a nested class
+// also closes the outer class's later members.
 #include "docparse.h"   // docparse::detail::readWholeFile — the canonical whole-file read
 #include "filter.h"     // isTestPath
 #include "graph.h"      // namespaceCompatible: what a type definition is
@@ -63,6 +65,7 @@ struct Enclosing
     bool api         = false;
     bool isInterface = false;   // an interface, trait or protocol: its members take its visibility
     bool inCallable  = false;   // the definition sits inside a function body
+    std::uint32_t ownerStart = 0;   // the owner's first byte: a section line (Ruby `private`) between it and a member governs the member
 };
 
 struct Verdict
@@ -94,7 +97,8 @@ inline std::string_view headBeforeName( const Symbol& s, std::string_view src ) 
         return {};
     }
     const std::size_t sigEnd   = std::min<std::size_t>( std::max( s.sigEndByte, s.sigStartByte ), src.size() );
-    const std::size_t nameAt   = wordAt( src.substr( s.sigStartByte, sigEnd - s.sigStartByte ), s.name );
+    const std::string_view bare = std::string_view( s.name ).substr( 0, s.name.find( '/' ) );   // Elixir names carry their arity (`f/2`); the source spells `f`
+    const std::size_t nameAt   = wordAt( src.substr( s.sigStartByte, sigEnd - s.sigStartByte ), bare );
     const std::size_t stop     = nameAt == std::string_view::npos ? s.sigStartByte : s.sigStartByte + nameAt;
     const std::size_t newline  = stop == 0 ? std::string_view::npos : src.rfind( '\n', stop - 1 );
     std::size_t       from     = newline == std::string_view::npos ? 0 : newline + 1;
@@ -118,7 +122,7 @@ inline bool headHolds( std::string_view head, std::span<const std::string_view> 
         int         depth = 0;
         while( end < head.size() && ( depth > 0 || ( head[end] != ' ' && head[end] != '\t' && head[end] != '\r' ) ) )
         {
-            depth += head[end] == '(' ? 1 : head[end] == ')' ? -1 : 0;
+            depth += head[end] == '(' && end > at ? 1 : head[end] == ')' ? -1 : 0;   // a word's OWN opening paren is a Lisp form: `(defn-`
             ++end;
         }
         const std::string_view word = head.substr( at, end - at );
@@ -152,6 +156,29 @@ inline bool isTypeDef( SymKind k ) noexcept
 }
 
 // THE DECISION. `s` is a definition of `f`, `e` its enclosing definition (absent for a top-level one).
+// Ruby: does a section line (a line holding only `private` or `protected`) between the owner's start and the member's, not reopened
+// by a later `public` line, make the member private? Each line's text is trimmed of blanks and a trailing `#` comment.
+inline bool inPrivateSection( std::string_view src, std::size_t from, std::size_t to, const ApiSurface& row ) noexcept
+{
+    if( row.privateSections.empty() || to > src.size() || from >= to )
+    {
+        return false;
+    }
+    bool closed = false;
+    for( std::size_t ls = from; ls < to; )
+    {
+        const std::size_t le   = std::min( src.find( '\n', ls ), to );
+        std::string_view  line = src.substr( ls, le - ls );
+        ls = le + 1;
+        line = line.substr( 0, std::min( line.find( '#' ), line.size() ) );
+        const std::size_t b = line.find_first_not_of( " \t" );
+        const std::size_t e = line.find_last_not_of( " \t\r" );
+        line = b == std::string_view::npos ? std::string_view() : line.substr( b, e - b + 1 );
+        closed = std::ranges::contains( row.privateSections, line ) || ( closed && !std::ranges::contains( row.publicSections, line ) );
+    }
+    return closed;
+}
+
 inline Verdict judge( const Symbol& s, const ApiFile& f, const Enclosing& e ) noexcept
 {
     const ApiSurface& row = langFacts( s.lang ).api;
@@ -176,7 +203,8 @@ inline Verdict judge( const Symbol& s, const ApiFile& f, const Enclosing& e ) no
     const bool             member = e.present;
     const std::string_view head   = row.mark == ApiMark::CapitalName ? std::string_view() : headBeforeName( s, f.src );
     if( headHolds( head, row.privateWords ) || privateName( s.name, row.privateNamePrefix )
-        || privateName( scopeLastSegment( s.scope ), row.privateNamePrefix ) || ( !row.nameList.empty() && s.name == row.nameList ) )
+        || privateName( scopeLastSegment( s.scope ), row.privateNamePrefix ) || ( !row.nameList.empty() && s.name == row.nameList )
+        || ( member && inPrivateSection( f.src, e.ownerStart, s.sigStartByte, row ) ) )
     {
         return {};   // the name list itself is the list, not a member of it
     }
@@ -500,7 +528,7 @@ inline void judgeFileDefs( const IngestResult& ing, std::span<const NodeId> ids,
             if( isTypeDef( p.kind ) && state[pk] != 1 )
             {
                 const Verdict pv = self( self, pk );
-                e = { .present = true, .declared = pv.declared, .api = pv.api, .isInterface = p.kind == SymKind::Interface };
+                e = { .present = true, .declared = pv.declared, .api = pv.api, .isInterface = p.kind == SymKind::Interface, .ownerStart = p.sigStartByte };
             }
         }
         verdict[k] = judge( ing.symbols[ ids[k] ], file, e );
@@ -568,7 +596,7 @@ inline bool surfaceUnread( Lang l ) noexcept
     return facts.api.mark == ApiMark::Unread && !facts.notCode;
 }
 
-// `mask`'s languages as their short tags, comma-joined in enum order ("rb,php").
+// `mask`'s languages as their short tags, comma-joined in enum order ("proto").
 inline std::string unreadLangList( std::uint32_t mask )
 {
     std::string out;
