@@ -34,6 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-03, lane DEFECT-SHAPE-NPOS (over train-072 tip bf6af9e27): NOT re-pinned (the watched text did not move; the
+#   pin passes unchanged), logged because the scheme moved under it. kQSnapCacheScheme
+#   44 -> 45: two new defect-shape facets (npos-wrap, npos-stored; defectshape.h) add sites in C++ files, so a v44 blob holds
+#   none of them and a head scan would read every existing one as added (npos-wrap gates). Facets 9 and 10 fit the four facet
+#   bits: no site value moves, kLegacyFacetMasks is unchanged. The watched rowGates now asks facetNameGatesOnAnyOrigin.
+#   kCacheVersion and kParserVer are UNTOUCHED: nothing about extraction changed.
 # 2026-12-03, train-072 (integration/train-072 on main f75c4b4b7 + train-071): RE-DERIVED ONCE on the train tip with UPDATE_GOLDEN=1,
 #   not taken from any member. ONE bump of each number above main: kParserVer and kIngestParserVerMirror 362 -> 364 (rich 365)
 #   for #985 QD-METRIC-FIXES, #972 (#875 Lua ev, @HelloItsJustin) and #960 (#873 Lua steering locals, @thebrownhuman), each 364

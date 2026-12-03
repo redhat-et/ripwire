@@ -1,6 +1,6 @@
 #pragma once
 
-// defectshape.h — the scanners behind --quality-delta's defect-shape kind: nine shapes of a REAL defect that
+// defectshape.h — the scanners behind --quality-delta's defect-shape kind: eleven shapes of a REAL defect that
 // review keeps finding by hand and that a deterministic syntactic check finds at write time.
 //
 //   format-arity    C++: a literal std::format / format_to / format_to_n / print / println, fmt::format /
@@ -45,6 +45,10 @@
 //                   and not the other would be a style pin). Only the two NAMES are generalized -- G2 greps the
 //                   literal words this suite uses, the scanner asks repOfCmd, the classifier the facets above
 //                   already share.
+//   npos-wrap       C++: `x.find / rfind / find_*_of( ... ) + K` inline with no npos test of that value (the same call
+//                   or a name bound to it compared with npos, or a presence test on the same receiver proving the
+//                   needle) earlier in the function: npos + K wraps, which -fsanitize=integer traps. GATES on any origin.
+//   npos-stored     C++: `p = x.find...( ... ); ... p + K` with no comparison of p earlier in the function. Report-only.
 //
 // Each scanner returns SITES: a facet, the byte the offending text starts at (the caller anchors it on the
 // innermost enclosing definition, or on the file), and the offending text NORMALIZED (comments dropped,
@@ -94,10 +98,13 @@ enum class Facet : std::uint8_t
     ZeroEvidence    = 6,
     CountDrift      = 7,
     BorrowedVerdict = 8,
+    NposWrap        = 9,
+    NposStored      = 10,
 };
-inline constexpr std::size_t kFacetCount = 9;
+inline constexpr std::size_t kFacetCount = 11;
 inline constexpr std::array<std::string_view, kFacetCount> kFacetNames = { "format-arity", "utf8-cut", "dedup-first", "vacuous-assert", "unchecked-status",
-                                                                           "unhandled-arm", "zero-evidence", "count-drift", "borrowed-verdict" };
+                                                                           "unhandled-arm", "zero-evidence", "count-drift", "borrowed-verdict", "npos-wrap",
+                                                                           "npos-stored" };
 
 inline constexpr std::string_view facetName( Facet f ) noexcept
 {
@@ -116,15 +123,27 @@ inline constexpr std::string_view facetName( Facet f ) noexcept
 // is debt to read, not a verdict to block on: sev="minor", like utf8-cut / vacuous-assert / zero-evidence, and
 // the two legend sentences that say the non-format-arity shapes are always sev="minor" stay true. Promoting it
 // would mean reading the reporter's definition here as well, and measuring that reading's precision first.
+//
+// npos-wrap JOINS format-arity (DEFECT-SHAPE-NPOS, 2026-12-03): an inline `x.find( c ) + 1` with no npos test of that value
+// in the function has no reading under which a miss is handled — Release silently reads it as "from the start", the
+// integer sanitizer traps it (#987, ec123a404) — so it is a defect, not debt, on any origin. Its stored-value sibling,
+// npos-stored, stays report-only: there the scan cannot prove that a test it sees dominates the use.
 inline constexpr bool facetGatesOnAnyOrigin( Facet f ) noexcept
 {
-    return f == Facet::FormatArity;
+    return f == Facet::FormatArity || f == Facet::NposWrap;
+}
+
+// The same predicate by the facet's NAME (a Regression carries only the name).
+inline constexpr bool facetNameGatesOnAnyOrigin( std::string_view name ) noexcept
+{
+    return name == facetName( Facet::FormatArity ) || name == facetName( Facet::NposWrap );
 }
 
 // The facets whose row names its SITE (p= the site's line, plus call= / why=), not the enclosing definition: one bit
 // per facet.
 inline constexpr unsigned kSiteFacetBits = ( 1u << static_cast<unsigned>( Facet::UncheckedStatus ) ) | ( 1u << static_cast<unsigned>( Facet::UnhandledArm ) )
-                                         | ( 1u << static_cast<unsigned>( Facet::CountDrift ) );
+                                         | ( 1u << static_cast<unsigned>( Facet::CountDrift ) ) | ( 1u << static_cast<unsigned>( Facet::NposWrap ) )
+                                         | ( 1u << static_cast<unsigned>( Facet::NposStored ) );
 inline constexpr bool facetNamesSite( Facet f ) noexcept
 {
     return ( ( kSiteFacetBits >> static_cast<unsigned>( f ) ) & 1u ) != 0;
@@ -6256,6 +6275,363 @@ inline void scanUnhandledArmBash( std::string_view src, const std::vector<Span>&
     uash::assignedCaseSites( src, t, fnSpans, out );
 }
 
+// ─── npos-wrap and npos-stored, C++ ─────────────────────────────────────────────────────────────────────
+//
+// std::string / std::string_view find, rfind and find_*_of return npos on a miss, and npos + 1 wraps to 0. The
+// arithmetic is defined for an unsigned type, so a Release build reads a miss as "from the start" (substr( 0 ) is the
+// whole text), but -fsanitize=integer traps it: #987's base-name idiom rel.substr( rel.rfind( '/' ) + 1 ) aborted every
+// sanitizer run over a root-level file (fixed in ec123a404 with an explicit npos branch).
+//   npos-wrap    `x.find…( … ) + K` inline, with no npos test of that value earlier in the function. GATES.
+//   npos-stored  `p = x.find…( … ); … p + K` with no comparison of p earlier in the function. Report-only: the scan
+//                cannot prove that a test it does see dominates the use.
+// A GUARD is read the way review reads one, anywhere earlier in the same outermost function: the same call (or a
+// name bound to it) compared with npos; a find on the same receiver whose literal needle holds this one's
+// (find( "::" ) proves a ':'), compared with npos; or starts_with / ends_with / contains on the same receiver with such
+// a literal. Any polarity counts (an early return, an enclosing if, a ?: arm, a loop condition): the scan does not
+// prove dominance, so precision comes first and a guard anywhere before the site clears it.
+
+inline constexpr std::array<std::string_view, 6> kFindMembers     = { "find", "rfind", "find_first_of", "find_last_of", "find_first_not_of", "find_last_not_of" };
+inline constexpr std::array<std::string_view, 3> kPresenceMembers = { "starts_with", "ends_with", "contains" };
+
+// One member call on a receiver: `recv.member( args )`.
+struct MemberCall
+{
+    std::size_t      start = 0;   // the receiver's first token
+    std::size_t      close = 0;   // the call's ')'
+    std::string      recv;        // the receiver, joined
+    std::string_view member;      // a kFindMembers / kPresenceMembers spelling (static)
+    std::string      needle;      // the first argument's literal content, as spelled (escapes kept); empty when not a literal
+    std::string      text;        // the whole call, joined
+};
+
+inline constexpr std::array<std::string_view, 3> kMemberSeps = { ".", "->", "::" };
+inline constexpr std::array<std::string_view, 2> kEqualityOps = { "==", "!=" };
+
+// Is the token one of `spellings`?
+inline bool tokIn( std::string_view src, const Tok& t, std::span<const std::string_view> spellings ) noexcept
+{
+    return std::ranges::contains( spellings, tokText( src, t ) );
+}
+
+// The '(' or '[' that the ')' or ']' at `close` closes, not before `from`; toks.size() when unbalanced.
+inline std::size_t openBracketOf( std::string_view src, const std::vector<Tok>& toks, std::size_t close, std::size_t from ) noexcept
+{
+    int depth = 0;
+    for( std::size_t k = close + 1; k-- > from; )
+    {
+        if( toks[k].kind != TokKind::Punct || toks[k].end - toks[k].begin != 1 )
+        {
+            continue;
+        }
+        const char c = src[ toks[k].begin ];
+        depth += ( c == ')' || c == ']' ) ? 1 : ( c == '(' || c == '[' ) ? -1 : 0;
+        if( depth == 0 )
+        {
+            return k;
+        }
+    }
+    return toks.size();
+}
+
+// The first token of the postfix expression that ends just before the '.' / '->' at `dot` (names, member and scope
+// separators, call and subscript brackets), not before `from`; toks.size() when it is anything else (a literal, a brace).
+inline std::size_t receiverStart( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t dot ) noexcept
+{
+    std::size_t i = dot;
+    while( i > from )
+    {
+        const Tok& t = toks[i - 1];
+        if( tokIs( src, t, ")" ) || tokIs( src, t, "]" ) )
+        {
+            i = openBracketOf( src, toks, i - 1, from );   // a call or a subscript: its callee (or nothing) precedes
+            if( i >= toks.size() )
+            {
+                return toks.size();
+            }
+            continue;
+        }
+        if( t.kind != TokKind::Ident )
+        {
+            break;
+        }
+        --i;
+        if( i <= from || !tokIn( src, toks[i - 1], kMemberSeps ) )
+        {
+            return i;
+        }
+        --i;
+    }
+    return i < dot ? i : toks.size();
+}
+
+// The literal content of a call's first argument when that argument is one string or character literal, else empty.
+inline std::string firstArgLiteral( std::string_view src, const std::vector<Tok>& toks, std::size_t open, std::size_t close )
+{
+    const std::vector<ArgRange> args = splitArgs( src, toks, open, close );
+    if( args.empty() || args[0].first != args[0].last )
+    {
+        return {};
+    }
+    const Tok& t = toks[ args[0].first ];
+    if( t.kind == TokKind::String )
+    {
+        return std::string( tokContent( src, t ) );
+    }
+    return t.kind == TokKind::Char && t.end - t.begin > 2 ? std::string( src.substr( t.begin + 1, t.end - t.begin - 2 ) ) : std::string();
+}
+
+// Every `recv.member( … )` / `recv->member( … )` in [from, to) whose member is one of `members`.
+inline std::vector<MemberCall> memberCallsIn( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to,
+                                              std::span<const std::string_view> members )
+{
+    std::vector<MemberCall> out;
+    for( std::size_t k = from + 1; k + 1 < to; ++k )
+    {
+        if( toks[k].kind != TokKind::Ident || !tokIs( src, toks[k + 1], "(" ) || !( tokIs( src, toks[k - 1], "." ) || tokIs( src, toks[k - 1], "->" ) ) )
+        {
+            continue;
+        }
+        const auto m = std::ranges::find( members, tokText( src, toks[k] ) );
+        const std::size_t start = m == members.end() ? toks.size() : receiverStart( src, toks, from, k - 1 );
+        const std::size_t close = start >= toks.size() ? toks.size() : matchClose( src, toks, k + 1 );
+        if( close >= to )
+        {
+            continue;
+        }
+        out.push_back( { start, close, joinTokens( src, toks, start, k - 2 ), *m, firstArgLiteral( src, toks, k + 1, close ), joinTokens( src, toks, start, close ) } );
+    }
+    return out;
+}
+
+// Is the value spanning tokens [first, last] compared with npos (`v == npos`, `v != std::string::npos`, `npos != v`)?
+inline bool comparedWithNpos( std::string_view src, const std::vector<Tok>& toks, std::size_t first, std::size_t last, std::size_t from, std::size_t to ) noexcept
+{
+    if( last + 2 < to && tokIn( src, toks[last + 1], kEqualityOps ) )
+    {
+        std::size_t i = last + 2;
+        while( i + 1 < to && toks[i].kind == TokKind::Ident && tokIs( src, toks[i + 1], "::" ) )
+        {
+            i += 2;
+        }
+        if( i < to && tokIs( src, toks[i], "npos" ) )
+        {
+            return true;
+        }
+    }
+    return first >= from + 2 && tokIn( src, toks[first - 1], kEqualityOps ) && tokIs( src, toks[first - 2], "npos" );
+}
+
+// Does a found-ness proof of `g` prove `c` cannot miss? The same call always does; otherwise the receivers must match
+// and both needles be literals: a find / presence needle holding c's (find( "::" ) proves rfind( ':' )), one holding a byte
+// of c's find_*_of set, or (for find_*_of and find_*_not_of) the same set.
+inline bool guardCovers( const MemberCall& g, const MemberCall& c )
+{
+    if( g.text == c.text )
+    {
+        return true;
+    }
+    if( g.recv != c.recv || g.needle.empty() || c.needle.empty() )
+    {
+        return false;
+    }
+    const bool gSet = g.member.ends_with( "_of" ), cSet = c.member.ends_with( "_of" );
+    if( gSet || c.member.ends_with( "not_of" ) )
+    {
+        return gSet && cSet && g.needle == c.needle && g.member.ends_with( "not_of" ) == c.member.ends_with( "not_of" );
+    }
+    return cSet ? g.needle.find_first_of( c.needle ) != std::string::npos : g.needle.find( c.needle ) != std::string::npos;
+}
+
+// A found-ness proof at token `at`: `call` cannot have missed past it.
+struct NposGuard
+{
+    std::size_t       at   = 0;
+    const MemberCall* call = nullptr;
+};
+
+// A name bound to a find call by `name = call;` or `( name = call )`; `nameAt` is the name's token.
+struct NposBinding
+{
+    std::size_t       nameAt = 0;
+    const MemberCall* call   = nullptr;
+};
+
+inline std::vector<NposBinding> nposBindingsOf( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<MemberCall>& finds )
+{
+    std::vector<NposBinding> out;
+    for( const MemberCall& c : finds )
+    {
+        if( c.start >= from + 2 && c.close + 1 < to && tokIs( src, toks[c.start - 1], "=" ) && toks[c.start - 2].kind == TokKind::Ident
+            && ( tokIs( src, toks[c.close + 1], ";" ) || tokIs( src, toks[c.close + 1], ")" ) ) )
+        {
+            out.push_back( { c.start - 2, &c } );
+        }
+    }
+    return out;
+}
+
+// Is the name token at `k` a plain read (not `x.name`, `x->name` or `X::name`)?
+inline bool plainNameAt( std::string_view src, const std::vector<Tok>& toks, std::size_t k, std::size_t from ) noexcept
+{
+    return k == from || !tokIn( src, toks[k - 1], kMemberSeps );
+}
+
+// Every found-ness proof in [from, to): each find call compared with npos, each name bound to one and compared with npos
+// later (a parenthesized `( p = x.find( c ) ) != npos` included), and each starts_with / ends_with / contains call.
+inline std::vector<NposGuard> nposGuardsOf( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<MemberCall>& finds,
+                                            const std::vector<NposBinding>& binds, const std::vector<MemberCall>& presence )
+{
+    std::vector<NposGuard> out;
+    for( const MemberCall& c : finds )
+    {
+        if( comparedWithNpos( src, toks, c.start, c.close, from, to ) )
+        {
+            out.push_back( { c.start, &c } );
+        }
+    }
+    for( const NposBinding& b : binds )
+    {
+        if( b.nameAt > from && tokIs( src, toks[ b.nameAt - 1 ], "(" ) && comparedWithNpos( src, toks, b.nameAt - 1, b.call->close + 1, from, to ) )
+        {
+            out.push_back( { b.nameAt, b.call } );
+        }
+        const std::string_view name = tokText( src, toks[ b.nameAt ] );
+        for( std::size_t k = b.nameAt + 1; k < to; ++k )
+        {
+            if( tokText( src, toks[k] ) == name && plainNameAt( src, toks, k, from ) && comparedWithNpos( src, toks, k, k, from, to ) )
+            {
+                out.push_back( { k, b.call } );
+            }
+        }
+    }
+    for( const MemberCall& p : presence )
+    {
+        out.push_back( { p.start, &p } );
+    }
+    return out;
+}
+
+inline bool nposGuardedBefore( const std::vector<NposGuard>& guards, const MemberCall& c, std::size_t at )
+{
+    return std::ranges::any_of( guards, [ & ]( const NposGuard& g ) { return g.at < at && guardCovers( *g.call, c ); } );
+}
+
+// The last write to the name at `use` before it, in [from, use): its token, or toks.size() when the name is never
+// written there (a parameter, a member). A write is `name =` / an compound assignment / `++name` / `name++`.
+inline std::size_t lastWriteBefore( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t use ) noexcept
+{
+    static constexpr std::array<std::string_view, 7> kWrites = { "=", "+=", "-=", "*=", "/=", "++", "--" };
+    const std::string_view name = tokText( src, toks[use] );
+    for( std::size_t k = use; k-- > from; )
+    {
+        if( tokText( src, toks[k] ) != name || !plainNameAt( src, toks, k, from ) )
+        {
+            continue;
+        }
+        const bool after  = std::ranges::find( kWrites, tokText( src, toks[k + 1] ) ) != kWrites.end();
+        const bool before = k > from && ( tokIs( src, toks[k - 1], "++" ) || tokIs( src, toks[k - 1], "--" ) );
+        if( after || before )
+        {
+            return k;
+        }
+    }
+    return toks.size();
+}
+
+// Is the name at `use` tested before it in [from, use): compared (==, !=, <, <=, >, >=, on either side), or the
+// first argument of std::min / std::max?
+inline bool nameTestedBefore( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t use ) noexcept
+{
+    const std::string_view name = tokText( src, toks[use] );
+    for( std::size_t k = from + 2; k < use; ++k )
+    {
+        if( tokText( src, toks[k] ) != name || !plainNameAt( src, toks, k, from ) )
+        {
+            continue;
+        }
+        const bool compared = isCompareOp( src, toks[k + 1] ) || tokIs( src, toks[k + 1], "!=" ) || isCompareOp( src, toks[k - 1] ) || tokIs( src, toks[k - 1], "!=" );
+        const bool clamped  = tokIs( src, toks[k - 1], "(" ) && ( tokIs( src, toks[k - 2], "min" ) || tokIs( src, toks[k - 2], "max" ) );
+        if( compared || clamped )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// npos-stored: the first unguarded `name + K` of each name bound to a find call, where that binding is the name's last
+// write before the use.
+inline void nposStoredSites( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, const std::vector<NposBinding>& binds,
+                             const std::vector<NposGuard>& guards, std::vector<Site>& out )
+{
+    std::vector<std::size_t> reported;   // the binding name tokens already given a site
+    for( std::size_t u = from + 1; u + 2 < to; ++u )
+    {
+        if( toks[u].kind != TokKind::Ident || !tokIs( src, toks[u + 1], "+" ) || !plainNameAt( src, toks, u, from ) )
+        {
+            continue;
+        }
+        const std::size_t w  = lastWriteBefore( src, toks, from, u );
+        const auto        it = std::ranges::find( binds, w, &NposBinding::nameAt );
+        if( it == binds.end() || std::ranges::contains( reported, w ) || nameTestedBefore( src, toks, from, u ) || nposGuardedBefore( guards, *it->call, it->call->start ) )
+        {
+            continue;
+        }
+        reported.push_back( w );
+        out.push_back( { Facet::NposStored, toks[u].begin, joinTokens( src, toks, w, it->call->close ) + " ; " + joinTokens( src, toks, u, u + 2 ) } );
+    }
+}
+
+// npos-wrap and npos-stored over one OUTERMOST function's tokens [from, to) (a lambda's guard may sit in its enclosing
+// function, so a nested span is never judged on its own).
+inline void scanNposWrapFunction( std::string_view src, const std::vector<Tok>& toks, std::size_t from, std::size_t to, std::vector<Site>& out )
+{
+    const std::vector<MemberCall> finds = memberCallsIn( src, toks, from, to, kFindMembers );
+    if( finds.empty() )
+    {
+        return;
+    }
+    const std::vector<MemberCall>  presence = memberCallsIn( src, toks, from, to, kPresenceMembers );
+    const std::vector<NposBinding> binds    = nposBindingsOf( src, toks, from, to, finds );
+    const std::vector<NposGuard>   guards   = nposGuardsOf( src, toks, from, to, finds, binds, presence );
+    for( const MemberCall& c : finds )
+    {
+        if( c.close + 2 < to && tokIs( src, toks[c.close + 1], "+" ) && !nposGuardedBefore( guards, c, c.start ) )
+        {
+            out.push_back( { Facet::NposWrap, toks[c.start].begin, joinTokens( src, toks, c.start, c.close + 2 ) } );
+        }
+    }
+    nposStoredSites( src, toks, from, to, binds, guards, out );
+}
+
+// The spans no other span contains (sorted by begin): a function's lambdas and local classes are judged inside it.
+inline std::vector<Span> outermostSpans( std::vector<Span> spans )
+{
+    std::ranges::sort( spans, []( const Span& a, const Span& b ) { return a.begin != b.begin ? a.begin < b.begin : a.end > b.end; } );
+    std::vector<Span> out;
+    for( const Span& sp : spans )
+    {
+        if( out.empty() || sp.begin >= out.back().end )
+        {
+            out.push_back( sp );
+        }
+    }
+    return out;
+}
+
+// npos-wrap and npos-stored over every outermost function of a file.
+inline void scanNposWrapFile( std::string_view src, const std::vector<Tok>& toks, const std::vector<Span>& fnSpans, std::vector<Site>& out )
+{
+    for( const Span& sp : outermostSpans( fnSpans ) )
+    {
+        const auto [ from, to ] = tokRangeOf( toks, sp );
+        if( from < to )
+        {
+            scanNposWrapFunction( src, toks, from, to, out );
+        }
+    }
+}
+
 // What a C-family scan reads beside the file: the tree's macro names (format-arity's F1 skip), whether the C++
 // shapes apply, and the tree's enums (unhandled-arm's closed sets; null or empty: no unhandled-arm scan).
 struct CFamilyScan
@@ -6296,6 +6672,10 @@ inline std::vector<Site> scanCFamily( std::string_view src, const std::vector<Sp
             scanUnhandledArmCpp( src, toks, pp, from, to, *enums, out );
         }
     }
+    if( cppShapes )
+    {
+        scanNposWrapFile( src, toks, fnSpans, out );
+    }
     std::sort( out.begin(), out.end(), siteOrder );   // facet is the third key: std::unique sees only neighbours
     out.erase( std::unique( out.begin(), out.end(), []( const Site& a, const Site& b ) { return a.facet == b.facet && a.startByte == b.startByte && a.text == b.text; } ),
                out.end() );
@@ -6313,7 +6693,7 @@ inline bool holdsAnyOf( std::string_view src, std::span<const std::string_view> 
 // ─── the per-language entry points ──────────────────────────────────────────────────────────────────────
 
 // C++: format-arity over the whole file; utf8-cut, dedup-first, unchecked-status and unhandled-arm inside each function
-// span. `treeMacros`: the macro names the index holds across the tree (sorted, unique), for format-arity's F1 skip;
+// span; npos-wrap and npos-stored inside each outermost function span. `treeMacros`: the macro names the index holds across the tree (sorted, unique), for format-arity's F1 skip;
 // `enums`: the tree's enums (cEnumsOf over every C-family file), the closed sets unhandled-arm checks a switch against.
 inline std::vector<Site> scanCpp( std::string_view src, const std::vector<Span>& fnSpans, const std::vector<std::string>* treeMacros = nullptr,
                                   const EnumTable* enums = nullptr )
@@ -6380,8 +6760,8 @@ inline bool mayHoldStatusCalls( std::string_view src ) noexcept
 // A cheap byte prefilter: can this C++ file hold any of the C++ shapes at all?
 inline bool cppMayHoldShapes( std::string_view src ) noexcept
 {
-    static constexpr std::array<std::string_view, 7> kNeedles = { "format", "print", "emitTo", "unique", "...", "\xE2\x80\xA6", "u2026" };
-    // "format" also covers formatTo; the escaped ellipsis "\xE2\x80\xA6" is found through its "xE2" bytes below
+    static constexpr std::array<std::string_view, 8> kNeedles = { "format", "print", "emitTo", "unique", "...", "\xE2\x80\xA6", "u2026", "find" };
+    // "format" also covers formatTo, "find" every npos-wrap member; the escaped ellipsis "\xE2\x80\xA6" is found through its "xE2" bytes below
     return detail::holdsAnyOf( src, kNeedles ) || src.find( "xE2" ) != std::string_view::npos || mayHoldStatusCalls( src ) || src.find( "switch" ) != std::string_view::npos;
 }
 

@@ -900,6 +900,7 @@ for _g in \
     notescheck \
     notesdegradecheck \
     notfoundtextcheck \
+    nposwrapcheck \
     nsfiltercheck \
     nulbytecheck \
     numericrefusecheck \

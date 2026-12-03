@@ -2327,7 +2327,7 @@ fi
 #   D2: format-arity is the one exception to "new-symbol rows never gate", and every surface that states the
 #   rule states the exception in ONE fixed phrase (PHRASE below), so no surface still reads unqualified.
 L="surfaces"
-PHRASE='new-symbol rows never gate, except defect-shape format-arity'
+PHRASE='new-symbol rows never gate, except defect-shape format-arity/npos-wrap'
 #   QD-ENTRY-CEILING (2026-11-13) adds the second exception, a NEW function at 4x the bar, and TANGLE-GATE-B (2026-11-21)
 #   the third, a new function at tangle 6 or more: every statement of the rule names both, in the long form (legend,
 #   help, MCP, docs) or the compact legend's ceiling= row and tangle row.

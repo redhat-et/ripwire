@@ -30,7 +30,7 @@
 #include "cloneidiom.h"         // idiom-class demotion — the closed 3-idiom shape classifier that turns an idiom-COLLISION clone group into a minor row instead of a gating one
 #include "lintrules.h"          // findQualityConstructs — the built-in error-masking rule table (GitClear +47% kind) + the placeholder shapes
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
-#include "countdrift.h"         // the defect-shape kind's nine scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
+#include "countdrift.h"         // the defect-shape kind's scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict, npos-wrap, npos-stored)
 #include "arch.h"               // fnv1a64
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
@@ -5027,7 +5027,12 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // directory rollup, and the at="class" facts: type identities, RFC, type edges, the unread-language mask and the unproven-edge
 // count), and one digest per unread language (paths + bytes of its non-test files, #990 fix round 1). A v43 blob is short by
 // it. Bumped 43 -> 44.
-constexpr std::uint32_t kQSnapCacheScheme = 44;
+// v45 (2026-12-03, lane DEFECT-SHAPE-NPOS) — no blob shape change; two new defect-shape facets add SITES. npos-wrap (an
+// inline `x.find( c ) + K` with no npos test of that value) and npos-stored (`p = x.find( c ); ... p + K` untested) find
+// sites in C++ files, so a v44 blob holds none of them and a head scan would read every existing one as added (and npos-wrap
+// gates). Facets 9 and 10 fit the four facet bits, so no site value moves and kLegacyFacetMasks is unchanged. Bumped 44 -> 45.
+// kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 45;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -9026,8 +9031,9 @@ struct Regression
 // THE EXIT PREDICATE, in one place: every surface that says what gates — the XML gating= count and per-row
 // gating attribute, the --json / MCP "gating", the exit code, --ack-only=gating, the scoped-out would-gate
 // count, the allow-dirty absorbed count and the stderr naming line — asks this. A row gates when it is major
-// (not sev="minor") AND either preexisting-worse or a defect-shape format-arity row: new-symbol rows never
-// gate, except defect-shape format-arity, because a placeholder/argument mismatch is a defect, not debt, and a new function at the
+// (not sev="minor") AND either preexisting-worse or a defect-shape format-arity / npos-wrap row: new-symbol rows never
+// gate, except defect-shape format-arity/npos-wrap, because a placeholder/argument mismatch or an untested npos + K is a defect,
+// not debt, and a new function at the
 // ceiling (Regression::ceiling, QD-ENTRY-CEILING), because a function that starts that large is how the 1,000-line function starts.
 // The origin= attribute VALUE every surface (XML, --json, MCP) emits; nullptr = preexisting-worse, which carries none.
 inline const char* originValue( const Regression& r ) noexcept
@@ -9082,7 +9088,7 @@ inline bool rowGates( const Regression& r ) noexcept
         return !r.isMinor && r.facet == kCouplingNewCycle;   // QD-COUPLING (#845 ruling): a new cycle gates outside test scope; coupling-change never
     }
     return !r.isMinor
-        && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && r.facet == defectshape::facetName( defectshape::Facet::FormatArity ) ) );
+        && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && defectshape::facetNameGatesOnAnyOrigin( r.facet ) ) );
 }
 
 // B10.2 — kind → the ATTRIBUTE NAME its facet value is emitted under. `Regression::facet` carries only the
@@ -9103,7 +9109,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "short-horizon-churn",        "churn"   },   // self / ambient
     { "api-surface",                "surface" },   // new-symbol / contract-change
     { "duplication",                "idiom"   },   // the recognized clone-body shape (cloneidiom.h)
-    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict
+    { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict / npos-wrap / npos-stored
     { "coupling",                   "facet"   },   // QD-COUPLING: new-cycle / coupling-change
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
     { "params",                     "similar" },   // QD-SWAP-1117: the longest run of adjacent same-typed parameters (similarargs.h)
@@ -12156,8 +12162,8 @@ inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResul
 // (one site fixed and another added in the same definition) still is. The excess of each identity is
 // credited to the anchors that hold more copies of it now than at the baseline, in anchor-key order
 // (deterministic). An anchor credited with a new site of a facet gets ONE row for that facet; was= and now=
-// count the anchor's sites of that facet on each side. format-arity gates on ANY origin — a placeholder /
-// argument mismatch is a defect, not debt; the other facets are report-only:
+// count the anchor's sites of that facet on each side. format-arity and npos-wrap gate on ANY origin — a placeholder /
+// argument mismatch or an untested npos + K is a defect, not debt; the other facets are report-only:
 // sev="minor" by facet, not by size. A file the baseline could not read judges none of its sites.
 // Called from computeDelta with its origin oracle (existedAtBaseline) and its locator (stampLoc).
 template<class ExistedFn, class StampFn>

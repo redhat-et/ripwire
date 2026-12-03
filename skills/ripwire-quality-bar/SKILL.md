@@ -2,7 +2,7 @@
 name: ripwire-quality-bar
 description: >
   Code QUALITY of what YOU just wrote, before commit or 'done', or a cleanup: --quality-delta lists what
-  got WORSE; exit 2 if old code did (new-symbol rows never gate, except defect-shape format-arity, a new
+  got WORSE; exit 2 if old code did (new-symbol rows never gate, except defect-shape format-arity/npos-wrap, a new
   function at the ceiling and a tangled new one). Merge safety → change-check. Even a single-line leaf fix runs it.
 allowed-tools: Bash, Read
 ---
@@ -31,7 +31,7 @@ stamps `baseline_absorbed="N"`).
 ## Read the exit code — it is narrower than it looks
 
 Exit 2 = at least one row gates, exactly the header's `gating="N"`: major, unacked, in scope, on code that already
-existed (`preexisting-worse`), or one of three new-symbol exceptions — defect-shape format-arity, a new function at the
+existed (`preexisting-worse`), or one of three new-symbol exceptions — defect-shape format-arity/npos-wrap, a new function at the
 ceiling, a new function at tangle 6 or more. Read `gating=`, not `regressions=`. **Exit 0 means no row gated, NOT
 "clean"**: open the `origin="new-symbol"` rows — they are the debt you are adding. Moved code: unchanged keeps its
 identity, a small edit reads `origin="moved"` and never gates, a rewrite reads as new — so on a moving diff the exit
