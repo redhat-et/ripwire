@@ -39,7 +39,8 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   for #985 QD-METRIC-FIXES, #972 (#875 Lua ev, @HelloItsJustin) and #960 (#873 Lua steering locals, @thebrownhuman), each 364
 #   on its own branch; kQSnapCacheScheme 43 -> 44 for #987/#991 (publicApi set) and #990 (coupling blob), which were 44, 45 and
 #   45/46 on their branches (the entries below keep the branch numbers they were written with). kCacheVersion 58 unchanged.
-#   #868's watched-text move (defectSitesOf's newline table, a counter) is instrument/refactor only. Hash a8d02d3111…12ddb0a846da.
+#   #868's watched-text move (defectSitesOf's newline table, a counter) is instrument/refactor only, and the train's std:: ->
+#   rw::sortutil ordered searches (searchcallcheck) answer the same (searchkernelcheck). Hash 69074b042f…61e1404eaa.
 # 2026-12-02, #873 Lua steering locals (PLACEHOLDER numbers, the landing renumbers if a lane lands first): RE-PINNED with
 #   UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror 362 -> 364 (rich file tag 365): the QD-TANGLE steer walk
 #   reads Lua (langfacts.h SteerDecl::Lua), so a Lua function's steer= and block facts move. kCacheVersion and kQSnapCacheScheme
