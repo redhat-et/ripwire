@@ -235,11 +235,11 @@ done
 #     explicit >=0 keeps every symbol (only a bare or equal 0 reads as "no callers"), and all(x) has no strict form
 #     A QUOTED "all" is a name, never the whole set (CodeRabbit #973): no symbol here is named all, so callers("all") and
 #     callers('all') get no suggestion (name("all") does not resolve) where the quotes used to fall away into callers(all);
-#     a bare top-level all still reads as the whole set.
+#     a bare top-level all still reads as the whole set. Nor is fanin("all",0) hoisted into the every-symbol not() (CodeRabbit #984).
 gt_expr=( 'cx:==2'                    'cx:=2'                    'fanin:==3'                       'fanin:>=0'      'fanin:==0'             'cx:>2'      'all(name("nosuchthing"))' 'and(fanin(all(name("nosuchthing")),0),kind(all,fn))'
-          'callers("all")' "callers('all')" 'all kind:fn' )
+          'callers("all")' "callers('all')" 'and(fanin("all",0),kind(fn))' 'all kind:fn' )
 gt_want=( 'not(cx(all,2),cx(all,3))' 'not(cx(all,2),cx(all,3))' 'not(fanin(all,3),fanin(all,4))' 'fanin(all,0)'   'not(all,fanin(all,1))' 'cx(all,3)'  ''                         ''
-          ''               ''               'and(all,kind(all,fn))' )
+          ''               ''               ''                             'and(all,kind(all,fn))' )
 gt_n=0
 for i in "${!gt_expr[@]}"; do
     e="${gt_expr[$i]}"; want="${gt_want[$i]}"
