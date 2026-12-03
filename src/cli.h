@@ -22,7 +22,12 @@
 #include "version.h"  // configure-generated kRipwireVersion + short build info (--version)
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "answergradeswitch.h" // rw::answergrade::kOn / kOff — the --answer-grade= closed set
+#include "lookupstopswitch.h" // rw::lookupstop::kOn / kOff — the --lookup-stop= closed set
+#include "exploratorystopswitch.h" // rw::exploratorystop::kOn / kOff — the --exploratory-stop= closed set
+#include "defsigswitch.h"     // rw::defsig::kOn / kOff — the --def-sigs= closed set (S6 SIG-ON-DEFS)
 #include "forrowsform.h" // rw::rowlines::kRowsLines / defaultRowsName — --rows= and the rows= of --version
+#include "questionsubjectswitch.h" // rw::qsubject::kOn / kOff — the --qsubject= closed set
+#include "forskeletonswitch.h" // rw::skeleton::kOn / kOff — the --skeleton= closed set
 #include "foractlineswitch.h" // rw::actline::defaultActName — the act= of --version
 #include "forqsitesswitch.h" // rw::qsites::defaultQsitesName — the qsites= of --version
 #include "fortinyshapeswitch.h" // rw::tinyshape::defaultTinyName — the tiny= of --version
@@ -97,7 +102,12 @@ struct Config
                                                            // applies to the XML verbs only". Flag named means named as typed.
     std::string_view pageBytesSpec;                        // AF1 --page-bytes=N[:K] as typed: the page size of an answer-first --for answer
     std::string_view rowsSpec;                             // FMT2 --rows=lines|elements as typed (empty = not typed): the form of a --for answer's <sigs>/<tail> rows (forrowlines.h)
-    std::string_view answerGradeSpec;                      // ANSWER-GRADE --answer-grade=on|off as typed (empty = not typed): the set= grade on a --for answer's callers and definitions blocks (answergrade.h)
+    std::string_view answerGradeSpec;                      // ANSWER-GRADE --answer-grade=on|off as typed (empty = not typed): the set= grade on a --for answer's callers and definitions blocks (answergrade.h), and (S3 GRADE-REACH) on the callers, defs and grep verbs' answers
+    std::string_view defSigsSpec;                          // S6 SIG-ON-DEFS --def-sigs=on|off as typed (empty = not typed): the signature line on a --defs row and on the where-defined tiny page (defsigswitch.h)
+    std::string_view qsubjectSpec;                         // QSUBJECT --qsubject=on|report|off as typed (empty = not typed): the subject= on a --for answer's root and the route that reads it (questionsubjectswitch.h)
+    std::string_view skeletonSpec;                         // ORIENT-SKELETON --skeleton=on|off as typed (empty = not typed): a whole-repo orient question's page 1 is the directory skeleton (forskeleton.h)
+    std::string_view lookupStopSpec;                       // S4 STOP-PAGE --lookup-stop=on|off as typed (empty = not typed): the stop page of an exact lookup answer (lookupstop.h)
+    std::string_view exploratoryStopSpec;                  // EXPLORATORY-STOP --exploratory-stop=on|off as typed (empty = not typed): an impact answer's proven coverage, covered_d= and stop= (lookupstop.h)
     std::string_view bodiesSpec;                           // NB1 --bodies=inline|pointer as typed (empty = not typed): the form of the bodies on a --for answer's first page (forbodyptr.h)
                                                            // (0 = the whole answer in one call) and, after a colon, which page (forpages.h)
     std::size_t      forPageBytes = 12000;                 // AF1: the page size the default --for answer is served in (forpages.h
@@ -1312,7 +1322,9 @@ inline constexpr char kHelpHead[] =
         "                               counts them; --include-builtins keeps them\n"
         "    --path=SRC,DST             shortest directed call-path SRC -> DST\n"
         "    --defs=NAME[,NAME...]      list the definitions each name binds (up to 16 names), with the spelling that picks each alone\n"
-        "                               per definition: file:line, kind, class=source|test, callers, and sel= — paste it into any SYM verb\n"
+        "                               per definition: file:line, kind, class=source|test, callers, and sel= — paste it into any SYM verb.\n"
+        "                               RIPWIRE_DEFS_DECL=typed (off by default) adds, on the first row of a 1-2 definition answer in C, C++ (CUDA,\n"
+        "                               Metal), Rust, Go, Java or C#, decl= (its head as written, cut at 120 B) and type=Name@file:L-E (one hop)\n"
         "    --connect=A,B,C            show how 2..16 symbols relate: the smallest subgraph that joins them\n"
         "                               minimal connecting subgraph over 2..16 symbols: terminals + fewest joining intermediaries +\n"
         "                               call edges in TRUE direction (finds the shared-caller join a directed --path can't)   [--connect-radius=N (1..12, default 6)]\n"
@@ -2004,10 +2016,10 @@ inline constexpr char kHelpHead[] =
         "                               (a symlink, an export attribute). --quality-ack (it needs every kind's rows) skips the projection: only a real memory stop refuses it (exit 5, ledger untouched).\n"
         "    --quality-kinds=K[,K...]   (with --quality-delta=A..B) run only the named kinds — the replay a partial answer hands back\n"
         "                               (with --quality-delta=A..B) run ONLY the named kinds, comma-separated, of the thirteen: api-surface, complexity, dead-code, defect-shape,\n"
-        "                               duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity. A named kind's rows are\n"
-        "                               exactly its rows in a full answer (same code, same bars); the header names the others (kinds_skipped=, skipped_why=\"selector\"), stale acks are\n"
-        "                               judged for the named kinds only, and a pass no named kind needs does not run. An unknown name is refused (exit 1) naming the thirteen; refused\n"
-        "                               beside --quality-ack or --quality-baseline and on the bare form (the working-tree form and the MCP quality_delta tool have no selector yet).\n"
+        "                               duplication, error-masking, nesting, new-clone-of-reused-helper, params, placeholder, short-horizon-churn, tangle, verbosity. The same code\n"
+        "                               and bars apply; exact/near overlaps merge only when both clone kinds are selected. The header names the unselected kinds (kinds_skipped=,\n"
+        "                               skipped_why=\"selector\"); stale acks are judged only for selected kinds, and passes they do not need are skipped. Unknown names are refused\n"
+        "                               (exit 1); also refused beside --quality-ack or --quality-baseline and on the bare form (working tree and MCP have no selector yet).\n"
         "                               A selection the changed files cannot answer (whole-tree kinds, with or without defect-shape) is never pre-empted by the memory\n"
         "                               projection: it runs in full, and only a real memory stop refuses it (exit 5) — so the kinds_next= replay is not degraded again.\n"
         "    --dmm[=REV|A..B]           score a change as ONE number in [0,1], so quality trends across commits\n"
@@ -2030,6 +2042,7 @@ inline constexpr char kHelpHead[] =
         "                               never-gating api-surface new-symbol rows; a defect-shape facet (format-arity,\n"
         "                               utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict) selects that shape alone. Matching nothing refuses (exit 1) rather\n"
         "                               than falling back to acking everything. Whatever you leave unacked stays visible.\n"
+        "                               Matching a merged clone row also accepts its component findings.\n"
         "    --scope=GLOB[,GLOB...]     (with --quality-delta/--quality-ack) file findings by OWNERSHIP when one tree has several writers\n"
         "                               (with --quality-delta/--quality-ack) OWNERSHIP partition for a working tree that has\n"
         "                               MORE THAN ONE WRITER in it — N agent sessions sharing one checkout. The delta compares\n"
@@ -2945,7 +2958,8 @@ inline constexpr char kHelpTail[] =
         "                               next_offset= est_tokens= at= root= graph_ambiguous= …), adds a versioned schema id\n"
         "                               on the root (schema=\"ripwire.<verb>/v1\") and replaces the explanatory prose with\n"
         "                               ONE legend defining exactly the attributes the answer carries — the meanings live\n"
-        "                               here and in the full legend. DATA comments stay (the map header, pack-task's\n"
+        "                               here and in the full legend. An --impact answer also gains its coverage page there\n"
+        "                               (stop=, covered_d=; --exploratory-stop). DATA comments stay (the map header, pack-task's\n"
         "                               body-omitted rows, +more). Per call this drops 2.8-5.8 KB on the navigation verbs\n"
         "                               (--edit-check's legend 7.4 KB -> 0.9 KB). --for compacts too (ripwire.for/v1 header);\n"
         "                               under --token-budget it never costs a row --legend=full would keep, unless its\n"
@@ -2972,10 +2986,18 @@ inline constexpr char kHelpTail[] =
         "                               --legend=last, MCP and RIPWIRE_NO_CORE_LEGEND=1 keep the whole legend there. A later page\n"
         "                               re-sends none and ends <about legend=\"ref\" have=\"page1\"/>.\n"
         "                               PAGE BUDGET (SIZE-PAGE): a PAGED answer's budget_bytes= caps EVERYTHING its page 1 serves\n"
-        "                               (root, rows, legend, the question-sites block); the cap is the page 1 served without it, so\n"
-        "                               no row leaves.\n"
-        "                               RIPWIRE_PAGE_BUDGET=0 turns it off (the answer before it, byte for byte); 1-100 = that\n"
+        "                               (root, rows, legend, the question-sites block). At the default page size a question that\n"
+        "                               asks where a name it names is defined, who calls it, where a quoted text is raised or what\n"
+        "                               nothing calls is capped at 7000 (CLASS-BUDGET); any other question at the page 1 served\n"
+        "                               without that cap. A page over 7000 keeps only the pointer to the full legend\n"
+        "                               (--legend=last), then serves its bodies as pointer rows, then moves rows from its end to\n"
+        "                               the next page; a page within it is served as without the cap. RIPWIRE_CLASS_BUDGET=0\n"
+        "                               makes every cap the page 1 served without it, so no row leaves.\n"
+        "                               RIPWIRE_PAGE_BUDGET=0 turns both off (the answer before them, byte for byte); 1-100 = that\n"
         "                               percent of the page 1 served without it, >100 = that many bytes.\n"
+        "                               INLINE CAP: when stdout is a pipe or a file, page 1 at the default page size holds at most\n"
+        "                               28000 B (an agent harness shows about 30000 inline); a --legend=full answer past it is served\n"
+        "                               answer-first in pages (--legend=full --page-bytes=12000:K). RIPWIRE_INLINE_CAP_BYTES=0 off.\n"
         "                               Every page's rows, joined, are the whole answer's rows byte for byte. --legend=first\n"
         "                               (legend-first, unpaged) and --token-budget= (a shed, not a page) do not page.\n"
         "                               ROWS AS LINES: the answer-first answer serves the rows of <sigs> and <tail> as text lines in\n"
@@ -3008,14 +3030,56 @@ inline constexpr char kHelpTail[] =
         "                               up). Its root says body_form=\"pointer\". Later pages, routed answers, --token-budget,\n"
         "                               --expand, --pack-task and MCP keep their bodies. The flag decides over RIPWIRE_BODY_POINTERS\n"
         "                               in both directions; any other value, or the flag without --for, is refused.\n"
-        "    --answer-grade=on|off      (with --for) the report-only set= grade on the callers and definitions blocks, on by default.\n"
-        "                               set=\"exact\": the block is the whole set in the indexed tree; set=\"floor\" why= unproven=:\n"
-        "                               at least these; set=\"ranked\": a ranked search. The root's class=\"where-defined\" answer=\n"
-        "                               grade= when the question asks where a name is defined. off prints none of them, the rest\n"
-        "                               byte for byte the same. The flag decides over RIPWIRE_ANSWER_GRADE=0|off in both directions.\n"
-        "                               An answer a --token-budget shed, and one whose grade would pass its page cap or token limit,\n"
-        "                               is served ungraded. --json and --format=candidates carry no grade: --json refuses the flag,\n"
-        "                               --format=candidates refuses on.\n"
+        "    --answer-grade=on|off      (with --for, --callers, --defs or --grep) the report-only set= grade, on by default: on a\n"
+        "                               --for answer's callers and definitions blocks and its tiny page, on the callers verb's root,\n"
+        "                               each defs <name>, and the grep root (complete=\"1\" is set=\"exact\"). set=\"exact\": the block\n"
+        "                               is the whole set in the indexed tree; set=\"floor\" why= unproven=: at least these;\n"
+        "                               set=\"ranked\": a ranked search. The root's class=\"where-defined\" or class=\"who-calls\"\n"
+        "                               answer= grade= when the question asks where a name is defined, or who calls a function the\n"
+        "                               answer bound. off prints none of them, the rest byte for byte the same. The flag decides\n"
+        "                               over RIPWIRE_ANSWER_GRADE=0|off in both directions. An answer a --token-budget shed, and one\n"
+        "                               whose grade would pass its page cap or token limit, is served ungraded. --json and\n"
+        "                               --format=candidates carry no grade: --json refuses the flag, --format=candidates refuses on.\n"
+        "    --def-sigs=on|off          (with --defs or --for) the signature line, on by default: sig= on each --defs row, and\n"
+        "                               \" | SIG\" after a named definition's line on a where-defined question's tiny page; the\n"
+        "                               signature up to its body, whitespace folded, cut with an ellipsis past 90 bytes. off prints\n"
+        "                               neither, the rest byte for byte the same. The flag decides over RIPWIRE_DEF_SIGS=0 in both\n"
+        "                               directions.\n"
+        "    --qsubject=on|report|off   (with --for) what the question asks about, read from its words, on by default: the\n"
+        "                               subject= on the root of page 1, and the route reads it. A symbol the index resolves is\n"
+        "                               printed as a selector; subject_type=literal|file|glob marks a quoted text, a file or a\n"
+        "                               name pattern instead; subject_multi=\"1\" marks a question that asks for every definition.\n"
+        "                               A routed answer carries them on <route>. On, a question that asks where a plain-named\n"
+        "                               subject is defined is answered by the defs verb, one that asks where a quoted text is\n"
+        "                               produced by the grep verb, and the call-graph routes take the subject, not the last\n"
+        "                               backticked name. report prints subject= and routes as before. A page with no room for\n"
+        "                               subject= under its budget_bytes= goes without, and a --token-budget answer carries it\n"
+        "                               only when the budget fits the whole answer. off prints none of it and routes as before.\n"
+        "                               The flag decides over RIPWIRE_QSUBJECT (0 or off, report) in every direction; any other\n"
+        "                               value, or the flag without --for, is refused.\n"
+        "    --skeleton=on|off          (with --for) answer a subject-less whole-repo orient question with its directory skeleton\n"
+        "                               (on by default): a question such as \"map of the codebase: main subsystems, key files,\n"
+        "                               entry points\" gets page 1 as one row per directory of production code, its files\n"
+        "                               most-called first and its lead files' top symbols, in about 4.5 KB; a directory that\n"
+        "                               holds a large share of the code is split into its call-graph clusters. The root's next=\n"
+        "                               is the ranked answer instead. off serves the ranked answer, byte for byte. The flag\n"
+        "                               decides over RIPWIRE_SKELETON=0 in both directions; any other value, or the flag\n"
+        "                               without --for, is refused.\n"
+        "    --lookup-stop=on|off       (with --for, --callers, --defs or --grep) the stop page, on by default: an answer whose set\n"
+        "                               is set=\"exact\" says so in stop= on its root and drops what reads as \"keep looking\" (on the\n"
+        "                               callers verb the repo-wide gauges, counts_floor=, hop_tested=/hop_untested= and next=; on\n"
+        "                               the defs verb next=; on the grep verb a next= that continues the scan, never one naming\n"
+        "                               another verb; on a where-defined question's tiny page the act line, <more>, confidence=\n"
+        "                               and the question-sites block). Never on a floor, a window cut or a row by name\n"
+        "                               alone; --legend=full serves the same page. off serves every answer byte for byte as\n"
+        "                               before. The flag decides over RIPWIRE_LOOKUP_STOP=0 in both directions.\n"
+        "    --exploratory-stop=on|off  (with --impact, or a --for question routed to it) the coverage page, on by default: the\n"
+        "                               file rollup says covered_d=K when every file of the reach within K call hops is a row, and\n"
+        "                               stop= on the root says what the page covers (every reaching function, every reaching file,\n"
+        "                               or every file within K hops). Never when a caller may be missing (declined calls, value\n"
+        "                               uses, interface contracts, slot or pattern dispatch, unproven definitions, a hedged ring),\n"
+        "                               on a file selector, or with --legend=full. off serves every answer byte for byte as\n"
+        "                               before. The flag decides over RIPWIRE_EXPLORATORY_STOP=0 in both directions.\n"
         "    --no-verb-route            (with --for) never ROUTE: a bare --for whose text names a symbol in backticks and asks who\n"
         "                               calls it, where it is used, what it reaches or what breaks is answered by --callers /\n"
         "                               --uses / --impact, the route disclosed as the root's first child <route … next=>; files\n"
@@ -3708,6 +3772,11 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--rows=",        &Config::rowsSpec        , EmptyValue::Refuse, "lines or elements",                      "--rows=elements" },
     { "--bodies=",      &Config::bodiesSpec      , EmptyValue::Refuse, "inline or pointer",                      "--bodies=pointer" },
     { "--answer-grade=", &Config::answerGradeSpec, EmptyValue::Refuse, "on or off",                              "--answer-grade=off" },
+    { "--qsubject=",    &Config::qsubjectSpec    , EmptyValue::Refuse, "on, report or off",                      "--qsubject=off" },
+    { "--skeleton=",    &Config::skeletonSpec    , EmptyValue::Refuse, "on or off",                              "--skeleton=off" },
+    { "--lookup-stop=", &Config::lookupStopSpec  , EmptyValue::Refuse, "on or off",                              "--lookup-stop=off" },
+    { "--exploratory-stop=", &Config::exploratoryStopSpec, EmptyValue::Refuse, "on or off",                      "--exploratory-stop=off" },
+    { "--def-sigs=",     &Config::defSigsSpec,     EmptyValue::Refuse, "on or off",                              "--def-sigs=off" },
     { "--connect=",     &Config::connectSpec     , EmptyValue::Refuse, "two or more symbol names, A,B[,C]",      "--connect=parseArgs,serialize,rankGraph" },
     { "--impact=",      &Config::impactSym       , EmptyValue::Refuse, "a symbol name",                          "--impact=parseArgs" },
     { "--mentions=",    &Config::mentionsSym     , EmptyValue::Refuse, "a symbol name",                          "--mentions=parseArgs" },
@@ -3744,7 +3813,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--callers=",     &Config::callers         , EmptyValue::Refuse, "a symbol name",                          "--callers=parseArgs" },
     { "--callees=",     &Config::callees         , EmptyValue::Refuse, "a symbol name",                          "--callees=parseArgs" },
     { "--uses=",        &Config::usesSym         , EmptyValue::Refuse, "a symbol name",                          "--uses=parseArgs" },
-    { "--graph-query=", &Config::graphQuery      , EmptyValue::Refuse, "a graph-query expression",               "--graph-query='callers(parseArgs)'" },
+    { "--graph-query=", &Config::graphQuery      , EmptyValue::Refuse, "a graph-query expression",               "--graph-query='callers(name(\"parseArgs\"))'" },
 
     // skills, batch, cross-branch
     { "--scan-skill=",  &Config::scanSkillFile   , EmptyValue::Refuse, "a skill file path (any file, not just .md)", "--scan-skill=skills/ripwire-orient/SKILL.md" },
@@ -4020,7 +4089,7 @@ inline constexpr IntFlag kIntFlags[] =
 //                              nowhere to keep)
 //   • a bare no-op / bare pair --route, --quality-ack (the =REASON form is a kViewFlags row)
 inline constexpr std::size_t kHandWrittenFlagArms = 28;   // +1 lane/ls1-legendseen (2026-11-18): --legend-seen=FILE (value arm taking a path, same shape as --legend-have=: read in main.cpp, never against a closed set here); +1 lane/legend-ref-cli (2026-11-16): --legend-have= (value arm taking a dictionary version, same shape as --mcp-legend= but open-valued: the value is checked against legenddict::dictionaryVersion() in main.cpp, not against a closed set here, because cli.h cannot include legenddict.h without shifting declaration order); +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (closed-value arms, same shape as --grep-in=); +1 #350 (2026-09-28): --max-memory= (byte-size arm, same shape as --max-file-size=); +1: --color-by= (enum-value arm); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (repeatable-value arms, same shape as --exclude=); +1 R-H: --grep-in= (closed-value arm, same shape as --grep-scope=); +1 lane/flag-biggest-first (2026-09-23): --readability (deprecation-warning alias, same shape as --stable/--most-important-last/--no-auto-order) — its kBoolFlags row is renamed to --biggest-first (same Config::readability member), so the old spelling moves OUT of the table and becomes a hand-written arm, per the house rule that deprecation-warning aliases stay hand-written
-inline constexpr std::size_t kTotalFlagArms = 233;  // +1 lane/answer-grade (2026-11-29): --answer-grade= (kViewFlags row) — on|off, the report-only set= grade on a --for answer's callers and definitions blocks, answergrade.h; +1 lane/history-honesty (2026-11-26): --include-bots (kBoolFlags row) — the churn / co-change walks keep bot-authored commits, gitmine.h WHOSE HISTORY; +1 lane/nb1-nobodies-flag (2026-11-21, owner ruling 162): --bodies= (kViewFlags row) — inline|pointer, the form of the bodies on a --for answer's first page, forbodyptr.h; +1 lane/fmt2-rowlines (2026-11-21, owner ruling 153): --rows= (kViewFlags row) — lines|elements, the form of a --for answer's <sigs>/<tail> rows, forrowlines.h; +1 task E (2026-10-25, #440): --lsp-langmap= (kViewFlags row) — the --lsp client languageId→tag alias map file, config not recompile; +1 lane/ls1-legendseen (2026-11-18): --legend-seen= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/rt1-route (2026-11-18): --no-verb-route (kBoolFlags row) — the --for answer, never routed to the verb the question names (verbs_forroute.h); +1 lane/af1-answerfirst (2026-11-18): --page-bytes= (kViewFlags row) — the page size (and page) of the answer-first --for answer, forpages.h; +1 lane/legend-ref-cli (2026-11-16): --legend-have= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/route-hook-cold (2026-11-10, issue #594): --deadline-ms= (kIntFlags row) — --help-task answers in time or abstains while a detached child warms the index; +1 lane/defs-lookup (2026-10-27): --defs= (kViewFlags row) — the definitions each name binds (defslookup.h); +1 lane/qd-memory-degrade (2026-10-14): --quality-kinds= (kViewFlags row) — run only the named quality kinds of the range form (the replay a degraded answer names); +1 lane/whereis-lean (2026-10-10, review C1): --whereis-full-text (kBoolFlags row) — the same --whereis page with every t= line whole, the <t_cut next=> replay; +1 lane/lean-trio (2026-10-10): --show-stale (kBoolFlags row) — prints the stale-ack rows a regression-free --quality-delta collapses; +1 lane/map-inventory-d7 (2026-10-08): --no-inventory (kBoolFlags row) — the default map without its <inv> tier; +1 knob-honesty-068 (2026-10-07): --lint-max-per-rule= (kIntFlags row) — the per-rule lint budget a floored answer's findings_next= names; +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (hand-written closed-value arms, see kHandWrittenFlagArms); +1 lane/mcp-tool-profile-065 (2026-09-26): --mcp-tools= (kViewFlags row) — list only a subset of the MCP tools (names and/or the core/full profiles); +1 #350 (2026-09-28): --max-memory= (hand-written byte-size arm, see kHandWrittenFlagArms); +1 lane/flag-biggest-first (2026-09-23): --readability renamed to --biggest-first, kept working as a hand-written deprecated alias (see kHandWrittenFlagArms); +1 lane/r1-for-sections-stub (2026-09-19, L2/B1): --sections= (kViewFlags row) — the closed-set opt-in that restores the <lego>/<compose> sections --for collapses to a counted stub by default; +1 --lsp (kBoolFlags row, 2026-09-15): the navigation LSP server stdio entry point — Phase 1 PoC, docs/LSP.md; +1 lane/recent-scope (2026-09-12, C1-b): --in= (kViewFlags row) — the directory-scoped <recent scope=> block of --rank-by=churn-decay; +2 P4 (capture-audit 2026-09-04, lane L7): --zoom-levels= (kIntFlags row, the printed-levels ceiling) and --include-builtins (kBoolFlags row, the external-surface builtin opt-in); +1 P9 (capture-audit 2026-09-04, lane L8): --no-post-check (kBoolFlags row, the edit receipt's folded verification opt-out); +1 lane/ca-L2 (2026-09-04, H11): --allow-dirty (kBoolFlags row) — the explicit consent --quality-baseline needs before it pins a floor on a tree that differs from HEAD; +1 lane/n6-c (2026-09-03): --no-ignore (kBoolFlags row, the .gitignore-by-default escape hatch); +1 lane/af-scope (2026-08-29): --scope= (kViewFlags row, the quality-delta ownership partition); +1 --quality-delta= (kViewFlags, R-I ref-pair form); +1 --help-task= (kViewFlags); +2 VT-1: --run-trace= (kViewFlags) and --run-timeout= (kIntFlags); +1: --handoff (kBoolFlags row); +1 --readability (kBoolFlags row); +2 §CLIO: --cochange-groups (kBoolFlags), --cochange-recur= (kIntFlags); +1 --context-ratio (kBoolFlags row); +1 --nonlocal-state (kBoolFlags row); +2 --field-affinity (kBoolFlags) and --field-affinity= (kViewFlags); +1 --comment-coherence (kBoolFlags row); +2 --dmm (kBoolFlags) and --dmm= (kViewFlags); +2 --quality-panel (kBoolFlags) and --quality-panel= (kViewFlags); +1 --naming-consistency (kBoolFlags row); +1 --naming-locals (kBoolFlags row, local-variable-indexing plan Phase 2); +1 --skipped (kBoolFlags row, §P0.5d itemization); +1 --with-profile= (kViewFlags row, the --lint × #PROF_TSV heat join); +1 --color-by= (hand-written enum-value arm); +1 --sarif (kBoolFlags row, W1-SARIF: SARIF 2.1.0 export for --lint); +1 --signatures-only (kBoolFlags row, T3 terminal-by-default --for opt-out); +3 L7: --lint-catalog (kBoolFlags), --lint-select= and --lint-ignore= (kViewFlags); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (hand-written arms); +1 R-H: --grep-in= (hand-written arm); +1 R2: --pattern= (kViewFlags row, the code-shaped structural search); +1 lane/safe-delete (2026-08-21): --safe-delete= (kViewFlags row, the composed "can I delete this?" read); +1 lane/compact-conceptual (2026-08-22): --auto-bodies (kBoolFlags row, the compact-conceptual-serving opt-out); +5 CLI edit bridge (2026-08-27): --replace-symbol-body=/--insert-before-symbol=/--insert-after-symbol=/--edit-payload=/--edit-target-file= (kViewFlags rows); +1 --handles (kBoolFlags row, grep edit handles); +1 --legend= (kViewFlags row, compact schema dialect); +3 edit-plan: --edit-plan= (kViewFlags) and --dry-run/--apply (kBoolFlags rows); +1 --agent= (kViewFlags row, the --doctor Codex surface); +1 lane/paper-slice (2026-08-28): --slice= (kViewFlags row, the ARISE-motivated def-use slice); +1 lane/af-planlint (2026-08-29): --plan-lint= (kViewFlags row, the PLAN-format structure gate, P3.2); +2 lane/or-arise (2026-08-30): --slice-flow= (kViewFlags row) and --slice-depth= (kIntFlags row) — the ARISE rung-2 cross-statement data-flow slice; +1 lane/at-seed (2026-08-30): --at= (kViewFlags row) — the FILE:LINE enclosing-chain report, with the @FILE:LINE selector spelling resolved in graph.h (no flag arm of its own); +1 CARD-1 phase 2 (2026-08-31): --pin-census= (kViewFlags row) — the eval-only S6-C silent-pin census, written beside the map and never into it
+inline constexpr std::size_t kTotalFlagArms = 238;  // +1 lane/exploratory-stop (2026-12-01): --exploratory-stop= (kViewFlags row) — on|off, EXPLORATORY-STOP, an impact answer's proven coverage (covered_d=, stop=), lookupstop.h; +1 lane/stop-page (2026-12-01): --lookup-stop= (kViewFlags row) — on|off, S4 STOP-PAGE, the stop page of an exact lookup answer, lookupstop.h; +1 lane/s3s6 (2026-11-30): --def-sigs= (kViewFlags row) — on|off, S6 SIG-ON-DEFS, the signature line on a --defs row and on the where-defined tiny page, defsigswitch.h; +1 lane/orient-skeleton (2026-12-01): --skeleton= (kViewFlags row) — on|off, a whole-repo orient question's page 1 as the directory skeleton, forskeleton.h; +1 lane/qsubject-core (2026-11-30): --qsubject= (kViewFlags row) — on|off, the report-only subject= on a --for answer's root, questionsubject.h; +1 lane/answer-grade (2026-11-29): --answer-grade= (kViewFlags row) — on|off, the report-only set= grade on a --for answer's callers and definitions blocks, answergrade.h; +1 lane/history-honesty (2026-11-26): --include-bots (kBoolFlags row) — the churn / co-change walks keep bot-authored commits, gitmine.h WHOSE HISTORY; +1 lane/nb1-nobodies-flag (2026-11-21, owner ruling 162): --bodies= (kViewFlags row) — inline|pointer, the form of the bodies on a --for answer's first page, forbodyptr.h; +1 lane/fmt2-rowlines (2026-11-21, owner ruling 153): --rows= (kViewFlags row) — lines|elements, the form of a --for answer's <sigs>/<tail> rows, forrowlines.h; +1 task E (2026-10-25, #440): --lsp-langmap= (kViewFlags row) — the --lsp client languageId→tag alias map file, config not recompile; +1 lane/ls1-legendseen (2026-11-18): --legend-seen= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/rt1-route (2026-11-18): --no-verb-route (kBoolFlags row) — the --for answer, never routed to the verb the question names (verbs_forroute.h); +1 lane/af1-answerfirst (2026-11-18): --page-bytes= (kViewFlags row) — the page size (and page) of the answer-first --for answer, forpages.h; +1 lane/legend-ref-cli (2026-11-16): --legend-have= (hand-written value arm, see kHandWrittenFlagArms); +1 lane/route-hook-cold (2026-11-10, issue #594): --deadline-ms= (kIntFlags row) — --help-task answers in time or abstains while a detached child warms the index; +1 lane/defs-lookup (2026-10-27): --defs= (kViewFlags row) — the definitions each name binds (defslookup.h); +1 lane/qd-memory-degrade (2026-10-14): --quality-kinds= (kViewFlags row) — run only the named quality kinds of the range form (the replay a degraded answer names); +1 lane/whereis-lean (2026-10-10, review C1): --whereis-full-text (kBoolFlags row) — the same --whereis page with every t= line whole, the <t_cut next=> replay; +1 lane/lean-trio (2026-10-10): --show-stale (kBoolFlags row) — prints the stale-ack rows a regression-free --quality-delta collapses; +1 lane/map-inventory-d7 (2026-10-08): --no-inventory (kBoolFlags row) — the default map without its <inv> tier; +1 knob-honesty-068 (2026-10-07): --lint-max-per-rule= (kIntFlags row) — the per-rule lint budget a floored answer's findings_next= names; +2 lane/lean-answers-068 (2026-10-07): --whereis-listing= and --mcp-legend= (hand-written closed-value arms, see kHandWrittenFlagArms); +1 lane/mcp-tool-profile-065 (2026-09-26): --mcp-tools= (kViewFlags row) — list only a subset of the MCP tools (names and/or the core/full profiles); +1 #350 (2026-09-28): --max-memory= (hand-written byte-size arm, see kHandWrittenFlagArms); +1 lane/flag-biggest-first (2026-09-23): --readability renamed to --biggest-first, kept working as a hand-written deprecated alias (see kHandWrittenFlagArms); +1 lane/r1-for-sections-stub (2026-09-19, L2/B1): --sections= (kViewFlags row) — the closed-set opt-in that restores the <lego>/<compose> sections --for collapses to a counted stub by default; +1 --lsp (kBoolFlags row, 2026-09-15): the navigation LSP server stdio entry point — Phase 1 PoC, docs/LSP.md; +1 lane/recent-scope (2026-09-12, C1-b): --in= (kViewFlags row) — the directory-scoped <recent scope=> block of --rank-by=churn-decay; +2 P4 (capture-audit 2026-09-04, lane L7): --zoom-levels= (kIntFlags row, the printed-levels ceiling) and --include-builtins (kBoolFlags row, the external-surface builtin opt-in); +1 P9 (capture-audit 2026-09-04, lane L8): --no-post-check (kBoolFlags row, the edit receipt's folded verification opt-out); +1 lane/ca-L2 (2026-09-04, H11): --allow-dirty (kBoolFlags row) — the explicit consent --quality-baseline needs before it pins a floor on a tree that differs from HEAD; +1 lane/n6-c (2026-09-03): --no-ignore (kBoolFlags row, the .gitignore-by-default escape hatch); +1 lane/af-scope (2026-08-29): --scope= (kViewFlags row, the quality-delta ownership partition); +1 --quality-delta= (kViewFlags, R-I ref-pair form); +1 --help-task= (kViewFlags); +2 VT-1: --run-trace= (kViewFlags) and --run-timeout= (kIntFlags); +1: --handoff (kBoolFlags row); +1 --readability (kBoolFlags row); +2 §CLIO: --cochange-groups (kBoolFlags), --cochange-recur= (kIntFlags); +1 --context-ratio (kBoolFlags row); +1 --nonlocal-state (kBoolFlags row); +2 --field-affinity (kBoolFlags) and --field-affinity= (kViewFlags); +1 --comment-coherence (kBoolFlags row); +2 --dmm (kBoolFlags) and --dmm= (kViewFlags); +2 --quality-panel (kBoolFlags) and --quality-panel= (kViewFlags); +1 --naming-consistency (kBoolFlags row); +1 --naming-locals (kBoolFlags row, local-variable-indexing plan Phase 2); +1 --skipped (kBoolFlags row, §P0.5d itemization); +1 --with-profile= (kViewFlags row, the --lint × #PROF_TSV heat join); +1 --color-by= (hand-written enum-value arm); +1 --sarif (kBoolFlags row, W1-SARIF: SARIF 2.1.0 export for --lint); +1 --signatures-only (kBoolFlags row, T3 terminal-by-default --for opt-out); +3 L7: --lint-catalog (kBoolFlags), --lint-select= and --lint-ignore= (kViewFlags); +3 G3 (2026-08-15 harvest): --and=/--not=/--grep-scope= (hand-written arms); +1 R-H: --grep-in= (hand-written arm); +1 R2: --pattern= (kViewFlags row, the code-shaped structural search); +1 lane/safe-delete (2026-08-21): --safe-delete= (kViewFlags row, the composed "can I delete this?" read); +1 lane/compact-conceptual (2026-08-22): --auto-bodies (kBoolFlags row, the compact-conceptual-serving opt-out); +5 CLI edit bridge (2026-08-27): --replace-symbol-body=/--insert-before-symbol=/--insert-after-symbol=/--edit-payload=/--edit-target-file= (kViewFlags rows); +1 --handles (kBoolFlags row, grep edit handles); +1 --legend= (kViewFlags row, compact schema dialect); +3 edit-plan: --edit-plan= (kViewFlags) and --dry-run/--apply (kBoolFlags rows); +1 --agent= (kViewFlags row, the --doctor Codex surface); +1 lane/paper-slice (2026-08-28): --slice= (kViewFlags row, the ARISE-motivated def-use slice); +1 lane/af-planlint (2026-08-29): --plan-lint= (kViewFlags row, the PLAN-format structure gate, P3.2); +2 lane/or-arise (2026-08-30): --slice-flow= (kViewFlags row) and --slice-depth= (kIntFlags row) — the ARISE rung-2 cross-statement data-flow slice; +1 lane/at-seed (2026-08-30): --at= (kViewFlags row) — the FILE:LINE enclosing-chain report, with the @FILE:LINE selector spelling resolved in graph.h (no flag arm of its own); +1 CARD-1 phase 2 (2026-08-31): --pin-census= (kViewFlags row) — the eval-only S6-C silent-pin census, written beside the map and never into it
 static_assert( std::size( kBoolFlags ) + std::size( kViewFlags ) + std::size( kIntFlags ) + kHandWrittenFlagArms == kTotalFlagArms,
                "a --flag arm was added or removed without updating the ledger above — count the arms in parseArgs and fix the counter" );
 
@@ -5106,6 +5175,10 @@ static inline void validateLegendModifier( Config& c ) noexcept
         c.legend            = kDefaultLegendPosture;
         c.legendAnswerFirst = false;
     }
+    // X2 INLINE-GUARD 3a: --legend=full WITH --page-bytes is the answer-first, paged form of the full-legend answer — the form a --legend=full
+    // answer over the inline cap is served in (verbs_for.h runForLensFullCapped), whose next= spells it. Without --page-bytes, --legend=full
+    // stays legend-first and whole, byte for byte.
+    c.legendAnswerFirst = c.legendAnswerFirst || ( c.legend == "full" && !c.pageBytesSpec.empty() && !c.forTask.empty() );
     // r2-LO: legend=ref is a SESSION posture — definitions sent once per server process, after the session read the
     // dictionary (legenddict.h). A CLI run is one answer with no session to have been served anything, so a ref answer
     // here would point at definitions its reader never received. Refused, naming both places ref and the dictionary live.
@@ -5385,7 +5458,7 @@ inline bool batchPagedVerbAsked( const Config& c ) noexcept
 [[nodiscard]] inline const char* pageBytesConflict( const Config& c ) noexcept
 {
     if( c.forTask.empty() )                                     { return mapPageEligible( c ) ? nullptr : "pages a --for answer or the bare map only"; }
-    if( !c.legendAnswerFirst )                                  { return "pages the answer-first order only (not --legend=first, full or dict)"; }
+    if( !c.legendAnswerFirst )                                  { return "pages the answer-first order only (not --legend=first)"; }
     if( c.tokenBudget > 0 || ( c.maxTokens > 0 && c.detail > 0 ) ) { return "does not combine with a token budget, which sheds the answer instead"; }
     if( c.json || c.columnar || c.candidates )                  { return "pages the XML answer only"; }
     if( c.pageLimit > 0 || c.pageOffset > 0 )                   { return "does not combine with --limit/--offset, the file-grain page"; }
@@ -5450,6 +5523,9 @@ inline void applyExpandCeiling( Config& c ) noexcept
 struct ForClosedModifier
 {
     std::string_view flag, a, b, example, noun;
+    bool ( *rides )( const Config& ) = nullptr;   // the verbs it shapes besides --for (nullptr: --for only)
+    std::string_view verbs = "a --for answer";     // how the refusal names them
+    std::string_view c = {};   // a third value, when the set has one (--qsubject=on|report|off)
 };
 inline void validateForClosedModifier( Config& c, std::string_view spec, const ForClosedModifier& m ) noexcept
 {
@@ -5457,15 +5533,21 @@ inline void validateForClosedModifier( Config& c, std::string_view spec, const F
     {
         return;
     }
-    if( spec != m.a && spec != m.b )
+    if( spec != m.a && spec != m.b && ( m.c.empty() || spec != m.c ) )
     {
+        if( !m.c.empty() )
+        {
+            rw::emitTo( stderr, "ripwire: --{} needs {}, {} or {} — got '{}', e.g. --{}={}\n", m.flag, m.a, m.c, m.b, spec, m.flag, m.example );
+            c.ok = false;
+            return;
+        }
         rw::emitTo( stderr, "ripwire: --{} needs {} or {} — got '{}', e.g. --{}={}\n", m.flag, m.a, m.b, spec, m.flag, m.example );
         c.ok = false;
         return;
     }
-    if( c.forTask.empty() )
+    if( c.forTask.empty() && ( m.rides == nullptr || !m.rides( c ) ) )
     {
-        rw::emitTo( stderr, "ripwire: --{} shapes the {} of a --for answer only\n", m.flag, m.noun );
+        rw::emitTo( stderr, "ripwire: --{} shapes the {} of {} only\n", m.flag, m.noun, m.verbs );
         c.ok = false;
     }
 }
@@ -5475,7 +5557,10 @@ inline void validateForClosedModifiers( Config& c ) noexcept
 {
     validateForClosedModifier( c, c.rowsSpec, { "rows", rw::rowlines::kRowsLines, rw::rowlines::kRowsElements, rw::rowlines::kRowsElements, "rows" } );
     validateForClosedModifier( c, c.bodiesSpec, { "bodies", rw::bodyptr::kBodiesInline, rw::bodyptr::kBodiesPointer, rw::bodyptr::kBodiesPointer, "bodies" } );
-    validateForClosedModifier( c, c.answerGradeSpec, { "answer-grade", rw::answergrade::kOn, rw::answergrade::kOff, rw::answergrade::kOff, "set= grades" } );
+    // S3 GRADE-REACH: the set= grade rides the callers (not callees), defs and grep verbs too; S6: the signature line, --defs and --for
+    validateForClosedModifier( c, c.answerGradeSpec, { "answer-grade", rw::answergrade::kOn, rw::answergrade::kOff, rw::answergrade::kOff, "set= grades",
+                                                       []( const Config& k ) { return !k.callers.empty() || !k.defsSpec.empty() || !k.grep.empty(); },
+                                                       "a --for, --callers, --defs or --grep answer" } );
     // ANSWER-GRADE: the candidates export carries no grade, so an explicit on there would be served ungraded (CodeRabbit #866); --json
     // refuses --answer-grade= outright (its own not-yet-supported guard), so only candidates is named here
     if( c.ok && c.answerGradeSpec == rw::answergrade::kOn && c.candidates )
@@ -5483,6 +5568,20 @@ inline void validateForClosedModifiers( Config& c ) noexcept
         rw::emitRaw( stderr, "ripwire: --answer-grade=on grades the XML --for answer only; --format=candidates carries no grade — drop one of the two\n" );
         c.ok = false;
     }
+    validateForClosedModifier( c, c.defSigsSpec, { "def-sigs", rw::defsig::kOn, rw::defsig::kOff, rw::defsig::kOff, "signature lines",
+                                                   []( const Config& k ) { return !k.defsSpec.empty(); }, "a --defs or --for answer" } );
+    validateForClosedModifier( c, c.qsubjectSpec, { .flag = "qsubject", .a = rw::qsubject::kOn, .b = rw::qsubject::kOff, .example = rw::qsubject::kOff,
+                                                     .noun = "subject=", .c = rw::qsubject::kReport } );
+    rw::qsubject::typedSpec() = c.ok ? c.qsubjectSpec : std::string_view();   // S2: the posture for readers that see no Config
+    validateForClosedModifier( c, c.skeletonSpec, { "skeleton", rw::skeleton::kOn, rw::skeleton::kOff, rw::skeleton::kOff, "page 1" } );
+    // S4 STOP-PAGE: the stop page of the same four answers the set= grade rides
+    validateForClosedModifier( c, c.lookupStopSpec, { "lookup-stop", rw::lookupstop::kOn, rw::lookupstop::kOff, rw::lookupstop::kOff, "stop page",
+                                                      []( const Config& k ) { return !k.callers.empty() || !k.defsSpec.empty() || !k.grep.empty(); },
+                                                      "a --for, --callers, --defs or --grep answer" } );
+    // EXPLORATORY-STOP: the coverage page of an impact answer, direct or routed from --for
+    validateForClosedModifier( c, c.exploratoryStopSpec, { "exploratory-stop", rw::exploratorystop::kOn, rw::exploratorystop::kOff, rw::exploratorystop::kOff,
+                                                           "coverage page", []( const Config& k ) { return !k.impactSym.empty(); },
+                                                           "a --for or --impact answer" } );
 }
 
 inline void validateModifierGuards( Config& c ) noexcept
@@ -5999,6 +6098,8 @@ inline void validateConfig( Config& c ) noexcept
             { "--pack-top-n=N",      c.packTopN > 0 },    { "--anchor",            c.anchor },
             // ANSWER-GRADE: the grade rides the bundle's callers/definitions blocks; an explicit ON here would be served ungraded
             { "--answer-grade=on",   c.answerGradeSpec == rw::answergrade::kOn },
+            { "--lookup-stop=on",    c.lookupStopSpec == rw::lookupstop::kOn },   // S4: the stop page reads that grade
+            { "--exploratory-stop=on", c.exploratoryStopSpec == rw::exploratorystop::kOn },   // EXPLORATORY-STOP: no routed impact on this page
         };
         for( const PageShapeFlag& f : shapeFlags )
         {
@@ -6276,9 +6377,11 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // tiny= (THETA6, fortinyshapeswitch.h) names whether a --for answer may take the tiny named-location shape in THIS
             // environment: on by default, off under RIPWIRE_TINY_SHAPE=0.
             // pagebudget= (SIZE-PAGE, forpagebudgetswitch.h) names whether a --for page 1 is cut to its page budget in THIS environment.
-            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
+            // classbudget= (CLASS-BUDGET, forpagebudgetswitch.h) names whether page 1 is capped by its question's class in THIS environment.
+            rw::emitTo( stdout, "ripwire {} ({}, {} {}, emit={}, qsites={}, tiny={}, pagebudget={}, classbudget={}, act={}, rows={}, built_from={})\n", kRipwireVersionLabel,
                         kRipwireBuildType, kRipwireCompilerId, kRipwireCompilerVer, rw::kEmitterName, rw::qsites::defaultQsitesName(),
-                        rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::actline::defaultActName(),
+                        rw::tinyshape::defaultTinyName(), rw::pagebudget::defaultPageBudgetName(), rw::pagebudget::defaultClassBudgetName(),
+                        rw::actline::defaultActName(),
                         rw::rowlines::defaultRowsName(), kRipwireGitStamp );
             std::exit( 0 );
         }

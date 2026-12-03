@@ -49,6 +49,7 @@
 #include "fileGraphStop.h"
 #include "profileScope.h"   // PROFILE_SCOPE_DESCRIBE: the closure build's phases; ((void)0) unless profiling is compiled in
 #include "unordered_dense.h"
+#include "sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 namespace rw
 {
@@ -316,7 +317,7 @@ private:
         const std::uint32_t  low = id & lowMask();
         if( len < bitWords( high ) )
         {
-            return std::binary_search( p, p + len, std::uint16_t( low ) );
+            return rw::sortutil::binarySearch( p, p + len, std::uint16_t( low ) );
         }
         return ( p[low >> 4] >> ( low & 15 ) ) & 1;
     }

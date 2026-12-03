@@ -40,6 +40,9 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+# S3 GRADE-REACH (#920) puts its report-only set= why= unproven= grade on each --defs <name> after defs= / unproven_defs=, the
+# counts R12/R13 read. The grade is answergradecheck's; the proof here is the counts alone (train 0.7.1).
+export RIPWIRE_ANSWER_GRADE=0
 fail=0
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }

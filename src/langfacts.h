@@ -135,6 +135,13 @@ enum class TestRunnerEntry : std::uint8_t { None, GoTestName, RustTestAttr };
 /// variables are `@ivar`s and the attr_* family is indexed as Var defs), so a class-body `has_many :posts` is a call, not a field.
 enum class MemberDecl : std::uint8_t { NameFirst, NameThenType, TypeFirst, None };
 
+/// DEFS-DECL-TYPED (defsdecl.h): where a declaration writes its type, read lexically from the declaration head. TypeFirst: the type
+/// before the declarator, which a `,` `)` `=` `;` `[` or the end follows (C, C++, Java, C# and the default). NameColonType: `name: T`
+/// (Rust, TypeScript). PythonAnnotation: `name: T` / `-> T` / `[T]` / `| T` only, and a head's block colon is punctuation.
+/// Unwritten: the declarator is `name:` shaped but the source writes no type outside a class head (JavaScript). NameThenType: Go's
+/// `name T` / `name *T` / `name []T`.
+enum class DeclTypeSpelling : std::uint8_t { TypeFirst, NameColonType, PythonAnnotation, Unwritten, NameThenType };
+
 /// QD-TANGLE steering locals (model.h Symbol::steer): the declaration grammar the steer walk reads a local from (ingest_metrics.h
 /// steer_noteDeclaration). None: the walk reads no declaration there, so steer stays 0 and the tangle score is nesting and deep share.
 /// Python's locals live until the function returns (no block closes a slot); every other shape's live until their block closes.
@@ -148,6 +155,14 @@ enum class DefectScan : std::uint8_t { None, Cpp, C, Python, Bash, Markdown };
 /// a `...` tail and a prototype-less `()`; C++ defaults and packs; Rust a `self` receiver; Go `a, b int` grouping, a `...T` tail and
 /// `<-` channel types. None keeps ingest's call-comparable arity (Symbol::arityExact) as the whole answer.
 enum class ArityReader : std::uint8_t { None, C, Cpp, Rust, Go };
+
+/// QSUBJECT (questionsubject.h): the import statement a question may quote in backticks to say what it asks about, read as the
+/// imported names with the module as their scope: PythonFrom `from M import a, b`, EsNamed `import { a } from 'M'`, RustUse
+/// `use m::{a, b}` / `use m::a`. None: no import form of this language is read.
+enum class SubjectImportForm : std::uint8_t { None, PythonFrom, EsNamed, RustUse };
+/// QSUBJECT: how a backticked span spells an annotation, read as the annotation's name: AtSigil `@cached` (a decorator, an
+/// annotation, a Ruby instance variable, an Elixir module attribute), HashBracket `#[derive]` (a Rust or PHP attribute).
+enum class SubjectAttributeForm : std::uint8_t { None, AtSigil, HashBracket };
 
 /// ASSERTED (lane asserted-signal, LangFacts::assertionCalls): one spelling of an assertion call in a test framework. `name` is the
 /// callee as written (a Reference's calleeName), matched whole or, with `prefix`, as its start (`assert` covers `assertEqual`,
@@ -610,6 +625,24 @@ struct LangFacts
 
     /// C++, Objective-C (every type), Go (interfaces): the --lego method contract is read off the type's own body (LegoContract).
     LegoContract legoContract = LegoContract::None;
+
+    /// QSUBJECT (questionsubject.h): the declaration keywords a backticked span in a question may lead with (`struct window_pane`,
+    /// `fn parse`, `def run`): a kind hint, never part of the name. A question does not say its language, so the binder reads the
+    /// words and forms of EVERY row; the row is where a language's spellings live, and a new language adds its own here. Only the
+    /// words QSUBJECT v1 froze are listed (questionsubject.h pins the union).
+    std::span<const std::string_view> subjectDeclKeywords = {};
+
+    /// QSUBJECT: the import statement this language's spans may be written as (SubjectImportForm above).
+    SubjectImportForm subjectImportForm = SubjectImportForm::None;
+
+    /// QSUBJECT, Go: a method expression `(*pkg.T).M` or `(T).M` names the method T.M (the receiver's type, then the method).
+    bool parenReceiverSpelling = false;
+
+    /// QSUBJECT: how this language spells an annotation in a span (SubjectAttributeForm above).
+    SubjectAttributeForm subjectAttributeForm = SubjectAttributeForm::None;
+
+    /// DEFS-DECL-TYPED: where a declaration head writes its type (DeclTypeSpelling above).
+    DeclTypeSpelling declTypeSpelling = DeclTypeSpelling::TypeFirst;
 };
 
 /// The Rust prelude's bare-callable items (std::prelude::v1, every edition): the Option and Result variants a call constructs, and
@@ -661,57 +694,78 @@ inline constexpr std::array<AssertionCall, 1> kGdAssertionCalls = { { { "assert"
 /// Clojure: clojure.test is/are.
 inline constexpr std::array<AssertionCall, 2> kClojureAssertionCalls = { { { "is" }, { "are" } } };
 
+// QSUBJECT (LangFacts::subjectDeclKeywords): the declaration keywords a question's backticked span may lead with, per language. Only
+// QSUBJECT v1's frozen words (questionsubject.h kFrozenKeywords); "method", a word no language spells, is the binder's own.
+inline constexpr std::array<std::string_view, 6> kCSubjectKeywords        = { "struct", "enum", "union", "typedef", "const", "static" };
+inline constexpr std::array<std::string_view, 8> kCppSubjectKeywords      = { "class", "struct", "enum", "union", "typedef", "namespace", "const", "static" };
+inline constexpr std::array<std::string_view, 7> kObjCSubjectKeywords     = { "struct", "enum", "union", "typedef", "const", "static", "protocol" };
+inline constexpr std::array<std::string_view, 3> kPythonSubjectKeywords   = { "class", "def", "async" };
+inline constexpr std::array<std::string_view, 10> kTsSubjectKeywords      = { "class", "interface", "type", "function", "enum", "namespace", "module", "const", "abstract", "async" };
+inline constexpr std::array<std::string_view, 4> kJsSubjectKeywords       = { "class", "function", "const", "async" };
+inline constexpr std::array<std::string_view, 6> kGoSubjectKeywords       = { "type", "func", "struct", "interface", "package", "const" };
+inline constexpr std::array<std::string_view, 13> kRustSubjectKeywords    = { "fn", "struct", "enum", "union", "trait", "type", "impl", "mod", "const", "static", "pub", "async", "macro" };
+inline constexpr std::array<std::string_view, 6> kSwiftSubjectKeywords    = { "class", "struct", "enum", "protocol", "func", "static" };
+inline constexpr std::array<std::string_view, 6> kJavaSubjectKeywords     = { "class", "interface", "enum", "abstract", "static", "package" };
+inline constexpr std::array<std::string_view, 6> kKotlinSubjectKeywords   = { "class", "interface", "object", "enum", "abstract", "package" };
+inline constexpr std::array<std::string_view, 8> kCSharpSubjectKeywords   = { "class", "struct", "interface", "enum", "namespace", "abstract", "static", "async" };
+inline constexpr std::array<std::string_view, 3> kRubySubjectKeywords     = { "class", "module", "def" };
+inline constexpr std::array<std::string_view, 7> kPhpSubjectKeywords      = { "class", "interface", "trait", "function", "abstract", "static", "namespace" };
+inline constexpr std::array<std::string_view, 1> kLuaSubjectKeywords      = { "function" };
+inline constexpr std::array<std::string_view, 1> kElixirSubjectKeywords   = { "def" };
+inline constexpr std::array<std::string_view, 4> kDartSubjectKeywords     = { "class", "enum", "abstract", "async" };
+inline constexpr std::array<std::string_view, 2> kGdSubjectKeywords       = { "func", "class" };
+
 /// The rows, one per Lang in enum order. A language says only the facts it has.
 inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::Cpp, .basesAsCaptures = true, .defectShapeNeedsMacroSet = true, .typeFirstParameters = true, .noNestedNamedFunctions = true, .aliasPeelsSmartPointer = true, .writtenStdReceiver = WrittenStdReceiver::CppStdTemplate, .aliasTargetDefs = true, .memberSeparator = "::",
       .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain, .staticLinkage = true,
       .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .qualifierNamesScope = true,
       .typedInstanceRows = true, .xMacroRows = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::Cpp, .assertionCalls = kCFamilyAssertionCalls,
-      .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType },
+      .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kCppSubjectKeywords },
     { .lang = Lang::Python, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport,
       .instanceReceiver = "self", .underscorePrivacy = true, .leadingDocstring = true,
-      .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true },
+      .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true, .subjectDeclKeywords = kPythonSubjectKeywords, .subjectImportForm = SubjectImportForm::PythonFrom, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::PythonAnnotation },
     { .lang = Lang::TypeScript, .overloadSignatures = true, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .namespaceBodies = true, .objectLiteralMembers = true, .containmentOwners = true,
-      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
+      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kTsSubjectKeywords, .subjectImportForm = SubjectImportForm::EsNamed, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::NameColonType },
     { .lang = Lang::Go, .structuralTyping = true, .writtenModule = WrittenModuleRule::PackageDir,
       .memberNeverReachesFreeFunction = true, .moduleCallReachesFunctionsOnly = true, .signatureRows = true,
-      .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .steerDecl = SteerDecl::Go, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go, .evCounted = true, .legoContract = LegoContract::InterfacesOnly },
+      .testRunnerEntry = TestRunnerEntry::GoTestName, .memberDecl = MemberDecl::NameThenType, .steerDecl = SteerDecl::Go, .assertionCalls = kGoAssertionCalls, .arityReader = ArityReader::Go, .evCounted = true, .legoContract = LegoContract::InterfacesOnly, .subjectDeclKeywords = kGoSubjectKeywords, .parenReceiverSpelling = true, .declTypeSpelling = DeclTypeSpelling::NameThenType },
     { .lang = Lang::Rust, .contractSignaturesUnindexed = true, .traitImplBlocks = true, .rule3NameProof = Rule3NameProof::RustUse, .preludeCalls = kRustPreludeCalls, .bangMacros = true, .writtenStdReceiver = WrittenStdReceiver::RustSpine, .returnTypedDispatchLet = true, .constructorMethod = "new", .memberSeparator = "::", .baseImportEvidence = BaseImportEvidence::RustUse,
       .selectorPathKeywords = true, .instanceReceiver = "self", .memberNeverReachesFreeFunction = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .armOpeners = ArmOpeners::FatArrow,
-      .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .steerDecl = SteerDecl::Rust, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true },
+      .testRunnerEntry = TestRunnerEntry::RustTestAttr, .attributeRegistersTests = true, .dropRunsAtScopeExit = true, .steerDecl = SteerDecl::Rust, .assertionCalls = kRustAssertionCalls, .arityReader = ArityReader::Rust, .evCounted = true, .subjectDeclKeywords = kRustSubjectKeywords, .subjectImportForm = SubjectImportForm::RustUse, .subjectAttributeForm = SubjectAttributeForm::HashBracket, .declTypeSpelling = DeclTypeSpelling::NameColonType },
     { .lang = Lang::Swift, .writtenModule = WrittenModuleRule::DirsOnly, .instanceReceiver = "self",
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .evCounted = true, .subjectDeclKeywords = kSwiftSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil },
     { .lang = Lang::ObjC, .noNestedNamedFunctions = true, .transitiveIncludes = true, .staticLinkage = true, .fileEdges = FileEdges::Resolved,
       .qualifierNamesScope = true, .objectMacrosUnindexed = true, .edgeFamily = Lang::C, .steerDecl = SteerDecl::CFamily,
-      .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .legoContract = LegoContract::EveryType },
+      .lexicalStdQualifier = true, .templateArgumentLists = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kObjCSubjectKeywords },
     { .lang = Lang::Markdown, .notCode = true, .linkSections = true, .fileEdges = FileEdges::NotApplicable, .defectScan = DefectScan::Markdown },
     { .lang = Lang::JavaScript, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .objectLiteralMembers = true, .containmentOwners = true,
-      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
+      .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kJsSubjectKeywords, .subjectImportForm = SubjectImportForm::EsNamed, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::Unwritten },
     { .lang = Lang::Bash, .hashComment = true, .fileEdges = FileEdges::Resolved, .shellScript = true, .defectScan = DefectScan::Bash },
     { .lang = Lang::Java, .basesAsCaptures = true, .samLambdas = true, .samIgnoredMembers = kJavaObjectMethods, .anonymousImplementors = true, .baseImportEvidence = BaseImportEvidence::JvmImport,
       .writtenModule = WrittenModuleRule::DirsOnly,
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::Java, .assertionCalls = kJavaAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::Java, .assertionCalls = kJavaAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kJavaSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil },
     { .lang = Lang::Ruby, .classObjectLookup = true, .mixinAncestry = true, .keepsUnshapedSubscript = true, .constantPathReceiver = true,
       .memberSeparator = "#", .writtenModule = WrittenModuleRule::ConstantPath, .instanceReceiver = "self",
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::RubyWhen, .memberDecl = MemberDecl::None, .singleQuoteStrings = true, .assertionCalls = kRubyAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kRubySubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil },
     { .lang = Lang::Unknown, .notCode = true, .fileEdges = FileEdges::NotApplicable },
     { .lang = Lang::Json, .notCode = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::CSharp, .overloadsWithoutArity = true, .writtenModule = WrittenModuleRule::DirsOnly,
-      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::CSharp, .assertionCalls = kCSharpAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true },
+      .implicitReceiver = true, .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .memberDecl = MemberDecl::TypeFirst, .steerDecl = SteerDecl::CSharp, .assertionCalls = kCSharpAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSharpSubjectKeywords },
     { .lang = Lang::C, .typeFirstParameters = true, .noNestedNamedFunctions = true, .memberSeparator = "::", .transitiveIncludes = true, .writtenModule = WrittenModuleRule::SourceChain,
-      .staticLinkage = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true },
+      .staticLinkage = true, .signatureRows = true, .fileEdges = FileEdges::Resolved, .typedInstanceRows = true, .xMacroRows = true, .steerDecl = SteerDecl::CFamily, .defectScan = DefectScan::C, .assertionCalls = kCFamilyAssertionCalls, .arityReader = ArityReader::C, .localsCounted = true, .evCounted = true, .macroReparse = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kCSubjectKeywords },
     { .lang = Lang::Toml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
     { .lang = Lang::Yaml, .notCode = true, .hashComment = true, .fileEdges = FileEdges::NotApplicable, .configFormat = true },
-    { .lang = Lang::Php, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true },
-    { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls },
-    { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls },
-    { .lang = Lang::Dart, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true },
+    { .lang = Lang::Php, .memberSeparator = "::", .implementorEdges = ImplementorEdges::Read, .armOpeners = ArmOpeners::FatArrow, .singleQuoteStrings = true, .subjectDeclKeywords = kPhpSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::HashBracket },
+    { .lang = Lang::Lua, .dashDashComments = true, .fileEdges = FileEdges::Resolved, .singleQuoteStrings = true, .assertionCalls = kLuaAssertionCalls, .subjectDeclKeywords = kLuaSubjectKeywords },
+    { .lang = Lang::Elixir, .hasInertQuoteRegions = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .assertionCalls = kElixirAssertionCalls, .subjectDeclKeywords = kElixirSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil },
+    { .lang = Lang::Dart, .implementorEdges = ImplementorEdges::Read, .memberDecl = MemberDecl::TypeFirst, .singleQuoteStrings = true, .subjectDeclKeywords = kDartSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil },
     { .lang = Lang::Kotlin, .samFromJavaLambdas = true, .trailingLambdaScopeFns = true, .interfaceReadsAsClass = true, .anonymousImplementors = true, .overloadsWithoutArity = true,
       .baseImportEvidence = BaseImportEvidence::JvmImport, .writtenModule = WrittenModuleRule::DirsOnly,
-      .implicitReceiver = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .edgeFamily = Lang::Java, .assertionCalls = kKotlinAssertionCalls },
-    { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls },
+      .implicitReceiver = true, .classNameReceiver = true, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .edgeFamily = Lang::Java, .assertionCalls = kKotlinAssertionCalls, .subjectDeclKeywords = kKotlinSubjectKeywords, .subjectAttributeForm = SubjectAttributeForm::AtSigil },
+    { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls, .subjectDeclKeywords = kGdSubjectKeywords },
     { .lang = Lang::Clojure, .assertionCalls = kClojureAssertionCalls },
     { .lang = Lang::Proto, .generatedSchema = true, .fileEdges = FileEdges::NotApplicable },   // a schema: `import "x.proto"` is not read as a file edge yet
 } };

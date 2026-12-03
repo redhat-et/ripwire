@@ -448,7 +448,7 @@ inline std::vector<float> declarationTwinFileMultipliers( const IngestResult& in
     {
         for( std::string_view d = dirOf( p ); !d.empty(); d = dirOf( d ) )
         {
-            if( std::binary_search( manifestDirs.begin(), manifestDirs.end(), d, sortutil::svLess ) )
+            if( rw::sortutil::binarySearch( manifestDirs.begin(), manifestDirs.end(), d, sortutil::svLess ) )
             {
                 return d;
             }
@@ -494,7 +494,7 @@ inline std::vector<float> declarationTwinFileMultipliers( const IngestResult& in
         std::sort( implPackages.begin(), implPackages.end(), sortutil::svLess );
         for( const std::uint32_t f : decls )
         {
-            if( std::binary_search( implPackages.begin(), implPackages.end(), packageDirOf( rootRelPath( ing, f ), manifestDirs ), sortutil::svLess ) )
+            if( rw::sortutil::binarySearch( implPackages.begin(), implPackages.end(), packageDirOf( rootRelPath( ing, f ), manifestDirs ), sortutil::svLess ) )
             {
                 mul[f] = std::min( mul[f], kRankTierDeclTwinMul );
             }
@@ -1018,7 +1018,7 @@ inline void markTranslations( const ProseFiles& prose, std::string_view lowerTas
         sortedLower.push_back( prose.lowerOf[f] );
     }
     std::sort( sortedLower.begin(), sortedLower.end(), rw::sortutil::svLess );
-    const auto has = [ & ]( const std::string& p ) { return std::binary_search( sortedLower.begin(), sortedLower.end(), std::string_view( p ), rw::sortutil::svLess ); };
+    const auto has = [ & ]( const std::string& p ) { return rw::sortutil::binarySearch( sortedLower.begin(), sortedLower.end(), std::string_view( p ), rw::sortutil::svLess ); };
 
     std::vector<RemovalTwin> removal;
     for( const std::uint32_t f : prose.ids )

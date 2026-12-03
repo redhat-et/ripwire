@@ -417,7 +417,9 @@ def cli(binp, root, *args, tmp=CLITMP):
 
 
 def cli_(binp, root, *args, tmp=CLITMP):
-    env = dict(os.environ, TMPDIR=tmp)
+    # EXPLORATORY-STOP (#921): the CLI --impact answer carries its coverage stop= (and covered_d=), by design never on MCP
+    # (src/lookupstop.h: "Never on ... MCP"). The oracle is the CLI answer MCP serves, so it is read with the stop page off (train 0.7.1).
+    env = dict(os.environ, TMPDIR=tmp, RIPWIRE_EXPLORATORY_STOP="0")
     env.update(SANENV)
     p = subprocess.run([binp, root, "--no-cache", "--legend=compact"] + list(args), capture_output=True, text=True, timeout=300, env=env)
     return p.returncode, p.stdout, p.stderr

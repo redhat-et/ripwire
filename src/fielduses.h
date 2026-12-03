@@ -26,6 +26,7 @@
 #include "serialize.h"    // escapeXml
 #include "degradedscan.h" // readWhole / wholeWordAt / crossref's comment tests — the shared lexical helpers (unservedMemberDeclRefusal)
 #include "lexindex.h"     // forEachLexSubtoken / lexSubtokenHash — the per-definition token prefilter
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cctype>
@@ -225,7 +226,7 @@ inline bool lexRowMayHold( const IngestResult& ing, NodeId id, std::string_view 
     bool       all      = true;
     forEachLexSubtoken( name, [ & ]( std::size_t b, std::size_t e )
     {
-        if( e - b >= 2 && !std::binary_search( rowBegin, rowEnd, lexSubtokenHash( name.data() + b, e - b ) ) )
+        if( e - b >= 2 && !rw::sortutil::binarySearch( rowBegin, rowEnd, lexSubtokenHash( name.data() + b, e - b ) ) )
         {
             all = false;
         }

@@ -130,6 +130,11 @@ struct CallHierarchyRows
     // CALLERS-TWO-COPY-BIND (forgraphverb.h sourceCopyPick): beside `narrowed`, the copies of the bound definition the answer left out
     // (the root's copy_p= / copy_next=); empty otherwise
     std::vector<NodeId>        copies;
+    // X2 3b (selectorrecover.h): the selector as typed when it bound nothing and a recovery answered — `respelled` for a receiver
+    // spelling (`(*T).m` read as `T.m`; the rows answer the bound spelling), `fileScope` for an indexed file (root-relative; the rows
+    // answer that file's definitions another file calls: the root's file=). Both empty otherwise.
+    std::string                respelled;
+    std::string                fileScope;
     // BODILESS-SEED (contractseed.h): callers only — the selector's contract seeds and the implementor bodies `matches` gained
     // for them (the root's impls=; absent when contractSeeds is 0)
     std::size_t                contractSeeds = 0;
@@ -356,11 +361,11 @@ inline bool declinedListIsIfaceNaming( const IngestResult& ing, std::span<const 
         return false;
     }
     const Symbol& head = ing.symbols[ cand.front() ];
-    if( head.lang != Lang::TypeScript || !std::binary_search( sigNames.begin(), sigNames.end(), head.name, sortutil::svLess ) )
+    if( head.lang != Lang::TypeScript || !rw::sortutil::binarySearch( sigNames.begin(), sigNames.end(), head.name, sortutil::svLess ) )
     {
         return false;
     }
-    return std::binary_search( targetSigNames.begin(), targetSigNames.end(), head.name, sortutil::svLess )
+    return rw::sortutil::binarySearch( targetSigNames.begin(), targetSigNames.end(), head.name, sortutil::svLess )
         || std::any_of( cand.begin(), cand.end(), [ & ]( NodeId c ) { return c < isTarget.size() && isTarget[c]; } );
 }
 
@@ -652,6 +657,8 @@ inline std::string viaMacroKeyJson( const IngestResult& ing, NodeId macro )
     return ( macro == kNoNode || macro >= ing.symbols.size() ) ? std::string() : ",\"via\":\"macro:" + jsonStr( ing.symbols[macro].name ) + "\"";
 }
 
+inline CallHierarchyRows callHierarchyRowsOf( const IngestResult& ing, const Graph& g, CallHierarchyRows out, bool wantCallers,
+                                              const ValueRefIndex* valueIndex );
 inline CallHierarchyRows callHierarchyRows( const IngestResult& ing, const Graph& g, std::string_view selector, bool wantCallers,
                                             const ValueRefIndex* valueIndex = nullptr )   // the MCP server passes its cached one
 {
@@ -665,6 +672,14 @@ inline CallHierarchyRows callHierarchyRows( const IngestResult& ing, const Graph
     {
         return out;   // the caller owns the refusal: a CLI stderr line, or a JSON-RPC -32602
     }
+    return callHierarchyRowsOf( ing, g, std::move( out ), wantCallers, valueIndex );
+}
+
+// The rows of `out.matches` (non-empty), however they were bound: a selector (callHierarchyRows above) or the definitions of a file a
+// --callers selector named (X2 3b, forgraphverb.h callHierarchyRowsNarrowed).
+inline CallHierarchyRows callHierarchyRowsOf( const IngestResult& ing, const Graph& g, CallHierarchyRows out, bool wantCallers,
+                                              const ValueRefIndex* valueIndex )
+{
     if( wantCallers )
     {   // BODILESS-SEED: a contract method's callers are the callers of what a call through it runs (contractseed.h)
         ContractSeeds widened = widenContractSeeds( ing, g, std::move( out.matches ) );

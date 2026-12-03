@@ -77,3 +77,6 @@ an ambiguous bare name included; pass `--top-k=N` only if you want the map back 
 
 Compose filters over the call graph with `--graph-query=EXPR` — see **ripwire-graph-query** for the
 mini-language (sources · kind/cx/fanin/file filters · bounded callers/callees closure · and/or/not joins).
+
+`stop=` on a `--callers` / `--defs` / `--grep` root (or a `--for` question routed to one) means the set is exact
+(`set="exact"`): nothing is missing, so no follow-on search is needed. `--lookup-stop=off` serves the page without it.

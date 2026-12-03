@@ -455,7 +455,7 @@ struct ResolveWorker : ResolveRefs
     const ImportProvedClass  importClass{ jsImports, ing, pyImportPins, extVeto, externalVeto, byName };   // IMPORT-PROVED-SPLITS: recvEv.pathOwners' per-language resolver
     static auto recordsAt( const std::vector<KeyedBinding>& list, std::uint64_t key )
     {
-        return std::equal_range( list.begin(), list.end(), KeyedBinding{ key, 0u }, []( const KeyedBinding& a, const KeyedBinding& b ) { return a.first < b.first; } );
+        return rw::sortutil::equalRange( list.begin(), list.end(), KeyedBinding{ key, 0u }, []( const KeyedBinding& a, const KeyedBinding& b ) { return a.first < b.first; } );
     }
     // C++ (Rule 2's tables are its receiver evidence): an `auto` declaration's type — the lexical table's declaration at the
     // record's own declaration point when the name has one there and it is untyped, else the flat table's entry when it still
@@ -2650,8 +2650,8 @@ struct ResolveWorker : ResolveRefs
                         // the memoized list is file-sorted, so this file's candidates are one run, in list order
                         const auto fileLess = [ & ]( NodeId c, std::uint32_t fileId ) noexcept { return symFileId[ c ] < fileId; };
                         const auto lessFile = [ & ]( std::uint32_t fileId, NodeId c ) noexcept { return fileId < symFileId[ c ]; };
-                        const auto runBegin = std::lower_bound( cand.begin(), cand.end(), r.fileId, fileLess );
-                        const auto runEnd   = std::upper_bound( runBegin, cand.end(), r.fileId, lessFile );
+                        const auto runBegin = rw::sortutil::lowerBound( cand.begin(), cand.end(), r.fileId, fileLess );
+                        const auto runEnd   = rw::sortutil::upperBound( runBegin, cand.end(), r.fileId, lessFile );
                         tier.insert( tier.end(), runBegin, runEnd );
                     }
                     else

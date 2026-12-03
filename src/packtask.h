@@ -1436,7 +1436,7 @@ inline void recountFoldedSet( std::string& tag, std::string_view attr, std::size
     {
         return;
     }
-    std::erase_if( ranks, [ & ]( std::uint32_t r ) { return !std::ranges::binary_search( shownRanks, r ); } );
+    std::erase_if( ranks, [ & ]( std::uint32_t r ) { return !rw::sortutil::binarySearch( shownRanks, r ); } );
     if( ranks.size() == count )
     {
         return;

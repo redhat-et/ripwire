@@ -8,11 +8,16 @@
 #include "hopbody.h"   // PATH-HOP-BODY: the middle hops' bodies of a reached --path
 #include "pathroute.h" // PATH-ROUTE v2: the route verdict (hedged / refused name-stitched chain), shared with MCP path_between
 #include "pathanswer.h" // PATH-ANSWER: the one --path answer writer, shared with MCP path_between
+#include "exploratorystopswitch.h" // EXPLORATORY-STOP: exploratoryStopOn — covered_d= on the impact rollup
 #include "typeuse.h"   // L7: --impact of a type seeds its walk from the symbols that name it
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
 #include "aliashop.h"  // XF-ALIAS-HOP: --uses lists the sites written through an alias of the definition
+#include "selectorrecover.h"   // X2 3b: impactPathSelect, receiverSpelling, fileDefNames — a resolvable selector is answered
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
+#include "infra/envnumber.h"   // readEnvNumber: the RIPWIRE_DEFS_ENRICH=0 kill switch
+#include "defsdecl.h"   // DEFS-DECL-TYPED: decl= / type= on a named-location row (RIPWIRE_DEFS_DECL)
+#include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
 
@@ -196,7 +201,7 @@ inline int emitCallHierarchyAlt( const rw::Config& cfg, const rw::IngestResult& 
     if( cfg.columnar )
     {
         std::vector<NodeId> page( result.begin() + pw.begin, result.begin() + pw.end );
-        const std::string attr = "of=\"" + ex( sym ) + "\"" + rw::narrowedAttrXml( chRows.narrowed ) + rw::sourceCopyAttrXml( ing, chRows.copies ) + " defs=\"" + std::to_string( matches.size() )
+        const std::string attr = "of=\"" + ex( sym ) + "\"" + rw::narrowedAttrXml( chRows.narrowed ) + rw::fileScopeAttrXml( chRows.fileScope ) + rw::sourceCopyAttrXml( ing, chRows.copies ) + " defs=\"" + std::to_string( matches.size() )
                                + "\" count=\"" + std::to_string( result.size() ) + "\""
                                + ( !wantCallers && bodylessDefsCount > 0 ? " bodyless_defs=\"" + std::to_string( bodylessDefsCount ) + "\"" : "" )
                                + chUnprovenAttr
@@ -236,7 +241,8 @@ inline int emitCallHierarchyAlt( const rw::Config& cfg, const rw::IngestResult& 
         return 0;
     }
     rw::emitTo( stdout, "{{\"of\":\"{}\"{}{},\"defs\":{},\"count\":{}", jsonStr( sym ).c_str(),
-                chRows.narrowed.empty() ? std::string() : ",\"narrowed\":\"" + jsonStr( chRows.narrowed.front() ) + "\"",   // GV-PATH-BIND
+                ( chRows.narrowed.empty() ? std::string() : ",\"narrowed\":\"" + jsonStr( chRows.narrowed.front() ) + "\"" )   // GV-PATH-BIND
+                    + rw::fileScopeKeyJson( chRows.fileScope ),   // X2 3b: the file a --callers=PATH answered for
                 rw::sourceCopyKeysJson( ing, chRows.copies ), matches.size(), result.size() );   // CALLERS-TWO-COPY-BIND
     if( !wantCallers && bodylessDefsCount > 0 )
     {
@@ -292,6 +298,19 @@ inline int emitCallHierarchyAlt( const rw::Config& cfg, const rw::IngestResult& 
 }
 
 
+// S3 GRADE-REACH: the callers verb's set= (answergrade.h gradeCallerSet over the verb's own resolution and window), when this render
+// is the answer served (MainDispatch::gradeSet) in XML; "" otherwise, and "" when the selector is not one function (C1: ungraded).
+inline std::string chCallerSetGrade( const MainDispatch& d, std::span<const rw::NodeId> matches, std::string_view sym, std::size_t shown, std::size_t total )
+{
+    const rw::Config& cfg = d.cfg;
+    if( !d.gradeSet || cfg.callers.empty() || cfg.json || cfg.columnar )
+    {
+        return {};
+    }
+    const std::string_view rootDir = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? std::string_view( cfg.roots[0] ) : std::string_view();
+    return rw::answergrade::callerSetFields( d.ing, d.g, matches, sym, { shown, total }, rootDir );
+}
+
 std::optional<int> runCallHierarchy( const MainDispatch& d )
 {
     using namespace rw;
@@ -327,6 +346,11 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                                              "ripwire: " + verb + " symbol not found: ", sym, verb + "=" );   // §B4.2 shared refusal
         }
         const std::vector<NodeId>& result = chRows.rows;
+        if( !chRows.respelled.empty() )   // X2 3b: the spelling as typed bound nothing; say how it was read (stdout answers the bound one)
+        {
+            rw::emitTo( stderr, "ripwire: {}: read '{}' as '{}' (the receiver spelling binds nothing as typed)\n", wantCallers ? "--callers" : "--callees",
+                        chRows.respelled, sym );
+        }
 
         const char*       tag = wantCallers ? "callers" : "callees";
         std::vector<char> esc;
@@ -410,6 +434,9 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         const std::string chDcRows = rw::declinedSitesXml( chDc, wantCallers );
         // BAND DC (DC2): the complete call a windowing callers root names (all_next=); "" on a page that is the whole answer
         const std::string chAllNext = callersAllNext( wantCallers, sym, chNextIsPage, result.size() );
+        // S3 GRADE-REACH (answergrade.h gradeCallerSet): the served callers answer's set= grade on its root, XML; none when the
+        // selector is not one function (C1) or the grade is off / this render is a --for block's (MainDispatch::gradeSet)
+        const std::string chGrade = chCallerSetGrade( d, matches, sym, pw.end - pw.begin, result.size() );
 
         // §H4 §3.4: the FIRST legend these two verbs have ever shipped (0 bytes before — which is why every
         // one of their root attributes sits in test/legendcoverage_baseline.txt), and the floor marker that
@@ -469,12 +496,14 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
                            + rw::splitArmLegend( chHasSplit )
                            + rw::memberOwnerLegendFor( chOwnerRows ) ).c_str(),   // QUALNAME-1: likewise, exactly when a shown row names its owner
                          ( std::string( rw::modScopeLegend( chHasModScope ) )   // #60: likewise, exactly when a t="modscope" row is
+                           + std::string( chGrade.empty() ? std::string_view() : rw::answergrade::kCallersSetLegend )   // S3 GRADE-REACH: exactly when set= rides
                            + rw::callSitesAtLegend( chSites.any, chSites.anyCut, rw::kCallSitesPerRowCap ) ).c_str(),   // CALLSITE-AT: likewise for sites_at=/sites_total=
                          ( rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ) + rw::valueRefsLegend( !chRows.valueRefs.rows.empty(), wantCallers )
                            + rw::valueRefsDepthLegendFor( chRows.valueRefs )   // exactly when the root carries the depth disclosure
                            + rw::patternDispatchLegend( !chRows.valueRefs.patternSites.empty() || !chRows.valueRefs.patternWideSites.empty(), wantCallers )
                            + std::string( rw::slotJoinLegend( wantCallers ? chRows.valueRefs.slotCallers : !chRows.valueRefs.slotSites.empty(), wantCallers, wantCallers && chRows.valueRefs.slotCands ) )   // IX-1: exactly when a slot join rides
                            + std::string( rw::closureBlocksLegend( !chClosures.empty() ) ) + std::string( rw::narrowedVerbLegend( !chRows.narrowed.empty() ) )
+                           + std::string( rw::fileScopeVerbLegend( !chRows.fileScope.empty() ) )   // X2 3b: exactly when file= rides
                            + std::string( rw::sourceCopyLegend( !chRows.copies.empty() ) ) ).c_str(),   // IX-3: exactly when pattern_dispatch= rides; ix2-slice: exactly when an <in> block rides
                          rw::rootRelPathsLegend( chSingleRoot ),
                          rw::multiRootTableLegend( ing.rootLabels.size() >= 2 ) );
@@ -497,7 +526,8 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         // Callees keep expand on the original selector; nextFlag retains quoting and the 120-byte contract.
         const std::string chHintCall = rw::nextFlag( wantCallers ? "--uses=" : "--expand=", chNextSelector );
         const std::string chNextAttr = ( chNextIsPage
-            ? rw::nextAttrXml( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, cfg.columnar ) )
+            ? rw::nextAttrXml( rw::callHierarchyPageNext( wantCallers, sym, cfg.pageLimit, pw.end, cfg.columnar )
+                               + ( wantCallers ? reportSwitchNext( cfg ) : std::string() ) )   // I6: a spelled --answer-grade= continues
                 + rw::nextAttrXml( chHintCall, rw::callHierarchyHintAttr( wantCallers ) )
             : rw::nextAttrXml( chHintCall ) )
             + rw::nextAttrXml( chAllNext, "all_next" );   // BAND DC: a windowing root names the complete call
@@ -524,7 +554,7 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
 
         // §P10.6: defs= = resolved definitions this name matched (matches.size()) — the rows below UNION the
         // neighbors of every def, which --uses/--impact already disclose and these two verbs silently hid.
-        rw::emitTo( stdout, "<{} of=\"{}\"{}{} defs=\"{}\" count=\"{}\"{}", tag, ex( sym ).c_str(), rw::narrowedAttrXml( chRows.narrowed ),
+        rw::emitTo( stdout, "<{} of=\"{}\"{}{} defs=\"{}\" count=\"{}\"{}", tag, ex( sym ).c_str(), rw::narrowedAttrXml( chRows.narrowed ) + rw::fileScopeAttrXml( chRows.fileScope ),
                     rw::sourceCopyAttrXml( ing, chRows.copies ), matches.size(), result.size(),
                     chRootAttr.c_str() );   // GV-PATH-BIND: narrowed= beside the of= it qualifies; CALLERS-TWO-COPY-BIND: copy_p= / copy_next=
         if( !wantCallers && bodylessDefsCount > 0 )
@@ -534,10 +564,10 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
         rw::emitTo( stdout, "{}{}{}{}{}{}", chUnprovenAttr.c_str(), rw::crossKindAttrXml( chRows.crossKind ).c_str(),   // H1's residue; hono-07's cross_kind=
                      rw::defsListedAttrXml( chAttr.groups, chListing ),                                             // attrib-multidef: a cut table says so
                      chTested.xmlAttr.c_str(), chDeclinedAttr.c_str(), chValueRefsAttr + chClosuresAttr );       // then A6's partition, the declines, the value uses, the closures
-        rw::emitTo( stdout, "{}{}{}>", pageDisclosure( pab, sizeof( pab ), pw.end - pw.begin, result.size(), pw.end,
+        rw::emitTo( stdout, "{}{}{}{}>", pageDisclosure( pab, sizeof( pab ), pw.end - pw.begin, result.size(), pw.end,
                                     cfg.pageLimit, cfg.pageOffset, chDiscloseCap ),
                      rw::graphCountFloorAttrXml( g ).c_str(),
-                     chNextAttr.c_str() );   // P3 (L7): callers → the SITES (--uses=SELECTOR, spelling mirrored); callees → the body (--expand=SYM)
+                     chNextAttr.c_str(), chGrade );   // P3 (L7): callers → the SITES (--uses=SELECTOR, spelling mirrored); callees → the body (--expand=SYM)
         rw::writeMultiRootTable( stdout, ing );   // M12: the roots list this element's own root= cannot carry
         rw::emitRaw( stdout, rw::defTableXml( ing, chAttr.groups, chListing, chRootPrefix, rw::callersDefRows( wantCallers ) ).c_str() );   // attrib-multidef: the groups the rows name, by ix=; VERB-DEF-ROWS: one group too on --callers
         for( std::size_t i = pw.begin; i < pw.end; ++i )
@@ -590,7 +620,7 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
         std::vector<NodeId> result = ev.run();
         if( !ev.ok )
         {
-            rw::emitTo( stderr, "ripwire: --graph-query: {}\n", ev.err.c_str() );
+            query::reportGraphQueryRefusal( ing, g, cfg.graphQuery, ev.err );   // CLI-ERRORS: + the nearest valid form when one parses
             return 1;
         }
         // §P0.5b: a name() literal matching NO indexed symbol is a typo — refuse it the way the eleven other
@@ -849,7 +879,7 @@ inline SiteNameMatch matchSiteName( const UsesSelector& sel, std::string_view ca
     {
         return { callee == sel.siteMatchName, sel.anyOfTags.empty() ? rw::kNoNode : sel.anyOfTags[ 0 ] };
     }
-    const auto        at = std::ranges::lower_bound( sel.anyOfNames, callee, rw::sortutil::svLess );   // byte order, not the default string_view <
+    const auto        at = rw::sortutil::lowerBound( sel.anyOfNames, callee, rw::sortutil::svLess );   // byte order, not the default string_view <
     const std::size_t k  = std::size_t( at - sel.anyOfNames.begin() );
     return { at != sel.anyOfNames.end() && *at == callee, k < sel.anyOfTags.size() ? sel.anyOfTags[ k ] : rw::kNoNode };
 }
@@ -2033,7 +2063,7 @@ std::optional<int> runAt( const MainDispatch& d )
     // 1-based line holding byte b: the last lineStarts entry at or before b
     const auto lineOfByte = [ & ]( std::uint32_t b ) -> std::uint32_t
     {
-        const auto it = std::upper_bound( seed.lineStarts.begin(), seed.lineStarts.end(), b );
+        const auto it = rw::sortutil::upperBound( seed.lineStarts.begin(), seed.lineStarts.end(), b );
         return std::uint32_t( it - seed.lineStarts.begin() );
     };
 
@@ -2945,6 +2975,217 @@ std::optional<int> runExternalSurface( const MainDispatch& d )
     return std::nullopt;
 }
 
+// ── A NAMED LOCATION, SELECTIVE (owner 12-01): card S2 routes "Where is `X` defined?" to --defs, so a printed row carries what the
+// theta6 tiny shape gave that question when it helps — the range to read (e=, every row) and, on a name's first kByRows printed rows,
+// its callers in other non-test files (by=) when they are 1..kByMax, the whole list. Measured on the 105 lookups and priced on the
+// L4 census (ORCH tmp/orch-1201/s2-fix/EMUL.md): a declaration head or a type hop on these rows cost more carried tokens than the
+// follow-on reads they removed on that (mostly Python/TypeScript) census, so neither is printed by default; RIPWIRE_DEFS_DECL=typed
+// prints them on the first row of a 1-2 definition answer in a typed language (defsdecl.h, X5). RIPWIRE_DEFS_ENRICH=0 is the kill
+// switch: the pre-card answer, byte for byte. ──
+namespace namedloc
+{
+inline constexpr std::size_t kByRows = 3;                              // by= on a name's first 3 printed rows only
+inline constexpr std::size_t kByMax  = rw::tinyshape::kSpreadEdgeMax;   // the whole list or none: up to 6 callers (the tiny page's cap)
+
+// RIPWIRE_DEFS_ENRICH=0: no e=, no by=, the pre-card legend (the OFF arm of test/defslookupcheck.sh). Any other value, or unset: on.
+inline bool enrichOn() noexcept
+{
+    return !rw::readEnvNumber( "RIPWIRE_DEFS_ENRICH" ).isZero();
+}
+
+struct Inputs
+{
+    const rw::IngestResult& ing;
+    const rw::Graph&        g;
+    const rw::MemberOwners& owners;
+};
+
+// by=: the group's callers in other non-test files, ranked as the tiny page ranks its edges, as "file:L name, ..." — empty when there
+// are none or more than kByMax (a cut list would send the reader to --callers anyway; in= already counts them).
+inline std::string callersBy( const Inputs& in, const rw::DefLookup& L, const rw::DefRow& r )
+{
+    const rw::IngestResult& ing = in.ing;
+    std::vector<rw::NodeId> members, callers;
+    for( std::size_t i = 0; i < L.matches.size(); ++i )
+    {
+        if( L.groups.ofMatch[ i ] == r.group )
+        {
+            members.push_back( L.matches[ i ] );
+        }
+    }
+    for( const rw::NodeId m : members )
+    {
+        rw::defslookup_detail::collectCallers( ing, in.g, m, callers );
+    }
+    rw::sortutil::sortUnique( callers );
+    std::vector<rw::tinyshape::detail::Edge> edges;
+    for( const rw::NodeId c : callers )
+    {
+        if( std::ranges::find( members, c ) == members.end() )
+        {
+            const rw::Symbol& cs = ing.symbols[ c ];
+            edges.push_back( { false, false, std::string( rw::rootRelPath( ing, cs.fileId ) ), std::to_string( cs.line ), rw::qualifiedMemberName( in.owners, cs ) } );
+        }
+    }
+    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( edges ), rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId ), false );
+    std::string by;
+    if( set.list.size() > kByMax )
+    {
+        return by;
+    }
+    for( const rw::tinyshape::detail::Edge& e : set.list )
+    {
+        by += ( by.empty() ? "" : ", " ) + e.file + ":" + e.line + " " + e.name;
+    }
+    return by;
+}
+
+// Which named-location attributes the printed rows carry: the legend's present-only bits.
+struct Seen
+{
+    bool end = false, by = false;
+};
+
+// Fill the rows each lookup prints (rows first..first+pageRows from `offset`) and say what they carry.
+inline Seen fillPrintedRows( const Inputs& in, std::vector<rw::DefLookup>& looks, std::size_t offset, std::size_t pageRows )
+{
+    Seen seen;
+    for( rw::DefLookup& L : looks )
+    {
+        const std::size_t first   = std::min( offset, L.defs() );
+        std::size_t       printed = 0;
+        for( rw::DefRow& r : std::span( L.rows ).subspan( first, std::min( first + pageRows, L.defs() ) - first ) )
+        {
+            r.endLine = rw::defsdecl::endLineOf( in.ing, in.ing.symbols[ r.rep ] );
+            r.by      = printed++ < kByRows ? callersBy( in, L, r ) : std::string();
+            seen.end  = seen.end || r.endLine > 0;
+            seen.by   = seen.by || !r.by.empty();
+        }
+    }
+    return seen;
+}
+
+// The full legend's named-location clauses, present-only.
+inline std::string legendOf( const Seen& seen )
+{
+    std::string legend;
+    legend += seen.end ? "e= last line; p= to e= is the range. " : "";
+    legend += seen.by ? "by= its callers in other non-test files when 1-6, file:L name. " : "";
+    return legend;
+}
+}   // namespace namedloc
+
+// What S3 GRADE-REACH and S6 SIG-ON-DEFS add to a --defs answer (XML only): set= on each <name> block when this render is the answer
+// served (answergrade.h gradeDefsBlock), sig= on each row (defslookup.h defSigLine, each file read once), and the legend sentences
+// that define them, each riding only when its attribute is on the page.
+class DefsGradeSig
+{
+public:
+    DefsGradeSig( const MainDispatch& d, bool sigs ) : d_( d ), sigs_( sigs ) {}
+    std::string nameGrade( const rw::DefLookup& L, std::size_t shown, std::size_t offset )
+    {
+        const std::optional<rw::answergrade::Grade> gr = d_.gradeSet ? rw::answergrade::gradeDefsBlock( L.defs(), shown, offset, L.unprovenDefs ) : std::nullopt;
+        anyGrade_ = anyGrade_ || gr.has_value();
+        return gr ? rw::answergrade::gradeAttrs( *gr ) : std::string();   // defs=0: no set to grade
+    }
+    std::string rowSig( const rw::Symbol& s )
+    {
+        std::string sig = sigs_ ? rw::defSigLine( s, texts_.of( d_.ing, s.fileId ), d_.redactPtr ) : std::string();
+        anySig_         = anySig_ || !sig.empty();
+        return sig;
+    }
+    void addLegend( std::string& legend ) const
+    {
+        legend += anySig_ ? "sig= the signature up to the body, whitespace folded, cut past 90 B with an ellipsis. " : "";
+        legend += anyGrade_ ? rw::answergrade::kDefsSetLegend : std::string_view();
+    }
+
+private:
+    const MainDispatch& d_;
+    bool                sigs_;
+    rw::ForRankedSources texts_;   // forcallerhop.h: each file's text once (a page holds at most kDefRowsCap rows per name)
+    bool                anyGrade_ = false, anySig_ = false;
+};
+
+// X2 3b NOTFOUND (selectorrecover.h): a single --defs name that binds nothing as typed — a receiver spelling read as `T.m`, or an indexed
+// file, answered as its definitions (at most kDefsNamesMax names, in line order, each spelled FILE:NAME so it binds that file's alone).
+// Empty `looks`: no recovery. `spellings` owns the strings `names` views.
+struct DefsRecovery
+{
+    std::vector<std::string>      spellings;
+    std::vector<std::string_view> names;
+    std::vector<rw::DefLookup>    looks;
+    std::string                   fileScope;   // the root's file=: root-relative
+    std::size_t                   fileDefs = 0;   // the file's distinct definition names (the root's file_defs= when over kDefsNamesMax)
+};
+inline DefsRecovery recoverDefs( const MainDispatch& d, std::string_view typed, std::size_t pageRows )
+{
+    using namespace rw;
+    DefsRecovery out;
+    if( std::string spelled = receiverSpelling( typed ); !spelled.empty() )
+    {
+        out.spellings.push_back( std::move( spelled ) );
+    }
+    else if( const ImpactPathSelect file = impactPathSelect( d.ing, typed ); file.file != kNoFile )
+    {
+        const std::vector<std::string> all = fileDefNames( d.ing, file.file );
+        out.fileScope = std::string( rootRelPath( d.ing, file.file ) );
+        out.fileDefs  = all.size();
+        for( std::size_t i = 0; i < all.size() && i < kDefsNamesMax; ++i )
+        {
+            out.spellings.push_back( out.fileScope + ":" + all[i] );
+        }
+    }
+    for( const std::string& s : out.spellings )   // after every push_back: the views must not dangle
+    {
+        out.names.push_back( s );
+        out.looks.push_back( lookupDefs( d.ing, d.g, s, out.spellings.size() == 1 ? std::size_t( std::max( d.cfg.pageOffset, 0 ) ) : 0, pageRows ) );
+    }
+    if( out.fileScope.empty() && !out.looks.empty() )   // a receiver spelling: answered only when it binds, and stderr says how it was read
+    {
+        if( out.looks[0].matches.empty() && out.looks[0].dataDefs == 0 )
+        {
+            return {};
+        }
+        rw::emitTo( stderr, "ripwire: --defs: read '{}' as '{}' (the receiver spelling binds nothing as typed)\n", typed, out.spellings[0] );
+    }
+    return out;
+}
+
+// The recovery of a single --defs name that binds nothing (recoverDefs), applied to the run's `names` and `looks`; empty when none.
+inline DefsRecovery recoverDefsInto( const MainDispatch& d, std::vector<std::string_view>& names, std::vector<rw::DefLookup>& looks, std::size_t pageRows )
+{
+    if( names.size() != 1 || !looks[0].matches.empty() || looks[0].dataDefs != 0 || !rw::notFoundRecoverOn() )
+    {
+        return {};
+    }
+    DefsRecovery out = recoverDefs( d, names[0], pageRows );
+    if( !out.looks.empty() )
+    {
+        names = out.names;   // views into out.spellings: the caller keeps `out` alive for the run
+        looks = out.looks;
+    }
+    return out;
+}
+// The root's file= (and file_defs= when the file has more names than the page lists) of a file-recovered --defs answer; "" otherwise.
+inline std::string defsFileScopeAttr( const DefsRecovery& r, bool json )
+{
+    if( r.fileScope.empty() )
+    {
+        return {};
+    }
+    const bool        over = r.fileDefs > r.names.size();
+    std::vector<char> esc;
+    return json ? ",\"file\":\"" + rw::jsonStr( r.fileScope ) + "\"" + ( over ? ",\"file_defs\":" + std::to_string( r.fileDefs ) : std::string() )
+                : " file=\"" + std::string( rw::escapeXml( r.fileScope, esc ) ) + "\"" + ( over ? " file_defs=\"" + std::to_string( r.fileDefs ) + "\"" : std::string() );
+}
+inline std::string_view defsFileScopeLegend( bool on ) noexcept
+{
+    return on ? "file=: the selector named an indexed FILE, not a symbol, so each <name> is one of that file's definitions, spelled FILE:NAME, in line "
+                "order (at most 16; file_defs= counts them all when there are more). "
+              : std::string_view();
+}
+
 // --defs=NAME[,NAME…] (lane D2 DEFS-LOOKUP): which definitions each name binds — src/defslookup.h lookupDefs, the one lookup
 // --path's inline alternatives read too. One index load for up to kDefsNamesMax names; a single name that binds nothing gets
 // the shared refusal (selectorrefuse.h), a missing name among several a defs="0" row whose next= is that refusal.
@@ -2994,6 +3235,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     {
         looks.push_back( lookupDefs( ing, d.g, n, names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0, pageRows ) );
     }
+    const DefsRecovery recovered = recoverDefsInto( d, names, looks, pageRows );   // X2 3b: a single name that binds nothing, recovered
     if( names.size() == 1 && looks[0].matches.empty() && looks[0].dataDefs == 0 )
     {
         return refuseNotFoundWithAnswer( ing, cfg, rw::NotFoundAnswer{ "defs", { { "of", std::string( names[0] ) } }, {},
@@ -3002,9 +3244,12 @@ std::optional<int> runDefs( const MainDispatch& d )
     }
     const std::size_t offset = names.size() == 1 ? std::size_t( std::max( cfg.pageOffset, 0 ) ) : 0;   // --offset pages one name's rows
     const MemberOwners owners( ing );
+    const namedloc::Seen seen = cfg.json || !namedloc::enrichOn() ? namedloc::Seen{} : namedloc::fillPrintedRows( { ing, d.g, owners }, looks, offset, pageRows );
+    const defsdecl::Seen declSeen = defsdecl::fillSelectedRows( ing, owners, looks, offset, d.redactPtr );   // --json too
     const bool         singleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     std::vector<char>  esc;
     bool               anyProvenMiss = false, anyCut = false, anyMissing = false, anyBodyless = false, anyUnproven = false, anyData = false, anyAlias = false;
+    DefsGradeSig       gradeSig( d, !cfg.json && rw::defsig::defSigsOn( cfg.defSigsSpec ) );
     std::string        body;
     for( const DefLookup& L : looks )
     {
@@ -3041,7 +3286,8 @@ std::optional<int> runDefs( const MainDispatch& d )
                              : " shown=\"" + std::to_string( end - begin ) + "\" offset=\"" + std::to_string( begin ) + "\"";
             if( end < L.defs() )
             {
-                next = nextFlag( "--defs=", L.spec ) + " --offset=" + std::to_string( end ) + ( cfg.pageLimit > 0 ? " --limit=" + std::to_string( cfg.pageLimit ) : std::string() );
+                next = nextFlag( "--defs=", L.spec ) + " --offset=" + std::to_string( end ) + ( cfg.pageLimit > 0 ? " --limit=" + std::to_string( cfg.pageLimit ) : std::string() )
+                       + reportSwitchNext( cfg, /*sigs=*/true );   // I6: a spelled --answer-grade= / --def-sigs= continues
             }
         }
         if( cfg.json )
@@ -3051,7 +3297,7 @@ std::optional<int> runDefs( const MainDispatch& d )
         }
         else
         {
-            body += nextAttrXml( next ) + ">";
+            body += nextAttrXml( next ) + gradeSig.nameGrade( L, end - begin, begin ) + ">";
         }
         for( std::size_t i = begin; i < end; ++i )
         {
@@ -3068,7 +3314,7 @@ std::optional<int> runDefs( const MainDispatch& d )
             }
             else
             {
-                defRowXml( body, ing, L, r, owners, /*compact=*/false, /*aliasTarget=*/true, d.redactPtr );
+                defRowXml( body, ing, L, r, owners, /*compact=*/false, /*aliasTarget=*/true, d.redactPtr, gradeSig.rowSig( ing.symbols[ r.rep ] ) );
                 anyAlias = anyAlias || aliasTargetRow( ing, ing.symbols[ r.rep ] );
             }
         }
@@ -3079,6 +3325,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     {
         rootAttr = cfg.json ? ",\"root\":\"" + jsonStr( cfg.roots[0] ) + "\"" : " root=\"" + std::string( escapeXml( cfg.roots[0], esc ) ) + "\"";
     }
+    rootAttr = defsFileScopeAttr( recovered, cfg.json ) + rootAttr;   // X2 3b: file= (and file_defs=) when the selector named a file
     if( cfg.json )
     {
         rw::emitTo( stdout, "{{\"schema\":\"ripwire.defs/v1\"{},\"names\":[{}]}}\n", rootAttr, body );
@@ -3104,10 +3351,13 @@ std::optional<int> runDefs( const MainDispatch& d )
                   "whitespace folded, comments dropped; to_capped=1 to_bytes=N: the target is N bytes and to= is cut (ellipsis); to_next= the defs call for the target: Owner::leaf when that binds, else the last name segment (it may list namesakes); to_unread=1: "
                   "the file could not be read. ";
     }
+    legend += namedloc::legendOf( seen );
+    legend += defsdecl::legendOf( declSeen );
     if( anyCut )
     {
         legend += "shown=K offset=M: rows M..M+K of defs=; next= pages the rest. ";
     }
+    gradeSig.addLegend( legend );
     if( anyMissing )
     {
         legend += "defs=0: the name binds nothing; next= gives the refusal with near names. ";
@@ -3121,6 +3371,7 @@ std::optional<int> runDefs( const MainDispatch& d )
     {
         legend += "unproven_defs=K: same-named definitions a file:name spelling found and could not tie to that file; not in defs= or the rows. ";
     }
+    legend += defsFileScopeLegend( !recovered.fileScope.empty() );
     rw::emitTo( stdout, "{}-->{}<defs schema=\"ripwire.defs/v1\"{}>{}</defs>", legend, rw::rootRelPathsLegend( singleRoot ), rootAttr, body );
     return 0;
 }
@@ -3635,6 +3886,7 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + rw::declinedSitesLegend( rw::declinedSitesLegendFlags( imDc.views, /*callersForm=*/true, imDc.cut, cfg.columnar ) ),   // ix2-slice: + the <dc> rows, one per counted call
                  rw::declinedIfaceLegend( imDeclinedIface > 0 ),
                  ( std::string( rw::modScopeLegend( imHasModScope ) )
+                   + std::string( imFiles.coveredDepth > 0 ? rw::exploratorystop::kCoveredLegend : std::string_view() )   // EXPLORATORY-STOP
                    + rw::impactRollupLegend( !imFiles.rows.empty() && !cfg.columnar, imports.umbrella, rw::impactRollupHedged( imFiles ),
                                              !imports.next.empty() && !cfg.columnar, rw::ImpactRollupTypeClauses{ imFiles.typed, imFiles.typeDefs, imFiles.typeCapped } )
                    + rw::defTableLegend( { .table = imAttr.groups.multi(), .cut = imListing.cut, .sole = imAttr.groups.size() == 1 } )   // IMPACT-SOLE-DEF: the one-group row's clause
@@ -3659,59 +3911,9 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
 // file it used (file=), and a suffix match says so (matched="suffix"): a selector naming a deleted or unindexed file that
 // another file's path ends with answers for that other file, visibly. Several suffix matches stay a refusal whose near=
 // is the first of them by path, with matches= counting them, so the retry pastes and the reader knows it is one of N.
-struct ImpactPathSelect
-{
-    std::uint32_t file      = rw::kNoFile;   // the one file named, kNoFile when none or several
-    std::string   firstOfMany;              // several suffix matches: the first, root-relative (the near= retry)
-    std::size_t   matches   = 0;
-    bool          suffix    = false;        // the file was found by a path suffix, not the whole path
-};
-
-inline ImpactPathSelect impactPathSelect( const rw::IngestResult& ing, std::string_view spec )
-{
-    ImpactPathSelect sel;
-    // The root's own spellings (as typed, from the cwd, absolute: graph.h selectorRootTail), so `$PWD/lib/core.h` under
-    // `ripwire .` reads as lib/core.h
-    if( const std::string_view tail = rw::selectorRootTail( ing, spec ); !tail.empty() )
-    {
-        spec = tail;
-    }
-    else if( !ing.crawlRoot.empty() && spec.size() > ing.crawlRoot.size() && spec.substr( 0, ing.crawlRoot.size() ) == ing.crawlRoot
-             && spec[ ing.crawlRoot.size() ] == '/' )
-    {
-        spec.remove_prefix( ing.crawlRoot.size() + 1 );
-    }
-    while( spec.size() > 2 && spec.substr( 0, 2 ) == "./" )
-    {
-        spec.remove_prefix( 2 );
-    }
-    if( spec.empty() || spec.back() == '/' )
-    {
-        return sel;
-    }
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
-    {
-        const std::string_view rel = rw::rootRelPath( ing, f );
-        if( rel == spec )
-        {
-            return ImpactPathSelect{ f, {}, 1, false };   // an exact path is never ambiguous
-        }
-        if( rel.size() > spec.size() && rel[ rel.size() - spec.size() - 1 ] == '/' && rel.substr( rel.size() - spec.size() ) == spec )
-        {
-            if( sel.matches++ == 0 || rel < sel.firstOfMany )
-            {
-                sel.file        = f;
-                sel.firstOfMany = std::string( rel );
-            }
-        }
-    }
-    sel.suffix = true;
-    if( sel.matches != 1 )
-    {
-        sel.file = rw::kNoFile;
-    }
-    return sel;
-}
+// ImpactPathSelect / impactPathSelect: selectorrecover.h (the --callers / --defs file recovery reads the same rule).
+using rw::ImpactPathSelect;
+using rw::impactPathSelect;
 
 inline constexpr const char* kImpactPathLegend =
     "<!-- ripwire impact: selector=\"file\": of= names an indexed FILE, not a symbol, so this answer is that file's import tier "
@@ -3830,6 +4032,15 @@ inline int impactPathOrRefuse( const rw::Config& cfg, const rw::IngestResult& in
                                      "ripwire: --impact symbol not found: ", cfg.impactSym, "--impact=" );   // §B4.2
 }
 
+// EXPLORATORY-STOP (lookupstop.h impactClause): the proven band runImpact prints as covered_d=, on the default posture's XML only (the
+// stop page is that posture's: JSON, columnar and --legend=full answers stay byte-identical to before), and only while the switch is
+// on; 0 prints nothing.
+inline std::uint32_t impactCoveredDepthShown( const rw::Config& cfg, const rw::ImpactFileRollup& files )
+{
+    const bool shown = !cfg.json && !cfg.columnar && cfg.legend == "compact" && rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec );
+    return shown ? rw::impactCoveredDepth( files ) : 0;
+}
+
 std::optional<int> runImpact( const MainDispatch& d )
 {
     using namespace rw;
@@ -3905,6 +4116,7 @@ std::optional<int> runImpact( const MainDispatch& d )
         const rw::ReachAttribution imAttr = rw::attributeReachAnswer( ing, g, seeds, reach );
         std::vector<char>          imNamed;
         rw::attachRollupOfDef( imFiles, ing, imAttr, imNamed );
+        imFiles.coveredDepth = impactCoveredDepthShown( cfg, imFiles );   // EXPLORATORY-STOP
         for( std::size_t i = imPage.begin; i < imPage.end && imAttr.groups.multi(); ++i )
         {
             imAttr.markNamed( imNamed, show[ i ] );

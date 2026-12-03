@@ -52,6 +52,7 @@
 #include "resolve.h"         // trimWs
 #include "sarif.h"           // rootRelativeUri
 #include "serialize.h"       // escapeXml
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cctype>
@@ -783,7 +784,7 @@ inline std::uint32_t refLine( FileTextCache& text, const Reference& r )
         return 0;
     }
     const std::span<const std::uint32_t> starts = text.lineStarts( r.fileId );
-    return std::uint32_t( std::ranges::upper_bound( starts, r.startByte ) - starts.begin() );
+    return std::uint32_t( rw::sortutil::upperBound( starts, r.startByte ) - starts.begin() );
 }
 inline bool productionSite( const IngestResult& ing, const Reference& r )
 {

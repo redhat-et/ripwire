@@ -1171,7 +1171,7 @@ inline bool callsOnGraph( const Graph& g, NodeId from, NodeId to ) noexcept
     }
     const auto b = g.outTargets.begin() + g.outOff[from];
     const auto e = g.outTargets.begin() + g.outOff[from + 1];
-    return std::binary_search( b, e, to );
+    return rw::sortutil::binarySearch( b, e, to );
 }
 
 // a copy, not authored code: a vendoring directory, a minified file or directory, a generated loader (Yarn's PnP and releases). An authored
@@ -1201,7 +1201,7 @@ inline Prox proxOf( const IngestResult& ing, const AnchorSet& a, const Graph* g,
     {
         return Prox::Off;
     }
-    if( std::binary_search( a.files.begin(), a.files.end(), fileId ) || ( owner != kNoNode && std::binary_search( a.syms.begin(), a.syms.end(), owner ) ) )
+    if( rw::sortutil::binarySearch( a.files.begin(), a.files.end(), fileId ) || ( owner != kNoNode && rw::sortutil::binarySearch( a.syms.begin(), a.syms.end(), owner ) ) )
     {
         return Prox::Near;
     }
@@ -1210,7 +1210,7 @@ inline Prox proxOf( const IngestResult& ing, const AnchorSet& a, const Graph* g,
     {
         return Prox::Near;
     }
-    return std::binary_search( a.dirs.begin(), a.dirs.end(), siblift_detail::dirOf( p ), sortutil::svLess ) ? Prox::Dir : Prox::Far;
+    return rw::sortutil::binarySearch( a.dirs.begin(), a.dirs.end(), siblift_detail::dirOf( p ), sortutil::svLess ) ? Prox::Dir : Prox::Far;
 }
 
 struct Site
@@ -1308,7 +1308,7 @@ inline std::vector<NodeId> answerAnchorsOf( const IngestResult& ing, std::span<c
     std::ranges::sort( readers );
     const auto isReader = [ & ]( NodeId id )
     {
-        return id < NodeId( ing.symbols.size() ) && subject_detail::sourceClassDef( ing, id ) && std::ranges::binary_search( readers, id );
+        return id < NodeId( ing.symbols.size() ) && subject_detail::sourceClassDef( ing, id ) && rw::sortutil::binarySearch( readers, id );
     };
     std::vector<NodeId> out( answer.begin(), answer.end() );
     const auto sourceRows = std::ranges::count_if( out, [ & ]( NodeId id ) { return id < NodeId( ing.symbols.size() ) && subject_detail::sourceClassDef( ing, id ); } );
@@ -4294,7 +4294,7 @@ inline void classifyLiteralSpans( const IngestResult& ing, std::span<Site> src, 
             if( t == SpanTier::String && langFacts( langOfPath( ing.files[s.raw.fileId] ) ).leadingDocstring )
             {
                 // a Python docstring (the first statement of a module / class / def body): documentation, counted with the comments
-                const auto        it    = std::upper_bound( m.startByte.begin(), m.startByte.end(), s.raw.byteOffset );
+                const auto        it    = rw::sortutil::upperBound( m.startByte.begin(), m.startByte.end(), s.raw.byteOffset );
                 const std::size_t start = it == m.startByte.begin() ? 0 : m.startByte[std::size_t( it - m.startByte.begin() ) - 1];
                 if( isPythonDocstringAt( scan.file.of( ing, s.raw.fileId ), start ) )
                 {

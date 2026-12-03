@@ -47,6 +47,7 @@
 #include "graph.h"               // tomlSectionNames, resolveJsNamedImportFile, lexicalNormalize
 #include "infra/namesplit.h"     // isIdentChar
 #include "model.h"
+#include "questionsubjectswitch.h"   // subjectRouteOn — card S2's switch on the relative-import reading below
 #include "serialize.h"           // escapeXml
 
 #include <algorithm>
@@ -1006,6 +1007,8 @@ inline bool reexportCodeShapedWord( std::string_view w )
            std::ranges::any_of( w.substr( std::min<std::size_t>( 1, w.size() ) ), [ & ]( char ch ) { return upper( ch ) || ch == '_' || ch == '$'; } );
 }
 
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 inline std::vector<ReexportTaskName> reexportTaskNames( std::string_view task )
 {
     const std::vector<std::string_view> tokens = reexportTaskTokens( task );
@@ -1256,7 +1259,9 @@ inline std::string_view reexportFromPackage( const std::vector<std::string_view>
 {
     for( std::size_t i = 0; i + 1 < tokens.size(); ++i )
     {
-        if( tokens[ i ] == "from" && reexportModuleLike( tokens[ i + 1 ] ) )
+        // S2 SUBJECT-ROUTE: a relative spelling (`../common/x.js`) names a file beside the importer, not a package directory
+        const bool relative = tokens[ i + 1 ].starts_with( '.' ) && rw::qsubject::subjectRouteOn();
+        if( tokens[ i ] == "from" && reexportModuleLike( tokens[ i + 1 ] ) && !relative )
         {
             const std::string_view m = tokens[ i + 1 ];
             return m.substr( m.rfind( '/' ) == std::string_view::npos ? 0 : m.rfind( '/' ) + 1 );
@@ -1273,6 +1278,26 @@ inline HashMap<std::string, std::uint32_t> webFileMap( const IngestResult& ing )
 
 // The definitions a task word names, in a language whose re-exports this file reads (Rust; the Web dialect), inside the
 // package the task names (`from @angular/core`: a path with a `core/` directory) when it names one.
+// S2 SUBJECT-ROUTE: the name a RELATIVE spelled import binds (`supportsAgentHostSessionMove(...)`, imported from
+// `../common/agentHostExtensionProtocol.js`) is the question's subject, though the spec block cannot resolve the spelling (no package
+// to read): serve it FIRST, ahead of the other task words kReexportNameCap admits (MEASURED: on a vscode lookup the owner, the method
+// and a path word took all three slots and no chain printed). --qsubject=report|off (or RIPWIRE_QSUBJECT=report|off) reads the
+// words as before: subjectMode() with no spec takes the typed flag over the environment.
+inline void relativeSpecNameFirst( std::vector<ReexportTaskName>& names, const std::vector<std::string_view>& tokens )
+{
+    const std::optional<ImportSpecTask> spec = rw::qsubject::subjectRouteOn() && forImportSpecOn() ? importSpecOf( tokens ) : std::nullopt;
+    if( !spec || !spec->spec.starts_with( '.' ) || spec->name.size() < 3 )
+    {
+        return;
+    }
+    std::erase_if( names, [ & ]( const ReexportTaskName& n ) { return n.name == spec->name && n.q.empty(); } );
+    names.insert( names.begin(), ReexportTaskName{ spec->name, {} } );
+    if( names.size() > kReexportNameCap )
+    {
+        names.resize( kReexportNameCap );
+    }
+}
+
 inline std::vector<const Symbol*> reexportDefs( const IngestResult& ing, const std::vector<ReexportTaskName>& names, std::string_view package )
 {
     std::vector<const Symbol*> defs;
@@ -1621,6 +1646,7 @@ inline std::string renderForReexports( const IngestResult& ing, std::string_view
     using namespace reexport_detail;
     std::vector<ReexportTaskName>       names  = reexportTaskNames( task );
     const std::vector<std::string_view> tokens = reexportTaskTokens( task );
+    relativeSpecNameFirst( names, tokens );
     // IMPORT-SPELLING: the chain FROM the spelled import, ahead of the definition-side chains; it may also drop the spelled name
     // from them (served, ambiguous or external) and narrow them to the package's own directory
     const ImportSpecBlock            spec = renderImportSpecBlock( ing, tokens );
@@ -1902,7 +1928,7 @@ inline Proven leafProof( const IngestResult& ing, const Symbol& s, const std::ve
 // interface member or a function nested in a function or method. `spans` holds those definitions, sorted by file.
 inline bool leafIsMember( const Symbol& s, const std::vector<const Symbol*>& spans )
 {
-    const auto lo = std::ranges::lower_bound( spans, s.fileId, {}, []( const Symbol* t ) { return t->fileId; } );
+    const auto lo = rw::sortutil::lowerBound( spans, s.fileId, {}, []( const Symbol* t ) { return t->fileId; } );
     return s.scope.empty() && std::any_of( lo, spans.end(), [ & ]( const Symbol* t ) { return t->fileId == s.fileId && t != &s && s.line > t->line && s.line < t->line + t->loc; } );
 }
 
@@ -1935,7 +1961,7 @@ inline std::vector<Proven> provenLeafDefs( const IngestResult& ing, std::string_
     for( const Symbol& t : ing.symbols )
     {
         const bool holder = t.kind == SymKind::Class || t.kind == SymKind::Struct || t.kind == SymKind::Interface || t.kind == SymKind::Function || t.kind == SymKind::Method;
-        if( holder && t.loc > 1 && std::ranges::binary_search( leafFiles, t.fileId ) )
+        if( holder && t.loc > 1 && rw::sortutil::binarySearch( leafFiles, t.fileId ) )
         {
             spans.push_back( &t );
         }

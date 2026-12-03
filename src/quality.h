@@ -38,6 +38,7 @@
 #include "docparse.h"           // docparse::detail::readWholeFile — THE canonical whole-file byte read (commentcoherence.h names it that); reused rather than re-rolled, see forEachSymbolBody
 #include "filter.h"             // B10.1a: isTestPath — the general test-dir convention behind isTestScriptPath
 #include "memguard.h"           // #387: loadRefTree reads the hard line between a commit's ingest and its graph
+#include "infra/rootworker.h"   // RootWorkerSlot — QD-SPAWN-DIET: the early HEAD archive's worker
 #include "infra/Diagnostics.h"  // DISCLOSE — the degrade path when git archive/ingest fails (no-op under NDEBUG; a gate-visible degrade line needs its own fprintf)
 #include "infra/namesplit.h"    // afterLast — a path's last component (isConftestFile, pythonModuleTail), not a third hand-rolled basename
 #include "infra/jsonesc.h"      // L2 — rw::jsonesc::escapeMcp for staleAcksJsonArray's kind= field (the same posture serialize.h's jsonStr uses)
@@ -47,7 +48,8 @@
 #include "btree.hpp"              // gtl btree_map — sorted like std::map, cache-friendly nodes (house rule: never std::map)
 #include "infra/dynamic_map.hpp"  // S+tree scratch maps — bounded, no per-operation allocation in hot seen-set paths
 
-#include "infra/os.h"  // rw::os — mkdir/lstat/chmod/getuid for the per-user cache-dir ladder (cacheDirLadder); open/flock/close for
+#include "cachedir.h"  // rw::cacheDirLadder — the per-user cache dir (re-exported below)
+#include "infra/os.h"  // rw::os — open/flock/close for
                        // F-04, the ack ledger's cross-process write lock (SidecarWriteLock); getpid for the HEAD-snapshot temp-dir suffix
 #include <cerrno>      // EWOULDBLOCK — the LOCK_NB retry predicate
 #include <ctime>       // ::nanosleep — the lock's bounded 10 ms poll
@@ -60,10 +62,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>      // std::memcpy / std::memcmp — POD (de)serialization of the qsnap blob
+#include <charconv>     // archivePipeInto: each side's exit status
 #include <filesystem>
 #include <fstream>
 #include <functional>   // D4: BestSinceSource — the verb hands computeDelta its history reader
 #include <limits>       // std::numeric_limits<std::size_t>::max() — "no count cap" sentinel (evictOldCacheFamily)
+#include <thread>       // QD-SPAWN-DIET: the early HEAD archive's worker (infra/rootworker.h)
 #include <mutex>        // Phase-M: serialize concurrent ingest() (prefetch worker vs request thread)
 #include <optional>     // L2 — computeStaleAcks' per-kind dispatch: nullopt = "not stale"
 #include <sstream>
@@ -1087,12 +1091,12 @@ inline bool uncalledBody( const IngestResult& ing, const Graph& g, NodeId i,
     {
         return false; // has at least one caller
     }
-    if( std::binary_search( topLevelCallees.begin(), topLevelCallees.end(), fileScopeCalleeKey( s.lang, s.name ) ) )
+    if( rw::sortutil::binarySearch( topLevelCallees.begin(), topLevelCallees.end(), fileScopeCalleeKey( s.lang, s.name ) ) )
     {
         return false; // W1-S2: invoked from file scope (a top-level script statement) in its own language family (#939) — a use the CSR drops
     }
     // a Python self/cls call can dispatch to this override through an indexed base
-    return !std::binary_search( pythonDispatchIds.begin(), pythonDispatchIds.end(), i );
+    return !rw::sortutil::binarySearch( pythonDispatchIds.begin(), pythonDispatchIds.end(), i );
 }
 
 // A "dead deletion-candidate": has a body, no caller in the indexed tree, not invoked from file scope, not
@@ -1123,7 +1127,7 @@ inline bool isDeadCandidate( const IngestResult& ing, const Graph& g, NodeId i,
     const Symbol& s = ing.symbols[i];
     // Q-DIAL-2: the LANGUAGE calls it (languageInvokedSymbol replaced a blanket header exclusion); issue #494: Drop::drop, run by
     // the compiler at scope exit (rustDropImplMethodIds)
-    if( languageInvokedSymbol( s ) || std::binary_search( dropImplIds.begin(), dropImplIds.end(), i ) )
+    if( languageInvokedSymbol( s ) || rw::sortutil::binarySearch( dropImplIds.begin(), dropImplIds.end(), i ) )
     {
         return false;
     }
@@ -1137,7 +1141,7 @@ inline bool isDeadCandidate( const IngestResult& ing, const Graph& g, NodeId i,
     }
     // P2.2: self-registers via a static initializer the call graph cannot see. A Rust #[test] fn is exempt by the runner rule
     // first (QD-TEST-DEAD's testScope bit) and is ALSO registered (#499's registersItself), so it is counted either way.
-    const bool registered = std::binary_search( registeredMacroIds.begin(), registeredMacroIds.end(), i );
+    const bool registered = rw::sortutil::binarySearch( registeredMacroIds.begin(), registeredMacroIds.end(), i );
     if( !runnerCalls && !registered )
     {
         return true;
@@ -1849,7 +1853,7 @@ inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, c
             for( const NodeId method : it->second )
             {
                 const std::string_view methodName = ing.symbols[ method ].name;
-                const auto             hit        = std::lower_bound( run.begin(), run.end(), methodName, byName );
+                const auto             hit        = rw::sortutil::lowerBound( run.begin(), run.end(), methodName, byName );
                 if( hit != run.end() && hit->second == methodName )
                 {
                     result.push_back( method );
@@ -2102,11 +2106,11 @@ struct MovedBodies
         std::vector<const CloneSketch*> vacated;
         for( const auto& [ key, cid ] : base.moveCidBySym )
         {
-            if( !std::binary_search( held.begin(), held.end(), key ) )
+            if( !rw::sortutil::binarySearch( held.begin(), held.end(), key ) )
             {
                 removed.push_back( cid );
                 const auto sk = base.moveSketchBySym.find( key );
-                if( sk != base.moveSketchBySym.end() && !std::binary_search( current.begin(), current.end(), cid ) )
+                if( sk != base.moveSketchBySym.end() && !rw::sortutil::binarySearch( current.begin(), current.end(), cid ) )
                 {
                     vacated.push_back( &sk->second );
                 }
@@ -2122,12 +2126,12 @@ struct MovedBodies
         {
             return false;
         }
-        if( std::binary_search( removed.begin(), removed.end(), cidOf[i] ) )
+        if( rw::sortutil::binarySearch( removed.begin(), removed.end(), cidOf[i] ) )
         {
-            const auto [ lo, hi ] = std::equal_range( current.begin(), current.end(), cidOf[i] );
+            const auto [ lo, hi ] = rw::sortutil::equalRange( current.begin(), current.end(), cidOf[i] );
             return hi - lo == 1;
         }
-        return std::binary_search( nearMoved.begin(), nearMoved.end(), i );
+        return rw::sortutil::binarySearch( nearMoved.begin(), nearMoved.end(), i );
     }
 
 private:
@@ -2160,7 +2164,7 @@ private:
         {
             const NodeId i = now.sketch[c].first;
             if( i < keyOf.size() && keyOf[i] != 0 && base.locBySym.find( keyOf[i] ) == base.locBySym.end()
-                && !std::binary_search( removed.begin(), removed.end(), now.cid[i] ) )
+                && !rw::sortutil::binarySearch( removed.begin(), removed.end(), now.cid[i] ) )
             {
                 cands.push_back( c );
             }
@@ -2223,7 +2227,7 @@ inline void measureCallableNotItsContainer( const IngestResult& ing, const std::
     std::sort( callableKeys.begin(), callableKeys.end() );
     for( NodeId i = 0; i < ing.symbols.size() && i < keyOf.size() && i < codeLoc.size(); ++i )
     {
-        if( keyOf[i] != 0 && !isCallable( ing.symbols[i].kind ) && std::binary_search( callableKeys.begin(), callableKeys.end(), keyOf[i] ) )
+        if( keyOf[i] != 0 && !isCallable( ing.symbols[i].kind ) && rw::sortutil::binarySearch( callableKeys.begin(), callableKeys.end(), keyOf[i] ) )
         {
             codeLoc[i] = 0;
         }
@@ -2820,75 +2824,9 @@ inline ContentIdIndex contentIdsBySym( const IngestResult& ing, const Graph& g, 
 // `quality_baseline` verbs call the SAME code (no duplication of the git-archive / stale-vs-HEAD logic). main.cpp
 // re-exports them with `using` aliases so its existing call sites are byte-unchanged.
 
-// S4: shared per-user cache-directory ladder: $TMPDIR/ripwire → $XDG_CACHE_HOME/ripwire →
-// /tmp/ripwire-<uid>, always mode 0700. Keeping our artifacts one level below TMPDIR is a performance
-// boundary as well as a security one: cache hygiene must never enumerate an unbounded shared TMPDIR full of
-// unrelated agent-session files. Returns the dir with NO trailing slash. Deterministic per (user, env).
-//
-// #326 (structural follow-up): the value RETURNED here is what EVERY consumer in the tree builds cache paths
-// from — resolveCacheBlobPath (the choke point nearly every blob path routes through), evictOldCacheFamily/
-// sweepStaleCacheBlobsOnce, slicediff.h/editpreview.h's temp parse roots, crossref.h's blob-batch listing,
-// ingest_docpass.h's doc-bridge cache, and main.cpp's remote-clone cache all take this string and either hand
-// it straight to os:: calls (already correctly rebased internally, no bug there) or to something OUTSIDE the
-// os:: layer — std::filesystem, a bare std::fopen — that is not. `--doctor`'s cache-dir check used to be the
-// one LOCAL fix (rebasing only its own copy of this string before use); rebasing HERE instead makes every one
-// of those consumers correct by construction, with none of them needing to know this ever mattered. os::
-// mkdir/lstat/chmod below still verify the PRE-rebase spelling (harmless either way — rebased_path is a no-op
-// on an already-native path, since NativePath's own dispatch only fires on a leading "/tmp" or "/dev/null"),
-// so the verification logic is unchanged; only the RETURN value is now the spelling every downstream reader
-// needs. Identity on POSIX (rebased_path is `return path;` there), and identity on Windows for the two
-// TMPDIR/XDG_CACHE_HOME tiers too UNLESS the value they hold is itself "/tmp"-shaped (a plausible real case:
-// Git Bash sets TMPDIR=/tmp) — rebasing unconditionally, regardless of which tier produced the string, is
-// what makes that case correct too, rather than special-casing only the hardcoded third tier.
-//
-// #334, THE WINDOWS LAST RUNG, RULED AND KEPT: the third tier's "/tmp" rebases to GetTempPathW, whose documented order
-// is TMP, TEMP, USERPROFILE, then the Windows directory. So with TMPDIR, TEMP and TMP all unset the cache lands in the
-// profile root (%USERPROFILE%\ripwire-<uid>), not %LOCALAPPDATA%. That is kept: it is what every Win32 program calls
-// "temp" in that environment, it is per-user, --doctor's cache-dir row discloses it, and a Windows-only
-// %LOCALAPPDATA%\ripwire rung would break this ladder's one-shape-everywhere rule for an environment Windows itself
-// never produces (it sets TEMP and TMP per user). README's Windows section says where the cache goes.
-inline std::string cacheDirLadder()
-{
-    std::string d;
-    const char* tmpDir = std::getenv( "TMPDIR" );
-    if( tmpDir && *tmpDir )
-    {
-        d = tmpDir;
-        while( d.size() > 1 && d.back() == '/' )
-        {
-            d.pop_back();
-        }
-        d += "/ripwire";
-    }
-    else if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
-    {
-        d = std::string( xdgCache ) + "/ripwire";
-    }
-    else
-    {
-        d = "/tmp/ripwire-" + std::to_string( static_cast<unsigned long long>( os::getuid() ) );
-    }
-
-    const int mkdirRc = os::mkdir( d.c_str(), 0700 );
-    os::stat_t st {};
-    if( mkdirRc == 0 || ( os::lstat( d.c_str(), &st ) == 0 && S_ISDIR( st.st_mode ) && st.st_uid == os::getuid() ) )
-    {
-        // Win32 chmod propagates inheritable ACLs through the whole cache tree, even when unchanged.
-        // lstat already verifies a protected owner-only DACL; repair only a missing/private-mode mismatch.
-        const bool alreadyOwnerOnly = ( st.st_mode & 0777 ) == 0700;
-        if( ( alreadyOwnerOnly || os::chmod( d.c_str(), 0700 ) == 0 )
-            && os::lstat( d.c_str(), &st ) == 0 && S_ISDIR( st.st_mode ) && st.st_uid == os::getuid()
-            && ( st.st_mode & 0777 ) == 0700 )
-        {
-            return os::rebased_path( d.c_str() );
-        }
-    }
-    // unsafe/unusable candidate: make cache I/O fail closed. Rebased too, for the same reason — Windows'
-    // rebaseDevNull spelling ("|unusable|...", a byte no Win32 filename may hold) is what actually makes it
-    // unopenable there; the raw "/dev/null/..." spelling is only fail-closed by accident (drive-relative,
-    // usually absent) the way the bug this file exists for relied on.
-    return os::rebased_path( "/dev/null/ripwire-cache-unavailable" );
-}
+// S4: cacheDirLadder, the shared per-user cache-directory ladder, lives in cachedir.h (moved down 2026-12-02 so gitmine.h
+// can reach it); every quality::cacheDirLadder spelling resolves through this using-declaration. One definition.
+using rw::cacheDirLadder;
 
 // popen a shell command and return its trimmed stdout ("" on any failure — never crashes). THE one copy of
 // the popen-trim shape is rw::popenTrimmed in gitmine.h (the lower header; moved 2026-09-04 when resolveSinceScope
@@ -2906,10 +2844,8 @@ using rw::gitResolveCommitSha;
 // Run one short git query against `root` and return its whitespace-trimmed output (expected single-line), or
 // "" on any failure. The shared shape behind gitHeadSha / gitWindowRefSha — `tail` is everything after
 // `git -C <root>` INCLUDING redirects (so a caller can pipe, e.g. "rev-list HEAD 2>/dev/null | tail -1").
-inline std::string gitOneLineCmd( const std::string& root, const std::string& tail )
-{
-    return gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " " + tail;
-}
+// (gitOneLineCmd itself lives in gitcallmemo.h since QD-SPAWN-DIET: it is also that memo's key.)
+using rw::gitOneLineCmd;
 
 inline std::string gitOneLine( const std::string& root, const std::string& tail )
 {
@@ -3221,8 +3157,13 @@ inline bool gitRepoHasHistory( const std::string& root )
     {
         return false;   // git cannot find a repository from here, so it is not asked (gitrootfacts.h; re-read every call, never stale)
     }
-    const std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
-                          + " rev-parse --verify --quiet HEAD 2>/dev/null";
+    const std::string cmd = gitOneLineCmd( root, std::string( gitcallmemo::kHeadTail ) );
+    if( gitcallmemo::isArmedFor( root ) )
+    {
+        // QD-SPAWN-DIET: the remembered (folded) HEAD answer. `--verify --quiet` prints the sha exactly when it exits 0,
+        // so "printed a line" is the same test as the exit-status-and-a-line test below.
+        return !popenTrimmed( cmd ).empty();
+    }
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
     if( !pipe )
     {
@@ -5405,13 +5346,14 @@ struct TmpTreeGuard
 // What materializeCommitTree hands back: the temp root, or EMPTY — the one field every caller reads as "no tree". It is
 // the DISCLOSE sink for the four ways the tree is not made; each caller then refuses, or marks its own answer.
 //
-// ARCHIVE AND EXTRACT ARE TWO SEPARATE COMMANDS, EACH CHECKED ON ITS OWN EXIT STATUS — not one shell pipeline
-// (mergescout.h's own commitTreeIsEmpty comment first named the ambiguity this closes). `git archive … | tar -x …`
-// piped straight through reports the PIPELINE's exit status as `tar`'s alone (no `pipefail`): that reads 0
-// whether the tar stream had zero entries because the tree is genuinely empty OR because `git archive` failed
-// upstream and piped nothing downstream at all — `tar -x` on an empty stream is not itself an error. Writing the
-// archive to a file first, then extracting that file as its own command, makes ArchiveFailed mean what it says:
-// git's own exit status, independent of whatever tar does with the result. A caller can then trust that a
+// ARCHIVE AND EXTRACT ARE EACH CHECKED ON THEIR OWN EXIT STATUS (mergescout.h's own commitTreeIsEmpty comment first
+// named the ambiguity this closes). `git archive … | tar -x …` piped straight through reports the PIPELINE's exit
+// status as `tar`'s alone (no `pipefail`): that reads 0 whether the tar stream had zero entries because the tree is
+// genuinely empty OR because `git archive` failed upstream and piped nothing downstream at all — `tar -x` on an empty
+// stream is not itself an error. r27 wrote the archive to a file and extracted it as a second command; QD-SPAWN-DIET
+// keeps ONE pipe (one child instead of two, no intermediate .tar written and re-read) and has each side report its
+// own status on a third descriptor (archiveCommitInto), so ArchiveFailed still means what it says: git's own exit
+// status, independent of whatever tar does with the result. A caller can then trust that a
 // materialize which returns a non-empty root really READ the tree, so an ingest of that root coming back empty is
 // the tree's own content (no supported files, every path excluded, or a genuinely empty commit), never a masked
 // archive failure — indexCommittish no longer needs a second, indirect signal (the removed commitTreeIsEmpty) to
@@ -5468,9 +5410,95 @@ inline std::string crawlSkipDirPathspecs()
     return specs;
 }
 
-inline std::string materializeCommitTree( const std::string& root, const std::string& committish, const char* tag, bool pruneCrawlSkipDirs = false )
+// How one archive-and-extract attempt ended (archiveCommitInto). Only Extracted leaves a tree behind.
+enum class CommitExtract : std::uint8_t
+{
+    Extracted,
+    TempDirUnavailable,
+    ArchiveFailed,
+    ExtractFailed,
+};
+
+// Each side's exit status, as the pipe reported it on descriptor 3 ("a<N>" for git archive, "t<N>" for tar); -1 when a
+// side never reported (the shell could not start, or died first) — which reads as that side failing.
+struct ArchivePipeStatus
+{
+    int archiveRc = -1;
+    int extractRc = -1;
+};
+
+inline ArchivePipeStatus archivePipeInto( const std::string& archiveCmd, const std::string& tmpRoot )
+{
+    // `-f -` reads stdin: GNU tar treats a Windows drive colon in -f as a remote host.
+    const std::string cmd = "{ { " + archiveCmd + " 2>/dev/null; echo \"a$?\" >&3; } | tar -x -f - -C " + shSingleQuote( tmpRoot )
+                          + " >/dev/null 2>&1; echo \"t$?\" >&3; } 3>&1 >/dev/null";
+    ArchivePipeStatus status;
+    const std::string said = popenTrimmed( cmd );
+    for( std::size_t from = 0; from < said.size(); )
+    {
+        const std::size_t      lineEnd = std::min( said.find( '\n', from ), said.size() );
+        const std::string_view line    = std::string_view( said ).substr( from, lineEnd - from );
+        int                    value   = -1;
+        const bool             isRc    = line.size() >= 2 && std::from_chars( line.data() + 1, line.data() + line.size(), value ).ec == std::errc();
+        if( isRc && line[0] == 'a' )
+        {
+            status.archiveRc = value;
+        }
+        else if( isRc && line[0] == 't' )
+        {
+            status.extractRc = value;
+        }
+        from = lineEnd + 1;
+    }
+    return status;
+}
+
+// Archive the resolved commit `rev` and extract it into a fresh `tmpRoot` (a stale leftover of a crashed run is removed
+// first). On any outcome but Extracted nothing is left behind. Says nothing itself: materializeCommitTree discloses, and
+// the HEAD prefetch (HeadTreePrefetch) only drops a failed attempt so the inline call can fail, and say so, as before.
+inline CommitExtract archiveCommitInto( const std::string& root, const std::string& rev, const std::string& tmpRoot, bool pruneCrawlSkipDirs )
 {
     namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto      freshDir = [ &tmpRoot, &ec ] { fs::remove_all( fs::path( tmpRoot ), ec ); return fs::create_directories( fs::path( tmpRoot ), ec ) || !ec; };
+    if( !freshDir() )
+    {
+        return CommitExtract::TempDirUnavailable;
+    }
+    const std::string archiveCmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " archive --format=tar " + shSingleQuote( rev ) + " -- ";
+    // The pruned archive is an optimisation, never a new way to fail: git refuses an exclude-only pathspec over an
+    // EMPTY tree ("pathspec … did not match any files", measured on git 2.50), which is a legal base. Any refusal of
+    // the pruned form falls back to the plain archive, whose exit status then decides as it always did.
+    // A tree with a symlink is archived whole (see crawlSkipDirPathspecs: a link into a pruned subtree would dangle).
+    ArchivePipeStatus status;
+    const bool        tryPruned = pruneCrawlSkipDirs && treeHasNoSymlink( root, rev );
+    if( tryPruned )
+    {
+        status = archivePipeInto( archiveCmd + crawlSkipDirPathspecs(), tmpRoot );
+    }
+    if( ( !tryPruned || status.archiveRc != 0 ) && ( !tryPruned || freshDir() ) )
+    {
+        status = archivePipeInto( archiveCmd, tmpRoot );
+    }
+    const CommitExtract outcome = status.archiveRc != 0 ? CommitExtract::ArchiveFailed
+                                : status.extractRc != 0 ? CommitExtract::ExtractFailed
+                                                        : CommitExtract::Extracted;
+    if( outcome != CommitExtract::Extracted )
+    {
+        std::error_code e;
+        fs::remove_all( fs::path( tmpRoot ), e );
+    }
+    return outcome;
+}
+
+// The temp root a materialized `tag` tree lives at: pid-suffixed (concurrent runs never collide) under the cache ladder.
+inline std::string commitTreeTmpRoot( const char* tag )
+{
+    return cacheDirLadder() + "/ripwire-" + tag + "-" + std::to_string( os::getpid() );
+}
+
+inline std::string materializeCommitTree( const std::string& root, const std::string& committish, const char* tag, bool pruneCrawlSkipDirs = false )
+{
     MaterializedTree tree;
 
     // r27 (Lane C routing) — RESOLVE THE REVISION FIRST. `git archive --output=FILE` really does write a file
@@ -5500,56 +5528,136 @@ inline std::string materializeCommitTree( const std::string& root, const std::st
         }
     }
 
-    std::error_code ec;
-    std::string tmpRoot = cacheDirLadder() + "/ripwire-" + tag + "-" + std::to_string( os::getpid() );   // not const: moved out on return
-    fs::remove_all( fs::path( tmpRoot ), ec );                 // stale leftover from a crashed prior run
-    if( !fs::create_directories( fs::path( tmpRoot ), ec ) && ec )
+    tree.root = commitTreeTmpRoot( tag );
+    switch( archiveCommitInto( root, rev, tree.root, pruneCrawlSkipDirs ) )
     {
-        DISCLOSE( tree, MaterializedTree::DisclosureWhy::TempDirUnavailable, "quality: cannot create commit-tree temp dir" );
-        return tree.root;
+        case CommitExtract::Extracted:
+            break;
+        case CommitExtract::TempDirUnavailable:
+            DISCLOSE( tree, MaterializedTree::DisclosureWhy::TempDirUnavailable, "quality: cannot create commit-tree temp dir" );
+            break;
+        case CommitExtract::ArchiveFailed:
+            DISCLOSE( tree, MaterializedTree::DisclosureWhy::ArchiveFailed, "quality: git archive failed — committed tree unavailable" );
+            break;
+        case CommitExtract::ExtractFailed:
+            DISCLOSE( tree, MaterializedTree::DisclosureWhy::ExtractFailed, "quality: tar extract failed — committed tree unavailable" );
+            break;
     }
-
-    // Two SEPARATE commands, each checked on its own exit status (see the struct comment above for why: a
-    // piped `archive | tar -x` masks a failed archive behind tar's own, unrelated, successful exit on an
-    // empty stream). The intermediate .tar is a sibling of tmpRoot under the same cache ladder, named off the
-    // same tag+pid tmpRoot already is (so it inherits the same per-process uniqueness contract §3619 documents
-    // for tmpRoot itself), and is removed here regardless of outcome — it is never part of what the caller's
-    // TmpTreeGuard owns.
-    const std::string archiveFile = tmpRoot + ".tar";
-    const std::string archiveCmd  = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root )
-                                  + " archive --format=tar --output=" + shSingleQuote( archiveFile ) + " " + shSingleQuote( rev ) + " -- ";
-    // The pruned archive is an optimisation, never a new way to fail: git refuses an exclude-only pathspec over an
-    // EMPTY tree ("pathspec … did not match any files", measured on git 2.50), which is a legal base. Any refusal of
-    // the pruned form falls back to the plain archive, whose exit status then decides as it always did.
-    // A tree with a symlink is archived whole (see crawlSkipDirPathspecs: a link into a pruned subtree would dangle).
-    const bool archivedPruned = pruneCrawlSkipDirs && treeHasNoSymlink( root, rev )
-                             && os::system( ( archiveCmd + crawlSkipDirPathspecs() + " 2>/dev/null" ).c_str() ) == 0;
-    if( !archivedPruned && os::system( ( archiveCmd + " 2>/dev/null" ).c_str() ) != 0 )
-    {
-        DISCLOSE( tree, MaterializedTree::DisclosureWhy::ArchiveFailed, "quality: git archive failed — committed tree unavailable" );
-        std::error_code e;
-        fs::remove_all( fs::path( tmpRoot ), e );
-        fs::remove( fs::path( archiveFile ), e );
-        return tree.root;
-    }
-
-    // Feed the file through stdin: GNU tar treats a Windows drive colon in -f as a remote host.
-    const std::string extractCmd = "tar -x -f - -C " + shSingleQuote( tmpRoot ) + " < " + shSingleQuote( archiveFile ) + " 2>/dev/null";
-    const int         extractRc  = os::system( extractCmd.c_str() );
-    std::error_code   rmEc;
-    fs::remove( fs::path( archiveFile ), rmEc );   // never leave the intermediate .tar behind, success or failure
-    if( extractRc != 0 )
-    {
-        DISCLOSE( tree, MaterializedTree::DisclosureWhy::ExtractFailed, "quality: tar extract failed — committed tree unavailable" );
-        std::error_code e;
-        fs::remove_all( fs::path( tmpRoot ), e );
-        return tree.root;
-    }
-    // The intermediate .tar this function wrote is never handed back — `rmEc` above already removed it
-    // (best-effort; a leftover .tar sibling is cache-ladder litter the sweep still reclaims, never something
-    // a caller reads: ingest() below only ever walks `tmpRoot`, a directory, not a `.tar` sibling of it).
-    return tmpRoot;
+    return tree.root;
 }
+
+// ─── QD-SPAWN-DIET: the HEAD tree archived BESIDE the working-tree ingest ───────────────────────────────────────────
+// A cold bare --quality-delta archived and extracted HEAD only after it had ingested the working tree, on the main thread
+// (restic: ~1.5 s of git archive + tar, then the HEAD ingest). Neither reads anything the other writes, so main.cpp
+// starts it on a worker before the working-tree ingest and computeHeadSnapshot takes the extracted tree where it used
+// to make it (takePrefetchedHeadTree). The worker asks only what that inline path would have asked anyway (the HEAD
+// facts and the tracked diff, remembered by gitcallmemo.h for the same run), and archives only when the run will need
+// the tree: HEAD resolves, no HEAD snapshot is cached for this sha (a warm run archives nothing), the tracked tree
+// differs from HEAD (a clean tree takes the identity basis instead), and the repository is not a partial clone (that
+// path's blob check and its disclosures stay inline). A failed attempt leaves nothing and says nothing: the inline call
+// then fails as before, with its own disclosure. Whoever does not take the tree, this owner removes it.
+//
+// main.cpp starts it only when the memo is armed (a one-shot CLI bare --quality-delta over one root), no baseline sidecar
+// exists (a sidecar at HEAD answers without the tree), no memory limit is set (the guard's phase order stays as it was)
+// and the cache directory lies outside the work tree, so the crawl cannot see the temp tree being written.
+inline bool workingTreeMatchesHead( const std::string& root );   // defined with computeHeadBasis below
+
+namespace headprefetch
+{
+struct Slot
+{
+    RootWorkerSlot worker;     // the early archive (infra/rootworker.h)
+    std::string    rev;        // the commit the worker archived ("" = nothing to take); written by it, read after the join
+    std::string    tmpRoot;
+};
+
+inline Slot& slot()
+{
+    static Slot s;
+    return s;
+}
+
+// The worker's body: archive HEAD into the qhead temp root when the run will read it; leaves rev/tmpRoot set on success.
+inline void archiveHeadIfNeeded( Slot& s, const std::string& root, const std::string& qsnapExcl )
+{
+    const std::string headSha = gitRepoHasHistory( root ) ? gitHeadSha( root ) : std::string();
+    if( headSha.empty() )
+    {
+        return;
+    }
+    os::stat_t cached {};
+    if( os::stat( qsnapCachePath( cacheRootKeyHex( root ), qsnapExcl, headSha ).c_str(), &cached ) == 0 || workingTreeMatchesHead( root ) || gitIsPartialClone( root ) )
+    {
+        return;
+    }
+    const std::string rev     = gitResolveCommitSha( root, "HEAD" );
+    std::string       tmpRoot = commitTreeTmpRoot( "qhead" );   // not const: moved into the slot
+    if( !rev.empty() && archiveCommitInto( root, rev, tmpRoot, /*pruneCrawlSkipDirs=*/false ) == CommitExtract::Extracted )
+    {
+        s.rev     = rev;
+        s.tmpRoot = std::move( tmpRoot );
+    }
+}
+
+// Remove whatever tree is still parked in the slot (never taken, or not the commit asked for). Called after the join.
+inline void dropParkedTree( Slot& s )
+{
+    if( !s.tmpRoot.empty() )
+    {
+        std::error_code e;
+        std::filesystem::remove_all( std::filesystem::path( s.tmpRoot ), e );
+    }
+    s.rev.clear();
+    s.tmpRoot.clear();
+}
+}   // namespace headprefetch
+
+// The prefetched HEAD tree of `root`, extracted from exactly the commit HEAD resolves to now (materializeCommitTree's own
+// question, remembered for the run), handed to the caller (who then owns its removal), or "" — no prefetch for this root,
+// it archived nothing, or it archived another commit (that tree is removed here). No prefetch: no git child either.
+inline std::string takePrefetchedHeadTree( const std::string& root )
+{
+    headprefetch::Slot& s      = headprefetch::slot();
+    std::thread         worker = takeRootWorker( s.worker, &root );
+    if( !worker.joinable() )
+    {
+        return {};
+    }
+    worker.join();
+    if( !s.rev.empty() && s.rev == gitResolveCommitSha( root, "HEAD" ) )
+    {
+        s.rev.clear();
+        return std::exchange( s.tmpRoot, std::string() );
+    }
+    headprefetch::dropParkedTree( s );
+    return {};
+}
+
+// RAII owner of the early HEAD archive (above): starts it when `isWanted`, and on finish()/destruction joins it and removes
+// a tree nobody took, so no worker and no temp tree outlive the run that started them.
+class HeadTreePrefetch
+{
+public:
+    HeadTreePrefetch( const std::string& root, const std::vector<std::string>& excludes, std::size_t maxFileBytes, bool isWanted )
+    {
+        if( !isWanted )
+        {
+            return;
+        }
+        headprefetch::Slot& s = headprefetch::slot();
+        startRootWorker( s.worker, root, [ &s ] { s.rev.clear(); s.tmpRoot.clear(); },
+                         [ &s, probeRoot = root, qsnapExcl = qsnapExclHex( excludes, maxFileBytes ) ] { headprefetch::archiveHeadIfNeeded( s, probeRoot, qsnapExcl ); } );
+    }
+    HeadTreePrefetch( const HeadTreePrefetch& )            = delete;
+    HeadTreePrefetch& operator=( const HeadTreePrefetch& ) = delete;
+    void finish()
+    {
+        headprefetch::Slot& s = headprefetch::slot();
+        joinRootWorker( s.worker );
+        headprefetch::dropParkedTree( s );
+    }
+    ~HeadTreePrefetch() { finish(); }
+};
 
 // ─── ONE ref-spec parse, shared by every verb that compares two TREES ───────────────────────────────────
 //
@@ -5771,7 +5879,13 @@ inline std::pair<Snapshot, bool> computeHeadSnapshot( const std::string& root, c
 
     // 2) materialize HEAD into a private temp dir under the hardened cache ladder (per-user; not the repo).
     //    A unique suffix (pid) keeps concurrent runs from colliding. Cleaned up via RAII teardown.
-    const std::string tmpRoot = materializeCommitTree( root, "HEAD", "qhead" );
+    //    QD-SPAWN-DIET: the tree main.cpp's HeadTreePrefetch already extracted beside the working-tree ingest, when it
+    //    extracted exactly the commit HEAD resolves to now; else made here, as always.
+    std::string tmpRoot = takePrefetchedHeadTree( root );   // not const: the inline fallback replaces it
+    if( tmpRoot.empty() )
+    {
+        tmpRoot = materializeCommitTree( root, "HEAD", "qhead" );
+    }
     if( tmpRoot.empty() )
     {
         return { Snapshot {}, false };
@@ -6128,7 +6242,7 @@ inline ChangedFiles changedFilesBetween( const std::string& root, const std::str
     std::sort( order.begin(), order.end(), [ & ]( std::size_t a, std::size_t b ) { return rw::sortutil::svLess( changed[a], changed[b] ); } );
     const auto changedIndex = [ & ]( std::string_view path ) -> std::size_t
     {
-        const auto it = std::lower_bound( order.begin(), order.end(), path, [ & ]( std::size_t k, std::string_view p ) { return rw::sortutil::svLess( changed[k], p ); } );
+        const auto it = rw::sortutil::lowerBound( order.begin(), order.end(), path, [ & ]( std::size_t k, std::string_view p ) { return rw::sortutil::svLess( changed[k], p ); } );
         return ( it != order.end() && changed[ *it ] == path ) ? *it : SIZE_MAX;
     };
     const auto readSide = [ & ]( const std::string& sha, std::vector<char>& existsHere, std::vector<std::string>& cmakeDirs,
@@ -6232,7 +6346,7 @@ inline ChangedFiles changedFilesBetween( const std::string& root, const std::str
         for( std::size_t slash = path.find( '/' ); slash != std::string::npos; slash = path.find( '/', slash + 1 ) )
         {
             const std::string dir = path.substr( 0, slash + 1 );
-            if( std::binary_search( cmakeDirs.begin(), cmakeDirs.end(), dir ) )
+            if( rw::sortutil::binarySearch( cmakeDirs.begin(), cmakeDirs.end(), dir ) )
             {
                 list.push_back( dir + "CMakeCache.txt" );
             }
@@ -6539,7 +6653,7 @@ inline bool deserializeRawCommitStream( const std::string& blob, const std::stri
     constexpr std::size_t kMinCommitRecordBytes = sizeof( RawCommitStream::Commit::epoch ) + sizeof( std::uint32_t );
     constexpr std::size_t kMinPathRecordBytes   = sizeof( std::uint32_t );
     std::uint32_t cutCode = 0;
-    if( !qsnapGet( p, end, cutCode ) || cutCode > std::uint32_t( GitWalkCut::Time ) )
+    if( !qsnapGet( p, end, cutCode ) || cutCode > std::uint32_t( GitWalkCut::Silence ) )
     {
         return false;
     }
@@ -6606,7 +6720,7 @@ inline bool deserializeRawCommitStream( const std::string& blob, const std::stri
 // degrades to an empty stream; no resolvable HEAD to the uncached walk (which itself degrades to an empty stream —
 // gitLogNameOnlyRaw's contract). Thread-safe: every memo it reaches (the HEAD anchor, the toplevel) takes its own
 // mutex, and the blob write is an atomic rename. K51: a walk git could not complete comes back with `unread` set and is never stored.
-// A prefix the BUDGET cut (gitmine.h THE BUDGET) is stored only when it is worth keeping: a Time cut under kMinStoredTimeCutCommits is a git
+// A prefix the BUDGET cut (gitmine.h THE BUDGET) is stored only when it is worth keeping: a clock cut (silence or backstop) under kMinStoredTimeCutCommits is a git
 // that stalled, not a slow repo, and `noCache` (--no-cache) neither reads nor writes any cut, so the flag that asks for a fresh answer gets one.
 inline constexpr std::size_t kMinStoredTimeCutCommits = 1024;
 inline RawCommitStream gitRawCommitStreamCached( const std::string& root, const char* coSince, bool noCache = false )
@@ -6643,6 +6757,7 @@ inline RawCommitStream gitRawCommitStreamCached( const std::string& root, const 
     // The budget is in the key: a prefix cut under one budget must not answer a run that raised it.
     keyMat.push_back( '\x1f' ); keyMat += std::to_string( gitWalkMaxCommits() );
     keyMat.push_back( '\x1f' ); keyMat += std::to_string( gitWalkMaxSeconds() );
+    keyMat.push_back( '\x1f' ); keyMat += std::to_string( gitWalkSilenceSeconds() );
     // The bot policy is in the key: a stream read with bot commits left out must not answer --include-bots, nor the reverse.
     keyMat.push_back( '\x1f' ); keyMat += gitBotPolicyKey();
     const std::string cachePath = shaKeyedCachePath( "qchurn", repoHex, std::string{}, keyMat );
@@ -6666,13 +6781,13 @@ inline RawCommitStream gitRawCommitStreamCached( const std::string& root, const 
         return raw;
     }
     if( raw.cut != GitWalkCut::None
-        && ( noCache || ( raw.cut == GitWalkCut::Time && raw.commits.size() < kMinStoredTimeCutCommits ) ) )
+        && ( noCache || ( raw.cut != GitWalkCut::Commits && raw.commits.size() < kMinStoredTimeCutCommits ) ) )
     {
-        return raw;   // --no-cache keeps no cut; a clock that ran out within the first ~1,000 commits is a stalled git, not a prefix worth keeping until HEAD moves
+        return raw;   // --no-cache keeps no cut; a clock (silence or backstop) that ran out within the first ~1,000 commits is a stalled git, not a prefix worth keeping until HEAD moves
     }
-    // A cut prefix IS stored (a Commits cut, or a Time cut of a slow repo): re-walking would cost the whole budget on every call of a repo
-    // that will only cut again, and the blob carries the cut, so the next answer still discloses it. Where the clock decided, WHICH commits
-    // it reached moves with machine load, so the answer says so (renderHistoryUnread). It is the same prefix until HEAD moves.
+    // A cut prefix IS stored (a Commits cut, or a clock cut of a slow repo): re-walking would cost the whole budget on every call of a repo
+    // that will only cut again, and the blob carries the cut, so the next answer still discloses it. Where the backstop decided, WHICH
+    // commits it reached moves with machine load, so the answer says so (renderHistoryUnread). It is the same prefix until HEAD moves.
     atomicWriteFile( cachePath, serializeRawCommitStream( raw, keyMat ) );         // best-effort; a failed
                                                                                    // write just recomputes next time
     return raw;
@@ -6762,7 +6877,7 @@ inline void dropNonBaselineKeys( Snapshot& snap, const IngestResult& ing, std::s
     }
     std::sort( dropKeys.begin(), dropKeys.end() );
     const auto dropped = [ & ]( std::uint64_t k ) noexcept
-    { return std::binary_search( dropKeys.begin(), dropKeys.end(), k ); };
+    { return rw::sortutil::binarySearch( dropKeys.begin(), dropKeys.end(), k ); };
     for( gtl::btree_map<std::uint64_t, std::uint32_t>* m : { &snap.maskBySym, &snap.maskReportBySym, &snap.failureDefaultBySym, &snap.placeholderBySym } )
     {
         for( auto it = m->begin(); it != m->end(); )
@@ -6915,7 +7030,7 @@ inline bool everyClonePairHeld( const std::vector<std::string>& ids, const std::
         return false;
     }
     return everyIndexPair( n, [ & ]( std::size_t a, std::size_t b )
-                           { return std::binary_search( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( { ids[a], ids[b] } ) ); } );
+                           { return rw::sortutil::binarySearch( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( { ids[a], ids[b] } ) ); } );
 }
 
 // The delta's side of QD-CLONE-FALSE-GATE (see HeldClonePairSink and the two passes after it): a current clone group is the baseline's when its own
@@ -6924,7 +7039,7 @@ inline bool everyClonePairHeld( const std::vector<std::string>& ids, const std::
 inline bool cloneGroupHeldAtBaseline( const CloneGroup& cg, std::uint64_t h, const std::vector<std::uint64_t>& baseCloneGroups,
                                       const IngestResult& ing, std::string_view root )
 {
-    if( std::binary_search( baseCloneGroups.begin(), baseCloneGroups.end(), h ) )
+    if( rw::sortutil::binarySearch( baseCloneGroups.begin(), baseCloneGroups.end(), h ) )
     {
         return true;
     }
@@ -7005,7 +7120,7 @@ inline bool cloneGroupHeldAcrossRenames( const CloneGroup& cg, const std::vector
     for( std::size_t d = 1; d <= depth; ++d )
     {
         const std::vector<std::string> ids = cloneIdsAtRenameDepth( cg, earlier, d, ing, root );
-        if( std::binary_search( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( ids ) ) || everyClonePairHeld( ids, baseCloneGroups ) )
+        if( rw::sortutil::binarySearch( baseCloneGroups.begin(), baseCloneGroups.end(), cloneMemberSetHash( ids ) ) || everyClonePairHeld( ids, baseCloneGroups ) )
         {
             return true;
         }
@@ -7381,7 +7496,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
 inline bool workingTreeMatchesHead( const std::string& root )
 {
     const std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " diff --no-ext-diff --no-textconv --ignore-submodules=dirty --quiet HEAD -- . >/dev/null 2>&1";
-    return os::system( cmd.c_str() ) == 0;
+    return gitcallmemo::trackedDiffStatus( root, [ &cmd ] { return os::system( cmd.c_str() ); } ) == 0;   // QD-SPAWN-DIET: asked once per armed run
 }
 
 // Split one `sep`-separated git listing (NUL for a -z form, '\n' for a line one) into SORTED root-relative
@@ -7495,7 +7610,7 @@ inline bool baselineFileMaskAtHead( const std::string& root, const IngestResult&
         // The SAME comparator splitNulPaths sorted `tracked` with. A search under a different order than
         // the sort produced is a silent wrong answer — here it would drop a tracked file out of the
         // baseline mask and make its symbols read as new. Both are svLess; neither may change alone.
-        if( std::binary_search( tracked.begin(), tracked.end(), rel, rw::sortutil::svLess ) )
+        if( rw::sortutil::binarySearch( tracked.begin(), tracked.end(), rel, rw::sortutil::svLess ) )
         {
             outMask[f] = 1;
         }
@@ -8543,7 +8658,7 @@ struct BestSinceRow
 template <typename Row>
 inline const Row* findRowByKey( const std::vector<Row>& rows, std::uint64_t key ) noexcept
 {
-    const auto hit = std::ranges::equal_range( rows, key, {}, &Row::key );
+    const auto hit = rw::sortutil::equalRange( rows, key, {}, &Row::key );
     return hit.empty() ? nullptr : &hit.front();
 }
 struct BestSinceStore
@@ -8707,6 +8822,15 @@ struct Regression
     std::string why;
     std::string fix;
     std::string locals;
+    std::size_t cloneGroupIndex = 0;   // One-based index into this ingest's exact groups followed by its near groups; zero for non-candidates.
+    // The two clone kinds: the group's size in normalized tokens (CloneGroup::tokens; a near pair's larger member), printed as tokens=
+    // on a new-clone-of-reused-helper row, whose now= is the helper's fan-in (a duplication row's now= is this count already). A merged
+    // row (mergeOverlappingCloneRows) carries its largest component's. Zero on every other kind.
+    std::uint32_t cloneTokens = 0;
+    // The two clone kinds: sim= and cover= (clones.h measureCloneGroup); a merged row carries the least of its components'. {0,0}
+    // on every other kind and on a group whose bodies could not be read (neither number is printed then).
+    CloneMeasure  cloneMeasure{};
+    bool          cloneMerged = false;   // #809: this row is mergeOverlappingCloneRows' union of overlapping exact and near groups
 
     // P0.3 (r27) — ZERO MAGNITUDE. A finding with was == now == 0 carries no magnitude at all, so the ack
     // ratchet's `now <= ackNow` test degenerates to `0 <= 0` = "always suppressed" — a permanent blank check,
@@ -9208,7 +9332,7 @@ inline AckBackfill backfillCloneAckProvenance( gtl::btree_map<std::string, AckRe
             continue;
         }
         const bool wasReconstructed = ( rec.provenance == AckProvenance::Reconstructed );
-        const auto hit              = std::lower_bound( facts.begin(), facts.end(), rec.key,
+        const auto hit              = rw::sortutil::lowerBound( facts.begin(), facts.end(), rec.key,
                                                         []( const CloneIdiomFact& f, std::uint64_t k ) { return f.hash < k; } );
         if( hit == facts.end() || hit->hash != rec.key )
         {
@@ -10212,8 +10336,8 @@ inline std::size_t healDefectSites( Snapshot& base, const IdentityAliases& al )
     std::vector<std::uint64_t> filledTo;
     for( const auto& [ from, to ] : al.toCurrent )
     {
-        const auto lo = std::lower_bound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ from, 0 } );
-        const auto toLo = std::lower_bound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ to, 0 } );
+        const auto lo = rw::sortutil::lowerBound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ from, 0 } );
+        const auto toLo = rw::sortutil::lowerBound( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ to, 0 } );
         if( toLo != base.defectSites.end() && toLo->anchor == to )
         {
             continue;
@@ -10337,7 +10461,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
         std::vector<std::uint64_t> add;
         for( const auto& [ from, to ] : al.toCurrent )
         {
-            if( std::binary_search( v.begin(), v.end(), from ) && !std::binary_search( v.begin(), v.end(), to ) )
+            if( rw::sortutil::binarySearch( v.begin(), v.end(), from ) && !rw::sortutil::binarySearch( v.begin(), v.end(), to ) )
             {
                 add.push_back( to );
                 ++moved;
@@ -10364,7 +10488,7 @@ inline void markRenamedDeadRows( std::vector<Regression>& regs, std::size_t from
 {
     for( std::size_t k = from; k < regs.size() && !renamedKeys.empty(); ++k )
     {
-        if( !regs[k].isNewSymbol && std::binary_search( renamedKeys.begin(), renamedKeys.end(), regs[k].key ) )
+        if( !regs[k].isNewSymbol && rw::sortutil::binarySearch( renamedKeys.begin(), renamedKeys.end(), regs[k].key ) )
         {
             regs[k].isNewSymbol = regs[k].isMoved = true;
         }
@@ -10407,7 +10531,7 @@ struct ContentMoves
         {
             const std::uint64_t cid = fresh[a].first;
             const bool          one = ( a == 0 || fresh[ a - 1 ].first != cid ) && ( a + 1 == fresh.size() || fresh[ a + 1 ].first != cid );
-            const auto [ lo, hi ]   = std::equal_range( gone.begin(), gone.end(), std::pair<std::uint64_t, std::uint64_t>{ cid, 0 },
+            const auto [ lo, hi ]   = rw::sortutil::equalRange( gone.begin(), gone.end(), std::pair<std::uint64_t, std::uint64_t>{ cid, 0 },
                                                         []( const auto& x, const auto& y ) { return x.first < y.first; } );
             if( one && hi - lo == 1 )
             {
@@ -10499,7 +10623,7 @@ private:
         for( const auto& [ key, cid ] : base.bodyCidBySym )
         {
             const auto defs = base.defsBySym.find( key );
-            if( defs != base.defsBySym.end() && defs->second == 1 && !std::binary_search( held.begin(), held.end(), std::pair{ key, cid } ) )
+            if( defs != base.defsBySym.end() && defs->second == 1 && !rw::sortutil::binarySearch( held.begin(), held.end(), std::pair{ key, cid } ) )
             {
                 gone.emplace_back( cid, key );
             }
@@ -10584,7 +10708,7 @@ inline AckRemap remapAckIdentity( gtl::btree_map<std::string, AckRecord>& acks, 
         if( alias != al.toCurrent.end() )
         {
             // Same map, two mechanisms — report which one actually moved this row (see IdentityAliases).
-            const bool byScheme = std::binary_search( al.schemeKeys.begin(), al.schemeKeys.end(), rec.key );
+            const bool byScheme = rw::sortutil::binarySearch( al.schemeKeys.begin(), al.schemeKeys.end(), rec.key );
             moves.push_back( { mapKey, alias->second,
                                byScheme ? AckRescueRoute::Scheme : AckRescueRoute::Rename } );
             continue;
@@ -10769,7 +10893,7 @@ inline IdentityHealing healIdentity( Snapshot& base, gtl::btree_map<std::string,
     for( const auto& [ mapKey, rec ] : acks )
     {
         (void) mapKey;
-        if( std::binary_search( amb.begin(), amb.end(), rec.key ) )
+        if( rw::sortutil::binarySearch( amb.begin(), amb.end(), rec.key ) )
         {
             ++h.schemeAmbiguousAcks;
         }
@@ -10955,7 +11079,7 @@ inline std::optional<StaleAckWhy> staleForSetMembership( std::uint64_t key, cons
     {
         return StaleAckWhy::TargetGone;
     }
-    return std::binary_search( liveSet.begin(), liveSet.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
+    return rw::sortutil::binarySearch( liveSet.begin(), liveSet.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
 }
 
 // error-masking and placeholder share one shape: locBySym for existence, then the kind's per-symbol COUNT
@@ -10975,7 +11099,7 @@ inline std::optional<StaleAckWhy> staleForConstructCount( std::uint64_t key, con
 // possible from the ledger alone; see the L2 header comment for why that is the honest classification).
 inline std::optional<StaleAckWhy> staleForCloneKind( std::uint64_t key, const Snapshot& snap )
 {
-    return std::binary_search( snap.cloneGroups.begin(), snap.cloneGroups.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
+    return rw::sortutil::binarySearch( snap.cloneGroups.begin(), snap.cloneGroups.end(), key ) ? std::nullopt : std::optional<StaleAckWhy>( StaleAckWhy::FindingGone );
 }
 
 // short-horizon-churn: bodyHashBySym (pathQualifiedKey-keyed) is its existence oracle; whether the churn
@@ -11387,6 +11511,28 @@ inline std::string improvedJson( const std::vector<Improvement>& improved, std::
 
 // QD-TANGLE — a tangle row's why= / fix= / locals= (XML) or "why" / "fix" / "locals" (JSON), appended last; present-only, so every
 // other kind's row is unchanged. `esc` is the dialect's escape.
+// LAND-809 — the clone facts a clone row prints beyond its kind's own columns, for every surface (CLI XML and JSON, MCP): tokens=
+// on a new-clone-of-reused-helper row (a duplication row prints its group size as tokens= already, from now=), then sim= and
+// cover= on both clone kinds when the group was measured. "" on every other row, so their bytes do not move.
+inline std::string cloneRowAttrs( const Regression& r, bool json )
+{
+    std::string out;
+    const auto  attr = [ & ]( const char* name, unsigned value )
+    {
+        out += json ? std::format( ",\"{}\":{}", name, value ) : std::format( " {}=\"{}\"", name, value );
+    };
+    if( r.kind == "new-clone-of-reused-helper" && r.cloneTokens != 0 )
+    {
+        attr( "tokens", r.cloneTokens );
+    }
+    if( r.cloneMeasure.simPct != 0 )
+    {
+        attr( "sim", r.cloneMeasure.simPct );
+        attr( "cover", r.cloneMeasure.coverPct );
+    }
+    return out;
+}
+
 template<class Escape>
 inline std::string tangleRowAttrs( const Regression& r, bool json, Escape&& esc )
 {
@@ -11434,8 +11580,7 @@ inline std::string ratchetAttrsJson( const DeltaExtras& x )
 // the first-sorting member, and the ownership partition has to ask "does ANY member live in this scope"; the
 // members= TEXT cannot answer that, because a canonId degrades to a BARE NAME for a scope-less free function
 // and carries no path at all (quality::displaySym's own documented case). Sorted and deduplicated, so the
-// field is deterministic and usually one or two entries. A free function rather than a few lines inside
-// computeDelta's stampCloneLoc: that body is already the file's largest, and this is a pure map over a group.
+// field is deterministic and usually one or two entries.
 inline std::vector<std::string> cloneMemberPaths( const CloneGroup& cg, const IngestResult& ing, std::string_view root )
 {
     std::vector<std::string> paths;
@@ -11449,6 +11594,90 @@ inline std::vector<std::string> cloneMemberPaths( const CloneGroup& cg, const In
     }
     rw::sortutil::sortUnique( paths );
     return paths;
+}
+
+inline void stampRegressionLocation( Regression& row, NodeId node, const IngestResult& ing, std::string_view root )
+{
+    if( node >= ing.symbols.size() || ing.symbols[ node ].fileId >= ing.files.size() )
+    {
+        row.path.clear();   // degrade: no locator rather than a wrong one
+        row.line = 0;
+        return;
+    }
+    const Symbol& s = ing.symbols[ node ];
+    row.path.assign( relForHash( ing.files[ s.fileId ], root ) );
+    row.line = s.line;
+}
+
+// Name the same leading member as the row's canonId-sorted members list.
+inline void stampCloneRegressionLocation( Regression& row, const CloneGroup& cg, const Graph& g,
+                                          const IngestResult& ing, std::string_view root )
+{
+    NodeId best = NodeId( -1 );
+    std::string_view bestId;
+    for( NodeId member : cg.members )
+    {
+        if( member >= g.canonId.size() || g.canonId[ member ].empty() )
+        {
+            continue;
+        }
+        const std::string_view id = g.canonId[ member ];
+        if( bestId.empty() || id < bestId )
+        {
+            best = member;
+            bestId = id;
+        }
+    }
+    stampRegressionLocation( row, best, ing, root );
+}
+
+// LAND-809: one measureCloneGroup per group per computeDelta call — a group's duplication row and its new-clone-of-reused-helper
+// row name the same group, and a near group's measure reads its members' files. Keyed by the group's address in the pass's vector,
+// which outlives the call; looked up, never iterated.
+class CloneMeasureMemo
+{
+public:
+    CloneMeasure of( const CloneGroup& cg, const IngestResult& ing )
+    {
+        const auto [ it, fresh ] = byGroup_.try_emplace( &cg );
+        if( fresh )
+        {
+            it->second = measureCloneGroup( cg, ing );
+        }
+        return it->second;
+    }
+
+private:
+    gtl::btree_map<const CloneGroup*, CloneMeasure> byGroup_;
+};
+
+inline std::string joinCloneMemberIds( const CloneGroup& cg, const Graph& g )
+{
+    constexpr std::string_view sep = " | ";
+    std::vector<std::string_view> ids;
+    ids.reserve( cg.members.size() );
+    std::size_t bytes = 0;
+    for( NodeId member : cg.members )
+    {
+        if( member < g.canonId.size() )
+        {
+            const std::string_view id = g.canonId[ member ];
+            bytes += id.size() + ( ids.empty() ? 0 : sep.size() );
+            ids.push_back( id );
+        }
+    }
+    std::ranges::sort( ids, rw::sortutil::svLess );
+    std::string joined;
+    joined.reserve( bytes );
+    for( std::size_t index = 0; index < ids.size(); ++index )
+    {
+        if( index > 0 )
+        {
+            joined += sep;
+        }
+        joined += ids[ index ];
+    }
+    return joined;
 }
 
 // P1 — the SCOPE disclosure, built once for BOTH emitters, exactly as identityDisclosure is: two surfaces
@@ -11621,7 +11850,7 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
     std::sort( baseUnreadable.begin(), baseUnreadable.end() );
     const auto countOf = []( const std::vector<std::uint64_t>& v, std::uint64_t x )
     {
-        const auto r = std::equal_range( v.begin(), v.end(), x );
+        const auto r = rw::sortutil::equalRange( v.begin(), v.end(), x );
         return static_cast<std::uint32_t>( r.second - r.first );
     };
     // the repo-wide excess still to credit, per identity
@@ -11639,7 +11868,7 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
     }
     const auto baseAnchorCount = [ & ]( std::uint64_t anchor, std::uint64_t site )
     {
-        const auto r = std::equal_range( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ anchor, site } );
+        const auto r = rw::sortutil::equalRange( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ anchor, site } );
         return static_cast<std::uint32_t>( r.second - r.first );
     };
     const auto facetCount = []( const auto& sites, std::uint64_t anchor, defectshape::Facet f, auto keyOf )
@@ -11671,12 +11900,12 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         const DefectSiteAt& at    = nowSites[k];
         k                         = e;
         if( !isRealSite( key.site ) || at.fileId >= ing.files.size()
-            || std::binary_search( baseUnreadable.begin(), baseUnreadable.end(), defectFileAnchor( relForHash( ing.files[ at.fileId ], root ) ) ) )
+            || rw::sortutil::binarySearch( baseUnreadable.begin(), baseUnreadable.end(), defectFileAnchor( relForHash( ing.files[ at.fileId ], root ) ) ) )
         {
             continue;
         }
         const std::uint32_t baseA = baseAnchorCount( key.anchor, key.site );
-        const auto ex = std::lower_bound( excess.begin(), excess.end(), std::pair<std::uint64_t, std::uint32_t>{ key.site, 0 } );
+        const auto ex = rw::sortutil::lowerBound( excess.begin(), excess.end(), std::pair<std::uint64_t, std::uint32_t>{ key.site, 0 } );
         if( headA <= baseA || ex == excess.end() || ex->first != key.site || ex->second == 0 )
         {
             continue;
@@ -11701,7 +11930,7 @@ inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestRe
         const std::string   rel( relForHash( ing.files[ c.first->fileId ], root ) );
         const bool          isNew = ( owner != kNoNode )
                                       ? !existedAtBaseline( c.anchor )
-                                      : !std::binary_search( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ c.anchor, kDefectFilePresent } );
+                                      : !rw::sortutil::binarySearch( base.defectSites.begin(), base.defectSites.end(), DefectSiteKey{ c.anchor, kDefectFilePresent } );
         const std::string   sym = ( owner != kNoNode && owner < g.canonId.size() && !g.canonId[owner].empty() ) ? g.canonId[owner] : rel;
         const std::uint64_t rowKey = defectRowKey( c.anchor, c.facet, defectSiteValsOf( nowSites, c.anchor, c.facet, []( const DefectSiteAt& d RW_LIFETIMEBOUND ) -> const DefectSiteKey& { return d.key; } ) );
         regs.push_back( { "defect-shape", sym, was, now, rowKey, !defectshape::facetGatesOnAnyOrigin( c.facet ),
@@ -11774,7 +12003,7 @@ inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResul
             }
             continue;
         }
-        if( !std::binary_search( base.dead.begin(), base.dead.end(), keyByNode[i] ) )
+        if( !rw::sortutil::binarySearch( base.dead.begin(), base.dead.end(), keyByNode[i] ) )
         {
             regs.push_back( { "dead-code", g.canonId[i], 0, 0, keyByNode[i], false, {},
                               !existedAtBaseline( keyByNode[i] ) } );          // origin: born uncalled (new) vs lost its last caller (preexisting)
@@ -12303,6 +12532,182 @@ inline void demoteShrinkOnlyClones( std::vector<Regression>& regs, const std::ve
     }
 }
 
+inline bool regressionDisplayLess( const Regression& a, const Regression& b )
+{
+    return a.kind != b.kind ? a.kind < b.kind : a.sym < b.sym;
+}
+
+inline bool betterCloneRow( const Regression& row, const Regression& best )
+{
+    if( row.kind != best.kind )
+    {
+        return row.kind == "new-clone-of-reused-helper";
+    }
+    // For equal magnitudes, prefer the original pass order (exact before near), not the report order.
+    return row.now != best.now ? row.now > best.now : row.cloneGroupIndex < best.cloneGroupIndex;
+}
+
+struct CloneOverlapSelection
+{
+    std::function<bool( const Regression&, const std::string& )> matches;
+    std::vector<char> rows;   // original row indices selected by a match on the merged display row
+};
+
+// Only a surviving gating near group that shares an exact member can join a family. A selector can
+// match that same display view without modifying the original rows and their acknowledgment keys.
+inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses& passes,
+                                       const Graph& g, const IngestResult& ing, std::string_view root, KindMask kinds = kAllKinds,
+                                       CloneOverlapSelection* selection = nullptr )
+{
+    if( !kindSelected( kinds, "duplication" ) || !kindSelected( kinds, "new-clone-of-reused-helper" ) )
+    {
+        return;
+    }
+    std::vector<ShrinkCandidate> cands;
+    const auto& exact = passes.exactClones( ing );
+    const auto& type3 = passes.type3Clones( ing );
+    for( std::size_t i = 0; i < regs.size(); ++i )
+    {
+        const Regression& row = regs[i];
+        if( row.cloneGroupIndex == 0 || !rowGates( row ) )
+        {
+            continue;
+        }
+        const std::size_t index = row.cloneGroupIndex - 1;
+        EXPECTS( index < exact.size() + type3.size(), "clone row indices address the passes that produced them" );
+        const CloneGroup& group = index < exact.size() ? exact[index] : type3[index - exact.size()];
+        cands.push_back( { i, &group } );
+    }
+    if( cands.size() < 2 )
+    {
+        return;
+    }
+    UnionFind overlaps( cands.size() );
+    HashMap<NodeId, std::uint32_t> firstExactByMember;
+    firstExactByMember.reserve( cands.size() );
+    for( std::uint32_t candidateIndex = 0; candidateIndex < cands.size(); ++candidateIndex )
+    {
+        const ShrinkCandidate& candidate = cands[ candidateIndex ];
+        if( candidate.group->type == 3 )
+        {
+            continue;
+        }
+        for( NodeId member : candidate.group->members )
+        {
+            const auto [ it, fresh ] = firstExactByMember.try_emplace( member, candidateIndex );
+            if( !fresh )
+            {
+                overlaps.unite( candidateIndex, it->second );
+            }
+        }
+    }
+
+    std::vector<std::uint32_t> linkedNear;
+    for( std::uint32_t candidateIndex = 0; candidateIndex < cands.size(); ++candidateIndex )
+    {
+        const ShrinkCandidate& candidate = cands[ candidateIndex ];
+        if( candidate.group->type != 3 )
+        {
+            continue;
+        }
+        bool touchesExact = false;
+        for( NodeId member : candidate.group->members )
+        {
+            if( const auto it = firstExactByMember.find( member ); it != firstExactByMember.end() )
+            {
+                overlaps.unite( candidateIndex, it->second );
+                touchesExact = true;
+            }
+        }
+        if( touchesExact )
+        {
+            linkedNear.push_back( candidateIndex );
+        }
+    }
+    if( linkedNear.empty() )
+    {
+        return;
+    }
+
+    struct Overlap
+    {
+        CloneGroup  group{};   // group.tokens: the largest component's (the merged row's tokens=)
+        CloneMeasure measure{ 100, 100 };   // the least of the components' (the merged row's sim=/cover=)
+        std::size_t bestRowIndex = 0;
+        bool        hasNear = false;
+        bool        selected = false;
+    };
+    std::vector<Overlap> families( cands.size() );
+    for( std::uint32_t candidateIndex : linkedNear )
+    {
+        families[ overlaps.find( candidateIndex ) ].hasNear = true;
+    }
+    std::vector<char> rowMask( regs.size(), 0 );
+    for( std::uint32_t candidateIndex = 0; candidateIndex < cands.size(); ++candidateIndex )
+    {
+        Overlap& family = families[ overlaps.find( candidateIndex ) ];
+        const ShrinkCandidate& candidate = cands[ candidateIndex ];
+        if( !family.hasNear )
+        {
+            continue;
+        }
+        if( family.group.members.empty() || betterCloneRow( regs[ candidate.row ], regs[ family.bestRowIndex ] ) )
+        {
+            family.bestRowIndex = candidate.row;
+        }
+        family.group.members.insert( family.group.members.end(), candidate.group->members.begin(), candidate.group->members.end() );
+        family.group.tokens = std::max( family.group.tokens, regs[ candidate.row ].cloneTokens );
+        family.measure      = leastCloneMeasure( family.measure, regs[ candidate.row ].cloneMeasure );
+        rowMask[ candidate.row ] = 1;
+    }
+    for( Overlap& family : families )
+    {
+        if( !family.hasNear )
+        {
+            continue;
+        }
+        rw::sortutil::sortUnique( family.group.members );
+        Regression& row = regs[ family.bestRowIndex ];
+        std::string sym = joinCloneMemberIds( family.group, g );
+        if( selection != nullptr )
+        {
+            family.selected = selection->matches( row, sym );
+            continue;
+        }
+        row.sym = std::move( sym );
+        row.cloneTokens  = family.group.tokens;
+        row.cloneMeasure = family.measure;
+        row.cloneMerged  = true;
+        stampCloneRegressionLocation( row, family.group, g, ing, root );
+        row.memberPaths = cloneMemberPaths( family.group, ing, root );
+        rowMask[ family.bestRowIndex ] = 0;
+    }
+    if( selection != nullptr )
+    {
+        for( std::uint32_t i = 0; i < cands.size(); ++i )
+        {
+            rowMask[ cands[i].row ] = families[ overlaps.find( i ) ].selected;
+        }
+        selection->rows = std::move( rowMask );
+        return;
+    }
+    std::size_t kept = 0;
+    for( std::size_t rowIndex = 0; rowIndex < regs.size(); ++rowIndex )
+    {
+        if( rowMask[ rowIndex ] )
+        {
+            continue;
+        }
+        if( kept != rowIndex )
+        {
+            regs[ kept ] = std::move( regs[ rowIndex ] );
+        }
+        ++kept;
+    }
+    regs.resize( kept );
+    std::stable_sort( regs.begin(), regs.end(), regressionDisplayLess );
+}
+
 // QD-REPEATED-DECISION (repeateddecision.h) — a FACET on the complexity and tangle rows already built: when the function's
 // body tests one condition twice or repeats a loop body, fix= names it with its lines ("name the decision once"); a tangle
 // row's own fix= keeps its text first. It adds no row and changes no severity. The body read is the key's highest-ccx
@@ -12640,38 +13045,17 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     const auto stampLoc = [ & ]( NodeId i )
     {
         ASSUME( !regs.empty() );
-        if( i >= ing.symbols.size() )
-        {
-            return; // degrade: no locator rather than a wrong one
-        }
-        const Symbol& s = ing.symbols[i];
-        if( s.fileId >= ing.files.size() )
-        {
-            return;
-        }
-        regs.back().path = std::string( relForHash( ing.files[ s.fileId ], root ) );
-        regs.back().line = s.line;
+        stampRegressionLocation( regs.back(), i, ing, root );
     };
 
-    // The clone kinds' locator: the member whose canonId sorts FIRST, so p= names the same symbol that leads
-    // the emitted members= list rather than an arbitrary NodeId-order pick.
+    // P1 SCOPE: in addition to p=, clone rows carry the paths of all their members. LAND-809: and the group's size and measure.
+    CloneMeasureMemo cloneMeasures;
     const auto stampCloneLoc = [ & ]( const CloneGroup& cg )
     {
-        NodeId      best   = NodeId( -1 );
-        std::string bestId;
-        for( NodeId m : cg.members )
-        {
-            if( m >= g.canonId.size() || g.canonId[m].empty() )
-            {
-                continue;
-            }
-            if( best == NodeId( -1 ) || g.canonId[m] < bestId ) { best = m; bestId = g.canonId[m]; }
-        }
-        if( best != NodeId( -1 ) )
-        {
-            stampLoc( best );
-        }
-        regs.back().memberPaths = cloneMemberPaths( cg, ing, root );   // P1 SCOPE — see cloneMemberPaths
+        stampCloneRegressionLocation( regs.back(), cg, g, ing, root );
+        regs.back().memberPaths  = cloneMemberPaths( cg, ing, root );
+        regs.back().cloneTokens  = cg.tokens;
+        regs.back().cloneMeasure = cloneMeasures.of( cg, ing );
     };
 
     const MovedBodies moved( base, keyByNode, nowMove );
@@ -12787,8 +13171,8 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     // duplication: a clone group (exact Type-1/2 OR gapped Type-3) whose member-set is not in the
     // baseline set. Both passes hash by the same sorted-member-canonId identity, so a change that
     // introduces a NEW near-clone (Type-3) is flagged exactly like a new exact copy. `now` carries the
-    // group's tokens; the reported set is deduped by the same emitted-hash guard both passes share (an
-    // exact and a near group can never share a member-set hash, so no double-report).
+    // group's tokens. Both passes share the emitted-hash guard; a later display merge handles
+    // overlapping exact and near groups with different hashes.
     // IDIOM CLASS (cloneidiom.h) — an idiom COLLISION is reported minor with its shape NAMED, not gated; a
     // group that classifies but fails the rest of the conjunction gates as before, name and all.
     const std::vector<CloneIdiomVerdict> exactIdioms = classifyCloneGroupIdioms( ing, exactClones );
@@ -12884,10 +13268,11 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
 
     // QD-SHRINK-PAIR: the gating clone rows both reports push, judged together once both have run (demoteShrinkOnlyClones)
     std::vector<ShrinkCandidate> shrinkCands;
-    const auto noteShrinkCandidate = [ & ]( const CloneGroup& cg )
+    const auto noteShrinkCandidate = [ & ]( const CloneGroup& cg, std::size_t index )
     {
         if( rowGates( regs.back() ) )
         {
+            regs.back().cloneGroupIndex = index + 1 + ( cg.type == 3 ? exactClones.size() : 0 );
             shrinkCands.push_back( { regs.size() - 1, &cg } );
         }
     };
@@ -12925,31 +13310,13 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             {
                 continue; // same member-set already reported this run
             }
-            std::vector<std::string> ids;
-            for( NodeId m : cg.members )
-            {
-                if( m < g.canonId.size() )
-                {
-                    ids.push_back( g.canonId[m] );
-                }
-            }
-            std::sort( ids.begin(), ids.end() );
-            std::string joined;
-            for( std::size_t k = 0; k < ids.size(); ++k )
-            {
-                joined += ids[k];
-                if( k + 1 < ids.size() )
-                {
-                    joined += " | ";
-                }
-            }
             // isMinor = the demotion; facet = the recognized shape, emitted as idiom= (facetAttrName).
             // QD-IDIOM-ELEMTYPE: a group whose members operate on different data (cloneidiom.h's operand path) is minor too, why= naming it.
-            regs.push_back( { "duplication", joined, 0, cg.tokens, h, vd.demoted || vd.operands != CloneOperandDiff::None,
+            regs.push_back( { "duplication", joinCloneMemberIds( cg, g ), 0, cg.tokens, h, vd.demoted || vd.operands != CloneOperandDiff::None,
                               std::string( cloneIdiomName( vd.idiom ) ), cloneGroupIsNew( cg ) } );   // ack identity = the member-set hash; origin = "no member existed"
             regs.back().why = cloneOperandWhy( vd.operands );
             stampCloneLoc( cg );
-            noteShrinkCandidate( cg );
+            noteShrinkCandidate( cg, ci );
         }
     };
     reportNewClones( exactClones, exactIdioms );
@@ -13027,7 +13394,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             continue; // overload of an already-reported symbol
         }
 
-        if( !std::binary_search( base.publicApi.begin(), base.publicApi.end(), key ) )
+        if( !rw::sortutil::binarySearch( base.publicApi.begin(), base.publicApi.end(), key ) )
         {
             const bool isNewSymbol = !existedAtBaseline( key );                // SAME oracle the r26 origin axis uses — one source of truth
             if( isNewSymbol || contentMoves.isTarget( key ) )                  // QD-RENAME-IDENTITY: a matched symbol's export is no body fact; counted as before the match
@@ -13066,7 +13433,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                         // regression (probeBodyCost 7->5, selectMonotoneBodySubset 7->5,
                         // liftPackageDirMention 4->3). Drift is not the contract this verb publishes.
         }
-        if( std::binary_search( paramsRowKeys.begin(), paramsRowKeys.end(), key ) )
+        if( rw::sortutil::binarySearch( paramsRowKeys.begin(), paramsRowKeys.end(), key ) )
         {
             continue;   // Q-DIAL-4 — ONE FACT, ONE ROW. The `params` kind already reported this symbol's arity
                         // change, and it is the highest-precision kind in the table (77% TRUE); a second row
@@ -13370,29 +13737,11 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                 {
                     continue; // same member-set already reported
                 }
-                std::vector<std::string> ids;
-                for( NodeId m : cg.members )
-                {
-                    if( m < g.canonId.size() )
-                    {
-                        ids.push_back( g.canonId[m] );
-                    }
-                }
-                std::sort( ids.begin(), ids.end() );
-                std::string joined;
-                for( std::size_t k = 0; k < ids.size(); ++k )
-                {
-                    joined += ids[k];
-                    if( k + 1 < ids.size() )
-                    {
-                        joined += " | ";
-                    }
-                }
-                regs.push_back( { "new-clone-of-reused-helper", joined, 0, maxFanin, h, vd.demoted || vd.operands != CloneOperandDiff::None,
+                regs.push_back( { "new-clone-of-reused-helper", joinCloneMemberIds( cg, g ), 0, maxFanin, h, vd.demoted || vd.operands != CloneOperandDiff::None,
                                   std::string( cloneIdiomName( vd.idiom ) ), cloneGroupIsNew( cg ) } );   // now = the eroded helper's fan-in; ack identity = the member-set hash
                 regs.back().why = cloneOperandWhy( vd.operands );   // QD-IDIOM-ELEMTYPE, as on the duplication row
                 stampCloneLoc( cg );
-                noteShrinkCandidate( cg );
+                noteShrinkCandidate( cg, ci );
             }
         };
         reportReusedClones( exactClones, exactIdioms );
@@ -13402,13 +13751,12 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
 
     // qd-memory-degrade: only the selected kinds' rows. A pass shared by two kinds (error-masking and placeholder, the
     // two clone kinds) or read by another kind (params, which api-surface's one-fact-one-row rule reads) ran for the
-    // selected one; its other rows are dropped here, so a selected kind's rows are exactly its rows in a full answer.
+    // selected one; drop its unselected rows here. A single clone kind retains its per-group rows.
     if( scope.kinds != kAllKinds )
     {
         std::erase_if( regs, [ &scope ]( const Regression& r ) { return !kindSelected( scope.kinds, r.kind ); } );
     }
-    std::sort( regs.begin(), regs.end(), []( const Regression& a, const Regression& b )
-    { return a.kind != b.kind ? a.kind < b.kind : a.sym < b.sym; } );
+    std::sort( regs.begin(), regs.end(), regressionDisplayLess );
     if( historyUnreadOut )
     {
         *historyUnreadOut = historyUnread;

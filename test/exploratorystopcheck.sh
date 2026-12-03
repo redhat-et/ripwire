@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# exploratorystopcheck.sh — EXPLORATORY-STOP (src/lookupstop.h impactClause, exploratorystopswitch.h, graph.h impactCoveredDepth): an
+# --impact answer says what it provably COVERS — every reaching function (an uncut answer), every reaching file (an uncut rollup), or
+# every file within d=K of SYM (the rollup's covered_d=K, rows d= ascending) — and never when a caller may be missing from the reach. COMMON_RULES GATE-CONTRACT items
+# 1, 2, 7, 10. Every arm is NEW: red on a binary without the coverage page (it refuses --exploratory-stop= as unknown).
+# ARMS
+#   (E0)  OFF arm: RIPWIRE_EXPLORATORY_STOP=0 and --exploratory-stop=off are byte-identical; ON minus stop=, covered_d= and their
+#         legend readings is OFF byte for byte (rows untouched: 0 items lost); ON != OFF on the positive set (FAIL when the switch
+#         changes nothing). FLAG OVER ENV both ways. Refused (rc 1, empty stdout) on a bad value and beside --callers alone.
+#   (E1)  whole reach, one fixture per language (C, C++, Go, Python, TS, Rust): a chain caller2 -> caller1 -> SYM, uncut ->
+#         stop="covered: every function that reaches SYM …". Premise: stop pages counted, FAIL on zero.
+#   (E2)  band: 3 direct-caller files + 30 second-hop files (66 reached symbols): the symbol window and the rollup are cut, the first
+#         unlisted file is at d=2 -> covered_d="1" and stop="covered to d=1: … (3 of 33 files) …"; the listed d<=1 rf rows are exactly
+#         the 3 caller files.
+#   (E2b) every file: the same fixture at --limit=40 cuts the symbol window but not the rollup (files_capped="0") -> no covered_d,
+#         stop="covered: every file with a function that reaches SYM … (33 files) …".
+#   (E3)  PREMISE ARM — where the clause must NOT print: a function used as a value (value_refs=), an interface method (impls=), a
+#         file selector (--impact=FILE), a cut inside the first hop (60 direct-caller files: covered_d absent), nothing reaches SYM.
+#         FAIL on any stop=, and FAIL when the arm saw no vetoed answer (vacuous).
+#   (E4)  --for routed: "What depends on `SYM`, transitively?" routes to --impact -> stop= on the routed root.
+#   (E5)  INVARIANTS I6: a spelled --exploratory-stop=off|on rides the band answer's files_next= and all_next=; unspelled, none.
+#   (E6)  --legend=full and --json: no stop=, no covered_d. Every ON answer is well formed (xmllint).
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
+BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN -- build first (cmake --build build -j)"; exit 2; }
+command -v python3 >/dev/null 2>&1 || { echo "exploratorystopcheck: python3 required"; exit 2; }
+command -v xmllint >/dev/null 2>&1 || { echo "exploratorystopcheck: xmllint required"; exit 2; }
+WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
+echo "exploratorystopcheck: BIN=$BIN"
+unset RIPWIRE_EXPLORATORY_STOP RIPWIRE_LOOKUP_STOP
+fail=0
+python3 -I - "$BIN" "$WORK" <<'PY' || fail=1
+import json, os, re, subprocess, sys
+BIN, WORK = sys.argv[1], sys.argv[2]
+bad = [0]
+def ok(m): print("  PASS  " + m)
+def no(m): print("  FAIL  " + m); bad[0] = 1
+
+def fixture(name, files):
+    d = os.path.join(WORK, name)
+    for p, t in files.items():
+        f = os.path.join(d, p); os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "w").write(t)
+    return d
+
+def run(repo, argv, env_off=False, env_on=False):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    os.makedirs(env["TMPDIR"], exist_ok=True); os.makedirs(env["HOME"], exist_ok=True)
+    if env_off: env["RIPWIRE_EXPLORATORY_STOP"] = "0"
+    if env_on: env["RIPWIRE_EXPLORATORY_STOP"] = "1"
+    p = subprocess.run([BIN, repo, "--no-cache"] + list(argv), cwd=repo, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=300)
+    return p.returncode, p.stdout.decode("utf8", "replace"), p.stderr.decode("utf8", "replace")
+
+def body(a): return re.sub(r"<!--.*?-->", "", a, flags=re.S)
+def root_open(a):
+    m = re.search(r"<[a-z][\w-]*\b[^>]*>", body(a))
+    return m.group(0) if m else ""
+def tag_open(a, name):
+    m = re.search(r"<%s\b[^>]*>" % name, body(a))
+    return m.group(0) if m else ""
+def attr(tag, name):
+    m = re.search(r' %s="([^"]*)"' % name, tag)
+    return m.group(1) if m else None
+def wellformed(label, a):
+    x = subprocess.run(["xmllint", "--noout", "-"], input=a.encode(), capture_output=True)
+    if x.returncode != 0: no("(E6) %s: not well formed: %s" % (label, x.stderr.decode()[:200]))
+
+STRIP_ATTR = re.compile(r' (?:stop|covered_d)="[^"]*"')
+def strip_on(a):
+    """ON with the coverage page's own bytes removed: the attributes and the legend comment (whose readings follow the attributes)"""
+    return STRIP_ATTR.sub("", body(a))
+
+seen = dict(compared=0, differ=0, stop=0, vetoed=0)
+def three(repo, argv, label):
+    _, on, _ = run(repo, argv)
+    _, off_env, _ = run(repo, argv, env_off=True)
+    _, off_arg, _ = run(repo, argv + ["--exploratory-stop=off"])
+    seen["compared"] += 1
+    norm = lambda a: a.replace(" --exploratory-stop=off", "")
+    if norm(off_env) != norm(off_arg): no("(E0) %s: RIPWIRE_EXPLORATORY_STOP=0 and --exploratory-stop=off differ" % label)
+    if "stop=" in root_open(off_env) or "covered_d=" in off_env: no("(E0) %s: OFF carries stop= or covered_d=" % label)
+    if strip_on(on) != body(off_env): no("(E0) %s: ON minus stop=/covered_d= is not OFF (a row moved)" % label)
+    if on != off_env: seen["differ"] += 1
+    wellformed(label, on)
+    return on, off_env
+
+# ── fixtures ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+CHAIN = {
+ "C": ({"lib.c": "int chain_tgt(int x)\n{\n    return x + 1;\n}\n", "a.c": "int chain_tgt(int x);\nint hop_one(void)\n{\n    return chain_tgt(1);\n}\n",
+        "b.c": "int hop_one(void);\nint hop_two(void)\n{\n    return hop_one() + 1;\n}\n"}, "chain_tgt"),
+ "C++": ({"lib.cpp": "int chainTgtCc(int x)\n{\n    return x + 1;\n}\n", "a.cpp": "int chainTgtCc(int x);\nint hopOne()\n{\n    return chainTgtCc(1);\n}\n",
+          "b.cpp": "int hopOne();\nint hopTwo()\n{\n    return hopOne() + 1;\n}\n"}, "chainTgtCc"),
+ "Go": ({"go.mod": "module example.com/fix\n\ngo 1.21\n", "lib/lib.go": "package lib\n\nfunc ChainTgt(x int) int {\n\treturn x + 1\n}\n",
+         "lib/a.go": "package lib\n\nfunc HopOne() int {\n\treturn ChainTgt(1)\n}\n", "lib/b.go": "package lib\n\nfunc HopTwo() int {\n\treturn HopOne() + 1\n}\n"}, "ChainTgt"),
+ "Python": ({"pkg/__init__.py": "", "pkg/lib.py": "def chain_tgt_py(x):\n    return x + 1\n",
+             "pkg/a.py": "from pkg.lib import chain_tgt_py\n\n\ndef hop_one():\n    return chain_tgt_py(1)\n",
+             "pkg/b.py": "from pkg.a import hop_one\n\n\ndef hop_two():\n    return hop_one() + 1\n"}, "chain_tgt_py"),
+ "TS": ({"src/lib.ts": "export function chainTgtTs(x: number): number {\n  return x + 1;\n}\n",
+         "src/a.ts": "import { chainTgtTs } from './lib';\n\nexport function hopOne(): number {\n  return chainTgtTs(1);\n}\n",
+         "src/b.ts": "import { hopOne } from './a';\n\nexport function hopTwo(): number {\n  return hopOne() + 1;\n}\n"}, "chainTgtTs"),
+ "Rust": ({"Cargo.toml": "[package]\nname = \"fix\"\nversion = \"0.1.0\"\n", "src/lib.rs": "pub mod a;\n\npub fn chain_tgt_rs(x: i32) -> i32 {\n    x + 1\n}\n",
+           "src/a.rs": "use crate::chain_tgt_rs;\n\npub fn hop_one() -> i32 {\n    chain_tgt_rs(1)\n}\n\npub fn hop_two() -> i32 {\n    hop_one() + 1\n}\n"}, "chain_tgt_rs"),
+}
+
+def band_fixture(direct, second):
+    f = {"t.c": "int band_tgt(int x)\n{\n    return x + 1;\n}\n"}
+    for i in range(direct):
+        f["d%02d.c" % i] = "int band_tgt(int x);\nint near_%02d(void)\n{\n    return band_tgt(%d);\n}\n" % (i, i)
+    for j in range(second):
+        k = j % max(direct, 1)
+        f["s%02d.c" % j] = ("int near_%02d(void);\nint far_%02d_a(void)\n{\n    return near_%02d();\n}\nint far_%02d_b(void)\n{\n    return near_%02d() + 1;\n}\n"
+                            % (k, j, k, j, k))
+    return f
+
+# (E0) switch semantics
+r = fixture("chain-C", CHAIN["C"][0])
+rc, out, _ = run(r, ["--impact=chain_tgt", "--exploratory-stop=maybe"])
+if rc == 1 and out == "": ok("(E0) --exploratory-stop=maybe refused (rc 1, empty stdout)")
+else: no("(E0) --exploratory-stop=maybe: rc=%d stdout=%d B" % (rc, len(out)))
+rc, out, _ = run(r, ["--callers=chain_tgt", "--exploratory-stop=on"])
+if rc == 1 and out == "": ok("(E0) --exploratory-stop= beside --callers alone refused (rc 1)")
+else: no("(E0) --exploratory-stop= with --callers: rc=%d stdout=%d B" % (rc, len(out)))
+_, on_flag_env_off, _ = run(r, ["--impact=chain_tgt", "--exploratory-stop=on"], env_off=True)
+_, off_flag_env_on, _ = run(r, ["--impact=chain_tgt", "--exploratory-stop=off"], env_on=True)
+if "stop=" in root_open(on_flag_env_off): ok("(E0) flag over env: --exploratory-stop=on beats RIPWIRE_EXPLORATORY_STOP=0")
+else: no("(E0) --exploratory-stop=on under RIPWIRE_EXPLORATORY_STOP=0 printed no stop=")
+if "stop=" not in root_open(off_flag_env_on): ok("(E0) flag over env: --exploratory-stop=off beats RIPWIRE_EXPLORATORY_STOP=1")
+else: no("(E0) --exploratory-stop=off under RIPWIRE_EXPLORATORY_STOP=1 printed stop=")
+
+# (E1) whole reach per language
+for lang, (files, sym) in CHAIN.items():
+    r = fixture("chain-" + lang, files)
+    on, off = three(r, ["--impact=" + sym], "E1 " + lang)
+    st = attr(root_open(on), "stop")
+    want = "covered: every function that reaches %s in the indexed call graph is listed, with its file." % sym
+    if st and st.startswith(want):
+        seen["stop"] += 1; ok("(E1) %s: whole reach -> stop=\"%s…\"" % (lang, st[:60]))
+    else:
+        no("(E1) %s: expected the whole-reach clause, root=%s" % (lang, root_open(on)[:300]))
+
+# (E2) band
+r = fixture("band", band_fixture(3, 30))
+on, off = three(r, ["--impact=band_tgt"], "E2 band")
+fo = tag_open(on, "files")
+st = attr(root_open(on), "stop") or ""
+if attr(fo, "covered_d") == "1" and st.startswith("covered to d=1: every file within d=1 of band_tgt") and "(3 of 33 files)" in st:
+    seen["stop"] += 1; ok("(E2) band: covered_d=1, stop=\"%s\"" % st)
+else:
+    no("(E2) band: files=%s stop=%s" % (fo[:200], st))
+near = sorted(re.findall(r'<rf p="([^"]+)"[^>]*\bd="1"', body(on)))
+if near == ["d00.c", "d01.c", "d02.c"]: ok("(E2) the d<=1 rows are exactly the three direct-caller files")
+else: no("(E2) d=1 rows: %s" % near)
+
+# (E2b) every file: the same fixture at --limit=40 cuts the symbol window (40 of 66) but not the rollup (33 of 33 files)
+on, off = three(r, ["--impact=band_tgt", "--limit=40"], "E2b every file")
+fo = tag_open(on, "files")
+st = attr(root_open(on), "stop") or ""
+if attr(root_open(on), "capped") != "1" or attr(fo, "files_capped") != "0":
+    no("(E2b) premise lost: the window is not cut or the rollup is: root capped=%s %s" % (attr(root_open(on), "capped"), fo[:160]))
+elif attr(fo, "covered_d") is None and st == ("covered: every file with a function that reaches band_tgt in the indexed call graph is listed (33 files). "
+                                             "Read a listed file for a body; nothing further to search."):
+    seen["stop"] += 1; ok("(E2b) every file: no covered_d (the rollup is whole), stop=\"%s\"" % st[:80])
+else:
+    no("(E2b) every file: files=%s stop=%s" % (fo[:200], st))
+
+# (E3) vetoes
+VETO = [
+ ("value use", {"lib.c": "int val_tgt(int x)\n{\n    return x + 1;\n}\n", "a.c": "int val_tgt(int x);\nint use_a(void)\n{\n    return val_tgt(1);\n}\n",
+                "tab.c": "int val_tgt(int x);\nvoid reg(int (*f)(int));\nvoid setup(void)\n{\n    reg(val_tgt);\n}\n"}, ["--impact=val_tgt"]),
+ ("interface method", {"src/r.ts": "export interface Router {\n  match(p: string): number;\n}\n",
+                       "src/a.ts": "import { Router } from './r';\n\nexport class ARouter implements Router {\n  match(p: string): number {\n    return p.length;\n  }\n}\n",
+                       "src/use.ts": "import { Router } from './r';\n\nexport function go(r: Router): number {\n  return r.match('x');\n}\n"}, ["--impact=Router.match"]),
+ ("file selector", CHAIN["C"][0], ["--impact=lib.c"]),
+ ("cut inside the first hop", band_fixture(60, 0), ["--impact=band_tgt"]),   # 60 direct files: window 40, rollup 20 of 60, all d=1 -> K=0
+ ("nothing reaches it", {"lib.c": "int lone_tgt(int x)\n{\n    return x + 1;\n}\n"}, ["--impact=lone_tgt"]),
+]
+for label, files, argv in VETO:
+    r = fixture("veto-" + re.sub(r"\W", "-", label), files)
+    on, off = three(r, argv, "E3 " + label)
+    if "stop=" in root_open(on): no("(E3) %s: stop= printed: %s" % (label, attr(root_open(on), "stop")))
+    else:
+        seen["vetoed"] += 1; ok("(E3) %s: no stop= (root %s)" % (label, " ".join("%s=%s" % (k, attr(root_open(on), k)) for k in ("value_refs", "impls", "selector", "capped", "reaches") if attr(root_open(on), k) is not None)))
+    if label == "cut inside the first hop" and (attr(tag_open(on, "files"), "files_capped") != "1" or attr(root_open(on), "capped") != "1"):
+        no("(E3) cut inside the first hop: premise lost, the window or the rollup is not cut: %s" % tag_open(on, "files")[:160])
+    if label == "cut inside the first hop" and attr(tag_open(on, "files"), "covered_d") is not None:
+        no("(E3) cut inside the first hop: covered_d=%s printed" % attr(tag_open(on, "files"), "covered_d"))
+
+# (E4) routed
+# (the default legend: an explicit --legend= is not a routed call; a Python fixture: one definition, so the subject resolves)
+r = fixture("chain-Python", CHAIN["Python"][0])
+_, on, _ = run(r, ["--for=What depends on `chain_tgt_py`, transitively?"])
+_, off, _ = run(r, ["--for=What depends on `chain_tgt_py`, transitively?", "--exploratory-stop=off"])
+if "<route" in on and "stop=" in root_open(on) and "stop=" not in root_open(off): ok("(E4) routed transitive question: stop= on the routed root, none OFF")
+else: no("(E4) routed: route=%s root=%s" % ("<route" in on, root_open(on)[:240]))
+wellformed("E4 routed", on)
+
+# (E5) I6
+r = fixture("band", band_fixture(3, 30))
+for spec in ("off", "on"):
+    _, a, _ = run(r, ["--impact=band_tgt", "--exploratory-stop=" + spec])
+    nexts = re.findall(r' (?:files_next|all_next)="([^"]*)"', body(a))
+    if nexts and all(n.endswith(" --exploratory-stop=" + spec) for n in nexts): ok("(E5) spelled =%s rides files_next=/all_next= (%d)" % (spec, len(nexts)))
+    else: no("(E5) spelled =%s: %s" % (spec, nexts))
+_, a, _ = run(r, ["--impact=band_tgt"])
+if "--exploratory-stop" not in a and re.search(r' files_next="', a): ok("(E5) unspelled: no flag on any next= (premise: files_next= seen)")
+else: no("(E5) unspelled answer carries the flag, or no files_next=")
+
+# (E6) full legend, JSON
+_, a, _ = run(r, ["--impact=band_tgt", "--legend=full"])
+if "stop=" not in root_open(a) and "covered_d" not in a: ok("(E6) --legend=full: no stop=, no covered_d")
+else: no("(E6) --legend=full carries the coverage page")
+_, a, _ = run(r, ["--impact=band_tgt", "--json"])
+if "covered_d" not in a and '"stop"' not in a: ok("(E6) --json: no covered_d, no stop")
+else: no("(E6) --json carries the coverage page")
+
+# premise counts
+print("  premise: compared=%(compared)d ON!=OFF=%(differ)d stop pages=%(stop)d vetoed=%(vetoed)d" % seen)
+if seen["stop"] == 0: no("(E1/E2) premise: no stop page printed (vacuous)")
+if seen["vetoed"] == 0: no("(E3) premise: no vetoed answer seen (vacuous)")
+if seen["differ"] == 0: no("(E0) premise: the switch changed nothing")
+sys.exit(1 if bad[0] else 0)
+PY
+[ "$fail" = 0 ] && echo "exploratorystopcheck: PASS" || echo "exploratorystopcheck: FAIL"
+exit $fail

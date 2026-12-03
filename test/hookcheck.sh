@@ -815,11 +815,23 @@ if command -v jq >/dev/null 2>&1 && [ -f "$SETTINGS" ]; then
 fi
 
 # ── (10) installer never bundles --hook into default/--codex/--claude runs ─────────────────────────
+# Since 2026-12-02 (lane WORKFLOW-DEFAULT) a default Claude install writes ONE settings.json entry, the workflow hook
+# (test/workflowhookcheck.sh (D)); this arm pins that none of THIS hook's entries ride along with it, and that the
+# opt-out leaves settings.json untouched as before.
 DEFAULT_HOME="$TMP/defaulthome"; mkdir -p "$DEFAULT_HOME"
 HOME="$DEFAULT_HOME" bash "$INSTALL" >/dev/null 2>&1
-[ -f "$DEFAULT_HOME/.claude/settings.json" ] \
-    && no "default install.sh (no flag) touched settings.json — --hook must be opt-in only" \
-    || ok "default install.sh (no flag) never touches settings.json"
+if [ -f "$DEFAULT_HOME/.claude/settings.json" ] && grep -q 'ripwire-workflow' "$DEFAULT_HOME/.claude/settings.json"; then
+    grep -q 'ripwire-nudge' "$DEFAULT_HOME/.claude/settings.json" \
+        && no "default install.sh (no flag) registered the nudge hook — --hook must be opt-in only" \
+        || ok "default install.sh (no flag) registers no nudge hook (its one settings.json entry is the workflow hook)"
+else
+    no "default install.sh (no flag) wrote no workflow entry: the arm above inspected nothing"
+fi
+OPTOUT_HOME="$TMP/optouthome"; mkdir -p "$OPTOUT_HOME"
+HOME="$OPTOUT_HOME" bash "$INSTALL" --no-hook-workflow >/dev/null 2>&1
+[ -f "$OPTOUT_HOME/.claude/settings.json" ] \
+    && no "install.sh --no-hook-workflow touched settings.json" \
+    || ok "install.sh --no-hook-workflow never touches settings.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 # (11) THE SUBSTITUTION METER (Track B §S2, 2026-08-11)

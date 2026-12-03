@@ -274,7 +274,7 @@ PROFILE_SCOPE_DESCRIBE( "strings: buildNewlineOffsets (byte scan for newline)" )
 }
 inline std::uint32_t lineAtByte( const std::vector<std::uint32_t>& nlOffsets, std::uint32_t bytePos ) noexcept
 {
-    return std::uint32_t( 1 + ( std::lower_bound( nlOffsets.begin(), nlOffsets.end(), bytePos ) - nlOffsets.begin() ) );
+    return std::uint32_t( 1 + ( rw::sortutil::lowerBound( nlOffsets.begin(), nlOffsets.end(), bytePos ) - nlOffsets.begin() ) );
 }
 
 // One AstMatch row from one [startByte,endByte) span of one file. THE single place a match's snippet is

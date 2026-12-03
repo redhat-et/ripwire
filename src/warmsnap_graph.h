@@ -12,6 +12,7 @@
 #include "warmsnap.h"
 #include "infra/emit.h"   // rw::emitTo, faultSwitchOnOnce — RIPWIRE_STATS's `[warmsnap] deps` line, the DEPS-REREAD mutants
 #include "memstats.h"     // memstats::enabled — RIPWIRE_STATS gates that line
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 namespace rw::warmsnap
 {
@@ -607,7 +608,7 @@ inline Graph buildGraphRecorded( Session& s, const IngestResult& ing )
         {
             return g;
         }
-        if( d.seam != depwatch::Seam::WholeFile || !std::binary_search( ing.files.begin(), ing.files.end(), d.path ) )
+        if( d.seam != depwatch::Seam::WholeFile || !rw::sortutil::binarySearch( ing.files.begin(), ing.files.end(), d.path ) )
         {
             deps.push_back( std::move( d ) );
         }

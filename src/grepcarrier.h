@@ -119,7 +119,7 @@ inline std::vector<std::uint64_t> valueSitesOf( const IngestResult& rd, std::spa
     for( std::uint32_t i = 0; i < rd.references.size(); ++i )
     {
         const Reference& r = rd.references[i];
-        if( r.role == RefRole::Value && !r.fieldName().starts_with( '@' ) && std::ranges::binary_search( names, std::string_view( r.calleeName ), sortutil::svLess ) )
+        if( r.role == RefRole::Value && !r.fieldName().starts_with( '@' ) && rw::sortutil::binarySearch( names, std::string_view( r.calleeName ), sortutil::svLess ) )
         {
             candidates.push_back( i );
         }
@@ -210,8 +210,8 @@ inline std::vector<ReadHit> readSitesOf( const IngestResult& rd, std::span<const
         {
             continue;
         }
-        const auto it = std::ranges::lower_bound( names, std::string_view( r.calleeName ), sortutil::svLess );
-        if( it == names.end() || *it != r.calleeName || std::ranges::binary_search( valueSites, ( std::uint64_t( r.fileId ) << 32 ) | r.startByte ) )
+        const auto it = rw::sortutil::lowerBound( names, std::string_view( r.calleeName ), sortutil::svLess );
+        if( it == names.end() || *it != r.calleeName || rw::sortutil::binarySearch( valueSites, ( std::uint64_t( r.fileId ) << 32 ) | r.startByte ) )
         {
             continue;   // another name, or a site the uses verb serves as role="value", not a read
         }
@@ -250,9 +250,9 @@ inline void fillReads( const IngestResult& ing, const IngestResult& rd, std::spa
             continue;
         }
         const std::string_view name = ing.symbols[ rows[r].ids.front() ].name;
-        const std::uint32_t    k    = std::uint32_t( std::ranges::lower_bound( names, name, sortutil::svLess ) - names.begin() );
+        const std::uint32_t    k    = std::uint32_t( rw::sortutil::lowerBound( names, name, sortutil::svLess ) - names.begin() );
         ASSUME( k < names.size() && names[k] == name, "every readsKnown row queued its name" );
-        const auto [ first, last ] = std::ranges::equal_range( hits, k, {}, &ReadHit::name );   // hits are sorted by name first
+        const auto [ first, last ] = rw::sortutil::equalRange( hits, k, {}, &ReadHit::name );   // hits are sorted by name first
         out[r].reads = std::uint32_t( last - first );
         for( auto h = first; h != last && out[r].at.size() < kGrepCarrierShown; ++h )
         {

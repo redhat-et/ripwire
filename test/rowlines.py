@@ -6,7 +6,8 @@
 It keys on the DATA, never on the legend, so a continuation page or a --legend-seen answer (no legend) decodes too:
   * a <sigs>/<tail> whose only child is one CDATA is in line form: each line is a row (parse_line);
   * a <sigs> whose last attribute is rseq="1" elides sequential ranks: a <d>/<t> row with no r= has the previous row's + 1;
-  * the two legend clauses, where the encoder writes them (last before </ctx>), are removed.
+  * the two legend clauses, where the encoder writes them (last before </ctx>), are removed, and READ-NARROW-A's ranged-pointer
+    clause wherever it sits (a --legend=ref answer writes its own notes after it).
 An element-form answer is returned unchanged, so a gate may decode unconditionally.
 
 A gate that reads rows as ELEMENTS pipes the answer through this first and then asserts exactly what it asserted before:
@@ -20,6 +21,9 @@ RSEQ_CLAUSE = b"<!-- sigs rseq=1: a row with no r= has the previous row's r= plu
 ROWS_CLAUSE = (b"<!-- sigs/tail rows are lines: 'P SYMS' is <t p=P sym=SYMS/> (a space between), then tab-separated k=v are its other attributes; "
                b"'P:L-E N k=v.. | SIG' is <d p=P l=L e=E n=N k=v..>SIG</d>; values are unescaped; a line starting with &lt; is the row verbatim; "
                b"est_tokens= may price the element form: an upper bound -->")
+# READ-NARROW-A (src/forreadnarrowswitch.h): the clause a page carries after ROWS_CLAUSE when a pointer line holds its range
+RANGED_CLAUSE = b"<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->"
+P_RANGE = re.compile(rb"([0-9]+)-([0-9]+) ")
 NAME = re.compile(rb"[A-Za-z_][A-Za-z0-9_.:-]*")
 D_HEAD = re.compile(rb"(.+?):([0-9]+)(?:-([0-9]+))? (\S+)")
 D_ATTR = re.compile(rb" ([A-Za-z_][A-Za-z0-9_.:-]*)=(?:\"([^\"]*)\"|([^\s\"]\S*|))(?= |$)")
@@ -32,7 +36,8 @@ def tag(name, attrs, selfclose): return b"<" + name + b"".join(b" " + a + b'="' 
 
 def parse_pointer(line):
     f = line.split(b"\t"); p, sp, sym = f[0].partition(b" ")
-    attrs = [(b"p", esc_attr(p))] + ([(b"sym", esc_attr(sym))] if sp else [])
+    r = P_RANGE.match(sym) if sp else None   # READ-NARROW-A: 'P L-E SYMS' is <t p= sym= l= e=/>
+    attrs = [(b"p", esc_attr(p))] + ([(b"sym", esc_attr(sym[r.end():] if r else sym))] if sp else []) + ([(b"l", r.group(1)), (b"e", r.group(2))] if r else [])
     for x in f[1:]:
         a, _, v = x.partition(b"="); attrs.append((a, esc_attr(v)))
     return tag(b"t", attrs, True)
@@ -121,13 +126,32 @@ def unrank(body):
     return b"".join(out) + body[at:]
 
 
+def in_cdata(b, at):
+    """Is offset `at` inside a CDATA section (opened before it, not closed by then)?"""
+    o = b.rfind(b"<![CDATA[", 0, at)
+    if o < 0: return False
+    c = b.find(b"]]>", o)
+    return c < 0 or c + 3 > at
+
+
+def without_row_clauses(head):
+    """The page before </ctx> without the legend clauses the line form adds."""
+    ranged = False
+    for c in (RANGED_CLAUSE, ROWS_CLAUSE, RSEQ_CLAUSE):
+        if head.endswith(c): head = head[:-len(c)]; ranged = ranged or c == RANGED_CLAUSE
+    if ranged: return head
+    # a --legend=ref answer (MCP, legendseen.h) drops the row clause it already sent and writes its own notes after the rest, so
+    # the ranged-pointer clause (not a dictionary entry) can sit before them: the last copy outside CDATA is removed (a served
+    # signature or body may spell the clause's bytes, e.g. forreadnarrow.h's own kRangedPointerClause)
+    i = head.rfind(RANGED_CLAUSE)
+    while i >= 0 and in_cdata(head, i): i = head.rfind(RANGED_CLAUSE, 0, i)
+    return head if i < 0 else head[:i] + head[i + len(RANGED_CLAUSE):]
+
+
 def decode(b):
     k = b.rfind(b"</ctx>")
     if k >= 0:
-        head = b[:k]
-        for c in (ROWS_CLAUSE, RSEQ_CLAUSE):
-            if head.endswith(c): head = head[:-len(c)]
-        b = head + b[k:]
+        b = without_row_clauses(b[:k]) + b[k:]
     for name, s, e, c in reversed(top_sections(b)):
         otag = b[s:e]; body = b[e:c]
         if body.startswith(b"<![CDATA[") and body.endswith(b"]]>") and body.find(b"]]>") == len(body) - 3:
@@ -136,6 +160,34 @@ def decode(b):
             otag = otag[:-len(b' rseq="1">')] + b">"; body = unrank(body)
         b = b[:s] + otag + body + b[c:]
     return b
+
+
+T_RANGE = re.compile(rb'(<t p="([^"]*)" sym="([^"]*)") l="([0-9]+)" e="([0-9]+)"')
+
+
+def unranged(b):
+    """READ-NARROW-A's ranges taken out of an ELEMENT-form answer (decode a line-form one first): (bytes, {(p, sym): (l, e)}).
+    The ranges are decorations written on the finished page while it stays under ITS ceiling (src/forreadnarrow.h), so two forms of
+    one answer whose ceilings differ (paged vs whole, pointer vs inline bodies, with vs without an extra block) may carry different
+    SETS of them. A gate that compares such forms row for row compares them without, and checks with ranges_agree() that no pointer
+    got two different ranges. A key seen twice on one page with two ranges maps to None (never agrees). A pointer spelled inside a
+    CDATA (a served body or signature) is text, not a decoration: it stays, and a change to it still fails a byte comparison."""
+    found = {}
+    def cut(m):
+        if in_cdata(b, m.start()): return m.group(0)
+        k, v = (m.group(2), m.group(3)), (m.group(4), m.group(5))
+        found[k] = v if found.get(k, v) == v else None
+        return m.group(1)
+    return T_RANGE.sub(cut, b), found
+
+
+def ranges_agree(*maps):
+    """True when every (p, sym) carries the same range wherever it carries one (a range on one side only is a decoration)."""
+    seen = {}
+    for m in maps:
+        for k, v in m.items():
+            if v is None or seen.setdefault(k, v) != v: return False
+    return True
 
 
 if __name__ == "__main__":

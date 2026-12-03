@@ -1728,7 +1728,7 @@ inline RecallMirrorTrees recallMirrorTrees( const IngestResult& ing, const std::
         }
     }
     std::sort( docPaths.begin(), docPaths.end(), sortutil::svLess );
-    const auto isDocPath = [ & ]( std::string_view p ) { return std::binary_search( docPaths.begin(), docPaths.end(), p, sortutil::svLess ); };
+    const auto isDocPath = [ & ]( std::string_view p ) { return rw::sortutil::binarySearch( docPaths.begin(), docPaths.end(), p, sortutil::svLess ); };
 
     struct DirCounts
     {

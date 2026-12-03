@@ -230,7 +230,7 @@ inline TypeUseTier typeUseTier( const IngestResult& ing, std::span<const NodeId>
                { return a->fileId != b->fileId ? a->fileId < b->fileId : a->startByte < b->startByte; } );
     const auto shadowed = [ & ]( const AstMatch& m )
     {
-        auto it = std::lower_bound( shadows.begin(), shadows.end(), m.fileId, []( const AstMatch* sc, std::uint32_t f ) { return sc->fileId < f; } );
+        auto it = rw::sortutil::lowerBound( shadows.begin(), shadows.end(), m.fileId, []( const AstMatch* sc, std::uint32_t f ) { return sc->fileId < f; } );
         for( ; it != shadows.end() && ( *it )->fileId == m.fileId && ( *it )->startByte <= m.startByte; ++it )
         {
             if( m.endByte <= ( *it )->endByte )
@@ -277,7 +277,7 @@ inline TypeUseTier typeUseTier( const IngestResult& ing, std::span<const NodeId>
     tier.sitesCapped = std::any_of( perTag.begin(), perTag.end(), []( std::size_t n ) { return n >= kTypeMentionMatchBudget; } );
     rw::sortutil::sortUnique( tier.users );
     rw::sortutil::sortUnique( tier.scopeFiles );
-    std::erase_if( tier.scopeFiles, [ & ]( std::uint32_t f ) { return std::binary_search( tier.defFiles.begin(), tier.defFiles.end(), f ); } );
+    std::erase_if( tier.scopeFiles, [ & ]( std::uint32_t f ) { return rw::sortutil::binarySearch( tier.defFiles.begin(), tier.defFiles.end(), f ); } );
     ENSURES( std::is_sorted( tier.users.begin(), tier.users.end() ), "users ascend (the reach merge below relies on it)" );
     return tier;
 }
@@ -311,7 +311,7 @@ inline ImpactReach impactReachWithTypes( const Graph& g, std::span<const NodeId>
     r.typeOnly.assign( r.depth.size(), 0 );
     for( const NodeId n : r.reach )
     {
-        r.typeOnly[n] = std::binary_search( byCalls.begin(), byCalls.end(), n ) ? 0 : 1;
+        r.typeOnly[n] = rw::sortutil::binarySearch( byCalls.begin(), byCalls.end(), n ) ? 0 : 1;
     }
     return r;
 }

@@ -47,6 +47,9 @@ RECON="$ROOT/test/lib/importrowrecon.py"
 GOLD="$ROOT/test/importrowshortfix/golden"
 JSFIX="$ROOT/test/impactimportfix"
 export PYTHONDONTWRITEBYTECODE=1
+# EXPLORATORY-STOP (#921) adds a stop= verdict to an --impact root the answer covers; the goldens pin the importer rows and the
+# rest of the element as they were before it, and this gate's subject is the row form, so the stop page is switched off (train 0.7.1).
+export RIPWIRE_EXPLORATORY_STOP=0
 export LC_ALL=C
 
 fail=0

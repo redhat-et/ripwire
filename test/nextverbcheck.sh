@@ -123,8 +123,10 @@ rrun --edit-check=area_of_triangle >"$TMP/ec2"; checkNext "edit-check unchanged"
 
 echo "=== (2) --impact → --safe-delete=SYM; --callers → --uses=SELECTOR (@FILE:LINE mirrored); --callees → --expand=SYM ==="
 rrun --impact=distance >"$TMP/im"; checkNext "impact" "$TMP/im" '^--safe-delete=distance$'
-rrun --callers=distance >"$TMP/ca"; checkNext "callers" "$TMP/ca" '^--uses=distance$'
-rrun --callers=@geometry.cpp:5 >"$TMP/ca2"; checkNext "callers @FILE:LINE" "$TMP/ca2" '^--uses=@geometry\.cpp:5$'
+# S4 STOP-PAGE: an EXACT callers answer is a stop page and drops its next= (lookupstopcheck L1, the kCallersDropped rule); this lens
+# pins what the follow-up names when one is printed, so these two run with the stop page off (train 0.7.1)
+RIPWIRE_LOOKUP_STOP=0 rrun --callers=distance >"$TMP/ca"; checkNext "callers" "$TMP/ca" '^--uses=distance$'
+RIPWIRE_LOOKUP_STOP=0 rrun --callers=@geometry.cpp:5 >"$TMP/ca2"; checkNext "callers @FILE:LINE" "$TMP/ca2" '^--uses=@geometry\.cpp:5$'
 rrun --callees=total_area >"$TMP/ce"; checkNext "callees" "$TMP/ce" '^--expand=total_area$'
 rrun --callers=distance --format=columnar >"$TMP/cac"; checkNext "callers columnar" "$TMP/cac" '^--uses=distance$'
 

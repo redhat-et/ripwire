@@ -629,7 +629,7 @@ struct LegendSession
         std::sort( held.begin(), held.end(), rw::sortutil::svLess );
         for( std::size_t id = kTermBase; id < kForBase; ++id )
         {
-            if( served[ id ] == 0 && std::binary_search( held.begin(), held.end(), entryBody( id ), rw::sortutil::svLess ) ) { served[ id ] = 1; }
+            if( served[ id ] == 0 && rw::sortutil::binarySearch( held.begin(), held.end(), entryBody( id ), rw::sortutil::svLess ) ) { served[ id ] = 1; }
         }
         refOn = true;
     }

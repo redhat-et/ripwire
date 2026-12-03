@@ -142,7 +142,9 @@ fi
 
 # ── (2) [P] the routed answer IS the verb's answer: minus <route>, KB1's <bodies of="key"> (src/forkeybody.h; forkeybodycheck
 # pins it) and the legend it is --callers byte for byte ───────
-if run a2 plain --callers=compute_total; then
+# S4 STOP-PAGE: a routed who-calls answer is report-only and keeps its page (verbs_forroute.h assembleRoutedHead); the bare
+# --callers call takes the stop page on its own root, so the call it is compared with here runs with the stop page off.
+if RIPWIRE_LOOKUP_STOP=0 run a2 plain --callers=compute_total; then
     A="$( fromRoot "$DIR/a1.out" | python3 -c 'import re,sys; d=re.sub(r"<route [^>]*/>","",sys.stdin.read(),count=1); sys.stdout.write(re.sub(r"<bodies of=\"key\"[^>]*>.*?</bodies>","",d,count=1,flags=re.S))' )"
     B="$( fromRoot "$DIR/a2.out" )"
     [ -n "$B" ] && grep -q '<route ' "$DIR/a1.out" && [ "$A" = "$B" ]
@@ -404,6 +406,10 @@ printf '%s' "$LG" | grep -q 'text_only n=' && ! printf '%s' "$( legendOf "$DIR/a
 say $? "(21) [P] the legend defines <text_only n= capped=> / <tx p=> when a fold is printed (present-only)" "(21) [P] text_only undefined in the legend"
 
 # ── ES arms (22–25): page 1 ends early after a leading <callers by="subject"> block that proves itself complete ─────
+# S2 SUBJECT-ROUTE: by default "Who calls compute_total?" is ROUTED to --callers on the subject the question names (subjectroutecheck
+# pins that); the early page these arms read is the --for page S2's switch keeps, so they run under RIPWIRE_QSUBJECT=report (the
+# next= replay in (22) included), and the switch is restored after (25)
+export RIPWIRE_QSUBJECT=report
 Q_ES='Who calls compute_total?'
 if run e22 plain --for="$Q_ES" && run e22f plain --for="$Q_ES" --page-bytes=12000; then
     R="$( rootOpen "$DIR/e22.out" )"
@@ -441,6 +447,7 @@ if run e25 plain --for='Trace the transitive callers of compute_total.' && run e
     cmp -s "$DIR/e25.out" "$DIR/e25f.out"
     say $? "(25) [N] ES: a transitive question is today's page" "(25) [N] ES fired on a transitive question"
 fi
+unset RIPWIRE_QSUBJECT
 
 # ── CALLEES VETO arms (26–29): a question that asks what X CALLS is never routed (RT2-V, forroute.h asksCallees) ─────
 # The what-it-calls ROUTE (RT2-C) failed its single confirmation and was reverted; the shipped rule used to send these to
@@ -581,7 +588,7 @@ contArm(){ # $1 id $2 question $3 verb flag (--uses / --impact) $4 kind $5 the v
 contArm f36 'Where is `target_fn` used?' --uses where-used 100
 contArm f37 'Trace the transitive callers of `target_fn`.' --impact transitive 40
 # (38) [N] an unwindowed routed answer keeps the verb's own root next= (no has_more)
-run f38 plain --for='Who calls `compute_total`?'; run f38v plain --callers=compute_total
+run f38 plain --for='Who calls `compute_total`?'; RIPWIRE_LOOKUP_STOP=0 run f38v plain --callers=compute_total   # S4: as (2)
 [ "$( rootNext "$DIR/f38.out" )" = "$( rootNext "$DIR/f38v.out" )" ]
 say $? "(38) [N] unwindowed routed answer: root next= is the verb's own ('$( rootNext "$DIR/f38v.out" )')" "(38) [N] root next= became '$( rootNext "$DIR/f38.out" )'"
 # (39) [N] an unrouted question with --offset is the --for file page, as before (the opt-out spelling of the same call)

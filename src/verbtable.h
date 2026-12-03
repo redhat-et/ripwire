@@ -20,6 +20,7 @@
 // depends on binary_search finding every entry it exercises. All entries lowercase (matched against the
 // lowercased first split-token of a symbol name).
 
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -54,7 +55,7 @@ inline constexpr std::array<std::string_view, 124> kKnownVerbs = {
 };
 
 // std::string_view has a constexpr operator<, so this check runs at compile time -- a future edit that
-// breaks the ascending-sort contract std::binary_search (below, at the one call site) depends on fails
+// breaks the ascending-sort contract rw::sortutil::binarySearch (below, at the one call site) depends on fails
 // the build, not just the gate. There is deliberately no isKnownVerb() wrapper here: a bare one-line
 // `return std::algorithm(...)` forwarder over a small fixed container is exactly the shape
 // rw::isOneOf and notes::sortNotes already are, and adding a third structurally-identical

@@ -10,6 +10,7 @@
 
 #include "infra/depwatch.h"   // Log / Armed — which files a build read, so a build that read one is never kept
 #include "infra/emit.h"       // faultSwitchOnOnce — the mutation arms' switches
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstddef>
@@ -114,7 +115,7 @@ public:
         }
         for( const depwatch::Dep& d : m_log.deps )
         {
-            if( d.seam != depwatch::Seam::WholeFile || !std::binary_search( sortedFiles.begin(), sortedFiles.end(), d.path ) )
+            if( d.seam != depwatch::Seam::WholeFile || !rw::sortutil::binarySearch( sortedFiles.begin(), sortedFiles.end(), d.path ) )
             {
                 return false;   // a config read, an existence probe, or a poisoned log: the build's inputs are not all pinned
             }

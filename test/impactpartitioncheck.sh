@@ -94,9 +94,14 @@ def no(msg):
     print("  FAIL  " + msg)
     fail[0] = 1
 
-def run(args):
-    p = subprocess.run([BIN, "."] + args, capture_output=True, text=True, timeout=60)
+def run(args, env=None):
+    p = subprocess.run([BIN, "."] + args, capture_output=True, text=True, timeout=60, env=env)
     return p.stdout
+
+# EXPLORATORY-STOP (src/lookupstop.h): the CLI's default --impact answer carries the coverage page (stop=, covered_d= and their
+# readings); the MCP impact tool does not yet (INVARIANTS I7, CLI first — S4's lookup rows likewise). The twin compares the
+# document the two front doors share, so its CLI half runs with the page off (by env: a spelled flag would ride every next=).
+TWIN_ENV = dict(os.environ, RIPWIRE_EXPLORATORY_STOP="0")
 
 def norm_path(p):
     p = p.split(":", 1)[0]           # drop ":line" if present
@@ -292,7 +297,7 @@ for seed_i, name in enumerate(seed_names):
             twin_type_seen[0] += 1
         if seed_i % TWIN_STRIDE == 0 or (is_type_seed and twin_type_seen[0] <= TWIN_TYPE_EXTRA):
             twin_checked[0] += 1
-            if not same_doc(doc, run(["--impact=%s" % sel, "--limit=5000"])):
+            if not same_doc(doc, run(["--impact=%s" % sel, "--limit=5000"], TWIN_ENV)):
                 twin_bad.append(sel)
     rec = None
     if is_type_seed:

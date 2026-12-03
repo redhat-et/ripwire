@@ -59,7 +59,7 @@ inline constexpr std::size_t kBackHopWidth = 16;
 inline bool builtinSpelledCall( const Reference& call ) noexcept
 {
     const std::span<const std::string_view> table = BuiltinMethodGate::tableFor( call.lang );
-    return call.qualifier.empty() && std::binary_search( table.begin(), table.end(), std::string_view( call.calleeName ), sortutil::svLess );
+    return call.qualifier.empty() && rw::sortutil::binarySearch( table.begin(), table.end(), std::string_view( call.calleeName ), sortutil::svLess );
 }
 
 // #11 (HOP1 Stage 0, hono `this.router.match( method, path )`): builtinSpelledCall reads the NAME alone, so a declined call on a
@@ -104,7 +104,7 @@ public:
     void classesNamed( std::string_view name, std::vector<NodeId>& out ) const
     {
         buildOnce();
-        for( auto it = std::ranges::lower_bound( m_classIds, name, sortutil::svLess, &ClassName::name ); it != m_classIds.end() && it->name == name; ++it )
+        for( auto it = rw::sortutil::lowerBound( m_classIds, name, sortutil::svLess, &ClassName::name ); it != m_classIds.end() && it->name == name; ++it )
         {
             out.push_back( it->id );
         }
@@ -133,7 +133,7 @@ private:
         {
             return d;
         }
-        const auto       lo   = std::ranges::lower_bound( m_classes, s.fileId, {}, &ClassSpan::fileId );
+        const auto       lo   = rw::sortutil::lowerBound( m_classes, s.fileId, {}, &ClassSpan::fileId );
         const ClassSpan* best = nullptr;
         for( auto it = lo; it != m_classes.end() && it->fileId == s.fileId; ++it )
         {
@@ -203,7 +203,7 @@ private:
             // (4) this class states one in-tree class for the field; stating none (a primitive, a base's field), two spellings, or
             // a class the tree does not define leaves the builtin reading standing
             const std::string_view type = lookup( m_fields, owner, ch.path );
-            return !type.empty() && std::ranges::binary_search( m_classNames, type, sortutil::svLess );
+            return !type.empty() && rw::sortutil::binarySearch( m_classNames, type, sortutil::svLess );
         } );
     }
 
@@ -424,13 +424,13 @@ public:
     {
         build();
         std::vector<NodeId> fns;
-        const auto site = std::ranges::lower_bound( m_sites, ref, {}, &Site::ref );
+        const auto site = rw::sortutil::lowerBound( m_sites, ref, {}, &Site::ref );
         if( site == m_sites.end() || site->ref != ref || !site->put )
         {
             return fns;
         }
         const std::uint32_t idx = std::uint32_t( site - m_sites.begin() );
-        for( auto it = std::ranges::lower_bound( m_pairs, idx, {}, &Pair::put ); it != m_pairs.end() && it->put == idx; ++it )
+        for( auto it = rw::sortutil::lowerBound( m_pairs, idx, {}, &Pair::put ); it != m_pairs.end() && it->put == idx; ++it )
         {
             if( it->reader != site->fn )
             {
@@ -445,7 +445,7 @@ public:
     {
         build();
         std::vector<std::uint32_t> refs;
-        for( auto it = std::ranges::lower_bound( m_putsByFn, std::pair<NodeId, std::uint32_t>( u, 0u ) ); it != m_putsByFn.end() && it->first == u; ++it )
+        for( auto it = rw::sortutil::lowerBound( m_putsByFn, std::pair<NodeId, std::uint32_t>( u, 0u ) ); it != m_putsByFn.end() && it->first == u; ++it )
         {
             refs.push_back( it->second );
         }
@@ -507,7 +507,7 @@ private:
                 continue;   // an inheritance cycle by name (two same-named classes) ends here
             }
             seen.push_back( c );
-            const auto lo = std::ranges::lower_bound( m_bases, std::pair<NodeId, NodeId>( c, 0 ) );
+            const auto lo = rw::sortutil::lowerBound( m_bases, std::pair<NodeId, NodeId>( c, 0 ) );
             for( auto it = lo; it != m_bases.end() && it->first == c; ++it )
             {
                 todo.push_back( it->second );
@@ -887,8 +887,8 @@ private:
             m_refs.reserve( m_by.size() );
             std::ranges::transform( m_by, std::back_inserter( m_refs ), [ ]( const std::pair<NodeId, std::uint32_t>& e ) { return e.second; } );
         }
-        const auto lo = std::ranges::lower_bound( m_by, std::pair<NodeId, std::uint32_t>( u, 0u ) );
-        const auto hi = std::ranges::lower_bound( m_by, std::pair<NodeId, std::uint32_t>( u + 1, 0u ) );
+        const auto lo = rw::sortutil::lowerBound( m_by, std::pair<NodeId, std::uint32_t>( u, 0u ) );
+        const auto hi = rw::sortutil::lowerBound( m_by, std::pair<NodeId, std::uint32_t>( u + 1, 0u ) );
         return std::span<const std::uint32_t>( m_refs ).subspan( std::size_t( lo - m_by.begin() ), std::size_t( hi - lo ) );
     }
 
@@ -1480,7 +1480,7 @@ inline bool edgeTo( const Graph& g, ConnectEdge e )
 {
     const auto first = g.outTargets.begin() + std::ptrdiff_t( g.outOff[ e.from ] );
     const auto last  = g.outTargets.begin() + std::ptrdiff_t( g.outOff[ e.from + 1 ] );
-    return std::binary_search( first, last, e.to );
+    return rw::sortutil::binarySearch( first, last, e.to );
 }
 
 // Whether some non-test, non-terminal function has a graph edge to every terminal: then the graph answers, nothing is hedged.
@@ -1488,7 +1488,7 @@ inline bool resolvedCommonCallerExists( const IngestResult& ing, const Graph& g,
 {
     for( NodeId u = 0; u < nodeCount; ++u )
     {
-        if( std::ranges::all_of( terms, [ & ]( NodeId t ) { return edgeTo( g, { .from = u, .to = t } ); } ) && !std::ranges::binary_search( terms, u ) && !pathDefInTests( ing, u ) )
+        if( std::ranges::all_of( terms, [ & ]( NodeId t ) { return edgeTo( g, { .from = u, .to = t } ); } ) && !rw::sortutil::binarySearch( terms, u ) && !pathDefInTests( ing, u ) )
         {
             return true;
         }
@@ -1514,7 +1514,7 @@ inline std::vector<std::vector<DeclinedWay>> declinedWaysPerTerminal( const Inge
         {
             const NodeId        from  = g.declinedSiteCaller[ site ];
             const std::uint32_t cands = declinedCrossingCands( g, rule, site, terms[ k ] );
-            if( cands > 0 && cands <= kBackHopWidth && from < nodeCount && !std::ranges::binary_search( terms, from ) )
+            if( cands > 0 && cands <= kBackHopWidth && from < nodeCount && !rw::sortutil::binarySearch( terms, from ) )
             {
                 const std::uint32_t ref = g.declinedSiteRef[ site ];
                 ways[ k ].push_back( DeclinedWay{ from, ing.references[ ref ].line, ref, cands } );
@@ -1532,7 +1532,7 @@ inline std::optional<ConnectResult::DeclinedJoint> jointThrough( const Graph& g,
     ConnectResult::DeclinedJoint j{ fn, {} };
     for( std::size_t k = 0; k < terms.size(); ++k )
     {
-        const auto it = std::ranges::lower_bound( ways[ k ], fn, { }, &DeclinedWay::fn );
+        const auto it = rw::sortutil::lowerBound( ways[ k ], fn, { }, &DeclinedWay::fn );
         if( it != ways[ k ].end() && it->fn == fn )
         {
             j.links.push_back( ConnectResult::DeclinedLink{ terms[ k ], it->ref, it->cands } );

@@ -2316,7 +2316,7 @@ inline void harvestShellFileLine( std::string_view line, std::uint32_t lineNo, F
 // `reads` is the file's Bash reads sorted by (name, line, col).
 inline bool shellWriteReadsItself( const std::vector<const FileHarvest::Read*>& reads, const FileHarvest::Read& w )
 {
-    const auto it = std::lower_bound( reads.begin(), reads.end(), w, []( const FileHarvest::Read* r, const FileHarvest::Read& x )
+    const auto it = rw::sortutil::lowerBound( reads.begin(), reads.end(), w, []( const FileHarvest::Read* r, const FileHarvest::Read& x )
     {
         return std::tie( r->name, r->line, r->col ) < std::tie( x.name, x.line, x.stmtCol );
     } );
@@ -2970,7 +2970,7 @@ inline void finishGate( Gate& g )
         sites->erase( std::unique( sites->begin(), sites->end(), siteSame ), sites->end() );
     }
     // Ambient is a Bash lane verdict: a getenv("HOME") gate in C keeps the exact bytes it always had.
-    g.isAmbient = g.kind == GateKind::Env && std::ranges::binary_search( kAmbientEnvNames, std::string_view( g.name ), sortutil::svLess )
+    g.isAmbient = g.kind == GateKind::Env && rw::sortutil::binarySearch( kAmbientEnvNames, std::string_view( g.name ), sortutil::svLess )
                && std::any_of( g.reads.begin(), g.reads.end(), []( const Site& r ) { return r.sh.form != ShellForm::None; } );
 }
 

@@ -178,11 +178,24 @@ U1ROOT="$( root_of uses <"$TMP/u1.xml" )"
 { printf '%s' "$U1ROOT" | grep -q 'counts_floor="1"' && ! printf '%s' "$U1ROOT" | grep -q 'complete='; } \
     && ok 'uses: still a floor (counts_floor=), never complete= — the §H4 absolutism stays retired' \
     || { no 'uses: complete= appeared beside a floored count, or the floor marker is gone'; printf '%s\n' "$U1ROOT"; }
-"$BIN" "$CORPUS" --callers=distance >"$TMP/c1.xml" 2>/dev/null
+# S4 STOP-PAGE: a callers set the #866/S3 grade proves whole (set="exact") is the stop page, which drops counts_floor= for stop=;
+# the floor reading is the --lookup-stop=off answer's, and neither ever says complete= (the grep verb's word)
+"$BIN" "$CORPUS" --callers=distance --lookup-stop=off >"$TMP/c1.xml" 2>/dev/null
 C1ROOT="$( root_of callers <"$TMP/c1.xml" )"
 { printf '%s' "$C1ROOT" | grep -q 'counts_floor="1"' && ! printf '%s' "$C1ROOT" | grep -q 'complete='; } \
-    && ok 'callers: still a floor (counts_floor=), never complete=' \
+    && ok 'callers (--lookup-stop=off): still a floor (counts_floor=), never complete=' \
     || { no 'callers: complete= appeared beside a floored count, or the floor marker is gone'; printf '%s\n' "$C1ROOT"; }
+"$BIN" "$CORPUS" --callers=distance >"$TMP/c1s.xml" 2>/dev/null
+C1SROOT="$( root_of callers <"$TMP/c1s.xml" )"
+if printf '%s' "$C1SROOT" | grep -q 'complete='; then
+    no 'callers default: complete= appeared'; printf '%s\n' "$C1SROOT"
+elif printf '%s' "$C1SROOT" | grep -q 'counts_floor="1"' && ! printf '%s' "$C1SROOT" | grep -q ' stop='; then
+    ok 'callers default: a floor (counts_floor=), no stop=, never complete='
+elif printf '%s' "$C1SROOT" | grep -q 'set="exact"' && printf '%s' "$C1SROOT" | grep -q ' stop="exact: ' && ! printf '%s' "$C1SROOT" | grep -q 'counts_floor='; then
+    ok 'callers default: the proven set (set="exact") is the stop page, stop= instead of counts_floor=, never complete='
+else
+    no 'callers default: neither a floor nor the stop page (counts_floor= beside stop=, or stop= without set="exact")'; printf '%s\n' "$C1SROOT"
+fi
 
 # ── 11) determinism + well-formedness of a claiming document ───────────────────────────────────────────
 "$BIN" "$CORPUS" --grep=distance --grep-in=any --legend=full >"$TMP/g1b.xml" 2>/dev/null

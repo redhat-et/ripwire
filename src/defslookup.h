@@ -25,7 +25,8 @@
 #include "nextverb.h"      // nextFlag / nextAttrXml
 #include "pathpairs.h"     // pathDefInTests — the one test-path rule --path's twins use
 #include "redact.h"        // redactInPlace — to= is source text
-#include "serialize.h"     // escapeXml / jsonStr / symTag
+#include "serialize.h"     // escapeXml / jsonStr / symTag / cleanSig / truncateUtf8WithEllipsis
+#include "defsigswitch.h"  // S6 SIG-ON-DEFS: kDefSigMaxBytes
 #include "infra/tablelookup.h"  // findSortedByField — the alias-target side table is ascending by id
 
 #include <algorithm>
@@ -43,6 +44,49 @@ inline constexpr std::size_t kDefRowsCap = kDefTableCap;
 // --defs takes at most this many names in one call (one index load).
 inline constexpr std::size_t kDefsNamesMax = 16;
 
+// DEFS-DECL-TYPED (defsdecl.h): a named-location row's declaration head and its one type hop; empty unless RIPWIRE_DEFS_DECL selects it.
+struct DeclType
+{
+    std::string decl;               // decl=: the head as written, one line (foraliashop.h declText), cut at defsdecl::kDeclCapBytes
+    bool        declCut  = false;   // decl_cut=1: decl= was cut
+    std::string type;               // type=: the first in-tree type decl= writes, Name@file:L-E (one group) or Name (several)
+    std::size_t typeDefs = 0;       // type_defs=N: the type name binds N definition groups (type= then names no location)
+};
+
+// The four keys, absent when empty, in either dialect: XML attributes (the --defs row) or JSON keys (its --json row and MCP
+// find_symbol's symbol object) — one spelling for every surface.
+inline void declTypeKeys( std::string& out, const DeclType& d, bool json )
+{
+    std::vector<char> esc;
+    const auto key = [ & ]( std::string_view name, std::string_view value, bool text )
+    {
+        if( json )
+        {
+            out += ",\"" + std::string( name ) + "\":" + ( text ? "\"" + jsonStr( value ) + "\"" : std::string( value ) );
+        }
+        else
+        {
+            out += " " + std::string( name ) + "=\"" + std::string( text ? escapeXml( value, esc ) : value ) + "\"";
+        }
+    };
+    if( !d.decl.empty() )
+    {
+        key( "decl", d.decl, true );
+    }
+    if( d.declCut )
+    {
+        key( "decl_cut", "1", false );
+    }
+    if( !d.type.empty() )
+    {
+        key( "type", d.type, true );
+    }
+    if( d.typeDefs > 1 )
+    {
+        key( "type_defs", std::to_string( d.typeDefs ), false );
+    }
+}
+
 struct DefRow
 {
     std::uint32_t group     = 0;       // the DefGroups index
@@ -51,6 +95,11 @@ struct DefRow
     bool          selProven = false;   // re-resolving sel binds this group's members and nothing else
     bool          test      = false;   // pathDefInTests: a test/bench file or a test symbol
     std::size_t   callers   = 0;       // distinct in-graph callers over the group's members (a floor)
+    // A NAMED LOCATION (owner 12-01: S2 routes "Where is `X` defined?" here): filled by the defs verb for its printed rows only
+    // (verbs_navigate.h namedloc::fillPrintedRows); empty elsewhere, so --path's <alts> are unchanged.
+    std::uint32_t endLine   = 0;       // e=: the definition's last line, body-inclusive (serialize.h defEndLine); 0 = unknown
+    std::string   by;                  // by=: its 1..6 callers in other non-test files, "file:L name, ..." (empty: none, more, or not filled)
+    DeclType      declType;            // decl= / type=: the defs verb's selected row only (defsdecl.h fillSelectedRows)
 };
 
 struct DefLookup
@@ -385,8 +434,9 @@ inline void aliasTargetAttrsJson( std::string& out, const AliasTargetText& a )
     }
 }
 
+// `sig`: S6 SIG-ON-DEFS — the row's signature line (defSigLine), printed as sig= after every other attribute; empty: none.
 inline void defRowXml( std::string& out, const IngestResult& ing, const DefLookup& L, const DefRow& r, const MemberOwners& owners, bool compact, bool aliasTarget = false,
-                       RedactCounts* redact = nullptr )
+                       RedactCounts* redact = nullptr, std::string_view sig = {} )
 {
     std::vector<char> esc;
     const Symbol&     s = ing.symbols[ r.rep ];
@@ -418,7 +468,34 @@ inline void defRowXml( std::string& out, const IngestResult& ing, const DefLooku
     {
         aliasTargetAttrsXml( out, aliasTargetText( ing, s, redact ) );   // INDEX-ALIAS-CONST: the defs verb only (its legend defines to=)
     }
+    if( r.endLine > 0 )
+    {
+        out += " e=\"" + std::to_string( r.endLine ) + "\"";
+    }
+    declTypeKeys( out, r.declType, /*json=*/false );
+    if( !r.by.empty() )
+    {
+        out += " by=\"" + std::string( escapeXml( r.by, esc ) ) + "\"";
+    }
+    if( !sig.empty() )
+    {
+        out += " sig=\"" + std::string( escapeXml( sig, esc ) ) + "\"";   // S6 SIG-ON-DEFS
+    }
     out += "/>";
+}
+
+// S6 SIG-ON-DEFS: the signature line of a definition — cleanSig's whitespace-folded text up to its body (`{` or `;`), redacted like
+// every printed signature, cut codepoint-safe at kDefSigMaxBytes with an ellipsis; "" when the symbol has no signature span or its
+// file cannot be read whole. `text` is the file's content (the caller reads each file once).
+inline std::string defSigLine( const Symbol& s, std::string_view text, RedactCounts* redact )
+{
+    if( s.sigEndByte <= s.sigStartByte || s.sigEndByte > text.size() )
+    {
+        return {};
+    }
+    std::string sig = cleanSig( text.data(), s.sigStartByte, s.sigEndByte, redact );
+    truncateUtf8WithEllipsis( sig, defsig::kDefSigMaxBytes );
+    return sig;
 }
 
 inline void defRowJson( std::string& out, const IngestResult& ing, const DefLookup& L, const DefRow& r, const MemberOwners& owners, RedactCounts* redact = nullptr )
@@ -437,6 +514,7 @@ inline void defRowJson( std::string& out, const IngestResult& ing, const DefLook
         out += ",\"decl_only\":1";
     }
     aliasTargetAttrsJson( out, aliasTargetText( ing, s, redact ) );
+    declTypeKeys( out, r.declType, /*json=*/true );
     out += "}";
 }
 

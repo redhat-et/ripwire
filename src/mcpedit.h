@@ -24,6 +24,7 @@
 #include "pathguard.h"        // A4-F14: rw::pathguard::isSymlink — THE symlink predicate, shared with the sidecar writers
 #include "memguard.h"         // #350: an edit refuses an index the memory guard cut (verbRefusalLine)
 #include "memceiling.h"       // ruling 101: the allocator line is suspended for the post-write region (Suspension)
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <climits>            // PATH_MAX — the AbsHintFrame realpath/getcwd buffers (A2)
 
@@ -1018,7 +1019,7 @@ namespace mcpedit
                  + "\",\"p\":\"" + mcpdetail::jsonEscape( std::string( rw::sarif::rootRelativeUri( ing.files[ cs.fileId ], rw::sarif::rootPrefixOf( root ) ) ) )
                  + ":" + std::to_string( cs.line ) + "\",\"l\":[";
             bool firstLine = true;
-            for( auto it = std::lower_bound( callSites.begin(), callSites.end(), std::make_pair( c, std::uint32_t( 0 ) ) );
+            for( auto it = rw::sortutil::lowerBound( callSites.begin(), callSites.end(), std::make_pair( c, std::uint32_t( 0 ) ) );
                  it != callSites.end() && it->first == c; ++it )
             {
                 if( !firstLine ) { out += ","; }

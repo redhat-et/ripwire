@@ -40,6 +40,7 @@
 #include "nextverb.h"          // nextFlag, appendNextValueXml — the one next= spelling
 #include "packtask.h"          // setOpenTagAttr — a <bodies> section's shown=/capped= restated after its rows changed
 #include "serialize.h"         // lensRowPath (p= as every --for row prints it), defEndLine, lineBreaksOf, servedBodyStart, extractedTextOfUnit
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <charconv>
@@ -134,7 +135,7 @@ inline Lines bodyLines( Rewrite& job, const Symbol& s )
         return { s.line, 0 };
     }
     const std::size_t   at    = servedBodyStart( job.ing, s, f.bytes, /*srcIsDocUnit=*/false );
-    const std::uint32_t first = std::uint32_t( std::lower_bound( f.breaks.begin(), f.breaks.end(), std::uint32_t( at ) ) - f.breaks.begin() ) + 1u;
+    const std::uint32_t first = std::uint32_t( rw::sortutil::lowerBound( f.breaks.begin(), f.breaks.end(), std::uint32_t( at ) ) - f.breaks.begin() ) + 1u;
     return { first <= s.line ? first : s.line, defEndLine( s, f.breaks, f.bytes.size() ) };
 }
 
@@ -192,27 +193,13 @@ inline std::string pointerRow( Rewrite& job, const rowlines::OpenTag& t, std::si
     return x;
 }
 
-// Where the CDATA section or comment starting at `i` ends (past its terminator; `end` when it is not closed), or 0: none starts there.
-inline std::size_t inertEnd( std::string_view v, std::size_t i, std::size_t end ) noexcept
-{
-    constexpr std::string_view kCdata = "<![CDATA[", kCdataEnd = "]]>", kComment = "<!--", kCommentEnd = "-->";
-    const std::string_view at    = v.substr( i );
-    const std::string_view close = at.starts_with( kCdata ) ? kCdataEnd : at.starts_with( kComment ) ? kCommentEnd : std::string_view();
-    if( close.empty() )
-    {
-        return 0;
-    }
-    const std::size_t e = v.find( close, i + kComment.size() );
-    return e == std::string_view::npos ? end : e + close.size();
-}
-
 // The end of the element whose content starts at `from` (just past its open tag): past its "</b>", CDATA stepped over; npos when none.
 inline std::size_t bodyElementEnd( std::string_view v, std::size_t from )
 {
     constexpr std::string_view kClose = "</b>";
     for( std::size_t i = v.find( '<', from ); i != std::string_view::npos; i = v.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( v, i, std::string_view::npos ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( v, i, std::string_view::npos ); past != 0 )
         {
             i = past;
             continue;
@@ -256,7 +243,7 @@ inline std::optional<Element> nextElement( std::string_view v, std::size_t from,
 {
     for( std::size_t i = v.find( '<', from ); i != std::string_view::npos && i < end; i = v.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( v, i, end ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( v, i, end ); past != 0 )
         {
             i = past;
             continue;
@@ -300,7 +287,7 @@ inline void restateBodiesSections( std::string& page )
     std::vector<Edit> edits;
     for( std::size_t i = page.find( '<' ); i != std::string::npos; i = page.find( '<', i ) )
     {
-        if( const std::size_t past = inertEnd( page, i, page.size() ); past != 0 )
+        if( const std::size_t past = rowlines::inertEnd( page, i, page.size() ); past != 0 )
         {
             i = past;
             continue;
@@ -314,7 +301,7 @@ inline void restateBodiesSections( std::string& page )
         std::size_t served = 0, j = i + open->size;
         for( j = page.find( '<', j ); j != std::string::npos && !std::string_view( page ).substr( j ).starts_with( kClose ); j = page.find( '<', j ) )
         {
-            if( const std::size_t past = inertEnd( page, j, page.size() ); past != 0 )
+            if( const std::size_t past = rowlines::inertEnd( page, j, page.size() ); past != 0 )
             {
                 j = past;
                 continue;

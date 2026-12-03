@@ -1167,7 +1167,7 @@ inline void addDocBodyFieldsFromPersistedStats( LexMatchTfTable& table, const In
         {
             const std::uint64_t* lo = rowHash + rowBegin;
             const std::uint64_t* hi = rowHash + rowEnd;
-            if( const std::uint64_t* it = std::lower_bound( lo, hi, hash ); it != hi && *it == hash )
+            if( const std::uint64_t* it = rw::sortutil::lowerBound( lo, hi, hash ); it != hi && *it == hash )
             {
                 addStoredTerm( i, m, ing.lexTokenTfs[ std::size_t( it - rowHash ) ] );
             }
@@ -2007,7 +2007,7 @@ inline std::size_t applyDefOverDeclTiebreak( const IngestResult& ing, std::vecto
     const auto slotOf = [ & ]( std::size_t i ) noexcept
     {
         const std::uint32_t bits  = std::bit_cast<std::uint32_t>( score[i] );
-        const auto          found = std::lower_bound( distinct.begin(), distinct.end(), bits );
+        const auto          found = rw::sortutil::lowerBound( distinct.begin(), distinct.end(), bits );
         return std::size_t( found - distinct.begin() );
     };
     for( std::size_t i = 0; i < S; ++i )
@@ -2035,7 +2035,7 @@ inline std::size_t applyDefOverDeclTiebreak( const IngestResult& ing, std::vecto
             continue; // DEGRADE: no representable room below this score — the group keeps its id order
         }
         const std::uint32_t lowerBits = std::bit_cast<std::uint32_t>( lower );
-        if( std::binary_search( distinct.begin(), distinct.end(), lowerBits ) )
+        if( rw::sortutil::binarySearch( distinct.begin(), distinct.end(), lowerBits ) )
         {
             continue; // REFUSE: that value is occupied, and moving onto it would reorder rows that were never tied
         }
@@ -2845,6 +2845,8 @@ inline GraphFormScan scanCallersForm( const GraphSubjectWords& w )   // callers 
 // and B` asks for their common callers; `A reach(es) B` is a path whose FROM span runs back from `reach` to the previous clause
 // word or sentence stop ("How does `ApplicationRef.tick()` reach `refreshView`"). Every slot still needs a code-like candidate, so a
 // sentence that only uses the words ("which tests reach the cache", "a chain from start to finish") reads nothing.
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 inline std::optional<GraphSubject> parseGraphSubject( std::string_view task )
 {
     using namespace detail;
@@ -2928,6 +2930,8 @@ inline std::vector<std::string> parseGraphSubjectPathFrom( std::string_view task
     return {};
 }
 
+// QSUBJECT: one of the question-subject binders card S1 lists; the single place is now questionsubject.h (readSubject +
+// bindSubject, report-only for now as subject=). S2 switches this binder over to it; until then the two may read a question differently.
 inline RouteChoice chooseForRanker( const IngestResult& ing, std::string_view query )
 {
     const std::vector<std::string_view> words = splitRouteWords( query );

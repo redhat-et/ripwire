@@ -34,6 +34,7 @@
 #include "redact.h"        // redactSecrets — call text is emitted source text (a credential seam, like cleanSig)
 #include "sarif.h"         // rootRelativeUri — site= in the row's own path dialect
 #include "serialize.h"     // cleanSig / escapeXml / truncateUtf8WithEllipsis
+#include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
 
 #include <algorithm>
 #include <cstdint>
@@ -162,7 +163,7 @@ struct HopFacts : HopTally
 
     const HopRecord* find( NodeId from, NodeId to ) const noexcept
     {
-        const auto it = std::lower_bound( recs.begin(), recs.end(), std::pair{ from, to },
+        const auto it = rw::sortutil::lowerBound( recs.begin(), recs.end(), std::pair{ from, to },
                                           []( const HopRecord& r, const std::pair<NodeId, NodeId>& k ) { return r.from != k.first ? r.from < k.first : r.to < k.second; } );
         return it != recs.end() && it->from == from && it->to == to ? &*it : nullptr;
     }
@@ -596,7 +597,7 @@ inline HopFacts hopFacts( const IngestResult& ing, const Graph& g, std::vector<H
         {
             continue;
         }
-        const auto lo = std::lower_bound( wanted.begin(), wanted.end(), r.fromSymbol, []( const HopWant& w, NodeId f ) { return w.from < f; } );
+        const auto lo = rw::sortutil::lowerBound( wanted.begin(), wanted.end(), r.fromSymbol, []( const HopWant& w, NodeId f ) { return w.from < f; } );
         for( auto it = lo; it != wanted.end() && it->from == r.fromSymbol; ++it )
         {
             const std::size_t k = std::size_t( it - wanted.begin() );
@@ -788,7 +789,7 @@ inline std::string hopEdgeXml( const IngestResult& ing, const HopFacts& hops, No
     endpointRows = endpointRows || alike != 0;
     if( const HopRecord* rec = hops.find( from, to ) )
     {
-        const auto at      = std::lower_bound( sigShown.begin(), sigShown.end(), to );
+        const auto at      = rw::sortutil::lowerBound( sigShown.begin(), sigShown.end(), to );
         const bool withSig = at == sigShown.end() || *at != to;
         out += hopAttrsXml( ing, *rec, shed, withSig, singleRoot, rootPrefix );
         if( shed < HopShed::SiteOnly && !rec->call.empty() )

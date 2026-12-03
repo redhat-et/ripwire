@@ -186,7 +186,10 @@ fi
 #    must never SHAPE the map when the budget is not exceeded — it only asserts, or withholds) ───────────
 "$BIN" src --token-budget=999999 --no-cache >"$TMP_TB_A" 2>"$TMP_TB_A_ERR"
 rc_generous=$?
-"$BIN" src --no-cache >"$TMP_TB_DIR/unflagged.xml" 2>/dev/null
+# --page-bytes=0: the WHOLE unflagged map. This corpus (src/) is over the output ceiling since train 0.7.1, so the bare map is
+# served in pages (CL1, cli.h mapPageEligible), and an explicit --token-budget is the caller's size, never paged: the twin of an
+# unpaged budget answer is the whole map, the bytes the flag must not shape.
+"$BIN" src --no-cache --page-bytes=0 >"$TMP_TB_DIR/unflagged.xml" 2>/dev/null
 { [ "$rc_generous" -eq 0 ] && [ -s "$TMP_TB_A" ]; } \
     && ok "--token-budget=999999 (generous): exit 0, map emitted" \
     || no "--token-budget=999999 (generous): expected exit 0 + non-empty stdout, got exit=$rc_generous size=$(wc -c <"$TMP_TB_A" 2>/dev/null)"

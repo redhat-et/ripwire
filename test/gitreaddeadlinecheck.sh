@@ -145,14 +145,14 @@ check "(F1) src/gitmine.h names gitWalkDeadline() twice — declared, and used b
       '[ "$( grep -c "gitWalkDeadline()" "$GITMINE" )" = 2 ]'
 check "(F2) ... and names gitReadDeadline() once, as a declaration it does not itself use" \
       '[ "$( grep -c "gitReadDeadline()" "$GITMINE" )" = 1 ]'
-check "(F3) forEachGitLogRecord's reader is still the WALK's deadline" \
-      'grep -q "PipeFieldReader( pipe, &gGitWalksAbandoned, gitWalkDeadline() )" "$GITMINE"'
+check "(F3) forEachGitLogRecord's reader is still the WALK's deadline (beside its silence limit, WALK-CLOCK-SILENCE)" \
+      'grep -q "PipeFieldReader( pipe, &gGitWalksAbandoned, { .deadline = gitWalkDeadline(), .silence = " "$GITMINE"'
 check "(F4) src/prcontext.h uses the READ deadline twice and the walk's not at all" \
       '[ "$( grep -c "gitReadDeadline()" "$PRCTX" )" = 2 ] && ! grep -q "gitWalkDeadline()" "$PRCTX"'
 check "(F5) no other file in src/ reaches either deadline" \
       '[ "$( grep -rl -e "gitWalkDeadline()" -e "gitReadDeadline()" "$ROOT/src" | LC_ALL=C sort | tr "\n" " " )" = "$GITMINE $PRCTX " ]'
-check "(F6) the read budget has its own constant, and the walk's is unchanged at 20 s" \
-      'grep -q "kGitReadMaxSeconds = 20;" "$GITMINE" && grep -q "kGitWalkMaxSeconds = 20;" "$GITMINE"'
+check "(F6) the read budget has its own constant at 20 s; the walk's total clock is now its 90 s backstop (WALK-CLOCK-SILENCE)" \
+      'grep -q "kGitReadMaxSeconds = 20;" "$GITMINE" && grep -Eq "kGitWalkMaxSeconds +=  *90;" "$GITMINE"'
 
 # ── (R) red-first, on a named pre-fix binary ──
 if [ -n "${RIPWIRE_BASE_BIN:-}" ]; then
