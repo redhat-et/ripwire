@@ -160,7 +160,7 @@ claim cannot quietly drift. The row-by-row ledger is
 JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
 [language support and limits](#languages).
 
-**Latest: 0.7.0** — practical for large repositories on small and normal-sized machines: llvm-project (80,576 source files of the 180,650 git tracks) indexes cold in 28 s at a 5.1 GB peak; complete answers on 126 of 213 held-out tasks, against 68 for the next tool. [Release notes](#release-notes) ·
+**Latest: 0.7.1** — `--for` answers a lookup question with the verb that settles it and says when an answer is complete (whether that lowers a session's tokens is not yet measured in full sessions); `--quality-delta` gains a coupling kind; a cold index of llvm-project takes 18.55 s instead of 29.55 s on one machine (Release + LTO + PGO). [Release notes](#release-notes) ·
 [the presentation](present/ripwire-showcase.pdf) · [the changelog](CHANGELOG.md) — with thanks to the
 contributors named there.
 
@@ -1171,7 +1171,7 @@ report back. The exe is not code-signed. `Expand-Archive` does not pass the down
 files it extracts, so SmartScreen does not prompt for an exe unpacked this way; no prompt is not a verdict. In PowerShell:
 
 ```powershell
-$v = "0.7.0"; $a = "ripwire-$v-windows-x64"; $u = "https://github.com/redhat-et/ripwire/releases/download/v$v"
+$v = "0.7.1"; $a = "ripwire-$v-windows-x64"; $u = "https://github.com/redhat-et/ripwire/releases/download/v$v"
 Invoke-WebRequest "$u/$a.zip" -OutFile "$a.zip"; Invoke-WebRequest "$u/$a.zip.sha256" -OutFile "$a.zip.sha256"
 # extracts only when the SHA-256 matches; on a mismatch it throws and nothing is unpacked
 if ((Get-FileHash "$a.zip" -Algorithm SHA256).Hash -eq (Get-Content "$a.zip.sha256").Split(" ")[0]) { Expand-Archive "$a.zip" -DestinationPath "$env:LOCALAPPDATA\Programs" } else { throw "SHA-256 mismatch: do not run $a.zip" }
@@ -2115,10 +2115,12 @@ disagrees with `--help`, the guide is the defect.
 ## Release notes
 
 A one-line summary of the newest release is at the top of this page. Every per-release note from
-0.6.0 to 0.7.0 is one click away, and the full record is the changelog.
+0.6.0 to 0.7.1 is one click away, and the full record is the changelog.
 
 <details>
-<summary><b>Per-release notes, 0.7.0 back to 0.6.0</b> — what each release changed, with its own measurements and its own caveats</summary>
+<summary><b>Per-release notes, 0.7.1 back to 0.6.0</b> — what each release changed, with its own measurements and its own caveats</summary>
+
+**ripwire 0.7.1 — answers meant to spare an agent its follow-on calls, a quality gate that sees coupling, and fewer processes and passes per call.** A `--for` lookup question is answered by the verb that settles it, on the subject the question names: "where is `X` defined" by `--defs`, a quoted text by `--grep` (`--qsubject=report` keeps the earlier routing). `--callers`, `--defs`, `--grep` and `--for`'s callers and definitions blocks say whether they hold the whole set (`set=`), an exact answer says it is complete (`stop=`), and `--impact` says how far it provably covers (`covered_d=`). A lookup's page 1 is capped at 7,000 B (page-1 bytes -50.8 % on the dev-130 set, every graded item kept), a `--legend=full` answer pages under an agent's inline limit, and a Claude Code install registers the session-start workflow hook by default. These cut what an answer serves; whether they cut a whole session's tokens is not yet measured in full sessions. `--quality-delta` gains a fourteenth kind, coupling (class first; a new import cycle gates), api-surface reads every parsed code language but Protobuf, tangle gates, and seven places where a complexity number or a row said something the code did not do are fixed. Faster, each on its own pull request's machine and build: the call graph resolves on up to eight workers (llvm-project cold index 29.55 s to 18.55 s, -37.2 %, at a peak resident of 4.653 GiB against 3.711 GiB, Release + LTO + PGO); every one-shot verb asks each git fact once (`--for` 15 to 11 git processes cold on ripwire's own tree, `--merge-scout` 20 to 16) and a bare `--quality-delta` starts 15 instead of 23 cold on restic (#980); four rescans in `--quality-delta` and two nested ingest scans are linear (measured in instructions, not wall clock). Caches are rebuilt once on first run and quality snapshots of the older scheme are not used. Every entry, with its measurement and its floors, is in [CHANGELOG.md](CHANGELOG.md). Thanks to @toasterbook88 (#353), @sharmis-tp (#404), @SeddonShen (#516, #486), @THEjacob1000 (#809), @thebrownhuman (#960), @HelloItsJustin (#972), @pt-act (#939, #903, #940, #840), @IG-ABHINAV (#747), @Aadithya-kl (#771), @asxxb (#854) and @jflowers (#738).
 
 **ripwire 0.7.0 — practical for large repositories on small and normal-sized machines, more complete answers, and a quality gate that sees tangle.** On an Apple M5 Pro (48 GB) ripwire indexes llvm-project cold in 28 s at a 5.1 GB peak, where two of five peer tools stopped at a one-hour limit and one failed, and the same runs complete on a 16 GB Apple M2 laptop; 0.6.9 and earlier could exhaust memory there (one process reached 149.7 GB). On 213 held-out tasks, one call each, ripwire's answer was complete on 126, against 68 for the next tool (the tables above: method, machine and setup notes). `--for` answers a who-calls, where-used or what-breaks question with the verb it asks for, prints the manifest lines a task names, and says when a zero means "not indexed"; an allocator-level memory ceiling stops a runaway index with exit 5; `--quality-delta` gains a thirteenth kind, tangle. Every entry, with its measurement and its floors, is in [CHANGELOG.md](CHANGELOG.md).
 
