@@ -22,7 +22,7 @@
 //   * the --for tiny page of a where-defined question (fortinyshape.h, its lookup form): class="where-defined" grade="exact".
 // Never on a floor, a cut, a name-only answer, JSON, columnar or MCP (none carries set=). Both postures serve it: the compact one
 // (main.cpp finishCompactCapture) rebuilds its legend from what is left; --legend=full (applyFullStopPage) keeps its prose and adds
-// the stop= reading, so the two differ in the legend only (compactlegendcheck (F)).
+// the stop= reading, so the two differ in the legend only (compactlegendcheck (F); the impact row too, exploratorystopcheck (E6)).
 //
 // EXTENSION (orch 12-01: EXPLORATORY-STOP will add orient / change-risk / how-it-works on a page-coverage signal). The stop page is
 // CLASS-KEYED: kStopRules holds one StopRule per answer class — its root element, the condition that proves the answer whole, the
@@ -257,6 +257,7 @@ struct StopRule
     std::span<const std::string_view> dropped;
     std::span<const std::string_view> vetoes;   // root attributes (non-"0") that keep the answer a plain page
     bool ( *on )( const StopSwitches& ) noexcept;
+    std::string_view reading;   // stop='s legend reading: the compact schema's row (compactlegend.h) and the full legend's added sentence
     // When non-empty, `dropped`'s next= goes only when it starts with one of these (it continues this class's own search); a next=
     // naming another verb stays. Empty: next= in `dropped` goes whatever it names.
     std::span<const std::string_view> ownNext = {};
@@ -264,10 +265,11 @@ struct StopRule
 
 // The lookup classes (S4) and the exploratory ones (EXPLORATORY-STOP).
 inline constexpr StopRule kStopRules[] = {
-    { "callers", &detail::callersClause, detail::kCallersDropped, detail::kLookupVetoAttrs, &lookupRowsOn },   // who-calls, the callers verb
-    { "defs",    &detail::defsClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn },   // where-defined, the defs verb (direct or routed)
-    { "grep",    &detail::grepClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn, detail::kGrepOwnNext },   // find-literal, the grep verb (direct or routed)
-    { "impact",  &detail::impactClause,  {},                      detail::kImpactVetoAttrs, &exploratoryRowsOn },   // blast-radius / change-risk, the impact verb (direct or routed)
+    { "callers", &detail::callersClause, detail::kCallersDropped, detail::kLookupVetoAttrs, &lookupRowsOn, kStopReading },   // who-calls, the callers verb
+    { "defs",    &detail::defsClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn, kStopReading },   // where-defined, the defs verb (direct or routed)
+    { "grep",    &detail::grepClause,    detail::kNextDropped,    detail::kLookupVetoAttrs, &lookupRowsOn, kStopReading, detail::kGrepOwnNext },   // find-literal, the grep verb (direct or routed)
+    { "impact",  &detail::impactClause,  {},                      detail::kImpactVetoAttrs, &exploratoryRowsOn,
+      rw::exploratorystop::kStopReading },   // blast-radius / change-risk, the impact verb (direct or routed)
 };
 
 // The rule whose root element `doc` (a rendered answer) is served under, else nullptr.
@@ -311,18 +313,20 @@ inline bool applyStopPage( std::string& doc, const StopSwitches& sw )
 }
 
 // The stop page under --legend=full: the same page, and the stop= reading added to the answer's leading legend comment (the full
-// prose is fixed text, not rebuilt from the attributes left, so the readings of the dropped attributes stay). Returns whether it did.
-// The lookup classes only: EXPLORATORY-STOP never serves its coverage page under --legend=full, so its switch is held off here.
-inline bool applyFullStopPage( std::string& doc, std::string_view lookupSpec )
+// prose is fixed text, not rebuilt from the attributes left, so the readings of the dropped attributes stay), in the rule's own words.
+// Every class, so both postures carry the same stop= (the impact row's covered_d= prose is the verb's own, verbs_navigate.h).
+// Returns whether it did.
+inline bool applyFullStopPage( std::string& doc, const StopSwitches& sw )
 {
-    if( !applyStopPage( doc, { .lookup = lookupSpec, .exploratory = rw::exploratorystop::kOff } ) )
+    const StopRule* rule = stopRuleOf( doc );
+    if( rule == nullptr || !applyStopPage( doc, sw ) )
     {
         return false;
     }
     const std::size_t close = doc.rfind( "-->", findCompactRoot( doc ).openBegin );
     if( close != std::string::npos )
     {
-        doc.insert( close, std::string( kStopReading ).append( ". " ) );
+        doc.insert( close, std::string( rule->reading ).append( ". " ) );
     }
     return true;
 }

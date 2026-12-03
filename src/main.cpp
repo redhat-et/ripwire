@@ -4718,12 +4718,16 @@ static void discloseHistoryPolicy( const rw::Config& cfg, char** argv )
     }
 }
 
-// S4 STOP-PAGE under a posture the compact capture does not take (--legend=full): a callers, defs or grep answer is captured for its
-// stop page alone (lookupstop.h applyFullStopPage), so both postures serve the same page and differ in the legend only.
+// S4 STOP-PAGE under a posture the compact capture does not take (--legend=full): a callers, defs or grep answer — and an impact
+// answer, EXPLORATORY-STOP's coverage page and its spelled switch on next= (I6) — is captured for its stop page alone (lookupstop.h
+// applyFullStopPage), so both postures serve the same page and differ in the legend only.
 static bool stopPageCaptures( const rw::Config& cfg, char** argv ) noexcept
 {
     const bool lookupVerb = !cfg.callers.empty() || !cfg.defsSpec.empty() || !cfg.grep.empty();
-    return lookupVerb && !certainlyNonXmlAnswer( cfg, argv ) && rw::lookupstop::lookupStopOn( cfg.lookupStopSpec );
+    const bool lookupPage = lookupVerb && rw::lookupstop::lookupStopOn( cfg.lookupStopSpec );
+    const bool impactPage = !cfg.impactSym.empty()
+                         && ( !cfg.exploratoryStopSpec.empty() || rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec ) );
+    return ( lookupPage || impactPage ) && !certainlyNonXmlAnswer( cfg, argv );
 }
 
 // Does this run's stdout pass through the compact dialect? The one test runWithCompactLegend and the #594 deadline
@@ -4787,7 +4791,8 @@ static int finishOwnCapture( const rw::Config& cfg, const OwnCapture own, std::s
 {
     if( own.stop )
     {
-        (void)rw::lookupstop::applyFullStopPage( doc, cfg.lookupStopSpec );
+        (void)rw::lookupstop::applyFullStopPage( doc, { cfg.lookupStopSpec, cfg.exploratoryStopSpec } );
+        rw::lookupstop::carryExploratorySwitch( doc, cfg.exploratoryStopSpec );   // I6, as finishCompactCapture: impact answers only
     }
     applyCliRefPosture( cfg, doc );
     applyCliSeenPosture( cfg, doc );   // refused beside --legend-have=, so at most one of the two reduces

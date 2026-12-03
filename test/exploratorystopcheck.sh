@@ -19,7 +19,10 @@
 #         FAIL on any stop=, and FAIL when the arm saw no vetoed answer (vacuous).
 #   (E4)  --for routed: "What depends on `SYM`, transitively?" routes to --impact -> stop= on the routed root.
 #   (E5)  INVARIANTS I6: a spelled --exploratory-stop=off|on rides the band answer's files_next= and all_next=; unspelled, none.
-#   (E6)  --legend=full and --json: no stop=, no covered_d. Every ON answer is well formed (xmllint).
+#   (E6)  BOTH POSTURES (IMPACT-FULL-NO-STOP, 0.7.1): --legend=full serves the same coverage page as the default posture — the same
+#         root stop= (or none, on a vetoed answer), covered_d= and a spelled switch on next= (I6), and the answer outside its legend
+#         comment byte-identical; the full legend adds the stop= reading exactly when stop= rides. Premise: pages compared, stop pages
+#         among them, FAIL on zero. --legend=full OFF carries neither. --json: no stop=, no covered_d. Every ON answer is well formed.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -220,10 +223,34 @@ _, a, _ = run(r, ["--impact=band_tgt"])
 if "--exploratory-stop" not in a and re.search(r' files_next="', a): ok("(E5) unspelled: no flag on any next= (premise: files_next= seen)")
 else: no("(E5) unspelled answer carries the flag, or no files_next=")
 
-# (E6) full legend, JSON
-_, a, _ = run(r, ["--impact=band_tgt", "--legend=full"])
-if "stop=" not in root_open(a) and "covered_d" not in a: ok("(E6) --legend=full: no stop=, no covered_d")
-else: no("(E6) --legend=full carries the coverage page")
+# (E6) both postures: --legend=full serves the default posture's coverage page (red before IMPACT-FULL-NO-STOP: full never said stop=)
+READING = "stop=: what this page provably covers"
+POSTURE = [("whole reach C", CHAIN["C"][0], ["--impact=chain_tgt"]),
+           ("band", band_fixture(3, 30), ["--impact=band_tgt"]),
+           ("every file", band_fixture(3, 30), ["--impact=band_tgt", "--limit=40"]),
+           ("band spelled on", band_fixture(3, 30), ["--impact=band_tgt", "--exploratory-stop=on"]),
+           ("band spelled off", band_fixture(3, 30), ["--impact=band_tgt", "--exploratory-stop=off"]),
+           ("vetoed value use", VETO[0][1], VETO[0][2])]
+postures = dict(pages=0, stops=0)
+for label, files, argv in POSTURE:
+    r = fixture("posture-" + re.sub(r"\W", "-", label), files)
+    _, dflt, _ = run(r, argv)
+    _, full, _ = run(r, argv + ["--legend=full"])
+    postures["pages"] += 1
+    sd, sf = attr(root_open(dflt), "stop"), attr(root_open(full), "stop")
+    if sd != sf: no("(E6) %s: stop= differs: default=%s full=%s" % (label, sd, sf)); continue
+    unschema = lambda x: re.sub(r' schema="[^"]*"', "", body(x), count=1)   # the compact dialect's root schema= (compactlegend.h)
+    if unschema(dflt) != unschema(full): no("(E6) %s: the answer outside the legend differs between the postures" % label); continue
+    if (READING in full) != (sf is not None): no("(E6) %s: the full legend's stop= reading is %s with stop=%s" % (label, READING in full, sf)); continue
+    if sf is not None: postures["stops"] += 1
+    wellformed("E6 full " + label, full)
+    ok("(E6) %s: both postures, stop=%s, covered_d=%s, the same answer" % (label, "-" if sf is None else '"' + sf[:40] + '…"', attr(tag_open(full, "files"), "covered_d")))
+print("  (E6) premise: pages compared=%(pages)d stop pages=%(stops)d" % postures)
+if postures["pages"] == 0 or postures["stops"] == 0: no("(E6) premise: no posture pair compared, or none carried stop= (vacuous)")
+r = fixture("band", band_fixture(3, 30))
+_, a, _ = run(r, ["--impact=band_tgt", "--legend=full", "--exploratory-stop=off"])
+if attr(root_open(a), "stop") is None and "covered_d" not in a and READING not in a: ok("(E6) --legend=full OFF: no stop=, no covered_d, no reading")
+else: no("(E6) --legend=full OFF carries the coverage page: stop=%s covered_d=%s reading=%s" % (attr(root_open(a), "stop"), "covered_d" in a, READING in a))
 _, a, _ = run(r, ["--impact=band_tgt", "--json"])
 if "covered_d" not in a and '"stop"' not in a: ok("(E6) --json: no covered_d, no stop")
 else: no("(E6) --json carries the coverage page")

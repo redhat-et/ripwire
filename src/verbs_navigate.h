@@ -4052,12 +4052,12 @@ inline int impactPathOrRefuse( const rw::Config& cfg, const rw::IngestResult& in
                                      "ripwire: --impact symbol not found: ", cfg.impactSym, "--impact=" );   // §B4.2
 }
 
-// EXPLORATORY-STOP (lookupstop.h impactClause): the proven band runImpact prints as covered_d=, on the default posture's XML only (the
-// stop page is that posture's: JSON, columnar and --legend=full answers stay byte-identical to before), and only while the switch is
-// on; 0 prints nothing.
+// EXPLORATORY-STOP (lookupstop.h impactClause): the proven band runImpact prints as covered_d=, on the XML answer only (both legend
+// postures serve the stop page; JSON and columnar answers stay byte-identical to before), and only while the switch is on; 0 prints
+// nothing.
 inline std::uint32_t impactCoveredDepthShown( const rw::Config& cfg, const rw::ImpactFileRollup& files )
 {
-    const bool shown = !cfg.json && !cfg.columnar && cfg.legend == "compact" && rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec );
+    const bool shown = !cfg.json && !cfg.columnar && rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec );
     return shown ? rw::impactCoveredDepth( files ) : 0;
 }
 
