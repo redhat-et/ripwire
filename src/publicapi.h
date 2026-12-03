@@ -387,7 +387,8 @@ inline ApiFile apiFileOf( const IngestResult& ing, std::span<const NodeId> ids, 
     std::ranges::sort( listed, sortutil::svLess );
     out.listed = listed;
     const ApiSurface& row = langFacts( lang ).api;
-    const std::string_view base = rel.substr( rel.rfind( '/' ) + 1 );   // npos + 1 == 0: the whole path
+    const std::size_t      slash = rel.rfind( '/' );
+    const std::string_view base  = slash == std::string_view::npos ? rel : rel.substr( slash + 1 );   // no npos + 1: the integer sanitizer traps the wrap
     out.packageOnly = isTestPath( rel ) || underPackageDir( rel, row.packageDirs ) || ( !row.packageLine.empty() && opensWithLine( src, row.packageLine ) )
                    || std::ranges::contains( row.programFiles, base ) || ( row.libraryTarget && !libraryTarget );
     return out;
