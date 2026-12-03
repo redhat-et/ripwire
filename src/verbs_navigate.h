@@ -3000,6 +3000,33 @@ struct Inputs
     const rw::MemberOwners& owners;
 };
 
+// by='s locations: one edge per caller in another non-test file (one per file:line), the members themselves excluded — rankedCrossFileEdges'
+// own filters, applied while collecting so a definition with thousands of callers stops at the first location past kByMax instead of
+// ranking them all (CodeRabbit #984: quadratic). nullopt: more than kByMax locations (the whole list or none).
+inline std::optional<std::vector<rw::tinyshape::detail::Edge>> byEdges( const Inputs& in, std::span<const rw::NodeId> callers,
+                                                                       std::span<const rw::NodeId> members, std::string_view repFile )
+{
+    const rw::IngestResult&                  ing = in.ing;
+    std::vector<rw::tinyshape::detail::Edge> edges;
+    for( const rw::NodeId c : callers )
+    {
+        const rw::Symbol&      cs   = ing.symbols[ c ];
+        const std::string_view file = rw::rootRelPath( ing, cs.fileId );
+        const std::string      line = std::to_string( cs.line );
+        const auto sameSite = [ & ]( const rw::tinyshape::detail::Edge& e ) { return e.file == file && e.line == line; };
+        if( std::ranges::contains( members, c ) || file.empty() || file == repFile || rw::isTestPath( file ) || std::ranges::any_of( edges, sameSite ) )
+        {
+            continue;
+        }
+        if( edges.size() == kByMax )
+        {
+            return std::nullopt;
+        }
+        edges.push_back( { false, false, std::string( file ), line, rw::qualifiedMemberName( in.owners, cs ) } );
+    }
+    return edges;
+}
+
 // by=: the group's callers in other non-test files, ranked as the tiny page ranks its edges, as "file:L name, ..." — empty when there
 // are none or more than kByMax (a cut list would send the reader to --callers anyway; in= already counts them).
 inline std::string callersBy( const Inputs& in, const rw::DefLookup& L, const rw::DefRow& r )
@@ -3018,31 +3045,13 @@ inline std::string callersBy( const Inputs& in, const rw::DefLookup& L, const rw
         rw::defslookup_detail::collectCallers( ing, in.g, m, callers );
     }
     rw::sortutil::sortUnique( callers );
-    // rankedCrossFileEdges' own filters (another non-test file, one edge per file:line) applied while collecting, so a definition with
-    // thousands of callers stops at the first location past kByMax instead of ranking them all (CodeRabbit #984: quadratic)
-    const std::string_view                   repFile = rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId );
-    std::vector<rw::tinyshape::detail::Edge> edges;
-    for( const rw::NodeId c : callers )
+    const std::string_view repFile = rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId );
+    std::optional<std::vector<rw::tinyshape::detail::Edge>> edges = byEdges( in, callers, members, repFile );
+    if( !edges )
     {
-        if( std::ranges::find( members, c ) != members.end() )
-        {
-            continue;
-        }
-        const rw::Symbol&      cs   = ing.symbols[ c ];
-        const std::string_view file = rw::rootRelPath( ing, cs.fileId );
-        const std::string      line = std::to_string( cs.line );
-        const bool seen = std::ranges::any_of( edges, [ & ]( const rw::tinyshape::detail::Edge& e ) { return e.file == file && e.line == line; } );
-        if( file.empty() || file == repFile || rw::isTestPath( file ) || seen )
-        {
-            continue;
-        }
-        if( edges.size() == kByMax )
-        {
-            return {};   // a (kByMax + 1)th location: the whole list or none
-        }
-        edges.push_back( { false, false, std::string( file ), line, rw::qualifiedMemberName( in.owners, cs ) } );
+        return {};
     }
-    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( edges ), repFile, false );
+    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( *edges ), repFile, false );
     std::string by;
     for( const rw::tinyshape::detail::Edge& e : set.list )
     {
