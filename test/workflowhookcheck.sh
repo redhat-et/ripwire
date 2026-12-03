@@ -28,7 +28,7 @@
 #   (V) VERBATIM-Q (2026-12-02): the how/where line asks for the user's question word for word (V1); no shipped text under
 #       hooks/, skills/, docs/ or README.md asks for it "in your (own) words" (V2, counting the files it scanned); the text
 #       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4);
-#       the clause is single-quoted, `--for='<the question as asked, word for word>'`, in the text (V1) and no shipped
+#       the clause is single-quoted, `--for='<the question word for word, ' as '\''>'` since VERBATIM-Q-APOSTROPHE, in the text (V1) and no shipped
 #       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
@@ -430,7 +430,7 @@ done <"$TMP/verbs"
 echo "(V) the --for line asks for the user's question as asked (lane VERBATIM-Q, X4 lever 1, 2026-12-02)"
 # (V1) the how/where line of the text asks for the question word for word, not a paraphrase, in the exact single-quoted
 #      clause the owner approved 2026-12-02 (CodeRabbit round): single quotes keep a backtick or $ in the question inert
-VCLAUSE="--for='<the question as asked, word for word>'"
+VCLAUSE="--for='<the question word for word, ' as '\\''>'"
 nhow="$( grep -c 'how does X work' "$TEXT" )"
 if [ "$nhow" = 1 ] && grep 'how does X work' "$TEXT" | grep -qF -- "\`ripwire . $VCLAUSE\`"; then
     ok "(V1) the text's one how-does-X-work line carries the exact clause \`ripwire . $VCLAUSE\`"
@@ -482,6 +482,77 @@ VW="$( cd "$REPO" && "$BIN" . --for='where is `helper` defined?' 2>/dev/null | p
 [ "$VW" = "app.py:1-2 helper" ] \
     && ok "(V4) a verbatim where-defined question ranks the named definition first ($VW)" \
     || no "(V4) the verbatim where-defined question's first row is [$VW], not helper's definition app.py:1-2"
+# (V6) VERBATIM-Q-APOSTROPHE (2026-12-03): the clause, taken LITERALLY as every shipped copy spells it, passes any question
+#      through byte for byte and runs nothing in it. Each copy's `--for='<…>'` is read from the file; an `' as X` rule inside
+#      the placeholder is applied to the question; the line `ripwire . --for='…'` runs under sh -c, bash -c and zsh -c (when
+#      present) with `ripwire` a stub that records its argv. Questions hold 0-3+ apostrophes, $(touch F), `touch F`, double
+#      quotes, backslashes, $VAR and a newline. Every copy must spell one clause (sync). PREMISE: the copies, the
+#      apostrophe runs and the injection runs are counted, and zero of any FAILS. Red on the bare clause of 12-02.
+mkdir -p "$TMP/vstub" "$TMP/vrun"
+printf '#!/bin/sh\nprintf "%%s\\0" "$@" >"$VOUT"\n' >"$TMP/vstub/ripwire"; chmod +x "$TMP/vstub/ripwire"
+V6OUT="$( python3 - "$ROOT" "$TMP/vstub" "$TMP/vrun" <<'PY'
+import os, re, subprocess, sys
+root, stub, run = sys.argv[1:4]
+files = [ os.path.join( d, f ) for top in ( "hooks", "skills", "docs" ) for d, _, fs in os.walk( os.path.join( root, top ) ) for f in fs
+          if f.endswith( ( ".md", ".sh", ".txt" ) ) ] + [ os.path.join( root, "README.md" ), os.path.join( root, "src/wrap.h" ) ]
+clause = re.compile( r"(--for=')<([^\n]*?(?:word for word|as asked)[^\n]*?)>(')" )
+copies = []
+for f in sorted( files ):
+    try:
+        text = open( f, encoding = "utf-8" ).read()
+    except OSError:
+        continue
+    copies += [ ( os.path.relpath( f, root ), m ) for m in clause.finditer( text ) ]
+bad = []
+if not copies:
+    print( "FAIL no copy of the --for='<the question ...>' clause found" ); sys.exit( 0 )
+spellings = sorted( { m.group( 0 ) for _, m in copies } )
+if len( spellings ) != 1:
+    bad.append( "copies disagree: " + " | ".join( spellings ) )
+qs = [ "how does the ranking work", "what's the entry point?", "what's $(touch PWNED) doing in it's loop",
+       "don't `touch PWNED` won't", "isn't it 'quoted' \"double\" and back\\slash \\' end", "trailing backslash it's \\",
+       "it's $HOME and ${PATH} and $(true)", "two lines: what's\nthis", "''''" ]
+shells = [ s for s in ( "sh", "bash", "zsh" ) if subprocess.run( [ "sh", "-c", "command -v " + s ], capture_output = True ).returncode == 0 ]
+napos = ninj = 0
+for spelling in spellings:
+    m = clause.fullmatch( spelling )
+    rules = re.findall( r"(?<!\S)(\S*'\S*) as (\S+)", m.group( 2 ) )
+    for q in qs:
+        e = q
+        for frm, to in rules:
+            e = e.replace( frm, to )
+        line = "ripwire . " + m.group( 1 ) + e + m.group( 3 )
+        for sh in shells:
+            marker = os.path.join( run, "PWNED" )
+            if os.path.exists( marker ):
+                os.remove( marker )
+            out = os.path.join( run, "argv" )
+            if os.path.exists( out ):
+                os.remove( out )
+            env = { "PATH": stub + ":/usr/bin:/bin", "VOUT": out, "HOME": run }
+            subprocess.run( [ sh, "-c", line ], cwd = run, env = env, capture_output = True, timeout = 30 )
+            got = open( out, "rb" ).read() if os.path.exists( out ) else None
+            want = b".\0" + ( "--for=" + q ).encode() + b"\0"
+            napos += q.count( "'" ) > 0
+            ninj += "touch PWNED" in q
+            if got != want:
+                bad.append( "%s: %r reached ripwire as %r" % ( sh, q, got ) )
+            if os.path.exists( marker ):
+                bad.append( "%s: %r RAN a command (PWNED exists)" % ( sh, q ) )
+print( "copies=%d shells=%s apostrophe_runs=%d injection_runs=%d" % ( len( copies ), ",".join( shells ), napos, ninj ) )
+if len( copies ) < 5 or napos == 0 or ninj == 0 or not shells:
+    bad.append( "PREMISE: %d copies (want >= 5), %d apostrophe runs, %d injection runs" % ( len( copies ), napos, ninj ) )
+for b in bad[:8]:
+    print( "FAIL " + b )
+print( "BAD %d" % len( bad ) )
+PY
+)"
+v6fails="$( printf '%s\n' "$V6OUT" | grep -c '^FAIL' )"
+if [ "$v6fails" = 0 ] && printf '%s\n' "$V6OUT" | grep -q '^BAD 0$'; then
+    ok "(V6) every copy of the clause passes a question through byte for byte and runs nothing: $( printf '%s\n' "$V6OUT" | head -1 )"
+else
+    no "(V6) the clause does not pass every question through intact:"; printf '%s\n' "$V6OUT" | sed 's/^/        /'
+fi
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"
