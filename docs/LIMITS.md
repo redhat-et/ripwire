@@ -682,7 +682,7 @@ Discloses: `capped`, `lit_capped`
 | `kForLiteralOtherHits` | `6` | — | comment/test/doc locations shown as a set, or left to next= |
 | `kForLiteralRankedRows` | `256` | — | source sites ordered for the rows (past it: counted in src=, not ranked) |
 | `kForLiteralRegistrationRows` | `2` | — | shape=dotted: row slots kept for quoted sites outside any function (a registration) whatever the reader count |
-| `kForLiteralSiteRows` | `8` | — | <ls> rows shown (a runaway guard: shown=/src= count, next= lists all) |
+| `kForLiteralSiteRows` | `8` | — | <ls> rows shown (a runaway guard: shown=/src= count, next= offers a grep follow-up) |
 | `kForLiteralTierFiles` | `64` | — | source hit files classified (k=); past it k="?" |
 | `kForRegLineHits` | `8` | — | shape=table: later hits on one line kept to try as a registration argument (the first is the site) |
 | `kForTableByteCap` | `40000` | — | shape=table: all its <lit> elements together, cut on a row boundary (runaway guard: a 16 KB cap loses ld-nushell-07) |
@@ -691,7 +691,7 @@ Discloses: `capped`, `lit_capped`
 | `kForTableRankedRows` | `4096` | — | shape=table: source sites read for a table row and ordered (a registry past the readers in path order must still rank first) |
 | `kForTableReaderFiles` | `16` | — | REG-READER: caller files read for them, by path (past it: readers= is a floor) |
 | `kForTableReaderRows` | `2` | — | REG-READER: <lr> reads of a subscript row's table listed (readers= counts all) |
-| `kForTableRows` | `32` | — | shape=table: <ls> rows per anchor (next= lists all) |
+| `kForTableRows` | `32` | — | shape=table: <ls> rows per anchor (next= offers a grep follow-up) |
 | `kForVerbatimMaxSites` | `3` | — | MSG-VERBATIM: a cue-less whole text with more source sites is no single message |
 
 ### `src/formanifest.h`
