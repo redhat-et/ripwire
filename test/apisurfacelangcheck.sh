@@ -403,6 +403,9 @@ end
 def toprb(a, b)
   a
 end
+private def toppriv(a, b)
+  a
+end
 EOF
 base rb
 cat > "$B/lib/k.rb" <<'EOF'
@@ -436,8 +439,12 @@ end
 def toprb(a, b, c, d)
   a
 end
+private def toppriv(a, b, c, d)
+  a
+end
 EOF
-check ruby "$( delta rb )" "pubm rflip reop toprb" "inl secq" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+# toppriv: a top-level `private def` has no class to hold a section line, so only the word on its own line keeps it out
+check ruby "$( delta rb )" "pubm rflip reop toprb" "inl secq toppriv" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
 
 # ── PHP: public by default; private is not (protected is, as in Java and C#) ──
 repo php; H="$WORK/php"; mkdir -p "$H/src"
