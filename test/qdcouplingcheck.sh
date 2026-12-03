@@ -78,8 +78,9 @@ R="$( newRepo c )"; ( cd "$R" && put src/m.h '#include "n.h"\nint m();\n' && put
 cyc="$( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --deps --no-cache 2>/dev/null | grep -o 'cyclic_files="[0-9]*"' | head -1 | grep -o '[0-9]*' )"
 nC="$( rows "$R" | grep -c . )"
 if [ "${cyc:-0}" -ge 1 ]; then ok "(C2) premise: --deps at the head lists the existing cycle (cyclic_files=$cyc)"; else no "(C2) premise: --deps lists no cycle (cyclic_files=${cyc:-none})"; fi
-if [ "$nC" = 0 ] && [ "$( rc "$R" )" = 0 ]; then ok "(C) an untouched existing cycle has no coupling row"
-else no "(C) coupling rows=$nC rc=$( rc "$R" ): $( rows "$R" | head -5 )"; fi
+# the absence needs an answer: a crashed or silent binary prints no <quality-delta root and must not pass here
+if [ "$nC" = 0 ] && [ "$( rc "$R" )" = 0 ] && grep -q '<quality-delta ' "$R/qd.out"; then ok "(C) an untouched existing cycle has no coupling row"
+else no "(C) coupling rows=$nC rc=$( rc "$R" ) answered=$( grep -c '<quality-delta ' "$R/qd.out" 2>/dev/null ): $( rows "$R" | head -5 )"; fi
 
 # ── (D) a file joins an existing cycle ──────────────────────────────────────────────────────────────────
 R="$( newRepo d )"; ( cd "$R" && put src/m.h '#include "n.h"\nint m();\n' && put src/n.h '#include "m.h"\nint n();\n' && put src/o.h 'int o();\n' \
