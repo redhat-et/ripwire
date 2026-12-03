@@ -3018,21 +3018,32 @@ inline std::string callersBy( const Inputs& in, const rw::DefLookup& L, const rw
         rw::defslookup_detail::collectCallers( ing, in.g, m, callers );
     }
     rw::sortutil::sortUnique( callers );
+    // rankedCrossFileEdges' own filters (another non-test file, one edge per file:line) applied while collecting, so a definition with
+    // thousands of callers stops at the first location past kByMax instead of ranking them all (CodeRabbit #984: quadratic)
+    const std::string_view                   repFile = rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId );
     std::vector<rw::tinyshape::detail::Edge> edges;
     for( const rw::NodeId c : callers )
     {
-        if( std::ranges::find( members, c ) == members.end() )
+        if( std::ranges::find( members, c ) != members.end() )
         {
-            const rw::Symbol& cs = ing.symbols[ c ];
-            edges.push_back( { false, false, std::string( rw::rootRelPath( ing, cs.fileId ) ), std::to_string( cs.line ), rw::qualifiedMemberName( in.owners, cs ) } );
+            continue;
         }
+        const rw::Symbol&      cs   = ing.symbols[ c ];
+        const std::string_view file = rw::rootRelPath( ing, cs.fileId );
+        const std::string      line = std::to_string( cs.line );
+        const bool seen = std::ranges::any_of( edges, [ & ]( const rw::tinyshape::detail::Edge& e ) { return e.file == file && e.line == line; } );
+        if( file.empty() || file == repFile || rw::isTestPath( file ) || seen )
+        {
+            continue;
+        }
+        if( edges.size() == kByMax )
+        {
+            return {};   // a (kByMax + 1)th location: the whole list or none
+        }
+        edges.push_back( { false, false, std::string( file ), line, rw::qualifiedMemberName( in.owners, cs ) } );
     }
-    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( edges ), rw::rootRelPath( ing, ing.symbols[ r.rep ].fileId ), false );
+    const rw::tinyshape::detail::EdgeSet set = rw::tinyshape::detail::rankedCrossFileEdges( std::move( edges ), repFile, false );
     std::string by;
-    if( set.list.size() > kByMax )
-    {
-        return by;
-    }
     for( const rw::tinyshape::detail::Edge& e : set.list )
     {
         by += ( by.empty() ? "" : ", " ) + e.file + ":" + e.line + " " + e.name;
