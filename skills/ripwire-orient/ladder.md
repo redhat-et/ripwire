@@ -47,7 +47,7 @@ Plain markdown: file + symbol count, call-graph modules (Louvain clusters with l
 ranked by `afferent` (dependents), cycle list, top PageRank symbols. **Read the god-file list carefully** —
 highest-leverage, highest-risk files. For most "orient me" asks this one rung is enough.
 
-**2. Task-relevant code** — `ripwire <dir> --for='<the question word for word, ' as '\''>'`
+**2. Task-relevant code** — `ripwire <dir> --for='<the question word for word, each ' as '\''>'`
 Ranked signatures + doc-comments + cx/in metrics by relevance (matches names, docs, AND bodies — not just
 identifiers). This is the rung that answers "where's the code for X".
 **What the bundle serves depends on which way the query routed, and the root says which.**

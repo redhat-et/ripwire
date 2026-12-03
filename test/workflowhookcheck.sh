@@ -28,7 +28,7 @@
 #   (V) VERBATIM-Q (2026-12-02): the how/where line asks for the user's question word for word (V1); no shipped text under
 #       hooks/, skills/, docs/ or README.md asks for it "in your (own) words" (V2, counting the files it scanned); the text
 #       grows at most 16 B (V3); verbatim questions still get the --for page and rank the named definition first (V4);
-#       the clause is single-quoted, `--for='<the question word for word, ' as '\''>'` since VERBATIM-Q-APOSTROPHE, in the text (V1) and no shipped
+#       the clause is single-quoted, `--for='<the question word for word, each ' as '\''>'` since VERBATIM-Q-APOSTROPHE, in the text (V1) and no shipped
 #       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
@@ -430,7 +430,7 @@ done <"$TMP/verbs"
 echo "(V) the --for line asks for the user's question as asked (lane VERBATIM-Q, X4 lever 1, 2026-12-02)"
 # (V1) the how/where line of the text asks for the question word for word, not a paraphrase, in the exact single-quoted
 #      clause the owner approved 2026-12-02 (CodeRabbit round): single quotes keep a backtick or $ in the question inert
-VCLAUSE="--for='<the question word for word, ' as '\\''>'"
+VCLAUSE="--for='<the question word for word, each ' as '\\''>'"
 nhow="$( grep -c 'how does X work' "$TEXT" )"
 if [ "$nhow" = 1 ] && grep 'how does X work' "$TEXT" | grep -qF -- "\`ripwire . $VCLAUSE\`"; then
     ok "(V1) the text's one how-does-X-work line carries the exact clause \`ripwire . $VCLAUSE\`"
