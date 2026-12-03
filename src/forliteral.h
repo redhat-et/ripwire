@@ -137,7 +137,7 @@
 
 namespace rw
 {
-inline constexpr std::size_t kForLiteralSiteRows      = 8;      // <ls> rows shown (a runaway guard: shown=/src= count, next= lists all)
+inline constexpr std::size_t kForLiteralSiteRows      = 8;      // <ls> rows shown (a runaway guard: shown=/src= count, next= offers a grep follow-up)
 inline constexpr std::size_t kForLiteralOtherHits     = 6;      // comment/test/doc locations shown as a set, or left to next=
 inline constexpr std::size_t kForLiteralRankedRows    = 256;    // source sites ordered for the rows (past it: counted in src=, not ranked)
 inline constexpr std::size_t kForLiteralContextRows   = 2;      // string sites outside any function served with the lines after them
@@ -163,7 +163,7 @@ inline constexpr std::size_t kForLiteralRegistrationRows = 2;   // shape=dotted:
 inline constexpr std::size_t kForLiteralFileMaxSegments = 4;    // a dotted word of this many segments or more is a key even when its last one is an extension (`envoy.filters.http.lua`)
 inline constexpr std::size_t kForLiteralKeyLead       = 40;     // a cut row starts this many bytes before the key
 inline constexpr std::size_t kForTableAnchors         = 3;      // shape=table: identifiers of a task scanned, in order, each with a site printing a <lit>
-inline constexpr std::size_t kForTableRows            = 32;     // shape=table: <ls> rows per anchor (next= lists all)
+inline constexpr std::size_t kForTableRows            = 32;     // shape=table: <ls> rows per anchor (next= offers a grep follow-up)
 inline constexpr std::size_t kForTableByteCap         = 40000;  // shape=table: all its <lit> elements together, cut on a row boundary (runaway guard: a 16 KB cap loses ld-nushell-07)
 inline constexpr std::size_t kForTableElementBytes    = 800;    // shape=table: what an element's open tag and legend may add to its rows and bodies; an anchor is not tried with less than this left
 inline constexpr std::size_t kForTableRankedRows      = 4096;   // shape=table: source sites read for a table row and ordered (a registry past the readers in path order must still rank first)
@@ -196,7 +196,7 @@ inline constexpr std::string_view kForLiteralLegend =
     "fewer), x = an excerpt of a longer one (l= its line ranges: the signature line and a window around each site, an ellipsis "
     "line between them; of= the body's lines; cut=1: a line over 200 bytes was cut; next= the whole body); body=above: printed "
     "above, held: its owner body is past the 3-body cap, not printed. floor=1: scan stopped early or a site "
-    "was not classified (k=?), counts are floors; next= on lit lists every site. -->";
+    "was not classified (k=?), counts are floors. next= uses grep defaults (grep-in=any includes all tiers). -->";
 inline constexpr std::string_view kForCompactLiteralLegend =
     "<!-- ripwire for lit: byte-exact scan for the task's literal (s=, shape=), not in est_tokens (bytes=). ls: a source line with it "
     "(k=string|code|?; in=/ink= its def; lines=a-b adds the lines after). hits=/src= all/source lines (shown=; capped=1: more); "
@@ -276,11 +276,11 @@ inline constexpr std::string_view kForLiteralCutLegend =
     "<!-- ripwire for lit: rows near the answer first: a site in a file or directory of its rows, bodies or the literal's own definitions, or one call "
     "from them (not through a hub). lit_cut=N (printed when the cut moved a row): N read sites not rows, when the sites do not all fit: a vendored, "
     "minified or generated copy beside product sites, a site far from the answer, or a row of another table than the one in the answer's file (with "
-    "none there: the home table, most rows, then a #define list, then most sites outside functions); a registration the reserve holds is kept; next= "
-    "lists every site. -->";
+    "none there: the home table, most rows, then a #define list, then most sites outside functions); a registration the reserve holds is kept. "
+    "next= uses grep defaults (grep-in=any includes all tiers). -->";
 inline constexpr std::string_view kForCompactLiteralCutLegend =
     "<!-- ripwire for lit: near rows first (a file or dir of the answer or the literal's defs, or one call away); lit_cut=N sites not rows: when not "
-    "all fit, far ones, another table, vendored copies; next= lists all. -->";
+    "all fit, far ones, another table, vendored copies. next= uses grep defaults (grep-in=any includes all tiers). -->";
 static_assert( kForLiteralCutLegend.find( "--", 4 ) == kForLiteralCutLegend.size() - 3 && kForCompactLiteralCutLegend.find( "--", 4 ) == kForCompactLiteralCutLegend.size() - 3,
                "the only double hyphen in a legend comment is its closing" );
 
