@@ -4,6 +4,8 @@
 #   1) every rule name --lint's own tally emits appears in --lint-catalog, and vice versa (no drift
 #      between the registry and the actual built-in rule set).
 #   2) every --lint-catalog row has non-empty severity/category/rationale/languages/since.
+#   3) every rule name the --lint help lines list (its "built-in AST checks" examples) is a --lint-catalog row, and a
+#      family glob (naming-*) matches at least one: the help named "c-cast" for c-style-cast (CHECK-DEFAULTS, audit §3).
 #
 #   RIPWIRE_BIN=build/ripwire bash test/lintcatalogcheck.sh
 #   RIPWIRE_BIN=asan/ripwire  bash test/lintcatalogcheck.sh
@@ -29,12 +31,13 @@ cmp -s "$TMP/catalog1" "$TMP/catalog2" && ok "--lint-catalog is deterministic (b
 # guarantees every one of the 39 built-in rows appears in the tally regardless of corpus content — the
 # tally is emitted for EVERY declared rule name whether or not the rule ever matches).
 "$BIN" "$ROOT/test/lintfix" --lint --no-cache >"$TMP/lintrun" 2>/dev/null
+"$BIN" --help=all >"$TMP/help" 2>/dev/null   # status: an empty or failed --help=all lists no rule, and the presence guard below FAILs
 
-python3 - "$TMP/catalog1" "$TMP/lintrun" <<'PY'
+python3 - "$TMP/catalog1" "$TMP/lintrun" "$TMP/help" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 
-catalogPath, lintPath = sys.argv[1], sys.argv[2]
+catalogPath, lintPath, helpPath = sys.argv[1], sys.argv[2], sys.argv[3]
 fail = 0
 def ok(m): print("  PASS  " + m)
 def no(m):
@@ -85,6 +88,21 @@ if onlyInCatalog:
     no(f"--lint-catalog has row(s) --lint's own tally never emits: {sorted(onlyInCatalog)}")
 else:
     ok("every --lint-catalog row is a real --lint built-in rule name")
+
+# (3) the --lint help's rule examples: the text after "built-in AST checks:" (the one-line summary) and inside the
+# parenthesis after "built-in AST checks (" (the detail line), each comma item's first word, "..." dropped
+import re
+helpText = open(helpPath, encoding="utf-8", errors="replace").read()
+helpLists = re.findall(r"built-in AST checks: ([^\n]*)", helpText) + re.findall(r"built-in AST checks \(([^)]*)\)", helpText)
+helpNames = [item.split()[0] for lst in helpLists for item in lst.split(",") if item.strip() and item.split()[0] != "..."]
+if len(helpLists) < 2 or len(helpNames) < 4:
+    no(f"presence: the --lint help lines name no rule list to check (lists={len(helpLists)}, names={helpNames})")
+else:
+    unknown = [n for n in helpNames if not (any(c.startswith(n[:-1]) for c in catalogNames) if n.endswith("*") else n in catalogNames)]
+    if unknown:
+        no(f"the --lint help names rule(s) --lint-catalog does not have: {sorted(set(unknown))}")
+    else:
+        ok(f"every rule the --lint help names ({len(helpNames)}: {', '.join(sorted(set(helpNames)))}) is a --lint-catalog row or family")
 
 sys.exit(fail)
 PY

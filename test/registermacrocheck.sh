@@ -315,6 +315,20 @@ DC7="$( "$BIN" "$A7" --dead-code --no-cache 2>/dev/null )"
 printf '%s' "$DC7_ERR" | grep -q 'register_macrs' \
     && ok "arm7: the typo'd key is named on stderr" \
     || { no "arm7: no stderr warning for the unrecognized key 'register_macrs'"; printf '%s\n' "$DC7_ERR"; }
+# CHECK-DEFAULTS (audit D7): the refusal lists the keys the file reads, and it reads TWO (quality.h readRegisterMacrosConfig)
+printf '%s' "$DC7_ERR" | grep -q 'the keys this file reads are register_macros and vendored_paths' \
+    && ok "arm7: the unrecognized-key line names both keys the file reads (register_macros, vendored_paths)" \
+    || { no "arm7: the unrecognized-key line does not name both keys the file reads"; printf '%s\n' "$DC7_ERR"; }
+A7Q="$WORK/a7q"; newrepo "$A7Q"
+cp "$A7/s.cpp" "$A7/.ripwire_config" "$A7Q/"
+commit "$A7Q" "a typo'd config key"
+QD7_COMMENT="$( "$BIN" "$A7Q" --quality-delta --no-cache --legend=full 2>/dev/null | sed -n 's/-->.*$//p' )"   # status: the presence arm below needs config-warnings= in this legend
+printf '%s' "$QD7_COMMENT" | grep -q 'config-warnings=' \
+    && ok "arm7: presence - the --quality-delta legend defines config-warnings= on a typo'd key" \
+    || no "arm7: presence - the --quality-delta legend never defines config-warnings= on a typo'd key"
+printf '%s' "$QD7_COMMENT" | grep -q 'the keys this file reads are register_macros and vendored_paths' \
+    && ok "arm7: the config-warnings= legend names both keys the file reads" \
+    || no "arm7: the config-warnings= legend does not name both keys the file reads"
 printf '%s' "$DC7" | grep -q 'config-warnings="1"' \
     && ok "arm7: --dead-code root carries config-warnings=\"1\"" \
     || { no "arm7: no config-warnings= disclosure on the root"; printf '%s\n' "$DC7" | grep -oE '<dead-code[^>]*>'; }
