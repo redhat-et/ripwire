@@ -976,6 +976,7 @@ for _g in \
     qbaselineproducercheck \
     qchurncheck \
     qchurnmemocheck \
+    qdcensuscheck \
     qdclonepaircheck \
     qdconstructscheck \
     qddegradecheck \
