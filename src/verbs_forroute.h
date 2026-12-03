@@ -602,9 +602,10 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
     // S4 STOP-PAGE (lookupstop.h): a routed where-defined or find-literal answer is served alone, so an exact one is a stop page — on the
     // verb's own root, before <route> (whose next= stays: the unrouted page, if the route read the question wrong) and the compact
     // dialect, which then defines what is left. Routed who-calls is report-only (STAGE0 §1.4): it keeps its page.
-    // EXPLORATORY-STOP: a routed transitive question (--impact) is served alone too, so its proven coverage rides the same way.
+    // EXPLORATORY-STOP: a routed transitive question (--impact) is served alone too, so its proven coverage rides the same way — unless
+    // the route itself says more is to be found (ra.wantPage: a residual reason, warn="1" why=, and a carried page; CodeRabbit #984).
     if( ra.rd.kind == rw::forroute::RouteKind::WhereDefined || ra.rd.kind == rw::forroute::RouteKind::FindLiteral
-        || ra.rd.kind == rw::forroute::RouteKind::Transitive )
+        || ( ra.rd.kind == rw::forroute::RouteKind::Transitive && !ra.wantPage ) )
     {
         (void)rw::lookupstop::applyStopPage( doc, { d.cfg.lookupStopSpec, d.cfg.exploratoryStopSpec } );
     }

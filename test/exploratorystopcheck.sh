@@ -197,6 +197,17 @@ _, off, _ = run(r, ["--for=What depends on `chain_tgt_py`, transitively?", "--ex
 if "<route" in on and "stop=" in root_open(on) and "stop=" not in root_open(off): ok("(E4) routed transitive question: stop= on the routed root, none OFF")
 else: no("(E4) routed: route=%s root=%s" % ("<route" in on, root_open(on)[:240]))
 wellformed("E4 routed", on)
+# (E4r) CodeRabbit #984: the same routed question over a tree whose text-only files name the symbol in 18 files (more than kFoldCap) —
+# the route says warn="1" why="text-gap-capped:18" and carries a page, so the root never says "nothing further to search" (red on
+# 49b3af707: stop= beside warn="1"). Premise: the route's residual is seen, FAIL on a route without it.
+r = fixture("chain-Python-textgap", dict(CHAIN["Python"][0], **{"conf/s%02d.tcl" % i: "proc p%02d {} { chain_tgt_py 1 }\n" % i for i in range(18)}))
+_, on, _ = run(r, ["--for=What depends on `chain_tgt_py`, transitively?"])
+rt = re.search(r"<route [^>]*>", on)
+print("  (E4r) route=%s root stop=%s" % (rt.group(0)[:200] if rt else None, attr(root_open(on), "stop") is not None))
+if not rt or attr(rt.group(0), "warn") != "1" or not attr(rt.group(0), "why"): no("(E4r) premise: the routed answer has no residual (warn=/why=)")
+elif attr(root_open(on), "stop") is not None: no("(E4r) a routed transitive answer with a route residual (why=%s) says stop=" % attr(rt.group(0), "why"))
+else: ok("(E4r) a route residual (why=%s) keeps the stop clause off the routed root" % attr(rt.group(0), "why"))
+wellformed("E4r routed residual", on)
 
 # (E5) I6
 r = fixture("band", band_fixture(3, 30))
