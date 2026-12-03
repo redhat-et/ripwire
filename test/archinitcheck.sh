@@ -2,7 +2,8 @@
 # archinitcheck.sh — `ripwire <dir> --arch-init[=-]` (QD-COUPLING, owner 12-02): write, or bring up to date, the OPTIONAL
 # .ripwire_arch_rules from the directory layout, never clobbering what the user wrote.
 #   (A) a fresh write: exit 0, one `layer` line per top-level directory, comment lines on the grammar, and the file parses:
-#       --arch reads it (no exit 1), and --quality-delta reads its layers (coupling_modules="read", an at="module" row).
+#       --arch reads it (no exit 1), and, committed with the next change, --quality-delta=HEAD~1..HEAD reads its layers
+#       (coupling_modules="read", an at="module" row: the range form reads the target COMMIT, so the file must be in it).
 #   (B) a rerun with nothing changed: the bytes are identical and the summary says unchanged, added=0.
 #   (C) user edits survive a rerun: a hand-written deny line, comment and renamed layer stay verbatim and in order.
 #   (D) a new directory: exactly one appended `layer` line, added=1, every earlier line unchanged.
@@ -45,7 +46,7 @@ else no "(A) rc=$rcA layers=$nL header=$nH out=$( cat "$R.out" ) err=$( cat "$R.
 arc=0; ( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --arch=$F --no-cache > "$R.arch" 2>&1 ) || arc=$?
 if [ "$arc" != 1 ] && grep -q '<arch' "$R.arch"; then ok "(A) --arch parses the written file (exit $arc)"; else no "(A) --arch exit=$arc: $( head -c 300 "$R.arch" )"; fi
 ( cd "$R" && put app/b.c '#include "../lib/hub.h"\nint b() { return hub(); }\n' && put tools/u.c '#include "../lib/hub.h"\nint u() { return hub(); }\n' \
-    && put tools/v.c '#include "../lib/hub.h"\nint v() { return hub(); }\n' && git add app tools && git -c user.name=t -c user.email=t@t commit -qm head \
+    && put tools/v.c '#include "../lib/hub.h"\nint v() { return hub(); }\n' && commit head \
     && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache > "$R.qd" 2>/dev/null )
 if grep -q 'coupling_modules="read"' "$R.qd" && grep -q 'at="module"' "$R.qd"; then ok "(A) --quality-delta reads its layers: coupling_modules=\"read\" and an at=\"module\" row"
 else no "(A) qd modules: $( grep -o '<quality-delta [^>]*>' "$R.qd" | head -1 )"; fi

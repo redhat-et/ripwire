@@ -643,8 +643,8 @@ int runArchInit( const rw::Config& cfg, const rw::IngestResult& ing, std::string
                                              plan.added, plan.stale, plan.unchanged, plan.layers );
     if( preview )
     {
-        rw::emitRaw( stdout, plan.text );
-        rw::emitRaw( stderr, summary );
+        rw::emitRaw( stdout, plan.text.c_str() );
+        rw::emitRaw( stderr, summary.c_str() );
         return 0;
     }
     if( !same && !archinit::writeFile( path, plan.text ) )
@@ -653,7 +653,7 @@ int runArchInit( const rw::Config& cfg, const rw::IngestResult& ing, std::string
         rw::emitTo( stderr, "ripwire: --arch-init: could not write {}: {}; any existing file is unchanged\n", path, std::strerror( errno ) );
         return 1;
     }
-    rw::emitRaw( stdout, summary );
+    rw::emitRaw( stdout, summary.c_str() );
     return 0;
 }
 
