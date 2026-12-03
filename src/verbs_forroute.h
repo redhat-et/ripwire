@@ -1017,7 +1017,7 @@ std::optional<std::string> mcpForVerbRoute( const IngestResult& ing, const Graph
         }
         RoutedHead h;
         h.doc       = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
-        h.subject   = routeSubjectFor( d );   // QSUBJECT: the CLI's <route/>, attribute for attribute (mcpforroutecheck r1-r4)
+        h.subject   = routeSubjectFor( d, ra->subjectRead );   // QSUBJECT: the CLI's <route/> and clause (mcpforroutecheck r1-r6)
         h.pageBytes = d.cfg.forPageBytes;
         if( !ra->wantPage )
         {
