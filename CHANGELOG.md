@@ -513,7 +513,7 @@ nothing further to search."`; a cut answer whose rollup is whole (`files_capped=
 `stop="covered: every file with a function that reaches SYM in the indexed call graph is listed (N files). Read a listed file for a
 body; nothing further to search."`. A `--for` question routed to `--impact` gets the same page. Never when a caller may be missing from the
 reach (declined calls, value uses, interface contracts, slot or pattern dispatch, unproven definitions, a hedged ring), on a file
-selector (its importers are one hop of imports), when the cut falls inside the first hop, nor with `--legend=full` or `--json`.
+selector (its importers are one hop of imports), when the cut falls inside the first hop, nor with `--json`.
 `--exploratory-stop=off` (or `RIPWIRE_EXPLORATORY_STOP=0`) serves every answer as before.
 
 `--impact=SYM --legend=full` now carries the same `stop=` coverage clause (and `covered_d=`) as the default legend; before, the full legend dropped it.
