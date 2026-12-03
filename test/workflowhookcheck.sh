@@ -571,7 +571,11 @@ for pair in 'find a literal|`ripwire . --grep=' 'add a feature|`ripwire . --exem
         *) no "(R) the \"$cue\" line does not name $cmd first after its arrow: ${line:-(no such line)}" ;;
     esac
 done
-[ "$ncue" = 4 ] && ok "(R) premise: 4 of 4 class cue lines found" || no "(R) premise: $ncue of 4 class cue lines found"
+if [ "$ncue" = 4 ]; then
+    ok "(R) premise: 4 of 4 class cue lines found"
+else
+    no "(R) premise: $ncue of 4 class cue lines found"
+fi
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"
