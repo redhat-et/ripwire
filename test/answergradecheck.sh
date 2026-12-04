@@ -441,7 +441,14 @@ VERB_READINGS = (
     " set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven.",
     "set=exact: every parsed definition the name binds is a row here. set=floor why=: at least these, cut (a window of defs=), defs:K (K same-named definitions untied, unproven_defs=). ",
     " name set=exact: every parsed definition the name binds is a row here; set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=).",
-    "<!-- set=exact: complete=1 restated, every occurrence in the indexed tree is a row here. set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N). -->")
+    "<!-- set=exact: complete=1 restated, every occurrence in the indexed tree is a row here. set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N). -->",
+    # LEGEND-PRESENT-ALL: the compact dialect carries ONE value's reading, the one the page's set= prints (src/compactlegend.h)
+    " set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen).",
+    " set=floor why=K:N unproven=: at least these, N sites of kind K unproven.",
+    " name set=exact: every parsed definition the name binds is a row here.",
+    " name set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=).",
+    " set=exact: complete=1 restated, every occurrence in the indexed tree is a row here.",
+    " set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N).")
 def vstrip(a):
     a = re.sub(r' set="[a-z]+"(?: why="[^"]*")?(?: unproven="\d+")?', "", a)
     for r in VERB_READINGS:
