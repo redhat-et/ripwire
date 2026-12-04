@@ -439,3 +439,66 @@ assert not list(syms['pattern'].iter('c'))
 assert not list(syms['Boundary'].iter('c')), 'implementation calls leaked into enclosing module'
 print('  PASS defimpl clauses indexed under P.For, isolated, with executable defaults')
 PYBOUND
+
+# #997 review: Elixir's keyword controls now read through cc_keywordFacts, the channel Clojure shares. These numbers were
+# recorded on c58464b05 (before the fold) and must not move: quote/unquote stay inert, with/else, a filtered for, unless,
+# try/rescue/catch, receive with nested cond/case, and/or (word and symbol forms), and a parameter named `if`.
+mkdir "$TMP/keywords"
+cat > "$TMP/keywords/probe.ex" <<'EX'
+defmodule M do
+  def a(x) do
+    quote do
+      if x, do: 1, else: 2
+    end
+  end
+  def b(x) do
+    quote do: unquote(if x, do: 1)
+  end
+  def c(x) do
+    with {:ok, a} <- f(x), {:ok, b} <- g(a) do
+      a and b or x
+    else
+      _ -> nil
+    end
+  end
+  def d(x) do
+    try do
+      for y <- x, y > 1, do: (unless y, do: 1)
+    rescue
+      e in RuntimeError -> e
+      _ -> 2
+    catch
+      :exit, _ -> 3
+    end
+  end
+  def e(x) do
+    receive do
+      {:a, v} -> cond do
+        v > 1 -> case v do
+          1 -> :a
+          _ -> :b
+        end
+        true -> :c
+      end
+    after 100 -> :t
+    end
+  end
+  def f(x), do: x && (x || nil)
+  def g(if), do: if
+end
+EX
+"$BIN" "$TMP/keywords" --metrics --no-cache > "$TMP/keywords.xml"
+python3 - "$TMP/keywords.xml" <<'PYKW'
+import sys, xml.etree.ElementTree as ET
+rows = {s.get('n'): s for s in ET.parse(sys.argv[1]).iter('s')}
+pinned = {'a/1': (1, 0, 0), 'b/1': (1, 0, 0), 'c/1': (5, 1, 3), 'd/1': (6, 3, 6), 'e/1': (7, 3, 6),
+          'f/1': (3, 0, 2), 'g/1': (1, 0, 0)}
+seen = 0
+for name, want in pinned.items():
+    row = rows.get(name)
+    got = tuple(int(row.get(k, '-1')) for k in ('cx', 'nest', 'ccx')) if row is not None else None
+    assert got == want, f'{name}: cx/nest/ccx expected {want} (c58464b05), got {got}'
+    seen += 1
+assert seen == len(pinned) and seen > 0, seen
+print(f'  PASS Elixir keyword-control metrics: {seen} functions pinned to their c58464b05 cx/nest/ccx')
+PYKW
