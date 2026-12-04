@@ -43,6 +43,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>       // gPyScopeChainCalls / gPyScopeChainVisits — RIPWIRE_STATS `[mem] py_scope_chain`
 #include <cmath>
 #include <cstdint>
 #include <charconv>      // std::from_chars — collectFileClassEvidence reads the fileId back out of a "<fileId>#name" key
@@ -9395,6 +9396,15 @@ inline void pythonReexportChain( const BaseEvidenceTables& t, const std::vector<
 // function or method out to the module (an enclosing CLASS body is not in the chain — Python skips it, so `class Outer: Base = Other;
 // class Mid: class Sub(Base)` binds Base at module scope — but the innermost scope is, being the namespace the statement runs in).
 // The module itself is kNoNode and always implied.
+// RIPWIRE_STATS `[mem] py_scope_chain calls= visits=` (lane PY-SCOPE-PARENT, test/pyscopechaincheck.sh): the chains asked and the symbols
+// each one read. Relaxed: summed over the resolve workers and read once at the end, never a synchronization point.
+inline std::atomic<std::uint64_t> gPyScopeChainCalls{ 0 };
+inline std::atomic<std::uint64_t> gPyScopeChainVisits{ 0 };
+inline bool pyScopeChainStatsOn() noexcept
+{
+    static const bool on = memstats::enabled();   // read once: the chain is asked per call site, too often for a getenv each
+    return on;
+}
 inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, NodeId derived )
 {
     const Symbol&       d = ing.symbols[ derived ];
@@ -9405,7 +9415,17 @@ inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, NodeI
     {
         --lo;
     }
-    for( std::size_t i = lo; i < ing.symbols.size() && ing.symbols[ i ].fileId == d.fileId; ++i )
+    std::size_t hi = derived;
+    while( hi < ing.symbols.size() && ing.symbols[ hi ].fileId == d.fileId )
+    {
+        ++hi;
+    }
+    if( pyScopeChainStatsOn() )
+    {
+        gPyScopeChainCalls.fetch_add( 1, std::memory_order_relaxed );
+        gPyScopeChainVisits.fetch_add( ( derived - lo ) + ( hi - lo ), std::memory_order_relaxed );   // the walk back, then the file's run
+    }
+    for( std::size_t i = lo; i < hi; ++i )
     {
         const Symbol& s = ing.symbols[ i ];
         const bool    def = s.kind == SymKind::Function || s.kind == SymKind::Method || s.kind == SymKind::Class;

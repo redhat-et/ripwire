@@ -3655,6 +3655,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs )
     }
     rw::emitTo( stderr, "[mem] alias_walk calls={} pushes={} elements={} depth_cut={}\n", t.elementCalls, t.elementPushes, t.elements, t.depthCut );
     rw::emitTo( stderr, "[mem] arrow_walk calls={} visits={}\n", t.arrowCalls, t.arrowVisits );
+    rw::emitTo( stderr, "[mem] py_scope_chain calls={} visits={}\n", gPyScopeChainCalls.load( std::memory_order_relaxed ),
+                gPyScopeChainVisits.load( std::memory_order_relaxed ) );
     rw::emitTo( stderr, "[mem] guarded_walk calls={} walks={} cones={} meant_asks={} meant={}\n", t.gwCalls, t.gwWalks, t.gwCones, t.meantAsks, t.gwMeant );
     rw::emitTo( stderr, "[mem] guarded_answer asks={} kept={}\n", t.gwCalls, t.gwAnswered );
     rw::emitTo( stderr, "[mem] plausible owned_asks={} reads={}\n", t.ownedAsks, t.plausibleReads );
