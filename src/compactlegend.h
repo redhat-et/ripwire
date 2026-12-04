@@ -1390,6 +1390,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // definition at all — invisible until a roster run's own working-tree arm happened to touch a
     // file with zero real-body symbols (a doc/test-only diff), which is common and not an edge case.
     { "anchoring", "anchoring=file-level: a whole-file fallback row for a file with no real-body symbols, counted like any other changed file, just not attributed to one inside it", true, "sym", MapHeaderRead::No, {}, "merge-scout" },
+    // The contract lane (mergescoutcontract.h; writeScoutPair / writeScoutLanding): rows a pair prints only when one arm
+    // moved a parameter count the other arm's new call still passes the old way, so every reading here is present-only.
+    { "contracts", "pair contracts=N: its <contract> rows, a cross-symbol break neither conflicts= nor risks= counts; a floor (calls bind by name)", true, "pair", MapHeaderRead::No, {}, "merge-scout" },
+    { "contracts_ok", "pair contracts_ok=0: an arm's tree could not be re-read for the contract check, so contracts= is unknown, not zero", true, "pair", MapHeaderRead::No, {}, "merge-scout" },
+    { "by", "contract p= id= by= params_was= params_now= in= site= args=: arm by= moved callee id='s parameter count (params_was= to params_now=); the pair's other arm calls it in in= at site= (file:line) passing args= arguments, valid on its own tree and fitting no definition of the name on by='s", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
+    { "amb_defs", "contract amb_defs=K: the callee's name has K definition sites on the by= arm's tree, and the call fits none", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
+    { "contract_fix", "landing contract_fix=: the arms that must refit a call site; no order removes a contract break, and on a conflict tie the by= arm lands first", true, "landing", MapHeaderRead::No, {}, "merge-scout" },
     // owners: src/verbs_report.h (CLI owners emitter near the <owners files=> comment); <uniform/> fold
     { "files", "files=N: files analysed", false, "owners", MapHeaderRead::No, {}, "owners" },
     { "files", "files=N: single-author files folded into this one row; detail=1 lists each", true, "uniform", MapHeaderRead::No, {}, "owners" },

@@ -122,6 +122,12 @@ struct ChangedSym
                                        // whole-file fallback for a file with zero real-body symbols. Written
                                        // as `anchoring="file-level"` on the XML row (writeSymRows) instead of
                                        // silently looking like an ordinary attributed symbol change.
+    // The contract lane's index-time facts (mergescoutcontract.h), carried in what was padding: `params` is the MAX
+    // parameter count over the key's definitions on the tree this entry was read from (the fold --edit-check's
+    // params_now= uses); diffTreeIndex fills the other two on a symbol present on BOTH sides of an arm's diff.
+    std::uint16_t params        = 0;
+    std::uint16_t paramsWas     = 0;       // the base side's `params` (meaningful only with contractMoved)
+    bool          contractMoved = false;   // present on both sides and the parameter count differs
 };
 
 // One arm's derived state: what it changed since its base.
@@ -129,6 +135,8 @@ struct Arm
 {
     std::string             ref;        // display name: the REF as given, or kWorkingTreeRef
     std::string             baseSha;    // merge-base(REF,HEAD) sha, or HEAD's sha for the working-tree arm
+    std::string             tipSha;     // the REF's own resolved sha; empty for the working-tree arm (its tree is the disk) and
+                                        // for a synthetic arm (lanes.h) — read only by the contract lane, to re-read the tree
     bool                    ok = true;  // false ⇒ degraded (no merge-base / archive failed) — arm still
                                         // reported, with an empty changed set (never silently dropped)
     std::vector<ChangedSym> changed;    // sorted by key
@@ -227,7 +235,8 @@ inline SymTreeIndex buildTreeIndex( const IngestResult& ing, std::string_view ro
         const std::string    relFile( relForHash( ing.files[ s.fileId ], root ) );
         const std::string    canon = canonicalId( relFile, s.scope, s.name );          // DISPLAY id (may be a bare name)
         const std::uint64_t  key   = quality::pathQualifiedKey( relFile, s );   // COMPARISON key — the one body-hash key space (the Symbol overload: one keying rule per language)
-        out.identity.try_emplace( key, ChangedSym{ key, relFile, canon } );   // first writer wins — overloads share one id
+        ChangedSym& entry = out.identity.try_emplace( key, ChangedSym{ key, relFile, canon } ).first->second;   // first writer wins — overloads share one id
+        entry.params = std::max( entry.params, s.params );   // MAX over the key's overloads, the fold --edit-check compares
     }
     const SymbolsByFile realBodySyms = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte; } );
     injectFileLevelFallback( out, ing, root, realBodySyms );
@@ -329,6 +338,12 @@ inline std::vector<ChangedSym> diffTreeIndex( const SymTreeIndex& base, const Sy
         if( const auto rId = ref.identity.find( k ); rId != ref.identity.end() )
         {
             out.push_back( rId->second );
+            // the contract lane's one index-time question: did a symbol that exists on BOTH sides move its parameter count?
+            if( const auto bId = base.identity.find( k ); inBase && bId != base.identity.end() && !rId->second.fileLevel )
+            {
+                out.back().paramsWas     = bId->second.params;
+                out.back().contractMoved = bId->second.params != rId->second.params;
+            }
         }
         else if( const auto bId = base.identity.find( k ); bId != base.identity.end() )
         {
@@ -347,6 +362,24 @@ inline std::vector<std::string_view> splitRefs( std::string_view csv )
     return wsdetail::segmentsOf( csv, ',' );
 }
 
+// One CONTRACT break (mergescoutcontract.h, which states the rule): the `byArm` arm moved a callee's parameter count,
+// and the `siteArm` arm's own work holds a call that was valid where it was written and fits no definition of the name
+// on the changing arm's tree. Arm fields index ScoutResult::arms.
+struct ContractBreak
+{
+    std::size_t   byArm     = 0;
+    std::size_t   siteArm   = 0;
+    std::string   file;            // the callee's root-relative file on the changing arm
+    std::string   id;              // the callee's canonical id there
+    std::uint16_t paramsWas = 0;
+    std::uint16_t paramsNow = 0;
+    std::string   callerId;        // the site arm's symbol holding the call
+    std::string   siteFile;        // the call site, on the site arm's tree
+    std::uint32_t siteLine  = 0;
+    std::uint16_t args      = 0;   // the arguments the call passes
+    std::uint32_t ambDefs   = 0;   // definition sites of the name on the changing arm's tree when more than one, else 0
+};
+
 struct ScoutResult
 {
     bool              ok = true;     // false ⇒ refused — see badRef (a bad REF token) or nonGitRoot (below)
@@ -360,6 +393,17 @@ struct ScoutResult
                                       // bit) because gitstampcheck.sh's landing-plan arm already pins that spelling
                                       // elsewhere; this is the NEW at= that carries the dirty bit merge-scout already computes.
     std::vector<Arm>  arms;          // one per REF (declaration order), + the working-tree arm last when dirty
+
+    // The contract lane (mergescoutcontract.h attachContractBreaks) — empty unless that lane ran AND found a row, so
+    // every surface that does not run it (--stray-content --plan, --plan-lanes) emits exactly what it did before.
+    std::vector<ContractBreak>                       contracts;             // sorted: changing arm, callee, site
+    std::vector<std::pair<std::size_t, std::size_t>> contractPairsUnread;   // (lower, higher) arm indices whose trees could not be re-read
+    bool                                             contractsKnown = true; // false exactly when contractPairsUnread is non-empty
+    enum class DisclosureWhy : std::uint8_t
+    {
+        ContractTreeUnavailable,   // a tree the index pass read could not be re-read: that pair prints contracts_ok="0"
+    };
+    void disclose( DisclosureWhy ) noexcept { contractsKnown = false; }
 };
 
 // The per-sha tree-index memo. The COMMON case is every arm having diverged straight off current HEAD, so
@@ -453,7 +497,7 @@ inline std::string resolveMergeBase( const std::string& root, const std::string&
 // (empty `changed`) when the merge-base was unresolvable (unrelated histories) — a degrade, never a crash.
 inline Arm computeNamedArm( std::string_view ref, const std::string& refSha, const std::string& baseSha, TreeIndexMemo& memo )
 {
-    Arm arm; arm.ref = std::string( ref ); arm.baseSha = baseSha;
+    Arm arm; arm.ref = std::string( ref ); arm.baseSha = baseSha; arm.tipSha = refSha;
     if( arm.baseSha.empty() )
     {
         // unrelated histories / merge-base failed — degrade, never crash: the arm reports ok="0" with an empty changed set
@@ -688,6 +732,8 @@ struct PairOverlap
     std::size_t              a = 0, b = 0;   // indices into ScoutResult::arms
     std::vector<ChangedSym>  conflicts;      // same key changed by both arms
     std::vector<RiskPair>    risks;          // different keys, same file
+    std::vector<ContractBreak> contracts;    // the contract lane's rows for this pair, either direction (attachPairContracts)
+    bool                     contractsOk = true;   // false ⇒ the lane could not re-read a tree of this pair: contracts unknown
 };
 
 // One pair's overlap: every same-key hit (conflict) and every same-file/different-key hit (risk)
@@ -726,6 +772,42 @@ inline std::vector<PairOverlap> computeOverlaps( const std::vector<Arm>& arms )
     return pairs;
 }
 
+// Hand the contract lane's rows (ScoutResult::contracts, mergescoutcontract.h) to the pair each belongs to — a row is
+// filed under its unordered pair whichever arm moved the contract. A result the lane never ran on has none, and every
+// pair then prints and lands exactly as it did before the lane existed.
+inline void attachPairContracts( std::vector<PairOverlap>& pairs, const ScoutResult& result )
+{
+    for( PairOverlap& p : pairs )
+    {
+        for( const ContractBreak& c : result.contracts )
+        {
+            if( std::min( c.byArm, c.siteArm ) == p.a && std::max( c.byArm, c.siteArm ) == p.b )
+            {
+                p.contracts.push_back( c );
+            }
+        }
+        p.contractsOk = std::find( result.contractPairsUnread.begin(), result.contractPairsUnread.end(), std::pair<std::size_t, std::size_t>{ p.a, p.b } )
+                     == result.contractPairsUnread.end();
+    }
+}
+
+// How many not-yet-landed arms moved a contract that arm `i` still calls the old way — pickNextToLand's tie-break
+// between equal conflict scores. Landing order cannot remove a contract break (the merged tree is broken until the
+// site is refit), but it decides who meets it: with the changing arm landed first, the site arm sees the new contract
+// the moment it rebases, in its own build, instead of the changing arm inheriting a caller it never saw.
+inline std::size_t contractWaitsOnRemaining( std::size_t i, const std::vector<PairOverlap>& pairs, const std::vector<char>& landed )
+{
+    std::size_t waits = 0;
+    for( const PairOverlap& p : pairs )
+    {
+        for( const ContractBreak& c : p.contracts )
+        {
+            waits += ( c.siteArm == i && !landed[ c.byArm ] ) ? 1u : 0u;
+        }
+    }
+    return waits;
+}
+
 // True-conflict count between arm `i` and every OTHER not-yet-landed arm — landingOrder's per-candidate
 // score. Split out so landingOrder's own greedy loop stays two levels deep.
 inline std::size_t conflictScoreAgainstRemaining( std::size_t i, const std::vector<PairOverlap>& pairs, const std::vector<char>& landed )
@@ -749,10 +831,12 @@ inline std::size_t conflictScoreAgainstRemaining( std::size_t i, const std::vect
     return score;
 }
 
-// The not-yet-landed arm with the lowest conflictScoreAgainstRemaining; ties break on ref name ascending.
+// The not-yet-landed arm with the lowest conflictScoreAgainstRemaining; ties break on the fewest unlanded contracts
+// the arm still calls the old way (contractWaitsOnRemaining — zero for every arm when no pair carries a contract row,
+// so the order is then exactly what it always was), then on ref name ascending.
 inline std::size_t pickNextToLand( const std::vector<Arm>& arms, const std::vector<PairOverlap>& pairs, const std::vector<char>& landed )
 {
-    std::size_t best = 0, bestScore = std::size_t( -1 );
+    std::size_t best = 0, bestScore = std::size_t( -1 ), bestWaits = 0;
     bool haveBest = false;
     for( std::size_t i = 0; i < arms.size(); ++i )
     {
@@ -761,8 +845,9 @@ inline std::size_t pickNextToLand( const std::vector<Arm>& arms, const std::vect
             continue;
         }
         const std::size_t score = conflictScoreAgainstRemaining( i, pairs, landed );
-        if( !haveBest || score < bestScore || ( score == bestScore && arms[i].ref < arms[best].ref ) )
-        { best = i; bestScore = score; haveBest = true; }
+        const std::size_t waits = contractWaitsOnRemaining( i, pairs, landed );
+        if( !haveBest || score < bestScore || ( score == bestScore && ( waits < bestWaits || ( waits == bestWaits && arms[i].ref < arms[best].ref ) ) ) )
+        { best = i; bestScore = score; bestWaits = waits; haveBest = true; }
     }
     return best;
 }
@@ -862,12 +947,29 @@ inline void writeScoutPair( std::FILE* out, const std::vector<Arm>& arms, const 
 {
     rw::emitTo( out, "<pair a=\"{}\" b=\"{}\" conflicts=\"{}\" risks=\"{}\"",
                   ex( arms[ p.a ].ref ).c_str(), ex( arms[ p.b ].ref ).c_str(), p.conflicts.size(), p.risks.size() );
-    if( p.conflicts.empty() && p.risks.empty() ) { rw::emitRaw( out, "/>" ); return; }
+    // the contract lane's two attributes are present-only: a pair with no contract row and a readable lane is spelled
+    // exactly as before
+    if( !p.contracts.empty() )
+    {
+        rw::emitTo( out, " contracts=\"{}\"", p.contracts.size() );
+    }
+    if( !p.contractsOk )
+    {
+        rw::emitRaw( out, " contracts_ok=\"0\"" );
+    }
+    if( p.conflicts.empty() && p.risks.empty() && p.contracts.empty() ) { rw::emitRaw( out, "/>" ); return; }
     rw::emitRaw( out, ">" );
     writeSymRows( out, "conflict", p.conflicts, ex );
     for( const RiskPair& r : p.risks )
     {
         rw::emitTo( out, "<risk p=\"{}\" a=\"{}\" b=\"{}\"/>", ex( r.a.file ).c_str(), ex( r.a.id ).c_str(), ex( r.b.id ).c_str() );
+    }
+    for( const ContractBreak& c : p.contracts )
+    {
+        const std::string ambAttr = c.ambDefs ? ( " amb_defs=\"" + std::to_string( c.ambDefs ) + "\"" ) : std::string();
+        rw::emitTo( out, "<contract p=\"{}\" id=\"{}\" by=\"{}\" params_was=\"{}\" params_now=\"{}\" in=\"{}\" site=\"{}:{}\" args=\"{}\"{}/>",
+                      ex( c.file ).c_str(), ex( c.id ).c_str(), ex( arms[ c.byArm ].ref ).c_str(), c.paramsWas, c.paramsNow,
+                      ex( c.callerId ).c_str(), ex( c.siteFile ).c_str(), c.siteLine, c.args, ambAttr.c_str() );
     }
     rw::emitRaw( out, "</pair>" );
 }
@@ -888,8 +990,37 @@ inline void writeScoutLanding( std::FILE* out, const std::vector<Arm>& arms, con
         }
         joined += arms[order[idx]].ref;
     }
-    rw::emitTo( out, "<landing order=\"{}\"/>", ex( joined ).c_str() );
+    // contract_fix= — the arms holding a call site another arm's contract change breaks, in landing order. Present
+    // only when a pair carries a contract row: no order removes the break, so the row names who has to refit.
+    std::string fixers;
+    for( const std::size_t armIndex : order )
+    {
+        const bool holdsSite = std::any_of( pairs.begin(), pairs.end(), [ & ]( const PairOverlap& p )
+                                            { return std::any_of( p.contracts.begin(), p.contracts.end(), [ & ]( const ContractBreak& c ) { return c.siteArm == armIndex; } ); } );
+        if( holdsSite )
+        {
+            fixers += ( fixers.empty() ? "" : "," ) + arms[armIndex].ref;
+        }
+    }
+    const std::string fixAttr = fixers.empty() ? std::string() : ( " contract_fix=\"" + std::string( ex( fixers ) ) + "\"" );
+    rw::emitTo( out, "<landing order=\"{}\"{}/>", ex( joined ).c_str(), fixAttr.c_str() );
 }
+
+// The full legend's contract clause — appended only to an answer that carries a contract row or a pair the lane could
+// not read (present-only: every other answer keeps the bytes it had). No double hyphen (it sits inside an XML comment).
+inline constexpr const char* kContractLegendClause =
+    " CONTRACT rows (present only when a pair carries one): contracts=N on a <pair> counts its <contract> rows — a break "
+    "no same-symbol or same-file check sees, counted by neither conflicts= nor risks=. by= names the arm that moved a "
+    "callee's parameter count against its own merge base (p= id= the callee on that arm, params_was= to params_now=); "
+    "in= is the symbol the pair's OTHER arm changed whose call at site= (file:line on that arm's tree) passes args= "
+    "arguments. A row is a call that is valid on the tree it was written on and that the edit-check arity test proves "
+    "incompatible with EVERY definition of the name on the by= arm's tree (a variadic, defaulted or unreadable list "
+    "withholds the row). The binding is by NAME, so contracts= is a floor and a row is evidence to open, not proof; "
+    "amb_defs=K (absent at 1) says the name has K definition sites on the by= arm's tree. contracts_ok=\"0\" on a pair "
+    "means an arm's tree could not be re-read for this check, so its contracts= is unknown, not zero. No landing order "
+    "removes a contract break: the merged tree is broken until the site is refit. landing= puts the by= arm ahead of the "
+    "arm holding the site when their conflict counts tie (the site arm then meets the new contract when it rebases), and "
+    "contract_fix= lists the arms that must refit a call site before or as they land.";
 
 inline void writeMergeScout( std::FILE* out, const ScoutResult& result )
 {
@@ -922,7 +1053,8 @@ inline void writeMergeScout( std::FILE* out, const ScoutResult& result )
                        "bare sha, kept for compatibility). Below the arms, a <pair a= b=> compares two of them "
                        "pairwise (one row per pair with any overlap at all): conflicts= is the same-symbol-on-both "
                        "count landing= would have to resolve, risks= is the weaker same-file/different-symbol count "
-                       "— the two kinds this legend's opening sentence names. -->", result.arms.size() );
+                       "— the two kinds this legend's opening sentence names.{} -->", result.arms.size(),
+                       ( result.contracts.empty() && result.contractsKnown ) ? "" : kContractLegendClause );
     // §P8: head= was a FULL 40 here vs 9 hex in <abi>/<stray-content>/<landing-plan>/<history> — one name,
     // two widths. Aligned to the majority; nothing reads this one. (`base=` on the <arm> rows is still full
     // against <stray-content>'s 9-char base= — a second split, documented, not widened into this change.)
@@ -937,7 +1069,8 @@ inline void writeMergeScout( std::FILE* out, const ScoutResult& result )
         writeScoutArm( out, arm, ex );
     }
 
-    const std::vector<PairOverlap> pairs = computeOverlaps( result.arms );
+    std::vector<PairOverlap> pairs = computeOverlaps( result.arms );
+    attachPairContracts( pairs, result );
     for( const PairOverlap& p : pairs )
     {
         writeScoutPair( out, result.arms, p, ex );

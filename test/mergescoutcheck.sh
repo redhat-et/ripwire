@@ -538,6 +538,148 @@ else
     no "tree unavailable (control): the pass-through shim did not scout the lane as ok=1 changed=1 — the arm is void: $TUCTL"
 fi
 
+# ── CONTRACT rows: one arm changes a callee's contract, the other arm's NEW call site still uses the old one ──
+# (r1204 E8 / X8: a semantic merge break is cross-symbol — 0 of 3 languages were flagged, conflicts="0" risks="0",
+# while --edit-check on the merged tree proved the break.) Per language, branches off one base commit:
+#   A    widens the callee by one REQUIRED parameter and fixes the existing caller (self-consistent alone)
+#   Zc   the same commit as A under a name that sorts AFTER B (the landing tie-break arm)
+#   B    adds a NEW caller in a NEW file with the OLD arity (merges textually clean, breaks the merged tree)
+#   Bok  the negative: the same new caller already passing the NEW arity -> no contract row, pair row unchanged
+#   Cb   the negative: edits the callee's BODY only (same arity) -> a contract did not move, no row from it
+cx_repo()   # lang -> builds $TMP/cx-<lang>, files given as name=content pairs through cx_put
+{
+    CX="$TMP/cx-$1"; mkdir -p "$CX"
+    git -C "$CX" init -q -b main; git -C "$CX" config user.email dev@x.com; git -C "$CX" config user.name Dev
+    git -C "$CX" config commit.gpgsign false
+}
+cx_put(){ mkdir -p "$CX/$( dirname "$1" )"; printf '%b' "$2" >"$CX/$1"; }
+cx_commit(){ git -C "$CX" add -A >/dev/null 2>&1; git -C "$CX" commit -qm "$1" >/dev/null 2>&1; }
+cx_branch(){ git -C "$CX" checkout -q main; git -C "$CX" checkout -qb "$1"; }
+
+# lang | callee file | callee id | new-caller file | new-caller id | site line
+cx_build()
+{
+    case "$1" in
+    py)
+        cx_repo py
+        cx_put pkg/core.py   'def compute_total(items):\n    total = 0\n    for it in items:\n        total += it\n    return total\n'
+        cx_put pkg/report.py 'from pkg.core import compute_total\n\ndef build_report(items):\n    return "total=%d" % compute_total(items)\n'
+        cx_commit base
+        cx_branch A
+        cx_put pkg/core.py   'def compute_total(items, currency):\n    total = 0\n    for it in items:\n        total += it\n    return "%s %d" % (currency, total)\n'
+        cx_put pkg/report.py 'from pkg.core import compute_total\n\ndef build_report(items):\n    return "total=%s" % compute_total(items, "USD")\n'
+        cx_commit A
+        cx_branch B
+        cx_put pkg/invoice.py 'from pkg.core import compute_total\n\ndef invoice_line(items):\n    return "invoice " + str(compute_total(items))\n'
+        cx_commit B
+        cx_branch Bok
+        cx_put pkg/invoice.py 'from pkg.core import compute_total\n\ndef invoice_line(items):\n    return "invoice " + str(compute_total(items, "USD"))\n'
+        cx_commit Bok
+        cx_branch Cb
+        cx_put pkg/core.py   'def compute_total(items):\n    total = 0\n    for it in items:\n        total = total + it\n    return total\n'
+        cx_commit Cb ;;
+    ts)
+        cx_repo ts
+        cx_put src/core.ts   'export function computeTotal(items: number[]): number {\n  let total = 0;\n  for (const it of items) { total += it; }\n  return total;\n}\n'
+        cx_put src/report.ts 'import { computeTotal } from "./core";\nexport function buildReport(items: number[]): string {\n  return "total=" + computeTotal(items);\n}\n'
+        cx_commit base
+        cx_branch A
+        cx_put src/core.ts   'export function computeTotal(items: number[], currency: string): string {\n  let total = 0;\n  for (const it of items) { total += it; }\n  return currency + " " + total;\n}\n'
+        cx_put src/report.ts 'import { computeTotal } from "./core";\nexport function buildReport(items: number[]): string {\n  return "total=" + computeTotal(items, "USD");\n}\n'
+        cx_commit A
+        cx_branch B
+        cx_put src/invoice.ts 'import { computeTotal } from "./core";\nexport function invoiceLine(items: number[]): string {\n  return "invoice " + computeTotal(items);\n}\n'
+        cx_commit B
+        cx_branch Bok
+        cx_put src/invoice.ts 'import { computeTotal } from "./core";\nexport function invoiceLine(items: number[]): string {\n  return "invoice " + computeTotal(items, "USD");\n}\n'
+        cx_commit Bok
+        cx_branch Cb
+        cx_put src/core.ts   'export function computeTotal(items: number[]): number {\n  let total = 0;\n  for (const it of items) { total = total + it; }\n  return total;\n}\n'
+        cx_commit Cb ;;
+    cpp)
+        cx_repo cpp
+        cx_put src/core.h     '#pragma once\n#include <vector>\nint computeTotal( const std::vector<int>& items );\n'
+        cx_put src/core.cpp   '#include "core.h"\nint computeTotal( const std::vector<int>& items )\n{\n    int total = 0;\n    for( int it : items ) { total += it; }\n    return total;\n}\n'
+        cx_put src/report.cpp '#include "core.h"\n#include <string>\nstd::string buildReport( const std::vector<int>& items )\n{\n    return "total=" + std::to_string( computeTotal( items ) );\n}\n'
+        cx_commit base
+        cx_branch A
+        cx_put src/core.h     '#pragma once\n#include <vector>\nint computeTotal( const std::vector<int>& items, int scale );\n'
+        cx_put src/core.cpp   '#include "core.h"\nint computeTotal( const std::vector<int>& items, int scale )\n{\n    int total = 0;\n    for( int it : items ) { total += it * scale; }\n    return total;\n}\n'
+        cx_put src/report.cpp '#include "core.h"\n#include <string>\nstd::string buildReport( const std::vector<int>& items )\n{\n    return "total=" + std::to_string( computeTotal( items, 1 ) );\n}\n'
+        cx_commit A
+        cx_branch B
+        cx_put src/invoice.cpp '#include "core.h"\n#include <string>\nstd::string invoiceLine( const std::vector<int>& items )\n{\n    return "invoice " + std::to_string( computeTotal( items ) );\n}\n'
+        cx_commit B
+        cx_branch Bok
+        cx_put src/invoice.cpp '#include "core.h"\n#include <string>\nstd::string invoiceLine( const std::vector<int>& items )\n{\n    return "invoice " + std::to_string( computeTotal( items, 1 ) );\n}\n'
+        cx_commit Bok
+        cx_branch Cb
+        cx_put src/core.cpp   '#include "core.h"\nint computeTotal( const std::vector<int>& items )\n{\n    int total = 0;\n    for( int it : items ) { total = total + it; }\n    return total;\n}\n'
+        cx_commit Cb ;;
+    esac
+    git -C "$CX" branch -q Zc A
+    git -C "$CX" checkout -q main
+}
+
+CXROWS="py|compute_total|invoice_line|pkg/invoice.py:4
+ts|computeTotal|invoiceLine|src/invoice.ts:3
+cpp|computeTotal|invoiceLine|src/invoice.cpp:5"
+while IFS='|' read -r lang callee caller site <&3; do
+    cx_build "$lang"
+    cxs(){ "$BIN" "$CX" --merge-scout="$1" --no-cache ${2:-} 2>/dev/null; }
+    AB="$( cxs A,B )"
+    ROW="$( printf '%s' "$AB" | grep -o '<contract [^>]*/>' | head -1 )"
+    printf '%s' "$AB" | grep -q '<pair a="A" b="B" conflicts="0" risks="0" contracts="1">' \
+        && ok "contract/$lang: pair A-B carries contracts=\"1\" beside conflicts=\"0\" risks=\"0\" (the break no same-symbol/same-file check sees)" \
+        || no "contract/$lang: pair A-B has no contracts=\"1\" — $( printf '%s' "$AB" | grep -o '<pair [^>]*>' | head -1 )"
+    { printf '%s' "$ROW" | grep -qF "id=\"$callee\"" && printf '%s' "$ROW" | grep -qF 'by="A"' \
+        && printf '%s' "$ROW" | grep -qF "in=\"$caller\"" && printf '%s' "$ROW" | grep -qF "site=\"$site\"" \
+        && printf '%s' "$ROW" | grep -qF 'params_was="1"' && printf '%s' "$ROW" | grep -qF 'params_now="2"' && printf '%s' "$ROW" | grep -qF 'args="1"'; } \
+        && ok "contract/$lang: the row names the symbol ($callee), the arm that changed it (A), the other arm's caller ($caller) and site ($site), and the mismatch (1 -> 2 params, 1 arg passed)" \
+        || no "contract/$lang: the contract row is missing or incomplete: '$ROW'"
+    # the other direction: the SECOND arm changed the contract, the FIRST arm holds the stale site
+    BA="$( cxs B,A )"
+    { printf '%s' "$BA" | grep -q '<pair a="B" b="A" conflicts="0" risks="0" contracts="1">' \
+        && printf '%s' "$BA" | grep -o '<contract [^>]*/>' | grep -qF 'by="A"'; } \
+        && ok "contract/$lang: B,A reports the same break from the other side (pair a=B b=A, by=\"A\")" \
+        || no "contract/$lang: B,A lost the contract row — $( printf '%s' "$BA" | grep -o '<pair .*</pair>\|<pair [^>]*/>' | head -1 )"
+    # negative arm 1: B's new caller already passes the new arity -> the pair row is the unchanged clean spelling
+    ABOK="$( cxs A,Bok )"
+    { printf '%s' "$ABOK" | grep -q '<pair a="A" b="Bok" conflicts="0" risks="0"/>' && ! printf '%s' "$ABOK" | grep -q '<contract \|contracts=\|contract_fix='; } \
+        && ok "contract/$lang (negative): a new caller that already passes the new arity draws no contract row and no new attribute" \
+        || no "contract/$lang (negative): a compatible new caller was flagged — $( printf '%s' "$ABOK" | grep -o '<pair .*' | head -c 300 )"
+    # negative arm 2: a body-only edit of the callee is no contract change
+    CBB="$( cxs Cb,B )"
+    { printf '%s' "$CBB" | grep -q '<pair a="Cb" b="B" conflicts="0" risks="0"/>' && ! printf '%s' "$CBB" | grep -q '<contract \|contracts=\|contract_fix='; } \
+        && ok "contract/$lang (negative): a body-only edit of the callee (same arity) draws no contract row" \
+        || no "contract/$lang (negative): a body-only edit was reported as a contract change — $( printf '%s' "$CBB" | grep -o '<pair .*' | head -c 300 )"
+    # landing: the arm whose contract moved lands before the arm whose site it breaks, when conflict counts tie —
+    # Zc is A's commit under a name the ref-name tie-break alone would land AFTER B.
+    BZ="$( cxs B,Zc )"
+    printf '%s' "$BZ" | grep -q '<landing order="Zc,B" contract_fix="B"/>' \
+        && ok "contract/$lang: landing puts the contract's arm first (Zc,B — the name tie-break alone says B,Zc) and names who refits (contract_fix=\"B\")" \
+        || no "contract/$lang: landing did not order/annotate the contract break — $( printf '%s' "$BZ" | grep -o '<landing [^>]*>' )"
+    printf '%s' "$AB" | grep -q '<landing order="A,B" contract_fix="B"/>' \
+        && ok "contract/$lang: A,B landing keeps A,B and carries contract_fix=\"B\"" \
+        || no "contract/$lang: A,B landing row — $( printf '%s' "$AB" | grep -o '<landing [^>]*>' )"
+    # well-formed, deterministic, and every new attribute is defined in the answer's own legend (full and compact)
+    printf '%s' "$AB" | xmllint --noout - 2>/dev/null && ok "contract/$lang: answer is xmllint-clean" || no "contract/$lang: answer is not well-formed"
+    [ "$AB" = "$( cxs A,B )" ] && ok "contract/$lang: byte-identical run-to-run" || no "contract/$lang: two runs differ"
+    for posture in full compact; do
+        LG="$( cxs A,B --legend=$posture | grep -o '<!--.*-->' )"
+        miss=""
+        for attr in contracts= by= params_was= params_now= site= args= contract_fix=; do
+            printf '%s' "$LG" | grep -qF -- "$attr" || miss="$miss $attr"
+        done
+        [ -z "$miss" ] && ok "contract/$lang: the $posture legend defines every contract attribute" \
+                       || no "contract/$lang: the $posture legend does not define:$miss"
+    done
+    # present-only: a pair with no contract row carries none of the contract legend (the bytes other answers keep)
+    printf '%s' "$ABOK" | grep -o '<!--.*-->' | grep -q 'contract' \
+        && no "contract/$lang: the contract legend clause rides an answer with no contract row" \
+        || ok "contract/$lang: the contract legend clause is present-only (absent from the clean A,Bok answer)"
+done 3<<< "$CXROWS"
+
 # ── Summary ─────────────────────────────────────────────────────────────────────────────────────────
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; exit 0; else echo "SOME CHECKS FAILED"; exit 1; fi
