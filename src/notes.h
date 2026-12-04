@@ -74,6 +74,10 @@ struct Note
     std::string text;     // the note body — no tabs / newlines (stripped on add); may hold XML metachars
     std::string sha;      // provenance: the writing repo's HEAD sha at add time, full 40/64-hex ("" = legacy/unstamped — never a WRONG sha, only an absent one)
     std::string branch;   // provenance: `rev-parse --abbrev-ref HEAD` at add time ("HEAD" on a detached checkout; "" alongside an empty sha)
+    // D7 (notestale.h markStaleNotes): a RUN-TIME reading, never stored in the file — the target (symbol def or file)
+    // changed since `sha`. Set only on a stamped note whose comparison could be made; false ⇒ unchanged OR unchecked.
+    bool        stale = false;
+    std::string changedSince;   // the abbreviated sha the target was compared against ("" unless stale)
 };
 
 // canonical total order: (target, date, text, sha, branch) ascending — a sort has no tolerance band, so it
