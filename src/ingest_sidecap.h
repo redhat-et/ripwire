@@ -1954,6 +1954,9 @@ void captureSideFacts( const LangEntry& le, std::uint32_t fileId, std::string_vi
         // assignment, a decorator…) and every call THROUGH such a value. Both lean and rich families capture it —
         // --callers/--callees/--impact/--dead-code read it — and neither role enters the call graph (model.h RefRole).
         captureValueRefs( le.lang, fileId, src, root, refs );
+        // GPU-STRING-BIND: a kernel bound by its string name (ingest_kernelnames.h; a text scan, the C family only). Like the value
+        // round: RefRole::Pattern records, never in the call graph.
+        captureKernelNameRefs( le.lang, fileId, src, refs );
 
         // #72 follow-up: everything the side passes just appended for THIS file, filtered through the one
         // decided-dead rule.

@@ -450,8 +450,25 @@ inline constexpr std::string_view kPatternDispatchCallersLegend =
     "(f\"_{m}\") could also name it; ";
 // The legend clause, exactly when an answer carries pattern_dispatch= or pattern_too_wide=. `wideRows`: the answer lists
 // the too-wide sites as <pdw> rows (--safe-delete, risk=hedged).
-inline std::string patternDispatchLegend( bool any, bool callersSide, bool wideRows = false )
+// GPU-STRING-BIND (kernelnames.h): the clause that rides behind the pattern_dispatch one exactly when a listed site is a C-family
+// string that names a GPU kernel. No percent sign in it: a legend may still pass through a printf format.
+inline constexpr std::string_view kKernelNameDispatchLegend =
+    "pattern_dispatch here counts STRING binds of a GPU kernel (C, C++, Objective-C): a string literal that is a whole identifier, "
+    "or a printf identifier template with a literal prefix of 6+ characters (pattern= shows it as written), fitting a name the kernel "
+    "is exported under: [[host_name(\"X\")]] on an instantiation, a macro wrapping that, or the kernel function's own name; the "
+    "string sits in the kernel file's directory or an ancestor; of the strings that fit, only those writing the most literal characters are listed "
+    "(a wider template that also fits is hidden behind the longer one). Matched by name, never traced: the hole's values are unknown and a "
+    "name assembled piecewise or passed in a variable records no site, so zero rows is none found, not none exists. A hedge: never in count=/reaches=, no rank. ";
+inline bool anyKernelNameSite( const IngestResult& ing, std::span<const std::uint32_t> sites )
 {
+    return std::ranges::any_of( sites, [ & ]( std::uint32_t i ) { return isKernelNameSite( ing.references[i] ); } );
+}
+inline std::string patternDispatchLegend( bool any, bool callersSide, bool wideRows = false, bool kernelNames = false )
+{
+    if( kernelNames )
+    {
+        return patternDispatchLegend( any, callersSide, wideRows ) + std::string( kKernelNameDispatchLegend );
+    }
     if( any && !callersSide )
     {
         return "pattern_dispatch=N (absent when 0): N lookups in this body build a NAME from a template (Python getattr/hasattr/"

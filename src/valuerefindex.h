@@ -11,6 +11,7 @@
 #include "infra/idkeyedmap.h"    // IdKeyedMap: the narrow base's ( owner, interned name ) tables, no text per key
 #include "verbfs_slotreg_seam.h"   // SLOTREG: a served index answers the includers adjacency from its record (src/verbfs_slotreg.h)
 #include "model.h"
+#include "kernelnames.h"       // GPU-STRING-BIND: the kernel-name sites PatternIndex answers for
 
 #include <algorithm>
 #include <cstddef>
@@ -2802,12 +2803,27 @@ class PatternIndex
 public:
     PatternIndex( const IngestResult& ing, const ValueRefIndex& vri ) : m_ing( ing ), m_classes( ing )
     {
+        bool anyKernelSite = false;
         for( std::uint32_t i = 0; i < ing.references.size(); ++i )
         {
             if( ing.references[i].role == RefRole::Pattern )
             {
+                if( ValueRefIndex::scopeOf( ing.references[i] ) == kKernelNameScope )
+                {
+                    // GPU-STRING-BIND (kernelnames.h): a host string that can name a GPU kernel is a site; the export records are the table's
+                    if( isKernelNameSite( ing.references[i] ) )
+                    {
+                        m_patterns.push_back( i );
+                        anyKernelSite = true;
+                    }
+                    continue;
+                }
                 ( ValueRefIndex::scopeOf( ing.references[i] ) == 'w' ? m_patternsWide : m_patterns ).push_back( i );   // 'w' = too wide, a count, never a row
             }
+        }
+        if( anyKernelSite )
+        {
+            m_kernels.emplace( ing );
         }
         m_member.assign( ing.symbols.size(), 0 );
         if( !m_patterns.empty() || !m_patternsWide.empty() )
@@ -2831,7 +2847,7 @@ public:
         const Reference& r = m_ing.references[ refIdx ];
         for( NodeId id = 0; id < m_ing.symbols.size(); ++id )
         {
-            if( m_member[id] != 0 && reaches( r, m_ing.symbols[id] ) )
+            if( canName( r, m_ing.symbols[id] ) )
             {
                 out.push_back( id );
             }
@@ -2861,9 +2877,19 @@ private:
         std::vector<std::uint32_t> out;
         std::ranges::copy_if( sites, std::back_inserter( out ), [ & ]( std::uint32_t i )
         {
-            return std::ranges::any_of( defs, [ & ]( NodeId d ) { return m_member[d] != 0 && reaches( m_ing.references[i], m_ing.symbols[d] ); } );
+            return std::ranges::any_of( defs, [ & ]( NodeId d ) { return canName( m_ing.references[i], m_ing.symbols[d] ); } );
         } );
         return out;
+    }
+    // Can site `r` name definition `s`? A kernel-name site (GPU-STRING-BIND): a kernel whose exported name fits the string, from a
+    // directory that holds it (kernelnames.h). Every other site: a class member the template reaches.
+    bool canName( const Reference& r, const Symbol& s ) const
+    {
+        if( ValueRefIndex::scopeOf( r ) == kKernelNameScope )
+        {
+            return m_kernels.has_value() && m_kernels->reaches( r, s );
+        }
+        return m_member[ s.id ] != 0 && reaches( r, s );
     }
     // Can Pattern reference `r` name class member `s`? Same value-ref family; the literal sides around a non-empty hole;
     // a self/this/cls receiver inside a class keeps only that class's family.
@@ -2896,6 +2922,7 @@ private:
     std::vector<std::uint32_t>                             m_patternsWide;   // too-wide Pattern references
     std::vector<std::uint8_t>                              m_member;         // per symbol: 1 = a class member (all 0 when no Pattern reference exists)
     ClassFamilies                                          m_classes;        // a self/this/cls receiver's class family
+    std::optional<KernelNameTable>                         m_kernels;        // GPU-STRING-BIND: only when the tree holds a kernel-name site
 };
 
 // ── the rows every surface serves ─────────────────────────────────────────────────────────────────────────────

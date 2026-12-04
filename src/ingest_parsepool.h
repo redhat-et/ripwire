@@ -1265,6 +1265,7 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
             dropRichOnlyFacts( raw );
         }
     }
+    pruneKernelNameRefs( raw.refs );   // GPU-STRING-BIND: after the blob holds every record; a tree that binds no kernel by string keeps none
     return raw;
 }
 

@@ -876,6 +876,7 @@ for _g in \
     namedfileinputcheck \
     nameinfocheck \
     namekeyhopcheck \
+    gpustringbindcheck \
     namewalkcheck \
     namingcalibrationcheck \
     namingconsistencycheck \
