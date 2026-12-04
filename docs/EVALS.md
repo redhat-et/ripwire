@@ -7146,6 +7146,78 @@ instantiated set so evidence in one namespace can never arm a filter over anothe
 explicit disclosure attribute on every RTA-narrowed call (narrowed-by-evidence is weaker than
 proof, and the map must say so) with legend coverage and a red-first gate for each.
 
+**A PageRank vote in `--for` is still a null, re-checked against two 2026 papers (2026-12-04).** Two
+external results report that a fixed personalized-PageRank vote lowers issue→function localization:
+arXiv:2612.04270 (keyword search top-5 48.7% vs 31.6–36.8% for every fixed PPR variant, 117 tasks;
+abstract only) and arXiv:2611.17527 (GraphScent: PageRank over a typed-AST graph, MRR 0.268 / 0.205 vs
+0.357 for BM25). Cited as the results this checks against, not as lineage — nothing shipped. Default
+`--for` has no PPR term on either route (`src/verbs_for.h`: `lexicalScoresNameExactRanked` or
+`lexicalScoresTiered`; the header of `src/lexical.h` records why). The only blend is
+`anchoredLexicalRank` (`src/graph.h`, λ = `kGraphBlend` 0.30, score-space max-norm), reachable only as
+`RIPWIRE_DEV=1 --anchor` — so the ablation is that knob, inverted. Binary 0.7.0-dev.103+g9407cf4fc.
+
+Issue→function: the GA3 multi-file set's DEV split (99 tasks, 11 repos, 11 languages; gold = the files
+and outermost functions the fixing commit edited; the set lives outside this tree), per task
+`ripwire <tree> --for=<q> --format=candidates --top-k=100` with and without `RIPWIRE_DEV=1 --anchor`.
+
+| arm (n = 99) | file @1 / @5 / @10 | file MRR | func @1 / @5 / @10 | func MRR |
+| --- | --- | ---: | --- | ---: |
+| default (no PPR) | 50.5 / 88.9 / 92.9 | 0.679 | 28.3 / 65.7 / 73.7 | 0.444 |
+| `--anchor` (+PPR) | 51.5 / 88.9 / 92.9 | 0.683 | 30.3 / 66.7 / 75.8 | 0.471 |
+
+Paired by rank, +PPR vs default: func 21 better / 16 worse / 62 tie (two-sided sign p = 0.51); file
+8 / 9 / 82 (p = 1.0). Gold files inside the top-10 distinct files: 151/194 default, 148/194 `--anchor`.
+Known-item (`ripwire <corpus> --eval-retrieval`, `subtoken` vs `anchored` arms, recall@1 / @5 / @10) is
+flat to negative and worst on NAME queries: restic `da47967` (n = 1685) 48.7 / 74.8 / 82.9 →
+44.7 / 69.4 / 77.0; ninja `c2817e5` (n = 508) @1 35.6 → 25.4. Across vue-core, restic, fastify, ninja
+and django the @1 change ranges from +1.3 (django, n = 77) to −10.2 (ninja).
+
+What it does NOT show: the papers' 12–17-point loss does not reproduce (this blend is lexically seeded and
+score-space with lexical dominant, unlike the global-PageRank fusion that took co-change recall@5 from
+40.3% to 7.7% in §6), and n = 99 cannot
+resolve a shift of a few points. All 99 DEV questions route `subtoken+body`, so the name route is
+covered only by the synthetic known-item eval, which prints aggregates, not paired counts. Consequence:
+`--anchor` stays hidden and off, as "Two ranking experiments produced no confirmed lift" above already
+decided; the push approximation of PPR (RANK-SPEED, draft PR #822, unmerged) speeds up only this site,
+so it has no default call site. Side observation, not PPR: on ninja NAME queries the default route's
+recall@1 is 22.0 against 35.6 for plain `subtoken` — open, unexplained.
+
+**Three verbs measured against the job an agent hands them: one near the bar, two gaps (2026-12-04).**
+Binary 0.7.0-dev.103+g9407cf4fc; counts only.
+
+- *`--affected` lists the fix's own test — django 23/30 (76.7%), kubernetes 26/30 (86.7%).* Rule
+  (deterministic, newest first): django/django `03988c5a5b`, `git log --first-parent --no-merges -n 600`,
+  keep commits that modify ≥ 1 `django/**.py` and ≥ 1 existing `tests/**/{tests,test_*}.py`, first 30;
+  kubernetes `3596eb69d25`, `git log --no-merges -n 800`, ≥ 1 modified non-test `.go` and ≥ 1 modified
+  `_test.go` outside `vendor/`, first 30. At each `c^`: `ripwire <tree> --affected=<modified source
+  files> --legend=compact`; a hit is any modified test file in the test rows (every one listed: django
+  22/30, kubernetes 23/30). Median share of test files selected: 2.6% django, 0.65% kubernetes. Django's
+  7 misses: backend objects held in attributes (`connection.ops`, `.features`, `.schema_editor()`) 3,
+  lookups dispatched by name 1, module-level values passed as arguments 1, classes picked from a type
+  table 1, the test runner driven by subprocess 1. Kubernetes' 4: a changed non-`_test.go` helper under
+  `test/` is classed as a test and never seeds the walk 2 (the rule counts those helpers as source;
+  without them 26/28), feature-gate constants read rather than called 1, generated code reached through
+  scheme registration 1. Does NOT show precision, or whether the selected set catches the regression;
+  one repo per language, 30 commits each.
+- *`--merge-scout` does not flag a cross-branch contract break — 0 of 3 languages.* Fixture (Python,
+  TypeScript, C++): branch A changes `compute_total(items)` to take a second parameter and updates its
+  one caller; branch B adds a new file calling the old arity. The files are disjoint, so the merge is
+  textually clean and the merged tree is broken. `ripwire <fixture> --merge-scout=A,B --legend=compact`
+  emits `<pair a="A" b="B" conflicts="0" risks="0"/>` and an unconditional `<landing order="A,B"/>` in
+  3/3. `--edit-check=compute_total` on the merged tree (HEAD = B, tree = B + A) marks B's caller
+  `incompatible="1"` in 3/3 — the contract evidence exists; `--merge-scout` does not join it across
+  arms. A gap, addressed by the `mergescout-contract` lane (unmerged at this writing). Does NOT show
+  anything beyond one break shape (arity) on three synthetic repos.
+- *`--from-trace` on a frameless log line — 0/20; `--grep` 20/20.* django `2b30f62`: 10
+  `logger.<level>("<literal>")` and 10 `raise …("<literal>")` sites, picked at `floor(i·N/10)` from the
+  candidates sorted by (path, line), rendered as `LEVEL:<logger>:<message>` or `<ExcName>: <message>`
+  with placeholders filled. `printf '%s\n' "<line>" | ripwire <django> --from-trace=- --legend=compact`
+  exits 1 on all 20 ("no stack-trace / sanitizer / compiler frames found"); `ripwire <django>
+  --grep="<fragment>" --legend=compact` returns the emitting site and its enclosing symbol on all 20.
+  Does NOT show that `--grep` solves the task alone: a human cut the longest placeholder-free fragment
+  out of the format string, and the rendered line itself would not match. One corpus, one language;
+  `--from-trace` is documented for frames, so this is a scope gap, not a defect.
+
 ### External corroboration — three 2026 papers (citations only, no benchmark numbers of our own)
 
 **"What Context Does a Coding Agent Actually Need to Act?" — arXiv:2607.09691.** With localization
@@ -7210,6 +7282,10 @@ Listed because the reason is more useful than the silence.
   every published site from the snapshot, `test/gatecountcheck.sh` fails if any site disagrees with
   it, and `python3 docs/counts_snapshot.py check` asserts the snapshot against the loop's actual
   length at every refresh and in the release workflow (within 10 gates on every PR: `check --max-drift`).
+- **That a PageRank vote improves `--for` localization, that `--merge-scout` warns of a cross-branch
+  contract break, or that `--from-trace` reads a frameless log line.** Each was measured on 2026-12-04
+  and none holds at this tree: a paired null on 99 tasks, 0 of 3 languages, 0 of 20 lines. See the two
+  2026-12-04 entries in §7.
 - **"282 argv vectors."** The gate asserts a floor of ≥250 assembled from five sources; 282 was a
   point-in-time snapshot. Quote the floor, not the snapshot.
 - **"~70% fewer bytes" for `--pack-signatures`**, unqualified. See §5 — quote the root-neutralised
