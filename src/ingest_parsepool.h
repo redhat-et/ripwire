@@ -883,6 +883,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
     flushPendingParsed();
     ts_query_cursor_delete( cursor );
     sh.warmGrowths.fetch_add( warmGrowths, std::memory_order_relaxed );   // P1-11: one relaxed add per worker, ordered by the pool join
+    cxScanFlush();                                                        // CX-SCAN-SCALE: this worker's two scan counts, the same way
 }
 
 // One fact family of the merge: reserve its exact total, move every thread's rows in, and free each thread's array as soon
@@ -1221,6 +1222,11 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         // alive needlessly raises the cold-run peak on large trees.
         std::vector<RawFacts>().swap( tFacts );
         memstats::mark( "pool-join" );   // M0 MEM-STATS: the merged families, per-thread storage released (src/memstats.h)
+        if( memstats::enabled() )        // CX-SCAN-SCALE: the complexity walk's two scan counts (ingest_metrics.h CxScanStats)
+        {
+            rw::emitTo( stderr, "[mem] cx_scan clj_bind_slots={} java_label_steps={}\n", g_cxScanStats.cljBindSlots.load( std::memory_order_relaxed ),
+                        g_cxScanStats.javaLabelSteps.load( std::memory_order_relaxed ) );
+        }
 
         // P1-15: the SAME drift count, carried out of the function instead of only to stderr. The MCP
         // server discloses it per incremental pass (`_reingest`), which it could not do from an env-gated

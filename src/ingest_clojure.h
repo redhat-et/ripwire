@@ -145,44 +145,53 @@ bool clojureFunctionHead( std::string_view head ) noexcept
     return std::find( std::begin( heads ), std::end( heads ), head ) != std::end( heads );
 }
 
-// Sequential bindings become visible after their initializer; comprehension :let clauses use the same rule.
-bool clojureVectorBinds( TSNode bindings, std::string_view name, std::string_view src, std::uint32_t site, int depth = 0 ) noexcept
+// CX-SCAN-SCALE: a scope's answer to "do you bind `name` at byte `site`" is a byte range of sites that does not depend
+// on who asks: sequential bindings are visible from the end of their initializer on, a parameter vector from its own end
+// on, and an if-let/if-some binding stops at the else form. The three readers below return that range once per
+// ( scope, name ) and clojureHeadIsLocal tests the site against it; rescanning the binding vector for every control head
+// was quadratic in its width (test/cxscanscalecheck.sh).
+constexpr std::uint32_t kClojureNoSite = UINT32_MAX;   // as a range start: no site sees the binding; as an end: unbounded
+
+// The first site byte from which `bindings` binds `name` (comprehension :let clauses use the same rule), else kClojureNoSite.
+std::uint32_t clojureVectorBindsFrom( TSNode bindings, std::string_view name, std::string_view src, int depth = 0 ) noexcept
 {
     if( !kindIs( ts_node_type( bindings ), "vec_lit" ) )
     {
-        return false;
+        return kClojureNoSite;
     }
     if( depth >= 64 )
     {
-        return true;   // conservatively keep an uninspected binding from inventing a decision
+        return 0;   // conservatively keep an uninspected binding from inventing a decision
     }
-    bool found = false;
+    std::uint32_t from = kClojureNoSite;
     TSNode pattern {};
     clojureMetricForms( bindings, [ & ]( TSNode form, int slot )
     {
+        ++tlCxScan.cljBindSlots;
         if( slot % 2 == 0 ) { pattern = form; }
-        else if( nodeTextOf( pattern, src ) == ":let" ) { found = clojureVectorBinds( form, name, src, site, depth + 1 ); }
-        else if( site >= ts_node_end_byte( form ) ) { found = clojureBindingNames( pattern, name, src ); }
-        return !found;
+        else if( nodeTextOf( pattern, src ) == ":let" ) { from = std::min( from, clojureVectorBindsFrom( form, name, src, depth + 1 ) ); }
+        else if( clojureBindingNames( pattern, name, src ) ) { from = std::min( from, ts_node_end_byte( form ) ); }
+        return true;   // every pair: the earliest of them all is the answer, and a capped :let answers 0 wherever it sits
     } );
-    return found;
+    return from;
 }
 
-bool clojureScopeBinds( TSNode scope, std::string_view name, std::string_view src, std::uint32_t site ) noexcept
+// { from, until }: `scope` binds `name` for a site with from <= site < until.
+std::pair<std::uint32_t, std::uint32_t> clojureScopeBindSpan( TSNode scope, std::string_view name, std::string_view src ) noexcept
 {
     constexpr std::string_view bindingHeads[] = {
         "let", "let*", "loop", "loop*", "if-let", "when-let", "if-some", "when-some", "doseq", "for", "dotimes", "with-open"
     };
     const auto head = clojureListHead( scope, src );
-    bool found = false;
+    std::uint32_t from = kClojureNoSite, until = kClojureNoSite;
     if( head == "catch" )
     {
         clojureMetricForms( scope, [ & ]( TSNode child, int index )
         {
-            if( index == 2 ) { found = clojureBindingNames( child, name, src ); }
+            if( index == 2 && clojureBindingNames( child, name, src ) ) { from = 0; }
             return index < 2;
         } );
-        return found;
+        return { from, until };
     }
     // A letfn binding vector holds one function spec per list: `(g [x] …)`, or `(g ([x] …) ([x y] …))` with one arity
     // clause per list, each clause its own parameter scope.
@@ -197,14 +206,15 @@ bool clojureScopeBinds( TSNode scope, std::string_view name, std::string_view sr
     const bool binding = std::find( std::begin( bindingHeads ), std::end( bindingHeads ), head ) != std::end( bindingHeads );
     if( !function && !binding && head != "letfn" )
     {
-        return false;
+        return { from, until };
     }
     clojureMetricForms( scope, [ & ]( TSNode child, int index )
     {
+        ++tlCxScan.cljBindSlots;
         if( ( head == "fn" || head == "fn*" ) && index == 1 && kindIs( ts_node_type( child ), "sym_lit" ) )
         {
-            found = nodeTextOf( child, src ) == name;
-            return !found;
+            if( nodeTextOf( child, src ) == name ) { from = 0; }
+            return from != 0;
         }
         if( head == "defmethod" && index < 3 ) { return true; }
         const bool vector = kindIs( ts_node_type( child ), "vec_lit" );
@@ -212,40 +222,63 @@ bool clojureScopeBinds( TSNode scope, std::string_view name, std::string_view sr
         if( !vector ) { return true; }
         if( function )
         {
-            found = site >= ts_node_end_byte( child ) && clojureBindingNames( child, name, src );
+            if( clojureBindingNames( child, name, src ) ) { from = ts_node_end_byte( child ); }
         }
         else if( head == "letfn" )
         {
             clojureMetricForms( child, [ & ]( TSNode form, int )
             {
-                found = clojureListHead( form, src ) == name;
-                return !found;
+                if( clojureListHead( form, src ) == name ) { from = 0; }
+                return from != 0;
             } );
         }
         else
         {
-            found = clojureVectorBinds( child, name, src, site );
+            from = clojureVectorBindsFrom( child, name, src );
         }
-        if( found && ( head == "if-let" || head == "if-some" ) )
+        if( from != kClojureNoSite && ( head == "if-let" || head == "if-some" ) )
         {
             clojureMetricForms( scope, [ & ]( TSNode form, int slot )
             {
-                if( slot == 3 && site >= ts_node_start_byte( form ) ) { found = false; }
+                if( slot == 3 ) { until = ts_node_start_byte( form ); }   // the else form does not see the binding
                 return slot < 3;
             } );
         }
         return false;   // this scope's first parameter/binding vector is the only one
     } );
-    return found;
+    return { from, until };
+}
+
+// clojureScopeBindSpan, taken once per ( scope, name ) of one function's walk.
+std::pair<std::uint32_t, std::uint32_t> clojureScopeSpanOf( TSNode scope, std::string_view name, std::string_view src, ClojureScopeMemo& scopes )
+{
+    const std::uint64_t key = ( std::uint64_t{ ts_node_start_byte( scope ) } << 32 ) | ts_node_end_byte( scope );
+    const auto [ slot, fresh ] = scopes.firstOf.try_emplace( key, kClojureNoSite );
+    for( std::uint32_t at = slot->second; at != kClojureNoSite; at = scopes.spans[ at ].next )
+    {
+        if( scopes.spans[ at ].name == name )
+        {
+            return { scopes.spans[ at ].from, scopes.spans[ at ].until };
+        }
+    }
+    const auto [ from, until ] = clojureScopeBindSpan( scope, name, src );
+    scopes.spans.push_back( { name, from, until, slot->second } );   // `slot` is still valid: nothing was inserted since
+    slot->second = static_cast< std::uint32_t >( scopes.spans.size() - 1 );
+    return { from, until };
 }
 
 // Reuse the unbounded ancestor filter: a shadowed head is inert as a keyword, while its arguments stay live.
-bool clojureHeadIsLocal( TSNode n, std::string_view name, std::string_view src ) noexcept
+bool clojureHeadIsLocal( TSNode n, std::string_view name, std::string_view src, ClojureScopeMemo& scopes )
 {
+    const std::uint32_t site = ts_node_start_byte( n );
     return inInertRegion( n, [ & ]( TSNode scope, TSNode )
     {
-        return kindIs( ts_node_type( scope ), "list_lit" ) && clojureScopeBinds( scope, name, src, ts_node_start_byte( n ) )
-                   ? InertBoundary::Inert : InertBoundary::None;
+        if( !kindIs( ts_node_type( scope ), "list_lit" ) )
+        {
+            return InertBoundary::None;
+        }
+        const auto [ from, until ] = clojureScopeSpanOf( scope, name, src, scopes );
+        return from <= site && site < until ? InertBoundary::Inert : InertBoundary::None;
     } );
 }
 
@@ -345,7 +378,7 @@ std::string_view clojureCoreForm( std::string_view head ) noexcept
     return head.starts_with( kClojureCore ) ? head.substr( kClojureCore.size() ) : head;
 }
 
-CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans )
+CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans, ClojureScopeMemo& scopes )
 {
     const char* kind = ts_node_type( n );
     if( kindIs( kind, "quoting_lit" ) || kindIs( kind, "syn_quoting_lit" ) || kindIs( kind, "dis_expr" ) || kindIs( kind, "meta_lit" ) )
@@ -357,12 +390,12 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<
         return { 0, false, true };
     }
     const auto bareHead = clojureListHead( n, src );
-    if( bareHead == "quote" || ( bareHead == "comment" && !clojureHeadIsLocal( n, bareHead, src ) ) )
+    if( bareHead == "quote" || ( bareHead == "comment" && !clojureHeadIsLocal( n, bareHead, src, scopes ) ) )
     {
         return { 0, false, true };
     }
     const std::string_view head = clojureCoreForm( bareHead );
-    const auto             core = [ & ] { return head.size() != bareHead.size() || !clojureHeadIsLocal( n, head, src ); };
+    const auto             core = [ & ] { return head.size() != bareHead.size() || !clojureHeadIsLocal( n, head, src, scopes ); };
     // CX-PARITY: `and`/`or` are short-circuit joins — (and a b c) is a && b && c, one decision per extra operand (cx);
     // their cognitive run is scored through cc_boolOp (clojureJoinHead). Not a control: no nesting.
     if( ( head == "and" || head == "or" ) && core() )
@@ -398,7 +431,7 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<
 
 // CX-PARITY: the operator a Clojure `(and …)` / `(or …)` list spells, for cc_operatorText's cognitive boolean runs —
 // `(and a (and b c))` is one run, `(and a (or b c))` two, exactly as the infix spellings score. "" for any other list.
-std::string_view clojureJoinHead( TSNode list, std::string_view src ) noexcept
+std::string_view clojureJoinHead( TSNode list, std::string_view src, ClojureScopeMemo& scopes )
 {
     const std::string_view bareHead = clojureListHead( list, src );
     const std::string_view head     = clojureCoreForm( bareHead );
@@ -406,7 +439,7 @@ std::string_view clojureJoinHead( TSNode list, std::string_view src ) noexcept
     {
         return {};
     }
-    return head.size() != bareHead.size() || !clojureHeadIsLocal( list, head, src ) ? head : std::string_view{};
+    return head.size() != bareHead.size() || !clojureHeadIsLocal( list, head, src, scopes ) ? head : std::string_view{};
 }
 
 // Temporary keyword-head table: CONTRIBUTING slice 5a moves these decisions into tags-pass predicates.

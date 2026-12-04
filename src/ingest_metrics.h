@@ -241,14 +241,56 @@ inline TSNode firstChildOfType( TSNode n, const char* type ) noexcept
     return firstChildOfKind( n, /*namedOnly=*/false, { type } );
 }
 
+// CX-SCAN-SCALE (test/cxscanscalecheck.sh): work counts of two per-node scans the fused complexity walk makes, printed by
+// RIPWIRE_STATS as `[mem] cx_scan clj_bind_slots= java_label_steps=`. Each parse worker counts into its own plain
+// thread-local pair and adds it to the totals once, when it finishes (cxScanFlush from parseWorker), so the walk never
+// writes a line shared between workers. Sums over every worker, so they do not depend on thread timing; relaxed because
+// nothing orders on them (read once, after the parse pool joins).
+struct CxScanCounts
+{
+    std::uint64_t cljBindSlots   = 0;   // form slots visited while asking a Clojure scope which names it binds
+    std::uint64_t javaLabelSteps = 0;   // children stepped while reading a Java switch arm's leading labels
+};
+struct CxScanStats
+{
+    std::atomic<std::uint64_t> cljBindSlots{ 0 };
+    std::atomic<std::uint64_t> javaLabelSteps{ 0 };
+};
+thread_local CxScanCounts tlCxScan;
+CxScanStats               g_cxScanStats;
+inline void cxScanFlush() noexcept
+{
+    g_cxScanStats.cljBindSlots.fetch_add( tlCxScan.cljBindSlots, std::memory_order_relaxed );
+    g_cxScanStats.javaLabelSteps.fetch_add( tlCxScan.javaLabelSteps, std::memory_order_relaxed );
+    tlCxScan = {};
+}
+
+// CX-SCAN-SCALE: what each Clojure scope list answered for each head name it was asked about, for one function's walk.
+// A scope's answer for a name is a byte range of sites (`from <= site < until`), so it is taken once and every later head
+// reads it with one lookup instead of rescanning the scope's binding vector (ingest_clojure.h clojureScopeSpanOf).
+// Lookup only, never iterated, so the hash order reaches no output. Empty in every other language.
+struct ClojureScopeMemo
+{
+    struct Span
+    {
+        std::string_view name;        // a view into the source buffer, which outlives the walk
+        std::uint32_t    from  = 0;   // first site byte that sees the binding (UINT32_MAX: none does)
+        std::uint32_t    until = 0;   // first site byte that no longer sees it
+        std::uint32_t    next  = 0;   // the same scope's next asked name, or UINT32_MAX
+    };
+    HashMap<std::uint64_t, std::uint32_t> firstOf;   // scope ( start byte << 32 | end byte ) -> its first Span
+    std::vector<Span>                     spans;
+};
+
 // The written spelling of a node's `operator:` field, or "" when it has none / the span is out of range.
 // ONE derivation, shared by the two consumers below — cc_boolOp (cognitive: does this operator CONTINUE
 // a boolean run?) and cc_isBooleanJoin (cyclomatic: does it count as a decision at all?). They ask
 // different questions of the same string, and before the PHP/Lua port they answered them from two
 // hand-copied spans — a duplication --quality-delta scored the moment the second one grew a case.
-std::string_view clojureJoinHead( TSNode list, std::string_view src ) noexcept;   // ingest_clojure.h (later in this TU)
+// Not noexcept from here down to cc_isBooleanJoin: a Clojure list's answer may be recorded into `scopes` (allocates).
+std::string_view clojureJoinHead( TSNode list, std::string_view src, ClojureScopeMemo& scopes );   // ingest_clojure.h (later in this TU)
 
-inline std::string_view cc_operatorText( TSNode n, std::string_view src ) noexcept
+inline std::string_view cc_operatorText( TSNode n, std::string_view src, ClojureScopeMemo& scopes )
 {
     const std::string_view viaOperator = nodeFieldText( n, NodeField::Operator, src );
     if( !viaOperator.empty() )
@@ -272,15 +314,15 @@ inline std::string_view cc_operatorText( TSNode n, std::string_view src ) noexce
     if( kindIs( t, "disjunction_expression" ) )    { return "||"; }
     if( kindIs( t, "elvis_expression" ) )          { return "?:"; }
     if( kindIs( t, "nil_coalescing_expression" ) ) { return "??"; }
-    if( kindIs( t, "list_lit" ) )                  { return clojureJoinHead( n, src ); }   // Clojure (and …)/(or …)
+    if( kindIs( t, "list_lit" ) )                  { return clojureJoinHead( n, src, scopes ); }   // Clojure (and …)/(or …)
     return {};
 }
 
 // the short-circuit spelling of a node, or "" if it isn't one: &&/|| for C-family, and/or for Python/Ruby/Lua/…,
 // and the null-coalescing ?? (Kotlin ?:) — a short-circuit join exactly like ||, so it scores the same way.
-inline std::string_view cc_boolOp( TSNode n, std::string_view src ) noexcept
+inline std::string_view cc_boolOp( TSNode n, std::string_view src, ClojureScopeMemo& scopes )
 {
-    const std::string_view o = cc_operatorText( n, src );
+    const std::string_view o = cc_operatorText( n, src, scopes );
     return ( o == "&&" || o == "||" || o == "and" || o == "or" || o == "??" || o == "?:" ) ? o : std::string_view{};
 }
 
@@ -298,9 +340,9 @@ inline std::string_view cc_boolOp( TSNode n, std::string_view src ) noexcept
 // CX-PARITY added Ruby (`a and b` parses to the same `binary` node as `a && b`) and the null-coalescing joins
 // ?? (TS/JS/C#/PHP/Swift) and ?: (Kotlin elvis): each short-circuits exactly as || does.
 /// Recognize short-circuit boolean joins, including word operators supported by the given language.
-inline bool cc_isBooleanJoin( TSNode n, std::string_view src, Lang lang ) noexcept
+inline bool cc_isBooleanJoin( TSNode n, std::string_view src, Lang lang, ClojureScopeMemo& scopes )
 {
-    const std::string_view o        = cc_operatorText( n, src );
+    const std::string_view o        = cc_operatorText( n, src, scopes );
     const bool             wordLang = ( lang == Lang::Lua || lang == Lang::Php || lang == Lang::Elixir
                                        || lang == Lang::GDScript || lang == Lang::Ruby );
     return    o == "&&" || o == "||" || o == "??" || o == "?:"
@@ -475,6 +517,7 @@ struct CcAccum
     // Clojure `case` test forms as sorted (start, end) byte spans, recorded once when the walk reaches the case list (cc_keywordFacts):
     // each test is then one binary search, not a rescan of the case's children per child. Empty in every other language.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> inertSpans;
+    ClojureScopeMemo clojureScopes;   // CX-SCAN-SCALE: each enclosing Clojure scope's answer per head name, taken once
 };
 
 // QD-TANGLE FLAT DISPATCH (the false-positive class STAGE0 2.4 named: parseArgs, an `if( a == "--flag" )` chain; envoy's 40-case
@@ -1608,23 +1651,19 @@ inline std::string_view ev_childText( TSNode n, std::string_view src, std::initi
 
 // does the node carry an ANONYMOUS keyword child with this exact spelling? (C# `goto case 1;` /
 // `yield break;` — the discriminating token is unnamed, so type-based lookup cannot see it.)
-inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view keyword ) noexcept
+// One cursor pass (CX-SCAN-SCALE): an indexed `ts_node_child( n, i )` restarts from the first child on every call, and a
+// comment between a wide label's constants lands in this child list. Not noexcept: the cursor allocates (A4-F25).
+inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view keyword )
 {
-    const std::uint32_t childCount = ts_node_child_count( n );
-    for( std::uint32_t ci = 0; ci < childCount; ++ci )
+    bool found = false;
+    ChildCursor cursor( n );
+    forEachChild( n, cursor.cur, [ & ]( TSNode child )
     {
-        const TSNode child = ts_node_child( n, ci );
-        if( ts_node_is_named( child ) )
-        {
-            continue;
-        }
         const std::uint32_t a = ts_node_start_byte( child ), b = ts_node_end_byte( child );
-        if( b <= src.size() && b - a == keyword.size() && src.substr( a, b - a ) == keyword )
-        {
-            return true;
-        }
-    }
-    return false;
+        found = !ts_node_is_named( child ) && b <= src.size() && b - a == keyword.size() && src.substr( a, b - a ) == keyword;
+        return !found;
+    } );
+    return found;
 }
 
 // McCabe counts DECISIONS: a switch over N case labels and a `default:` has N+1 paths and N decisions, so the default
@@ -1651,23 +1690,22 @@ inline bool cc_isWildcardOnlyArm( TSNode n, std::string_view src ) noexcept
     const TSNode next = ts_node_named_child( n, 1 );
     return ts_node_is_null( next ) || !( kindIs( ts_node_type( next ), "if_clause" ) || kindIs( ts_node_type( next ), "when_clause" ) );
 }
-inline bool cc_javaArmHasDefaultLabel( TSNode n, std::string_view src ) noexcept
+inline bool cc_javaArmHasDefaultLabel( TSNode n, std::string_view src )
 {
-    // The labels lead the group; stop at the first statement so a long arm body is never scanned.
-    const std::uint32_t named = ts_node_named_child_count( n );
-    for( std::uint32_t i = 0; i < named; ++i )
+    // The labels lead the group; stop at the first statement so a long arm body is never scanned. One cursor pass over the
+    // group and one over each label (CX-SCAN-SCALE, test/cxscanscalecheck.sh S4/S5): a comment between stacked labels is
+    // a named extra in this child list, which an indexed `ts_node_named_child( n, i )` loop would restart across.
+    bool isDefault = false;
+    ChildCursor cursor( n );
+    forEachNamedChild( n, cursor.cur, [ & ]( TSNode child )
     {
-        const TSNode child = ts_node_named_child( n, i );
-        if( !kindIs( ts_node_type( child ), "switch_label" ) )
-        {
-            return false;
-        }
-        if( ev_hasAnonKeyword( child, src, "default" ) )
-        {
-            return true;
-        }
-    }
-    return false;
+        // Charged per child the two passes can step: this one, and at most every token of a label.
+        const bool label = kindIs( ts_node_type( child ), "switch_label" );
+        tlCxScan.javaLabelSteps += 1u + ( label ? ts_node_child_count( child ) : 0u );
+        isDefault = label && ev_hasAnonKeyword( child, src, "default" );
+        return label && !isDefault;
+    } );
+    return isDefault;
 }
 inline bool cc_isDefaultArm( TSNode n, const char* t, std::string_view src ) noexcept
 {
@@ -2458,7 +2496,7 @@ struct CcKeywordFacts
     bool inert   = false;
 };
 // Not noexcept: a `case` list records its test spans into `inertSpans` (allocates; see A4-F25 on cc_walk).
-CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans );
+CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans, ClojureScopeMemo& scopes );
 
 // Elixir controls are ordinary calls whose target text supplies the keyword.
 inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) noexcept
@@ -2474,7 +2512,7 @@ inline CcKeywordFacts cc_keywordFacts( TSNode n, Lang lang, std::string_view src
     switch( lang )
     {
         case Lang::Elixir:  return cc_elixirControlFacts( n, src );
-        case Lang::Clojure: return clojureControlFacts( n, src, acc.inertSpans );
+        case Lang::Clojure: return clojureControlFacts( n, src, acc.inertSpans, acc.clojureScopes );
         default:            return {};
     }
 }
@@ -2557,7 +2595,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         {
             acc.locals += cc_countLocalDeclarators( n );
         }
-        else if( cc_isJoinKind( t, lang ) && cc_isBooleanJoin( n, src, lang ) )
+        else if( cc_isJoinKind( t, lang ) && cc_isBooleanJoin( n, src, lang, acc.clojureScopes ) )
         {
             ++acc.cyclo;   // Myers' &&/|| extension — see cc_isBooleanJoin for the two spelling families
         }
@@ -2632,8 +2670,8 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             }
             continue;
         }
-        const std::string_view bop = cc_boolOp( n, src );
-        if( !bop.empty() && cc_boolOp( parentOf( n ), src ) != bop )
+        const std::string_view bop = cc_boolOp( n, src, acc.clojureScopes );
+        if( !bop.empty() && cc_boolOp( parentOf( n ), src, acc.clojureScopes ) != bop )
         {
             ++acc.cog; // new boolean run (cognitive)
         }

@@ -461,6 +461,7 @@ for _g in \
     csharpcondcheck \
     cudacheck \
     cxparitycheck \
+    cxscanscalecheck \
     cyclecutcheck \
     danglingwarncheck \
     dartcheck \
