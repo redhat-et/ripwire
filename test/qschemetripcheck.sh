@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-04, int-071 (first 0.7.1 integration): RE-PINNED with UPDATE_GOLDEN=1, ONE re-pin for the integration. Watched text:
+#   kParserVer and kIngestParserVerMirror 368 -> 370 (rich 371), one bump above every lane number for #997 Clojure control
+#   metrics (367 on the train; its own re-pin 12328af3d dropped), ride-071 CUDA-CONST-DEFS (368) and CX-PARITY. kCacheVersion (59)
+#   and kQSnapCacheScheme unchanged. Hash 6dc9329d8e…46a49f48.
 # 2026-12-04, ride-071 CUDA-CONST-DEFS: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and kIngestParserVerMirror
 #   366 -> 368 (rich 369; 367 is 366's rich tag): a module-scope CUDA memory-space variable with no `extern` takes its `;` as
 #   bodyByte, so --defs reads it as a definition. kCacheVersion and kQSnapCacheScheme unchanged. Hash 25b0a34fc2…792c98a7.
