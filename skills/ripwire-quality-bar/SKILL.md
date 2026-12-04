@@ -32,7 +32,8 @@ stamps `baseline_absorbed="N"`).
 
 Exit 2 = at least one row gates, exactly the header's `gating="N"`: major, unacked, in scope, on code that already
 existed (`preexisting-worse`), or one of three new-symbol exceptions — defect-shape format-arity, a new function at the
-ceiling, a new function at tangle 6 or more. Read `gating=`, not `regressions=`. **Exit 0 means no row gated, NOT
+ceiling, a new function at tangle 6 or more — or a `coupling` `new-cycle` row, unless every file the change put in the
+cycle is test code. Read `gating=`, not `regressions=`. **Exit 0 means no row gated, NOT
 "clean"**: open the `origin="new-symbol"` rows — they are the debt you are adding. Moved code: unchanged keeps its
 identity, a small edit reads `origin="moved"` and never gates, a rewrite reads as new — so on a moving diff the exit
 code is weak evidence. Before an extract-method fix, read `ev=` on the `cx=` row: absent or `ev="1"` = mechanical.

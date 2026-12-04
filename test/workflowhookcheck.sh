@@ -132,7 +132,7 @@ delivered(){ printf '%s' "$HOUT" | "$JQ" -r '.hookSpecificOutput.additionalConte
 # symbol with git HEAD, so run before the edit it reports status="unchanged": no copy may send the agent there before the edit.
 for copy in "$TEXT" "$TMP/readme_block"; do
     cn="$( basename "$copy" )"
-    grep -qxF -- '- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names' "$copy" \
+    grep -qxF -- "- about to write a new function, helper or test → \`ripwire . --exemplar='<what it does in plain words>'\`, and reuse or imitate what it names" "$copy" \
         && ok "$cn names --exemplar before writing" || no "$cn lacks the --exemplar line"
     grep -qxF -- "- after changing a function's signature or behaviour → \`ripwire . --edit-check=X\` (the callers it now breaks)" "$copy" \
         && ok "$cn names --edit-check after changing a signature" || no "$cn lacks the --edit-check line"
@@ -462,12 +462,12 @@ if [ "$nscan" -gt 0 ] && [ -z "$dq" ]; then
 else
     no "(V5) $nscan files scanned; a double-quoted verbatim-question --for clause in:${dq:- (none, but nothing was scanned)}"
 fi
-# (V3) size pin: the text grows by at most 16 B over the 1,695 B it held before VERBATIM-Q (main aededf5ef; it was 1,455 B on
-#      d46e04e80, then #949's --exemplar / --edit-check lines landed first: train 0.7.1)
+# (V3) size pin: the text grows by at most 16 B over the 1,774 B it holds after WORKFLOW-QUOTE (train-072, owner 0.7.1: single
+#      quotes + plain words; 1,711 B before it, 1,695 B before VERBATIM-Q, 1,455 B on d46e04e80)
 tb="$( wc -c <"$TEXT" | tr -d ' ' )"
-[ "$tb" -le $(( 1695 + 16 )) ] \
-    && ok "(V3) the text is $tb B, at most 16 B over the 1,695 B before VERBATIM-Q" \
-    || no "(V3) the text is $tb B, more than 16 B over the 1,695 B before VERBATIM-Q"
+[ "$tb" -le $(( 1774 + 16 )) ] \
+    && ok "(V3) the text is $tb B, at most 16 B over the 1,774 B after WORKFLOW-QUOTE" \
+    || no "(V3) the text is $tb B, more than 16 B over the 1,774 B after WORKFLOW-QUOTE"
 # (V4) route pin on the fixture repo with the binary under test: a verbatim how question naming two symbols in backticks
 #      gets the --for page (not a verb route); a verbatim where-defined question naming one still ranks that definition first.
 #      (BUILD asked for the second to route to --defs: no --for route to --defs existed on main d46e04e80. S2 SUBJECT-ROUTE #909
@@ -556,8 +556,78 @@ else
     no "(V6) the clause does not pass every question through intact:"; printf '%s\n' "$V6OUT" | sed 's/^/        /'
 fi
 
+# (V6) WORKFLOW-QUOTE (2026-12-04, owner 0.7.1: single quotes + plain words): in the workflow text and its README copy, no
+#      command template is double-quoted (inside "..." a pasted $(...) or backtick runs), every template is single-quoted,
+#      and the literal line's `--grep='<the text, each ' as '\''>'` clause, with its own ' rule applied, passes every V6
+#      question through byte for byte under sh, bash and zsh and runs nothing. PREMISE: 2 copies, at least 5 single-quoted
+#      templates in each, and the grep clause runs with apostrophes and injections; zero of any FAILS.
+V6TOUT="$( python3 - "$TEXT" "$TMP/readme_block" "$TMP/vstub" "$TMP/vrun" <<'PY'
+import os, re, subprocess, sys
+text, block, stub, run = sys.argv[1:5]
+dq = re.compile( r'--[a-z-]+=\\?"(<|the )' )
+sq = re.compile( r"--[a-z-]+='<" )
+grep_clause = re.compile( r"(--grep=')<([^\n]*?)>(')" )
+bad = []; counts = []; clauses = []
+for f in ( text, block ):
+    try:
+        t = open( f, encoding = "utf-8" ).read()
+    except OSError:
+        bad.append( "cannot read " + f ); continue
+    name = os.path.basename( f )
+    for m in dq.finditer( t ):
+        line = t[ t.rfind( "\n", 0, m.start() ) + 1 : t.find( "\n", m.start() ) ]
+        bad.append( "%s double-quotes a template: %s" % ( name, line[:140] ) )
+    n = len( sq.findall( t ) )
+    counts.append( n )
+    if n < 5:
+        bad.append( "PREMISE: %s holds %d single-quoted templates (want >= 5)" % ( name, n ) )
+    clauses += [ m.group( 0 ) for m in grep_clause.finditer( t ) ]
+if len( clauses ) != 2 or len( set( clauses ) ) != 1:
+    bad.append( "want one --grep='<…>' clause in each copy, spelled the same: %r" % clauses )
+qs = [ "ERROR_STRING", "can't open file", "$(touch PWNED) it's", "don't `touch PWNED` won't", "a \"double\" and back\\slash \\' end",
+       "trailing backslash it's \\", "$HOME ${PATH} $(true)", "''''" ]
+shells = [ s for s in ( "sh", "bash", "zsh" ) if subprocess.run( [ "sh", "-c", "command -v " + s ], capture_output = True ).returncode == 0 ]
+napos = ninj = 0
+for spelling in sorted( set( clauses ) ):
+    m = grep_clause.fullmatch( spelling )
+    rules = re.findall( r"(?<!\S)(\S*'\S*) as (\S+)", m.group( 2 ) )
+    if not rules:
+        bad.append( "the --grep clause carries no ' rule: " + spelling )
+    for q in qs:
+        e = q
+        for frm, to in rules:
+            e = e.replace( frm, to )
+        line = "ripwire . " + m.group( 1 ) + e + m.group( 3 )
+        for sh in shells:
+            marker = os.path.join( run, "PWNED" ); out = os.path.join( run, "argv" )
+            for p in ( marker, out ):
+                if os.path.exists( p ):
+                    os.remove( p )
+            subprocess.run( [ sh, "-c", line ], cwd = run, env = { "PATH": stub + ":/usr/bin:/bin", "VOUT": out, "HOME": run },
+                            capture_output = True, timeout = 30 )
+            got = open( out, "rb" ).read() if os.path.exists( out ) else None
+            napos += q.count( "'" ) > 0
+            ninj += "touch PWNED" in q
+            if got != b".\0" + ( "--grep=" + q ).encode() + b"\0":
+                bad.append( "%s: %r reached ripwire as %r" % ( sh, q, got ) )
+            if os.path.exists( marker ):
+                bad.append( "%s: %r RAN a command (PWNED exists)" % ( sh, q ) )
+print( "copies=2 single_quoted=%s grep_shells=%s apostrophe_runs=%d injection_runs=%d" % ( "/".join( map( str, counts ) ), ",".join( shells ), napos, ninj ) )
+if napos == 0 or ninj == 0 or not shells:
+    bad.append( "PREMISE: %d apostrophe runs, %d injection runs, shells %r" % ( napos, ninj, shells ) )
+for b in bad[:8]:
+    print( "FAIL " + b )
+print( "BAD %d" % len( bad ) )
+PY
+)"
+if [ "$( printf '%s\n' "$V6TOUT" | grep -c '^FAIL' )" = 0 ] && printf '%s\n' "$V6TOUT" | grep -q '^BAD 0$'; then
+    ok "(V6) every template in the workflow text and its README copy is single-quoted, and the --grep clause passes text through intact: $( printf '%s\n' "$V6TOUT" | head -1 )"
+else
+    no "(V6) a workflow-text template is double-quoted, or the --grep clause does not pass text through intact:"; printf '%s\n' "$V6TOUT" | sed 's/^/        /'
+fi
+
 echo "(R) each never-called class names its command on its own line (lane ROUTE-NEVER-CALLED, 2026-12-03)"
-# 37 of 297 ripwire-arm L4 sessions never called ripwire: find-literal 16, add-feature 13, dead-code 7, where-defined 5
+# 43 of 297 ripwire-arm L4 sessions read or grepped before any ripwire call (find-literal 16, add-feature 13, dead-code 7, where-defined 5, 2 other); 37 never called it
 # (tmp/orch-1203/next-hop-census rider a). A trigger works only when it names the call, so the line that carries each class's
 # cue must name that class's exact command. PREMISE: the cue lines found are counted; a missing cue FAILS, not passes.
 ncue=0

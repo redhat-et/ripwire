@@ -1722,8 +1722,10 @@ against 50 %. Gate: `test/workflowhookcheck.sh` (the README block, the file and 
 The line "Read only the lines you need: …" was added on 2026-12-01, after these rounds: no session above saw it, and its
 effect on Read size and session tokens is not measured yet.
 On 2026-12-03 (lane ROUTE-NEVER-CALLED) the add-a-feature line was changed to name `--exemplar` first and the literal line
-to name error text and keys, at the same byte count: 37 of 297 ripwire-arm L4 sessions never called ripwire (find-literal 16,
-add-feature 13, dead-code 7, where-defined 5). Their effect is not measured yet.
+to name error text and keys, at the same byte count: 43 of 297 ripwire-arm L4 sessions read or grepped before any ripwire call (find-literal 16,
+add-feature 13, dead-code 7, where-defined 5, how-it-works 1, who-calls 1), and 37 of them never called it. Their effect is not measured yet.
+On 2026-12-04 (WORKFLOW-QUOTE) the --exemplar, change --for and --grep templates became single-quoted, the first three with
+"in plain words" in the placeholder and --grep with the '\'' rule: 1,711 B to 1,774 B. Not measured.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 
@@ -19635,9 +19637,9 @@ the verdict.
 
 ## Git spawn diet for every one-shot verb (GIT-SPAWN-DIET-2, 2026-12-02)
 
-**Mechanism.** `src/gitcallmemo.h` remembers a git command's whole output for the rest of one process, keyed on the exact
+**Mechanism.** `src/gitcallmemo.h` remembers a git command's output, as its caller read it, for the rest of one process (a read the caller capped is remembered capped), keyed on the exact
 command line. QD-SPAWN-DIET (#980) armed it for a bare `--quality-delta` only. Now `main.cpp` `dispatchMainBody` arms it for
-every one-shot CLI run over one root, and never for `--mcp`, `--lsp` or a batch. One folded `git rev-parse` answers three
+every one-shot CLI run over one root that reaches the working-tree ingest (not the `--quality-delta=A..B` range form, `--index-out` or the CLI edit verbs, which return before it), and never for `--mcp`, `--lsp` or a batch. One folded `git rev-parse` answers three
 questions: is the clone shallow, the run's prefix inside the work tree, and HEAD's sha. If its first line is not
 `true`/`false`, each question asks its own command. `status --porcelain` is remembered only when every cache the run writes
 resolves outside the work tree.
@@ -19651,7 +19653,7 @@ resolves outside the work tree.
   that refuses the fold, a cache inside the tree, and an MCP server that sees an untracked file appear.
 
 **Git runs per verb** (a PATH shim logs every git argv; cold, then the third warm run). Base is 2552cc65e (#980 rebased on
-main f75c4b4b7); "this" is the commit that adds this section. Stdout and exit code are byte-identical on every row.
+main f75c4b4b7); "this" is the commit that adds this section. restic is at da338d5aa (a shallow clone, one commit). Stdout and exit code are byte-identical on every row.
 
 | verb | ripwire tree base → this | restic (shallow, one commit) base → this |
 | --- | --- | --- |

@@ -27,14 +27,14 @@ ripwire is installed for this repo. Work as an orchestrator: plan and decide in 
 Before you open or search any file, run the one command that fits the question, then read every file range it names in one turn, in parallel:
 - new here, or which parts of the code matter → `ripwire .`
 - how does X work, where is the code for X → `ripwire . --for='<the question word for word, each ' as '\''>'`
-- add a feature → `ripwire . --exemplar="<the feature>"`, reuse what it names; change behaviour → `ripwire . --for="<the change>"`
+- add a feature → `ripwire . --exemplar='<the feature in plain words>'`, reuse what it names; change behaviour → `ripwire . --for='<the change in plain words>'`
 - where is X defined → `ripwire . --defs=X`
 - who calls X → `ripwire . --callers=X`
 - what breaks if I change X → `ripwire . --impact=X`
 - is X risky to change → `ripwire . --callers=X`
-- find a literal string, error text or key → `ripwire . --grep="the text"`
+- find a literal string, error text or key → `ripwire . --grep='<the text, each ' as '\''>'`
 - unused or dead code → `ripwire . --dead-code`
-- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names
+- about to write a new function, helper or test → `ripwire . --exemplar='<what it does in plain words>'`, and reuse or imitate what it names
 - after changing a function's signature or behaviour → `ripwire . --edit-check=X` (the callers it now breaks)
 If the answer already holds what you need, stop there; search on your own only for what it says is missing.
 Read only the lines you need: for `path:L-E` or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit), not the whole file.
@@ -131,7 +131,7 @@ measurements are in [docs/EVALS.md](docs/EVALS.md).*
 </details>
 
 <details>
-<summary><b>Fifty years of software-engineering results, and research from last month.</b> 50 repositories and 93 papers folded — McCabe (1976) through to <b>two published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
+<summary><b>Fifty years of software-engineering results, and research from last month.</b> 50 repositories and 94 papers folded — McCabe (1976) through to <b>two published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
 
 Beside those sits a labelled survey of **240 tools** that contributed nothing and says so. The two
 sets are disjoint by construction, so they add rather than nest — a tool that gave a lesson is never
@@ -992,8 +992,8 @@ is how a 1,000-line function starts; the thirteenth, `tangle`, scores a long fun
 steering locals, with length only amplifying them, so a long orchestrator of named steps stays quiet, and gates an
 unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or grew while over it; a moved body that keeps
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
-tied with another candidate, gates as a new function does; the fourteenth, `coupling`, reports a class, file, directory or
-declared subsystem that gained couplings, and gates a new import cycle), and it reports **only what your
+tied with another candidate, gates as a new function does; the fourteenth, `coupling`, reports a class, file or directory
+that gained couplings, and gates a new import cycle), and it reports **only what your
 change made worse** — then `--exemplar` shows the pattern in your own repo to copy, and `--test-gate`
 names the tests that must run before "done."
 
@@ -1697,10 +1697,10 @@ timing-only, and `pmccheck`'s inactive arm now proves that was truly the case.
 ## Standing on the whole field
 
 <details>
-<summary>50 repositories, 93 papers and a 240-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
+<summary>50 repositories, 94 papers and a 240-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
 
 Almost none of the ideas here are new; the combination and the constraints are. Lessons folded from
-**50 repositories and 93 papers** into one deterministic executable, alongside a labelled
+**50 repositories and 94 papers** into one deterministic executable, alongside a labelled
 survey of 240 tools that folded nothing and are catalogued separately — the two sets are disjoint,
 so they add rather than nest. The row-by-row ledger, each with the lesson taken and where it lives, is
 [`docs/LINEAGE.md`](docs/LINEAGE.md). Those three counts are derived from that document's own tables

@@ -71,8 +71,8 @@ PIN="$ROOT/test/qschemetrip.hash"
 # 2026-12-02, lane qd-coupling (#845 PR1, on main f75c4b4b7): RE-PINNED with UPDATE_GOLDEN=1. Watched text: serializeSnapshot /
 #   deserializeSnapshot gain the coupling blob (Snapshot::coupling, src/qcoupling.h) and computeSnapshot's kind passes compute it;
 #   the blob shape changed, so kQSnapCacheScheme 43 -> 45 (44 is api-surface-langs's);
-#   then (owner: class level in PR1) the at="class" type facts joined the blob, 45 -> 46. train-072 collapses both bumps into
-#   ONE 45 -> 46 (45 is api-surface-more's, which lands first).
+#   then (owner: class level in PR1) the at="class" type facts joined the blob, 45 -> 46. train-072 lands both
+#   as the train's one 43 -> 44 (see the 2026-12-03 train-072 entry above).
 # 2026-11-30, lane quad-quality-rescans merged with origin/main 6cbc5cec5: RE-PINNED with UPDATE_GOLDEN=1. Only ONE
 #   side had moved the pin since the merge base 40425ccea — main, 65f64fca68 -> 91316a50c4 — and this lane still carried the
 #   base value while having already moved watched text, which is why qschemetripcheck was red on #868 before this merge. The

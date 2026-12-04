@@ -39,7 +39,7 @@ Contents: The loop · 1. Zero-setup path · 2. Make your change · 3. Measure th
      `origin="new-symbol"`.
    - **MATERIALITY** — a small numeric delta is additionally `sev="minor"`.
 
-   **`--quality-delta` exits 2 ONLY on preexisting-worse AND major AND unacked** — exactly the
+   **`--quality-delta` exits 2 ONLY on a major, unacked, in-scope row that `gating=` counts** — exactly the
    `gating="N"` count in the header. Read `gating=`, not `regressions=`. A real header looks like:
 
    ```
@@ -48,8 +48,9 @@ Contents: The loop · 1. Zero-setup path · 2. Make your change · 3. Measure th
    ```
 
    **What exits 2** (the `gating="N"` rows, and nothing else): a finding that is major, unacked AND on code
-   that already existed (`preexisting-worse`), plus any `defect-shape` `format-arity` row on any origin — a
-   format/argument mismatch is a defect, not debt, so it gates on new code too. Minor-tier findings, acked
+   that already existed (`preexisting-worse`); on new code, a `defect-shape` `format-arity` row (a format/argument
+   mismatch is a defect, not debt), a new function at the ceiling, and a new function at tangle 6 or more; and a
+   `coupling` `new-cycle` row unless every file the change put in the cycle is test code. Minor-tier findings, acked
    findings and every other `origin="new-symbol"` row are PRINTED but do not gate. The new-symbol rows are the
    debt you are adding — read them; nothing else will make you. And `--help` is explicit that **exit 0 means "nothing that already
    existed got worse", NOT "clean"**: a change that is entirely new code can add unbounded new-symbol
