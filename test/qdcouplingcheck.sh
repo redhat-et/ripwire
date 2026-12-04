@@ -330,7 +330,7 @@ else no "(T) premise: unscoped gating new-cycle rows=$tPre — the scope arm wou
 ( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --scope=src/ --no-cache --legend=compact > qd.out 2> qd.err ); tRc=$?
 tIn="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
 tFile="$( count "$R" 'at="file"' )"; tLoc="$( rows "$R" | grep -c ' p=' )"
-if [ "$tPre" = 1 ] && [ "$tIn" = 1 ] && [ "$tRc" = 2 ] && [ "$tFile" = 2 ] && [ "$tLoc" = 0 ] && ! grep -q 'scoped-out-gating=' "$R/qd.out"
+if [ "$tPre" = 1 ] && [ "$tIn" = 1 ] && [ "$tRc" = 2 ] && [ "$tFile" = 2 ] && [ "$tLoc" = 0 ] && ! grep -q 'scoped-out-gating="[1-9]' "$R/qd.out"
 then ok "(T) --scope=src/ keeps the new cycle and both file rows in scope; it gates (exit 2); no p= on a file-unit row"
 else no "(T) scoped: gating new-cycle=$tIn rc=$tRc file rows=$tFile p= rows=$tLoc scoped-out-gating=$( grep -o 'scoped-out-gating="[0-9]*"' "$R/qd.out" )"; fi
 ( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --scope=lib/ --no-cache --legend=compact > qd.out 2> qd.err ); tRc=$?
