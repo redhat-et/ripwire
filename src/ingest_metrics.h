@@ -24,6 +24,24 @@ namespace
 // Decision-point node types across our grammars (C++/Python/TS/Go/Rust/Swift + Ruby). Reported as a raw
 // number (--metrics), never a gate — the map's distribution is the local baseline the agent reads against.
 //
+// THE CONVENTION (CX-PARITY, 2026-12-04; gate test/cxparitycheck.sh asserts it once per shape for every language):
+//   cx   +1 per if / elif / else-if, loop, NON-DEFAULT case / arm / when-entry (a wildcard-only `_`, `default` or
+//        `else` arm adds none: cc_isDefaultArm), catch / except / rescue (the try itself adds none), ternary, each
+//        short-circuit operator (&& || and or ??, Kotlin ?:; cc_isBooleanJoin), and each comprehension for / if clause.
+//   ccx  +1 per switch / match / when as a whole (not per arm), +1+nesting per if / loop / catch / ternary, +1 per
+//        SEQUENCE of like boolean operators (cc_boolOp). Comprehension clauses add none.
+//   nest a switch / match / when is one nesting level; so is each if / loop / catch / ternary.
+//   `?.` optional chaining is NOT a decision: it propagates a null, it does not fork the path a reader follows.
+// One decision per arm NODE: C/C++/JS/Java give `case 1: case 2:` one node per label, a C# switch_section holds both
+// labels in one node and a Java `case 1, 2 ->` rule is one node — a grammar's arm, not its label count, is the unit.
+// A match GUARD (`case p if g:`, `p if g =>`, `p when g =>`) is part of its arm and adds no decision of its own.
+// Elixir `cond`'s `true ->` catch-all still counts (it is a condition, not a wildcard pattern).
+// Grammars with no control nodes (Elixir, Clojure) reach the same convention through cc_keywordFacts: Clojure `case` /
+// `cond` / `condp` / `cond->` clauses are arms, the trailing unpaired form and a `:else` / `true` cond test are the
+// default, `(and …)` / `(or …)` are joins (one per extra operand; one cognitive run per list, cc_operatorText), `catch`
+// is a handler, `for` is a comprehension (one per binding and :when/:while), `some->` is nil propagation like `?.`.
+// A Clojure `cond` scores as one switch (ccx +1 as a whole), not as an else-if chain: a named choice for 0.7.1.
+//
 // `lang` exists for exactly ONE reason and the PHP/Lua port round added it: `do_statement` is a LOOP in
 // the C family and a TRY in Swift (both decisions), but in Lua `do … end` is a bare SCOPE BLOCK — no
 // condition, no branch. Counting it would not be a floor, it would be a wrong number, which is the one
@@ -35,12 +53,24 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
            || kindIs( t, "for_statement" )      || kindIs( t, "enhanced_for_statement" )      || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )   || kindIs( t, "for_expression" )
            || kindIs( t, "while_statement" )    || kindIs( t, "while_expression" )
-           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua ) || kindIs( t, "loop_expression" )
+           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua && lang != Lang::Swift ) || kindIs( t, "loop_expression" )
            || ( lang == Lang::Kotlin && kindIs( t, "do_while_statement" ) )   // Kotlin's own do/while spelling —
                                                                              // lang test first so every other
                                                                              // language short-circuits on one
                                                                              // byte compare (this chain runs per
                                                                              // named node of every def body)
+           // CX-PARITY: the per-arm nodes four grammars spell their own way (C-family case_statement is below).
+           // TS/JS switch_case, Java switch_block_statement_group (`case 1:`) and switch_rule (`case 1 ->`),
+           // Python match `case_clause`, Swift `switch_entry`, Go type-switch `type_case`. Their default
+           // spellings either are their own node (switch_default, default_case) or are caught by cc_isDefaultArm.
+           || kindIs( t, "switch_case" )        || kindIs( t, "switch_block_statement_group" )
+           || kindIs( t, "switch_rule" )        || kindIs( t, "case_clause" )
+           || kindIs( t, "switch_entry" )       || kindIs( t, "type_case" )
+           // Python comprehension clauses: `[y for y in xs if y > a]` loops once and filters once — the same
+           // two decisions as the for/if statement pair it abbreviates (cx only; ccx scores neither). No `lang`
+           // test: of the vendored grammars only tree-sitter-python has either node kind (checked in every
+           // third_party/deps/*/src/parser.c, 2026-12-04), and the shared-file Lang:: ratchet may not rise.
+           || kindIs( t, "for_in_clause" )      || kindIs( t, "if_clause" )
            // Lua: `repeat … until c` is a real post-test loop, and `elseif c then` is the flat +1 arm of
            // an if-chain (a SIBLING statement in this grammar, not a child clause, so cc_walk's else-if
            // flattening below never sees it and it must be counted here).
@@ -65,7 +95,12 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
            // would silently start counting Swift's and Elixir's catch too — an undisclosed behavior change
            // to two already-shipped languages, out of scope for the Kotlin port. `lang` scopes it to Kotlin
            // only, same carve-out shape as the Lua `do_statement` guard above.
-           || ( lang == Lang::Kotlin && ( kindIs( t, "when_entry" ) || kindIs( t, "catch_block" ) ) )
+           // CX-PARITY closed the Swift half: Swift's `do { } catch { }` used to count the `do` (one decision
+           // whatever the number of catches, and one for a bare `do { }` scope block, which has none); it now
+           // counts each catch_block, as every other language counts its catch. Elixir's catch arms are
+           // stab_clauses counted in cc_walk, so the Elixir spelling stays out. (The Swift grammar has no
+           // when_entry, so one Kotlin-or-Swift test covers both.)
+           || ( ( lang == Lang::Kotlin || lang == Lang::Swift ) && ( kindIs( t, "when_entry" ) || kindIs( t, "catch_block" ) ) )
            // GDScript: `pattern_section` is one `match` ARM — the decision, exactly as Kotlin's
            // when_entry and the C-family case_statement are. The `match_statement` CONTAINER scores
            // flat +1 in cc_isNestingControl instead, so the two never double-count the same arm.
@@ -112,8 +147,14 @@ inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
            || kindIs( t, "for_statement" )     || kindIs( t, "enhanced_for_statement" )     || kindIs( t, "for_range_loop" )
            || kindIs( t, "for_in_statement" )  || kindIs( t, "for_expression" )
            || kindIs( t, "while_statement" )   || kindIs( t, "while_expression" )
-           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua ) || kindIs( t, "loop_expression" )
+           || ( kindIs( t, "do_statement" ) && lang != Lang::Lua && lang != Lang::Swift ) || kindIs( t, "loop_expression" )
            || ( lang == Lang::Kotlin && kindIs( t, "do_while_statement" ) )   // Kotlin's own do/while spelling (lang test first, see isDecisionType)
+           // CX-PARITY: Go's three switch heads and Python's `match` are switch containers like every other
+           // language's (flat +1, one nesting level); Swift scores its catch_block, not the `do` (isDecisionType).
+           || kindIs( t, "expression_switch_statement" ) || kindIs( t, "type_switch_statement" )
+           || kindIs( t, "select_statement" )
+           // `match_statement` exists only in the Python and GDScript grammars, so it needs no `lang` test.
+           || kindIs( t, "match_statement" )
            // Lua `repeat … until c` opens a nested body and scores, exactly like `while`. Lua's
            // `elseif_statement` is deliberately absent for the C-family else-if reason: flat +1, no deeper
            // nesting — and because it is a SIBLING here, cc_walk's else-if detector cannot flatten it, so
@@ -128,11 +169,11 @@ inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
            // this grammar's own spelling of a catch handler (own nested body, scores like catch_clause) —
            // but it is ALSO a real node-type spelling in the vendored Swift/Elixir grammars (a PRE-EXISTING,
            // disclosed gap there, out of scope for the Kotlin port — see isDecisionType's matching comment),
-           // so `lang` scopes it to Kotlin only.
-           || ( lang == Lang::Kotlin && ( kindIs( t, "when_expression" ) || kindIs( t, "catch_block" ) ) )
+           // so `lang` scopes it to Kotlin and (since CX-PARITY) Swift; the Swift grammar has no when_expression.
+           || ( ( lang == Lang::Kotlin || lang == Lang::Swift ) && ( kindIs( t, "when_expression" ) || kindIs( t, "catch_block" ) ) )
            // GDScript: `match_statement` is the switch-equivalent CONTAINER (flat +1; the arms score
-           // through isDecisionType's pattern_section) — mirrors switch_statement/when_expression.
-           || ( lang == Lang::GDScript && kindIs( t, "match_statement" ) )
+           // through isDecisionType's pattern_section) — mirrors switch_statement/when_expression. It is
+           // matched with Python's by the un-guarded `match_statement` test above (only those two grammars have it).
            // Ruby (tree-sitter-ruby): the block control forms each open a nested body, so they raise nesting
            // AND score. `case`/`case_match` is the switch-equivalent container (flat +1, arms score via
            // isDecisionType — mirrors switch_statement). The trailing MODIFIER forms (`x if a`) have no nested
@@ -205,6 +246,8 @@ inline TSNode firstChildOfType( TSNode n, const char* type ) noexcept
 // a boolean run?) and cc_isBooleanJoin (cyclomatic: does it count as a decision at all?). They ask
 // different questions of the same string, and before the PHP/Lua port they answered them from two
 // hand-copied spans — a duplication --quality-delta scored the moment the second one grew a case.
+std::string_view clojureJoinHead( TSNode list, std::string_view src ) noexcept;   // ingest_clojure.h (later in this TU)
+
 inline std::string_view cc_operatorText( TSNode n, std::string_view src ) noexcept
 {
     const std::string_view viaOperator = nodeFieldText( n, NodeField::Operator, src );
@@ -216,14 +259,29 @@ inline std::string_view cc_operatorText( TSNode n, std::string_view src ) noexce
     // left/op/right. Every language that resolves through `operator` above is untouched by this
     // fallback (it only runs when that field is absent), so the widening cannot move an existing
     // score; without it GDScript's `and`/`or`/`&&`/`||` joins read as empty and never count.
-    return nodeFieldText( n, NodeField::Op, src );
+    const std::string_view viaOp = nodeFieldText( n, NodeField::Op, src );
+    if( !viaOp.empty() || ts_node_is_null( n ) )
+    {
+        return viaOp;
+    }
+    // CX-PARITY: three join nodes carry their operator as a bare anonymous token with no field at all — Kotlin's
+    // conjunction/disjunction (Swift's carry `op`, read above) and elvis, Swift's nil-coalescing. The node kind IS
+    // the operator there, so it is spelled from the kind; every kind here exists in no other vendored grammar.
+    const char* const t = ts_node_type( n );
+    if( kindIs( t, "conjunction_expression" ) )    { return "&&"; }
+    if( kindIs( t, "disjunction_expression" ) )    { return "||"; }
+    if( kindIs( t, "elvis_expression" ) )          { return "?:"; }
+    if( kindIs( t, "nil_coalescing_expression" ) ) { return "??"; }
+    if( kindIs( t, "list_lit" ) )                  { return clojureJoinHead( n, src ); }   // Clojure (and …)/(or …)
+    return {};
 }
 
-// the boolean-operator spelling of a node, or "" if it isn't one (&&/|| for C-family, and/or for Python)
+// the short-circuit spelling of a node, or "" if it isn't one: &&/|| for C-family, and/or for Python/Ruby/Lua/…,
+// and the null-coalescing ?? (Kotlin ?:) — a short-circuit join exactly like ||, so it scores the same way.
 inline std::string_view cc_boolOp( TSNode n, std::string_view src ) noexcept
 {
     const std::string_view o = cc_operatorText( n, src );
-    return ( o == "&&" || o == "||" || o == "and" || o == "or" ) ? o : std::string_view{};
+    return ( o == "&&" || o == "||" || o == "and" || o == "or" || o == "??" || o == "?:" ) ? o : std::string_view{};
 }
 
 // Myers' &&/|| extension for CYCLOMATIC counting: does this binary operator join two conditions?
@@ -237,15 +295,31 @@ inline std::string_view cc_boolOp( TSNode n, std::string_view src ) noexcept
 //     not the length test, keeps a grammar's non-boolean spelling from accidentally scoring.
 // Python is deliberately absent from both: its `and`/`or` parse to a `boolean_operator` NODE, which
 // isDecisionType already names, so counting it here too would double it.
+// CX-PARITY added Ruby (`a and b` parses to the same `binary` node as `a && b`) and the null-coalescing joins
+// ?? (TS/JS/C#/PHP/Swift) and ?: (Kotlin elvis): each short-circuits exactly as || does.
 /// Recognize short-circuit boolean joins, including word operators supported by the given language.
 inline bool cc_isBooleanJoin( TSNode n, std::string_view src, Lang lang ) noexcept
 {
     const std::string_view o        = cc_operatorText( n, src );
     const bool             wordLang = ( lang == Lang::Lua || lang == Lang::Php || lang == Lang::Elixir
-                                       || lang == Lang::GDScript );
-    return    o == "&&" || o == "||"
+                                       || lang == Lang::GDScript || lang == Lang::Ruby );
+    return    o == "&&" || o == "||" || o == "??" || o == "?:"
            || ( wordLang && ( o == "and" || o == "or" ) )
            || ( lang == Lang::Php && o == "xor" );
+}
+
+// The node kinds a short-circuit join can be in each grammar (cc_isBooleanJoin then reads the operator): the C-family
+// binary_expression, Elixir/GDScript binary_operator, Ruby binary, Kotlin/Swift conjunction/disjunction, Kotlin elvis,
+// Swift nil-coalescing. Python's boolean_operator is a decision NODE (isDecisionType) and is deliberately absent.
+// Only binary_operator needs a `lang` test (Python and Dart spell it too); every other kind here exists in exactly one
+// vendored grammar (third_party/deps/*/src/parser.c, 2026-12-04), so it carries none and the shared-file ratchet holds.
+inline bool cc_isJoinKind( const char* t, Lang lang ) noexcept
+{
+    return    kindIs( t, "binary_expression" )
+           || ( ( lang == Lang::Elixir || lang == Lang::GDScript ) && kindIs( t, "binary_operator" ) )
+           || kindIs( t, "binary" )                 || kindIs( t, "elvis_expression" )
+           || kindIs( t, "conjunction_expression" ) || kindIs( t, "disjunction_expression" )
+           || kindIs( t, "nil_coalescing_expression" );
 }
 
 // ── O(children) child collection for whole-subtree walks ─────────────────────────────────────────────
@@ -1559,9 +1633,70 @@ inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view 
 // `default` inside them is never seen here). A section that holds `case 1:` and `default:` together IS the default
 // path. Other grammars spell the default arm as its own node (`default_case`, `switch_default`, PHP's
 // `default_statement`), which isDecisionType never names.
+//
+// CX-PARITY widened it to every grammar whose default arm is an ordinary arm node (the rule lives beside isDecisionType):
+//   * Java: a switch_block_statement_group / switch_rule whose switch_label holds `default` (`case null, default ->` too);
+//   * Swift: a switch_entry carrying `default_keyword`; Kotlin: a when_entry opened by `else`;
+//   * Rust match_arm, Python case_clause, C# switch_expression_arm: a WILDCARD-ONLY arm — the leading pattern is exactly
+//     `_` and no guard follows (`_ if a =>` / `case _ if a:` / `_ when a =>` can fail and fall through, so they count).
+// And one non-arm: a Python match GUARD's `if_clause` (`case p if g:`) shares its node kind with the comprehension filter
+// isDecisionType counts, but a guard is part of its arm (Rust/C#/Swift guards are not separate nodes and never counted).
+inline bool cc_isWildcardOnlyArm( TSNode n, std::string_view src ) noexcept
+{
+    // Bounded-shape read (an arm's first two named children; the indexed form is O(1)-ish at index 0/1): `_` then no guard.
+    if( nodeTextOf( ts_node_named_child( n, 0 ), src ) != "_" )
+    {
+        return false;
+    }
+    const TSNode next = ts_node_named_child( n, 1 );
+    return ts_node_is_null( next ) || !( kindIs( ts_node_type( next ), "if_clause" ) || kindIs( ts_node_type( next ), "when_clause" ) );
+}
+inline bool cc_javaArmHasDefaultLabel( TSNode n, std::string_view src ) noexcept
+{
+    // The labels lead the group; stop at the first statement so a long arm body is never scanned.
+    const std::uint32_t named = ts_node_named_child_count( n );
+    for( std::uint32_t i = 0; i < named; ++i )
+    {
+        const TSNode child = ts_node_named_child( n, i );
+        if( !kindIs( ts_node_type( child ), "switch_label" ) )
+        {
+            return false;
+        }
+        if( ev_hasAnonKeyword( child, src, "default" ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
 inline bool cc_isDefaultArm( TSNode n, const char* t, std::string_view src ) noexcept
 {
-    return ( kindIs( t, "case_statement" ) || kindIs( t, "switch_section" ) ) && ev_hasAnonKeyword( n, src, "default" );
+    if( kindIs( t, "case_statement" ) || kindIs( t, "switch_section" ) )
+    {
+        return ev_hasAnonKeyword( n, src, "default" );
+    }
+    if( kindIs( t, "switch_block_statement_group" ) || kindIs( t, "switch_rule" ) )
+    {
+        return cc_javaArmHasDefaultLabel( n, src );
+    }
+    if( kindIs( t, "switch_entry" ) )
+    {
+        return !ts_node_is_null( firstChildOfType( n, "default_keyword" ) );
+    }
+    if( kindIs( t, "when_entry" ) )
+    {
+        return ev_hasAnonKeyword( n, src, "else" );
+    }
+    if( kindIs( t, "match_arm" ) || kindIs( t, "case_clause" ) || kindIs( t, "switch_expression_arm" ) )
+    {
+        return cc_isWildcardOnlyArm( n, src );
+    }
+    if( kindIs( t, "if_clause" ) )   // Python only (no other vendored grammar has an if_clause node)
+    {
+        const TSNode prev = ts_node_prev_named_sibling( n );
+        return !ts_node_is_null( prev ) && kindIs( ts_node_type( prev ), "case_pattern" );
+    }
+    return false;
 }
 
 // one label spelling across the grammars: Rust labels carry a leading tick (`'outer`), Swift statement
@@ -1726,7 +1861,8 @@ inline bool ev_ctrlKindFor( const char* t, Lang lang, CtrlKind& kindOut ) noexce
         || kindIs( t, "default_case" )        || kindIs( t, "type_case" )
         || kindIs( t, "case_clause" )         || kindIs( t, "switch_entry" )
         || kindIs( t, "switch_rule" )         || kindIs( t, "switch_block_statement_group" )
-        || kindIs( t, "when" )                || kindIs( t, "in_clause" ) )
+        || kindIs( t, "when" )                || kindIs( t, "in_clause" )
+        || kindIs( t, "switch_case" )         || kindIs( t, "switch_default" ) )   // TS/JS arms (CX-PARITY: weighted like every arm)
     {
         kindOut = CtrlKind::Case;
         return true;
@@ -2421,9 +2557,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         {
             acc.locals += cc_countLocalDeclarators( n );
         }
-        else if( ( kindIs( t, "binary_expression" )
-                   || ( ( lang == Lang::Elixir || lang == Lang::GDScript ) && kindIs( t, "binary_operator" ) ) )
-                 && cc_isBooleanJoin( n, src, lang ) )
+        else if( cc_isJoinKind( t, lang ) && cc_isBooleanJoin( n, src, lang ) )
         {
             ++acc.cyclo;   // Myers' &&/|| extension — see cc_isBooleanJoin for the two spelling families
         }

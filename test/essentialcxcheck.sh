@@ -774,7 +774,9 @@ check_ev "$CSXML" YieldNotCounted       -
 # ══ 7. LANGUAGE — one hand-computed value per language-specific target rule ══════════════════════════
 check_ev "$PYXML" py_structured         -
 check_ev "$PYXML" py_return_in_loop     3 "guard-return:1"
-check_ev "$PYXML" py_break_match_in_loop 3 "loop-escape:1"
+# CX-PARITY: a match `case` arm now carries its cx decision weight (1; the wildcard `case _` 0), as every other language's
+# arm does, so ev = 1 + for + `case 1` + if = 4 (= its cx); the `match` itself carries no weight (a switch adds no decision).
+check_ev "$PYXML" py_break_match_in_loop 4 "loop-escape:1"
 check_ev "$PYXML" py_raise_in_try       2 "guard-return:1"
 check_ev "$RSXML" rs_labelled           4 "labelled-jump:1"
 check_ev "$SWXML" swiftGuardExit        2 "guard-return:1"

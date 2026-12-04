@@ -1,0 +1,33 @@
+defmodule P do
+  def sw(x) do
+    case x do
+      1 -> 10
+      2 -> 20
+      3 -> 30
+      _ -> 0
+    end
+  end
+
+  def bo(a, b, c) do
+    if a && b || c do
+      1
+    end
+  end
+
+  def t2(f, g) do
+    try do
+      f.()
+    rescue
+      e in ArgumentError -> g.(e)
+      e in RuntimeError -> g.(e)
+    end
+  end
+
+  def tc(f, g) do
+    try do
+      f.()
+    rescue
+      e in RuntimeError -> g.(e)
+    end
+  end
+end

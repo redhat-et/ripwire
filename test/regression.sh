@@ -460,6 +460,7 @@ for _g in \
     csharpcheck \
     csharpcondcheck \
     cudacheck \
+    cxparitycheck \
     cyclecutcheck \
     danglingwarncheck \
     dartcheck \

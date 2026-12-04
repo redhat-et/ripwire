@@ -267,7 +267,10 @@ std::uint32_t clojureArmDecisions( TSNode n, std::string_view head, std::string_
         }
         if( clauseForms == 0 )
         {
-            fallThrough  = head == "cond" && kindIs( ts_node_type( child ), "kwd_lit" );
+            // CX-PARITY: a literal `true` test is the same always-taken default as a keyword (`:else`).
+            fallThrough  = head == "cond"
+                           && ( kindIs( ts_node_type( child ), "kwd_lit" )
+                                || ( kindIs( ts_node_type( child ), "bool_lit" ) && nodeTextOf( child, src ) == "true" ) );
             clauseLength = 2;
         }
         else if( clauseForms == 1 && head == "condp" && nodeTextOf( child, src ) == ":>>" )
@@ -309,6 +312,39 @@ void clojureRecordCaseTests( TSNode caseList, std::vector<std::pair<std::uint32_
     inertSpans.insert( at, tests.begin(), tests.end() );
 }
 
+
+// CX-PARITY: `for` is a comprehension, scored like Python's: one decision per binding and per `:when` / `:while`
+// modifier (a `:let` adds none), no cognitive increment, no nesting. `(for [x xs y x :when y] y)` is 3 decisions.
+std::uint32_t clojureForClauses( TSNode n, std::string_view src ) noexcept
+{
+    TSNode bindings {};
+    clojureMetricForms( n, [ & ]( TSNode child, int slot )
+    {
+        if( slot == 1 ) { bindings = child; }
+        return slot < 1;
+    } );
+    if( ts_node_is_null( bindings ) || !kindIs( ts_node_type( bindings ), "vec_lit" ) )
+    {
+        return 1;   // no binding vector: count the form once, as a loop
+    }
+    std::uint32_t decisions = 0;
+    clojureMetricForms( bindings, [ & ]( TSNode child, int slot )
+    {
+        const bool isLet = kindIs( ts_node_type( child ), "kwd_lit" ) && nodeTextOf( child, src ) == ":let";
+        decisions += ( slot % 2 == 0 && !isLet ) ? 1u : 0u;
+        return true;
+    } );
+    return decisions;
+}
+
+// CX-PARITY: `clojure.core/when` names the same control form as `when`; the qualifier is stripped. A qualified head is
+// never a local binding, so only a bare head pays the shadowing test (callers ask it last, on a control head only).
+constexpr std::string_view kClojureCore = "clojure.core/";
+std::string_view clojureCoreForm( std::string_view head ) noexcept
+{
+    return head.starts_with( kClojureCore ) ? head.substr( kClojureCore.size() ) : head;
+}
+
 CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans )
 {
     const char* kind = ts_node_type( n );
@@ -320,17 +356,36 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<
     {
         return { 0, false, true };
     }
-    const auto head = clojureListHead( n, src );
-    if( head == "quote" || ( head == "comment" && !clojureHeadIsLocal( n, head, src ) ) )
+    const auto bareHead = clojureListHead( n, src );
+    if( bareHead == "quote" || ( bareHead == "comment" && !clojureHeadIsLocal( n, bareHead, src ) ) )
     {
         return { 0, false, true };
     }
+    const std::string_view head = clojureCoreForm( bareHead );
+    const auto             core = [ & ] { return head.size() != bareHead.size() || !clojureHeadIsLocal( n, head, src ); };
+    // CX-PARITY: `and`/`or` are short-circuit joins — (and a b c) is a && b && c, one decision per extra operand (cx);
+    // their cognitive run is scored through cc_boolOp (clojureJoinHead). Not a control: no nesting.
+    if( ( head == "and" || head == "or" ) && core() )
+    {
+        int formCount = 0;
+        clojureMetricForms( n, [ & ]( TSNode, int slot ) { formCount = slot + 1; return true; } );
+        return { formCount > 2 ? static_cast< std::uint32_t >( formCount - 2 ) : 0u, false, false };
+    }
+    if( head == "for" && core() )
+    {
+        return { clojureForClauses( n, src ), false, false };
+    }
+    // CX-PARITY: `catch` is a handler like every other language's catch clause (cx +1, ccx +1+nesting, one nesting
+    // level); `try` itself is neither, as in the C family. `when-first` is a `when-let`. `cond->` / `cond->>` thread
+    // through every true test: each test is an arm of one container, like `cond`. `some->` / `some->>` only propagate
+    // nil, like `?.`, and are not decisions.
     constexpr std::string_view decisions[] = {
-        "if", "if-not", "when", "when-not", "if-let", "when-let", "if-some", "when-some", "doseq", "for", "dotimes", "while", "loop"
+        "if", "if-not", "when", "when-not", "if-let", "when-let", "if-some", "when-some", "when-first", "doseq", "dotimes",
+        "while", "loop", "catch"
     };
     const bool decision = std::find( std::begin( decisions ), std::end( decisions ), head ) != std::end( decisions );
-    const bool container = head == "cond" || head == "condp" || head == "case";
-    if( ( !decision && !container ) || clojureHeadIsLocal( n, head, src ) )
+    const bool container = head == "cond" || head == "condp" || head == "case" || head == "cond->" || head == "cond->>";
+    if( ( !decision && !container ) || !core() )
     {
         return {};
     }
@@ -339,6 +394,19 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<
         clojureRecordCaseTests( n, inertSpans );
     }
     return { decision ? 1u : clojureArmDecisions( n, head, src ), true, false };
+}
+
+// CX-PARITY: the operator a Clojure `(and …)` / `(or …)` list spells, for cc_operatorText's cognitive boolean runs —
+// `(and a (and b c))` is one run, `(and a (or b c))` two, exactly as the infix spellings score. "" for any other list.
+std::string_view clojureJoinHead( TSNode list, std::string_view src ) noexcept
+{
+    const std::string_view bareHead = clojureListHead( list, src );
+    const std::string_view head     = clojureCoreForm( bareHead );
+    if( head != "and" && head != "or" )
+    {
+        return {};
+    }
+    return head.size() != bareHead.size() || !clojureHeadIsLocal( list, head, src ) ? head : std::string_view{};
 }
 
 // Temporary keyword-head table: CONTRIBUTING slice 5a moves these decisions into tags-pass predicates.
