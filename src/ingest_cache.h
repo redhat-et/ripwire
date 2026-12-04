@@ -409,7 +409,15 @@ constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 364;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.scm/extraction change
+                                                      // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
+                                                      //   PRs cherry-picked together (each carried 359 on its branch):
+                                                      //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,
+                                                      //     so a Java `for (T x : xs)` moves cx/ccx/nest/ev.
+                                                      //   - #965 (@rdxrahul12): a Ruby block / do_block raises cognitive nesting (once under an arrow
+                                                      //     lambda), so ccx/nest move for Ruby. kCacheVersion unchanged. Caches written by 364 hold the
+                                                      //     old numbers.
+                                                      // --- history: 364 ---
                                                       // 364 = 2026-12-03, train-072: ONE bump above main's 362 (rich file tag 365) for three changes that land
                                                       //   together (each was 364 on its own branch):
                                                       //   - QD-METRIC-FIXES (#985), ingest_metrics.h: a braceless nested if (`if (a) if (b) x;`) is the parent's

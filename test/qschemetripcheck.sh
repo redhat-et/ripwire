@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-03, train-072 r3-fixes: RE-DERIVED with UPDATE_GOLDEN=1 on the train tip. kParserVer and kIngestParserVerMirror
+#   364 -> 366 (rich 367), ONE bump for the cherry-picked #993 (Java enhanced_for_statement, @inverteum) and #965 (Ruby
+#   block nesting, @rdxrahul12); each re-pinned for 359 on its own branch, and that pin is not taken. Hash 165fea1c0a…63d43cdd.
 # 2026-12-03, train-072 (integration/train-072 on main f75c4b4b7 + train-071): RE-DERIVED ONCE on the train tip with UPDATE_GOLDEN=1,
 #   not taken from any member. ONE bump of each number above main: kParserVer and kIngestParserVerMirror 362 -> 364 (rich 365)
 #   for #985 QD-METRIC-FIXES, #972 (#875 Lua ev, @HelloItsJustin) and #960 (#873 Lua steering locals, @thebrownhuman), each 364
