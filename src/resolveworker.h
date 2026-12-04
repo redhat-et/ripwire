@@ -71,7 +71,7 @@ struct ResolveStats
     std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
-    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0;
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -88,6 +88,7 @@ struct ResolveStats
         clauseAsks += o.clauseAsks;     clauseReads += o.clauseReads;   levelsQueued += o.levelsQueued;
         reachAsks += o.reachAsks;       reachKept += o.reachKept;
         ladderSites += o.ladderSites;   ladderCands += o.ladderCands;   ladderGrouped += o.ladderGrouped;
+        ladderScopeAsks += o.ladderScopeAsks;                           ladderScopeReads += o.ladderScopeReads;
     }
 };
 
@@ -382,7 +383,7 @@ struct ResolveWorker : ResolveRefs
         for( std::size_t s = 0; s < ownerClassBit.size(); ++s )
         {
             const std::string& owner = recvEv.ownerClass[ s ];
-            ownerClassBit[ s ]       = static_cast<std::uint8_t>( !owner.empty() && classNames.contains( owner ) );
+            ownerClassBit[ s ]       = !owner.empty() && classNames.contains( owner ) ? kOwnerIsClass : std::uint8_t( 0 );
         }
         langCandMemo.reserve( 1024 );
     }
@@ -612,6 +613,7 @@ struct ResolveWorker : ResolveRefs
         }
     }
     std::vector<NodeId>      provedScratch;   // reused: the name-ladder candidates the language's own lookup proves
+    std::vector<std::uint32_t> ladderOpenScratch;   // reused: ladderOpenPositions' answer
     std::vector<NodeId>      declaredScratch; // reused: FreeDeclReach::keepDeclared's survivors
     const FreeDeclReach::Lookup freeDeclLookup{ .ing = ing, .types = recvEv.types, .qualScopes = cppQualScopes, .closure = rule3Includes };
     std::vector<NodeId>      memberRule3;     // reused: Rule 3's included-file candidates for a MEMBER call — a hedge tier, never a proof
@@ -623,10 +625,24 @@ struct ResolveWorker : ResolveRefs
     // parameter of the caller (a call THROUGH one holds whatever was passed in).
     // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol, filled
     // once here, where classNames and recvEv.ownerClass are final, replaces a string-keyed probe per ask
+    // LADDER-GROUPS: the same byte keeps Narrower::scopeNamesClass's answer for the symbol's written scope (a string assign and a
+    // string-keyed probe per ask), read on the first ask: the class table it reads is final before the resolve loop
+    static constexpr std::uint8_t kOwnerIsClass = 1, kScopeRead = 2, kScopeIsClass = 4;
     std::vector<std::uint8_t> ownerClassBit;   // sized and filled by the constructor, where recvEv.ownerClass is final
     auto ownerIsClass( NodeId c ) -> std::string_view
     {
-        return ownerClassBit[ c ] != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
+        return ( ownerClassBit[ c ] & kOwnerIsClass ) != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
+    }
+    auto scopeIsClass( NodeId c ) -> bool
+    {
+        ++ladderScopeAsks;
+        std::uint8_t& bits = ownerClassBit[ c ];
+        if( ( bits & kScopeRead ) == 0 )
+        {
+            ++ladderScopeReads;
+            bits |= narrower.scopeNamesClass( ing.symbols[ c ].scope ) ? std::uint8_t( kScopeRead | kScopeIsClass ) : kScopeRead;
+        }
+        return ( bits & kScopeIsClass ) != 0;
     }
     // LADDER-HOIST: what ladderProves reads of the CALL alone, filled on first need and kept for all of that call's candidates
     // (35-93 per call on envoy, cockroach, vscode). Each fact is a pure function of the call and of tables that are final
@@ -735,9 +751,116 @@ struct ResolveWorker : ResolveRefs
         return f.namesCls != 0 && recvEv.inCone( f.cls, owner )   // a class-name receiver: the class or a base,
             && recvEv.onSide( ref, c, /*classSide=*/true );          // its CLASS side
     }
-    // RIPWIRE_STATS `[mem] ladder sites= cands= grouped=` (test/laddergroupscheck.sh): calls that entered the hedge ladder, the
-    // candidates ladderProves was asked about, and the calls answered through their list's groups
-    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0;
+    // RIPWIRE_STATS `[mem] ladder sites= cands= grouped= scope_asks= scope_reads=` (test/laddergroupscheck.sh): calls that entered
+    // the hedge ladder, the candidates ladderProves was asked about, the calls answered through their list's groups
+    // (ladderOpenPositions), and scopeIsClass's asks and the scope lookups they cost
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
+    // LADDER-GROUPS (test/laddergroupscheck.sh): a memoized list's candidates by what the hedge ladder asks of them — the ones no
+    // class owns, and the class-owned ones by owner name — as positions in `ids`. Built on the first call that reaches the
+    // ladder with the list whole; every later call of the name reads it (ladderOpenPositions).
+    struct LadderGroups
+    {
+        using Owned = std::pair<std::string_view, std::uint32_t>;   // (owner class, position in ids)
+        std::vector<std::uint32_t> freeAt;    // ascending
+        std::vector<Owned>         ownedAt;   // sorted: one owner's candidates are one run, ascending by position
+    };
+    struct LangCandidates;   // defined with langCandMemo, below
+    auto ladderGroupsOf( LangCandidates& memo ) -> const LadderGroups&
+    {
+        if( memo.ladder == nullptr )
+        {
+            memo.ladder = std::make_unique<LadderGroups>();
+            for( std::uint32_t at = 0; at < memo.ids.size(); ++at )
+            {
+                const std::string_view owner = ownerIsClass( memo.ids[ at ] );
+                if( owner.empty() )
+                {
+                    memo.ladder->freeAt.push_back( at );
+                }
+                else
+                {
+                    memo.ladder->ownedAt.emplace_back( owner, at );
+                }
+            }
+            std::sort( memo.ladder->ownedAt.begin(), memo.ladder->ownedAt.end() );
+        }
+        return *memo.ladder;
+    }
+    // LADDER-GROUPS: which candidates of a whole memoized list can ladderProves answer true for, by the call's facts alone?
+    // Their positions go to `open`, ascending, and the caller asks ladderProves of those only; false when the call's facts
+    // leave every candidate open (a module-alias or class-name receiver, a receiverless call the caller's scope decides).
+    // Each case below is ladderProves' own, read for what it needs of the candidate before it can return true:
+    //   a member call through an unproven or hidden root          nothing proves any candidate
+    //   this / self, super, a bare call in an implicit-receiver   a class-owned candidate needs its owner in the caller class's
+    //     language                                                by-name cone (ReceiverEvidence::inCone: the class, then coneAbove)
+    //   this / self outside any class, a bare call                a candidate no class owns
+    //   a receiverless call through a local or parameter          nothing proves any candidate
+    // A candidate left out is one ladderProves returns false for having read only the owner byte and the cone (inCone counts
+    // each ask it is not asked here: `[mem] recv_cone asks=` is lower by exactly those).
+    auto ladderOpenPositions( LadderRefFacts& f, LangCandidates& memo, std::vector<std::uint32_t>& open ) -> bool
+    {
+        using Root = LadderRefFacts::Root;
+        const Reference& ref = f.ref;
+        open.clear();
+        bool freeOpen = false, coneOpen = false;
+        if( isMemberCallRef( ref ) )
+        {
+            if( f.root == Root::Unread )
+            {
+                f.root = ladderRoot( f );
+            }
+            if( f.root == Root::Named )
+            {
+                return false;
+            }
+            if( f.root == Root::This || f.root == Root::Super )
+            {
+                ladderCaller( f );
+                coneOpen = !f.callerCls.empty();
+                freeOpen = f.callerCls.empty() && f.root == Root::This;   // an object literal's own member
+            }
+        }
+        else if( langFacts( ref.lang ).implicitReceiver )
+        {
+            ladderCaller( f );
+            freeOpen = true;
+            coneOpen = !f.callerCls.empty();
+        }
+        else if( ref.lang == Lang::Rust || ref.lang == Lang::C || !falseEdges.isLocalOfCaller( ref ) )
+        {
+            return false;
+        }
+        if( !freeOpen && !coneOpen )
+        {
+            return true;
+        }
+        const LadderGroups& groups = ladderGroupsOf( memo );
+        if( freeOpen )
+        {
+            open.assign( groups.freeAt.begin(), groups.freeAt.end() );
+        }
+        if( coneOpen && !groups.ownedAt.empty() )
+        {
+            const auto openOwner = [ & ]( std::string_view owner )
+            {
+                for( const LadderGroups::Owned& owned : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, &LadderGroups::Owned::first ) )
+                {
+                    open.push_back( owned.second );
+                }
+            };
+            const std::size_t freeCount = open.size();
+            openOwner( f.callerCls );
+            for( const std::string_view base : recvEv.coneAbove( f.callerCls ) )
+            {
+                openOwner( base );
+            }
+            if( open.size() > freeCount )
+            {
+                std::sort( open.begin(), open.end() );
+            }
+        }
+        return true;
+    }
     auto ladderProves( LadderRefFacts& f, NodeId c ) -> bool
     {
         using Root = LadderRefFacts::Root;
@@ -784,7 +907,8 @@ struct ResolveWorker : ResolveRefs
             ladderCaller( f );
             if( owner.empty() )
             {
-                return narrower.bareCallReachesFree( f.memberDeclared, ref, f.callerCls, cs.scope );   // a free / top-level function (CPP-BASE-BY-NAME: unless a member hides it)
+                // a free / top-level function (CPP-BASE-BY-NAME: unless a member hides it — then only a member of a class the owner table could not name)
+                return !narrower.bareCallMemberDeclared( f.memberDeclared, ref, f.callerCls ) || scopeIsClass( c );
             }
             return !f.callerCls.empty() && narrower.coneProves( recvEv.inCone( f.callerCls, owner ), ref.lang, f.callerCls, owner, c );
         }
@@ -1089,6 +1213,7 @@ struct ResolveWorker : ResolveRefs
         std::vector<NodeId> ids;                  // the name's candidates the language filter admits, in list order
         std::uint32_t       nsPassRoles  = 0;     // bit k: every one passes namespaceCompatible( RefRole( k ), … )
         bool                sortedByFile = false; // ids is non-decreasing in symFileId, so one file's ids are one run
+        std::unique_ptr<LadderGroups> ladder;     // null until a call reaches the ladder with this list
     };
     struct NameLangCandidates
     {
@@ -1323,7 +1448,7 @@ struct ResolveWorker : ResolveRefs
 
             cand.clear();
             tier.clear();
-            const LangCandidates* candMemo = nullptr;              // set when cand is exactly a memoized list (see langCandMemo)
+            LangCandidates* candMemo = nullptr;                    // set when cand is exactly a memoized list (see langCandMemo)
             float tierConf = 1.0f;                                 // tier 1: same file (default; overridden below)
             // census bookkeeping (inert unless armed): which narrowing stages actually FIRED on this site, and
             // how wide the tier was when it reached the locality tie-break. Read only at the emission point.
@@ -2483,11 +2608,28 @@ struct ResolveWorker : ResolveRefs
                 {
                     provedScratch.clear();
                     narrower.coneUnbound = false;
-                    for( NodeId c : cand )
+                    // LADDER-GROUPS: a whole memoized list is asked by group (cand only ever loses candidates while candMemo is set, so
+                    // the same size is the same list); any other list candidate by candidate, as before
+                    if( candMemo != nullptr && cand.size() == candMemo->ids.size() && ladderOpenPositions( ladderFacts, *candMemo, ladderOpenScratch ) )
                     {
-                        if( ladderProves( ladderFacts, c ) )
+                        DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
+                        ++ladderGrouped;
+                        for( const std::uint32_t at : ladderOpenScratch )
                         {
-                            provedScratch.push_back( c );
+                            if( ladderProves( ladderFacts, cand[ at ] ) )
+                            {
+                                provedScratch.push_back( cand[ at ] );
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for( NodeId c : cand )
+                        {
+                            if( ladderProves( ladderFacts, c ) )
+                            {
+                                provedScratch.push_back( c );
+                            }
                         }
                     }
                     narrower.dropProvedIfUnbound( provedScratch );   // CPP-BASE-BY-NAME: the call may mean the member behind the unbound base — every candidate stays, hedged
@@ -3236,6 +3378,7 @@ struct ResolveWorker : ResolveRefs
         t.levelsQueued   = narrower.identity.levelsQueued;
         t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
         t.ladderSites    = ladderSites;             t.ladderCands = ladderCands;         t.ladderGrouped = ladderGrouped;
+        t.ladderScopeAsks = ladderScopeAsks;        t.ladderScopeReads = ladderScopeReads;
     }
 };
 
@@ -3675,7 +3818,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs )
     rw::emitTo( stderr, "[mem] canon_split asks={} keyed={}\n", t.canonAsks, t.canonKeyed );
     rw::emitTo( stderr, "[mem] inherited asks={} walks={}\n", t.inheritedAsks, t.inheritedWalks );
     rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
-    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped );
+    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped, t.ladderScopeAsks,
+                t.ladderScopeReads );
 }
 
 }   // namespace rw

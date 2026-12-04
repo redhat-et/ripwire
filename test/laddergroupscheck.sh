@@ -39,7 +39,9 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
 echo "laddergroupscheck: BIN=$BIN"
 
-TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+TMP="$( mktemp -d )" || { echo "laddergroupscheck: mktemp -d failed"; exit 2; }
+[ -d "$TMP" ] || { echo "laddergroupscheck: no scratch directory"; exit 2; }
+trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/home"; export HOME="$TMP/home"
 
 # gen SHAPE N: $TMP/SHAPE_N holds N definitions of Box_i::helper (d_i.cpp) and N callers (c_i.cpp) of 2 calls each
