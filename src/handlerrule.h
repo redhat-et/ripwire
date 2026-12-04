@@ -188,6 +188,7 @@ public:
         std::vector<std::uint32_t> out;
         if( any() )
         {
+            VriBySymbolStats::note( g_vriBySymbolStats.postSitesInAsks, g_vriBySymbolStats.postSitesInSteps, m_sites.size() );
             for( const HandlerPostSite& s : m_sites )
             {
                 if( m_ing.references[ s.ref ].fromSymbol == u )

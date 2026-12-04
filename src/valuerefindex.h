@@ -13,6 +13,7 @@
 #include "model.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -30,6 +31,22 @@
 
 namespace rw
 {
+
+// VRI-BY-SYMBOL (r1204 SL-3): what the per-function lookups a --path bridge walk asks once per reached node cost, as
+// counts. asks = lookups; steps = index entries each lookup had to examine to answer (not the rows it returned). A walk
+// over N reached nodes that examines the whole index per node shows steps ~ N x index; one that reads only the asked
+// function's own entries shows steps ~ index. RIPWIRE_STATS `[stats] vri_by_symbol` (pathanswer.h; test/vribysymbolcheck.sh).
+// 64-bit: the pre-index product passes 2^32 on a large tree. Relaxed atomics: counts only, never read by an answer.
+struct VriBySymbolStats
+{
+    std::atomic<std::uint64_t> madeInAsks{ 0 }, madeInSteps{ 0 }, sitesInAsks{ 0 }, sitesInSteps{ 0 }, postSitesInAsks{ 0 }, postSitesInSteps{ 0 };
+    static void note( std::atomic<std::uint64_t>& asks, std::atomic<std::uint64_t>& steps, std::uint64_t examined ) noexcept
+    {
+        asks.fetch_add( 1, std::memory_order_relaxed );
+        steps.fetch_add( examined, std::memory_order_relaxed );
+    }
+};
+inline VriBySymbolStats g_vriBySymbolStats;
 
 using VrLangFamily = ValueRefFamily;   // model.h: the armed-language table the capture indexes too
 
@@ -1381,13 +1398,17 @@ public:
         const auto inFns = [ & ]( std::uint32_t i ) { return std::ranges::find( fns, m_ing.references[i].fromSymbol ) != fns.end(); };
         if( role == RefRole::Value )
         {
+            VriBySymbolStats::note( g_vriBySymbolStats.madeInAsks, g_vriBySymbolStats.madeInSteps, m_values.size() );
             std::ranges::copy_if( m_values, std::back_inserter( out ), inFns );
             return out;
         }
+        std::uint64_t examined = m_throughParamBySym.size();
         for( const auto& [ key, list ] : m_throughByContainer )
         {
+            examined += list.size();
             std::ranges::copy_if( list, std::back_inserter( out ), inFns );
         }
+        VriBySymbolStats::note( g_vriBySymbolStats.madeInAsks, g_vriBySymbolStats.madeInSteps, examined );
         for( const auto& [ sym, list ] : m_throughParamBySym )
         {
             if( std::ranges::find( fns, sym ) != fns.end() )
@@ -2842,6 +2863,7 @@ public:
     std::vector<std::uint32_t> sitesIn( std::span<const NodeId> fns ) const
     {
         std::vector<std::uint32_t> out;
+        VriBySymbolStats::note( g_vriBySymbolStats.sitesInAsks, g_vriBySymbolStats.sitesInSteps, m_patterns.size() );
         std::ranges::copy_if( m_patterns, std::back_inserter( out ), [ & ]( std::uint32_t i ) { return std::ranges::find( fns, m_ing.references[i].fromSymbol ) != fns.end(); } );
         return out;
     }
