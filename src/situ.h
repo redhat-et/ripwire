@@ -24,6 +24,7 @@
 #include "gitstamp.h"    // r26-stamp Task A: gitstamp::atAttr — the at="<sha>[+dirty]" root anchor
 #include "testmap.h"     // §P11.4: TestRunnerIndex / runAttr — the run= hint on a named test row
 #include "didyoumean.h"  // H6: nearestIndexedFileClause — the ONE path near-miss suggester, shared with the MCP arm
+#include "backendsibling.h"   // G4: the backend-sibling block — the same op in another GPU/CPU backend (a hint)
 #include "siblift.h"     // L-D: siblift_detail::dirOf — the ONE "directory of a path" primitive, reused not re-rolled
 #include "serialize.h"   // L2: jsonStr() — writeTestGateReportJson's escaping (self-contained: don't rely on
                          // include-order in whichever TU pulls situ.h in first)
@@ -1629,6 +1630,8 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
     // L-D: the lexical neighbours of the changed files, which the caller walk above can never reach.
     const SituSiblings situSibs = lexicalSiblings( ing, changedFile );
     writeSituSiblingRows( out, situSibs, situPathRelStr, page );
+    // G4: the same op in another backend for each changed definition — a lookup like the two above; zero bytes without one.
+    backendsib::writeSituBackendSiblingRows( out, ing, changedSyms, situPathRel );
     rw::emitTo( out, "  [1] blast radius: {} symbols across {} files transitively depend on these changes{}\n",
                   reach.size(), affected.size(), blastNote.c_str() );
     {   // H5/M15: the same floor + gauge the XML graph verbs mark, in this report's prose — through the SAME
