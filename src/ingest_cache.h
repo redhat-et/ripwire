@@ -409,7 +409,8 @@ constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 362;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.scm/extraction change
+                                                      // 366 = #874: Clojure list-head control metrics; 364/365 reserved by #972, rich file tag 367.
                                                       // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
                                                       //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets
                                                       //   RawDef::entryDecl (ingest_names.h swiftDeclCarriesMainAttr), with kCacheVersion 58 for the record byte.

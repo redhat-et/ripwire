@@ -128,6 +128,108 @@ assert len(rows) == 1, rows
 assert rows[0].get('params') == '1', rows[0].attrib
 PY
 
+# #874: controls are list heads, not grammar control nodes. Keep this corpus separate from the extraction fixture.
+mkdir "$TMP/metrics"
+cat >"$TMP/metrics/probe.clj" <<'CLJ'
+(ns probe.core)
+(defn nested-doseq [xs ys]
+  (doseq [x xs]
+    (doseq [y ys]
+      (when (= x y)
+        (println x)))))
+(defn plain [x] (inc x))
+(defn call-around-if [x] (println (if x 1 0)))
+(defn when-ready [x] x)
+(defn prefix-miss [x] (when-ready x))
+(defn inert [x]
+  '(when x x)
+  `(if x x x)
+  #_(while x x)
+  (quote (for [n x] n))
+  (comment (if x x x)))
+(defn metadata-head [x] ^:tag (#_(ignored) when x x))
+(defn literal-control [] #(if % 1 0))
+(defn shadow-param [when x] (when x))
+(defn shadow-local [x] (let [when identity] (when x)))
+(defn shadow-scope [x] (let [when identity] (when x)) (when x x))
+(defn shadow-init [x] (let [when (when x identity)] (when x)))
+(defn shadow-fn [x] ((fn [when] (when x)) identity))
+(defn shadow-destructure [{:keys [when]} x] (when x))
+(defn shadow-letfn [x] (letfn [(when [y] y)] (when x)))
+(defn shadow-for [xs] (for [x xs :let [when identity]] (when x)))
+(defn shadow-if-let [x] (if-let [when identity] (when x) (when x x)))
+(defn shadow-argument [when x] (when (if x 1 0)))
+(defn shadow-named-fn [] (fn when [x] (when x)))
+(defn shadow-multi ([when x] (when x)) ([x] (when x x)))
+(defn shadow-catch [x] (try x (catch Exception when (when x))))
+(defn recur-only [x] (recur x))
+(defn decisions [x xs]
+  (if x 1 0)
+  (if-not x 1 0)
+  (when x x)
+  (when-not x x)
+  (if-let [n x] n 0)
+  (when-let [n x] n)
+  (if-some [n x] n 0)
+  (when-some [n x] n)
+  (doseq [n xs] (println n))
+  (for [n xs] n)
+  (dotimes [n 1] n)
+  (while x nil)
+  (loop [n x] (recur n)))
+(defn cond-arms [x] (cond (= x 1) 10 (= x 2) 20))
+(defn condp-arms [x] (condp = x 1 10 2 20))
+(defn case-arms [x] (case x 1 10 2 20))
+(defn deep [x]
+  (when x
+    (when x
+      (when x
+        (when x
+          x)))))
+; KNOWN GAP #874: only simple complete test/result pairs are counted as arms. Unsupported layouts retain container nesting.
+(defn gap-cond-default [x] (cond x 1 :else 0))
+(defn gap-condp-arrow [x] (condp some x [1] :>> first))
+(defn gap-condp-default [x] (condp = x 1 10 0))
+(defn gap-case-default [x] (case x 1 10 0))
+(defn gap-case-group [x] (case x (when if) 10))
+CLJ
+"$BIN" "$TMP/metrics" --metrics --no-cache >"$TMP/control-metrics.xml"
+python3 - "$TMP/control-metrics.xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+rows = {s.get('n'): s for s in ET.parse(sys.argv[1]).iter('s')}
+expected = {
+    'nested-doseq': (4, 3, 6), 'plain': (1, 0, 0), 'call-around-if': (2, 1, 1),
+    'prefix-miss': (1, 0, 0), 'inert': (1, 0, 0), 'metadata-head': (2, 1, 1),
+    'literal-control': (2, 1, 1), 'shadow-param': (1, 0, 0), 'shadow-local': (1, 0, 0),
+    'shadow-scope': (2, 1, 1), 'shadow-init': (2, 1, 1), 'shadow-fn': (1, 0, 0),
+    'shadow-destructure': (1, 0, 0), 'shadow-letfn': (1, 0, 0), 'shadow-for': (2, 1, 1),
+    'shadow-if-let': (3, 2, 3), 'shadow-argument': (2, 1, 1), 'shadow-named-fn': (1, 0, 0),
+    'shadow-multi': (2, 1, 1), 'shadow-catch': (1, 0, 0), 'recur-only': (1, 0, 0), 'decisions': (14, 1, 13),
+    'cond-arms': (3, 1, 1), 'condp-arms': (3, 1, 1), 'case-arms': (3, 1, 1), 'deep': (5, 4, 10),
+    # Known gaps: when support expands, flip these arms; do not remove the fixtures.
+    'gap-cond-default': (1, 1, 1), 'gap-condp-arrow': (1, 1, 1), 'gap-condp-default': (1, 1, 1),
+    'gap-case-default': (1, 1, 1), 'gap-case-group': (1, 1, 1),
+}
+failures = []
+for name, want in expected.items():
+    row = rows.get(name)
+    got = tuple(int(row.get(k, '-1')) for k in ('cx', 'nest', 'ccx')) if row is not None else None
+    if got != want:
+        failures.append(f'{name}: expected cx/nest/ccx={want}, got {got}')
+if failures:
+    for failure in failures:
+        print('FAIL Clojure control metrics:', failure)
+    sys.exit(1)
+assert rows['deep'].get('humps') == '1', rows['deep'].attrib
+assert 0 < int(rows['deep'].get('deep', '0')) <= int(rows['deep'].get('loc', '0')), rows['deep'].attrib
+print(f'PASS Clojure control metrics: {len(expected)} exact cases, including 5 documented known gaps; deep/humps present')
+PY
+"$BIN" "$TMP/metrics" --metrics >"$TMP/control-warm-a.xml"
+"$BIN" "$TMP/metrics" --metrics >"$TMP/control-warm-b.xml"
+cmp "$TMP/control-metrics.xml" "$TMP/control-warm-a.xml"
+cmp "$TMP/control-warm-a.xml" "$TMP/control-warm-b.xml"
+echo 'PASS Clojure control metrics: cold/warm output is byte-identical'
+
 mkdir "$TMP/rules"
 printf '%s\n' '- id: clojure-symbol' '  language: clj' '  severity: warn' \
     '  message: symbol found' '  query: |' '    (sym_lit name: (sym_name) @hit)' >"$TMP/rules/clj.yml"
