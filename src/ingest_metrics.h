@@ -2308,10 +2308,20 @@ inline bool cc_isElseIfLink( TSNode n, TSNode p )
     return !grammarHasAlternative || ts_node_eq( n, fieldChild( p, NodeField::Alternative ) );
 }
 
+// Keyword controls whose grammar supplies ordinary lists. Defined later in this TU's Clojure section;
+// the forward declaration keeps ingest.cpp's section order unchanged.
+struct CcKeywordFacts
+{
+    std::uint32_t decisions = 0;
+    bool control = false;
+    bool inert   = false;
+};
+CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept;
+
 // A4-F25: NOT noexcept — the frame-stack vector allocates, so under memory pressure bad_alloc must be
 // allowed to propagate to the per-file degrade catch, not turn into terminate().
 /// Accumulate syntactic complexity and nesting in one iterative walk from start.
-/// Update acc in place using the supplied initial depth/nesting; quoted Elixir AST is excluded.
+/// Update acc in place using the supplied initial depth/nesting; quoted data is excluded.
 inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view src, CcAccum& acc, int startDepth,
                       bool countLocals,   // Phase 1: countLocals gates on lang (LangFacts::localsCounted), C/C++ only
                       Lang lang, EvCtx* evCtx )   // essential complexity: nullptr outside LangFacts::evCounted — zero work then
@@ -2359,7 +2369,8 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         // cyclomatic (flat decision count) accumulated in the SAME DFS as cognitive — one walk, both metrics.
         // Elixir controls are ordinary calls whose target text supplies the keyword.
         const auto elixirKeyword = lang == Lang::Elixir ? nodeFieldText( n, NodeField::Target, src ) : std::string_view{};
-        if( elixirKeyword == "quote" )
+        const CcKeywordFacts keyword = lang == Lang::Clojure ? clojureControlFacts( n, src ) : CcKeywordFacts{};
+        if( elixirKeyword == "quote" || keyword.inert )
         {
             continue; // quoted AST is not executed control flow
         }
@@ -2368,6 +2379,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         steer_noteNode( acc, n, t, lang, src );
         const bool elixirDecision = elixirKeyword == "if" || elixirKeyword == "unless" || elixirKeyword == "for" || elixirKeyword == "with";
         const bool elixirControl = elixirDecision || elixirKeyword == "case" || elixirKeyword == "cond" || elixirKeyword == "receive" || elixirKeyword == "try";
+        acc.cyclo += keyword.decisions;
         if( isNamed && ( ( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ) || elixirDecision || ( lang == Lang::Elixir && kindIs( t, "stab_clause" ) ) ) )
         {
             ++acc.cyclo;
@@ -2395,7 +2407,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             ++acc.cyclo;   // Myers' &&/|| extension — see cc_isBooleanJoin for the two spelling families
         }
 
-        if( isNamed && ( cc_isNestingControl( t, lang ) || elixirControl ) )
+        if( isNamed && ( cc_isNestingControl( t, lang ) || elixirControl || keyword.control ) )
         {
             const bool   isIf = ( kindIs( t, "if_statement" ) || kindIs( t, "if_expression" ) );
             const TSNode p    = parentOf( n );

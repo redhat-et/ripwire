@@ -411,7 +411,12 @@ constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHEC
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 367;          // bump on any grammar/.scm/extraction change
+                                                      // 367 = 2026-12-04, train-072: ONE bump above the train's 366 (rich file tag 368) for #997 (#874, @HelloItsJustin;
+                                                      //   the branch carried 366): a Clojure list whose head is a control special form or macro (if/when/…/doseq/for/
+                                                      //   loop, cond/condp/case) adds decisions and nesting (ingest_clojure.h clojureControlFacts), so Clojure cx/ccx/nest
+                                                      //   move. kCacheVersion unchanged. Caches written by 366 hold the old numbers.
+                                                      // --- history: 366 ---
                                                       // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
                                                       //   PRs cherry-picked together (each carried 359 on its branch):
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,
