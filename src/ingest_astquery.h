@@ -1082,6 +1082,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
             {
                 return;
             }
+            MemberMacroReparse metalWork;   // per-worker scratch for the Metal layer's re-parse
             TSQueryCursor* cur = ts_query_cursor_new();
             std::string    readBuf;   // worker-local scratch, reused across files unless the read is retained below
             for( ;; )
@@ -1172,6 +1173,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                     {
                         continue;
                     }
+                    adoptMetalMaskReparse( pg.p, *le, bytes, tree, metalWork );   // a Metal source: the tree the index kept (src/metalmask.h)
                     const TSNode root = ts_tree_root_node( tree );
                     const std::vector<std::uint32_t> nlOffsets = buildNewlineOffsets( bytes );   // one pass, then binary-search per capture
 
@@ -2190,7 +2192,7 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
     }
     if( ts_node_has_error( ts_tree_root_node( tree.get() ) ) )   // a clean parse has no error bytes: the re-parse never adopts
     {
-        (void)measureHealthAdoptingMemberMacroReparse( parser, le.lang, bytes, tree, macroWork );   // may adopt it, as the worker does
+        (void)measureHealthAdoptingMemberMacroReparse( parser, le, bytes, tree, macroWork );   // may adopt it, as the worker does
     }
     const TSNode                        root   = ts_tree_root_node( tree.get() );
     const std::vector<PreprocDeadRange> ppDead = preprocDeadRangesFor( le, root, bytes );

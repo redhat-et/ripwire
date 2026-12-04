@@ -2791,7 +2791,8 @@ inline constexpr std::string_view kExtentSuspectHdrLegend =
 // macro_blanked_files=, written only into a map that carries it (so a corpus with no re-parsed file keeps every byte).
 inline constexpr std::string_view kMacroBlankedHdrLegend =
     "<!-- hdr:macro_blanked_files=files-whose-symbols-come-from-a-RE-PARSE(their-first-parse-held-error-bytes;"
-    "semicolon-less-ALL-CAPS-member-macro-invocations-blanked-to-spaces,offsets-unchanged;adopted-only-with-strictly-fewer-error-bytes;"
+    "semicolon-less-ALL-CAPS-member-macro-invocations-blanked-to-spaces,or-in-a-Metal-source-its-stage/address-space-qualifiers-masked,"
+    "offsets-unchanged;adopted-only-with-strictly-fewer-error-bytes;"
     "the-skipped-verb-rows-each-with-macro_blanked=N;absent-if-0) -->";
 
 // The row attribute itself, on a std::string row (bundles). Absent when every check held.

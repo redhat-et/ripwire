@@ -1623,8 +1623,26 @@ struct MemberMacroReparse
     macroreparse::ScanScratch            scan;
     std::vector<macroreparse::BlankSpan> spans;
     std::string                          blanked;
+    metalmask::MetalMask                 metal;            // the Metal layer (src/metalmask.h): the CURRENT file's qualifier mask, empty unless adopted
     bool                                 captureValueUses = false;
 };
+
+// The Metal layer (src/metalmask.h): MSL rides the C++ grammar, so the spans it has no keyword for are masked in the
+// re-parse copy. `work.metal.spans` = this file's, empty unless it is a Metal source: a .metal file always, a .h only on
+// evidence in its own bytes (a .h the Objective-C sniff re-routed is not Lang::Cpp and is never one).
+inline void findMetalLayerSpans( const LangEntry& le, std::string_view bytes, MemberMacroReparse& work )
+{
+    work.metal.spans.clear();
+    if( le.lang != Lang::Cpp || !metalmask::hasMetalExtension( le.ext ) )
+    {
+        return;
+    }
+    metalmask::findMetalMask( bytes, work.metal );
+    if( !metalmask::isMetalSource( le.ext, bytes, work.metal ) )
+    {
+        work.metal.spans.clear();
+    }
+}
 
 // §L1 health of the parse this file's symbols will come from. For a C-family file whose FIRST parse holds error bytes,
 // try the re-parse with its semicolon-less member macro invocations blanked (for a Rust file: its precise-capturing
@@ -1632,10 +1650,12 @@ struct MemberMacroReparse
 // macroreparse::adoptsReparse says it holds strictly fewer error bytes. The returned health then describes the ADOPTED
 // tree (errNodes/errBytes measured on it, wsBytes on the original bytes) and carries macroBlanked; otherwise it is the
 // first parse's, byte for byte what measureFileHealth always returned. A clean first parse pays one comparison.
-inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, Lang lang, std::string_view bytes, TreeGuard& tree, MemberMacroReparse& work )
+inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, const LangEntry& le, std::string_view bytes, TreeGuard& tree, MemberMacroReparse& work )
 {
+    const Lang       lang  = le.lang;
     const FileHealth first = measureFileHealth( ts_tree_root_node( tree.get() ), bytes );
     work.spans.clear();
+    work.metal.spans.clear();
     const bool isRust = rustusebounds::isUseBoundsReparseLang( lang );   // the Rust layer (src/rustusebounds.h): use<..> bounds
     if( first.errBytes == 0 || ( !isRust && !langFacts( lang ).macroReparse ) )
     {
@@ -1649,22 +1669,49 @@ inline FileHealth measureHealthAdoptingMemberMacroReparse( TSParser* parser, Lan
     {
         macroreparse::findMemberMacroInvocations( bytes, work.spans, work.scan );
     }
-    if( work.spans.empty() )
+    findMetalLayerSpans( le, bytes, work );   // masked in the same copy the member-macro layer blanks
+    if( work.spans.empty() && work.metal.spans.empty() )
     {
         return first;
     }
     PROFILE_SCOPE_DESCRIBE( "ingest/extractFile: blank-and-re-parse" );
     macroreparse::blankInvocations( bytes, work.spans, work.blanked );
+    metalmask::applyMask( work.metal.spans, work.blanked );
     TreeGuard  second( parseTree( parser, work.blanked ) );
     FileHealth reparsed = second.get() != nullptr ? measureFileHealth( ts_tree_root_node( second.get() ), bytes ) : first;
     if( second.get() == nullptr || !macroreparse::adoptsReparse( first.errBytes, reparsed.errBytes ) )
     {
         work.spans.clear();
+        work.metal.spans.clear();
         return first;
     }
-    ( isRust ? reparsed.useBoundsBlanked : reparsed.macroBlanked ) = std::uint32_t( work.spans.size() );
+    ( isRust ? reparsed.useBoundsBlanked : reparsed.macroBlanked ) = std::uint32_t( work.spans.size() + work.metal.spans.size() );
     tree = std::move( second );
     return reparsed;
+}
+
+// The Metal layer for a pass that parses on its own (the AST-query worker behind --match and --lint): the ERROR nodes it
+// reports for a Metal source must be the ones the index kept, so it adopts the same re-parse the ingest does. Only a
+// file the Metal layer names; every other file keeps the tree the pass built, as it always did.
+inline bool isMetalReparseCandidate( const LangEntry& le, std::string_view bytes, const TSTree* tree, MemberMacroReparse& work )
+{
+    if( !ts_node_has_error( ts_tree_root_node( tree ) ) )
+    {
+        return false;
+    }
+    findMetalLayerSpans( le, bytes, work );
+    return !work.metal.spans.empty();
+}
+
+inline void adoptMetalMaskReparse( TSParser* parser, const LangEntry& le, std::string_view bytes, TSTree*& tree, MemberMacroReparse& work )
+{
+    if( !isMetalReparseCandidate( le, bytes, tree, work ) )
+    {
+        return;
+    }
+    TreeGuard guard( tree );
+    (void)measureHealthAdoptingMemberMacroReparse( parser, le, bytes, guard, work );
+    tree = guard.release();
 }
 
 // A blanked invocation stays a use of the macro NAME: role=Type, the role the unrepaired parse gave it (it read

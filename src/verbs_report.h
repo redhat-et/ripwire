@@ -2316,7 +2316,10 @@ constexpr const char* kMacroBlankedSkippedLegend =
     " and degraded-parse on such a row describe the ADOPTED parse: a row without degraded-parse parsed clean once blanked."
     " A blanked invocation stays a use of the macro name for the uses verb (role=type, as the unrepaired parse recorded"
     " it) but is no call edge, and identifiers inside its parentheses are not recorded. macro_blanked_files= on the root"
-    " counts such rows. Nothing is dropped. -->";
+    " counts such rows. Nothing is dropped. In a Metal source (a .metal file, or a .h whose own bytes show Metal"
+    " qualifiers) macro_blanked= also counts the Metal spans masked for that same re-parse: a kernel, vertex or fragment"
+    " stage qualifier, a device, constant, threadgroup or thread address space, the attributes between template and an"
+    " explicit instantiation, and a specifier, pragma or loop macro; every identifier beside them is still recorded. -->";
 
 // RUST PRECISE-CAPTURE RE-PARSE (src/rustusebounds.h, gate test/macroreparsecheck.sh section R) — the reading of
 // why=use-bounds-blanked, use_bounds_blanked= and use_bounds_blanked_files=, written only into a report that carries them.
