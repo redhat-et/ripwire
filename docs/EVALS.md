@@ -1726,6 +1726,9 @@ to name error text and keys, at the same byte count: 43 of 297 ripwire-arm L4 se
 add-feature 13, dead-code 7, where-defined 5, how-it-works 1, who-calls 1), and 37 of them never called it. Their effect is not measured yet.
 On 2026-12-04 (WORKFLOW-QUOTE) the --exemplar, change --for and --grep templates became single-quoted, the first three with
 "in plain words" in the placeholder and --grep with the '\'' rule: 1,711 B to 1,774 B. Not measured.
+On 2026-12-04 (PREFIX-NO-PROBE) the first sentence became "ripwire is on PATH: no --version or which check." (it read "ripwire
+is installed for this repo."): 15 of 153 measured sessions spent a request, about 32K tokens, on `ripwire --version` or `which
+ripwire` before their first real call. Two lines were shortened with the same meaning: 1,774 B to 1,772 B. Not measured.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 

@@ -32,6 +32,8 @@
 #       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
 #   (R) ROUTE-NEVER-CALLED (2026-12-03): the find-literal, add-feature, dead-code and where-defined lines each name their exact
 #       command right after the arrow (--grep, --exemplar, --dead-code, --defs), counting the cue lines found
+#   (P) PREFIX-NO-PROBE (2026-12-04): line 1 of every copy says ripwire is on PATH and needs no --version or which check
+#       (P1, counting the copies inspected); the text is no larger than the 1,774 B it held before (P2)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
@@ -645,6 +647,36 @@ if [ "$ncue" = 4 ]; then
     ok "(R) premise: 4 of 4 class cue lines found"
 else
     no "(R) premise: $ncue of 4 class cue lines found"
+fi
+
+echo "(P) the text says ripwire is on PATH, so the agent skips a probe call (lane PREFIX-NO-PROBE, 2026-12-04)"
+# 15 of 153 measured sessions spent a whole request (about 32K tokens flat) on `ripwire --version` or `which ripwire` before
+# their first real call, under a first line that said only "ripwire is installed for this repo" (SESSION_TOKENS_LEARNINGS.md,
+# PREFIX-DIET / PREFIX-NO-PROBE). The hook speaks only when `command -v ripwire` succeeds, so "on PATH" is true whenever the
+# text is delivered. (P1) the FIRST line of every copy opens with the PATH claim and names both probes it makes unneeded;
+# (P2) the prefix is re-sent on every request, so the text is no larger than the 1,774 B it held before this lane.
+# PREMISE: the copies inspected are counted and the arm FAILS on zero.
+ncopy=0
+for copy in "$TEXT" "$TMP/readme_block"; do
+    [ -s "$copy" ] || continue
+    ncopy=$(( ncopy + 1 ))
+    cn="$( basename "$copy" )"
+    first="$( head -1 "$copy" )"
+    case "$first" in
+        'ripwire is on PATH: no --version or which check.'*) ok "(P1) $cn opens with the PATH claim and names --version and which" ;;
+        *) no "(P1) $cn line 1 does not open with the PATH claim: $( printf '%s' "$first" | head -c 80 )" ;;
+    esac
+done
+if [ "$ncopy" = 2 ]; then
+    ok "(P) premise: 2 of 2 copies inspected"
+else
+    no "(P) premise: $ncopy of 2 copies inspected"
+fi
+tb="$( wc -c <"$TEXT" | tr -d ' ' )"
+if [ "$tb" -le 1774 ]; then
+    ok "(P2) the text is $tb B, not over the 1,774 B before PREFIX-NO-PROBE ($(( tb - 1774 )) B)"
+else
+    no "(P2) the text is $tb B, $(( tb - 1774 )) B over the 1,774 B before PREFIX-NO-PROBE (re-sent every request: trim a line)"
 fi
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
