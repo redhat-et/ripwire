@@ -284,29 +284,41 @@ std::uint32_t clojureArmDecisions( TSNode n, std::string_view head, std::string_
     return decisions;   // an unfinished last clause is the trailing default
 }
 
-CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept
+// A case test is a literal, even when it looks like a control list; the last unpaired form is the default expression, live.
+// Recorded once per case list, in document order, so cc_walk reads each test as inert with one lookup (#997 review: the
+// per-child rescan of the case's children was quadratic in its arm count).
+void clojureRecordCaseTests( TSNode caseList, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans )
+{
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> tests;
+    int formCount = 0;
+    clojureMetricForms( caseList, [ & ]( TSNode child, int slot )
+    {
+        if( slot >= 2 && slot % 2 == 0 )
+        {
+            tests.emplace_back( ts_node_start_byte( child ), ts_node_end_byte( child ) );
+        }
+        formCount = slot + 1;
+        return true;
+    } );
+    if( formCount % 2 == 1 && !tests.empty() )
+    {
+        tests.pop_back();   // an odd form count ends in the default
+    }
+    // Spans never overlap (a test is inert, so no case inside one is ever walked), so the block keeps the vector sorted.
+    const auto at = std::lower_bound( inertSpans.begin(), inertSpans.end(), tests.empty() ? std::pair<std::uint32_t, std::uint32_t>{} : tests.front() );
+    inertSpans.insert( at, tests.begin(), tests.end() );
+}
+
+CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans )
 {
     const char* kind = ts_node_type( n );
     if( kindIs( kind, "quoting_lit" ) || kindIs( kind, "syn_quoting_lit" ) || kindIs( kind, "dis_expr" ) || kindIs( kind, "meta_lit" ) )
     {
         return { 0, false, true };
     }
-    // A case test is a literal, even when it looks like a control list. The last unpaired form is a default expression.
-    const TSNode parent = parentOf( n );
-    if( clojureListHead( parent, src ) == "case" && !clojureHeadIsLocal( parent, "case", src ) )
+    if( std::binary_search( inertSpans.begin(), inertSpans.end(), std::pair{ ts_node_start_byte( n ), ts_node_end_byte( n ) } ) )
     {
-        int index = -1;
-        int formCount = 0;
-        clojureMetricForms( parent, [ & ]( TSNode child, int slot )
-        {
-            if( ts_node_eq( child, n ) ) { index = slot; }
-            formCount = slot + 1;
-            return true;
-        } );
-        if( index >= 2 && index % 2 == 0 && index < formCount - 1 )
-        {
-            return { 0, false, true };
-        }
+        return { 0, false, true };
     }
     const auto head = clojureListHead( n, src );
     if( head == "quote" || ( head == "comment" && !clojureHeadIsLocal( n, head, src ) ) )
@@ -321,6 +333,10 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept
     if( ( !decision && !container ) || clojureHeadIsLocal( n, head, src ) )
     {
         return {};
+    }
+    if( head == "case" )
+    {
+        clojureRecordCaseTests( n, inertSpans );
     }
     return { decision ? 1u : clojureArmDecisions( n, head, src ), true, false };
 }

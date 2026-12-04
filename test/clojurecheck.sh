@@ -196,6 +196,9 @@ cat >"$TMP/metrics/probe.clj" <<'CLJ'
 (defn cond-else [x y] (cond x 1 y 2 :else 0))
 (defn condp-mixed [x] (condp some x [1] :>> first [2] :>> second 0))
 (defn case-mixed [x] (case x 1 10 (2 3) 20 0))
+; #997 review (case test spans recorded once per case list): a case nested in an outer case's result keeps both label
+; sets inert, including the outer label that follows the inner case in the file.
+(defn case-nested [x y] (case x 1 (case y (when if) 2 3) (when 3) 4 0))
 ; #997 review: namespaced :keys directives and qualified entries bind the local name; a :keys local of another name
 ; and an :or default do not.
 (defn shadow-ns-keys [{:app/keys [when]} x] (when x))
@@ -225,7 +228,7 @@ expected = {
     # The five former known gaps, flipped by the #997 review fix (each was (1, 1, 1)); keep the fixtures.
     'gap-cond-default': (2, 1, 1), 'gap-condp-arrow': (2, 1, 1), 'gap-condp-default': (2, 1, 1),
     'gap-case-default': (2, 1, 1), 'gap-case-group': (2, 1, 1),
-    'cond-else': (3, 1, 1), 'condp-mixed': (3, 1, 1), 'case-mixed': (3, 1, 1),
+    'cond-else': (3, 1, 1), 'condp-mixed': (3, 1, 1), 'case-mixed': (3, 1, 1), 'case-nested': (4, 2, 3),
     'shadow-ns-keys': (1, 0, 0), 'shadow-ns-entry': (1, 0, 0), 'shadow-kwd-entry': (1, 0, 0), 'keys-near-miss': (2, 1, 1),
     'shadow-letfn-multi': (1, 0, 0), 'letfn-multi-other': (2, 1, 1),
     'shadow-comment': (2, 1, 1), 'shadow-quote': (1, 0, 0),
