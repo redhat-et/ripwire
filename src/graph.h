@@ -16115,6 +16115,9 @@ struct StructuralIncludeAdj
     rw::FileAdjacency                       adj;               // UN-deduped occurrences, minus the all-lazy pairs
     std::vector<std::uint32_t>              lazyEdgesByFile;   // distinct (f, to) pairs left out, per f
     std::uint64_t                           lazyEdges = 0;     // Σ lazyEdgesByFile
+    std::vector<std::uint64_t>              deferredPairs;     // #995: sorted ( f << 32 | to ) of the pairs in adj whose EVERY directive is
+                                                               //   Include::isDeferred (Python TYPE_CHECKING / function body); kept in adj,
+                                                               //   read only by --quality-delta's new-cycle judgment (qcoupling.h)
     std::uint64_t                           importsUnresolved = 0;   // #220: in-repo TS/JS directives with no edge
     TsImportExtras                          tsExtras;                // #220 part 2: imports_dts= / tsconfig_unread=
 };
@@ -16129,6 +16132,14 @@ inline StructuralIncludeAdj resolveStructuralIncludeAdj( const IngestResult& ing
     {
         return out;   // no lazy directive anywhere: the structure IS the full graph, byte-identical to before
     }
+    for( const auto& [ pair, bits ] : lazyPairs )
+    {
+        if( bits == kPairDeferred )   // deferred and not lazy: still an edge of adj
+        {
+            out.deferredPairs.push_back( pair );
+        }
+    }
+    std::sort( out.deferredPairs.begin(), out.deferredPairs.end() );   // the map's order is not the answer's
     // `dropped` collects the ids the cut removes from one file's row so the PAIR count is over DISTINCT ids. The
     // un-deduped adjacency is in DIRECTIVE order, not sorted (buildPreciseIncludeAdj sorts only when dedup=true), so
     // the earlier "equal ids are adjacent" shortcut counted a pair once per RUN of equal ids: `Errors::Boom`,
@@ -16143,7 +16154,7 @@ inline StructuralIncludeAdj resolveStructuralIncludeAdj( const IngestResult& ing
         for( const std::uint32_t to : outs )
         {
             const auto it = lazyPairs.find( ( std::uint64_t( f ) << 32 ) | std::uint64_t( to ) );
-            if( it != lazyPairs.end() && it->second != 0 )
+            if( it != lazyPairs.end() && ( it->second & kPairLazy ) != 0 )
             {
                 dropped.push_back( to );
                 continue;
@@ -16500,7 +16511,7 @@ inline ImporterScan scanImporterEdges( std::uint32_t f, const std::span<const st
         }
         const std::uint64_t key = ( std::uint64_t( f ) << 32 ) | std::uint64_t( to );
         const auto          it  = lazyPairs->find( key );
-        if( it == lazyPairs->end() || it->second == 0 )
+        if( it == lazyPairs->end() || ( it->second & kPairLazy ) == 0 )
         {
             r.allLazy = false;      // this edge (or an untracked one) is not lazy → the row is not
         }

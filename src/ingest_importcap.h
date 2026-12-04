@@ -140,6 +140,30 @@ ImportReach importContainerReach( TSNode directive, Lang lang ) noexcept
     return reach;
 }
 
+// #995: a Python import that does not run when its module loads (Include::isDeferred) — one inside a function or method
+// body, or in the consequence block of an `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:` (or such an `elif`). The `else:`
+// arm runs, a class body runs at import time, and `try: … except ImportError:` runs, so none of those is deferred. One
+// descent from the root, the importContainerReach shape (tree-sitter nodes hold no parent pointer).
+bool pythonImportDeferred( TSNode directive, std::string_view src ) noexcept
+{
+    const auto typeCheckingArm = [ src ]( TSNode n, TSNode next )
+    {
+        const std::string_view cond = nodeTextOf( fieldChild( n, NodeField::Condition ), src );
+        return ( cond == "TYPE_CHECKING" || cond == "typing.TYPE_CHECKING" ) && ts_node_eq( next, fieldChild( n, NodeField::Consequence ) );
+    };
+    for( TSNode n = ts_node_child_with_descendant( ts_tree_root_node( directive.tree ), directive ); !ts_node_is_null( n ) && !ts_node_eq( n, directive ); )
+    {
+        const TSNode next = ts_node_child_with_descendant( n, directive );
+        const char*  t    = ts_node_type( n );
+        if( kindIs( t, "function_definition" ) || ( ( kindIs( t, "if_statement" ) || kindIs( t, "elif_clause" ) ) && typeCheckingArm( n, next ) ) )
+        {
+            return true;
+        }
+        n = next;
+    }
+    return false;
+}
+
 // One captured `@import.path`, normalised. `text` empty is the "not an import after all" signal and the
 // caller emits nothing: that is how a dropped directive reads (a floor), which is the honest direction
 // for this graph — a wrong edge is worse than a missing one.
@@ -483,7 +507,8 @@ void emitCapturedImport( TSNode pathNode, std::uint32_t fileId, Lang lang, std::
         r.name      = name;
         refs.push_back( std::move( r ) );
     }
-    includes.push_back( { fileId, spec.isAngle, spec.lazyInClosure && reach.insideFn, false, ts_node_start_byte( directive ), false, spec.text } );
+    includes.push_back( { fileId, spec.isAngle, spec.lazyInClosure && reach.insideFn, false, ts_node_start_byte( directive ), false, spec.text,
+                          dependencyDialect( lang ) == DepDialect::Python && reach.depth > 0 && pythonImportDeferred( directive, src ) } );
 }
 
 }   // namespace

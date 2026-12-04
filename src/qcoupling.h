@@ -76,6 +76,8 @@ struct CouplingSnap
     std::vector<std::string>   paths;           // sorted: every file with at least one in-repo edge
     std::vector<std::uint64_t> edges;           // sorted unique ( from << 32 | to ), indices into paths, from != to
     std::vector<std::uint64_t> cut;             // sorted: the edges a Rust `mod x;` draws (containment), left out of cycles
+    std::vector<std::uint64_t> deferred;        // v45 (#995), sorted: the edges whose every directive is a Python import that does not
+                                                //   run at module load (TYPE_CHECKING arm, function body), left out of cycles
     std::vector<std::uint64_t> fileHashes;      // sorted fnv1a64 of EVERY file's relative path: "the file existed"
     std::vector<CouplingDir>   dirs;            // sorted by path
     std::uint32_t              unreadLangs = 0; // bit i = Lang( i ): languages of non-test files whose edges are not read
@@ -230,6 +232,9 @@ inline CouplingSnap couplingSnapOf( const IngestResult& ing, std::string_view ro
         snap.edges.push_back( toSlots( e ) );
     }
     std::sort( snap.edges.begin(), snap.edges.end() );
+    snap.deferred.resize( sa.deferredPairs.size() );   // file-id space, the packCouplingEdge packing; every one is a raw edge
+    std::transform( sa.deferredPairs.begin(), sa.deferredPairs.end(), snap.deferred.begin(), toSlots );
+    std::sort( snap.deferred.begin(), snap.deferred.end() );
     if( contain.pairs > 0 )
     {
         // the cut edges = the raw edges the containment rule left out
@@ -549,6 +554,7 @@ inline void appendCouplingBlob( std::string& buf, const CouplingSnap& s )
     }
     words( s.edges );
     words( s.cut );
+    words( s.deferred );   // v45 (#995)
     words( s.fileHashes );
     for( const std::uint64_t d : s.unreadDigest )   // v44: one per unreadLangs bit, so no count
     {
@@ -632,7 +638,8 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     }
     s.known = known != 0;
     s.paths.resize( pathCount );
-    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.fileHashes, std::nullopt )
+    if( !std::all_of( s.paths.begin(), s.paths.end(), text ) || !words( s.edges, pathCount ) || !words( s.cut, pathCount ) || !words( s.deferred, pathCount )
+        || !words( s.fileHashes, std::nullopt )
         || !readUnreadDigests( p, end, s ) || !qsnapGet( p, end, dirCount ) || !qsnapCountFits( p, end, dirCount, sizeof( std::uint32_t ) * 5 ) )
     {
         return false;
@@ -934,19 +941,72 @@ inline void appendDirFindings( const CouplingSnap& base, const CouplingSnap& now
     }
 }
 
-// The non-trivial SCCs of a snapshot (containment edges out, as --deps), as sorted lists of path strings.
-inline std::vector<std::vector<std::string>> cyclesOf( const CouplingSnap& s, const std::vector<std::string>& paths )
+// The cycle graph of a snapshot: its edges minus the containment cut (as --deps) and, unless `withDeferred`, minus the
+// deferred edges (#995: an import that does not run at module load closes no cycle at runtime).
+inline rw::FileAdjacency cycleAdjOf( const CouplingSnap& s, std::uint32_t pathCount, bool withDeferred )
 {
     std::vector<std::uint32_t> from, to;
     for( const std::uint64_t e : s.edges )
     {
-        if( !rw::sortutil::binarySearch( s.cut.begin(), s.cut.end(), e ) )
+        if( !rw::sortutil::binarySearch( s.cut.begin(), s.cut.end(), e )
+            && ( withDeferred || !rw::sortutil::binarySearch( s.deferred.begin(), s.deferred.end(), e ) ) )
         {
             from.push_back( couplingEdgeFrom( e ) );
             to.push_back( couplingEdgeTo( e ) );
         }
     }
-    const rw::FileAdjacency                  adj = rw::FileAdjacency::fromEdges( std::uint32_t( paths.size() ), from, to, /*dedup=*/true );
+    return rw::FileAdjacency::fromEdges( pathCount, from, to, /*dedup=*/true );
+}
+
+// #995: the deferred edges that close a cycle — both ends in one SCC of the graph WITH the deferred edges — as sorted
+// "from\x1fto" path pairs, so a baseline and a target compare by path.
+inline std::vector<std::string> deferredCycleEdges( const CouplingSnap& s, const std::vector<std::string>& paths )
+{
+    std::vector<std::string> out;
+    if( s.deferred.empty() )
+    {
+        return out;
+    }
+    constexpr std::uint32_t    kNoComp = ~std::uint32_t( 0 );
+    std::vector<std::uint32_t> compOf( paths.size(), kNoComp );
+    std::uint32_t              compId = 0;
+    for( const std::vector<std::uint32_t>& comp : sccCycles( cycleAdjOf( s, std::uint32_t( paths.size() ), /*withDeferred=*/true ) ) )
+    {
+        for( const std::uint32_t f : comp )
+        {
+            compOf[f] = compId;
+        }
+        ++compId;
+    }
+    for( const std::uint64_t e : s.deferred )
+    {
+        const std::uint32_t from = couplingEdgeFrom( e ), to = couplingEdgeTo( e );
+        if( !rw::sortutil::binarySearch( s.cut.begin(), s.cut.end(), e ) && compOf[from] != kNoComp && compOf[from] == compOf[to] )
+        {
+            out.push_back( paths[from] + '\x1f' + paths[to] );
+        }
+    }
+    std::sort( out.begin(), out.end() );
+    return out;
+}
+
+// #995: into *out (when non-null), the deferred cycle-closing edges at the target that the baseline did not have.
+inline void countNewDeferredCycleEdges( const CouplingSnap& base, const std::vector<std::string>& basePaths, const CouplingSnap& now, std::uint32_t* out )
+{
+    if( out == nullptr )
+    {
+        return;
+    }
+    const std::vector<std::string> was = deferredCycleEdges( base, basePaths ), isNow = deferredCycleEdges( now, now.paths );
+    std::vector<std::string>       fresh;
+    std::set_difference( isNow.begin(), isNow.end(), was.begin(), was.end(), std::back_inserter( fresh ) );
+    *out = std::uint32_t( fresh.size() );
+}
+
+// The non-trivial SCCs of a snapshot (containment and deferred edges out), as sorted lists of path strings.
+inline std::vector<std::vector<std::string>> cyclesOf( const CouplingSnap& s, const std::vector<std::string>& paths )
+{
+    const rw::FileAdjacency                  adj = cycleAdjOf( s, std::uint32_t( paths.size() ), /*withDeferred=*/false );
     std::vector<std::vector<std::string>>    out;
     for( const std::vector<std::uint32_t>& comp : sccCycles( adj ) )
     {
@@ -1038,8 +1098,11 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
 
 // Every coupling finding of the target against the baseline. `renamedFrom` (Snapshot::renamedFrom: the git rename record)
 // re-spells a baseline file at its current path, so a renamed file is the same unit and a renamed cycle member is not "new".
+// `deferredOut` (#995, optional): the deferred edges that close a cycle at the target and did not at the baseline — the edges
+// the new-cycle judgment set aside (the root's coupling_deferred_edges=).
 template <class RenameMap>
-inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, const CouplingSnap& now, const RenameMap& renamedFrom )
+inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, const CouplingSnap& now, const RenameMap& renamedFrom,
+                                                      std::uint32_t* deferredOut = nullptr )
 {
     std::vector<CouplingFinding> out;
     if( !base.known || !now.known )
@@ -1068,6 +1131,7 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
         }
     }
     couplingdetail::appendCycleFindings( base, basePaths, now, out );
+    couplingdetail::countNewDeferredCycleEdges( base, basePaths, now, deferredOut );
     if( base.classKnown && now.classKnown )
     {
         std::vector<std::string> baseIds = base.classIds;   // "path\x1fname", the path re-spelled like basePaths

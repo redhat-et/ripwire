@@ -380,7 +380,7 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
     {
         o.u32( i.fileId );
         o.u32( i.byte );
-        o.u8( std::uint8_t( ( i.isAngle ? 1 : 0 ) | ( i.isLazy ? 2 : 0 ) | ( i.isSymbolic ? 4 : 0 ) | ( i.isValueUse ? 8 : 0 ) ) );
+        o.u8( std::uint8_t( ( i.isAngle ? 1 : 0 ) | ( i.isLazy ? 2 : 0 ) | ( i.isSymbolic ? 4 : 0 ) | ( i.isValueUse ? 8 : 0 ) | ( std::uint8_t( i.isDeferred ) << 4 ) ) );
         o.str( i.target );
     }
     o.u64( ing.constOpens.size() );
@@ -647,7 +647,7 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
         inc.fileId = in.u32();
         inc.byte   = in.u32();
         const std::uint8_t flags = in.u8();
-        inc.isAngle = ( flags & 1 ) != 0;  inc.isLazy = ( flags & 2 ) != 0;  inc.isSymbolic = ( flags & 4 ) != 0;  inc.isValueUse = ( flags & 8 ) != 0;
+        inc.isAngle = ( flags & 1 ) != 0;  inc.isLazy = ( flags & 2 ) != 0;  inc.isSymbolic = ( flags & 4 ) != 0;  inc.isValueUse = ( flags & 8 ) != 0;  inc.isDeferred = ( flags & 16 ) != 0;
         inc.target  = in.str();
         ing.includes.push_back( std::move( inc ) );
     }

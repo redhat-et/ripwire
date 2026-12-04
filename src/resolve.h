@@ -3487,20 +3487,21 @@ private:
 //     (sccCycles/dependencyHealth/dsmPropagationCost) are bitset-based → dedup-safe either way.
 //
 // One accepted (from,to) edge's contribution to the lazy-pair map — split out of buildPreciseIncludeAdj's
-// main loop (kParserVer 72) so the bolted-on branch does not inflate that loop's own complexity. A pair
-// starts true (lazy) on its first occurrence and is clobbered to false the moment ANY occurrence is a
-// top-level (non-lazy) require — one strong edge is enough to make the whole (from,to) pair NOT lazy, since
-// the file provably also depends on the target unconditionally.
-inline void recordLazyPair( HashMap<std::uint64_t, char>& lazyPairs, std::uint32_t from, std::uint32_t to, bool isLazy )
+// main loop (kParserVer 72) so the bolted-on branch does not inflate that loop's own complexity. The value is two
+// bits, each "EVERY occurrence of this pair so far": kPairLazy (Include::isLazy) and, #995, kPairDeferred
+// (Include::isDeferred: a Python import under TYPE_CHECKING or in a function body). A pair starts with its first
+// occurrence's bits and each later occurrence ANDs its own in — one top-level (non-lazy) require clears kPairLazy for
+// the whole (from,to) pair, since the file provably also depends on the target unconditionally; one runtime import
+// clears kPairDeferred the same way.
+inline constexpr char kPairLazy     = 1;
+inline constexpr char kPairDeferred = 2;
+inline void recordLazyPair( HashMap<std::uint64_t, char>& lazyPairs, std::uint32_t from, std::uint32_t to, const Include& inc )
 {
-    const std::uint64_t key = ( std::uint64_t( from ) << 32 ) | std::uint64_t( to );
-    if( const auto it = lazyPairs.find( key ); it == lazyPairs.end() )
+    const std::uint64_t key  = ( std::uint64_t( from ) << 32 ) | std::uint64_t( to );
+    const char          bits = char( ( inc.isLazy ? kPairLazy : 0 ) | ( inc.isDeferred ? kPairDeferred : 0 ) );
+    if( const auto [ it, fresh ] = lazyPairs.try_emplace( key, bits ); !fresh )
     {
-        lazyPairs.emplace( key, isLazy ? 1 : 0 );
-    }
-    else if( !isLazy )
-    {
-        it->second = 0;
+        it->second = char( it->second & bits );
     }
 }
 
@@ -5599,7 +5600,8 @@ inline std::uint32_t resolveBareTsImport( BareTsResolver& bare, const WsIncludeC
 
 // `lazyPairsOut` (kParserVer 72, fnbody-require lane): optional, default nullptr — purely additive, every
 // existing call site is unaffected. When non-null, keyed by (fromFileId<<32 | toFileId), value = "every
-// Include occurrence resolving to this edge so far was lazy" (Include::isLazy) — see recordLazyPair above.
+// Include occurrence resolving to this edge so far was lazy" (Include::isLazy) in bit kPairLazy, and (#995) "… was
+// deferred" (Include::isDeferred) in bit kPairDeferred — see recordLazyPair above.
 // Independent of `dedup`: keyed by file-id PAIR, not by adj's post-sort indices, so it stays correct
 // whichever adjacency shape the caller asked for.
 // `forCallNarrow` (parser version 93): true ⇒ Include records read off a VALUE position (Include::isValueUse — a
@@ -5767,7 +5769,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
                 edgeTo.push_back( to );
                 if( lazyPairsOut != nullptr )
                 {
-                    recordLazyPair( *lazyPairsOut, inc.fileId, to, inc.isLazy );
+                    recordLazyPair( *lazyPairsOut, inc.fileId, to, inc );
                 }
             }
             continue;
@@ -5791,7 +5793,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
                 edgeTo.push_back( to );
                 if( lazyPairsOut != nullptr )
                 {
-                    recordLazyPair( *lazyPairsOut, inc.fileId, to, inc.isLazy );
+                    recordLazyPair( *lazyPairsOut, inc.fileId, to, inc );
                 }
             }
             continue;
@@ -5820,7 +5822,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
             edgeTo.push_back( to );
             if( lazyPairsOut != nullptr )
             {
-                recordLazyPair( *lazyPairsOut, inc.fileId, to, inc.isLazy );
+                recordLazyPair( *lazyPairsOut, inc.fileId, to, inc );
             }
         }
         if( memberSites.empty() || includeLangOf( rootRelPath( ing, inc.fileId ) ) != IncludeLang::Python )
@@ -5836,7 +5838,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
             edgeTo.push_back( m );
             if( lazyPairsOut != nullptr )
             {
-                recordLazyPair( *lazyPairsOut, inc.fileId, m, inc.isLazy );
+                recordLazyPair( *lazyPairsOut, inc.fileId, m, inc );
             }
         }
     }

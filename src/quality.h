@@ -3490,7 +3490,7 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // `static_assert( quality::kIngestParserVerMirror == kParserVer && … )`, so a missed mirror now fails the build. It does
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
-constexpr std::uint32_t kIngestCacheVersionMirror   = 58;   // MUST equal ingest.cpp's kCacheVersion (gated); 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
+constexpr std::uint32_t kIngestCacheVersionMirror   = 59;   // MUST equal ingest.cpp's kCacheVersion (gated); 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
 constexpr std::uint32_t kIngestParserVerMirror    = 366;  // MUST equal ingest.cpp's kParserVer   (gated)
                                                           // 366 = 2026-12-03, train-072: ONE bump above 364 (rich 367) for #993 Java enhanced for
                                                           //   (@inverteum) and #965 Ruby block nesting (@rdxrahul12), each 359 on its branch.
@@ -5048,7 +5048,10 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // parameter count over a key's PUBLIC definitions) and its known byte, after the publicApi set. The api-surface arity compare reads
 // it, so a non-public same-key method growing no longer makes a gating row on an untouched exported one. A v44 blob is short by it.
 // Bumped 44 -> 45. kParserVer stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 45;
+// v46 (2026-12-03, lane CYCLE-TYPECHECK-EXCLUDE, #995; train-072 renumbers the lane's placeholder 45) — a BLOB SHAPE change:
+// the coupling record gained CouplingSnap::deferred (after cut), the edges whose every directive is a Python import that does not run at module load (an `if TYPE_CHECKING:` arm,
+// a function body), which the new-cycle facet leaves out of its cycles. A v45 blob is short by that list. Bumped 45 -> 46.
+constexpr std::uint32_t kQSnapCacheScheme = 46;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -8974,6 +8977,7 @@ struct DeltaExtras
     std::uint32_t            couplingClassUnreadLangs = 0;   // QD-COUPLING: languages with types but no owner fact (coupling_class_unread_for_lang=)
     std::uint32_t            couplingClassNameEdges   = 0;   // QD-COUPLING: cross-type edges left out of at="class" (coupling_class_unproven_edges=)
     bool                     couplingBaseUnread = false;// QD-COUPLING: the baseline carries no coupling record (a sidecar): coupling_base="unread"
+    std::uint32_t            couplingDeferredEdges = 0; // #995: cycle-closing edges new-cycle set aside as type-only or deferred (coupling_deferred_edges=)
     std::string              ratchetRef;          // the reference point the ratchet read ("" = not consulted: no candidate, or no source)
     std::uint32_t            ratchetJudged = 0;   // symbols judged against their best
     std::uint32_t            ratchetUnread = 0;   // history blobs that could not be measured
@@ -11878,6 +11882,10 @@ inline std::pair<std::string, std::string> couplingRootAttrs( const DeltaExtras&
     {
         add( "coupling_base", "unread" );
     }
+    if( x.couplingDeferredEdges != 0 )   // #995: with or without a row — the row it would have been is the point
+    {
+        add( "coupling_deferred_edges", std::to_string( x.couplingDeferredEdges ) );
+    }
     if( !x.couplingRows )
     {
         return out;
@@ -12151,8 +12159,9 @@ inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResul
 {
     CouplingSnap now = couplingSnapOf( ing, root );
     couplingClassesOf( now, ing, g, root );
-    std::size_t rowCount = 0;
-    for( CouplingFinding& f : couplingFindings( base.coupling, now, base.renamedFrom ) )
+    std::size_t   rowCount      = 0;
+    std::uint32_t deferredEdges = 0;
+    for( CouplingFinding& f : couplingFindings( base.coupling, now, base.renamedFrom, &deferredEdges ) )
     {
         Regression r;
         r.kind        = "coupling";
@@ -12178,6 +12187,7 @@ inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResul
         extras->couplingUnreadTouched    = base.coupling.known ? couplingUnreadTouched( base.coupling, now ) : 0u;
         extras->couplingClassUnreadLangs = now.classUnreadLangs;
         extras->couplingClassNameEdges   = now.classNameEdges;
+        extras->couplingDeferredEdges    = deferredEdges;
     }
 }
 

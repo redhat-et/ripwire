@@ -1142,6 +1142,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "coupling_class_unread_for_lang", "coupling_class_unread_for_lang=: languages whose types have no method mapped to them; at=class is unknown there", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_class_unproven_edges", "coupling_class_unproven_edges=N: cross-type calls left out of at=class: the target was not proven (by name, split, inferred)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_base", "coupling_base=unread: the baseline has no coupling record (a sidecar); no coupling row was judged", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_deferred_edges", "coupling_deferred_edges=N: cycle-closing imports set aside: Python under if TYPE_CHECKING: or in a function body", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },

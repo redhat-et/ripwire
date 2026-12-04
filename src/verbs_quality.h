@@ -1855,13 +1855,15 @@ inline constexpr const char* kQdCouplingLegend =
     "types as one set, rfc= its methods plus the distinct methods they call), file (distinct in-repo files, the deps verb graph), "
     "dir (distinct directories, the arch verb's numbers, with a= abstractness and d= distance). ca= ce= i= (instability) cbo= rfc= a= d= read baseline..now, was=/now= are Ca+Ce. Report-only (sev=\"minor\"): "
     "cand=\"1\" marks a move of 3 or more in Ca or Ce, the first gating candidate. facet=\"new-cycle\": an import cycle new at the "
-    "target, a file that joined an existing one (joined=), or existing cycles merged into one (merged=N); cycle= lists its files "
+    "target over imports that run at module load, a file that joined an existing one (joined=), or existing cycles merged into one (merged=N); cycle= lists its files "
     "(the first 4, comma-separated, then +N), sym= is the first file the change put in it, was= is the largest baseline cycle it grew from and now= its size. "
     "It GATES unless every file the change put in a cycle is test code (sev=\"minor\" scope=\"test\"). ";
 
 // QD-COUPLING — present-only: rides with the coupling_* attributes on the root.
 inline constexpr const char* kQdCouplingRootLegend =
     "coupling_base=unread: the baseline carries no coupling record (a quality-baseline sidecar), so no coupling row was judged. "
+    "coupling_deferred_edges=N: N import edges that would close a cycle the baseline did not have were set aside, because each "
+    "is a Python import that does not run at module load (under if TYPE_CHECKING: or in a function body); the deps verb still lists them. "
     "Beside a coupling row only: coupling_unread_for_lang=: languages of non-test files whose imports this build does not read; "
     "their files get no coupling row, which means unknown, not unchanged (with no row, it is there when the change touched one "
     "of those files); coupling_class_unread_for_lang=: languages whose types have no method this build maps to them, "

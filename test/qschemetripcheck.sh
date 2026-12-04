@@ -34,6 +34,13 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-04, train-072 (cherry-pick of lane/no-arch-file c9e4136ba, #995 CYCLE-TYPECHECK-EXCLUDE): RE-PINNED with UPDATE_GOLDEN=1
+#   on the train tip, ONE re-pin naming both reasons the watched text moved: (1) kCacheVersion and kIngestCacheVersionMirror 58 -> 59
+#   (an include record gains the isDeferred u8: a Python import under `if TYPE_CHECKING:` or in a function body; the train was
+#   still at 58, so the lane's 59 stands), and (2) kQSnapCacheScheme 45 -> 46 (the coupling blob gains CouplingSnap::deferred,
+#   which new-cycle leaves out of its cycles; the lane's placeholder 45 is taken on the train by API-ARITY-PUBLIC-SET, so it
+#   becomes 46). kParserVer stays 366 (the kCacheVersion bump already rejects every older blob). The lane's own pin is not taken.
+#   Hash 6940677174…1d101f3d.
 # 2026-12-03, train-072 r3-fixes quality-delta follow-up: RE-PINNED with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot records a
 #   public definition through recordPublicDef (publicApi + the public arity + its known flag, set by the first public definition),
 #   deserializeSnapshot reads its three known bytes through one getKnown lambda, writeBaseline's arity lines moved to

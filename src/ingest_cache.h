@@ -172,7 +172,9 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed (#452, @SeddonShen) — a def record gains the entryDecl u8 (RawDef::entryDecl, after
+constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHECK-EXCLUDE — an include record gains the isDeferred u8 (Include::isDeferred,
+                                                      //     after the target): a Python import under `if TYPE_CHECKING:` or in a function body.
+                                                      // 58: #486 rebase-landed (#452, @SeddonShen) — a def record gains the entryDecl u8 (RawDef::entryDecl, after
                                                       //     scopeRootsStd): a Swift type carrying @main is the program entry (mapinventory.h EntryAttrType).
                                                       // 57: lane asserted-signal (the M5's ingest slot) — queries/python/tags.scm records the `assert`
                                                       //    STATEMENT as a call reference named `assert`, so an older blob of a .py file lacks those references.
@@ -3027,7 +3029,7 @@ inline RawRouteUse readRouteUse( ByteR& r ) { RawRouteUse u; u.startByte = r.u32
 
 // Minimum serialized bytes of one row per family, beside kMinRefRecordBytes and minDefRecordBytes: an honest count is
 // bounded by the bytes left / its row minimum (readFileRecord's countFits, the warm planner's headCountsFit).
-inline constexpr std::size_t kMinIncRecordBytes      = 12;   // 4×u8 (isAngle,isLazy,isSymbolic,isValueUse) + 1×u32 (byte) + 1×str(len u32, empty)
+inline constexpr std::size_t kMinIncRecordBytes      = 13;   // 5×u8 (isAngle,isLazy,isSymbolic,isValueUse,isDeferred) + 1×u32 (byte) + 1×str(len u32, empty)
 inline constexpr std::size_t kMinBindRecordBytes     = 29;   // 3×u32 + 5×u8 (lang,kind,isFromAssignment,resultIndex,unwrapDepth) + 3×str(len u32, empty)
 inline constexpr std::size_t kMinFfiRecordBytes      = 14;   // 2×u8 (kind,lowConf) + 3×str(len u32, empty)
 inline constexpr std::size_t kMinRouteDefRecordBytes = 13;   // B6.3: 1×u32 (line) + 1×u8 (method) + 2×str(len u32, empty)
@@ -3192,7 +3194,7 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
         const bool          isSymbolic = r.flagU8();   // parser version 82: a Ruby constant target, resolved by index, never by path
         const std::uint32_t byte       = r.u32();       // parser version 82: the directive's start byte (lexical nesting recovery)
         const bool          isValueUse = r.flagU8();   // parser version 93 / format 21: argument or rescue origin — not narrow evidence
-        ffOut.incs.push_back( Include { 0, isAngle, isLazy, isSymbolic, byte, isValueUse, r.str() } );
+        ffOut.incs.push_back( Include { 0, isAngle, isLazy, isSymbolic, byte, isValueUse, r.str(), r.flagU8() } );   // braced: target, then (format 59, #995) isDeferred, in order
     }
     const std::uint32_t nb = r.u32();
     if( !countFits( nb, kMinBindRecordBytes, head.counts.binds ) )
@@ -4049,6 +4051,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 w.u32( incs[i].byte );
                 w.u8( incs[i].isValueUse ? 1 : 0 );
                 w.str( incs[i].target );
+                w.u8( std::uint8_t( incs[i].isDeferred ) );   // format 59 (#995)
             }
             w.u32( std::uint32_t( ix.bindIndex[f].size() ) );
             for( std::uint32_t i : ix.bindIndex[f] )

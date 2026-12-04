@@ -16,7 +16,7 @@ def coupling(body, cur):
     unread = u32(cur + 1); cur += 5                             # known u8, unreadLangs u32
     paths = u32(cur); cur += 4
     for _ in range(paths): cur = text(cur)
-    for _ in range(3): cur = words(cur)                         # edges, cut, fileHashes
+    for _ in range(4): cur = words(cur)                         # edges, cut, deferred (v46, #995), fileHashes
     cur += 8 * bin(unread).count("1")                           # one digest per unread language, no count (#990 fix round)
     dirsAt = cur
     dirs = u32(cur); cur += 4

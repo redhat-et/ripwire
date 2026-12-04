@@ -990,6 +990,7 @@ for _g in \
     qdclonepaircheck \
     qdconstructscheck \
     qdcouplingcheck \
+    qdcycletypecheck \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \

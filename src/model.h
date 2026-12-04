@@ -1740,6 +1740,14 @@ struct Include
                                     //   buildGraph's fileIncludes skips these; every other consumer keeps them.
     std::string   target;           // raw include path ("foo.h", <vector>), module name, or (isSymbolic)
                                     //   the constant AS WRITTEN (`Base`, `::App::User`, `ActiveRecord::Base`)
+    bool          isDeferred = false; // #995 (kCacheVersion 59): Python only — true ⇒ the import does not run when its module
+                                    //   loads: it sits under an `if TYPE_CHECKING:` / `if typing.TYPE_CHECKING:` arm (type-only)
+                                    //   or inside a function or method body (deferred). The standard way to break an import
+                                    //   cycle at runtime, so --quality-delta's new-cycle facet leaves an edge whose EVERY
+                                    //   directive is deferred out of its cycles (qcoupling.h CouplingSnap::deferred). Every
+                                    //   dependency view (--deps, --arch, navigation, co-change) keeps the edge. A class body
+                                    //   runs at import time, so a class-body import is not deferred. Last, so the positional
+                                    //   initialisers above it keep their meaning.
 };
 
 // A Ruby class/module OPEN (parser version 82): `class X < Y … end` / `module M … end`, one record per open, with
