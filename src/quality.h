@@ -527,6 +527,16 @@ inline void recordTangle( Snapshot& snap, std::uint64_t key, const TangleInputs&
 }
 
 // A callable's record (recordTangle); any other kind has no tangle.
+// Q1 contract drift: a PUBLIC definition joins the publicApi set, and its arity the public-only MAX the api-surface compare reads
+// (API-ARITY-PUBLIC-SET). Recording one sets publicParamsKnown: a snapshot with no public definition has no arity to compare.
+inline void recordPublicDef( Snapshot& snap, std::uint64_t key, std::uint32_t params )
+{
+    snap.publicApi.push_back( key );
+    std::uint32_t& slot = snap.publicParamsBySym[ key ];
+    slot = std::max( slot, params );
+    snap.publicParamsKnown = true;
+}
+
 inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResult& ing, const Symbol& s )
 {
     // Test code is never judged (appendTangleRows), so it never wins a key's record either: a `#[cfg(test)]` overload outranking its
@@ -5236,34 +5246,14 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         }
         return true;
     };
-    const auto getTangleKnown = [ & ]() -> bool
+    const auto getKnown = [ & ]( bool& out ) -> bool   // a map's recorded-at-all byte (tangle, tangleCap, publicParams)
     {
         std::uint8_t known = 0;
         if( !qsnapGet( p, end, known ) )
         {
             return false;
         }
-        s.tangleKnown = known != 0;
-        return true;
-    };
-    const auto getTangleCapKnown = [ & ]() -> bool
-    {
-        std::uint8_t known = 0;
-        if( !qsnapGet( p, end, known ) )
-        {
-            return false;
-        }
-        s.tangleCapKnown = known != 0;
-        return true;
-    };
-    const auto getPublicParamsKnown = [ & ]() -> bool
-    {
-        std::uint8_t known = 0;
-        if( !qsnapGet( p, end, known ) )
-        {
-            return false;
-        }
-        s.publicParamsKnown = known != 0;
+        out = known != 0;
         return true;
     };
     const auto getHashMap = [ & ]( gtl::btree_map<std::uint64_t, std::uint64_t>& m ) -> bool
@@ -5343,8 +5333,8 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         return true;
     };
 
-    if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getTangleKnown() || !getHashMap( s.tangleCapBySym ) || !getTangleCapKnown() || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
-        || !getValMap( s.publicParamsBySym ) || !getPublicParamsKnown() || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling ) )
+    if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
+        || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling ) )
     {
         return false;
     }
@@ -7552,7 +7542,6 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     Snapshot snap;
     snap.tangleKnown = true;                                                             // QD-TANGLE: this binary records the tangle inputs
     snap.tangleCapKnown = true;                                                          // TANGLE-RULE: ... and their block facts
-    snap.publicParamsKnown = true;                                                       // API-ARITY-PUBLIC-SET: ... and the public arity
     MoveIdentities moveIds;                                                              // MOVED-BODY: the move identity of every body over a bar
     std::vector<std::uint32_t> codeLoc = codeLocByNode( ing, &moveIds );                 // Q-DIAL-3: the verbosity kind's metric is CODE lines
     const std::vector<std::uint64_t>& moveCid = moveIds.cid;
@@ -7597,9 +7586,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
         { std::uint32_t& slot = snap.defsBySym[ key ];    slot += 1; }
         if( publicByNode[i] != 0 )
         {
-            snap.publicApi.push_back( key );
-            std::uint32_t& slot = snap.publicParamsBySym[ key ];
-            slot = std::max( slot, std::uint32_t( s.params ) );   // the MAX over the public overloads only (API-ARITY-PUBLIC-SET)
+            recordPublicDef( snap, key, s.params );
         }
     }
     recordMoveSketches( snap, moveIds, keyOf );   // MOVES: the sketch beside each recorded move identity
@@ -7957,6 +7944,19 @@ inline void writeDefectSiteLines( std::ostream& f, const std::vector<DefectSiteK
 // QD-TANGLE's records: "tangleon 1" when the inputs were recorded (an empty map then means no function scores), then
 // "tangle <key> <packed>" (packTangle), both hex; and the block facts alike: "tanglecapon 1", then "tanglecap <key> <packed>"
 // (packTangleCap). A sidecar without "tanglecapon" was scored without the block cap.
+// API-ARITY-PUBLIC-SET: the public-only arity map, after its recorded-at-all line (a sidecar without it compares the all-symbol MAX)
+inline void writePublicArityLines( std::ostream& f, const Snapshot& s )
+{
+    if( s.publicParamsKnown )
+    {
+        f << "apiparamson 1\n";
+    }
+    for( const auto& [h, v] : s.publicParamsBySym )
+    {
+        f << "apiparams " << std::hex << h << std::dec << ' ' << v << '\n';
+    }
+}
+
 inline void writeTangleLines( std::ostream& f, const Snapshot& s )
 {
     if( s.tangleKnown )
@@ -8078,14 +8078,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     {
         f << "api " << std::hex << h << std::dec << '\n';
     }
-    if( s.publicParamsKnown )
-    {
-        f << "apiparamson 1\n";   // API-ARITY-PUBLIC-SET: the public-only arity below was recorded
-    }
-    for( const auto& [h, v] : s.publicParamsBySym )
-    {
-        f << "apiparams " << std::hex << h << std::dec << ' ' << v << '\n';
-    }
+    writePublicArityLines( f, s );
     writeDefectSiteLines( f, s.defectSites );
     // Was an unconditional `return true`: a stream that failed to flush still reported a written baseline.
     // The descriptor answers for the bytes, so a full disk is now a failure the caller can report.
@@ -13330,6 +13323,78 @@ inline std::uint32_t apiUnreadBit( Lang lang, bool existed, const gtl::btree_map
     return !existed || moved ? std::uint32_t( 1 ) << static_cast<unsigned>( lang ) : 0;
 }
 
+// API-ARITY-PUBLIC-SET: the now side of Snapshot::publicParamsBySym — the MAX parameter count over each key's PUBLIC definitions.
+inline gtl::btree_map<std::uint64_t, std::uint32_t> publicArityByKey( const IngestResult& ing, const Graph& g, const std::vector<std::uint64_t>& keyByNode,
+                                                                      const std::vector<std::uint8_t>& publicByNode )
+{
+    gtl::btree_map<std::uint64_t, std::uint32_t> out;
+    for( NodeId i = 0; i < ing.symbols.size() && i < g.canonId.size() && i < publicByNode.size(); ++i )
+    {
+        if( !g.canonId[i].empty() && publicByNode[i] != 0 )
+        {
+            std::uint32_t& slot = out[ keyByNode[i] ];
+            slot = std::max( slot, std::uint32_t( ing.symbols[i].params ) );
+        }
+    }
+    return out;
+}
+
+// #996 (@shmuelremax870-dot): a preexisting high-fan-in helper `m` in a new clone group is reuse this change DECLINED only if some
+// member this diff ADDED or REWROTE has no resolved direct call to it. A new near-clone wrapper that calls the helper reuses it
+// (its duplication row stays); an existing function whose body this diff turned into an independent copy declines it (the new
+// clone relationship counts, not the symbol's identity); a duplicate that sat UNCHANGED beside the helper at the baseline is old
+// debt. "Rewrote" is short-horizon-churn's raw-body test (bodyHashesBySym against the baseline's bodyHashBySym, path-qualified
+// keys), built once, on the first group that asks; a baseline without body hashes (that kind not selected, or an older
+// sidecar) judges new members only.
+template<class ExistedAtBaseline>
+struct DeclinedReuseJudge
+{
+    const IngestResult&                                         ing;
+    const Graph&                                                g;
+    std::string_view                                            root;
+    const Snapshot&                                             base;
+    const std::vector<std::uint64_t>&                           keyByNode;
+    const ExistedAtBaseline&                                    existedAtBaseline;
+    std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> nowBodyHash = std::nullopt;
+
+    bool rewroteThisDiff( NodeId n )
+    {
+        if( base.bodyHashBySym.empty() || n >= ing.symbols.size() )
+        {
+            return false;
+        }
+        if( !nowBodyHash )
+        {
+            nowBodyHash = bodyHashesBySym( ing, root );
+        }
+        const Symbol&       s   = ing.symbols[n];
+        const std::uint64_t key = pathQualifiedKey( relForHash( ing.files[ s.fileId ], root ), s );
+        const auto          nb  = nowBodyHash->find( key );
+        const auto          bb  = base.bodyHashBySym.find( key );
+        return nb != nowBodyHash->end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
+    }
+    bool callsDirectly( NodeId from, NodeId to ) const
+    {
+        if( std::size_t( from ) + 1 >= g.outOff.size() )
+        {
+            return false;   // no out-edge row
+        }
+        return rw::sortutil::binarySearch( g.outTargets.begin() + g.outOff[from], g.outTargets.begin() + g.outOff[from + 1], to );   // ascending within a source
+    }
+    bool changedMemberBypasses( const CloneGroup& cg, NodeId m )
+    {
+        return std::any_of( cg.members.begin(), cg.members.end(), [ & ]( NodeId other )
+        {
+            if( other == m || other >= keyByNode.size() || keyByNode[other] == 0
+                || ( existedAtBaseline( keyByNode[other] ) && !rewroteThisDiff( other ) ) )
+            {
+                return false;   // the helper itself, an unclassifiable member, or one the baseline already had as it is
+            }
+            return !callsDirectly( other, m );
+        } );
+    }
+};
+
 // `root` = the ingest root exactly as invoked; every baseline COMPARISON key is the root-relative
 // baselineCanonId (S2) so a committed baseline matches regardless of how the root was spelled on either run.
 // The human-readable `Regression.sym` keeps the FULL g.canonId (display only — never hashed/compared), so the
@@ -13845,15 +13910,8 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
 
     ScratchMap<std::uint8_t> apiSeen( ing.symbols.size() );
     const std::vector<std::uint8_t> publicByNode = publicapi::apiByNode( ing, root );
-    gtl::btree_map<std::uint64_t, std::uint32_t> nowPublicParamsBySym;   // API-ARITY-PUBLIC-SET: the now side of publicParamsBySym
-    for( NodeId i = 0; i < ing.symbols.size() && base.publicParamsKnown; ++i )
-    {
-        if( i < g.canonId.size() && !g.canonId[i].empty() && publicByNode[i] != 0 )
-        {
-            std::uint32_t& slot = nowPublicParamsBySym[ keyByNode[i] ];
-            slot = std::max( slot, std::uint32_t( ing.symbols[i].params ) );
-        }
-    }
+    gtl::btree_map<std::uint64_t, std::uint32_t> nowPublicParamsBySym = base.publicParamsKnown ? publicArityByKey( ing, g, keyByNode, publicByNode )
+                                                                                                : gtl::btree_map<std::uint64_t, std::uint32_t>{};
     const auto& wasArity = base.publicParamsKnown ? base.publicParamsBySym : base.paramsBySym;   // one set on both sides
     auto&       nowArity = base.publicParamsKnown ? nowPublicParamsBySym : nowParamsBySym;
     std::uint32_t apiUnread = 0;   // api-unread=: the languages of definitions this change added or re-shaped whose surface no row reads
@@ -14171,48 +14229,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         // mcp_call()-style boilerplate by convention) fired this kind even though `duplication` exempts the
         // identical shape. Both demotions now mirror reportNewClones exactly: the skip continues outright
         // (never a row), and the idiom verdict rides the row the same way (vd.demoted / cloneIdiomName).
-        // #996 (@shmuelremax870-dot): the helper `m` was reuse this change DECLINED only if some member this diff ADDED or
-        // REWROTE has no resolved direct call to it. A new near-clone wrapper that calls the helper reuses it (its duplication
-        // row stays); an existing function whose body this diff turned into an independent copy declines it (the new clone
-        // relationship is what counts, not the symbol's identity); a duplicate that sat UNCHANGED beside the helper at the
-        // baseline is old debt. "Rewrote" is short-horizon-churn's raw-body test (bodyHashesBySym against the baseline's
-        // bodyHashBySym, path-qualified keys); a baseline without body hashes (that kind not selected, or an older sidecar)
-        // judges new members only.
-        std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> nowBodyHash;   // built on the first group that asks
-        const auto rewroteThisDiff = [ & ]( NodeId n )
-        {
-            if( base.bodyHashBySym.empty() || n >= ing.symbols.size() )
-            {
-                return false;
-            }
-            if( !nowBodyHash )
-            {
-                nowBodyHash = bodyHashesBySym( ing, root );
-            }
-            const Symbol&       s   = ing.symbols[n];
-            const std::uint64_t key = pathQualifiedKey( relForHash( ing.files[ s.fileId ], root ), s );
-            const auto          nb  = nowBodyHash->find( key );
-            const auto          bb  = base.bodyHashBySym.find( key );
-            return nb != nowBodyHash->end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
-        };
-        const auto newMemberBypasses = [ & ]( const CloneGroup& cg, NodeId m )
-        {
-            return std::any_of( cg.members.begin(), cg.members.end(), [ & ]( NodeId other )
-            {
-                if( other == m || other >= keyByNode.size() || keyByNode[other] == 0
-                    || ( existedAtBaseline( keyByNode[other] ) && !rewroteThisDiff( other ) ) )
-                {
-                    return false;   // the helper itself, an unclassifiable member, or one the baseline already had as it is
-                }
-                if( std::size_t( other ) + 1 >= g.outOff.size() )
-                {
-                    return true;    // no out-edge row: no call to the helper
-                }
-                const auto first = g.outTargets.begin() + g.outOff[other];
-                const auto last  = g.outTargets.begin() + g.outOff[other + 1];
-                return !rw::sortutil::binarySearch( first, last, m );   // outTargets ascend within a source
-            } );
-        };
+        DeclinedReuseJudge<std::remove_cvref_t<decltype( existedAtBaseline )>> declinedReuse{ ing, g, root, base, keyByNode, existedAtBaseline };   // #996
         const auto reportReusedClones = [ & ]( const std::vector<CloneGroup>& cgs, const std::vector<CloneIdiomVerdict>& vx )
         {
             for( std::size_t ci = 0; ci < cgs.size(); ++ci )
@@ -14260,7 +14277,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                         continue; // a NEW helper's fan-in is not reuse this change eroded
                     }
                     const std::uint32_t fanin = std::uint32_t( ro[m + 1] - ro[m] );                          // in-edge count = fan-in
-                    if( fanin < kReusedHelperMinFanin || !newMemberBypasses( cg, m ) )
+                    if( fanin < kReusedHelperMinFanin || !declinedReuse.changedMemberBypasses( cg, m ) )
                     {
                         continue; // #996: every added or rewritten member calls the helper (reuse), or the copy that skips it is old debt
                     }
