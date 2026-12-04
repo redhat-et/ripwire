@@ -1396,7 +1396,7 @@ So this is a strengthening, not a relaxation: a cut that moved with load is repl
 
 ### Changed — the versions this release moves, stated once
 
-The legend dictionary: `dictv=` 6c4aa81a81163d18 (0.7.0, 1,320 entries) → aa80fd3b5ec26f2a, entries 1,388, 176,464 B (`ripwire --legend-dict=tiers`, the `full` row, read at the cut from a build of this release's source). The core tier is unchanged: `have=6458b8da5fccacc6` (13 entries).
+The legend dictionary: `dictv=` 6c4aa81a81163d18 (0.7.0, 1,320 entries) → b51991238f77782c, entries 1,398, 177,204 B (`ripwire --legend-dict=tiers`, the `full` row, read at the cut from a build of this release's source). The core tier is unchanged: `have=6458b8da5fccacc6` (13 entries).
 
 The cache keys: `kParserVer` 342 → 366 (rich file tag 367) and `kCacheVersion` 54 → 59, so every cache written by an older binary is refused and rebuilt once; the quality snapshot scheme moves 38 → 46 and the quality churn cache scheme 5 → 6, so a quality snapshot taken by an older binary is not used.
 
