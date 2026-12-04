@@ -2446,8 +2446,10 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             }
             continue;
         }
-        const TSNode        parentNode = ts_node_parent( n );
-        const char*         parentType = ts_node_is_null( parentNode ) ? nullptr : ts_node_type( parentNode );
+        // ts_node_parent re-walks from the root, so look the parent up only where it matters: a Ruby block.
+        const bool          rubyBlock  = lang == Lang::Ruby && ( kindIs( t, "block" ) || kindIs( t, "do_block" ) );
+        const TSNode        parentNode = rubyBlock ? ts_node_parent( n ) : TSNode{};
+        const char*         parentType = ( !rubyBlock || ts_node_is_null( parentNode ) ) ? nullptr : ts_node_type( parentNode );
         if( cc_isNestingOnly( t, lang, parentType ) )
         {
             cc_noteDepth( n, nesting, nesting + 1, acc, frame.chain );   // a lambda/closure body deepens nesting
