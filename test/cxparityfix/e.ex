@@ -8,6 +8,15 @@ defmodule P do
     end
   end
 
+  def swc(x) do
+    cond do
+      x == 1 -> 10
+      x == 2 -> 20
+      x == 3 -> 30
+      true -> 0
+    end
+  end
+
   def bo(a, b, c) do
     if a && b || c do
       1

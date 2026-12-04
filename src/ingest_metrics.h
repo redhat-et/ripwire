@@ -35,7 +35,7 @@ namespace
 // One decision per arm NODE: C/C++/JS/Java give `case 1: case 2:` one node per label, a C# switch_section holds both
 // labels in one node and a Java `case 1, 2 ->` rule is one node — a grammar's arm, not its label count, is the unit.
 // A match GUARD (`case p if g:`, `p if g =>`, `p when g =>`) is part of its arm and adds no decision of its own.
-// Elixir `cond`'s `true ->` catch-all still counts (it is a condition, not a wildcard pattern).
+// Elixir's `_ ->` arm and a `cond`'s `true ->` are its default arms; each `rescue` clause is a handler (cc_elixirControlFacts).
 // Grammars with no control nodes (Elixir, Clojure) reach the same convention through cc_keywordFacts: Clojure `case` /
 // `cond` / `condp` / `cond->` clauses are arms, the trailing unpaired form and a `:else` / `true` cond test are the
 // default, `(and …)` / `(or …)` are joins (one per extra operand; one cognitive run per list, cc_operatorText), `catch`
@@ -98,7 +98,7 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
            // CX-PARITY closed the Swift half: Swift's `do { } catch { }` used to count the `do` (one decision
            // whatever the number of catches, and one for a bare `do { }` scope block, which has none); it now
            // counts each catch_block, as every other language counts its catch. Elixir's catch arms are
-           // stab_clauses counted in cc_walk, so the Elixir spelling stays out. (The Swift grammar has no
+           // stab_clauses counted through cc_keywordFacts, so the Elixir spelling stays out. (The Swift grammar has no
            // when_entry, so one Kotlin-or-Swift test covers both.)
            || ( ( lang == Lang::Kotlin || lang == Lang::Swift ) && ( kindIs( t, "when_entry" ) || kindIs( t, "catch_block" ) ) )
            // GDScript: `pattern_section` is one `match` ARM — the decision, exactly as Kotlin's
@@ -2460,12 +2460,34 @@ struct CcKeywordFacts
 // Not noexcept: a `case` list records its test spans into `inertSpans` (allocates; see A4-F25 on cc_walk).
 CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans );
 
-// Elixir controls are ordinary calls whose target text supplies the keyword.
+// CX-PARITY: the default arm of an Elixir `case` / `receive` / `cond` (a `do_block` stab_clause): a wildcard-only `_ ->`,
+// or `true ->` in a `cond` (the `:else` of Elixir). Like `default:` it adds no decision. Anonymous-function clauses and
+// `with … else` clauses are not do_block arms and are unchanged.
+inline bool cc_elixirDefaultArm( TSNode clause, TSNode parent, std::string_view src ) noexcept
+{
+    const TSNode args = fieldChild( clause, NodeField::Left );
+    if( !kindIs( ts_node_type( parent ), "do_block" ) || ts_node_is_null( args ) || ts_node_named_child_count( args ) != 1 )
+    {
+        return false;
+    }
+    const std::string_view pattern = nodeTextOf( ts_node_named_child( args, 0 ), src );
+    return pattern == "_" || ( pattern == "true" && nodeFieldText( parentOf( parent ), NodeField::Target, src ) == "cond" );
+}
+
+// Elixir controls are ordinary calls whose target text supplies the keyword. CX-PARITY: each `->` clause is one arm
+// (a decision unless it is the default, cc_elixirDefaultArm); a `rescue` / `catch` clause is a handler, so it also
+// scores +1+nesting and opens one nesting level, and `try` itself is neither, as in the C family.
 inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) noexcept
 {
+    if( kindIs( ts_node_type( n ), "stab_clause" ) )
+    {
+        const TSNode parent  = parentOf( n );
+        const bool   handler = kindIs( ts_node_type( parent ), "rescue_block" ) || kindIs( ts_node_type( parent ), "catch_block" );
+        return { cc_elixirDefaultArm( n, parent, src ) ? 0u : 1u, handler, false };
+    }
     const auto keyword = nodeFieldText( n, NodeField::Target, src );
     const bool decision = keyword == "if" || keyword == "unless" || keyword == "for" || keyword == "with";
-    const bool control  = decision || keyword == "case" || keyword == "cond" || keyword == "receive" || keyword == "try";
+    const bool control  = decision || keyword == "case" || keyword == "cond" || keyword == "receive";
     return { decision ? 1u : 0u, control, keyword == "quote" };
 }
 
@@ -2537,7 +2559,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         // QD-TANGLE: the statement clock, a declaration or a write — before the dispatch below, so every named node is seen once.
         steer_noteNode( acc, n, t, lang, src );
         acc.cyclo += keyword.decisions;
-        if( isNamed && ( ( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ) || ( lang == Lang::Elixir && kindIs( t, "stab_clause" ) ) ) )
+        if( isNamed && isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) )   // Elixir's `->` arms: cc_keywordFacts
         {
             ++acc.cyclo;
         }

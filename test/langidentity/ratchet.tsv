@@ -50,7 +50,11 @@
 # 311 -> 310 (LAND-997, #997 on the 0.7.1 train): cc_walk's Elixir keyword ternary (`lang == Lang::Elixir ? …`) became a `case`
 #   label of cc_keywordFacts (ingest_metrics.h), which also carries #997's Clojure channel without a new predicate. Measured with the
 #   lane binary by langidentitycheck: 312 with #997 as picked, 310 after the fold.
-ceiling	310
+# 310 -> 308 (CX-PARITY, 0.7.1): the parity commit dropped `lang` guards on node kinds that exist in one vendored grammar only
+#   (for_in_clause/if_clause, match_statement, conjunction/disjunction/elvis/nil-coalescing, Ruby `binary`) and folded the
+#   Swift catch_block test into Kotlin's line: 310 -> 309. Its Elixir follow-up moved the `stab_clause` decision from cc_walk's
+#   `lang == Lang::Elixir` disjunct into cc_elixirControlFacts: 309 -> 308. Measured with the lane binaries by langidentitycheck.
+ceiling	308
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h
