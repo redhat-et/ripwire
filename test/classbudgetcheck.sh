@@ -26,6 +26,10 @@
 #        --version names classbudget=on by default, classbudget=off under the switch and under a RIPWIRE_PAGE_BUDGET arm; the
 #        RIPWIRE_PAGE_BUDGET=9000 arm states budget_bytes="9000" (an arm keeps its meaning). With CLASSBUDGET_BASE_BIN set (a build of
 #        the parent commit), OFF stdout+stderr+rc are byte-identical to it on every question.
+#   (C)  LEGEND-FLAG-BUDGET (owner 12-04): a SPELLED --legend=compact (75 of 117 real agent --for calls) and --legend=dict are the default
+#        posture: every lookup page 1 the default caps is <= 7000 with the flag spelled and byte-identical to the flagless page 1;
+#        --legend=last keeps its whole legend (no pointer) and is still held to the lookup cap, its next= spelling --legend=last
+#   (F)  FULL OPTS OUT: --legend=full on the same lookup questions states no lookup cap and serves no class step (no pointer legend)
 #   (R)  every run exited 0; (X) every page served is well-formed (xmllint when present); (Z) two ON runs are byte-identical (3 questions)
 # RED FIRST: on the parent build (no class budget) (P), (S), (K), (D), (L) and the --version arm fail; (L) also fails on a build without
 # step 3a (the block kept but behind <sigs>).
@@ -107,7 +111,7 @@ def rows(t):
         keys.append((tag, (p or "").split(":")[0], n))
     return keys
 on, off, on2 = {}, {}, {}
-seen = {"P": 0, "S": 0, "K7": 0, "K10": 0, "N": 0, "D": 0, "D12": 0, "L": 0, "O": 0, "Ob": 0}
+seen = {"P": 0, "S": 0, "K7": 0, "K10": 0, "N": 0, "D": 0, "D12": 0, "L": 0, "O": 0, "Ob": 0, "C": 0, "Cl": 0, "F": 0}
 SMALLCALLERS = re.compile(r'<graph_verb endpoints="subject" verb="--callers=[^"]*"[^>]*><callers [^>]*defs="1" count="[1-8]"')
 def first_row_block(t):
     """the name of page 1's first top-level row element after the root (comments skipped)"""
@@ -179,6 +183,21 @@ for i, (q, want, what, *where) in enumerate(QS):
         say(SMALLCALLERS.search(on[i]) is not None and first_row_block(on[i]) == "graph_verb",
             f"(L) q{i}: the cut page keeps its subject callers block and leads with it (first row block <{first_row_block(on[i])}>)")
         seen["L"] += 1
+    # (C) / (F): the spelled postures on every lookup page 1 the default caps
+    if want == LOOKUP and paged(on[i]) and attr(ro, "budget_bytes") == LOOKUP:
+        for flag in ("--legend=compact", "--legend=dict"):
+            pc = run(BIN, a + [flag], tag="compact")
+            say(len(pc.stdout) <= int(LOOKUP) and pc.stdout == pon.stdout,
+                f"(C) q{i} {flag}: page 1 {len(pc.stdout)} B <= {LOOKUP} and byte-identical to the flagless page 1 ({len(pon.stdout)} B)")
+            seen["C"] += 1
+        pl = run(BIN, a + ["--legend=last"], tag="last"); tl = text(pl); rl = root(tl)
+        say(len(pl.stdout) <= int(LOOKUP) and attr(rl, "budget_bytes") == LOOKUP and POINTER not in tl and "--legend=last" in unesc(attr(rl, "next") or ""),
+            f"(C) q{i} --legend=last: page 1 {len(pl.stdout)} B <= {LOOKUP} (budget_bytes=\"{attr(rl, 'budget_bytes')}\"), whole legend kept, next= spells --legend=last")
+        seen["Cl"] += 1
+        pf = run(BIN, a + ["--legend=full"], tag="full"); tf = text(pf); rff = root(tf)
+        say(attr(rff, "budget_bytes") != LOOKUP and POINTER not in tf and 'body_form="pointer"' not in rff,
+            f"(F) q{i} --legend=full: no lookup cap (budget_bytes=\"{attr(rff, 'budget_bytes')}\", {len(pf.stdout)} B), no class step")
+        seen["F"] += 1
     # (O)
     say(POINTER not in off[i] and 'body_form="pointer"' not in rf,
         f"(O) q{i}: OFF serves no class step (no pointer-only legend, no pointer bodies; budget_bytes=\"{attr(rf, 'budget_bytes')}\")")
@@ -206,7 +225,7 @@ print(f"  counts: ON != OFF on {seen['P']} of {len(QS)}; capped pages {seen['S']
       f"row censuses {seen['N']}; cut pages {seen['D']}; steps-1-2-only pages {seen['D12']}; who-calls leads {seen['L']}; base compares {seen['Ob']}")
 for name, k in (("(P) questions where the switch changes the answer", "P"), ("(S) capped pages", "S"), ("(K) lookup-cap keys", "K7"),
                 ("(K) exploratory keys served uncapped", "K10"), ("(N) row censuses", "N"), ("(D) cut pages", "D"), ("(D) pages steps 1-2 alone brought under", "D12"), ("(L) cut who-calls pages with a subject callers block", "L"),
-                ("(O) off answers", "O")):
+                ("(O) off answers", "O"), ("(C) spelled compact/dict lookup pages", "C"), ("(C) spelled last lookup pages", "Cl"), ("(F) spelled full lookup pages", "F")):
     say(seen[k] > 0, f"{name}: {seen[k]} seen (an arm that saw nothing fails)")
 rcf = os.path.join(WORK, "rc_fail.txt")
 say(not os.path.exists(rcf), "(R) every run exited 0" + ("" if not os.path.exists(rcf) else ": " + open(rcf).read().strip().replace("\n", "; ")[:400]))

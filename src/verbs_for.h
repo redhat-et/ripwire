@@ -6240,6 +6240,28 @@ inline void forBodyPointers( const MainDispatch& d, std::string& page, bool clas
         (void)rw::bodyptr::pointEditBodies( page, d.ing, root, d.cfg.forTask );
     }
 }
+// LEGEND-FLAG-BUDGET (owner 12-04): the --for page is served in the DEFAULT legend posture when no --legend is spelled AND when the
+// spelled posture is the default dialect itself — --legend=compact (the default, spelled) or --legend=dict (byte-identical to compact on
+// --for, legenddefaultcheck D1). Measured (tmp/orch-1204/explore-cap Q0): 75 of 117 real agent --for calls spelled --legend=compact, and
+// every one of them lost the core legend and the class budget, though the default it asked for carries both. That posture's page 1 is
+// now the defaulted page 1 byte for byte (the core legend, the class cap, a next= that spells no --legend). The route and RT2's early
+// page still read Config::legendDefaulted (their measurement was the flagless call). --legend=full and --legend=first opt out.
+inline bool forDefaultLegendPosture( const rw::Config& cfg ) noexcept
+{
+    return cfg.legendDefaulted || ( cfg.legend == rw::kDefaultLegendPosture && ( cfg.legendSpelled.empty() || cfg.legendSpelled == "dict" ) );
+}
+// θ5's core legend on this call's page 1: the default posture, unless RIPWIRE_NO_CORE_LEGEND (forpages.h coreLegendOn)
+inline bool forCoreLegendOn( const rw::Config& cfg ) noexcept
+{
+    return rw::forpages::detail::coreLegendOn( forDefaultLegendPosture( cfg ) );
+}
+// The class budget's posture (forClassCapBytes): the default posture as forCoreLegendOn serves it, and --legend=last — which keeps
+// its whole legend (it is what the core legend's pointer names) and so degrades by bodies and rows only (forpages.h classPlan steps
+// 2-3; step 1 has no core legend to point away). Only --legend=full (and the unpaged --legend=first) keep today's page.
+inline bool forClassBudgetPosture( const rw::Config& cfg ) noexcept
+{
+    return rw::forpages::detail::coreLegendOn( forDefaultLegendPosture( cfg ) || cfg.legendSpelled == "last" );
+}
 // A SPELLED --legend rides each page's next= (θ5, CR #740): page 1 of a spelled posture keeps the whole legend and is cut there,
 // so a continuation without it would be cut under the core-legend refill and skip the rows between the two cuts. It is named
 // RESOLVED (cfg.legend: last, compact and dict page the same --for answer), so --legend=dict stays byte-identical to
@@ -6250,9 +6272,11 @@ inline std::string forPageCall( const rw::Config& cfg )
     // ORIENT-SKELETON: a spelled --skeleton rides every page's next= the way --qsubject does, so a continuation of an answer asked
     // without the skeleton is not answered with it (RIPWIRE_SKELETON rides in the environment and adds nothing)
     std::string call = forUnbudgetedCall( cfg ) + forGradeNextFlag( cfg ) + forSubjectNextFlag( cfg ) + rw::spelledNextFlag( "--skeleton=", cfg.skeletonSpec );
-    if( !cfg.legendDefaulted && !cfg.legend.empty() )
+    if( !forDefaultLegendPosture( cfg ) && !cfg.legend.empty() )
     {
-        call += " " + rw::nextFlag( "--legend=", cfg.legend );
+        // LEGEND-FLAG-BUDGET: --legend=last no longer pages as --legend=compact does (compact is the default posture's page now), so it
+        // rides as typed; --legend=full rides as it always did
+        call += " " + rw::nextFlag( "--legend=", cfg.legendSpelled == "last" ? cfg.legendSpelled : std::string_view( cfg.legend ) );
     }
     return call;
 }
@@ -6269,12 +6293,12 @@ inline std::size_t forInlineCapBytes( const rw::Config& cfg ) noexcept
     return rw::inlineCapBytes();
 }
 // CLASS-BUDGET (forpagebudgetswitch.h): the cap page 1 of THIS call is held to by its question's class (lookupgate.h, the question's
-// words only, so every next= page reads the same one); 0 when the class budget does not apply. It applies to the defaulted CLI posture
-// (the core legend: θ5) at the default page size — the size every default page's next= spells — and nowhere else: a spelled --legend
-// or another --page-bytes keeps today's page.
+// words only, so every next= page reads the same one); 0 when the class budget does not apply. It applies to the default CLI posture,
+// flagless or spelled (forClassBudgetPosture: compact, dict, last), at the default page size — the size every default page's next=
+// spells — and nowhere else: --legend=full or another --page-bytes keeps today's page.
 inline std::size_t forClassCapBytes( const rw::Config& cfg )
 {
-    if( !rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ) || cfg.forPageBytes != rw::forpages::kForPageBytesDefault )
+    if( !forClassBudgetPosture( cfg ) || cfg.forPageBytes != rw::forpages::kForPageBytesDefault )
     {
         return 0;
     }
@@ -6299,7 +6323,7 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
     const std::string                    call     = forPageCall( cfg );
     const rw::pagebudget::PageBudgetKnob knob     = rw::pagebudget::pageBudgetKnob();   // SIZE-PAGE: every page plans with page 1's reserve: one plan
     const std::size_t                    classCap = forClassCapBytes( cfg );
-    rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = rw::forpages::detail::coreLegendOn( cfg.legendDefaulted ),
+    rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = forCoreLegendOn( cfg ),
                                .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes,
                                .inlineCapBytes = forInlineCapBytes( cfg ) };
     if( classCap > 0 )
