@@ -405,6 +405,11 @@ inline constexpr std::uint64_t kDefectFileUnreadable = 1;
 // hash(baselineCanonId) and stores the MAX over the overload set sharing that id (see computeSnapshot) — so a
 // low-metric overload written last can never manufacture a phantom regression on the next delta (the trap that
 // bit quality-delta once; mirrored identically on the delta side).
+// v47 bodySetBySym's bound on one key's definitions (an overload set, or a file of TEST( … ) macro bodies under one name): a set
+// past it is not recorded, and its key then reads as one fold (the clone judgment's older rule); a blob or sidecar set past it is
+// malformed. Far above any real overload set, so it only refuses forged or torn input.
+inline constexpr std::uint32_t kMaxBodySetSize = 1u << 16;
+
 struct Snapshot
 {
     gtl::btree_map<std::uint64_t, std::uint32_t> ccxBySym;    // hash(canonId) → MAX ccx (btree = sorted iteration for the byte-stable sidecar)
@@ -417,6 +422,13 @@ struct Snapshot
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefaultBySym; // the failure-default part of maskBySym's count (handlershape.h): a row whose count of it grew carries facet="failure-default"; absent = 0
     gtl::btree_map<std::uint64_t, std::uint32_t> placeholderBySym; // the placeholder kind — hash(canonId) → COUNT of stub / TODO constructs in the symbol (SUM over overloads, like maskBySym)
     gtl::btree_map<std::uint64_t, std::uint64_t> bodyHashBySym; // §D#4 short-horizon-churn — pathQualifiedKey(path,scope,name) → fnv1a64 of the RAW body bytes (change detection; literal-only edits move NO metric, so metrics can't detect them). Path-qualified since v6: a bare canonId key folded every scope-less same-named symbol ACROSS FILES into one join identity (the W1-S2 cross-file churn misattribution)
+    // v47 (#996 follow-up, owner 12-04) — pathQualifiedKey → the SORTED raw-body hashes (bodyHashSetsBySym) of every definition under a
+    // key that holds two or more: C++ overloads share one key, and bodyHashBySym folds them into one value, so an edit to one overload
+    // made its unchanged sibling read as rewritten. A one-definition key is not stored again: its set is {h}, and bodyHashBySym holds
+    // foldBodyHashes({h}). bodySetKnown: this binary recorded the sets beside the folds; without it (a sidecar written before v47) every
+    // key reads as one fold, as before. Read only by the clone judgment (CloneBodyOracle).
+    gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> bodySetBySym;
+    bool                                                       bodySetKnown = false;
     gtl::btree_map<std::uint64_t, std::uint64_t> moveCidBySym;  // QD-ENTRY-CEILING MOVED-BODY — qualityKey → moveCidOf (the scrubbed hash of the callable's BODY), recorded only for a function or method over the ccx or the line bar or able to reach the tangle bar (tangleCanReachBar): the baseline half of "this new function is a body the same diff removed elsewhere" (origin="moved"). A sidecar or blob without it recognizes no move
     gtl::btree_map<std::uint64_t, std::uint64_t> bodyCidBySym;  // QD-RENAME-IDENTITY — qualityKey → moveCidOf of EVERY function or method (the MAX over overloads, read only where defsBySym is 1): the baseline half of "this new key is a vacated key's body under a new name or file" (ContentMoves). A sidecar or blob without it matches no rename
     // QD-TANGLE — qualityKey → packTangle( tangleInputsOf ) of the overload with the highest score: recorded for a function or method over
@@ -2778,24 +2790,63 @@ inline RegisterMacroConfigDiagnostics diagnoseRegisterMacroConfig( const IngestR
     return diag;
 }
 
-inline gtl::btree_map<std::uint64_t, std::uint64_t> bodyHashesBySym( const IngestResult& ing, std::string_view root )
+// One key's raw-body hashes folded to the value bodyHashBySym stores: fnv1a64 over their 16-digit hex, in sorted order (`sorted`
+// must be), so an overload set compares as one value whatever order its definitions were read in.
+inline std::uint64_t foldBodyHashes( std::span<const std::uint64_t> sorted )
+{
+    std::string joined;
+    for( std::uint64_t h : sorted ) { char b[ 17 ]; rw::formatTo( b, sizeof( b ), "{:016x}", static_cast<unsigned long long>( h ) ); joined += b; }
+    return fnv1a64( joined );
+}
+
+// The raw-body hash (fnv1a64) of every definition, per pathQualifiedKey, each key's list sorted; `byNode` (optional) receives each
+// definition's own hash at its NodeId (0 with hasBody 0 where a symbol has no body).
+struct NodeBodyHashes
+{
+    std::vector<std::uint64_t> hash;
+    std::vector<char>          hasBody;
+};
+inline gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> bodyHashSetsBySym( const IngestResult& ing, std::string_view root,
+                                                                                    NodeBodyHashes* byNode = nullptr )
 {
     gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> perId;   // pathQualifiedKey → its symbols' raw-body hashes
+    if( byNode != nullptr )
+    {
+        byNode->hash.assign( ing.symbols.size(), 0 );
+        byNode->hasBody.assign( ing.symbols.size(), 0 );
+    }
     forEachSymbolBody( ing,
-                       [ & ]( NodeId, const Symbol& s, std::string_view body )
+                       [ & ]( NodeId n, const Symbol& s, std::string_view body )
                        {
                            const std::uint64_t key = pathQualifiedKey( relForHash( ing.files[ s.fileId ], root ), s );
-                           perId[ key ].push_back( fnv1a64( body ) );
+                           const std::uint64_t h   = fnv1a64( body );
+                           perId[ key ].push_back( h );
+                           if( byNode != nullptr && n < byNode->hash.size() )
+                           {
+                               byNode->hash[ n ]    = h;
+                               byNode->hasBody[ n ] = 1;
+                           }
                        } );
-    gtl::btree_map<std::uint64_t, std::uint64_t> out;
     for( auto& [ key, hs ] : perId )
     {
         std::sort( hs.begin(), hs.end() );                                    // order-independent overload fold
-        std::string joined;
-        for( std::uint64_t h : hs ) { char b[ 17 ]; rw::formatTo( b, sizeof( b ), "{:016x}", static_cast<unsigned long long>( h ) ); joined += b; }
-        out[ key ] = fnv1a64( joined );
+    }
+    return perId;
+}
+
+inline gtl::btree_map<std::uint64_t, std::uint64_t> foldBodyHashSets( const gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>& sets )
+{
+    gtl::btree_map<std::uint64_t, std::uint64_t> out;
+    for( const auto& [ key, hs ] : sets )
+    {
+        out[ key ] = foldBodyHashes( hs );
     }
     return out;
+}
+
+inline gtl::btree_map<std::uint64_t, std::uint64_t> bodyHashesBySym( const IngestResult& ing, std::string_view root )
+{
+    return foldBodyHashSets( bodyHashSetsBySym( ing, root ) );
 }
 
 // ─── R1 IDENTITY: the SCRUBBED content hash ────────────────────────────────────────────────────────────
@@ -4839,6 +4890,9 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 //   computeSnapshot            (quality.h) — the dead-set BUILDER (baseline side)
 //   bodyHashesBySym            (quality.h) — the bodyHashBySym KEY semantics (the v6 keying change landed
 //                                             without this line watching it — the exact drift this guards)
+//   bodyHashSetsBySym          (quality.h) — v47: the per-definition body hashes bodySetBySym stores and bodyHashBySym folds
+//   appendBodySetBlob          (quality.h) — v47: the body-set record of the on-disk blob shape
+//   readBodySetBlob            (quality.h) — v47: that record's read side
 //   readRegisterMacrosConfig   (quality.h) — the .ripwire_config register_macros= parse feeding
 //                                             registeredMacroNames (P2.2)
 //   registeredMacroNames       (quality.h) — the built-in + .ripwire_config name list isDeadCandidate's
@@ -5054,7 +5108,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // v46 (2026-12-03, lane CYCLE-TYPECHECK-EXCLUDE, #995; train-072 renumbers the lane's placeholder 45) — a BLOB SHAPE change:
 // the coupling record gained CouplingSnap::deferred (after cut), the edges whose every directive is a Python import that does not run at module load (an `if TYPE_CHECKING:` arm,
 // a function body), which the new-cycle facet leaves out of its cycles. A v45 blob is short by that list. Bumped 45 -> 46.
-constexpr std::uint32_t kQSnapCacheScheme = 46;
+// v47 (2026-12-04, lane CLONE-ROW-AT part 2, #996 follow-up) — a BLOB SHAPE change: the Snapshot gained bodySetBySym (each overloaded
+// key's sorted raw-body hashes) and its known byte, after the coupling record, and bodyHashBySym is now also recorded when only the
+// duplication kind is selected. The clone judgment reads a member's own body against its key's set, so an overload no longer stands
+// in for its sibling; a v46 blob has no sets and would judge every overload by the fold. Bumped 46 -> 47.
+constexpr std::uint32_t kQSnapCacheScheme = 47;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -5116,6 +5174,60 @@ inline std::string qbodyCachePath( const std::string& repoHex, const std::string
 // at kIngestCacheVersionMirror. They are in the filename key too; carrying them here as well means a blob
 // reached by any other route (hand-copied, collided) is REJECTED rather than believed.
 // v14: `producer` is fnv1a64 of the producer identity — the build that computed the dead set (producerIdentity).
+// v47 — the overload body sets (Snapshot::bodySetBySym), after the coupling record: a count, then per key (u64 key, u32 n, n sorted
+// u64 hashes), then the recorded-at-all byte.
+inline void appendBodySetBlob( std::string& buf, const gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>& sets, bool known )
+{
+    qsnapPut( buf, std::uint32_t( sets.size() ) );
+    for( const auto& [ k, hs ] : sets )
+    {
+        qsnapPut( buf, k );
+        qsnapPut( buf, std::uint32_t( hs.size() ) );
+        for( std::uint64_t h : hs )
+        {
+            qsnapPut( buf, h );
+        }
+    }
+    qsnapPut( buf, std::uint8_t( known ? 1 : 0 ) );
+}
+
+// The reader of appendBodySetBlob. External input, VALIDATEd: every count fits the bytes left, a set holds 2..kMaxBodySetSize hashes
+// in non-decreasing order, and keys ascend (the writer's btree order), so a forged or torn blob is rejected (false) and recomputed.
+inline bool readBodySetBlob( const char*& p, const char* end, gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>& sets, bool& known )
+{
+    std::uint32_t n = 0;
+    if( !qsnapGet( p, end, n ) || !qsnapCountFits( p, end, n, sizeof( std::uint64_t ) + sizeof( std::uint32_t ) + 2 * sizeof( std::uint64_t ) ) )
+    {
+        return false;
+    }
+    for( std::uint32_t i = 0; i < n; ++i )
+    {
+        std::uint64_t k = 0;
+        std::uint32_t count = 0;
+        if( !qsnapGet( p, end, k ) || !qsnapGet( p, end, count )
+            || !VALIDATE( count >= 2 && count <= kMaxBodySetSize, "a qsnap body set holds 2..kMaxBodySetSize definitions" )
+            || !VALIDATE( sets.empty() || std::prev( sets.end() )->first < k, "qsnap body-set keys ascend" )
+            || !qsnapCountFits( p, end, count, sizeof( std::uint64_t ) ) )
+        {
+            return false;
+        }
+        std::vector<std::uint64_t> hs( count );
+        if( !std::ranges::all_of( hs, [ &p, end ]( std::uint64_t& h ) { return qsnapGet( p, end, h ); } )
+            || !VALIDATE( std::ranges::is_sorted( hs ), "a qsnap body set is sorted" ) )
+        {
+            return false;
+        }
+        sets.emplace_hint( sets.end(), k, std::move( hs ) );
+    }
+    std::uint8_t knownByte = 0;
+    if( !qsnapGet( p, end, knownByte ) )
+    {
+        return false;
+    }
+    known = knownByte != 0;
+    return true;
+}
+
 inline std::string serializeSnapshot( const Snapshot& s, const std::string& headSha )
 {
     std::string buf;
@@ -5167,6 +5279,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
         qsnapPut( buf, d.site );
     }
     appendCouplingBlob( buf, s.coupling );   // v44 (QD-COUPLING)
+    appendBodySetBlob( buf, s.bodySetBySym, s.bodySetKnown );   // v47
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
     qsnapPut( buf, sum );
@@ -5340,7 +5453,8 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
     };
 
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
-        || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling ) )
+        || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling )
+        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) )
     {
         return false;
     }
@@ -6993,17 +7107,19 @@ inline void dropNonBaselineKeys( Snapshot& snap, const IngestResult& ing, std::s
     std::sort( dropKeys.begin(), dropKeys.end() );
     const auto dropped = [ & ]( std::uint64_t k ) noexcept
     { return rw::sortutil::binarySearch( dropKeys.begin(), dropKeys.end(), k ); };
+    const auto dropFrom = [ & ]( auto& m )
+    {
+        for( auto it = m.begin(); it != m.end(); )
+        {
+            it = dropped( it->first ) ? m.erase( it ) : std::next( it );
+        }
+    };
     for( gtl::btree_map<std::uint64_t, std::uint32_t>* m : { &snap.maskBySym, &snap.maskReportBySym, &snap.failureDefaultBySym, &snap.placeholderBySym } )
     {
-        for( auto it = m->begin(); it != m->end(); )
-        {
-            it = dropped( it->first ) ? m->erase( it ) : std::next( it );
-        }
+        dropFrom( *m );
     }
-    for( auto it = snap.bodyHashBySym.begin(); it != snap.bodyHashBySym.end(); )
-    {
-        it = dropped( it->first ) ? snap.bodyHashBySym.erase( it ) : std::next( it );
-    }
+    dropFrom( snap.bodyHashBySym );
+    dropFrom( snap.bodySetBySym );   // v47: the overload sets go with their folds
 }
 
 // The duplication baseline = both exact (Type-1/2) AND gapped (Type-3) groups, folded into one set. A Type-3
@@ -7527,10 +7643,20 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     }
     // §D#4 short-horizon-churn baseline: per-canonId RAW-body hash so the delta detects a rewrite that moved no
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
-    // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy).
-    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) )
+    // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy), and both clone kinds read
+    // each overload's own body (v47 bodySetBySym: a new overload beside an existing name is new code).
+    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" ) )
     {
-        snap.bodyHashBySym = bodyHashesBySym( ing, root );
+        gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets = bodyHashSetsBySym( ing, root );
+        snap.bodyHashBySym = foldBodyHashSets( sets );
+        for( auto& [ key, hs ] : sets )
+        {
+            if( hs.size() >= 2 && hs.size() <= kMaxBodySetSize )
+            {
+                snap.bodySetBySym.emplace( key, std::move( hs ) );
+            }
+        }
+        snap.bodySetKnown = true;
     }
     if( kindSelected( scope.kinds, "coupling" ) )
     {
@@ -7964,6 +8090,21 @@ inline void writePublicArityLines( std::ostream& f, const Snapshot& s )
     }
 }
 
+// v47: "bodyseton 1" when the overload body sets were recorded, then "bodyset <key> <hash>" per definition of an overloaded key, both
+// hex, in key then hash order (validateBodySets re-sorts and bounds them on the read).
+inline void writeBodySetLines( std::ostream& f, const Snapshot& s )
+{
+    f << ( s.bodySetKnown ? "bodyseton 1\n" : "" ) << std::hex;
+    for( const auto& [ k, hs ] : s.bodySetBySym )
+    {
+        for( std::uint64_t h : hs )
+        {
+            f << "bodyset " << k << ' ' << h << '\n';
+        }
+    }
+    f << std::dec;
+}
+
 inline void writeTangleLines( std::ostream& f, const Snapshot& s )
 {
     if( s.tangleKnown )
@@ -8070,6 +8211,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
         f << "defs " << std::hex << h << std::dec << ' ' << v << '\n'; // overload-set CARDINALITY (a count, not a max)
     }
     writeHexPairLines( f, "bodyq", s.bodyHashBySym ); // §D#4 short-horizon-churn raw-body hash, pathQualifiedKey-keyed
+    writeBodySetLines( f, s );                         // v47: each overload set's own body hashes
     writeHexPairLines( f, "movec", s.moveCidBySym );  // MOVED-BODY: the move identity of a body over a bar
     writeHexPairLines( f, "bodyc", s.bodyCidBySym );  // QD-RENAME-IDENTITY: the same identity for every callable
     writeMoveSketchLines( f, s.moveSketchBySym );      // MOVES: the clone sketch of that body
@@ -8205,6 +8347,23 @@ inline void readMoveSketchLine( std::istream& is, gtl::btree_map<std::uint64_t, 
     m[ key ] = sk;
 }
 
+// v47: a sidecar's bodyset lines are committed DATA, VALIDATEd after the read: each key's hashes sorted, and a set of fewer than two
+// or more than kMaxBodySetSize definitions dropped as a bad line (its key then reads as one fold, the older rule).
+inline void validateBodySets( Snapshot& out, BaselineReadStats& stats )
+{
+    for( auto it = out.bodySetBySym.begin(); it != out.bodySetBySym.end(); )
+    {
+        std::ranges::sort( it->second );
+        if( !VALIDATE( it->second.size() >= 2 && it->second.size() <= kMaxBodySetSize, "a sidecar body set holds 2..kMaxBodySetSize definitions" ) )
+        {
+            DISCLOSE( stats, BaselineReadStats::DisclosureWhy::MalformedLine );
+            it = out.bodySetBySym.erase( it );
+            continue;
+        }
+        ++it;
+    }
+}
+
 inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadStats& stats )
 {
     stats = BaselineReadStats{};
@@ -8260,7 +8419,7 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
 
         if( kind == "ccx" || kind == "loc" || kind == "nest" || kind == "params" || kind == "mask" || kind == "maskr" || kind == "maskfd" || kind == "stub" || kind == "body" || kind == "clone" || kind == "dead" || kind == "api" || kind == "head" || kind == "defs"
          || kind == "producer" || kind == "defect" || kind == "tangle" || kind == "tangleon" || kind == "tanglecap" || kind == "tanglecapon"
-         || kind == "apiparams" || kind == "apiparamson" )
+         || kind == "apiparams" || kind == "apiparamson" || kind == "bodyset" || kind == "bodyseton" )
         {
             ++recognizedLineCount;                                    // structure seen — this file IS a baseline
         }
@@ -8316,6 +8475,23 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         else if( kind == "defs" )
         {
             readValMap( out.defsBySym );
+        }
+        else if( kind == "bodyseton" )
+        {
+            readOnFlag( out.bodySetKnown );   // v47: a sidecar without this line judges every key as one fold (the clone judgment's old rule)
+        }
+        else if( kind == "bodyset" )   // v47: one definition's raw-body hash under an overloaded key; sorted and bounded after the read
+        {
+            std::uint64_t k = 0, h = 0;
+            is >> std::hex >> k >> h >> std::dec;
+            if( is.fail() )
+            {
+                DISCLOSE( stats, BaselineReadStats::DisclosureWhy::MalformedLine );
+            }
+            else
+            {
+                out.bodySetBySym[ k ].push_back( h );
+            }
         }
         else if( kind == "bodyq" )   // v3 tag — a v2 `body` line is bare-canonId-keyed (a different key space) and falls through to the unknown-kind skip
         {
@@ -8390,6 +8566,7 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         out = Snapshot{};
         return false;
     }
+    validateBodySets( out, stats );
     std::sort( out.cloneGroups.begin(), out.cloneGroups.end() );
     std::sort( out.dead.begin(),        out.dead.end() );
     std::sort( out.publicApi.begin(),   out.publicApi.end() );
@@ -10693,6 +10870,21 @@ inline std::size_t fillAliasHoles( KeyedMap& m, const IdentityAliases& al )
     }
     return filled;
 }
+// v47: an overload body set is re-filed with its fold, only into a hole of the fold (the call precedes healMap( bodyHashBySym )), so a
+// healed key's set and fold always describe the same definitions.
+inline void fillBodySetAliasHoles( Snapshot& base, const IdentityAliases& al )
+{
+    for( const auto& [ from, to ] : al.toCurrent )
+    {
+        const auto src = base.bodySetBySym.find( from );
+        if( src != base.bodySetBySym.end() && base.bodyHashBySym.contains( from ) && !base.bodyHashBySym.contains( to ) && !base.bodySetBySym.contains( to ) )
+        {
+            std::vector<std::uint64_t> hs = src->second;
+            base.bodySetBySym.emplace( to, std::move( hs ) );
+        }
+    }
+}
+
 // The tangle record and its block facts (TANGLE-RULE) are ONE record: re-filed together, only into a hole of the tangle record, so a
 // record already at the current key never gains another symbol's block facts.
 inline void fillTangleAliasHoles( Snapshot& base, const IdentityAliases& al )
@@ -10732,6 +10924,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     healMap( base.maskReportBySym );
     healMap( base.failureDefaultBySym );
     healMap( base.placeholderBySym );
+    fillBodySetAliasHoles( base, al );   // v47: before the fold's hole is filled, so a set follows its fold (fillBodySetAliasHoles)
     healMap( base.bodyHashBySym );
     fillTangleAliasHoles( base, al );   // QD-TANGLE: re-filed like the metric maps, not counted (the count predates the kind)
     moved += rekeyMoveRecords( base.moveCidBySym, al );
@@ -10838,6 +11031,7 @@ struct ContentMoves
         for( std::uint64_t k : targetSet )
         {
             out.bodyHashBySym.erase( k );
+            out.bodySetBySym.erase( k );
         }
         return out;
     }
@@ -13426,46 +13620,140 @@ inline gtl::btree_map<std::uint64_t, std::uint32_t> publicArityByKey( const Inge
     return out;
 }
 
-// #996 (@shmuelremax870-dot): a preexisting high-fan-in helper `m` in a new clone group is reuse this change DECLINED only if some
-// member this diff ADDED or REWROTE has no resolved direct call to it. A new near-clone wrapper that calls the helper reuses it
-// (its duplication row stays); an existing function whose body this diff turned into an independent copy declines it (the new
-// clone relationship counts, not the symbol's identity); a duplicate that sat UNCHANGED beside the helper at the baseline is old
-// debt. "Rewrote" is short-horizon-churn's raw-body test (bodyHashesBySym against the baseline's bodyHashBySym, path-qualified
-// keys), built once, on the first group that asks; the baseline records them when either kind is selected, and one without
-// them (an older sidecar) judges new members only.
-template<class ExistedAtBaseline>
-struct DeclinedReuseJudge
+// v47 (#996 follow-up, owner 12-04) — THE CLONE JUDGMENT'S BODY TEST, per definition. pathQualifiedKey (path + scope + name) is the one
+// key every kind reads, and C++ overloads share it: bodyHashBySym folds them, so an edit to f(double) made an unchanged f(int) read as
+// rewritten, and a new f(double) beside f(int) read as a symbol that existed. The two clone kinds (and only they) read each member's
+// OWN body against the SET its key held at the baseline (Snapshot::bodySetBySym): unchanged iff its hash is in the set; a definition
+// outside the set is new when every baseline definition of its key is still there, unchanged, else rewritten or new — not told
+// apart, so it stays existing (the conservative side: reported, and gating as before). A key with one definition on each side reads
+// as today's fold compare, the same answer; a baseline without the sets (an older sidecar), or a member with no body, reads as
+// before. The now-side pass (every definition's body hash) runs once, and only when a clone member's key has two definitions.
+struct CloneBodyOracle
 {
-    const IngestResult&                                         ing;
-    const Graph&                                                g;
-    std::string_view                                            root;
-    const Snapshot&                                             base;
-    const std::vector<std::uint64_t>&                           keyByNode;
-    const ExistedAtBaseline&                                    existedAtBaseline;
-    std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> nowBodyHash = std::nullopt;
+    const IngestResult&               ing;
+    std::string_view                  root;
+    const Snapshot&                   base;
+    const std::vector<std::uint64_t>& keyByNode;
 
+    // today's #996 rewrite test (short-horizon-churn's: the key's folds differ), the per-definition one where the key is overloaded
     bool rewroteThisDiff( NodeId n )
     {
         if( base.bodyHashBySym.empty() || n >= ing.symbols.size() )
         {
             return false;
         }
-        if( !nowBodyHash )
-        {
-            nowBodyHash = bodyHashesBySym( ing, root );
-        }
+        ensureNow();
         const Symbol&       s   = ing.symbols[n];
         const std::uint64_t key = pathQualifiedKey( relForHash( ing.files[ s.fileId ], root ), s );
-        const auto          nb  = nowBodyHash->find( key );
         const auto          bb  = base.bodyHashBySym.find( key );
-        return nb != nowBodyHash->end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
+        if( bb == base.bodyHashBySym.end() )
+        {
+            return false;
+        }
+        if( perDefinition( key, n ) )
+        {
+            return !baselineHolds( key, bb->second, nowBody_.hash[n] );
+        }
+        const auto nb = nowFold_.find( key );
+        return nb != nowFold_.end() && nb->second != bb->second;
     }
+    // a member whose key existed at the baseline is still a NEW definition: an overload added beside the ones the baseline had, all kept
+    bool addedBesideOverloads( NodeId n )
+    {
+        if( !base.bodySetKnown || n >= keyByNode.size() || keyByNode[n] == 0 )
+        {
+            return false;
+        }
+        const std::uint64_t key = keyByNode[n];
+        const auto          bb  = base.bodyHashBySym.find( key );
+        if( bb == base.bodyHashBySym.end() || ( !base.bodySetBySym.contains( key ) && nodesUnder( key ) < 2 ) )
+        {
+            return false;   // no body record, or one definition on each side: the key's existence answers, as before
+        }
+        ensureNow();
+        if( !perDefinition( key, n ) || baselineHolds( key, bb->second, nowBody_.hash[n] ) )
+        {
+            return false;
+        }
+        const auto now = nowSets_.find( key );
+        return now != nowSets_.end() && baselineKept( key, bb->second, now->second );
+    }
+
+    // the now side, built once by ensureNow (aggregate-initialized from the four references above)
+    bool                                                        built_ = false;
+    NodeBodyHashes                                              nowBody_;
+    gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> nowSets_;
+    gtl::btree_map<std::uint64_t, std::uint64_t>               nowFold_;
+    std::vector<std::uint64_t>                                  keysSorted_;
+
+    void ensureNow()
+    {
+        if( !built_ )
+        {
+            nowSets_ = bodyHashSetsBySym( ing, root, &nowBody_ );
+            nowFold_ = foldBodyHashSets( nowSets_ );
+            built_   = true;
+        }
+    }
+    std::size_t nodesUnder( std::uint64_t key )   // how many symbols carry `key` now (a cheap pre-filter before the body pass)
+    {
+        if( keysSorted_.empty() )
+        {
+            keysSorted_ = keyByNode;
+            std::ranges::sort( keysSorted_ );
+        }
+        const auto [ first, last ] = std::equal_range( keysSorted_.begin(), keysSorted_.end(), key );
+        return std::size_t( last - first );
+    }
+    // the per-definition rule applies: the sets were recorded, this definition has a body, and the key has two definitions on a side
+    bool perDefinition( std::uint64_t key, NodeId n ) const
+    {
+        if( !base.bodySetKnown || n >= nowBody_.hasBody.size() || nowBody_.hasBody[n] == 0 )
+        {
+            return false;
+        }
+        const auto now = nowSets_.find( key );
+        return base.bodySetBySym.contains( key ) || ( now != nowSets_.end() && now->second.size() >= 2 );
+    }
+    // the baseline's definitions under `key` held a body hashing to `h` (a one-definition key: its fold is foldBodyHashes({h}))
+    bool baselineHolds( std::uint64_t key, std::uint64_t fold, std::uint64_t h ) const
+    {
+        if( const auto set = base.bodySetBySym.find( key ); set != base.bodySetBySym.end() )
+        {
+            return std::ranges::binary_search( set->second, h );
+        }
+        return foldBodyHashes( std::span<const std::uint64_t>( &h, 1 ) ) == fold;
+    }
+    // every baseline definition of `key` is still there with the same body (multiset inclusion; `now` is sorted)
+    bool baselineKept( std::uint64_t key, std::uint64_t fold, const std::vector<std::uint64_t>& now ) const
+    {
+        const auto set = base.bodySetBySym.find( key );
+        return set != base.bodySetBySym.end() ? std::ranges::includes( now, set->second )
+                                              : std::ranges::any_of( now, [ & ]( std::uint64_t h ) { return baselineHolds( key, fold, h ); } );
+    }
+};
+
+// #996 (@shmuelremax870-dot): a preexisting high-fan-in helper `m` in a new clone group is reuse this change DECLINED only if some
+// member this diff ADDED or REWROTE has no resolved direct call to it. A new near-clone wrapper that calls the helper reuses it
+// (its duplication row stays); an existing function whose body this diff turned into an independent copy declines it (the new
+// clone relationship counts, not the symbol's identity); a duplicate that sat UNCHANGED beside the helper at the baseline is old
+// debt. "Rewrote" is CloneBodyOracle's test: short-horizon-churn's raw-body compare, per definition where a key is overloaded (v47),
+// built once, on the first group that asks; the baseline records them when either clone kind is selected, and one without them
+// (an older sidecar) judges new members only.
+template<class ExistedAtBaseline>
+struct DeclinedReuseJudge
+{
+    const Graph&                      g;
+    const std::vector<std::uint64_t>& keyByNode;
+    const ExistedAtBaseline&          existedAtBaseline;
+    CloneBodyOracle&                  bodies;
+
     bool changedMemberBypasses( const CloneGroup& cg, NodeId m )
     {
         return std::any_of( cg.members.begin(), cg.members.end(), [ & ]( NodeId other )
         {
             if( other == m || other >= keyByNode.size() || keyByNode[other] == 0
-                || ( existedAtBaseline( keyByNode[other] ) && !rewroteThisDiff( other ) ) )
+                || ( existedAtBaseline( keyByNode[other] ) && !bodies.rewroteThisDiff( other ) ) )
             {
                 return false;   // the helper itself, an unclassifiable member, or one the baseline already had as it is
             }
@@ -13629,6 +13917,9 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     // true — "new-symbol", never gates — while every OTHER kind was busy failing CLOSED on the same missing
     // oracle. One unclassifiable kind silently disarming the exit code is exactly the shape of the bug the
     // fail-closed rule exists to prevent. Answer the oracle question FIRST, once, for the whole group.
+    // v47: a member under an overloaded key that existed is new all the same when it is a definition added beside the baseline's
+    // (CloneBodyOracle::addedBesideOverloads) — f(int, int) next to an unchanged f(int) is new code, not a symbol that existed.
+    CloneBodyOracle cloneBodies{ ing, root, base, keyByNode };
     const auto cloneGroupIsNew = [ & ]( const CloneGroup& cg )
     {
         if( !originOracleOk )
@@ -13637,7 +13928,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         }
         for( NodeId m : cg.members )
         {
-            if( m < keyByNode.size() && keyByNode[m] != 0 && existedAtBaseline( keyByNode[m] ) )
+            if( m < keyByNode.size() && keyByNode[m] != 0 && existedAtBaseline( keyByNode[m] ) && !cloneBodies.addedBesideOverloads( m ) )
             {
                 return false;
             }
@@ -14313,7 +14604,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         // mcp_call()-style boilerplate by convention) fired this kind even though `duplication` exempts the
         // identical shape. Both demotions now mirror reportNewClones exactly: the skip continues outright
         // (never a row), and the idiom verdict rides the row the same way (vd.demoted / cloneIdiomName).
-        DeclinedReuseJudge<std::remove_cvref_t<decltype( existedAtBaseline )>> declinedReuse{ ing, g, root, base, keyByNode, existedAtBaseline };   // #996
+        DeclinedReuseJudge<std::remove_cvref_t<decltype( existedAtBaseline )>> declinedReuse{ g, keyByNode, existedAtBaseline, cloneBodies };   // #996
         const auto reportReusedClones = [ & ]( const std::vector<CloneGroup>& cgs, const std::vector<CloneIdiomVerdict>& vx )
         {
             for( std::size_t ci = 0; ci < cgs.size(); ++ci )

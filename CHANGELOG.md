@@ -1398,7 +1398,7 @@ So this is a strengthening, not a relaxation: a cut that moved with load is repl
 
 The legend dictionary: `dictv=` 6c4aa81a81163d18 (0.7.0, 1,320 entries) → b51991238f77782c, entries 1,398, 177,204 B (`ripwire --legend-dict=tiers`, the `full` row, read at the cut from a build of this release's source). The core tier is unchanged: `have=6458b8da5fccacc6` (13 entries).
 
-The cache keys: `kParserVer` 342 → 366 (rich file tag 367) and `kCacheVersion` 54 → 59, so every cache written by an older binary is refused and rebuilt once; the quality snapshot scheme moves 38 → 46 and the quality churn cache scheme 5 → 6, so a quality snapshot taken by an older binary is not used.
+The cache keys: `kParserVer` 342 → 366 (rich file tag 367) and `kCacheVersion` 54 → 59, so every cache written by an older binary is refused and rebuilt once; the quality snapshot scheme moves 38 → 47 and the quality churn cache scheme 5 → 6, so a quality snapshot taken by an older binary is not used.
 
 The last round of this release moved three of them. `kParserVer` 364 → 366 (rich file tag 367): #993 Java enhanced for, #965 Ruby block nesting, and the ev_why tag for a goto through a default arm. A cache written by 364 holds the old numbers and is rebuilt. `kCacheVersion` 58 → 59: an include record notes a Python import under `if TYPE_CHECKING:` or in a function body. `kQSnapCacheScheme` 44 → 46: 45, the snapshot records the public-only parameter count that api-surface compares; 46, the coupling record keeps those deferred import edges. A v44 or v45 snapshot blob is rebuilt. A `.ripwire_quality_baseline` sidecar written before this round has no `apiparamson` line. It keeps comparing the all-definition arity (the old rule) until it is re-pinned with `--quality-baseline`.
 

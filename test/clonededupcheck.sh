@@ -25,6 +25,7 @@
 #       Acks cover component findings, and a single-kind selection preserves the per-group rows.
 #   (b3-at) CLONE-ROW-AT — every clone row's at= names each member's file:line (checked against the fixture files), a reuse
 #       row names helper=, two same-name overloads get two lines; each b3 arm has a NEAR twin (sim 80-99) with the same verdict.
+#   (b4) overload identity in the clone judgment (O1-O5, each with a near twin).
 #   (c) DETERMINISM — --quality-delta on a fixed tree is byte-stable across repeated runs.
 #   (d) MUTATION TEST — a deliberately-wrong assertion fails, proving (a)-(c) are non-vacuous.
 #
@@ -520,6 +521,72 @@ for MODE in exact near; do
             && ok "(b3-at) two same-name overloads: at= gives each f its own line ($( printf '%s\n' $ATLINES | grep '^ov\.cpp:' | sort -u | tr '\n' ' '))" \
             || no "(b3-at) two same-name overloads: expected two distinct ov.cpp lines in at=, got:$ATLINES"
     fi
+done
+
+# ── (b4) overload identity in the clone judgment (owner 12-04, #996 follow-up) ─────────────────────────────────────────────
+# C++ overloads share one comparison key (pathQualifiedKey: path + scope + name), so the clone judgment reads each member's OWN
+# body against the SET of body hashes its key held at the baseline: unchanged iff its body is in the set. O1-O4 are the #996
+# reporter's cases (an f(double) param would read as different data, QD-IDIOM-ELEMTYPE, so the overloads differ by arity);
+# O5 is the origin half: a new overload and a new function that copy each other are new code, not a group that existed.
+# Red before: O1 printed a declined-reuse row (the edited sibling made the unchanged copy read as rewritten), O5 gated.
+b4unrelated='int f(double value) { return (int)value * 3; }'
+for MODE in exact near; do
+    sfx=""; [ "$MODE" = near ] && sfx=" (near twin)"
+    # O1 edited sibling: f(int) an old copy of calculate, f(double) unrelated; the diff edits f(double) and adds a wrapper
+    R="$TMP/o1_$MODE"; b3repo "$R" || { no "(b4) fixture $R"; continue; }
+    { b3fn 'int f(int value)' normalize exact; printf '%s\n' "$b4unrelated"; } >> "$R/math.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm o1base; B="$( git -C "$R" rev-parse HEAD )"
+    sed -i.bak 's/return (int)value \* 3;/return (int)value * 5;/' "$R/math.cpp" && rm -f "$R/math.cpp.bak"
+    { printf 'int calculate(int value);\n'; b3fn 'int wrapper(int value)' calculate "$MODE"; } > "$R/other.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm o1; b3run "$R" "$B" "$TMP/o1_$MODE.xml"; rc=$?
+    b3judge "O1 edited sibling$sfx" "$TMP/o1_$MODE.xml" "$rc" 0 "the unchanged overload copy is old debt; no declined reuse"
+    b3at "O1 edited sibling$sfx" "$TMP/o1_$MODE.xml" "$R" ""
+    [ "$MODE" = near ] && b3near "O1 edited sibling" "$TMP/o1_$MODE.xml"
+    # O2 new overload copy: f(int) unrelated at the baseline; the diff adds f(int, int) copying calculate → declined reuse
+    R="$TMP/o2_$MODE"; b3repo "$R" || { no "(b4) fixture $R"; continue; }
+    printf '%s\n' 'int f(int value) { return value * 7; }' >> "$R/math.cpp"; git -C "$R" add -A && git -C "$R" commit -qm o2base; B="$( git -C "$R" rev-parse HEAD )"
+    b3fn 'int f(int value, int scale)' normalize "$MODE" >> "$R/math.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm o2; b3run "$R" "$B" "$TMP/o2_$MODE.xml"; rc=$?
+    b3judge "O2 new overload copy$sfx" "$TMP/o2_$MODE.xml" "$rc" 1 "a new overload that copies the helper declines its reuse"
+    b3at "O2 new overload copy$sfx" "$TMP/o2_$MODE.xml" "$R" calculate
+    o2line="$( grep -n '^int f(int value, int scale)' "$R/math.cpp" | cut -d: -f1 )"
+    printf '%s\n' $ATLINES | grep -qx "math.cpp:$o2line" && ok "(b4) O2$sfx: at= lists the new overload's line math.cpp:$o2line" \
+                                                       || no "(b4) O2$sfx: at= lacks the new overload's line math.cpp:$o2line:$ATLINES"
+    [ "$MODE" = near ] && b3near "O2 new overload copy" "$TMP/o2_$MODE.xml"
+    # O3 new overload wrapper: like O2, but the new overload calls calculate → duplication only
+    R="$TMP/o3_$MODE"; b3repo "$R" || { no "(b4) fixture $R"; continue; }
+    printf '%s\n' 'int f(int value) { return value * 7; }' >> "$R/math.cpp"; git -C "$R" add -A && git -C "$R" commit -qm o3base; B="$( git -C "$R" rev-parse HEAD )"
+    b3fn 'int f(int value, int scale)' calculate "$MODE" >> "$R/math.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm o3; b3run "$R" "$B" "$TMP/o3_$MODE.xml"; rc=$?
+    b3judge "O3 new overload wrapper$sfx" "$TMP/o3_$MODE.xml" "$rc" 0 "a new overload that calls the helper reports duplication only"
+    b3at "O3 new overload wrapper$sfx" "$TMP/o3_$MODE.xml" "$R" ""
+    [ "$MODE" = near ] && b3near "O3 new overload wrapper" "$TMP/o3_$MODE.xml"
+    # O4 edited existing overload into a copy (the reporter's fixture, with a sibling) → still reports
+    R="$TMP/o4_$MODE"; b3repo "$R" || { no "(b4) fixture $R"; continue; }
+    printf '%s\n' 'int f(int value) { return value * 7; }' 'int f(int value, int scale) { return value * scale; }' >> "$R/math.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm o4base; B="$( git -C "$R" rev-parse HEAD )"
+    grep -v '^int f(int value) {' "$R/math.cpp" > "$R/m.tmp" && b3fn 'int f(int value)' normalize "$MODE" >> "$R/m.tmp" && mv "$R/m.tmp" "$R/math.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm o4; b3run "$R" "$B" "$TMP/o4_$MODE.xml"; rc=$?
+    b3judge "O4 existing overload edited into a copy$sfx" "$TMP/o4_$MODE.xml" "$rc" 1 "an edited existing overload stays eligible"
+    b3at "O4 existing overload edited into a copy$sfx" "$TMP/o4_$MODE.xml" "$R" calculate
+    [ "$MODE" = near ] && b3near "O4 existing overload edited into a copy" "$TMP/o4_$MODE.xml"
+    # O5 origin: f(int) unrelated at the baseline; the diff adds f(int, int) and g(int, int), copies of each other (no helper) → new code
+    R="$TMP/o5_$MODE"; b3repo "$R" || { no "(b4) fixture $R"; continue; }
+    printf '%s\n' 'int f(int value) { return value * 7; }' >> "$R/math.cpp"; git -C "$R" add -A && git -C "$R" commit -qm o5base; B="$( git -C "$R" rev-parse HEAD )"
+    printf '%s\n' 'int f(int value, int scale)' '{' '    int acc = value + scale;' '    for (int i = 0; i < 8; ++i) { acc = acc * 3 + i; acc ^= acc >> 2; }' '    return acc - 17;' '}' >> "$R/math.cpp"
+    if [ "$MODE" = near ]; then
+        printf '%s\n' 'int g(int value, int scale)' '{' '    int total = value + scale;' '    total = total * 1;' '    for (int i = 0; i < 8; ++i) { total = total * 3 + i; total ^= total >> 2; }' '    return total - 17;' '}' > "$R/g.cpp"
+    else
+        printf '%s\n' 'int g(int value, int scale)' '{' '    int acc = value + scale;' '    for (int i = 0; i < 8; ++i) { acc = acc * 3 + i; acc ^= acc >> 2; }' '    return acc - 17;' '}' > "$R/g.cpp"
+    fi
+    git -C "$R" add -A && git -C "$R" commit -qm o5; b3run "$R" "$B" "$TMP/o5_$MODE.xml"; rc=$?
+    o5rows="$( grep -oE '<r kind="duplication"[^>]*members="f \| g"[^>]*>' "$TMP/o5_$MODE.xml" )"
+    if [ -z "$o5rows" ]; then no "(b4) O5$sfx premise: no f | g duplication row (rc=$rc)"
+    elif printf '%s' "$o5rows" | grep -q 'origin="new-symbol"' && ! printf '%s' "$o5rows" | grep -q 'gating="1"' && [ "$rc" = 0 ]
+    then ok "(b4) O5 new overload + new copy$sfx: the f | g group is new code (origin=\"new-symbol\", not gating, rc=0)"
+    else no "(b4) O5 new overload + new copy$sfx: expected origin=\"new-symbol\" and no gating, rc=$rc: $o5rows"; fi
+    b3at "O5 new overload + new copy$sfx" "$TMP/o5_$MODE.xml" "$R" ""
+    [ "$MODE" = near ] && b3near "O5 new overload + new copy" "$TMP/o5_$MODE.xml"
 done
 
 # ── (d) MUTATION TEST: a wrong expectation must fail ─────────────────────────────────────────────────────────

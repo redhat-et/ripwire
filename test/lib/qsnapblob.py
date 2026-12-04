@@ -51,6 +51,10 @@ def parse(path, sha):
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 12 + 1   # publicParamsBySym (v45) + its known byte
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16  # defectSites (v18): anchor + site per record
     cur, classAt, dirsAt = coupling(body, cur)                              # the coupling record (v44, src/qcoupling.h appendCouplingBlob)
+    n = struct.unpack_from("<I", body, cur)[0]; cur += 4                    # v47 bodySetBySym: key, count, count sorted hashes per key
+    for _ in range(n):
+        cur += 8; m = struct.unpack_from("<I", body, cur)[0]; cur += 4 + 8 * m
+    cur += 1                                                                # its known byte
     if cur != len(body):
         print("structure does not end on the trailer (%d != %d)" % (cur, len(body))); sys.exit(3)
     return body, shaAt, deadAt, dead, classAt, dirsAt
@@ -61,9 +65,10 @@ def forgeClassEdge(body, classAt, dirsAt, out):
     classes = struct.unpack_from("<I", body, classAt)[0]
     edges = struct.unpack_from("<I", body, classAt + 4)[0] if classes == 0 else -1
     known = body[classAt - 9]                                      # classKnown: the comparison reads class edges only when set
-    if known != 1 or classes != 0 or edges != 0 or classAt + 8 != len(body):
+    if known != 1 or classes != 0 or edges != 0:
         print("class record not an empty known one (known=%d classes=%d edges=%d)" % (known, classes, edges)); sys.exit(3)
-    newBody = body[:classAt] + struct.pack("<II", 0, 1) + struct.pack("<Q", (0 << 32) | 1)
+    # The v47 body sets follow the coupling record, so the forged edge is spliced in and the bytes after the class record kept.
+    newBody = body[:classAt] + struct.pack("<II", 0, 1) + struct.pack("<Q", (0 << 32) | 1) + body[classAt + 8:]
     open(out, "wb").write(bytes(newBody) + struct.pack("<Q", fnv1a64(newBody)))
     print("class_edges_fed=1")
 
