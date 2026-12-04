@@ -1825,7 +1825,8 @@ inline constexpr const char* kQdBorrowedVerdictLegend =
 // Emitted only when a new-clone-of-reused-helper row is in the document: why no duplication row stands beside it.
 inline constexpr const char* kQdReusedCloneLegend =
     "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
-    "row is printed beside it. sym= is the member list, now= the reused helper's fan-in (tokens= reads as on every clone row). ";
+    "row is printed beside it. sym= is the member list, helper= the reused helper, now= its fan-in (tokens= and at= read as on every "
+    "clone row). ";
 
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
@@ -1919,7 +1920,8 @@ inline constexpr const char* kQdSimilarArgsLegend =
 // which is what puts members=, tokens= and idiom= on a first screen. A clean tree has none.
 inline constexpr const char* kQdCloneLegend =
     "CLONE ROWS name the whole group: members= its ids (sym= on new-clone-of-reused-helper, whose now= is the helper's fan-in), "
-    "tokens= its size in normalized tokens (a near pair's larger member). idiom= is a RECOGNIZED BODY SHAPE all members spell, "
+    "tokens= its size in normalized tokens (a near pair's larger member), at= each member's file:line, in members=/sym= order. "
+    "idiom= is a RECOGNIZED BODY SHAPE all members spell, "
     "from a closed set of five (threshold-ladder, "
     "switch-name-table, builder-chain, one-statement, call-sequence). idiom= alone changes nothing; a group that ALSO shares no "
     "non-keyword identifier between any two members, sits in pairwise-distinct enclosing contexts, and "
@@ -3412,7 +3414,7 @@ void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRow
     {
         case QdRowModel::RowShape::Members:
             rw::emitTo( out, "<r kind=\"duplication\" members=\"{}\" tokens=\"{}\"{}{}{}/>", ex( m.sym ), r.now, common,
-                        quality::cloneRowAttrs( r, /*json=*/false ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );   // QD-IDIOM-ELEMTYPE: why= when the operand path demoted it
+                        quality::cloneRowAttrs( r, /*json=*/false ) + quality::cloneLocationAttrs( r, /*json=*/false, ex ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );   // QD-IDIOM-ELEMTYPE: why= when the operand path demoted it
             return;
         case QdRowModel::RowShape::SymOnly:
             rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\"{}{}/>", r.kind, ex( m.sym ), common, qdExpandNextAttr( r, m ) );
@@ -3425,7 +3427,7 @@ void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRow
             rw::emitTo( out, "<r kind=\"{}\" sym=\"{}\" was=\"{}\" now=\"{}\"{}{}{}{}{}{}{}/>", r.kind, ex( m.sym ),
                         quality::rowValueText( r, r.was ), quality::rowValueText( r, r.now ), qdBarAttrOf( r.kind ), common,
                         r.ceiling != 0 ? " ceiling=\"" + std::to_string( r.ceiling ) + "\"" : std::string(), presentXmlAttr( "call", r.call, ex ),
-                        qdExpandNextAttr( r, m ), quality::cloneRowAttrs( r, /*json=*/false ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );
+                        qdExpandNextAttr( r, m ), quality::cloneRowAttrs( r, /*json=*/false ) + quality::cloneLocationAttrs( r, /*json=*/false, ex ), quality::tangleRowAttrs( r, /*json=*/false, ex ) );
             return;
     }
 }
@@ -3466,7 +3468,7 @@ void emitQdJsonRow( std::FILE* out, const rw::quality::Regression& r, const QdRo
         rw::emitTo( out, ",\"ceiling\":{}", r.ceiling ); // QD-ENTRY-CEILING (mirrors the XML)
     }
     rw::emitRaw( out, presentJsonMember( "call", r.call ).c_str() );   // QD-UNCHECKED-STATUS (mirrors the XML)
-    std::fputs( quality::cloneRowAttrs( r, /*json=*/true ).c_str(), out );   // LAND-809 (mirrors the XML)
+    std::fputs( ( quality::cloneRowAttrs( r, /*json=*/true ) + quality::cloneLocationAttrs( r, /*json=*/true, []( std::string_view s ) { return jsonStr( s ); } ) ).c_str(), out );   // LAND-809 (mirrors the XML)
     std::fputs( quality::tangleRowAttrs( r, /*json=*/true, []( std::string_view s ) { return jsonStr( s ); } ).c_str(), out );   // QD-TANGLE (mirrors the XML)
     rw::emitRaw( out, "}" );
 }

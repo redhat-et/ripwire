@@ -1755,7 +1755,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "idiom", "r idiom=: the recognized clone-body shape of a duplication row", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // QD-COUPLING (#845): the coupling row's tail (quality.h Regression::attrs, qcoupling.h CouplingFinding::attrs)
-    { "at", "r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    // CLONE-ROW-AT: one at= name, two row kinds: a clone row's member locations and a coupling row's unit (one reading defines both)
+    { "at", "r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb); on a clone row, each member's file:line in members=/sym= order", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "cbo", "r cbo=/rfc=: at=class: the coupled types as one set (C&K CBO) / its methods plus the methods they call (RFC), baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines rfc=
     { "ca", "r ca=/ce=: a coupling row's afferent (what depends on it) / efferent (what it depends on) count, baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines ce=
     { "i", "r i=/a=/d=: instability Ce/(Ca+Ce), abstractness, distance |A+I-1|, baseline..now (a= d= at=dir only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines a= d=
@@ -2026,6 +2027,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "members", "r members=: a duplication row's clone member ids (a merged overlap: the union)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // LAND-809: tokens= rides both clone kinds (new-clone-of-reused-helper prints it beside now= = the helper's fan-in)
     { "tokens", "r tokens=: clone group size in normalized tokens (near pair: larger member; merged row: largest), on its duplication row or on the new-clone-of-reused-helper row that replaces it", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "helper", "r helper=: on new-clone-of-reused-helper, the reused helper (now= is its fan-in)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // sim= and cover= are printed together or not at all (quality.h cloneRowAttrs), so one reading defines both
     { "sim", "r sim=/cover=: clone % alike (exact 100; near 2*LCS/(|a|+|b|), 80-99) / % of a member's body shared (LCS/|body|); floored, least", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines cover=
     // #228: which git-HEAD floor answered. A zero from a self-comparison and a zero from an archived
