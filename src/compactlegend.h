@@ -2184,6 +2184,75 @@ inline CompactRootInfo findCompactRoot( std::string_view doc ) noexcept
     return r;
 }
 
+// ── --legend=last ON EVERY VERB (r1204 lane legend-last-all-verbs, finding D1 O1) ──────────────────────────────────────
+// --for serves its own answer-first page (verbs_for.h); every other XML verb reaches stdout through the compact capture, and
+// until this lane a spelled --legend=last there was accepted and changed NO byte — a flag that silently does nothing. This moves
+// the answer's ONE legend comment (`<!-- ripwire VERB schema=...: ... -->`) after the rows and nothing else, keeping its parent:
+// a legend in the prolog goes to the epilog (straight after the root's close tag — a comment is legal Misc there), a legend
+// that opens the root goes straight before the root's close tag. A permutation: same bytes, same est_tokens= price, one legend
+// (G4 is about the count). test/legendlastcheck.sh (L3) holds it to "differs from the default by legend placement only".
+// No legend where the compact layer puts one, or a root with no close tag ending the answer: NotApplicable, and the caller
+// refuses the flag rather than serving the legend-first answer under a name that promised otherwise.
+enum class LegendLastOutcome : std::uint8_t
+{
+    Last,             // the answer now ends with its legend (moved there, or already there)
+    NotApplicable,
+};
+
+// [begin, end) of a "<!-- ripwire KEY schema=...:" comment that sits in the prolog or is the root's first child; npos otherwise
+// (a legend deeper in, or none — the caller does not guess).
+[[nodiscard]] inline std::pair<std::size_t, std::size_t> findLeadingLegend( std::string_view doc, const CompactRootInfo& root ) noexcept
+{
+    constexpr std::string_view kOpen      = "<!-- ripwire ";
+    const auto                 legendEnds = [doc, kOpen]( std::size_t at ) noexcept
+    {
+        if( at == std::string_view::npos || !doc.substr( at ).starts_with( kOpen ) )
+        {
+            return std::string_view::npos;
+        }
+        const std::size_t end    = doc.find( "-->", at );
+        const std::size_t colon  = doc.find( ':', at );
+        const std::size_t schema = doc.find( " schema=", at );
+        return ( end != std::string_view::npos && schema < colon && colon < end ) ? end + 3 : std::string_view::npos;
+    };
+    const std::size_t prologAt = doc.substr( 0, root.openBegin ).find( kOpen );
+    if( const std::size_t end = legendEnds( prologAt ); end != std::string_view::npos && end <= root.openBegin )
+    {
+        return { prologAt, end };
+    }
+    const std::size_t childAt = doc.find_first_not_of( " \n\r\t", root.openEnd );
+    if( const std::size_t end = legendEnds( childAt ); end != std::string_view::npos )
+    {
+        return { childAt, end };
+    }
+    return { std::string_view::npos, std::string_view::npos };
+}
+
+[[nodiscard]] inline LegendLastOutcome moveLegendLast( std::string& doc )
+{
+    const CompactRootInfo root = findCompactRoot( doc );
+    if( root.tag.empty() )
+    {
+        return LegendLastOutcome::NotApplicable;
+    }
+    const auto [begin, end] = findLeadingLegend( doc, root );
+    // the root's close tag ends the answer (trailing whitespace aside): a self-closing or unterminated root has no "after the rows"
+    const std::size_t docEnd    = doc.find_last_not_of( " \n\r\t" ) + 1;
+    const std::string closeTag  = "</" + std::string( root.tag ) + ">";
+    const bool        closesDoc = docEnd >= closeTag.size() && std::string_view( doc ).substr( docEnd - closeTag.size(), closeTag.size() ) == closeTag;
+    if( begin == std::string_view::npos || !closesDoc )
+    {
+        // an answer that already ends with its legend (an answer-first page) IS the --legend=last order: nothing to move, nothing refused
+        const std::size_t tailLegend = doc.rfind( "<!-- ripwire " );
+        return tailLegend != std::string::npos && tailLegend > root.openEnd ? LegendLastOutcome::Last : LegendLastOutcome::NotApplicable;
+    }
+    const std::string legend = doc.substr( begin, end - begin );
+    const std::size_t target = ( end <= root.openBegin ? docEnd : docEnd - closeTag.size() ) - legend.size();   // offset after the erase
+    doc.erase( begin, legend.size() );
+    doc.insert( target, legend );
+    return LegendLastOutcome::Last;
+}
+
 // The HEAD of the document: the root's open tag plus its FIRST CHILD's open tag (the <ctx>-wrapped verbs —
 // lego/skipped/notes — put their facts on the child). Completeness terms are read HERE, never from the whole
 // payload: `at=` on a nonlocal-state <cell> row or `limit=` on a skipped <f> row are different attributes
