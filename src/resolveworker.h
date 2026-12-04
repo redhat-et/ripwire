@@ -71,6 +71,7 @@ struct ResolveStats
     std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0;
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -86,6 +87,7 @@ struct ResolveStats
         canonAsks += o.canonAsks;       canonKeyed += o.canonKeyed; inheritedAsks += o.inheritedAsks; inheritedWalks += o.inheritedWalks;
         clauseAsks += o.clauseAsks;     clauseReads += o.clauseReads;   levelsQueued += o.levelsQueued;
         reachAsks += o.reachAsks;       reachKept += o.reachKept;
+        ladderSites += o.ladderSites;   ladderCands += o.ladderCands;   ladderGrouped += o.ladderGrouped;
     }
 };
 
@@ -733,9 +735,13 @@ struct ResolveWorker : ResolveRefs
         return f.namesCls != 0 && recvEv.inCone( f.cls, owner )   // a class-name receiver: the class or a base,
             && recvEv.onSide( ref, c, /*classSide=*/true );          // its CLASS side
     }
+    // RIPWIRE_STATS `[mem] ladder sites= cands= grouped=` (test/laddergroupscheck.sh): calls that entered the hedge ladder, the
+    // candidates ladderProves was asked about, and the calls answered through their list's groups
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0;
     auto ladderProves( LadderRefFacts& f, NodeId c ) -> bool
     {
         using Root = LadderRefFacts::Root;
+        ++ladderCands;
         const Reference& ref = f.ref;
         const Symbol&    cs  = ing.symbols[ c ];
         if( isMemberCallRef( ref ) )
@@ -2453,6 +2459,7 @@ struct ResolveWorker : ResolveRefs
                 PROFILE_SCOPE_DESCRIBE( "buildGraph/3a: hedge ladder (ladderProves over one call's candidates)" );
                 provedScratch.clear();
                 LadderRefFacts ladderFacts( r );   // the call's own facts, read once for all its candidates
+                ++ladderSites;
                 if( !memberRule3.empty() && !isMemberCallRef( r ) )
                 {
                     // an implicit receiver's Rule 3 answer, kept where the lookup proves it — Rule 3's own decision, as before
@@ -3228,6 +3235,7 @@ struct ResolveWorker : ResolveRefs
         t.clauseAsks     = narrower.identity.clauseAsks;        t.clauseReads = narrower.identity.clauseReads;
         t.levelsQueued   = narrower.identity.levelsQueued;
         t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
+        t.ladderSites    = ladderSites;             t.ladderCands = ladderCands;         t.ladderGrouped = ladderGrouped;
     }
 };
 
@@ -3667,6 +3675,7 @@ inline void reportResolveStats( std::span<const ResolveOut> outs )
     rw::emitTo( stderr, "[mem] canon_split asks={} keyed={}\n", t.canonAsks, t.canonKeyed );
     rw::emitTo( stderr, "[mem] inherited asks={} walks={}\n", t.inheritedAsks, t.inheritedWalks );
     rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
+    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped );
 }
 
 }   // namespace rw

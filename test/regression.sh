@@ -748,6 +748,7 @@ for _g in \
     jsxcallcheck \
     knownitemcheck \
     kotlincheck \
+    laddergroupscheck \
     landingcheck \
     langcensuscheck \
     langcheck \
