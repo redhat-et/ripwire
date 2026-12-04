@@ -411,7 +411,11 @@ constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHEC
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 368;          // bump on any grammar/.scm/extraction change
+                                                      // 368 = 2026-12-04, lane fn-as-value (a lane PLACEHOLDER above the train's 366; rich file tag 369): a C/C++/CUDA
+                                                      //   function named as a VALUE through a template-id (`twice<int>`), a qualified name (`ns::f`, `Cls::make`,
+                                                      //   `cu::kern<Op, In>`, `::f`) or under a cast (`(void*)f`) is a Value row (ingest_valuerefs.h transparent,
+                                                      //   memberPointerValueAt; test/fnvaluecheck.sh). It recorded none. kCacheVersion unchanged: no record changes shape.
                                                       // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
                                                       //   PRs cherry-picked together (each carried 359 on its branch):
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,

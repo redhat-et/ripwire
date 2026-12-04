@@ -197,6 +197,7 @@
  "flipcheck.sh": 13.1,
  "floormarkcheck.sh": 71.7,
  "fnptrcheck.sh": 11.3,
+ "fnvaluecheck.sh": 0.3,
  "foranswerfirstcheck.sh": 45.0,
  "forpagescheck.sh": 40.0,
  "forverbroutecheck.sh": 2.0,

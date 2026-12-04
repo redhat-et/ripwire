@@ -581,6 +581,7 @@ for _g in \
     fnliteralcheck \
     fnptrcheck \
     fnslotcheck \
+    fnvaluecheck \
     fnvbasischeck \
     foranchornscheck \
     foranswerfirstcheck \
