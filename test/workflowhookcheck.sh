@@ -464,12 +464,12 @@ if [ "$nscan" -gt 0 ] && [ -z "$dq" ]; then
 else
     no "(V5) $nscan files scanned; a double-quoted verbatim-question --for clause in:${dq:- (none, but nothing was scanned)}"
 fi
-# (V3) size pin: the text grows by at most 16 B over the 1,774 B it holds after WORKFLOW-QUOTE (train-072, owner 0.7.1: single
-#      quotes + plain words; 1,711 B before it, 1,695 B before VERBATIM-Q, 1,455 B on d46e04e80)
+# (V3) size pin: the text grows by at most 16 B over the 1,883 B it holds after ZSH-LINE (owner 12-04: +109 B for the zsh
+#      glob-quoting line; 1,774 B after WORKFLOW-QUOTE, 1,711 B before it, 1,695 B before VERBATIM-Q, 1,455 B on d46e04e80)
 tb="$( wc -c <"$TEXT" | tr -d ' ' )"
-[ "$tb" -le $(( 1774 + 16 )) ] \
-    && ok "(V3) the text is $tb B, at most 16 B over the 1,774 B after WORKFLOW-QUOTE" \
-    || no "(V3) the text is $tb B, more than 16 B over the 1,774 B after WORKFLOW-QUOTE"
+[ "$tb" -le $(( 1883 + 16 )) ] \
+    && ok "(V3) the text is $tb B, at most 16 B over the 1,883 B after ZSH-LINE" \
+    || no "(V3) the text is $tb B, more than 16 B over the 1,883 B after ZSH-LINE"
 # (V4) route pin on the fixture repo with the binary under test: a verbatim how question naming two symbols in backticks
 #      gets the --for page (not a verb route); a verbatim where-defined question naming one still ranks that definition first.
 #      (BUILD asked for the second to route to --defs: no --for route to --defs existed on main d46e04e80. S2 SUBJECT-ROUTE #909
