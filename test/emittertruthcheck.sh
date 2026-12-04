@@ -99,7 +99,8 @@ echo "== P2.1 silent truncation: --impact =="
 # L1 (2026-09-19): the CLI default legend is compact; these arms count real rows ('<s ', '<m ', '<hit '), and the compact legend spells those row shapes inside its comment, so they ask for the full legend.
 "$BIN" "$SRC" --impact=leaf --legend=full > "$TMP/impact.xml" 2>/dev/null
 rch="$( attr "$TMP/impact.xml" reaches )"; shw="$( attr "$TMP/impact.xml" shown )"; cap="$( attr "$TMP/impact.xml" capped )"
-rows="$( grep -o '<s ' "$TMP/impact.xml" | wc -l | tr -d ' ' )"
+# IMPACT-POINTER-TAIL: a cut window prints rows 11-40 as <t p= sym=name:L,...> pointer rows, one per file — each name:L is a printed row
+rows="$( python3 -c 'import re,sys; t=open(sys.argv[1]).read(); print(t.count("<s ")+sum(len(re.findall(r"[^,]+?:\d+(?:,|$)",s)) for s in re.findall(r"<t p=\"[^\"]*\" sym=\"([^\"]*)\"",t)))' "$TMP/impact.xml" )"
 if [ "$rch" = "60" ]; then ok "--impact reaches=60 (true blast radius)"; else no "--impact reaches='$rch' (want 60)"; fi
 if [ "$shw" = "40" ]; then ok "--impact shown=40 (printed slice)"; else no "--impact shown='$shw' (want 40)"; fi
 if [ "$cap" = "1" ]; then ok "--impact capped=1 on a truncated listing"; else no "--impact capped='$cap' (want 1)"; fi

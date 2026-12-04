@@ -45,6 +45,8 @@
 #include "darkflags.h"     // the shared dark-content gate harvest (flags)
 #include "flipimpact.h"    // the flags verb's `symbol` argument: one gate's flip blast radius
 #include "typeuse.h"       // L7: the impact verb's type tier (CLI ≡ MCP)
+#include "impactptrswitch.h"   // IMPACT-POINTER-TAIL: a cut impact window's rows past the first 10 as <t> pointer rows (CLI ≡ MCP)
+#include "impactptrrows.h"     // ... and their one renderer
 #include "docdrift.h"      // the shared doc-anchor verifier (doc_drift)
 #include "exemplar.h"      // §B6 M2: selectExemplar + kExemplarSelectionRule — the ONE selector/wording both surfaces use
 #include "mcprefusal.h"    // §B6 M7/M8/M9: the shared verb+field refusal table both MCP arms speak
@@ -3757,8 +3759,10 @@ inline std::optional<std::string> impactText( const std::string& root, const std
         imAttr.markNamed( imNamed, show[ i ] );
     }
     const DefTableListing imListing = defTableListing( imAttr.groups, imNamed );
-    const bool          imHasVia    = std::any_of( show.begin() + ipw.begin, show.begin() + ipw.end, [ & ]( NodeId n ) { return impactRowNameOnly( proven, n ); } );
-    const bool          imHasLink   = std::any_of( show.begin() + ipw.begin, show.begin() + ipw.end, [ & ]( NodeId n ) { return impactDirectLink( g, seeds, depth, n ); } );
+    // IMPACT-POINTER-TAIL (impactptrswitch.h), as on the CLI: past the window's full rows, one <t> pointer row per file
+    const std::size_t   imFullEnd   = impactptr::fullRowsEnd( ipw.begin, ipw.end, show.size(), page.limit, true );
+    const bool          imHasVia    = std::any_of( show.begin() + ipw.begin, show.begin() + imFullEnd, [ & ]( NodeId n ) { return impactRowNameOnly( proven, n ); } );
+    const bool          imHasLink   = std::any_of( show.begin() + ipw.begin, show.begin() + imFullEnd, [ & ]( NodeId n ) { return impactDirectLink( g, seeds, depth, n ); } );
     // BAND DC (handoffwindow.h): the complete call a windowing root names, the CLI root's all_next= by the same rule
     const std::string   imAllNext   = directRootAllNext( "--impact=", symbol, ipw.end < show.size(), show.size() );
     rw::emitTo( mem, "{}{}. {}{}{}{}{}{}{}{}{}{}{}{}-->", kImpactLegendOpen, kPageRaiseCapClause,
@@ -3767,8 +3771,9 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                     + importersRollupLegend( importTierRollupShown( imports ) ) ).c_str(),   // cut-fix E, as on the CLI; IMPACT-ROLLUP likewise
                   ( impactTsImportLegend( imports.importsUnresolved, imports.tsconfigUnread ) + impactNoFileEdgesLegend( imports.noFileEdgeLangs != 0 )   // #220: exactly when the root carries them, as on the CLI
                     + viaNameLegend( imHasVia, true )
-                    + viaLinkLegend( imHasLink ) + impactAnchorLegendFor( g, seeds, depth, show, ipw.begin, ipw.end ) ).c_str(),
-                  ( std::string( kTestedRowLegend ) + assertedLensLegend( false, anyAssertedRowIn( ing, impTestReach, show, ipw.begin, ipw.end ) ) ).c_str(),   // lane asserted-signal: present-only
+                    + viaLinkLegend( imHasLink ) + impactAnchorLegendFor( g, seeds, depth, show, ipw.begin, imFullEnd )
+                    + std::string( imFullEnd < ipw.end ? impactptr::kPointerRowLegend : std::string_view() ) ).c_str(),   // IMPACT-POINTER-TAIL
+                  ( std::string( kTestedRowLegend ) + assertedLensLegend( false, anyAssertedRowIn( ing, impTestReach, show, ipw.begin, imFullEnd ) ) ).c_str(),   // lane asserted-signal: present-only
                   impactTestedPartitionLegend( radius.tests, /*testsIgnored=*/false ),   // A6; IMPACT-TEST-TIER, as on the CLI (the server never drops tests)
                   kTestedLensBlindSpotLegend,                       // F-02: rides with the partition, byte-identical to the CLI twin
                   ( unprovenDefsVerbLegend( UnprovenDefsVerb::Impact, unprovenDefs > 0 ) + implsLegend( imContract.contracts > 0 ) ).c_str(),   // H1, BODILESS-SEED: exactly when the root carries them, as on the CLI
@@ -3809,13 +3814,15 @@ inline std::optional<std::string> impactText( const std::string& root, const std
     rw::emitRaw( mem, defTableXml( ing, imAttr.groups, imListing, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view(), DefRows::SoleToo ).c_str() );   // attrib-multidef; IMPACT-SOLE-DEF
     emitImpactFileRollupXml( mem, ing, imFiles, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view() );   // idea #6, as on the CLI
     const MemberOwners imOwners( ing );   // QUALNAME-1: n="Owner.name" on a member row, as on the CLI (memberowner.h)
-    for( std::size_t i = ipw.begin; i < ipw.end; ++i )
+    for( std::size_t i = ipw.begin; i < imFullEnd; ++i )
     { const Symbol& s = ing.symbols[ show[i] ];
       const std::string_view rp = imSingleRoot ? sarif::rootRelativeUri( ing.files[ s.fileId ], imRootPrefix ) : std::string_view( ing.files[ s.fileId ] );
       // A6: tested="1" only (never a literal 0) — see kTestedRowLegend. 0.6.5: d= as on the CLI row.
       rw::emitTo( mem, "<s t=\"{}\" n=\"{}\" p=\"{}:{}\"{}{}{}{}/>", symTag( s.kind ), ex( qualifiedMemberName( imOwners, s ) ).c_str(), ex( rp ).c_str(), s.line,
                     depthRunAttrXml( show, depth, i, ipw.begin ), radiusTierRowAttrXml( ing, impTestReach, show[i] ),   // IMPACT-TEST-TIER
                     impactLinkAttrs( g, proven, seeds, depth, show[ i ] ), imAttr.ofDefXml( show[i] ) ); }
+    rw::emitRaw( mem, impactptr::pointerRowsXml( ing, std::span<const NodeId>( show ).subspan( imFullEnd, ipw.end - imFullEnd ), imOwners, imSingleRoot,
+                                                 imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view() ).c_str() );   // IMPACT-POINTER-TAIL, as on the CLI
     // the import tier's rows, after the symbol rows and under their own tag — a different unit, so a
     // different element (see the CLI arm and kImpactImportTierLegend for why they are never one number).
     emitImportRowsXml( mem, ing, std::span<const std::uint32_t>( imports.files ).first( imports.shown ), imRootPrefix,
