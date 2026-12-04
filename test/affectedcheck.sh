@@ -484,9 +484,11 @@ done
 # ── 8e) #60 MED-3 residual: --for and the full dialect on the verbs the first sweep missed ────────────
 # The name-keyed compact rule covers everything that goes through compactLegendText. Two families do not:
 # --for builds its own two legend strips (verbs_for.h, present-only bits), and the full dialect is per-verb.
+# LEGEND-FLAG-BUDGET (12-04): a spelled --legend=compact --for is the default posture and serves the core legend (definitions one
+# pointer away), so the in-page clause arms below read the whole compact legend with RIPWIRE_NO_CORE_LEGEND=1, as corelegendcheck does.
 echo "=== (8e) #60: --for, and --legend=full on the verbs that were bare ==="
 for L in compact full; do
-    O="$( "$BIN" "$TMP/issue60prod" --no-cache --for='module scope of a file' --legend=$L 2>/dev/null )"
+    O="$( RIPWIRE_NO_CORE_LEGEND=1 "$BIN" "$TMP/issue60prod" --no-cache --for='module scope of a file' --legend=$L 2>/dev/null )"
     if printf '%s' "$O" | grep -q '&lt;file-scope&gt;'; then
         printf '%s' "$O" | grep -q 'modscope' \
             && ok "(8e) --for --legend=$L: row shown AND kind defined" \
@@ -507,7 +509,7 @@ for V in "--edit-check=setPhase" "--tree" "--path=<file-scope>,setPhase" "--conn
 done
 # inert again, in both --for dialects: the clause is a present-only bit, not a constant
 for L in compact full; do
-    "$BIN" "$TMP/noms" --no-cache --for='a leafy stalk' --legend=$L 2>/dev/null | grep -q 'modscope' \
+    RIPWIRE_NO_CORE_LEGEND=1 "$BIN" "$TMP/noms" --no-cache --for='a leafy stalk' --legend=$L 2>/dev/null | grep -q 'modscope' \
         && no "(8e) --for --legend=$L pays for the clause on a corpus with no owner" \
         || ok "(8e) --for --legend=$L: no owner ⇒ no clause (0 bytes when inert)"
 done
@@ -520,7 +522,7 @@ done
 # owner (index.ts's top-level call) AND a query that ranks nowhere near it: that combination is the arm.
 echo "=== (8f) #60: --for pays for the clause only when an owner row can be in the answer ==="
 for L in compact full; do
-    OWNED="$( "$BIN" "$TMP/issue60prod" --no-cache --for='module scope of a file' --legend=$L 2>/dev/null )"
+    OWNED="$( RIPWIRE_NO_CORE_LEGEND=1 "$BIN" "$TMP/issue60prod" --no-cache --for='module scope of a file' --legend=$L 2>/dev/null )"
     printf '%s' "$OWNED" | grep -q 'modscope\|MODULE SCOPE' \
         && ok "(8f) --for --legend=$L on a query that reaches the owner: the clause is present" \
         || no "(8f) --for --legend=$L: an owner row is reachable and the clause is missing"
@@ -531,7 +533,7 @@ done
 # the shape that paid ~154 B on every answer before this fix.
 for L in compact full; do
     for Q in "rank the graph with pagerank" "crawl the directory tree" "emit xml attributes"; do
-        AWAY="$( "$BIN" "$ROOT" --no-cache --for="$Q" --legend=$L 2>/dev/null )"
+        AWAY="$( RIPWIRE_NO_CORE_LEGEND=1 "$BIN" "$ROOT" --no-cache --for="$Q" --legend=$L 2>/dev/null )"
         if printf '%s' "$AWAY" | grep -q '&lt;file-scope&gt;'; then
             printf '%s' "$AWAY" | grep -q 'modscope\|MODULE SCOPE' \
                 && ok "(8f) --for --legend=$L '$Q': shows an owner row and defines it" \
@@ -557,7 +559,7 @@ done
 printf "import { emitXmlAttr1 } from '../src/xmlattr1'\n\nemitXmlAttr1('boot')\n" > "$TC/boot/start.ts"
 tc_seen=0
 for L in compact full; do
-    A="$( "$BIN" "$TC" --no-cache --for='emit xml attributes' --legend=$L 2>/dev/null )"
+    A="$( RIPWIRE_NO_CORE_LEGEND=1 "$BIN" "$TC" --no-cache --for='emit xml attributes' --legend=$L 2>/dev/null )"
     T="$( printf '%s' "$A" | perl -0ne 'print $1 if /(<tail\b.*?<\/tail>)/s' )"
     REST="$( printf '%s' "$A" | perl -0pe 's/<tail\b.*?<\/tail>//s' )"
     # PREMISE: the owner's file is in the tail, and nowhere else in the document (not a head row)

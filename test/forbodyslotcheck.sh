@@ -677,7 +677,9 @@ rrun common --for="$Q_RUN" >"$TMP/q1.common.xml"
 # premises read the RIPWIRE_NO_HEAD_RR=1 twin of the same answer; every body / no-body assertion still reads the answer as served.
 for r in cpp rs py ts go deep other; do RIPWIRE_NO_HEAD_RR=1 rrun "$r" --for="$Q_FORGE" >"$TMP/q1.$r.so.xml"; done
 RIPWIRE_NO_HEAD_RR=1 rrun common --for="$Q_RUN" >"$TMP/q1.common.so.xml"
-rrun cpp --for="$Q_FORGE" --legend=compact >"$TMP/q1.cpp.c.xml"
+# R3 reads the pick= clause IN the compact legend: since LEGEND-FLAG-BUDGET (12-04) a spelled --legend=compact page over its class
+# cap swaps the legend for the core pointer first, so this run keeps the in-page legend with RIPWIRE_NO_CORE_LEGEND=1
+RIPWIRE_NO_CORE_LEGEND=1 rrun cpp --for="$Q_FORGE" --legend=compact >"$TMP/q1.cpp.c.xml"
 if r="$( chk bodiesattr "$TMP/q1.cpp.c.xml" pick member )" && r2="$( chk legend "$TMP/q1.cpp.c.xml" "${R3_STRS[@]}" )"; then
     ok "(D5/R3) pick=member body (C++): the compact legend reads pick= and says what reason=owner does not mean"
 else no "(D5/R3) pick=member body (C++): ${r:-} ${r2:-}"; fi

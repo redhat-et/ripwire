@@ -396,7 +396,9 @@ if [ "$( rc e4 )" = 0 ] && [ "$( count e4 '<graph_verb ' )" = 0 ] && [ "$( count
 else no "(e4) rc=$( rc e4 ) graph_verb=$( count e4 '<graph_verb ' ) copy_p=$( count e4 'copy_p' )"; fi
 
 # (b1) met bridge across a declined virtual call
-RIPWIRE_NO_HOP_BODY=1 run "$F3" b1 --for="path from ConnectionImpl::onFileEvent to ConnectionManagerImpl::onData"
+# the arm reads the met_bridge clause IN the page legend: since LEGEND-FLAG-BUDGET (12-04) a spelled --legend=compact page over
+# its class cap swaps the legend for the core pointer first, so the arm keeps the in-page legend with RIPWIRE_NO_CORE_LEGEND=1
+RIPWIRE_NO_CORE_LEGEND=1 RIPWIRE_NO_HOP_BODY=1 run "$F3" b1 --for="path from ConnectionImpl::onFileEvent to ConnectionManagerImpl::onData"
 RIPWIRE_NO_HOP_BODY=1 run "$F3" b1v --path=ConnectionImpl::onFileEvent,src/filter_manager.cc:onContinueReading
 facts="$( python3 - "$TMP/b1.xml" "$TMP/b1v.xml" <<'PY'
 import re, sys
