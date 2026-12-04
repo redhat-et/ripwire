@@ -77,6 +77,7 @@ struct AffectedSeeds
     std::vector<NodeId>        seeds;                  // deduped seed symbols, id asc (both readings)
     std::vector<NodeId>        walkSeeds;              // seeds OUTSIDE test paths — the caller walk's roots
     std::vector<std::uint32_t> seedTestFiles;          // matched TEST files, file id asc, deduped
+    std::vector<std::uint32_t> seedTestHelpers;        // E9: the subset of seedTestFiles that also seed the walk (isTestTreeHelperPath)
     std::size_t                unprovenDefs  = 0;      // H1: the decl→def residue, summed over the SYMBOL items (a path item adds 0)
     bool                       sawFileItem   = false;  // at least one item read as a path pattern
     bool                       sawSymbolItem = false;  // at least one item read as a symbol
@@ -99,21 +100,30 @@ inline const char* affectedSeededBy( const AffectedSeeds& sel ) noexcept
 // The partition itself, over the DEDUPED seed set and therefore over both readings: a bare symbol name that
 // resolves into a test file is the same fact as a path pattern that matched one — the symbol changed, its
 // test must be run, and nothing that test "reaches" answers the question asked.
+// E9 (r1204): a test-tree HELPER (filter.h isTestTreeHelperPath — under test/ by directory, not a test by its language's
+// own naming rule, e.g. test/e2e/framework/cgroups/cgroups.go) is BOTH: still a matched test file (listed, as before)
+// and a walk seed, so the tests that call it — its own cgroups_test.go first — are reached and partnered. Counted on
+// seed_test_helpers= so the reader sees which reading a test-tree file got.
 inline void partitionAffectedSeedsByTestPath( const IngestResult& ing, AffectedSeeds& sel )
 {
     for( NodeId n : sel.seeds )
     {
-        const std::uint32_t fileId = ing.symbols[n].fileId;
-        if( isTestPath( rootRelPath( ing, fileId ) ) )
-        {
-            sel.seedTestFiles.push_back( fileId );
-        }
-        else
+        const std::uint32_t    fileId = ing.symbols[n].fileId;
+        const std::string_view rel    = rootRelPath( ing, fileId );
+        if( !isTestPath( rel ) )
         {
             sel.walkSeeds.push_back( n );
+            continue;
+        }
+        sel.seedTestFiles.push_back( fileId );
+        if( isTestTreeHelperPath( rel ) )
+        {
+            sel.walkSeeds.push_back( n );
+            sel.seedTestHelpers.push_back( fileId );
         }
     }
     rw::sortutil::sortUnique( sel.seedTestFiles );
+    rw::sortutil::sortUnique( sel.seedTestHelpers );
 }
 
 inline AffectedSeeds resolveAffectedSeeds( const IngestResult& ing, std::string_view spec )
@@ -452,6 +462,13 @@ inline std::string_view runFirstLegend( bool on ) noexcept
     return on ? kRunFirstLegend : std::string_view();
 }
 
+// E9 (r1204): the clause for seed_test_helpers=, spliced only when the root carries it (absent at zero, so every answer
+// without a test-tree helper keeps its bytes).
+inline constexpr std::string_view kSeedTestHelpersLegend =
+    "seed_test_helpers=N (only when nonzero): of the seed_test_files=, N are helpers in a test tree that are not tests by their "
+    "language's naming rule (Go *_test.go, Python test*.py, Java *Test, JS *.test.*, Ruby *_spec); each is listed AND seeds "
+    "the caller walk, and its own <stem>_test partner is named. ";
+
 // The legend clause every emitter splices next to its rows — one wording, so the four verbs cannot drift.
 // Written long, measured (477 B), cut to the shortest honest form — test/testgatelegendbudgetcheck.sh's ratchet.
 inline constexpr std::string_view kTestRowEvidenceLegend =
@@ -480,7 +497,14 @@ inline AffectedAnswer affectedAnswer( const IngestResult& ing, const Graph& g, c
     }
     // partners are named after the files the walk seeds live in (both argument readings); a matched TEST file
     // is a row on its own evidence, exactly as it was before F1
-    out.rows = rankTestRows( ing, out.reach, depth, nullptr, splitChangedFilesOfSymbols( ing, sel.walkSeeds ).src, sel.seedTestFiles );
+    // E9: a walked test-tree helper is a file a partner test may be named after too (cgroups.go → cgroups_test.go)
+    std::vector<std::uint32_t> partnerOf = splitChangedFilesOfSymbols( ing, sel.walkSeeds ).src;
+    if( !sel.seedTestHelpers.empty() )
+    {
+        partnerOf.insert( partnerOf.end(), sel.seedTestHelpers.begin(), sel.seedTestHelpers.end() );
+        rw::sortutil::sortUnique( partnerOf );
+    }
+    out.rows = rankTestRows( ing, out.reach, depth, nullptr, partnerOf, sel.seedTestFiles );
     for( const TestRow& r : out.rows )
     {
         out.testFiles.push_back( r.fileId );
@@ -2567,6 +2591,7 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
                  "{}"     // hono-20/textual-20: the run-first clause, exactly when the root carries run_first=
                  "{}"     // IX-5: the class-new group's clause, exactly when the group renders
                  "{}"     // AF5: the unused= clause, exactly when the root carries it
+                 "{}"     // E9: the seed_test_helpers= clause, exactly when the root carries it
                  "{}{}-->{}", kTestRowEvidenceLegend, runHintClauseFor( afRowsXml, runners.rootRelative() ),
                  // H1: the decl→def residue resolveAffectedSeeds summed over the symbol items. A file:name item whose
                  // definitions were dropped seeded the walk with declarations alone, which reached the reader as a bare
@@ -2574,12 +2599,15 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
                  runFirstLegend( !afRunFirst.empty() ),
                  afClassNew.empty() ? std::string_view() : kClassNewLegend,
                  afUnused.empty() ? std::string() : ( std::string( kAffectedUnusedLegend ) + std::string( kUnusedReasonsLegend ) ),
+                 sel.seedTestHelpers.empty() ? std::string_view() : kSeedTestHelpersLegend,
                  unprovenDefsVerbLegend( UnprovenDefsVerb::Affected, sel.unprovenDefs > 0 ).c_str(),
                  graphCountFloorBrief( rw::graphGaugeClauses( g ) ).c_str(), rootRelPathsLegend( singleRoot ) );
-    rw::emitTo( out, "<affected changed=\"{}\" seeded_by=\"{}\" seeds=\"{}\" seed_test_files=\"{}\" tests=\"{}\" reached=\"{}\"{}{} script_gates_unmodelled=\"{}\""
+    rw::emitTo( out, "<affected changed=\"{}\" seeded_by=\"{}\" seeds=\"{}\" seed_test_files=\"{}\"{} tests=\"{}\" reached=\"{}\"{}{} script_gates_unmodelled=\"{}\""
                  "{}"   // hono-20: run_first=, where the run-first head ends; absent unless it splits
                  " order=\"evidence\" partners=\"{}\"{}{}>",
-                 ex( spec ).c_str(), affectedSeededBy( sel ), seeds.size(), sel.seedTestFiles.size(), testFiles.size(), reach.size(),
+                 ex( spec ).c_str(), affectedSeededBy( sel ), seeds.size(), sel.seedTestFiles.size(),
+                 countFieldOrEmpty( "seed_test_helpers", sel.seedTestHelpers.size(), /*json=*/false ).c_str(),   // E9: absent at zero
+                 testFiles.size(), reach.size(),
                  unprovenDefsAttrXml( sel.unprovenDefs ).c_str(),   // H1: beside the zero it qualifies; absent at zero
                  afUnused.empty() ? std::string() : std::format( " unused=\"{}\"", sel.unusedItems.size() ),   // AF5: absent at zero
                  scriptGatesUnmodelledCount( ing ),

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -59,20 +60,11 @@ inline bool endsWithLowerAscii( std::string_view s, std::string_view e ) noexcep
 // or pinned gate), confirmed by a repo-wide `find -type d -name __tests__` returning nothing before this
 // change landed. jest's OTHER default pattern half — a bare `test.js`/`spec.js` filename with no leading
 // dot or underscore (`?(*.)+(spec|test).[tj]s?(x)`) — is a narrower, separate gap this fix does not close.
-inline bool isTestPath( std::string_view p ) noexcept
+// The FILENAME half of isTestPath, factored out so isTestTreeHelperPath below asks the same question without a second
+// copy of the heuristics: test_*.*, the shell test-*.sh / *-test.sh allowlist, the dotted Angular/Nest suffixes, and
+// *_test.* / *.test.* / *_spec.* / *.spec.*.
+inline bool isTestFileName( std::string_view fn ) noexcept
 {
-    // directory segment: test/, tests/ or __tests__/  (bounded by '/' or start)
-    for( std::string_view seg : { std::string_view( "test/" ), std::string_view( "tests/" ), std::string_view( "__tests__/" ) } )
-    {
-        if( hasDirSegment( p, seg ) )
-        {
-            return true;
-        }
-    }
-
-    // filename heuristics
-    const std::size_t      sl = p.rfind( '/' );
-    const std::string_view fn = ( sl == std::string_view::npos ) ? p : p.substr( sl + 1 );
     if( fn.rfind( "test_", 0 ) == 0 )
     {
         return true; // test_*.*
@@ -98,6 +90,78 @@ inline bool isTestPath( std::string_view p ) noexcept
         }
     }
     return false;
+}
+
+inline bool isTestPath( std::string_view p ) noexcept
+{
+    // directory segment: test/, tests/ or __tests__/  (bounded by '/' or start)
+    for( std::string_view seg : { std::string_view( "test/" ), std::string_view( "tests/" ), std::string_view( "__tests__/" ) } )
+    {
+        if( hasDirSegment( p, seg ) )
+        {
+            return true;
+        }
+    }
+    const std::size_t sl = p.rfind( '/' );
+    return isTestFileName( ( sl == std::string_view::npos ) ? p : p.substr( sl + 1 ) );
+}
+
+// ── E9 (r1204): a HELPER inside a test tree — test-path by DIRECTORY, source by its language's own rule ──────────
+// isTestPath reads every file under test/ or tests/ as a test. For a language whose toolchain discovers tests by FILE
+// NAME, that is wrong for the helpers those trees hold: `go test` compiles only *_test.go, so kubernetes'
+// test/e2e/framework/cgroups/cgroups.go is ordinary package code with its own cgroups_test.go beside it. Read as a
+// test, a changed helper was listed to run and never walked, so `--affected=…/cgroups.go` answered
+// seed_test_files="7" reached="0" and never named cgroups_test.go (expts SWEEP_C E9, sha 6bfa7f0074).
+//
+// True when `p` is a test path ONLY because of a test directory, its filename is not a test by the generic rule
+// (isTestFileName), and its extension belongs to a language whose test discovery is name-based:
+//   Go          *_test.go only (the go tool's rule; no directory convention exists)
+//   Python      unittest's default pattern test*.py (test_x.py, tests.py) or pytest's *_test.py; conftest.py,
+//               models.py, __init__.py under tests/ are helpers
+//   Java/Kotlin/Scala/Groovy  Surefire/Failsafe defaults: Test*, *Test, *Tests, *TestCase, IT*, *IT, *ITCase; Spock *Spec
+//   Ruby        *_test.rb, test_*.rb (minitest), *_spec.rb (RSpec)
+//   JS/TS       *.test.* / *.spec.* (jest's name half); a file under __tests__/ stays a test (jest's directory half)
+// A language whose test tree IS its convention (C/C++, ObjC, Bash, Rust's tests/*.rs crates, C#'s attribute-discovered
+// projects) has no such file: its test-tree files stay tests, exactly as before. Callers keep the file a test (it is
+// still listed) and ADD it as a walk seed, so the classification can only add rows, never hide one.
+inline bool isTestTreeHelperPath( std::string_view p ) noexcept
+{
+    if( hasDirSegment( p, "__tests__/" ) || !( hasDirSegment( p, "test/" ) || hasDirSegment( p, "tests/" ) ) )
+    {
+        return false;
+    }
+    const std::size_t      sl = p.rfind( '/' );
+    const std::string_view fn = ( sl == std::string_view::npos ) ? p : p.substr( sl + 1 );
+    if( isTestFileName( fn ) )
+    {
+        return false;
+    }
+    const std::size_t dot = fn.rfind( '.' );
+    if( dot == std::string_view::npos || dot == 0 )
+    {
+        return false;
+    }
+    const std::string_view stem = fn.substr( 0, dot );
+    const auto             extIs = [ & ]( std::initializer_list<std::string_view> es )
+    {
+        return std::ranges::any_of( es, [ & ]( std::string_view e ) { return endsWithLowerAscii( fn.substr( dot ), e ); } );
+    };
+    const auto startsWith = [ & ]( std::string_view k ) { return stem.rfind( k, 0 ) == 0; };
+    const auto endsWith   = [ & ]( std::string_view k ) { return stem.size() >= k.size() && stem.substr( stem.size() - k.size() ) == k; };
+    if( extIs( { ".go" } ) )
+    {
+        return true;   // isTestFileName already said it is not *_test.go
+    }
+    if( extIs( { ".py" } ) )
+    {
+        return !startsWith( "test" );   // unittest's test*.py; pytest's *_test.py is isTestFileName's
+    }
+    if( extIs( { ".java", ".kt", ".scala", ".groovy" } ) )
+    {
+        return !( startsWith( "Test" ) || startsWith( "IT" ) || endsWith( "Test" ) || endsWith( "Tests" ) || endsWith( "TestCase" )
+                  || endsWith( "IT" ) || endsWith( "ITCase" ) || endsWith( "Spec" ) );
+    }
+    return extIs( { ".rb", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts" } );   // names already ruled by isTestFileName
 }
 
 // ── L8: the WHOLE test partition — path OR in-file convention ────────────────────────────────────────────
