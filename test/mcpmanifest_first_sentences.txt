@@ -26,7 +26,7 @@ memory_recall	Most relevant memory notes / docs for a task, full text — the fe
 mentions	Docs (markdown plans/designs) that name a code symbol in a backtick.
 owners	Bus-factor: recency-weighted (6-month half-life) author ownership per file.
 path_between	Does A REACH B, and HOW? — the shortest directed CALL path between two symbols, hop-by-hop.
-quality_baseline	PIN the quality floor: writes .ripwire_quality_baseline stamped with the current git HEAD sha, snapshotting every kind quality_delta reports.
+quality_baseline	PIN the quality floor: writes .ripwire_quality_baseline stamped with the current git HEAD sha, snapshotting every kind quality_delta reports except coupling.
 quality_delta	Your PR self-check, run every time you think a change is DONE — pairs with the CLI-only --test-gate (names the tests to run + the untested blast radius; not MCP-exposed) to form the pre-PR gate.
 rank_by	The SAME architecture map 'analyze' serves, ranked by a different signal instead of plain PageRank.
 replace_symbol_body	Replace a symbol's ENTIRE definition (signature through closing brace) with new_body — splices over the full def span, preserving every byte outside it verbatim; new_body must be a complete, well-formed definition.
