@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-03, train-072 r3-fixes API-ARITY-PUBLIC-SET: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kQSnapCacheScheme 44 -> 45, and
+#   serializeSnapshot / deserializeSnapshot / computeSnapshot gain publicParamsBySym + its known byte (a BLOB SHAPE change after
+#   the publicApi set; test/lib/qsnapblob.py walks it). kParserVer and kCacheVersion unchanged. Hash ed035afd55…7eb7f7bb.
 # 2026-12-03, train-072 r3-fixes: RE-DERIVED with UPDATE_GOLDEN=1 on the train tip. kParserVer and kIngestParserVerMirror
 #   364 -> 366 (rich 367), ONE bump for the cherry-picked #993 (Java enhanced_for_statement, @inverteum) and #965 (Ruby
 #   block nesting, @rdxrahul12); each re-pinned for 359 on its own branch, and that pin is not taken. Hash 165fea1c0a…63d43cdd.

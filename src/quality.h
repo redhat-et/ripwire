@@ -434,6 +434,11 @@ struct Snapshot
     std::vector<std::uint64_t>             cloneGroups; // sorted hash(sorted member canonIds)
     std::vector<std::uint64_t>             dead;        // sorted hash(canonId) of dead-candidate symbols
     std::vector<std::uint64_t>             publicApi;   // Q1 contract drift — sorted hash(canonId) of PUBLIC/exported symbols (see publicapi::apiByNode)
+    // v45 API-ARITY-PUBLIC-SET — hash(canonId) → MAX parameter count over the PUBLIC definitions of the key only: the api-surface
+    // arity compare reads it, so a non-public same-key method (TS and C# method keys carry no class) growing is no contract change.
+    // publicParamsKnown: recorded by this binary; a sidecar without its `apiparamson` line compares the all-symbol paramsBySym.
+    gtl::btree_map<std::uint64_t, std::uint32_t> publicParamsBySym;
+    bool                                         publicParamsKnown = false;
     std::vector<DefectSiteKey>             defectSites; // the defect-shape kind — sorted (anchor, site) records, one per offending site (a multiset), plus each scanned file's presence record
     CouplingSnap                           coupling;    // v44: the coupling kind's file graph, directory rollup and type graph (qcoupling.h); known=false = not recorded
     // QD-GIT-RENAME-HEAL — NEVER SERIALIZED: the git-recorded earlier paths (newest first) of each current file the rename record
@@ -5029,7 +5034,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // directory rollup, and the at="class" facts: type identities, RFC, type edges, the unread-language mask and the unproven-edge
 // count), and one digest per unread language (paths + bytes of its non-test files, #990 fix round 1). A v43 blob is short by
 // it. Bumped 43 -> 44.
-constexpr std::uint32_t kQSnapCacheScheme = 44;
+// v45 (2026-12-03, train-072 r3-fixes, API-ARITY-PUBLIC-SET) — a BLOB SHAPE change: the Snapshot gained publicParamsBySym (the MAX
+// parameter count over a key's PUBLIC definitions) and its known byte, after the publicApi set. The api-surface arity compare reads
+// it, so a non-public same-key method growing no longer makes a gating row on an untouched exported one. A v44 blob is short by it.
+// Bumped 44 -> 45. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 45;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -5133,6 +5142,8 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     putVec( s.cloneGroups );
     putVec( s.dead );
     putVec( s.publicApi );
+    putValMap( s.publicParamsBySym );   // v45 (API-ARITY-PUBLIC-SET), then whether it was recorded at all
+    qsnapPut( buf, std::uint8_t( s.publicParamsKnown ? 1 : 0 ) );
     qsnapPut( buf, std::uint32_t( s.defectSites.size() ) );   // v18: the defect-shape (anchor, site) records, in sorted order
     for( const DefectSiteKey& d : s.defectSites )
     {
@@ -5245,6 +5256,16 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         s.tangleCapKnown = known != 0;
         return true;
     };
+    const auto getPublicParamsKnown = [ & ]() -> bool
+    {
+        std::uint8_t known = 0;
+        if( !qsnapGet( p, end, known ) )
+        {
+            return false;
+        }
+        s.publicParamsKnown = known != 0;
+        return true;
+    };
     const auto getHashMap = [ & ]( gtl::btree_map<std::uint64_t, std::uint64_t>& m ) -> bool
     {
         std::uint32_t n = 0;
@@ -5323,7 +5344,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
     };
 
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getTangleKnown() || !getHashMap( s.tangleCapBySym ) || !getTangleCapKnown() || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
-        || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling ) )
+        || !getValMap( s.publicParamsBySym ) || !getPublicParamsKnown() || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling ) )
     {
         return false;
     }
@@ -7531,6 +7552,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     Snapshot snap;
     snap.tangleKnown = true;                                                             // QD-TANGLE: this binary records the tangle inputs
     snap.tangleCapKnown = true;                                                          // TANGLE-RULE: ... and their block facts
+    snap.publicParamsKnown = true;                                                       // API-ARITY-PUBLIC-SET: ... and the public arity
     MoveIdentities moveIds;                                                              // MOVED-BODY: the move identity of every body over a bar
     std::vector<std::uint32_t> codeLoc = codeLocByNode( ing, &moveIds );                 // Q-DIAL-3: the verbosity kind's metric is CODE lines
     const std::vector<std::uint64_t>& moveCid = moveIds.cid;
@@ -7576,6 +7598,8 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
         if( publicByNode[i] != 0 )
         {
             snap.publicApi.push_back( key );
+            std::uint32_t& slot = snap.publicParamsBySym[ key ];
+            slot = std::max( slot, std::uint32_t( s.params ) );   // the MAX over the public overloads only (API-ARITY-PUBLIC-SET)
         }
     }
     recordMoveSketches( snap, moveIds, keyOf );   // MOVES: the sketch beside each recorded move identity
@@ -8054,6 +8078,14 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     {
         f << "api " << std::hex << h << std::dec << '\n';
     }
+    if( s.publicParamsKnown )
+    {
+        f << "apiparamson 1\n";   // API-ARITY-PUBLIC-SET: the public-only arity below was recorded
+    }
+    for( const auto& [h, v] : s.publicParamsBySym )
+    {
+        f << "apiparams " << std::hex << h << std::dec << ' ' << v << '\n';
+    }
     writeDefectSiteLines( f, s.defectSites );
     // Was an unconditional `return true`: a stream that failed to flush still reported a written baseline.
     // The descriptor answers for the bytes, so a full disk is now a failure the caller can report.
@@ -8227,7 +8259,8 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
           if( is.fail() || on != 1u ) { DISCLOSE( stats, BaselineReadStats::DisclosureWhy::MalformedLine ); return; } known = true; };
 
         if( kind == "ccx" || kind == "loc" || kind == "nest" || kind == "params" || kind == "mask" || kind == "maskr" || kind == "maskfd" || kind == "stub" || kind == "body" || kind == "clone" || kind == "dead" || kind == "api" || kind == "head" || kind == "defs"
-         || kind == "producer" || kind == "defect" || kind == "tangle" || kind == "tangleon" || kind == "tanglecap" || kind == "tanglecapon" )
+         || kind == "producer" || kind == "defect" || kind == "tangle" || kind == "tangleon" || kind == "tanglecap" || kind == "tanglecapon"
+         || kind == "apiparams" || kind == "apiparamson" )
         {
             ++recognizedLineCount;                                    // structure seen — this file IS a baseline
         }
@@ -8311,6 +8344,14 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         else if( kind == "api" )
         {
             readSet( out.publicApi );
+        }
+        else if( kind == "apiparamson" )
+        {
+            readOnFlag( out.publicParamsKnown );   // API-ARITY-PUBLIC-SET: a sidecar without this line compares the all-symbol arity
+        }
+        else if( kind == "apiparams" )
+        {
+            readValMap( out.publicParamsBySym );
         }
         else if( kind == "defect" )
         {
@@ -10680,6 +10721,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     healMap( base.locBySym );
     healMap( base.nestBySym );
     healMap( base.paramsBySym );
+    (void) fillAliasHoles( base.publicParamsBySym, al );   // API-ARITY-PUBLIC-SET: re-filed with paramsBySym, not counted (one healed key, one count)
     healMap( base.defsBySym );
     healMap( base.maskBySym );
     healMap( base.maskReportBySym );
@@ -13771,8 +13813,13 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     //       MAX; a public-only now-side reads a lower MAX for the same unchanged set → a phantom
     //       contract-change row, and a gating exit, on a CLEAN tree (gate: test/qualitycrosslangcheck.sh).
     //       Same-set aggregation on both sides makes a clean tree vacuously regression-free by construction.
-    //       Known, accepted cost: a colliding non-public same-name symbol with a higher arity masks a real
-    //       arity change on the public one — inherent to bare-name keying, identical to the `params` kind.
+    //       API-ARITY-PUBLIC-SET (v45): the same-set rule now reads the PUBLIC set on both sides — the baseline's
+    //       publicParamsBySym against the MAX over this tree's public definitions of the key — so a non-public
+    //       same-key definition (a TS or C# method key carries no class: `class Beta { run(a) }` beside an exported
+    //       `Alpha.run`, or a private overload of a public method) neither raises nor masks the public arity. Both
+    //       sides are still a MAX over one set, so a clean tree stays regression-free by construction. A baseline
+    //       that did not record the public arity (an older sidecar: publicParamsKnown false) compares the
+    //       all-symbol MAX on both sides as before.
     // Report each canonId once — overloads collapse to one canonId, so gate on "not already reported this
     // key" to avoid one <r> per overload.
     gtl::btree_map<std::uint64_t, std::uint32_t> nowParamsBySym;
@@ -13798,6 +13845,17 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
 
     ScratchMap<std::uint8_t> apiSeen( ing.symbols.size() );
     const std::vector<std::uint8_t> publicByNode = publicapi::apiByNode( ing, root );
+    gtl::btree_map<std::uint64_t, std::uint32_t> nowPublicParamsBySym;   // API-ARITY-PUBLIC-SET: the now side of publicParamsBySym
+    for( NodeId i = 0; i < ing.symbols.size() && base.publicParamsKnown; ++i )
+    {
+        if( i < g.canonId.size() && !g.canonId[i].empty() && publicByNode[i] != 0 )
+        {
+            std::uint32_t& slot = nowPublicParamsBySym[ keyByNode[i] ];
+            slot = std::max( slot, std::uint32_t( ing.symbols[i].params ) );
+        }
+    }
+    const auto& wasArity = base.publicParamsKnown ? base.publicParamsBySym : base.paramsBySym;   // one set on both sides
+    auto&       nowArity = base.publicParamsKnown ? nowPublicParamsBySym : nowParamsBySym;
     std::uint32_t apiUnread = 0;   // api-unread=: the languages of definitions this change added or re-shaped whose surface no row reads
     bool          apiReportOnly = false;
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
@@ -13841,12 +13899,12 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             continue;
         }
 
-        const auto pit = base.paramsBySym.find( key );
-        if( pit == base.paramsBySym.end() )
+        const auto pit = wasArity.find( key );
+        if( pit == wasArity.end() )
         {
             continue; // no baseline params recorded — nothing to compare
         }
-        const std::uint32_t nowParams = nowParamsBySym[ key ];                // MAX-aggregated — see the overload-trap note above
+        const std::uint32_t nowParams = nowArity[ key ];                      // MAX-aggregated — see the overload-trap note above
         if( nowParams == pit->second )
         {
             continue;

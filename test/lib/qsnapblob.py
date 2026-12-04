@@ -48,6 +48,7 @@ def parse(path, sha):
     dead = [struct.unpack_from("<Q", body, cur + 4 + 8 * i)[0] for i in range(n)]
     cur += 4 + n * 8
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 8   # publicApi
+    n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 12 + 1   # publicParamsBySym (v45) + its known byte
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16  # defectSites (v18): anchor + site per record
     cur, classAt, dirsAt = coupling(body, cur)                              # the coupling record (v44, src/qcoupling.h appendCouplingBlob)
     if cur != len(body):

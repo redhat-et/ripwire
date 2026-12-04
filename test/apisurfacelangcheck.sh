@@ -501,6 +501,92 @@ if [ -z "$( apirows "$LG" )" ]; then no "legend twin: premise — the CUDA/Metal
 elif printf '%s' "$LG" | grep -q 'is sev="minor" whatever its size'; then no "legend twin: the report-only clause rides on a tree whose rows gate"
 else ok "legend twin: no report-only clause on a tree whose rows gate"; fi
 
+# ── API-ARITY-PUBLIC-SET: the arity compare reads the PUBLIC definitions of a key on both sides. A TS or C# method key carries
+#    no class, so a non-public same-key method growing (or a private overload of a public method) is no contract change of the
+#    untouched exported one. Red before: a gating row (exit 2) on Alpha.run / Gamma.Go / Alpha.Run. Premise: in the same repo a
+#    PUBLIC method that grew has its gating row; zero FAILS. ──
+repo tsovl; T2="$WORK/tsovl"
+cat > "$T2/w.ts" <<'EOF'
+export class Alpha {
+  run(a: number, b: number): number { return a + b; }
+}
+class Beta {
+  run(a: number): number { return a; }
+}
+export class Grow {
+  grows(a: number): number { return a; }
+}
+export function use(): number { return new Beta().run(1); }
+EOF
+base tsovl
+cat > "$T2/w.ts" <<'EOF'
+export class Alpha {
+  run(a: number, b: number): number { return a + b; }
+}
+class Beta {
+  run(a: number, b: number, c: number): number { return a; }
+}
+export class Grow {
+  grows(a: number, b: number, c: number): number { return a; }
+}
+export function use(): number { return new Beta().run(1, 2, 3); }
+EOF
+OT2="$( delta tsovl )"   # status 2 from the premise row; the arms below judge the rows
+if apirows "$OT2" | grep -E 'sym="([^"]*[:.])?grows"' | grep -q 'gating="1"'; then
+    ok "arity-public (ts) premise: the exported Grow.grows that grew has its gating row"
+    if apirows "$OT2" | grep -qE 'sym="([^"]*[:.])?run"'; then no "arity-public (ts): non-exported Beta.run growing made a row on Alpha.run: $( apirows "$OT2" | grep run )"
+    else ok "arity-public (ts): non-exported Beta.run growing makes no row on the untouched exported Alpha.run"; fi
+else no "arity-public (ts) premise: no gating row for grows — the absence arm is not judged: $( apirows "$OT2" )"; fi
+
+repo csovl; C2="$WORK/csovl"
+cat > "$C2/W.cs" <<'EOF'
+public class Alpha
+{
+    public int Run(int a, int b) { return a + b; }
+    private int Run(int a) { return a; }
+}
+public class Beta
+{
+    private int Go(int a) { return a; }
+}
+public class Gamma
+{
+    public int Go(int a, int b) { return a; }
+}
+public class Delta
+{
+    public int Grows(int a) { return a; }
+}
+EOF
+base csovl
+cat > "$C2/W.cs" <<'EOF'
+public class Alpha
+{
+    public int Run(int a, int b) { return a + b; }
+    private int Run(int a, int b, string c) { return a; }
+}
+public class Beta
+{
+    private int Go(int a, int b, int c) { return a; }
+}
+public class Gamma
+{
+    public int Go(int a, int b) { return a; }
+}
+public class Delta
+{
+    public int Grows(int a, int b, int c) { return a; }
+}
+EOF
+OC2="$( delta csovl )"   # status 2 from the premise row
+if apirows "$OC2" | grep -E 'sym="([^"]*[:.])?Grows"' | grep -q 'gating="1"'; then
+    ok "arity-public (cs) premise: the public Delta.Grows that grew has its gating row"
+    for n in Run Go; do
+        if apirows "$OC2" | grep -qE "sym=\"([^\"]*[:.])?$n\""; then no "arity-public (cs): a private $n growing made a row: $( apirows "$OC2" | grep "$n" )"
+        else ok "arity-public (cs): a private $n growing makes no row on the untouched public $n"; fi
+    done
+else no "arity-public (cs) premise: no gating row for Grows — the absence arms are not judged: $( apirows "$OC2" )"; fi
+
 # ── API-ROOT-SLASH: root `.` normalizes to "/cwd/"; the Cargo.toml walk must still read the ROOT manifest, so a root-level BIN
 #    crate (no [lib], no src/lib.rs) has no API and an unrelated dirty edit flips no visibility. Red before: every pub fn of the
 #    root crate was a contract-change row. Premise: a member LIBRARY crate under lib/ in the same tree still reports its grown
