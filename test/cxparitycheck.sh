@@ -67,17 +67,11 @@ REQUIRED = {
     'rb.rb':   ['sw', 'bo', 'te', 'nl', 'tc', 't2'],
     'ph.php':  ['sw', 'bo', 'te', 'nl', 'tc', 't2', 'nc'],
     'l.lua':   ['bo', 'nl'],
-    'e.ex':    ['sw', 'bo', 'tc', 't2'],
+    'e.ex':    ['sw', 'swc', 'bo', 'tc', 't2'],
     'cl.clj':  ['sw', 'swc', 'swt', 'swd', 'bo', 'te', 'teq', 'tef', 'nl', 'tc', 't2', 'co', 'oc'],
 }
-# KNOWN, deliberately left (asserted AT their current value so any move is seen): Elixir's two gaps sit on the
-# cc_walk lines #997 (Clojure control forms) rewrites on the same train, so they wait for a follow-up on top of it.
-#   e.ex sw : the `_ ->` arm still counts (cx 5) — the stab_clause decision is a cc_walk disjunct, not an arm-node predicate.
-#   e.ex t2 : `try` scores ccx once as a container; each rescue clause is not yet its own +1 (ccx 1, not 2).
-KNOWN = {
-    ('e.ex', 'sw'): ((5, 1, 1), 'Elixir `_ ->` arm still counts (cc_walk disjunct; follow-up after #997)'),
-    ('e.ex', 't2'): ((3, 1, 1), 'Elixir try scores ccx once, not per rescue clause (follow-up after #997)'),
-}
+# KNOWN exceptions: none. (Elixir's `_ ->` arm and per-`rescue` ccx were KNOWN until the CX-PARITY Elixir follow-up.)
+KNOWN = {}
 fails = 0
 def no(msg):
     global fails
