@@ -552,7 +552,11 @@ inline std::vector<std::uint8_t> apiByNode( const IngestResult& ing, std::string
     const auto exports = exportNamesByFile( ing );
     std::vector<std::vector<NodeId>> byFile = defsByFile( ing, only );
     std::error_code ec;
-    const std::string rootAbs = root.empty() ? std::string() : fs::absolute( fs::path( std::string( root ) ), ec ).lexically_normal().generic_string();
+    std::string rootAbs = root.empty() ? std::string() : fs::absolute( fs::path( std::string( root ) ), ec ).lexically_normal().generic_string();
+    while( rootAbs.size() > 1 && rootAbs.back() == '/' )
+    {
+        rootAbs.pop_back();   // root `.` normalizes to "/cwd/": the Cargo.toml walk stops above stopAbs.size(), so a kept slash skipped the root manifest
+    }
     for( std::uint32_t f = 0; f < byFile.size(); ++f )
     {
         std::vector<NodeId>& ids = byFile[f];

@@ -501,6 +501,26 @@ if [ -z "$( apirows "$LG" )" ]; then no "legend twin: premise — the CUDA/Metal
 elif printf '%s' "$LG" | grep -q 'is sev="minor" whatever its size'; then no "legend twin: the report-only clause rides on a tree whose rows gate"
 else ok "legend twin: no report-only clause on a tree whose rows gate"; fi
 
+# ── API-ROOT-SLASH: root `.` normalizes to "/cwd/"; the Cargo.toml walk must still read the ROOT manifest, so a root-level BIN
+#    crate (no [lib], no src/lib.rs) has no API and an unrelated dirty edit flips no visibility. Red before: every pub fn of the
+#    root crate was a contract-change row. Premise: a member LIBRARY crate under lib/ in the same tree still reports its grown
+#    pub fn; zero FAILS. ──
+repo rsroot; RR="$WORK/rsroot"; mkdir -p "$RR/src" "$RR/lib/src"
+printf '[package]\nname = "app"\nversion = "0.1.0"\n' > "$RR/Cargo.toml"
+printf 'mod util;\nfn main() { util::helper(1); }\n' > "$RR/src/main.rs"
+printf 'pub fn helper(a: i32) -> i32 { a }\n' > "$RR/src/util.rs"
+printf '[package]\nname = "lib"\nversion = "0.1.0"\n[lib]\npath = "src/lib.rs"\n' > "$RR/lib/Cargo.toml"
+printf 'pub fn grown(a: i32) -> i32 { a }\n' > "$RR/lib/src/lib.rs"
+base rsroot
+printf 'mod util;\nfn main() { let _ = util::helper(2); }\n' > "$RR/src/main.rs"
+printf 'pub fn grown(a: i32, b: i32, c: i32) -> i32 { a + b + c }\n' > "$RR/lib/src/lib.rs"
+ORR="$( delta rsroot )"   # root `.`: delta() runs from inside the repo
+if apirows "$ORR" | grep -qE 'sym="([^"]*[:.])?grown"'; then
+    ok "root-slash (rust) premise: the member library's grown pub fn has its row"
+    if apirows "$ORR" | grep -qE 'sym="([^"]*[:.])?helper"'; then no "root-slash (rust): the root bin crate's helper flipped visibility under root '.': $( apirows "$ORR" | grep helper )"
+    else ok "root-slash (rust): root '.' reads the root Cargo.toml — the bin crate's pub fn helper is no API, no row"; fi
+else no "root-slash (rust) premise: no row for the library's grown — the absence arm is not judged: $( apirows "$ORR" )"; fi
+
 # ── disclosure: a tree holding a language whose surface the kind does not read names it on the root ──
 # Protobuf stays unread: its wire contract is field numbers and types, not a definition's visibility or parameter count.
 repo pb; PB="$WORK/pb"; mkdir -p "$PB/proto"
