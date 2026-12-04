@@ -398,6 +398,9 @@ struct CcAccum
     std::uint32_t            blockNext = 0;
     bool                     declTop   = false;            // the node being noted starts a top-level block: a declaration there is top-level
     std::uint64_t            topNames  = 0;                // a 64-bit filter over the top-level slots' names (crossName_bit): a read whose bit is clear is no top-level local
+    // Clojure `case` test forms as sorted (start, end) byte spans, recorded once when the walk reaches the case list (cc_keywordFacts):
+    // each test is then one binary search, not a rescan of the case's children per child. Empty in every other language.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> inertSpans;
 };
 
 // QD-TANGLE FLAT DISPATCH (the false-positive class STAGE0 2.4 named: parseArgs, an `if( a == "--flag" )` chain; envoy's 40-case
@@ -2318,7 +2321,8 @@ struct CcKeywordFacts
     bool control = false;
     bool inert   = false;
 };
-CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept;
+// Not noexcept: a `case` list records its test spans into `inertSpans` (allocates; see A4-F25 on cc_walk).
+CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans );
 
 // Elixir controls are ordinary calls whose target text supplies the keyword.
 inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) noexcept
@@ -2329,12 +2333,12 @@ inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) no
     return { decision ? 1u : 0u, control, keyword == "quote" };
 }
 
-inline CcKeywordFacts cc_keywordFacts( TSNode n, Lang lang, std::string_view src ) noexcept
+inline CcKeywordFacts cc_keywordFacts( TSNode n, Lang lang, std::string_view src, CcAccum& acc )
 {
     switch( lang )
     {
         case Lang::Elixir:  return cc_elixirControlFacts( n, src );
-        case Lang::Clojure: return clojureControlFacts( n, src );
+        case Lang::Clojure: return clojureControlFacts( n, src, acc.inertSpans );
         default:            return {};
     }
 }
@@ -2388,7 +2392,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         const std::uint32_t ctrl = ( evCtx != nullptr && isNamed ) ? ev_noteNode( *evCtx, n, t, frame.ctrl, lang, src ) : frame.ctrl;
 
         // cyclomatic (flat decision count) accumulated in the SAME DFS as cognitive — one walk, both metrics.
-        const CcKeywordFacts keyword = isNamed ? cc_keywordFacts( n, lang, src ) : CcKeywordFacts{};
+        const CcKeywordFacts keyword = isNamed ? cc_keywordFacts( n, lang, src, acc ) : CcKeywordFacts{};
         if( keyword.inert )
         {
             continue; // quoted AST is not executed control flow
