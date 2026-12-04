@@ -14,7 +14,8 @@
 //     dispatch, macro aliases past a cap, untied or contract definitions). Then the repo-wide gauges (graph_ambiguous=
 //     graph_unresolved= graph_unindexed=), counts_floor=, the test partition hop_tested= hop_untested= and next= go, and
 //     stop="exact: every caller of SYM in the indexed tree; call lines listed." rides the root.
-//   * --defs=NAME[,NAME] (and a routed where-defined question, verbs_forroute.h): every <name> set="exact" and no root window.
+//   * --defs=NAME[,NAME] (and a routed where-defined question that asks for the definition alone, verbs_forroute.h — DEFS-ROUTE-NOSTOP:
+//     nothing after its definition word but a scope): every <name> set="exact" and no root window.
 //     stop="exact: every definition of NAME in the indexed tree, with its lines. Nothing more to find."
 //   * --grep=LITERAL (and a routed find-literal question): the root's set="exact" (complete="1": an exhaustive literal scan, no
 //     window, no held-back tier). A next= that continues the scan goes; one naming another verb (--uses= of the carrier, --at= of the

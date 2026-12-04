@@ -44,7 +44,9 @@
 #include <vector>
 
 #include "infra/namesplit.h"   // isIdentChar — the ASCII word byte
+#include "infra/tablelookup.h" // isOneOf — is a word one of a table
 #include "lexical.h"           // routeLower — the ASCII-lowered task
+#include "lookupwidenswitch.h" // lookupWidenOn — HOW-NOT-DEFS-ROUTE's switch (rule 2's multi-part guard)
 
 namespace rw::forroute
 {
@@ -717,6 +719,88 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     return seen;
 }
 
+} // namespace detail
+
+// HOW-NOT-DEFS-ROUTE and the lookup widening's guards (owner 12-04; EXPLORE-CAP stage 0 Q3, tmp/orch-1204/explore-cap/scripts/q3_widen.py,
+// transcribed): a question that asks MORE than one terminal thing. Rule 2 below (whereDefinedRule) and lookupgate.h's widening read the
+// same function, so the two cannot drift; it lives here rather than in lookupgate.h because lookupgate.h includes this file (through
+// questionclass.h). Each guard is read on the ASCII-lowered question, backtick spans included (q3_widen.py reads the whole text):
+//   G1  two or more wh-words (where which what how why who when), counted as occurrences
+//   G2  how | why | path from | call chain | chain from | flow | lowest common | trace | thread request | step from
+//   G5  a wh-word after the question's first definition word: "the `RunDebugLocators` RPC message defined, and where does the DAP store
+//       register and handle it" (nl5-zed-06) names one wh-word, and its second part is not a definition (added by the builder: the
+//       held-out row G1 misses; on the 184 dev rows and 117 real calls it moves no row q3_widen.py moved)
+// MEASURED (stage 0): the 0.7.1 question-text arm served 5 wrong stops (a routed --defs "Nothing more to find" while the question's other
+// parts were missing: mf2-axum-02, mf2-pydantic-09, cu-09, cu-10, cu-15); G1/G2 alone take all 5 off the route.
+inline constexpr std::string_view kWhWords[] = { "where", "which", "what", "how", "why", "who", "when" };
+inline constexpr std::string_view kHowWords[] = { "how", "why", "path from", "call chain", "chain from", "flow", "lowest common", "trace",
+                                                  "thread request", "step from" };
+// The definition words G5 and the routed stop read the question's parts from: rule 2's verbs and the widening's nouns.
+inline constexpr std::string_view kDefinitionNouns[] = { "definition", "definitions", "declaration", "declarations" };
+// What a question asks after its first definition word.
+enum class PastDefinition : std::uint8_t
+{
+    Nothing,       // no definition word, or only a scope / punctuation after it ("where is `X` defined in src/a.h?")
+    Conjunction,   // another part with no wh-word: "`X` defined and its callers", "definition, signature"
+    WhClause,      // another wh-clause: "`X` defined, and where does … handle it" (G5)
+};
+namespace detail
+{
+// Every maximal run of \w bytes of `lq` (isWordAt), left to right.
+template <class Word>
+inline void forEachWord( std::string_view lq, Word&& word )
+{
+    std::size_t at = 0;
+    while( at < lq.size() )
+    {
+        if( !isWordAt( lq, at ) )
+        {
+            ++at;
+            continue;
+        }
+        const std::size_t from = at;
+        while( at < lq.size() && isWordAt( lq, at ) )
+        {
+            ++at;
+        }
+        word( lq.substr( from, at - from ), from );
+    }
+}
+} // namespace detail
+[[nodiscard]] inline PastDefinition pastDefinition( std::string_view lq )
+{
+    std::size_t defEnd = std::string_view::npos;
+    detail::forEachWord( lq, [ & ]( std::string_view w, std::size_t at )
+    {
+        if( defEnd == std::string_view::npos && ( rw::isOneOf( w, detail::kDefinitionWords ) || rw::isOneOf( w, kDefinitionNouns ) ) )
+        {
+            defEnd = at + w.size();
+        }
+    } );
+    if( defEnd == std::string_view::npos )
+    {
+        return PastDefinition::Nothing;
+    }
+    const std::string_view rest = lq.substr( defEnd );
+    bool wh = false, conj = rest.find_first_of( ",;" ) != std::string_view::npos;
+    detail::forEachWord( rest, [ & ]( std::string_view w, std::size_t )
+    {
+        wh   = wh || rw::isOneOf( w, kWhWords );
+        conj = conj || w == "and" || w == "or" || w == "plus" || w == "also";
+    } );
+    return wh ? PastDefinition::WhClause : conj ? PastDefinition::Conjunction : PastDefinition::Nothing;
+}
+// G1, G2 or G5 on the ASCII-lowered question `lq`.
+[[nodiscard]] inline bool multiPartQuestion( std::string_view lq )
+{
+    std::size_t wh = 0;
+    detail::forEachWord( lq, [ & ]( std::string_view w, std::size_t ) { wh += rw::isOneOf( w, kWhWords ) ? 1 : 0; } );
+    return wh >= 2 || detail::hasAnyCue( lq, kHowWords, /*wholeWord=*/true ) || pastDefinition( lq ) == PastDefinition::WhClause;
+}
+
+namespace detail
+{
+
 // Rule 2: a where-defined question on a bound subject. nullopt: the rule does not apply (rule 3 and 4 decide); an empty decision:
 // NO route (the chain is the answer: the --for page with <reexports>; "hops" no longer reads as transitive here); else --defs, on a
 // subject the question spells in backticks.
@@ -724,6 +808,11 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
 {
     const bool whereCue = s.cue == "where-defined" || s.cue.empty();   // "where `X` is defined" reads no cue: no other cue leads
     if( s.symbol.empty() || !whereCue || !hasAnyCue( lq, kDefinitionWords, /*wholeWord=*/true ) )
+    {
+        return std::nullopt;
+    }
+    // HOW-NOT-DEFS-ROUTE: a question that asks more than where the subject is defined keeps the ranked page (rules 3-4 still read it)
+    if( rw::lookupwiden::lookupWidenOn() && multiPartQuestion( lq ) )
     {
         return std::nullopt;
     }
