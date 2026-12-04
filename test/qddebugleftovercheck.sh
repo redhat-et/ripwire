@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# qddebugleftovercheck.sh — gate for the debug-leftover --quality-delta kind (lane qd-debug-leftover, r1204; arXiv:2610.11041):
-# a native debug print the change ADDED as a code line is a row, report-only, in every language family the rule spells,
-# and the precision guard keeps the prints that ARE the product out.
+# qddebugleftovercheck.sh — gate for placeholder's debug-leftover facet (lane qd-debug-leftover, r1204; arXiv:2610.11041):
+# a native debug print the change ADDED as a code line is a placeholder row carrying facet="debug-leftover", report-only,
+# in every language family the rule spells, and the precision guard keeps the prints that ARE the product out.
 #
 #   (F) FIRES, one arm per language family: an existing function gains its language's ad-hoc print — Python print(,
 #       JavaScript console.log(, TypeScript console.debug(, Go fmt.Println(, Rust dbg!(, Java System.out.println(,
 #       Kotlin println(, Swift print(, C# Console.WriteLine(, PHP var_dump(, Ruby p, Elixir IO.inspect(, C printf( with
-#       "DEBUG" in the line, C++ std::cerr << "debug ...". Each row is kind="debug-leftover", sev="minor" (the symbol
-#       existed), with no origin and no gating=.
+#       "DEBUG" in the line, C++ std::cerr << "debug ...". Each row is kind="placeholder" facet="debug-leftover",
+#       sev="minor" (the symbol existed), with no origin and no gating=.
 #   (N) a NEW function holding a print keeps origin="new-symbol" and does not gate either; the whole run exits 0, gating="0".
 #   (G) the precision GUARD, each read off the same successful run that produced every (F) row:
 #       a CLI print in main.go and under cmd/ (a program's output is its product), a test file, a vendor/ file,
 #       a function whose name says it prints (printUsage), print(..., file=sys.stderr), a C printf with no debug word,
 #       Ruby `p = 3` (an assignment), a print inside a Python docstring (not a code line) — none is a row.
-#   (L) the row's legend sentence is present when a row is, and --quality-kinds=debug-leftover runs the kind alone.
+#   (L) the facet's legend sentence is present when a row is, and --quality-kinds=placeholder carries the facet rows.
 #
-# Red on the pre-kind binary: (F), (N) and (L) find no debug-leftover row. Operates in temp dirs; the repo is never touched.
+# Red on the pre-facet binary: (F), (N) and (L) find no debug-leftover row. Operates in temp dirs; the repo is never touched.
 #
 # Usage:  bash test/qddebugleftovercheck.sh "$PWD/build/ripwire"
 set -u
@@ -303,7 +303,7 @@ if { [ "$RC" = 0 ] || [ "$RC" = 2 ]; } && printf '%s' "$OUT" | grep -q '<quality
 else
     RUN_OK=0; no "the delta run failed (rc=$RC): $( head -c 300 "$WORK/err" )"
 fi
-rows(){ printf '%s' "$OUT" | tr '>' '\n' | grep '<r kind="debug-leftover"'; }
+rows(){ printf '%s' "$OUT" | tr '>' '\n' | grep '<r kind="placeholder"' | grep 'facet="debug-leftover"'; }
 row(){ rows | grep "sym=\"[^\"]*$1\""; }
 
 # ── (F) one arm per language family ─────────────────────────────────────────────────────────────────────
@@ -313,7 +313,7 @@ for arm in py:py_handle js:jsRender ts:tsLoad go:GoCompute rs:rs_sum java:javaAd
     lang="${arm%%:*}"; sym="${arm#*:}"
     r="$( row "$sym" )"
     if [ -n "$r" ] && printf '%s' "$r" | grep -q 'sev="minor"' && ! printf '%s' "$r" | grep -q 'origin=' && ! printf '%s' "$r" | grep -q 'gating='; then
-        ok "(F) $lang: the print added to $sym is a minor, non-gating debug-leftover row"; fired=$(( fired + 1 ))
+        ok "(F) $lang: the print added to $sym is a minor, non-gating placeholder facet=\"debug-leftover\" row"; fired=$(( fired + 1 ))
     else
         no "(F) $lang: no minor debug-leftover row for $sym: '${r:-none}'"
     fi
@@ -327,7 +327,7 @@ else
     no "(N) new-symbol debug-leftover row wrong: '${r:-none}'"
 fi
 if [ "$RC" = 0 ] && printf '%s' "$OUT" | grep -q 'gating="0"' && [ "$fired" -gt 0 ]; then
-    ok "(N) debug-leftover rows never gate (rc 0, gating=0, $fired rows fired)"
+    ok "(N) debug-leftover facet rows never gate (rc 0, gating=0, $fired rows fired)"
 else
     no "(N) the run gated or fired nothing: rc=$RC fired=$fired"
 fi
@@ -346,19 +346,18 @@ else
 fi
 
 # ── (L) the legend sentence and the kind selector ───────────────────────────────────────────────────────
-if [ "$fired" -gt 0 ] && printf '%s' "$OUT" | grep -q 'debug-leftover never gates'; then
-    ok "(L) the debug-leftover legend sentence rides the rows"
+if [ "$fired" -gt 0 ] && printf '%s' "$OUT" | grep -q "the row's growth includes a native debug print"; then
+    ok "(L) the debug-leftover facet's legend sentence rides the rows"
 else
     no "(L) no debug-leftover legend sentence (fired=$fired)"
 fi
-SEL="$( cd "$R" && "$BIN" . --quality-delta --quality-kinds=debug-leftover --no-cache --legend=compact 2>/dev/null )"; SRC=$?
-nsel=$( printf '%s' "$SEL" | tr '>' '\n' | grep -c '<r kind="debug-leftover"' )
-nother=$( printf '%s' "$SEL" | tr '>' '\n' | grep '<r kind="' | grep -vc '<r kind="debug-leftover"' )
-if [ "$SRC" = 6 ] || [ "$SRC" = 0 ]; then :; fi
-if [ "$nsel" -gt 0 ] && [ "$nother" = 0 ]; then
-    ok "(L) --quality-kinds=debug-leftover runs the kind alone ($nsel rows, rc=$SRC)"
+SEL="$( cd "$R" && "$BIN" . --quality-delta --quality-kinds=placeholder --no-cache --legend=compact 2>/dev/null )"; SRC=$?
+nsel=$( printf '%s' "$SEL" | tr '>' '\n' | grep '<r kind="placeholder"' | grep -c 'facet="debug-leftover"' )
+nother=$( printf '%s' "$SEL" | tr '>' '\n' | grep '<r kind="' | grep -vc '<r kind="placeholder"' )
+if [ "$nsel" = "$fired" ] && [ "$fired" -gt 0 ] && [ "$nother" = 0 ]; then
+    ok "(L) --quality-kinds=placeholder carries the same $nsel facet rows and nothing else (rc=$SRC)"
 else
-    no "(L) --quality-kinds=debug-leftover: $nsel kind rows, $nother other rows, rc=$SRC"
+    no "(L) --quality-kinds=placeholder: $nsel facet rows (full run $fired), $nother other rows, rc=$SRC"
 fi
 
 [ "$fail" = 0 ] && echo "qddebugleftovercheck: OK" || echo "qddebugleftovercheck: FAIL"

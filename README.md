@@ -983,7 +983,7 @@ firing on the same function is corroboration rather than one metric counted twic
 That matters most for code an agent wrote. Empty-catch error masking is **+47%** more common in
 AI-authored commits, a function rewritten again inside two weeks **+15%** more likely, and reuse is
 *declining* as AI's share of commits grows (GitClear, *AI Copilot Code Quality*, 2026). Ten of
-`--quality-delta`'s 15 kinds each target one measured mode like those (the eleventh, `placeholder`,
+`--quality-delta`'s 14 kinds each target one measured mode like those (the eleventh, `placeholder`,
 lists the stubs and TODOs a change adds, and never gates; the twelfth, `defect-shape`, catches four
 defect shapes review kept finding by hand —
 new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled new function,

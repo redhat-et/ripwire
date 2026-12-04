@@ -418,8 +418,8 @@ struct Snapshot
     gtl::btree_map<std::uint64_t, std::uint32_t> maskReportBySym; // the REPORT-ONLY part of maskBySym's count: widened handler shapes that do not gate in the symbol's language (kHandlerShapeGates); absent = 0
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefaultBySym; // the failure-default part of maskBySym's count (handlershape.h): a row whose count of it grew carries facet="failure-default"; absent = 0
     gtl::btree_map<std::uint64_t, std::uint32_t> placeholderBySym; // the placeholder kind — hash(canonId) → COUNT of stub / TODO constructs in the symbol (SUM over overloads, like maskBySym)
-    gtl::btree_map<std::uint64_t, std::uint32_t> debugBySym;  // the debug-leftover kind — hash(canonId) → COUNT of counted debug prints in the symbol (SUM over overloads, like placeholderBySym)
-    bool                                         debugKnown = false;   // the counts above were taken: a sidecar or blob without them judges no debug-leftover row
+    gtl::btree_map<std::uint64_t, std::uint32_t> debugBySym;  // placeholder's debug-leftover facet — the part of placeholderBySym's count that is counted debug prints (absent = 0)
+    bool                                         debugKnown = false;   // placeholderBySym counts the prints: a sidecar or blob without it is compared without them
     gtl::btree_map<std::uint64_t, std::uint64_t> bodyHashBySym; // §D#4 short-horizon-churn — pathQualifiedKey(path,scope,name) → fnv1a64 of the RAW body bytes (change detection; literal-only edits move NO metric, so metrics can't detect them). Path-qualified since v6: a bare canonId key folded every scope-less same-named symbol ACROSS FILES into one join identity (the W1-S2 cross-file churn misattribution)
     gtl::btree_map<std::uint64_t, std::uint64_t> moveCidBySym;  // QD-ENTRY-CEILING MOVED-BODY — qualityKey → moveCidOf (the scrubbed hash of the callable's BODY), recorded only for a function or method over the ccx or the line bar or able to reach the tangle bar (tangleCanReachBar): the baseline half of "this new function is a body the same diff removed elsewhere" (origin="moved"). A sidecar or blob without it recognizes no move
     gtl::btree_map<std::uint64_t, std::uint64_t> bodyCidBySym;  // QD-RENAME-IDENTITY — qualityKey → moveCidOf of EVERY function or method (the MAX over overloads, read only where defsBySym is 1): the baseline half of "this new key is a vacated key's body under a new name or file" (ContentMoves). A sidecar or blob without it matches no rename
@@ -551,20 +551,20 @@ inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResul
     }
 }
 
-// ─── THE FIFTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
+// ─── THE FOURTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
 // --quality-kinds=K[,K] runs a subset of the kinds (the replay a degraded --quality-delta=A..B hands back), and the
 // degraded range form runs the subset its changed files can decide. Each kind stays a separately reported, separately
 // skippable unit: the mask decides which passes run and which rows are kept, never how a row is computed — a kind that
 // runs computes its rows with the same code and the same bars as in a full answer. Alphabetical, the order every list
 // of them (kinds_skipped=, the refusal, the help) is spelled in.
 inline constexpr std::string_view kQualityKindNames[] = {
-    "api-surface", "complexity", "coupling", "dead-code", "debug-leftover", "defect-shape", "duplication", "error-masking", "nesting",
+    "api-surface", "complexity", "coupling", "dead-code", "defect-shape", "duplication", "error-masking", "nesting",
     "new-clone-of-reused-helper", "params", "placeholder", "short-horizon-churn", "tangle", "verbosity",
 };
 using KindMask = std::uint16_t;
 inline constexpr KindMask kAllKinds = KindMask( ( 1u << std::size( kQualityKindNames ) ) - 1u );
-static_assert( std::size( kQualityKindNames ) == 15 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
-// the kind's bit, or 0 for a name that is not one of the fifteen
+static_assert( std::size( kQualityKindNames ) == 14 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
+// the kind's bit, or 0 for a name that is not one of the fourteen
 inline constexpr KindMask kindBit( std::string_view kind ) noexcept
 {
     const auto* const at = std::find( std::begin( kQualityKindNames ), std::end( kQualityKindNames ), kind );
@@ -1328,7 +1328,7 @@ struct ConstructCounts
     gtl::btree_map<std::uint64_t, std::uint32_t> mask;         // every error-masking hit (→ Snapshot::maskBySym)
     gtl::btree_map<std::uint64_t, std::uint32_t> maskReport;   // the REPORT-ONLY subset of `mask` (→ maskReportBySym): widened shapes whose (shape, language) is not in kHandlerShapeGates
     gtl::btree_map<std::uint64_t, std::uint32_t> placeholder;  // stub / TODO hits (→ Snapshot::placeholderBySym)
-    gtl::btree_map<std::uint64_t, std::uint32_t> debug;        // debug-print hits outside the exempt files and symbols (→ Snapshot::debugBySym)
+    gtl::btree_map<std::uint64_t, std::uint32_t> debug;        // debug-print hits outside the exempt files and symbols, ALSO counted in `placeholder` (→ Snapshot::debugBySym)
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefault; // the failure-default subset of `mask` (→ failureDefaultBySym): it names the row's facet
 };
 
@@ -1436,7 +1436,7 @@ inline void tallyMaskHit( ConstructCounts& counts, std::uint64_t key, std::strin
     }
 }
 
-// ── the debug-leftover kind's precision guard: WHERE a debug print counts ─────────────────────────────
+// ── placeholder's debug-leftover facet — its precision guard: WHERE a debug print counts ─────────────────────────────
 // A print is the product in some code and a leftover in the rest; the line cannot tell them apart, its ROLE can.
 // Measured (r1204, kubernetes history, the only corpus here with history: 200 added print-like lines): 170 sat in
 // cmd/, test/, *_test files, hack/, examples/ or tools/ — the program's output or a test's — and every fire left
@@ -1444,6 +1444,8 @@ inline void tallyMaskHit( ConstructCounts& counts, std::uint64_t key, std::strin
 // the vendored program's own output. So a file under a test, CLI, script, example, doc, build or vendored directory,
 // a test file (filter.h isTestPath), or an entry-point / build file by name, never counts; neither does a symbol whose
 // NAME says printing is its job (log, print, dump, report, usage, ...). Each is a recall floor, never a finding.
+// The facet= a placeholder row carries when its growth includes a counted debug print.
+inline constexpr std::string_view kPlaceholderDebugFacet = "debug-leftover";
 inline constexpr std::string_view kDebugPrintExemptDirs[] = {
     "__mocks__", "__tests__", "bench", "benches", "benchmark", "benchmarks", "bin", "cli", "cmd", "demo", "demos", "doc", "docs", "e2e",
     "example", "examples", "fixture", "fixtures", "generators", "hack", "management", "node_modules", "playground", "sample", "samples",
@@ -1545,7 +1547,9 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
         const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
         if( owner != kNoNode && !debugPrintExemptPath( relForHash( ing.files[h.fileId], root ) ) && !debugPrintExemptName( ing.symbols[owner].name ) )
         {
-            ++counts.debug[ keyOf( owner ) ];
+            const std::uint64_t key = keyOf( owner );
+            ++counts.debug[ key ];
+            ++counts.placeholder[ key ];   // the debug-leftover facet is part of the placeholder count (see computeDelta)
         }
     }
     ENSURES( counts.maskReport.size() <= counts.mask.size() && counts.failureDefault.size() <= counts.maskReport.size(),
@@ -5128,8 +5132,9 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // v46 (2026-12-03, lane CYCLE-TYPECHECK-EXCLUDE, #995; train-072 renumbers the lane's placeholder 45) — a BLOB SHAPE change:
 // the coupling record gained CouplingSnap::deferred (after cut), the edges whose every directive is a Python import that does not run at module load (an `if TYPE_CHECKING:` arm,
 // a function body), which the new-cycle facet leaves out of its cycles. A v45 blob is short by that list. Bumped 45 -> 46.
-// v47 (2026-12-04, lane qd-debug-leftover) — a BLOB SHAPE change: the Snapshot gained debugBySym (the debug-leftover kind's per-symbol
-// count of counted debug prints) and its known byte, after placeholderBySym. A v46 blob is short by them. Bumped 46 -> 47.
+// v47 (2026-12-04, lane qd-debug-leftover) — a BLOB SHAPE change AND a meaning change: placeholderBySym now also counts the debug
+// prints of placeholder's debug-leftover facet, and the Snapshot gained debugBySym (that part of the count) and its known byte, after
+// placeholderBySym. A v46 blob is short by them, and its placeholder counts lack the prints. Bumped 46 -> 47.
 constexpr std::uint32_t kQSnapCacheScheme = 47;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
@@ -7587,7 +7592,7 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
         snap.cloneGroups = baselineCloneGroupHashes( ing, root, fileInBaseline, passes );
     }
     // §D#4 error-masking + placeholder baseline: per-canonId counts (the SUMs the delta compares), from one pass.
-    if( ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) | kindBit( "debug-leftover" ) ) ) != 0 )
+    if( ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) ) ) != 0 )
     {
         ConstructCounts counts = passes.constructCounts( ing, root );   // a copy: a shared value is read again by the delta
         snap.maskBySym         = std::move( counts.mask );
@@ -11541,10 +11546,6 @@ inline std::optional<StaleAckWhy> staleWhyForKind( std::string_view base, std::u
     {
         why = staleForConstructCount( key, snap, snap.placeholderBySym );
     }
-    else if( base == "debug-leftover" )
-    {
-        why = staleForConstructCount( key, snap, snap.debugBySym );
-    }
     else if( base == "duplication" || base == "new-clone-of-reused-helper" )
     {
         why = staleForCloneKind( key, snap );
@@ -14114,7 +14115,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     {
         // qd-memory-degrade: the construct pass only for its two kinds — without them every count reads 0 and no row is made
         const ConstructCounts  noCounts;
-        const ConstructCounts& nowCounts = ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) | kindBit( "debug-leftover" ) ) ) != 0
+        const ConstructCounts& nowCounts = ( scope.kinds & ( kindBit( "error-masking" ) | kindBit( "placeholder" ) ) ) != 0
                                          ? passes.constructCounts( ing, root ) : noCounts;
         const auto countIn = []( const gtl::btree_map<std::uint64_t, std::uint32_t>& m, std::uint64_t key )
         {
@@ -14131,9 +14132,12 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             }
             const std::uint64_t key     = keyByNode[i];
             const std::uint32_t nowMask = countIn( nowCounts.mask, key );
-            const std::uint32_t nowStub = countIn( nowCounts.placeholder, key );
-            const std::uint32_t nowDbg  = base.debugKnown ? countIn( nowCounts.debug, key ) : 0u;   // an older baseline took no debug counts: no row
-            if( ( nowMask == 0 && nowStub == 0 && nowDbg == 0 ) || !insertScratchSeen( maskSeen, key ) )
+            // the placeholder count holds the debug-leftover prints too (constructCountsBySym); a baseline that took no debug count
+            // (an older sidecar: debugKnown false) is compared without them, so its existing prints never read as added
+            const std::uint32_t nowDbgAll = countIn( nowCounts.debug, key );
+            const std::uint32_t nowDbg    = base.debugKnown ? nowDbgAll : 0u;
+            const std::uint32_t nowStub   = countIn( nowCounts.placeholder, key ) - ( base.debugKnown ? 0u : nowDbgAll );
+            if( ( nowMask == 0 && nowStub == 0 ) || !insertScratchSeen( maskSeen, key ) )
             {
                 continue; // nothing here now, or already reported at an earlier overload of this id
             }
@@ -14150,21 +14154,17 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                                   failureDefault ? std::string( kShapeFailureDefault ) : std::string(), !existedAtBaseline( key ) } );
                 stampLoc( i );
             }
-            const std::uint32_t wasStub = countIn( base.placeholderBySym, key );
-            if( nowStub > wasStub )
+            // facet="debug-leftover" (placeholder's one facet): a native debug print the change ADDED, outside the exempt files and
+            // symbols (debugPrintExemptPath / debugPrintExemptName). It is part of the placeholder count, the way failure-default is
+            // part of error-masking's, so a symbol keeps ONE placeholder row and one ack identity; the facet names that the row's
+            // growth includes a print. A TODO removed while a print was added holds the total: either growth is a row.
+            const std::uint32_t wasStub  = countIn( base.placeholderBySym, key );
+            const bool          debugGrew = nowDbg > countIn( base.debugBySym, key );
+            if( nowStub > wasStub || debugGrew )
             {
                 const bool existed = existedAtBaseline( key );   // origin tells the truth; an existing symbol's row is minor so it never gates
-                regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, existed, {}, !existed } );
-                stampLoc( i );
-            }
-            // DEBUG-LEFTOVER (the fifteenth kind) rides the placeholder machinery row for row: a native debug print the change
-            // ADDED, per symbol, outside the exempt files and symbols (debugPrintExemptPath / debugPrintExemptName). It never
-            // gates, for the reason placeholder never does: in an existing symbol the row is minor, and a new-symbol row never gates.
-            const std::uint32_t wasDbg = countIn( base.debugBySym, key );
-            if( nowDbg > wasDbg )
-            {
-                const bool existed = existedAtBaseline( key );
-                regs.push_back( { "debug-leftover", g.canonId[i], wasDbg, nowDbg, key, existed, {}, !existed } );
+                regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, existed,
+                                  debugGrew ? std::string( kPlaceholderDebugFacet ) : std::string(), !existed } );
                 stampLoc( i );
             }
         }

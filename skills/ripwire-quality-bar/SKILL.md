@@ -22,8 +22,8 @@ ripwire <dir> --quality-delta --legend=compact
 ```
 
 In a git repo it compares the working tree with `git HEAD` (`baseline="git-HEAD"`) and lists only what YOUR change made
-worse, across 15 kinds (complexity, verbosity, nesting, params, duplication, dead-code, api-surface, error-masking,
-short-horizon-churn, new-clone-of-reused-helper, placeholder, debug-leftover, defect-shape, tangle, coupling). **Watch `verbosity` hardest** —
+worse, across 14 kinds (complexity, verbosity, nesting, params, duplication, dead-code, api-surface, error-masking,
+short-horizon-churn, new-clone-of-reused-helper, placeholder, defect-shape, tangle, coupling). **Watch `verbosity` hardest** —
 LOC growth is the most-measured agent failure mode. Long multi-commit change? `ripwire <dir> --quality-baseline` FIRST,
 on a clean tree, so later runs delta against where you started (dirty tree: refused; `--allow-dirty` pins anyway and
 stamps `baseline_absorbed="N"`).

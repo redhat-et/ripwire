@@ -1456,7 +1456,7 @@ std::optional<int> refuseForeignAckSelection( const rw::Config& cfg, const rw::q
 // this prose either: several gates grep the header counters (regressions=, gating=, stale=) and a
 // quoted example here would be matched ahead of the real one.
 
-// Always. The verb, the fifteen kinds, the three axes, the exit predicate, and the two counters that are
+// Always. The verb, the fourteen kinds, the three axes, the exit predicate, and the two counters that are
 // printed even at zero. Every row in the document — finding rows and stale-ack rows alike — carries
 // kind=, so it is defined here rather than in either conditional row dictionary.
 // P8 (L7): the bar= literals in emitRow mirror quality.h's constants — pinned here so a moved bar cannot drift the row
@@ -1476,9 +1476,9 @@ inline const char* qdBarAttrOf( std::string_view kind ) noexcept
 inline constexpr const char* kQdLegendCore =
     "<!-- ripwire quality-delta: only what a change made WORSE against the floor baseline= names below. "
     "Descriptive: weigh and fix the real ones, do not game the number (a wrong abstraction beats a low "
-    "score). FIFTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
+    "score). FOURTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
     "(LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), "
-    "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), debug-leftover (an added debug print), "
+    "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), "
     "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), "
     "coupling. "
     "THREE independent axes, in this "
@@ -1832,11 +1832,11 @@ inline constexpr const char* kQdPlaceholderLegend =
     "placeholder never gates: the finding is the stub or TODO the change added, never something that existed getting "
     "worse. origin= is the symbol's own; on one that existed at the baseline it is sev=\"minor\". ";
 
-// Emitted only when a debug-leftover row is in the document: what it counts and why it never gates.
+// Emitted only when a placeholder row carries facet="debug-leftover": what the facet counts.
 inline constexpr const char* kQdDebugLeftoverLegend =
-    "debug-leftover never gates: the finding is a native debug print the change added as a code line (print, console.log, "
-    "fmt.Println, dbg!, System.out.println, NSLog, p/pp/puts...), counted outside tests, vendored code, CLI/script/tool "
-    "paths and functions named for output. origin= is the symbol's own; on one that existed at the baseline it is sev=\"minor\". ";
+    "placeholder facet=\"debug-leftover\": the row's growth includes a native debug print the change added as a code line "
+    "(print, console.log, fmt.Println, dbg!, System.out.println, NSLog, p/pp/puts...), counted outside tests, vendored code, "
+    "CLI/script/tool paths and functions named for output; was= and now= count stubs, TODOs and prints together. ";
 
 // Emitted only when an error-masking row is sev="minor" — the one way that kind is ever minor, so the
 // sentence explains a state the reader is looking at and costs nothing on any other report.
@@ -2131,7 +2131,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && r.isMinor; },      kQdMaskReportOnlyLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && !r.facet.empty(); }, kQdFailureDefaultLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "debug-leftover"; },                    kQdDebugLeftoverLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "placeholder" && !r.facet.empty(); },   kQdDebugLeftoverLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
     { []( const rw::quality::Regression& r ) { return !r.call.empty(); },                               kQdUncheckedStatusLegend },

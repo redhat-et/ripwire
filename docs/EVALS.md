@@ -6499,13 +6499,14 @@ The stricter reading is what "a stub" means in conversation, and on library code
 are declared-unimplemented BRANCHES ("… is not implemented for directed graphs"). That is still what the
 kind is for — a change that adds one has a stated gap — and it is why the kind is report-only.
 
-### debug-leftover (2026-12-04) — the fifteenth kind, and why its precision guard is a path ROLE
+### placeholder facet="debug-leftover" (2026-12-04) — and why its precision guard is a path ROLE
 
 A native ad-hoc print the change ADDED as a code line (after Chou et al., *Following Breadcrumbs in Code*,
 arXiv:2610.11041: 882K accidentally committed ad-hoc logs, statement precision 81-98% loose). The line must open with
 the language's spelling (`print(`, `console.log(`, `fmt.Println(`, `dbg!(`, `System.out.println(`, Ruby `p`/`pp`/`puts`,
 `IO.inspect(`, ...; C/C++ `printf`/`std::cerr` only with a debug word) and its first byte must start a tree node, so a
-print in a docstring or a block comment never counts. Report-only, like placeholder.
+print in a docstring or a block comment never counts. It is part of the placeholder count (one row, one ack identity per
+symbol, the way failure-default is part of error-masking's) and report-only like every placeholder row.
 
 The guard decides WHERE a print counts, because the line alone cannot tell output from a leftover. Measured on
 kubernetes history (a local full clone, HEAD 3596eb69d251, the only one of django / rails /
