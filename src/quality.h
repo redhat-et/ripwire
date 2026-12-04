@@ -171,9 +171,9 @@ constexpr std::uint32_t   kNestBar        = 4;      // max-nesting-depth bar —
 constexpr std::uint32_t   kParamBar       = 5;
 static_assert( kTangleNestFree == kNestBar - 1, "model.h's tangle score counts nesting from the nesting bar: one point per level past kNestBar - 1" );      // param-count bar — a REGRESSION (grew AND now high), NOT the debunked absolute 7±2 rule (§1d kill-list); the growth is the signal, the bar just suppresses tiny-fn noise
 
-// §D#4 / §E-17 — three GitClear-2026-backed kinds. Each fires ONLY on a regression vs baseline (the
+// §D#4 / §E-17 — three author-neutral kinds (prevalence evidence: GitClear 2026 and arXiv:2611.21784, docs/LINEAGE.md). Each fires ONLY on a regression vs baseline (the
 // quality-delta contract), never on pre-existing debt. See the per-kind comments in computeSnapshot/computeDelta.
-constexpr std::uint32_t   kShortHorizonDays        = 14;   // "new code rewritten within two weeks" window (+15% in AI code) — from git COMMIT TIMESTAMPS vs HEAD's epoch, not wall-clock (det-gate safe)
+constexpr std::uint32_t   kShortHorizonDays        = 14;   // "code rewritten again within two weeks of landing" window (costs a second review; an unsettled change, whoever wrote it) — from git COMMIT TIMESTAMPS vs HEAD's epoch, not wall-clock (det-gate safe)
 constexpr std::uint32_t   kShortHorizonMinCommits  = 2;    // only flag a symbol whose FILE already had ≥2 commits in the window (a genuine rewrite churn, not a first touch)
 constexpr std::uint32_t   kReusedHelperMinFanin    = 3;    // "cross-file reuse declining": a NEW clone of a helper whose fan-in ≥ this is a reuse-connectivity regression (GitClear)
 
@@ -8725,6 +8725,13 @@ inline std::string gitBlameConfigPins( const std::string& root )
 //
 // hwh-fix4 (N1): returns false when git did not answer (spawn failed, or blame exited non-zero: on a partial clone an absent
 // intermediate blob fails it in about a second). A failed blame is not "no window commit": the caller says unknown.
+//
+// WHITESPACE IS NOT A REWRITE (r1204 QD-CHURN-WHITESPACE, `-w`): a plain blame attributes a re-indented line to the re-indent
+// commit, which both MANUFACTURED a second in-window "rewrite" out of a formatter pass and HID the real writes underneath one
+// (gate: test/qchurnwhitespacecheck.sh arms W and M). Rahman, Begoug & Shihab, arXiv:2611.21784, measured 18.8% of follow-up
+// content modifications as whitespace-only. `-w` reads attribution through whitespace-only changes: the same one spawn per
+// hunk, no new process, and a blame-only flag (no history walk reaches it). The per-FILE window count (gate 1, now=) is
+// `git log --raw` and still counts a whitespace-only commit — making it content-aware means reading blobs on the walk.
 inline bool gitBlameRangeWindowCommits( const std::string& root, const std::string& relPath,
                                         std::uint32_t startLine, std::uint32_t lineCount, std::int64_t windowCutoffEpoch,
                                         std::vector<std::uint64_t>& outShas )
@@ -8734,7 +8741,7 @@ inline bool gitBlameRangeWindowCommits( const std::string& root, const std::stri
         return true;
     }
     const std::string cmd = gitCmd( " -c core.quotepath=false" ) + gitBlameConfigPins( root ) + " -C " + shSingleQuote( root )
-                          + " blame --no-ext-diff --no-textconv --porcelain -L " + std::to_string( startLine ) + ",+" + std::to_string( lineCount )
+                          + " blame --no-ext-diff --no-textconv -w --porcelain -L " + std::to_string( startLine ) + ",+" + std::to_string( lineCount )
                           + " HEAD -- " + shSingleQuote( relPath ) + " 2>/dev/null";
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
     if( !pipe )
@@ -14068,7 +14075,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         appendSimilarArgsRows( regs, { g, base, moved }, similarRunsByKey( ing, g, keyByNode ), existedAtBaseline, stampLoc );
     }
 
-    // ── §D#4-2 short-horizon churn (GitClear +15% "new code rewritten within two weeks") ───────────────────
+    // ── §D#4-2 short-horizon churn (code rewritten again within two weeks of landing, whoever wrote it) ───────────────────
     // A symbol flags iff THREE independent gates all hold (signal-to-noise round, 2026-07-13):
     //   1. its FILE had ≥ kShortHorizonMinCommits commits in the last kShortHorizonDays (git COMMIT TIMESTAMPS
     //      vs HEAD's epoch — deterministic, NOT wall-clock);

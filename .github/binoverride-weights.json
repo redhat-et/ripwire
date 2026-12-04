@@ -605,6 +605,7 @@
  "qbaselineproducercheck.sh": 0.2,
  "qchurncheck.sh": 0.9,
  "qchurnmemocheck.sh": 0.3,
+ "qchurnwhitespacecheck.sh": 0.3,
  "qdclonepaircheck.sh": 0.9,
  "qdconstructscheck.sh": 0.5,
  "qddegradecheck.sh": 6.3,
