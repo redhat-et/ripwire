@@ -4,4 +4,4 @@ Clojure functions now count supported control forms and simple `cond`, `condp`, 
 
 `cond :else`, `condp :>>`, trailing defaults, and composite `case` labels remain documented known gaps for arm counting; container nesting is retained.
 
-<!-- Add the assigned pull-request number and contributor credit before merge. -->
+(#997, thanks @HelloItsJustin)
