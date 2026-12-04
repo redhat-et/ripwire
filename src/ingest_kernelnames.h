@@ -482,10 +482,20 @@ private:
     std::vector<std::string> m_defParams;
 };
 
+// The file gate (review G1-1): the scan reads only a file whose text can hold GPU string dispatch — a shader export
+// (`host_name`, a `kernel` function) or a host that says Metal (`metal` / `Metal` / `MTL`, in an include path, a type or a
+// comment). Every other C-family file records nothing and costs one substring search per marker; a host that never
+// mentions Metal records no site (none found, not none exists).
+inline bool kernelNameFileMarked( std::string_view src ) noexcept
+{
+    constexpr std::string_view kMarkers[] = { "host_name", "[[kernel]]", "kernel void", "metal", "Metal", "MTL" };
+    return std::ranges::any_of( kMarkers, [ & ]( std::string_view m ) { return src.find( m ) != std::string_view::npos; } );
+}
+
 // The pass's entry point: one file's kernel-name records, appended to `refs`. Inert outside the C family.
 inline void captureKernelNameRefs( Lang lang, std::uint32_t fileId, std::string_view src, std::vector<RawRef>& refs )
 {
-    if( !kernelNameLang( lang ) )
+    if( !kernelNameLang( lang ) || !kernelNameFileMarked( src ) )
     {
         return;
     }

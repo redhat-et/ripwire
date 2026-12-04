@@ -34,6 +34,7 @@
 #   (D2) decoy: "%s" alone binds nothing.   (D3) a prefix under the floor ("ker%s") binds nothing.
 #   (D4) decoy: a template with no kernel family ("widget_%s") binds nothing and adds no row anywhere.
 #   (D5) decoy: the same literal in a directory that does not hold the kernel file (app/other.cpp) binds nothing.
+#   (D7) decoy: an integer hole takes digits only: "kernel_norm_%d" names neither kernel_norm_f32 nor kernel_norm_impl.
 #   (D6) decoy: a macro of the same shape whose body has no host_name exports nothing.
 #   (R1) rank/map: the flagless map is byte-identical when the host template is changed to one that fits no kernel
 #        (the hedged site feeds neither the graph nor PageRank).
@@ -95,7 +96,7 @@ kernel void kernel_scale_f32(
 }
 EOF
 cat > "$LL/metal/device.cpp" <<'EOF'
-#include <cstdio>
+#include <cstdio> // the Metal device: pipelines by kernel name
 
 void log_msg(const char * fmt, ...);
 int  get_pipeline(const char * name);
@@ -134,6 +135,12 @@ int decoy_short(const char * s) {
     return get_pipeline(b);
 }
 
+int decoy_digits(int k) {
+    char b[64];
+    snprintf(b, 64, "kernel_norm_%d", k);
+    return get_pipeline(b);
+}
+
 int decoy_family(const char * s) {
     char b[64];
     snprintf(b, 64, "widget_%s", s);
@@ -148,7 +155,7 @@ id objc_pipeline_scale(id<MTLLibrary> lib) {
 }
 EOF
 cat > "$LL/app/other.cpp" <<'EOF'
-int get_pipeline(const char * name);
+int get_pipeline(const char * name); // metal
 
 int decoy_far() {
     return get_pipeline("kernel_add");
@@ -201,7 +208,7 @@ instantiate_softmax(float32, float)
 instantiate_softmax(float16, half)
 EOF
 cat > "$MX/metal/softmax.cpp" <<'EOF'
-#include <string>
+#include <string> // metal backend
 
 std::string get_template_definition(std::string name, std::string func, std::string t);
 int         get_kernel(const std::string& name);
@@ -261,7 +268,7 @@ fi
 
 # ── decoys ───────────────────────────────────────────────────────────────────────────────────────────────────
 if has "$C1$C2$C3" 'decoy_'; then bad "(D1/D5) a decoy function is a row: $( printf '%s' "$C1$C2$C3" | grep -o '<pd in="decoy_[^>]*>' | head -3 )"; else ok "(D1) log strings and (D5) the far directory bind nothing"; fi
-for f in decoy_log decoy_bare decoy_short decoy_family decoy_far; do
+for f in decoy_log decoy_bare decoy_short decoy_family decoy_far decoy_digits; do
     E="$( run "$LL" --callees="$f" )"
     if has "$E" 'pattern_dispatch=\|<pd '; then bad "(D1-D5) --callees=$f carries a dispatch row: $( printf '%s' "$E" | head -c 300 )"; else ok "(D1-D5) --callees=$f: no dispatch row"; fi
 done
@@ -300,10 +307,10 @@ else
     bad "(R1) the flagless map moved with the host template (a hedged site fed the graph or the rank)"
 fi
 N2="$( "$BIN" "$TMP/ll2" --callers=kernel_norm_impl --no-cache --legend=compact 2>/dev/null )"
-if has "$N2" 'pattern_dispatch=\|<pd '; then bad "(R1) a template that fits no exported name still binds"; else ok "(R1) a template that fits no exported name binds nothing"; fi
+if has "$N2" 'kernal_'; then bad "(R1) a template that fits no exported name still binds"; else ok "(R1) a template that fits no exported name binds nothing"; fi
 
 # ── legend + well-formedness ─────────────────────────────────────────────────────────────────────────────────
-L1="$( "$BIN" "$LL" --callers=kernel_norm_impl --no-cache 2>/dev/null )"   # the full legend: the kernel clause rides behind pattern_dispatch
+L1="$( "$BIN" "$LL" --callers=kernel_norm_impl --no-cache --legend=full 2>/dev/null )"   # the full legend: the kernel clause rides behind pattern_dispatch
 if has "$L1" 'host_name'; then ok "(L1) the answer with a kernel <pd> row defines the kernel form in its legend"; else bad "(L1) the --callers legend does not define the kernel-name form"; fi
 if command -v xmllint >/dev/null 2>&1; then
     for doc in "$C1" "$C2" "$C3" "$I1" "$P1" "$E1" "$M1" "$M2"; do

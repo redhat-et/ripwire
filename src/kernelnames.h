@@ -100,26 +100,59 @@ inline std::vector<std::string_view> kernelNameSegments( std::string_view s )
     return out;
 }
 
-// Does the printf identifier template `tmpl` fit the whole name `name`? Prefix, the middle runs in order, suffix; a hole may
-// be empty (`"kernel_norm_f32%s"` with an empty suffix argument IS kernel_norm_f32).
+// Does the printf identifier template `tmpl` fit the whole name `name`? Literal characters as written; a hole may be empty
+// (`"kernel_norm_f32%s"` with an empty suffix argument IS kernel_norm_f32), except an integer hole (%d %i %u), which takes one
+// or more digits: `"kernel_tri_%s_%d"` is kernel_tri_f32_0 and never kernel_tri_f32_f16. One pass over the template with the
+// set of name positions reached so far: no backtracking, O( |tmpl| x |name| ).
 inline bool kernelTemplateFitsName( std::string_view tmpl, std::string_view name )
 {
-    const std::vector<std::string_view> segs = kernelNameSegments( tmpl );
-    if( segs.size() < 2 || !name.starts_with( segs.front() ) )
+    if( kernelNameSegments( tmpl ).size() < 2 )
     {
-        return false;
+        return false;   // no hole, or not an identifier template
     }
-    std::size_t pos = segs.front().size();
-    for( std::size_t i = 1; i + 1 < segs.size(); ++i )
+    const std::size_t n = name.size();
+    std::vector<char> at( n + 1, 0 ), next;
+    at[0] = 1;
+    for( std::size_t i = 0; i < tmpl.size(); )
     {
-        const std::size_t hit = name.find( segs[i], pos );
-        if( hit == std::string_view::npos )
+        next.assign( n + 1, 0 );
+        if( tmpl[i] == '%' )
         {
-            return false;
+            const std::size_t end    = kernelNameConversionEnd( tmpl, i );
+            const char        conv   = tmpl[ end - 1 ];
+            const bool        digits = conv == 'd' || conv == 'i' || conv == 'u';
+            for( std::size_t p = 0; p <= n; ++p )
+            {
+                if( at[p] == 0 )
+                {
+                    continue;
+                }
+                if( !digits )
+                {
+                    std::fill( next.begin() + std::ptrdiff_t( p ), next.end(), char( 1 ) );   // any run, the empty one included
+                    break;
+                }
+                for( std::size_t q = p; q < n && name[q] >= '0' && name[q] <= '9'; ++q )
+                {
+                    next[ q + 1 ] = 1;
+                }
+            }
+            i = end;
         }
-        pos = hit + segs[i].size();
+        else
+        {
+            for( std::size_t p = 0; p < n; ++p )
+            {
+                if( at[p] != 0 && name[p] == tmpl[i] )
+                {
+                    next[ p + 1 ] = 1;
+                }
+            }
+            ++i;
+        }
+        at.swap( next );
     }
-    return name.size() - pos >= segs.back().size() && name.ends_with( segs.back() );
+    return at[n] != 0;
 }
 
 // The directory of a repo-relative path ("" for a root file), and whether directory `host` is `kernel` or one of its ancestors.
@@ -256,17 +289,9 @@ public:
         }
         std::ranges::sort( m_exports, [ ]( const Export& a, const Export& b ) { return a.impl != b.impl ? a.impl < b.impl : a.name < b.name; } );
         m_exports.erase( std::ranges::unique( m_exports, [ ]( const Export& a, const Export& b ) { return a.impl == b.impl && a.name == b.name; } ).begin(), m_exports.end() );
-        // the longest-literal rule's input: per kernel, the most literal characters any fitting site writes (the sites are the few
-        // the ingest prune kept: ingest_kernelnames.h pruneKernelNameRefs)
-        m_best.assign( ing.symbols.size(), 0 );
-        std::vector<NodeId> kernels;
-        for( const Export& e : m_exports )
-        {
-            if( kernels.empty() || kernels.back() != e.impl )
-            {
-                kernels.push_back( e.impl );
-            }
-        }
+        // the longest-literal rule's input: per exported name, the most literal characters any fitting site writes (the sites are
+        // the few the ingest prune kept: ingest_kernelnames.h pruneKernelNameRefs)
+        m_best.assign( m_exports.size(), 0 );
         for( const Reference& r : ing.references )
         {
             if( !isKernelNameSite( r ) )
@@ -274,11 +299,11 @@ public:
                 continue;
             }
             const std::uint32_t lit = std::uint32_t( siteLiteral( r ) );
-            for( const NodeId k : kernels )
+            for( std::size_t e = 0; e < m_exports.size(); ++e )
             {
-                if( lit > m_best[k] && fitsSite( r, ing.symbols[k] ) )
+                if( lit > m_best[e] && fitsExport( r, m_exports[e] ) )
                 {
-                    m_best[k] = lit;
+                    m_best[e] = lit;
                 }
             }
         }
@@ -287,12 +312,39 @@ public:
     bool isKernel( NodeId id ) const noexcept { return id < m_isImpl.size() && m_isImpl[id] != 0; }
 
     // Can host site `r` (a `ks` / `ke` record) name definition `s`? An exported name of s fits the literal, the site's directory
-    // holds s's file, and no other such site writes MORE of the name: `"kernel_%s"` fits every kernel_ name, so a kernel that
-    // `"kernel_cpy_%s_%s"` (or its whole name as a literal) also fits is listed under the longer one only. The rule hides a
+    // holds s's file, and no other such site writes MORE of that name: `"kernel_%s"` fits every kernel_ name, so a name that
+    // `"kernel_cpy_%s_%s"` (or the whole name as a literal) also fits is listed under the longer one only. The rule hides a
     // site, so the legend says it (valuerefs.h kKernelNameDispatchLegend).
     bool reaches( const Reference& r, const Symbol& s ) const
     {
-        return fitsSite( r, s ) && siteLiteral( r ) == m_best[ s.id ];
+        if( !isKernel( s.id ) )
+        {
+            return false;
+        }
+        const std::uint32_t lit = std::uint32_t( siteLiteral( r ) );
+        const auto [ lo, hi ] = std::ranges::equal_range( m_exports, s.id, {}, &Export::impl );
+        for( auto it = lo; it != hi; ++it )
+        {
+            if( lit == m_best[ std::size_t( it - m_exports.begin() ) ] && fitsExport( r, *it ) )
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Does site `r` name any kernel at all? A string that fits nothing it may bind (the far directory, a name a longer string
+    // took) is no site: no row on either side.
+    bool reachesAny( const Reference& r ) const
+    {
+        const std::uint32_t lit = std::uint32_t( siteLiteral( r ) );
+        for( std::size_t e = 0; e < m_exports.size(); ++e )
+        {
+            if( lit == m_best[e] && fitsExport( r, m_exports[e] ) )
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
 private:
@@ -316,22 +368,16 @@ private:
         }
         return n;
     }
-    // The fit alone: an exported name of s fits the literal and the site's directory holds s's file.
-    bool fitsSite( const Reference& r, const Symbol& s ) const
+    // The fit alone: the exported name fits the literal and the site's directory holds the kernel's file.
+    bool fitsExport( const Reference& r, const Export& e ) const
     {
-        if( !isKernel( s.id ) || !kernelNameDirHolds( kernelNameDirOf( m_ing.files[ r.fileId ] ), kernelNameDirOf( m_ing.files[ s.fileId ] ) ) )
-        {
-            return false;
-        }
-        const bool             exact = std::string_view( r.qualifier ) == kKernelSiteExact;
-        const std::string_view lit   = r.calleeName;
-        const auto [ lo, hi ] = std::ranges::equal_range( m_exports, s.id, {}, &Export::impl );
-        return std::any_of( lo, hi, [ & ]( const Export& e ) { return kernelSiteFitsExport( exact, lit, r.fieldName(), e.name ); } );
+        return kernelNameDirHolds( kernelNameDirOf( m_ing.files[ r.fileId ] ), kernelNameDirOf( m_ing.files[ m_ing.symbols[ e.impl ].fileId ] ) )
+            && kernelSiteFitsExport( std::string_view( r.qualifier ) == kKernelSiteExact, r.calleeName, r.fieldName(), e.name );
     }
     const IngestResult&        m_ing;
     std::vector<Export>        m_exports;   // sorted by ( impl, name ), distinct
     std::vector<std::uint8_t>  m_isImpl;    // per symbol: 1 = some export names it
-    std::vector<std::uint32_t> m_best;      // per symbol: the most literal characters a fitting site writes (0 = no site fits)
+    std::vector<std::uint32_t> m_best;      // per m_exports row: the most literal characters a fitting site writes (0 = no site fits)
 };
 
 }   // namespace rw

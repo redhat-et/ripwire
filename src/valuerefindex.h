@@ -2803,27 +2803,28 @@ class PatternIndex
 public:
     PatternIndex( const IngestResult& ing, const ValueRefIndex& vri ) : m_ing( ing ), m_classes( ing )
     {
-        bool anyKernelSite = false;
-        for( std::uint32_t i = 0; i < ing.references.size(); ++i )
-        {
-            if( ing.references[i].role == RefRole::Pattern )
-            {
-                if( ValueRefIndex::scopeOf( ing.references[i] ) == kKernelNameScope )
-                {
-                    // GPU-STRING-BIND (kernelnames.h): a host string that can name a GPU kernel is a site; the export records are the table's
-                    if( isKernelNameSite( ing.references[i] ) )
-                    {
-                        m_patterns.push_back( i );
-                        anyKernelSite = true;
-                    }
-                    continue;
-                }
-                ( ValueRefIndex::scopeOf( ing.references[i] ) == 'w' ? m_patternsWide : m_patterns ).push_back( i );   // 'w' = too wide, a count, never a row
-            }
-        }
-        if( anyKernelSite )
+        // GPU-STRING-BIND (kernelnames.h): a host string that names a GPU kernel is a site too; the table says which (built only
+        // when the tree holds one: the ingest prune leaves none in a tree that binds no kernel by string)
+        if( std::ranges::any_of( ing.references, [ ]( const Reference& r ) { return isKernelNameSite( r ); } ) )
         {
             m_kernels.emplace( ing );
+        }
+        for( std::uint32_t i = 0; i < ing.references.size(); ++i )
+        {
+            const Reference& r = ing.references[i];
+            if( r.role != RefRole::Pattern )
+            {
+                continue;
+            }
+            if( ValueRefIndex::scopeOf( r ) == kKernelNameScope )
+            {
+                if( isKernelNameSite( r ) && m_kernels->reachesAny( r ) )   // the export records are the table's, never a site
+                {
+                    m_patterns.push_back( i );
+                }
+                continue;
+            }
+            ( ValueRefIndex::scopeOf( r ) == 'w' ? m_patternsWide : m_patterns ).push_back( i );   // 'w' = too wide, a count, never a row
         }
         m_member.assign( ing.symbols.size(), 0 );
         if( !m_patterns.empty() || !m_patternsWide.empty() )

@@ -454,7 +454,7 @@ inline constexpr std::string_view kPatternDispatchCallersLegend =
 // string that names a GPU kernel. No percent sign in it: a legend may still pass through a printf format.
 inline constexpr std::string_view kKernelNameDispatchLegend =
     "pattern_dispatch here counts STRING binds of a GPU kernel (C, C++, Objective-C): a string literal that is a whole identifier, "
-    "or a printf identifier template with a literal prefix of 6+ characters (pattern= shows it as written), fitting a name the kernel "
+    "or a printf identifier template with a literal prefix of 6+ characters (pattern= shows it as written; an integer hole takes digits only), fitting a name the kernel "
     "is exported under: [[host_name(\"X\")]] on an instantiation, a macro wrapping that, or the kernel function's own name; the "
     "string sits in the kernel file's directory or an ancestor; of the strings that fit, only those writing the most literal characters are listed "
     "(a wider template that also fits is hidden behind the longer one). Matched by name, never traced: the hole's values are unknown and a "
