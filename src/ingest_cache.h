@@ -411,7 +411,12 @@ constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHEC
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 368;          // bump on any grammar/.scm/extraction change
+                                                      // 368 = 2026-12-04, lane gpu-cuda-headers (G2; rich file tag 369 — the train may renumber): a
+                                                      //   C++-spelled header (.h/.hpp/.hh/.hxx) whose LIVE code carries a CUDA marker (__global__,
+                                                      //   __device__, __shared__, a <<< launch) now parses under tree_sitter_cuda (ingest_crawl.h
+                                                      //   rerouteByContent), so its launches extract as call refs; a record cached under the C++
+                                                      //   grammar for the same bytes would otherwise be served stale.
                                                       // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
                                                       //   PRs cherry-picked together (each carried 359 on its branch):
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,

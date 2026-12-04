@@ -231,5 +231,55 @@ else
     head -c 400 "$TMP/lf3"; head -c 400 "$TMP/lf4"
 fi
 
+# ── 12) G2: CUDA in a C++-SPELLED header routes to the CUDA grammar by content (test/cudahdrfix) ────────
+# Measured at 89c597dd4: cutlass keeps kernels AND launchers in .h/.hpp, which the extension table gave the C++
+# grammar, so `--callers=dequantize_kernel` was 0 against mixed_dtype_utils.hpp:175 (72 of 139 kernels zero-caller,
+# 44 of them launched in a header). ingest_crawl.h rerouteByContent now sends a header whose LIVE code carries a
+# CUDA marker to tree_sitter_cuda. The decoy pins the other direction: CUDA text in comments/strings, an
+# `operator<<<T>` specialization and a conflict marker leave a header on the C++ grammar — read off a probe that only
+# the C++ grammar extracts (`__host__` is an identifier there and a keyword under CUDA), shown to discriminate by
+# indexing the SAME bytes as a .cuh, where the probe must vanish (else the decoy arm is vacuous).
+HF="$ROOT/test/cudahdrfix"
+"$BIN" "$HF" --no-cache --callers=hk_dequantize >"$TMP/h1" 2>/dev/null
+grep -q 'n="hk_launchDequantize"' "$TMP/h1" \
+    && ok "G2: --callers=hk_dequantize names the launcher in a .hpp (<<<blocks, tpb, 0, stream>>>)" \
+    || { no "G2: a launch inside a .hpp produced no edge — the header stayed on the C++ grammar"; head -c 400 "$TMP/h1"; echo; }
+"$BIN" "$HF" --no-cache --callers=hk_deviceCopy >"$TMP/h2" 2>/dev/null
+grep -q 'n="hk_copyAll"' "$TMP/h2" \
+    && ok "G2: --callers=hk_deviceCopy names the launcher in a .h (2-argument launch)" \
+    || { no "G2: a launch inside a .h produced no edge"; head -c 400 "$TMP/h2"; echo; }
+"$BIN" "$HF" --no-cache >"$TMP/hmap" 2>/dev/null
+grep -q 'n="__host__"' "$TMP/hmap" && grep -q 'n="hd_rawUsage"' "$TMP/hmap" \
+    && ok "G2 decoy: CUDA text in comments/strings + operator<<<T> + a conflict marker keep plainDecoy.hpp on the C++ grammar" \
+    || { no "G2 decoy: plainDecoy.hpp lost its C++-only probe (__host__) — the sniff rerouted a non-CUDA header"; head -c 600 "$TMP/hmap"; echo; }
+mkdir -p "$TMP/hprobe"; cp "$HF/plainDecoy.hpp" "$TMP/hprobe/plainDecoy.cuh"
+"$BIN" "$TMP/hprobe" --no-cache >"$TMP/hprobe.map" 2>/dev/null
+grep -q 'n="hd_rawUsage"' "$TMP/hprobe.map" && ! grep -q 'n="__host__"' "$TMP/hprobe.map" \
+    && ok "G2 decoy is not vacuous: the same bytes as a .cuh (CUDA grammar) lose the __host__ probe" \
+    || { no "G2 decoy probe does not discriminate the grammars any more — choose another probe"; head -c 600 "$TMP/hprobe.map"; echo; }
+# The disclosure: the reroute is invisible in the map (the file keeps Lang::Cpp), so RIPWIRE_STATS names it — two parsed
+# headers here (copyKernel.h, launchInHeader.hpp; the decoy stays C++) — and says nothing on a tree with no CUDA header.
+RIPWIRE_STATS=1 "$BIN" "$HF" --no-cache 2>"$TMP/hstats" >/dev/null
+mkdir -p "$TMP/hplain"; cp "$HF/plainDecoy.hpp" "$TMP/hplain/"
+RIPWIRE_STATS=1 "$BIN" "$TMP/hplain" --no-cache 2>"$TMP/hstats0" >/dev/null
+grep -q 'stats cuda-header-reroute parsed=2 ' "$TMP/hstats" && ! grep -q 'cuda-header-reroute' "$TMP/hstats0" \
+    && ok "G2 disclosure: RIPWIRE_STATS reports cuda-header-reroute parsed=2 on the fixture and no line on the decoy alone" \
+    || { no "G2 disclosure: the cuda-header-reroute stats line is missing, miscounted, or printed for a non-CUDA tree"; grep cuda "$TMP/hstats" "$TMP/hstats0"; }
+# The prewarm half: on a CACHED run the query set is decided from the miss set before any worker parses. A header NEW
+# to the cache, larger than the prewarm's 8 KiB sniff prefix, with its only marker past it, must still find the CUDA
+# query compiled (else compiledQueryFor answers nullptr and the whole file degrades to extract-partial).
+HW="$TMP/hwarm"; mkdir -p "$HW"; cp "$HF/plainDecoy.hpp" "$HW/"
+"$BIN" "$HW" >/dev/null 2>&1   # writes the cache for the decoy alone
+{
+    for i in $( seq 1 400 ); do printf 'inline int hw_pad%03d( int v ) { return v + %d; }\n' "$i" "$i"; done
+    printf '__global__ void hw_lateKernel( float* d ) { d[ 0 ] = 1.0f; }\n'
+    printf 'inline void hw_lateLaunch( float* d ) { hw_lateKernel<<<1, 1>>>( d ); }\n'
+} >"$HW/lateLaunch.hpp"
+"$BIN" "$HW" --callers=hw_lateKernel >"$TMP/hw1" 2>/dev/null
+"$BIN" "$HW" --skipped >"$TMP/hw2" 2>/dev/null
+grep -q 'n="hw_lateLaunch"' "$TMP/hw1" && ! grep -q 'lateLaunch.hpp' "$TMP/hw2" \
+    && ok "G2 cached run: a new >8 KiB header with its marker past the prewarm prefix parses as CUDA (edge, no skipped row)" \
+    || { no "G2 cached run: the late-marker header lost its launch edge or was skipped"; head -c 400 "$TMP/hw1"; echo; grep -o '<[^>]*lateLaunch[^>]*>' "$TMP/hw2" | head -3; }
+
 [ $fail -eq 0 ] && echo "cudacheck: ALL PASS" || echo "cudacheck: FAILURES"
 exit $fail

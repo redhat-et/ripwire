@@ -6,6 +6,7 @@
 #error "ingest_crawl.h is a SECTION of src/ingest.cpp's translation unit - include it only from ingest.cpp (see the ingest-family split note there)"
 #endif
 #include "infra/tablelookup.h"   // findByField — the same lookup wrap's agentTarget uses
+#include "infra/namesplit.h"     // namesplit::isIdentChar — the ONE ASCII identifier byte (G2 CUDA sniff token edges)
 #include "infra/sortutil.h"      // svLess — string_view order without libstdc++'s length subtraction (#343)
 #include "memguard.h"            // #350: memguard::Watch — the crawl stops when the memory guard says so
 
@@ -1238,6 +1239,138 @@ bool looksObjC( std::string_view bytes ) noexcept
         }
     }
     return false;
+}
+
+// G2 (GPU first class, 2026-12-04): CUDA that lives in a C++-SPELLED header. `.cu`/`.cuh` get tree_sitter_cuda by
+// extension (kLangTable), but a CUDA library keeps most kernels and launchers in `.h`/`.hpp` — cutlass has 1,213 of them —
+// and under tree_sitter_cpp a `kernel<<<grid, block>>>( args )` launch produces NO call reference: measured at 89c597dd4,
+// 72 of cutlass's 139 `__global__` kernels had zero callers and 44 of those were textually launched in a header. So such a
+// header is routed to the CUDA grammar by content, the same reroute shape looksObjC gives an Objective-C `.h`.
+//
+// A marker counts only in LIVE code (the looksObjC masking: comments, string/char and raw-string literals are skipped), and
+// only as a whole token: `__global__`/`__device__`/`__shared__` with no identifier char on either side (OpenCL's `__global`
+// and an include guard `FOO__device__H` never match), or a launch's `<<<` that is exactly three '<' (a merge-conflict
+// marker is seven) and does not follow the keyword `operator` (`operator<<<T>` names a specialization of operator<<).
+// Cost: a header with no marker anywhere in its bytes is rejected by substring searches over the buffer the caller already
+// holds (no second read); only a header with a raw marker pays the masked scan, which stops at the first live marker. The
+// whole buffer is scanned, not an 8 KB window: a launch sits wherever its host function does (mixed_dtype_utils.hpp's is at
+// line 175). Deterministic: a pure function of the bytes.
+// Is a launch `<<<` at index i (already known to be live code)? The launched name may sit flush against it (`k<<<`).
+bool cudaLaunchAt( std::string_view head, std::size_t i ) noexcept
+{
+    if( head.compare( i, 3, "<<<" ) != 0 || ( i > 0 && head[ i - 1 ] == '<' ) || ( i + 3 < head.size() && head[ i + 3 ] == '<' ) )
+    {
+        return false;   // not three '<', or four or more in a row (a conflict marker, a shift chain): not a launch
+    }
+    std::size_t k = i;
+    while( k > 0 && ( head[ k - 1 ] == ' ' || head[ k - 1 ] == '\t' ) )
+    {
+        --k;
+    }
+    const bool afterOperator = k >= 8 && head.compare( k - 8, 8, "operator" ) == 0 && ( k == 8 || !namesplit::isIdentChar( head[ k - 9 ] ) );
+    return !afterOperator;
+}
+
+// Is a CUDA keyword token (`__global__`/`__device__`/`__shared__`) at index i (already known to be live code)?
+bool cudaKeywordAt( std::string_view head, std::size_t i ) noexcept
+{
+    if( i > 0 && namesplit::isIdentChar( head[ i - 1 ] ) )
+    {
+        return false;   // mid-identifier
+    }
+    std::size_t end = i;
+    while( end < head.size() && namesplit::isIdentChar( head[ end ] ) )
+    {
+        ++end;
+    }
+    const std::string_view word = head.substr( i, end - i );   // the WHOLE token, so `__device__guard` is not a marker
+    return word == "__global__" || word == "__device__" || word == "__shared__";
+}
+
+// The raw pre-filter: does any marker spelling occur ANYWHERE in the bytes (comments included)? False ⇒ not CUDA, decided
+// without the masked scan — the path every header of a non-CUDA tree takes.
+bool hasRawCudaMarker( std::string_view bytes ) noexcept
+{
+    if( bytes.find( "<<<" ) != std::string_view::npos )
+    {
+        return true;
+    }
+    for( std::size_t at = bytes.find( "__" ); at != std::string_view::npos; at = bytes.find( "__", at + 1 ) )
+    {
+        const std::string_view rest = bytes.substr( at + 2 );
+        if( rest.starts_with( "global__" ) || rest.starts_with( "device__" ) || rest.starts_with( "shared__" ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool looksCuda( std::string_view bytes ) noexcept
+{
+    if( !hasRawCudaMarker( bytes ) )
+    {
+        return false;
+    }
+    for( std::size_t i = 0; i < bytes.size(); ++i )
+    {
+        const std::size_t last = sniffSkipMaskedRegion( bytes, i );
+        if( last != i )
+        {
+            if( last == std::string_view::npos )
+            {
+                return false;   // a comment/literal open to the end of the file: nothing live follows
+            }
+            i = last;
+            continue;
+        }
+        if( ( bytes[ i ] == '<' && cudaLaunchAt( bytes, i ) ) || ( bytes[ i ] == '_' && cudaKeywordAt( bytes, i ) ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The C++-spelled header extensions the CUDA sniff may reroute (kLangTable's tree_sitter_cpp header rows).
+inline bool isCudaSniffHeaderExt( std::string_view ext ) noexcept
+{
+    return ext == ".h" || ext == ".hpp" || ext == ".hh" || ext == ".hxx";
+}
+
+// THE content reroute, one definition for every site that picks a file's grammar (parse pool, prewarm, AST query walk, span
+// tier, blob parse, tangle detail): an Objective-C `.h` -> the ObjC row; a CUDA C++-spelled header -> the `.cuh` row
+// (tree_sitter_cuda under the same Lang::Cpp and querySub "cpp", so symbols, scopes and langCompatible are unchanged — only
+// the grammar differs). Anything else keeps its extension's row.
+const LangEntry* rerouteByContent( const LangEntry* le, std::string_view bytes ) noexcept
+{
+    if( le == nullptr )
+    {
+        return le;
+    }
+    if( le->ext == ".h" && looksObjC( bytes ) )
+    {
+        const LangEntry* objcLe = lookupLang( ".m" );
+        return objcLe != nullptr ? objcLe : le;
+    }
+    if( isCudaSniffHeaderExt( le->ext ) && looksCuda( bytes ) )
+    {
+        const LangEntry* cudaLe = lookupLang( ".cuh" );
+        return cudaLe != nullptr ? cudaLe : le;
+    }
+    return le;
+}
+
+// Every row rerouteByContent can answer for a file crawled as `le`, BEFORE its bytes are sniffed: the row itself, ObjC's for
+// a `.h`, CUDA's for any C++-spelled header (absent slots are nullptr). A site that must compile queries ahead of the worker's
+// sniff (late misses, the no-cache prewarm) compiles all of them.
+inline std::array<const LangEntry*, 3> rerouteCandidates( const LangEntry* le ) noexcept
+{
+    if( le == nullptr )
+    {
+        return { nullptr, nullptr, nullptr };
+    }
+    return { le, le->ext == ".h" ? lookupLang( ".m" ) : nullptr, isCudaSniffHeaderExt( le->ext ) ? lookupLang( ".cuh" ) : nullptr };
 }
 
 // ---- deterministic crawl: collect candidate source paths, then SORT ----
