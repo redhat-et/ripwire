@@ -12,7 +12,7 @@
 #       refuses call/all (naming slice 1), an unknown value, and use without --dump-graph.
 # Plus: per-language fileEdges availability (go is "unmeasured", never zero edges), at= is the house stamp or null.
 # And the review arms (PR #986): (R) a git-URL root dumps paths relative to the clone and stamps it, (W) a failed stdout
-# write exits non-zero, (T) an unread tsconfig base is counted in omitted.tsconfigUnread, (U) a path that is not UTF-8
+# write exits non-zero, (W2) the default posture never stages the dump in a capture file, (T) an unread tsconfig base is counted in omitted.tsconfigUnread, (U) a path that is not UTF-8
 # refuses the dump instead of printing a rewritten path.
 # Usage: test/dumpgraphcheck.sh [BIN]   (needs git and python3)
 set -u
@@ -206,6 +206,14 @@ for spell in "" --json --legend=full; do
     if [ "$rc" -ne 0 ] && grep -q 'stdout' "$TMP/w.err"; then ok "(W) a closed stdout under --dump-graph ${spell:-(default)} exits $rc with a stderr line"
     else no "(W) closed stdout under --dump-graph ${spell:-(default)}: rc=$rc stderr='$( head -c 200 "$TMP/w.err" )'"; fi
 done
+# (W2) the default posture must not stage the dump in a capture FILE: a write that failed there replayed the prefix the
+# file held, truncated JSON on stdout beside exit 1. A 1 KiB file-size limit (SIGXFSZ ignored, so a write past it fails
+# with EFBIG) fails any regular-file staging of this ~5 KB document; stdout is a pipe, which the limit does not reach.
+bash -c 'trap "" XFSZ; ulimit -f 1 && exec "$@"' _ "$BIN" "$P" --no-cache --dump-graph 2>"$TMP/w2.err" | cat >"$TMP/w2.out"
+rc="${PIPESTATUS[0]}"
+if [ "$( wc -c <"$TMP/d1" | tr -d ' ' )" -le 1024 ]; then no "(W2) premise: the dump is $( wc -c <"$TMP/d1" | tr -d ' ' ) B, not past the 1 KiB limit"
+elif [ "$rc" -eq 0 ] && cmp -s "$TMP/w2.out" "$TMP/d1"; then ok "(W2) the default posture streams the dump: a 1 KiB file-size limit still gets the whole document"
+else no "(W2) under a 1 KiB file-size limit: rc=$rc stdout=$( wc -c <"$TMP/w2.out" | tr -d ' ' )B (want the whole $( wc -c <"$TMP/d1" | tr -d ' ' )B) stderr='$( grep -v '^\[math' "$TMP/w2.err" | head -c 200 )'"; fi
 if [ -w /dev/full ]; then
     run --dump-graph --json >/dev/full 2>"$TMP/wf.err"; rc=$?
     if [ "$rc" -ne 0 ] && grep -q 'stdout' "$TMP/wf.err"; then ok "(W) --json >/dev/full exits $rc with a stderr line"
