@@ -264,6 +264,14 @@ inline void cxScanFlush() noexcept
     g_cxScanStats.javaLabelSteps.fetch_add( tlCxScan.javaLabelSteps, std::memory_order_relaxed );
     tlCxScan = {};
 }
+inline void cxScanReport()   // after the parse pool joins: every worker has flushed
+{
+    if( memstats::enabled() )
+    {
+        rw::emitTo( stderr, "[mem] cx_scan clj_bind_slots={} java_label_steps={}\n", g_cxScanStats.cljBindSlots.load( std::memory_order_relaxed ),
+                    g_cxScanStats.javaLabelSteps.load( std::memory_order_relaxed ) );
+    }
+}
 
 // CX-SCAN-SCALE: what each Clojure scope list answered for each head name it was asked about, for one function's walk.
 // A scope's answer for a name is a byte range of sites (`from <= site < until`), so it is taken once and every later head

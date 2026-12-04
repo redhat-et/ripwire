@@ -1222,11 +1222,7 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         // alive needlessly raises the cold-run peak on large trees.
         std::vector<RawFacts>().swap( tFacts );
         memstats::mark( "pool-join" );   // M0 MEM-STATS: the merged families, per-thread storage released (src/memstats.h)
-        if( memstats::enabled() )        // CX-SCAN-SCALE: the complexity walk's two scan counts (ingest_metrics.h CxScanStats)
-        {
-            rw::emitTo( stderr, "[mem] cx_scan clj_bind_slots={} java_label_steps={}\n", g_cxScanStats.cljBindSlots.load( std::memory_order_relaxed ),
-                        g_cxScanStats.javaLabelSteps.load( std::memory_order_relaxed ) );
-        }
+        cxScanReport();                  // CX-SCAN-SCALE: the complexity walk's two scan counts, under RIPWIRE_STATS (ingest_metrics.h)
 
         // P1-15: the SAME drift count, carried out of the function instead of only to stderr. The MCP
         // server discloses it per incremental pass (`_reingest`), which it could not do from an env-gated
