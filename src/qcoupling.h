@@ -644,7 +644,8 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     {
         std::uint8_t unknown = 0;
         if( !text( d.path ) || !qsnapGet( p, end, d.ca ) || !qsnapGet( p, end, d.ce ) || !qsnapGet( p, end, d.totalTypes ) || !qsnapGet( p, end, d.abstractTypes )
-            || !qsnapGet( p, end, unknown ) )
+            || !qsnapGet( p, end, unknown ) || !VALIDATE( d.abstractTypes <= d.totalTypes, "a cached coupling directory counts no more abstract types than types" )
+            || !VALIDATE( d.ca < dirCount && d.ce < dirCount, "a cached coupling directory couples with fewer directories than the record holds" ) )
         {
             return false;
         }
@@ -660,7 +661,8 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
     s.classRfc.resize( classCount );
     for( std::uint32_t c = 0; c < classCount; ++c )
     {
-        if( !text( s.classIds[c] ) || !qsnapGet( p, end, s.classRfc[c] ) || ( c > 0 && !( s.classIds[c - 1] < s.classIds[c] ) ) )
+        if( !text( s.classIds[c] ) || !VALIDATE( s.classIds[c].find( '\x1f' ) != std::string::npos, "a cached class id holds the path-name separator" )
+            || !qsnapGet( p, end, s.classRfc[c] ) || ( c > 0 && !( s.classIds[c - 1] < s.classIds[c] ) ) )
         {
             return false;
         }
@@ -747,7 +749,8 @@ inline std::string ratioMove( double was, double now )
 }
 inline double instability( std::uint32_t ca, std::uint32_t ce ) noexcept
 {
-    return ca + ce == 0 ? 0.0 : double( ce ) / double( ca + ce );
+    const std::uint64_t degree = std::uint64_t( ca ) + ce;   // 64-bit: two u32 counts cannot wrap
+    return degree == 0 ? 0.0 : double( ce ) / double( degree );
 }
 inline std::uint32_t absDiff( std::uint32_t a, std::uint32_t b ) noexcept
 {

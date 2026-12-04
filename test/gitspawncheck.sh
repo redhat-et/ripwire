@@ -62,7 +62,7 @@ chmod +x "$TMP/shim/git"
 FX="$TMP/fx"
 mkdir -p "$FX/sub"
 (
-    cd "$FX" && git init -q . && git checkout -q -b main && git config user.email x@y && git config user.name x
+    cd "$FX" && git init -q . && git checkout -q -b main && git config user.email x@y && git config user.name x || exit 1   # a failed mkdir/cd must not commit into the caller's repo
     printf 'int alpha( int x ) { return x + 1; }\nint beta( int x ) { return alpha( x ) * 2; }\n' > a.c
     printf 'def f(x):\n    return x + 1\n\ndef g(x):\n    return f(x) * 2\n' > sub/b.py
     printf 'from sub.b import g\n\ndef test_g():\n    assert g(1) == 4\n' > test_b.py

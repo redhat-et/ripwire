@@ -445,6 +445,13 @@ end
 EOF
 # toppriv: a top-level `private def` has no class to hold a section line, so only the word on its own line keeps it out
 check ruby "$( delta rb )" "pubm rflip reop toprb" "inl secq toppriv" 1 0   # status: 0 or 2 (a row gates); a crash prints no row, and check()'s premise arm FAILs on zero
+# CRLF line endings: a blank line reaches the section trim as "\r" (CR #995 round 3: the trim wrapped npos + 1, an abort under the G1
+# integer sanitizer); the section after it still reads private, the widened public method still owns its row
+repo rbcrlf; BC="$WORK/rbcrlf"; mkdir -p "$BC/lib"
+printf 'class Widget\r\n\r\n  def run(a, b)\r\n    a\r\n  end\r\n\r\n  private\r\n\r\n  def helper(a, b)\r\n    a\r\n  end\r\nend\r\n' > "$BC/lib/widget.rb"
+base rbcrlf
+printf 'class Widget\r\n\r\n  def run(a, b, c, d)\r\n    a\r\n  end\r\n\r\n  private\r\n\r\n  def helper(a, b, c, d)\r\n    a\r\n  end\r\nend\r\n' > "$BC/lib/widget.rb"
+check ruby-crlf "$( delta rbcrlf )" "run" "helper" 0 0   # status: 0 or 2; a crash (the G1 abort) prints no row, and check()'s premise arm FAILs on zero
 
 # ── PHP: public by default; private is not (protected is, as in Java and C#) ──
 repo php; H="$WORK/php"; mkdir -p "$H/src"

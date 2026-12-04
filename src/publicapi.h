@@ -171,7 +171,7 @@ inline bool inPrivateSection( std::string_view src, std::size_t from, std::size_
         std::string_view  line = src.substr( ls, le - ls );
         ls = le + 1;
         line = line.substr( 0, std::min( line.find( '#' ), line.size() ) );
-        const std::size_t b = line.find_first_not_of( " \t" );
+        const std::size_t b = line.find_first_not_of( " \t\r" );   // the set `e` uses: a blank CRLF line ("\r") takes the empty branch, never npos - 0 + 1
         const std::size_t e = line.find_last_not_of( " \t\r" );
         line = b == std::string_view::npos ? std::string_view() : line.substr( b, e - b + 1 );
         closed = std::ranges::contains( row.privateSections, line ) || ( closed && !std::ranges::contains( row.publicSections, line ) );

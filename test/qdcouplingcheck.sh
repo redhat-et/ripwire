@@ -38,6 +38,10 @@
 #       test/lib/qsnapblob.py: the blob is refused (the cache-corrupt alert, a cold recompute, output byte-identical to a
 #       cold cache) instead of indexing a zero-entry class table (a crash before CR #995 round 2). Premise: the forge fed
 #       one edge (class_edges_fed=1); zero FAILS.
+#   (R) a HEAD blob whose first directory record counts more abstract types than types, or a ca equal to the directory count
+#       (forged the same way), is refused likewise, never formatted as an abstractness above 1 (CR #995 round 3).
+#   (S) a HEAD blob whose first class id lost its "path\x1fname" separator is refused likewise (a rename re-spelling took
+#       substr( npos ): out_of_range, terminate). Premise for (R)/(S): the forge printed its one-record line; zero FAILS.
 #
 #   RIPWIRE_BIN=build/ripwire bash test/qdcouplingcheck.sh   # red on a pre-#845 binary: no coupling rows at all
 set -u
@@ -278,6 +282,42 @@ qrun "$TMP/q.cold" > "$TMP/q.coldout" 2> /dev/null; rcQC=$?
 if [ "$fedQ" = class_edges_fed=1 ] && [ "$rcQ" = "$rcQC" ] && [ "$rcQ" -lt 128 ] && cmp -s "$TMP/q.coldout" "$TMP/q.out" && grep -q 'HEAD Snapshot cache corrupt' "$TMP/q.err"
 then ok "(Q) the forged record is refused: the corrupt-cache alert, output byte-identical to a cold cache (exit $rcQ)"
 else no "(Q) forged exit=$rcQ cold exit=$rcQC alert=$( grep -c 'cache corrupt' "$TMP/q.err" ): $( diff "$TMP/q.coldout" "$TMP/q.out" | head -3 )"; fi
+
+# forgedRefused ARM REPO FORGE PREMISE WHAT: archive REPO's HEAD blob into a fresh cache, forge one record of it with
+# test/lib/qsnapblob.py FORGE, rerun. PASS only when the forge printed PREMISE (zero forged FAILS: the refusal would be vacuous)
+# and the forged run raised the corrupt-cache alert with output byte-identical to a cold cache.
+qrunIn(){ ( cd "$1" && env -u TMPDIR XDG_CACHE_HOME="$2" "$BIN" . --quality-delta --legend=compact ); }
+forgedRefused(){
+    local arm="$1" repo="$2" forge="$3" premise="$4" what="$5" x="$TMP/forge-$3" sha key blob fed rc coldrc
+    mkdir -p "$x.xdg" "$x.cold"
+    qrunIn "$repo" "$x.cold" > "$x.coldout" 2> /dev/null; coldrc=$?
+    qrunIn "$repo" "$x.xdg" > /dev/null 2>&1
+    sha="$( git -C "$repo" rev-parse HEAD )"
+    key="$( python3 -c 'import sys
+h=14695981039346656037
+for c in sys.argv[1].encode(): h=((h^c)*1099511628211)&((1<<64)-1)
+print("%016x"%h)' "$sha" )"
+    blob="$( find "$x.xdg/ripwire" -maxdepth 2 -type f -name "ripwire-qsnap-*-$key.bin" 2>/dev/null | head -1 )"
+    fed="$( [ -n "$blob" ] && python3 "$ROOT/test/lib/qsnapblob.py" "$forge" "$blob" "$sha" "$x.forged" )"
+    if [ "$fed" = "$premise" ]; then ok "($arm) premise: $what ($premise)"
+    else no "($arm) premise: nothing forged (blob '${blob:-none}': $fed) — the refusal arm would be vacuous"; return 0; fi
+    cp "$x.forged" "$blob"
+    qrunIn "$repo" "$x.xdg" > "$x.out" 2> "$x.err"; rc=$?
+    if [ "$rc" = "$coldrc" ] && [ "$rc" -lt 128 ] && cmp -s "$x.coldout" "$x.out" && grep -q 'HEAD Snapshot cache corrupt' "$x.err"
+    then ok "($arm) the forged record is refused: the corrupt-cache alert, output byte-identical to a cold cache (exit $rc)"
+    else no "($arm) forged exit=$rc cold exit=$coldrc alert=$( grep -c 'cache corrupt' "$x.err" ): $( diff "$x.coldout" "$x.out" | head -3 )"; fi
+}
+
+# (R) directory records that claim what no directory can: refused on read, never formatted (an abstractness above 1, a ca/ce
+#     past the directory count)
+forgedRefused R "$R" dir-abstract-forge dir_abstract_over_total=1 "the first directory record counts abstractTypes = totalTypes + 1"
+forgedRefused R "$R" dir-ca-forge dir_ca_at_count=1 "the first directory record's ca equals the directory count"
+
+# (S) a cached class id without its "path\x1fname" separator is refused on read (the rename re-spelling took substr( npos ))
+R="$( newRepo s )"
+( cd "$R" && put src/w.h 'struct W\n{\n    int f( int k );\n};\n' && put src/w.cpp '#include "w.h"\nint W::f( int k ) { return k; }\n' && commit base \
+    && put src/w.cpp '#include "w.h"\nint W::f( int k ) { return k + 1; }\n' )   # a working-tree edit: the HEAD side is archived, and cached
+forgedRefused S "$R" class-id-forge class_id_separator_dropped=1 "the HEAD blob's first class id lost its separator"
 
 if [ "$fail" = 0 ]; then echo "qdcouplingcheck: ALL PASS"; exit 0; fi
 echo "qdcouplingcheck: SOME FAILED"; exit 1

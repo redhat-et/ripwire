@@ -18,13 +18,14 @@ def coupling(body, cur):
     for _ in range(paths): cur = text(cur)
     for _ in range(3): cur = words(cur)                         # edges, cut, fileHashes
     cur += 8 * bin(unread).count("1")                           # one digest per unread language, no count (#990 fix round)
+    dirsAt = cur
     dirs = u32(cur); cur += 4
     for _ in range(dirs): cur = text(cur) + 17                  # ca ce totalTypes abstractTypes (u32 each) + unknown u8
     cur += 9                                                    # classKnown u8, classUnreadLangs u32, classNameEdges u32
     classAt = cur                                               # classCount u32, then the type ids, then classEdges
     classes = u32(cur); cur += 4
     for _ in range(classes): cur = text(cur) + 4                # the type id + its RFC
-    return words(cur), classAt                                  # classEdges
+    return words(cur), classAt, dirsAt                          # classEdges
 
 def parse(path, sha):
     blob = open(path, "rb").read()
@@ -48,12 +49,12 @@ def parse(path, sha):
     cur += 4 + n * 8
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 8   # publicApi
     n = struct.unpack_from("<I", body, cur)[0]; cur += 4 + n * 16  # defectSites (v18): anchor + site per record
-    cur, classAt = coupling(body, cur)                              # the coupling record (v44, src/qcoupling.h appendCouplingBlob)
+    cur, classAt, dirsAt = coupling(body, cur)                              # the coupling record (v44, src/qcoupling.h appendCouplingBlob)
     if cur != len(body):
         print("structure does not end on the trailer (%d != %d)" % (cur, len(body))); sys.exit(3)
-    return body, shaAt, deadAt, dead, classAt
+    return body, shaAt, deadAt, dead, classAt, dirsAt
 
-def forgeClassEdge(body, classAt, out):
+def forgeClassEdge(body, classAt, dirsAt, out):
     # A record with ZERO class ids gains one class edge (0 -> 1): both endpoints outside the zero-entry index.
     # Only a blob whose class record is an empty known one (classKnown 1, classCount 0, no class edges) is forged; else exit 3.
     classes = struct.unpack_from("<I", body, classAt)[0]
@@ -65,9 +66,47 @@ def forgeClassEdge(body, classAt, out):
     open(out, "wb").write(bytes(newBody) + struct.pack("<Q", fnv1a64(newBody)))
     print("class_edges_fed=1")
 
+def writeForged(body, out, premise):
+    open(out, "wb").write(bytes(body) + struct.pack("<Q", fnv1a64(body)))
+    print(premise)
+
+def firstDirCounts(body, dirsAt):
+    # The offset of the first directory record's ca (then ce, totalTypes, abstractTypes, u32 each) and the record count.
+    # A blob with no directory record cannot be forged: exit 3.
+    dirs = struct.unpack_from("<I", body, dirsAt)[0]
+    if dirs == 0:
+        print("no directory record to forge"); sys.exit(3)
+    return dirsAt + 8 + struct.unpack_from("<I", body, dirsAt + 4)[0], dirs
+
+def forgeDirAbstract(body, classAt, dirsAt, out):
+    # The first directory record claims one more abstract type than it has types (abstractTypes = totalTypes + 1).
+    caAt, _ = firstDirCounts(body, dirsAt)
+    struct.pack_into("<I", body, caAt + 12, struct.unpack_from("<I", body, caAt + 8)[0] + 1)
+    writeForged(body, out, "dir_abstract_over_total=1")
+
+def forgeDirCa(body, classAt, dirsAt, out):
+    # The first directory record's ca names as many directories as the record holds (ca = dirCount): one more than can exist.
+    caAt, dirs = firstDirCounts(body, dirsAt)
+    struct.pack_into("<I", body, caAt, dirs)
+    writeForged(body, out, "dir_ca_at_count=1")
+
+def forgeClassId(body, classAt, dirsAt, out):
+    # The first class id loses its "path\x1fname" separator (rewritten to '/', same length): a blob with no class id exits 3.
+    if struct.unpack_from("<I", body, classAt)[0] == 0:
+        print("no class id to forge"); sys.exit(3)
+    textAt = classAt + 8
+    sep = body.find(b"\x1f", textAt, textAt + struct.unpack_from("<I", body, classAt + 4)[0])
+    if sep < 0:
+        print("the first class id has no separator to drop"); sys.exit(3)
+    body[sep] = ord("/")
+    writeForged(body, out, "class_id_separator_dropped=1")
+
+RECORD_FORGES = {"class-edge-forge": forgeClassEdge, "dir-abstract-forge": forgeDirAbstract, "dir-ca-forge": forgeDirCa,
+                 "class-id-forge": forgeClassId}   # one coupling record each
+
 def main():
     cmd, path, sha = sys.argv[1], sys.argv[2], sys.argv[3]
-    body, shaAt, deadAt, dead, classAt = parse(path, sha)
+    body, shaAt, deadAt, dead, classAt, dirsAt = parse(path, sha)
     if cmd == "producer":
         print(body[16:shaAt].hex())
     elif cmd == "dead":
@@ -83,6 +122,6 @@ def main():
                 newBody[i] ^= 0xFF
         open(out, "wb").write(bytes(newBody) + struct.pack("<Q", fnv1a64(newBody)))
         print("producer_bytes_flipped=%d" % (shaAt - 16 if flip else 0))
-    elif cmd == "class-edge-forge":
-        forgeClassEdge(body, classAt, sys.argv[4])
+    elif cmd in RECORD_FORGES:
+        RECORD_FORGES[cmd](body, classAt, dirsAt, sys.argv[4])
 main()
