@@ -65,13 +65,13 @@ inline const char* modScopeRowsLegend( const rw::IngestResult& ing, std::span<co
 // `callers(name("X"),1)` reports the identical number --callers does — and it shipped the marker on neither.
 // That is the §B4 echo-site shape src/graphlegend.h's own header indicts, so the shared constants land here
 // too rather than a sixth wording. #60's clause rides the SHOWN rows, so a page without an owner pays 0 B.
-inline void emitGraphQueryLegend( const rw::IngestResult& ing, const rw::Graph& g, const rw::RankDisclosure& prD,
-                                  std::span<const rw::NodeId> shownRows )
+// pageClauses: the clauses that ride THIS page only (modScopeRowsLegend's #60 clause, USES-GQ-NEXT's next-page clause), "" when none.
+inline void emitGraphQueryLegend( const rw::Graph& g, const rw::RankDisclosure& prD, std::string_view pageClauses )
 {
     rw::emitTo( stdout, "<!-- ripwire graph-query: a fixed-operator node-set query over the call graph (sources "
                  "name/all; filters kind/cx/fanin/file/layer; bounded closure callers/callees; joins and/or/not), "
                  "ranked by importance + capped at the top-k limit (default 200); narrow the query or raise top-k for more. NOT Datalog. "
-                 "{}{}{}-->", modScopeRowsLegend( ing, shownRows ),
+                 "{}{}{}-->", pageClauses,
                  rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::LegendClause ).c_str() );
 }
 
@@ -602,6 +602,18 @@ std::optional<int> runCallHierarchy( const MainDispatch& d )
     return std::nullopt;
 }
 
+// USES-GQ-NEXT: a --graph-query page that stops short of its last row (end < total) names the next page as one pasteable call: the
+// same expression, a non-default --top-k and the crawl-scope flags ride; "" on the last page.
+inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::size_t total )
+{
+    if( end >= total )
+    {
+        return {};
+    }
+    const std::string topK = cfg.topK != 200 ? " --top-k=" + std::to_string( cfg.topK ) : std::string();
+    return rw::pagedNext( rw::nextFlag( "--graph-query=", cfg.graphQuery ) + topK + crawlScopeFlags( cfg ), cfg.pageLimit, end );
+}
+
 std::optional<int> runGraphQuery( const MainDispatch& d )
 {
     using namespace rw;
@@ -657,17 +669,20 @@ std::optional<int> runGraphQuery( const MainDispatch& d )
 
         std::vector<char> esc;
         const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
-        emitGraphQueryLegend( ing, g, prD, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) );
+        const std::string gqNext = graphQueryNext( cfg, gqPw.end, total );
+        emitGraphQueryLegend( g, prD, std::string( modScopeRowsLegend( ing, std::span<const NodeId>( result ).subspan( gqPw.begin, keep ) ) )
+                                          + rw::pageNextLegend( !gqNext.empty() ) );
         // §P8 vocabulary (see src/pageview.h, THE TRUNCATION VOCABULARY): count= is the true total and
         // shown= the --top-k slice, but capped= was missing — so a caller reading a 200-row answer had to
         // know the default top-k to tell a complete result from a truncated one. Rule 3: the bit is always
         // emitted alongside shown=, so "no capped attribute" is never something a parser must interpret.
         char gqAb[ kPageDisclosureCap ];
         const std::string gqRootAttr = gqSingleRoot ? ( " root=\"" + ex( cfg.roots[0] ) + "\"" ) : std::string();
-        rw::emitTo( stdout, "<query expr=\"{}\" count=\"{}\"{}{}{}{}>",
+        rw::emitTo( stdout, "<query expr=\"{}\" count=\"{}\"{}{}{}{}{}>",
                      ex( cfg.graphQuery ).c_str(), total,
                      pageDisclosure( gqAb, sizeof( gqAb ), keep, total, gqPw.end, cfg.pageLimit, cfg.pageOffset, true ),
-                     rw::graphCountFloorAttrXml( g ).c_str(), gqRootAttr.c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::XmlAttrs ).c_str() );
+                     rw::graphCountFloorAttrXml( g ).c_str(), gqRootAttr.c_str(), rw::renderDisclosure( prD, rw::DiscloseAs::XmlAttrs ).c_str(),
+                     rw::nextAttrXml( gqNext ) );   // USES-GQ-NEXT: the next page, on a cut page only
         for( std::size_t ri = gqPw.begin; ri < gqPw.end; ++ri )
         {
             const NodeId            c  = result[ ri ];
@@ -1260,6 +1275,17 @@ inline int refuseUsesFileQualifier( const rw::IngestResult& ing, const rw::Confi
 // carried no shown=/capped= either, so a 118-site listing looked the same as a 3-site one to a parser. It
 // pages now, with NO display cap: completeness is this verb's whole contract, so a bare --uses must keep
 // printing every site (discloseCap=false, byte-identical un-paginated) and only an explicit --limit windows.
+// USES-GQ-NEXT: a --uses page that stops short of its last site (end < total) names the next page as one pasteable call, as --callers
+// does: the same SYM, --format=columnar on a columnar page and the crawl-scope flags ride; "" on the last page.
+inline std::string usesNext( const rw::Config& cfg, std::string_view sym, std::size_t end, std::size_t total )
+{
+    if( end >= total )
+    {
+        return {};
+    }
+    return rw::pagedNext( rw::nextFlag( "--uses=", sym ) + ( cfg.columnar ? " --format=columnar" : "" ) + crawlScopeFlags( cfg ), cfg.pageLimit, end );
+}
+
 std::optional<int> runUses( const MainDispatch& d )
 {
     using namespace rw;
@@ -1381,6 +1407,7 @@ std::optional<int> runUses( const MainDispatch& d )
         const PageWindow  upw      = pageWindow( sites.size(), effectiveRowCap( cfg.pageLimit, rw::kUseSiteRowCap ), cfg.pageOffset );
         const std::size_t pageRows = upw.end - upw.begin;
         const bool        usDiscloseCap = pageRows < sites.size();
+        const std::string usNext = usesNext( cfg, sym, upw.end, sites.size() );
         // §H4 §3.4 item 2: the opener is shared with the MCP twin (src/graphlegend.h) — the two were
         // byte-identical copies of a sentence that promised "every use-site of SYM", which the qualified-call
         // round proved false and which a name-based static reference index cannot make true.
@@ -1402,7 +1429,7 @@ std::optional<int> runUses( const MainDispatch& d )
                        + rw::usesViaMacroLegend( usViaMacro > 0 ) + rw::viaMacroCappedLegend( usMacroCut.withheld > 0 )   // BX1 FIX 2; the ceiling's disclosure
                        + rw::unindexedRolesLegend( usUnindexed )   // B31: exactly when the root carries unindexed_roles=
                        + rw::memberDeclScanLegend( usDeclCapped )   // exactly when the root carries decl_scan=
-                       + usDefs.legend ).c_str(),   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides
+                       + usDefs.legend + rw::pageNextLegend( !usNext.empty() ) ).c_str(),   // VERB-DEF-ROWS: exactly when a <def> row (or defs_listed=) rides; USES-GQ-NEXT
                      rw::capLegendClause( rw::computePageDisclosure( pageRows, sites.size(), upw.end,
                                                                     cfg.pageLimit, cfg.pageOffset, usDiscloseCap ).active ),
                      rw::graphCountDisclosure( rw::graphGaugeClauses( g ) ).c_str(), rw::rootRelPathsLegend( usSingleRoot ),
@@ -1431,12 +1458,12 @@ std::optional<int> runUses( const MainDispatch& d )
                                    + selectorAttrs + usRootAttr + upage + rw::graphCountFloorAttrXml( g )   // §H4 §3.4
                                    + rw::valueRefsDepthAttrXml( ing, usDepthCut, rw::VrRender{ usSingleRoot, usRootPrefix } )   // the depth cut that makes count= a floor; absent when none
                                    + rw::aliasUsesAttrXml( usAliasFacts, /*columnar=*/true ) + usViaMacroAttr   // BX1 FIX 2
-                                   + usDefs.listedAttr;   // VERB-DEF-ROWS
+                                   + usDefs.listedAttr + rw::nextAttrXml( usNext );   // VERB-DEF-ROWS; USES-GQ-NEXT
             emitColumnarUseSites( stdout, ing, attr, ufiles, ulines, uroles, uins, usRootPrefix, usDefs.rows );   // VERB-DEF-ROWS: before <cols>
             return 0;
         }
 
-        rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}>",
+        rw::emitTo( stdout, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}>",
                      ex( sym ).c_str(), defs.size(), external ? 1 : 0, sites.size() - usHedged,
                      rw::unindexedRolesAttrXml( usUnindexed ),   // B31: beside the count it qualifies; absent when armed
                      rw::memberDeclScanAttrXml( usDeclCapped ),   // USES-DECL-SCAN-CAPPED: external="1" unchecked past the budget
@@ -1447,7 +1474,8 @@ std::optional<int> runUses( const MainDispatch& d )
                      rw::valueRefsDepthAttrXml( ing, usDepthCut, rw::VrRender{ usSingleRoot, usRootPrefix } ).c_str(),   // the depth cut that makes count= a floor; absent when none
                      rw::aliasUsesAttrXml( usAliasFacts, /*columnar=*/false ).c_str(),   // XF-ALIAS-HOP; absent when no alias reaches
                      usViaMacroAttr,   // BX1 FIX 2: absent when no macro reaches
-                     usDefs.listedAttr );   // VERB-DEF-ROWS: a cut table says so
+                     usDefs.listedAttr,   // VERB-DEF-ROWS: a cut table says so
+                     rw::nextAttrXml( usNext ) );   // USES-GQ-NEXT: the next page, on a cut page only
         rw::writeMultiRootTable( stdout, ing );   // M12: the roots list this element's own root= cannot carry
         rw::emitRaw( stdout, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows
         for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )

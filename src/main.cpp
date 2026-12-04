@@ -593,6 +593,7 @@ struct MainDispatch
 #include "verbs_for.h"
 #include "mappages.h"   // CL1: the flagless map, paged under the output ceiling (runDefaultMapPaged)
 #include "forlegendentries.h"   // LS1: verbs_for.h's --for legend clauses as legend-dictionary entries (legenddict::kForDocEntries)
+#include "crawlscopeflags.h"   // crawlScopeFlags: the crawl-scope flags a pasted next= replays
 #include "verbs_navigate.h"
 #include "verbs_quality.h"
 #include "verbs_change.h"
@@ -1289,28 +1290,6 @@ inline std::string churnDecayWindowLabel( std::string_view minedSpan )
     label += std::to_string( int( rw::kChurnDecayHalfLifeDays ) );
     label += "d";
     return label;
-}
-
-// The crawl-scope flags a pasted continuation must replay so it indexes the SAME files this run did: --exclude,
-// --max-file-size, --no-ignore, --ignore-tests (the enumeration below says why these four and no others). Each is
-// returned with its leading space; empty at the defaults. Shared by scopedMapNextInvocation and leanMapPointer.
-inline std::string crawlScopeFlags( const rw::Config& cfg )
-{
-    std::string inv;
-    for( const std::string& x : cfg.excludes )
-    {
-        inv += " " + rw::nextFlag( "--exclude=", x );
-    }
-    // The ceiling is replayed as the BYTE COUNT it resolved to, not as the caller's "2K": parseByteSize accepts
-    // plain digits, and the number is what shaped the crawl. Omitted at the default, so the common hint is
-    // unchanged to the byte.
-    if( cfg.maxFileBytes != rw::kDefaultMaxFileBytes )
-    {
-        inv += " --max-file-size=" + std::to_string( cfg.maxFileBytes );
-    }
-    if( cfg.noIgnore )     { inv += " --no-ignore"; }
-    if( cfg.ignoreTests )  { inv += " --ignore-tests"; }
-    return inv;
 }
 
 // C1-b (2026-09-12): --in=DIR's page of <recent scope=> rows, from the SAME mining pass as the global block. The prefix is

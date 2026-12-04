@@ -661,6 +661,9 @@ inline constexpr const char* kCallersNextBareNameLegend = "next= is the one past
 inline constexpr const char* kCallersNextPageLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); uses_next= is the uses verb on this selector (the call sites). ";
 inline constexpr const char* kCallersNextPageBareNameLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); uses_next= is the uses verb on the called name (all same-named definitions' call sites, including sites bound to other definitions, because a declined call names no single definition). ";
 // C2 rider (train 31): the callees form's two readings — expand on the selector, or the next page with expand riding as expand_next=.
+// USES-GQ-NEXT (VERB-CAP-071): a cut --uses / --graph-query page's root next= is its next page; present exactly when next= rides.
+inline constexpr const char* kPageNextLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=). ";
+inline const char* pageNextLegend( bool on ) noexcept { return on ? kPageNextLegend : ""; }
 inline constexpr const char* kCalleesNextExpandLegend = "next= is the one pasteable follow-up (expand on this selector: the body). ";
 inline constexpr const char* kCalleesNextPageLegend = "next= is the one pasteable follow-up: the next page of this capped answer (the same call at next_offset=); expand_next= is expand on this selector (the body). ";
 
