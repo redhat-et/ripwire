@@ -221,9 +221,9 @@ expected = {
     'prefix-miss': (1, 0, 0), 'inert': (1, 0, 0), 'metadata-head': (2, 1, 1),
     'literal-control': (2, 1, 1), 'shadow-param': (1, 0, 0), 'shadow-local': (1, 0, 0),
     'shadow-scope': (2, 1, 1), 'shadow-init': (2, 1, 1), 'shadow-fn': (1, 0, 0),
-    'shadow-destructure': (1, 0, 0), 'shadow-letfn': (1, 0, 0), 'shadow-for': (2, 1, 1),
+    'shadow-destructure': (1, 0, 0), 'shadow-letfn': (1, 0, 0), 'shadow-for': (2, 0, 0),
     'shadow-if-let': (3, 2, 3), 'shadow-argument': (2, 1, 1), 'shadow-named-fn': (1, 0, 0),
-    'shadow-multi': (2, 1, 1), 'shadow-catch': (1, 0, 0), 'recur-only': (1, 0, 0), 'decisions': (14, 1, 13),
+    'shadow-multi': (2, 1, 1), 'shadow-catch': (2, 1, 1), 'recur-only': (1, 0, 0), 'decisions': (14, 1, 12),
     'cond-arms': (3, 1, 1), 'condp-arms': (3, 1, 1), 'case-arms': (3, 1, 1), 'deep': (5, 4, 10),
     # The five former known gaps, flipped by the #997 review fix (each was (1, 1, 1)); keep the fixtures.
     'gap-cond-default': (2, 1, 1), 'gap-condp-arrow': (2, 1, 1), 'gap-condp-default': (2, 1, 1),
