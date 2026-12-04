@@ -323,6 +323,13 @@ inline LeafDefs leafDefs( const IngestResult& ing, std::string_view leaf )
     }
     return out;
 }
+// The definitions a SELECTOR binds as the resolver binds it (CodeRabbit #984, TINY-NS-FULLGRADE): a qualified selector (`A::b`,
+// `pkg.b`, `A#b`) its own qualified definitions — `nope::tinyAnswer` binds none when only real::tinyAnswer exists —, a bare one (or
+// C's `p->b`) every definition of its leaf. Every grade of a named subject reads it, so no page grades the leaf for a qualified name.
+inline LeafDefs selectorDefs( const IngestResult& ing, std::string_view sel )
+{
+    return leafDefs( ing, rw::forroute::lastSegment( sel ) == sel ? leafOf( sel ) : sel );
+}
 
 // The lines of text just above byte `at` (contiguous, nearest first), each trimmed of leading whitespace — decorators and attributes
 inline std::vector<std::string_view> linesAbove( std::string_view text, std::size_t at, std::size_t most )
@@ -1822,7 +1829,7 @@ inline std::optional<Grade> gradeNameExactDefs( const IngestResult& ing, std::st
             return std::nullopt;
         }
     }
-    const LeafDefs ld = leafDefs( ing, leafOf( x ) );
+    const LeafDefs ld = selectorDefs( ing, x );   // TINY-NS-FULLGRADE: a qualified subject that binds nothing is not graded
     if( ld.bodied == 0 )
     {
         return std::nullopt;
@@ -1933,7 +1940,7 @@ inline std::optional<Grade> gradeListedDefs( const IngestResult& ing, std::strin
     using namespace detail;
     // a qualified selector is graded as the resolver binds it (CodeRabbit #984): its own definitions, every one listed, or none at all
     // (`Alpha.runIt` with only Beta.runIt indexed binds nothing: no grade, so no lookup form)
-    const LeafDefs ld = leafDefs( ing, rw::forroute::lastSegment( leaf ) == leaf ? leafOf( leaf ) : leaf );
+    const LeafDefs ld = selectorDefs( ing, leaf );
     if( ld.bodied == 0 )
     {
         return std::nullopt;

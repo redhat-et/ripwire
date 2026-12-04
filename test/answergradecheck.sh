@@ -51,6 +51,8 @@
 #         why=regex on a regex, why=tier:N when comment hits are held back
 #   (G5)  TINY page: a where-defined question in backticks about a unique name prints shape="tiny" <sigs … set="exact"> and the root's
 #         answer="defs" grade="exact"; a name with 20 definitions never prints exact on a tiny page (premise: the positive count > 0)
+#   (G5n) TINY-NS-FULLGRADE: `nope::tinyAnswer` (the leaf exists only as real::tinyAnswer) is never grade="exact", sigs set="exact" or
+#         stop= on the tiny, default or whole page; `real::tinyAnswer` grades exact on at least one (premise)
 #   (G6)  INVARIANTS I6: on every graded verb call, each paging next= under a spelled --answer-grade=off|on carries it (premise: one seen)
 #   (G0)  CLASS who-calls: cue AND subject — a who-calls question whose callers hop bound one function prints class="who-calls"
 #         answer="callers" grade=; a who-calls question with no bound subject prints no class (premise: both counts > 0)
@@ -617,6 +619,28 @@ if ' shape="tiny"' in t3[:800]:
 else:
     no("(G5s) premise: the same-line where-defined question was not served the tiny page")
 if tiny_seen and not arm_fail.get("G5") and not arm_fail.get("G5s"): ok("(G5) the tiny page grades the definitions it lists (%d tiny pages)" % tiny_seen)
+# (G5n) TINY-NS-FULLGRADE (owner 12-04; found by cr984-r4, red on 49b3af707 and c58464b05): a namespace-qualified subject that does not
+# exist (`nope::tinyAnswer`, the leaf defined only as real::tinyAnswer) is never graded exact, on any page — the tiny page, the default
+# page 1 and the whole full page (the name-exact head graded the LEAF's definitions: grade="exact" with no stop=). Control: the same
+# question about `real::tinyAnswer` still grades exact on at least one page (the fixture can grade).
+nsfix = fixture("tiny-ns", {"real.cpp": "namespace real\n{\nint tinyAnswer(int x)\n{\n    return x + 1;\n}\n}\n",
+                            "use.cpp": "namespace real\n{\nint tinyAnswer(int x);\n}\nint useAnswer()\n{\n    return real::tinyAnswer(2);\n}\n"})
+ns_seen = [0, 0]
+for posture in (dict(default_posture=True), dict(default_posture=True, routed=True), dict()):
+    _, tn, _ = run(nsfix, "Where is `nope::tinyAnswer` defined?", **posture)
+    _, tr, _ = run(nsfix, "Where is `real::tinyAnswer` defined?", **posture)
+    rn = re.search(r"<ctx\b[^>]*>", tn); rr = re.search(r"<ctx\b[^>]*>", tr)
+    rn = rn.group(0) if rn else ""; rr = rr.group(0) if rr else ""
+    gn = re.search(r' grade="([a-z]+)"', rn); sn = re.search(r'<sigs [^>]*set="([a-z]+)"', tn)
+    print("  (G5n) %s: nope:: shape=%s grade=%s sigs set=%s stop=%s | real:: grade=%s" % (
+        posture or "whole full page", (re.search(r' shape="(\w+)"', rn) or re.match("()", "")).group(1) or "full", gn.group(1) if gn else "-",
+        sn.group(1) if sn else "-", " stop=" in rn, (re.search(r' grade="([a-z]+)"', rr) or re.match("()", "")).group(1) or "-"))
+    ns_seen[0] += 1
+    if (gn and gn.group(1) == "exact") or (sn and sn.group(1) == "exact") or " stop=" in rn:
+        no("(G5n) `nope::tinyAnswer` (no such namespace) graded exact / stop= on the %s page" % (posture or "whole full"))
+    if ' grade="exact"' in rr: ns_seen[1] += 1
+if ns_seen[1] == 0: no("(G5n) premise: `real::tinyAnswer` graded exact on no page (the fixture cannot grade)")
+elif not arm_fail.get("G5n"): ok("(G5n) a namespace-qualified subject that does not exist is never exact (%d pages; control exact on %d)" % tuple(ns_seen))
 
 # ── (A9) CodeRabbit #866 round 3 (each red on the f2015f8cc binary) ────────────────────────────────────────────────────────────
 # why= prints its kinds in one fixed vocabulary order, whichever file or family met them first
