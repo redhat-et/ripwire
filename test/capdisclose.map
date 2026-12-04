@@ -253,4 +253,4 @@ kRowSymbols	none:an attribute budget, not a row cut: each skeleton row names its
 kEntryCap	pending:B43 the skeleton's entry: line lists at most 6 program and package entries and does not count the rest (ORIENT-SKELETON follow-up)
 kPackageEntryCap	pending:B43 at most 4 of the entry: line's entries are package entries (__init__.py, index.ts, ...), the rest are not counted (ORIENT-SKELETON follow-up)
 kLookupCapBytes	pending:B43 disclosed elsewhere: a lookup page 1 over the class cap is cut at a row boundary onto page 2 behind the root's next= (forpages.h); the cap is read through classCapBytes, so the lint finds no cap site to tie (CLASS-BUDGET)
-kExploratoryCapBytes	none:0 = no class cap (parked): an exploratory page 1 is today's page 1, nothing is cut (CLASS-BUDGET)
+kExploratoryCapBytes	pending:B43 disclosed elsewhere: an exploratory page 1 over the class cap degrades (core legend, bodies) and is cut at a row boundary onto page 2 behind the root's next= and budget_bytes= (forpages.h); the cap is read through classCapBytes, so the lint finds no cap site to tie (EXPLORE-CAP-BUILD)

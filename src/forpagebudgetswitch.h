@@ -58,11 +58,24 @@ struct PageBudgetKnob
 // leaves page 1 behind kFullLegendPointer, (2) bodies become pointer rows (forbodyptr.h), (3) rows are cut from the end at a row
 // boundary onto page 2 (the root's next=). Page 1 never holds a row today's page 1 does not.
 // MEASURED (FIRED + graded, dev-130, tmp/orch-1130/class-budget fire2): lookup 7000 B keeps every item at -50.8 % page-1 bytes.
-// EXPLORATORY IS NOT CAPPED (kExploratoryCapBytes 0 = today's page 1): a served cap lost items the emulation kept — 10000 B lost
-// 6 Complete / 15 items over 121 rows, 11000 B still 4 items on the first 51 (fire3; ld-cockroach-04 R1-R2, ld-envoy-05 R1 sit
-// deeper than the page's fixed block). Parked with that angle: rank the cut by item value, not by row order.
+// EXPLORATORY (EXPLORE-CAP-BUILD, owner 12-04): 12,000 B. Parked at 0 after fire3 (10000 B lost 6 Complete / 15 items over 121 rows);
+// re-measured on the 171 exploratory dev rows (EXPLORE-CAP stage 0 Q1, real arms + class-path emulation, then fired on this
+// build, tmp/orch-1204/explore-cap-build/RESULT.md): every item a cap moves off page 1 is on page 2, one next= away.
 inline constexpr std::size_t kLookupCapBytes      = 7000;
-inline constexpr std::size_t kExploratoryCapBytes = 0;   // 0 = no class cap: an exploratory page 1 keeps today's page 1 (parked)
+inline constexpr std::size_t kExploratoryCapBytes = 12000;
+
+// The exploratory cap this process serves: kExploratoryCapBytes, or RIPWIRE_EXPLORATORY_CAP=N bytes (a measurement arm). 0 is the
+// OFF switch: an exploratory page 1 is then byte-identical to the one served before the cap (classbudgetcheck (K)), the lookup cap
+// untouched. A value that is not one number is the default.
+[[nodiscard]] inline std::size_t exploratoryCapBytes() noexcept
+{
+    const EnvNumber knob = readEnvNumber( "RIPWIRE_EXPLORATORY_CAP" );
+    if( !knob.set || !VALIDATE( knob.parsed ) )   // external input: a value that is not one number is the default
+    {
+        return kExploratoryCapBytes;
+    }
+    return static_cast<std::size_t>( knob.value );
+}
 
 // ON by default (ship-ON rule: the sealed verdict runs on the lane branch). RIPWIRE_CLASS_BUDGET=0 turns it off: every answer is then
 // byte-identical to the one served before the class budget existed (test/classbudgetcheck.sh (O)). Any other value, or unset, is on.
@@ -73,7 +86,7 @@ inline constexpr std::size_t kExploratoryCapBytes = 0;   // 0 = no class cap: an
     return !knob.isZero();
 }
 // The cap page 1 of `lookup`'s class is held to; 0 when the class budget does not apply (off, the page budget not at its default, or
-// an exploratory question while kExploratoryCapBytes is 0).
+// an exploratory question under RIPWIRE_EXPLORATORY_CAP=0).
 [[nodiscard]] inline std::size_t classCapBytes( bool lookup ) noexcept
 {
     const PageBudgetKnob knob = pageBudgetKnob();
@@ -82,7 +95,7 @@ inline constexpr std::size_t kExploratoryCapBytes = 0;   // 0 = no class cap: an
     {
         return 0;
     }
-    return lookup ? kLookupCapBytes : kExploratoryCapBytes;
+    return lookup ? kLookupCapBytes : exploratoryCapBytes();
 }
 // The posture this process serves, as --version discloses it (classbudget=): on only where it applies.
 [[nodiscard]] inline std::string_view defaultClassBudgetName() noexcept { return classCapBytes( true ) > 0 ? "on" : "off"; }
