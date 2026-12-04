@@ -14171,6 +14171,48 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         // mcp_call()-style boilerplate by convention) fired this kind even though `duplication` exempts the
         // identical shape. Both demotions now mirror reportNewClones exactly: the skip continues outright
         // (never a row), and the idiom verdict rides the row the same way (vd.demoted / cloneIdiomName).
+        // #996 (@shmuelremax870-dot): the helper `m` was reuse this change DECLINED only if some member this diff ADDED or
+        // REWROTE has no resolved direct call to it. A new near-clone wrapper that calls the helper reuses it (its duplication
+        // row stays); an existing function whose body this diff turned into an independent copy declines it (the new clone
+        // relationship is what counts, not the symbol's identity); a duplicate that sat UNCHANGED beside the helper at the
+        // baseline is old debt. "Rewrote" is short-horizon-churn's raw-body test (bodyHashesBySym against the baseline's
+        // bodyHashBySym, path-qualified keys); a baseline without body hashes (that kind not selected, or an older sidecar)
+        // judges new members only.
+        std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> nowBodyHash;   // built on the first group that asks
+        const auto rewroteThisDiff = [ & ]( NodeId n )
+        {
+            if( base.bodyHashBySym.empty() || n >= ing.symbols.size() )
+            {
+                return false;
+            }
+            if( !nowBodyHash )
+            {
+                nowBodyHash = bodyHashesBySym( ing, root );
+            }
+            const Symbol&       s   = ing.symbols[n];
+            const std::uint64_t key = pathQualifiedKey( relForHash( ing.files[ s.fileId ], root ), s );
+            const auto          nb  = nowBodyHash->find( key );
+            const auto          bb  = base.bodyHashBySym.find( key );
+            return nb != nowBodyHash->end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
+        };
+        const auto newMemberBypasses = [ & ]( const CloneGroup& cg, NodeId m )
+        {
+            return std::any_of( cg.members.begin(), cg.members.end(), [ & ]( NodeId other )
+            {
+                if( other == m || other >= keyByNode.size() || keyByNode[other] == 0
+                    || ( existedAtBaseline( keyByNode[other] ) && !rewroteThisDiff( other ) ) )
+                {
+                    return false;   // the helper itself, an unclassifiable member, or one the baseline already had as it is
+                }
+                if( std::size_t( other ) + 1 >= g.outOff.size() )
+                {
+                    return true;    // no out-edge row: no call to the helper
+                }
+                const auto first = g.outTargets.begin() + g.outOff[other];
+                const auto last  = g.outTargets.begin() + g.outOff[other + 1];
+                return !rw::sortutil::binarySearch( first, last, m );   // outTargets ascend within a source
+            } );
+        };
         const auto reportReusedClones = [ & ]( const std::vector<CloneGroup>& cgs, const std::vector<CloneIdiomVerdict>& vx )
         {
             for( std::size_t ci = 0; ci < cgs.size(); ++ci )
@@ -14217,7 +14259,12 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                     {
                         continue; // a NEW helper's fan-in is not reuse this change eroded
                     }
-                    maxFanin = std::max( maxFanin, std::uint32_t( ro[m + 1] - ro[m] ) );                    // in-edge count = fan-in
+                    const std::uint32_t fanin = std::uint32_t( ro[m + 1] - ro[m] );                          // in-edge count = fan-in
+                    if( fanin < kReusedHelperMinFanin || !newMemberBypasses( cg, m ) )
+                    {
+                        continue; // #996: every added or rewritten member calls the helper (reuse), or the copy that skips it is old debt
+                    }
+                    maxFanin = std::max( maxFanin, fanin );
                 }
                 if( maxFanin < kReusedHelperMinFanin )
                 {

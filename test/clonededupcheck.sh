@@ -324,6 +324,101 @@ else
     no "(b2) duplication-only selection lost an exact or near group"
 fi
 
+# ── (b3) #996 (@shmuelremax870-dot): declined reuse needs a NEW member that does not call the reused helper ───────────────
+# A near-clone wrapper that CALLS the high-fan-in helper reuses it: its duplication row stays, no declined-reuse row. An
+# independent new copy still gets declined reuse, and so does an EXISTING function this diff rewrote into a copy. A duplicate that already sat beside the helper at the baseline is old debt, so a new
+# wrapper that calls the helper makes no declined-reuse row either. Each arm counts its gating clone row first (premise; zero
+# FAILS). Red before the fix: the first and third arms printed a new-clone-of-reused-helper row in place of the duplication row.
+b3repo(){   # b3repo DIR [old-duplicate]: the baseline is math.cpp, with calculate (fan-in 4) and, if asked, an old copy of it
+    mkdir "$1" && ( cd "$1" && git init -q && git config user.name "Ripwire fixture" && git config user.email "fixture@example.invalid" ) || return 1
+    cat > "$1/math.cpp" <<'CPP'
+int normalize(int value) { return value & 15; }
+int calculate(int value)
+{
+    int output = normalize(value);
+    if (output > 10) { return output + 4; }
+    return output + 13;
+}
+int use_a(int a) { return calculate(a); }
+int use_b(int a) { return calculate(a + 1); }
+int use_c(int a) { return calculate(a + 2); }
+int use_d(int a) { return calculate(a + 3); }
+CPP
+    if [ "${2:-}" = old-duplicate ]; then
+        cat >> "$1/math.cpp" <<'CPP'
+int calculate_old(int value)
+{
+    int output = normalize(value);
+    if (output > 10) { return output + 4; }
+    return output + 13;
+}
+CPP
+    fi
+    git -C "$1" add math.cpp && git -C "$1" commit -qm baseline
+}
+b3wrapper(){ cat > "$1" <<'CPP'
+int calculate(int value);
+int wrapper(int value)
+{
+    int output = calculate(value);
+    if (output > 10) { return output + 4; }
+    return output + 13;
+}
+CPP
+}
+b3judge(){   # b3judge ARM OUT RC WANT_REUSE(0|1) WHAT
+    # The overlap selection prints ONE gating row per clone group, the reused-helper row when there is one (b2), so the premise is
+    # a gating clone row of either kind; the arm is which kind it is.
+    local dup reuse
+    dup="$( grep -o '<r kind="duplication"[^>]*gating="1"' "$2" | grep -c . )"
+    reuse="$( grep -o '<r kind="new-clone-of-reused-helper"[^>]*gating="1"' "$2" | grep -c . )"
+    if [ "$(( dup + reuse ))" -lt 1 ]; then no "(b3) $1 premise: no gating clone row (rc=$3) — the reuse arm is not judged"; return 0; fi
+    if [ "$3" -eq 2 ] && { { [ "$4" = 1 ] && [ "$reuse" -ge 1 ]; } || { [ "$4" = 0 ] && [ "$reuse" -eq 0 ] && [ "$dup" -ge 1 ]; }; }
+    then ok "(b3) $1: $5 (gating duplication=$dup, declined reuse=$reuse)"
+    else no "(b3) $1: $5 — got gating duplication=$dup declined reuse=$reuse rc=$3"; fi
+}
+WRAP="$TMP/b3wrapper"
+b3repo "$WRAP" || { no "(b3) could not build the wrapper fixture"; exit 1; }
+b3base="$( git -C "$WRAP" rev-parse HEAD )"
+b3wrapper "$WRAP/other.cpp"; git -C "$WRAP" add other.cpp && git -C "$WRAP" commit -qm wrapper || { no "(b3) wrapper commit"; exit 1; }
+"$BIN" "$WRAP" "--quality-delta=$b3base..HEAD" --no-cache --legend=compact >"$TMP/b3_wrapper.xml" 2>/dev/null; rc=$?
+b3judge "wrapper" "$TMP/b3_wrapper.xml" "$rc" 0 "a near clone that calls the helper reports duplication only"
+sed 's/calculate/normalize/g; s/wrapper/copy/g' "$WRAP/other.cpp" > "$WRAP/copy.cpp"
+git -C "$WRAP" rm -q other.cpp && git -C "$WRAP" add copy.cpp && git -C "$WRAP" commit -qm independent-copy || { no "(b3) copy commit"; exit 1; }
+"$BIN" "$WRAP" "--quality-delta=$b3base..HEAD" --no-cache --legend=compact >"$TMP/b3_copy.xml" 2>/dev/null; rc=$?
+b3judge "independent copy" "$TMP/b3_copy.xml" "$rc" 1 "an independent new copy still reports declined reuse (one gating clone row)"
+OLD="$TMP/b3old"
+b3repo "$OLD" old-duplicate || { no "(b3) could not build the old-duplicate fixture"; exit 1; }
+b3base="$( git -C "$OLD" rev-parse HEAD )"
+b3wrapper "$OLD/other.cpp"; git -C "$OLD" add other.cpp && git -C "$OLD" commit -qm wrapper || { no "(b3) old-duplicate wrapper commit"; exit 1; }
+"$BIN" "$OLD" "--quality-delta=$b3base..HEAD" --no-cache --legend=compact >"$TMP/b3_old.xml" 2>/dev/null; rc=$?
+b3judge "old duplicate + new wrapper" "$TMP/b3_old.xml" "$rc" 0 "a baseline duplicate beside the helper is old debt; the new wrapper calls it"
+
+# (b3) the reporter's follow-up (#996): an EXISTING function whose body this diff rewrites into an independent copy of the helper
+# declines its reuse — the new clone relationship counts, not the symbol's identity. One gating clone row, the reused-helper row
+# naming `changed` (the b2 overlap selection prints it in place of the duplication row the reporter's 0.6.2 run also showed).
+EDIT="$TMP/b3edited"
+b3repo "$EDIT" || { no "(b3) could not build the edited-function fixture"; exit 1; }
+printf '%s\n' 'int changed(int value) { return value | 512; }' > "$EDIT/changed.cpp"
+git -C "$EDIT" add changed.cpp && git -C "$EDIT" commit -qm baseline-changed || { no "(b3) edited-function baseline commit"; exit 1; }
+b3base="$( git -C "$EDIT" rev-parse HEAD )"
+cat > "$EDIT/changed.cpp" <<'CPP'
+int normalize(int value);
+int changed(int value)
+{
+    int output = normalize(value);
+    if (output > 10) { return output + 4; }
+    return output + 13;
+}
+CPP
+git -C "$EDIT" add changed.cpp && git -C "$EDIT" commit -qm edited-into-copy || { no "(b3) edited-function commit"; exit 1; }
+"$BIN" "$EDIT" "--quality-delta=$b3base..HEAD" --no-cache --legend=compact >"$TMP/b3_edited.xml" 2>/dev/null; rc=$?
+b3judge "existing function rewritten into a copy" "$TMP/b3_edited.xml" "$rc" 1 "a body rewritten into an independent copy declines the reuse"
+eGate="$( grep -o '<r kind="[^"]*"[^>]*gating="1"' "$TMP/b3_edited.xml" | grep -c . )"
+if grep -q '<r kind="new-clone-of-reused-helper" sym="calculate | changed"[^>]*gating="1"' "$TMP/b3_edited.xml" && [ "$eGate" = 1 ]
+then ok "(b3) existing function rewritten into a copy: exactly one gating row, the reused-helper row naming calculate | changed"
+else no "(b3) existing function rewritten into a copy: gating rows=$eGate, reused-helper row: $( grep -o '<r kind="new-clone-of-reused-helper"[^>]*' "$TMP/b3_edited.xml" )"; fi
+
 # ── (d) MUTATION TEST: a wrong expectation must fail ─────────────────────────────────────────────────────────
 if grep -q 'kind="THIS_KIND_NEVER_EXISTS_zzz"' "$TMP/n_qd_edit"; then
     no "(d) mutation-test: matched a kind that can never exist (assertions are broken)"
