@@ -719,6 +719,7 @@ for _g in \
     impactfirstwindowcheck \
     impactimportcheck \
     impactpartitioncheck \
+    impactptrcheck \
     impactsoledefcheck \
     impacttesttiercheck \
     impacttypecheck \

@@ -42,6 +42,7 @@
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the reprice's contract
 #include "lookupstopswitch.h"     // S4 STOP-PAGE: kStopReading — the stop= reading, one text for every verb that prints it
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: the impact page's stop= and covered_d= readings
+#include "impactptrswitch.h"       // IMPACT-POINTER-TAIL: the impact <t> pointer row reading
 
 namespace rw
 {
@@ -812,6 +813,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // L7 (CodeRabbit 4303967681): a type impact's columnar rows reached only through a type mention (graphlegend.h kImpactByTypeColumnarLegend)
     { "fields",            "<by_type> column: 1 = reached only through a type mention (at depth 1 it names of= in a type position, not a call)", true, "cols", MapHeaderRead::No, "by_type", "impact" },
     { "by_depth",          "by_depth=k:n: n of reaches= at depth k, shallowest rows first", false, {}, MapHeaderRead::No, {}, "impact" },
+    { "sym",               rw::impactptr::kPointerRowReading, true, "t", MapHeaderRead::No, {}, "impact" },   // IMPACT-POINTER-TAIL
     // The same lens on the signature rows (2026-09-12, the follow-up): serialize.h's two <d> row writers print tested="1" from
     // computeQMetrics' tested[] column, which the same isTestedByReach fills, and never a literal 0. main.cpp computes that column
     // only under --metrics, --for or --exemplar, so the reading rides the answers that computed it (--pack-task --metrics; --for

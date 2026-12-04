@@ -9,6 +9,8 @@
 #include "pathroute.h" // PATH-ROUTE v2: the route verdict (hedged / refused name-stitched chain), shared with MCP path_between
 #include "pathanswer.h" // PATH-ANSWER: the one --path answer writer, shared with MCP path_between
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: exploratoryStopOn — covered_d= on the impact rollup
+#include "impactptrswitch.h"   // IMPACT-POINTER-TAIL: a cut window's rows past the first 10 as one <t> pointer row per file
+#include "impactptrrows.h"     // ... and their renderer, shared with the MCP twin
 #include "typeuse.h"   // L7: --impact of a type seeds its walk from the symbols that name it
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
@@ -3840,7 +3842,8 @@ int emitImpactXml( const ImpactView& v )
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too
     rw::emitImpactFileRollupXml( stdout, v.ing, v.fileRollup, v.rootPrefix );   // idea #6: before the symbol window
     const rw::MemberOwners imOwners( v.ing );   // QUALNAME-1: n="Owner.name" on a member row (memberowner.h)
-    for( std::size_t i = v.page.begin; i < v.page.end; ++i )
+    const std::size_t      fullEnd = rw::impactptr::fullRowsEnd( v.page.begin, v.page.end, v.show.size(), v.pageLimit, true );   // IMPACT-POINTER-TAIL
+    for( std::size_t i = v.page.begin; i < fullEnd; ++i )
     {
         const Symbol&          s  = v.ing.symbols[ v.show[i] ];
         const std::string_view rp = v.singleRoot ? rw::sarif::rootRelativeUri( v.ing.files[ s.fileId ], v.rootPrefix )
@@ -3854,6 +3857,8 @@ int emitImpactXml( const ImpactView& v )
                        + anchorMissAttr( imLink && rw::oneHopRowIsLink( v.g, v.seeds, v.show[ i ], true, &v.g.outAnchorMiss ) ),
                      v.attrib.ofDefXml( v.show[i] ) );                                     // attrib-multidef
     }
+    rw::emitRaw( stdout, rw::impactptr::pointerRowsXml( v.ing, std::span<const rw::NodeId>( v.show ).subspan( fullEnd, v.page.end - fullEnd ), imOwners,
+                                                        v.singleRoot, v.rootPrefix ).c_str() );   // IMPACT-POINTER-TAIL: the rest of the window, one <t> row per file
     rw::emitImportRowsXml( stdout, v.ing, v.importPage, v.rootPrefix, v.importLazyPage );
     rw::emitTo( stdout, "{}{}</impact>", rw::declinedSitesXml( v.dc.views, /*callersForm=*/true ),   // ix2-slice (IX-4): each declined call the count names
                  rw::valueRefsXml( v.ing, v.valueRefs, true, rw::VrRender{ v.singleRoot, v.rootPrefix },
@@ -3872,7 +3877,7 @@ struct ImpactRootReadings
 };
 
 inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing, const rw::Graph& g, const std::vector<rw::NodeId>& reach,
-                              const std::vector<rw::NodeId>& show, const rw::PageWindow& imPage, const rw::ImpactReach& imWalk,
+                              const std::vector<rw::NodeId>& show, const rw::PageWindow& imPage, const rw::PageWindow& imRows, const rw::ImpactReach& imWalk,
                               const rw::ImportTier& imports, const std::vector<rw::NodeId>& seeds, const std::vector<std::uint32_t>& imDepth,
                               const std::vector<char>& imProven, std::size_t imUnprovenDefs, std::size_t imDeclinedCalls, std::size_t imDeclinedIface,
                               const rw::ImpactFileRollup& imFiles, const rw::ReachAttribution& imAttr, const rw::DefTableListing& imListing,
@@ -3893,10 +3898,11 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                    + rw::importersNextLegend( !imports.next.empty() && !cfg.columnar )
                    + rw::importersRollupLegend( rw::importTierRollupShown( imports ) ) ).c_str(),   // IMPACT-ROLLUP: every dialect carries it
                  ( rw::impactTsImportLegend( imports.importsUnresolved, imports.tsconfigUnread ) + rw::impactNoFileEdgesLegend( imports.noFileEdgeLangs != 0 )
-                   + rw::viaNameLegend( std::any_of( show.begin() + imPage.begin, show.begin() + imPage.end,
+                   + rw::viaNameLegend( std::any_of( show.begin() + imRows.begin, show.begin() + imRows.end,   // IMPACT-POINTER-TAIL: the full <s> rows
                                                      [ & ]( rw::NodeId n ) { return rw::impactRowNameOnly( imProven, n ); } ), true, cfg.columnar )
-                   + rw::impactLinkLegendFor( g, seeds, imDepth, show, imPage.begin, imPage.end )
-                   + rw::impactAnchorLegendFor( g, seeds, imDepth, show, imPage.begin, imPage.end ) ).c_str(),
+                   + rw::impactLinkLegendFor( g, seeds, imDepth, show, imRows.begin, imRows.end )
+                   + rw::impactAnchorLegendFor( g, seeds, imDepth, show, imRows.begin, imRows.end )
+                   + std::string( imRows.end < imPage.end ? rw::impactptr::kPointerRowLegend : std::string_view() ) ).c_str(),   // the <t> rows past them
                  ( std::string( rw::testedLensLegend( cfg.columnar ) ) + rw::assertedLensLegend( cfg.columnar, imRoot.anyAsserted ) ).c_str(), ( rw::impactTestedPartitionLegend( imRoot.radiusTests, cfg.ignoreTests, !cfg.columnar )   // IMPACT-TEST-TIER
                    + rw::testColumnLegend( cfg.columnar && rw::anyTestRowIn( ing, show, imPage.begin, imPage.end ) ) ).c_str(),   // TIER-FOLLOWUP: the <test> column
                  rw::kTestedLensBlindSpotLegend,
@@ -4160,10 +4166,13 @@ std::optional<int> runImpact( const MainDispatch& d )
         const auto           importPage     = std::span<const std::uint32_t>( imports.files ).first( imports.shown );
         const auto           importLazyPage = std::span<const char>( imports.lazy ).first( imports.shown );
 
-        emitImpactLegend( cfg, ing, g, reach, show, imPage, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
+        // IMPACT-POINTER-TAIL (impactptrswitch.h): the rows of the window printed as full <s> rows; past them, one <t> row per file
+        const rw::PageWindow imRows{ imPage.begin, rw::impactptr::fullRowsEnd( imPage.begin, imPage.end, show.size(), cfg.pageLimit,
+                                                                               !cfg.json && !cfg.columnar ) };
+        emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,
-                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imPage.begin, imPage.end ) } );
+                                              .anyAsserted = rw::anyAssertedRowIn( ing, imTestReach, show, imRows.begin, imRows.end ) } );
         // P2.1 + §P8 G1: the rank-ordered listing's 40 is a DEFAULT now, not a ceiling — see the §P10.3 note
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant
