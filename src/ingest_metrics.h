@@ -1622,6 +1622,12 @@ inline std::uint32_t ev_findThrowTarget( const EvCtx& ctx, std::uint32_t from ) 
 // complete). A weight-0 transparent wrapper alone (a goto label around the tail return, a bare Try) does
 // not make a jump a contributor — the tag counts must explain a RAISED ev, not narrate the walk.
 // Already-marked nodes still count — two breaks under one if are two contributing jumps, not one.
+// A Case arm counts whatever its weight: a marked arm keeps its switch in the residue, and a default arm carries weight 0
+// (cc_isDefaultArm) — `default: goto case 1;` raised ev with no tag before this rule.
+inline bool ev_raisesWhenMarked( const CtrlNode& c ) noexcept
+{
+    return c.weight > 0 || CtrlKind( c.kind ) == CtrlKind::Switch || CtrlKind( c.kind ) == CtrlKind::Case;
+}
 inline bool ev_markBetween( EvCtx& ctx, std::uint32_t from, std::uint32_t target, bool excludeDirectArm ) noexcept
 {
     bool contributed = false;
@@ -1632,7 +1638,7 @@ inline bool ev_markBetween( EvCtx& ctx, std::uint32_t from, std::uint32_t target
             continue;
         }
         ctx.arena[i].marked = 1;
-        if( ctx.arena[i].weight > 0 || CtrlKind( ctx.arena[i].kind ) == CtrlKind::Switch )
+        if( ev_raisesWhenMarked( ctx.arena[i] ) )
         {
             contributed = true;
         }
@@ -2047,7 +2053,7 @@ inline void ev_finalize( EvCtx& ctx, std::uint32_t& evOut, std::array<std::uint8
             const auto markChainNode = [ & ]( std::uint32_t idx )
             {
                 ctx.arena[ idx ].marked = 1;
-                if( ctx.arena[ idx ].weight > 0 || CtrlKind( ctx.arena[ idx ].kind ) == CtrlKind::Switch )
+                if( ev_raisesWhenMarked( ctx.arena[ idx ] ) )
                 {
                     contributed = true;   // same contributor rule as ev_markBetween: a crossed construct that raises ev
                 }

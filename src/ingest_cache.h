@@ -415,8 +415,10 @@ constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.sc
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,
                                                       //     so a Java `for (T x : xs)` moves cx/ccx/nest/ev.
                                                       //   - #965 (@rdxrahul12): a Ruby block / do_block raises cognitive nesting (once under an arrow
-                                                      //     lambda), so ccx/nest move for Ruby. kCacheVersion unchanged. Caches written by 364 hold the
-                                                      //     old numbers.
+                                                      //     lambda), so ccx/nest move for Ruby.
+                                                      //   - EV-DEFAULT-GOTO-WHY (r3-fixes, ingest_metrics.h ev_raisesWhenMarked): a jump through a zero-weight
+                                                      //     default arm (`default: goto case 1;`) counts its ev_why tag; ev itself is unchanged.
+                                                      //   kCacheVersion unchanged. Caches written by 364 hold the old numbers.
                                                       // --- history: 364 ---
                                                       // 364 = 2026-12-03, train-072: ONE bump above main's 362 (rich file tag 365) for three changes that land
                                                       //   together (each was 364 on its own branch):

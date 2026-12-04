@@ -482,6 +482,14 @@ class EvC {
         }
         return n;
     }
+    int DefaultGotoCase(int n) {
+        switch (n) {
+            case 1: n += 1; break;
+            case 2: n += 2; break;
+            default: goto case 1;
+        }
+        return n;
+    }
     System.Collections.Generic.IEnumerable<int> YieldNotCounted(int n) {
         if (n > 0) { yield return 1; }
         yield break;
@@ -603,7 +611,7 @@ for spec in \
     "SW:swiftGuardExit" "SW:swiftTryNotCounted" "SW:swiftLoopEscape" \
     "GO:goLabelled" "GO:goFallthrough" "GO:goDefer" \
     "JS:jsLabelled" "JS:jsGenerator" "JS:jsArrowContained" \
-    "JAVA:javaLabelled" "JAVA:enhancedBreak" "RB:redo_loop" "RB:next_block" "CS:GotoCase" "CS:YieldNotCounted" \
+    "JAVA:javaLabelled" "JAVA:enhancedBreak" "RB:redo_loop" "RB:next_block" "CS:GotoCase" "CS:DefaultGotoCase" "CS:YieldNotCounted" \
     "LUA:while_alone" "LUA:repeat_alone" "LUA:repeat_in_if" "LUA:scope_block" \
     "LUA:scope_in_if" "LUA:no_jumps" "LUA:goto_continue"; do
     lang="${spec%%:*}"; sym="${spec#*:}"
@@ -780,6 +788,9 @@ check_ev "$JAVAXML" enhancedBreak        4 "loop-escape:1"
 check_ev "$RBXML" redo_loop             3 "back-edge:1"
 check_ev "$RBXML" next_block            2 "loop-escape:1"
 check_ev "$CSXML" GotoCase              3 "goto:1"
+# EV-DEFAULT-GOTO-WHY: a default arm is no decision (weight 0, cc_isDefaultArm), yet its `goto case` keeps the switch in the
+# residue; the tag must name the jump that raised ev (red before: ev=3 with ev_why="").
+check_ev "$CSXML" DefaultGotoCase       3 "goto:1"
 
 # Lua: the first four values match their C twins; plain do/block nodes stay transparent.
 check_ev "$LUAXML" while_alone          3 "loop-escape:1"
