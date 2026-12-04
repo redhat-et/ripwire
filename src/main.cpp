@@ -4392,8 +4392,15 @@ static bool nativeCompactLegendVerb( const rw::Config& c ) noexcept
 // the answering verb (`--callers=X --lint --sarif` answers --callers, in XML), so the capture is skipped only where the
 // answer is CERTAINLY not XML: SARIF, with nothing on the command line but the flags that shape a lint run. Anything
 // else is captured, which is the safe direction — a capture of a non-XML answer passes it through unchanged.
+// --dump-graph (#477) when it is the verb that answers: JSON-native, and whole or absent. Through the capture, a write
+// that failed into the capture file replayed the prefix it held: truncated JSON on stdout beside exit 1.
 static bool certainlyNonXmlAnswer( const rw::Config& cfg, char** argv ) noexcept
 {
+    if( cfg.legendDefaulted && cfg.dumpGraph )
+    {
+        const char* const winner = scanReportVerbPrecedence( cfg ).winner;
+        return winner != nullptr && std::string_view( winner ) == "--dump-graph";
+    }
     if( !cfg.legendDefaulted || !cfg.sarif || argv == nullptr || argv[ 0 ] == nullptr )
     {
         return false;
