@@ -190,7 +190,7 @@ inline void writeDump( std::FILE* out, const IngestResult& ing, const ImportGrap
     {
         rw::emitTo( out, "\"{}\"", jsonStr( at ) );
     }
-    std::vector<char> langSeen( kLangCount, 0 );   // one slot per Lang, Lang::Unknown included (kLangCount names the last enumerator)
+    std::vector<char> langSeen( kLangCount, 0 );   // one slot per Lang, Lang::Unknown included (kLangCount is the last enumerator + 1)
     writeNodes( out, ing, langSeen );
     writeJsonArray( out, "edges", g.edges.size(), [ & ]( std::size_t k ) {
         rw::emitTo( out, "{{\"from\":{},\"to\":{},\"role\":\"import\"}}", g.edges[ k ].first, g.edges[ k ].second );
