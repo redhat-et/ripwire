@@ -8216,11 +8216,13 @@ struct IdentityNarrower
         std::string                                               text;         // "scope::name" scratch
         bool                                                      built = false, lastRead = false;
         std::size_t                                               asks = 0, keyed = 0;   // RIPWIRE_STATS `[mem] canon_split`
+        std::size_t                                               builds = 0;            // RIPWIRE_STATS `[mem] memo_builds canon_split=`
     };
     mutable CanonSplit canonSplit;
     void buildCanonSplit( std::size_t symbolCount ) const
     {
         canonSplit.built = true;
+        ++canonSplit.builds;
         canonSplit.ownScope.assign( symbolCount, CanonSplit::kUnread );
         canonSplit.nestedScope.assign( symbolCount, CanonSplit::kUnread );
         canonSplit.byIds.reserve( canonByName.size() );
@@ -9077,6 +9079,7 @@ struct Narrower
     mutable std::vector<std::pair<NodeId, std::uint8_t>> basesOfEdge;
     mutable const BaseWalkGuard*       basesOfFor = nullptr;
     mutable std::size_t                baseEdgePairs = 0;   // RIPWIRE_STATS `[mem] base_edges pairs=`: (derived, base) edges examined
+    mutable std::size_t                baseEdgeBuilds = 0;  // RIPWIRE_STATS `[mem] memo_builds base_edges=`: times the CSR was built
     std::span<const std::pair<NodeId, std::uint8_t>> baseEdgesOf( NodeId d ) const
     {
         if( basesOfFor != baseGuard )
@@ -9092,6 +9095,7 @@ struct Narrower
     void buildBaseEdgesByDerived() const
     {
         basesOfFor = baseGuard;
+        ++baseEdgeBuilds;
         const std::vector<std::vector<NodeId>>&       kids  = baseGuard->implementors;
         const std::vector<std::vector<std::uint8_t>>& bound = baseGuard->bound;
         const std::size_t edgesOf = std::min( kids.size(), bound.size() );   // baseEdgeBound reads an edge only where both hold it

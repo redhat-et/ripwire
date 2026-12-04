@@ -71,6 +71,8 @@ struct ResolveStats
     std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
+    // `[mem] memo_builds`: how many times each whole-table memo (a pure function of tables every worker shares) was BUILT
+    std::size_t memoCanonSplit = 0, memoJavaCanonSplit = 0, memoBaseEdges = 0, memoJavaMembers = 0, memoOwnerClassBit = 0;
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -86,6 +88,8 @@ struct ResolveStats
         canonAsks += o.canonAsks;       canonKeyed += o.canonKeyed; inheritedAsks += o.inheritedAsks; inheritedWalks += o.inheritedWalks;
         clauseAsks += o.clauseAsks;     clauseReads += o.clauseReads;   levelsQueued += o.levelsQueued;
         reachAsks += o.reachAsks;       reachKept += o.reachKept;
+        memoCanonSplit += o.memoCanonSplit;     memoJavaCanonSplit += o.memoJavaCanonSplit;     memoBaseEdges += o.memoBaseEdges;
+        memoJavaMembers += o.memoJavaMembers;   memoOwnerClassBit += o.memoOwnerClassBit;
     }
 };
 
@@ -3228,6 +3232,11 @@ struct ResolveWorker : ResolveRefs
         t.clauseAsks     = narrower.identity.clauseAsks;        t.clauseReads = narrower.identity.clauseReads;
         t.levelsQueued   = narrower.identity.levelsQueued;
         t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
+        t.memoCanonSplit     = narrower.identity.canonSplit.builds;
+        t.memoJavaCanonSplit = javaNarrower.identity.canonSplit.builds;
+        t.memoBaseEdges      = narrower.baseEdgeBuilds + javaNarrower.baseEdgeBuilds;
+        t.memoJavaMembers    = 1;   // buildJavaTypeMembers, at construction
+        t.memoOwnerClassBit  = 1;   // the constructor's fill
     }
 };
 
@@ -3667,6 +3676,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs )
     rw::emitTo( stderr, "[mem] canon_split asks={} keyed={}\n", t.canonAsks, t.canonKeyed );
     rw::emitTo( stderr, "[mem] inherited asks={} walks={}\n", t.inheritedAsks, t.inheritedWalks );
     rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
+    rw::emitTo( stderr, "[mem] memo_builds canon_split={} java_canon_split={} base_edges={} java_members={} owner_class_bit={}\n", t.memoCanonSplit,
+                t.memoJavaCanonSplit, t.memoBaseEdges, t.memoJavaMembers, t.memoOwnerClassBit );
 }
 
 }   // namespace rw

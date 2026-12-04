@@ -10,7 +10,7 @@
 #   (B) DETECTOR  — the pool really splits: `[mem] resolve_workers n=` is printed, and n > 1 on a corpus with
 #                   enough references to split. The parent prints no such line, and could not report n > 1.
 #   (C) DETECTOR  — the knob is obeyed: n == 1 at RIPWIRE_RESOLVE_THREADS=1, and n == 4 at =4.
-#   (D) SAFETY    — stdout is byte-identical at 1, 2, 3 and 17 workers, and a 17-worker run repeated is
+#   (D) SAFETY    — stdout is byte-identical at 1, 2, 3, 8 and 17 workers, and a 17-worker run repeated is
 #                   identical to itself. Green on the parent too (it has one code path), which is the point:
 #                   this arm is the CHECK on the ordering claim, never the claim. What makes the order fixed is
 #                   stated in src/resolveworker.h above resolveRanges — whole-file ascending ranges assigned
@@ -21,6 +21,10 @@
 #                   the parent the two runs are the same code and the arm is trivially green; here it is the
 #                   real statement that a split memo multiplies MISSES and nothing else.
 #   (F) SAFETY    — a multi-worker answer is still well-formed XML.
+#   (K) DETECTOR  — a whole-table memo that is a pure function of tables every worker shares is BUILT ONCE,
+#                   whatever the worker count: `[mem] memo_builds` reads 1 per memo at 1, 2 and 8 workers. Red on
+#                   the per-worker-memo parent, where each count is the worker count (lane RESOLVE-SHARED-MEMOS,
+#                   r1204 finding M-1). A count, never a clock or a footprint reading.
 #
 # Usage: resolveworkercheck.sh [ROOT] [RIPWIRE_BIN]
 set -u
@@ -89,12 +93,12 @@ else
 fi
 
 # ── (D) SAFETY: the answer is the same bytes at every worker count, and a repeat is the same bytes ─────────
-for n in 1 2 3 17; do
+for n in 1 2 3 8 17; do
   RIPWIRE_RESOLVE_THREADS=$n "$bin" "$corpus" --no-cache > "$tmp/w$n" 2>/dev/null
 done
 RIPWIRE_RESOLVE_THREADS=17 "$bin" "$corpus" --no-cache > "$tmp/w17b" 2>/dev/null
 same=1
-for n in 2 3 17; do
+for n in 2 3 8 17; do
   if ! cmp -s "$tmp/w1" "$tmp/w$n"; then
     bad "(D) $n workers wrote different bytes than 1 worker"
     same=0
@@ -105,7 +109,7 @@ if ! cmp -s "$tmp/w17" "$tmp/w17b"; then
   same=0
 fi
 if [ "$same" = 1 ]; then
-  note "ok (D) 1 / 2 / 3 / 17 workers write one answer, and 17 twice writes it twice"
+  note "ok (D) 1 / 2 / 3 / 8 / 17 workers write one answer, and 17 twice writes it twice"
 fi
 
 # ── (E) SAFETY+: asks are equal across worker counts; memo work never falls ────────────────────────────────
@@ -213,6 +217,36 @@ case "$capline" in
   *)
     bad "(J) resolve_workers does not disclose which term bound (want cap=cores|work|memory|ceiling): $capline" ;;
 esac
+
+# ── (K) DETECTOR: the shared whole-table memos are built ONCE at any worker count ──────────────────────────
+# canonByName's split index (and the Java member map's), the base-edge CSR, the Java member map and the
+# owner-is-a-class bytes are pure functions of tables that are final before the pool starts. Built per worker
+# they cost their bytes and their build once per worker; `[mem] memo_builds` counts the builds. The corpus must
+# ASK for the lazy ones (the 1-worker count is 1, not 0), or the arm would pass on a memo nobody built.
+memo_ok=1
+for n in 1 2 8; do
+  line=$( RIPWIRE_RESOLVE_THREADS=$n RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null | grep -F '[mem] memo_builds ' | head -1 )
+  if [ -z "$line" ]; then
+    bad "(K) no '[mem] memo_builds' line at $n worker(s) — the counter is missing"
+    memo_ok=0
+    continue
+  fi
+  for memo in canon_split base_edges java_members owner_class_bit; do
+    got=$( printf '%s\n' "$line" | sed -n "s/.* $memo=\([0-9]*\).*/\1/p" )
+    if [ "$got" != "1" ]; then
+      bad "(K) memo_builds $memo=${got:-?} at $n worker(s), want 1 — the memo is built per worker (or never asked for): $line"
+      memo_ok=0
+    fi
+  done
+  got=$( printf '%s\n' "$line" | sed -n 's/.* java_canon_split=\([0-9]*\).*/\1/p' )
+  if [ -z "$got" ] || [ "$got" -gt 1 ]; then
+    bad "(K) memo_builds java_canon_split=${got:-?} at $n worker(s), want 0 or 1: $line"
+    memo_ok=0
+  fi
+done
+if [ "$memo_ok" = 1 ]; then
+  note "ok (K) every shared memo is built once at 1, 2 and 8 workers"
+fi
 
 if [ "$fail" = 0 ]; then
   echo "resolveworkercheck: PASS"
