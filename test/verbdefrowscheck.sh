@@ -240,9 +240,16 @@ fi
 # clause TAG START : the legend clause of TAG.out that begins with START, up to its terminator ('. ' or ' -->')
 clause(){ START="$2" perl -0ne 'my $s = index( $_, $ENV{START} ); exit 0 if $s < 0; my $r = substr( $_, $s ); $r =~ s/(\. | -->).*//s; print $r' "$DIR/$1.out"; }
 need(){ local txt="$1" what="$2"; shift 2; local w; for w in "$@"; do case "$txt" in *"$w"*) ;; *) no "(11) [P] $what lost '$w': '$txt'"; return 1;; esac; done; return 0; }
-c11="$( clause p2_callers '<def ix= t= sc= p= bodyless=1>:' )"
-if [ "${#c11}" -gt 0 ] && [ "${#c11}" -le 112 ]; then ok "(11) [P] compact <def> reading is ${#c11} B (ceiling 112)"; else no "(11) [P] compact <def> reading is ${#c11} B (ceiling 112): '$c11'"; fi
-need "$c11" "compact <def> reading" 'defs=' 'definition' 'tied declarations' 'same ix=' 'bodyless=1 no body' && ok "(11) [P] compact <def> reading keeps defs=, definition, tied declarations, same ix=, bodyless=1"
+# LEGEND-PRESENT-ALL: bodyless=1 is its own present-only reading (<def bodyless=1>: no body), beside a <def bodyless="1"> row only
+c11="$( clause p2_callers '<def ix= t= sc= p=>:' )"
+if [ "${#c11}" -gt 0 ] && [ "${#c11}" -le 82 ]; then ok "(11) [P] compact <def> reading is ${#c11} B (ceiling 82)"; else no "(11) [P] compact <def> reading is ${#c11} B (ceiling 82): '$c11'"; fi
+need "$c11" "compact <def> reading" 'defs=' 'definition' 'tied declarations' 'same ix=' && ok "(11) [P] compact <def> reading keeps defs=, definition, tied declarations, same ix="
+b11="$( clause p2_callers '<def bodyless=1>:' )"
+if grep -q ' bodyless="1"' "$DIR/p2_callers.out"; then
+    need "$b11" "compact bodyless reading" 'no body' && ok "(11) [P] a <def bodyless=\"1\"> row carries its reading: '$b11'"
+else
+    [ -z "$b11" ] && ok "(11) [P] no <def bodyless=\"1\"> row, no bodyless reading" || no "(11) [P] bodyless reading with no such row: '$b11'"
+fi
 if run p11_full c --callers=tally --legend=full; then
     s11="$( clause p11_full '<def ix=1 t= sc= p=> alone:' )"
     if [ "${#s11}" -gt 0 ] && [ "${#s11}" -le 175 ]; then ok "(11) [P] full one-group <def> clause is ${#s11} B (ceiling 175)"; else no "(11) [P] full one-group <def> clause is ${#s11} B (ceiling 175): '$s11'"; fi

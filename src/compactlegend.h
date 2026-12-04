@@ -28,6 +28,7 @@
 // envelope, under the opt-in `legend:"compact"` argument). Gate: test/compactlegendcheck.sh (U)/(L)/(M)/(D)/(S).
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -78,7 +79,9 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     // BUNDLE serving; the whole-file serving is <src p= sym=> with <s n= sc= l=/> anchor rows and no <bodies> at
     // all, so that line described a shape the document does not contain — and was LONGER than the full dialect's
     // own clause, which compactlegendcheck's "compact must shrink" arm reads as the contradiction it is.
-    { "ctx", "expand-file", "the file's own text: <src p= sym=>; <s n= sc= l=/> per scoped symbol; full id = p::sc::n" },
+    // LEGEND-PRESENT-ALL: the <s> anchor rows ride only a file with a SCOPED symbol (serialize.h hasScopeAttr), so their reading is the
+    // expand-file-keyed <s> term below, not this line every whole-file answer carries.
+    { "ctx", "expand-file", "the file's own text: <src p= sym=>" },
     // pack-task (2026-09-12; PB1 2026-11-19): the bundle's own vocabulary reads here, checked against packtask.h. task= is the task
     // text (a bare --pack-task refuses); <sigs> is the --for head (e= the end line, files_first= its round robin by file);
     // <bodies> holds ONE served <b> and a <bn next=> pointer row per candidate not served (bodyless= those with no body at all);
@@ -95,7 +98,9 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     { "ctx", "exemplar",   "the best-in-class instance of kind= for the task, chosen by role: <exemplar n= p= in= ccx= tested=>, <bodies><b> to imitate" },
     { "ctx-partitions", "pack-task", "N minimally overlapping agent bundles carved along call-graph communities plus one shared core; each <bundle> wraps a <ctx>; bundle role=core|partition i= symbols= modules= bytes= tokens=: one agent's ctx, symbols= ids assigned, bytes= its size; tokens= = est_tokens= = bytes/2.36 (flat, the densest rate, the inner ctx est_tokens= too). Inner ctx task= root= budget_tokens= dropped_positive=: the task, p= base, the slice's token target, ranked candidates its budget cut. of_top=: the key body (callers); s rel=caller: its 1-hop callers; d e=: the definition's end line; sigs files_first=: the head's round robin by file; sigs docs_dropped=: shown rows whose doc comment the ladder shed; bn t= n=: a body candidate not served, next= the expand call that serves it" },
     // ── navigation ──
-    { "callers",     "callers",     "1-hop CALLERS of of= (defs= matched, count= distinct symbols): <s t= n= p=>; hop_tested=/hop_untested=" },
+    // LEGEND-PRESENT-ALL: hop_tested=/hop_untested= are not on every callers root (the stop page drops them, lookupstop.h
+    // kCallersDropped), so their mention is a present-only callers-keyed term, not this line.
+    { "callers",     "callers",     "1-hop CALLERS of of= (defs= matched, count= distinct symbols): <s t= n= p=>" },
     { "callees",     "callees",     "1-hop CALLEES of of= (defs= matched, count= distinct symbols): <s t= n= p= role= tested=>" },
     { "uses",        "uses",        "resolvable use-sites of of=: <u role=call|macro|read|write|import|extends|type p=file:line in_id=>" },
     // impact (2026-09-12, the fourth sweep): defs=/reaches=/radius_tested=/radius_untested=/importers= ride EVERY answer of this
@@ -264,6 +269,11 @@ inline constexpr std::string_view kCompactProsePrefixes[] =
                                        // element-qualified via rows (<s>/<c>/<e>, the <via> column) and x= restate them
     "<!-- via=\"link\"",               // a markdown link edge (viaLinkLegendComment, kMapViaLinkLegend); the via=link rows restate it
     "<!-- anchor=\"missing\"",         // a link whose slug names no heading (anchorMissLegendComment, kMapAnchorMissLegend)
+    "<!-- t=modscope=",                // LEGEND-PRESENT-ALL: the map's module-scope comment (serialize.h kModScopeMapLegend) rides a
+                                       // corpus that HAS one; the compact reading (kCompactModScopeReading) restates it exactly
+                                       // when a <file-scope> row is on this page
+    "<!-- set=exact: complete=1 ",     // LEGEND-PRESENT-ALL: grep's set= comment (answergrade.h kGrepSetLegend); its per-value
+                                       // grep rows restate the reading the page's set= needs
     "<!-- src_cut: ",                  // --pack-top-n's cut reading (serialize.h kPackSourceCutLegend); the two src rows below
 };
 
@@ -714,7 +724,11 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "copy_p",            "copy_p=: beside narrowed=, the other definitions the spelling fits are COPIES (CI/tool dot dir, vendoring dir, demo/generated tier, or a generated/copied banner), so the one source definition answers; p:line each, not counted", false, "callers", MapHeaderRead::No, {}, "callers" },
     { "copy_next",         "copy_next=: the callers call on the first copy_p= copy", false, "callers", MapHeaderRead::No, {}, "callers" },
     // S3 GRADE-REACH (answergrade.h gradeCallerSet; verbs_navigate.h chCallerSetGrade): the callers root's set=, present-only
-    { "set",               "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven", false, "callers", MapHeaderRead::No, {}, "callers" },
+    // LEGEND-PRESENT-ALL: one row per VALUE (valueItem), so a set="floor" page carries the floor reading alone and an exact page the
+    // exact one; the full dialect (answergrade.h kCallersSetLegend) keeps both.
+    { "hop_tested",        "hop_tested=/hop_untested=", false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "set",               "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen)", false, "callers", MapHeaderRead::No, "exact", "callers" },
+    { "set",               "set=floor why=K:N unproven=: at least these, N sites of kind K unproven", false, "callers", MapHeaderRead::No, "floor", "callers" },
     // X2 3b NOTFOUND (src/forgraphverb.h kFileScopeVerbLegend), present-only: a --callers selector that named an indexed FILE
     { "file",              "file=: of= names an indexed FILE, not a symbol: the callers of its definitions another file calls (defs= groups; a same-file caller is a row too)", false, "callers", MapHeaderRead::No, {}, "callers" },
     // CALLSITE-AT (2026-10-09): a callers row's call sites (editcheck.h rowCallSites); keyed to the callers schema, so the
@@ -749,7 +763,9 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // ties, the cut table's count, and the columnar split column. Present-only, element-scoped. A row's prov="split" (Q1) reads
     // through the shared prov= row above, which already fires on any prov= in the payload.
     // DEF-READING-TRIM (lane s1-small, test/verbdefrowscheck.sh (11)): 133 -> 111 B, same readings (V1 measured the legend at ~2x the rows).
-    { "ix",                "<def ix= t= sc= p= bodyless=1>: defs= groups: definition, then tied declarations (same ix=; bodyless=1 no body)", true, "def" },
+    // LEGEND-PRESENT-ALL: bodyless=1 rides only a tied declaration row, so it reads on its own present-only row below.
+    { "ix",                "<def ix= t= sc= p=>: defs= groups: definition, then tied declarations (same ix=)", true, "def" },
+    { "bodyless",          "<def bodyless=1>: no body", true, "def" },
     { "defs_listed",       "defs_listed=N: above 16 groups, only the N this page's rows name are listed; K~n not enumerated: a bare ~n = also by name, a by-name-only row has no of_def" },
     { "of_def",            "of_def=K..: the def ix=K groups the row belongs to; K resolved edge, K~s edge labelled split, K~n by name alone, K~t into a primary template whose specialisation is listed; NOT a claim the edge is false", true, "s" },
     { "of_def",            "c of_def=K..: the def ix=K groups that caller belongs to (K~s split label, K~n by name, K~t primary template); NOT a claim the edge is false", true, "c" },
@@ -1054,7 +1070,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "type", "d type=Name@file:L-E: the first type decl= writes that one in-tree definition binds", true, "d", MapHeaderRead::No, {}, "defs" },
     { "type_defs", "d type_defs=N: that name binds N definitions; type= has no location", true, "d", MapHeaderRead::No, {}, "defs" },
     // S3 GRADE-REACH (answergrade.h gradeDefsBlock) and S6 SIG-ON-DEFS (defslookup.h defSigLine): runDefs, present-only
-    { "set", "name set=exact: every parsed definition the name binds is a row here; set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=)", true, "name", MapHeaderRead::No, {}, "defs" },
+    { "set", "name set=exact: every parsed definition the name binds is a row here", true, "name", MapHeaderRead::No, "exact", "defs" },   // one row per value
+    { "set", "name set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=)", true, "name", MapHeaderRead::No, "floor", "defs" },
+    // LEGEND-PRESENT-ALL: grep's set= reading (answergrade.h kGrepSetLegend, its own comment in the full dialect), one row per value
+    { "set", "set=exact: complete=1 restated, every occurrence in the indexed tree is a row here", false, "grep", MapHeaderRead::No, "exact", "grep" },
+    { "set", "set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N)", false, "grep", MapHeaderRead::No, "floor", "grep" },
     { "sig", "d sig=: the signature up to the body, cut past 90 B with an ellipsis", true, "d", MapHeaderRead::No, {}, "defs" },
     // S4 STOP-PAGE (lookupstop.h applyStopPage): the stop page's root stop=, present-only, on each verb that serves one
     { "stop", rw::lookupstop::kStopReading, false, "defs", MapHeaderRead::No, {}, "defs" },
@@ -1790,6 +1810,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "mode", "mode=/reason=: whole-file won, the file text cost fewer bytes than the bundle; reason= gives both sizes", false, "ctx", MapHeaderRead::No, {}, "expand-file" },   // also defines reason=
     { "topk_default", "topk_default=0: an exact name was expanded, so the ranked map was dropped; pass top-k=N to get it back", false, "ctx", MapHeaderRead::No, {}, "expand-file" },
     { "map_next", "map_next=: the shell call printing the map this answer omits", false, "ctx", MapHeaderRead::No, {}, "expand-file" },
+    { "sc", "<s n= sc= l=/> per scoped symbol; full id = p::sc::n", true, "s", MapHeaderRead::No, {}, "expand-file" },   // LEGEND-PRESENT-ALL
     // slice: src/slice.h (the <slice> root emit, kSliceCountsAttrXml)
     { "sym", "sym=/lang=: the sliced definition's name and language; p= is its file:line", false, "slice", MapHeaderRead::No, {}, "slice" },   // also defines lang=
     { "vars", "vars=N: sliceable local bindings in the definition, one v row each; name one to slice it", false, "slice", MapHeaderRead::No, {}, "slice" },
@@ -2834,6 +2855,34 @@ inline std::string compactKeptLedger( std::string_view comment )
     return {};
 }
 
+// LEGEND-PRESENT-ALL (0.7.1): the map's named-type comments (serialize.h kNamedTypeMapLegend, kCppAliasMapLegend) are written
+// when the CORPUS has such a symbol, and they stay as data in this dialect because which one applies is a LANGUAGE fact no term row
+// can read. Under compact each rides only a page that prints a row of one of its kinds (t="type|alias|functype"): a --top-k page
+// whose rows are all functions carries neither. The full dialect keeps them as written.
+struct RowKindComment
+{
+    std::string_view                opener;
+    std::array<std::string_view, 3> kinds;   // t= values, empty = unused
+};
+inline constexpr RowKindComment kRowKindComments[] =
+{
+    { "<!-- t=type|alias|functype=a-Go-named-type", { "type", "alias", "functype" } },
+    { "<!-- t=alias|functype-in-C++", { "alias", "functype", {} } },
+};
+
+[[nodiscard]] inline bool isRowlessKindComment( std::string_view comment, std::string_view doc )
+{
+    for( const RowKindComment& k : kRowKindComments )
+    {
+        if( !comment.starts_with( k.opener ) )
+        {
+            continue;
+        }
+        return std::ranges::none_of( k.kinds, [ & ]( std::string_view kind ) { return !kind.empty() && payloadHasAnyAttr( doc, "t", {}, kind ); } );
+    }
+    return false;
+}
+
 // `priceBasisBytes`: the size of the document its est_tokens= was PRICED for, when that is not `doc` itself — the
 // over_ceiling settle below removes a label from the original after its emitter priced it (0 = doc.size()).
 inline CompactOutcome applyCompactDialectOnce( std::string& doc, std::string_view hint, std::size_t priceBasisBytes = 0 )
@@ -2900,7 +2949,7 @@ inline CompactOutcome applyCompactDialectOnce( std::string& doc, std::string_vie
                 if( firstProseAt == std::string::npos ) { firstProseAt = out.size(); }
                 out += compactKeptLedger( comment );   // the budget ledger's FACTS survive the prose (empty when none)
             }
-            else
+            else if( !isRowlessKindComment( comment, doc ) )   // LEGEND-PRESENT-ALL: a kind's comment no row on this page needs is dropped
             {
                 out.append( comment );
             }
