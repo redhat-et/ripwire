@@ -1433,12 +1433,13 @@ inline bool errorMaskHitGates( std::string_view id, Lang lang ) noexcept
 }
 
 // Both families --quality-delta counts per symbol, from ONE read and parse of the tree: the error-masking
-// hits (the kErrorMaskRules query rows plus the log-only / rethrow-only walk shapes) and the placeholder
-// hits (stub / todo). Each list is in (file path, startByte, id) order.
+// hits (the kErrorMaskRules query rows plus the log-only / rethrow-only walk shapes), the placeholder
+// hits (stub / todo) and the debug-leftover hits (debug-print). Each list is in (file path, startByte, id) order.
 struct QualityConstructHits
 {
     std::vector<ErrorMaskHit> mask;
     std::vector<ErrorMaskHit> placeholder;
+    std::vector<ErrorMaskHit> debug;   // the debug-leftover kind: a native debug print starting a code line (handlershape.h debugPrintRule)
 };
 
 // The rule index a query row was tagged with (its position in kErrorMaskRules), or kErrorMaskRules.size()
@@ -1496,9 +1497,10 @@ inline void keepErrorMaskQueryRows( const IngestResult& ing, const std::vector<A
 // ── QD-CONSTRUCTS-AT-INGEST: the construct-tag byte a model.h ConstructHit carries ──────────────────────────────
 // 0 .. kErrorMaskRules.size()-1 name a query row; the five walk shapes follow. The order is part of the ingest cache
 // record (ingest_cache.h kCacheVersion 52): appending is safe, reordering needs a version bump. failure-default was
-// appended in 52, which a bump still needed: a record an older build wrote carries no failure-default hits.
-inline constexpr std::array<std::string_view, 5> kConstructShapeTags = { kShapeLogOnly, kShapeRethrowOnly, kShapeStub, kShapeTodo,
-                                                                         kShapeFailureDefault };
+// appended in 52, which a bump still needed: a record an older build wrote carries no failure-default hits; debug-print was appended in
+// 60 for the same reason.
+inline constexpr std::array<std::string_view, 6> kConstructShapeTags = { kShapeLogOnly, kShapeRethrowOnly, kShapeStub, kShapeTodo,
+                                                                         kShapeFailureDefault, kShapeDebugPrint };   // debug-print appended in 60
 inline constexpr std::size_t kConstructTagCount = kErrorMaskRules.size() + kConstructShapeTags.size();
 static_assert( kConstructTagCount <= 0xFF, "a construct tag is one byte, and 0xFF stays free as the unknown answer" );
 
@@ -1521,7 +1523,7 @@ inline constexpr std::uint8_t constructTagOf( std::string_view id ) noexcept
     }
     return 0xFF;
 }
-static_assert( constructTagOf( kShapeFailureDefault ) == kConstructTagCount - 1 && constructTagOf( kErrorMaskRules[0].id ) == 0,
+static_assert( constructTagOf( kShapeDebugPrint ) == kConstructTagCount - 1 && constructTagOf( kErrorMaskRules[0].id ) == 0,
                "the tag table round-trips its first and last entries" );
 
 // The two groups findQualityConstructs hands the shared walk — the kErrorMaskRules specs and the HandlerShapes walk —
@@ -1581,6 +1583,12 @@ inline bool isPlaceholderTag( std::string_view tag ) noexcept
     return tag == kShapeStub || tag == kShapeTodo;
 }
 
+// The list a walk or carried tag belongs in: debug-print to the debug-leftover kind, stub / todo to placeholder, the rest to error-masking.
+inline std::vector<ErrorMaskHit>& constructBucketOf( QualityConstructHits& hits, std::string_view tag ) noexcept
+{
+    return tag == kShapeDebugPrint ? hits.debug : isPlaceholderTag( tag ) ? hits.placeholder : hits.mask;
+}
+
 // QD-CONSTRUCTS-AT-INGEST: the hits the parse worker found in the tree it built (a warm run read them from the cache
 // record), so this reads and parses nothing. The cache reader refuses an unknown tag byte. Unsorted.
 inline QualityConstructHits carriedConstructHits( const IngestResult& ing )
@@ -1590,7 +1598,7 @@ inline QualityConstructHits carriedConstructHits( const IngestResult& ing )
     {
         const std::string_view tag = constructTagName( h.tag );
         ASSUME( !tag.empty(), "a carried construct tag names a rule or a shape (ingest_cache.h readFileRecord bounds it)" );
-        ( isPlaceholderTag( tag ) ? out.placeholder : out.mask ).push_back( { h.fileId, h.startByte, h.line, std::string( tag ) } );
+        constructBucketOf( out, tag ).push_back( { h.fileId, h.startByte, h.line, std::string( tag ) } );
     }
     return out;
 }
@@ -1606,7 +1614,7 @@ inline QualityConstructHits reparsedConstructHits( const IngestResult& ing )
     keepErrorMaskQueryRows( ing, groups[0], out.mask );
     for( const AstMatch& m : groups[1] )
     {
-        ( isPlaceholderTag( m.tag ) ? out.placeholder : out.mask ).push_back( { m.fileId, m.startByte, m.line, m.tag } );
+        constructBucketOf( out, m.tag ).push_back( { m.fileId, m.startByte, m.line, m.tag } );
     }
     return out;
 }
@@ -1625,7 +1633,9 @@ inline void verifyCarriedConstructHits( const IngestResult& ing, const QualityCo
     QualityConstructHits reparsed = reparsedConstructHits( ing );
     sortConstructHits( ing, reparsed.mask );
     sortConstructHits( ing, reparsed.placeholder );
-    const bool equal = sameConstructHits( carried.mask, reparsed.mask ) && sameConstructHits( carried.placeholder, reparsed.placeholder );
+    sortConstructHits( ing, reparsed.debug );
+    const bool equal = sameConstructHits( carried.mask, reparsed.mask ) && sameConstructHits( carried.placeholder, reparsed.placeholder )
+                    && sameConstructHits( carried.debug, reparsed.debug );
     rw::emitTo( stderr, "ripwire: qd-constructs-verify equal={} carried_mask={} carried_placeholder={} reparsed_mask={} reparsed_placeholder={}\n",
                 equal ? 1 : 0, carried.mask.size(), carried.placeholder.size(), reparsed.mask.size(), reparsed.placeholder.size() );
 }
@@ -1640,6 +1650,7 @@ inline QualityConstructHits findQualityConstructs( const IngestResult& ing )
     QualityConstructHits out     = carried ? carriedConstructHits( ing ) : reparsedConstructHits( ing );
     sortConstructHits( ing, out.mask );
     sortConstructHits( ing, out.placeholder );
+    sortConstructHits( ing, out.debug );
     if( carried && std::getenv( "RIPWIRE_QD_CONSTRUCTS_VERIFY" ) != nullptr )
     {
         verifyCarriedConstructHits( ing, out );

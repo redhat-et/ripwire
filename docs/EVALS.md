@@ -6499,6 +6499,31 @@ The stricter reading is what "a stub" means in conversation, and on library code
 are declared-unimplemented BRANCHES ("… is not implemented for directed graphs"). That is still what the
 kind is for — a change that adds one has a stated gap — and it is why the kind is report-only.
 
+### debug-leftover (2026-12-04) — the fifteenth kind, and why its precision guard is a path ROLE
+
+A native ad-hoc print the change ADDED as a code line (after Chou et al., *Following Breadcrumbs in Code*,
+arXiv:2610.11041: 882K accidentally committed ad-hoc logs, statement precision 81-98% loose). The line must open with
+the language's spelling (`print(`, `console.log(`, `fmt.Println(`, `dbg!(`, `System.out.println(`, Ruby `p`/`pp`/`puts`,
+`IO.inspect(`, ...; C/C++ `printf`/`std::cerr` only with a debug word) and its first byte must start a tree node, so a
+print in a docstring or a block comment never counts. Report-only, like placeholder.
+
+The guard decides WHERE a print counts, because the line alone cannot tell output from a leftover. Measured on
+kubernetes history (a local full clone, HEAD 3596eb69d251, the only one of django / rails /
+vue-core / kubernetes on the measuring machine with history; the other three are 1-commit clones), with the
+reference detector the C++ rule mirrors (lane notes: `precision2/collect.py`, `score.py`):
+
+| set (newest-first non-merge commits, <= 3 lines a commit) | n | real leftover |
+| --- | --- | --- |
+| print-like ADDED lines, 2026-11-25 back to 2023-05-16 | 200 | 170 dropped by role (cmd/ 75, test/ 35, `*_test` 32, hack/ 23, examples/ 3, tools/ 2), 8 by name, 4 file scope |
+| every fire left (that window + a deeper walk to 2019) | 78 | 16 / 78 = 0.21, Wilson 95% [0.13, 0.31] |
+| fires outside `vendor/` / `third_party/` / `node_modules/` | 16 | **16 / 16 = 1.00, [0.81, 1.00]** |
+
+All 62 false fires sat in vendored code (the vendored program's own CLI output, library diagnostics, flag-guarded
+traces), so vendored directories joined the guard; the 16 true ones come from 10 commits (effective n nearer 10), and
+15 of them are gone at HEAD. Limits, stated: one Go corpus, one rater; Python, JS and Ruby rules are not measured
+here; recall is not measured, and the role guard drops most added prints by design (a recall floor, never a finding).
+Gate: `test/qddebugleftovercheck.sh` (one arm per language family, the guard's negatives on the same run).
+
 ### Co-change: the finding that contradicted the obvious design
 
 **Source:** `bench/ANSWERQUALITY.md`. Reproduce with `ripwire <repo> --eval`. Method: for real
