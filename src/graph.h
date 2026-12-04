@@ -471,6 +471,19 @@ inline std::uint8_t edgeKindByte( std::uint8_t stored ) noexcept
     return std::uint8_t( stored & kEdgeKindMask );
 }
 
+// `from` has a resolved out-edge to `to` (outTargets ascend within a source). One spelling for every caller: --for's literal
+// anchors (forliteral.h) and quality-delta's declined-reuse judge (#996).
+inline bool callsOnGraph( const Graph& g, NodeId from, NodeId to ) noexcept
+{
+    if( std::size_t( from ) + 1 >= g.outOff.size() )
+    {
+        return false;
+    }
+    const auto b = g.outTargets.begin() + g.outOff[from];
+    const auto e = g.outTargets.begin() + g.outOff[from + 1];
+    return rw::sortutil::binarySearch( b, e, to );
+}
+
 // FE-B: is the call edge from → to the asked kind, over the raw out-CSR. want is kEdgeName or kEdgeLink.
 // false for an edge that does not exist and for an empty kind vector.
 inline bool edgeNameOnlyInCsr( const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets,

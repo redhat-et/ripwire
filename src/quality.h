@@ -13373,14 +13373,6 @@ struct DeclinedReuseJudge
         const auto          bb  = base.bodyHashBySym.find( key );
         return nb != nowBodyHash->end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
     }
-    bool callsDirectly( NodeId from, NodeId to ) const
-    {
-        if( std::size_t( from ) + 1 >= g.outOff.size() )
-        {
-            return false;   // no out-edge row
-        }
-        return rw::sortutil::binarySearch( g.outTargets.begin() + g.outOff[from], g.outTargets.begin() + g.outOff[from + 1], to );   // ascending within a source
-    }
     bool changedMemberBypasses( const CloneGroup& cg, NodeId m )
     {
         return std::any_of( cg.members.begin(), cg.members.end(), [ & ]( NodeId other )
@@ -13390,8 +13382,13 @@ struct DeclinedReuseJudge
             {
                 return false;   // the helper itself, an unclassifiable member, or one the baseline already had as it is
             }
-            return !callsDirectly( other, m );
+            return !callsOnGraph( g, other, m );
         } );
+    }
+    // the helper's fan-in when it qualifies as reuse this change declined (at the floor, and bypassed), else 0
+    std::uint32_t declinedFanin( const CloneGroup& cg, NodeId m, std::uint32_t fanin )
+    {
+        return fanin >= kReusedHelperMinFanin && changedMemberBypasses( cg, m ) ? fanin : 0u;
     }
 };
 
@@ -14276,12 +14273,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                     {
                         continue; // a NEW helper's fan-in is not reuse this change eroded
                     }
-                    const std::uint32_t fanin = std::uint32_t( ro[m + 1] - ro[m] );                          // in-edge count = fan-in
-                    if( fanin < kReusedHelperMinFanin || !declinedReuse.changedMemberBypasses( cg, m ) )
-                    {
-                        continue; // #996: every added or rewritten member calls the helper (reuse), or the copy that skips it is old debt
-                    }
-                    maxFanin = std::max( maxFanin, fanin );
+                    maxFanin = std::max( maxFanin, declinedReuse.declinedFanin( cg, m, std::uint32_t( ro[m + 1] - ro[m] ) ) );   // in-edge count = fan-in; #996: 0 unless declined
                 }
                 if( maxFanin < kReusedHelperMinFanin )
                 {

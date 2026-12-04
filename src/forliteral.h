@@ -1158,18 +1158,6 @@ inline std::vector<NodeId> literalDefsOf( const IngestResult& ing, std::string_v
     return out;
 }
 
-// `from` calls `to` on the graph (outTargets is ascending within a source)
-inline bool callsOnGraph( const Graph& g, NodeId from, NodeId to ) noexcept
-{
-    if( std::size_t( from ) + 1 >= g.outOff.size() )
-    {
-        return false;
-    }
-    const auto b = g.outTargets.begin() + g.outOff[from];
-    const auto e = g.outTargets.begin() + g.outOff[from + 1];
-    return rw::sortutil::binarySearch( b, e, to );
-}
-
 // a copy, not authored code: a vendoring directory, a minified file or directory, a generated loader (Yarn's PnP and releases). An authored
 // static/ or locale/ file (Django's admin JS, conf/locale/*/formats.py) is product code, so the wider demo/generated tier is not read here.
 inline bool isCopyPath( std::string_view p ) noexcept
