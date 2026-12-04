@@ -61,7 +61,7 @@ inline bool isDecisionType( const char* t, Lang lang ) noexcept
            // `catch_clause`) — but `catch_block` is ALSO a real node-type spelling in the vendored Swift
            // and Elixir grammars, where it is a PRE-EXISTING, disclosed gap (neither language's catch is
            // counted today, matching how Elixir's try/rescue routes entirely through the separate
-           // elixirDecision keyword channel below, not through this predicate). Un-guarded, this string
+           // keyword channel below (cc_keywordFacts), not through this predicate). Un-guarded, this string
            // would silently start counting Swift's and Elixir's catch too — an undisclosed behavior change
            // to two already-shipped languages, out of scope for the Kotlin port. `lang` scopes it to Kotlin
            // only, same carve-out shape as the Lua `do_statement` guard above.
@@ -2308,8 +2308,10 @@ inline bool cc_isElseIfLink( TSNode n, TSNode p )
     return !grammarHasAlternative || ts_node_eq( n, fieldChild( p, NodeField::Alternative ) );
 }
 
-// Keyword controls whose grammar supplies ordinary lists. Defined later in this TU's Clojure section;
-// the forward declaration keeps ingest.cpp's section order unchanged.
+// Keyword controls: languages whose grammar has no control nodes spell if/case/loop as an ordinary call or list, and
+// the head text supplies the keyword. `decisions` adds to cx, `control` opens a nesting level, `inert` (quoted data)
+// skips the subtree. The Clojure reader is defined later in this TU's Clojure section; the forward declaration keeps
+// ingest.cpp's section order unchanged.
 struct CcKeywordFacts
 {
     std::uint32_t decisions = 0;
@@ -2317,6 +2319,25 @@ struct CcKeywordFacts
     bool inert   = false;
 };
 CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept;
+
+// Elixir controls are ordinary calls whose target text supplies the keyword.
+inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) noexcept
+{
+    const auto keyword = nodeFieldText( n, NodeField::Target, src );
+    const bool decision = keyword == "if" || keyword == "unless" || keyword == "for" || keyword == "with";
+    const bool control  = decision || keyword == "case" || keyword == "cond" || keyword == "receive" || keyword == "try";
+    return { decision ? 1u : 0u, control, keyword == "quote" };
+}
+
+inline CcKeywordFacts cc_keywordFacts( TSNode n, Lang lang, std::string_view src ) noexcept
+{
+    switch( lang )
+    {
+        case Lang::Elixir:  return cc_elixirControlFacts( n, src );
+        case Lang::Clojure: return clojureControlFacts( n, src );
+        default:            return {};
+    }
+}
 
 // A4-F25: NOT noexcept — the frame-stack vector allocates, so under memory pressure bad_alloc must be
 // allowed to propagate to the per-file degrade catch, not turn into terminate().
@@ -2367,20 +2388,16 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
         const std::uint32_t ctrl = ( evCtx != nullptr && isNamed ) ? ev_noteNode( *evCtx, n, t, frame.ctrl, lang, src ) : frame.ctrl;
 
         // cyclomatic (flat decision count) accumulated in the SAME DFS as cognitive — one walk, both metrics.
-        // Elixir controls are ordinary calls whose target text supplies the keyword.
-        const auto elixirKeyword = lang == Lang::Elixir ? nodeFieldText( n, NodeField::Target, src ) : std::string_view{};
-        const CcKeywordFacts keyword = lang == Lang::Clojure ? clojureControlFacts( n, src ) : CcKeywordFacts{};
-        if( elixirKeyword == "quote" || keyword.inert )
+        const CcKeywordFacts keyword = isNamed ? cc_keywordFacts( n, lang, src ) : CcKeywordFacts{};
+        if( keyword.inert )
         {
             continue; // quoted AST is not executed control flow
         }
         cross_noteNode( acc, !acc.blocks.empty(), n, t, nesting, !frame.quiet && isNamed, src );   // QD-TANGLE BLOCK FACTS, before the steering note
         // QD-TANGLE: the statement clock, a declaration or a write — before the dispatch below, so every named node is seen once.
         steer_noteNode( acc, n, t, lang, src );
-        const bool elixirDecision = elixirKeyword == "if" || elixirKeyword == "unless" || elixirKeyword == "for" || elixirKeyword == "with";
-        const bool elixirControl = elixirDecision || elixirKeyword == "case" || elixirKeyword == "cond" || elixirKeyword == "receive" || elixirKeyword == "try";
         acc.cyclo += keyword.decisions;
-        if( isNamed && ( ( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ) || elixirDecision || ( lang == Lang::Elixir && kindIs( t, "stab_clause" ) ) ) )
+        if( isNamed && ( ( isDecisionType( t, lang ) && !cc_isDefaultArm( n, t, src ) ) || ( lang == Lang::Elixir && kindIs( t, "stab_clause" ) ) ) )
         {
             ++acc.cyclo;
         }
@@ -2407,7 +2424,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             ++acc.cyclo;   // Myers' &&/|| extension — see cc_isBooleanJoin for the two spelling families
         }
 
-        if( isNamed && ( cc_isNestingControl( t, lang ) || elixirControl || keyword.control ) )
+        if( isNamed && ( cc_isNestingControl( t, lang ) || keyword.control ) )
         {
             const bool   isIf = ( kindIs( t, "if_statement" ) || kindIs( t, "if_expression" ) );
             const TSNode p    = parentOf( n );
