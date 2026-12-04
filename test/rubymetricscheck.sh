@@ -104,7 +104,7 @@ RUBY
 # grab an integer attribute (attr="123") from the <s ...> line of a named symbol.
 metric(){ # $1=method name  $2=attr
   "$BIN" "$DIR" --metrics --no-cache 2>/dev/null \
-    | grep -oE "n=\"$1\"[^>]*" | grep -oE "$2=\"[0-9]+\"" | grep -oE '[0-9]+' | head -1
+    | grep -oE "n=\"$1\"[^>]*" | grep -oE " $2=\"[0-9]+\"" | grep -oE '[0-9]+' | head -1   # " cx=" never matches inside ccx=
 }
 
 bp="$(metric branchy params)"; bx="$(metric branchy ccx)"; bn="$(metric branchy nest)"; bc="$(metric branchy cx)"
@@ -134,7 +134,9 @@ if [ "$fx" -eq 0 ]; then ok "branch-free method ccx == 0 (flat)"; else no "branc
 
 # Ruby block nesting (issue #872): a block deepens nesting like a lambda,
 # so block_loops has the same nest as keyword_loops, brace_blocks has nest=2,
-# and cx is unchanged on all of them (a block is not a decision).
+# and a block is not a decision: the block forms' cx is the method's 1 plus their one `if` (2), where
+# keyword_loops' two `for` loops are decisions of their own (cx 4). train-072 corrected the expected cx
+# (the PR compared it with keyword_loops') and via_lambda's nest below (2, not 3).
 kl_n="$(metric keyword_loops nest)"; bl_n="$(metric block_loops nest)"; bb_n="$(metric brace_blocks nest)"
 kl_c="$(metric keyword_loops cx)"; bl_c="$(metric block_loops cx)"; bb_c="$(metric brace_blocks cx)"
 kl_n="${kl_n:-0}"; bl_n="${bl_n:-0}"; bb_n="${bb_n:-0}"
@@ -146,18 +148,20 @@ kl_c="${kl_c:-0}"; bl_c="${bl_c:-0}"; bb_c="${bb_c:-0}"
 [ "$bb_n" -eq 2 ] && ok "brace_blocks nest == 2 (got $bb_n)" \
                   || no "brace_blocks nest should be 2 (got $bb_n)"
 
-[ "$bl_c" -eq "$kl_c" ] && ok "block_loops cx unchanged vs keyword_loops ($bl_c)" \
-                        || no "block_loops cx ($bl_c) should equal keyword_loops cx ($kl_c)"
+[ "$kl_c" -eq 4 ] && ok "keyword_loops cx == 4 (two for loops and an if; premise)" \
+                  || no "keyword_loops cx should be 4 (got $kl_c) — the premise moved"
+[ "$bl_c" -eq 2 ] && ok "block_loops cx == 2 (a do block is not a decision)" \
+                  || no "block_loops cx should be 2 (got $bl_c)"
 
-[ "$bb_c" -eq "$kl_c" ] && ok "brace_blocks cx unchanged vs keyword_loops ($bb_c)" \
-                        || no "brace_blocks cx ($bb_c) should equal keyword_loops cx ($kl_c)"
+[ "$bb_c" -eq 2 ] && ok "brace_blocks cx == 2 (a brace block is not a decision)" \
+                  || no "brace_blocks cx should be 2 (got $bb_c)"
 
 # Ruby arrow lambda (issue #872 follow-up): `->(x) { }` parses as a `lambda` node whose body is a
 # `block`; counting both the lambda and that inner block double-counts nesting. Count the lambda once,
-# so via_lambda's nest reflects a single deepening for the lambda (not two).
+# so via_lambda's nest is the lambda (1) plus its `if` (2); counting the inner block too gives 3.
 vl_n="$(metric via_lambda nest)"; vl_n="${vl_n:-0}"
-[ "$vl_n" -eq 3 ] && ok "via_lambda nest == 3 (lambda counted once, got $vl_n)" \
-                  || no "via_lambda nest should be 3 (lambda counted once, got $vl_n)"
+[ "$vl_n" -eq 2 ] && ok "via_lambda nest == 2 (lambda counted once, got $vl_n)" \
+                  || no "via_lambda nest should be 2 (lambda counted once, got $vl_n)"
 
 # determinism: two full runs byte-identical.
 r1="$("$BIN" "$DIR" --metrics --no-cache 2>/dev/null)"
