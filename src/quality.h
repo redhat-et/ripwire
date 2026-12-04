@@ -7521,7 +7521,8 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     }
     // §D#4 short-horizon-churn baseline: per-canonId RAW-body hash so the delta detects a rewrite that moved no
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
-    if( kindSelected( scope.kinds, "short-horizon-churn" ) )
+    // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy).
+    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) )
     {
         snap.bodyHashBySym = bodyHashesBySym( ing, root );
     }
@@ -13344,8 +13345,8 @@ inline gtl::btree_map<std::uint64_t, std::uint32_t> publicArityByKey( const Inge
 // (its duplication row stays); an existing function whose body this diff turned into an independent copy declines it (the new
 // clone relationship counts, not the symbol's identity); a duplicate that sat UNCHANGED beside the helper at the baseline is old
 // debt. "Rewrote" is short-horizon-churn's raw-body test (bodyHashesBySym against the baseline's bodyHashBySym, path-qualified
-// keys), built once, on the first group that asks; a baseline without body hashes (that kind not selected, or an older
-// sidecar) judges new members only.
+// keys), built once, on the first group that asks; the baseline records them when either kind is selected, and one without
+// them (an older sidecar) judges new members only.
 template<class ExistedAtBaseline>
 struct DeclinedReuseJudge
 {
