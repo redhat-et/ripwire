@@ -584,7 +584,7 @@ add(S4, f"{BIN} . --flags --flip=RIPWIRE_ASA", "Unknown-gate refusal (exit 1) wi
 add(S4, f'{BIN} . --plan-lanes=3 --task="add a --since filter to the doc-drift verb and cover it with tests"', "NEW VERB: pre-hoc lane plan — which of 3 parallel worktrees would COLLIDE, before a line is written. JSON on stdout.")
 add(S4, f"{BIN} . --plan-lanes --brief={brief_path}", "NEW VERB, explicit form: one line per lane, lane boundaries are the ones you wrote (the defensible mode).", pre=f"cat {brief_path}")
 add(S4, f"{BIN} . --plan-lanes=99 --task=x", "Out-of-range refusal shape for the lane count.")
-add(S4, f"{BIN} . --dump-graph --role=import", "NEW VERB (#477): the whole file/import graph as ONE uncapped, versioned JSON document for a tool consumer. totals are totals; omitted counts what this graph leaves out by design; languages says which imports were never read. JSON on stdout.")
+add(S4, f"{BIN} . --dump-graph --role=import", "NEW VERB (#477): the whole file/import graph as ONE uncapped, versioned JSON document for a tool consumer. totals are totals; omitted counts what this graph leaves out by design; languages says per language whether its edges are a total (unmeasured is not zero). JSON on stdout.")
 add(S4, f"{BIN} . --dump-graph --role=call", "Slice-1 refusal shape: call edges are a later slice, so --role=call exits 1 with one stderr line rather than an import-only answer.")
 add(S4, f"{BIN} . --layout=Symbol", "CPU/GPU contract view of one struct: computed offsets/sizes/padding + mirror check.")
 add(S4, f"{BIN} . --layout=Lang", "The honest refusal (exit 1): Lang is an `enum class`, not a struct — no offsets are fabricated.")
