@@ -1726,6 +1726,9 @@ to name error text and keys, at the same byte count: 43 of 297 ripwire-arm L4 se
 add-feature 13, dead-code 7, where-defined 5, how-it-works 1, who-calls 1), and 37 of them never called it. Their effect is not measured yet.
 On 2026-12-04 (WORKFLOW-QUOTE) the --exemplar, change --for and --grep templates became single-quoted, the first three with
 "in plain words" in the placeholder and --grep with the '\'' rule: 1,711 B to 1,774 B. Not measured.
+On 2026-12-04 (ZSH-LINE) the line "zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts
+the whole command." was added after the search-on-your-own line: an agent's own unquoted glob aborted the whole command under zsh
+in 609 of 1,243 measured sessions (49 %), 0.87 % of session cost. 1,774 B to 1,883 B. Not measured.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 

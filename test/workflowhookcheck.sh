@@ -32,6 +32,8 @@
 #       text double-quotes a verbatim-question clause (V5, counting the files it scanned)
 #   (R) ROUTE-NEVER-CALLED (2026-12-03): the find-literal, add-feature, dead-code and where-defined lines each name their exact
 #       command right after the arrow (--grep, --exemplar, --dead-code, --defs), counting the cue lines found
+#   (Z) ZSH-LINE (2026-12-04): every copy carries the owner-approved zsh glob-quoting line verbatim, right after the
+#       search-on-your-own line (Z1, counting the copies inspected, FAIL on zero)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
@@ -645,6 +647,30 @@ if [ "$ncue" = 4 ]; then
     ok "(R) premise: 4 of 4 class cue lines found"
 else
     no "(R) premise: $ncue of 4 class cue lines found"
+fi
+
+echo "(Z) the text tells the agent to quote its own globs under zsh (lane ZSH-LINE, 2026-12-04)"
+# An agent's own unquoted glob (grep -r --include=*.h, find -name *.py) matches nothing under zsh, which then aborts the whole
+# compound command with "no matches found": 1,215 such failing calls in 609 of 1,243 sessions (49 %), PRICED at 0.87 % of all
+# session cost (tmp/orch-1204/spill-zsh/RESULT.md Q2). (Z1) every copy carries the owner-approved line byte for byte, on the
+# line after "search on your own only for what it says is missing." PREMISE: the copies inspected are counted, zero FAILS.
+zline="zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts the whole command."
+ncopy=0
+for copy in "$TEXT" "$TMP/readme_block"; do
+    [ -s "$copy" ] || continue
+    ncopy=$(( ncopy + 1 ))
+    cn="$( basename "$copy" )"
+    after="$( grep -A1 -F -- 'search on your own only for what it says is missing.' "$copy" | sed -n 2p )"
+    if [ "$after" = "$zline" ]; then
+        ok "(Z1) $cn carries the zsh line verbatim after the search-on-your-own line"
+    else
+        no "(Z1) $cn: the line after the search-on-your-own line is not the zsh line: ${after:-(none)}"
+    fi
+done
+if [ "$ncopy" = 2 ]; then
+    ok "(Z) premise: 2 of 2 copies inspected"
+else
+    no "(Z) premise: $ncopy of 2 copies inspected"
 fi
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
