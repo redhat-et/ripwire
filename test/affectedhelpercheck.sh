@@ -78,21 +78,26 @@ lists "$G" "test/helper/h_test.go" && ok "G lists test/helper/h_test.go (the hel
     || no "G h_test.go not listed: $( body "$G" | head -c 600 )"
 lists "$G" "test/e2e/pod_test.go" && ok "G lists test/e2e/pod_test.go (another package's caller)" \
     || no "G pod_test.go not listed: $( body "$G" | head -c 600 )"
-lists "$G" "test/helper/h.go" && ok "G the changed helper itself is still listed" || no "G the helper itself vanished from the rows"
-[ "$( attr reached "$G" )" != "0" ] && ok "G reached=\"$( attr reached "$G" )\" (the helper was walked)" || no "G reached=\"0\": the helper was not walked"
+lists "$G" "test/helper/h.go" && ok "G the changed helper itself is still listed" \
+    || no "G the helper itself vanished from the rows"
+[ "$( attr reached "$G" )" != "0" ] && ok "G reached=\"$( attr reached "$G" )\" (the helper was walked)" \
+    || no "G reached=\"0\": the helper was not walked"
 
 # ── P: Python ───────────────────────────────────────────────────────────────────────────────────────────
 P="$( run "$BIN" tests/helpers/util.py )"
 [ "$( attr seed_test_helpers "$P" )" = "1" ] && ok "P seed_test_helpers=\"1\" on --affected=tests/helpers/util.py" \
     || no "P seed_test_helpers=\"$( attr seed_test_helpers "$P" )\" (want 1): $( root "$P" )"
-lists "$P" "tests/helpers/test_util.py" && ok "P lists tests/helpers/test_util.py" || no "P test_util.py not listed: $( body "$P" | head -c 600 )"
-lists "$P" "tests/test_flow.py" && ok "P lists tests/test_flow.py" || no "P test_flow.py not listed: $( body "$P" | head -c 600 )"
+lists "$P" "tests/helpers/test_util.py" && ok "P lists tests/helpers/test_util.py" \
+    || no "P test_util.py not listed: $( body "$P" | head -c 600 )"
+lists "$P" "tests/test_flow.py" && ok "P lists tests/test_flow.py" \
+    || no "P test_flow.py not listed: $( body "$P" | head -c 600 )"
 
 # ── J: Java ─────────────────────────────────────────────────────────────────────────────────────────────
 J="$( run "$BIN" src/test/java/com/acme/Fixtures.java )"
 [ "$( attr seed_test_helpers "$J" )" = "1" ] && ok "J seed_test_helpers=\"1\" on Fixtures.java" \
     || no "J seed_test_helpers=\"$( attr seed_test_helpers "$J" )\" (want 1): $( root "$J" )"
-lists "$J" "src/test/java/com/acme/FixturesTest.java" && ok "J lists FixturesTest.java" || no "J FixturesTest.java not listed: $( body "$J" | head -c 600 )"
+lists "$J" "src/test/java/com/acme/FixturesTest.java" && ok "J lists FixturesTest.java" \
+    || no "J FixturesTest.java not listed: $( body "$J" | head -c 600 )"
 
 # ── L: the legend clause rides with the attribute ──────────────────────────────────────────────────────
 printf '%s' "$G" | grep -q 'seed_test_helpers=N' && ok "L the legend defines seed_test_helpers= when the root carries it" \
@@ -108,15 +113,18 @@ for spec in test/helper/h_test.go tests/helpers/test_util.py src/test/java/com/a
 done
 
 # ── D: determinism + well-formedness ───────────────────────────────────────────────────────────────────
-[ "$G" = "$( run "$BIN" test/helper/h.go )" ] && ok "D two runs byte-identical" || no "D two runs differ"
+[ "$G" = "$( run "$BIN" test/helper/h.go )" ] && ok "D two runs byte-identical" \
+    || no "D two runs differ"
 if command -v xmllint >/dev/null 2>&1; then
-    printf '%s' "$G" | xmllint --noout - 2>/dev/null && ok "D xmllint well-formed" || no "D xmllint rejects the answer"
+    printf '%s' "$G" | xmllint --noout - 2>/dev/null && ok "D xmllint well-formed" \
+        || no "D xmllint rejects the answer"
 fi
 
 # ── B: negative arms byte-identical to a pre-change binary (optional) ───────────────────────────────────
 if [ -n "${BASE_BIN:-}" ] && [ -x "$BASE_BIN" ]; then
     for spec in test/helper/h_test.go tests/helpers/test_util.py cpp/test/support.cpp web/__tests__/mockstore.js pkg/leaf.go; do
-        [ "$( run "$BIN" "$spec" )" = "$( run "$BASE_BIN" "$spec" )" ] && ok "B $spec ≡ BASE_BIN" || no "B $spec differs from BASE_BIN"
+        [ "$( run "$BIN" "$spec" )" = "$( run "$BASE_BIN" "$spec" )" ] && ok "B $spec ≡ BASE_BIN" \
+            || no "B $spec differs from BASE_BIN"
     done
 else
     echo "  SKIP  B (set BASE_BIN to a pre-change binary)"
