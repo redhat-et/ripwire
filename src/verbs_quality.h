@@ -1476,11 +1476,11 @@ inline const char* qdBarAttrOf( std::string_view kind ) noexcept
 inline constexpr const char* kQdLegendCore =
     "<!-- ripwire quality-delta: only what a change made WORSE against the floor baseline= names below. "
     "Descriptive: weigh and fix the real ones, do not game the number (a wrong abstraction beats a low "
-    "score). FOURTEEN KINDS, and kind= on every row names which one: complexity over the ccx bar, verbosity "
+    "score). FOURTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
     "(LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), "
     "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), "
     "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), "
-    "coupling (a new import cycle, or Ca/Ce growth over a class, file or directory). "
+    "coupling. "
     "THREE independent axes, in this "
     "order: (1) acked findings are suppressed entirely (acked= counts them); (2) ORIGIN — a finding on a "
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
