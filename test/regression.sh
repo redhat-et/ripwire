@@ -1264,6 +1264,7 @@ for _g in \
     unrescalleescheck \
     unresolvedcheck \
     usescheck \
+    usesgqnextcheck \
     usesliteralcheck \
     usesselectorcheck \
     usesunarmedcheck \
