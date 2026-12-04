@@ -1761,10 +1761,13 @@ Discloses: `capped`
 
 ### `src/tracelocus.h`
 
-Discloses: `name_ladder_capped`
+Discloses: `frag_capped`, `name_ladder_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kLogLiteralHitsPerFragment` | `1024` | — | hits scored per searched fragment; frag_capped= counts the cut ones and the |
+| `kLogLiteralMaxLines` | `64` | — | message lines read; lines= counts them all, read= the ones read |
+| `kLogLiteralRowsShown` | `10` | — | rows listed; sites= is the total |
 | `kMeasuredDigitsPricedWidth` | `6` | OUTPUT | — |
 | `kNameCandidateCap` | `8` | OUTPUT | — |
 | `kTestHopBasenameRowCap` | `3` | OUTPUT | — |

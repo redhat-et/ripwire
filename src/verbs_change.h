@@ -658,6 +658,7 @@ std::optional<int> runFromTrace( const MainDispatch& d )
                                                 : cfg.packBudgetBytes;
     in.maxTokens            = cfg.maxTokens > 0 ? std::size_t( cfg.maxTokens ) : 0;   // H9: max_tokens= on the root
     in.compress = cfg.compress;
+    in.logLiteral = true;   // E10: a frameless input is read as log / exception messages before the refusal
     in.fanIn    = d.fanInPtr;
     in.impure   = d.impurePtr;
     in.tested   = d.testedPtr;
