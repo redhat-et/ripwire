@@ -148,9 +148,9 @@ inline void writePathAnswer( std::FILE* out, const IngestResult& ing, const Grap
     if( memstats::enabled() )   // VRI-BY-SYMBOL: the bridge walk's per-node lookups, as counts (valuerefindex.h VriBySymbolStats)
     {
         const auto n = [ ]( const std::atomic<std::uint64_t>& c ) { return c.load( std::memory_order_relaxed ); };
-        rw::emitTo( stderr, "[stats] vri_by_symbol made_in_asks={} made_in_steps={} sites_in_asks={} sites_in_steps={} post_sites_in_asks={} post_sites_in_steps={}\n",
+        rw::emitTo( stderr, "[stats] vri_by_symbol made_in_asks={} made_in_steps={} sites_in_asks={} sites_in_steps={} post_sites_in_asks={} post_sites_in_steps={} targets_asks={} targets_steps={}\n",
                     n( g_vriBySymbolStats.madeInAsks ), n( g_vriBySymbolStats.madeInSteps ), n( g_vriBySymbolStats.sitesInAsks ), n( g_vriBySymbolStats.sitesInSteps ),
-                    n( g_vriBySymbolStats.postSitesInAsks ), n( g_vriBySymbolStats.postSitesInSteps ) );
+                    n( g_vriBySymbolStats.postSitesInAsks ), n( g_vriBySymbolStats.postSitesInSteps ), n( g_vriBySymbolStats.targetsAsks ), n( g_vriBySymbolStats.targetsSteps ) );
     }
     // HOP1 (#6): to= has a backward hop the provider follows → the root next= is the callers verb on to=, not the gap bodies
     const std::string        pthSinkCallers = path.empty() && pthGaps.any() && !dstGlob ? pathSinkCallersSelector( ing, *pthBackHops, dstDefs, ep.dst, sf.singleRoot, sf.rootPrefix )

@@ -39,7 +39,8 @@ namespace rw
 // 64-bit: the pre-index product passes 2^32 on a large tree. Relaxed atomics: counts only, never read by an answer.
 struct VriBySymbolStats
 {
-    std::atomic<std::uint64_t> madeInAsks{ 0 }, madeInSteps{ 0 }, sitesInAsks{ 0 }, sitesInSteps{ 0 }, postSitesInAsks{ 0 }, postSitesInSteps{ 0 };
+    std::atomic<std::uint64_t> madeInAsks{ 0 }, madeInSteps{ 0 }, sitesInAsks{ 0 }, sitesInSteps{ 0 }, postSitesInAsks{ 0 }, postSitesInSteps{ 0 },
+                               targetsAsks{ 0 }, targetsSteps{ 0 };
     static void note( std::atomic<std::uint64_t>& asks, std::atomic<std::uint64_t>& steps, std::uint64_t examined ) noexcept
     {
         asks.fetch_add( 1, std::memory_order_relaxed );
@@ -47,6 +48,53 @@ struct VriBySymbolStats
     }
 };
 inline VriBySymbolStats g_vriBySymbolStats;
+
+// VRI-BY-SYMBOL: ( maker, reference ) rows sorted once, so the references made in one function are one contiguous range and
+// a per-function lookup reads its own rows instead of the whole index. A reference added twice stays twice (madeIn's
+// Through answer keeps one row per list a reference sits in). add() every row, then seal() before the first of().
+class RefsByMaker
+{
+public:
+    using Row = std::pair<NodeId, std::uint32_t>;
+    void add( NodeId maker, std::uint32_t ref ) { m_rows.emplace_back( maker, ref ); }
+    void seal() { std::ranges::sort( m_rows ); }
+    void clear() noexcept { m_rows.clear(); }
+    // the rows `maker` made, ascending by reference
+    std::span<const Row> of( NodeId maker ) const
+    {
+        const auto [ lo, hi ] = rw::sortutil::equalRange( m_rows.begin(), m_rows.end(), maker, {}, &Row::first );
+        return std::span<const Row>( m_rows ).subspan( std::size_t( lo - m_rows.begin() ), std::size_t( hi - lo ) );
+    }
+    // The references any of `fns` made, appended to `out` once per row (a function named twice counts once), in no promised
+    // order; returns how many rows it read.
+    std::uint64_t appendMadeIn( std::span<const NodeId> fns, std::vector<std::uint32_t>& out ) const
+    {
+        std::uint64_t read = 0;
+        forEachDistinct( fns, [ & ]( NodeId fn )
+        {
+            const std::span<const Row> rows = of( fn );
+            read += rows.size();
+            std::ranges::transform( rows, std::back_inserter( out ), &Row::second );
+        } );
+        return read;
+    }
+    // each distinct id of `ids`, once (one id: no copy)
+    template<class Visit>
+    static void forEachDistinct( std::span<const NodeId> ids, Visit&& visit )
+    {
+        if( ids.size() <= 1 )
+        {
+            std::ranges::for_each( ids, visit );
+            return;
+        }
+        std::vector<NodeId> distinct( ids.begin(), ids.end() );
+        rw::sortutil::sortUnique( distinct );
+        std::ranges::for_each( distinct, visit );
+    }
+
+private:
+    std::vector<Row> m_rows;
+};
 
 using VrLangFamily = ValueRefFamily;   // model.h: the armed-language table the capture indexes too
 
@@ -1402,20 +1450,28 @@ public:
             std::ranges::copy_if( m_values, std::back_inserter( out ), inFns );
             return out;
         }
-        std::uint64_t examined = m_throughParamBySym.size();
-        for( const auto& [ key, list ] : m_throughByContainer )
+        std::uint64_t examined = 0;
+        if( m_throughByMakerBuilt )
         {
-            examined += list.size();
-            std::ranges::copy_if( list, std::back_inserter( out ), inFns );
+            examined = m_throughByMaker.appendMadeIn( fns, out );   // one row per container list the reference sits in, as the scan gave
         }
-        VriBySymbolStats::note( g_vriBySymbolStats.madeInAsks, g_vriBySymbolStats.madeInSteps, examined );
-        for( const auto& [ sym, list ] : m_throughParamBySym )
+        else   // an index some build path never sealed: the whole-index scan, the same rows (and the count says so)
         {
-            if( std::ranges::find( fns, sym ) != fns.end() )
+            for( const auto& [ key, list ] : m_throughByContainer )
             {
-                out.insert( out.end(), list.begin(), list.end() );
+                examined += list.size();
+                std::ranges::copy_if( list, std::back_inserter( out ), inFns );
             }
         }
+        RefsByMaker::forEachDistinct( fns, [ & ]( NodeId fn )
+        {
+            if( const auto it = m_throughParamBySym.find( fn ); it != m_throughParamBySym.end() )
+            {
+                examined += it->second.size();
+                out.insert( out.end(), it->second.begin(), it->second.end() );
+            }
+        } );
+        VriBySymbolStats::note( g_vriBySymbolStats.madeInAsks, g_vriBySymbolStats.madeInSteps, examined );
         std::ranges::sort( out );
         return out;
     }
@@ -1445,6 +1501,20 @@ private:
     static std::shared_ptr<const NarrowBase> buildBase( const IngestResult& ing, std::uint64_t key );
     static ValueRefIndex derive( const std::shared_ptr<const NarrowBase>& base, std::span<const std::string_view> names );
     void copyTablesFrom( const ValueRefIndex& base );
+    // VRI-BY-SYMBOL: (re)derive m_throughByMaker from m_throughByContainer. Call after the LAST write of that map.
+    void sealThroughByMaker()
+    {
+        m_throughByMaker.clear();
+        for( const auto& [ key, list ] : m_throughByContainer )
+        {
+            for( const std::uint32_t i : list )
+            {
+                m_throughByMaker.add( m_ing.references[i].fromSymbol, i );
+            }
+        }
+        m_throughByMaker.seal();
+        m_throughByMakerBuilt = true;
+    }
     static Additions additionsOf( const NarrowBase& b, const std::vector<std::uint32_t>& added );
     void growBy( const NarrowBase& b, const Additions& add );
     void mergeValues( const ValueRefIndex& base, const std::vector<std::uint32_t>& added );
@@ -1481,6 +1551,7 @@ private:
         m_slots->resolveCalleesBy( [ this ]( const Reference& v ) { return resolveCallee( v ); } );
         m_slots->build( ing, m_values, m_targets );
         m_slots->resolveCalleesBy( nullptr );   // it captured `this`: never outlives the build
+        sealThroughByMaker();
     }
     // part 1: the functions by name (`keep` non-null: only its names). The narrow base hands its unfiltered table (SLOT-NARROW),
     // read once per kept name, so its index does not walk the symbols a second time.
@@ -2295,6 +2366,11 @@ private:
     HashMap<std::string, std::vector<std::uint32_t>>     m_valueByContainer;  // "file#container" → Value refs
     HashMap<std::string, std::vector<std::uint32_t>>     m_throughByContainer;
     HashMap<NodeId, std::vector<std::uint32_t>>          m_throughParamBySym;
+    // VRI-BY-SYMBOL: m_throughByContainer's references by the function that makes them, one row per list a reference sits in.
+    // DERIVED from that map by sealThroughByMaker() at the end of every build (index, derive); never copied from a base
+    // (copyTablesFrom leaves it unbuilt) and never compared (sameTablesAs compares the map it comes from).
+    RefsByMaker                                          m_throughByMaker;
+    bool                                                 m_throughByMakerBuilt = false;
     std::shared_ptr<HashMap<std::uint32_t, std::vector<const Binding*>>> m_importsByFile = std::make_shared<HashMap<std::uint32_t, std::vector<const Binding*>>>();   // shared by a derived index
     std::shared_ptr<SlotIndex>                           m_slots = std::make_shared<SlotIndex>();   // IX-1: struct-field slots and the calls through them (a derived index shares its base's)
     mutable HashMap<std::string, std::uint32_t>          m_fileIndex;   // root-relative normalised path → fileId, built on first import
@@ -2752,6 +2828,7 @@ inline ValueRefIndex ValueRefIndex::derive( const std::shared_ptr<const NarrowBa
     rw::sortutil::sortUnique( added );
     const Additions add = additionsOf( b, added );
     d.growBy( b, add );
+    d.sealThroughByMaker();   // growBy was the last write of the container Throughs
     d.mergeValues( bi, added );
     for( const std::string& key : add.valueContainers )
     {
@@ -2838,6 +2915,7 @@ public:
                 m_member[id] = vri.isClassMember( ing.symbols[id] ) ? 1 : 0;
             }
         }
+        indexByMaker();
     }
 
     // The usable Pattern sites whose template can name one of `defs`, in reference order, once each.
@@ -2850,21 +2928,19 @@ public:
     {
         std::vector<NodeId> out;
         const Reference& r = m_ing.references[ refIdx ];
-        for( NodeId id = 0; id < m_ing.symbols.size(); ++id )
-        {
-            if( m_member[id] != 0 && reaches( r, m_ing.symbols[id] ) )
-            {
-                out.push_back( id );
-            }
-        }
+        VriBySymbolStats::note( g_vriBySymbolStats.targetsAsks, g_vriBySymbolStats.targetsSteps, m_members.size() );
+        std::ranges::copy_if( m_members, std::back_inserter( out ), [ & ]( NodeId id ) { return reaches( r, m_ing.symbols[id] ); } );
         return out;
     }
     // The usable Pattern sites made inside any of `fns` (the dispatcher's own sites), in reference order.
     std::vector<std::uint32_t> sitesIn( std::span<const NodeId> fns ) const
     {
         std::vector<std::uint32_t> out;
-        VriBySymbolStats::note( g_vriBySymbolStats.sitesInAsks, g_vriBySymbolStats.sitesInSteps, m_patterns.size() );
-        std::ranges::copy_if( m_patterns, std::back_inserter( out ), [ & ]( std::uint32_t i ) { return std::ranges::find( fns, m_ing.references[i].fromSymbol ) != fns.end(); } );
+        VriBySymbolStats::note( g_vriBySymbolStats.sitesInAsks, g_vriBySymbolStats.sitesInSteps, m_patternsByMaker.appendMadeIn( fns, out ) );
+        if( fns.size() > 1 )
+        {
+            std::ranges::sort( out );   // m_patterns holds each reference once, ascending: the sorted rows are the scan's own answer
+        }
         return out;
     }
     // Too-wide templates (`f"_{m}"`: no literal side of kVrPatternMinLiteral identifier characters) whose written sides
@@ -2877,6 +2953,22 @@ public:
 
 private:
 
+    // VRI-BY-SYMBOL: the lookup tables of the per-function asks, from m_member and m_patterns once both are final
+    void indexByMaker()
+    {
+        for( NodeId id = 0; id < m_member.size(); ++id )
+        {
+            if( m_member[id] != 0 )
+            {
+                m_members.push_back( id );
+            }
+        }
+        for( const std::uint32_t i : m_patterns )
+        {
+            m_patternsByMaker.add( m_ing.references[i].fromSymbol, i );
+        }
+        m_patternsByMaker.seal();
+    }
     // The Pattern sites of `sites` (reference order) that can name at least one class member of `defs`, in that order.
     std::vector<std::uint32_t> sitesNaming( const std::vector<std::uint32_t>& sites, std::span<const NodeId> defs ) const
     {
@@ -2916,6 +3008,8 @@ private:
     const IngestResult&                                    m_ing;
     std::vector<std::uint32_t>                             m_patterns;       // usable Pattern references, in reference order
     std::vector<std::uint32_t>                             m_patternsWide;   // too-wide Pattern references
+    RefsByMaker                                            m_patternsByMaker;   // VRI-BY-SYMBOL: m_patterns by the function making each (sitesIn)
+    std::vector<NodeId>                                    m_members;        // VRI-BY-SYMBOL: the class members (m_member != 0), symbol order (targets)
     std::vector<std::uint8_t>                              m_member;         // per symbol: 1 = a class member (all 0 when no Pattern reference exists)
     ClassFamilies                                          m_classes;        // a self/this/cls receiver's class family
 };

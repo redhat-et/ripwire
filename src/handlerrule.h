@@ -188,14 +188,7 @@ public:
         std::vector<std::uint32_t> out;
         if( any() )
         {
-            VriBySymbolStats::note( g_vriBySymbolStats.postSitesInAsks, g_vriBySymbolStats.postSitesInSteps, m_sites.size() );
-            for( const HandlerPostSite& s : m_sites )
-            {
-                if( m_ing.references[ s.ref ].fromSymbol == u )
-                {
-                    out.push_back( s.ref );
-                }
-            }
+            VriBySymbolStats::note( g_vriBySymbolStats.postSitesInAsks, g_vriBySymbolStats.postSitesInSteps, m_sitesByMaker.appendMadeIn( std::span<const NodeId>( &u, 1 ), out ) );
         }
         return out;
     }
@@ -821,8 +814,10 @@ private:
             {
                 m_siteOfRef[ i ] = std::uint32_t( m_sites.size() );
                 m_sites.push_back( std::move( site ) );
+                m_sitesByMaker.add( r.fromSymbol, i );
             }
         }
+        m_sitesByMaker.seal();
     }
 
     struct AttrWriter
@@ -837,6 +832,7 @@ private:
     mutable bool                                          m_built = false;
     mutable std::vector<HandlerRule>                      m_rules;
     mutable std::vector<HandlerPostSite>                  m_sites;      // reference order
+    mutable RefsByMaker                                   m_sitesByMaker;   // VRI-BY-SYMBOL: the post sites by the function making each (sitesIn)
     mutable HashMap<std::uint32_t, std::uint32_t>         m_siteOfRef;  // post-site reference -> its m_sites index
     mutable std::vector<char>                             m_inClass;    // per symbol: a Python function definition inside a class
     mutable std::vector<AttrWriter>                       m_writers;
