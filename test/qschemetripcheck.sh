@@ -34,6 +34,13 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-04, lane CLONE-ROW-AT part 2 (#996 follow-up, on train-072 c19873820): RE-PINNED with UPDATE_GOLDEN=1. kQSnapCacheScheme
+#   46 -> 47, a BLOB SHAPE change: serializeSnapshot / deserializeSnapshot gain bodySetBySym (each overloaded key's sorted raw-body
+#   hashes: key, u32 count, the hashes) and its known byte after the coupling record, written and read by appendBodySetBlob /
+#   readBodySetBlob (both now in the manifest, with bodyHashSetsBySym; test/lib/qsnapblob.py walks the record); the reader
+#   VALIDATEs the count bound, key order and sort. computeSnapshot's kind passes record the sets (and the folds) also when only the
+#   duplication kind is selected; bodyHashesBySym is now foldBodyHashSets( bodyHashSetsBySym ), the same values. kParserVer and
+#   kCacheVersion unchanged. Hash 38267f41f0…a504184358.
 # 2026-12-04, train-072 (cherry-pick of lane/no-arch-file c9e4136ba, #995 CYCLE-TYPECHECK-EXCLUDE): RE-PINNED with UPDATE_GOLDEN=1
 #   on the train tip, ONE re-pin naming both reasons the watched text moved: (1) kCacheVersion and kIngestCacheVersionMirror 58 -> 59
 #   (an include record gains the isDeferred u8: a Python import under `if TYPE_CHECKING:` or in a function body; the train was

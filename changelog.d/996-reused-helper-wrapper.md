@@ -8,3 +8,6 @@ existing function whose body the change turns into an independent copy is still 
 copy. A duplicate that sat unchanged beside the helper at the baseline counts as existing debt, not reuse this change
 declined. The fan-in floor, the baseline precondition, the grouping and the gating rules are unchanged.
 Gate: test/clonededupcheck.sh (b3).
+
+Each clone member is judged by its own body, not by its name, so C++ overloads that share a name are told apart (an edit to one overload no longer makes an unchanged sibling copy read as rewritten, and a new overload beside an existing name counts as new code), while a member whose match is unavailable or ambiguous is still reported.
+Gate: test/clonededupcheck.sh (b4).
