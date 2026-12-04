@@ -33,11 +33,13 @@
 #include "jsrunner.h"     // #323: nearest package.json evidence (vitest/jest/node --test); a .ts/.js extension alone is not a runner
 #include "serialize.h"    // lane/t10-mcp-coverage: escapeXml — writeAffectedReport's ONE escaper (CLI ≡ MCP)
 #include "didyoumean.h"   // AF5: nearestIndexedFile — the ONE path near-miss suggester, for an <unused> row's near=
+#include "publicapi.h"    // lane G6: headBeforeName — the definition head the GPU entry-word read uses (nameBoundEntrySeeds)
 #include "langfacts.h"    // constructorMethod — the class-new backstop's per-language construction row
 #include "graphlegend.h"  // lane/t10-mcp-coverage: unprovenDefsVerbLegend/unprovenDefsAttrXml/graphCountFloorBrief/
                           // rootRelPathsLegend — writeAffectedReport's shared legend vocabulary
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <filesystem>
 #include <format>
@@ -2492,6 +2494,113 @@ struct AffectedReportResult
     std::size_t unusedCount  = 0;       // AF5: items resolved under neither reading (all of them when badSelector)
 };
 
+// ── lane G6 (GPU audit HIGH-4) — a seed the host binds by NAME, so no call edge leads to it ─────────────────────────────
+// `--affected=mlx/backend/metal/kernels/softmax.h` answered tests="0" reached="0" with nothing beside the zero, while the
+// host twin softmax.cpp answered tests="6": every symbol of a kernel file is a GPU entry point the host reaches by a STRING
+// (Metal `newFunctionWithName`, mlx `get_kernel("…")`), a function pointer (`fattn_kernel = flash_attn_ext_f16<…>`) or a
+// macro-built launch — none of them a call edge, so the caller walk starts with nothing to walk. A zero must mean "none
+// found", and here nothing was looked for. The count below is what the answers disclose beside their test counts
+// (name_bound= on <affected>/<test-gate>, a sentence in --situ): seeds that are a CUDA `__global__` kernel or a Metal
+// `kernel`/`vertex`/`fragment` function (bare or `[[kernel]]`) AND have no caller edge at all. A kernel some host does
+// launch by `<<<>>>` has its edge and is not counted. The entry words are read off the definition's head (the text before
+// its name on its own line, publicapi.h headBeforeName — the same reader the Metal API-surface row uses); a word inside a
+// parenthesised group (`__launch_bounds__( … )`) is an argument, not a qualifier. A bare Metal word counts only in a `.metal`
+// file (langfacts.h kApiMetalFiles, the API-surface row's own scope): elsewhere `vertex make_vertex()` names a TYPE `vertex`.
+// The attribute spelling `[[kernel]]` (mlx keeps its kernels in `.h` files) is unambiguous anywhere, as is CUDA's `__global__`.
+// The Metal words are langfacts.h kApiMetalEntryWords, the API-surface row's own list.
+// Is the identifier [at, end) of `head` an entry word: `__global__`, or a Metal word bare in a `.metal` file or as `[[kernel]]`?
+inline bool gpuEntryWord( std::string_view head, std::size_t at, std::size_t end, bool metalFile ) noexcept
+{
+    const std::string_view word      = head.substr( at, end - at );
+    const bool             attribute = at >= 2 && head.substr( at - 2, 2 ) == "[[" && head.substr( end, 2 ) == "]]";
+    return word == "__global__" || ( ( metalFile || attribute ) && std::ranges::contains( kApiMetalEntryWords, word ) );
+}
+
+inline bool gpuEntryHead( std::string_view head, bool metalFile ) noexcept
+{
+    int depth = 0;   // a word inside `( … )` is an argument (`__launch_bounds__( … )`), never a qualifier
+    for( std::size_t at = 0; at < head.size(); )
+    {
+        if( !namesplit::isIdentChar( head[at] ) )
+        {
+            depth += head[at] == '(' ? 1 : head[at] == ')' ? -1 : 0;
+            ++at;
+            continue;
+        }
+        std::size_t end = at;
+        while( end < head.size() && namesplit::isIdentChar( head[end] ) )
+        {
+            ++end;
+        }
+        if( depth == 0 && gpuEntryWord( head, at, end, metalFile ) )
+        {
+            return true;
+        }
+        at = end;
+    }
+    return false;
+}
+
+// The count, and whether it is a floor: a seed's file that cannot be read back leaves its head unread (counted in neither
+// way), and the answer says so (name_bound_unread="1") rather than presenting the count as whole.
+struct NameBoundSeeds
+{
+    enum class DisclosureWhy : std::uint8_t
+    {
+        SeedFileUnread,   // a C++ seed with no caller edge sits in a file that could not be read back: its head is unknown
+    };
+    std::size_t count  = 0;
+    bool        unread = false;
+    void        disclose( DisclosureWhy ) noexcept { unread = true; }
+};
+
+inline NameBoundSeeds nameBoundEntrySeeds( const IngestResult& ing, const Graph& g, std::span<const NodeId> seeds )
+{
+    NameBoundSeeds              out;
+    const auto*                 ro       = g.inEdges.rowOffsets();
+    const auto*                 ci       = g.inEdges.colIndices();
+    std::uint32_t               textFile = rw::kNoFile;
+    std::optional<std::string>  text;
+    for( const NodeId s : seeds )
+    {
+        const Symbol& sym = ing.symbols[s];
+        if( ( sym.lang != Lang::Cpp && sym.lang != Lang::C ) || ( sym.kind != SymKind::Function && sym.kind != SymKind::Method ) )
+        {
+            continue;   // CUDA and Metal ride Lang::Cpp (ingest_crawl.h kLangTable), a `.h` may read as C; an entry point is a function
+        }
+        const bool called = s < g.inEdges.rows() && std::ranges::any_of( ci + ro[s], ci + ro[s + 1], [ & ]( auto from ) { return NodeId( from ) != s; } );
+        if( called )
+        {
+            continue;
+        }
+        if( sym.fileId != textFile )
+        {
+            textFile = sym.fileId;
+            text     = docparse::detail::readWholeFile( diskPath( ing, sym.fileId ) );
+        }
+        if( !text )
+        {
+            DISCLOSE( out, NameBoundSeeds::DisclosureWhy::SeedFileUnread, "affected: a caller-less C++ seed's file could not be read back — name_bound= is a floor (name_bound_unread=1)" );
+            continue;
+        }
+        const bool metalFile = std::ranges::any_of( kApiMetalFiles, [ & ]( std::string_view x ) { return ing.files[sym.fileId].ends_with( x ); } );
+        out.count += gpuEntryHead( publicapi::headBeforeName( sym, *text ), metalFile ) ? 1 : 0;
+    }
+    return out;
+}
+
+// name_bound="K" (+ name_bound_unread="1"), absent at K == 0 with nothing unread — every tree without a caller-less GPU entry
+// point among the seeds is byte-identical to before.
+inline std::string nameBoundAttrXml( const NameBoundSeeds& nb )
+{
+    return ( nb.count > 0 || nb.unread ? std::format( " name_bound=\"{}\"", nb.count ) : std::string() ) + ( nb.unread ? " name_bound_unread=\"1\"" : "" );
+}
+inline constexpr std::string_view kNameBoundLegend =
+    "name_bound=K (absent at 0): K of the changed symbols are GPU entry points (a CUDA __global__ kernel, a Metal kernel/vertex/fragment "
+    "function) with no caller edge at all: a host binds them by name (a string, a function pointer, a macro-built launch), which "
+    "no walk here follows, so the test counts say nothing about them; find the host that names them (its tests are the ones to run). "
+    "name_bound_unread=1: a changed file could not be read back, so K is a floor. ";
+
 inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestResult& ing, const Graph& g,
                                                   const std::string& root, std::string_view spec, bool singleRoot )
 {
@@ -2550,6 +2659,7 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
     // IX-5 (hono-20): the class-new backstop, rendered apart from the proven rows above and counted in none of the root's counts
     const std::string    afClassNew = classNewGroupXml( ing, classNewTestRows( ing, g, sel, answer ), afRootPrefix, ex );
     const std::string    afUnused   = unusedItemRowsXml( classifyUnusedItems( ing, root, sel.unusedItems, afRootPrefix ), ex );   // AF5: empty when every item resolved
+    const std::string    afNameBound = nameBoundAttrXml( nameBoundEntrySeeds( ing, g, seeds ) );   // lane G6: empty unless a seed is a caller-less GPU entry point
     // seeded_by= is the honesty half of the file-first rule: the two readings answer DIFFERENT questions
     // over the same argument string and return different counts, so which one fired is a fact about the
     // measurement, not a detail. seeds= is the resolved seed-symbol count (1 for a lone function, ~84
@@ -2567,6 +2677,7 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
                  "{}"     // hono-20/textual-20: the run-first clause, exactly when the root carries run_first=
                  "{}"     // IX-5: the class-new group's clause, exactly when the group renders
                  "{}"     // AF5: the unused= clause, exactly when the root carries it
+                 "{}"     // lane G6: the name_bound= clause, exactly when the root carries it
                  "{}{}-->{}", kTestRowEvidenceLegend, runHintClauseFor( afRowsXml, runners.rootRelative() ),
                  // H1: the decl→def residue resolveAffectedSeeds summed over the symbol items. A file:name item whose
                  // definitions were dropped seeded the walk with declarations alone, which reached the reader as a bare
@@ -2574,14 +2685,16 @@ inline AffectedReportResult writeAffectedReport( std::FILE* out, const IngestRes
                  runFirstLegend( !afRunFirst.empty() ),
                  afClassNew.empty() ? std::string_view() : kClassNewLegend,
                  afUnused.empty() ? std::string() : ( std::string( kAffectedUnusedLegend ) + std::string( kUnusedReasonsLegend ) ),
+                 afNameBound.empty() ? std::string_view() : kNameBoundLegend,
                  unprovenDefsVerbLegend( UnprovenDefsVerb::Affected, sel.unprovenDefs > 0 ).c_str(),
                  graphCountFloorBrief( rw::graphGaugeClauses( g ) ).c_str(), rootRelPathsLegend( singleRoot ) );
-    rw::emitTo( out, "<affected changed=\"{}\" seeded_by=\"{}\" seeds=\"{}\" seed_test_files=\"{}\" tests=\"{}\" reached=\"{}\"{}{} script_gates_unmodelled=\"{}\""
+    rw::emitTo( out, "<affected changed=\"{}\" seeded_by=\"{}\" seeds=\"{}\" seed_test_files=\"{}\" tests=\"{}\" reached=\"{}\"{}{}{} script_gates_unmodelled=\"{}\""
                  "{}"   // hono-20: run_first=, where the run-first head ends; absent unless it splits
                  " order=\"evidence\" partners=\"{}\"{}{}>",
                  ex( spec ).c_str(), affectedSeededBy( sel ), seeds.size(), sel.seedTestFiles.size(), testFiles.size(), reach.size(),
                  unprovenDefsAttrXml( sel.unprovenDefs ).c_str(),   // H1: beside the zero it qualifies; absent at zero
                  afUnused.empty() ? std::string() : std::format( " unused=\"{}\"", sel.unusedItems.size() ),   // AF5: absent at zero
+                 afNameBound.c_str(),   // lane G6: beside tests=/reached=, the seeds no walk can reach; absent at zero
                  scriptGatesUnmodelledCount( ing ),
                  afRunFirst.c_str(),
                  testRowPartnerCount( answer.rows ),      // F1: how many rows stand on the name convention alone or as well
