@@ -186,12 +186,28 @@ cat >"$TMP/metrics/probe.clj" <<'CLJ'
       (when x
         (when x
           x)))))
-; KNOWN GAP #874: only simple complete test/result pairs are counted as arms. Unsupported layouts retain container nesting.
+; Former KNOWN GAPs of #874 (names kept): a trailing default and a cond keyword test are the fall-through arm (no
+; decision, as a C-family default:), condp's `:>>` clause is three forms, and a case label list is one arm.
 (defn gap-cond-default [x] (cond x 1 :else 0))
 (defn gap-condp-arrow [x] (condp some x [1] :>> first))
 (defn gap-condp-default [x] (condp = x 1 10 0))
 (defn gap-case-default [x] (case x 1 10 0))
 (defn gap-case-group [x] (case x (when if) 10))
+(defn cond-else [x y] (cond x 1 y 2 :else 0))
+(defn condp-mixed [x] (condp some x [1] :>> first [2] :>> second 0))
+(defn case-mixed [x] (case x 1 10 (2 3) 20 0))
+; #997 review: namespaced :keys directives and qualified entries bind the local name; a :keys local of another name
+; and an :or default do not.
+(defn shadow-ns-keys [{:app/keys [when]} x] (when x))
+(defn shadow-ns-entry [{:keys [app/when]} x] (when x))
+(defn shadow-kwd-entry [{:keys [:app/when]} x] (when x))
+(defn keys-near-miss [{:app/keys [whenever] :or {whenever when}} x] (when x))
+; #997 review: each arity clause of a multi-arity letfn spec is its own parameter scope.
+(defn shadow-letfn-multi [x] (letfn [(g ([when] (when x)) ([a b] a))] (g identity)))
+(defn letfn-multi-other [x] (letfn [(g ([when] when) ([a b] (when a b)))] (g identity)))
+; #997 review: a local named comment is an ordinary call whose arguments run; quote is a special form, never shadowed.
+(defn shadow-comment [comment x] (comment (if x 1 0)))
+(defn shadow-quote [quote x] (quote (if x 1 0)))
 CLJ
 "$BIN" "$TMP/metrics" --metrics --no-cache >"$TMP/control-metrics.xml"
 python3 - "$TMP/control-metrics.xml" <<'PY'
@@ -206,9 +222,13 @@ expected = {
     'shadow-if-let': (3, 2, 3), 'shadow-argument': (2, 1, 1), 'shadow-named-fn': (1, 0, 0),
     'shadow-multi': (2, 1, 1), 'shadow-catch': (1, 0, 0), 'recur-only': (1, 0, 0), 'decisions': (14, 1, 13),
     'cond-arms': (3, 1, 1), 'condp-arms': (3, 1, 1), 'case-arms': (3, 1, 1), 'deep': (5, 4, 10),
-    # Known gaps: when support expands, flip these arms; do not remove the fixtures.
-    'gap-cond-default': (1, 1, 1), 'gap-condp-arrow': (1, 1, 1), 'gap-condp-default': (1, 1, 1),
-    'gap-case-default': (1, 1, 1), 'gap-case-group': (1, 1, 1),
+    # The five former known gaps, flipped by the #997 review fix (each was (1, 1, 1)); keep the fixtures.
+    'gap-cond-default': (2, 1, 1), 'gap-condp-arrow': (2, 1, 1), 'gap-condp-default': (2, 1, 1),
+    'gap-case-default': (2, 1, 1), 'gap-case-group': (2, 1, 1),
+    'cond-else': (3, 1, 1), 'condp-mixed': (3, 1, 1), 'case-mixed': (3, 1, 1),
+    'shadow-ns-keys': (1, 0, 0), 'shadow-ns-entry': (1, 0, 0), 'shadow-kwd-entry': (1, 0, 0), 'keys-near-miss': (2, 1, 1),
+    'shadow-letfn-multi': (1, 0, 0), 'letfn-multi-other': (2, 1, 1),
+    'shadow-comment': (2, 1, 1), 'shadow-quote': (1, 0, 0),
 }
 failures = []
 for name, want in expected.items():
@@ -222,7 +242,7 @@ if failures:
     sys.exit(1)
 assert rows['deep'].get('humps') == '1', rows['deep'].attrib
 assert 0 < int(rows['deep'].get('deep', '0')) <= int(rows['deep'].get('loc', '0')), rows['deep'].attrib
-print(f'PASS Clojure control metrics: {len(expected)} exact cases, including 5 documented known gaps; deep/humps present')
+print(f'PASS Clojure control metrics: {len(expected)} exact cases, including the 5 former known-gap layouts; deep/humps present')
 PY
 "$BIN" "$TMP/metrics" --metrics >"$TMP/control-warm-a.xml"
 "$BIN" "$TMP/metrics" --metrics >"$TMP/control-warm-b.xml"
