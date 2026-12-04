@@ -161,8 +161,6 @@ struct ArchRules
                                 // simply not opening) — parseArchRules already printed the specific reason
                                 // to stderr, so the caller must not print its own generic "cannot read" on
                                 // top of it (that would misdescribe a syntax error as a missing file).
-    std::size_t parseErrorLine = 0;   // QD-COUPLING: the rejected line (1-based) when parseError, for a caller that names it itself
-    std::string parseErrorWhy;        //   and the reason badLine printed
 };
 
 // Escape every ECMAScript-regex metacharacter in `s` so it matches literally — used to splice a captured
@@ -496,8 +494,6 @@ inline ArchRules parseArchRules( const std::string& path )
     const auto badLine = [ & ]( std::size_t lineNo, std::string_view why ) -> bool
     {
         rw::emitTo( stderr, "ripwire: --arch: {}:{}: {} — rules file rejected\n", path.c_str(), lineNo, why );
-        r.parseErrorLine = lineNo;
-        r.parseErrorWhy  = std::string( why );
         DISCLOSE( Diagnostics::answerRefused, "--arch exits 1 with path:line and the reason on stderr; no report is printed",
                   "arch: malformed rules line — rules file rejected" );
         return false;

@@ -8,7 +8,7 @@
 //                    unless every file the change put in a cycle is test code (test scope: report-only).
 //                    A cycle is the one yes/no fact in the set (pt-act's noise study on #845: 18 real merge
 //                    pairs, no cycle moved), and cycles predict defects and change-proneness (Oyetoyan et al.).
-//   coupling-change  Ca (afferent: who depends on it) and Ce (efferent: what it depends on) rose, at four
+//   coupling-change  Ca (afferent: who depends on it) and Ce (efferent: what it depends on) rose, at three
 //                    granularities, each row saying which with at=, in this order:
 //                      class   the PRIMARY level (owner 12-02): distinct other types, from the proven call edges between
 //                              their members (couplingClassesOf), with cbo= (Chidamber & Kemerer 1994: the coupled types
@@ -16,8 +16,6 @@
 //                              that existed at the baseline;
 //                      file    distinct in-repo files, from the same load-time graph --deps reads;
 //                      dir     distinct directories, with I/A/D — src/arch.h computeModuleMetrics, --arch's numbers;
-//                      module  distinct layers the repo declares in its OPTIONAL `.ripwire_arch_rules` (the --arch
-//                              grammar; `--arch-init` writes one), for subsystems that do not line up with directories.
 //                    REPORT-ONLY. cand="1" marks |dCa| or |dCe| >= 3, the first gating candidate #845 ruled on.
 //                    A row says the change made coupling GROW on an existing unit (El Emam et al. 2001: size
 //                    confounds the absolute levels, so the level alone is never the finding).
@@ -36,7 +34,7 @@
 
 #include "model.h"
 #include "graph.h"              // resolveStructuralIncludeAdj, rustContainmentCut, sccCycles — the --deps graph and its cycle cut
-#include "arch.h"               // computeModuleMetrics (Martin Ca/Ce/I/A/D per directory), ArchRules, archLayerOf, fnv1a64
+#include "arch.h"               // computeModuleMetrics (Martin Ca/Ce/I/A/D per directory), fnv1a64
 #include "lintrules.h"          // langOfPath, noFileEdgeLangBit — the languages whose file edges are not read
 #include "filter.h"             // isTestPath — the test scope a new cycle is judged in
 #include "clones.h"             // langBit — a Lang as one bit of a language mask
@@ -671,7 +669,7 @@ inline bool readCouplingBlob( const char*& p, const char* end, CouplingSnap& s )
 }
 
 // ── the comparison ───────────────────────────────────────────────────────────────────────────────────────────────
-enum class CouplingAt : std::uint8_t { Class, File, Dir, Module };   // the emit order: class first, the primary level
+enum class CouplingAt : std::uint8_t { Class, File, Dir };   // the emit order: class first, the primary level
 inline constexpr std::string_view couplingAtName( CouplingAt at ) noexcept
 {
     switch( at )
@@ -679,7 +677,6 @@ inline constexpr std::string_view couplingAtName( CouplingAt at ) noexcept
         case CouplingAt::Class:  return "class";
         case CouplingAt::File:   return "file";
         case CouplingAt::Dir:    return "dir";
-        case CouplingAt::Module: return "module";
     }
     UNREACHABLE( "every CouplingAt is named above" );
 }
@@ -691,9 +688,9 @@ inline constexpr std::uint32_t    kCouplingCandidateDelta = 3;   // #845 ruling:
 struct CouplingFinding
 {
     std::string_view facet;          // kCouplingNewCycle | kCouplingChange
-    std::string      unit;           // the type, file, directory or module (new-cycle: the first file the change put in the cycle)
+    std::string      unit;           // the type, file or directory (new-cycle: the first file the change put in the cycle)
     std::string      path;           // the root-relative file --scope matches: at="class" the type's (the row's p= locator), at="file" and
-                                     //   new-cycle the unit's own; "" for dir and module
+                                     //   new-cycle the unit's own; "" for dir
     std::uint32_t    line = 0;       // at="class": the type's 1-based line
     std::uint8_t     rank = 0;       // the emit order within the kind: 0 new-cycle, then 1 + CouplingAt
     std::uint32_t    was = 0;        // coupling-change: Ca+Ce at the baseline; new-cycle: the largest baseline cycle it grew from
@@ -937,38 +934,6 @@ inline void appendDirFindings( const CouplingSnap& base, const CouplingSnap& now
     }
 }
 
-// at="module": the layers `.ripwire_arch_rules` declares, matched against the root-relative path (archLayerOf, --arch's rule)
-inline void appendModuleFindings( const CouplingSnap& base, const std::vector<std::string>& basePaths, const CouplingSnap& now, const ArchRules& rules,
-                                  std::vector<CouplingFinding>& out )
-{
-    const int  layerCount = int( rules.layerNames.size() );
-    const auto counts     = [ & ]( const CouplingSnap& s, const std::vector<std::string>& paths )
-    {
-        std::vector<int> layerOf( paths.size() );
-        for( std::size_t i = 0; i < paths.size(); ++i )
-        {
-            layerOf[i] = archLayerOf( rules, paths[i] );
-        }
-        std::vector<std::pair<int, int>> ue;
-        for( const std::uint64_t e : s.edges )
-        {
-            ue.emplace_back( layerOf[ couplingEdgeFrom( e ) ], layerOf[ couplingEdgeTo( e ) ] );
-        }
-        return unitCounts( ue, layerCount );
-    };
-    const UnitCounts was = counts( base, basePaths );
-    const UnitCounts is  = counts( now, now.paths );
-    for( int m = 0; m < layerCount; ++m )
-    {
-        CouplingFinding f;
-        if( changeFinding( CouplingAt::Module, rules.layerNames[ std::size_t( m ) ], was.ca[m], was.ce[m], is.ca[m], is.ce[m], false, f ) )
-        {
-            markCandidate( f, was.ca[m], was.ce[m], is.ca[m], is.ce[m] );
-            out.push_back( std::move( f ) );
-        }
-    }
-}
-
 // The non-trivial SCCs of a snapshot (containment edges out, as --deps), as sorted lists of path strings.
 inline std::vector<std::vector<std::string>> cyclesOf( const CouplingSnap& s, const std::vector<std::string>& paths )
 {
@@ -1071,56 +1036,10 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
 }
 } // namespace couplingdetail
 
-// The repo's declared modules: `.ripwire_arch_rules` at the target root, read only when it is a regular file (a link is not
-// followed). The file is OPTIONAL: class, file and dir rows need none. `state` is "" when there is none, "read" when its layers
-// were loaded, "error" when it is present and unusable, and then `error` is the reason, "path:line: why" (the parser's own).
-struct CouplingModules
-{
-    ArchRules   rules;
-    std::string state;
-    std::string error;
-};
-inline constexpr std::string_view kCouplingRulesFile = ".ripwire_arch_rules";
-inline CouplingModules couplingModulesAt( std::string_view root )
-{
-    CouplingModules        out;
-    std::error_code        ec;
-    const std::filesystem::path path = std::filesystem::path( root.empty() ? std::string_view( "." ) : root ) / std::string( kCouplingRulesFile );
-    const auto             st   = std::filesystem::symlink_status( path, ec );
-    if( ec || !std::filesystem::exists( st ) )
-    {
-        return out;
-    }
-    out.state = "error";
-    if( !std::filesystem::is_regular_file( st ) )
-    {
-        out.error = std::string( kCouplingRulesFile ) + ": not a regular file";
-        return out;
-    }
-    out.rules = parseArchRules( path.string() );
-    if( out.rules.parseError )
-    {
-        out.error = std::string( kCouplingRulesFile ) + ":" + std::to_string( out.rules.parseErrorLine ) + ": " + out.rules.parseErrorWhy;
-    }
-    else if( !out.rules.loaded )
-    {
-        out.error = std::string( kCouplingRulesFile ) + ": cannot be read";
-    }
-    else if( out.rules.layerNames.empty() )
-    {
-        out.error = std::string( kCouplingRulesFile ) + ": declares no layer";
-    }
-    else
-    {
-        out.state = "read";
-    }
-    return out;
-}
-
 // Every coupling finding of the target against the baseline. `renamedFrom` (Snapshot::renamedFrom: the git rename record)
 // re-spells a baseline file at its current path, so a renamed file is the same unit and a renamed cycle member is not "new".
 template <class RenameMap>
-inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, const CouplingSnap& now, const CouplingModules& modules, const RenameMap& renamedFrom )
+inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, const CouplingSnap& now, const RenameMap& renamedFrom )
 {
     std::vector<CouplingFinding> out;
     if( !base.known || !now.known )
@@ -1166,10 +1085,6 @@ inline std::vector<CouplingFinding> couplingFindings( const CouplingSnap& base, 
     }
     couplingdetail::appendFileFindings( base, basePaths, now, out );
     couplingdetail::appendDirFindings( base, now, out );
-    if( modules.state == "read" )
-    {
-        couplingdetail::appendModuleFindings( base, base.paths, now, modules.rules, out );
-    }
     return out;
 }
 

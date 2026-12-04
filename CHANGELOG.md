@@ -37,7 +37,7 @@ under the new version's heading.
   - Super-linear scans made linear, measured in counted steps and instructions retired rather than wall clock (the host was loaded): four rescans in `--quality-delta` (the largest was 18.3 % of the verb's instructions on its 4,000-site driver; output byte-identical), and two nested ingest scans that now answer from a hash (2.98-3.00 % fewer instructions on angular's minified bundle, 1.58-1.62 % on cpython's `executor_cases.c.h`).
   - A served warm `--for` no longer re-reads the corpus (llvm-project 5.02 s to 4.00 s on an M5 Pro, Release without PGO), and the literal scan behind `--grep` finds a pattern 2-9x faster.
 - **Quality-delta (`--quality-delta`).**
-  - `coupling` is the fourteenth kind, class first (`cbo=`, `rfc=`, then file, directory and module): growth is reported and a new import cycle gates (#845); `--arch-init` writes and keeps current the optional `.ripwire_arch_rules`.
+  - `coupling` is the fourteenth kind, class first (`cbo=`, `rfc=`, then file and directory): growth is reported and a new import cycle gates (#845).
   - api-surface reads every code language this build parses but Protobuf, not only C/C++ headers; a row gates for C/C++/Objective-C (CUDA, Metal), TypeScript/JavaScript and C#, and is `sev="minor"` elsewhere until each language's precision is measured.
   - `tangle` gates a new, crossing or growing tangle; Lua gets `steer=` (#960) and essential complexity (#972).
   - Fewer rows that say what the code does not do: a braceless nested `if` nests, `default:` is no cyclomatic decision, one clone or one line makes one row; overlapping exact and near clone reports merge, and clone rows carry `sim=` and `cover=` (#809); a dead-code row no longer gates on an untouched file because a script in another language stopped calling the same name (#955). New defect shapes: `borrowed-verdict`, `zero-evidence` and `count-drift`.
@@ -258,10 +258,6 @@ Two C++23 standard-library assumptions that compiled on Xcode 26.6 / GCC / Clang
 
 - `std::formatter<rw::InternedTextOf<Domain>, char>::format` (`src/infra/internedtext.h`) now templates on `FormatContext` instead of pinning `std::format_context&`, so libc++'s `std::formattable` concept check succeeds for `std::format` and `std::format_to` calls (such as `src/fordottedstring.h`).
 - `filesyms_detail::leafName` (`src/forfilesyms.h`) uses `std::string_view::find_last_of( ".:#" )` with an explicit `npos` guard instead of `std::ranges::find_last_if`, which AppleClang 16's libc++ does not ship.
-
-### Added — `ripwire <dir> --arch-init` writes the optional `.ripwire_arch_rules`, and keeps it current
-
-`--arch-init` seeds one `layer` per top-level directory (or per subdirectory, when one directory holds every file), with comment lines explaining the grammar. `--arch-init=-` prints the file without writing it. A rerun never clobbers: every existing line is kept verbatim and in order, a new directory gets one appended `layer` line, a layer that no longer matches any file is kept under a `# stale:` comment, and an unchanged layout leaves the file byte-identical. The answer says `added=`, `stale=` and `unchanged=`. A file that does not parse is refused (exit 1, with the parser's `path:line`) and left untouched. Gate: `test/archinitcheck.sh`.
 
 ### Added — `asserted=1` beside `tested=1`: a test that reaches a row is not a test that checks anything
 
@@ -812,11 +808,10 @@ No binary behavior changed.
 
 `--quality-delta` had thirteen per-function kinds and no notion of design structure: a diff could make a class depend on three more types, add an import cycle or double a directory's dependents, and the report said nothing. The fourteenth kind, `coupling`, compares the baseline and the target, computed from the base tree qd already ingests and stored beside its other baseline records.
 
-- **`facet="coupling-change"`**: Ca (what depends on it) or Ce (what it depends on) rose, at four granularities, each row saying which with `at=` and listed in this order:
+- **`facet="coupling-change"`**: Ca (what depends on it) or Ce (what it depends on) rose, at three granularities, each row saying which with `at=` and listed in this order:
   - `class`, the primary level: distinct other types whose methods call this type, or that its methods call, rolled up from the call graph. Two of Chidamber & Kemerer's metrics ride along: `cbo=` (the coupled types as one set) and `rfc=` (the type's methods plus the distinct methods they call). Only calls the resolver proved count; a call bound by name alone, a split arm or an inferred implementor is left out and counted on the root (`coupling_class_unproven_edges=`), so a common method name cannot couple unrelated types. A type new at the target has no row: its level is all it has. A language whose types get no method mapped to them is named (`coupling_class_unread_for_lang=`), never read as zero.
   - `file`: distinct files, the import graph `--deps` reads.
   - `dir`: distinct directories, with abstractness `a=` and distance `d=`, `--arch`'s numbers.
-  - `module`: subsystems the repo declares in an optional `.ripwire_arch_rules` at its root, in `--arch`'s grammar, for a repo whose subsystems do not line up with directories. A file that is present but does not parse is named with the parser's reason (`coupling_modules_error=".ripwire_arch_rules:2: …"`).
 
   `ca=`, `ce=`, `i=`, `cbo=`, `rfc=`, `a=` and `d=` read baseline..now, as in `ca="0..3"`. Report-only (`sev="minor"`); `cand="1"` marks a move of 3 or more in Ca or Ce, the first gating candidate.
 - **`facet="new-cycle"`**: an import cycle that is new at the target, a file that joins an existing one (`joined=`), or existing cycles merged into one (`merged=N`). `cycle=` lists the files. It **gates** unless every file the change put in a cycle is test code; then it is `sev="minor" scope="test"`. A git rename keeps a file the same file, so moving a cycle member is not a new cycle.

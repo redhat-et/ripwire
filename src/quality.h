@@ -8971,8 +8971,6 @@ struct DeltaExtras
     std::uint32_t            couplingUnreadLangs = 0;   // QD-COUPLING: languages whose file edges are not read (coupling_unread_for_lang=)
     bool                     couplingRows = false;      // QD-COUPLING: a coupling row is in the answer (the row-borne disclosures below ride with one)
     std::uint32_t            couplingUnreadTouched = 0; // QD-COUPLING: unread languages the change touched a non-test file of (couplingUnreadTouched)
-    std::string              couplingModules;           // QD-COUPLING: "" | "read" | "error" — the repo's optional .ripwire_arch_rules (coupling_modules=)
-    std::string              couplingModulesError;      // QD-COUPLING: "path:line: why" when "error" (coupling_modules_error=)
     std::uint32_t            couplingClassUnreadLangs = 0;   // QD-COUPLING: languages with types but no owner fact (coupling_class_unread_for_lang=)
     std::uint32_t            couplingClassNameEdges   = 0;   // QD-COUPLING: cross-type edges left out of at="class" (coupling_class_unproven_edges=)
     bool                     couplingBaseUnread = false;// QD-COUPLING: the baseline carries no coupling record (a sidecar): coupling_base="unread"
@@ -11860,8 +11858,7 @@ inline std::string ratchetAttrsJson( const DeltaExtras& x )
 // QD-COUPLING — the coupling kind's root disclosures, present-only, as { XML, JSON }. Always: a baseline with no coupling record
 // (coupling_base="unread": a sidecar, so no coupling row was judged). Only beside a coupling row, so a clean answer pays nothing
 // (owner 12-03, #990): the languages whose file edges this build does not read (coupling_unread_for_lang=, never zero rows; also
-// with no row when the change touched a non-test file of one, else "unknown" would read as "unchanged"), the optional
-// .ripwire_arch_rules was read (coupling_modules="read") or is unusable (coupling_modules_error="path:line: why"), the languages
+// with no row when the change touched a non-test file of one, else "unknown" would read as "unchanged"), the languages
 // whose types have no owner fact (coupling_class_unread_for_lang=), and the cross-type call edges at="class" left out because
 // the resolver did not prove them (coupling_class_unproven_edges=N: by name alone, a split arm, an inferred implementor).
 template <class Escape>
@@ -11884,14 +11881,6 @@ inline std::pair<std::string, std::string> couplingRootAttrs( const DeltaExtras&
     if( !x.couplingRows )
     {
         return out;
-    }
-    if( x.couplingModules == "read" )
-    {
-        add( "coupling_modules", x.couplingModules );
-    }
-    if( !x.couplingModulesError.empty() )
-    {
-        add( "coupling_modules_error", x.couplingModulesError );
     }
     if( x.couplingClassUnreadLangs != 0 )
     {
@@ -12155,16 +12144,15 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
 }
 
 // ── coupling (the fourteenth kind, #845; the facts and the rules are qcoupling.h's) ───────────────────────────────────
-// The target's coupling facts against the baseline's, as rows: sym= is the unit (file, directory, module, or for new-cycle the
+// The target's coupling facts against the baseline's, as rows: sym= is the unit (type, file, directory, or for new-cycle the
 // first file the change put in the cycle), was=/now= are Ca+Ce (new-cycle: the cycle's size), the tail is the finding's attrs.
 // A test-scope new cycle is sev="minor"; rowGates says the rest. The disclosures land in `extras` (the verb's root attributes).
 inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root, DeltaExtras* extras )
 {
     CouplingSnap now = couplingSnapOf( ing, root );
     couplingClassesOf( now, ing, g, root );
-    const CouplingModules modules = couplingModulesAt( root );
-    std::size_t           rowCount = 0;
-    for( CouplingFinding& f : couplingFindings( base.coupling, now, modules, base.renamedFrom ) )
+    std::size_t rowCount = 0;
+    for( CouplingFinding& f : couplingFindings( base.coupling, now, base.renamedFrom ) )
     {
         Regression r;
         r.kind        = "coupling";
@@ -12188,8 +12176,6 @@ inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResul
         extras->couplingBaseUnread       = !base.coupling.known;
         extras->couplingRows             = rowCount > 0;
         extras->couplingUnreadTouched    = base.coupling.known ? couplingUnreadTouched( base.coupling, now ) : 0u;
-        extras->couplingModules          = modules.state;
-        extras->couplingModulesError     = modules.error;
         extras->couplingClassUnreadLangs = now.classUnreadLangs;
         extras->couplingClassNameEdges   = now.classNameEdges;
     }

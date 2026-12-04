@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # qdcouplingcheck.sh — #845 QD-COUPLING: the fourteenth --quality-delta kind, `coupling`, with facet="new-cycle" (gates outside
-# test scope) and facet="coupling-change" at="file|dir|module" (report-only; cand="1" at |dCa| or |dCe| >= 3).
+# test scope) and facet="coupling-change" at="class|file|dir" (report-only; cand="1" at |dCa| or |dCe| >= 3).
 #
 # Every arm is a two-commit range, `--quality-delta=HEAD~1..HEAD --no-cache`, in its own mktemp repo (pt-act's #845 lesson: a
 # fixed scan path is one cache key and can measure one tree twice; each arm's path is unique and the cache is off):
@@ -10,9 +10,9 @@
 #   (C) an existing cycle untouched: src/m.h <-> src/n.h at both commits, an unrelated file edited -> no coupling row. Premise
 #       (C2): --deps at the head counts the cyclic files (cyclic_files= >= 1), so (C) saw a cycle and stayed quiet; zero cycles FAILS.
 #   (D) a file joins an existing cycle: m <-> n at the base, o.h now sits between them -> one new-cycle row with joined="src/o.h".
-#   (E) a Ca jump of 3 at all three levels: three files in three directories newly include lib/hub.h, the repo declares
-#       one layer per directory in .ripwire_arch_rules -> at="file" (lib/hub.h ca 0..3 cand="1"), at="dir" (lib ca 0..3
-#       cand="1") and at="module" (core ca 0..3 cand="1"). Report-only: gating 0, exit 0. Zero rows at any level FAILS.
+#   (E) a Ca jump of 3 at file and dir level: three files in three directories newly include lib/hub.h -> at="file"
+#       (lib/hub.h ca 0..3 cand="1") and at="dir" (lib ca 0..3 cand="1"). Report-only: gating 0, exit 0. Zero rows at any
+#       level FAILS. A .ripwire_arch_rules in the fixture is ignored (owner 12-03: no file to keep): no at="module" row.
 #   (F) a file move: lib/u.h -> core/u.h (git mv), its includer's path updated -> an at="dir" row for core, and NO at="file" row
 #       for core/u.h: the rename record keeps the file the same unit, so its edges did not change.
 #   (G) a Go-only repo: a Go import added -> coupling_unread_for_lang="go" on the root and zero coupling rows (never zeros).
@@ -30,9 +30,9 @@
 #   (M) three types newly call one -> ca 0..3 cand="1".
 #   (N) determinism ((M) twice, byte-identical), --legend=full well-formed XML, and legend coverage: cbo= and rfc= are defined in the full legend and in
 #       the compact one.
-# the optional .ripwire_arch_rules (owner 12-02: an option, never a warning):
-#   (O) no file: coupling rows, no coupling_modules attribute, and the at= reading names the arch-init verb.
-#   (P) a malformed file: coupling_modules_error=".ripwire_arch_rules:2: ..." with the parser's reason.
+# no rules file is read (owner 12-03: a repo declares nothing; at="module" is gone — the history backtest found no module boundary with lift):
+#   (O) coupling rows and no coupling_modules attribute; the at= reading is class|file|dir and names no rules file.
+#   (P) a malformed .ripwire_arch_rules changes nothing: the answer is byte-identical to the same repo without the file.
 # the cached coupling record (external input, VALIDATEd on read; this arm keeps the cache ON in a private XDG_CACHE_HOME):
 #   (Q) a HEAD blob whose class record holds zero class ids gains one class edge (0 -> 1), forged by structure with
 #       test/lib/qsnapblob.py: the blob is refused (the cache-corrupt alert, a cold recompute, output byte-identical to a
@@ -112,12 +112,11 @@ mkE(){
 R="$( mkE e )"
 fE="$( count "$R" 'sym="lib/hub.h"[^>]*at="file" ca="0[.][.]3"[^>]*cand="1"' )"
 dE="$( count "$R" 'sym="lib"[^>]*at="dir" ca="0[.][.]3"[^>]*cand="1"' )"
-mE="$( count "$R" 'sym="core"[^>]*at="module" ca="0[.][.]3"[^>]*cand="1"' )"
-modE="$( grep -c 'coupling_modules="read"' "$R/qd.out" )"
+mE="$( count "$R" 'at="module"' )"; modE="$( grep -c 'coupling_modules' "$R/qd.out" )"
 if [ "$fE" = 1 ]; then ok "(E) at=\"file\": lib/hub.h ca 0..3 cand=\"1\""; else no "(E) file rows=$fE: $( rows "$R" | head -8 )"; fi
 if [ "$dE" = 1 ]; then ok "(E) at=\"dir\": lib ca 0..3 cand=\"1\""; else no "(E) dir rows=$dE: $( rows "$R" | head -8 )"; fi
-if [ "$mE" = 1 ] && [ "$modE" = 1 ]; then ok "(E) at=\"module\": core ca 0..3 cand=\"1\" from .ripwire_arch_rules (coupling_modules=\"read\")"
-else no "(E) module rows=$mE modules-read=$modE: $( rows "$R" | head -8 )"; fi
+if [ "$mE" = 0 ] && [ "$modE" = 0 ] && [ "$fE" = 1 ]; then ok "(E) the fixture's .ripwire_arch_rules is not read: no at=\"module\" row, no coupling_modules attribute"
+else no "(E) module rows=$mE coupling_modules mentions=$modE: $( rows "$R" | head -8 )"; fi
 cE="$( count "$R" 'facet="coupling-change"' )"; majE="$( rows "$R" | grep 'facet="coupling-change"' | grep -vc 'sev="minor"' )"
 if [ "$cE" -ge 3 ] && [ "$majE" = 0 ] && [ "$( gating "$R" )" = 0 ] && [ "$( rc "$R" )" = 0 ]; then ok "(E) coupling-change is report-only: $cE rows, all sev=\"minor\", gating=0, exit 0"
 else no "(E) coupling-change rows=$cE non-minor=$majE gating=$( gating "$R" ) rc=$( rc "$R" )"; fi
@@ -246,19 +245,27 @@ nFR="$( grep -c '<r kind="coupling"' "$TMP/n.full" )"
 if [ "$nFR" -ge 1 ] && xmllint --noout "$TMP/n.full" 2>/dev/null; then ok "(N) --legend=full over a coupling row is well-formed XML"
 else no "(N) --legend=full coupling answer: rows=$nFR, xmllint: $( xmllint --noout "$TMP/n.full" 2>&1 | head -2 )"; fi
 
-# ── the optional .ripwire_arch_rules ──────────────────────────────────────────────────────────────────────
-# (O) no file: an option in the at= reading, no root attribute
+# ── no rules file is read ─────────────────────────────────────────────────────────────────────────────────
+# (O) coupling rows, no coupling_modules attribute, the at= reading names no file
 R="$( mkM o )"
-nO="$( grep -c 'coupling_modules' "$R/qd.out" )"; hO="$( grep -c 'subsystems declared in the optional .ripwire_arch_rules (the arch-init verb writes one)' "$R/qd.out" )"
-if [ "$( rows "$R" | grep -c . )" -ge 1 ] && [ "$nO" = 0 ] && [ "$hO" = 1 ]; then ok "(O) no rules file: no coupling_modules attribute; the at= reading offers the arch-init verb"
-else no "(O) coupling_modules mentions=$nO hint=$hO rows=$( rows "$R" | grep -c . )"; fi
+nO="$( grep -c 'coupling_modules\|ripwire_arch_rules\|arch-init' "$R/qd.out" )"; hO="$( grep -c 'at=class|file|dir: what a coupling-change row counts over' "$R/qd.out" )"
+if [ "$( rows "$R" | grep -c . )" -ge 1 ] && [ "$nO" = 0 ] && [ "$hO" = 1 ]; then ok "(O) no coupling_modules attribute, no rules file named; the at= reading is class|file|dir"
+else no "(O) coupling_modules/rules-file mentions=$nO at= reading=$hO rows=$( rows "$R" | grep -c . )"; fi
 
-# (P) a malformed file: the parser's path:line reason on the root
-R="$( newRepo p )"; ( cd "$R" && put .ripwire_arch_rules 'layer core = lib/\nlayr ui = app/\n' && put lib/hub.h 'int hub();\n' && put app/a.c 'int a() { return 1; }\n' \
-    && commit base && put app/a.c '#include "../lib/hub.h"\nint a() { return hub(); }\n' && commit head ); qd "$R"
-nP="$( grep -c 'coupling_modules_error="[.]ripwire_arch_rules:2: unrecognized keyword' "$R/qd.out" )"
-if [ "$nP" = 1 ]; then ok "(P) a malformed rules file: coupling_modules_error=\".ripwire_arch_rules:2: unrecognized keyword ...\""
-else no "(P) error attr=$nP: $( grep -o '<quality-delta [^>]*>' "$R/qd.out" | head -1 )"; fi
+# (P) a malformed .ripwire_arch_rules changes no byte (the same two commits with and without it)
+mkP(){
+    local R; R="$( newRepo "$1" )"
+    ( cd "$R" && { [ "$2" = with ] && put .ripwire_arch_rules 'layer core = lib/\nlayr ui = app/\n' || true; } && put lib/hub.h 'int hub();\n' \
+        && put app/a.c 'int a() { return 1; }\n' && commit base && put app/a.c '#include "../lib/hub.h"\nint a() { return hub(); }\n' && commit head )
+    qd "$R"; printf '%s' "$R"
+}
+P1="$( mkP p1 with )"; P2="$( mkP p2 without )"
+nP="$( rows "$P1" | grep -c . )"
+# the two repos' commits differ (one tree holds the file), so the resolved shas are masked before the compare
+unsha(){ sed -E 's/(base_ref|target_ref)="[0-9a-f]{40}"/\1="SHA"/g' "$1/qd.out" > "$1/qd.norm"; }
+unsha "$P1"; unsha "$P2"
+if [ "$nP" -ge 1 ] && cmp -s "$P1/qd.norm" "$P2/qd.norm"; then ok "(P) a malformed .ripwire_arch_rules is not read: $nP coupling rows, byte-identical (shas masked) to the repo without it"
+else no "(P) rows=$nP; with/without differ: $( diff "$P1/qd.norm" "$P2/qd.norm" | cut -c1-300 | head -4 )"; fi
 
 # ── the cached coupling record ───────────────────────────────────────────────────────────────────────────
 # (Q) an edge into a zero-entry class index is refused on read, never indexed

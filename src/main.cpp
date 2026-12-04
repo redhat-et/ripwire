@@ -3237,7 +3237,7 @@ VerbPrecedence scanReportVerbPrecedence( const rw::Config& c )
         { "--query",            !c.query.empty(),   true  },
         { "--lego",             !c.legoType.empty()       }, { "--exemplar",     !c.exemplar.empty()      },
         { "--recall",           !c.recall.empty()         }, { "--deps",          c.deps                  },
-        { "--arch",             !c.archRules.empty()      }, { "--arch-init",     c.archInit              },
+        { "--arch",             !c.archRules.empty()      },
         { "--ensemble",          c.ensemble               }, { "--context-ratio", c.contextRatio          },   // §F1: runMaintenanceViews arms 1-2
         { "--hotspots",          c.hotspots               },
         { "--clones",            c.clones                 }, { "--cochange",      c.cochange              },
@@ -3389,7 +3389,7 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
 // --grep is the standing counter-example: it looks like a text scan but binds `const Graph& g = d.g`
 // (verbs_grep.h), so it builds and reads the graph like any other graph verb.
 inline constexpr std::string_view kGraphUnreadWinners[] = {
-    "--deps", "--arch", "--arch-init", "--whereis", "--stray-content", "--ensemble", "--context-ratio", "--hotspots",
+    "--deps", "--arch", "--whereis", "--stray-content", "--ensemble", "--context-ratio", "--hotspots",
 };
 
 bool graphUnreadByWinner( const rw::Config& c, const char* winner )

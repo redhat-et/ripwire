@@ -4,7 +4,6 @@
 #endif
 
 #include "infra/emit.h" // rw::emitTo / rw::formatTo — THE emitter and its buffer-shaped sibling
-#include "archinit.h"        // --arch-init: the optional .ripwire_arch_rules, seeded from the layout and merged on a rerun
 #include <format>            // arch-honest: the present-only <metrics> attributes and the --report clause
 #include <optional>
 #include <string_view>       // the %.*s (precision, pointer) pair collapses to one view
@@ -581,82 +580,6 @@ static std::string archUnqualifiedLegend( const ArchUnqualifiedRead& u )
            + ( u.floor ? " unqualified_floor=1: the crawl's unindexed-file rows were capped, so unqualified= is a floor." : "" );
 }
 
-// --arch-init[=-] (QD-COUPLING, owner 12-02): write or bring up to date <root>/.ripwire_arch_rules (archinit.h has the rules).
-// Plain text, like --note-add: a summary line on stdout after a write; with =- the would-be file on stdout and the summary on
-// stderr. Exit 1, with the file untouched, when it does not parse, is not a regular file, or the layout seeds no layer.
-int runArchInit( const rw::Config& cfg, const rw::IngestResult& ing, std::string_view root )
-{
-    using namespace rw;
-    const bool preview = !cfg.archInitSpec.empty();
-    if( preview && cfg.archInitSpec != "-" )
-    {
-        DISCLOSE( Diagnostics::answerRefused, "--arch-init= takes only '-': exit 1 and one stderr line, nothing written" );
-        rw::emitTo( stderr, "ripwire: --arch-init: the only value is '-' (print the would-be file, write nothing) — got '{}'\n", cfg.archInitSpec );
-        return 1;
-    }
-    if( root.empty() )
-    {
-        DISCLOSE( Diagnostics::answerRefused, "--arch-init needs one root to write into: exit 1 and one stderr line" );
-        rw::emitRaw( stderr, "ripwire: --arch-init: give exactly one directory; the file is written at its root\n" );
-        return 1;
-    }
-    const std::string path = ( std::filesystem::path( std::string( root ) ) / std::string( archinit::kFileName ) ).string();
-    std::error_code   ec;
-    const auto        st = std::filesystem::symlink_status( path, ec );
-    std::optional<std::string> existing;
-    if( !ec && std::filesystem::exists( st ) )
-    {
-        existing = std::filesystem::is_regular_file( st ) ? pathguard::readRegularFileNoFollow( path ) : std::nullopt;
-        const ArchRules parsed = existing ? parseArchRules( path ) : ArchRules{};
-        if( !existing || parsed.parseError || !parsed.loaded )
-        {
-            DISCLOSE( Diagnostics::answerRefused, "--arch-init leaves an unusable rules file untouched: exit 1, the reason on stderr" );
-            if( !existing )
-            {
-                rw::emitTo( stderr, "ripwire: --arch-init: {} is not a regular readable file — left untouched\n", archinit::kFileName );
-            }
-            else
-            {
-                rw::emitTo( stderr, "ripwire: --arch-init: {}:{}: {} — fix that line; the file was left untouched\n", archinit::kFileName,
-                            parsed.parseErrorLine, parsed.parseErrorWhy );
-            }
-            return 1;
-        }
-    }
-    std::vector<std::string> relPaths;
-    relPaths.reserve( ing.files.size() );
-    for( const std::string& f : ing.files )
-    {
-        relPaths.emplace_back( relForHash( f, root ) );
-    }
-    std::sort( relPaths.begin(), relPaths.end() );
-    const archinit::Plan plan = archinit::planFile( relPaths, existing );
-    if( plan.layers == 0 )
-    {
-        DISCLOSE( Diagnostics::answerRefused, "--arch-init writes no file without a layer: exit 1, one stderr line" );
-        rw::emitRaw( stderr, "ripwire: --arch-init: no directory holds an indexed file, so there is no layer to seed; nothing written\n" );
-        return 1;
-    }
-    const bool  same    = existing && *existing == plan.text;
-    const char* outcome = preview ? "preview, not written" : same ? "unchanged" : existing ? "updated" : "written";
-    const std::string summary = std::format( "ripwire --arch-init: {} {}: added={} stale={} unchanged={} layers={}\n", archinit::kFileName, outcome,
-                                             plan.added, plan.stale, plan.unchanged, plan.layers );
-    if( preview )
-    {
-        rw::emitRaw( stdout, plan.text.c_str() );
-        rw::emitRaw( stderr, summary.c_str() );
-        return 0;
-    }
-    if( !same && !quality::atomicWriteFile( path, plan.text ) )   // a no-follow exclusive temp + rename: a reader never sees half a file
-    {
-        DISCLOSE( Diagnostics::answerRefused, "--arch-init could not write the file: exit 1, one stderr line, the old file intact" );
-        rw::emitTo( stderr, "ripwire: --arch-init: could not write {}: {}; any existing file is unchanged\n", path, std::strerror( errno ) );
-        return 1;
-    }
-    rw::emitRaw( stdout, summary.c_str() );
-    return 0;
-}
-
 std::optional<int> runArchViews( const MainDispatch& d )
 {
     using namespace rw;
@@ -665,12 +588,6 @@ std::optional<int> runArchViews( const MainDispatch& d )
     // R-E (2026-08-17 harvest): same single-root condition every other verb's root= uses (sarif.h).
     const bool             avSingleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     const std::string_view avRootArg    = avSingleRoot ? cfg.roots[0] : std::string_view();
-
-    // --arch-init (after --deps and --arch in the precedence table, so either of those given with it still answers)
-    if( cfg.archInit && !cfg.deps && cfg.archRules.empty() )
-    {
-        return runArchInit( cfg, ing, avRootArg );
-    }
 
     // --deps: the file→file physical dependency view (#include / import counts + targets), heaviest
     // first — the "why pull in 100 headers for something simple" detector.

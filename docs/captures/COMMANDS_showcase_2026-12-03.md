@@ -2723,37 +2723,6 @@ ripwire arch: 408 file(s) in go,swift,java,cs,php,dart,kt,gd,clj: this build res
 ripwire arch: 408 file(s) on a rule's FROM side have imports this build never read (a no_file_edges= language, or a code extension it does not index): 1 rule(s) are UNKNOWN, never PASS — the exit code answers the judged edges only
 `````
 
-## `./build/ripwire . --arch-init=-`
-
-*Preview the optional .ripwire_arch_rules seeded from the layout (=- prints it and writes nothing; bare --arch-init writes or updates the file).*
-
-`````
-# .ripwire_arch_rules: this repo's subsystems, for `ripwire <dir> --arch=.ripwire_arch_rules` and the at="module" rows of
-# --quality-delta's coupling kind. OPTIONAL: class, file and directory coupling need no file. Seeded by --arch-init from the
-# directory layout: edit it so each layer is a subsystem. A rerun keeps every line you wrote and only appends new directories.
-#   layer NAME = SUB [SUB ...]    a file is in the FIRST layer one of whose substrings its root-relative path contains
-#   deny FROM -> TO               --arch exits 2 when a file in layer FROM depends on one in layer TO (* = any layer)
-#   allow FROM -> TO              once FROM has an allow line, only its allowed targets pass
-#   deny path FROM_RE -> TO_RE    the same over regexes of root-relative paths
-layer bench = bench/
-layer changelog_d = changelog.d/
-layer docs = docs/
-layer hooks = hooks/
-layer paper = paper/
-layer present = present/
-layer prompts = prompts/
-layer scripts = scripts/
-layer skills = skills/
-layer src = src/
-layer test = test/
-`````
-
-stderr:
-
-`````
-ripwire --arch-init: .ripwire_arch_rules preview, not written: added=11 stale=0 unchanged=0 layers=11
-`````
-
 ## `./build/ripwire . --lint`
 
 *Built-in AST checks (c-style-cast, goto, unsafe-c-fn, ...).*

@@ -1139,8 +1139,6 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // API-SURFACE-LANGS (src/verbs_quality.h QdRootFields::apiUnread): present when a changed definition is in such a language
     { "api-unread", "api-unread=: languages of changed definitions whose public surface api-surface does not read (no row either way)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_unread_for_lang", "coupling_unread_for_lang=: languages of non-test files whose imports are not read; no coupling row for them (unknown, not unchanged)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
-    { "coupling_modules", "coupling_modules=read: at=module rows come from the repo's .ripwire_arch_rules", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
-    { "coupling_modules_error", "coupling_modules_error=: .ripwire_arch_rules is present and unusable: the parser's path:line reason", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_class_unread_for_lang", "coupling_class_unread_for_lang=: languages whose types have no method mapped to them; at=class is unknown there", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_class_unproven_edges", "coupling_class_unproven_edges=N: cross-type calls left out of at=class: the target was not proven (by name, split, inferred)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_base", "coupling_base=unread: the baseline has no coupling record (a sidecar); no coupling row was judged", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
@@ -1731,7 +1729,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "idiom", "r idiom=: the recognized clone-body shape of a duplication row", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // QD-COUPLING (#845): the coupling row's tail (quality.h Regression::attrs, qcoupling.h CouplingFinding::attrs)
-    { "at", "r at=class|file|dir|module: what a coupling-change row counts over: types (proven calls), files, directories (the arch verb), or subsystems declared in the optional .ripwire_arch_rules (the arch-init verb writes one)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "at", "r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "cbo", "r cbo=/rfc=: at=class: the coupled types as one set (C&K CBO) / its methods plus the methods they call (RFC), baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines rfc=
     { "ca", "r ca=/ce=: a coupling row's afferent (what depends on it) / efferent (what it depends on) count, baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines ce=
     { "i", "r i=/a=/d=: instability Ce/(Ca+Ce), abstractness, distance |A+I-1|, baseline..now (a= d= at=dir only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines a= d=
