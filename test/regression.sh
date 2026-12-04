@@ -556,6 +556,7 @@ for _g in \
     expandsibscheck \
     expandtokencheck \
     expandtopk0check \
+    expandwindowcheck \
     exploratorystopcheck \
     extentcheck \
     externalvetocheck \

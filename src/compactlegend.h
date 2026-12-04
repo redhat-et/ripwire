@@ -260,6 +260,7 @@ inline constexpr std::string_view kCompactProsePrefixes[] =
     "<!-- extent_suspect=",            // the extent-honesty row reading (serialize.h kExtentSuspectRowLegend)
     "<!-- b truncated=",               // a cut --expand/pack-task body's reading (serialize.h kTruncatedBodyLegend)
     "<!-- b over_ceiling=",            // …and a past-the-budget one's (serialize.h kOverCeilingBodyLegend)
+    "<!-- b win=",                     // …and a windowed --expand body's (serialize.h kWindowedBodyLegend; EXPAND-WINDOW)
     "<!-- via=\"name\"",               // FE-B: graphlegend.h's via="name" comments (viaNameLegendComment, kMapViaNameLegend); the
                                        // element-qualified via rows (<s>/<c>/<e>, the <via> column) and x= restate them
     "<!-- via=\"link\"",               // a markdown link edge (viaLinkLegendComment, kMapViaLinkLegend); the via=link rows restate it
@@ -1786,6 +1787,9 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "map_next", "map_next=: the shell call printing the map this answer omits", false, "ctx", MapHeaderRead::No, {}, "expand" },
     { "unserved_total", "unserved_total=N: N requested definitions have no body here (budget or unreadable); unserved_next= serves the first unserved_listed= of them (all when absent); a larger pack-budget-bytes serves the rest", false, "ctx", MapHeaderRead::No, {}, "expand" },   // also defines unserved_next= unserved_listed=
     { "inc_total", "inc_total=N: the file's true include/import count; inc= lists the first 24, inc_capped=1 when cut", true, "b", MapHeaderRead::No, {}, "expand" },
+    // EXPAND-WINDOW (src/expandwindow.h, serialize.h windowBodyInPlace, main.cpp expandWindowFullNext): a long one-definition body's window
+    { "win", "<b win=K/T next=>: a long body windowed, K of its T lines shown (lines 1-40, then every branch/loop/return/throw line); each gap is one '... lines A-B elided' line (A-B within the def); next= prints lines 41-T whole", true, "b", MapHeaderRead::No, {}, "expand" },
+    { "full_next", "full_next=: a body here is windowed (b win=); this call prints every body whole", false, "ctx", MapHeaderRead::No, {}, "expand" },
     // expand (whole-file serving): src/main.cpp chooseExpandServe (fileOpen) + the topk_default insert
     { "mode", "mode=/reason=: whole-file won, the file text cost fewer bytes than the bundle; reason= gives both sizes", false, "ctx", MapHeaderRead::No, {}, "expand-file" },   // also defines reason=
     { "topk_default", "topk_default=0: an exact name was expanded, so the ranked map was dropped; pass top-k=N to get it back", false, "ctx", MapHeaderRead::No, {}, "expand-file" },
