@@ -5307,7 +5307,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
         {
             out += ",\"call\":\"" + mcpdetail::jsonEscape( r.call ) + "\""; // QD-UNCHECKED-STATUS (mirrors the XML)
         }
-        out += rw::quality::cloneRowAttrs( r, /*json=*/true );   // LAND-809 (mirrors the XML)
+        out += rw::quality::cloneRowAttrs( r, /*json=*/true ) + rw::quality::cloneLocationAttrs( r, /*json=*/true, []( const std::string& s ) { return mcpdetail::jsonEscape( s ); } );   // LAND-809 (mirrors the XML)
         for( const auto& [ name, text ] : { std::pair<const char*, const std::string*>{ "why", &r.why }, { "fix", &r.fix }, { "locals", &r.locals } } )
         {
             if( !text->empty() )

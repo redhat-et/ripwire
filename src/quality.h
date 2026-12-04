@@ -9051,6 +9051,12 @@ struct Regression
     // on every other kind and on a group whose bodies could not be read (neither number is printed then).
     CloneMeasure  cloneMeasure{};
     bool          cloneMerged = false;   // #809: this row is mergeOverlappingCloneRows' union of overlapping exact and near groups
+    // CLONE-ROW-AT (owner 12-04) — the two clone kinds: memberAt is every member's root-relative "path:line" (its definition's start
+    // line), " | "-joined in the members=/sym= order (cloneMemberLocations), printed as at=; empty when a member could not be located,
+    // so the list is never shorter than the names it pairs with. helper is a new-clone-of-reused-helper row's reused helper (the
+    // member now= is the fan-in of), as members= spells it, printed as helper=. Both empty on every other kind.
+    std::string   memberAt;
+    std::string   helper;
     // QD-COUPLING — a coupling row's tail (at= ca= ce= i= a= d= cand= cycle= joined= merged= scope=), in emit order; empty on every
     // other kind (CouplingFinding::attrs, qcoupling.h).
     std::vector<std::pair<std::string_view, std::string>> attrs;
@@ -11808,6 +11814,23 @@ inline std::string cloneRowAttrs( const Regression& r, bool json )
     return out;
 }
 
+// CLONE-ROW-AT — a clone row's at= (every member's path:line, Regression::memberAt) and, on a new-clone-of-reused-helper row,
+// helper=, printed right after cloneRowAttrs on every surface; present-only (so every other row's bytes do not move) and escaped
+// by `esc`, the dialect's escape (a path or a C++ name may hold & < or ").
+template<class Escape>
+inline std::string cloneLocationAttrs( const Regression& r, bool json, Escape&& esc )
+{
+    std::string out;
+    for( const auto& [ name, text ] : { std::pair<const char*, const std::string*>{ "at", &r.memberAt }, { "helper", &r.helper } } )
+    {
+        if( !text->empty() )
+        {
+            out += json ? std::format( ",\"{}\":\"{}\"", name, esc( *text ) ) : std::format( " {}=\"{}\"", name, esc( *text ) );
+        }
+    }
+    return out;
+}
+
 template<class Escape>
 inline std::string tangleRowAttrs( const Regression& r, bool json, Escape&& esc )
 {
@@ -11934,10 +11957,74 @@ inline void stampRegressionLocation( Regression& row, NodeId node, const IngestR
     row.line = s.line;
 }
 
-// Name the same leading member as the row's canonId-sorted members list.
+// CLONE-ROW-AT — the at= list: one root-relative "path:line" per member, in the order joinCloneMemberIds lists the names (canonId,
+// rw::sortutil::svLess), so the k-th entry locates the k-th name. Members that share a canonId (C++ overloads, two `run` in one file)
+// each keep their own line, ordered by path then line. The members= filter is the same (an id-less member is still listed);
+// a member with no file to name makes the whole list empty: a shorter list would pair a name with another member's line.
+inline std::string cloneMemberLocations( const CloneGroup& cg, const Graph& g, const IngestResult& ing, std::string_view root )
+{
+    struct MemberAt
+    {
+        std::string_view id;
+        std::string_view path;
+        std::uint32_t    line = 0;
+    };
+    std::vector<MemberAt> located;
+    located.reserve( cg.members.size() );
+    for( NodeId member : cg.members )
+    {
+        if( member >= g.canonId.size() )
+        {
+            continue;   // not in members= either
+        }
+        if( member >= ing.symbols.size() || ing.symbols[ member ].fileId >= ing.files.size() )
+        {
+            return {};
+        }
+        const Symbol& s = ing.symbols[ member ];
+        located.push_back( { g.canonId[ member ], relForHash( ing.files[ s.fileId ], root ), s.line } );
+    }
+    std::ranges::sort( located, []( const MemberAt& a, const MemberAt& b )
+    {
+        if( a.id != b.id )
+        {
+            return rw::sortutil::svLess( a.id, b.id );
+        }
+        return a.path != b.path ? rw::sortutil::svLess( a.path, b.path ) : a.line < b.line;
+    } );
+    std::string out;
+    for( const MemberAt& m : located )
+    {
+        out += out.empty() ? "" : " | ";
+        out += m.path;
+        out += ':';
+        out += std::to_string( m.line );
+    }
+    return out;
+}
+
+// CLONE-ROW-AT — the reused helper of a clone group (helper=): the member of highest fan-in, ties broken by members= order (svLess on
+// the canonical id), so the pick is the same on every run. A zero fan-in never picks a member.
+struct ReusedHelperPick
+{
+    std::uint32_t fanin = 0;
+    NodeId        at    = NodeId( -1 );
+
+    void offer( std::uint32_t memberFanin, NodeId m, const Graph& g ) noexcept
+    {
+        if( memberFanin > fanin || ( memberFanin == fanin && memberFanin != 0 && rw::sortutil::svLess( g.canonId[m], g.canonId[at] ) ) )
+        {
+            fanin = memberFanin;
+            at    = m;
+        }
+    }
+};
+
+// Name the same leading member as the row's canonId-sorted members list, and (CLONE-ROW-AT) every member's location.
 inline void stampCloneRegressionLocation( Regression& row, const CloneGroup& cg, const Graph& g,
                                           const IngestResult& ing, std::string_view root )
 {
+    row.memberAt = cloneMemberLocations( cg, g, ing, root );
     NodeId best = NodeId( -1 );
     std::string_view bestId;
     for( NodeId member : cg.members )
@@ -14255,7 +14342,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                 // existed". The claim is now a precondition: the qualifying high-fan-in member must have
                 // EXISTED at the baseline. Nothing is lost — an all-new self-duplication is still reported by
                 // the `duplication` kind, which is where it belongs.
-                std::uint32_t maxFanin = 0;
+                ReusedHelperPick helper;   // CLONE-ROW-AT: the highest declined fan-in and the member that has it (helper=)
                 for( NodeId m : cg.members )
                 {
                     if( m >= ing.symbols.size() )
@@ -14270,9 +14357,9 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                     {
                         continue; // a NEW helper's fan-in is not reuse this change eroded
                     }
-                    maxFanin = std::max( maxFanin, declinedReuse.declinedFanin( cg, m, std::uint32_t( ro[m + 1] - ro[m] ) ) );   // in-edge count = fan-in; #996: 0 unless declined
+                    helper.offer( declinedReuse.declinedFanin( cg, m, std::uint32_t( ro[m + 1] - ro[m] ) ), m, g );   // in-edge count = fan-in; #996: 0 unless declined
                 }
-                if( maxFanin < kReusedHelperMinFanin )
+                if( helper.fanin < kReusedHelperMinFanin )
                 {
                     continue; // no PREEXISTING reused helper in the group
                 }
@@ -14285,9 +14372,10 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                 {
                     continue; // same member-set already reported
                 }
-                regs.push_back( { "new-clone-of-reused-helper", joinCloneMemberIds( cg, g ), 0, maxFanin, h, vd.demoted || vd.operands != CloneOperandDiff::None,
+                regs.push_back( { "new-clone-of-reused-helper", joinCloneMemberIds( cg, g ), 0, helper.fanin, h, vd.demoted || vd.operands != CloneOperandDiff::None,
                                   std::string( cloneIdiomName( vd.idiom ) ), cloneGroupIsNew( cg ) } );   // now = the eroded helper's fan-in; ack identity = the member-set hash
                 regs.back().why = cloneOperandWhy( vd.operands );   // QD-IDIOM-ELEMTYPE, as on the duplication row
+                regs.back().helper = displaySym( g.canonId[ helper.at ], root );   // spelled as sym= spells it (the same display rule)
                 stampCloneLoc( cg );
                 noteShrinkCandidate( cg, ci );
             }

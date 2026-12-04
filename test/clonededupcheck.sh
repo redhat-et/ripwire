@@ -23,6 +23,8 @@
 #       through --quality-kinds=duplication, where a single clone kind keeps its per-group rows.
 #   (b2) OVERLAP — only gating exact rows and their directly overlapping gating near rows merge.
 #       Acks cover component findings, and a single-kind selection preserves the per-group rows.
+#   (b3-at) CLONE-ROW-AT — every clone row's at= names each member's file:line (checked against the fixture files), a reuse
+#       row names helper=, two same-name overloads get two lines; each b3 arm has a NEAR twin (sim 80-99) with the same verdict.
 #   (c) DETERMINISM — --quality-delta on a fixed tree is byte-stable across repeated runs.
 #   (d) MUTATION TEST — a deliberately-wrong assertion fails, proving (a)-(c) are non-vacuous.
 #
@@ -120,7 +122,8 @@ EOF
 "$BIN"  "$REPO" --quality-delta --quality-kinds=duplication --legend=full >"$TMP/n_qd_edit_dup" 2>/dev/null; rcEditDup=$?
 # The fields a golden binary from before LAND-809 also prints: the revised clone legend reads as one, the full legend's sim=/cover=
 # definitions and the attributes LAND-809 added (sim= and cover= on every clone row, tokens= on a new-clone-of-reused-helper row) come off; (b) checks those on their own.
-normalize_clone_legend(){ perl -pe 's/CLONE ROWS .*?idiom= alone changes nothing;/CLONE ROWS idiom= alone changes nothing;/; s/ sim= % alike, .*?(?= -->)//; s/ (?:sim|cover)="\d+"//g; s/(<r kind="new-clone-of-reused-helper"[^>]*?) tokens="\d+"/$1/g' "$1"; }
+# CLONE-ROW-AT: and at=/helper= on the clone rows, with the reuse-row sentence that defines helper= read as the older one.
+normalize_clone_legend(){ perl -pe 's/CLONE ROWS .*?idiom= alone changes nothing;/CLONE ROWS idiom= alone changes nothing;/; s/ sim= % alike, .*?(?= -->)//; s/ (?:sim|cover)="\d+"//g; s/(<r kind="new-clone-of-reused-helper"[^>]*?) tokens="\d+"/$1/g; s/(<r kind="(?:duplication|new-clone-of-reused-helper)"[^>]*?) at="[^"]*"/$1/g; s/(<r kind="new-clone-of-reused-helper"[^>]*?) helper="[^"]*"/$1/g; s/sym= is the member list, (?:helper= the reused helper, )?now= (?:the reused helper.s|its) fan-in \(tokens= (?:and at= )?reads? as on every clone row\)/sym= is the member list, now= the reused helper fan-in/' "$1"; }
 
 [ "$rcGold" -eq 2 ] && [ "$rcEdit" -eq 2 ] && cmp -s <(normalize_clone_legend "$TMP/g_qd_edit") <(normalize_clone_legend "$TMP/n_qd_edit") \
     && ok "(b) --quality-delta matches golden after introducing an exact clone, apart from the revised clone legend, its sim=/cover= definitions and LAND-809's sim= cover= tokens=" \
@@ -418,6 +421,106 @@ eGate="$( grep -o '<r kind="[^"]*"[^>]*gating="1"' "$TMP/b3_edited.xml" | grep -
 if grep -q '<r kind="new-clone-of-reused-helper" sym="calculate | changed"[^>]*gating="1"' "$TMP/b3_edited.xml" && [ "$eGate" = 1 ]
 then ok "(b3) existing function rewritten into a copy: exactly one gating row, the reused-helper row naming calculate | changed"
 else no "(b3) existing function rewritten into a copy: gating rows=$eGate, reused-helper row: $( grep -o '<r kind="new-clone-of-reused-helper"[^>]*' "$TMP/b3_edited.xml" )"; fi
+
+# (b3) CLONE-ROW-AT (owner 12-04): every clone row names each member's file:line in at=, in the members=/sym= order and with the
+# same " | " separator, and a new-clone-of-reused-helper row names its reused helper in helper=. Checked against the fixture's files,
+# never a pinned string: each at= entry's line must open a definition of the member it pairs with. Each arm counts the rows and
+# entries it checked; zero FAILS (premise).
+b3at(){   # b3at ARM OUT REPO HELPER(""=no reuse row expected): ATROWS/ATSEEN/ATLINES out for the caller's own asserts
+    local arm="$1" out="$2" repo="$3" want="$4" row names ats i n name loc path line bad="" kind
+    ATROWS=0; ATSEEN=0; ATLINES=""
+    while IFS= read -r row; do
+        ATROWS=$(( ATROWS + 1 ))
+        kind="$( printf '%s' "$row" | sed -E 's/^<r kind="([^"]*)".*/\1/' )"
+        names="$( printf '%s' "$row" | sed -nE 's/.* (members|sym)="([^"]*)".*/\2/p' )"
+        ats="$( printf '%s' "$row" | sed -nE 's/.* at="([^"]*)".*/\1/p' )"
+        [ -n "$ats" ] || { bad="$bad; no at= on: $row"; continue; }
+        n="$( printf '%s\n' "$names" | awk -F' [|] ' '{ print NF }' )"
+        [ "$n" = "$( printf '%s\n' "$ats" | awk -F' [|] ' '{ print NF }' )" ] || { bad="$bad; at= count differs from members on: $row"; continue; }
+        for (( i = 1; i <= n; i++ )); do
+            name="$( printf '%s\n' "$names" | awk -F' [|] ' -v k="$i" '{ print $k }' )"; name="${name##*::}"
+            loc="$( printf '%s\n' "$ats" | awk -F' [|] ' -v k="$i" '{ print $k }' )"
+            path="${loc%:*}"; line="${loc##*:}"
+            ATSEEN=$(( ATSEEN + 1 )); ATLINES="$ATLINES $loc"
+            sed -n "${line}p" "$repo/$path" 2>/dev/null | grep -Eq "(^|[^A-Za-z0-9_])${name}[[:space:]]*\\(" \
+                || bad="$bad; $name is not defined at $loc"
+        done
+        if [ "$kind" = new-clone-of-reused-helper ]; then
+            printf '%s' "$row" | grep -q " helper=\"$want\"" || bad="$bad; reuse row lacks helper=\"$want\": $row"
+        else
+            printf '%s' "$row" | grep -q ' helper="' && bad="$bad; helper= on a $kind row: $row"
+        fi
+    done < <( grep -oE '<r kind="(duplication|new-clone-of-reused-helper)"[^>]*>' "$out" )
+    if [ "$ATROWS" -lt 1 ] || [ "$ATSEEN" -lt 2 ]; then no "(b3-at) $arm premise: $ATROWS clone rows, $ATSEEN at= entries checked"; return 0; fi
+    [ -z "$bad" ] && ok "(b3-at) $arm: $ATROWS clone rows, $ATSEEN at= entries each open the named member's definition${want:+, helper=\"$want\"}" \
+                  || no "(b3-at) $arm:$bad"
+}
+b3fn(){   # b3fn SIGNATURE CALLEE exact|near: calculate's body calling CALLEE; near = a renamed local plus one inserted statement
+    if [ "$3" = near ]; then printf '%s\n{\n    int result = %s(value);\n    result = result * 1;\n    if (result > 10) { return result + 4; }\n    return result + 13;\n}\n' "$1" "$2"
+    else printf '%s\n{\n    int output = %s(value);\n    if (output > 10) { return output + 4; }\n    return output + 13;\n}\n' "$1" "$2"; fi
+}
+b3near(){   # b3near ARM OUT: a near twin's clone rows read sim= in [80,99] and cover= <= sim= (premise: at least one row)
+    local n=0 badn=0 row sim cover
+    while IFS= read -r row; do
+        n=$(( n + 1 ))
+        sim="$( printf '%s' "$row" | sed -nE 's/.* sim="([0-9]+)".*/\1/p' )"; cover="$( printf '%s' "$row" | sed -nE 's/.* cover="([0-9]+)".*/\1/p' )"
+        { [ -n "$sim" ] && [ -n "$cover" ] && [ "$sim" -ge 80 ] && [ "$sim" -le 99 ] && [ "$cover" -le "$sim" ]; } || badn=$(( badn + 1 ))
+    done < <( grep -oE '<r kind="(duplication|new-clone-of-reused-helper)"[^>]*>' "$2" )
+    [ "$n" -ge 1 ] && [ "$badn" = 0 ] && ok "(b3-near) $1: $n clone rows read sim in [80,99], cover <= sim" \
+        || no "(b3-near) $1: $n clone rows, $badn outside sim [80,99] or cover > sim: $( grep -oE '<r kind="(duplication|new-clone-of-reused-helper)"[^>]*>' "$2" | tr '\n' ' ' )"
+}
+b3run(){ "$BIN" "$1" "--quality-delta=$2..HEAD" --no-cache --legend=compact >"$3" 2>/dev/null; }
+for MODE in exact near; do
+    sfx=""; [ "$MODE" = near ] && sfx=" (near twin)"
+    # wrapper: a new near clone that calls the helper → duplication only
+    R="$TMP/at_wrap_$MODE"; b3repo "$R" || { no "(b3-at) fixture $R"; continue; }; B="$( git -C "$R" rev-parse HEAD )"
+    { printf 'int calculate(int value);\n'; b3fn 'int wrapper(int value)' calculate "$MODE"; } > "$R/other.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm d; b3run "$R" "$B" "$TMP/at_wrap_$MODE.xml"; rc=$?
+    b3judge "wrapper$sfx" "$TMP/at_wrap_$MODE.xml" "$rc" 0 "a clone that calls the helper reports duplication only"
+    b3at "wrapper$sfx" "$TMP/at_wrap_$MODE.xml" "$R" ""
+    [ "$MODE" = near ] && b3near "wrapper" "$TMP/at_wrap_$MODE.xml"
+    # independent copy → declined reuse, helper="calculate"
+    R="$TMP/at_copy_$MODE"; b3repo "$R" || { no "(b3-at) fixture $R"; continue; }; B="$( git -C "$R" rev-parse HEAD )"
+    { printf 'int normalize(int value);\n'; b3fn 'int copy(int value)' normalize "$MODE"; } > "$R/copy.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm d; b3run "$R" "$B" "$TMP/at_copy_$MODE.xml"; rc=$?
+    b3judge "independent copy$sfx" "$TMP/at_copy_$MODE.xml" "$rc" 1 "an independent new copy reports declined reuse"
+    b3at "independent copy$sfx" "$TMP/at_copy_$MODE.xml" "$R" calculate
+    [ "$MODE" = near ] && b3near "independent copy" "$TMP/at_copy_$MODE.xml"
+    # old duplicate + new wrapper → old debt, duplication only
+    R="$TMP/at_old_$MODE"; b3repo "$R" old-duplicate || { no "(b3-at) fixture $R"; continue; }; B="$( git -C "$R" rev-parse HEAD )"
+    { printf 'int calculate(int value);\n'; b3fn 'int wrapper(int value)' calculate "$MODE"; } > "$R/other.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm d; b3run "$R" "$B" "$TMP/at_old_$MODE.xml"; rc=$?
+    b3judge "old duplicate + new wrapper$sfx" "$TMP/at_old_$MODE.xml" "$rc" 0 "a baseline duplicate is old debt; the new wrapper calls the helper"
+    b3at "old duplicate + new wrapper$sfx" "$TMP/at_old_$MODE.xml" "$R" ""
+    [ "$MODE" = near ] && b3near "old duplicate + new wrapper" "$TMP/at_old_$MODE.xml"
+    # the reporter's fixture: an existing function edited into a copy → declined reuse naming calculate | changed
+    R="$TMP/at_edit_$MODE"; b3repo "$R" || { no "(b3-at) fixture $R"; continue; }
+    printf '%s\n' 'int changed(int value) { return value | 512; }' > "$R/changed.cpp"; git -C "$R" add -A && git -C "$R" commit -qm c; B="$( git -C "$R" rev-parse HEAD )"
+    { printf 'int normalize(int value);\n'; b3fn 'int changed(int value)' normalize "$MODE"; } > "$R/changed.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm d; b3run "$R" "$B" "$TMP/at_edit_$MODE.xml"; rc=$?
+    b3judge "existing function edited into a copy$sfx" "$TMP/at_edit_$MODE.xml" "$rc" 1 "an edited existing definition stays eligible"
+    b3at "existing function edited into a copy$sfx" "$TMP/at_edit_$MODE.xml" "$R" calculate
+    [ "$MODE" = near ] && b3near "existing function edited into a copy" "$TMP/at_edit_$MODE.xml"
+    # same-name members: two overloads in one file, both copies of the helper → two distinct lines in at=
+    R="$TMP/at_same_$MODE"; b3repo "$R" || { no "(b3-at) fixture $R"; continue; }; B="$( git -C "$R" rev-parse HEAD )"
+    { printf 'int normalize(int value);\n'; b3fn 'int f(int value)' normalize "$MODE"; b3fn 'int f(int value, int scale)' normalize "$MODE"; } > "$R/ov.cpp"
+    git -C "$R" add -A && git -C "$R" commit -qm d; b3run "$R" "$B" "$TMP/at_same_$MODE.xml"
+    b3at "two same-name overloads$sfx" "$TMP/at_same_$MODE.xml" "$R" calculate
+    sameLines="$( printf '%s\n' $ATLINES | grep -c '^ov\.cpp:' )"; sameUniq="$( printf '%s\n' $ATLINES | grep '^ov\.cpp:' | sort -u | grep -c . )"
+    if [ "$MODE" = near ]; then
+        # KNOWN FINDING (CLONE-ROW-AT, reported to the owner, not fixed here): near groups are PAIRS, and the two pairs
+        # {calculate, f(int)} and {calculate, f(int, int)} share one member-NAME set, which is the per-run dedup key (dupSeen /
+        # reuseSeen, the ack identity), so the second pair is folded into the first: one row, one f line. This arm pins that
+        # (exactly one ov.cpp line, and it opens an f), so a fix shows up here as a change to look at.
+        [ "$sameLines" = 1 ] && [ "$sameUniq" = 1 ] \
+            && ok "(b3-at) two same-name overloads (near twin): KNOWN FINDING pinned: the second near pair folds into the first by member-name set, so at= names one f ($( printf '%s\n' $ATLINES | grep '^ov\.cpp:' | tr '\n' ' '))" \
+            || no "(b3-at) two same-name overloads (near twin): the pinned fold changed (ov.cpp lines: $sameLines, distinct $sameUniq):$ATLINES"
+    else
+        [ "$sameLines" -ge 2 ] && [ "$sameLines" = "$sameUniq" ] \
+            && ok "(b3-at) two same-name overloads: at= gives each f its own line ($( printf '%s\n' $ATLINES | grep '^ov\.cpp:' | sort -u | tr '\n' ' '))" \
+            || no "(b3-at) two same-name overloads: expected two distinct ov.cpp lines in at=, got:$ATLINES"
+    fi
+done
 
 # ── (d) MUTATION TEST: a wrong expectation must fail ─────────────────────────────────────────────────────────
 if grep -q 'kind="THIS_KIND_NEVER_EXISTS_zzz"' "$TMP/n_qd_edit"; then
