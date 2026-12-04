@@ -162,6 +162,50 @@ grep -q 'RkReduceParams' "$TMP/lay" && grep -q 'scale' "$TMP/lay" \
     && ok "--layout models the .cuh parameter block (isCFamilyPath covers .cu/.cuh)" \
     || { no "--layout does not model the .cuh struct"; head -c 400 "$TMP/lay"; }
 
+# ── 7c) CUDA-CONST-DEFS: an uninitialised module-scope memory-space variable is a DEFINITION ──────────
+#     `__constant__ SimParams cudaParams;` owns its storage (the cuda-samples particles shape, questions cu-09/cu-10); only
+#     `extern __constant__` (-rdc) declares one defined elsewhere. Red before the fix: --defs printed decl_only="1" on it.
+#     Arms: the row is not decl_only; a SCREAMING `__device__` table is not either; the extern one still is; with the
+#     RIPWIRE_DEFS_DECL=typed type hop on, type= names SimParams's .cuh lines; --uses lists the two device reads as reads of
+#     the indexed def. Premise: the --defs rows are counted, FAIL on zero. KNOWN GAP (pinned as it stands, card CUDA-CONST-DEFS):
+#     in= counts call-graph callers, and a variable has none in any language, so the row says in="0" beside two readers.
+CC="$TMP/constdefs"; mkdir -p "$CC"
+printf '#pragma once\nstruct SimParams\n{\n    float gravity;\n    float radius;\n};\n' >"$CC/params.cuh"
+printf '%s\n' '#include "params.cuh"' '__constant__ SimParams cudaParams;' '__device__ float CC_DEV_LUT[ 4 ];' \
+    'extern __constant__ SimParams ccExtParams;' \
+    '__device__ float ccFallSpeed( float t ) { return cudaParams.gravity * t + CC_DEV_LUT[ 0 ]; }' \
+    '__device__ float ccHitRadius( float r ) { return cudaParams.radius + r + ccExtParams.radius; }' >"$CC/kern.cu"
+"$BIN" "$CC" --no-cache --defs=cudaParams --legend=full >"$TMP/cc1" 2>/dev/null
+"$BIN" "$CC" --no-cache --defs=CC_DEV_LUT --legend=full >"$TMP/cc2" 2>/dev/null
+"$BIN" "$CC" --no-cache --defs=ccExtParams --legend=full >"$TMP/cc3" 2>/dev/null
+RIPWIRE_DEFS_DECL=typed "$BIN" "$CC" --no-cache --defs=cudaParams --legend=full >"$TMP/cc4" 2>/dev/null
+"$BIN" "$CC" --no-cache --uses=cudaParams --legend=full >"$TMP/cc5" 2>/dev/null
+ccrow(){ grep -o "<d n=\"$1\"[^>]*>" "$2" | head -1; }
+ccrows=0
+for f in cc1 cc2 cc3; do [ -n "$( grep -o '<d n="[^"]*" t="var"' "$TMP/$f" )" ] && ccrows=$(( ccrows + 1 )); done
+echo "  (7c) premise: --defs answers with a var row: $ccrows of 3"
+[ "$ccrows" -eq 3 ] || { no "(7c) premise: a --defs answer carried no var row ($ccrows of 3) — the arms below would pass vacuously"; head -c 600 "$TMP/cc1"; }
+r1="$( ccrow cudaParams "$TMP/cc1" )"; r2="$( ccrow CC_DEV_LUT "$TMP/cc2" )"; r3="$( ccrow ccExtParams "$TMP/cc3" )"
+[ -n "$r1" ] && ! grep -q 'decl_only=' <<<"$r1" \
+    && ok "(7c) __constant__ SimParams cudaParams; is a definition (no decl_only)" \
+    || no "(7c) uninitialised __constant__ printed as a declaration: $r1"
+[ -n "$r2" ] && ! grep -q 'decl_only=' <<<"$r2" \
+    && ok "(7c) SCREAMING __device__ table is a definition (no decl_only)" \
+    || no "(7c) uninitialised __device__ table printed as a declaration: $r2"
+[ -n "$r3" ] && grep -q 'decl_only="1"' <<<"$r3" \
+    && ok "(7c) extern __constant__ stays a declaration (decl_only=1)" \
+    || no "(7c) extern __constant__ lost decl_only: $r3"
+grep -q 'type="SimParams@params.cuh:2-6"' "$TMP/cc4" \
+    && ok "(7c) RIPWIRE_DEFS_DECL=typed: the row's type hop names SimParams@params.cuh:2-6" \
+    || { no "(7c) no type hop to SimParams under RIPWIRE_DEFS_DECL=typed"; ccrow cudaParams "$TMP/cc4"; }
+reads="$( grep -c 'role="read"' <( tr '>' '\n' <"$TMP/cc5" ) )"
+[ "$reads" -ge 2 ] && grep -q 'uses of="cudaParams" defs="1" external="0"' "$TMP/cc5" \
+    && ok "(7c) --uses=cudaParams lists $reads device reads of the indexed def" \
+    || { no "(7c) --uses=cudaParams: $reads reads, or the def is not indexed"; head -c 400 "$TMP/cc5"; }
+grep -q 'in="0"' <<<"$r1" \
+    && ok "(7c) KNOWN GAP CUDA-CONST-DEFS in=: the row says in=\"0\" beside two readers (in= counts callers; pinned as it stands)" \
+    || no "(7c) in= on cudaParams changed ($r1) — if it now counts readers, the gap closed: update this arm and the card"
+
 # ── 8) bodies are the VERBATIM source (no scrub; the launch syntax survives into --expand) ────────────
 "$BIN" "$FIX" --no-cache --expand=rk_launchReduce >"$TMP/exp" 2>/dev/null
 grep -q 'rk_reduceSum<<<grid, block>>>' "$TMP/exp" \

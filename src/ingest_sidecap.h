@@ -3013,6 +3013,10 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
     }
     d.name      = std::move( indexed.name );
     d.kind      = indexed.kind;
+    if( d.kind == SymKind::Var && d.bodyByte == 0 && file.le.lang == Lang::Cpp )
+    {
+        d.bodyByte = cudaModuleVariableBodyByte( code.defNode, file.src );   // CUDA-CONST-DEFS: a non-extern memory-space variable defines
+    }
     d.testScope = definitionTestScope( file, id, code );
     // #452: Swift's entry-declaration type — `@main struct Tool { static func main() }`. Judged on the SAME defNode as
     // testScope (an existing channel, no new walk); only a Swift type declaration can carry it, so every other language

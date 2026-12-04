@@ -411,7 +411,12 @@ constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHEC
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 367;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 368;          // bump on any grammar/.scm/extraction change
+                                                      // 368 = 2026-12-04, ride-071 CUDA-CONST-DEFS (rich file tag 369; 367 is 366's rich tag): a module-scope CUDA memory-space variable with no
+                                                      //   `extern` (`__constant__ SimParams cudaParams;`) takes its `;` as bodyByte (ingest_names.h
+                                                      //   cudaModuleVariableBodyByte), so it reads as a definition, not a declaration. kCacheVersion
+                                                      //   unchanged. Caches written by 366 hold the old bodyByte.
+                                                      // --- history: 367 ---
                                                       // 367 = 2026-12-04, train-072: ONE bump above the train's 366 (rich file tag 368) for #997 (#874, @HelloItsJustin;
                                                       //   the branch carried 366): a Clojure list whose head is a control special form or macro (if/when/…/doseq/for/
                                                       //   loop, cond/condp/case) adds decisions and nesting (ingest_clojure.h clojureControlFacts), so Clojure cx/ccx/nest
