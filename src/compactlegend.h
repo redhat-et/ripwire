@@ -1137,7 +1137,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // CHECK-DEFAULTS (src/verbs_quality.h QdRootFields::unscannedLangs): present when a changed code file's language has no defect-shape scanner
     { "unscanned_langs", "unscanned_langs=: languages of changed code files defect-shape has no scanner for (it scans C, C++, Python, Bash, Markdown); unknown: git could not list them", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // API-SURFACE-LANGS (src/verbs_quality.h QdRootFields::apiUnread): present when a changed definition is in such a language
-    { "api-unread", "api-unread=: languages of changed definitions whose public surface api-surface does not read (no row either way)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "api-unread", "api-unread=: languages of definitions this change added or whose parameter count moved, whose public surface api-surface does not read (no row either way)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_unread_for_lang", "coupling_unread_for_lang=: languages of non-test files whose imports are not read; no coupling row for them (unknown, not unchanged)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_class_unread_for_lang", "coupling_class_unread_for_lang=: languages whose types have no method mapped to them; at=class is unknown there", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "coupling_class_unproven_edges", "coupling_class_unproven_edges=N: cross-type calls left out of at=class: the target was not proven (by name, split, inferred)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },

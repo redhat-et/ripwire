@@ -1476,10 +1476,11 @@ inline const char* qdBarAttrOf( std::string_view kind ) noexcept
 inline constexpr const char* kQdLegendCore =
     "<!-- ripwire quality-delta: only what a change made WORSE against the floor baseline= names below. "
     "Descriptive: weigh and fix the real ones, do not game the number (a wrong abstraction beats a low "
-    "score). THIRTEEN KINDS, and kind= on every row names which one: complexity over the ccx bar, verbosity "
+    "score). FOURTEEN KINDS, and kind= on every row names which one: complexity over the ccx bar, verbosity "
     "(LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), "
     "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), "
-    "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals). "
+    "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), "
+    "coupling (a new import cycle, or Ca/Ce growth over a class, file or directory). "
     "THREE independent axes, in this "
     "order: (1) acked findings are suppressed entirely (acked= counts them); (2) ORIGIN — a finding on a "
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
@@ -1824,8 +1825,7 @@ inline constexpr const char* kQdBorrowedVerdictLegend =
 // Emitted only when a new-clone-of-reused-helper row is in the document: why no duplication row stands beside it.
 inline constexpr const char* kQdReusedCloneLegend =
     "new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication "
-    "row is printed beside it. sym= is the member list, now= the reused helper's fan-in, tokens= the group's shared "
-    "normalized-token count. ";
+    "row is printed beside it. sym= is the member list, now= the reused helper's fan-in (tokens= reads as on every clone row). ";
 
 // Emitted only when a placeholder row is in the document: why no placeholder row gates, whatever its origin.
 inline constexpr const char* kQdPlaceholderLegend =
@@ -1850,7 +1850,7 @@ inline constexpr const char* kQdFailureDefaultLegend =
 // QD-COUPLING (#845) — emitted only when a coupling row is in the document. Class first: the owner's primary level.
 inline constexpr const char* kQdCouplingLegend =
     "a coupling row is a change the diff made to the dependency structure. facet=\"coupling-change\": Ca (what depends on it) or "
-    "Ce (what it depends on) rose; at= says over what: class (the primary level: distinct other types whose methods call this "
+    "Ce (what it depends on) rose, or (at=\"class\" only) cbo= or rfc= rose with Ca and Ce unchanged; at= says over what: class (the primary level: distinct other types whose methods call this "
     "type, or that its methods call, from proven call edges only, for a type that existed at the baseline; cbo= the coupled "
     "types as one set, rfc= its methods plus the distinct methods they call), file (distinct in-repo files, the deps verb graph), "
     "dir (distinct directories, the arch verb's numbers, with a= abstractness and d= distance). ca= ce= i= (instability) cbo= rfc= a= d= read baseline..now, was=/now= are Ca+Ce. Report-only (sev=\"minor\"): "
