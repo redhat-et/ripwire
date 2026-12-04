@@ -604,7 +604,12 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
     // dialect, which then defines what is left. Routed who-calls is report-only (STAGE0 §1.4): it keeps its page.
     // EXPLORATORY-STOP: a routed transitive question (--impact) is served alone too, so its proven coverage rides the same way — unless
     // the route itself says more is to be found (ra.wantPage: a residual reason, warn="1" why=, and a carried page; CodeRabbit #984).
-    if( ra.rd.kind == rw::forroute::RouteKind::WhereDefined || ra.rd.kind == rw::forroute::RouteKind::FindLiteral
+    // DEFS-ROUTE-NOSTOP (owner 12-04): a routed where-defined answer is a stop page only when the question asks for the definition
+    // alone — nothing after its definition word but a scope (forroute.h pastDefinition). "Nothing more to find" is true of "every
+    // definition of X", not of "`X` defined, and is it exported?"; rule 2's guard already keeps the multi-part (wh) forms off the route.
+    const bool definitionOnly = !rw::lookupwiden::lookupWidenOn()
+                                || rw::forroute::pastDefinition( rw::routeLower( d.cfg.forTask ) ) == rw::forroute::PastDefinition::Nothing;
+    if( ( ra.rd.kind == rw::forroute::RouteKind::WhereDefined && definitionOnly ) || ra.rd.kind == rw::forroute::RouteKind::FindLiteral
         || ( ra.rd.kind == rw::forroute::RouteKind::Transitive && !ra.wantPage ) )
     {
         (void)rw::lookupstop::applyStopPage( doc, { d.cfg.lookupStopSpec, d.cfg.exploratoryStopSpec } );
