@@ -60,6 +60,39 @@ void clojureMetricForms( TSNode n, const Fn& visit )
     } );
 }
 
+// `:keys`, `:syms` and `:strs` name a vector of locals, and so do the namespaced `:app/keys` and `:app/syms`.
+bool clojureKeysDirective( std::string_view key ) noexcept
+{
+    return key == ":keys" || key == ":syms" || key == ":strs" || ( key.starts_with( ':' ) && ( key.ends_with( "/keys" ) || key.ends_with( "/syms" ) ) );
+}
+
+// An entry of a :keys-style vector binds its local name: `when`, `app/when`, `:when` and `:app/when` each bind `when`.
+bool clojureKeysEntriesBind( TSNode entries, std::string_view name, std::string_view src ) noexcept
+{
+    if( !kindIs( ts_node_type( entries ), "vec_lit" ) )
+    {
+        return false;
+    }
+    bool found = false;
+    clojureMetricForms( entries, [ & ]( TSNode entry, int )
+    {
+        const char* kind = ts_node_type( entry );
+        auto local = nodeTextOf( entry, src );
+        while( local.starts_with( ':' ) )
+        {
+            local.remove_prefix( 1 );
+        }
+        const auto slash = local.find( '/' );
+        if( slash != std::string_view::npos && slash + 1 < local.size() )
+        {
+            local.remove_prefix( slash + 1 );
+        }
+        found = ( kindIs( kind, "sym_lit" ) || kindIs( kind, "kwd_lit" ) ) && local == name;
+        return !found;
+    } );
+    return found;
+}
+
 // Only binding positions count: map lookup keys and :or defaults are data, not declarations.
 bool clojureBindingNames( TSNode pattern, std::string_view name, std::string_view src, int depth = 0 ) noexcept
 {
@@ -91,9 +124,15 @@ bool clojureBindingNames( TSNode pattern, std::string_view name, std::string_vie
         else
         {
             const auto text = nodeTextOf( key, src );
-            const bool names = text == ":keys" || text == ":syms" || text == ":strs" || text == ":as";
-            found = names ? clojureBindingNames( child, name, src, depth + 1 )
-                          : ( !kindIs( ts_node_type( key ), "kwd_lit" ) && clojureBindingNames( key, name, src, depth + 1 ) );
+            if( clojureKeysDirective( text ) )
+            {
+                found = clojureKeysEntriesBind( child, name, src );
+            }
+            else
+            {
+                found = text == ":as" ? clojureBindingNames( child, name, src, depth + 1 )
+                                      : ( !kindIs( ts_node_type( key ), "kwd_lit" ) && clojureBindingNames( key, name, src, depth + 1 ) );
+            }
         }
         return !found;
     } );
@@ -145,11 +184,16 @@ bool clojureScopeBinds( TSNode scope, std::string_view name, std::string_view sr
         } );
         return found;
     }
+    // A letfn binding vector holds one function spec per list: `(g [x] …)`, or `(g ([x] …) ([x y] …))` with one arity
+    // clause per list, each clause its own parameter scope.
+    const auto letfnSpec = [ & ]( TSNode list )
+    {
+        const TSNode bindings = ts_node_is_null( list ) ? TSNode{} : parentOf( list );
+        return !ts_node_is_null( bindings ) && kindIs( ts_node_type( bindings ), "vec_lit" ) && clojureListHead( parentOf( bindings ), src ) == "letfn";
+    };
     const TSNode parent = parentOf( scope );
-    const bool function = clojureFunctionHead( head )
-                          || ( head.empty() && clojureFunctionHead( clojureListHead( parent, src ) ) )
-                          || ( !ts_node_is_null( parent ) && kindIs( ts_node_type( parent ), "vec_lit" )
-                               && clojureListHead( parentOf( parent ), src ) == "letfn" );
+    const bool function = clojureFunctionHead( head ) || letfnSpec( scope )
+                          || ( head.empty() && ( clojureFunctionHead( clojureListHead( parent, src ) ) || letfnSpec( parent ) ) );
     const bool binding = std::find( std::begin( bindingHeads ), std::end( bindingHeads ), head ) != std::end( bindingHeads );
     if( !function && !binding && head != "letfn" )
     {
@@ -205,35 +249,39 @@ bool clojureHeadIsLocal( TSNode n, std::string_view name, std::string_view src )
     } );
 }
 
-std::uint32_t clojureSimpleArms( TSNode n, std::string_view head, std::string_view src ) noexcept
+// One decision per test/result clause of a cond/condp/case. The fall-through arm is no decision, as a C-family `default:`
+// is none (cc_isDefaultArm): a trailing unpaired default form, and a cond test that is a keyword (`:else`, always true).
+// condp's `test :>> result-fn` clause is three forms; a case label list `(a b)` is one arm.
+std::uint32_t clojureArmDecisions( TSNode n, std::string_view head, std::string_view src ) noexcept
 {
     const int prefix = head == "cond" ? 1 : ( head == "condp" ? 3 : 2 );
-    int formCount = 0;
-    bool simple = true;
+    std::uint32_t decisions = 0;
+    int clauseForms  = 0;   // forms of the current clause seen so far
+    int clauseLength = 2;
+    bool fallThrough = false;
     clojureMetricForms( n, [ & ]( TSNode child, int index )
     {
-        formCount = index + 1;
-        if( index >= prefix )
+        if( index < prefix )
         {
-            const auto text = nodeTextOf( child, src );
-            if( head == "condp" && text == ":>>" ) { simple = false; }
-            if( ( index - prefix ) % 2 == 0 )
-            {
-                if( head == "cond" && text == ":else" ) { simple = false; }
-                if( head == "case" )
-                {
-                    const char* kind = ts_node_type( child );
-                    simple = simple && ( kindIs( kind, "sym_lit" ) || kindIs( kind, "kwd_lit" ) || kindIs( kind, "num_lit" )
-                                         || kindIs( kind, "str_lit" ) || kindIs( kind, "char_lit" ) || kindIs( kind, "bool_lit" ) || kindIs( kind, "nil_lit" ) );
-                }
-            }
+            return true;
+        }
+        if( clauseForms == 0 )
+        {
+            fallThrough  = head == "cond" && kindIs( ts_node_type( child ), "kwd_lit" );
+            clauseLength = 2;
+        }
+        else if( clauseForms == 1 && head == "condp" && nodeTextOf( child, src ) == ":>>" )
+        {
+            clauseLength = 3;
+        }
+        if( ++clauseForms == clauseLength )
+        {
+            decisions += fallThrough ? 0u : 1u;
+            clauseForms = 0;
         }
         return true;
     } );
-    // KNOWN GAP #874: :>>, trailing defaults and composite case labels need a clause parser.
-    // Keep container nesting, but do not guess arm counts for these layouts (test/clojurecheck.sh).
-    const int tailCount = formCount - prefix;
-    return simple && tailCount >= 0 && tailCount % 2 == 0 ? static_cast<std::uint32_t>( tailCount / 2 ) : 0u;
+    return decisions;   // an unfinished last clause is the trailing default
 }
 
 CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept
@@ -261,7 +309,7 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept
         }
     }
     const auto head = clojureListHead( n, src );
-    if( head == "quote" || head == "comment" )
+    if( head == "quote" || ( head == "comment" && !clojureHeadIsLocal( n, head, src ) ) )
     {
         return { 0, false, true };
     }
@@ -274,7 +322,7 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src ) noexcept
     {
         return {};
     }
-    return { decision ? 1u : clojureSimpleArms( n, head, src ), true, false };
+    return { decision ? 1u : clojureArmDecisions( n, head, src ), true, false };
 }
 
 // Temporary keyword-head table: CONTRIBUTING slice 5a moves these decisions into tags-pass predicates.
