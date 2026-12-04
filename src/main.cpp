@@ -1759,6 +1759,26 @@ inline UnservedDefs unservedByOffset( const rw::IngestResult& ing, const std::ve
     return u;
 }
 
+// EXPAND-WINDOW (src/expandwindow.h): a long body is windowed on a ONE-token, ONE-definition --expand only, on the default page. Served as before:
+// an ambiguous name or several tokens (the #289 multi-definition answers), a NAME:START-END slice (the caller's own range), --json (its
+// own twin), an explicit --pack-budget-bytes (the caller's size), --page-bytes=0 (the whole answer, which full_next= names) and --for.
+inline bool expandWindowApplies( const rw::Config& cfg, std::size_t definitions, bool sliced ) noexcept
+{
+    return cfg.expand.size() == 1 && definitions == 1 && !sliced && !cfg.json && cfg.forTask.empty() && !cfg.packBudgetExplicit && !rw::wholeAnswerAsked( cfg );
+}
+
+// EXPAND-WINDOW: the root's full_next= when the render windowed a body: the request's one token (expandWindowApplies) as the whole answer
+// (--page-bytes=0), with the crawl scope, as unserved_next= spells its call. "" when no body was windowed.
+inline std::string expandWindowFullNext( const rw::Config& cfg, const rw::EmittedBodies& record )
+{
+    if( std::none_of( record.kept.begin(), record.kept.end(), []( const rw::EmittedBody& b ) { return b.isWindowed; } ) )
+    {
+        return {};
+    }
+    ASSUME( cfg.expand.size() == 1, "only a one-token --expand windows a body (expandWindowApplies)" );
+    return rw::nextAttrXml( rw::nextFlag( "--expand=", cfg.expand.front() ) + " --page-bytes=0" + crawlScopeFlags( cfg ), "full_next" );
+}
+
 // PG1: `--expand=… --offset=K` continues a many-definition --expand (the offset form of unserved_next=, unservedByOffset): the first K
 // definitions the tokens resolve to, in resolution order, were served by the pages before this one, so they are dropped from the
 // request. false (after one stderr line) when K is at or past the last definition: there is nothing left to serve.
@@ -2634,6 +2654,7 @@ int runDefaultMap( const MainDispatch& d )
     EmittedBodies            expandRecord;   // expand-lean-k64: which requested bodies the render above actually emitted
     // expand-lean-k64's posture (leanEligible below): the runs whose root names unserved definitions — and so the only ones PG1 may cut.
     const bool expandLeanPosture = expandLeanPostureOf( cfg, exactNameExpandDefault );
+    const bool expandWindowOn    = expandWindowApplies( cfg, expandNodes.size(), !expandRanges.empty() );   // EXPAND-WINDOW
     // CL1 + PG1 (fitExpandBodies): the render below is re-run until the <bodies> section fits its page, and a many-definition request
     // may be cut to the prefix it served — expandNodes then holds that prefix and expandRest the definitions continued by --offset.
     const auto renderBodiesAt = [ & ]( std::size_t budget ) -> const rw::ChargedSection&
@@ -2642,7 +2663,7 @@ int runDefaultMap( const MainDispatch& d )
         { expandRecord = EmittedBodies{};   // a re-render starts from empty: the record is what THIS render emitted
           packBodies( f, ing, expandNodes, budget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                       expandRangesPtr, d.notesPtr, /*outEmitted=*/&expandRecord,
-                      /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder ); },   // V1: octocode F2 sibs=/inc=
+                      /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {}, /*bodyLineCap=*/0, expandWindowOn ); },   // V1: octocode F2 sibs=/inc=
         rw::kBytesPerTokenBody );
         return bodiesSection;
     };
@@ -2692,6 +2713,9 @@ int runDefaultMap( const MainDispatch& d )
             ctxUnservedAttr = un.attrs;
         }
     }
+    // EXPAND-WINDOW: a windowed body's full_next= rides where the unserved names do — the bundle only, priced into it below (a
+    // whole-file serving is whole, and carries neither).
+    ctxUnservedAttr += expandWindowFullNext( cfg, expandRecord );
 
     // The --expand fallback: estimateExpandBodyTokens is no longer the primary estimate (measured bytes are),
     // but it remains the honest answer on the degrade path — better than dropping the <bodies> block out of the
@@ -3026,7 +3050,8 @@ int runDefaultMap( const MainDispatch& d )
         {
             emitSection( bodiesSection, [ & ]{ packBodies( out, ing, expandNodes, expandBudget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                                                            expandRangesPtr, d.notesPtr, /*outEmitted=*/nullptr,
-                                                           /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder ); } );
+                                                           /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {},
+                                                           /*bodyLineCap=*/0, expandWindowOn ); } );
             bodiesEmittedEarly = true;
         }
         // T3: fill-aware auto important-last — ONLY on this, the default map emission. --no-auto-order opts
@@ -3100,7 +3125,8 @@ int runDefaultMap( const MainDispatch& d )
     {
         emitSection( bodiesSection, [ & ]{ packBodies( out, ing, expandNodes, expandBudget, g.outOff, g.outTargets, rw::withAnchorEdge( rw::CalleeEdgeBytes( g.outNameOnly, nullptr, nullptr ), &g.outAnchorMiss ), cfg.compress, redactPtr,
                                                        expandRangesPtr, d.notesPtr, /*outEmitted=*/nullptr,
-                                                       /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder ); } );   // L3: --expand bodies surface notes; V1: sibs=/inc=
+                                                       /*truncateOversizedFirst=*/true, /*withFileContext=*/true, mapRootArg, &calleeOrder, {},
+                                                       /*bodyLineCap=*/0, expandWindowOn ); } );   // L3: --expand bodies surface notes; V1: sibs=/inc=
     }
     if( !outlineNodes.empty() )
     { // resolved (and refused on a miss) above, before the first stdout byte

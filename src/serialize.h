@@ -8,6 +8,7 @@
 #include <format>          // std::format_to_n — the appendf lambdas append through it directly
 #include "model.h"
 #include "declwrap.h"   // declStartByte — a served body starts at its declaration, wrapper prefix included
+#include "expandwindow.h"   // EXPAND-WINDOW: windowLongBody — the default window on a long --expand body
 #include "memguard.h"   // #350: memguard::limitSpelling — memory_limit= is spelled as the --max-memory value that raises it
 #include "extentsuspect.h"   // extent honesty: extent_suspect= reason spellings (extent::extentSuspectReasons)
 #include "nextverb.h"   // P3 (L7): next= on the top-ranked <d> row
@@ -7694,6 +7695,7 @@ struct EmittedBody
     std::uint32_t                callsTotal  = 0;   // outOff[id+1]-outOff[id] — the denominator behind calls.size()
     std::string                  next;              // isTruncated ⇒ the --expand call that serves the rest (bodyNextCall); else empty
     bool                         isOverCeiling = false;   // served past the budget: its first line alone exceeds it (BodyCut)
+    bool                         isWindowed    = false;   // EXPAND-WINDOW: `text` is the body's window (expandwindow.h); `next` the rest
 };
 
 struct EmittedBodies
@@ -8573,6 +8575,30 @@ inline constexpr const char* kTruncatedBodyLegend =
 // …and of <b over_ceiling="1">, written only into a document that carries it.
 inline constexpr const char* kOverCeilingBodyLegend =
     "<!-- b over_ceiling=\"1\": its first line alone exceeds the byte budget, served whole -->";
+// …and of <b win="K/T">, written only into a document that carries it (EXPAND-WINDOW, expandwindow.h). No double hyphen: it is a comment.
+inline constexpr const char* kWindowedBodyLegend =
+    "<!-- b win=\"K/T\": a long body served as its WINDOW, K of its T lines: lines 1-40, then every branch, loop, return, throw and "
+    "nested definition head; each elided run is one '... lines A-B elided' line (A-B within the def, the NAME:A-B slice serves them); "
+    "next=: lines 41-T whole; the root's full_next=: every body whole -->";
+
+// EXPAND-WINDOW: `body` becomes its window (expandwindow.h) when it is long and the window fits `remainingBytes`; the result is then the
+// <b> attributes saying so — win="K/T" and next= the call printing lines 41-T whole (the NAME:A-B slice, which is never windowed) — and
+// `next` holds that call. A short body, one with nothing to elide, and a window still over the budget ride on unchanged and the result
+// is "": packBodies' byte path then runs exactly as it did before the window existed.
+inline std::string windowBodyInPlace( std::string& body, std::size_t remainingBytes, std::string_view path, const Symbol& s, std::string& next )
+{
+    WindowedBody w = windowLongBody( body );
+    if( !w.isWindowed || w.text.size() > remainingBytes )
+    {
+        return {};
+    }
+    body = std::move( w.text );
+    next = bodyNextCall( path, s, kExpandWindowHeadLines + 1, w.totalLines );
+    std::string attrs = " win=\"" + std::to_string( w.shownLines ) + "/" + std::to_string( w.totalLines ) + "\" next=\"";
+    appendNextValueXml( attrs, next );
+    attrs += "\"";
+    return attrs;
+}
 
 // THE SPENT-BUDGET TAIL, named in ONE comment, walk (rank) order: `<!-- bodies omitted (budget spent): a, b, c -->`.
 // Every request met after the byte budget was spent is named — the old walk `break`s named none of them — but in
@@ -8622,6 +8648,7 @@ struct PackedBodyPiece
     std::size_t   keptIndex = SIZE_MAX;   // this body's index in EmittedBodies::kept; SIZE_MAX ⇒ a marker, or no record
     bool          isMarker  = false;
     std::string   xml;
+    bool          isWindowed = false;     // EXPAND-WINDOW: a body served as its window (windowBodyInPlace)
 };
 
 // §H5: the record is appended in WALK (rank) order, and the XML is emitted grouped by file. Re-lay the
@@ -8694,12 +8721,16 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
                         CalleeLegendsInHead legendsInHead = {},   // FE-B: the caller's own first-screen legend already defines via="name"
                                                                     //   (namesOnlyOutAny above), so this section neither repeats nor charges
                                                                     //   it; Q1: likewise prov="split" (splitArmsOutAny)
-                        std::uint32_t bodyLineCap = 0 )   // CB1: the monotone body line cap (kCappedBodyLines). 0 => INERT, and
+                        std::uint32_t bodyLineCap = 0,    // CB1: the monotone body line cap (kCappedBodyLines). 0 => INERT, and
                                                            //   every pre-existing caller keeps that default, so their answers are
                                                            //   byte-identical by construction rather than by inspection. A body at
                                                            //   or under the cap is emitted exactly as before; only a body PAST it
                                                            //   changes, and it then carries cap_lines= naming the cause.
+                        bool windowLongBodies = false )   // EXPAND-WINDOW: an unsliced body over kExpandWindowOverLines lines rides as
+                                                           //   its window (windowBodyInPlace, <b win= next=>). false => INERT: only a
+                                                           //   one-definition --expand passes true (main.cpp expandWindowApplies).
 {
+    EXPECTS( !windowLongBodies || bodyLineCap == 0, "the window and the line cap cut different answers, never one body" );
     const std::vector<std::uint8_t>& outNameOnly     = outEdges.nameOnly;
     const bool                       viaLegendInHead = legendsInHead.via;
     bool viaLegendCharged = viaLegendInHead;   // FE-B: the via="name" legend has been charged against the budget (CalleeCallsSink)
@@ -8881,6 +8912,8 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         bool              overCeiling    = false;   // the first whole line alone exceeds the budget (cutOversizedBody)
         bool              lineCapped     = false;   // CB1: this body was cut by the LINE cap, not by the byte budget
         std::string       nextCall;   // the call that serves what a truncation cut; empty on a whole body
+        // EXPAND-WINDOW (expandwindow.h): a long --expand body rides as its window when that fits; a SLICED body is the caller's range.
+        const std::string windowAttrs = windowLongBodies && !isSliced ? windowBodyInPlace( body, remainingBytes, pathRel( f ), s, nextCall ) : std::string();
 
         // CB1 — THE LINE CAP RUNS FIRST, AND IT IS THE REASON A LARGE BODY STOPS BEING DROPPED.
         // Before this, `--pack-task` was whole-body-or-nothing: a body that did not fit the REMAINING budget
@@ -8999,6 +9032,7 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         {
             piece += " over_ceiling=\"1\"";   // this body's first line alone exceeds the budget: served whole, never a fragment
         }
+        piece += windowAttrs;   // EXPAND-WINDOW: win= next= on a windowed body, nothing on any other
         if( lineCapped )
         {
             // CB1 -- THE CAUSE, not just the extent. truncated=/lines=/next= already say HOW MUCH was cut, and
@@ -9040,6 +9074,7 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
             outEmitted->kept.push_back( EmittedBody{ id, body, lineSpanValue, truncated, bodyScrubbed, {},
                                                      ( id + 1 < outOff.size() ) ? outOff[id + 1] - outOff[id] : 0u, nextCall, overCeiling } );
             record = &outEmitted->kept.back();
+            record->isWindowed = !windowAttrs.empty();
         }
 
         // L4+: the 1-hop callee signatures — a body in isolation is the worst context unit (cAST);
@@ -9054,8 +9089,10 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         piece += bodyNotes;
         used += bodyNotes.size();                                                                   // W3-N2: same charge-never-trim rule
         piece += "</b>";
-        pieces.push_back( PackedBodyPiece{ slot, id, keptIndex, false, std::move( piece ) } );
+        pieces.push_back( PackedBodyPiece{ slot, id, keptIndex, false, std::move( piece ), !windowAttrs.empty() } );
     }
+    // EXPAND-WINDOW: a windowed body is a cut (capped="1") and carries its legend
+    const bool anyWindowed = std::any_of( pieces.begin(), pieces.end(), []( const PackedBodyPiece& p ) { return p.isWindowed; } );
 
     // …and the survivors (with the markers naming what the budget dropped) grouped by file: the emitted shape.
     // stable_sort keeps walk order inside a file, so the grouping is total and the bytes deterministic.
@@ -9089,7 +9126,7 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     // capped="1" also when every requested body is present but one was TRUNCATED: "1 = cut", and a cut body is
     // a cut (METHODOLOGY §9 #3 — never capped="0" on a truncated item). Its own <b truncated="1"> says which.
     rw::formatTo( open, sizeof( open ), "<bodies shown=\"{}\" total=\"{}\" capped=\"{}\"{}{}>",
-                   shownCount, requestedCount, ( shownCount + bodylessCount < requestedCount || anyTruncated ) ? 1 : 0,
+                   shownCount, requestedCount, ( shownCount + bodylessCount < requestedCount || anyTruncated || anyWindowed ) ? 1 : 0,
                    rw::cstr( bodylessAttr ), compress ? " compress=\"1\"" : "" );
     // §L10: sibs=/inc=/<calls> are only ever emitted when withFileContext is on (--expand's own call sites),
     // so the legend that defines them rides the SAME gate — every other packBodies caller (--for auto-body,
@@ -9120,6 +9157,10 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
     if( anyOverCeiling )
     {
         w.write( kOverCeilingBodyLegend );   // the same rule, for <b over_ceiling="1">
+    }
+    if( anyWindowed )
+    {
+        w.write( kWindowedBodyLegend );   // …and for <b win=>
     }
     if( !viaLegendInHead && children.find( " via=\"name\"" ) != std::string::npos )
     {
