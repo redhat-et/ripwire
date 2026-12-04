@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-04, #874: RE-PINNED for kParserVer and kIngestParserVerMirror 362 -> 366 (rich file tag 367).
+#   Clojure control forms in cx/nest. kCacheVersion 58, kQSnapCacheScheme 43 and warmsnap::kVersion 17 unchanged.
+#   The hash was RE-DERIVED on these sources: ba4efd1f97…e8061ce52.
 # 2026-12-02, train 0.7.1 (integration/train-071, on main 44a174986 + #968): RE-PIN ONLY, kQSnapCacheScheme unchanged. #979
 #   (SEARCH-KERNEL) re-pinned on its older base (kCacheVersion 57 / kParserVer 358); on this tip the watched text is main's
 #   58/362 plus #979's std:: -> rw::sortutil ordered searches in pythonDispatchedMethodIds, isDeadCandidate, uncalledBody and
