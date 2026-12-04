@@ -837,6 +837,7 @@
  "unreachablecheck.sh": 0.1,
  "unresolvedcheck.sh": 0.1,
  "usescheck.sh": 0.4,
+ "usesgroupcheck.sh": 0.4,
  "usesliteralcheck.sh": 0.3,
  "usesselectorcheck.sh": 1.6,
  "usesunarmedcheck.sh": 11.3,

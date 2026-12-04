@@ -640,6 +640,7 @@
  "unreachablecheck.sh": 5.0,
  "unresolvedcheck.sh": 0.9,
  "usescheck.sh": 9.3,
+ "usesgroupcheck.sh": 1.0,
  "usesselectorcheck.sh": 27.4,
  "usingdeclcheck.sh": 2.0,
  "utf8scrubcheck.sh": 19.4,
