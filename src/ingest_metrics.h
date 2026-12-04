@@ -146,19 +146,22 @@ inline bool cc_isNestingControl( const char* t, Lang lang ) noexcept
            // NOTE: Ruby `elsif` is intentionally NOT here — like a C-family else-if / Python elif_clause it is a
            // flat +1 that does not deepen nesting; it is handled in the elif_clause/else_clause branch of cc_walk.
 }
-inline bool cc_isNestingOnly( const char* t, Lang lang, const char* parentType = nullptr ) noexcept   // raises nesting, scores nothing (lambdas/closures)
+inline bool cc_isNestingOnly( const char* t ) noexcept   // raises nesting, scores nothing (lambdas/closures)
 {
-    // Ruby arrow lambda `->(x) { }` parses as a `lambda` node whose body is a `block`: counting both
-    // the lambda and that inner block double-counts nesting (two levels for one construct). Count the
-    // lambda once by treating the inner block as an ordinary (non-raising) node when its parent is a lambda.
-    if( lang == Lang::Ruby && ( kindIs( t, "block" ) || kindIs( t, "do_block" ) )
-        && parentType != nullptr && kindIs( parentType, "lambda" ) )
+    return    kindIs( t, "lambda_expression" ) || kindIs( t, "lambda" )
+           || kindIs( t, "closure_expression" );
+}
+// #965 (@rdxrahul12): a Ruby block / do_block raises nesting and scores nothing, as a lambda does, except the body block of an
+// arrow lambda `->(x) { }`: the lambda already counted that level, and counting both double-counts it. ts_node_parent re-walks
+// from the root, so the parent is read only for a Ruby block.
+inline bool cc_isRubyBlockScope( TSNode n, const char* t, Lang lang ) noexcept
+{
+    if( lang != Lang::Ruby || !( kindIs( t, "block" ) || kindIs( t, "do_block" ) ) )
     {
         return false;
     }
-    return    kindIs( t, "lambda_expression" ) || kindIs( t, "lambda" )
-           || kindIs( t, "closure_expression" )
-           || ( lang == Lang::Ruby && ( kindIs( t, "block" ) || kindIs( t, "do_block" ) ) );
+    const TSNode parent = ts_node_parent( n );
+    return ts_node_is_null( parent ) || !kindIs( ts_node_type( parent ), "lambda" );
 }
 
 // A node's source text, or "" when the node is null or its byte range does not lie inside `src`. The
@@ -2452,11 +2455,7 @@ inline void cc_walk( TSNode start, std::uint32_t startNesting, std::string_view 
             }
             continue;
         }
-        // ts_node_parent re-walks from the root, so look the parent up only where it matters: a Ruby block.
-        const bool          rubyBlock  = lang == Lang::Ruby && ( kindIs( t, "block" ) || kindIs( t, "do_block" ) );
-        const TSNode        parentNode = rubyBlock ? ts_node_parent( n ) : TSNode{};
-        const char*         parentType = ( !rubyBlock || ts_node_is_null( parentNode ) ) ? nullptr : ts_node_type( parentNode );
-        if( cc_isNestingOnly( t, lang, parentType ) )
+        if( cc_isNestingOnly( t ) || cc_isRubyBlockScope( n, t, lang ) )
         {
             cc_noteDepth( n, nesting, nesting + 1, acc, frame.chain );   // a lambda/closure body deepens nesting
             collectChildren( n, cursor.cur, kids );
