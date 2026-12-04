@@ -699,6 +699,19 @@ private:
 
 inline std::vector<CloneGroup> findClonesComputed( const IngestResult& ing, int minTokens );
 
+// CLONES-QD-FLOOR-AGREE (2026-12-04): the size floor of the EXACT (Type-1/2) clone family, in normalized tokens, and the ONE
+// definition of it. --clones lists its exact groups from it and --quality-delta's duplication kind (quality.h kMinCloneTokens)
+// gates from it, so a pair qd calls a duplicate is a pair --clones lists. Before, --clones passed a literal 40 while qd ran at
+// 18: a 24-token copy of a small helper gated in qd and --clones said groups="0". qd's floor is the one kept: raising it was
+// measured and refuted (quality.h, "NOT a token floor either"). Lowering --clones' exact floor 40 -> 18 left the default page's
+// rows unchanged on ripwire / code-review-graph (Py) / aislop (TS) (the head ranks by size), and grew the whole answer
+// +39 % / +7 % / +8 %, most of it on ripwire fixture/shell-runner groups that --clones already marks exempt=.
+inline constexpr int kCloneExactMinTokens = 18;
+// --clones' floor for GAPPED (Type-3) near-miss pairs. Deliberately NOT kCloneExactMinTokens: at 18 the Type-3 listing grew
+// 3.0x / 1.5x / 1.3x on the same three repos (whole answer 2.8x on ripwire). So qd's Type-3 pass (at kCloneExactMinTokens) can
+// still name an 18-39 token near-miss pair that --clones does not list; exact pairs always agree.
+inline constexpr int kCloneGappedListMinTokens = 40;
+
 // Find function/method bodies with identical normalized token streams (≥ minTokens, ≥2 members).
 // VERB-FS (src/verbfs.h): on the primary index of a cached run, the groups of an input digest whose read files all still carry
 // their stored signatures are the stored ones; otherwise the pass runs exactly as it always did and offers its result.

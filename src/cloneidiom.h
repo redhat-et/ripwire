@@ -107,8 +107,8 @@
 // never deletion: a finding that stops gating must still print, or the detector gets quieter instead of
 // getting better. So the raised floor is spelled as the ceiling on DEMOTION: below it a recognized idiom
 // with no shared vocabulary is idiom noise, at or above it the sheer size makes it a real duplicate again.
-// The value is 2x the 40-token floor the clones verb defaults to, so it reads the same on both verbs (the
-// quality-delta duplication kind runs the same detector at a lower floor of its own).
+// The value is 2x the 40-token Type-3 listing floor of the clones verb (clones.h kCloneGappedListMinTokens); both verbs
+// list exact groups from the lower kCloneExactMinTokens.
 //
 // WHAT THE CLASSIFIER CANNOT SEE, stated here because the emitted legends say it too:
 //   * It reads the body's TOKEN shape, not a parse tree. A body assembled by macros, or one whose ladder
@@ -162,7 +162,7 @@ inline std::string_view cloneIdiomName( CloneIdiom k ) noexcept { return kCloneI
 inline constexpr std::uint32_t kIdiomNarrowVocabularyMask = ( 1u << std::uint32_t( CloneIdiom::OneStatement ) ) | ( 1u << std::uint32_t( CloneIdiom::CallSequence ) );
 inline constexpr bool idiomReadsNarrowVocabulary( CloneIdiom k ) noexcept { return ( ( kIdiomNarrowVocabularyMask >> std::uint32_t( k ) ) & 1u ) != 0; }
 
-// The demotion CEILING — see the "ON (4)" note above. 2x the 40-token default floor of the clones verb.
+// The demotion CEILING — see the "ON (4)" note above. 2x the clones verb's 40-token Type-3 listing floor.
 constexpr std::uint32_t kIdiomCloneTokenFloor = 80;
 
 // Shape bounds. Each is a deliberate tightness knob, not a tuning surface: every one of them makes the
