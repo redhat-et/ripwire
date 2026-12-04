@@ -606,7 +606,8 @@ inline constexpr std::string_view kAsciiSpace = " \t\n\r\f\v";   // Python's \s 
 struct RouteDecision
 {
     RouteKind   kind = RouteKind::None;
-    std::string sym;   // rule E's symbol; empty with kind None
+    std::string sym;                   // rule E's symbol; empty with kind None
+    bool        changeImpact = false;  // IMPACT-ROUTE chose it (asksChangeImpact): served only when --impact answers alone
 };
 
 // Both rules: a route only when E names a symbol AND R reads a kind.
@@ -780,6 +781,36 @@ inline constexpr std::string_view kReexportWords[] = { "import", "imports", "imp
     }
     RouteDecision d{ kind, detail::ruleFourSymbol( q, s ) };
     return d.sym.empty() ? RouteDecision{} : d;
+}
+
+// ── IMPACT-ROUTE (0.7.2): a change-impact question on a subject the question does NOT backtick ──
+// WHY. Rules E and 4 route only a backticked name, so "what breaks if findFatbinPath in helper_cuda_drvapi.h changes" was served the
+// ranked --for page (~15 KB), never --impact's transitive answer and its stop= clause. Stage 0 (tmp/orch-1204/impact-route/RESULT.md):
+// 7 of 117 real --for calls and 5 of 184 dev rows carry a change cue, all unbackticked, all unrouted; --impact keeps every gold item on
+// the 4 symbol rows at about half the bytes. The caller (verbs_forroute.h) asks this only for a question decideWithSubject left
+// unrouted, on a bound subject that resolves to exactly ONE definition: a backticked question keeps rule R's kind (a backticked
+// "what breaks" stays --uses, forverbroutecheck pins it).
+// The wording: the whole word break(s|ing) or impact(s|ed), or a blast-radius / depends-on / safe-to-change phrase, and none of the words that ask a different
+// question: a call word (who-calls), a rename / signature / parameter word (edit sites: --uses), a test word (test selection:
+// --affected), "affected" (rule R's direct radius), callees, a call path, a quoted literal.
+namespace detail
+{
+inline constexpr std::string_view kChangeImpactWords[] = { "break", "breaks", "breaking", "impact", "impacts", "impacted" };   // whole words
+inline constexpr std::string_view kChangeImpactPhrases[] = { "blast radius", "depends on", "depend on", "safe to change", "safe to modify",
+                                                             "safe to edit" };
+inline constexpr std::string_view kNotImpactWords[] = { "rename", "renamed", "renaming", "signature", "signatures", "parameter", "parameters",
+                                                        "argument", "arguments", "test", "tests", "affected" };
+} // namespace detail
+
+[[nodiscard]] inline bool asksChangeImpact( std::string_view q )
+{
+    const std::string lq = rw::routeLower( q );
+    if( detail::asksCallees( lq ) || detail::asksPath( lq ) || detail::quotesLiteral( q ) || detail::hasCallWord( lq ) )
+    {
+        return false;
+    }
+    return !detail::hasAnyCue( lq, detail::kNotImpactWords, /*wholeWord=*/true )
+           && ( detail::hasAnyCue( lq, detail::kChangeImpactWords, /*wholeWord=*/true ) || detail::hasAnyCue( lq, detail::kChangeImpactPhrases ) );
 }
 
 } // namespace rw::forroute

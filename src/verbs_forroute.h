@@ -390,6 +390,20 @@ inline bool subjectReachedThroughSelf( const MainDispatch& d, std::string_view s
     return !defs.empty() && !rw::renderForSelfHooks( rw::SelfHookInputs{ d.ing, d.g, {}, d.cfg.forTask }, defs, /*held=*/true ).empty();
 }
 
+// IMPACT-ROUTE: an unrouted change-impact question (forroute.h asksChangeImpact) whose bound subject is unambiguous: not a #635 graph
+// form, and exactly one BODIED definition under the spelling the subject binds (a file-scoped `path:name` counts its file's; a C
+// prototype beside its body is not a second one). A name with several bodies stays on the --for page: --impact would merge their
+// radii, and the question does not say which one changes.
+inline bool changeImpactSubject( const MainDispatch& d, const rw::forroute::QuestionSubject& s )
+{
+    if( s.symbol.empty() || s.graphForm || !rw::forroute::asksChangeImpact( d.cfg.forTask ) )
+    {
+        return false;
+    }
+    const std::vector<rw::NodeId> defs = rw::resolveAllByNameQualified( d.ing, s.symbol );
+    return std::ranges::count_if( defs, [ & ]( rw::NodeId id ) { return !rw::isBodylessDecl( d.ing.symbols[ id ] ); } ) == 1;
+}
+
 // THE ROUTE'S DECISION for this run's question: card S2 (--qsubject=on, the default) reads QSUBJECT's subject (questionsubject.h
 // routeSubjectOf, forroute.h decideWithSubject); report and off read rule E, byte for byte as before S2. `subjectRead`:
 // the decision routed on the subject (the routed answer's subject clause says the route read it).
@@ -401,6 +415,10 @@ inline rw::forroute::RouteDecision routeDecisionFor( const MainDispatch& d, bool
     }
     const rw::forroute::QuestionSubject s  = rw::qsubject::routeSubjectOf( d.ing, d.cfg.forTask );
     rw::forroute::RouteDecision         rd = rw::forroute::decideWithSubject( d.cfg.forTask, s );
+    if( rd.kind == rw::forroute::RouteKind::None && changeImpactSubject( d, s ) )
+    {
+        rd = { rw::forroute::RouteKind::Transitive, s.symbol, /*changeImpact=*/true };   // IMPACT-ROUTE: --impact on the one definition
+    }
     if( rw::forroute::isCallGraphKind( rd.kind ) && subjectReachedThroughSelf( d, rd.sym ) )
     {
         return rw::forroute::decide( d.cfg.forTask );   // rule E, as before S2: unrouted (the --for page and its <selfhooks>) unless the question backticked it
@@ -452,6 +470,10 @@ inline std::optional<RoutedAnswer> routeQuestion( const MainDispatch& d )
     }
     ra.w        = routeEvidence( d, ra.rd.kind, ra.spelling, ra.verb.out );
     ra.wantPage = ra.w ? !ra.w->residual.empty() : ra.rd.kind != rw::forroute::RouteKind::WhoCalls;
+    if( ra.rd.changeImpact && ra.wantPage )
+    {
+        return std::nullopt;   // IMPACT-ROUTE: a residual would carry the --for page after the radius, a bigger answer than the page alone
+    }
     return ra;
 }
 

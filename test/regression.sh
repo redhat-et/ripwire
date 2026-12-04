@@ -717,6 +717,7 @@ for _g in \
     impactfirstwindowcheck \
     impactimportcheck \
     impactpartitioncheck \
+    impactroutecheck \
     impactsoledefcheck \
     impacttesttiercheck \
     impacttypecheck \
