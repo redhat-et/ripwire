@@ -692,7 +692,8 @@ struct CouplingFinding
 {
     std::string_view facet;          // kCouplingNewCycle | kCouplingChange
     std::string      unit;           // the type, file, directory or module (new-cycle: the first file the change put in the cycle)
-    std::string      path;           // at="class": the type's root-relative file (the row's p= locator); "" otherwise
+    std::string      path;           // the root-relative file --scope matches: at="class" the type's (the row's p= locator), at="file" and
+                                     //   new-cycle the unit's own; "" for dir and module
     std::uint32_t    line = 0;       // at="class": the type's 1-based line
     std::uint8_t     rank = 0;       // the emit order within the kind: 0 new-cycle, then 1 + CouplingAt
     std::uint32_t    was = 0;        // coupling-change: Ca+Ce at the baseline; new-cycle: the largest baseline cycle it grew from
@@ -827,6 +828,7 @@ inline void appendFileFindings( const CouplingSnap& base, const std::vector<std:
         if( changeFinding( CouplingAt::File, units[u], was.ca[u], was.ce[u], is.ca[u], is.ce[u], !existed, f ) )
         {
             markCandidate( f, was.ca[u], was.ce[u], is.ca[u], is.ce[u] );
+            f.path = units[u];   // --scope reads the row's path: without it a src/ file row was out of every scope
             out.push_back( std::move( f ) );
         }
     }
@@ -1040,6 +1042,7 @@ inline void appendCycleFindings( const CouplingSnap& base, const std::vector<std
         CouplingFinding f;
         f.facet      = kCouplingNewCycle;
         f.unit       = judged.front();
+        f.path       = judged.front();   // --scope reads the row's path: without it a new src/ cycle was out of scope=src/ (and gated nothing)
         f.was        = largestWas;
         f.now        = std::uint32_t( cycle.size() );
         f.reportOnly = std::all_of( judged.begin(), judged.end(), []( const std::string& p ) { return isTestPath( p ); } );

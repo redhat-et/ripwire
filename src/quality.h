@@ -9307,6 +9307,13 @@ inline bool scopeCovers( const Scope& sc, const Regression& r )
     return !r.path.empty() && sc.matchesPath( r.path );
 }
 
+// Does the row print a p="path:line" locator? A coupling row whose unit IS a file (at="file", new-cycle) carries that file as its
+// path for --scope alone: it has no line, and sym= already names the file, so a locator would only repeat sym= with a line of 0.
+inline bool rowShowsLocator( const Regression& r )
+{
+    return !r.path.empty() && !( r.kind == "coupling" && r.line == 0 );
+}
+
 // ─── Signal-to-noise round: the per-finding ACK RATCHET ────────────────────────────────────────────────
 //
 // `.ripwire_quality_acks` — one line per deliberately-accepted finding:

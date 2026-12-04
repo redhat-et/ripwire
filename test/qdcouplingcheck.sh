@@ -319,5 +319,24 @@ R="$( newRepo s )"
     && put src/w.cpp '#include "w.h"\nint W::f( int k ) { return k + 1; }\n' )   # a working-tree edit: the HEAD side is archived, and cached
 forgedRefused S "$R" class-id-forge class_id_separator_dropped=1 "the HEAD blob's first class id lost its separator"
 
+# (T) --scope=src/ keeps a new src/ cycle in scope (COUPLING-SCOPE-PATH): a file-unit row carries its file as the path --scope
+#     matches. Red before: path="" sent the gating new-cycle row out of every scope (exit 0, scoped-out-gating="1"). The rows
+#     print no p= (sym= is the file; there is no line). Premise: the unscoped run of the same range has the gating row; zero FAILS.
+R="$( newRepo t )"; ( cd "$R" && put src/x.h '#include "y.h"\nint x();\n' && put src/y.h 'int y();\n' && put lib/z.h 'int z();\n' && commit base \
+    && put src/y.h '#include "x.h"\nint y();\n' && commit head )
+qd "$R"; tPre="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
+if [ "$tPre" = 1 ]; then ok "(T) premise: unscoped, the new src/ cycle is one gating row"
+else no "(T) premise: unscoped gating new-cycle rows=$tPre — the scope arm would be vacuous"; fi
+( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --scope=src/ --no-cache --legend=compact > qd.out 2> qd.err ); tRc=$?
+tIn="$( rows "$R" | grep 'facet="new-cycle"' | grep -c 'gating="1"' )"
+tFile="$( count "$R" 'at="file"' )"; tLoc="$( rows "$R" | grep -c ' p=' )"
+if [ "$tPre" = 1 ] && [ "$tIn" = 1 ] && [ "$tRc" = 2 ] && [ "$tFile" = 2 ] && [ "$tLoc" = 0 ] && ! grep -q 'scoped-out-gating=' "$R/qd.out"
+then ok "(T) --scope=src/ keeps the new cycle and both file rows in scope; it gates (exit 2); no p= on a file-unit row"
+else no "(T) scoped: gating new-cycle=$tIn rc=$tRc file rows=$tFile p= rows=$tLoc scoped-out-gating=$( grep -o 'scoped-out-gating="[0-9]*"' "$R/qd.out" )"; fi
+( cd "$R" && TMPDIR="$R.tmp/" "$BIN" . --quality-delta=HEAD~1..HEAD --scope=lib/ --no-cache --legend=compact > qd.out 2> qd.err ); tRc=$?
+if [ "$tPre" = 1 ] && [ "$tRc" = 0 ] && grep -q 'scoped-out-gating="1"' "$R/qd.out"
+then ok "(T) --scope=lib/ still scopes the src/ cycle out (exit 0, scoped-out-gating=\"1\")"
+else no "(T) --scope=lib/: rc=$tRc $( grep -o 'scoped-out[^ ]*' "$R/qd.out" | tr '\n' ' ' )"; fi
+
 if [ "$fail" = 0 ]; then echo "qdcouplingcheck: ALL PASS"; exit 0; fi
 echo "qdcouplingcheck: SOME FAILED"; exit 1

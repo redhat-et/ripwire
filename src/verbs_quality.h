@@ -1420,7 +1420,7 @@ std::optional<int> refuseForeignAckSelection( const rw::Config& cfg, const rw::q
         if( namedCount <= 8 )   // a listing, not a dump: the count in the sentence above it is the total
         {
             named += "\n    " + r.kind + " " + rw::quality::displaySym( r.sym, deltaRoot );
-            if( !r.path.empty() )
+            if( rw::quality::rowShowsLocator( r ) )
             {
                 named += " at " + r.path + ":" + std::to_string( r.line );
             }
@@ -3376,7 +3376,7 @@ QdRowModel qdRowModel( const rw::quality::Regression& r, bool gatingAllowed, std
 // the row offers no body.
 std::string qdExpandNextAttr( const rw::quality::Regression& r, const QdRowModel& m )
 {
-    if( !m.gating || r.path.empty() || r.kind == "new-clone-of-reused-helper" || ( r.kind == "defect-shape" && r.sym == r.path ) )
+    if( !m.gating || !rw::quality::rowShowsLocator( r ) || r.kind == "new-clone-of-reused-helper" || ( r.kind == "defect-shape" && r.sym == r.path ) )
     {
         return std::string();
     }
@@ -3405,7 +3405,7 @@ void emitQdXmlRow( std::FILE* out, const rw::quality::Regression& r, const QdRow
     // P2.5 — p="path:line": sym= is a canonical id whose display tail is often a bare one-letter local (`sym="cc"`), i.e.
     // ungreppable. Omitted, never faked, when no locator was resolvable. gating="1" marks exactly the rows the header's
     // gating= counts — until r27 a gating row was identifiable only by the ABSENCE of sev="minor" and origin=.
-    if( !r.path.empty() )
+    if( rw::quality::rowShowsLocator( r ) )
     {
         common += " p=\"" + ex( r.path ) + ":" + std::to_string( r.line ) + "\"";
     }
@@ -3449,7 +3449,7 @@ void emitQdJsonRow( std::FILE* out, const rw::quality::Regression& r, const QdRo
     {
         rw::emitTo( out, ",\"was\":{},\"now\":{}", quality::rowValueText( r, r.was ), quality::rowValueText( r, r.now ) );
     }
-    if( !r.path.empty() )
+    if( rw::quality::rowShowsLocator( r ) )
     {
         rw::emitTo( out, ",\"p\":\"{}:{}\"", jsonStr( r.path ), r.line ); // P2.5 locator
     }
