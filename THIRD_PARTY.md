@@ -47,7 +47,7 @@ is why the sizes are what they are — `parser.c` is one big static table, not h
 
 | Directory | Library | Author | License | Pinned commit | Upstream | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| `deps/tree_sitter` | tree-sitter (core runtime, v0.26.9) | Max Brunsfeld | MIT | `7f534862c3ec939c3a6ee147f7600ef5c1bf900f` | https://github.com/tree-sitter/tree-sitter | 0.9 MB |
+| `deps/tree_sitter` | tree-sitter (core runtime, v0.27.2) | Max Brunsfeld | MIT | `3fb7be49145acfb07e33b61ed5689e2b6771b2e9` | https://github.com/tree-sitter/tree-sitter | 0.9 MB |
 | `deps/cpp` | tree-sitter-cpp (v0.23.4) | Max Brunsfeld | MIT | `f41e1a044c8a84ea9fa8577fdd2eab92ec96de02` | https://github.com/tree-sitter/tree-sitter-cpp | 17 MB |
 | `deps/c` | tree-sitter-c (v0.24.1) | Max Brunsfeld | MIT | `7fa1be1b694b6e763686793d97da01f36a0e5c12` | https://github.com/tree-sitter/tree-sitter-c | 3.7 MB |
 | `deps/cuda` | tree-sitter-cuda (v0.21.1) | Stephan Seitz | MIT | `48b066f334f4cf2174e05a50218ce2ed98b6fd01` | https://github.com/tree-sitter-grammars/tree-sitter-cuda | 19 MB |
@@ -103,6 +103,12 @@ Notes:
   `#include "../../common/scanner.h"`, so flattening to `deps/php/src` would break that include.
   Only `php/` — the sub-grammar that accepts markup around `<?php … ?>` islands — is vendored and
   built; `php_only/` is pruned.
+- `deps/tree_sitter` keeps the top-level `CMakeLists.txt`, `LICENSE`, `lib/include/`, `lib/tree-sitter.pc.in`
+  and `lib/src/`, minus the WebAssembly C library that v0.27 added under `lib/src/wasm-stdlib/`
+  (`libc/`, `libc.c`, `stdio.c`, `external_scanner_allocator.c`): `lib.c` includes those only under
+  `TREE_SITTER_WASM_STDLIB`, which this build never defines, and `libc/` is wasi-libc under its own
+  licence. `external_scanner_stdlib.h` and `imports.txt` stay, as their v0.26 equivalents under
+  `lib/src/wasm/` did, because `wasm_store.c` names them.
 - `deps/doctest` keeps the single header plus `doctest/parts/`, `scripts/version.txt` and
   `scripts/cmake/` — everything its own `CMakeLists.txt` reads. Its `doctest/extensions/` MPI
   headers are dropped: they include an external `<mpi.h>` this build never compiles. doctest is

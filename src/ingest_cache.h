@@ -411,7 +411,15 @@ constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHEC
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 368;          // bump on any grammar/.scm/extraction change
+                                                      // 368 = 2026-12-04, lane ts-core-0272 (PLACEHOLDER above train-072's 366 and its rich 367: the landing
+                                                      //   train renumbers; rich file tag 369): the tree-sitter CORE moved v0.26.9 -> v0.27.2, whose error
+                                                      //   recovery differs (parser.c: a nested _ERROR node instead of spliced children, recovery restarted
+                                                      //   from ERROR_STATE, reductions ordered by symbol; subtree.c: error extent cost). A file with ERROR
+                                                      //   nodes can extract different symbols; a file that parses clean does not. Measured, plain builds,
+                                                      //   full-population map: envoy 4 of 1,627 degraded files move (10,935 mapped), restic and django none.
+                                                      //   kCacheVersion unchanged. Caches written by 366 hold the old core's recovery.
+                                                      // --- history: 366 ---
                                                       // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
                                                       //   PRs cherry-picked together (each carried 359 on its branch):
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,

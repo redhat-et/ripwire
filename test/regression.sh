@@ -1251,6 +1251,7 @@ for _g in \
     trackedbuilddircheck \
     treecheck \
     truncvocabcheck \
+    tscorebumpcheck \
     tsimportprecisecheck \
     tsshapecheck \
     type3check \
