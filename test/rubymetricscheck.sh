@@ -98,6 +98,17 @@ class Widget
     xs.each { |x| check.call(x) }
     hits
   end
+
+  # Near-miss: `&:save` is a block-argument parameter, not a `block` node, so it must
+  # not deepen nesting.
+  def near_miss_send(xs)
+    xs.each(&:save)
+  end
+
+  # Near-miss: a hash literal `{ a: 1 }` must not be mistaken for a brace block.
+  def near_miss_hash
+    { a: 1 }
+  end
 end
 RUBY
 
@@ -158,6 +169,17 @@ kl_c="${kl_c:-0}"; bl_c="${bl_c:-0}"; bb_c="${bb_c:-0}"
 vl_n="$(metric via_lambda nest)"; vl_n="${vl_n:-0}"
 [ "$vl_n" -eq 3 ] && ok "via_lambda nest == 3 (lambda counted once, got $vl_n)" \
                   || no "via_lambda nest should be 3 (lambda counted once, got $vl_n)"
+
+# Near-miss cases: `xs.each(&:save)` and a hash literal must not deepen nesting, so
+# their nest must match the branch-free `flat` method.
+fn_n="$(metric flat nest)"; nm_send_n="$(metric near_miss_send nest)"; nm_hash_n="$(metric near_miss_hash nest)"
+fn_n="${fn_n:-0}"; nm_send_n="${nm_send_n:-0}"; nm_hash_n="${nm_hash_n:-0}"
+
+[ "$nm_send_n" -eq "$fn_n" ] && ok "near_miss_send nest == flat nest ($nm_send_n, &:block-arg not a block)" \
+                            || no "near_miss_send nest ($nm_send_n) should equal flat nest ($fn_n)"
+
+[ "$nm_hash_n" -eq "$fn_n" ] && ok "near_miss_hash nest == flat nest ($nm_hash_n, hash literal not a block)" \
+                            || no "near_miss_hash nest ($nm_hash_n) should equal flat nest ($fn_n)"
 
 # determinism: two full runs byte-identical.
 r1="$("$BIN" "$DIR" --metrics --no-cache 2>/dev/null)"
