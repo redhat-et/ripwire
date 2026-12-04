@@ -57,6 +57,10 @@ def test_grade():
 PYEOF
 git -C "$FX" init -q && git -C "$FX" -c user.name=gate -c user.email=gate@example.invalid add -A \
   && git -C "$FX" -c user.name=gate -c user.email=gate@example.invalid commit -qm base
+# (L5) the ROWLESS answer: a clean tree's --quality-delta is a self-closed root (plus, on a real history, an epilog data comment) --
+# --legend=last must still answer, legend after the root, never refuse
+"$BIN" "$FX" --quality-delta >"$WORK/qd0.default.xml" 2>/dev/null
+"$BIN" "$FX" --quality-delta --legend=last >"$WORK/qd0.last.xml" 2>"$WORK/qd0.last.err"; echo "$?" >"$WORK/qd0.rc"
 python3 - "$FX/lib.py" <<'PYEOF'
 import sys
 body = "def grade(x):\n" + "".join(f"    if x == {i}:\n        if x > {i - 1}:\n            return {i}\n" for i in range(14)) + "    return x + 1\n"
@@ -107,9 +111,20 @@ def root_open_end(doc):
     return -1
 
 def first_row(doc):
-    """offset of the first element start tag inside the root (the answer's first row)"""
-    m = re.compile(r"<[A-Za-z_]").search(doc, root_open_end(doc))
-    return m.start() if m else -1
+    """offset of the answer's first row: the first element start tag (or CDATA row block) inside the root, comments skipped --
+    a legend comment quotes row shapes (`<sigs><d n=`), which are not rows"""
+    i = root_open_end(doc)
+    while i >= 0:
+        i = doc.find("<", i)
+        if i < 0:
+            return -1
+        if doc.startswith("<!--", i):
+            i = doc.index("-->", i) + 3
+        elif doc.startswith("<![CDATA[", i) or ( i + 1 < len(doc) and ( doc[i + 1].isalpha() or doc[i + 1] == "_" ) ):
+            return i
+        else:
+            i += 1
+    return -1
 
 def strip(doc, leg):
     return doc.replace(leg, "", 1)
@@ -136,6 +151,11 @@ for v in VERBS:
     except ET.ParseError as e:
         ok = False
     say(ok, f"({v} L4) both answers parse as XML")
+
+d0, l0, rc0 = rd("qd0.default.xml"), rd("qd0.last.xml"), rd("qd0.rc").strip()
+m0d, m0l = LEG.search(d0), LEG.search(l0)
+say(rc0 == "0" and m0d is not None and m0l is not None and m0l.start() > root_open_end(l0) - 1 and strip(l0, m0l.group(0)) == strip(d0, m0d.group(0)),
+    f"(L5) rowless --quality-delta: --legend=last answers (rc={rc0}), legend after the root, placement only ({len(l0)} B; stderr: {rd('qd0.last.err').strip()[:120]})")
 
 # (L3n) negative control on the first verb that has a row to drop
 d, l = rd("callers.default.xml"), rd("callers.last.xml")

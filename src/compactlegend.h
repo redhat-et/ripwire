@@ -2235,19 +2235,33 @@ enum class LegendLastOutcome : std::uint8_t
     {
         return LegendLastOutcome::NotApplicable;
     }
-    const auto [begin, end] = findLeadingLegend( doc, root );
-    // the root's close tag ends the answer (trailing whitespace aside): a self-closing or unterminated root has no "after the rows"
-    const std::size_t docEnd    = doc.find_last_not_of( " \n\r\t" ) + 1;
-    const std::string closeTag  = "</" + std::string( root.tag ) + ">";
-    const bool        closesDoc = docEnd >= closeTag.size() && std::string_view( doc ).substr( docEnd - closeTag.size(), closeTag.size() ) == closeTag;
-    if( begin == std::string_view::npos || !closesDoc )
+    const std::string_view view( doc );
+    const auto [begin, end] = findLeadingLegend( view, root );
+    // Where the root ends: its close tag, or the open tag itself when the root is self-closed (a rowless --quality-delta). Only
+    // whitespace and whole comments may follow it (a data comment such as <!--history_policy ...--> is legal epilog), or there is no
+    // one place that is "after the rows".
+    const bool        selfClosed = root.openEnd >= 2 && view[ root.openEnd - 2 ] == '/';
+    const std::string closeTag   = "</" + std::string( root.tag ) + ">";
+    const std::size_t closeAt    = selfClosed ? root.openEnd : view.rfind( closeTag );
+    const std::size_t rootEnd    = selfClosed || closeAt == std::string_view::npos ? closeAt : closeAt + closeTag.size();
+    bool              epilogOk   = rootEnd != std::string_view::npos && rootEnd >= root.openEnd;
+    for( std::size_t at = epilogOk ? view.find_first_not_of( " \n\r\t", rootEnd ) : std::string_view::npos; at != std::string_view::npos; )
+    {
+        const std::size_t commentEnd = view.substr( at ).starts_with( "<!--" ) ? view.find( "-->", at ) : std::string_view::npos;
+        epilogOk                     = epilogOk && commentEnd != std::string_view::npos;
+        at                           = commentEnd == std::string_view::npos ? std::string_view::npos : view.find_first_not_of( " \n\r\t", commentEnd + 3 );
+    }
+    const bool inProlog = begin != std::string_view::npos && end <= root.openBegin;
+    if( !epilogOk || begin == std::string_view::npos || ( !inProlog && selfClosed ) )
     {
         // an answer that already ends with its legend (an answer-first page) IS the --legend=last order: nothing to move, nothing refused
-        const std::size_t tailLegend = doc.rfind( "<!-- ripwire " );
-        return tailLegend != std::string::npos && tailLegend > root.openEnd ? LegendLastOutcome::Last : LegendLastOutcome::NotApplicable;
+        const std::size_t tailLegend = view.rfind( "<!-- ripwire " );
+        return tailLegend != std::string_view::npos && tailLegend > root.openEnd ? LegendLastOutcome::Last : LegendLastOutcome::NotApplicable;
     }
-    const std::string legend = doc.substr( begin, end - begin );
-    const std::size_t target = ( end <= root.openBegin ? docEnd : docEnd - closeTag.size() ) - legend.size();   // offset after the erase
+    // a prolog legend goes to the very end of the answer (after any epilog comment); a first-child legend to just before </root>
+    const std::size_t docEnd = view.find_last_not_of( " \n\r\t" ) + 1;
+    const std::string legend( view.substr( begin, end - begin ) );
+    const std::size_t target = ( inProlog ? docEnd : closeAt ) - legend.size();   // offset after the erase below
     doc.erase( begin, legend.size() );
     doc.insert( target, legend );
     return LegendLastOutcome::Last;
