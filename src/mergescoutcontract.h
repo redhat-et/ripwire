@@ -13,14 +13,17 @@
 //   2. the site arm's tree holds a call to that NAME inside a symbol the site arm changed and the changing arm did not
 //      (a symbol both changed is already the pair's same-symbol conflict, and its resolution decides the call);
 //   3. that call is VALID on its own arm's tree — some definition of the name there admits its argument count — and
-//   4. PROVEN incompatible with EVERY definition of the name on the changing arm's tree, by --edit-check's own arity
-//      test (editcheck.h editCheckProvenIncompatible over editCheckArities: declaration defaults, variadics, implicit
-//      receivers and unreadable lists are all wildcards that withhold the row).
+//   4. PROVEN incompatible with EVERY definition of the name the MERGED tree would hold: every one on the changing
+//      arm's tree, and every one the site arm itself added or changed (its own work survives the merge too — a site arm
+//      that brings its own same-named function and calls THAT is a clean merge, the M6 false row of the pre-push
+//      review). The test is --edit-check's own arity test (editcheck.h editCheckProvenIncompatible over
+//      editCheckArities: declaration defaults, variadics, implicit receivers and unreadable lists are all wildcards
+//      that withhold the row).
 // 3 and 4 together are one-sided: a row is a call that worked where it was written and cannot bind anywhere on the other
 // arm. The binding itself is by NAME (the same limit --edit-check states), so a row is evidence, and the count a floor:
 // a call at file scope, a call whose argument list is not countable, a name with any definition that still admits the
 // call, an Elixir name/arity key and a publicness-only change draw no row. amb_defs= says when the name has more than
-// one definition site on the changing arm's tree.
+// one definition site in that merged set.
 //
 // COST: nothing unless some arm moved a parameter count. Then the changing arm's tree and each other arm's tree are
 // re-read (git-archive + the per-sha ingest cache mergescout.h's index pass already filled, so the parse is a cache
@@ -33,6 +36,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -198,7 +202,22 @@ inline void contractBreaksForName( std::vector<ContractBreak>& out, const Contra
     EditCheckCalleeTest byTest( byIng, byIng.symbols[ byNodes.front() ], byNodes, {} );
     EditCheckCalleeTest siteTest( siteIng, siteIng.symbols[ siteNodes.front() ], siteNodes, {} );
     EditCheckSources    sources( siteIng, EditCheckSpliced{} );
-    const std::uint32_t defSites = contractDefinitionSites( p.byTree, byNodes );
+    // rule 4's second half: the definitions of the name the site arm authored, which the merge keeps beside the changing arm's
+    std::vector<NodeId> ownNodes;
+    for( NodeId n : siteNodes )
+    {
+        const std::uint64_t key = contractSymKey( p.siteTree, siteIng.symbols[n] );
+        if( changedSymByKey( p.armSite.changed, key ) != nullptr && changedSymByKey( p.armBy.changed, key ) == nullptr )
+        {
+            ownNodes.push_back( n );
+        }
+    }
+    std::optional<EditCheckCalleeTest> ownTest;
+    if( !ownNodes.empty() )
+    {
+        ownTest.emplace( siteIng, siteIng.symbols[ ownNodes.front() ], ownNodes, std::span<const ProvenSite>{} );
+    }
+    const std::uint32_t defSites = contractDefinitionSites( p.byTree, byNodes ) + contractDefinitionSites( p.siteTree, ownNodes );
     for( const Reference& r : siteIng.references )
     {
         if( !contractJudgeableCall( siteIng, r ) || r.calleeName.str() != cand.name || !langCompatible( r.lang, cand.lang ) )
@@ -214,6 +233,10 @@ inline void contractBreaksForName( std::vector<ContractBreak>& out, const Contra
         if( editCheckProvenIncompatible( siteTest, sources, r ) || !editCheckProvenIncompatible( byTest, sources, r ) )
         {
             continue;   // rules 3 and 4
+        }
+        if( ownTest && !editCheckProvenIncompatible( *ownTest, sources, r ) )
+        {
+            continue;   // rule 4: a definition the site arm brings with it admits the call
         }
         const std::string siteFile( relForHash( siteIng.files[ r.fileId < siteIng.files.size() ? r.fileId : caller.fileId ], p.siteTree.root ) );
         ContractBreak row;

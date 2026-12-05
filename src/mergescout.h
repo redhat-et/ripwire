@@ -377,7 +377,8 @@ struct ContractBreak
     std::string   siteFile;        // the call site, on the site arm's tree
     std::uint32_t siteLine  = 0;
     std::uint16_t args      = 0;   // the arguments the call passes
-    std::uint32_t ambDefs   = 0;   // definition sites of the name on the changing arm's tree when more than one, else 0
+    std::uint32_t ambDefs   = 0;   // definition sites of the name the merged tree would hold (the changing arm's, plus the
+                                   // site arm's own) when more than one, else 0
 };
 
 struct ScoutResult
@@ -1016,7 +1017,8 @@ inline constexpr const char* kContractLegendClause =
     "arguments. A row is a call that is valid on the tree it was written on and that the edit-check arity test proves "
     "incompatible with EVERY definition of the name on the by= arm's tree (a variadic, defaulted or unreadable list "
     "withholds the row). The binding is by NAME, so contracts= is a floor and a row is evidence to open, not proof; "
-    "amb_defs=K (absent at 1) says the name has K definition sites on the by= arm's tree. contracts_ok=\"0\" on a pair "
+    "amb_defs=K (absent at 1) says the name has K definition sites the merge would hold (the by= arm's, plus any the "
+    "site arm added), none admitting the call. contracts_ok=\"0\" on a pair "
     "means an arm's tree could not be re-read for this check, so its contracts= is unknown, not zero. No landing order "
     "removes a contract break: the merged tree is broken until the site is refit. landing= puts the by= arm ahead of the "
     "arm holding the site when their conflict counts tie (the site arm then meets the new contract when it rebases), and "

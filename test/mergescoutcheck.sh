@@ -575,6 +575,9 @@ cx_build()
         cx_branch Bok
         cx_put pkg/invoice.py 'from pkg.core import compute_total\n\ndef invoice_line(items):\n    return "invoice " + str(compute_total(items, "USD"))\n'
         cx_commit Bok
+        cx_branch Bown
+        cx_put pkg/invoice.py 'def compute_total(items):\n    return len(items)\n\ndef invoice_line(items):\n    return "invoice " + str(compute_total(items))\n'
+        cx_commit Bown
         cx_branch Cb
         cx_put pkg/core.py   'def compute_total(items):\n    total = 0\n    for it in items:\n        total = total + it\n    return total\n'
         cx_commit Cb ;;
@@ -593,6 +596,9 @@ cx_build()
         cx_branch Bok
         cx_put src/invoice.ts 'import { computeTotal } from "./core";\nexport function invoiceLine(items: number[]): string {\n  return "invoice " + computeTotal(items, "USD");\n}\n'
         cx_commit Bok
+        cx_branch Bown
+        cx_put src/invoice.ts 'function computeTotal(items: number[]): number {\n  return items.length;\n}\nexport function invoiceLine(items: number[]): string {\n  return "invoice " + computeTotal(items);\n}\n'
+        cx_commit Bown
         cx_branch Cb
         cx_put src/core.ts   'export function computeTotal(items: number[]): number {\n  let total = 0;\n  for (const it of items) { total = total + it; }\n  return total;\n}\n'
         cx_commit Cb ;;
@@ -613,6 +619,9 @@ cx_build()
         cx_branch Bok
         cx_put src/invoice.cpp '#include "core.h"\n#include <string>\nstd::string invoiceLine( const std::vector<int>& items )\n{\n    return "invoice " + std::to_string( computeTotal( items, 1 ) );\n}\n'
         cx_commit Bok
+        cx_branch Bown
+        cx_put src/invoice.cpp '#include <string>\n#include <vector>\nstatic int computeTotal( const std::vector<int>& items )\n{\n    return int( items.size() );\n}\nstd::string invoiceLine( const std::vector<int>& items )\n{\n    return "invoice " + std::to_string( computeTotal( items ) );\n}\n'
+        cx_commit Bown
         cx_branch Cb
         cx_put src/core.cpp   '#include "core.h"\nint computeTotal( const std::vector<int>& items )\n{\n    int total = 0;\n    for( int it : items ) { total = total + it; }\n    return total;\n}\n'
         cx_commit Cb ;;
@@ -648,6 +657,12 @@ while IFS='|' read -r lang callee caller site <&3; do
     { printf '%s' "$ABOK" | grep -q '<pair a="A" b="Bok" conflicts="0" risks="0"/>' && ! printf '%s' "$ABOK" | grep -q '<contract \|contracts=\|contract_fix='; } \
         && ok "contract/$lang (negative): a new caller that already passes the new arity draws no contract row and no new attribute" \
         || no "contract/$lang (negative): a compatible new caller was flagged — $( printf '%s' "$ABOK" | grep -o '<pair .*' | head -c 300 )"
+    # negative arm 3 (pre-push review M6): the site arm brings its OWN same-named function, old arity, and calls THAT —
+    # the merge is clean, so no row; the test must read the definitions the site arm added, not the changing arm's alone
+    ABOWN="$( cxs A,Bown )"
+    { printf '%s' "$ABOWN" | grep -q '<pair a="A" b="Bown" conflicts="0" risks="0"/>' && ! printf '%s' "$ABOWN" | grep -q '<contract \|contracts=\|contract_fix='; } \
+        && ok "contract/$lang (negative): a site arm calling its OWN added same-named function draws no contract row" \
+        || no "contract/$lang (negative): a call to the site arm's own added definition was flagged — $( printf '%s' "$ABOWN" | grep -o '<pair .*' | head -c 300 )"
     # negative arm 2: a body-only edit of the callee is no contract change
     CBB="$( cxs Cb,B )"
     { printf '%s' "$CBB" | grep -q '<pair a="Cb" b="B" conflicts="0" risks="0"/>' && ! printf '%s' "$CBB" | grep -q '<contract \|contracts=\|contract_fix='; } \

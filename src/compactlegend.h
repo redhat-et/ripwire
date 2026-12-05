@@ -1394,8 +1394,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // moved a parameter count the other arm's new call still passes the old way, so every reading here is present-only.
     { "contracts", "pair contracts=N: its <contract> rows, a cross-symbol break neither conflicts= nor risks= counts; a floor (calls bind by name)", true, "pair", MapHeaderRead::No, {}, "merge-scout" },
     { "contracts_ok", "pair contracts_ok=0: an arm's tree could not be re-read for the contract check, so contracts= is unknown, not zero", true, "pair", MapHeaderRead::No, {}, "merge-scout" },
-    { "by", "contract p= id= by= params_was= params_now= in= site= args=: arm by= moved callee id='s parameter count (params_was= to params_now=); the pair's other arm calls it in in= at site= (file:line) passing args= arguments, valid on its own tree and fitting no definition of the name on by='s", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
-    { "amb_defs", "contract amb_defs=K: the callee's name has K definition sites on the by= arm's tree, and the call fits none", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
+    { "by", "contract p= id= by= params_was= params_now= in= site= args=: arm by= moved callee id='s parameter count (params_was= to params_now=); the pair's other arm calls it in in= at site= (file:line) passing args= arguments, valid on its own tree and fitting no definition of the name on by='s or added by its own arm", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
+    { "amb_defs", "contract amb_defs=K: the callee's name has K definition sites the merge would hold (by= arm's plus the site arm's own), and the call fits none", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
     { "contract_fix", "landing contract_fix=: the arms that must refit a call site; no order removes a contract break, and on a conflict tie the by= arm lands first", true, "landing", MapHeaderRead::No, {}, "merge-scout" },
     // owners: src/verbs_report.h (CLI owners emitter near the <owners files=> comment); <uniform/> fold
     { "files", "files=N: files analysed", false, "owners", MapHeaderRead::No, {}, "owners" },
