@@ -839,7 +839,7 @@ struct ResolveWorker : ResolveRefs
             freeOpen = true;
             coneOpen = !f.callerCls.empty();
         }
-        else if( ref.lang == Lang::Rust || ref.lang == Lang::C || !falseEdges.isLocalOfCaller( ref ) )
+        else if( langFacts( ref.lang ).scopeDecidesBareCalls || !falseEdges.isLocalOfCaller( ref ) )
         {
             return false;
         }
@@ -926,7 +926,7 @@ struct ResolveWorker : ResolveRefs
             }
             return !f.callerCls.empty() && narrower.coneProves( recvEv.inCone( f.callerCls, owner ), ref.lang, f.callerCls, owner, c );
         }
-        if( ref.lang == Lang::Rust || ref.lang == Lang::C )
+        if( langFacts( ref.lang ).scopeDecidesBareCalls )
         {
             // FE-A's rules already keep a receiverless call to what its scope reaches; RUST-USE-PRINT-NAMESPACE: unless an outside glob
             // may bind the name instead (rustOutsideGlobHedges), when only Rule 3's proof keeps the candidate
