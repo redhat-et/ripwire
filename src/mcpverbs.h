@@ -5601,6 +5601,7 @@ inline FromTraceResult fromTraceText( const std::string& root, const std::string
     // forbudget-soft (sibling of the CLI --from-trace): the caller's budget_tokens is named on the root and read as a SOFT
     // target (no ceiling ladder, no over_ceiling for it) — this twin used to shape by it without naming it at all
     in.budgetTokens = budgetTokens;
+    in.logLiteral   = true;   // E10: the CLI twin reads a frameless input as log / exception messages too
     in.fanIn  = &fanIn;
     in.impure = &impure;
     in.redact = redact;

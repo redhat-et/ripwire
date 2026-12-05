@@ -1845,6 +1845,16 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "innermost", "innermost=1: the innermost in-corpus frame (rank 1); its full body is served", true, "frame", MapHeaderRead::No, {}, "from-trace" },
     // 0.6.6 D2: present-only — the root marker beside a next= that names a def handle instead of a spliced line
     { "line_mismatch", "line_mismatch=1: the innermost frame's name bound to a def in another file; next= names the def, not a line", true, "ctx", MapHeaderRead::No, {}, "from-trace" },
+    // E10 (r1204): the no-frame reading — src/tracelocus.h logLiteralBundle (<loglit> + <site> rows); present-only, so a frame answer's legend is unchanged
+    { "fragments", "loglit: no frame in the input, so its lines were read as log/exception MESSAGES and matched to string literals (format holes as wildcards); lines=/read=/matched=: non-empty input lines / those read (the first 64) / those with a site; fragments=: literal fragments searched; comments and code are never literals", true, "loglit", MapHeaderRead::No, {}, "from-trace" },   // also defines lines= read= matched=
+    { "sites", "loglit sites=/shown=: emitting sites matched / rows listed (the first 10)", true, "loglit", MapHeaderRead::No, {}, "from-trace" },   // also defines shown=
+    { "tie", "loglit tie=N: the first N rows share the best evidence; the input cannot tell them apart, so no next= is named", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "frag_capped", "loglit frag_capped=N: N searched fragments hit more than 1024 lines, the rest never scored", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "scan_unclean", "loglit scan_unclean=N: N fragment scans were incomplete (budget or unreadable file)", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "sites_floor", "loglit sites_floor=1: frag_capped= or scan_unclean= fired, so sites= and tie= are floors and rank 1 may be outranked by an unscored site; no next= is named", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "via", "site via=log-literal: a string literal that renders the message, NOT a stack frame", true, "site", MapHeaderRead::No, {}, "from-trace" },
+    { "match", "site match=exact|fragment: the literal (holes as wildcards) renders the whole message / shares only fragments of it", true, "site", MapHeaderRead::No, {}, "from-trace" },
+    { "ln", "site r=N ln=N: rank N, rows in r= order; the input line this site renders; p=/l= the literal's file and line, n=/t= its enclosing symbol", true, "site", MapHeaderRead::No, {}, "from-trace" },
     // batch: src/mcpverbs.h (the <batch>/<q> emit)
     { "verb", "i=/verb=/ok=: sub-query index, its verb text, 1 answered (payload in CDATA) or 0 failed", true, "q", MapHeaderRead::No, {}, "batch" },   // also defines i= ok=
     { "err", "err=: why an ok=0 sub-query failed; no payload follows", true, "q", MapHeaderRead::No, {}, "batch" },

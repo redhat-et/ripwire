@@ -259,6 +259,96 @@ G_RC="$( cd "$WORK" && "$BIN" . --from-trace="traces/garbage.txt" --no-cache >/d
     && ok "garbage input refuses loudly (exit $G_RC, stderr message, empty stdout)" \
     || { no "garbage input should refuse loudly, never an empty map"; printf 'rc=%s out=[%s] err=%s\n' "$G_RC" "$G_OUT" "$G_ERR"; }
 
+# ── E10 (r1204): a FRAMELESS input is read as log / exception messages (via="log-literal") ────────────────────────
+# A log line or the last line of an exception names no path:line, so there is no frame to map; the verb used to refuse
+# while the literal that renders the message sat in the index (expts SWEEP_C E10: 0/20 here, --grep 20/20). Its own
+# root so no frame arm above sees these files. (L1) a logger format string with a %s hole; (L2) an `ExcType: message`
+# line against a `"... %s." % n` raise; (L3) nothing matches -> today's refusal, byte for byte the same stderr; (L4) the
+# same literal at two sites -> both listed, tie= disclosed; (L5) the answer is xmllint-clean and deterministic.
+LOGFX="$WORK/logfx"; mkdir -p "$LOGFX/app"
+cat > "$LOGFX/app/sessions.py" <<'PY'
+import logging
+
+logger = logging.getLogger("app.sessions")
+
+
+def decode(key, data):
+    if not data:
+        logger.warning("Session data corrupted for %s", key)
+        return {}
+    return data
+PY
+cat > "$LOGFX/app/layers.py" <<'PY'
+class DataSource:
+    def __getitem__(self, index):
+        if not isinstance(index, int):
+            raise ValueError("Invalid OGR layer name given: %s." % index)
+        return index
+PY
+cat > "$LOGFX/app/cache_a.py" <<'PY'
+def warm_cache(client):
+    if client is None:
+        raise RuntimeError("Cache backend unavailable for warming")
+    return client
+PY
+cat > "$LOGFX/app/cache_b.py" <<'PY'
+def flush_cache(client):
+    if client is None:
+        raise RuntimeError("Cache backend unavailable for warming")
+    return client
+PY
+cat > "$LOGFX/app/quiet.py" <<'PY'
+def quiet(branch):
+    # don't log Quiet noisy branch reached here, it's noisy
+    x = 1  # "a" Second comment phrase never emitted "b"
+    return branch
+PY
+# 1100 module-level sites of one literal: more than the per-fragment scoring cap (1024), so the cap must fire
+{ for i in $( seq 1 1100 ); do printf 'v%s = "Repeated anchor phrase for the cap arm"\n' "$i"; done; } > "$LOGFX/app/bulk.py"
+loglit(){ printf '%s\n' "$1" | ( cd "$LOGFX" && "$BIN" . --from-trace=- --no-cache 2>/dev/null ); }
+loglit_rc(){ printf '%s\n' "$1" | ( cd "$LOGFX" && "$BIN" . --from-trace=- --no-cache >/dev/null 2>&1 ); echo $?; }
+L1_OUT="$( loglit 'WARNING:app.sessions:Session data corrupted for abc123' )"; L1_RC="$( loglit_rc 'WARNING:app.sessions:Session data corrupted for abc123' )"
+L1_TOP="$( printf '%s' "$L1_OUT" | grep -o '<site r="1"[^>]*>' )"
+{ [ "$L1_RC" = 0 ] && printf '%s' "$L1_TOP" | grep -q 'via="log-literal" match="exact" n="decode"' && printf '%s' "$L1_TOP" | grep -q 'p="app/sessions.py" l="8"' \
+  && ! printf '%s' "$L1_OUT" | grep -q '<frame ' && printf '%s' "$L1_OUT" | grep -q '^<ctx [^>]*next="--expand=app/sessions.py:decode"' \
+  && printf '%s' "$L1_OUT" | grep -q '<loglit lines="1" read="1" matched="1"'; } \
+    && ok "(L1) a frameless log line anchors on its format string: rank 1 = decode, match=exact, via=log-literal, no <frame>" \
+    || { no "(L1) log line 'Session data corrupted for abc123' did not anchor on decode (rc=$L1_RC)"; printf '%s\n' "$L1_OUT" | tail -c 600; echo; }
+L2_OUT="$( loglit 'ValueError: Invalid OGR layer name given: foo.' )"; L2_RC="$( loglit_rc 'ValueError: Invalid OGR layer name given: foo.' )"
+L2_TOP="$( printf '%s' "$L2_OUT" | grep -o '<site r="1"[^>]*>' )"
+{ [ "$L2_RC" = 0 ] && printf '%s' "$L2_TOP" | grep -q 'match="exact" n="DataSource::__getitem__"' && printf '%s' "$L2_TOP" | grep -q 'l="4"'; } \
+    && ok "(L2) an 'ExcType: message' line anchors on the raise's format string: rank 1 = DataSource::__getitem__, exact" \
+    || { no "(L2) exception line did not anchor on DataSource::__getitem__ (rc=$L2_RC)"; printf '%s\n' "$L2_OUT" | tail -c 600; echo; }
+L3_LINE='WARNING:app.x:Totally unrelated wording appears nowhere here'
+L3_OUT="$( loglit "$L3_LINE" )"; L3_RC="$( loglit_rc "$L3_LINE" )"
+L3_ERR="$( printf '%s\n' "$L3_LINE" | ( cd "$LOGFX" && "$BIN" . --from-trace=- --no-cache 2>&1 >/dev/null ) )"
+{ [ "$L3_RC" = 1 ] && [ -z "$L3_OUT" ] && [ "$L3_ERR" = "ripwire: --from-trace: no stack-trace / sanitizer / compiler frames found in '<stdin>' — nothing to map" ]; } \
+    && ok "(L3) a line no literal renders keeps today's refusal (exit 1, the same stderr sentence, empty stdout) — no guessing" \
+    || { no "(L3) an unmatched frameless line did not refuse as before (rc=$L3_RC)"; printf 'out=[%s] err=[%s]\n' "$L3_OUT" "$L3_ERR"; }
+L4_OUT="$( loglit 'RuntimeError: Cache backend unavailable for warming' )"
+{ printf '%s' "$L4_OUT" | grep -q '<loglit [^>]*tie="2"' && ! printf '%s' "$L4_OUT" | grep -q '^<ctx [^>]*next=' && printf '%s' "$L4_OUT" | grep -q 'n="warm_cache"' && printf '%s' "$L4_OUT" | grep -q 'n="flush_cache"'; } \
+    && ok "(L4) the same literal at two sites: both rows listed, tie=\"2\" disclosed, and no next= picks one of them" \
+    || { no "(L4) a two-site literal did not list both sites with tie=\"2\""; printf '%s\n' "$L4_OUT" | tail -c 600; echo; }
+# (L6) comment text is never a literal: an apostrophe comment, and quoted words inside a comment, both refuse
+L6A_RC="$( loglit_rc 'WARNING:app:Quiet noisy branch reached here' )"; L6B_RC="$( loglit_rc 'RuntimeError: Second comment phrase never emitted' )"
+{ [ "$L6A_RC" = 1 ] && [ "$L6B_RC" = 1 ]; } \
+    && ok "(L6) comment text (an apostrophe comment; words between two quotes inside a comment) is never served as a log literal" \
+    || no "(L6) comment text was served as a log literal (rc=$L6A_RC/$L6B_RC, want 1/1)"
+# (L7) the per-fragment scoring cap FIRES here (1100 sites > 1024): frag_capped= and sites_floor= say so, and no next= is named
+L7_OUT="$( loglit 'Repeated anchor phrase for the cap arm' )"
+{ printf '%s' "$L7_OUT" | grep -q '<loglit [^>]*frag_capped="[1-9][0-9]*"[^>]*sites_floor="1"' && ! printf '%s' "$L7_OUT" | grep -q '^<ctx [^>]*next='; } \
+    && ok "(L7) the scoring cap fired (1100 sites > 1024): frag_capped>0 + sites_floor=1, and no next= over a cut set" \
+    || { no "(L7) the fired scoring cap is not disclosed as a floor (or next= still named)"; printf '%s\n' "$L7_OUT" | grep -o '<ctx [^>]*>\|<loglit [^>]*>'; }
+if command -v xmllint >/dev/null 2>&1; then
+    L5_B="$( loglit 'WARNING:app.sessions:Session data corrupted for abc123' )"
+    { [ "$L1_OUT" = "$L5_B" ] && printf '%s' "$L1_OUT" | xmllint --noout - 2>/dev/null && printf '%s' "$L4_OUT" | xmllint --noout - 2>/dev/null \
+  && printf '%s' "$L7_OUT" | xmllint --noout - 2>/dev/null; } \
+        && ok "(L5) the log-literal answer is xmllint-clean and byte-identical across runs" \
+        || no "(L5) the log-literal answer is malformed or non-deterministic"
+else
+    printf '  SKIP  (L5) xmllint (not installed)\n'
+fi
+
 # ── missing trace file refuses loudly too ──────────────────────────────────────────────────────────────
 M_RC="$( cd "$WORK" && "$BIN" . --from-trace="traces/does_not_exist.txt" --no-cache >/dev/null 2>&1; echo $? )"
 if [ "$M_RC" -ne 0 ]; then ok "missing trace file refuses (exit $M_RC)"; else no "missing trace file should refuse"; fi
