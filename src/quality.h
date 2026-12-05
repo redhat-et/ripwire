@@ -8045,30 +8045,29 @@ inline void writeDefectSiteLines( std::ostream& f, const std::vector<DefectSiteK
 // "tangle <key> <packed>" (packTangle), both hex; and the block facts alike: "tanglecapon 1", then "tanglecap <key> <packed>"
 // (packTangleCap). A sidecar without "tanglecapon" was scored without the block cap.
 // API-ARITY-PUBLIC-SET: the public-only arity map, after its recorded-at-all line (a sidecar without it compares the all-symbol MAX)
+// A count map with its recorded-at-all line: "<tag>on 1" when known, then "<tag> <key hex> <count decimal>" per entry.
+inline void writeKnownCountLines( std::ostream& f, std::string_view tag, bool known, const gtl::btree_map<std::uint64_t, std::uint32_t>& m )
+{
+    if( known )
+    {
+        f << tag << "on 1\n";
+    }
+    for( const auto& [h, v] : m )
+    {
+        f << tag << ' ' << std::hex << h << std::dec << ' ' << v << '\n';
+    }
+}
+
 inline void writePublicArityLines( std::ostream& f, const Snapshot& s )
 {
-    if( s.publicParamsKnown )
-    {
-        f << "apiparamson 1\n";
-    }
-    for( const auto& [h, v] : s.publicParamsBySym )
-    {
-        f << "apiparams " << std::hex << h << std::dec << ' ' << v << '\n';
-    }
+    writeKnownCountLines( f, "apiparams", s.publicParamsKnown, s.publicParamsBySym );
 }
 
 // placeholder's debug-leftover facet: whether its counts were taken (a sidecar without `dbgon` is compared without them), then the part
 // of each placeholder count that is counted prints.
 inline void writeDebugLines( std::ostream& f, const Snapshot& s )
 {
-    if( s.debugKnown )
-    {
-        f << "dbgon 1\n";
-    }
-    for( const auto& [h, v] : s.debugBySym )
-    {
-        f << "dbg " << std::hex << h << std::dec << ' ' << v << '\n';
-    }
+    writeKnownCountLines( f, "dbg", s.debugKnown, s.debugBySym );
 }
 
 inline void writeTangleLines( std::ostream& f, const Snapshot& s )
