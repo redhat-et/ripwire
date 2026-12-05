@@ -730,6 +730,7 @@ for _g in \
     importprovedsplitscheck \
     importrowshortcheck \
     importspellingcheck \
+    includeadjmemocheck \
     includeanglecheck \
     includeprecisecheck \
     indexoutcheck \
