@@ -34,6 +34,13 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-05, train integration/train-072-qd (#1008's m5-1204-qd linearized onto main d0d7aabfa): RE-PINNED ONCE with
+#   UPDATE_GOLDEN=1 on the train tip. Watched text: (1) kCacheVersion and kIngestCacheVersionMirror 59 -> 60 (debug-leftover:
+#   the construct hits gain the debug-print shape tag); (2) kQSnapCacheScheme 47 -> 49 in one step above main's v47
+#   (CLONE-ROW-AT bodySetBySym, kept after the coupling record): v48 = perf-shape's perfShapeBySym, v49 = debug-leftover's
+#   debugBySym + its known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym (test/lib/qsnapblob.py walks
+#   them). kParserVer stays main's 372: no extraction change. The M5 train's own pin (3c1d50d046…, on 89c597dd4) is not taken.
+#   Hash 88a2de184f…52d697705.
 # 2026-12-04, lane qd-debug-leftover (rebased onto main 12-05: its 47 is 49): Watched text: kCacheVersion and kIngestCacheVersionMirror
 #   59 -> 60 (the construct hits gain the debug-print shape tag); kQSnapCacheScheme 48 -> 49 (debugBySym + its known byte after
 #   placeholderBySym). Re-pinned once at the train tip (see the train entry above when present).
