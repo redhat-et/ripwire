@@ -16,10 +16,21 @@
 #        defines their subjects: OFF routes each to --defs (premise, counted); ON routes none of them there and no ON page carries stop=
 #   (S)  STOP KEPT: a one-name "Where is `X` defined?" still routes to --defs and keeps its stop= ON
 #   (B)  NOSTOP: "Where is `X` defined, and is it exported?" (another part, no wh-word) still routes to --defs ON, without stop=
-#   (I)  IMPACT ROUTES UNCHANGED: the cu-21, cu-22, cu-23 questions (routed --impact) are ON byte for byte as OFF
+#   (I)  IMPACT ROUTES: the cu-21, cu-22, cu-23 questions (routed --impact) are ON as OFF, except that ON never carries stop= (each is
+#        multi-part: MP below)
+#   (F1) RE-EXPORT / MULTI-PART (REV-071): "where defined + which re-export hops" and "defined, and how many hops does its import chain
+#        take" get the ranked page (no route, no stop=); "defined and what is affected transitively" carries no stop= on any route;
+#        "defined in tr/trace/…" (one part: `trace` is a path segment) routes to --defs with its stop=
+#   (F2) NOSTOP: "Is `X` exported, and where is it defined?" and "Where is `X` defined? Does it handle …" carry no stop=
+#   (F3) the five REV-071 change / prose questions (fix …, rename … and update …, who uses GitHub …, definition(s) of …, what depends on
+#        … (e.g. …)) on this repo are served ON byte for byte as OFF (the widening adds no class)
+#   (F4) a multi-part where-defined question the CUE rule classes as a lookup ("Where is `budgetedPlan` defined and why …"), flagless and
+#        --legend=compact: ON page 1 states no budget_bytes="7000" and no stop=; OFF --legend=compact states it (premise)
+#   (F5) "Where is `which` defined?" and "In the live server, where is `X` defined?" route to --defs with stop= (backtick words and a
+#        leading locative clause are not parts)
 #   (O)  OFF: with LOOKUPWIDEN_BASE_BIN set (a build of the parent commit), RIPWIRE_LOOKUP_WIDEN=0 is byte-identical to it on every call
 #   (R)  every run exited 0; (X) every ON page is well formed (xmllint)
-# RED FIRST: on the parent build (W), (G)'s premise, (H) and (B) fail.
+# RED FIRST: on the parent build (W), (G)'s premise, (H) and (B) fail; on 58289f5da (F1), (F2), (F3), (F4), (F5) and (I)'s stop fail.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
@@ -36,7 +47,7 @@ python3 -I - "$BIN" "$WORK" "${LOOKUPWIDEN_BASE_BIN:-}" "$ROOT" <<'PY'
 import os, re, subprocess, sys
 BIN, WORK, BASE, ROOT = sys.argv[1:5]
 fails = 0
-seen = {k: 0 for k in ("W", "G", "Hp", "H", "S", "B", "I", "O")}
+seen = {k: 0 for k in ("W", "G", "Hp", "H", "S", "B", "I", "O", "F1", "F2", "F3", "F4", "F5")}
 def say(good, msg):
     global fails
     print(("  PASS  " if good else "  FAIL  ") + msg)
@@ -62,6 +73,8 @@ def root(a):
 def attr(tag, a):
     m = re.search(r"\s" + a + r'="([^"]*)"', tag); return m.group(1) if m else None
 def routed_defs(a): return re.search(r'<route [^>]*--defs=', a) is not None
+def routed(a): return re.search(r'<route ', a) is not None
+def routed_impact(a): return re.search(r'<route [^>]*--impact=', a) is not None
 def wf(label, a):
     x = subprocess.run(["xmllint", "--noout", "-"], input=a.encode(), capture_output=True)
     say(x.returncode == 0, f"(X) {label}: well formed")
@@ -92,11 +105,26 @@ for q, rule in W:
     say(boff != "7000" and (bon == "7000" or (bon is None and non <= 7000 < noff)),
         f"(W) {rule} {q!r}: ON page 1 {non} B budget_bytes={bon}, OFF page 1 {noff} B budget_bytes={boff}")
     seen["W"] += 1
+# REV-071 F3: change requests and prose that the widening read as lookups
+G += [("fix the bug in serveForPage where the declared cap is ignored on page 2", "F3"), ("rename forClassCapBytes and update its callers and tests", "F3"),
+      ("who uses GitHub tokens", "F3"), ("definition(s) of the main paging loop", "F3"), ("what depends on the page budget (e.g. the legend)", "F3")]
 for q, rule in G:
     on, off = pair(ROOT, ["--for=" + q], q)
+    if rule == "F3": seen["F3"] += 1
     # the widening adds nothing here: ON is OFF (a cap the cue rule already sets, as on the G3 "where is X imported from" form, stays)
-    say(on == off, f"(G) {rule} {q!r}: ON is OFF byte for byte (budget_bytes={attr(root(on), 'budget_bytes')}, {len(on)} B)")
+    say(on == off, f"({'F3' if rule == 'F3' else 'G'}) {rule} {q!r}: ON is OFF byte for byte (budget_bytes={attr(root(on), 'budget_bytes')}, {len(on)} B)")
     seen["G"] += 1
+
+# REV-071 F4: the cue class under the shared guard
+for q in ("Where is `budgetedPlan` defined and why does it cut page 1?",):
+    for extra in ([], ["--legend=compact"]):
+        on, off = pair(ROOT, ["--for=" + q] + extra, q + " " + " ".join(extra))
+        bon, boff = attr(root(on), "budget_bytes"), attr(root(off), "budget_bytes")
+        # the flagless OFF call is the --defs route (no page budget); the cue rule's lookup cap shows on the spelled-legend page
+        if extra:
+            say(boff == "7000", f"(F4) {q!r} {extra}: premise: OFF page 1 states budget_bytes={boff} (the cue rule's lookup cap)")
+        say(bon != "7000" and attr(root(on), "stop") is None, f"(F4) {q!r} {extra}: ON page 1 budget_bytes={bon} (not the lookup cap), stop={attr(root(on), 'stop')!r}")
+        seen["F4"] += 1
 
 # ── (H) / (S) / (B) / (I): a fixture that defines the dev rows' subjects ───────────────────────────────────────────────────────────
 fx = fixture("rows", {
@@ -114,6 +142,8 @@ fx = fixture("rows", {
  "django/contrib/auth/models.py": "from .signals import user_logged_in\n\nclass User:\n    last_login = None\n\ndef update_last_login(sender, user, **kwargs):\n    user.last_login = 1\n\nuser_logged_in.connect(update_last_login)\n",
  "web/util.ts": "export function uniqueLookupFn(a: number): number {\n  return a + 1;\n}\n",
  "web/app.ts": "import { uniqueLookupFn } from './util';\n\nexport function run(): number {\n  return uniqueLookupFn(2);\n}\n",
+ "tr/trace/tracefmt.ts": "export function traceScopedFn(a: number): number {\n  return a - 1;\n}\n",
+ "web/which.ts": "export function which(a: number): number {\n  return a * 2;\n}\n\nexport function pick(): number {\n  return which(3);\n}\n",
  "Common/helper_cuda.h": "inline int _ConvertSMVer2Cores(int major, int minor)\n{\n    return major * 64 + minor;\n}\n\ninline int gpuGetMaxGflopsDeviceId()\n{\n    return _ConvertSMVer2Cores(8, 0);\n}\n",
  "Common/helper_cuda_drvapi.h": "#include <sstream>\ninline bool findFatbinPath(const char *module_file, std::ostringstream &out)\n{\n    out << module_file;\n    return true;\n}\n",
  "samples/deviceQuery.cpp": "#include \"../Common/helper_cuda.h\"\n#include \"../Common/helper_cuda_drvapi.h\"\nint main()\n{\n    std::ostringstream o;\n    findFatbinPath(\"m\", o);\n    return gpuGetMaxGflopsDeviceId() + _ConvertSMVer2Cores(7, 5);\n}\n",
@@ -150,11 +180,34 @@ I = [("cu-21", "I want to change the signature of `_ConvertSMVer2Cores` in Commo
      ("cu-23", "What depends on `gpuGetMaxGflopsDeviceId` in Common/helper_cuda.h — direct callers and the main indirect path? Roughly how many samples would be affected by a behaviour change?")]
 for rid, q in I:
     on, off = pair(fx, ["--for=" + q], rid)
-    say(on == off, f"(I) {rid}: ON is OFF byte for byte (route={re.search(r'<route [^>]*', on) is not None}, stop={attr(root(on), 'stop') is not None}, {len(on)} B)")
+    # a multi-part question is never a stop page (REV-071 F1); the route is OFF's (the stop page's own form aside, applyStopPage)
+    same = on == off or (attr(root(off), "stop") is not None and routed_impact(on) == routed_impact(off) and routed(on) == routed(off))
+    say(same and attr(root(on), "stop") is None,
+        f"(I) {rid}: ON is OFF but for stop= (route={routed(on)}, ON stop={attr(root(on), 'stop')!r}, OFF stop={attr(root(off), 'stop') is not None}, {len(on)} B)")
     seen["I"] += 1
+# ── (F1) / (F2) / (F5) on the same fixture ──
+for q, want in (("Where is `uniqueLookupFn` defined and which re-export hops does the import pass through?", "ranked"),
+                ("Where is `uniqueLookupFn` defined, and how many hops does its import chain take?", "ranked"),
+                ("Where is `uniqueLookupFn` defined and what is affected transitively?", "nostop"),
+                ("Where is `traceScopedFn` defined in tr/trace/tracefmt.ts?", "defs-stop")):
+    on, off = pair(fx, ["--for=" + q], q)
+    st = attr(root(on), "stop")
+    good = {"ranked": not routed(on) and st is None, "nostop": st is None,
+            "defs-stop": routed_defs(on) and not routed_impact(on) and (st or "").startswith("exact")}[want]
+    say(good, f"(F1) {q!r}: want {want}; ON route={re.search(r'<route [^>]*', on).group(0)[:60] if routed(on) else None!r} stop={st!r}")
+    seen["F1"] += 1
+for q in ("Is `uniqueLookupFn` exported, and where is it defined?", "Where is `uniqueLookupFn` defined? Does it handle an empty question?"):
+    on, off = pair(fx, ["--for=" + q], q)
+    say(attr(root(on), "stop") is None, f"(F2) {q!r}: ON routed={routed(on)} stop={attr(root(on), 'stop')!r}")
+    seen["F2"] += 1
+for q in ("Where is `which` defined?", "In the live server, where is `uniqueLookupFn` defined?"):
+    on, off = pair(fx, ["--for=" + q], q)
+    say(routed_defs(on) and (attr(root(on), "stop") or "").startswith("exact"), f"(F5) {q!r}: ON routed to --defs={routed_defs(on)} stop={attr(root(on), 'stop')!r}")
+    seen["F5"] += 1
 print("  counts: " + " ".join(f"{k}={v}" for k, v in seen.items()))
 for k, what in (("W", "widened questions"), ("G", "guarded questions"), ("H", "multi-part where-defined questions OFF routes"), ("S", "one-name stop pages"),
-                ("B", "another-part where-defined pages"), ("I", "impact routes")):
+                ("B", "another-part where-defined pages"), ("I", "impact routes"), ("F1", "re-export / multi-part routes"), ("F2", "two-part where-defined pages"),
+                ("F3", "change / prose questions"), ("F4", "multi-part cue-class questions"), ("F5", "one-part stop pages")):
     say(seen[k] > 0, f"({k}) {what}: {seen[k]} seen (an arm that saw nothing fails)")
 print("lookupwidencheck: " + ("PASS" if fails == 0 else f"FAIL ({fails})"))
 sys.exit(1 if fails else 0)

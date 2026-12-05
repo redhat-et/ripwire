@@ -97,16 +97,7 @@ namespace detail
     }
     return ( mark && letter ) || hump || ( letter && digit );
 }
-[[nodiscard]] inline bool fileShaped( std::string_view n )
-{
-    if( n.find( '/' ) != std::string_view::npos )
-    {
-        return true;
-    }
-    static constexpr std::string_view kExt[] = { ".h", ".hpp", ".c", ".cc", ".cpp", ".cu", ".cuh", ".py", ".ts", ".tsx", ".js", ".go", ".rs", ".rb", ".java", ".cs" };
-    const std::string lower = rw::routeLower( n );
-    return std::ranges::any_of( kExt, [ & ]( std::string_view e ) { return lower.ends_with( e ); } );
-}
+[[nodiscard]] inline bool fileShaped( std::string_view n ) { return forroute::detail::pathShaped( n ); }
 // The question's code-shaped names (q as typed: a camel hump is case-sensitive): every backtick span, then the code-shaped tokens of the
 // text outside them; and how many of them are not files.
 struct Names
@@ -159,7 +150,13 @@ struct Names
         {
             t.remove_suffix( 1 );
         }
-        if( codeShaped( t ) )
+        // prose, not a name (REV-071 F3): a plural "definition(s)" (its ")" stripped above) and the abbreviations e.g / i.e / etc
+        if( t.ends_with( "(s" ) )
+        {
+            t.remove_suffix( 2 );
+        }
+        static constexpr std::string_view kAbbrev[] = { "e.g", "i.e", "etc", "vs", "cf" };
+        if( codeShaped( t ) && std::ranges::find( kAbbrev, rw::routeLower( t ) ) == std::ranges::end( kAbbrev ) )
         {
             count( t );
         }
@@ -200,21 +197,26 @@ struct Names
         return forroute::detail::isBoundary( lq, at ) && i > head && i + 1 < lq.size() && lq[ i ] == '.' && ( lowerName( lq[ i + 1 ] ) || lq[ i + 1 ] == '.' );
     } );
 }
-// G4 an add / write request: the question starts with add | write | implement | create | make, or says "add a new"
+// G4 an add / write / edit request: the question starts with add | write | implement | create | make, or an edit verb (REV-071 F3: "fix
+// the bug in `X` where the declared cap …", "rename `X` and update its callers" are change requests, not lookups; "change" only when
+// not "change impact"), or says "add a new"
 [[nodiscard]] inline bool addRequest( std::string_view lq )
 {
-    static constexpr std::string_view kVerbs[] = { "add", "write", "implement", "create", "make" };
+    static constexpr std::string_view kVerbs[] = { "add", "write", "implement", "create", "make", "fix", "rename", "refactor", "update",
+                                                   "remove", "delete", "edit", "modify", "rewrite", "replace", "move", "extend",
+                                                   "support", "debug", "migrate", "convert", "change" };
     const std::size_t start = lq.find_first_not_of( " \t\n\r\f\v" );
     const std::string_view head = start == std::string_view::npos ? std::string_view() : lq.substr( start );
     const bool leads = std::ranges::any_of( kVerbs, [ & ]( std::string_view v )
     {
-        return head.starts_with( v ) && forroute::detail::isBoundary( head, v.size() );
+        return head.starts_with( v ) && forroute::detail::isBoundary( head, v.size() ) && !( v == "change" && hasPhrase( head, "change impact" ) );
     } );
     return leads || hasPhrase( lq, "add a new" );
 }
 inline constexpr std::string_view kW1Words[] = { "definition", "defined", "declaration", "declared", "defines" };
-inline constexpr std::string_view kW2Words[] = { "callers", "call sites", "call-sites", "who calls", "who launches", "who invokes", "who uses",
-                                                 "who runs", "what calls", "what launches", "what invokes", "what uses", "what runs" };
+// "who uses" / "what uses" are not W2 (REV-071 F3): "who uses GitHub tokens" asks about a concept; no measured row spelled them
+inline constexpr std::string_view kW2Words[] = { "callers", "call sites", "call-sites", "who calls", "who launches", "who invokes",
+                                                 "who runs", "what calls", "what launches", "what invokes", "what runs" };
 inline constexpr std::string_view kW4Words[] = {
     "what breaks if", "what depends on", "change impact", "affected by a change to",
     "which test run if i change", "which tests run if i change", "which test files run if i change", "which tests files run if i change",
@@ -300,11 +302,22 @@ inline constexpr std::string_view kW3Kinds[] = { "struct", "class", "function", 
     }
 }
 
-// THE ONE CLASS FUNCTION: the lookup a question asks, or None (exploratory) — the cue rule's class, else the widened one.
+// THE ONE CLASS FUNCTION: the lookup a question asks, or None (exploratory) — the cue rule's class, else the widened one. The shared
+// guard (forroute.h multiPartQuestion) reads the cue class too (REV-071 F4): a multi-part where-defined or who-calls question ("Where is
+// `X` defined and why does it …") left the --defs route, so it is not served the lookup cap either.
 [[nodiscard]] inline Lookup lookupClass( std::string_view q )
 {
     const Lookup cue = cueClass( q );
-    return cue != Lookup::None || !lookupwiden::lookupWidenOn() ? cue : detail::widenedClass( q );
+    if( !lookupwiden::lookupWidenOn() )
+    {
+        return cue;
+    }
+    if( cue == Lookup::None )
+    {
+        return detail::widenedClass( q );
+    }
+    const bool guarded = ( cue == Lookup::WhereDefined || cue == Lookup::WhoCalls ) && forroute::multiPartQuestion( rw::routeLower( q ) );
+    return guarded ? Lookup::None : cue;
 }
 
 [[nodiscard]] inline bool isLookup( std::string_view q ) { return lookupClass( q ) != Lookup::None; }
