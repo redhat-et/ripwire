@@ -15,6 +15,7 @@
 #      Real in-window writes of those lines: TWO (A, B) -> the row gates, exactly as it does with no re-indent (arm R).
 #   R  control:   arm W with C a CONTENT edit of line 3 instead of a re-indent -> two real rewrites -> gates. Both
 #      binaries must agree here: the fix moves only rows a whitespace-only commit decided.
+#   P  Python: a re-indent that moves a line into an if-block is a REWRITE there; -w is per-language and Python is out.
 #   S  spawn parity: RIPWIRE_STATS=1 git_spawns= is identical on W and R (the fix adds no git process).
 #
 # Out of scope, pinned so a later change is a decision (not drift): the per-FILE window count that is gate 1 and the
@@ -76,11 +77,24 @@ write_f "$R/a.c" '    ' '    ' 1 3; commit_at "$R" "$IN2" B
 write_f "$R/a.c" '    ' '    ' 9 3; commit_at "$R" "$IN3" C          # C: a CONTENT edit of line 3
 working_edit "$R"
 
+# P  Python (indentation is structure): arm W's shape, but C moves line 4 INTO the if-block by re-indenting it — a real
+#    rewrite. -w is not applied to Python (blameIgnoresWhitespace), so B and C both count -> the row gates.
+P="$WORK/P"; mkdir -p "$P"
+git -C "$P" init -q; git -C "$P" config user.email dev@x.com; git -C "$P" config user.name Dev
+printf 'def g():\n    return 0\n' > "$P/b.py"; git -C "$P" add -A
+GIT_AUTHOR_DATE="@$(( OLD - 86400 )) +0000" GIT_COMMITTER_DATE="@$(( OLD - 86400 )) +0000" git -C "$P" commit -qm root
+write_py(){ printf 'def f(x):\n    if x:\n        a = %s\n%sb = %s\n    return a + b\n' "$1" "$2" "$3" > "$P/a.py"; }
+write_py 1 '    ' 2; git -C "$P" add -A
+GIT_AUTHOR_DATE="@$OLD +0000" GIT_COMMITTER_DATE="@$OLD +0000" git -C "$P" commit -qm A
+write_py 3 '    ' 2;     commit_at "$P" "$IN2" B          # B: content edit of line 3
+write_py 3 '        ' 2; commit_at "$P" "$IN3" C          # C: line 4 re-indented into the if-block (semantic)
+write_py 5 '    ' 6                                       # working edit rewrites lines 3-4
+
 # row REPO -> the short-horizon-churn <r .../> element for f, or empty
 row(){ "$BIN" "$1" --quality-delta --legend=compact 2>/dev/null \
          | tr '>' '\n' | grep '<r kind="short-horizon-churn" sym="f"' | head -1; }
-RW="$( row "$W" )"; RM="$( row "$M" )"; RR="$( row "$R" )"
-echo "  W: ${RW:-<none>}"; echo "  M: ${RM:-<none>}"; echo "  R: ${RR:-<none>}"
+RW="$( row "$W" )"; RM="$( row "$M" )"; RR="$( row "$R" )"; RP="$( row "$P" )"
+echo "  W: ${RW:-<none>}"; echo "  M: ${RM:-<none>}"; echo "  R: ${RR:-<none>}"; echo "  P: ${RP:-<none>}"
 
 # W: a re-indent is not a second rewrite -> the row is informational (churn self, no gating attribute)
 if [ -n "$RW" ] && printf '%s' "$RW" | grep -q 'churn="self"' && ! printf '%s' "$RW" | grep -q 'gating="1"'; then
@@ -99,6 +113,12 @@ if printf '%s' "$RR" | grep -q 'gating="1"'; then
     ok "R: two in-window content rewrites still gate (control)"
 else
     no "R: control row lost its gate: ${RR:-<no row>}"
+fi
+# P: Python keeps plain blame — a re-indent that moves a line into a block is a rewrite and counts
+if printf '%s' "$RP" | grep -q 'gating="1"'; then
+    ok "P: a Python re-indent (block structure) still counts as a rewrite (row gates)"
+else
+    no "P: a Python re-indent was read through as whitespace: ${RP:-<no row>}"
 fi
 # F: pinned scope boundary — the per-file window count (now=) still counts the re-indent commit
 if printf '%s' "$RW" | grep -q 'now="2"'; then

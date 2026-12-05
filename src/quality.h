@@ -8699,6 +8699,40 @@ inline std::string gitBlameConfigPins( const std::string& root )
     return hasFile ? " -c blame.ignoreRevsFile=" + shSingleQuote( ignoreRevs ) : std::string( " -c blame.ignoreRevsFile=" );
 }
 
+// Is a whitespace-only change to `relPath` a non-change (so churn blame may read through it with `-w`)? TRUE only for a
+// language whose grammar gives leading whitespace no meaning. Everything else stays plain blame, so a re-indent counts as
+// the rewrite it is: Python and GDScript (indentation is block structure), YAML (nesting), Markdown (indented code), Bash
+// (`<<-` heredocs strip tabs only), TOML, and every path no extension classifies (a Makefile's recipe tabs, Haskell's
+// layout rule). Known limit, accepted: `-w` also ignores whitespace INSIDE a line, string literals included.
+inline bool blameIgnoresWhitespace( std::string_view relPath ) noexcept
+{
+    switch( langOfPath( relPath ) )
+    {
+        case Lang::Cpp:
+        case Lang::C:
+        case Lang::ObjC:
+        case Lang::Java:
+        case Lang::CSharp:
+        case Lang::Go:
+        case Lang::Rust:
+        case Lang::Swift:
+        case Lang::TypeScript:
+        case Lang::JavaScript:
+        case Lang::Php:
+        case Lang::Kotlin:
+        case Lang::Dart:
+        case Lang::Lua:
+        case Lang::Ruby:
+        case Lang::Elixir:
+        case Lang::Clojure:
+        case Lang::Json:
+        case Lang::Proto:
+            return true;
+        default:
+            return false;   // indentation-significant, whitespace-sensitive or unclassified: a re-indent is a rewrite
+    }
+}
+
 // Blame `root`'s HEAD over `relPath`'s [startLine, startLine+lineCount-1] and APPEND, to `outShas`, the
 // fnv1a64 of every DISTINCT commit that last wrote a line in that range at or after `windowCutoffEpoch` (the
 // same cutoff basis gitFileCommitCountsInDayWindow and gitWindowRefSha use: HEAD's own committer epoch minus
@@ -8732,6 +8766,8 @@ inline std::string gitBlameConfigPins( const std::string& root )
 // content modifications as whitespace-only. `-w` reads attribution through whitespace-only changes: the same one spawn per
 // hunk, no new process, and a blame-only flag (no history walk reaches it). The per-FILE window count (gate 1, now=) is
 // `git log --raw` and still counts a whitespace-only commit — making it content-aware means reading blobs on the walk.
+// PER LANGUAGE (T3 review): `-w` is applied only where leading whitespace carries no meaning (blameIgnoresWhitespace). In
+// Python, YAML, a Makefile or Haskell a re-indent moves code between blocks, so there it IS a rewrite and blame stays plain.
 inline bool gitBlameRangeWindowCommits( const std::string& root, const std::string& relPath,
                                         std::uint32_t startLine, std::uint32_t lineCount, std::int64_t windowCutoffEpoch,
                                         std::vector<std::uint64_t>& outShas )
@@ -8741,7 +8777,7 @@ inline bool gitBlameRangeWindowCommits( const std::string& root, const std::stri
         return true;
     }
     const std::string cmd = gitCmd( " -c core.quotepath=false" ) + gitBlameConfigPins( root ) + " -C " + shSingleQuote( root )
-                          + " blame --no-ext-diff --no-textconv -w --porcelain -L " + std::to_string( startLine ) + ",+" + std::to_string( lineCount )
+                          + " blame --no-ext-diff --no-textconv" + ( blameIgnoresWhitespace( relPath ) ? " -w" : "" ) + " --porcelain -L " + std::to_string( startLine ) + ",+" + std::to_string( lineCount )
                           + " HEAD -- " + shSingleQuote( relPath ) + " 2>/dev/null";
     std::FILE* pipe = os::popen( cmd.c_str(), "r" );
     if( !pipe )
