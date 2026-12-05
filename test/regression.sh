@@ -301,6 +301,7 @@ for _g in \
     abicheck \
     accessshapecheck \
     ackonlycheck \
+    actkeepcheck \
     actlinecheck \
     adaptivecheck \
     adaptivecutshapecheck \

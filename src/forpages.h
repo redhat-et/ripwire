@@ -437,6 +437,7 @@ struct Stream
     std::vector<Cut>                cuts;
     std::size_t                     keyBegin = 0, keyEnd = 0;   // KB1: the key-body group (legend comment + <bodies of="key">), or empty
     std::vector<std::size_t>        gone;   // LD1: the document-legend clauses page 1 sheds to the later pages that use them (scope::shed)
+    std::size_t                     actBegin = std::string_view::npos, actEnd = std::string_view::npos;   // the act line (markActLine), or npos
 };
 
 // KB1: find the key-body group (its legend comment, then <bodies of="key">) among the stream's blocks and mark every cut with the group
@@ -467,6 +468,8 @@ inline void markActLine( Stream& st )
         if( !b.comment && b.name == "act" )
         {
             for( Cut& cut : st.cuts ) { cut.free += uncountedBefore( cut.at, b.begin, b.end ); }
+            st.actBegin = b.begin;
+            st.actEnd   = b.end;
             return;
         }
     }
@@ -505,7 +508,19 @@ inline void markActLine( Stream& st )
 //                   section (shown= on a continued <tail> is the whole tail's, not this page's);
 //   deferred="A B"  every top-level element that STARTS on a later page, each name once, in answer order.
 // Present or disclosed-deferred: a reader of page 1 holds either the section or its name and the next= that reaches it.
-[[nodiscard]] inline std::string sectionAttrs( const Stream& st, const Cut& end )
+// ACT-KEEP: does page 1, ending at `pageOneEnd`, carry the act line although the line starts past its end? Only where a CLASS cap cut rows
+// (classPlan step 3): the cut never takes the act line — page 1 carries it after its last row, inside the cap (deliveredFirstPage counts
+// it, so capPlan cuts one more row instead), and the page that would hold it in answer order does not serve it again.
+[[nodiscard]] inline bool actCarried( const Stream& st, const PageAsk& ask, std::size_t pageOneEnd ) noexcept
+{
+    return ask.classCap && ask.rowsCut && st.actBegin != std::string_view::npos && st.actBegin >= pageOneEnd;
+}
+// The bytes of the act line that lie at or past `at` (0 when not carried): withheld_bytes= does not count what page 1 carries.
+[[nodiscard]] inline std::size_t carriedActAfter( const Stream& st, bool carried, std::size_t at ) noexcept
+{
+    return carried && st.actBegin >= at ? st.actEnd - st.actBegin : 0;
+}
+[[nodiscard]] inline std::string sectionAttrs( const Stream& st, const Cut& end, bool actOnPageOne = false )
 {
     std::string a;
     if( end.openSec != std::string_view::npos ) { a += " continued=\"" + std::string( st.blocks[ end.openSec ].name ) + "\""; }
@@ -513,7 +528,8 @@ inline void markActLine( Stream& st )
     for( std::size_t k = 0; k < st.streamBlocks; ++k )
     {
         const answerfirst::Block& b = st.blocks[ k ];
-        if( !b.comment && b.begin >= end.at && std::ranges::find( later, b.name ) == later.end() ) { later.push_back( b.name ); }
+        const bool carried = actOnPageOne && b.begin == st.actBegin;   // ACT-KEEP: page 1 holds it, so no page defers it
+        if( !b.comment && !carried && b.begin >= end.at && std::ranges::find( later, b.name ) == later.end() ) { later.push_back( b.name ); }
     }
     if( later.empty() ) { return a; }
     a += " deferred=\"";
@@ -573,11 +589,13 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
     std::string out;
     out.reserve( end.at + ( st.closeAt - legendAt ) + 1024 );
     out.append( pageOneRoot( v.substr( 0, st.openEnd ), ask ) );
-    const std::string sections = sectionAttrs( st, end );
-    out += pageAttrs( ask, { .page = 1, .pages = pages, .withheld = st.cuts.back().at - end.at, .sections = sections } );
+    const bool        act      = actCarried( st, ask, end.at );
+    const std::string sections = sectionAttrs( st, end, act );
+    out += pageAttrs( ask, { .page = 1, .pages = pages, .withheld = st.cuts.back().at - end.at - carriedActAfter( st, act, end.at ), .sections = sections } );
     out += '>';
     out.append( v.substr( st.openEnd + 1, end.at - ( st.openEnd + 1 ) ) );
     if( end.openSec != std::string_view::npos ) { out += closeTagOf( st.blocks[ end.openSec ] ); }
+    if( act ) { out.append( v.substr( st.actBegin, st.actEnd - st.actBegin ) ); }   // ACT-KEEP: after the last row, never cut
     const std::string legend = capLegend( scope::firstPageLegend( v.substr( legendAt, st.closeAt - legendAt ), st.gone ), ask );   // less what travels
     out += servedLegend( legend, ask, true );   // θ5: the core legend, its short page clause; CLASS-BUDGET step 1: the pointer
     out.append( v.substr( st.closeAt ) );
@@ -607,15 +625,23 @@ inline constexpr std::string_view kPageCapNote = " [budget_bytes= caps every byt
     const std::string_view rootOpen = v.substr( st.openAt, st.openEnd - st.openAt );   // without its '>'
     std::string out = "<ctx";
     for( const std::string_view name : { "task", "at", "schema", "est_tokens" } ) { out.append( rootAttr( rootOpen, name ) ); }
-    const std::string sections = sectionAttrs( st, end );
-    out += pageAttrs( ask, { .page = ask.page, .pages = pages, .withheld = st.cuts.back().at - end.at, .sections = sections } );
+    const bool        act      = actCarried( st, ask, pageOneEnd );   // ACT-KEEP: page 1 served it; no later page serves it again
+    const std::string sections = sectionAttrs( st, end, act );
+    out += pageAttrs( ask, { .page = ask.page, .pages = pages, .withheld = st.cuts.back().at - end.at - carriedActAfter( st, act, end.at ), .sections = sections } );
     out += '>';
     if( start.openSec != std::string_view::npos )
     {
         out.append( reopenedLegend( st, start, pageOneEnd ) );
         out.append( openTagOf( v, st.blocks[ start.openSec ] ) );
     }
-    out.append( v.substr( start.at, end.at - start.at ) );
+    if( act && st.actBegin >= start.at && st.actEnd <= end.at )
+    {
+        out.append( v.substr( start.at, st.actBegin - start.at ) ).append( v.substr( st.actEnd, end.at - st.actEnd ) );
+    }
+    else
+    {
+        out.append( v.substr( start.at, end.at - start.at ) );
+    }
     if( end.openSec != std::string_view::npos ) { out += closeTagOf( st.blocks[ end.openSec ] ); }
     out += scope::laterPageComment( st.gone, out );   // the slim root's task= is escaped: it spells no element or ` attr="`
     out += legenddict::detail::aboutPointer( "page1" );
@@ -879,7 +905,8 @@ namespace detail
 // CLASS-BUDGET (forpagebudgetswitch.h): page 1 within its question class's cap (asked.capBytes, stated by budget_bytes=). Today's plan is
 // the start; while page 1 as served is over the cap it degrades in order — (1) the core legend to its pointer, (2) the bodies to pointer
 // rows, (3) rows from the end at a row boundary (capPlan: never later than today's page 1 ends, so every cut row is on page 2; first, a
-// who-calls lookup may lead with its answer block, PageAsk::leadForCut). A page
+// who-calls lookup may lead with its answer block, PageAsk::leadForCut). Step 3 never cuts the act line: a page 1 that ends before it
+// carries it after its last row and is held to the cap with it, so the row before it is cut instead (ACT-KEEP, actCarried). A page
 // already within the cap is today's page with the cap stated. An answer served whole is paged only when the steps do not bring it under.
 [[nodiscard]] inline std::pair<PagePlan, PageAsk> classPlan( Stream& st, const PageAsk& asked )
 {
