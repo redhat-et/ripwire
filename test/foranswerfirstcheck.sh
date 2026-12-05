@@ -73,6 +73,11 @@ export RIPWIRE_NO_TAIL_SAMEDIR=1
 # KB1 (src/forkeybody.h) likewise runs after the permutation and ADDS the key-body group, so it is off here too; test/forkeybodycheck.sh
 # (K3n) proves the default answer minus that group is this gate's document byte for byte (est_tokens= aside).
 export RIPWIRE_NO_KEY_BODY=1
+# EXPLORE-CAP-BUILD (src/forpagebudgetswitch.h kExploratoryCapBytes): an exploratory page 1 over its cap degrades (legend and bodies to
+# pointers, then rows cut, in the cut order) and so no longer carries the uncapped page 1 these arms pin (R9d, G5, G9, G10, CP1).
+# This gate pins the answer-first layout of the uncapped page, so the exploratory cap is off here; test/classbudgetcheck.sh (K, N, Q)
+# pins the capped page and its MOVED, NEVER LOST guarantee.
+export RIPWIRE_EXPLORATORY_CAP=0
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
@@ -1106,8 +1111,11 @@ PY_SD
 # one caller on this tree); negative probe: topLevelBlocks (one definition, well over the cap). Each arm first proves its probe
 # offers the shape (CPn / CP2n), so a renamed function or a moved count reddens the arm instead of passing it blind.
 CP_MAX="$( sed -n 's/^inline constexpr std::size_t kCallersPromoteMaxCount = \([0-9]*\);.*/\1/p' "$ROOT/src/foranswerfirst.h" )"
-"$BIN" . --for="callers of rowBlockOrder" $OPTIN >"$WORK/cp_new.xml" 2>/dev/null
-"$BIN" . --for="callers of rowBlockOrder" $LEGACY >"$WORK/cp_old.xml" 2>/dev/null
+# A who-calls question is a LOOKUP, and since LEGEND-FLAG-BUDGET (EXPLORE-CAP-BUILD item 1) a spelled --legend page 1 is held to the
+# lookup cap too, which cuts this probe's <tail> off page 1 whole; this arm pins the uncapped order, so the class budget is off for it
+# (test/classbudgetcheck.sh (L) pins the capped who-calls page: its subject callers block leads the cut).
+RIPWIRE_CLASS_BUDGET=0 "$BIN" . --for="callers of rowBlockOrder" $OPTIN >"$WORK/cp_new.xml" 2>/dev/null
+RIPWIRE_CLASS_BUDGET=0 "$BIN" . --for="callers of rowBlockOrder" $LEGACY >"$WORK/cp_old.xml" 2>/dev/null
 "$BIN" . --for="callers of topLevelBlocks" $OPTIN $WHOLE >"$WORK/cp_big.xml" 2>/dev/null
 python3 - "$WORK" "${CP_MAX:-}" <<'PY_CP'
 import os, re, sys
