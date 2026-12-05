@@ -415,6 +415,11 @@ constexpr std::uint32_t kParserVer    = 368;          // bump on any grammar/.sc
                                                       // 368 = 2026-12-04 (lane gpu-string-bind, GPU-STRING-BIND; reservation 368/369, the train renumbers):
                                                       //   C/C++/ObjC kernel-name records (RefRole::Pattern, qualifier k*: ingest_kernelnames.h) — host
                                                       //   string sites and host_name / macro / kernel-function exports. Rich file tag 369. kCacheVersion unchanged.
+                                                      // 368 = 2026-12-04, lane gpu-cuda-headers (G2; rich file tag 369 — the train may renumber): a
+                                                      //   C++-spelled header (.h/.hpp/.hh/.hxx) whose LIVE code carries a CUDA marker (__global__,
+                                                      //   __device__, __shared__, a <<< launch) now parses under tree_sitter_cuda (ingest_crawl.h
+                                                      //   rerouteByContent), so its launches extract as call refs; a record cached under the C++
+                                                      //   grammar for the same bytes would otherwise be served stale.
                                                       // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
                                                       //   PRs cherry-picked together (each carried 359 on its branch):
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,
