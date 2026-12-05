@@ -195,8 +195,8 @@ r1="$( ccrow cudaParams "$TMP/cc1" )"; r2="$( ccrow CC_DEV_LUT "$TMP/cc2" )"; r3
 [ -n "$r3" ] && grep -q 'decl_only="1"' <<<"$r3" \
     && ok "(7c) extern __constant__ stays a declaration (decl_only=1)" \
     || no "(7c) extern __constant__ lost decl_only: $r3"
-grep -q 'type="SimParams@params.cuh:2-6"' "$TMP/cc4" \
-    && ok "(7c) RIPWIRE_DEFS_DECL=typed: the row's type hop names SimParams@params.cuh:2-6" \
+grep -q 'type="SimParams@params\.cuh:2-6"' "$TMP/cc4" \
+    && ok "(7c) RIPWIRE_DEFS_DECL=typed: the row's type hop names SimParams at params.cuh:2-6" \
     || { no "(7c) no type hop to SimParams under RIPWIRE_DEFS_DECL=typed"; ccrow cudaParams "$TMP/cc4"; }
 reads="$( grep -c 'role="read"' <( tr '>' '\n' <"$TMP/cc5" ) )"
 [ "$reads" -ge 2 ] && grep -q 'uses of="cudaParams" defs="1" external="0"' "$TMP/cc5" \
