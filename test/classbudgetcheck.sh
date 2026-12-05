@@ -2,7 +2,7 @@
 # classbudgetcheck.sh — CLASS-BUDGET (src/forpagebudgetswitch.h the caps + switch, src/lookupgate.h the class, src/forpages.h classPlan
 # the degrade order): page 1 of a paged default `--for` answer to a LOOKUP (a terminal lookup about a subject the question names) is
 # capped at 7,000 B — every byte it serves included (root, rows, legend, the question-sites block). Every other question is EXPLORATORY
-# and capped at kExploratoryCapBytes (12000 B, EXPLORE-CAP-BUILD); RIPWIRE_EXPLORATORY_CAP=0 serves it as under the switch.
+# and capped at kExploratoryCapBytes (10000 B with the ORD cut order, EXPLORE-CAP-BUILD); RIPWIRE_EXPLORATORY_CAP=0 serves it as under the switch.
 # A page over its cap degrades in order: (1) the core legend to the full-legend pointer, (2) bodies to pointer rows, (3) rows from the
 # end onto page 2. Default ON; RIPWIRE_CLASS_BUDGET=0 is off (COMMON_RULES GATE-CONTRACT item 1: set in this script's own env, and each
 # arm's log prints the effective switch). Design of record: tmp/orch-1130/class-page/REPORT.txt §4 brief A.
@@ -13,7 +13,7 @@
 #   (K)  KEY: plain where-defined / who-calls / find-literal questions — written in C++, Python, Go, Rust and TypeScript name forms —
 #        state budget_bytes="7000"; the import form of a where-defined question (Python from-import, ES named import, Rust use), a
 #        question that names nothing, and how / path / change questions are exploratory though their page 1 is over 7000: over
-#        12000 B they state budget_bytes="12000" and fit it, and under RIPWIRE_EXPLORATORY_CAP=0 (the exploratory OFF switch) they are
+#        10000 B they state budget_bytes="10000" and fit it, and under RIPWIRE_EXPLORATORY_CAP=0 (the exploratory OFF switch) they are
 #        served byte for byte as under RIPWIRE_CLASS_BUDGET=0 (both sides counted, FAIL on zero)
 #   (N)  MOVED, NEVER LOST: on every question either posture pages (or the class budget changes), ON page 1 holds no row the OFF
 #        page 1 (or OFF whole answer) does not, and every OFF page-1 row is on ON page 1 or ON page 2 (its root next=), no row twice
@@ -31,8 +31,14 @@
 #        posture: every lookup page 1 the default caps is <= 7000 with the flag spelled and byte-identical to the flagless page 1;
 #        --legend=last keeps its whole legend (no pointer) and is still held to the lookup cap, its next= spelling --legend=last
 #   (F)  FULL OPTS OUT: --legend=full on the same lookup questions states no lookup cap and serves no class step (no pointer legend)
+#   (Q)  ORD (EXPLORE-CAP-BUILD item 5, foranswerfirst.h capOrderTail): an exploratory page 1 that cuts rows leads its tail with the
+#        rows of files the page names and of the question-sites files (cut_first= on <tail>, defined by --legend=last): order only, no
+#        row past the plain cut's pages 1-2 on page 1 and every plain page-1 row on page 1 or 2; a question-sites block leaves page 1
+#        for page 2 whole (deferred= names qs). (Q0) RIPWIRE_CAP_ORDER=0 states neither, and with ORD_BASE_BIN set (a build of the
+#        parent commit) RIPWIRE_CAP_ORDER=0 RIPWIRE_EXPLORATORY_CAP=12000 is byte-identical to it
 #   (R)  every run exited 0; (X) every page served is well-formed (xmllint when present); (Z) two ON runs are byte-identical (3 questions)
-# RED FIRST: on the parent build (no class budget) (P), (S), (K), (D), (L) and the --version arm fail; (L) also fails on a build without
+# RED FIRST: on the parent build (no class budget) (P), (S), (K), (D), (L) and the --version arm fail; on the item-4 build (Q) and
+# the question-sites move fail (nothing reordered); (L) also fails on a build without
 # step 3a (the block kept but behind <sigs>).
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -53,7 +59,7 @@ def say(ok, msg):
     global fails
     print(("  PASS  " if ok else "  FAIL  ") + msg)
     fails += 0 if ok else 1
-LOOKUP, EXPLORATORY = "7000", "12000"   # kLookupCapBytes, kExploratoryCapBytes
+LOOKUP, EXPLORATORY = "7000", "10000"   # kLookupCapBytes, kExploratoryCapBytes
 # (question, expected cap, what it keys) — the class is read from the words only, so the name forms of every language are asked here
 QS = [
     ("who calls budgetedPlan", LOOKUP, "C++ who-calls, plain name"),
@@ -112,7 +118,8 @@ def rows(t):
         keys.append((tag, (p or "").split(":")[0], n))
     return keys
 on, off, on2 = {}, {}, {}
-seen = {"P": 0, "S": 0, "K7": 0, "K10": 0, "K0": 0, "N": 0, "D": 0, "D12": 0, "L": 0, "O": 0, "Ob": 0, "C": 0, "Cl": 0, "F": 0}
+seen = {"P": 0, "S": 0, "K7": 0, "K10": 0, "K0": 0, "N": 0, "D": 0, "D12": 0, "L": 0, "O": 0, "Ob": 0, "C": 0, "Cl": 0, "F": 0,
+        "Q0": 0, "Q": 0, "Qs": 0, "Qb": 0}
 SMALLCALLERS = re.compile(r'<graph_verb endpoints="subject" verb="--callers=[^"]*"[^>]*><callers [^>]*defs="1" count="[1-8]"')
 def first_row_block(t):
     """the name of page 1's first top-level row element after the root (comments skipped)"""
@@ -224,6 +231,39 @@ for i, (q, want, what, *where) in enumerate(QS):
             if t:
                 r = subprocess.run(["xmllint", "--noout", "-"], input=t.encode(), capture_output=True)
                 say(r.returncode == 0, f"(X) q{i} {name}: well-formed")
+# (Q) ORD (EXPLORE-CAP-BUILD item 5): an exploratory page 1 that cuts rows reorders the tail rows it holds and moves the question-sites
+# block to page 2; RIPWIRE_CAP_ORDER=0 is the plain cut
+ORD_BASE = os.environ.get("ORD_BASE_BIN", "")
+for i, (q, want, what, *where) in enumerate(QS):
+    if want != EXPLORATORY or not paged(on[i]):
+        continue
+    CUR_ROOT = where[0] if where else "."
+    a = [f"--for={q}"]
+    po = run(BIN, a, {"RIPWIRE_CAP_ORDER": "0"}, tag="ord-off"); t0 = text(po); r0 = root(t0)
+    tail0, tail1 = re.search(r"<tail\b[^>]*>", t0), re.search(r"<tail\b[^>]*>", on[i])
+    say(not (tail0 and "cut_first=" in tail0.group(0)) and "qs" not in (attr(r0, "deferred") or "").split(),
+        f"(Q0) q{i}: RIPWIRE_CAP_ORDER=0 states no cut_first= and moves no question-sites block")
+    seen["Q0"] += 1
+    if ORD_BASE:   # the parent build capped exploratory pages at 12000 B; with ORD the default is 10000 B
+        pb, pp = run(ORD_BASE, a, tag="ord-base"), run(BIN, a, {"RIPWIRE_CAP_ORDER": "0", "RIPWIRE_EXPLORATORY_CAP": "12000"}, tag="ord-off-12k")
+        say(pb.stdout == pp.stdout and pb.returncode == pp.returncode,
+            f"(Q0) q{i}: RIPWIRE_CAP_ORDER=0 RIPWIRE_EXPLORATORY_CAP=12000 is byte-identical to ORD_BASE_BIN")
+        seen["Qb"] += 1
+    if not (tail1 and "cut_first=" in tail1.group(0)):
+        continue
+    seen["Q"] += 1
+    nx0 = attr(r0, "next")
+    t02 = text(run(BIN, shlex.split(unesc(nx0)), {"RIPWIRE_CAP_ORDER": "0"}, tag="ord-off-p2")) if nx0 else ""
+    r1, r2, o1, o2 = set(rows(on[i])), set(rows(on2.get(i, ""))), set(rows(t0)), set(rows(t02))
+    say(r1 <= o1 | o2 and o1 <= r1 | r2,
+        f"(Q) q{i}: order only: page 1 holds no row past the plain pages 1-2 ({len(r1 - o1 - o2)}), every plain page-1 row is on page 1 or 2 ({len(o1 - r1 - r2)} lost); {tail1.group(0)[:80]}")
+    tl = text(run(BIN, a + ["--legend=last"], tag="ord-last"))
+    say('cut_first="' not in tl or "<!-- tail cut_first=:" in tl, f"(Q) q{i}: --legend=last defines cut_first= wherever its page 1 carries it")
+    qs0 = re.search(r"<!-- qs:.*</qs>", t0, flags=re.S)
+    if qs0 and "<qs " not in on[i]:
+        seen["Qs"] += 1
+        say("qs" in (attr(root(on[i]), "deferred") or "").split() and qs0.group(0) in on2.get(i, ""),
+            f"(Q) q{i}: the question-sites block ({len(qs0.group(0))} B) left page 1 for page 2: deferred= names qs and page 2 carries it whole")
 # an arm keeps its meaning; --version
 CUR_ROOT = "."
 arm = run(BIN, [f"--for={QS[13][0]}"], {"RIPWIRE_PAGE_BUDGET": "9000"}, tag="arm9000")
@@ -235,7 +275,8 @@ print(f"  counts: ON != OFF on {seen['P']} of {len(QS)}; capped pages {seen['S']
       f"row censuses {seen['N']}; cut pages {seen['D']}; steps-1-2-only pages {seen['D12']}; who-calls leads {seen['L']}; base compares {seen['Ob']}")
 for name, k in (("(P) questions where the switch changes the answer", "P"), ("(S) capped pages", "S"), ("(K) lookup-cap keys", "K7"),
                 ("(K) exploratory keys", "K10"), ("(K) exploratory keys under RIPWIRE_EXPLORATORY_CAP=0", "K0"), ("(N) row censuses", "N"), ("(D) cut pages", "D"), ("(D) pages steps 1-2 alone brought under", "D12"), ("(L) cut who-calls pages with a subject callers block", "L"),
-                ("(O) off answers", "O"), ("(C) spelled compact/dict lookup pages", "C"), ("(C) spelled last lookup pages", "Cl"), ("(F) spelled full lookup pages", "F")):
+                ("(O) off answers", "O"), ("(C) spelled compact/dict lookup pages", "C"), ("(C) spelled last lookup pages", "Cl"), ("(F) spelled full lookup pages", "F"),
+                ("(Q0) plain-cut pages", "Q0"), ("(Q) reordered cut pages", "Q"), ("(Q) question-sites blocks moved to page 2", "Qs")):
     say(seen[k] > 0, f"{name}: {seen[k]} seen (an arm that saw nothing fails)")
 rcf = os.path.join(WORK, "rc_fail.txt")
 say(not os.path.exists(rcf), "(R) every run exited 0" + ("" if not os.path.exists(rcf) else ": " + open(rcf).read().strip().replace("\n", "; ")[:400]))
