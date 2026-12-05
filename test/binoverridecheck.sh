@@ -126,6 +126,7 @@ EXEMPT = {
     "qschemetripcheck.sh":       "greps src/quality.h's tripwire comment against the test/*.sh manifest; pure file check",
     "radixsimdcheck.sh":         "builds its OWN standalone harness binaries per SIMD arm, independent of build/ripwire",
     "strkerncheck.sh":           "drives the CMake target ripwire_test_strkern (test/verify_strkern.cpp) and two direct-compiled SIMD arms (mutated, x86_64 cross) — never invokes build/ripwire",
+    "csrpagerankcheck.sh":       "drives CMake targets ripwire_test_csr and ripwire_test_pagerank — never invokes build/ripwire",
     "releaseinstallcheck.sh":    "tests install.sh against a FABRICATED release asset/stub server; independent of build/ripwire",
     "readnudgecheck.sh":         "drives hooks/ripwire-nudge.sh §READRANGE with recorded hook JSON and synthetic transcripts; 'ripwire' appears only in transcript command strings, and the section never runs the binary (stub RIPWIRE_BIN stayed green, dispatch 46742504709)",
     "reusefirstworkflowcheck.sh":"checks skills/ripwire-reuse-first/SKILL.md content; pure file check",
