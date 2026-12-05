@@ -121,7 +121,7 @@ inline bool isTestPath( std::string_view p ) noexcept
 //   Java/Kotlin/Scala/Groovy  Surefire/Failsafe defaults: Test*, *Test, *Tests, *TestCase, IT*, *IT, *ITCase; Spock *Spec
 //   Ruby        *_test.rb, test_*.rb (minitest), *_spec.rb (RSpec)
 //   JS/TS       *.test.* / *.spec.* (jest's name half); a file under __tests__/ stays a test (jest's directory half)
-// A language whose test tree IS its convention (C/C++, ObjC, Bash, Rust's tests/*.rs crates, C#'s attribute-discovered
+// A language whose test tree IS its convention (C/C++, ObjC, Bash, Rust's tests/NAME.rs crates, C#'s attribute-discovered
 // projects) has no such file: its test-tree files stay tests, exactly as before. Callers keep the file a test (it is
 // still listed) and ADD it as a walk seed, so the classification can only add rows, never hide one.
 inline bool isTestTreeHelperPath( std::string_view p ) noexcept
