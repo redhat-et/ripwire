@@ -105,7 +105,11 @@ done
 Z="$DIR/zero"; mkdir -p "$Z"
 printf 'int budgetDeclOnly( int seed );\nint budgetOtherDecl( int seed );\n' >"$Z/decls.h"
 
-forq(){ ( cd "$F" && "$BIN" . --no-cache --for="$1" --legend=compact 2>/dev/null ); }
+# forq reads the UNCAPPED page (int-071 round 3): these "how does `X` ..." questions are exploratory, and under EXPLORE-CAP + ORD
+# their page is over the 10,000 B cap, so every body becomes a pointer row (<skip next=>, body_form="pointer"). This gate pins the
+# delivery unit of a served body, so it reads the page with the cap off; (C13) holds the capped default to the honest-cut contract.
+forq(){ ( cd "$F" && RIPWIRE_EXPLORATORY_CAP=0 "$BIN" . --no-cache --for="$1" --legend=compact 2>/dev/null ); }
+forcap(){ ( cd "$F" && "$BIN" . --no-cache --for="$1" 2>/dev/null ); }
 packq(){ ( cd "$F" && "$BIN" . --no-cache --pack-task="$1" --legend=compact 2>/dev/null ); }
 
 Q1='how does `budgetEdgeA` parse the token budget'
@@ -118,6 +122,7 @@ forq  "$Q3" >"$DIR/large.for";  packq "$Q3" >"$DIR/large.pack"
 forq  "$Q4" >"$DIR/three.for"
 forq  "$Q2" >"$DIR/b121.for2"
 ( cd "$Z" && "$BIN" . --no-cache --for='how does `budgetDeclOnly` parse the token budget' --legend=compact 2>/dev/null ) >"$DIR/zero.for"
+forcap "$Q1" >"$DIR/a120.cap"; forcap "$Q2" >"$DIR/b121.cap"; forcap "$Q3" >"$DIR/large.cap"
 
 python3 -I - "$DIR" <<'PY'
 import os, re, sys
@@ -294,6 +299,22 @@ say( bool( pbig ) and attr( pbig, "cap_lines" ) is not None,
      "(C10) --pack-task serves the 200-line body as a head instead of omitting it whole",
      "(C10) --pack-task still has no per-body cut: row=%s omitted=%s. Whole-body-or-nothing is the +109%% unit "
      "SR1 measured" % ( bool( pbig ), omitted.group( 1 ) if omitted else None ) )
+
+# ── (C13) THE CAPPED DEFAULT CUTS HONESTLY ─────────────────────────────────────────────────────────────────
+# With the exploratory cap on (the default), the subject's body is on page 1 as a <b>, or it is a pointer row (<skip n= next=>) whose
+# next= serves it and whose l=-e= range rides act read=. A page that drops the body with no pointer fails.
+for f, nm in ( ( "a120.cap", "budgetEdgeA" ), ( "b121.cap", "budgetEdgeB" ), ( "large.cap", "budgetLarge" ) ):
+    t = strip( rd( f ) )
+    body = any( attr( r, "n" ) == nm for r in re.findall( r"<b [^>]*>", t ) )
+    skip = [ r for r in re.findall( r"<skip [^>]*>", t ) if attr( r, "n" ) == nm ]
+    act = re.search( r'<act [^>]*read="([^"]*)"', t )
+    sk = skip[ 0 ] if skip else ""
+    pointed = bool( skip ) and bool( attr( sk, "next" ) ) and bool( act ) \
+        and ( "%s:%s-%s" % ( attr( sk, "p" ), attr( sk, "l" ), attr( sk, "e" ) ) ) in act.group( 1 ).split( "," )
+    say( body or pointed,
+         "(C13) capped default: %s is %s" % ( nm, "a body on page 1" if body else "a pointer row with next= and its range on act read=" ),
+         "(C13) capped default: %s is neither a body on page 1 nor a pointer row with next= and its range on act read=: skip=%r act=%r"
+         % ( nm, sk, act.group( 1 ) if act else None ) )
 
 # ── (C11) deterministic ────────────────────────────────────────────────────────────────────────────────────
 say( rd( "b121.for" ) == rd( "b121.for2" ), "(C11) two runs byte-identical", "(C11) two runs differ" )
