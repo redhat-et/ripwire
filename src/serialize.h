@@ -8576,13 +8576,13 @@ inline constexpr const char* kOverCeilingBodyLegend =
     "<!-- b over_ceiling=\"1\": its first line alone exceeds the byte budget, served whole -->";
 // …and of <b win="K/T">, written only into a document that carries it (EXPAND-WINDOW, expandwindow.h). No double hyphen: it is a comment.
 inline constexpr const char* kWindowedBodyLegend =
-    "<!-- b win=\"K/T\": a long body served as its WINDOW, K of its T lines: lines 1-40, then its branch/loop/return/throw lines and "
+    "<!-- b win=\"K/T\" truncated=\"1\": a long body served as its WINDOW, K of its T lines: lines 1-40, then its branch/loop/return/throw lines and "
     "nested definition heads, up to 80, shallowest first, the last always kept; each elided run is one '... lines A-B elided' line (A-B "
     "within the def, the NAME:A-B slice serves them); next=: lines 41-T as a slice, paged like any slice; the root's full_next=: every "
     "body whole -->";
 
 // EXPAND-WINDOW: `body` becomes its window (expandwindow.h) when it is long and the window fits `remainingBytes`; the result is then the
-// <b> attributes saying so — win="K/T" and next= the call printing lines 41-T whole (the NAME:A-B slice, which is never windowed) — and
+// <b> attributes saying so — win="K/T", truncated="1" and next= the call printing lines 41-T (the NAME:A-B slice, which is never windowed) — and
 // `next` holds that call. A short body, one with nothing to elide, and a window still over the budget ride on unchanged and the result
 // is "": packBodies' byte path then runs exactly as it did before the window existed.
 // The 0-based lines of `body` (the def `s`, served from byte `bodyStart` of its file) that the INDEX's child definitions start on — a
@@ -8614,7 +8614,9 @@ inline std::string windowBodyInPlace( std::string& body, std::size_t remainingBy
     }
     body = std::move( w.text );
     next = bodyNextCall( path, s, kExpandWindowHeadLines + 1, w.totalLines );
-    std::string attrs = " win=\"" + std::to_string( w.shownLines ) + "/" + std::to_string( w.totalLines ) + "\" next=\"";
+    // truncated="1": a window IS a cut (lines are elided), so it speaks the one cut vocabulary — <b truncated="1" next=> plus the
+    // <bodies capped="1"> that rule (METHODOLOGY §9 #3) — and every reader that walks a cut body's next= walks this one too.
+    std::string attrs = " win=\"" + std::to_string( w.shownLines ) + "/" + std::to_string( w.totalLines ) + "\" truncated=\"1\" next=\"";
     appendNextValueXml( attrs, next );
     attrs += "\"";
     return attrs;

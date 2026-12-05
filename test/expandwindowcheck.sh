@@ -7,7 +7,7 @@
 # rest. Everything else is served exactly as before: a body of at most 80 lines, an ambiguous name's bodies, a range
 # slice, an explicit --pack-budget-bytes and --page-bytes=0 (the explicit whole answer). (--expand refuses --json.)
 #
-#   (A) long C++ body: windowed — win=, next=, full_next=, capped="1", markers, head 1-40 verbatim, every decision line
+#   (A) long C++ body: windowed — win=, truncated="1", next=, full_next=, capped="1", markers, head 1-40 verbatim, every decision line
 #   (B) next= pasted verbatim prints body lines 41..T exactly (against the --page-bytes=0 whole body)
 #   (C) full_next= pasted prints the whole body, unwindowed
 #   (D) short body (<= 80 lines): no window, the CDATA is the source text exactly
@@ -84,6 +84,11 @@ grep -q ' full_next="' "$TMP/long.xml" \
 grep -q '<bodies shown="1" total="1" capped="1"' "$TMP/long.xml" \
     && ok "(A) <bodies capped=\"1\">: a window is a cut" \
     || no "(A) <bodies> not capped=\"1\""
+# the window speaks the one cut vocabulary: <b truncated="1" next=> beside win= (truncvocabcheck (E): capped="1" with shown == total
+# is honest only when a <b> says it was cut; outputceilingcheck (E3) walks a cut body's next=)
+grep -q '^<b [^>]* win="[0-9]*/[0-9]*" truncated="1" next="' "$TMP/long/tags.txt" \
+    && ok "(A) the windowed <b> says truncated=\"1\" beside win= and next=" \
+    || no "(A) the windowed <b> carries no truncated=\"1\": $( head -c 200 "$TMP/long/tags.txt" )"
 markers=$( grep -c '^ *\.\.\. lines [0-9]*-[0-9]* elided$' "$TMP/long/body0.txt" )
 [ "$markers" -gt 0 ] \
     && ok "(A) $markers elided-run marker lines" \
@@ -217,7 +222,9 @@ for spec in "ServiceDesk|desk.ts|^  public async handle[0-9]+\(" "Gadget|gadget.
     if [ "$cn" = 1 ] && [ -n "$cw" ]; then
         h=$( heads "$TMP/cls/body0.txt" "$re" "$CORPUS/$file" )
         # every head past line 40 of the class counts; the ones inside the head are kept as the head anyway
-        [ "${h%/*}" = "${h#*/}" ] && [ "${h#*/}" -ge 8 ] && ok "(I) $sym ($file) win=\"$cw\": all $h member heads kept" || no "(I) $sym ($file): only $h member heads kept"
+        [ "${h%/*}" = "${h#*/}" ] && [ "${h#*/}" -ge 8 ] \
+            && ok "(I) $sym ($file) win=\"$cw\": all $h member heads kept" \
+            || no "(I) $sym ($file): only $h member heads kept"
         cp "$TMP/cls.xml" "$TMP/win_$sym.xml"
     else
         no "(I) $sym ($file) not windowed (bodies=$cn win='$cw')"
@@ -270,7 +277,9 @@ for sym in longRouter long_planner ServiceDesk Gadget Pipeline rust_long ppLong 
     if r=$( python3 -I "$TMP/recon.py" "$w" "$TMP/whole_$sym.xml" 2>&1 ); then
         lsyms=$(( lsyms + 1 )); ab=${r#* }
         run --expand="$sym:$ab" >"$TMP/slice.xml"; bodies "$TMP/slice.xml" slice >/dev/null
-        python3 -I - "$TMP/slice/body0.txt" "$TMP/whole_$sym.xml" "$ab" <<'PY' && ok "(L) $sym: ${r% *} markers rebuild the body exactly; slice $sym:$ab = source lines $ab" || no "(L) $sym: slice $sym:$ab is not source lines $ab"
+        python3 -I - "$TMP/slice/body0.txt" "$TMP/whole_$sym.xml" "$ab" <<'PY' \
+            && ok "(L) $sym: ${r% *} markers rebuild the body exactly; slice $sym:$ab = source lines $ab" \
+            || no "(L) $sym: slice $sym:$ab is not source lines $ab"
 import re, sys
 whole = re.findall(r'<!\[CDATA\[(.*?)\]\]>', open(sys.argv[2], encoding="utf-8").read(), re.S)[0].split("\n")
 a, b = map(int, sys.argv[3].split("-"))
@@ -280,7 +289,9 @@ PY
         no "(L) $sym: $r"
     fi
 done
-[ "$lsyms" = 8 ] && ok "(L) 8 windowed bodies rebuilt from their markers" || no "(L) only $lsyms of 8 windowed bodies rebuilt"
+[ "$lsyms" = 8 ] \
+    && ok "(L) 8 windowed bodies rebuilt from their markers" \
+    || no "(L) only $lsyms of 8 windowed bodies rebuilt"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "SOME FAILED"; fi
 exit "$fail"
