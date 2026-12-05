@@ -589,6 +589,12 @@ std::optional<int> runArchViews( const MainDispatch& d )
     const bool             avSingleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
     const std::string_view avRootArg    = avSingleRoot ? cfg.roots[0] : std::string_view();
 
+    // --dump-graph (#477): the same file graph --deps counts, whole, as JSON for a tool. Ahead of --deps (its precedence row).
+    if( cfg.dumpGraph )
+    {
+        return rw::dumpgraph::runDumpGraph( ing );
+    }
+
     // --deps: the file→file physical dependency view (#include / import counts + targets), heaviest
     // first — the "why pull in 100 headers for something simple" detector.
     if( cfg.deps )

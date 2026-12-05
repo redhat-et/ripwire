@@ -102,11 +102,26 @@ case "$FULL" in
   *"$FULLCLAUSE"*) ok "(2) --legend=full defines <hdr> with the exact §R7 sentence (198 B)" ;;
   *) no "(2) --legend=full is missing the exact FULL <hdr> clause" ;;
 esac
-COMPACT="$( "$BIN" "$FX" --for="fix core/widget.cc" --legend=compact 2>/dev/null )"
+# LEGEND-FLAG-BUDGET (12-04): a spelled --legend=compact --for is the default posture, whose page 1 carries the core legend
+# (definitions one pointer away), so this arm reads the whole compact legend with RIPWIRE_NO_CORE_LEGEND=1, as corelegendcheck does.
+COMPACT="$( RIPWIRE_NO_CORE_LEGEND=1 "$BIN" "$FX" --for="fix core/widget.cc" --legend=compact 2>/dev/null )"
 COMPACTCLAUSE="; hdr p= of=: the named file's one same-dir same-stem decl/impl partner, listed first (a lookup)"
 case "$COMPACT" in
   *"$COMPACTCLAUSE"*) ok "(2) --legend=compact defines <hdr> with the exact §R7 sentence (96 B)" ;;
   *) no "(2) --legend=compact is missing the exact COMPACT <hdr> clause" ;;
+esac
+# (2d) the default page keeps the core-legend contract for <hdr>: the clause rides it, or it names the full-legend pointer and
+# --legend=last carries the clause.
+DEFPAGE="$( "$BIN" "$FX" --for="fix core/widget.cc" 2>/dev/null )"
+LASTPAGE="$( "$BIN" "$FX" --for="fix core/widget.cc" --legend=last 2>/dev/null )"
+case "$DEFPAGE" in
+  *"$COMPACTCLAUSE"*) ok "(2d) the default page defines <hdr> itself" ;;
+  *"FULL LEGEND (every definition): this call with the legend=last flag"*)
+    case "$LASTPAGE" in
+      *"$COMPACTCLAUSE"*) ok "(2d) the default page points at the full legend, and --legend=last defines <hdr>" ;;
+      *) no "(2d) the default page points at the full legend, but --legend=last does not define <hdr>" ;;
+    esac ;;
+  *) no "(2d) the default page neither defines <hdr> nor names the full-legend pointer" ;;
 esac
 # present-only: a task naming nothing with a partner defines <hdr> NOWHERE
 NOPARTNER="$( "$BIN" "$FX" --for="fix core/gadget.cc" --legend=full 2>/dev/null )"

@@ -1036,7 +1036,7 @@ for i in range(n):
     for _ in range(u32()):                                                # refs
         skip(4); site("ref.lang"); s(); skip(2); s(); site("ref.recv"); s(); skip(1); s(); s(); site("ref.role"); site32("ref.argCount", 4); skip(12); s(); s(); s(); s(); skip(1); site("ref.forwarded"); site("ref.trailingLambda"); skip(1)   # cache v56: + valueUse u8 before the baseBind tail; line, argCount, argCountKnown, viaArrow, #150's qualifierRootsStd, FE-A's memberCall u8 + memberRoot str, FE-B's memberPath + memberCtor + memberVia strs, memberFactory u8, fcall-forward's forwarded u8, #155's trailingLambda u8
     for _ in range(u32()):                                                # includes
-        site("include.isAngle"); skip(2 + 4 + 1); s()
+        site("include.isAngle"); skip(2 + 4 + 1); s(); skip(1)   # cache v59 (#995): + isDeferred u8 after the target
     for _ in range(u32()):                                                # binds
         skip(4); site("bind.lang"); site("bind.kind"); site("bind.isFromAssignment"); skip(2 + 8); s(); s(); s()   # isFromAssignment, resultIndex/unwrapDepth (v33), spanStart/End
     for _ in range(u32()):                                                # FFI aliases

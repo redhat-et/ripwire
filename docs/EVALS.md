@@ -21,7 +21,7 @@ section, and it is not an afterthought.
 | **Co-change / known-item evals** | `--eval`, `--eval-retrieval` (see `bench/ANSWERQUALITY.md`) | Whether the tool surfaces the other files a real historical commit touched; and known-item retrieval across four rankers. |
 | **Ensemble calibration harness** | `bench/ensemblecal/` | Whether `--ensemble`'s four evidence families are actually orthogonal, how often each fires, how stable each is across commits — and the preset ladder derived from that (§9). |
 | **Differential argv harness** | `test/argvdiffcheck.sh` | That a refactor changed *nothing observable*: two binaries, every argv vector, stdout + stderr + exit code byte-identical. |
-| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 993 gate scripts (counts snapshot 2026-12-02) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
+| **The gate suite** | `test/regression.sh`, `test/pargates.py` | 1015 gate scripts (counts snapshot 2026-12-05) plus the determinism, cache-transparency and golden contracts. <!-- gatecount --> |
 | **`--quality-delta`** | `src/quality.h` | Ten measured code-quality failure modes, reported only where a change made them worse. |
 
 ### The labeling protocol (why the held-out eval is allowed to disagree with the ranker)
@@ -425,6 +425,84 @@ commit, local Release build with profile-guided optimization), codegraph 1.6.2, 
 **Provenance, stated plainly.** The harness, the grader and the frozen task set behind these tables live outside this
 repository for now. The rule at the top of this file asks for an in-repo pin, and these numbers do not have one yet.
 Treat them as reported, not yet reproducible from this checkout, until the harness is committed.
+
+## 2c. ripwire 0.7.1 against 0.7.0 (measured 2026-12-05)
+
+ripwire's column in the README's speed and memory tables, and what changed from 0.7.0, verb by verb. Both versions were
+built the same way: Release, LTO and profile-guided optimization through `scripts/pgobuild.sh`, with a fresh profile per
+version from the same training corpus. 0.7.1 is the int-071 source at 9b77feb1c (the binary was built from a commit whose
+tree is byte-identical); 0.7.0 is the release commit. Same machine as §2b (Apple M5 Pro, 18 cores, 48 GB). Corpora:
+envoy 744a11b5bea6, vscode de1c71b869a5, llvm-project 392dfff97d29.
+
+**How.**
+- The two versions alternate within each repetition, and the order flips every repetition, so neither always runs first.
+- A third arm, a byte copy of the 0.7.1 binary (a placebo), ran beside them in the per-verb timing. It landed within 0-5 %
+  of 0.7.1 on every row, which is the noise floor for those figures.
+- Each run starts only when the 1-minute load average is under 2.2 (about 0.12 per core, the §2b bar). For two of the 52
+  timed README-row commands (both vscode) the load did not fall that far within 10 minutes (3.2 and 4.4) and the run went
+  ahead. Both are kept; dropping them moves no median by more than 2 %.
+- README rows: the §2b method. A cold index writes the cache, as a default run does. Peak memory is the process tree
+  summed, sampled 8 times a second. Median of 5 runs (llvm-project: 3).
+- Per-verb table: wall clock and peak resident memory from `/usr/bin/time -l`. Median of 5 runs; 3 for every cold
+  llvm-project row, for `--quality-delta` cold on every repo, and for `--quality-delta` warm on llvm-project. "Cold" there means `--no-cache` (no cache read or
+  written); "warm" repeats the call on a warm cache.
+
+**README rows, both versions on 2026-12-05** (median; GB = 2³⁰ bytes):
+
+| | envoy 0.7.0 | envoy 0.7.1 | vscode 0.7.0 | vscode 0.7.1 | llvm-project 0.7.0 | llvm-project 0.7.1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold index (cache written) | 2.26 s | 2.28 s | 5.22 s | 4.67 s | 28.9 s | 20.8 s |
+| Cold index, `--no-cache` | 2.08 s | 1.77 s | 4.75 s | 3.67 s | 26.8 s | 16.7 s |
+| First question right after the index | 3.16 s | 1.61 s | 6.20 s | 2.55 s | 35.6 s | 16.6 s |
+| The same question asked again | 0.72 s | 0.43 s | 1.05 s | 0.66 s | 26.6 s ¹ | 2.50 s |
+| A second, different question | 2.21 s | 0.47 s | 3.74 s | 0.62 s | 27.9 s | 2.68 s |
+| Peak memory, cold index | 0.65 GB | 0.74 GB | 1.06 GB | 1.21 GB | 3.79 GB | 4.50 GB |
+| Peak memory, first question | 0.83 GB | 0.60 GB | 1.26 GB | 0.87 GB | 5.08 GB | 4.61 GB |
+
+¹ 0.7.0's repeats on llvm-project ranged from 4.7 s to 27.8 s; 0.7.1's from 2.48 s to 2.52 s.
+
+The README's "first answer from nothing" is the cold index plus the median of repeated asks, the same for every tool in
+§2b. The 0.7.0 figures here reproduce the published ones within 3 % (cold index 2.3 / 5.1 / 28 s, llvm-project memory
+5.1 GB). The vscode index on disk is 0.32 GB (0.7.0: 0.27 GB). ripwire still indexes 80,576 of llvm-project's 180,650
+git files.
+
+**Per verb, 0.7.0 → 0.7.1** (wall clock, median):
+
+| Verb | Cache | envoy | vscode | llvm-project |
+| --- | --- | ---: | ---: | ---: |
+| `--for` | none (`--no-cache`) | 2.79 s → 2.38 s (-15 %) | 5.54 s → 4.41 s (-20 %) | 31.7 s → 21.8 s (-31 %) |
+| `--for` | warm | 0.72 s → 0.43 s (-40 %) | 1.01 s → 0.62 s (-39 %) | 4.75 s → 2.40 s (-49 %) |
+| `--defs` | none (`--no-cache`) | 2.12 s → 1.76 s (-17 %) | 4.61 s → 3.54 s (-23 %) | 26.9 s → 17.0 s (-37 %) |
+| `--defs` | warm | 0.24 s → 0.23 s (-4 %) | 0.21 s → 0.20 s (-5 %) | 1.56 s → 1.40 s (-10 %) |
+| `--callers` | none (`--no-cache`) | 2.28 s → 1.93 s (-15 %) | 4.66 s → 3.57 s (-23 %) | 26.8 s → 17.0 s (-37 %) |
+| `--callers` | warm | 0.40 s → 0.39 s (-3 %) | 0.27 s → 0.26 s (-4 %) | 1.45 s → 1.20 s (-17 %) |
+| `--impact` | none (`--no-cache`) | 2.41 s → 2.01 s (-17 %) | 4.89 s → 3.78 s (-23 %) | 27.5 s → 17.4 s (-37 %) |
+| `--impact` | warm | 0.51 s → 0.46 s (-10 %) | 0.47 s → 0.46 s (-2 %) | 2.06 s → 1.80 s (-13 %) |
+| `--expand` | none (`--no-cache`) | 2.53 s → 1.75 s (-31 %) | 4.74 s → 3.62 s (-24 %) | 27.0 s → 16.6 s (-38 %) |
+| `--expand` | warm | 0.61 s → 0.16 s (-74 %) | 0.22 s → 0.20 s (-9 %) | 1.23 s → 0.79 s (-36 %) |
+| `--uses` | none (`--no-cache`) | 2.43 s → 2.07 s (-15 %) | 4.73 s → 3.67 s (-22 %) | 28.3 s → 18.6 s (-34 %) |
+| `--uses` | warm | 0.38 s → 0.31 s (-18 %) | 0.28 s → 0.25 s (-11 %) | 1.67 s → 1.33 s (-20 %) |
+| `--grep` | none (`--no-cache`) | 2.12 s → 1.78 s (-16 %) | 4.77 s → 3.68 s (-23 %) | 27.0 s → 17.1 s (-37 %) |
+| `--grep` | warm | 0.29 s → 0.16 s (-45 %) | 0.49 s → 0.34 s (-31 %) | 2.08 s → 1.09 s (-48 %) |
+| `--quality-delta` | none (`--no-cache`) | 10.9 s → 12.3 s (+13 %) | 14.8 s → 14.5 s (-2 %) | 81.1 s → 84.0 s (+4 %) |
+| `--quality-delta` | warm | 8.92 s → 10.6 s (+19 %) | 10.1 s → 10.7 s (+6 %) | 55.1 s → 67.6 s (+23 %) |
+
+Arguments: `--for` takes one question per repo; `--defs`, `--callers`, `--impact`, `--expand` and `--uses` take one symbol
+(envoy `encodeHeaders`, vscode `createDecorator`, llvm-project `visitSelectInst`); `--grep` takes one identifier
+(`maxConnectionDuration`, `onDidChangeContent`, `isKnownNonZero`). `--quality-delta` runs against HEAD on a clean checkout.
+
+**Where 0.7.1 is not faster, stated plainly.**
+- `--quality-delta` is slower: up to +23 % warm on llvm-project. It checks more in 0.7.1 (the coupling kind, api-surface in
+  every parsed language, tangle). An A/B of int-071 with and without the performance changes gave the same time and
+  byte-identical output, so the cost comes from the new checks, not from the speed work.
+- Writing the cache costs more. With the cache written, envoy's cold index is level with 0.7.0 (2.28 s against 2.26 s),
+  where `--no-cache` is 15 % faster; on llvm-project writing the cache adds about 4 s (0.7.0: about 2 s).
+- Peak memory while indexing is 15-19 % higher: the call graph now resolves on up to eight workers. Repeated calls on a
+  warm cache use the same memory as 0.7.0, and the first question after an index uses 9-31 % less, so llvm-project's
+  peak over a whole session falls from 5.1 GB to 4.6 GB.
+
+**Provenance.** The timing runner, its plans and raw logs live outside this repository, as for §2b. Treat these numbers as
+reported, not yet reproducible from this checkout.
 
 ---
 
@@ -1721,6 +1799,17 @@ Earlier texts, same design: wave 2b (18 tasks) 83 % first-command fit with the h
 against 50 %. Gate: `test/workflowhookcheck.sh` (the README block, the file and the hook's output agree byte for byte).
 The line "Read only the lines you need: …" was added on 2026-12-01, after these rounds: no session above saw it, and its
 effect on Read size and session tokens is not measured yet.
+On 2026-12-03 (lane ROUTE-NEVER-CALLED) the add-a-feature line was changed to name `--exemplar` first and the literal line
+to name error text and keys, at the same byte count: 43 of 297 ripwire-arm L4 sessions read or grepped before any ripwire call (find-literal 16,
+add-feature 13, dead-code 7, where-defined 5, how-it-works 1, who-calls 1), and 37 of them never called it. Their effect is not measured yet.
+On 2026-12-04 (WORKFLOW-QUOTE) the --exemplar, change --for and --grep templates became single-quoted, the first three with
+"in plain words" in the placeholder and --grep with the '\'' rule: 1,711 B to 1,774 B. Not measured.
+On 2026-12-04 (PREFIX-NO-PROBE) the first sentence became "ripwire is on PATH: no --version or which check." (it read "ripwire
+is installed for this repo."): 15 of 153 measured sessions spent a request, about 32K tokens, on `ripwire --version` or `which
+ripwire` before their first real call. Two lines were shortened with the same meaning: 1,774 B to 1,772 B. Not measured.
+On 2026-12-04 (ZSH-LINE) the line "zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts
+the whole command." was added after the search-on-your-own line: an agent's own unquoted glob aborted the whole command under zsh
+in 609 of 1,243 measured sessions (49 %), 0.87 % of session cost. 1,772 B to 1,881 B. Not measured.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 
@@ -5995,7 +6084,7 @@ copy here would be exactly the dialect divergence that gate exists to catch. Com
 tags, wrap, stable-order defaults), seven individually invoked standalone gates (`g1freshcheck`,
 `skillscan`, `htmlexport`, `compresscheck`, `handoffcheck`, `releaseinstallcheck`,
 `taskroutecheck`), and a single loop
-(**993 gate scripts** at the counts snapshot 2026-12-02; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
+(**1015 gate scripts** at the counts snapshot 2026-12-05; `test/manifestcheck.sh` proves every listed name exists on disk). <!-- gatecount -->
 
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same scripts in parallel so a full
 verification fits in one sitting. It does not modify `regression.sh`.
@@ -7198,7 +7287,7 @@ Listed because the reason is more useful than the silence.
   shipped**. See `bench/locbench/anchorhop_calib.json`. The mention anchor's reproducible numbers are
   the ablations in §4.
 - **A single round gate-count.** Two in-tree numbers disagree (`test/pargates.py`'s docstring says
-  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 993 at the counts snapshot 2026-12-02. The <!-- gatecount -->
+  ~210; `test/argvdiffcheck.sh` says 200+), while the loop in `test/regression.sh` names 1015 at the counts snapshot 2026-12-05. The <!-- gatecount -->
   loop is the authority; the stale docstrings are a known drift. Since 2026-09-10 the number is not
   written by hand anywhere, and since 2026-11-02 it is the dated counts snapshot `docs/counts.tsv`
   (so two open changes that each add a gate never conflict on it): `docs/gatecount_build.py` rewrites
@@ -19629,3 +19718,63 @@ the verdict.
 - `--quality-delta=e629c8c68..HEAD` gates 0. One one-statement pair is acked as a qd false positive:
   `pathQualifiedKey(relPath, Symbol) | symbolHasStaticLinkage`.
 - The langidentity ceiling falls from 325 to 324.
+
+## Git spawn diet for every one-shot verb (GIT-SPAWN-DIET-2, 2026-12-02)
+
+**Mechanism.** `src/gitcallmemo.h` remembers a git command's output, as its caller read it, for the rest of one process (a read the caller capped is remembered capped), keyed on the exact
+command line. QD-SPAWN-DIET (#980) armed it for a bare `--quality-delta` only. Now `main.cpp` `dispatchMainBody` arms it for
+every one-shot CLI run over one root that reaches the working-tree ingest (not the `--quality-delta=A..B` range form, `--index-out` or the CLI edit verbs, which return before it), and never for `--mcp`, `--lsp` or a batch. One folded `git rev-parse` answers three
+questions: is the clone shallow, the run's prefix inside the work tree, and HEAD's sha. If its first line is not
+`true`/`false`, each question asks its own command. `status --porcelain` is remembered only when every cache the run writes
+resolves outside the work tree.
+
+**Switches and the count.**
+- `RIPWIRE_NO_GIT_MEMO=1` runs every git question as before. #980's `RIPWIRE_NO_QD_GIT_MEMO=1` does the same.
+- `RIPWIRE_STATS=1` prints `ripwire: stats <verb> git_spawns=N` on stderr: every child the run started, counted at the
+  `os::popen` / `os::system` seam. `<verb>` is the flag without its dashes, `map` for the bare map. The
+  `quality-delta` line is byte-identical to #980's.
+- Gate: `test/gitspawncheck.sh`. It checks per-verb caps on a dirty fixture, the byte-identical memo-off control, a git
+  that refuses the fold, a cache inside the tree, and an MCP server that sees an untracked file appear.
+
+**Git runs per verb** (a PATH shim logs every git argv; cold, then the third warm run). Base is 2552cc65e (#980 rebased on
+main f75c4b4b7); "this" is the commit that adds this section. restic is at da338d5aa (a shallow clone, one commit). Stdout and exit code are byte-identical on every row.
+
+| verb | ripwire tree base → this | restic (shallow, one commit) base → this |
+| --- | --- | --- |
+| map, `--callers` | unchanged | unchanged |
+| `--for` | 15/11 → 11/9 | 12/1 → 9/1 |
+| `--situ` | 11/8 → 10/7 | 14/11 → 12/9 |
+| `--test-gate` | 10/7 → 9/6 | 10/7 → 9/6 |
+| `--hotspots` | 12/9 → 10/7 | 10/7 → 8/5 |
+| `--cochange` | 12/9 → 10/7 | 8/5 → 7/4 |
+| `--owners` | 11/8 → 9/6 | 9/6 → 7/4 |
+| `--edit-check` | 14/8 → 11/5 | 3/0 → 3/0 |
+| `--pr-context` | 11/8 → 9/6 | 13/10 → 11/8 |
+| `--merge-scout` | 20/17 → 16/13 | 15/12 → 11/8 |
+| `--handoff` | 16/13 → 14/11 | 15/12 → 13/10 |
+| `--quality-delta` | 18/15 → 18/15 | 15/11 → 15/11 |
+
+What went:
+- The shallow, HEAD and prefix `rev-parse` calls became one folded `rev-parse` (consolidated).
+- Repeat `rev-parse --verify --quiet HEAD` calls, up to 3 per run, are no longer re-run.
+- `--merge-scout` asks `status --porcelain` once instead of twice.
+- A cold `--for` reads the warm snapshot's git inputs once: the snapshot asks under the root's realpath, so the memo
+  arms that spelling too.
+- On the gate's dirty fixture, `--quality-delta`'s HEAD committer epoch is read once instead of three times
+  (19/12 → 16/10 children).
+
+**Wall time** (Release + LTO, base `1d89331563acd790981f611bfeae0c84`, this `f55cf0d7c655af1687b69fd17b27bbe8`, M2,
+base and new interleaved ABAB in a clean `env -i` HOME, load1 11-31 logged per run). The median paired difference is
+new minus base.
+- **Real git, warm, n=5, at load 15-26.** Differences sit inside the run-to-run noise for most verbs. `--for` was
+  -0.31 s on the ripwire tree and -0.15 s on restic. `--merge-scout` was -3.1 s on the ripwire tree (16.4 → 12.8 s).
+  A restic `--quality-delta` re-measure at n=10 read -0.01 s.
+- **Real git, cold, ripwire tree, n=5.** `--for` -2.2 s (8.0 → 6.2 s). `--merge-scout`, `--edit-check` and
+  `--quality-delta` were within noise (+0.2, +1.3, +1.2 s at load 17-31).
+- **Emulated +1 s per git run, restic warm, n=3.** Each removed run is worth about a second:
+  - `--for` -2.4 s, `--situ` -2.7 s, `--hotspots` -2.3 s, `--owners` -2.0 s;
+  - `--pr-context` -2.2 s, `--merge-scout` -4.4 s, `--handoff` -1.6 s, `--test-gate` -1.1 s, `--cochange` -0.9 s;
+  - map, `--callers`, `--edit-check` (0 runs warm) and `--quality-delta` (no change in runs) did not move.
+
+No speed claim is made beyond these rows. The saving scales with the per-spawn cost, which a loaded machine multiplies
+(L4 measured 5-35x).

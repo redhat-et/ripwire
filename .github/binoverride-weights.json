@@ -369,6 +369,7 @@
  "importprovedsplitscheck.sh": 0.2,
  "importrowshortcheck.sh": 0.9,
  "importspellingcheck.sh": 0.9,
+ "includeadjmemocheck.sh": 0.2,
  "includeanglecheck.sh": 0.1,
  "includeprecisecheck.sh": 0.0,
  "indexoutcheck.sh": 0.5,

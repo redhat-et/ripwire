@@ -207,12 +207,15 @@ printf '%s' "$OUT1" | grep -q '<edit-check sym="run/2"' \
 # the same question through --quality-delta: the widened function is ONE identity that got WORSE — every
 # caller still spells run/1, so `run` went from called to uncalled and the dead-code kind gates on it as
 # preexisting-worse — never a dead old symbol beside a brand-new one, which is what the arity-carrying key
-# reported (new-symbol="1", nothing gating). The document names the definition as it stands (run/2).
+# reported (new-symbol="1", nothing gating). The document names the definition as it stands (run/2). Since api-surface reads
+# Elixir (#991), the same identity also carries its public contract change as a minor api-surface row: two
+# preexisting-worse rows on ONE symbol, one gating — still no new symbol.
 QD="$( cd "$W" && "$BIN" . --quality-delta --legend=compact --no-cache 2>/dev/null )"
-printf '%s' "$QD" | grep -q 'preexisting-worse="1" new-symbol="0" gating="1"' \
+printf '%s' "$QD" | grep -q 'regressions="2" minor="1" acked="0" stale="0" preexisting-worse="2" new-symbol="0" gating="1"' \
     && printf '%s' "$QD" | grep -q '<r kind="dead-code" sym="lib/work.ex::Work::run/2" p="lib/work.ex:3" gating="1"' \
+    && printf '%s' "$QD" | grep -q '<r kind="api-surface" sym="lib/work.ex::Work::run/2" was="1" now="2" sev="minor" surface="contract-change" p="lib/work.ex:3"/>' \
     && ! printf '%s' "$QD" | grep -q 'origin="new-symbol"' \
-    && ok "(C) --quality-delta: the widened run is its own preexisting identity, gating as newly dead (every caller still spells run/1), not a new-symbol" \
+    && ok "(C) --quality-delta: the widened run is its own preexisting identity, gating as newly dead (every caller still spells run/1), its params contract change a minor api-surface row, not a new-symbol" \
     || no "(C) --quality-delta still splits the identity: $( printf '%s' "$QD" | grep -oE '<quality-delta [^>]*>|<r [^>]*/?>' | tr '\n' ' ' )"
 # sound side: a DEFAULT has no fixed arity, so the old-arity callers still bind and none may be flagged
 python3 - "$W/lib/work.ex" <<'PY'

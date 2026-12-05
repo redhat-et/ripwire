@@ -213,6 +213,27 @@ if tty != off.rstrip("\n"):
     at = next((i for i, (x, y) in enumerate(zip(tty, off)) if x != y), min(len(tty), len(off)))
     print("        first difference at %d: tty %r | pipe %r" % (at, tty[at - 40:at + 40], off[at - 40:at + 40]))
 
+# ── [P] S5: what is added AFTER paging (the subject, the grade, ranged pointers) stays within the inline cap ─────────────
+# CodeRabbit #984: the planner held page 1 to the cap, but the post-paging inserts read only the root's budget_bytes= and the class
+# cap; with the page budget off (RIPWIRE_PAGE_BUDGET=0) and --legend=full (no class cap) a subject-bearing page went over (red on
+# 49b3af707: 15,193 B and 15,126 B under a 15,000 B cap). Premise: the inserts are on the page (subject= seen), FAIL on zero.
+print("[S5] post-paging inserts within the cap")
+QV = "how does `widget_row_render_07_1` measure glyphs and paint the cells of each row"
+s5 = 0
+for extra in ([], ["--answer-grade=on"]):
+    for cap in ("14000", "15000", "17000"):
+        env = {"RIPWIRE_INLINE_CAP_BYTES": cap, "RIPWIRE_PAGE_BUDGET": "0"}
+        rc, so, _ = run(BIN, "big", "--for=" + QV, "--legend=full", *extra, env=env)
+        n = len(so.encode())
+        if rc != 0 or attr(root(so), "page") != "1":
+            say(False, "[P] S5 premise: cap=%s %s is not a paged page 1 (rc %d)" % (cap, " ".join(extra), rc)); continue
+        _, bare, _ = run(BIN, "big", "--for=" + QV, "--legend=full", "--qsubject=off", env=env)   # the page with no insert
+        tight = len(bare.encode()) + len(' subject="widget_row_render_07_1"') > int(cap)
+        s5 += tight
+        say(n <= int(cap), "[P] S5 cap=%s %s: page 1 is %d B (subject=%s; without inserts %d B%s)"
+            % (cap, " ".join(extra) or "default", n, 'subject="' in root(so), len(bare.encode()), ", the subject alone would not fit" if tight else ""))
+say(s5 > 0, "[P] S5 premise: %d pages where the subject attribute alone would pass the cap" % s5)
+
 # ── [C] S4: census — no paged verb answer on the corpus is over the cap ──────────────────────────────────────────────
 print("[S4] every paged verb, compact and full, within the cap")
 seen = 0; worst = (0, "")

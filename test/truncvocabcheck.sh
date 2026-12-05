@@ -166,7 +166,11 @@ cap map           "$BIG"
 # neither --expand nor --for --detail was captured — which is part of how it went several rounds carrying no
 # attributes at all (see arm (E)).
 cap expand        "$BIG" --expand=packBodies
-cap fordetail     "$BIG" --for="emit full definition bodies" --detail=3
+# fordetail reads the UNCAPPED page (int-071 round 2): under EXPLORE-CAP + ORD this exploratory page is over the 10,000 B cap, so its
+# bodies become pointer rows (<skip next=>, body_form="pointer" on the root) and <bodies shown=3> counts them, while this roster
+# counts <b> rows only. Which reading of shown= a pointer-form <bodies> owes is an open question for the EXPLORE-CAP owner; until
+# it is settled this arm keeps checking real <b> rows.
+RIPWIRE_EXPLORATORY_CAP=0 cap fordetail "$BIG" --for="emit full definition bodies" --detail=3
 cap packtasktests "$ROOT" --pack-task="escapeXml"          # this shape reaches the <tests> section
 # <notes> only exists where a .ripwire_notes does, so build one — in a THROWAWAY corpus, never the tree.
 NOTECORP="$TMP/notecorp"; mkdir -p "$NOTECORP"

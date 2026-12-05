@@ -360,6 +360,11 @@ tools = json.loads( line )[ "result" ][ "tools" ]
 # MR1 (2026-11-21, owner ruling 168): +73 B, every byte attributed — `for` gains the `rows` string (the CLI --rows= twin: lines, the
 #   default, or elements): measured 40,073 -> 40,146 B, descriptions unchanged at 15,117 B, schemas 20,391 -> 20,464 B, the 33 first
 #   sentences unchanged. Ceiling = measured + 30 B, the same margin.
+# MCP-TRIM (2026-12-04, owner: trim, no ceiling raise), CEILING UNMOVED: 40,163 -> 39,983 B (-180), PROSE ONLY, every
+#   schema byte identical (mcplisttrimcheck's golden). quality_baseline takes the owner-approved wording (-1, its pin
+#   re-pinned to 'every kind quality_delta reports except coupling.'), and five redundant clauses go: insert_before_symbol's
+#   copy of replace_symbol_body's refusal list (-83), edit_check's second 'not proof' (-56), stray_content 'structurally'
+#   (-13), connect 'never clamped' beside 'refused' (-15), replace_symbol_body 'is detected' (-12). Headroom: 193 B.
 CEILING = 40176
 manifest = len( json.dumps( { "tools": tools }, separators = ( ",", ":" ) ) )
 descBytes   = sum( len( t[ "description" ] ) for t in tools )

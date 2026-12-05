@@ -106,6 +106,21 @@ template<class S> inline void emitRaw( std::FILE* stream, const S& text )
     std::fputs( text, stream );
 }
 
+// ── emitJoined — the separator loop every list writer would otherwise repeat ────────────────────────────
+// writeElement( 0 ) … writeElement( count - 1 ), with `sep` between neighbours and never before the first. The caller
+// writes its own brackets or tags; only the join lives here (columnar.h's flag column and dumpgraph.h's arrays).
+template<class WriteElement> inline void emitJoined( std::FILE* stream, std::size_t count, char sep, WriteElement&& writeElement )
+{
+    for( std::size_t i = 0; i < count; ++i )
+    {
+        if( i != 0 )
+        {
+            std::fputc( sep, stream );
+        }
+        writeElement( i );
+    }
+}
+
 // ── cstr — a fixed char[] holds a C STRING, and `{}` must be told so ─────────────────────────────────
 // printf's %s on a `char buf[N]` always meant ONE thing: the bytes up to the first NUL. The array itself
 // is a different object, and what `{}` means for a char[N] argument has not been uniform across library

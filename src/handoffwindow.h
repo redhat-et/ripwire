@@ -108,18 +108,7 @@ inline HandoffWindow impactHandoffWindow( const IngestResult& ing, const Graph& 
     return total && *total > cap ? HandoffWindow{ *total, true } : HandoffWindow{};
 }
 
-// The value of attribute `name` in one printed tag or row (its escaped bytes; "" when absent).
-inline std::string_view printedAttrOf( std::string_view row, std::string_view name )
-{
-    const std::string key = " " + std::string( name ) + "=\"";
-    const std::size_t at  = row.find( key );
-    if( at == std::string_view::npos )
-    {
-        return {};
-    }
-    const std::string_view v = row.substr( at + key.size() );
-    return v.substr( 0, v.find( '"' ) );
-}
+// printedAttrOf (the value of one attribute in a printed row) lives in compactlegend.h, which this header includes.
 
 // --callers decides its own window (the 1.25x row band, then the 16,000 B byte band over every row it would print: pageview.h), so a
 // hand-off reads it off the root of the verb's captured DEFAULT answer rather than re-deriving the band: has_more="1" and total=.

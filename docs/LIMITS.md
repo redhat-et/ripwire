@@ -45,16 +45,16 @@ revived against this residual: it counted line-match attempts BETWEEN engine cal
 answers and still bounded nothing inside one call.)
 
 **Totals are a dated snapshot.** Every total on this page (the table below, the class counts, the
-file count) is the counts snapshot taken 2026-12-02 (`docs/counts.tsv`), so two open changes that each add a
+file count) is the counts snapshot taken 2026-12-05 (`docs/counts.tsv`), so two open changes that each add a
 cap do not both rewrite the same line; the per-file tables are re-read from `src/` on every run.
 `python3 docs/counts_snapshot.py show` prints today's numbers beside these.
 
 | total caps | files | caps whose file discloses | caps whose file discloses NOTHING |
 | --- | --- | --- | --- |
-| 512 | 176 | 317 | **195** |
+| 516 | 179 | 317 | **199** |
 
 Plus 11 ranking and apportionment parameters, in their own table below: they are not caps, they
-are not counted as caps, and 512 + 11 is the 523 constants this generator parses out of `src/`.
+are not counted as caps, and 516 + 11 is the 527 constants this generator parses out of `src/`.
 
 ## INDEXING, OUTPUT or BOUNDARY — which half of the answer a cap bounds
 
@@ -72,8 +72,8 @@ None of them truncates anything, so none can be judged by `shown=`/`total=` and 
 a disclosure — labelling them OUTPUT would ask for a `capped="1"` that could never honestly fire.
 The distinction was named in review on #108 and the rows below now carry it.
 
-The `class` column below carries that answer where it is known. **153 of 512 caps are classified
-(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 359 render `—`, which means NOT YET
+The `class` column below carries that answer where it is known. **153 of 516 caps are classified
+(56 INDEXING, 51 OUTPUT, 46 BOUNDARY); the remaining 363 render `—`, which means NOT YET
 CLASSIFIED — never "neither".** Classifications live in `docs/limits_classes.tsv`, a sidecar with
 a known expiry:
 the tag belongs on the declaration itself, and this file exists only because the round that
@@ -470,6 +470,14 @@ Discloses: **none**
 | `kExpandMaxPer` | `8` | OUTPUT | — |
 | `kExpandMaxSeeds` | `8` | OUTPUT | out-of-range env means OFF, never a clamp-and-guess |
 
+### `src/expandwindow.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kExpandWindowMaxStructLines` | `80` | — | structural lines kept past the head, at most |
+
 ### `src/fieldaffinity.h`
 
 Discloses: `capped`, `aggs_capped`, `as_loops_capped`, `as_query_capped`
@@ -738,7 +746,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kExploratoryCapBytes` | `0` | — | 0 = no class cap: an exploratory page 1 keeps today's page 1 (parked) |
+| `kExploratoryCapBytes` | `10000` | — | — |
 | `kLookupCapBytes` | `7000` | — | — |
 | `kPageCapPercent` | `100` | OUTPUT | % of today's page 1; a cut row is on page 2 (root next=), disclosed by budget_bytes= page= withheld_bytes= |
 
@@ -978,6 +986,14 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxNameBytes` | `160` | — | — |
+
+### `src/impactptrswitch.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kImpactFullRows` | `10` | — | the direct callers first (graph.h orderImpactRows: depth, production, rank) |
 
 ### `src/infra/blanktext.h`
 
@@ -1788,6 +1804,15 @@ Discloses: `capped`, `value_refs_depth_capped`
 | `kSlotCallerCap` | `8` | — | — |
 | `kSlotTargetCap` | `16` | — | — |
 | `kValueRefRowCap` | `64` | — | — |
+
+### `src/verbfs.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kTrigramMaxBits` | `16` | — | bitCount = distinct (<= 2^24) * bits + 63 stays below 2^32 |
+| `kTrigramMaxProbes` | `8` | — | the most slices one probe carries (four 64-bit mixes) |
 
 ### `src/verbfs_qmetrics.h`
 

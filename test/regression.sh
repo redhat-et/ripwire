@@ -288,6 +288,7 @@ fi
 # retired: forspinecheck — the --for caller spine (Change A) was dropped by its own offline kill rule: a spine of up to 2 caller hops from the top 3 seeds named a missed rubric item on 1 of 7 in-sample rows, so the gate that pinned it went with it
 # retired: cacheexclkeycheck — the per-configuration auto-cache key it pinned is a registered NEGATIVE (docs/EVALS.md, "The auto-cache key ignores --exclude", RUN 2026-09-03: a 158K-file root with >= 12 gate configurations thrashed the 2 GiB sweep); the retry design keeps ONE superset blob per root and will bring its own gate
 # retired: phantomdefcheck — the attribute-macro phantom gate (train item S) left the train with its code at 82ed4c8bf ("train: move item S (attribute-macro phantoms) to its own lane"); 994f0021f-based lanes still listed it, so the batch merges declare the retirement here
+# retired: archinitcheck — the --arch-init verb it gated was removed before release (owner 12-03: a repo keeps no rules file, and --quality-delta's coupling kind has no module level)
 # THE ABSORB LIST: one gate per line, in byte (LC_ALL=C) order, ending with the `    ; do` line. Two branches
 # that each add a gate then touch different lines and merge without a conflict; the old single line conflicted
 # on every gate added anywhere. A new gate goes on its own line at its sorted place. test/manifestcheck.sh holds
@@ -300,6 +301,7 @@ for _g in \
     abicheck \
     accessshapecheck \
     ackonlycheck \
+    actkeepcheck \
     actlinecheck \
     adaptivecheck \
     adaptivecutshapecheck \
@@ -324,6 +326,7 @@ for _g in \
     anchorcheck \
     anchorhonestycheck \
     answergradecheck \
+    apisurfacelangcheck \
     archcheck \
     archhonestcheck \
     archmetricscheck \
@@ -458,6 +461,7 @@ for _g in \
     csharpcheck \
     csharpcondcheck \
     cudacheck \
+    cxparitycheck \
     cyclecutcheck \
     danglingwarncheck \
     dartcheck \
@@ -473,6 +477,7 @@ for _g in \
     declinedlistcheck \
     declinedsitecheck \
     decltodefcheck \
+    declwrapparsecheck \
     deeptailcheck \
     defaultceilingcheck \
     defectackschemecheck \
@@ -508,6 +513,7 @@ for _g in \
     donelegendcheck \
     dottedstringcheck \
     droppedpositivecheck \
+    dumpgraphcheck \
     duprowcheck \
     dupshortcheck \
     dynmapsimdcheck \
@@ -554,6 +560,7 @@ for _g in \
     expandsibscheck \
     expandtokencheck \
     expandtopk0check \
+    expandwindowcheck \
     exploratorystopcheck \
     extentcheck \
     externalvetocheck \
@@ -655,6 +662,7 @@ for _g in \
     gitignorecheck \
     gitquotepathcheck \
     gitreaddeadlinecheck \
+    gitspawncheck \
     gitstampcheck \
     goinstcheck \
     gointerfacecheck \
@@ -714,6 +722,7 @@ for _g in \
     impactfirstwindowcheck \
     impactimportcheck \
     impactpartitioncheck \
+    impactptrcheck \
     impactsoledefcheck \
     impacttesttiercheck \
     impacttypecheck \
@@ -722,6 +731,7 @@ for _g in \
     importprovedsplitscheck \
     importrowshortcheck \
     importspellingcheck \
+    includeadjmemocheck \
     includeanglecheck \
     includeprecisecheck \
     indexoutcheck \
@@ -745,6 +755,7 @@ for _g in \
     jsxcallcheck \
     knownitemcheck \
     kotlincheck \
+    laddergroupscheck \
     landingcheck \
     langcensuscheck \
     langcheck \
@@ -759,6 +770,7 @@ for _g in \
     legenddefaultcheck \
     legenddriftcheck \
     legendhavecheck \
+    legendpresentcheck \
     legendrefcheck \
     legendseenblockcheck \
     legendseencheck \
@@ -789,6 +801,7 @@ for _g in \
     localscountcheck \
     locatoragentcheck \
     lookupstopcheck \
+    lookupwidencheck \
     loopconservationcheck \
     lpincheck \
     lstiercapcheck \
@@ -976,6 +989,7 @@ for _g in \
     pyimportprecisecheck \
     pymodcallsitescheck \
     pymodulealiascheck \
+    pyscopechaincheck \
     pyshapecheck \
     qackconcurrencycheck \
     qackorigincheck \
@@ -986,12 +1000,15 @@ for _g in \
     qchurnmemocheck \
     qdclonepaircheck \
     qdconstructscheck \
+    qdcouplingcheck \
+    qdcycletypecheck \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \
     qdfilescopecheck \
     qdgitrenamehealcheck \
     qdkindcountcheck \
+    qdmetricfixcheck \
     qdmonstercheck \
     qdrangecheck \
     qdrefpaircheck \
@@ -999,6 +1016,7 @@ for _g in \
     qdspawncheck \
     qdtestdeadcheck \
     qdtype3oncecheck \
+    qdunscannedcheck \
     qextractionkeycheck \
     qmetricscheck \
     qoriginoraclecheck \
@@ -1018,6 +1036,7 @@ for _g in \
     qualitykindscheck \
     qualityorigincheck \
     qualitypanelcheck \
+    qualityrescanlinearcheck \
     qualityscopecheck \
     qualitysignalcheck \
     qualitystalecheck \
@@ -1191,6 +1210,7 @@ for _g in \
     statgatecheck \
     stdmembergatecheck \
     stdqualcheck \
+    steerluacheck \
     straynographcheck \
     strkerncheck \
     structlayoutcheck \
@@ -1251,6 +1271,7 @@ for _g in \
     unrescalleescheck \
     unresolvedcheck \
     usescheck \
+    usesgqnextcheck \
     usesliteralcheck \
     usesselectorcheck \
     usesunarmedcheck \
@@ -1266,11 +1287,13 @@ for _g in \
     versioncheck \
     versionlabelcheck \
     vrdeclscanlinearcheck \
+    vribysymbolcheck \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \
     walksilencecheck \
     warmpeakcheck \
+    warmrevcheck \
     warmsnapcheck \
     weaksignalcheck \
     whereisnographcheck \

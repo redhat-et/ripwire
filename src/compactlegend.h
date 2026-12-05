@@ -28,6 +28,7 @@
 // envelope, under the opt-in `legend:"compact"` argument). Gate: test/compactlegendcheck.sh (U)/(L)/(M)/(D)/(S).
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -41,6 +42,9 @@
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the reprice's contract
 #include "lookupstopswitch.h"     // S4 STOP-PAGE: kStopReading — the stop= reading, one text for every verb that prints it
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: the impact page's stop= and covered_d= readings
+#include "impactptrswitch.h"       // IMPACT-POINTER-TAIL: the impact <t> pointer row reading
+#include "langfacts.h"            // LangFacts::aliasTargetDefs — which row-kind comment a row's language reads
+#include "lintrules.h"            // langOfPath — THE extension-to-language table; a row's file names its language
 
 namespace rw
 {
@@ -78,7 +82,9 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     // BUNDLE serving; the whole-file serving is <src p= sym=> with <s n= sc= l=/> anchor rows and no <bodies> at
     // all, so that line described a shape the document does not contain — and was LONGER than the full dialect's
     // own clause, which compactlegendcheck's "compact must shrink" arm reads as the contradiction it is.
-    { "ctx", "expand-file", "the file's own text: <src p= sym=>; <s n= sc= l=/> per scoped symbol; full id = p::sc::n" },
+    // LEGEND-PRESENT-ALL: the <s> anchor rows ride only a file with a SCOPED symbol (serialize.h hasScopeAttr), so their reading is the
+    // expand-file-keyed <s> term below, not this line every whole-file answer carries.
+    { "ctx", "expand-file", "the file's own text: <src p= sym=>" },
     // pack-task (2026-09-12; PB1 2026-11-19): the bundle's own vocabulary reads here, checked against packtask.h. task= is the task
     // text (a bare --pack-task refuses); <sigs> is the --for head (e= the end line, files_first= its round robin by file);
     // <bodies> holds ONE served <b> and a <bn next=> pointer row per candidate not served (bodyless= those with no body at all);
@@ -95,7 +101,9 @@ inline constexpr CompactLegendSpec kCompactLegendSpecs[] =
     { "ctx", "exemplar",   "the best-in-class instance of kind= for the task, chosen by role: <exemplar n= p= in= ccx= tested=>, <bodies><b> to imitate" },
     { "ctx-partitions", "pack-task", "N minimally overlapping agent bundles carved along call-graph communities plus one shared core; each <bundle> wraps a <ctx>; bundle role=core|partition i= symbols= modules= bytes= tokens=: one agent's ctx, symbols= ids assigned, bytes= its size; tokens= = est_tokens= = bytes/2.36 (flat, the densest rate, the inner ctx est_tokens= too). Inner ctx task= root= budget_tokens= dropped_positive=: the task, p= base, the slice's token target, ranked candidates its budget cut. of_top=: the key body (callers); s rel=caller: its 1-hop callers; d e=: the definition's end line; sigs files_first=: the head's round robin by file; sigs docs_dropped=: shown rows whose doc comment the ladder shed; bn t= n=: a body candidate not served, next= the expand call that serves it" },
     // ── navigation ──
-    { "callers",     "callers",     "1-hop CALLERS of of= (defs= matched, count= distinct symbols): <s t= n= p=>; hop_tested=/hop_untested=" },
+    // LEGEND-PRESENT-ALL: hop_tested=/hop_untested= are not on every callers root (the stop page drops them, lookupstop.h
+    // kCallersDropped), so their mention is a present-only callers-keyed term, not this line.
+    { "callers",     "callers",     "1-hop CALLERS of of= (defs= matched, count= distinct symbols): <s t= n= p=>" },
     { "callees",     "callees",     "1-hop CALLEES of of= (defs= matched, count= distinct symbols): <s t= n= p= role= tested=>" },
     { "uses",        "uses",        "resolvable use-sites of of=: <u role=call|macro|read|write|import|extends|type p=file:line in_id=>" },
     // impact (2026-09-12, the fourth sweep): defs=/reaches=/radius_tested=/radius_untested=/importers= ride EVERY answer of this
@@ -260,10 +268,16 @@ inline constexpr std::string_view kCompactProsePrefixes[] =
     "<!-- extent_suspect=",            // the extent-honesty row reading (serialize.h kExtentSuspectRowLegend)
     "<!-- b truncated=",               // a cut --expand/pack-task body's reading (serialize.h kTruncatedBodyLegend)
     "<!-- b over_ceiling=",            // …and a past-the-budget one's (serialize.h kOverCeilingBodyLegend)
+    "<!-- b win=",                     // …and a windowed --expand body's (serialize.h kWindowedBodyLegend; EXPAND-WINDOW)
     "<!-- via=\"name\"",               // FE-B: graphlegend.h's via="name" comments (viaNameLegendComment, kMapViaNameLegend); the
                                        // element-qualified via rows (<s>/<c>/<e>, the <via> column) and x= restate them
     "<!-- via=\"link\"",               // a markdown link edge (viaLinkLegendComment, kMapViaLinkLegend); the via=link rows restate it
     "<!-- anchor=\"missing\"",         // a link whose slug names no heading (anchorMissLegendComment, kMapAnchorMissLegend)
+    "<!-- t=modscope=",                // LEGEND-PRESENT-ALL: the map's module-scope comment (serialize.h kModScopeMapLegend) rides a
+                                       // corpus that HAS one; the compact reading (kCompactModScopeReading) restates it exactly
+                                       // when a <file-scope> row is on this page
+    "<!-- set=exact: complete=1 ",     // LEGEND-PRESENT-ALL: grep's set= comment (answergrade.h kGrepSetLegend); its per-value
+                                       // grep rows restate the reading the page's set= needs
     "<!-- src_cut: ",                  // --pack-top-n's cut reading (serialize.h kPackSourceCutLegend); the two src rows below
 };
 
@@ -714,7 +728,11 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "copy_p",            "copy_p=: beside narrowed=, the other definitions the spelling fits are COPIES (CI/tool dot dir, vendoring dir, demo/generated tier, or a generated/copied banner), so the one source definition answers; p:line each, not counted", false, "callers", MapHeaderRead::No, {}, "callers" },
     { "copy_next",         "copy_next=: the callers call on the first copy_p= copy", false, "callers", MapHeaderRead::No, {}, "callers" },
     // S3 GRADE-REACH (answergrade.h gradeCallerSet; verbs_navigate.h chCallerSetGrade): the callers root's set=, present-only
-    { "set",               "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven", false, "callers", MapHeaderRead::No, {}, "callers" },
+    // LEGEND-PRESENT-ALL: one row per VALUE (valueItem), so a set="floor" page carries the floor reading alone and an exact page the
+    // exact one; the full dialect (answergrade.h kCallersSetLegend) keeps both.
+    { "hop_tested",        "hop_tested=/hop_untested=", false, "callers", MapHeaderRead::No, {}, "callers" },
+    { "set",               "set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen)", false, "callers", MapHeaderRead::No, "exact", "callers" },
+    { "set",               "set=floor why=K:N unproven=: at least these, N sites of kind K unproven", false, "callers", MapHeaderRead::No, "floor", "callers" },
     // X2 3b NOTFOUND (src/forgraphverb.h kFileScopeVerbLegend), present-only: a --callers selector that named an indexed FILE
     { "file",              "file=: of= names an indexed FILE, not a symbol: the callers of its definitions another file calls (defs= groups; a same-file caller is a row too)", false, "callers", MapHeaderRead::No, {}, "callers" },
     // CALLSITE-AT (2026-10-09): a callers row's call sites (editcheck.h rowCallSites); keyed to the callers schema, so the
@@ -749,7 +767,9 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // ties, the cut table's count, and the columnar split column. Present-only, element-scoped. A row's prov="split" (Q1) reads
     // through the shared prov= row above, which already fires on any prov= in the payload.
     // DEF-READING-TRIM (lane s1-small, test/verbdefrowscheck.sh (11)): 133 -> 111 B, same readings (V1 measured the legend at ~2x the rows).
-    { "ix",                "<def ix= t= sc= p= bodyless=1>: defs= groups: definition, then tied declarations (same ix=; bodyless=1 no body)", true, "def" },
+    // LEGEND-PRESENT-ALL: bodyless=1 rides only a tied declaration row, so it reads on its own present-only row below.
+    { "ix",                "<def ix= t= sc= p=>: defs= groups: definition, then tied declarations (same ix=)", true, "def" },
+    { "bodyless",          "<def bodyless=1>: no body", true, "def" },
     { "defs_listed",       "defs_listed=N: above 16 groups, only the N this page's rows name are listed; K~n not enumerated: a bare ~n = also by name, a by-name-only row has no of_def" },
     { "of_def",            "of_def=K..: the def ix=K groups the row belongs to; K resolved edge, K~s edge labelled split, K~n by name alone, K~t into a primary template whose specialisation is listed; NOT a claim the edge is false", true, "s" },
     { "of_def",            "c of_def=K..: the def ix=K groups that caller belongs to (K~s split label, K~n by name, K~t primary template); NOT a claim the edge is false", true, "c" },
@@ -795,6 +815,8 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // L7 (CodeRabbit 4303967681): a type impact's columnar rows reached only through a type mention (graphlegend.h kImpactByTypeColumnarLegend)
     { "fields",            "<by_type> column: 1 = reached only through a type mention (at depth 1 it names of= in a type position, not a call)", true, "cols", MapHeaderRead::No, "by_type", "impact" },
     { "by_depth",          "by_depth=k:n: n of reaches= at depth k, shallowest rows first", false, {}, MapHeaderRead::No, {}, "impact" },
+    { "sym",               rw::impactptr::kPointerRowReading, true, "t", MapHeaderRead::No, {}, "impact" },   // IMPACT-POINTER-TAIL
+    { "rows_next",         rw::impactptr::kRowsNextReading, true, "impact", MapHeaderRead::No, {}, "impact" },   // ... and the root's call serving those rows
     // The same lens on the signature rows (2026-09-12, the follow-up): serialize.h's two <d> row writers print tested="1" from
     // computeQMetrics' tested[] column, which the same isTestedByReach fills, and never a literal 0. main.cpp computes that column
     // only under --metrics, --for or --exemplar, so the reading rides the answers that computed it (--pack-task --metrics; --for
@@ -1054,7 +1076,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "type", "d type=Name@file:L-E: the first type decl= writes that one in-tree definition binds", true, "d", MapHeaderRead::No, {}, "defs" },
     { "type_defs", "d type_defs=N: that name binds N definitions; type= has no location", true, "d", MapHeaderRead::No, {}, "defs" },
     // S3 GRADE-REACH (answergrade.h gradeDefsBlock) and S6 SIG-ON-DEFS (defslookup.h defSigLine): runDefs, present-only
-    { "set", "name set=exact: every parsed definition the name binds is a row here; set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=)", true, "name", MapHeaderRead::No, {}, "defs" },
+    { "set", "name set=exact: every parsed definition the name binds is a row here", true, "name", MapHeaderRead::No, "exact", "defs" },   // one row per value
+    { "set", "name set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=)", true, "name", MapHeaderRead::No, "floor", "defs" },
+    // LEGEND-PRESENT-ALL: grep's set= reading (answergrade.h kGrepSetLegend, its own comment in the full dialect), one row per value
+    { "set", "set=exact: complete=1 restated, every occurrence in the indexed tree is a row here", false, "grep", MapHeaderRead::No, "exact", "grep" },
+    { "set", "set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N)", false, "grep", MapHeaderRead::No, "floor", "grep" },
     { "sig", "d sig=: the signature up to the body, cut past 90 B with an ellipsis", true, "d", MapHeaderRead::No, {}, "defs" },
     // S4 STOP-PAGE (lookupstop.h applyStopPage): the stop page's root stop=, present-only, on each verb that serves one
     { "stop", rw::lookupstop::kStopReading, false, "defs", MapHeaderRead::No, {}, "defs" },
@@ -1134,6 +1160,15 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "ratchet_ref", "ratchet_ref=TAG ratchet_judged=N: N tangle rows' functions compared with their best since TAG; ratchet_unread= / ratchet_cut=1: versions not measured", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // CR712-SHSTATUS-DEPTH (src/verbs_quality.h QdRootFields::shellCut): present when not 0
     { "shell_cut", "shell_cut=N: shell files whose parse stopped at nesting depth 64; such a file's defect-shape scan is discarded whole", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    // CHECK-DEFAULTS (src/verbs_quality.h QdRootFields::unscannedLangs): present when a changed code file's language has no defect-shape scanner
+    { "unscanned_langs", "unscanned_langs=: languages of changed code files defect-shape has no scanner for (it scans C, C++, Python, Bash, Markdown); unknown: git could not list them", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    // API-SURFACE-LANGS (src/verbs_quality.h QdRootFields::apiUnread): present when a changed definition is in such a language
+    { "api-unread", "api-unread=: languages of definitions this change added or whose parameter count moved, whose public surface api-surface does not read (no row either way)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_unread_for_lang", "coupling_unread_for_lang=: languages of non-test files whose imports are not read; no coupling row for them (unknown, not unchanged)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_class_unread_for_lang", "coupling_class_unread_for_lang=: languages whose types have no method mapped to them; at=class is unknown there", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_class_unproven_edges", "coupling_class_unproven_edges=N: cross-type calls left out of at=class: the target was not proven (by name, split, inferred)", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_base", "coupling_base=unread: the baseline has no coupling record (a sidecar); no coupling row was judged", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
+    { "coupling_deferred_edges", "coupling_deferred_edges=N: cycle-closing imports set aside: Python under if TYPE_CHECKING: or in a function body", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "preexisting-worse", "preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "new-symbol", "new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "register-macro-excluded", "register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
@@ -1719,7 +1754,16 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "origin", "r origin=new-symbol: a finding on NEW code; moved: its body left another name or file, never gating (absent: preexisting-worse)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "churn", "r churn=self|ambient|unknown: the edit modifies lines committed inside the churn window (self) or only adds/touches older ones (ambient); unknown: the blame failed (unread_history=); informational", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "idiom", "r idiom=: the recognized clone-body shape of a duplication row", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    // QD-COUPLING (#845): the coupling row's tail (quality.h Regression::attrs, qcoupling.h CouplingFinding::attrs)
+    // CLONE-ROW-AT: one at= name, two row kinds: a clone row's member locations and a coupling row's unit (one reading defines both)
+    { "at", "r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb); on a clone row, each member's file:line in members=/sym= order", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "cbo", "r cbo=/rfc=: at=class: the coupled types as one set (C&K CBO) / its methods plus the methods they call (RFC), baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines rfc=
+    { "ca", "r ca=/ce=: a coupling row's afferent (what depends on it) / efferent (what it depends on) count, baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines ce=
+    { "i", "r i=/a=/d=: instability Ce/(Ca+Ce), abstractness, distance |A+I-1|, baseline..now (a= d= at=dir only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines a= d=
+    { "cand", "r cand=1: Ca or Ce moved by 3 or more, the first gating candidate; report-only today", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "cycle", "r cycle=: a new-cycle row's files (4, then +N); joined= the files the change put in an existing cycle; merged=N cycles it joined into one", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines joined= merged=
+    { "scope", "r scope=test: a new cycle whose new files are all test code: sev=minor, never gating", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "monster", "r monster=1: over 5x the ccx bar and grew by now-was (10+): major at any %; put the new branch in a helper", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "similar", "r similar=N: the params list is new or grew and holds N>=3 adjacent same-typed params (C/C++); a swapped call compiles; pass a named struct; never gates", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "why", "r why=: a tangle row's risen inputs, a minor clone row's differing operands or shrunk member, an unhandled-arm row's values with no outcome (add the arm or a default), a count-drift row's count against what its list or the tree's name array holds", true, "r", MapHeaderRead::No, {}, "quality-delta" },
@@ -1769,10 +1813,14 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "map_next", "map_next=: the shell call printing the map this answer omits", false, "ctx", MapHeaderRead::No, {}, "expand" },
     { "unserved_total", "unserved_total=N: N requested definitions have no body here (budget or unreadable); unserved_next= serves the first unserved_listed= of them (all when absent); a larger pack-budget-bytes serves the rest", false, "ctx", MapHeaderRead::No, {}, "expand" },   // also defines unserved_next= unserved_listed=
     { "inc_total", "inc_total=N: the file's true include/import count; inc= lists the first 24, inc_capped=1 when cut", true, "b", MapHeaderRead::No, {}, "expand" },
+    // EXPAND-WINDOW (src/expandwindow.h, serialize.h windowBodyInPlace, main.cpp expandWindowFullNext): a long one-definition body's window
+    { "win", "<b win=K/T truncated=1 next=>: a long body windowed, K of its T lines shown (lines 1-40, then branch/loop/return/throw lines and nested definition heads, up to 80, shallowest first, the last always kept); each gap is one '... lines A-B elided' line (A-B within the def); next= prints lines 41-T as a slice, paged like any slice", true, "b", MapHeaderRead::No, {}, "expand" },
+    { "full_next", "full_next=: a body here is windowed (b win=); this call prints every body whole", false, "ctx", MapHeaderRead::No, {}, "expand" },
     // expand (whole-file serving): src/main.cpp chooseExpandServe (fileOpen) + the topk_default insert
     { "mode", "mode=/reason=: whole-file won, the file text cost fewer bytes than the bundle; reason= gives both sizes", false, "ctx", MapHeaderRead::No, {}, "expand-file" },   // also defines reason=
     { "topk_default", "topk_default=0: an exact name was expanded, so the ranked map was dropped; pass top-k=N to get it back", false, "ctx", MapHeaderRead::No, {}, "expand-file" },
     { "map_next", "map_next=: the shell call printing the map this answer omits", false, "ctx", MapHeaderRead::No, {}, "expand-file" },
+    { "sc", "<s n= sc= l=/> per scoped symbol; full id = p::sc::n", true, "s", MapHeaderRead::No, {}, "expand-file" },   // LEGEND-PRESENT-ALL
     // slice: src/slice.h (the <slice> root emit, kSliceCountsAttrXml)
     { "sym", "sym=/lang=: the sliced definition's name and language; p= is its file:line", false, "slice", MapHeaderRead::No, {}, "slice" },   // also defines lang=
     { "vars", "vars=N: sliceable local bindings in the definition, one v row each; name one to slice it", false, "slice", MapHeaderRead::No, {}, "slice" },
@@ -1979,7 +2027,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "key", "sa key=/why=: the stale ack's ledger hash / target-gone (names nothing now) or finding-gone (no longer fires)", true, "sa", MapHeaderRead::No, {}, "quality-delta" },   // also defines why=
     { "members", "r members=: a duplication row's clone member ids (a merged overlap: the union)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // LAND-809: tokens= rides both clone kinds (new-clone-of-reused-helper prints it beside now= = the helper's fan-in)
-    { "tokens", "r tokens=: clone group size in normalized tokens (near pair: larger member; merged row: largest)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "tokens", "r tokens=: clone group size in normalized tokens (near pair: larger member; merged row: largest), on its duplication row or on the new-clone-of-reused-helper row that replaces it", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "helper", "r helper=: on new-clone-of-reused-helper, the reused helper (now= is its fan-in)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // sim= and cover= are printed together or not at all (quality.h cloneRowAttrs), so one reading defines both
     { "sim", "r sim=/cover=: clone % alike (exact 100; near 2*LCS/(|a|+|b|), 80-99) / % of a member's body shared (LCS/|body|); floored, least", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines cover=
     // #228: which git-HEAD floor answered. A zero from a self-comparison and a zero from an archived
@@ -2310,15 +2359,10 @@ inline bool quotedValueListsItem( std::string_view value, std::string_view item 
     return false;
 }
 
-// Row-level terms: does ANY tag outside comments/CDATA carry ` <attr>="`? With `onTag`, only a `<onTag …>` element counts; with
-// `valueItem`, only a value that lists that item.
-inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std::string_view onTag = {}, std::string_view valueItem = {} )
+// The payload's tag walk: each `<…>` span outside comments and CDATA, in document order, until `stop(tag)` says true.
+template <class Stop>
+inline bool anyPayloadTag( std::string_view doc, Stop&& stop )
 {
-    std::string needle;
-    needle.reserve( attr.size() + 3 );
-    needle += ' ';
-    needle.append( attr );
-    needle += "=\"";
     std::size_t i = 0;
     while( i < doc.size() )
     {
@@ -2335,9 +2379,7 @@ inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std:
         else if( doc[ i ] == '<' )
         {
             const std::size_t j = doc.find( '>', i );
-            const std::string_view tag = doc.substr( i, j == std::string_view::npos ? doc.size() - i : j + 1 - i );
-            const std::size_t at = tag.find( needle );
-            if( at != std::string_view::npos && isElementNamed( tag, onTag ) && quotedValueListsItem( tag.substr( at + needle.size() ), valueItem ) ) { return true; }
+            if( stop( doc.substr( i, j == std::string_view::npos ? doc.size() - i : j + 1 - i ) ) ) { return true; }
             i = j == std::string_view::npos ? doc.size() : j + 1;
         }
         else
@@ -2347,6 +2389,34 @@ inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std:
         }
     }
     return false;
+}
+
+// The value of attribute `name` in one printed tag or row (its escaped bytes; "" when absent).
+inline std::string_view printedAttrOf( std::string_view row, std::string_view name )
+{
+    const std::string key = " " + std::string( name ) + "=\"";
+    const std::size_t at  = row.find( key );
+    if( at == std::string_view::npos )
+    {
+        return {};
+    }
+    const std::string_view v = row.substr( at + key.size() );
+    return v.substr( 0, v.find( '"' ) );
+}
+
+// Row-level terms: does ANY tag outside comments/CDATA carry ` <attr>="`? With `onTag`, only a `<onTag …>` element counts; with
+// `valueItem`, only a value that lists that item.
+inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std::string_view onTag = {}, std::string_view valueItem = {} )
+{
+    std::string needle;
+    needle.reserve( attr.size() + 3 );
+    needle += ' ';
+    needle.append( attr );
+    needle += "=\"";
+    return anyPayloadTag( doc, [ & ]( std::string_view tag ) {
+        const std::size_t at = tag.find( needle );
+        return at != std::string_view::npos && isElementNamed( tag, onTag ) && quotedValueListsItem( tag.substr( at + needle.size() ), valueItem );
+    } );
 }
 
 // Does a TAG of `head` carry ` <attr>="`? compactDocHead's span keeps the comments between the root and its first child, and when
@@ -2817,6 +2887,64 @@ inline std::string compactKeptLedger( std::string_view comment )
     return {};
 }
 
+// LEGEND-PRESENT-ALL (0.7.1): the map's named-type comments (serialize.h kNamedTypeMapLegend, kCppAliasMapLegend) are written
+// when the CORPUS has such a symbol, and they stay as data in this dialect because which one applies is a LANGUAGE fact no term row
+// can read. Under compact each rides only a page that prints a row of one of its kinds (t="type|alias|functype") IN ITS LANGUAGE:
+// a --top-k page whose rows are all functions carries neither, and a page of C++ alias rows does not carry the Go comment (C++ and
+// Go share the alias/functype kinds). The language split is the emitter's own (serialize.h typeKindLegend): the C++ comment reads
+// rows of a LangFacts::aliasTargetDefs language, the Go one every other. The full dialect keeps them as written.
+struct RowKindComment
+{
+    std::string_view                opener;
+    std::array<std::string_view, 3> kinds;             // t= values, empty = unused
+    bool                            aliasTargetLang;   // the row's language has LangFacts::aliasTargetDefs (C++), or not (Go)
+};
+inline constexpr RowKindComment kRowKindComments[] =
+{
+    { "<!-- t=type|alias|functype=a-Go-named-type", { "type", "alias", "functype" }, false },
+    { "<!-- t=alias|functype-in-C++", { "alias", "functype", {} }, true },
+};
+
+// Does the page print a row of one of `k`'s kinds in `k`'s language? A row's file is its own p= (less any :line) or else its
+// enclosing <f p=>; a kind row whose file is unknown counts for every language (keeping a comment is the safe side).
+[[nodiscard]] inline bool pagePrintsKindRow( std::string_view doc, const RowKindComment& k )
+{
+    std::string_view filePath;
+    return anyPayloadTag( doc, [ & ]( std::string_view tag ) {
+        if( isElementNamed( tag, "f" ) )
+        {
+            filePath = printedAttrOf( tag, "p" );
+            return false;
+        }
+        if( tag.starts_with( "</f>" ) )
+        {
+            filePath = {};
+            return false;
+        }
+        const std::string_view kind = printedAttrOf( tag, "t" );
+        if( kind.empty() || std::ranges::find( k.kinds, kind ) == k.kinds.end() )
+        {
+            return false;
+        }
+        const std::string_view ownPath = printedAttrOf( tag, "p" );
+        std::string_view       path    = ownPath.empty() ? filePath : ownPath;
+        path = path.substr( 0, path.find( ':', path.rfind( '/' ) + 1 ) );   // a row's p= may carry :line
+        return path.empty() || langFacts( langOfPath( path ) ).aliasTargetDefs == k.aliasTargetLang;
+    } );
+}
+
+[[nodiscard]] inline bool isRowlessKindComment( std::string_view comment, std::string_view doc )
+{
+    for( const RowKindComment& k : kRowKindComments )
+    {
+        if( comment.starts_with( k.opener ) )
+        {
+            return !pagePrintsKindRow( doc, k );
+        }
+    }
+    return false;
+}
+
 // `priceBasisBytes`: the size of the document its est_tokens= was PRICED for, when that is not `doc` itself — the
 // over_ceiling settle below removes a label from the original after its emitter priced it (0 = doc.size()).
 inline CompactOutcome applyCompactDialectOnce( std::string& doc, std::string_view hint, std::size_t priceBasisBytes = 0 )
@@ -2883,7 +3011,7 @@ inline CompactOutcome applyCompactDialectOnce( std::string& doc, std::string_vie
                 if( firstProseAt == std::string::npos ) { firstProseAt = out.size(); }
                 out += compactKeptLedger( comment );   // the budget ledger's FACTS survive the prose (empty when none)
             }
-            else
+            else if( !isRowlessKindComment( comment, doc ) )   // LEGEND-PRESENT-ALL: a kind's comment no row on this page needs is dropped
             {
                 out.append( comment );
             }

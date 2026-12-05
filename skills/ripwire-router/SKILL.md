@@ -14,13 +14,13 @@ the verb? `ripwire <dir> --help-task="<the task in words>"` recommends ONE comma
 | The moment you're in | Enter | Opening move |
 |---|---|---|
 | cold start; "how does X work / where is Y"; resuming after a compaction; a symbol missing from the map | **ripwire-orient** | `ripwire <dir>` once, `--recall`, `--for="X"` · resume: `--recall` → `--situ` → `--notes` |
-| a NAMED symbol: callers, callees, path A→B, "safe to rename X", an exact literal, a closed claim, 3+ symbols | **ripwire-navigate** | `--for` (routes itself) · `--grep` · `--verify` · `--connect` |
+| a NAMED symbol: where defined, callers, callees, path A→B, "safe to rename X", an exact literal, a closed claim, 3+ symbols | **ripwire-navigate** | `--for` (routes itself) · `--defs` · `--grep` · `--verify` · `--connect` |
 | a symptom: crash, stack trace, wrong output, "it broke after my edit" | **ripwire-find-bug** | `--from-trace=FILE` · `--situ` · `--for="symptom"` |
 | about to write ONE symbol, or add a dependency | **ripwire-reuse-first** | `--for`, then optionally `--exemplar` |
-| planning a FEATURE; implementing an interface | **ripwire-before-you-build** | `--pack-task` · `--lego=I` |
+| adding or planning a FEATURE; implementing an interface | **ripwire-before-you-build** | `--exemplar` first · `--pack-task` · `--lego=I` |
 | "did the code I wrote get worse?" before done | **ripwire-quality-bar** | `--quality-delta` |
 | "is my diff safe to merge / which tests / did I break a contract / landing order" | **ripwire-change-check** | `--edit-check=SYM` · `--test-gate` · `--merge-scout` |
-| code I did NOT write: rot, refactor planning, dark flags, owners | **ripwire-fresh-eyes** | `--quality-panel` |
+| code I did NOT write: rot, dead code, refactor planning, dark flags, owners | **ripwire-fresh-eyes** | `--quality-panel` · `--dead-code` |
 | tests for existing untested code | **ripwire-write-tests** | `--seams` |
 | a measured profile names a hot symbol | **ripwire-perf-target** | `--for` on the measured symbol |
 | untrusted SKILL.md / `.mcp.json`, or code on an untrusted-input path | **ripwire-security-scan** | `--scan-skills` · `--lint` |
@@ -35,7 +35,7 @@ the verb? `ripwire <dir> --help-task="<the task in words>"` recommends ONE comma
 
 - **Before you write a fn/class, even a quick one:** `--for="<task>"` to reuse first, then `--exemplar` for the shape
   to imitate (**ripwire-reuse-first**).
-- **Before you call it DONE:** `ripwire <dir> --quality-delta --legend=compact` — only what your change made worse, across 13 kinds, vs
+- **Before you call it DONE:** `ripwire <dir> --quality-delta --legend=compact` — only what your change made worse, across 14 kinds, vs
   `git HEAD` (**ripwire-quality-bar**).
 
 About to `Read` a whole file for one function, or `Grep` a symbol name? `--expand=SYM` and `--for="theExactName"`

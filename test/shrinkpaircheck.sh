@@ -17,7 +17,9 @@
 #   (N3) both shrink but one copies a statement in (the LCS grew) -> GATES
 #   (N4) the collector cut to under half its base body -> GATES (a long base body holds most short ones as a subsequence, so its
 #        base LCS saturates and cannot tell removal from a rewrite; census 11-20: textual ColorSystem::generate 1569 -> 22 tok)
-#   (C)  PREMISE COUNT — every arm found both its rows (a missing row would pass a "gates"/"minor" arm vacuously)
+#   (C)  PREMISE COUNT — every arm found its row (a missing row would pass a "gates"/"minor" arm vacuously). Since
+#        QD-METRIC-FIXES one clone is one row: the new-clone-of-reused-helper row stands for the group, and a duplication
+#        row beside it is a FAIL (each arm asserts its absence).
 #   (L)  a document with a shrink why= defines it (full legend) and does not print the operand or unhandled-arm sentence; one
 #        without carries neither
 #   (J)  determinism — two runs byte-identical
@@ -103,11 +105,21 @@ qd(){ if git -C "$TMP/$1" diff --quiet 2>/dev/null; then "$BIN" "$TMP/$1" --qual
 # rows <repo>: the two clone rows, one line each (duplication first)
 rows(){ qd "$1" | tr '<' '\n' | grep -E '^r kind="(duplication|new-clone-of-reused-helper)"'; }   # status: an empty result FAILs the arm that reads it
 
+# onerow <label> <rows>: the reuse row stands for the group, so no duplication row is printed beside it (QD-METRIC-FIXES)
+onerow()
+{
+    case "$2" in
+        *'r kind="duplication"'*)               no "$1: a duplication row co-fired beside the reuse row";;
+        *'r kind="new-clone-of-reused-helper"'*) ok "$1: one clone, one row";;
+        *)                                       no "$1: no reuse row to stand for the group (an empty answer proves nothing)";;
+    esac
+}
 # demotes <label> <rows> <why substring>...: both clone rows exist, are minor, do not gate, and carry every why substring
 demotes()
 {
     local label="$1" rs="$2" r k w; shift 2
-    for k in duplication new-clone-of-reused-helper; do
+    onerow "$label" "$rs"
+    for k in new-clone-of-reused-helper; do
         r="$( printf '%s\n' "$rs" | grep "^r kind=\"$k\"" )"   # status: an empty r FAILs below
         [ -n "$r" ] || { no "$label: no $k row at all — the arm is vacuous"; continue; }
         seen=$(( seen + 1 ))
@@ -122,7 +134,8 @@ demotes()
 gates()
 {
     local label="$1" rs="$2" r k
-    for k in duplication new-clone-of-reused-helper; do
+    onerow "$label" "$rs"
+    for k in new-clone-of-reused-helper; do
         r="$( printf '%s\n' "$rs" | grep "^r kind=\"$k\"" )"   # status: an empty r FAILs below
         [ -n "$r" ] || { no "$label: no $k row at all — the negative proves nothing"; continue; }
         seen=$(( seen + 1 ))
@@ -154,10 +167,10 @@ try:
     d = json.loads(sys.stdin.read())
     d = json.loads(d["result"]["content"][0]["text"])
 except Exception as e: print("BROKEN %s" % e); raise SystemExit
-rs = [r for r in d.get("r", []) if r.get("kind") == "duplication"]
+rs = [r for r in d.get("r", []) if r.get("kind") == "new-clone-of-reused-helper"]
 print("ROWS %d GATING %d WHY %s" % (len(rs), sum(1 for r in rs if r.get("gating") is True), rs[0].get("why", "-").replace(" ", "_") if rs else "-"))' )"
     case "$V" in
-        "ROWS 1 GATING 0 WHY pair_crossed_the_bar_because_collectMacroNames_shrank_"*) ok "(P1m) MCP: one duplication row, not gating, the shrink why=";;
+        "ROWS 1 GATING 0 WHY pair_crossed_the_bar_because_collectMacroNames_shrank_"*) ok "(P1m) MCP: one clone row, not gating, the shrink why=";;
         *) no "(P1m) MCP: $V";;
     esac
 else
@@ -175,7 +188,7 @@ mkrepo n4 bighuge imported small imported commit || { echo "git fixture setup fa
 gates "(N4) the collector cut to under half its body (a rewrite: its base LCS saturates)" "$( rows n4 )"
 
 echo "── (C) premise count"
-if [ "$seen" -eq 14 ]; then ok "(C) all 14 rows of the 7 arms found"; else no "(C) $seen of 14 rows found"; fi
+if [ "$seen" -eq 7 ]; then ok "(C) all 7 rows of the 7 arms found"; else no "(C) $seen of 7 rows found"; fi
 
 echo "── (L) legend"
 FULL="$( "$BIN" "$TMP/p1" --quality-delta=HEAD~1..HEAD --no-cache --legend=full 2>/dev/null )"   # status: exits 0 or 2 by design; the legend text is the verdict

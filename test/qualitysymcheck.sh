@@ -37,7 +37,7 @@ REPO="$( mktemp -d )"; TMP="$( mktemp -d )"; trap 'rm -rf "$REPO" "$TMP"' EXIT
 echo "qualitysymcheck: BIN=$BIN  REPO=$REPO (absolute root)"
 
 mkdir -p "$REPO/src"
-# A scoped method in a HEADER (quality.h's isPublicApi gates the api-surface kind on .h/.hpp/.hh/.hxx —
+# A scoped method in a HEADER (publicapi.h's C/C++ row gates the api-surface kind on .h/.hpp/.hh/.hxx —
 # a .cpp-only definition never counts as "public surface") so canonicalId emits path::scope::name — a bare
 # free function degrades to just the name and would give the normalization nothing to do. Also two
 # identically-shaped .cpp methods so the "duplication" kind's space-joined members= list is exercised too

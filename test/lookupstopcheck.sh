@@ -72,12 +72,20 @@ def wellformed(label, a):
 DROPPED = ("graph_ambiguous", "graph_unresolved", "graph_unindexed", "counts_floor", "hop_tested", "hop_untested", "next")
 off_identity = [0, 0]   # (calls compared, ON != OFF)
 
+def run_ok(repo, argv):
+    """a valid query's answer; its status must be 0 (CodeRabbit #984)"""
+    rc, out, err = run(repo, argv)
+    if rc != 0: no("(L0) %s: a valid query exited %d" % (" ".join(argv), rc))
+    return out
+
 def three(repo, argv, label):
     """ON, OFF by env, OFF by flag; (L0) the two OFF answers byte-identical"""
-    _, on, _ = run(repo, argv)
-    _, off_env, _ = run(repo, argv, env_off=True)
-    _, off_arg, _ = run(repo, argv + ["--lookup-stop=off"])
+    rc_on, on, _ = run(repo, argv)
+    rc_env, off_env, _ = run(repo, argv, env_off=True)
+    rc_arg, off_arg, _ = run(repo, argv + ["--lookup-stop=off"])
     off_identity[0] += 1
+    # a valid query succeeds: XML followed by an error status is not an answer (CodeRabbit #984)
+    if (rc_on, rc_env, rc_arg) != (0, 0, 0): no("(L0) %s: a valid query exited %s (ON, OFF env, OFF flag)" % (label, (rc_on, rc_env, rc_arg)))
     # I6: the spelled flag rides a continuation (next=, more next=) and est_tokens= prices those bytes; nothing else may move
     norm = lambda a: re.sub(r' est_tokens="\d+"', ' est_tokens="N"', a.replace(" --lookup-stop=off", ""))
     if norm(off_env) != norm(off_arg): no("(L0) %s: RIPWIRE_LOOKUP_STOP=0 and --lookup-stop=off differ" % label)
@@ -264,6 +272,24 @@ print("  (L5) tiny floor: OFF shape=%s grade=%s ON stop=%s" % (attr(rf, "shape")
 if attr(rf, "grade") in (None, "exact"): no("(L5) premise: the 21-definition tiny page is not a floor (grade=%s shape=%s)" % (attr(rf, "grade"), attr(rf, "shape")))
 elif attr(root_open(on), "stop") or on != off: no("(L5) a floor where-defined page printed stop= / moved")
 else: ok("(L5) a floor where-defined page (grade=%s) is served as before" % attr(rf, "grade"))
+# (L5q) CodeRabbit #984: a qualified selector is graded as qualified — `Alpha.runIt` is not defined by the one row `Beta.runIt`, so the
+# page never says stop= naming it (red on 49b3af707: stop="exact: every definition of Alpha.runIt …" over a Beta.runIt row). Control:
+# `Beta.runIt` itself is still a stop page (the arm counts both sides and FAILs on a missing premise).
+qrepo = fixture("tinyqual", {"src/beta.ts": "export class Beta {\n  runIt(a: number): number {\n    return a + 1;\n  }\n}\n",
+                             "src/app.ts": "import { Beta } from './beta';\n\nexport function go(): number {\n  return new Beta().runIt(2);\n}\n"})
+qual_seen = 0; qual_bad = 0
+for argv in ([], ["--no-verb-route"]):
+    on, _ = three(qrepo, ["--for=Where is `Beta.runIt` defined?"] + argv, "for qualified control " + " ".join(argv))
+    ctl = attr(root_open(on), "stop")
+    on, _ = three(qrepo, ["--for=Where is `Alpha.runIt` defined?"] + argv, "for qualified other owner " + " ".join(argv))
+    ro = root_open(on); st = attr(ro, "stop")
+    print("  (L5q) %-16s control Beta.runIt stop=%s | Alpha.runIt stop=%r grade=%s shape=%s" % (" ".join(argv) or "default", bool(ctl), st, attr(ro, "grade"), attr(ro, "shape")))
+    if not ctl or "Beta.runIt" not in ctl: no("(L5q) premise: the Beta.runIt control is not a stop page (%s)" % " ".join(argv)); continue
+    qual_seen += 1
+    if st and "Alpha.runIt" in st: qual_bad += 1; no("(L5q) %s: stop= names Alpha.runIt over a Beta.runIt row" % (" ".join(argv) or "default"))
+    elif attr(ro, "grade") == "exact" and "Alpha.runIt" not in on.split("<sigs", 1)[-1]: qual_bad += 1; no("(L5q) Alpha.runIt graded exact over Beta.runIt rows")
+if qual_seen == 0: no("(L5q) premise: no qualified pair compared")
+elif qual_bad == 0: ok("(L5q) a qualified selector's stop= is never served over another owner's rows (%d postures)" % qual_seen)
 
 # ── (L0) the switch ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 print("  (L0) calls compared %d, ON != OFF on %d" % tuple(off_identity))
@@ -273,7 +299,7 @@ crepo = os.path.join(WORK, "pos-C")
 env_off_flag_on = subprocess.run([BIN, crepo, "--no-cache", "--callers=pos_target", "--lookup-stop=on"], cwd=crepo, capture_output=True,
                                  env={**{k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}, "HOME": os.path.join(WORK, "home"),
                                       "TMPDIR": os.path.join(WORK, "tmp") + "/", "RIPWIRE_LOOKUP_STOP": "0"}).stdout.decode()
-_, on, _ = run(crepo, ["--callers=pos_target"])
+on = run_ok(crepo, ["--callers=pos_target"])
 (ok if env_off_flag_on == on else no)("(L0) flag over env: RIPWIRE_LOOKUP_STOP=0 with --lookup-stop=on serves the ON page")
 for argv, what in ((["--callers=pos_target", "--lookup-stop=maybe"], "a bad value"), (["--lookup-stop=off"], "no verb"), (["--callees=pos_target", "--lookup-stop=off"], "--callees")):
     rc, out, err = run(crepo, argv)
@@ -281,19 +307,19 @@ for argv, what in ((["--callers=pos_target", "--lookup-stop=maybe"], "a bad valu
 
 # ── (L6) INVARIANTS I6 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 for spelled in ("--lookup-stop=off", "--lookup-stop=on"):
-    _, a, _ = run(crepo, ["--callers=pos_target", "--limit=1", spelled])
+    a = run_ok(crepo, ["--callers=pos_target", "--limit=1", spelled])
     nx = attr(root_open(a), "next")
     print("  (L6) %s: next=%r" % (spelled, nx))
     if not nx: no("(L6) premise: the --limit=1 callers page printed no next=")
     elif spelled not in nx: no("(L6) %s does not ride the callers next=" % spelled)
     else: ok("(L6) %s rides the cut callers page's next=" % spelled)
-_, a, _ = run(crepo, ["--callers=pos_target", "--limit=1"])
+a = run_ok(crepo, ["--callers=pos_target", "--limit=1"])
 (no if "--lookup-stop" in (attr(root_open(a), "next") or "") else ok)("(L6) unspelled: next= carries no --lookup-stop")
 
 # ── (L7) --legend=full ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 def names(tag): return set(re.findall(r' ([\w-]+)="', tag)) - {"schema"}   # the compact posture adds schema= only
 for argv in (["--callers=pos_target"], ["--defs=pos_target"]):
-    _, d, _ = run(crepo, argv); _, f, _ = run(crepo, argv + ["--legend=full"]); _, fo, _ = run(crepo, argv + ["--legend=full", "--lookup-stop=off"])
+    d = run_ok(crepo, argv); f = run_ok(crepo, argv + ["--legend=full"]); fo = run_ok(crepo, argv + ["--legend=full", "--lookup-stop=off"])
     if not attr(root_open(d), "stop"): no("(L7) premise: %s default is not a stop page" % argv[0])
     elif names(root_open(f)) != names(root_open(d)) or attr(root_open(f), "stop") != attr(root_open(d), "stop"):
         no("(L7) %s --legend=full root attributes / stop= differ from the default's: %s" % (argv[0], root_open(f)[:200]))

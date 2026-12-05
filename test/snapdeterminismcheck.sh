@@ -149,7 +149,7 @@ def fam( r, F, row ):
     return out
 def inc( r ):
     f, b, fl = r.u( '<IIB' ); t = r.str()
-    if fl >= 16: raise ValueError
+    if fl >= 32: raise ValueError   # isAngle 1 | isLazy 2 | isSymbolic 4 | isValueUse 8 | isDeferred 16 (#995)
     return ( f, b, fl, t )
 def cop( r ):
     f, s, e, ns = r.u( '<IIIB' ); t = r.str()

@@ -23,7 +23,7 @@ allowed-tools: Bash, Read
 | what past sessions or design docs already say (first: a doc may already answer) | `ripwire <dir> --recall="<the task>"` |
 | the one-call orient: ranked map, subsystems, entries, files the ranking left out (`<inv>`) | `ripwire <dir>` (once per session) |
 | an architecture summary a human reads: modules, god-files by `afferent`, cycles | `ripwire <dir> --report` |
-| "where is the code for X / how does X work" | `ripwire <dir> --for='<the question as asked, word for word>'` |
+| "where is the code for X / how does X work" | `ripwire <dir> --for='<the question word for word, each ' as '\''>'` |
 | everything under one budget: ranking + top bodies + callers + notes + tests | `ripwire <dir> --pack-task="<task>" --legend=compact` |
 | a file-by-file view, or cohesive modules | `ripwire <dir> --tree --legend=compact` · `ripwire <dir> --communities --legend=compact` |
 

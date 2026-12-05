@@ -55,9 +55,14 @@ CB=$( "$BIN" src "$VERB_USES" --format=columnar --limit=100000 --no-cache 2>/dev
 # ── #3: ROUND-TRIP — columnar carries the SAME symbol set (same names, same lines) as xml, just re-encoded.
 #    Extract the sorted (name,line) multiset from each form and require them equal. ────────────────────────
 # xml form: <s ... n="NAME" p="path:LINE"/>  →  NAME<TAB>LINE
+# IMPACT-POINTER-TAIL (impactptrswitch.h): page 1 of a cut --impact window prints rows 11-40 as <t p= sym="name:L,name:L"/> pointer
+# rows, one per file; each name:L is one row of the set (the lines a <t> row names are the <s> rows' p= lines).
 xml_set(){ "$BIN" src "$1" --format=xml --no-cache 2>/dev/null \
-    | grep -oE '<s [^>]*n="[^"]*" p="[^"]*:[0-9]+"' \
-    | sed -E 's/.*n="([^"]*)" p="[^"]*:([0-9]+)"/\1\t\2/' | LC_ALL=C sort; }
+    | python3 -c 'import re,sys
+t = sys.stdin.read()
+for n, l in re.findall(r"<s [^>]*n=\"([^\"]*)\" p=\"[^\"]*:([0-9]+)\"", t): print("%s\t%s" % (n, l))
+for sym in re.findall(r"<t p=\"[^\"]*\" sym=\"([^\"]*)\"/>", t):
+    for n, l in re.findall(r"(.+?):([0-9]+)(?:,|$)", sym): print("%s\t%s" % (n, l))' | LC_ALL=C sort; }
 # columnar form: zip the <name> and <line> arrays.
 col_set(){ "$BIN" src "$1" --format=columnar --no-cache 2>/dev/null > "$TMP/col.xml"
     python3 - "$TMP/col.xml" <<'PY'

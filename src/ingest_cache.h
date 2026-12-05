@@ -172,7 +172,9 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed (#452, @SeddonShen) — a def record gains the entryDecl u8 (RawDef::entryDecl, after
+constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHECK-EXCLUDE — an include record gains the isDeferred u8 (Include::isDeferred,
+                                                      //     after the target): a Python import under `if TYPE_CHECKING:` or in a function body.
+                                                      // 58: #486 rebase-landed (#452, @SeddonShen) — a def record gains the entryDecl u8 (RawDef::entryDecl, after
                                                       //     scopeRootsStd): a Swift type carrying @main is the program entry (mapinventory.h EntryAttrType).
                                                       // 57: lane asserted-signal (the M5's ingest slot) — queries/python/tags.scm records the `assert`
                                                       //    STATEMENT as a call reference named `assert`, so an older blob of a .py file lacks those references.
@@ -409,7 +411,47 @@ constexpr std::uint32_t kCacheVersion = 58;           // 58: #486 rebase-landed 
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 362;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 372;          // bump on any grammar/.scm/extraction change
+                                                      // 372 = 2026-12-04, int-071 round 2: ONE bump (rich file tag 373) for the CX-PARITY review fixes (Elixir default
+                                                      //   arms and rescue/catch handlers, Elixir fn lambdas, with/else default, Java `case null, default`): cx/ccx/nest
+                                                      //   move at ingest. kCacheVersion unchanged (59). Caches written by 370-371 hold the round-1 numbers.
+                                                      // --- history: 370 ---
+                                                      // 370 = 2026-12-04, int-071 (first 0.7.1 integration): ONE bump above every lane number (rich file tag 371) for the
+                                                      //   integrated lanes that move extraction: #997 Clojure control metrics (367 on the train), ride-071 CUDA-CONST-DEFS
+                                                      //   (368 on its branch) and CX-PARITY (cx/ccx/nest the same in every language; no bump of its own). kCacheVersion
+                                                      //   unchanged (59). Caches written by 366-369 hold the old numbers.
+                                                      // --- history: 368 ---
+                                                      // 368 = 2026-12-04, ride-071 CUDA-CONST-DEFS (rich file tag 369; 367 is 366's rich tag): a module-scope CUDA memory-space variable with no
+                                                      //   `extern` (`__constant__ SimParams cudaParams;`) takes its `;` as bodyByte (ingest_names.h
+                                                      //   cudaModuleVariableBodyByte), so it reads as a definition, not a declaration. kCacheVersion
+                                                      //   unchanged. Caches written by 366 hold the old bodyByte.
+                                                      // --- history: 367 ---
+                                                      // 367 = 2026-12-04, train-072: ONE bump above the train's 366 (rich file tag 368) for #997 (#874, @HelloItsJustin;
+                                                      //   the branch carried 366): a Clojure list whose head is a control special form or macro (if/when/…/doseq/for/
+                                                      //   loop, cond/condp/case) adds decisions and nesting (ingest_clojure.h clojureControlFacts), so Clojure cx/ccx/nest
+                                                      //   move. kCacheVersion unchanged. Caches written by 366 hold the old numbers.
+                                                      // --- history: 366 ---
+                                                      // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
+                                                      //   PRs cherry-picked together (each carried 359 on its branch):
+                                                      //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,
+                                                      //     so a Java `for (T x : xs)` moves cx/ccx/nest/ev.
+                                                      //   - #965 (@rdxrahul12): a Ruby block / do_block raises cognitive nesting (once under an arrow
+                                                      //     lambda), so ccx/nest move for Ruby.
+                                                      //   - EV-DEFAULT-GOTO-WHY (r3-fixes, ingest_metrics.h ev_raisesWhenMarked): a jump through a zero-weight
+                                                      //     default arm (`default: goto case 1;`) counts its ev_why tag; ev itself is unchanged.
+                                                      //   kCacheVersion unchanged. Caches written by 364 hold the old numbers.
+                                                      // --- history: 364 ---
+                                                      // 364 = 2026-12-03, train-072: ONE bump above main's 362 (rich file tag 365) for three changes that land
+                                                      //   together (each was 364 on its own branch):
+                                                      //   - QD-METRIC-FIXES (#985), ingest_metrics.h: a braceless nested if (`if (a) if (b) x;`) is the parent's
+                                                      //     consequence, not an else-if (cc_isElseIfLink), so it nests: ccx/nest/deep rise to the braced form's.
+                                                      //     A C-family `default:` and a C# default switch_section are no decision (cc_isDefaultArm): cx and ev
+                                                      //     drop by 1 per switch with a default.
+                                                      //   - #875 (#972, @HelloItsJustin): Lua ev coverage, repeat loops and transparent do blocks.
+                                                      //   - #873 (#960, @thebrownhuman): the QD-TANGLE steering walk reads Lua (langfacts.h SteerDecl::Lua): a
+                                                      //     `local` is a slot, an `a = …` a write, `t[i]` a subscript, so a Lua function's steer= and its block
+                                                      //     facts move. kCacheVersion unchanged. Caches written by 362 hold the old numbers.
+                                                      // --- history: 362 ---
                                                       // 362 = 2026-12-01 (#486 rebase-landed, #452, @SeddonShen; above main's 354 (rich 355) and the reservations
                                                       //   356 #889, 358 #747, 360 #516; rich file tag 363): a Swift type declaration carrying `@main` sets
                                                       //   RawDef::entryDecl (ingest_names.h swiftDeclCarriesMainAttr), with kCacheVersion 58 for the record byte.
@@ -3006,7 +3048,7 @@ inline RawRouteUse readRouteUse( ByteR& r ) { RawRouteUse u; u.startByte = r.u32
 
 // Minimum serialized bytes of one row per family, beside kMinRefRecordBytes and minDefRecordBytes: an honest count is
 // bounded by the bytes left / its row minimum (readFileRecord's countFits, the warm planner's headCountsFit).
-inline constexpr std::size_t kMinIncRecordBytes      = 12;   // 4×u8 (isAngle,isLazy,isSymbolic,isValueUse) + 1×u32 (byte) + 1×str(len u32, empty)
+inline constexpr std::size_t kMinIncRecordBytes      = 13;   // 5×u8 (isAngle,isLazy,isSymbolic,isValueUse,isDeferred) + 1×u32 (byte) + 1×str(len u32, empty)
 inline constexpr std::size_t kMinBindRecordBytes     = 29;   // 3×u32 + 5×u8 (lang,kind,isFromAssignment,resultIndex,unwrapDepth) + 3×str(len u32, empty)
 inline constexpr std::size_t kMinFfiRecordBytes      = 14;   // 2×u8 (kind,lowConf) + 3×str(len u32, empty)
 inline constexpr std::size_t kMinRouteDefRecordBytes = 13;   // B6.3: 1×u32 (line) + 1×u8 (method) + 2×str(len u32, empty)
@@ -3171,7 +3213,7 @@ inline bool readFileRecord( ByteR& r, std::vector<std::uint64_t>& fileDict,
         const bool          isSymbolic = r.flagU8();   // parser version 82: a Ruby constant target, resolved by index, never by path
         const std::uint32_t byte       = r.u32();       // parser version 82: the directive's start byte (lexical nesting recovery)
         const bool          isValueUse = r.flagU8();   // parser version 93 / format 21: argument or rescue origin — not narrow evidence
-        ffOut.incs.push_back( Include { 0, isAngle, isLazy, isSymbolic, byte, isValueUse, r.str() } );
+        ffOut.incs.push_back( Include { 0, isAngle, isLazy, isSymbolic, byte, isValueUse, r.str(), r.flagU8() } );   // braced: target, then (format 59, #995) isDeferred, in order
     }
     const std::uint32_t nb = r.u32();
     if( !countFits( nb, kMinBindRecordBytes, head.counts.binds ) )
@@ -4028,6 +4070,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 w.u32( incs[i].byte );
                 w.u8( incs[i].isValueUse ? 1 : 0 );
                 w.str( incs[i].target );
+                w.u8( std::uint8_t( incs[i].isDeferred ) );   // format 59 (#995)
             }
             w.u32( std::uint32_t( ix.bindIndex[f].size() ) );
             for( std::uint32_t i : ix.bindIndex[f] )

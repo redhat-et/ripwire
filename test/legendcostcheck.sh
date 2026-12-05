@@ -77,13 +77,7 @@ for v in $VERBS; do
     #     must match exactly. An earlier wording claimed the whole payload was byte-identical, which is
     #     false — compactlegend.h:10 states the root gains schema="ripwire.<verb>/v1".
     payload "$TMP/full" >"$TMP/pf"
-    # EXPLORATORY-STOP: --help names the one other compact-only payload, the --impact coverage page (stop= on the root,
-    # covered_d= on <files>; src/lookupstop.h, test/exploratorystopcheck.sh) — dropped here by name, on --impact only.
-    if [ "$v" = impact ]; then
-        payload "$TMP/comp" | perl -0pe 's/ schema="[^"]*"//; s/ stop="[^"]*"//; s/(<files [^>]*?) covered_d="[^"]*"/$1/' >"$TMP/pc"
-    else
-        payload "$TMP/comp" | perl -0pe 's/ schema="[^"]*"//' >"$TMP/pc"
-    fi
+    payload "$TMP/comp" | perl -0pe 's/ schema="[^"]*"//' >"$TMP/pc"
     cmp -s "$TMP/pf" "$TMP/pc" || fail "(C) --$v rows DIFFER between postures beyond the schema= attribute — --help says only that changes"
 done
 

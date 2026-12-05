@@ -1143,7 +1143,7 @@ inline std::string packTaskPointerRow( std::string_view openTag )
 
 // Remove one attribute from an open tag, if it carries it. Returns true when something was removed.
 // The ADDRESS of the value attrOf (serialize.h) already finds is what locates the span to erase: a second
-// hand-rolled ` name="` find here is the same seven lines handoffwindow.h's printedAttrOf already spells, and
+// hand-rolled ` name="` find here is the same seven lines compactlegend.h's printedAttrOf already spells, and
 // --quality-delta's clone detector matched them at 109 tokens the first time this was written that way.
 inline bool stripOpenTagAttr( std::string& xml, std::string_view name )
 {

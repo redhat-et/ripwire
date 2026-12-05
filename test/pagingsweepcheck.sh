@@ -468,7 +468,10 @@ disclose "graph-query"       "query"             '<s t='    --graph-query='name(
 # Before this round --impact ignored --limit entirely: `--limit=200` still printed 40 of a 100+ blast
 # radius, so "is it safe to change X?" had a hard ceiling no flag could lift.
 echo "--- (J) --impact's historic 40-row cap is raisable with --limit ---"
-IMP_DEFAULT="$( run --impact=escapeXml | grep -oE '<s t=' | wc -l | tr -d ' ' )"
+# IMPACT-POINTER-TAIL (impactptrswitch.h): page 1 prints rows 11-40 as <t p= sym="name:L,…"/> pointer rows; each name:L is a row
+IMP_DEFAULT="$( run --impact=escapeXml | python3 -c 'import re,sys
+t = sys.stdin.read()
+print(len(re.findall(r"<s t=", t)) + sum(len(re.findall(r":[0-9]+(?:,|$)", s)) for s in re.findall(r"<t p=\"[^\"]*\" sym=\"([^\"]*)\"/>", t)))' )"
 IMP_RAISED="$(  run --impact=escapeXml --limit=200 | grep -oE '<s t=' | wc -l | tr -d ' ' )"
 [ "$IMP_DEFAULT" = 40 ] && ok "--impact: no-flag default still caps at 40 rows" \
                         || no "--impact: default cap changed ($IMP_DEFAULT rows, expected 40)"

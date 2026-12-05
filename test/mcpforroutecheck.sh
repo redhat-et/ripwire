@@ -119,6 +119,14 @@ pair r2 gap   'Which files are affected if `compute_total` changes?'            
 pair r3 hop   'Trace the transitive callers of `report_error`, including callback registrations.' transitive 1 0
 pair r4 mac   'Who calls `compute_total`?'                                      who-calls     1 0
 pair r5 plain 'Where is `compute_total` used?'                                  where-used    0 0
+# r6 (CodeRabbit #984): a route chosen ON the subject (S2 where-defined) — the MCP <route> states the read as the CLI's does
+pair r6 plain 'Where is `compute_total` defined?'                               where-defined 0 0
+# the subject's legend clause: a route chosen on the subject says so on both surfaces, never MCP's report-only "nothing was routed"
+R6M="$( cat "$DIR/r6.mcp" )"; R6C="$( cat "$DIR/r6.cli" )"
+case "$R6C" in *"the route read it"*)
+    case "$R6M" in *"the route read it"*) ok "(r6) [P] the MCP route's subject clause says the route read it, as the CLI's does" ;;
+                   *) no "(r6) [P] the CLI says the route read the subject, MCP says report-only: '$( printf '%s' "$R6M" | grep -o 'subject=:[^>]*' | head -c 240 )'" ;; esac ;;
+    *) no "(r6) premise: the CLI where-defined route does not say the route read the subject" ;; esac
 
 # [N] unrouted: no symbol named — the ranked <ctx>, no <route>
 U="$( mcpfor "$DIR/plain" 'How does the total get computed?' )"

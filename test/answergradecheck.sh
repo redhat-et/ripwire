@@ -51,6 +51,8 @@
 #         why=regex on a regex, why=tier:N when comment hits are held back
 #   (G5)  TINY page: a where-defined question in backticks about a unique name prints shape="tiny" <sigs … set="exact"> and the root's
 #         answer="defs" grade="exact"; a name with 20 definitions never prints exact on a tiny page (premise: the positive count > 0)
+#   (G5n) TINY-NS-FULLGRADE: `nope::tinyAnswer` (the leaf exists only as real::tinyAnswer) is never grade="exact", sigs set="exact" or
+#         stop= on the tiny, default or whole page; `real::tinyAnswer` grades exact on at least one (premise)
 #   (G6)  INVARIANTS I6: on every graded verb call, each paging next= under a spelled --answer-grade=off|on carries it (premise: one seen)
 #   (G0)  CLASS who-calls: cue AND subject — a who-calls question whose callers hop bound one function prints class="who-calls"
 #         answer="callers" grade=; a who-calls question with no bound subject prints no class (premise: both counts > 0)
@@ -110,6 +112,20 @@ def strip(ans):
                  r"; class=who-calls: the question reads as who calls X \(a cue rule over its words\) and the callers block bound one function\. answer=callers grade=: that block and its set=",
                  r"; class=who-calls: a who-calls-X question \(cue rule\) whose callers block bound one function\. answer=callers grade= that block's set="):
         a = re.sub(full, "", a)
+    return a
+
+# the question-subject report (src/questionsubject.h subjectClause) rides a page only while the page has room for it under its
+# budget_bytes= cap (bodypointercheck B4 masks it the same way). On a default page 1 near the lookup class cap (7,000 B) the grade's own
+# bytes can decide whether it fits: measured on "17 callers (cut)" with a 48-56 char work path (the ubuntu CI shards), the ON page
+# sheds subject="many_fn" and the OFF page keeps it, with every row on both. It is a room-dependent report, not a row.
+SUBJ_ATTR = re.compile(r' subject(?:_type|_multi)?="[^"]*"')
+SUBJ_CLAUSES = [lead + c for lead in ("; ", ". route ") for c in (
+    "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: nothing was routed, ranked or cut by it",
+    "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: the route did not read it",
+    "subject_type=literal|file|glob: a quoted text, a file or a name pattern", "subject_multi=1: it asks for every definition")]
+def unsubject(a):
+    a = SUBJ_ATTR.sub("", a, count=1)
+    for c in SUBJ_CLAUSES: a = a.replace(c, "")
     return a
 
 def est(a):
@@ -243,9 +259,14 @@ for label, repo, task in cases:
     differ += a_on != a_env
     _, d_on, _ = run(repo, task, default_posture=True)
     _, d_off, _ = run(repo, task, default_posture=True, env_off=True)   # the env OFF: a spelled flag also rides next= (A8)
-    if est(strip(d_on)) != est(d_off):
-        no("(A0) %s: default posture (page 1, core legend): ON minus the grade != OFF" % label)
+    if est(unsubject(strip(d_on))) != est(unsubject(d_off)):
+        no("(A0) %s: default posture (page 1, core legend): ON minus the grade != OFF (the room-dependent subject report aside)" % label)
     dflt_differ += d_on != d_off
+    # the same default page with the lookup class cap off (int-071 round 3): no cap, no room decision, so nothing is masked
+    _, u_on, _ = run(repo, task, default_posture=True, extra_env={"RIPWIRE_CLASS_BUDGET": "0"})
+    _, u_off, _ = run(repo, task, default_posture=True, env_off=True, extra_env={"RIPWIRE_CLASS_BUDGET": "0"})
+    if est(strip(u_on)) != est(u_off):
+        no("(A0) %s: default posture, class budget off: ON minus the grade != OFF" % label)
     x = subprocess.run(["xmllint", "--noout", "-"], input=a_on.encode(), capture_output=True)
     if x.returncode != 0:
         no("(A7) %s: not well formed: %s" % (label, x.stderr.decode()[:200]))
@@ -441,7 +462,14 @@ VERB_READINGS = (
     " set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen). set=floor why=K:N unproven=: at least these, N sites of kind K unproven.",
     "set=exact: every parsed definition the name binds is a row here. set=floor why=: at least these, cut (a window of defs=), defs:K (K same-named definitions untied, unproven_defs=). ",
     " name set=exact: every parsed definition the name binds is a row here; set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=).",
-    "<!-- set=exact: complete=1 restated, every occurrence in the indexed tree is a row here. set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N). -->")
+    "<!-- set=exact: complete=1 restated, every occurrence in the indexed tree is a row here. set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N). -->",
+    # LEGEND-PRESENT-ALL: the compact dialect carries ONE value's reading, the one the page's set= prints (src/compactlegend.h)
+    " set=exact: the whole caller set in the indexed tree (one definition, every site of the name proven; by-name, framework and outside calls unseen).",
+    " set=floor why=K:N unproven=: at least these, N sites of kind K unproven.",
+    " name set=exact: every parsed definition the name binds is a row here.",
+    " name set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=).",
+    " set=exact: complete=1 restated, every occurrence in the indexed tree is a row here.",
+    " set=floor why=: at least these; why= names what withheld complete=: regex (a regex scan), short (a file unread), cut (a window of the hits), tier:N (N comment or string hits held back, unproven=N).")
 def vstrip(a):
     a = re.sub(r' set="[a-z]+"(?: why="[^"]*")?(?: unproven="\d+")?', "", a)
     for r in VERB_READINGS:
@@ -516,12 +544,12 @@ for lang, (files, task) in POS.items():
     repo = os.path.join(WORK, "pos-" + lang.replace("+", "p"))
     rc, a, _ = verb(repo, ["--for=Who calls `%s`?" % task])
     if "<route " not in a:
-        print("  note (G2) %s: not routed — not counted" % lang); continue
+        no("(G2) %s: the positive who-calls question was not routed" % lang); continue   # every positive fixture routes (CodeRabbit #984)
     r_seen += 1
     s_, w = root_set(a, "callers")
     if s_ != "exact": no("(G2) routed %s: callers set=%s why=%s (want exact)" % (lang, s_, w))
 print("  (G2) routed who-calls answers seen %d" % r_seen)
-if r_seen == 0: no("(G2) premise: no question was routed")
+if r_seen != len(POS): no("(G2) premise: %d of %d positive questions were routed" % (r_seen, len(POS)))
 elif not arm_fail.get("G2"): ok("(G2) a routed callers answer carries its set= grade (%d)" % r_seen)
 
 # (G3) defs verb
@@ -587,10 +615,51 @@ if ' shape="tiny"' in t2[:800]:
     tiny_seen += 1
     sg = re.search(r'<sigs shown="\d+" total="\d+"( set="[a-z]+")?( why="[^"]*")?', t2)
     print("  (G5) tiny 20 definitions: sigs%s" % ((sg.group(1) or " (no set=)") + (sg.group(2) or "") if sg else " none"))
-    if sg and sg.group(1) == ' set="exact"' and t2.count("many_def") < 20: no("(G5) a tiny page listing fewer than 20 of 20 definitions printed set=exact")
+    # the definition ROWS the tiny page lists (`P:L-E many_def` lines), not name occurrences elsewhere on the page (CodeRabbit #984)
+    cd2 = re.search(r"<sigs [^>]*><!\[CDATA\[(.*?)\]\]>", t2, re.S)
+    rows2 = len(re.findall(r"(?m)^\S+:\d+(?:-\d+)? many_def\b", cd2.group(1))) if cd2 else 0
+    if sg and sg.group(1) == ' set="exact"' and rows2 < 20: no("(G5) a tiny page listing %d of 20 definition rows printed set=exact" % rows2)
 else:
     print("  note (G5) 20 definitions: not a tiny page (the full page grades it) — not counted")
-if tiny_seen and not arm_fail.get("G5"): ok("(G5) the tiny page grades the definitions it lists (%d tiny pages)" % tiny_seen)
+# (G5s) CodeRabbit #984: twelve definitions of one name on ONE line (one-line C++ structs): the tiny page lists one row there, so it
+# is a floor naming the 11 it does not list — never exact by the shared path:line (red on 49b3af707: set="exact" grade="exact" and
+# the lookup form's stop=), and defs:K counts the unlisted ones (the old count was every bodied definition, 12).
+same = fixture("tiny-sameline", {"a.cpp": " ".join("struct S%d { int sameLineFn() { return %d; } };" % (i, i) for i in range(12))
+                                 + "\nint useIt(S0& s)\n{\n    return s.sameLineFn();\n}\n"})
+rc3, t3, _ = run(same, "Where is `sameLineFn` defined?", default_posture=True)
+if ' shape="tiny"' in t3[:800]:
+    tiny_seen += 1
+    sg = re.search(r'<sigs shown="(\d+)" total="\d+"( set="[a-z]+")?( why="[^"]*")?', t3)
+    rows3 = len(re.findall(r"(?m)^\S*a\.cpp:\d+", (re.search(r"<sigs [^>]*><!\[CDATA\[(.*?)\]\]>", t3, re.S) or re.match("()", "")).group(1)))
+    print("  (G5s) tiny 12 same-line definitions: %s rows listed, sigs%s%s, stop=%s" % (rows3, sg.group(2) or " (no set=)", sg.group(3) or "", " stop=" in t3[:800]))
+    if rows3 >= 12: no("(G5s) premise: the tiny page lists all 12 same-line definitions (nothing is unlisted)")
+    elif not sg or sg.group(2) != ' set="floor"' or sg.group(3) != ' why="defs:%d"' % (12 - rows3): no("(G5s) %d of 12 same-line definitions listed: want set=floor why=defs:%d" % (rows3, 12 - rows3))
+    elif " stop=" in t3[:800]: no("(G5s) a floor same-line page carries stop=")
+else:
+    no("(G5s) premise: the same-line where-defined question was not served the tiny page")
+if tiny_seen and not arm_fail.get("G5") and not arm_fail.get("G5s"): ok("(G5) the tiny page grades the definitions it lists (%d tiny pages)" % tiny_seen)
+# (G5n) TINY-NS-FULLGRADE (owner 12-04; found by cr984-r4, red on 49b3af707 and c58464b05): a namespace-qualified subject that does not
+# exist (`nope::tinyAnswer`, the leaf defined only as real::tinyAnswer) is never graded exact, on any page — the tiny page, the default
+# page 1 and the whole full page (the name-exact head graded the LEAF's definitions: grade="exact" with no stop=). Control: the same
+# question about `real::tinyAnswer` still grades exact on at least one page (the fixture can grade).
+nsfix = fixture("tiny-ns", {"real.cpp": "namespace real\n{\nint tinyAnswer(int x)\n{\n    return x + 1;\n}\n}\n",
+                            "use.cpp": "namespace real\n{\nint tinyAnswer(int x);\n}\nint useAnswer()\n{\n    return real::tinyAnswer(2);\n}\n"})
+ns_seen = [0, 0]
+for posture in (dict(default_posture=True), dict(default_posture=True, routed=True), dict()):
+    _, tn, _ = run(nsfix, "Where is `nope::tinyAnswer` defined?", **posture)
+    _, tr, _ = run(nsfix, "Where is `real::tinyAnswer` defined?", **posture)
+    rn = re.search(r"<ctx\b[^>]*>", tn); rr = re.search(r"<ctx\b[^>]*>", tr)
+    rn = rn.group(0) if rn else ""; rr = rr.group(0) if rr else ""
+    gn = re.search(r' grade="([a-z]+)"', rn); sn = re.search(r'<sigs [^>]*set="([a-z]+)"', tn)
+    print("  (G5n) %s: nope:: shape=%s grade=%s sigs set=%s stop=%s | real:: grade=%s" % (
+        posture or "whole full page", (re.search(r' shape="(\w+)"', rn) or re.match("()", "")).group(1) or "full", gn.group(1) if gn else "-",
+        sn.group(1) if sn else "-", " stop=" in rn, (re.search(r' grade="([a-z]+)"', rr) or re.match("()", "")).group(1) or "-"))
+    ns_seen[0] += 1
+    if (gn and gn.group(1) == "exact") or (sn and sn.group(1) == "exact") or " stop=" in rn:
+        no("(G5n) `nope::tinyAnswer` (no such namespace) graded exact / stop= on the %s page" % (posture or "whole full"))
+    if ' grade="exact"' in rr: ns_seen[1] += 1
+if ns_seen[1] == 0: no("(G5n) premise: `real::tinyAnswer` graded exact on no page (the fixture cannot grade)")
+elif not arm_fail.get("G5n"): ok("(G5n) a namespace-qualified subject that does not exist is never exact (%d pages; control exact on %d)" % tuple(ns_seen))
 
 # ── (A9) CodeRabbit #866 round 3 (each red on the f2015f8cc binary) ────────────────────────────────────────────────────────────
 # why= prints its kinds in one fixed vocabulary order, whichever file or family met them first

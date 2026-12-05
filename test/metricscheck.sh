@@ -178,5 +178,83 @@ DM="$( cd "$OV" && "$BIN" . 2>/dev/null | sed 's/<s /\n<s /g' | grep -c '^<s t="
     && ok "per-def: the default map keeps its overload collapse and prints no l=" \
     || no "per-def: the default map changed shape (add rows with overloads=2: $DM)"
 
+# --- Java enhanced-for twin (issue 871) ---
+EF="$TMP/enhancedfor"; mkdir -p "$EF/src"
+ cat >"$EF/src/Probe.java" <<'EOF'
+import java.util.List;
+
+class Probe {
+    static int indexFor(int[] xs, int[] ys) {
+        int hits = 0;
+        for (int i = 0; i < xs.length; i++) {
+            for (int j = 0; j < ys.length; j++) {
+                if (xs[i] == ys[j]) {
+                    hits++;
+                }
+            }
+        }
+        return hits;
+    }
+
+    static int enhancedFor(List<Integer> xs, List<Integer> ys) {
+        int hits = 0;
+        for (int x : xs) {
+            for (int y : ys) {
+                if (x == y) {
+                    hits++;
+                }
+            }
+        }
+        return hits;
+    }
+
+    static int indexBreak(int[] xs, boolean on) {
+        int s = 0;
+        for (int i = 0; i < xs.length; i++) {
+            if (on) {
+                if (xs[i] == 3) {
+                    break;
+                }
+                s += xs[i];
+            }
+        }
+        return s;
+    }
+
+    static int enhancedBreak(List<Integer> xs, boolean on) {
+        int s = 0;
+        for (int x : xs) {
+            if (on) {
+                if (x == 3) {
+                    break;
+                }
+                s += x;
+            }
+        }
+        return s;
+    }
+}
+EOF
+EFXML="$( cd "$EF" && "$BIN" . --metrics 2>/dev/null )"
+EFROWS="$( printf '%s' "$EFXML" | sed 's/<f /\n<f /g; s/<s /\n<s /g' )"
+efrow(){ printf '%s\n' "$EFROWS" | grep "^<s t=\"method\" n=\"$1\" "; }
+attr(){ printf '%s' "$1" | grep -oE " $2=\"[^\"]*\"" | head -1 | sed -E "s/.*=\"([^\"]*)\"/\1/"; }
+IFOR="$( efrow indexFor )"; EFOR="$( efrow enhancedFor )"
+IBRK="$( efrow indexBreak )"; EBRK="$( efrow enhancedBreak )"
+[ "$( attr "$IFOR" cx )" = "4" ] && [ "$( attr "$IFOR" ccx )" = "6" ] && [ "$( attr "$IFOR" nest )" = "3" ] \
+    && ok "enhanced-for: indexFor is cx=4 ccx=6 nest=3" \
+    || no "enhanced-for: indexFor metrics wrong (got: $IFOR)"
+[ "$( attr "$EFOR" cx )" = "$( attr "$IFOR" cx )" ] && [ "$( attr "$EFOR" ccx )" = "$( attr "$IFOR" ccx )" ] \
+    && [ "$( attr "$EFOR" nest )" = "$( attr "$IFOR" nest )" ] && [ "$( attr "$EFOR" ev )" = "$( attr "$IFOR" ev )" ] \
+    && ok "enhanced-for: enhancedFor matches indexFor on cx, ccx, nest, ev" \
+    || no "enhanced-for: enhancedFor != indexFor (indexFor=$IFOR enhancedFor=$EFOR)"
+[ "$( attr "$IBRK" cx )" = "4" ] && [ "$( attr "$IBRK" ccx )" = "6" ] && [ "$( attr "$IBRK" nest )" = "3" ] \
+    && [ "$( attr "$IBRK" ev )" = "4" ] && [ "$( attr "$IBRK" ev_floor )" = "1" ] && printf '%s' "$IBRK" | grep -q 'ev_why="loop-escape:1"' \
+    && ok "enhanced-for: indexBreak is cx=4 ccx=6 nest=3 ev=4 ev_floor=1 ev_why=loop-escape:1" \
+    || no "enhanced-for: indexBreak metrics wrong (got: $IBRK)"
+[ "$( attr "$EBRK" cx )" = "$( attr "$IBRK" cx )" ] && [ "$( attr "$EBRK" ccx )" = "$( attr "$IBRK" ccx )" ] \
+    && [ "$( attr "$EBRK" nest )" = "$( attr "$IBRK" nest )" ] && [ "$( attr "$EBRK" ev )" = "$( attr "$IBRK" ev )" ] \
+    && ok "enhanced-for: enhancedBreak matches indexBreak on cx, ccx, nest, ev" \
+    || no "enhanced-for: enhancedBreak != indexBreak (indexBreak=$IBRK enhancedBreak=$EBRK)"
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit "$fail"

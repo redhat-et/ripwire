@@ -229,6 +229,21 @@ if [ -f "$REPO/.ripwire_quality_baseline" ]; then ok "quality_baseline: wrote th
 HEAD_SHA="$( git -C "$REPO" rev-parse HEAD )"
 if grep -q "head $HEAD_SHA" "$REPO/.ripwire_quality_baseline"; then ok "quality_baseline: sidecar stamped with the current HEAD sha"; else no "quality_baseline: sidecar not stamped with HEAD ($HEAD_SHA)"; fi
 if echo "$QB_INNER" | grep -q "$HEAD_SHA"; then ok "quality_baseline: result JSON reports the head_sha"; else no "quality_baseline: result JSON missing head_sha"; fi
+# CHECK-DEFAULTS (audit lead 5): the sidecar records every kind, not only complexity, clones and dead code — so the two texts that
+# describe it say "every kind", and the sidecar is checked for a record family beyond those three (verbosity's loc, nesting's nest,
+# params) before the claim is read.
+for tag in ccx loc nest params; do
+    grep -q "^$tag " "$REPO/.ripwire_quality_baseline" && ok "quality_baseline: presence - the sidecar records the '$tag' family" \
+        || no "quality_baseline: presence - the sidecar has no '$tag' record"
+done
+python3 -c 'import sys,json;d={t["name"]:t.get("description","") for t in json.load(open(sys.argv[1]))["result"]["tools"]}["quality_baseline"];sys.exit(0 if "every kind" in d and "dead-code / API surface" not in d else 1)' "$TMP/list.json" \
+    && ok "tools/list: quality_baseline's description says it snapshots every kind" \
+    || no "tools/list: quality_baseline's description names a subset of the kinds it snapshots"
+QB_HELP="$( "$BIN" --help=--quality-baseline 2>/dev/null )"   # status: the arm needs "every kind" in this text; a failed run prints none and FAILs
+printf '%s' "$QB_HELP" | grep -q 'quality-baseline' || no "--help=--quality-baseline: presence - no help text for the flag"
+printf '%s' "$QB_HELP" | grep -q 'every kind' && ! printf '%s' "$QB_HELP" | grep -q 'ccx/clones/dead-code' \
+    && ok "--help=--quality-baseline says it snapshots every kind" \
+    || no "--help=--quality-baseline names a subset of the kinds it snapshots"
 
 # after pinning, quality_delta must prefer the sidecar (baseline=sidecar). The gnarly fn is now BASELINED
 # (it is in the working tree the sidecar snapshotted), so regressions return to 0 — confirms sidecar precedence.

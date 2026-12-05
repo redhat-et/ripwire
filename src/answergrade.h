@@ -323,6 +323,13 @@ inline LeafDefs leafDefs( const IngestResult& ing, std::string_view leaf )
     }
     return out;
 }
+// The definitions a SELECTOR binds as the resolver binds it (CodeRabbit #984, TINY-NS-FULLGRADE): a qualified selector (`A::b`,
+// `pkg.b`, `A#b`) its own qualified definitions — `nope::tinyAnswer` binds none when only real::tinyAnswer exists —, a bare one (or
+// C's `p->b`) every definition of its leaf. Every grade of a named subject reads it, so no page grades the leaf for a qualified name.
+inline LeafDefs selectorDefs( const IngestResult& ing, std::string_view sel )
+{
+    return leafDefs( ing, rw::forroute::lastSegment( sel ) == sel ? leafOf( sel ) : sel );
+}
 
 // The lines of text just above byte `at` (contiguous, nearest first), each trimmed of leading whitespace — decorators and attributes
 inline std::vector<std::string_view> linesAbove( std::string_view text, std::size_t at, std::size_t most )
@@ -1717,7 +1724,7 @@ inline void unindexedHits( Grade& gr, const IngestResult& ing, std::string_view 
     }
     // a scan that stopped short (degraded, a capped candidate list, a file it could not read) is a floor with no site count
     UnreadSink unread;
-    if( aux.degraded || aux.candidatesCapped || aux.filesUnreadable > 0 || aux.oversizeUnread > 0 )
+    if( !aux.readWhole() )
     {
         DISCLOSE( unread, UnreadSink::DisclosureWhy::AuxScan, "answergrade: the unindexed-file scan did not read every candidate (why=unread)" );
     }
@@ -1822,7 +1829,7 @@ inline std::optional<Grade> gradeNameExactDefs( const IngestResult& ing, std::st
             return std::nullopt;
         }
     }
-    const LeafDefs ld = leafDefs( ing, leafOf( x ) );
+    const LeafDefs ld = selectorDefs( ing, x );   // TINY-NS-FULLGRADE: a qualified subject that binds nothing is not graded
     if( ld.bodied == 0 )
     {
         return std::nullopt;
@@ -1931,26 +1938,39 @@ struct ListedRow
 inline std::optional<Grade> gradeListedDefs( const IngestResult& ing, std::string_view leaf, std::span<const ListedRow> rows )
 {
     using namespace detail;
-    const LeafDefs ld = leafDefs( ing, leafOf( leaf ) );
+    // a qualified selector is graded as the resolver binds it (CodeRabbit #984): its own definitions, every one listed, or none at all
+    // (`Alpha.runIt` with only Beta.runIt indexed binds nothing: no grade, so no lookup form)
+    const LeafDefs ld = selectorDefs( ing, leaf );
     if( ld.bodied == 0 )
     {
         return std::nullopt;
     }
+    // each listed row prints ONE definition: two definitions on one line (one-line classes) are not both printed by one row there
+    // (CodeRabbit #984: twelve same-line definitions graded exact over the one row the tiny page kept). Bodied groups' reps first,
+    // so a row is never spent on a prototype while the body it declares stays unprinted.
+    std::vector<NodeId> order = ld.matches;
+    std::ranges::stable_partition( order, [ & ]( NodeId m ) { return std::ranges::contains( ld.groups.rep, m ); } );
+    std::vector<char>   used( rows.size(), 0 );
     std::vector<NodeId> printed;
-    for( const NodeId m : ld.matches )
+    for( const NodeId m : order )
     {
         const Symbol&          s   = ing.symbols[m];
         const std::string_view rel = rootRelPath( ing, s.fileId );
-        if( std::ranges::any_of( rows, [ & ]( const ListedRow& r ) { return r.line == s.line && r.path == rel; } ) )
+        for( std::size_t i = 0; i < rows.size(); ++i )
         {
-            printed.push_back( m );
+            if( used[i] == 0 && rows[i].line == s.line && rows[i].path == rel )
+            {
+                used[i] = 1;
+                printed.push_back( m );
+                break;
+            }
         }
     }
     Grade gr;
     gr.set = SetGrade::Floor;
-    if( ld.bodiedOutside( printed ) > 0 )
+    if( const std::size_t outside = ld.bodiedOutside( printed ); outside > 0 )
     {
-        gr.add( "defs", ld.bodied );
+        gr.add( "defs", outside );   // defs:K counts the definitions the page does not list (CodeRabbit #984), as the verbs' defs:K does
     }
     if( gr.why.empty() )
     {
@@ -1960,7 +1980,7 @@ inline std::optional<Grade> gradeListedDefs( const IngestResult& ing, std::strin
 }
 
 // The tiny page (fortinyshape.h tinyAnswer): its <sigs> CDATA lines `P:L-E N[ | SIG]` and the question's named symbol (the first
-// listed row whose name's last segment a named symbol shares — the tiny detector's own match). nullopt: no tiny <sigs>, or no
+// listed row that defines a named symbol as qualified — fortinyshape.h rowNamesSymbol, the lookup form's own match). nullopt: no tiny <sigs>, or no
 // listed row names a named symbol, or the leaf has no bodied definition.
 inline std::optional<Grade> gradeTinyPage( const IngestResult& ing, std::string_view task, std::string_view tinyDoc )
 {
@@ -1995,17 +2015,11 @@ inline std::optional<Grade> gradeTinyPage( const IngestResult& ing, std::string_
         }
         rows.push_back( ListedRow{ std::string( loc.substr( 0, colon ) ), l } );
         const std::string_view name = line.substr( sp + 1, line.find( " | ", sp + 1 ) - sp - 1 );
-        const std::string_view seg  = rw::forroute::lastSegment( name );
-        if( named.empty() && !seg.empty() )
+        if( named.empty() )
         {
-            for( const std::string& sym : syms )
-            {
-                if( rw::forroute::lastSegment( sym ) == seg )
-                {
-                    named = sym;
-                    break;
-                }
-            }
+            // the selector as qualified (CodeRabbit #984): a row `B::run` grades no question about `A::run`
+            const auto hit = std::ranges::find_if( syms, [ & ]( const std::string& sym ) { return rw::tinyshape::detail::rowNamesSymbol( name, sym ); } );
+            named = hit == syms.end() ? std::string() : *hit;
         }
     }
     if( named.empty() )

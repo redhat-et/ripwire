@@ -151,9 +151,13 @@ rc, giant_whole, _ = run(BIN, BIG, ["--expand=giant_body:1-100000", "--pack-budg
 whole_body = "".join(CDATA.findall(rows_of(giant_whole)))
 got, doc, hops = "", giant, 0
 while hops < 40:
-    got += "".join(CDATA.findall(rows_of(doc)))
+    text = "".join(CDATA.findall(rows_of(doc)))
     b = re.search(r"<b\b[^>]*\struncated=\"1\"[^>]*>", rows_of(doc))
     nx = b and re.search(r'\snext="([^"]*)"', b.group(0))
+    # EXPAND-WINDOW: a windowed cut (<b win="K/T" truncated="1">) carries its head and then only its structure; its
+    # next= serves lines S-T, so the head it contributes to the reproduction is its first S-1 lines.
+    start = nx and b and ' win="' in b.group(0) and re.search(r':(\d+)-\d+\S*$', html.unescape(nx.group(1)))
+    got += "\n".join(text.split("\n")[:int(start.group(1)) - 1]) + "\n" if start else text
     if not nx:
         break
     hops += 1

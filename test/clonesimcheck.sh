@@ -12,7 +12,8 @@
 #   (s0) PREMISE: each fixture state below printed at least one clone row; the checker counts the rows it read and FAILS on zero,
 #        so an emitter that stopped printing clone rows cannot pass the arms by having nothing to check
 #   (s1) exact pair (calcDup = calc): every clone row reads sim="100" cover="100"; the reused-helper row carries tokens= equal to
-#        the duplication row's
+#        the duplication row's. One clone, one row (QD-METRIC-FIXES): the full answer prints the reused-helper row only, and
+#        --quality-kinds=duplication (a single clone kind keeps its per-group rows) prints the group's duplication row
 #   (s2) near pair (calcNear, one statement added): sim= in [80,99], cover= in [1,99], cover <= sim (cover divides by the larger
 #        body, sim by the mean), and the answer is byte-identical across two runs; --json carries the same numbers
 #   (s3) PARTIAL: a body (calcPart) that is the reused body plus a block of extra statements, so the reused body is wholly inside
@@ -84,15 +85,17 @@ qd(){ "$BIN" "$REPO" --quality-delta --legend=compact "$@" 2>/dev/null; }
 # ── (s1) exact pair ──
 { echo "int calcDup( int a, int b )"; echo "$CALC_BODY"; } > "$REPO/src/dup.cpp"
 qd > "$TMP/s1.xml"
+qd --quality-kinds=duplication > "$TMP/s1dup.xml"
 "$BIN" "$REPO" --quality-delta --legend=full > "$TMP/s1full.xml" 2>/dev/null
 python3 "$CHK" "$TMP/s1.xml" > "$TMP/s1.rows"; rc=$?
-if [ "$rc" -eq 0 ] && [ "$(wc -l < "$TMP/s1.rows")" -ge 2 ] \
-   && awk -F'\t' '$3 != "100" || $4 != "100" { exit 1 }' "$TMP/s1.rows" \
-   && [ "$(cut -f2 "$TMP/s1.rows" | sort -u | wc -l)" -eq 1 ] \
-   && grep -q '^new-clone-of-reused-helper' "$TMP/s1.rows"; then
-    ok "(s1) exact pair: $(wc -l < "$TMP/s1.rows" | tr -d ' ') clone rows, each sim=100 cover=100, one tokens= ($(cut -f2 "$TMP/s1.rows" | head -1)) on both kinds"
+python3 "$CHK" "$TMP/s1dup.xml" > "$TMP/s1dup.rows"; rcDup=$?
+if [ "$rc" -eq 0 ] && [ "$rcDup" -eq 0 ] && [ "$(wc -l < "$TMP/s1.rows")" -eq 1 ] && [ "$(wc -l < "$TMP/s1dup.rows")" -eq 1 ] \
+   && awk -F'\t' '$3 != "100" || $4 != "100" { exit 1 }' "$TMP/s1.rows" "$TMP/s1dup.rows" \
+   && [ "$(cut -f2 "$TMP/s1.rows" "$TMP/s1dup.rows" | sort -u | wc -l)" -eq 1 ] \
+   && grep -q '^new-clone-of-reused-helper' "$TMP/s1.rows" && grep -q '^duplication' "$TMP/s1dup.rows"; then
+    ok "(s1) exact pair: one reused-helper row (no duplication row beside it) and, under --quality-kinds=duplication, the group's duplication row: each sim=100 cover=100, one tokens= ($(cut -f2 "$TMP/s1.rows")) on both kinds"
 else
-    no "(s1) exact pair: expected sim=100 cover=100 and a shared tokens= on both kinds (rc=$rc): $(cat "$TMP/s1.rows")"
+    no "(s1) exact pair: expected one reused-helper row, one duplication row under --quality-kinds=duplication, sim=100 cover=100 and a shared tokens= on both kinds (rc=$rc/$rcDup): $(cat "$TMP/s1.rows" "$TMP/s1dup.rows")"
 fi
 rm "$REPO/src/dup.cpp"
 
@@ -212,7 +215,7 @@ fi
 rm "$REPO/src/big.cpp"
 
 # ── (s0) premise: every state above read clone rows (the checker exits 3 on none) ──
-seen=$(cat "$TMP/s1.rows" "$TMP/s2.rows" "$TMP/s3.rows" "$TMP/s4.rows" | grep -Ec '^(duplication|new-clone-of-reused-helper)'"$(printf '\t')")
+seen=$(cat "$TMP/s1.rows" "$TMP/s1dup.rows" "$TMP/s2.rows" "$TMP/s3.rows" "$TMP/s4.rows" | grep -Ec '^(duplication|new-clone-of-reused-helper)'"$(printf '\t')")
 if [ "$seen" -ge 5 ] && ! grep -q 'NO-CLONE-ROWS' "$TMP"/s?.rows; then
     ok "(s0) premise: $seen clone rows read across the four fixture states (none empty)"
 else

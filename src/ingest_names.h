@@ -2733,6 +2733,21 @@ inline std::string_view cudaMemorySpaceQualifierOf( TSNode declNode, std::string
     return childTokenAmong( declNode, src, "type_qualifier", /*acceptAnonymousToken=*/true, { "__constant__", "__device__", "__managed__" } );
 }
 
+// CUDA-CONST-DEFS: the body start that makes a module-scope CUDA memory-space VARIABLE a definition (0 = leave the def as it is).
+// `__constant__ SimParams cudaParams;` owns its storage — CUDA has no tentative definition, and only `extern __constant__` (the
+// -rdc shape) declares one defined elsewhere — but its span ends at its declarator, so the house test (model.h
+// isDefinitionNotDeclaration: a span past its signature owns a body) read every one as a declaration and --defs printed
+// decl_only="1". The terminating `;` becomes the body start: endByte > sigEndByte, and the signature (cleanSig stops at the `;`)
+// is unchanged. A declaration with no memory-space qualifier or with `extern` is untouched, so non-CUDA C++ keeps its bytes.
+inline std::uint32_t cudaModuleVariableBodyByte( TSNode declNode, std::string_view src ) noexcept
+{
+    const std::uint32_t endByte = ts_node_end_byte( declNode );
+    const bool          defines = kindIs( ts_node_type( declNode ), "declaration" ) && endByte > 0 && endByte <= src.size() && src[ endByte - 1 ] == ';'
+                         && !cudaMemorySpaceQualifierOf( declNode, src ).empty()
+                         && childTokenAmong( declNode, src, "storage_class_specifier", /*acceptAnonymousToken=*/false, { "extern" } ).empty();
+    return defines ? endByte - 1 : 0u;
+}
+
 // Does this C-family declaration (or field_declaration) carry const evidence — a `const` /
 // `constexpr` / `constinit` type_qualifier as a DIRECT child? The keyword, not the name case, is
 // what marks a deliberate module constant (the Rust const_item rationale, already applied to CUDA

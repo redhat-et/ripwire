@@ -4408,16 +4408,25 @@ inline std::vector<Site> Script::sites() const
     const std::size_t vaCount = at.size();
     zeroEvidenceSites( at );
     const std::size_t zeCount = at.size();
-    // LAST, and OUTSIDE zero-evidence's "a statement the shapes above already name is theirs" exclusion: this
-    // shape is about the reporter CHAIN, not about what the assertion reads, so the two may name one statement
-    // for different reasons and each one's fix is its own. Keeping it last also leaves every site set above
-    // byte-identical, which is what makes this a facet ADDITION rather than a site-set move.
+    // LAST, so every site set above stays byte-identical. One line, one row (QD-METRIC-FIXES): a chain on a line
+    // a shape above already names is that shape's row only. An arm that cannot fail (zero-evidence) or passes on a
+    // crash (vacuous-assert) is the deeper defect; a borrowed verdict misreports only a failed write of PASS.
     borrowedVerdictSites( at );
+    std::vector<std::uint32_t> namedLines;   // the line start of every site above the borrowed-verdict ones
+    for( std::size_t i = 0; i < zeCount; ++i )
+    {
+        namedLines.push_back( shSiteLine( src_, at[i] ).startByte );
+    }
+    std::ranges::sort( namedLines );
     std::vector<Site> out;
     for( std::size_t i = 0; i < at.size(); ++i )
     {
         const ShLine l    = shSiteLine( src_, at[i] );
         std::string  text = collapseSpaces( l.text );
+        if( i >= zeCount && rw::sortutil::binarySearch( namedLines, l.startByte ) )
+        {
+            continue;   // a borrowed-verdict chain on a line another facet names
+        }
         if( !text.empty() )
         {
             out.push_back( { i < vaCount ? Facet::VacuousAssert : ( i < zeCount ? Facet::ZeroEvidence : Facet::BorrowedVerdict ), l.startByte, std::move( text ) } );

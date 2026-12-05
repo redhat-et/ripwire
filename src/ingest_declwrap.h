@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <limits>
 
 namespace rw
@@ -63,6 +64,10 @@ inline bool wrapsOneDeclaration( TSNode p, TSNode n ) noexcept
     return false;
 }
 
+// declWrapCounts' two counters (relaxed: they are read once, after the answer is written)
+inline std::atomic<std::uint64_t> g_asks{ 0 };
+inline std::atomic<std::uint64_t> g_parses{ 0 };
+
 // One parsed file, kept until the next call asks about another: a body verb serves several definitions of one file
 // back to back, and each would otherwise re-parse it. Keyed by grammar and content (length + FNV-1a), never by pointer.
 struct ParsedMemo
@@ -85,6 +90,7 @@ struct ParsedMemo
             return tree.get();
         }
         tree = TreeGuard{};   // the old tree goes BEFORE the new parse, so two are never alive at once
+        g_parses.fetch_add( 1, std::memory_order_relaxed );
         ParserGuard pg;
         ASSUME( pg.p != nullptr, "ts_parser_new: the default tree-sitter allocator aborts on failure" );
         if( ts_parser_set_language( pg.p, g ) )
@@ -95,6 +101,50 @@ struct ParsedMemo
         size    = src.size();
         hash    = contentHash;
         return tree.get();
+    }
+};
+
+// The answers already given (L2, test/declwrapparsecheck.sh). --expand renders its <bodies> section several times — the charged
+// render, CL1's refits, PG1's prefix cut — and each walk asks again for the definitions the one before asked for; ParsedMemo holds
+// one tree, so every file alternation was a fresh parse (envoy `--expand=encodeHeaders`: 551 parses for 5 shown bodies). The answer
+// is a pure function of the grammar, the content and the span, and all of them are the key; the whole key is compared on a hit, so a
+// slot two keys share is a miss, never a borrowed answer. Per thread, as ParsedMemo is; cleared when it reaches kMaxAnswers, so a
+// long-lived MCP session holds a bounded table.
+struct StartMemo
+{
+    struct Key
+    {
+        const ::TSLanguage* grammar  = nullptr;
+        std::size_t         size     = 0;
+        std::uint64_t       hash     = 0;
+        std::uint32_t       defStart = 0;
+        std::uint32_t       defEnd   = 0;
+        bool operator==( const Key& ) const = default;
+    };
+    struct Answer
+    {
+        Key           key;
+        std::uint32_t start = 0;
+    };
+    static constexpr std::size_t       kMaxAnswers = std::size_t( 1 ) << 16;
+    HashMap<std::uint64_t, Answer>     answers;
+
+    static std::uint64_t slotOf( const Key& k ) noexcept
+    {
+        return hashutil::fnv1aMultiply( k.hash ^ ( ( std::uint64_t( k.defStart ) << 32 ) | k.defEnd ) );
+    }
+    const std::uint32_t* find( const Key& k ) const
+    {
+        const auto it = answers.find( slotOf( k ) );
+        return it != answers.end() && it->second.key == k ? &it->second.start : nullptr;
+    }
+    void keep( const Key& k, std::uint32_t start )
+    {
+        if( answers.size() >= kMaxAnswers )
+        {
+            answers.clear();
+        }
+        answers.insert_or_assign( slotOf( k ), Answer{ k, start } );
     }
 };
 
@@ -157,14 +207,24 @@ std::uint32_t wrappedDeclStart( std::string_view path, std::string_view src, std
     {
         return defStart;
     }
-    thread_local ParsedMemo memo;
-    const TSTree*           tree = memo.treeOf( grammar, src );
-    const TSNode            def  = tree != nullptr ? definitionNodeAt( tree, defStart, defEnd ) : TSNode{};
-    if( ts_node_is_null( def ) )
+    g_asks.fetch_add( 1, std::memory_order_relaxed );
+    thread_local StartMemo   answered;
+    const StartMemo::Key     key{ grammar, src.size(), hashutil::fnv1a64( src ), defStart, defEnd };
+    if( const std::uint32_t* known = answered.find( key ) )
     {
-        return defStart;
+        return *known;
     }
-    return std::min( attributeRunStart( outermostWrapper( def ) ), defStart );
+    thread_local ParsedMemo memo;
+    const TSTree*           tree  = memo.treeOf( grammar, src );
+    const TSNode            def   = tree != nullptr ? definitionNodeAt( tree, defStart, defEnd ) : TSNode{};
+    const std::uint32_t     start = ts_node_is_null( def ) ? defStart : std::min( attributeRunStart( outermostWrapper( def ) ), defStart );
+    answered.keep( key, start );
+    return start;
+}
+
+DeclWrapCounts declWrapCounts() noexcept
+{
+    return { declwrap_detail::g_asks.load( std::memory_order_relaxed ), declwrap_detail::g_parses.load( std::memory_order_relaxed ) };
 }
 
 }   // namespace rw — ingest_declwrap.h section of ingest.cpp

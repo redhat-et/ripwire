@@ -1,6 +1,6 @@
 # Universal software-quality metrics → ripwire verb → the fix
 
-Contents: Evidence-tier calibration — trust these unevenly · The four that earn their keep · Supporting signals · Why --quality-delta's 13 kinds — the measured agent failure  · When the range form answers only part of the question (memor · The three steering rules (why this beats a linter) · 1. Delta, not absolute · 2. Descriptive, not dogmatic · 3. Structure, not flow · One-liner the agent can run on its own diff
+Contents: Evidence-tier calibration — trust these unevenly · The four that earn their keep · Supporting signals · Why --quality-delta's 14 kinds — the measured agent failure  · When the range form answers only part of the question (memor · The three steering rules (why this beats a linter) · 1. Delta, not absolute · 2. Descriptive, not dogmatic · 3. Structure, not flow · One-liner the agent can run on its own diff
 
 Reference for `ripwire-quality-bar` (and `ripwire-reuse-first`). Each metric is *measurable today*, has a
 *defensible threshold*, and a *concrete fix*. Thresholds are heuristics — weigh them, don't blindly gate.
@@ -61,7 +61,7 @@ defect- and vulnerability-prone files in the empirical literature. Push hardest 
 | **Resolution ambiguity `amb=`** | the map's OWN honesty signal — K calls the resolver guessed | verify high-`amb` in source | header `ambiguous=`, per-symbol `amb=` | read the source before trusting a high-`amb` edge |
 | **Cache-friendly data layout (DOD)** | hot-path perf + this codebase's house value: SoA over AoS, smallest type that fits, 32-bit ids | contextual | `--field-affinity[=STRUCT]` for co-accessed-but-far-apart fields (`split-line`/`straddle`); `--for` finds the hot struct. A static HYPOTHESIS, not a measurement — see `ripwire-perf-target` for what it cannot see | mirror the surrounding hot-path layout; don't AoS a hot loop — confirm on hardware counters before changing a layout |
 
-## Why `--quality-delta`'s 13 kinds — the measured agent failure modes
+## Why `--quality-delta`'s 14 kinds — the measured agent failure modes
 Not a generic lint list; each targets what the 2025-26 literature found agent-written code actually
 degrades on (large-N studies):
 - **Verbosity**: agent code runs **2.3× more verbose** than human code on matched tasks.

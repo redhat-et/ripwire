@@ -38,6 +38,11 @@ set -u
 # one CDATA (lossless; test/rowlinescheck.sh pins it: (L1) decodes the answer back to this element form byte for byte). This gate
 # reads those rows as elements for another rule, so the line form is off here.
 export RIPWIRE_NO_ROWLINES=1
+# The lookup class cap (kLookupCapBytes, 7,000 B; int-071 round 3): the name-exact pageRankDouble page is ~14 KB uncapped, so under
+# the class budget its body is a pointer row (<skip next=>, body_form="pointer") and #1-#4 found no <b>. This gate pins the auto
+# bundle's body delivery, not the page cap (classbudgetcheck owns that), so it reads the uncapped page; (#1k) holds the capped
+# default to the honest-cut contract.
+export RIPWIRE_CLASS_BUDGET=0
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
@@ -78,6 +83,12 @@ DN=${ATTR##*bodies=\"}; DN=${DN%\"}
 { [ -n "$ATTR" ] && [ "${DN:-x}" = "$NB" ]; } \
     && ok "container disclosure: <ctx ... $ATTR> matches the emitted body count" \
     || no "container disclosure wrong (attr='$ATTR' vs emitted $NB bodies)"
+
+# ── #1k: the capped default (class budget on) cuts honestly: the body is on page 1, or it is a pointer row whose next= serves it
+#         and whose l-e range rides act read= ───────────────────────────────────────────────────────────────────────────────────
+env -u RIPWIRE_CLASS_BUDGET "$BIN" src --for="$TASK" --no-cache >"$TMP/autocap" 2>/dev/null; rc=$?
+if [ "$rc" = 0 ] && WHY="$( python3 -I "$ROOT/test/lib/honestcut.py" "$TMP/autocap" pageRankDouble )"; then ok "#1k capped default: $WHY"
+else no "#1k capped default (rc=$rc): ${WHY:-no answer}"; fi
 
 # ── #2: the legend explains the disclosure ──────────────────────────────────────────────────────────────
 grep -q 'bundle="auto"' "$TMP/auto" && grep -qi 'bodies.*inline\|inline.*bod' "$TMP/auto" \

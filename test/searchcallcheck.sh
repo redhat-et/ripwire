@@ -40,9 +40,9 @@ for d, dirs, files in os.walk(root):
         scanned += 1
         for n, line in enumerate(open(p, encoding='utf-8', errors='replace'), 1):
             code = line.split('//', 1)[0]
-            uses += len(house.findall(code))
             if rel.replace(os.sep, '/').endswith(('infra/sortutil.h', 'infra/timsort.hpp')):
                 continue
+            uses += len(house.findall(code))   # adopters only: the family's own definitions are no use of it (CodeRabbit #984)
             if bad.search(code):
                 print(f'{rel}:{n}:{line.strip()[:160]}')
 print(f'scanned={scanned} house={uses}')
@@ -71,6 +71,19 @@ if [ "$CTL_HITS" -ne 4 ] || [ "$CTL_LINES" != "1 2 3 4 " ] || printf '%s\n' "$CT
     exit 1
 fi
 echo "  PASS  planted controls: 4/4 spellings flagged (call, ranges call, using-declaration, function object); comment + sortutil.h exempt"
+# non-vacuity control: a tree holding only the implementation header (its definitions and forwarding calls) has NO adopter
+mkdir -p "$WORK/ctl-impl/infra"
+cat > "$WORK/ctl-impl/infra/sortutil.h" <<'IMPL'
+inline auto lowerBound( auto& v, auto& k ) { return std::ranges::lower_bound( v, k ); }
+inline bool binarySearch( auto& v, auto& k ) { return lowerBound( v, k ) != v.end(); }
+IMPL
+IMPL_HOUSE="$( scan "$WORK/ctl-impl" | tail -1 | sed -E 's/.*house=([0-9]+)/\1/' )"
+CTL_HOUSE="$( printf '%s\n' "$CTL" | tail -1 | sed -E 's/.*house=([0-9]+)/\1/' )"
+if [ "$IMPL_HOUSE" != 0 ] || [ "$CTL_HOUSE" != 1 ]; then
+    echo "searchcallcheck: FAIL — adoption count: the implementation header alone counted house=$IMPL_HOUSE (want 0); the planted adopter tree house=$CTL_HOUSE (want 1)"
+    exit 1
+fi
+echo "  PASS  adoption count: the implementation header alone is house=0, one planted adopter is house=1"
 
 # ── the tree ──
 OUT="$( scan "$ROOT/src" )"

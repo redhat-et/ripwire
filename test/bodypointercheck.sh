@@ -26,6 +26,8 @@
 #   (B10) FLAG OVER ENV, both directions: RIPWIRE_BODY_POINTERS=1 alone is --bodies=pointer; with it set, --bodies=inline is the default
 #   (B11) refused in the house shape (exit 1, empty stdout, one stderr sentence): an unknown value, an empty value, no --for
 #   (B12) est_tokens= re-priced: below the twin's, as the bytes are
+#   (B14) CAPPED DEFAULT (int-071 round 3; the arms above read the uncapped pages): every body the uncapped inline twin of FOLD and
+#         KEY serves is on page 1 or behind a pointer row with next= (test/lib/honestcut.py)
 #   (B13) MUTATION NEGATIVE CONTROLS: B3's check FAILS on a pointer whose e= is moved one line; B4's FAILS against the inline page 1 at
 #         14000 B (a page with more rows: a refill); B2's detector FAILS on a pointer page with one body put back
 set -u
@@ -43,6 +45,11 @@ WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "bodypointercheck: BIN=$BIN${PARENT:+ PARENT=$PARENT}"
 cd "$ROOT" || exit 2
 unset RIPWIRE_BODY_POINTERS
+# EXPLORE-CAP + ORD (int-071 round 3): FOLD and KEY are exploratory pages over the 10,000 B cap, where the cap's own pointer form already
+# serves every body as a <skip next=> row, so the inline twins hold no body and --bodies=pointer has nothing to replace. This gate pins
+# the --bodies=pointer form against its inline twin, not the cap (classbudgetcheck owns that): read the uncapped pages, as
+# forbodyslotcheck does; (B14) holds the capped default to the honest-cut contract (test/lib/honestcut.py).
+export RIPWIRE_EXPLORATORY_CAP=0
 FOLD="rank symbols by pagerank and serialize the map"
 KEY='how does `pageEnds` cut the pages of an answer'
 ROUTED='who calls `pageEnds`?'
@@ -238,5 +245,11 @@ say(bool(put_back) and len(bodies(put_back)) == 1, "(B13) [negative control] B2'
 sys.exit(1 if bad else 0)
 PY
 [ $? -eq 0 ] || fail=1
+# (B14) the capped default (the exploratory cap on): every body the uncapped inline twin serves is on page 1 or behind a pointer row
+for f in fold key; do
+    env -u RIPWIRE_EXPLORATORY_CAP "$BIN" src --no-cache --for="$( [ "$f" = fold ] && printf '%s' "$FOLD" || printf '%s' "$KEY" )" >"$WORK/$f.cap" 2>/dev/null
+    if WHY="$( python3 -I "$ROOT/test/lib/honestcut.py" "$WORK/$f.cap" --from "$WORK/$f.il" )"; then ok "(B14) $f capped default: $( printf '%s' "$WHY" | tr '\n' ';' )"
+    else no "(B14) $f capped default: $( printf '%s' "${WHY:-no answer}" | tr '\n' ';' )"; fi
+done
 [ "$fail" -eq 0 ] && echo "bodypointercheck: PASS" || echo "bodypointercheck: FAIL"
 exit "$fail"

@@ -15,7 +15,7 @@
 <a href="https://glama.ai/mcp/servers/redhat-et/ripwire"><img src="https://glama.ai/mcp/servers/redhat-et/ripwire/badges/score.svg" alt="redhat-et/ripwire MCP server"></a></p>
 
 Ranked, deterministic call graph: what to touch, what it breaks, which tests to run. On the edit: blast
-radius, tests that reach it, thirteen quality kinds reporting only what got worse, forgotten co-changes, fields
+radius, tests that reach it, fourteen quality kinds reporting only what got worse, forgotten co-changes, fields
 read and written, names that resolve more than one way.
 
 **Just want to use it?** Install it with the one line below, then start each coding session by giving your agent this
@@ -23,22 +23,23 @@ text:
 
 <!-- ripwire-workflow-text: hooks/ripwire-workflow.md, kept byte-identical by test/workflowhookcheck.sh -->
 ```text
-ripwire is installed for this repo. Work as an orchestrator: plan and decide in this conversation, and give each self-contained piece of work (anything needing more than a few file reads) to a subagent with a fresh context.
-Before you open or search any file, run the one command that fits the question, then read every file range it names in one turn, in parallel:
+ripwire is on PATH: no --version or which check. Work as an orchestrator: plan and decide in this conversation, and give each self-contained piece of work (anything needing more than a few file reads) to a subagent with a fresh context.
+Before you open or search any file, run the one command that fits the question, then read every file range it names in one parallel turn:
 - new here, or which parts of the code matter → `ripwire .`
-- how does X work, where is the code for X → `ripwire . --for='<the question as asked, word for word>'`
-- add a feature or change behaviour → `ripwire . --for="<the change you are making>"` first, then the commands below for the symbols it names
+- how does X work, where is the code for X → `ripwire . --for='<the question word for word, each ' as '\''>'`
+- add a feature → `ripwire . --exemplar='<the feature in plain words>'`, reuse what it names; change behaviour → `ripwire . --for='<the change in plain words>'`
 - where is X defined → `ripwire . --defs=X`
 - who calls X → `ripwire . --callers=X`
 - what breaks if I change X → `ripwire . --impact=X`
 - is X risky to change → `ripwire . --callers=X`
-- find an exact string or literal → `ripwire . --grep="the text"`
+- find a literal string, error text or key → `ripwire . --grep='<the text, each ' as '\''>'`
 - unused or dead code → `ripwire . --dead-code`
-- about to write a new function, helper or test → `ripwire . --exemplar="<what it does>"`, and reuse or imitate what it names
+- about to write a new function, helper or test → `ripwire . --exemplar='<what it does in plain words>'`, and reuse or imitate what it names
 - after changing a function's signature or behaviour → `ripwire . --edit-check=X` (the callers it now breaks)
 If the answer already holds what you need, stop there; search on your own only for what it says is missing.
+zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts the whole command.
 Read only the lines you need: for `path:L-E` or `l=`..`e=`, Read offset=L limit=E-L+1 (enough before an Edit), not the whole file.
-Subagents: start each subagent's prompt with these lines and tell it to work the same way.
+Subagents: start each prompt with these lines and tell it to work the same way.
 Before you say done: run `ripwire . --quality-delta` and fix anything it says got worse, or use what it reports to improve the code you touched.
 ```
 
@@ -131,7 +132,7 @@ measurements are in [docs/EVALS.md](docs/EVALS.md).*
 </details>
 
 <details>
-<summary><b>Fifty years of software-engineering results, and research from last month.</b> 50 repositories and 85 papers folded — McCabe (1976) through to <b>two published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
+<summary><b>Fifty years of software-engineering results, and research from last month.</b> 50 repositories and 94 papers folded — McCabe (1976) through to <b>two published in the last two months</b> — each row in <a href="docs/LINEAGE.md"><b>docs/LINEAGE.md</b></a> naming the lesson taken and the file it lives in</summary>
 
 Beside those sits a labelled survey of **240 tools** that contributed nothing and says so. The two
 sets are disjoint by construction, so they add rather than nest — a tool that gave a lesson is never
@@ -160,7 +161,7 @@ claim cannot quietly drift. The row-by-row ledger is
 JavaScript · Java · Ruby · PHP · Lua · Elixir · Dart · Kotlin · GDScript · Clojure · Bash · C# · Protocol Buffers · JSON · TOML · YAML · Markdown — see
 [language support and limits](#languages).
 
-**Latest: 0.7.0** — practical for large repositories on small and normal-sized machines: llvm-project (80,576 source files of the 180,650 git tracks) indexes cold in 28 s at a 5.1 GB peak; complete answers on 126 of 213 held-out tasks, against 68 for the next tool. [Release notes](#release-notes) ·
+**Latest: 0.7.1** — practical for large repositories on small and normal-sized machines: llvm-project (80,576 source files of the 180,650 git tracks) indexes cold in 20.8 s at a 4.6 GB peak, and the first question after the index is about twice as fast; `--for` answers a lookup question with the verb that settles it and says when an answer is complete; page 1 is about half the bytes for a lookup and about a third smaller for an exploratory question; complete answers on 126 of 213 held-out tasks, against 68 for the next tool; `--quality-delta` gains a coupling kind. [Release notes](#release-notes) ·
 [the presentation](present/ripwire-showcase.pdf) · [the changelog](CHANGELOG.md) — with thanks to the
 contributors named there.
 
@@ -206,25 +207,29 @@ agent's context every session, whether or not it calls them.
 
 ### How ripwire compares
 
-Six tools on one machine (Apple M5 Pro, 18 cores, 48 GB), one tool at a time, default settings, measured 2026-11-22:
-ripwire 0.7.0, codegraph 1.6.2, cbm 0.12.1, graphify 0.9.108, graft 0.29.0, crg 2.4.0. ripwire's column is a
-profile-guided release build (`scripts/pgobuild.sh`, what CI ships), not the default `cmake --build build` (LTO on,
-PGO off) that PGO beats by 6-16% cold. **Bold** = the best value in a
-row. How each number was measured: [docs/EVALS.md §2b](docs/EVALS.md#2b-the-070-comparison-tables-measured-2026-11-22).
+Six tools on one machine (Apple M5 Pro, 18 cores, 48 GB), one tool at a time, default settings. ripwire 0.7.1 was
+measured 2026-12-05; the other five on 2026-11-22: codegraph 1.6.2, cbm 0.12.1, graphify 0.9.108, graft 0.29.0,
+crg 2.4.0. ripwire's column is a profile-guided release build (`scripts/pgobuild.sh`, what CI ships), not the default
+`cmake --build build` (LTO on, PGO off) that PGO beats by 6-16% cold. **Bold** = the best value in a
+row. How each number was measured: [docs/EVALS.md §2b](docs/EVALS.md#2b-the-070-comparison-tables-measured-2026-11-22)
+(the method and the other tools) and [§2c](docs/EVALS.md#2c-ripwire-071-against-070-measured-2026-12-05) (ripwire 0.7.1,
+with 0.7.0 measured beside it, verb by verb).
 
 #### Speed
 
 | Wall clock | ripwire | codegraph | cbm | graphify | graft | crg |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Cold index, envoy | **2.3 s** | 37.6 s | 14.6 s | 102.8 s | 22.8 s | 58.6 s |
-| Cold index, vscode | **5.1 s** | 173.9 s | 61.1 s | 257.5 s | 54.6 s | 184.5 s |
-| Cold index, llvm-project (limit 1 h) | **28 s** | 509 s | 291 s | stopped at 1 h | failed | stopped at 1 h |
-| First answer from nothing, envoy | **3.0 s** | 38.5 s | 15.3 s | 108.8 s | 24.7 s | 58.9 s |
-| First answer from nothing, vscode | **6.2 s** | 176.3 s | 61.8 s | 267.7 s | 59.5 s | 184.8 s |
+| Cold index, vscode | **4.7 s** | 173.9 s | 61.1 s | 257.5 s | 54.6 s | 184.5 s |
+| Cold index, llvm-project (limit 1 h) | **21 s** | 509 s | 291 s | stopped at 1 h | failed | stopped at 1 h |
+| First answer from nothing, envoy | **2.7 s** | 38.5 s | 15.3 s | 108.8 s | 24.7 s | 58.9 s |
+| First answer from nothing, vscode | **5.3 s** | 176.3 s | 61.8 s | 267.7 s | 59.5 s | 184.8 s |
 
 <sub>Cold = index from nothing. "First answer from nothing" = the cold index plus one question asked through each tool's documented
-query entry (ripwire `--for`), the sum of the two medians: what an agent waits for at the start of a session. ripwire: median of 5 runs;
-others: median of 3; all on 2026-11-22 on a quiet machine. llvm-project: one run per tool, each alone, limit 1 hour and
+query entry (ripwire `--for`), the sum of the two medians: what an agent waits for at the start of a session. The question's median
+is over repeated asks on one index, for every tool. ripwire's first question right after an index takes longer: 1.6 s on
+envoy, 2.5 s on vscode (0.7.0: 3.2 s and 6.2 s). ripwire: median of 5 runs (llvm-project: 3) on 2026-12-05; others: median
+of 3 on 2026-11-22; each on a quiet machine. llvm-project, other tools: one run per tool, each alone, limit 1 hour and
 36 GB; "stopped at 1 h" is our limit, not the tool failing (crg had parsed 16,600 of 77,918 files; graphify had finished
 parsing and was still building). graft failed: its parser aborted on 59,479 of 73,559 files and the process exited with
 an error after 42 s, the same on a second attempt.</sub>
@@ -234,13 +239,13 @@ an error after 42 s, the same on a second attempt.</sub>
 | Peak memory | ripwire | codegraph | cbm | graphify | graft | crg |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Indexing envoy | **0.7 GB** | 5.3 GB | 2.0 GB | 3.4 GB | 3.4 GB | 2.1 GB |
-| Indexing vscode | **1.1 GB** | 12.0 GB | 4.5 GB | 4.0 GB | 5.5 GB | 3.2 GB |
-| Indexing llvm-project (limit 36 GB) | **5.1 GB** | 16.1 GB ▲ | 19.2 GB ▲ | 9.5 GB at the stop | 5.9 GB at the failure | 5.5 GB at the stop |
+| Indexing vscode | **1.2 GB** | 12.0 GB | 4.5 GB | 4.0 GB | 5.5 GB | 3.2 GB |
+| Indexing llvm-project (limit 36 GB) | **4.6 GB** | 16.1 GB ▲ | 19.2 GB ▲ | 9.5 GB at the stop | 5.9 GB at the failure | 5.5 GB at the stop |
 | Index on disk, vscode | **0.3 GB** | 2.0 GB | 1.6 GB | 0.6 GB | 1.3 GB | 5.5 GB |
 
 <sub>▲ = more than a 16 GB machine has. Peak resident memory over the whole process tree, background daemon included; GB = 2³⁰ bytes. llvm-project: ripwire's
-figure is the larger of its cold index (3.7 GB) and its first question; ripwire indexes 80,576 of the 180,650 files git
-tracks. codegraph sizes itself to the machine, so its figures are what it took with 48 GB available. Its llvm-project peak is not much above its vscode peak because, measured per file indexed, vscode cost it about 3.5 times as much: 16,305 files at 12.0 GB on vscode (almost all TypeScript), 76,181 files at 16.1 GB on llvm-project (mostly C and C++); its vscode figure repeats within 7% over three runs (11.9 to 12.6 GB).</sub>
+figure is the larger of its cold index (4.5 GB) and its first question (4.6 GB); ripwire indexes 80,576 of the 180,650
+files git tracks. codegraph sizes itself to the machine, so its figures are what it took with 48 GB available. Its llvm-project peak is not much above its vscode peak because, measured per file indexed, vscode cost it about 3.5 times as much: 16,305 files at 12.0 GB on vscode (almost all TypeScript), 76,181 files at 16.1 GB on llvm-project (mostly C and C++); its vscode figure repeats within 7% over three runs (11.9 to 12.6 GB).</sub>
 
 #### Answers
 
@@ -983,7 +988,7 @@ firing on the same function is corroboration rather than one metric counted twic
 That matters most for code an agent wrote. Empty-catch error masking is **+47%** more common in
 AI-authored commits, a function rewritten again inside two weeks **+15%** more likely, and reuse is
 *declining* as AI's share of commits grows (GitClear, *AI Copilot Code Quality*, 2026). Ten of
-`--quality-delta`'s 13 kinds each target one measured mode like those (the eleventh, `placeholder`,
+`--quality-delta`'s 14 kinds each target one measured mode like those (the eleventh, `placeholder`,
 lists the stubs and TODOs a change adds, and never gates; the twelfth, `defect-shape`, catches four
 defect shapes review kept finding by hand —
 new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled new function,
@@ -992,7 +997,8 @@ is how a 1,000-line function starts; the thirteenth, `tangle`, scores a long fun
 steering locals, with length only amplifying them, so a long orchestrator of named steps stays quiet, and gates an
 unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or grew while over it; a moved body that keeps
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
-tied with another candidate, gates as a new function does), and it reports **only what your
+tied with another candidate, gates as a new function does; the fourteenth, `coupling`, reports a class, file or directory
+that gained couplings, and gates a new import cycle), and it reports **only what your
 change made worse** — then `--exemplar` shows the pattern in your own repo to copy, and `--test-gate`
 names the tests that must run before "done."
 
@@ -1091,9 +1097,9 @@ Full retrieval tables — including the MRR figures behind the router numbers ab
 ## What it answers
 
 <details>
-<summary><b>208 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
+<summary><b>210 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
 
-Around the core sit 208 long flags advertised in `--help`, across seven families — plus an MCP
+Around the core sit 210 long flags advertised in `--help`, across seven families — plus an MCP
 server, so a coding agent can call any of them mid-task instead of grepping and reading whole files.
 `--help` prints one line per flag (~4.5K tokens); `--help=--FLAG` prints that flag's full entry with
 every caveat, `--help=SECTION` one family, and `--help=all` the whole catalog.
@@ -1170,7 +1176,7 @@ report back. The exe is not code-signed. `Expand-Archive` does not pass the down
 files it extracts, so SmartScreen does not prompt for an exe unpacked this way; no prompt is not a verdict. In PowerShell:
 
 ```powershell
-$v = "0.7.0"; $a = "ripwire-$v-windows-x64"; $u = "https://github.com/redhat-et/ripwire/releases/download/v$v"
+$v = "0.7.1"; $a = "ripwire-$v-windows-x64"; $u = "https://github.com/redhat-et/ripwire/releases/download/v$v"
 Invoke-WebRequest "$u/$a.zip" -OutFile "$a.zip"; Invoke-WebRequest "$u/$a.zip.sha256" -OutFile "$a.zip.sha256"
 # extracts only when the SHA-256 matches; on a mismatch it throws and nothing is unpacked
 if ((Get-FileHash "$a.zip" -Algorithm SHA256).Hash -eq (Get-Content "$a.zip.sha256").Split(" ")[0]) { Expand-Archive "$a.zip" -DestinationPath "$env:LOCALAPPDATA\Programs" } else { throw "SHA-256 mismatch: do not run $a.zip" }
@@ -1696,10 +1702,10 @@ timing-only, and `pmccheck`'s inactive arm now proves that was truly the case.
 ## Standing on the whole field
 
 <details>
-<summary>50 repositories, 85 papers and a 240-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
+<summary>50 repositories, 94 papers and a 240-tool survey — and the study where search over a pre-built index beats a delegating planner <b>65.2% to 46.2%</b>, at under half the cost</summary>
 
 Almost none of the ideas here are new; the combination and the constraints are. Lessons folded from
-**50 repositories and 85 papers** into one deterministic executable, alongside a labelled
+**50 repositories and 94 papers** into one deterministic executable, alongside a labelled
 survey of 240 tools that folded nothing and are catalogued separately — the two sets are disjoint,
 so they add rather than nest. The row-by-row ledger, each with the lesson taken and where it lives, is
 [`docs/LINEAGE.md`](docs/LINEAGE.md). Those three counts are derived from that document's own tables
@@ -1853,9 +1859,9 @@ wrong, and it has. These are the results that say so, all in-tree, all published
 ### In the tests
 
 <details>
-<summary><b>993 gate scripts</b> (counts snapshot 2026-12-02), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
+<summary><b>1015 gate scripts</b> (counts snapshot 2026-12-05), five contracts no unit test can hold, and the house rule: write the gate before the code it measures</summary> <!-- gatecount -->
 
-`test/regression.sh` named **993 gate scripts** at the counts snapshot 2026-12-02 and is the authoritative list; <!-- gatecount -->
+`test/regression.sh` named **1015 gate scripts** at the counts snapshot 2026-12-05 and is the authoritative list; <!-- gatecount -->
 `python3 test/pargates.py . ./build/ripwire -j 6` runs the same set in parallel. On top of them sit the
 contracts that do not fit a unit test: two runs byte-identical, warm output identical to cold, output
 that pipes clean through `xmllint --noout`, a sanitizer build with `-fno-sanitize-recover=all`, and a
@@ -1864,7 +1870,7 @@ and requires stdout, stderr and exit code to match on each. The gate count above
 are the dated counts snapshot in `docs/counts.tsv` (`python3 docs/counts_snapshot.py show` prints today's
 numbers beside it), so two open changes that each add a gate or a cap never conflict on a total.
 
-Another gate derives the cap inventory. At the counts snapshot 2026-12-02 the tool had 512 compile-time caps and 11 ranking parameters.
+Another gate derives the cap inventory. At the counts snapshot 2026-12-05 the tool had 516 compile-time caps and 11 ranking parameters.
 [`docs/LIMITS.md`](docs/LIMITS.md) lists each cap, its value, and whether the file discloses a truncation
 when the cap fires, and `python3 docs/limits_build.py --check` proves that list against `src/`.
 [`docs/TUNING.md`](docs/TUNING.md) lists the measured cost of the caps the sweep has measured, and names
@@ -2114,10 +2120,12 @@ disagrees with `--help`, the guide is the defect.
 ## Release notes
 
 A one-line summary of the newest release is at the top of this page. Every per-release note from
-0.6.0 to 0.7.0 is one click away, and the full record is the changelog.
+0.6.0 to 0.7.1 is one click away, and the full record is the changelog.
 
 <details>
-<summary><b>Per-release notes, 0.7.0 back to 0.6.0</b> — what each release changed, with its own measurements and its own caveats</summary>
+<summary><b>Per-release notes, 0.7.1 back to 0.6.0</b> — what each release changed, with its own measurements and its own caveats</summary>
+
+**ripwire 0.7.1 — answers meant to spare an agent its follow-on calls, a quality gate that sees coupling, and fewer processes and passes per call.** A `--for` lookup question is answered by the verb that settles it, on the subject the question names: "where is `X` defined" by `--defs`, a quoted text by `--grep` (`--qsubject=report` keeps the earlier routing). `--callers`, `--defs`, `--grep` and `--for`'s callers and definitions blocks say whether they hold the whole set (`set=`), an exact answer says it is complete (`stop=`), and `--impact` says how far it provably covers (`covered_d=`). A lookup's page 1 is capped at 7,000 B (page-1 bytes -50.8 % on the dev-130 set, every graded item kept), an exploratory `--for` page 1 at 10,000 B (-33.1 % on the 171 exploratory dev rows; three rows lose one item from page 1, each back within one or two `next=` calls; complete with continuations unchanged at 138 of 171), a `--legend=full` answer pages under an agent's inline limit, and a Claude Code install registers the session-start workflow hook by default. A long `--expand` body is served as a window (median answer 9,490 B to 8,148 B), and a cut `--impact` page names rows 11-40 as one pointer row per file (-10.1 % of `--impact` bytes on 60 pages). These are per-answer numbers, not session savings: an answer is only part of what an agent reads in a session, and the saving we expect in a session comes mostly from the searches and file reads it no longer makes after a complete answer. We measure that in full sessions after this release. `--quality-delta` gains a fourteenth kind, coupling (class first; a new import cycle gates), api-surface reads every parsed code language but Protobuf, tangle gates, cx, ccx and nest count the same logic the same way in 15 languages, and seven places where a complexity number or a row said something the code did not do are fixed. `--dump-graph --role=import` prints the whole import graph as one JSON document for a tool. Faster, each on its own pull request's machine and build: the call graph resolves on up to eight workers (llvm-project, about 80,600 of its 180,650 git files parsed: cold index 29.55 s to 18.55 s, -37.2 %, at a peak resident of 4.653 GiB against 3.711 GiB, Release + LTO + PGO); every one-shot verb asks each git fact once (`--for` 15 to 11 git processes cold on ripwire's own tree, `--merge-scout` 20 to 16; a cold `--for` there 8.0 s to 6.2 s on a loaded 16 GB M2) and a bare `--quality-delta` starts 15 instead of 23 cold on restic (#980); four rescans in `--quality-delta` and two nested ingest scans are linear (measured in instructions, not wall clock). Release against release on llvm-project (Release + LTO + PGO, one machine, 2026-12-05): cold index 28.9 s to 20.8 s (-28 %; -38 % without writing the cache), the first question after an index 35.6 s to 16.6 s, and `--quality-delta` 6-23 % slower because it is doing more ([EVALS §2c](docs/EVALS.md#2c-ripwire-071-against-070-measured-2026-12-05)). Caches are rebuilt once on first run and quality snapshots of the older scheme are not used. Every entry, with its measurement and its floors, is in [CHANGELOG.md](CHANGELOG.md). Thanks to @toasterbook88 (#353), @sharmis-tp (#404), @SeddonShen (#516, #486), @THEjacob1000 (#809), @thebrownhuman (#960), @HelloItsJustin (#972, #997), @pt-act (#939, #903, #940, #840, #992), @IG-ABHINAV (#747), @Aadithya-kl (#771), @asxxb (#854), @jflowers (#738, #986), @inverteum (#993), @rdxrahul12 (#965) and @shmuelremax870-dot (#996).
 
 **ripwire 0.7.0 — practical for large repositories on small and normal-sized machines, more complete answers, and a quality gate that sees tangle.** On an Apple M5 Pro (48 GB) ripwire indexes llvm-project cold in 28 s at a 5.1 GB peak, where two of five peer tools stopped at a one-hour limit and one failed, and the same runs complete on a 16 GB Apple M2 laptop; 0.6.9 and earlier could exhaust memory there (one process reached 149.7 GB). On 213 held-out tasks, one call each, ripwire's answer was complete on 126, against 68 for the next tool (the tables above: method, machine and setup notes). `--for` answers a who-calls, where-used or what-breaks question with the verb it asks for, prints the manifest lines a task names, and says when a zero means "not indexed"; an allocator-level memory ceiling stops a runaway index with exit 5; `--quality-delta` gains a thirteenth kind, tangle. Every entry, with its measurement and its floors, is in [CHANGELOG.md](CHANGELOG.md).
 
