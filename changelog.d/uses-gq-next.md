@@ -7,5 +7,6 @@ The agent had to build the follow-up call by hand. Such a page now carries `next
 `--format=columnar` on a columnar `--uses` page, and the crawl-scope flags (`--exclude`, `--max-file-size`, `--no-ignore`,
 `--ignore-tests`), so it pages the same listing over the same files. The graph-query grammar now also takes a
 single-quoted literal (`name('X')`, `file(all,'RE')`), and the `--graph-query` next= spells its literals that way, so it
-pastes as printed: a double quote inside the attribute would print as `&quot;`. A page that is not cut, the last page and
-the MCP tools are byte-identical to before; both verbs refuse `--json`. Gate: test/usesgqnextcheck.sh.
+pastes as printed: a double quote inside the attribute would print as `&quot;`. The MCP `uses` tool (and `--batch`) carries the
+same `next=` (the CLI call). A page that is not cut and the last page are byte-identical to
+before; both verbs refuse `--json`. Gate: test/usesgqnextcheck.sh.

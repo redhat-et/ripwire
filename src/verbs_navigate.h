@@ -3866,7 +3866,7 @@ int emitImpactXml( const ImpactView& v )
     std::vector<char> esc;
     const auto        ex        = [ & ]( std::string_view t ) -> std::string { return std::string( escapeXml( t, esc ) ); };
     char              ipab[ kPageDisclosureCap ];
-    const std::size_t shownRows = v.page.end - v.page.begin;
+    const std::size_t shownRows = v.rowsEnd - v.page.begin;   // IMPACT-POINTER-TAIL: a folded page 1 shows its full rows; next_offset= is their end
     rw::emitTo( stdout, "<impact of=\"{}\" defs=\"{}\" reaches=\"{}\"{}{}{} radius_tested=\"{}\" radius_untested=\"{}\"{}{}{}{}{}{}{}>",
                  ex( v.sym ).c_str(), v.defs, v.reaches, rw::impactRingAttrXml( *v.ring ) + rw::unprovenDefsAttrXml( v.unprovenDefs ) + rw::implsAttrXml( v.contractSeeds, v.implBodies ) + rw::defsListedAttrXml( v.attrib.groups, v.defListing ),   // HOP1: the hedged ring beside reaches=; H1; attrib-multidef
                  rw::byDepthAttrXml( v.byDepth ),                                                              // 0.6.5: partitions reaches= by hop depth
@@ -3875,7 +3875,7 @@ int emitImpactXml( const ImpactView& v )
                  ( rw::valueRefsCountAttrXml( v.valueRefs.rows.size() ) + rw::valueRefsDepthAttrXml( v.ing, v.valueRefs.depthCut, rw::VrRender{ v.singleRoot, v.rootPrefix } )
                    + rw::patternDispatchAttrXml( v.patternSites.size(), v.valueRefs.patternWideSites.size() ) ),   // value uses + IX-3 template lookups: never in reaches=; absent at zero
                  std::string( v.rootAttr ).c_str(),
-                 pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.page.end,
+                 pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
                  rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
@@ -4210,7 +4210,7 @@ std::optional<int> runImpact( const MainDispatch& d )
 
         // IMPACT-POINTER-TAIL (impactptrswitch.h): the rows of the window printed as full <s> rows; past them, one <t> row per file
         const rw::PageWindow imRows{ imPage.begin, rw::impactptr::fullRowsEnd( imPage.begin, imPage.end, show.size(), cfg.pageLimit,
-                                                                               !cfg.json && !cfg.columnar ) };
+                                                                               cfg.pageOffset, !cfg.json && !cfg.columnar ) };
         emitImpactLegend( cfg, ing, g, reach, show, imPage, imRows, imWalk, imports, seeds, imDepth, imProven, imUnprovenDefs,
                           imDeclinedCalls, imDeclinedIface, imFiles, imAttr, imListing, imValueRefs, prD, imDc, imRing,
                           ImpactRootReadings{ .contract = imContract.contracts > 0, .radiusTests = imRadius.tests,

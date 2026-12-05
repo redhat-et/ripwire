@@ -10,6 +10,8 @@
 #         its literals 'X' (query.h singleQuotedLiterals), so it holds no &quot; and pastes as printed.
 #   (K)   a spelled --limit, a non-default --top-k, --format=columnar (uses) and a crawl-scope flag (--exclude=) ride next=.
 #   (O)   an uncut page carries no next= and, with RIPWIRE_BASE_BIN (the pre-change binary), is byte-identical to it.
+#   (M)   the MCP `uses` tool (live) names the same next= as the CLI on a cut page (name-matched and member arm), none on an uncut one
+#         (mcpclidiffcheck LENS 1 parity).
 #   (J)   --json: both verbs refuse it (rc=1, empty stdout, a stderr line naming --json), so no next= can reach a JSON answer; with
 #         RIPWIRE_BASE_BIN the rc and stderr equal the base binary's.
 #   (L)   --legend=full carries the next-page clause exactly when next= rides; every page is well formed (xmllint).
@@ -27,7 +29,7 @@ fail=0
 python3 -I - "$BIN" "$WORK" "${RIPWIRE_BASE_BIN:-}" <<'PY' || fail=1
 import os, re, shlex, subprocess, sys
 BIN, WORK, BASE = sys.argv[1], sys.argv[2], sys.argv[3]
-bad = [0]; seen = {"chains": 0, "legend": 0, "legend_off": 0, "pages": 0, "uncut": 0, "base": 0, "keep": 0, "raw": 0, "member": 0, "json": 0}
+bad = [0]; seen = {"mcp": 0, "chains": 0, "legend": 0, "legend_off": 0, "pages": 0, "uncut": 0, "base": 0, "keep": 0, "raw": 0, "member": 0, "json": 0}
 def ok(m): print("  PASS  " + m)
 def no(m): print("  FAIL  " + m); bad[0] = 1
 R = os.path.join(WORK, "repo")
@@ -119,6 +121,21 @@ for argv, tag in ((["--uses=lone"], "uses"), (['--graph-query=callers(name("lone
     if BASE:
         if d == run(argv, BASE): seen["base"] += 1
         else: no("(O) %s: uncut page differs from RIPWIRE_BASE_BIN" % " ".join(argv))
+import json
+def mcp_uses(sym, extra=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
+    env.update(HOME=os.path.join(WORK, "home"), TMPDIR=os.path.join(WORK, "tmp") + "/")
+    args = {"path": R, "symbol": sym}; args.update(extra or {})
+    req = '{"jsonrpc":"2.0","id":1,"method":"initialize"}\n' + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "uses", "arguments": args}}) + "\n"
+    p = subprocess.run([BIN, "--mcp"], input=req.encode(), env=env, capture_output=True, timeout=300)
+    r = json.loads(p.stdout.decode("utf8", "replace").strip().splitlines()[-1])
+    return r["result"]["content"][0]["text"] if "result" in r else ""
+for sym, extra, argv in (("target", None, ["--uses=target"]), ("Pt.xv", None, ["--uses=Pt.xv"]), ("target", {"limit": 40, "offset": 40}, ["--uses=target", "--limit=40", "--offset=40"]),
+                         ("lone", None, ["--uses=lone"])):
+    m, c = raw_attr(root(mcp_uses(sym, extra), "uses"), "next"), raw_attr(root(run(argv), "uses"), "next")
+    if m == c and (m is not None or sym == "lone"):
+        seen["mcp"] += 1; ok("(M) MCP uses %s %s: next=%r, as the CLI" % (sym, extra or "", m))
+    else: no("(M) MCP uses %s %s: next=%r, CLI next=%r" % (sym, extra or "", m, c))
 for argv in (["--uses=target", "--json"], ["--uses=Pt.xv", "--json"], [GQ, "--json"]):
     rc, out, err = run_rc(argv)
     if rc == 1 and out == "" and "--json" in err:
@@ -127,7 +144,7 @@ for argv in (["--uses=target", "--json"], ["--uses=Pt.xv", "--json"], [GQ, "--js
     if BASE:
         if run_rc(argv, BASE)[0::2] == (rc, err): seen["base"] += 1
         else: no("(J) %s: rc/stderr differ from RIPWIRE_BASE_BIN" % " ".join(argv))
-for k, need in (("chains", 9), ("legend", 9), ("legend_off", 1), ("pages", 14), ("uncut", 5), ("keep", 6), ("raw", 14), ("member", 1), ("json", 3)):
+for k, need in (("chains", 9), ("legend", 9), ("legend_off", 1), ("pages", 14), ("uncut", 5), ("keep", 6), ("raw", 14), ("member", 1), ("json", 3), ("mcp", 4)):
     if seen[k] < need: no("premise: %s seen %d < %d" % (k, seen[k], need))
 print("  counts: " + " ".join("%s=%d" % kv for kv in seen.items()) + ("" if BASE else "  (no RIPWIRE_BASE_BIN: the BASE arm SKIPPED)"))
 sys.exit(1 if bad[0] else 0)

@@ -3760,7 +3760,7 @@ inline std::optional<std::string> impactText( const std::string& root, const std
     }
     const DefTableListing imListing = defTableListing( imAttr.groups, imNamed );
     // IMPACT-POINTER-TAIL (impactptrswitch.h), as on the CLI: past the window's full rows, one <t> pointer row per file
-    const std::size_t   imFullEnd   = impactptr::fullRowsEnd( ipw.begin, ipw.end, show.size(), page.limit, true );
+    const std::size_t   imFullEnd   = impactptr::fullRowsEnd( ipw.begin, ipw.end, show.size(), page.limit, page.offset, true );
     const bool          imHasVia    = std::any_of( show.begin() + ipw.begin, show.begin() + imFullEnd, [ & ]( NodeId n ) { return impactRowNameOnly( proven, n ); } );
     const bool          imHasLink   = std::any_of( show.begin() + ipw.begin, show.begin() + imFullEnd, [ & ]( NodeId n ) { return impactDirectLink( g, seeds, depth, n ); } );
     // BAND DC (handoffwindow.h): the complete call a windowing root names, the CLI root's all_next= by the same rule
@@ -3796,7 +3796,7 @@ inline std::optional<std::string> impactText( const std::string& root, const std
     // same meaning as the CLI --impact — the two surfaces must not diverge on an honesty marker.
     // §B6 M4: the window and the disclosure now come from the shared pageview.h trio, exactly as they do on
     // the CLI arm, instead of a hand-rolled 40-row slice with a hand-rolled shown=/capped= pair.
-    const std::size_t shownRows = ipw.end - ipw.begin;
+    const std::size_t shownRows = imFullEnd - ipw.begin;   // IMPACT-POINTER-TAIL, as on the CLI: a folded page 1 shows its full rows
     char              ipab[ kPageDisclosureCap ];
     // R-E fix (2026-08-19): root-relative p= + root=, exactly as the CLI --impact now emits them. The first
     // R-E landing converted the CLI arm alone, so mcpclidiffcheck's attribute-set lens went red (CLI has
@@ -3807,7 +3807,7 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                   byDepthAttrXml( byDepth ),                                                                        // 0.6.5: the CLI root's by_depth=
                   imports.xmlAttrs.c_str(), radius.tested, radius.untested, ( radiusTestTierFields( radius.tests, /*testsIgnored=*/false, /*json=*/false ) + declinedCallsAttrXml( declinedCalls ) + declinedSiteCutAttrXml( imDc.cut ) + declinedIfaceAttrXml( declinedIface ) ).c_str(),
                   ( valueRefsCountAttrXml( imValueRefs.rows.size() ) + valueRefsDepthAttrXml( ing, imValueRefs.depthCut, VrRender{ imSingleRoot, imRootPrefix } ) ), imRootAttr.c_str(),
-                  pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), ipw.end, page.limit, page.offset, true ),
+                  pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), imFullEnd, page.limit, page.offset, true ),   // next_offset= past the full rows
                   graphCountFloorAttrXml( g ).c_str(), renderDisclosure( prD, DiscloseAs::XmlAttrs ).c_str(),   // M15: gauge + marker
                   nextAttrXml( impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, nextFlag( "--safe-delete=", symbol ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck)
                     + nextAttrXml( imAllNext, "all_next" )   // BAND DC: the CLI twin's all_next=
@@ -4058,7 +4058,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     // member-variable round (card A3): no symbol but ONE field → the per-site renderer the CLI arm prints (fielduses.h).
     if( const std::vector<FieldId> fields = defs.empty() ? resolveFieldSelector( ing, sym ) : std::vector<FieldId>{}; fields.size() == 1 )
     {
-        return renderFieldUses( ing, fields[ 0 ], FieldUsesArgs{ symbol, ing.realPaths.empty(), root, page.limit, page.offset, ix.g } );
+        return renderFieldUses( ing, fields[ 0 ], FieldUsesArgs{ symbol, ing.realPaths.empty(), root, page.limit, page.offset, ix.g,
+                                                                 nextFlag( "--uses=", symbol ) } );   // USES-GQ-NEXT: the CLI root's next=, as on the CLI
     }
 
     struct UseSite { std::uint32_t fileId; std::uint32_t line; RefRole role; std::string in; NodeId from; };   // from: rankUseSites' weight
@@ -4129,6 +4130,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     char              upab[ kPageDisclosureCap ];
     const char* const upage         = pageDisclosure( upab, sizeof( upab ), upageRows, sites.size(), upw.end,
                                                       page.limit, page.offset, usDiscloseCap );
+    // USES-GQ-NEXT: a cut page names its next page as the CLI call (the CLI twin's next=; mcpclidiffcheck LENS 1), as impact's all_next=
+    const std::string usNext = upw.end < sites.size() ? pagedNext( nextFlag( "--uses=", symbol ), page.limit, upw.end ) : std::string();
 
     std::vector<char> esc;
     const auto ex = [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); };
@@ -4158,7 +4161,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
-                    + usDefs.legend ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usDefs.legend + pageNextLegend( !usNext.empty() ) ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS; USES-GQ-NEXT
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
                   graphCountDisclosure( rw::graphGaugeClauses( ix.g ) ).c_str(),
@@ -4170,13 +4173,14 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const bool         usSingleRoot = ing.realPaths.empty();
     const std::string  usRootPrefix = usSingleRoot ? sarif::rootPrefixOf( root ) : std::string();
     const std::string  usRootAttr   = usSingleRoot ? ( " root=\"" + ex( root ) + "\"" ) : std::string();
-    rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}>",
+    rw::emitTo( mem, "<uses of=\"{}\" defs=\"{}\" external=\"{}\" count=\"{}\"{}{}{}{}{}{}{}{}>",
                   ex( symbol ).c_str(), defs.size(), external ? 1 : 0, sites.size(), unindexedRolesAttrXml( usUnindexed ),
                   memberDeclScanAttrXml( usDeclCapped ), usRootAttr.c_str(), upage,
                   graphCountFloorAttrXml( ix.g ).c_str(),
                   ( valueRefsDepthAttrXml( ing, usDepthCut, VrRender{ usSingleRoot, usRootPrefix } )
                     + declinedLiteralCallsAttrXml( declinedLiteralCalls ) ).c_str(),   // of= echoes the selector as TYPED (an @-seed stays an @-seed)
-                  usDefs.listedAttr );   // VERB-DEF-ROWS: a cut table says so, as on the CLI
+                  usDefs.listedAttr,   // VERB-DEF-ROWS: a cut table says so, as on the CLI
+                  nextAttrXml( usNext ) );   // USES-GQ-NEXT: the next page, on a cut page only, as on the CLI
     rw::emitRaw( mem, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows, as on the CLI
     for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
     {
