@@ -99,12 +99,15 @@ echo "== P2.1 silent truncation: --impact =="
 # L1 (2026-09-19): the CLI default legend is compact; these arms count real rows ('<s ', '<m ', '<hit '), and the compact legend spells those row shapes inside its comment, so they ask for the full legend.
 "$BIN" "$SRC" --impact=leaf --legend=full > "$TMP/impact.xml" 2>/dev/null
 rch="$( attr "$TMP/impact.xml" reaches )"; shw="$( attr "$TMP/impact.xml" shown )"; cap="$( attr "$TMP/impact.xml" capped )"
-# IMPACT-POINTER-TAIL: a cut window prints rows 11-40 as <t p= sym=name:L,...> pointer rows, one per file — each name:L is a printed row
-rows="$( python3 -c 'import re,sys; t=open(sys.argv[1]).read(); print(t.count("<s ")+sum(len(re.findall(r"[^,]+?:\d+(?:,|$)",s)) for s in re.findall(r"<t p=\"[^\"]*\" sym=\"([^\"]*)\"",t)))' "$TMP/impact.xml" )"
+# IMPACT-POINTER-TAIL (verb-cap fix round 1b, 647286967): page 1 of a cut window prints rows 1-10 as <s> rows and rows 11-40 as
+# <t p= sym=name:L,...> pointer rows, one per file. shown= and next_offset= count the <s> rows (an --offset walk serves 11.. unfolded),
+# so the arithmetic is shown == <s> rows == next_offset, and <s> rows + pointer names == the 40-row window: no row of it is dropped.
+read -r srows trows <<<"$( python3 -c 'import re,sys; t=re.sub(r"<!--.*?-->","",open(sys.argv[1]).read(),flags=re.S); print(t.count("<s "), sum(len(re.findall(r"[^,]+?:\d+(?:,|$)",s)) for s in re.findall(r"<t p=\"[^\"]*\" sym=\"([^\"]*)\"",t)))' "$TMP/impact.xml" )"
+nof="$( attr "$TMP/impact.xml" next_offset )"
 if [ "$rch" = "60" ]; then ok "--impact reaches=60 (true blast radius)"; else no "--impact reaches='$rch' (want 60)"; fi
-if [ "$shw" = "40" ]; then ok "--impact shown=40 (printed slice)"; else no "--impact shown='$shw' (want 40)"; fi
+if [ "$shw" = "$srows" ] && [ "$nof" = "$shw" ]; then ok "--impact shown=$shw = the <s> rows printed = next_offset"; else no "--impact shown='$shw' next_offset='$nof' but $srows <s> rows printed"; fi
 if [ "$cap" = "1" ]; then ok "--impact capped=1 on a truncated listing"; else no "--impact capped='$cap' (want 1)"; fi
-if [ "$rows" = "$shw" ]; then ok "--impact shown= equals the row count ($rows)"; else no "--impact shown='$shw' but printed $rows rows"; fi
+if [ $(( ${srows:-0} + ${trows:-0} )) = 40 ]; then ok "--impact the 40-row window is printed whole: $srows <s> rows + $trows pointer names"; else no "--impact window: $srows <s> rows + $trows pointer names != 40"; fi
 
 "$BIN" "$SRC" --impact=middle > "$TMP/impact_small.xml" 2>/dev/null
 srch="$( attr "$TMP/impact_small.xml" reaches )"; sshw="$( attr "$TMP/impact_small.xml" shown )"; scap="$( attr "$TMP/impact_small.xml" capped )"
@@ -336,9 +339,10 @@ if command -v python3 > /dev/null 2>&1; then
     }
     mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"impact","arguments":{"path":"'"$SRC"'","symbol":"leaf"}}}' > "$TMP/mcp_impact.xml"
     mi_r="$( attr "$TMP/mcp_impact.xml" reaches )"; mi_s="$( attr "$TMP/mcp_impact.xml" shown )"; mi_c="$( attr "$TMP/mcp_impact.xml" capped )"
-    [ "$mi_r" = "60" ] && [ "$mi_s" = "40" ] && [ "$mi_c" = "1" ] \
-        && ok "MCP impact carries reaches=60 shown=40 capped=1 (CLI parity)" \
-        || no "MCP impact reaches='$mi_r' shown='$mi_s' capped='$mi_c'"
+    # MCP impact folds page 1 the same way (647286967): its shown= is the CLI's (the <s> rows), not 40
+    [ "$mi_r" = "60" ] && [ "$mi_s" = "$shw" ] && [ "$mi_c" = "1" ] \
+        && ok "MCP impact carries reaches=60 shown=$mi_s capped=1 (CLI parity)" \
+        || no "MCP impact reaches='$mi_r' shown='$mi_s' capped='$mi_c' (CLI shown='$shw')"
 
     mcp_text '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"path_between","arguments":{"path":"'"$SRC"'","from":"entry","to":"deep"}}}' > "$TMP/mcp_path.xml"
     mp_r="$( attr "$TMP/mcp_path.xml" reachable )"; mp_d="$( attr "$TMP/mcp_path.xml" from_defs )"
