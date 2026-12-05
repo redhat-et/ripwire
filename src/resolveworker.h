@@ -2146,7 +2146,7 @@ struct ResolveWorker : ResolveRefs
                     {
                         // module scope only (no enclosing def or class by span): a method or nested def named f is no attribute of the module
                         if( langCompatible( symLang[ c ], r.lang ) && symFileId[ c ] == sit->second
-                            && ( ing.symbols[ c ].kind == SymKind::Function || ing.symbols[ c ].kind == SymKind::Class ) && pythonClassScopeChain( ing, c ).empty() )
+                            && ( ing.symbols[ c ].kind == SymKind::Function || ing.symbols[ c ].kind == SymKind::Class ) && pythonClassScopeChain( ing, extVeto, c ).empty() )
                         {
                             only = c;
                             if( ++found > 1 )
@@ -3829,6 +3829,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveM
     }
     rw::emitTo( stderr, "[mem] alias_walk calls={} pushes={} elements={} depth_cut={}\n", t.elementCalls, t.elementPushes, t.elements, t.depthCut );
     rw::emitTo( stderr, "[mem] arrow_walk calls={} visits={}\n", t.arrowCalls, t.arrowVisits );
+    rw::emitTo( stderr, "[mem] py_scope_chain calls={} visits={}\n", gPyScopeChainCalls.load( std::memory_order_relaxed ),
+                gPyScopeChainVisits.load( std::memory_order_relaxed ) );
     rw::emitTo( stderr, "[mem] guarded_walk calls={} walks={} cones={} meant_asks={} meant={}\n", t.gwCalls, t.gwWalks, t.gwCones, t.meantAsks, t.gwMeant );
     rw::emitTo( stderr, "[mem] guarded_answer asks={} kept={}\n", t.gwCalls, t.gwAnswered );
     rw::emitTo( stderr, "[mem] plausible owned_asks={} reads={}\n", t.ownedAsks, t.plausibleReads );
