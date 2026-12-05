@@ -35,7 +35,8 @@ namespace
 // One decision per arm NODE: C/C++/JS/Java give `case 1: case 2:` one node per label, a C# switch_section holds both
 // labels in one node and a Java `case 1, 2 ->` rule is one node — a grammar's arm, not its label count, is the unit.
 // A match GUARD (`case p if g:`, `p if g =>`, `p when g =>`) is part of its arm and adds no decision of its own.
-// Elixir's `_ ->` arm and a `cond`'s `true ->` are its default arms; each `rescue` clause is a handler (cc_elixirControlFacts).
+// Elixir's `_ ->` arm (`with … else` too) and a `cond`'s `true ->` are its default arms; each `rescue` clause is a handler;
+// an anonymous `fn` is a lambda, so only its clauses after the first count (cc_elixirControlFacts).
 // Grammars with no control nodes (Elixir, Clojure) reach the same convention through cc_keywordFacts: Clojure `case` /
 // `cond` / `condp` / `cond->` clauses are arms, the trailing unpaired form and a `:else` / `true` cond test are the
 // default, `(and …)` / `(or …)` are joins (one per extra operand; one cognitive run per list, cc_operatorText), `catch`
@@ -1606,15 +1607,15 @@ inline std::string_view ev_childText( TSNode n, std::string_view src, std::initi
     return {};
 }
 
-// does the node carry an ANONYMOUS keyword child with this exact spelling? (C# `goto case 1;` /
-// `yield break;` — the discriminating token is unnamed, so type-based lookup cannot see it.)
-inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view keyword ) noexcept
+// does the node carry a direct child with this exact spelling? ChildScope::AnonOnly: only an ANONYMOUS (keyword) child counts.
+enum class ChildScope : std::uint8_t { AnonOnly, Any };
+inline bool ev_hasChildSpelled( TSNode n, std::string_view src, std::string_view keyword, ChildScope scope ) noexcept
 {
     const std::uint32_t childCount = ts_node_child_count( n );
     for( std::uint32_t ci = 0; ci < childCount; ++ci )
     {
         const TSNode child = ts_node_child( n, ci );
-        if( ts_node_is_named( child ) )
+        if( scope == ChildScope::AnonOnly && ts_node_is_named( child ) )
         {
             continue;
         }
@@ -1625,6 +1626,12 @@ inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view 
         }
     }
     return false;
+}
+// does the node carry an ANONYMOUS keyword child with this exact spelling? (C# `goto case 1;` /
+// `yield break;` — the discriminating token is unnamed, so type-based lookup cannot see it.)
+inline bool ev_hasAnonKeyword( TSNode n, std::string_view src, std::string_view keyword ) noexcept
+{
+    return ev_hasChildSpelled( n, src, keyword, ChildScope::AnonOnly );
 }
 
 // McCabe counts DECISIONS: a switch over N case labels and a `default:` has N+1 paths and N decisions, so the default
@@ -1662,7 +1669,9 @@ inline bool cc_javaArmHasDefaultLabel( TSNode n, std::string_view src ) noexcept
         {
             return false;
         }
-        if( ev_hasAnonKeyword( child, src, "default" ) )
+        // ChildScope::Any: a `case null, default ->` label spells its `default` as a child the grammar does not give as the
+        // anonymous keyword, so the label is read by its text.
+        if( ev_hasChildSpelled( child, src, "default", ChildScope::Any ) )
         {
             return true;
         }
@@ -2460,13 +2469,14 @@ struct CcKeywordFacts
 // Not noexcept: a `case` list records its test spans into `inertSpans` (allocates; see A4-F25 on cc_walk).
 CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans );
 
-// CX-PARITY: the default arm of an Elixir `case` / `receive` / `cond` (a `do_block` stab_clause): a wildcard-only `_ ->`,
-// or `true ->` in a `cond` (the `:else` of Elixir). Like `default:` it adds no decision. Anonymous-function clauses and
-// `with … else` clauses are not do_block arms and are unchanged.
+// CX-PARITY: the default arm of an Elixir `case` / `receive` / `cond` (a `do_block` stab_clause) or of a `with … else`
+// (an `else_block` one): a wildcard-only `_ ->`, or `true ->` in a `cond` (the `:else` of Elixir). Like `default:` it adds
+// no decision.
 inline bool cc_elixirDefaultArm( TSNode clause, TSNode parent, std::string_view src ) noexcept
 {
     const TSNode args = fieldChild( clause, NodeField::Left );
-    if( !kindIs( ts_node_type( parent ), "do_block" ) || ts_node_is_null( args ) || ts_node_named_child_count( args ) != 1 )
+    const bool   arms = kindIs( ts_node_type( parent ), "do_block" ) || kindIs( ts_node_type( parent ), "else_block" );
+    if( !arms || ts_node_is_null( args ) || ts_node_named_child_count( args ) != 1 )
     {
         return false;
     }
@@ -2476,13 +2486,19 @@ inline bool cc_elixirDefaultArm( TSNode clause, TSNode parent, std::string_view 
 
 // Elixir controls are ordinary calls whose target text supplies the keyword. CX-PARITY: each `->` clause is one arm
 // (a decision unless it is the default, cc_elixirDefaultArm); a `rescue` / `catch` clause is a handler, so it also
-// scores +1+nesting and opens one nesting level, and `try` itself is neither, as in the C family.
+// scores +1+nesting and opens one nesting level, and `try` itself is neither, as in the C family. An anonymous `fn`
+// is a lambda, which no language counts: its first clause adds none, and each clause after it is one arm (N-1 for N).
 inline CcKeywordFacts cc_elixirControlFacts( TSNode n, std::string_view src ) noexcept
 {
     if( kindIs( ts_node_type( n ), "stab_clause" ) )
     {
         const TSNode parent  = parentOf( n );
         const bool   handler = kindIs( ts_node_type( parent ), "rescue_block" ) || kindIs( ts_node_type( parent ), "catch_block" );
+        if( kindIs( ts_node_type( parent ), "anonymous_function" ) )
+        {
+            const TSNode prev = ts_node_prev_named_sibling( n );
+            return { !ts_node_is_null( prev ) && kindIs( ts_node_type( prev ), "stab_clause" ) ? 1u : 0u, false, false };
+        }
         return { cc_elixirDefaultArm( n, parent, src ) ? 0u : 1u, handler, false };
     }
     const auto keyword = nodeFieldText( n, NodeField::Target, src );

@@ -39,4 +39,8 @@ defmodule P do
       e in RuntimeError -> g.(e)
     end
   end
+
+  def la(xs) do
+    Enum.map(xs, fn x -> x + 1 end)
+  end
 end

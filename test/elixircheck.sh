@@ -485,6 +485,8 @@ defmodule M do
   end
   def f(x), do: x && (x || nil)
   def g(if), do: if
+  def h(xs), do: Enum.map(xs, fn x -> x + 1 end)
+  def i(xs), do: Enum.map(xs, fn 1 -> :a; 2 -> :b; _ -> :c end)
 end
 EX
 "$BIN" "$TMP/keywords" --metrics --no-cache > "$TMP/keywords.xml"
@@ -494,9 +496,11 @@ rows = {s.get('n'): s for s in ET.parse(sys.argv[1]).iter('s')}
 # CX-PARITY Elixir follow-up re-pinned two rows on purpose (the rest still equal c58464b05):
 #   d/1 (6, 3, 6) -> (6, 2, 6): `try` no longer nests; each rescue/catch clause is a handler (+1 at its own level).
 #   e/1 (7, 3, 6) -> (5, 3, 6): the case `_ ->` and the cond `true ->` are default arms (no decision).
-#   c/1 keeps (5, 1, 3): `with … else _ ->` is not a do_block arm, so it still counts.
-pinned = {'a/1': (1, 0, 0), 'b/1': (1, 0, 0), 'c/1': (5, 1, 3), 'd/1': (6, 2, 6), 'e/1': (5, 3, 6),
-          'f/1': (3, 0, 2), 'g/1': (1, 0, 0)}
+#   c/1 (5, 1, 3) -> (4, 1, 3): the `with … else _ ->` arm is a default arm too (FIX round 1).
+#   h/1 and i/1 (new, FIX round 1): an anonymous `fn` is a lambda — its first clause adds no decision (h/1 is 1, like a
+#   lambda in every other language) and each later clause is one arm (i/1: three clauses, 2 decisions; no ccx, no nest).
+pinned = {'a/1': (1, 0, 0), 'b/1': (1, 0, 0), 'c/1': (4, 1, 3), 'd/1': (6, 2, 6), 'e/1': (5, 3, 6),
+          'f/1': (3, 0, 2), 'g/1': (1, 0, 0), 'h/1': (1, 0, 0), 'i/1': (3, 0, 0)}
 seen = 0
 for name, want in pinned.items():
     row = rows.get(name)
@@ -504,5 +508,5 @@ for name, want in pinned.items():
     assert got == want, f'{name}: cx/nest/ccx expected {want}, got {got}'
     seen += 1
 assert seen == len(pinned) and seen > 0, seen
-print(f'  PASS Elixir keyword-control metrics: {seen} functions pinned (c58464b05, two re-pinned by CX-PARITY)')
+print(f'  PASS Elixir keyword-control metrics: {seen} functions pinned (c58464b05; c/d/e re-pinned and h/i added by CX-PARITY)')
 PYKW
