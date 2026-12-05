@@ -437,8 +437,15 @@ print( "=== DIALECT: a verb's XML root vs its own --json / --format=columnar ===
 
 impXml = cli( [ "--impact=escapeXml" ] )
 impCol = cli( [ "--impact=escapeXml", "--format=columnar" ] )
-report( "impact columnar root", xmlRootAttrs( impXml, "impact" ) or set(),
-        ( xmlRootAttrs( impCol, "impact" ) or set() ), declaredLens( impCol ) )
+# rows_next= (IMPACT-POINTER-TAIL, verb-cap c8ddcad51/647286967) is the call that serves the XML page 1's <t sym=> pointer rows (rows
+# 11-40) as full <s> rows. It says something ONLY about those pointer rows, which only the XML page-1 fold prints, so like a QUALIFIES
+# entry it is owed only by a twin that prints pointer rows: exempt while the columnar answer has none (it lists every row in columns).
+impColRoot = xmlRootAttrs( impCol, "impact" ) or set()
+impXmlRoot = xmlRootAttrs( impXml, "impact" ) or set()
+colPointers = re.findall( r'<t p="[^"]*" sym="', stripComments( impCol ) )
+check( "rows_next" in impXmlRoot, "impact XML root carries rows_next= (the exemption below has a subject: %s)" % ( "yes" if "rows_next" in impXmlRoot else "NO" ) )
+report( "impact columnar root", impXmlRoot - ( { "rows_next" } if not colPointers else set() ),
+        impColRoot, declaredLens( impCol ) )
 
 # --for --json: the XML carries <compose>/<field> and <d …>/<doc> sections; --help promises "SAME content",
 # so every CHILD ELEMENT of the XML form maps to a JSON key (or is declared on the root).
