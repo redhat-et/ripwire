@@ -104,11 +104,11 @@ Notes:
   Only `php/` — the sub-grammar that accepts markup around `<?php … ?>` islands — is vendored and
   built; `php_only/` is pruned.
 - `deps/tree_sitter` keeps the top-level `CMakeLists.txt`, `LICENSE`, `lib/include/`, `lib/tree-sitter.pc.in`
-  and `lib/src/`, minus the WebAssembly C library that v0.27 added under `lib/src/wasm-stdlib/`
-  (`libc/`, `libc.c`, `stdio.c`, `external_scanner_allocator.c`): `lib.c` includes those only under
-  `TREE_SITTER_WASM_STDLIB`, which this build never defines, and `libc/` is wasi-libc under its own
-  licence. `external_scanner_stdlib.h` and `imports.txt` stay, as their v0.26 equivalents under
-  `lib/src/wasm/` did, because `wasm_store.c` names them.
+  and all of `lib/src/`, including the WebAssembly C library v0.27 added under `lib/src/wasm-stdlib/`
+  (`libc.c`, `stdio.c`, `external_scanner_allocator.c` and `libc/`, a subset of musl by way of wasi-libc,
+  MIT, licence text at `lib/src/wasm-stdlib/libc/LICENSE`). `lib.c` includes those only under
+  `TREE_SITTER_WASM_STDLIB`, which this build never defines, so none of it is compiled; it is kept so that
+  every `#include` in the vendored tree resolves inside the repo (`test/ripwirepubliccheck.sh` arm 7).
 - `deps/doctest` keeps the single header plus `doctest/parts/`, `scripts/version.txt` and
   `scripts/cmake/` — everything its own `CMakeLists.txt` reads. Its `doctest/extensions/` MPI
   headers are dropped: they include an external `<mpi.h>` this build never compiles. doctest is
