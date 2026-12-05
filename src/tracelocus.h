@@ -42,6 +42,7 @@
 #include <optional>   // renderTraceBlock / renderTestHopBlock: nullopt is a buffer that failed
 #include <string>
 #include <string_view>
+#include <tuple>     // E10: logLiteralBetter's lexicographic key
 #include <utility>
 #include <vector>
 
@@ -1058,13 +1059,12 @@ struct LogLiteralMessage
 // the ranking key, best first: source before test/bench before doc, exact before fragment, an emitting call, more literal bytes
 inline bool logLiteralBetter( const LogLiteralSite& a, const LogLiteralSite& b, const IngestResult& ing ) noexcept
 {
-    if( a.tier != b.tier )       { return a.tier < b.tier; }
-    if( a.isExact != b.isExact ) { return a.isExact; }
-    if( a.isEmit != b.isEmit )   { return a.isEmit; }
-    if( a.score != b.score )     { return a.score > b.score; }
-    if( a.fileId != b.fileId )   { return ing.files[ a.fileId ] < ing.files[ b.fileId ]; }
-    if( a.line != b.line )       { return a.line < b.line; }
-    return a.inputLine < b.inputLine;
+    // one lexicographic key: a smaller tuple ranks first (exactness, an emit call and more literal bytes are negated into it)
+    const auto key = [ & ]( const LogLiteralSite& x )
+    {
+        return std::tuple( x.tier, !x.isExact, !x.isEmit, -x.score, std::string_view( ing.files[ x.fileId ] ), x.line, x.inputLine );
+    };
+    return key( a ) < key( b );
 }
 
 inline bool logLiteralSameEvidence( const LogLiteralSite& a, const LogLiteralSite& b ) noexcept

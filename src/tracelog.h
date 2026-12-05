@@ -9,6 +9,8 @@
 // f-string holes) against the whole message. No index access here; tracelocus.h's logLiteralBundle owns the search.
 // Everything is a deterministic function of the input bytes.
 
+#include "infra/namesplit.h"   // trimTrailing — the ONE right-trim to a byte set
+#include "tracein.h"           // tracein::trim — the trace readers' whitespace trim
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
@@ -24,15 +26,9 @@ inline constexpr int kMinFragmentLetters = 3;
 inline constexpr int kFragmentsPerLine   = 3;   // the longest K fragments of each message are searched
 inline constexpr int kMinFragmentScore   = 8;   // a fragment-only site must share at least this many literal bytes
 
-inline bool isAlnumByte( char c ) noexcept { return std::isalnum( static_cast<unsigned char>( c ) ) != 0; }
 inline bool isSpaceByte( char c ) noexcept { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
-inline std::string_view trimSpaces( std::string_view s ) noexcept
-{
-    while( !s.empty() && isSpaceByte( s.front() ) ) { s.remove_prefix( 1 ); }
-    while( !s.empty() && isSpaceByte( s.back() ) )  { s.remove_suffix( 1 ); }
-    return s;
-}
+inline std::string_view trimSpaces( std::string_view s ) noexcept { return tracein::detail::trim( s ); }
 
 // ── prefix stripping ─────────────────────────────────────────────────────────────────────────────────────────────
 // A level word is matched UPPER-CASE only: `Error creating geometry` is a message, `ERROR` is a level.
@@ -40,7 +36,7 @@ inline bool isLevelWord( std::string_view w ) noexcept
 {
     static constexpr std::string_view kLevels[] = { "TRACE", "DEBUG", "INFO", "NOTICE", "WARN", "WARNING", "ERROR", "ERR",
                                                     "CRITICAL", "FATAL", "SEVERE", "PANIC", "ALERT", "EMERG" };
-    return std::ranges::find( kLevels, w ) != std::end( kLevels );
+    return std::ranges::contains( kLevels, w );
 }
 
 inline bool isTimestampToken( std::string_view w ) noexcept
@@ -54,7 +50,7 @@ inline bool isTimestampToken( std::string_view w ) noexcept
 inline bool isNameToken( std::string_view w ) noexcept
 {
     if( w.empty() || !( std::isalpha( static_cast<unsigned char>( w.front() ) ) || w.front() == '_' ) ) { return false; }
-    return std::ranges::all_of( w, []( char c ) { return isAlnumByte( c ) || c == '_' || c == '.'; } );
+    return std::ranges::all_of( w, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' || c == '.'; } );
 }
 
 // `ValueError`, `django.core.exceptions.ImproperlyConfigured`, `Error`: CamelCase last segment (one lower-case letter at least)
@@ -175,10 +171,10 @@ inline std::vector<char> holeMask( std::string_view m )
     for( std::ptrdiff_t i = 0; i < n; ++i )
     {
         const char q = m[ std::size_t( i ) ];
-        if( ( q != '\'' && q != '"' && q != '`' ) || ( i > 0 && isAlnumByte( m[ std::size_t( i - 1 ) ] ) ) ) { continue; }
+        if( ( q != '\'' && q != '"' && q != '`' ) || ( i > 0 && std::isalnum( static_cast<unsigned char>( m[ std::size_t( i - 1 ) ] ) ) ) ) { continue; }
         for( std::ptrdiff_t j = i + 1; j < n; ++j )
         {
-            if( m[ std::size_t( j ) ] == q && ( j + 1 == n || !isAlnumByte( m[ std::size_t( j + 1 ) ] ) ) )
+            if( m[ std::size_t( j ) ] == q && ( j + 1 == n || !std::isalnum( static_cast<unsigned char>( m[ std::size_t( j + 1 ) ] ) ) ) )
             {
                 for( std::ptrdiff_t k = i + 1; k < j; ++k ) { hole[ std::size_t( k ) ] = 1; }
                 i = j;
@@ -217,9 +213,8 @@ inline std::vector<char> holeMask( std::string_view m )
 inline std::string_view trimFragment( std::string_view s ) noexcept
 {
     static constexpr std::string_view kEdge = " \t'\"`";
-    while( !s.empty() && kEdge.find( s.front() ) != std::string_view::npos ) { s.remove_prefix( 1 ); }
-    while( !s.empty() && kEdge.find( s.back() ) != std::string_view::npos )  { s.remove_suffix( 1 ); }
-    return s;
+    s.remove_prefix( std::min( s.find_first_not_of( kEdge ), s.size() ) );
+    return namesplit::trimTrailing( s, kEdge );
 }
 
 // every fragment of the message (in order), each at least kMinFragmentBytes with kMinFragmentLetters letters
@@ -417,8 +412,8 @@ inline bool templateMatchesWhole( const std::vector<std::string>& pieces, std::s
     if( pieces.size() == 1 ) { return m == trimSpaces( pieces[0] ); }
     std::string_view first = pieces.front();
     std::string_view last  = pieces.back();
-    while( !first.empty() && isSpaceByte( first.front() ) ) { first.remove_prefix( 1 ); }
-    while( !last.empty() && isSpaceByte( last.back() ) )    { last.remove_suffix( 1 ); }
+    first.remove_prefix( std::min( first.find_first_not_of( " \t\r\n" ), first.size() ) );
+    last = namesplit::trimTrailing( last, " \t\r\n" );
     if( m.size() < first.size() + last.size() || !m.starts_with( first ) || !m.ends_with( last ) ) { return false; }
     std::string_view mid = m.substr( first.size(), m.size() - first.size() - last.size() );
     for( std::size_t k = 1; k + 1 < pieces.size(); ++k )

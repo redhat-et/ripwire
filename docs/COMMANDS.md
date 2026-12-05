@@ -2482,7 +2482,7 @@ $ ./build/ripwire . --arch=test/archfix/rules.txt
 
 ### `--lint`
 
-**Answers:** run the built-in AST checks: c-style-cast, goto, unsafe-c-fn, naming-*, cache-*, data-layout built-in AST checks (c-style-cast, goto, unsafe-c-fn, naming-*, cache-*, data-layout, ...).
+**Answers:** run the built-in AST checks: c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout built-in AST checks (c-style-cast, goto, unsafe-c-fn, naming-*, cache-* data-layout, ...).
 
 naming-uninformative is ONE-SIDED by design: it fires only when a name's subtokens are ALL corpus-common (BM25 idf over the identifier-name corpus) AND its body clears a size floor — a high-idf (distinctive) name is never penalised, unlike the withdrawn name<->body rule. Each <rule> row's applicability is per-LANGUAGE, not per-file-content: a rule whose registered languages (see --lint-catalog) intersect NONE of the corpus' languages carries applicable="0" (its count="0" is then structural inertness, not a measurement), and the root tallies inert_rules="N"; see --lint-catalog for the full registry
 
@@ -5013,7 +5013,7 @@ _The session legend dictionary the MCP server serves as ripwire://legend-dict/fu
 
 ```
 $ ./build/ripwire . --legend-dict
-ripwire legend dictionary ripwire.dict/v1 dictv=aa80fd3b5ec26f2a entries=1388
+ripwire legend dictionary ripwire.dict/v1 dictv=6c61f3fefc995e2a entries=1397
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)
