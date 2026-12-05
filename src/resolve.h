@@ -5954,11 +5954,11 @@ inline const rw::FileAdjacency& wholeIncludeAdjOf( IncludeAdjMemo& m, const Inge
 {
     if( !m.whole )
     {
-        HashMap<std::uint64_t, char> lazy;
+        HashMap<std::uint64_t, char> lazyPairs;   // the builder's lazy-pair table (a value is read: 0 once an eager import of the pair is seen)
         std::uint64_t                unresolved = 0;
         TsImportExtras               extras;
-        rw::FileAdjacency rows = buildPreciseIncludeAdjWithContext( ing, /*dedup=*/false, &lazy, /*forCallNarrow=*/false, &unresolved, &extras ).first;
-        m.lazyPairs         = std::move( lazy );
+        rw::FileAdjacency rows = buildPreciseIncludeAdjWithContext( ing, /*dedup=*/false, &lazyPairs, /*forCallNarrow=*/false, &unresolved, &extras ).first;
+        m.lazyPairs         = std::move( lazyPairs );
         m.importsUnresolved = unresolved;
         m.extras            = extras;
         m.whole.emplace( std::move( rows ) );
