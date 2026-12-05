@@ -35,6 +35,7 @@
 #include "quality.h"           // cacheRootKeyHex / atomicWriteFile
 #include "mcpindex.h"           // gitHeadMoveToken / statOf — the spawn-free ref-state token for "sha unknown" rows
 #include "infra/gitblob.h"     // blobOid — git's blob id of the CURRENT bytes, computed without a git child
+#include "infra/sortutil.h"    // lowerBound — the house ordered search (searchcallcheck)
 
 #include <algorithm>
 #include <cstdint>
@@ -104,7 +105,7 @@ inline StaleCacheRows readStaleCache( const std::string& path )
 
 inline const StaleVerdict* findStaleRow( const StaleCacheRows& rows, const std::string& key )
 {
-    const auto it = std::lower_bound( rows.begin(), rows.end(), key, []( const auto& row, const std::string& k ) { return row.first < k; } );
+    const auto it = sortutil::lowerBound( rows.begin(), rows.end(), key, []( const auto& row, const std::string& k ) { return row.first < k; } );
     return ( it != rows.end() && it->first == key ) ? &it->second : nullptr;
 }
 
@@ -330,7 +331,7 @@ private:
     std::string recordedWhere( const StaleProbe& p ) const
     {
         const std::string prefix = whereKey( p );
-        const auto it = std::lower_bound( cached.begin(), cached.end(), prefix, []( const auto& row, const std::string& k ) { return row.first < k; } );
+        const auto it = sortutil::lowerBound( cached.begin(), cached.end(), prefix, []( const auto& row, const std::string& k ) { return row.first < k; } );
         return ( it != cached.end() && it->first.starts_with( prefix ) ) ? it->first.substr( prefix.size() ) : std::string();
     }
 
