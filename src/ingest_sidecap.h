@@ -1633,7 +1633,7 @@ struct MemberMacroReparse
 inline void findMetalLayerSpans( const LangEntry& le, std::string_view bytes, MemberMacroReparse& work )
 {
     work.metal.spans.clear();
-    if( le.lang != Lang::Cpp || !metalmask::hasMetalExtension( le.ext ) )
+    if( !metalmask::langReadsMetal( le.lang ) || !metalmask::hasMetalExtension( le.ext ) )
     {
         return;
     }

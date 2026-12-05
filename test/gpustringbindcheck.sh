@@ -51,9 +51,12 @@ echo "gpustringbindcheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no ripwire binary at $BIN — build first"; exit 2; }
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 FAILS=0
-ok()  { echo "  ok    $1"; }
+ok()  { printf '  ok    %s\n' "$1" || { FAILS=$(( FAILS + 1 )); printf '  FAIL  could not write the PASS line for: %s\n' "$1"; }; return 0; }
 bad() { echo "  FAIL  $1"; FAILS=$(( FAILS + 1 )); }
-run() { "$BIN" "$@" --no-cache --legend=compact 2>/dev/null; }
+# a failed run prints a RUNFAIL marker after its output, so an absence arm (a decoy) can tell "no row" from "no answer"
+run() { "$BIN" "$@" --no-cache --legend=compact 2>/dev/null; local rc=$?; [ "$rc" -eq 0 ] || printf '\nRUNFAIL rc=%s\n' "$rc"; }
+# answered OUT VERB: the run exited 0 and printed that verb's root element (an absence arm needs an answer to be about)
+answered() { ! printf '%s' "$1" | grep -q 'RUNFAIL' && printf '%s' "$1" | grep -q -- "<$2 schema="; }
 has() { printf '%s' "$1" | grep -q -- "$2"; }
 
 LL="$TMP/ll"; MX="$TMP/mx"
@@ -304,10 +307,12 @@ else
 fi
 
 # ── decoys ───────────────────────────────────────────────────────────────────────────────────────────────────
-if has "$C1$C2$C3" 'decoy_'; then bad "(D1/D5) a decoy function is a row: $( printf '%s' "$C1$C2$C3" | grep -o '<pd in="decoy_[^>]*>' | head -3 )"; else ok "(D1) log strings and (D5) the far directory bind nothing"; fi
+if ! answered "$C1" callers || ! answered "$C2" callers || ! answered "$C3" callers; then bad "(D1/D5) a --callers run gave no answer, so the decoy check cannot run"
+elif has "$C1$C2$C3" 'decoy_'; then bad "(D1/D5) a decoy function is a row: $( printf '%s' "$C1$C2$C3" | grep -o '<pd in="decoy_[^>]*>' | head -3 )"; else ok "(D1) log strings and (D5) the far directory bind nothing"; fi
 for f in decoy_log decoy_bare decoy_short decoy_family decoy_far decoy_digits; do
     E="$( run "$LL" --callees="$f" )"
-    if has "$E" 'pattern_dispatch=\|<pd '; then bad "(D1-D5) --callees=$f carries a dispatch row: $( printf '%s' "$E" | head -c 300 )"; else ok "(D1-D5) --callees=$f: no dispatch row"; fi
+    if ! answered "$E" callees; then bad "(D1-D5) --callees=$f gave no answer: $( printf '%s' "$E" | head -c 200 )"
+    elif has "$E" 'pattern_dispatch=\|<pd '; then bad "(D1-D5) --callees=$f carries a dispatch row: $( printf '%s' "$E" | head -c 300 )"; else ok "(D1-D5) --callees=$f: no dispatch row"; fi
 done
 E1="$( run "$LL" --callees=pipeline_norm )"
 if has "$E1" '<pd l="8" pattern="kernel_norm_%s" cands="1" shown="1"><t n="kernel_norm_impl"'; then
@@ -331,7 +336,8 @@ else
     bad "(B2) --callers=softmax_single_row: $( printf '%s' "$M2" | head -c 500 )"
 fi
 M3="$( run "$MX" --callers=softmax_decoy_fn )"
-if has "$M3" 'pattern_dispatch=\|<pd '; then bad "(D6) a macro with no host_name exported a name: $( printf '%s' "$M3" | head -c 300 )"; else ok "(D6) a same-shaped macro with no host_name exports nothing"; fi
+if ! answered "$M3" callers; then bad "(D6) --callers=softmax_decoy_fn gave no answer: $( printf '%s' "$M3" | head -c 200 )"
+elif has "$M3" 'pattern_dispatch=\|<pd '; then bad "(D6) a macro with no host_name exported a name: $( printf '%s' "$M3" | head -c 300 )"; else ok "(D6) a same-shaped macro with no host_name exports nothing"; fi
 
 # ── rank / map ───────────────────────────────────────────────────────────────────────────────────────────────
 cp -R "$LL" "$TMP/ll2"

@@ -2072,6 +2072,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "n", "enc n=: an enclosing symbol of this page's hits, first-appearance order", true, "enc", MapHeaderRead::No, {}, "grep" },
     { "n", "hit n=N: N byte-identical sites in this file folded into this row, one sibling per extra site (absent: 1)", true, "hit", MapHeaderRead::No, {}, "grep" },
     { "pattern_dispatch", "pattern_dispatch=N: lookups that build a member NAME from a template; pd l= pattern= cands=K shown=: its line, the template, the K members it can name (first 8 as t rows)", false, "callees", MapHeaderRead::No, {}, "callees" },
+    // GPU-STRING-BIND (train m5-1204-gpu; valuerefs.h kKernelNameDispatchLegend is the full text): present-only, on a callers root
+    { "pattern_dispatch", "pattern_dispatch=N: N hedged sites that may reach of= BY NAME, never a call edge and in no count: pds total= shown=; pd in= p= pattern=: the function, its line, the literal or name template (a member name built from a template, or a GPU kernel name a host string builds and the shader exports by host_name or kernel)", false, "callers", MapHeaderRead::No, {}, "callers" },
     { "t", "b t= l=: the body's kind and first line", true, "b", MapHeaderRead::No, {}, "exemplar" },
     { "n", "t n= / s n=: a terminal's / a join's symbol name", true, "t", MapHeaderRead::No, {}, "connect" },
     { "t", "t=: sym='s kind (fn|cls|...)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },

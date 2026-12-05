@@ -30,7 +30,7 @@ BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 FIX="$ROOT/test/gpusibfix"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
@@ -104,22 +104,26 @@ for a in siblings via backend; do
         && ok "compact legend defines $a=" \
         || no "compact legend does not define $a="
 done
-xmllint --noout - <"$TMP/cuda" 2>/dev/null && ok "edit-check with sibling rows is well-formed XML" || no "edit-check with sibling rows is NOT well-formed"
+if xmllint --noout - <"$TMP/cuda" 2>/dev/null; then ok "edit-check with sibling rows is well-formed XML"; else no "edit-check with sibling rows is NOT well-formed"; fi
 
 # ── 7) --situ names the siblings of the changed kernel (text report) ──────────────────────────────────────
 "$BIN" "$FIX" --no-cache --situ=backend/cuda/softmax.cu >"$TMP/situ" 2>/dev/null
 grep -q 'backend siblings' "$TMP/situ" && grep -q 'metal  kernel_softmax_f16  backend/metal/kernels/softmax.metal:[0-9]*  via=name' "$TMP/situ" \
     && ok "--situ lists the metal sibling of the changed cuda kernel" \
     || { no "--situ lacks the backend-sibling block"; grep -n 'sibling' "$TMP/situ" | head -5; }
-"$BIN" "$FIX" --no-cache --situ=tools/softmax_tool.cpp >"$TMP/situ2" 2>/dev/null
-grep -q 'backend siblings' "$TMP/situ2" \
-    && no "--situ on the decoy file prints a backend-sibling block" \
-    || ok "--situ on the decoy file prints no backend-sibling block"
+"$BIN" "$FIX" --no-cache --situ=tools/softmax_tool.cpp >"$TMP/situ2" 2>/dev/null; rcs2=$?
+if [ "$rcs2" -ne 0 ] || [ ! -s "$TMP/situ2" ]; then
+    no "--situ on the decoy file gave no report (rc=$rcs2), so the absence check cannot run"
+elif grep -q 'backend siblings' "$TMP/situ2"; then
+    no "--situ on the decoy file prints a backend-sibling block"
+else
+    ok "--situ on the decoy file prints no backend-sibling block"
+fi
 
 # ── 8) determinism ────────────────────────────────────────────────────────────────────────────────────────
 ec softmax_f32 >"$TMP/cuda2"
 sed 's/ at="[^"]*"//' "$TMP/cuda" >"$TMP/a"; sed 's/ at="[^"]*"//' "$TMP/cuda2" >"$TMP/b"
-cmp -s "$TMP/a" "$TMP/b" && ok "two runs byte-identical" || no "two runs differ"
+if cmp -s "$TMP/a" "$TMP/b"; then ok "two runs byte-identical"; else no "two runs differ"; fi
 
 [ "$fail" -eq 0 ] && echo "backendsiblingcheck: ALL PASS" || echo "backendsiblingcheck: SOME FAILED"
 exit "$fail"

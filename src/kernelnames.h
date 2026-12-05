@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "langfacts.h"          // langFacts( l ).api.mark: the C family the records are read in
 #include "model.h"
 #include "resolve.h"            // includerDir: a repo-relative path's directory
 #include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart: the one ASCII identifier pair
@@ -42,9 +43,11 @@ inline constexpr std::size_t kKernelNameMinLiteral = 6;
 
 // The languages the records are read in: the C family whose files hold both the shader sources (Metal rides the C++ grammar)
 // and their hosts. Language-neutral inside the family; a host in another language (Swift, Python bindings) records nothing.
+// The family is read off the LangFacts column that already names it (api.mark HeaderFile: C, C++, Objective-C), not a
+// Lang:: compare (test/langidentity/ratchet.tsv).
 inline constexpr bool kernelNameLang( Lang l ) noexcept
 {
-    return l == Lang::C || l == Lang::Cpp || l == Lang::ObjC;
+    return langFacts( l ).api.mark == ApiMark::HeaderFile;
 }
 
 // One printf conversion at s[at] == '%': the index one past it, or `at` when it is no conversion this reading knows (`%%`, a

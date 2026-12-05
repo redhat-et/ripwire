@@ -43,6 +43,7 @@
 // that test; one that passed it by accident still has to parse with strictly fewer error bytes to change anything.
 
 #include "infra/tablelookup.h"   // rw::isOneOf — membership in a small constexpr table
+#include "langfacts.h"      // langFacts( lang ).api.wordFiles: the language that reads .metal sources
 #include "macroreparse.h"   // the lexer (comments, literals, directives), isMacroShapedName
 
 #include <algorithm>
@@ -324,6 +325,14 @@ inline void findMetalMask( std::string_view src, MetalMask& out )
         }
         prev = PrevToken{ t.kind, t.punct, word, span.endByte != 0 };
     }
+}
+
+/// Does `lang` read Metal shader sources? MSL rides the C++ grammar, and the language row that says so is the one whose
+/// api-surface column reads its entry words in `.metal` files (LangFacts::api.wordFiles = kApiMetalFiles, the C++ row) — a
+/// LangFacts read, not a Lang:: compare (test/langidentity/ratchet.tsv).
+inline bool langReadsMetal( Lang lang ) noexcept
+{
+    return rw::isOneOf( kMetalExt, langFacts( lang ).api.wordFiles );
 }
 
 /// Can a file with this extension be a Metal source at all?
