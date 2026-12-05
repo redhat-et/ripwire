@@ -75,6 +75,9 @@ ENV = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
 def run(fx, args, binary=None, **env):
     e = dict(ENV, **env)
     r = subprocess.run([binary or BIN, FX[fx]] + args, stdin=subprocess.DEVNULL, capture_output=True, env=e)
+    if r.returncode != 0:
+        say(False, "%s %s %s exited %d" % (os.path.basename(binary or BIN), fx, " ".join(args), r.returncode))
+        return ""
     return r.stdout.decode("utf-8", "replace")
 
 
@@ -143,12 +146,18 @@ def mcpfor(fx, task, **env):
     req = [{"jsonrpc": "2.0", "id": 1, "method": "initialize"},
            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "for", "arguments": {"path": FX[fx], "task": task}}}]
     p = subprocess.run([BIN, "--mcp"], input="".join(json.dumps(r) + "\n" for r in req), capture_output=True, text=True, env=dict(ENV, **env))
+    if p.returncode != 0:
+        say(False, "(M) %s: ripwire --mcp exited %d" % (fx, p.returncode))
+        return ""
     for line in p.stdout.splitlines():
         try:
             r = json.loads(line)
         except ValueError:
             continue
         if r.get("id") == 2:
+            if r.get("result", {}).get("isError"):
+                say(False, "(M) %s: MCP `for` answered isError" % fx)
+                return ""
             return "".join(c.get("text", "") for c in r.get("result", {}).get("content", []))
     return ""
 
