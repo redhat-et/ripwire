@@ -1789,6 +1789,15 @@ Discloses: `capped`, `value_refs_depth_capped`
 | `kSlotTargetCap` | `16` | — | — |
 | `kValueRefRowCap` | `64` | — | — |
 
+### `src/verbfs.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kTrigramMaxBits` | `16` | — | bitCount = distinct (<= 2^24) * bits + 63 stays below 2^32 |
+| `kTrigramMaxProbes` | `8` | — | the most slices one probe carries (four 64-bit mixes) |
+
 ### `src/verbfs_qmetrics.h`
 
 Discloses: **none**
