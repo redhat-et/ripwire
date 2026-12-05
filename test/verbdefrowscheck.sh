@@ -248,7 +248,9 @@ b11="$( clause p2_callers '<def bodyless=1>:' )"
 if grep -q ' bodyless="1"' "$DIR/p2_callers.out"; then
     need "$b11" "compact bodyless reading" 'no body' && ok "(11) [P] a <def bodyless=\"1\"> row carries its reading: '$b11'"
 else
-    [ -z "$b11" ] && ok "(11) [P] no <def bodyless=\"1\"> row, no bodyless reading" || no "(11) [P] bodyless reading with no such row: '$b11'"
+    [ -z "$b11" ] \
+        && ok "(11) [P] no <def bodyless=\"1\"> row, no bodyless reading" \
+        || no "(11) [P] bodyless reading with no such row: '$b11'"
 fi
 if run p11_full c --callers=tally --legend=full; then
     s11="$( clause p11_full '<def ix=1 t= sc= p=> alone:' )"
