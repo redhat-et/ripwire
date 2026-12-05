@@ -7632,7 +7632,7 @@ private:
 
 inline QdPassMemo& TreePasses::memo( const IngestResult& ing, const Graph& g, std::string_view root )
 {
-    bind( ing );
+    this->bind( ing );   // the member (one instance serves one ingest), spelled so it never reads as the socket call
     if( !memo_ || memo_->g != &g || memo_->root != root )
     {
         memo_       = std::make_shared<QdPassMemo>();

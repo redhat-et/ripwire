@@ -211,24 +211,25 @@ hdr "$TMP/bare.xml" | grep -q 'base_ref=' \
 # ── (G) #387: the range form indexes its two commits and never the working tree ──────────────────────────
 # A 20,000-file repository's HEAD~1..HEAD was OOM-killed at 8 GiB because main() indexed and graphed the working tree
 # before dispatch, beside the two commits the range form indexes itself. Two observables, neither of them a timing:
-# RIPWIRE_STATS prints its [stats] line only at the working-tree ingest site in main(), and RIPWIRE_CACHE_STATS prints
+# RIPWIRE_STATS prints its `[stats] stored std::strings` block only at the working-tree ingest site in main() (other
+# `[stats]` lines are per-pass counters, e.g. include_adj from the commits' own builds, and say nothing here), and RIPWIRE_CACHE_STATS prints
 # one line per ingest that parsed anything, with files=. An untracked file makes the working tree's count differ from
 # both commits' (1 file each). RED on a binary before #387: three cache-stats lines, one of them files=2, and [stats].
 printf 'int wt_only( void ) { return 0; }\n' >"$R/wt_only.c"
 RIPWIRE_STATS=1 RIPWIRE_CACHE_STATS=1 "$BIN" "$R" "--quality-delta=$A_SHA..$B_SHA" --no-cache >"$TMP/g.xml" 2>"$TMP/g.err"; gRc=$?
 gLines="$( grep -c '^ripwire: cache-stats ' "$TMP/g.err" )"
 gWt="$( grep -c '^ripwire: cache-stats .* files=2 ' "$TMP/g.err" )"
-if [ "$gRc" = 2 ] && [ "$gLines" = 2 ] && [ "$gWt" = 0 ] && ! grep -q '^\[stats\]' "$TMP/g.err"; then
+if [ "$gRc" = 2 ] && [ "$gLines" = 2 ] && [ "$gWt" = 0 ] && ! grep -q '^\[stats\] stored std::strings' "$TMP/g.err"; then
     ok "(G) A..B ingests its two commits only (2 cache-stats lines, none of the 2-file working tree, no [stats])"
 else
-    no "(G) A..B rc=$gRc cache-stats lines=$gLines (want 2), working-tree lines=$gWt (want 0), [stats]=$( grep -c '^\[stats\]' "$TMP/g.err" ) (want 0)"
+    no "(G) A..B rc=$gRc cache-stats lines=$gLines (want 2), working-tree lines=$gWt (want 0), [stats]=$( grep -c '^\[stats\] stored std::strings' "$TMP/g.err" ) (want 0)"
 fi
 RIPWIRE_STATS=1 RIPWIRE_CACHE_STATS=1 "$BIN" "$R" "--quality-delta=$B_SHA..$B_SHA" --no-cache >/dev/null 2>"$TMP/g2.err"
-[ "$( grep -c '^ripwire: cache-stats ' "$TMP/g2.err" )" = 1 ] && ! grep -q '^\[stats\]' "$TMP/g2.err" \
+[ "$( grep -c '^ripwire: cache-stats ' "$TMP/g2.err" )" = 1 ] && ! grep -q '^\[stats\] stored std::strings' "$TMP/g2.err" \
     && ok "(G) A==B ingests its one commit once" \
-    || no "(G) A==B cache-stats lines=$( grep -c '^ripwire: cache-stats ' "$TMP/g2.err" ) (want 1), [stats]=$( grep -c '^\[stats\]' "$TMP/g2.err" )"
+    || no "(G) A==B cache-stats lines=$( grep -c '^ripwire: cache-stats ' "$TMP/g2.err" ) (want 1), [stats]=$( grep -c '^\[stats\] stored std::strings' "$TMP/g2.err" )"
 RIPWIRE_STATS=1 RIPWIRE_CACHE_STATS=1 "$BIN" "$R" --quality-delta --no-cache >/dev/null 2>"$TMP/g3.err"
-grep -q '^\[stats\]' "$TMP/g3.err" && grep -q '^ripwire: cache-stats .* files=2 ' "$TMP/g3.err" \
+grep -q '^\[stats\] stored std::strings' "$TMP/g3.err" && grep -q '^ripwire: cache-stats .* files=2 ' "$TMP/g3.err" \
     && ok "(G) control: the bare form still indexes the 2-file working tree, and both observables see it" \
     || no "(G) control: the bare form showed no working-tree ingest — the two observables above prove nothing"
 "$BIN" . "--quality-delta=$A_SHA..$B_SHA" >"$TMP/g4.xml" 2>/dev/null
