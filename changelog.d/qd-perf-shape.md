@@ -13,5 +13,5 @@ The row count is a floor. A callee is matched by name, so a name that also has a
 a prototype whose indexed definition is unmarked is not seen. A caller that is itself marked deprecated makes no row. Marking a
 callee deprecated does not flag callers the change did not rewrite.
 
-The baseline snapshot gained one map (the per-symbol counts), so the snapshot cache scheme moved 46 -> 47 and a cached v46
+The baseline snapshot gained one map (the per-symbol counts), so the snapshot cache scheme moved 47 -> 48 and a cached v47
 blob is rebuilt on first use. Every other kind's rows are unchanged. Gate: `test/qdperfshapecheck.sh`.

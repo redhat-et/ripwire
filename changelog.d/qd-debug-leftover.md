@@ -12,6 +12,6 @@ with history), non-vendored fires: 16/16 (Wilson 95% [0.81, 1.00]); the vendored
 fires inside vendor/ were the vendored program's output). After arXiv:2610.11041.
 
 Scheme moves: the ingest cache kCacheVersion 59 -> 60 (the construct hits gain the debug-print tag) and the qsnap blob
-kQSnapCacheScheme 46 -> 47 (placeholderBySym now counts the prints; the Snapshot gains debugBySym, that part of the count,
+kQSnapCacheScheme 48 -> 49 (placeholderBySym now counts the prints; the Snapshot gains debugBySym, that part of the count,
 and its known byte); a `--quality-baseline` sidecar written before the facet carries no `dbgon` line and is compared without
 the prints, so no existing print reads as added. Gate: test/qddebugleftovercheck.sh.
