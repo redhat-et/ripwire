@@ -592,6 +592,33 @@ inline RoutedCount routedCount( std::string_view doc )
     return c;
 }
 
+// S4 STOP-PAGE's route rule (assembleRoutedHead). A routed where-defined answer is a stop page only when the question asks for the
+// definition alone (DEFS-ROUTE-NOSTOP, owner 12-04; REV-071 F2: forroute.h asksDefinitionOnly, a positive one-part test): "Nothing more
+// to find" is true of "every definition of X", not of "`X` defined, and is it exported?", "Is `X` exported, and where is it defined?" or
+// "… defined? Does it handle …". A question the shared guard reads as multi-part (forroute.h multiPartQuestion; REV-071 F1) is never a
+// stop page on any route: the route answers one of its parts. RIPWIRE_LOOKUP_WIDEN=0: the earlier rule, byte for byte.
+[[nodiscard]] inline bool routedStopPage( std::string_view task, const RoutedAnswer& ra )
+{
+    using rw::forroute::RouteKind;
+    const std::string lq    = rw::routeLower( task );
+    const bool        widen = rw::lookupwiden::lookupWidenOn();
+    if( widen && rw::forroute::multiPartQuestion( lq ) )
+    {
+        return false;
+    }
+    switch( ra.rd.kind )
+    {
+    case RouteKind::WhereDefined:
+        return !widen || rw::forroute::asksDefinitionOnly( lq );
+    case RouteKind::FindLiteral:
+        return true;
+    case RouteKind::Transitive:
+        return !ra.wantPage;
+    default:
+        return false;
+    }
+}
+
 // The routed document WITHOUT a carried page: the verb's answer with <route> (page1="1" when a page will be carried) and the fold
 // as the root's first children, KB1's key bodies after the verb's rows, compacted as the bare call is. `keyMoved`: a key group was
 // placed, so a carried page gives its own up (appendCarriedPage).
@@ -604,13 +631,8 @@ inline std::string assembleRoutedHead( const MainDispatch& d, RoutedAnswer& ra, 
     // dialect, which then defines what is left. Routed who-calls is report-only (STAGE0 §1.4): it keeps its page.
     // EXPLORATORY-STOP: a routed transitive question (--impact) is served alone too, so its proven coverage rides the same way — unless
     // the route itself says more is to be found (ra.wantPage: a residual reason, warn="1" why=, and a carried page; CodeRabbit #984).
-    // DEFS-ROUTE-NOSTOP (owner 12-04): a routed where-defined answer is a stop page only when the question asks for the definition
-    // alone — nothing after its definition word but a scope (forroute.h pastDefinition). "Nothing more to find" is true of "every
-    // definition of X", not of "`X` defined, and is it exported?"; rule 2's guard already keeps the multi-part (wh) forms off the route.
-    const bool definitionOnly = !rw::lookupwiden::lookupWidenOn()
-                                || rw::forroute::pastDefinition( rw::routeLower( d.cfg.forTask ) ) == rw::forroute::PastDefinition::Nothing;
-    if( ( ra.rd.kind == rw::forroute::RouteKind::WhereDefined && definitionOnly ) || ra.rd.kind == rw::forroute::RouteKind::FindLiteral
-        || ( ra.rd.kind == rw::forroute::RouteKind::Transitive && !ra.wantPage ) )
+    // DEFS-ROUTE-NOSTOP + MULTI-PART (REV-071 F1, F2): routedStopPage.
+    if( routedStopPage( d.cfg.forTask, ra ) )
     {
         (void)rw::lookupstop::applyStopPage( doc, { d.cfg.lookupStopSpec, d.cfg.exploratoryStopSpec } );
     }
