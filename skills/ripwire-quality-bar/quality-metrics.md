@@ -61,12 +61,13 @@ defect- and vulnerability-prone files in the empirical literature. Push hardest 
 | **Resolution ambiguity `amb=`** | the map's OWN honesty signal — K calls the resolver guessed | verify high-`amb` in source | header `ambiguous=`, per-symbol `amb=` | read the source before trusting a high-`amb` edge |
 | **Cache-friendly data layout (DOD)** | hot-path perf + this codebase's house value: SoA over AoS, smallest type that fits, 32-bit ids | contextual | `--field-affinity[=STRUCT]` for co-accessed-but-far-apart fields (`split-line`/`straddle`); `--for` finds the hot struct. A static HYPOTHESIS, not a measurement — see `ripwire-perf-target` for what it cannot see | mirror the surrounding hot-path layout; don't AoS a hot loop — confirm on hardware counters before changing a layout |
 
-## Why `--quality-delta`'s 15 kinds — the measured agent failure modes
-Not a generic lint list; each targets what the 2025-26 literature found agent-written code actually
-degrades on (large-N studies):
+## Why `--quality-delta`'s 15 kinds — failure modes with measured prevalence
+Not a generic lint list, and not a check on who wrote the change: every kind checks the same thing whether a
+person or an agent wrote it. Each targets a failure mode whose prevalence the 2025-26 literature measured; that
+literature studied agent-written code, so the numbers below are prevalence evidence, not the reason a kind exists:
 - **Verbosity**: agent code runs **2.3× more verbose** than human code on matched tasks.
 - **Structural erosion** (nesting/complexity creep): present in **77%** of trajectories (SlopCodeBench).
-- **Smells**: **+63%** vs a human baseline; **89.3%** of issues in a 302.6k-commit AI-authored corpus.
+- **Smells**: **+63%** vs a human baseline; **89.3%** of issues in a 302.6k-commit corpus of agent commits.
 - **Contract drift**: unplanned API-surface growth is a documented failure mode distinct from complexity —
   classic complexity metrics lost predictive power for real agent-maintainability failures once controlled
   for size; contract drift and code growth are what remained predictive (arXiv:2606.21804).
