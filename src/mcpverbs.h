@@ -55,6 +55,7 @@
 #include "compactlegend.h" // M1: applyCompactDialect — the batch sub-answer compaction (applyCompactToBatchSubs)
 #include "sarif.h"         // G1 (2026-08-15): rw::sarif::rootRelativeUri/rootPrefixOf — grepHitsJson's root-relative `file` (CLI ≡ MCP, no re-derivation)
 #include "slice.h"         // lane/tc-sliceat: the shared --slice / MCP slice def-use core (sliceBundleText — ONE emitter, two surfaces)
+#include "usesgroup.h"     // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of the uses verb (CLI ≡ MCP)
 #include "fielduses.h"     // the member-variable round: the ONE --uses=Owner.field renderer (renderFieldUses — CLI ≡ MCP)
 #include "testmap.h"       // lane/t10-mcp-coverage: writeAffectedReport — the shared --affected / `affected` verb renderer
 #include "fordispatchhop.h"   // mf1-nx wave 4: the dispatch element (the CLI twin's rows)
@@ -4131,6 +4132,19 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const std::string  usDefPrefix = ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string();
     const UsesDefTable usDefs      = usesDefTable( ing, defs, usDefPrefix );
 
+    // USES-FILEGROUP (usesgroup.h): the CLI --uses rows, grouped by the same writer; built before the legend, which defines the
+    // group only on an answer that carries one. usDefPrefix is the rows' root prefix too (usRootPrefix below, same value).
+    std::string   rowsText;
+    UseRowGrouper grouper( rowsText );
+    for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
+    {
+        const UseSite& u = sites[ siteIndex ];
+        const std::string_view up = ing.realPaths.empty() ? sarif::rootRelativeUri( ing.files[ u.fileId ], usDefPrefix ) : std::string_view( ing.files[ u.fileId ] );
+        const std::string path = ex( up );
+        const std::string in   = ex( u.in );   // §P8: MCP twin of the CLI --uses rename
+        grouper.add( UseRowFields{ refRoleTag( u.role ), path, u.line, in, {} } );
+    }
+    grouper.finish();
     rw::MemoryStream stream;
     std::FILE* const mem = stream.open();
     if( !mem )
@@ -4151,7 +4165,9 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
-                    + usDefs.legend + pageNextLegend( !usNext.empty() ) ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS; USES-GQ-NEXT
+                    + usDefs.legend   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usesFileGroupLegend( grouper.grouped() )   // USES-FILEGROUP: exactly when an <f p=> group rides
+                    + pageNextLegend( !usNext.empty() ) ).c_str(),   // USES-GQ-NEXT
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
                   graphCountDisclosure( rw::graphGaugeClauses( ix.g ) ).c_str(),
@@ -4172,17 +4188,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                   usDefs.listedAttr,   // VERB-DEF-ROWS: a cut table says so, as on the CLI
                   nextAttrXml( usNext ) );   // USES-GQ-NEXT: the next page, on a cut page only, as on the CLI
     rw::emitRaw( mem, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows, as on the CLI
-    for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
-    {
-        const UseSite& u = sites[ siteIndex ];
-        const std::string_view up = usSingleRoot ? sarif::rootRelativeUri( ing.files[ u.fileId ], usRootPrefix ) : std::string_view( ing.files[ u.fileId ] );
-        rw::emitTo( mem, "<u role=\"{}\" p=\"{}:{}\"", refRoleTag( u.role ), ex( up ).c_str(), u.line );
-        if( !u.in.empty() )
-        {
-            rw::emitTo( mem, " in_id=\"{}\"", ex( u.in ).c_str() ); // §P8: MCP twin of the CLI --uses rename
-        }
-        rw::emitRaw( mem, "/>" );
-    }
+    rw::emitRaw( mem, rowsText.c_str() );
     rw::emitRaw( mem, "</uses>" );
     return mcpAnswerText( stream );
 }
