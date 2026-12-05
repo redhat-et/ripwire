@@ -1015,6 +1015,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "decl_pairs", "decl_pairs=N: N such declarations (decl_pair= names the first)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // CodeRabbit #856: present-only — calls the count would flag whose list could not be re-read (a macro or multi-value argument)
     { "calls_unread", "calls_unread=N: N call sites the count would flag but whose list could not be re-read: flag withheld, incompatible= a floor", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // G4 BACKEND-SIBLING (backendsibling.h): present-only — rides only a definition with a same-op definition in another backend
+    { "siblings", "siblings=N: same-op definitions in another backend (cuda|hip|metal|sycl|vulkan|opencl|cpu, by extension or nearest backend-named dir), each a sibling row (at most 8); a pair holds a GPU kernel; a HINT matched by name or path, never traced", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "siblings_capped", "siblings_capped=1: siblings= exceeds the rows", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "backend", "sibling backend= sym= p=: the other backend and its definition (no sym=: a file row)", true, "sibling", MapHeaderRead::No, {}, "edit-check" },
+    { "via", "sibling via=name: equal op names once kernel_/k_ prefixes and _f32/_f16/_bf16/_kernel-style suffixes are cut; via=stem: SYM is a kernel and that file shares its stem", true, "sibling", MapHeaderRead::No, {}, "edit-check" },
     // exemplar: src/verbs_for.h + src/exemplar.h selectExemplar/pickWinnerOfKind
     { "candidates", "candidates=N: instances of kind= under the ccx ceiling the pick was ranked from", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },
     { "low_confidence", "low_confidence=1: weak task-to-kind match, fell back to fn unless off_task=1; pass a kind (fn|method|class...)", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },

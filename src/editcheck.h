@@ -29,6 +29,7 @@
 #include "editcheckdecl.h"   // the C/C++ declaration/definition identity: editCheckTieDeclaration / editCheckDeclDefaults
 #include "editcheckarity.h"   // the accepted ARITY RANGE per definition: the family shape + the C/C++/Rust/Go signature reader
 #include "valuerefs.h"      // CALLSITE-AT: VrRender / vrPath — the one root-relative file spelling a site token shares with <vr> rows
+#include "backendsibling.h" // G4: <sibling> rows + siblings= — the same op in another GPU/CPU backend (a hint)
 #include "sitetokens.h"     // SITES-SHORT: siteTokensFor — a site in the row's own file is a bare line, any other the full file:line
 
 #include <algorithm>
@@ -1606,6 +1607,7 @@ struct EditCheckVerdictFacts
     bool             notesDegraded    = false;
     bool             noNotes          = true;
     std::size_t      callers          = 0;
+    std::size_t      siblings         = 0;      // G4: backend siblings (backendsibling.h) — rows the verdict line would drop
 };
 
 inline bool editCheckVerdictOnlyTaken( const EditCheckVerdictFacts& f ) noexcept
@@ -1613,7 +1615,7 @@ inline bool editCheckVerdictOnlyTaken( const EditCheckVerdictFacts& f ) noexcept
     // callers > 0: with no caller there is no row to leave out, so the full document is owed (its payload is the same line)
     const bool cleanContract = f.status == "unchanged" && f.incompatible == 0 && f.defs == 1 && !f.defsUnmeasured && f.callers > 0;
     const bool nothingBeside = f.unprovenDefs == 0 && f.declinedCalls == 0 && f.arityUnknown == 0 && f.staleDecls == 0 && !f.defaultsFromDecl
-                            && !f.notesDegraded && f.noNotes;
+                            && !f.notesDegraded && f.noNotes && f.siblings == 0;
     return f.page.verdictOnly && !f.preview && f.page.limit == 0 && f.page.offset == 0 && cleanContract && nothingBeside;
 }
 
@@ -1700,6 +1702,9 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     {
         return ecSingleRoot ? rw::sarif::rootRelativeUri( ing.files[ fileId ], ecRootPrefix ) : std::string_view( ing.files[ fileId ] );
     };
+    // G4 BACKEND SIBLINGS (backendsibling.h): the same op in another backend — a HINT, present-only. A focus that is not a
+    // function definition in a backend-classified file returns after one path test: no index, no file read, no byte.
+    const backendsib::SiblingAnswer siblings = backendsib::backendSiblingsFor( ing, focus, ecPathRel );
 
     const std::vector<NodeId> overloadNodes = editCheckOwnerNarrowed( ing, editCheckOverloadSet( ing, g, focus ), focus, page.selector );
     const EditCheckContract   contract      = editCheckContractVsHead( ing, g, root, maxFileBytes, excludes, focus, overloadNodes );
@@ -1746,7 +1751,7 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
                                               contract.defsUnmeasured, callee.declDefaults.fromDecl, notesDegraded,
                                               renderNoteChildren( ni, symbolNoteTarget( ni, ing, fsym ), esc ).empty()
                                                   && renderNoteChildren( ni, fileNoteTarget( ni, ing.files[ fsym.fileId ] ), esc ).empty(),
-                                              callerIds.size() };
+                                              callerIds.size(), siblings.total };
     // AT-STAMP-REUSE: one stamp per answer. Nothing between the candidate and the document writes to the work tree (both are
     // strings built in this call), so a second read could only repeat the first, three git children later.
     std::optional<std::string> stampRead;
@@ -1851,6 +1856,10 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     out += unprovenDefsVerbLegend( UnprovenDefsVerb::EditCheck, unprovenDefs > 0 );
     out += declinedCallsLegendWithGates( declinedCalls > 0, g.gateDeclinedCalls > 0, g.stdMemberDeclinedCalls > 0 );   // exactly when the root carries declined_calls=
     out += arityFacts.legend();
+    if( siblings.total > 0 )
+    {
+        out += backendsib::kEditCheckSiblingLegend;   // exactly when the root carries siblings=
+    }
     // §H4 §3.4: the shared floor + counting-unit tail, appended from the ONE constant every graph-count verb
     // splices. It is load-bearing HERE more than anywhere: callers="1" on a symbol with an unmodelled second
     // caller is the exact shape §H4 measured, and this legend's own "the tree as it stands" paragraph reads
@@ -1942,6 +1951,7 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
     // paging half (pageview.h), describing the UNFLAGGED rows and only those. Silent on an answer that fits.
     out += editCheckWindowAttrs( rowWindow, pageLimit, pageOffset );
     if( notesDegraded ) { out += notes::kNotesDegradedAttr; }   // L3 follow-up (CodeRabbit 4053600616)
+    out += backendsib::siblingsAttrXml( siblings );   // G4: past every pre-existing group (same placement rule); absent at 0
     out += ">";
     // L3/D5 note surfacing (paper-noteedit): a note targeting THIS symbol (its canonical id) or the FILE it
     // is defined in rides as a <note> child of <edit-check>, same shape/order/escaping renderNoteChildren
@@ -1995,6 +2005,7 @@ inline std::string editCheckBundleText( const IngestResult& ing, const Graph& g,
         }
         out += "/>";
     }
+    out += backendsib::siblingRowsXml( ing, siblings, ecPathRel, ex );   // G4: after every caller row, so row positions hold
     out += "</edit-check>";
     editCheckPriceRoot( out );   // M11: the priced root, LAST — the price covers every byte above it
     // ruling 5 (rv-lean-trio item 5): rows are hidden only for a byte gain that pays (compactlegend.h foldPays). Three callers'

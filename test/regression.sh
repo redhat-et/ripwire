@@ -343,6 +343,7 @@ for _g in \
     attribmultidefcheck \
     attrvocabcheck \
     auditregresscheck \
+    backendsiblingcheck \
     barrelshortkeycheck \
     baselinecheck \
     baselinedirtycheck \
