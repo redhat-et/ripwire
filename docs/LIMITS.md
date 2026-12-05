@@ -1376,6 +1376,14 @@ Discloses: `cells_capped`, `decls_capped`
 | `kMaxCells` | `2048` | — | — |
 | `kRowCap` | `40` | — | — |
 
+### `src/notestale.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kStaleCacheMaxRows` | `4096` | — | a blow-up guard: past it only this run's rows are kept |
+
 ### `src/notfoundtext.h`
 
 Discloses: **none**
@@ -1486,6 +1494,14 @@ Discloses: `ellipsis_capped`, `hits_capped`
 | `kMaxHits` | `5000` | — | same per-verb budget --match spends |
 | `kMaxMetavars` | `32` | — | bindings live in a fixed-size env on the stack |
 | `kMaxPatternBytes` | `4096` | — | a pattern is a code SHAPE, not a file |
+
+### `src/perfshape.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxPerfRules` | `4` | — | a u32 holds four byte counters |
 
 ### `src/prcontext.h`
 

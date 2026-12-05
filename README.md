@@ -1024,7 +1024,9 @@ unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
 tied with another candidate, gates as a new function does; the fourteenth, `coupling`, reports a class, file or directory
 that gained couplings, and gates a new import cycle; the fifteenth, `super-linear`, names work a loop repeats
-over a container that can grow — a scan inside a loop over the same list, N^2 or worse — and never gates), and it reports **only what your
+over a container that can grow — a scan inside a loop over the same list, N^2 or worse — and never gates; the
+sixteenth, `perf-shape`, is a hint that never gates: a symbol the change wrote now calls more in-repo names whose
+definitions are marked deprecated), and it reports **only what your
 change made worse** — then `--exemplar` shows the pattern in your own repo to copy, and `--test-gate`
 names the tests that must run before "done."
 
