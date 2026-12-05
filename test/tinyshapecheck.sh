@@ -56,8 +56,11 @@
 #   (W)  THE CONTINUATION KEEPS THE ROW FORM (CodeRabbit on #742): under RIPWIRE_NO_ROWLINES=1 an explicit --rows=lines is tiny and
 #        its <more next=> call (same environment) returns the knob-off --rows=lines answer byte for byte; non-vacuous: the knob-off
 #        answer without --rows= is in elements there (its <sigs> holds <d> rows), and the --rows=lines one is in lines
-#   (Y)  THE CONTINUATION KEEPS A SPELLED LEGEND (CodeRabbit on #742): --legend=compact is tiny and its <more next=> returns the
-#        knob-off --legend=compact answer byte for byte; non-vacuous: that answer differs from the knob-off default one
+#   (Y)  A SPELLED --legend=compact IS THE DEFAULT ANSWER (CodeRabbit on #742; re-pointed for LEGEND-FLAG-BUDGET, 12-04, which
+#        serves a spelled compact exactly as the flagless call): --legend=compact is tiny, its tiny page is the flagless tiny page
+#        byte for byte, and its <more next=> returns the knob-off default answer byte for byte. The old premise ("the knob-off
+#        --legend=compact answer differs from the knob-off default one") is false by design now, so the arm checks the equality
+#        it used to rule out: knob-off --legend=compact equals the knob-off default answer
 #   (Z)  THE QUESTION-SITES BLOCK RIDES THE TINY ANSWER (CodeRabbit on #742). θ11 is ON BY DEFAULT since lane/theta11-default-on,
 #        so the knob worth varying is RIPWIRE_THETA11=0, not =1. The DEFAULT tiny answer must carry the tiny-off answer's
 #        <!-- qs: block, and the RIPWIRE_THETA11=0 twin must NOT -- which checks both directions, where the =1 form checked one.
@@ -380,14 +383,15 @@ elif 'shape="tiny"' not in w_on.split(">", 1)[0] or not m: no("(W) --rows=lines 
 else:
     call = shlex.split(m.group(1).replace("&apos;", "'").replace("&quot;", '"').replace("&amp;", "&"))
     (ok if run(BIN, call, None, None, NR) == w_off else no)("(W) under RIPWIRE_NO_ROWLINES=1 the more next= (%s) returns the knob-off --rows=lines answer" % m.group(1))
-# (Y) the continuation keeps a spelled --legend
+# (Y) a spelled --legend=compact is the flagless answer (LEGEND-FLAG-BUDGET), tiny page and continuation alike
 y_off, y_def, y_on = run(BIN, ["--for=" + NAMED, "--legend=compact"], "0"), off[NAMED], run(BIN, ["--for=" + NAMED, "--legend=compact"])
 m = re.search(r'<more next="([^"]+)"/>', y_on)
-if y_off == y_def: no("(Y) vacuous: the knob-off --legend=compact answer equals the default one")
-elif 'shape="tiny"' not in y_on.split(">", 1)[0] or not m: no("(Y) --legend=compact is not tiny with a more next=")
+(ok if y_off == y_def else no)("(Y) the knob-off --legend=compact answer is the knob-off default answer byte for byte (%d B vs %d B)" % (len(y_off), len(y_def)))
+if 'shape="tiny"' not in y_on.split(">", 1)[0] or not m: no("(Y) --legend=compact is not tiny with a more next=")
 else:
+    (ok if y_on == on[NAMED] else no)("(Y) the --legend=compact tiny page is the flagless tiny page byte for byte")
     call = shlex.split(m.group(1).replace("&apos;", "'").replace("&quot;", '"').replace("&amp;", "&"))
-    (ok if run(BIN, call) == y_off else no)("(Y) the more next= (%s) returns the knob-off --legend=compact answer" % m.group(1))
+    (ok if run(BIN, call) == y_def else no)("(Y) the more next= (%s) returns the knob-off default answer" % m.group(1))
 # (Z) the question-sites block rides the tiny answer. θ11 is on by DEFAULT, so RIPWIRE_THETA11=0 is the live knob.
 T11OFF = {"RIPWIRE_THETA11": "0"}
 z_full, z_tiny = run(BIN, ["--for=" + NAMED], "0"), on[NAMED]                    # tiny OFF (the full answer), and the default tiny one
