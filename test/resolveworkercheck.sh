@@ -223,29 +223,41 @@ esac
 # owner-is-a-class bytes are pure functions of tables that are final before the pool starts. Built per worker
 # they cost their bytes and their build once per worker; `[mem] memo_builds` counts the builds. The corpus must
 # ASK for the lazy ones (the 1-worker count is 1, not 0), or the arm would pass on a memo nobody built.
+# Two corpora: the repo, and its test/ tree — on the per-worker parent the repo has ONE worker asking CANON-SPLIT (the
+# count is 1 there before the fix), while test/ has several (canon_split=2 at 8 workers), so the arm is red on every
+# memo it names. The run's exit status is checked before its stats are read: a crashed run prints no verdict.
 memo_ok=1
-for n in 1 2 8; do
-  line=$( RIPWIRE_RESOLVE_THREADS=$n RIPWIRE_STATS=1 "$bin" "$corpus" --no-cache 2>&1 >/dev/null | grep -F '[mem] memo_builds ' | head -1 )
-  if [ -z "$line" ]; then
-    bad "(K) no '[mem] memo_builds' line at $n worker(s) — the counter is missing"
-    memo_ok=0
-    continue
-  fi
-  for memo in canon_split base_edges java_members owner_class_bit; do
-    got=$( printf '%s\n' "$line" | sed -n "s/.* $memo=\([0-9]*\).*/\1/p" )
-    if [ "$got" != "1" ]; then
-      bad "(K) memo_builds $memo=${got:-?} at $n worker(s), want 1 — the memo is built per worker (or never asked for): $line"
+for kc in "$corpus" "$root/test"; do
+  for n in 1 2 8; do
+    RIPWIRE_RESOLVE_THREADS=$n RIPWIRE_STATS=1 "$bin" "$kc" --no-cache > /dev/null 2> "$tmp/k.err"
+    krc=$?
+    if [ "$krc" != 0 ]; then
+      bad "(K) the run on $kc at $n worker(s) exited $krc"
+      memo_ok=0
+      continue
+    fi
+    line=$( grep -F '[mem] memo_builds ' "$tmp/k.err" | head -1 )
+    if [ -z "$line" ]; then
+      bad "(K) no '[mem] memo_builds' line on $kc at $n worker(s) — the counter is missing"
+      memo_ok=0
+      continue
+    fi
+    for memo in canon_split base_edges java_members owner_class_bit; do
+      got=$( printf '%s\n' "$line" | sed -n "s/.* $memo=\([0-9]*\).*/\1/p" )
+      if [ "$got" != "1" ]; then
+        bad "(K) memo_builds $memo=${got:-?} on $kc at $n worker(s), want 1 — the memo is built per worker (or never asked for): $line"
+        memo_ok=0
+      fi
+    done
+    got=$( printf '%s\n' "$line" | sed -n 's/.* java_canon_split=\([0-9]*\).*/\1/p' )
+    if [ -z "$got" ] || [ "$got" -gt 1 ]; then
+      bad "(K) memo_builds java_canon_split=${got:-?} on $kc at $n worker(s), want 0 or 1: $line"
       memo_ok=0
     fi
   done
-  got=$( printf '%s\n' "$line" | sed -n 's/.* java_canon_split=\([0-9]*\).*/\1/p' )
-  if [ -z "$got" ] || [ "$got" -gt 1 ]; then
-    bad "(K) memo_builds java_canon_split=${got:-?} at $n worker(s), want 0 or 1: $line"
-    memo_ok=0
-  fi
 done
 if [ "$memo_ok" = 1 ]; then
-  note "ok (K) every shared memo is built once at 1, 2 and 8 workers"
+  note "ok (K) every shared memo is built once at 1, 2 and 8 workers, on the repo and on test/"
 fi
 
 if [ "$fail" = 0 ]; then

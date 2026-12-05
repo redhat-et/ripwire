@@ -45,6 +45,8 @@
 //            Language-agnostic (C/C++/ObjC `#include`, Py/JS/TS `import`/`from…import`, Go/Rust/Swift import)
 //            because it operates on the resolved file→file include graph, not on any language's name-lookup.
 
+#include <atomic>   // the cells of CanonSplitIndex; the flag of BuiltOnce
+#include <mutex>    // std::once_flag / std::call_once — BuiltOnce
 #include "model.h"
 #include "infra/sortutil.h"   // sortUnique
 #include "depdialect.h"    // dependencyDialect — rustInlineMods keeps the Rust dialect's module symbols
@@ -7361,6 +7363,79 @@ struct WrittenType
     std::string_view qualifier;
 };
 
+// RESOLVE-SHARED-MEMOS (r1204 finding M-1; test/resolveworkercheck.sh arm (K)). A whole-table memo that is a pure function
+// of tables every resolve worker shares was a member of each worker's own objects: built once PER WORKER, its bytes and
+// its build paid as many times as the pool is wide. Such a memo now lives in ONE object buildGraph owns and every worker's
+// shell points at. It stays lazy (a corpus that never asks never pays): the first worker to ask builds it inside a
+// std::call_once, the others wait for that build and then read tables nobody writes again. The answer cannot depend on
+// which worker built it — the build reads only tables that were final before the pool started — and `builds` is the
+// counter `[mem] memo_builds` reports (written inside the once, read after the workers have joined).
+struct BuiltOnce
+{
+    std::once_flag    once;
+    std::atomic<bool> done { false };   // the hot path's test: one load, no lock, once the build is in
+    std::size_t       builds = 0;
+    template<typename Build>
+    void ensure( Build&& build )
+    {
+        if( !done.load( std::memory_order_acquire ) )
+        {
+            std::call_once( once, [ & ]
+            {
+                build();
+                ++builds;
+                done.store( true, std::memory_order_release );
+            } );
+        }
+    }
+};
+
+// CANON-SPLIT's tables (IdentityNarrower::CanonSplit below states the rule): one definitions table's keys split at their
+// LAST "::" into (scope, name) ids, and per symbol the scope id of its key text. Shared by every Narrower over that table.
+// The three maps are written by the one build and read-only after it. The two per-symbol columns fill on first ask, from
+// any worker: each cell is an atomic written with the SAME value whoever writes it (a pure function of the symbol and of
+// the maps), so a cell two workers race to fill holds one answer either way — no lock, and nothing a schedule can change.
+struct CanonSplitIndex
+{
+    static constexpr std::uint32_t kUnread = 0xFFFFFFFFu, kNone = 0xFFFFFFFEu;
+    HashMap<std::string_view, std::uint32_t>               scopeIds;   // a key's text before its last "::" -> id
+    HashMap<std::string_view, std::uint32_t>               nameIds;    // a key's text after it -> id
+    HashMap<std::uint64_t, const rw::SmallVec<NodeId, 2>*> byIds;      // packPair( scope id, name id ) -> the table's entry
+    std::vector<std::atomic<std::uint32_t>>                ownScope;     // per symbol: the scope id of its name (kUnread / kNone)
+    std::vector<std::atomic<std::uint32_t>>                nestedScope;  // per symbol: the scope id of "scope::name"
+    BuiltOnce                                              built;
+
+    void ensureBuilt( const HashMap<std::string, rw::SmallVec<NodeId, 2>>& table, std::size_t symbolCount )
+    {
+        built.ensure( [ & ] { build( table, symbolCount ); } );
+    }
+
+private:
+    void build( const HashMap<std::string, rw::SmallVec<NodeId, 2>>& table, std::size_t symbolCount )
+    {
+        ownScope    = std::vector<std::atomic<std::uint32_t>>( symbolCount );
+        nestedScope = std::vector<std::atomic<std::uint32_t>>( symbolCount );
+        for( std::size_t s = 0; s < symbolCount; ++s )
+        {
+            ownScope[ s ].store( kUnread, std::memory_order_relaxed );
+            nestedScope[ s ].store( kUnread, std::memory_order_relaxed );
+        }
+        byIds.reserve( table.size() );
+        for( const auto& [ key, defs ] : table )
+        {
+            const std::size_t sep = key.rfind( "::" );
+            if( sep == std::string::npos )
+            {
+                continue;   // no "::": no "Class::callee" lookup can name it
+            }
+            const std::string_view whole( key );
+            const std::uint32_t scope = scopeIds.try_emplace( whole.substr( 0, sep ), std::uint32_t( scopeIds.size() ) ).first->second;
+            const std::uint32_t name  = nameIds.try_emplace( whole.substr( sep + 2 ), std::uint32_t( nameIds.size() ) ).first->second;
+            byIds.emplace( hashutil::packPair( scope, name ), &defs );   // a key splits one way: one entry per pair
+        }
+    }
+};
+
 // Rule 2 through class identity — the narrowing half, owned by the Narrower and called from rule2RecvVarType. References
 // buildGraph's tables plus reused scratch; one instance drives the single-threaded resolve loop.
 //   (1) keep the final-segment hits whose owning class the written type NAMES (C++ lookup outward from the caller; a
@@ -8203,66 +8278,45 @@ struct IdentityNarrower
     // into (the class's key text, the callee) — the callee holds no "::" and cannot extend one — so the lookup becomes a
     // per-symbol scope id (kept), the callee's id (kept for the last callee asked) and one integer-keyed probe. A callee with
     // a ':' (or none) keeps the text lookup.
+    // The tables live in a CanonSplitIndex every Narrower over this definitions table shares (RESOLVE-SHARED-MEMOS); what is
+    // left here is one caller's scratch.
     struct CanonSplit
     {
-        static constexpr std::uint32_t kUnread = 0xFFFFFFFFu, kNone = 0xFFFFFFFEu;
-        HashMap<std::string_view, std::uint32_t>                  scopeIds;   // a key's text before its last "::" -> id
-        HashMap<std::string_view, std::uint32_t>                  nameIds;    // a key's text after it -> id
-        HashMap<std::uint64_t, const rw::SmallVec<NodeId, 2>*>    byIds;      // packPair( scope id, name id ) -> canonByName's entry
-        std::vector<std::uint32_t>                                ownScope;     // per symbol: the scope id of its name (kUnread / kNone)
-        std::vector<std::uint32_t>                                nestedScope;  // per symbol: the scope id of "scope::name"
+        static constexpr std::uint32_t kUnread = CanonSplitIndex::kUnread, kNone = CanonSplitIndex::kNone;
         std::string                                               lastCallee;   // the callee text the last name id was read for
         std::uint32_t                                             lastCalleeId = kNone;
         std::string                                               text;         // "scope::name" scratch
-        bool                                                      built = false, lastRead = false;
+        bool                                                      lastRead = false;
         std::size_t                                               asks = 0, keyed = 0;   // RIPWIRE_STATS `[mem] canon_split`
-        std::size_t                                               builds = 0;            // RIPWIRE_STATS `[mem] memo_builds canon_split=`
     };
     mutable CanonSplit canonSplit;
-    void buildCanonSplit( std::size_t symbolCount ) const
-    {
-        canonSplit.built = true;
-        ++canonSplit.builds;
-        canonSplit.ownScope.assign( symbolCount, CanonSplit::kUnread );
-        canonSplit.nestedScope.assign( symbolCount, CanonSplit::kUnread );
-        canonSplit.byIds.reserve( canonByName.size() );
-        for( const auto& [ key, defs ] : canonByName )
-        {
-            const std::size_t sep = key.rfind( "::" );
-            if( sep == std::string::npos )
-            {
-                continue;   // no "::": no "Class::callee" lookup can name it
-            }
-            const std::string_view whole( key );
-            const std::uint32_t scope = canonSplit.scopeIds.try_emplace( whole.substr( 0, sep ), std::uint32_t( canonSplit.scopeIds.size() ) ).first->second;
-            const std::uint32_t name  = canonSplit.nameIds.try_emplace( whole.substr( sep + 2 ), std::uint32_t( canonSplit.nameIds.size() ) ).first->second;
-            canonSplit.byIds.emplace( hashutil::packPair( scope, name ), &defs );   // a key splits one way: one entry per pair
-        }
-    }
+    // the shared tables over canonByName, set by whoever builds this Narrower (buildGraph; ResolveWorker for the Java one).
+    // Unset, every lookup takes the text path: the same answers, and `[mem] canon_split keyed=0` says so.
+    mutable CanonSplitIndex* canonIndex = nullptr;
     // the callee's name id (kNone: no key ends in it), or nullopt when the text lookup must answer (a ':' in the callee, or none)
     std::optional<std::uint32_t> canonSplitName( std::string_view callee, const ClassIdentity& ids ) const
     {
-        if( callee.empty() || callee.find( ':' ) != std::string_view::npos )
+        if( canonIndex == nullptr || callee.empty() || callee.find( ':' ) != std::string_view::npos )
         {
             return std::nullopt;
         }
-        if( !canonSplit.built )
-        {
-            buildCanonSplit( ids.symbols->size() );
-        }
+        canonIndex->ensureBuilt( canonByName, ids.symbols->size() );
         if( !canonSplit.lastRead || callee != canonSplit.lastCallee )
         {
-            const auto it              = canonSplit.nameIds.find( callee );
+            const auto it              = canonIndex->nameIds.find( callee );
             canonSplit.lastRead        = true;
             canonSplit.lastCallee.assign( callee );
-            canonSplit.lastCalleeId    = it == canonSplit.nameIds.end() ? CanonSplit::kNone : it->second;
+            canonSplit.lastCalleeId    = it == canonIndex->nameIds.end() ? CanonSplit::kNone : it->second;
         }
         return canonSplit.lastCalleeId;
     }
     // the scope id of class `cls`'s key text — its name, or (nested) "scope::name" — kept per symbol; kNone: no key has it
     std::uint32_t canonSplitScope( NodeId cls, bool nested, const ClassIdentity& ids ) const
     {
-        std::uint32_t& kept = ( nested ? canonSplit.nestedScope : canonSplit.ownScope )[ cls ];
+        // reached only after canonSplitName answered, so the index is set and built. A relaxed load and store: the cell's
+        // value is the same whoever fills it (CanonSplitIndex above)
+        std::atomic<std::uint32_t>& cell = ( nested ? canonIndex->nestedScope : canonIndex->ownScope )[ cls ];
+        std::uint32_t               kept = cell.load( std::memory_order_relaxed );
         if( kept == CanonSplit::kUnread )
         {
             const Symbol& c = ( *ids.symbols )[ cls ];
@@ -8272,8 +8326,9 @@ struct IdentityNarrower
                 canonSplit.text.assign( c.scope ).append( "::" ).append( c.name );
                 text = canonSplit.text;
             }
-            const auto it = canonSplit.scopeIds.find( text );
-            kept          = it == canonSplit.scopeIds.end() ? CanonSplit::kNone : it->second;
+            const auto it = canonIndex->scopeIds.find( text );
+            kept          = it == canonIndex->scopeIds.end() ? CanonSplit::kNone : it->second;
+            cell.store( kept, std::memory_order_relaxed );
         }
         return kept;
     }
@@ -8283,8 +8338,8 @@ struct IdentityNarrower
         {
             return nullptr;
         }
-        const auto it = canonSplit.byIds.find( hashutil::packPair( scope, name ) );
-        return it == canonSplit.byIds.end() ? nullptr : it->second;
+        const auto it = canonIndex->byIds.find( hashutil::packPair( scope, name ) );
+        return it == canonIndex->byIds.end() ? nullptr : it->second;
     }
 
     // the plausible direct bases of `c` (its base clause read from its own file) not in `visited`, appended to it and to `next`
@@ -8492,6 +8547,14 @@ struct Narrower
     // bodiless declaration in ANY class of the root's name stops the walk (a refusal, never a wrong row); a scope is compared
     // by its innermost name (`a::detail` and `b::detail` read alike: then the next evidence decides); a walk through a type
     // ALIAS or a class with no definition in the tree has no deriving class to judge by and stays by name.
+    // BASE-EDGES-BY-DERIVED's CSR (baseEdgesOf below): a pure function of the guard's implementors map, so ONE copy, kept in
+    // the guard every worker's Narrower points at (RESOLVE-SHARED-MEMOS), built by whichever worker asks first.
+    struct BaseEdgesByDerived
+    {
+        std::vector<std::uint32_t>                   start;   // derived id -> its first edge in `edge`; size implementors + 1
+        std::vector<std::pair<NodeId, std::uint8_t>> edge;
+        BuiltOnce                                    built;
+    };
     struct BaseWalkGuard
     {
         const ClassIdentity&                          ids;
@@ -8499,6 +8562,7 @@ struct Narrower
         const std::vector<std::vector<std::uint8_t>>& bound;          // parallel: how each edge was bound (ifacedispatch.h BaseBound)
         const HashMap<std::string, std::vector<std::string>>& chaUp;  // class name → its direct base names: the graph the cone questions walk
         HashMap<std::string, std::string_view>        baseQualifier;  // "<derived class id>#<base name>" → the qualifier its base clause wrote (views into ing.references)
+        mutable BaseEdgesByDerived                    byDerived;      // the implementors map read backwards: built once, on the first ask of any worker
     };
     // the qualifier each C-family base clause wrote (`Http` for `: public Http::FilterManager`; Reference::memberRoot on an inherit
     // reference, ingest_relations.h emitBaseRef). Two clauses of one class naming one base keep the first.
@@ -9075,29 +9139,23 @@ struct Narrower
     // whether the edge b -> d was drawn (a binary search in implementors[ b ]) for EVERY class b of the base's name: K x K binary searches per base name where a name repeats K
     // times (hundreds in llvm-project), the first-expansion cost left once the walks were kept. A derived class has a
     // handful of base edges; the classes of the name it is drawn to are those edges whose base is of that name.
-    mutable std::vector<std::uint32_t> basesOfStart;   // derived id -> its first edge in basesOfEdge; size implementors + 1
-    mutable std::vector<std::pair<NodeId, std::uint8_t>> basesOfEdge;
-    mutable const BaseWalkGuard*       basesOfFor = nullptr;
-    mutable std::size_t                baseEdgePairs = 0;   // RIPWIRE_STATS `[mem] base_edges pairs=`: (derived, base) edges examined
-    mutable std::size_t                baseEdgeBuilds = 0;  // RIPWIRE_STATS `[mem] memo_builds base_edges=`: times the CSR was built
+    mutable std::size_t baseEdgePairs = 0;   // RIPWIRE_STATS `[mem] base_edges pairs=`: (derived, base) edges examined
     std::span<const std::pair<NodeId, std::uint8_t>> baseEdgesOf( NodeId d ) const
     {
-        if( basesOfFor != baseGuard )
-        {
-            buildBaseEdgesByDerived();
-        }
-        if( std::size_t( d ) + 1 >= basesOfStart.size() )
+        BaseEdgesByDerived& by = baseGuard->byDerived;
+        by.built.ensure( [ & ] { buildBaseEdgesByDerived( *baseGuard ); } );
+        if( std::size_t( d ) + 1 >= by.start.size() )
         {
             return {};
         }
-        return std::span<const std::pair<NodeId, std::uint8_t>>( basesOfEdge.data() + basesOfStart[ d ], basesOfStart[ d + 1 ] - basesOfStart[ d ] );
+        return std::span<const std::pair<NodeId, std::uint8_t>>( by.edge.data() + by.start[ d ], by.start[ d + 1 ] - by.start[ d ] );
     }
-    void buildBaseEdgesByDerived() const
+    static void buildBaseEdgesByDerived( const BaseWalkGuard& guard )
     {
-        basesOfFor = baseGuard;
-        ++baseEdgeBuilds;
-        const std::vector<std::vector<NodeId>>&       kids  = baseGuard->implementors;
-        const std::vector<std::vector<std::uint8_t>>& bound = baseGuard->bound;
+        std::vector<std::uint32_t>&                   basesOfStart = guard.byDerived.start;
+        std::vector<std::pair<NodeId, std::uint8_t>>& basesOfEdge  = guard.byDerived.edge;
+        const std::vector<std::vector<NodeId>>&       kids  = guard.implementors;
+        const std::vector<std::vector<std::uint8_t>>& bound = guard.bound;
         const std::size_t edgesOf = std::min( kids.size(), bound.size() );   // baseEdgeBound reads an edge only where both hold it
         std::size_t       ids     = kids.size();
         for( std::size_t b = 0; b < edgesOf; ++b )

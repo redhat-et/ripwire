@@ -71,8 +71,6 @@ struct ResolveStats
     std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
-    // `[mem] memo_builds`: how many times each whole-table memo (a pure function of tables every worker shares) was BUILT
-    std::size_t memoCanonSplit = 0, memoJavaCanonSplit = 0, memoBaseEdges = 0, memoJavaMembers = 0, memoOwnerClassBit = 0;
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -88,8 +86,6 @@ struct ResolveStats
         canonAsks += o.canonAsks;       canonKeyed += o.canonKeyed; inheritedAsks += o.inheritedAsks; inheritedWalks += o.inheritedWalks;
         clauseAsks += o.clauseAsks;     clauseReads += o.clauseReads;   levelsQueued += o.levelsQueued;
         reachAsks += o.reachAsks;       reachKept += o.reachKept;
-        memoCanonSplit += o.memoCanonSplit;     memoJavaCanonSplit += o.memoJavaCanonSplit;     memoBaseEdges += o.memoBaseEdges;
-        memoJavaMembers += o.memoJavaMembers;   memoOwnerClassBit += o.memoOwnerClassBit;
     }
 };
 
@@ -274,6 +270,17 @@ struct ResolveRefs
     const RubyTypedReceivers& rubyTypes;
     const RubyClassObjects&   rubyClasses;
     const RubyTopSelf&        rubyTop;
+
+    // ── RESOLVE-SHARED-MEMOS: whole-table memos built ONCE by buildGraph, read by every worker ──────
+    // Issue #74: Java's containment-derived `Class::method` map (graph.h buildJavaTypeMembers) — the table javaNarrower
+    // narrows over. A separate table rather than extra keys in canonByName: merging Java members into the shared map would
+    // put them in reach of the Kotlin↔Java bridge's Rule-1 lookups, which is a resolution change #74 does not ask for.
+    // Empty on a Java-free corpus ⇒ never hits.
+    const HashMap<std::string, rw::SmallVec<NodeId, 2>>& javaTypeMembers;
+    CanonSplitIndex&                  javaCanonSplit;   // CANON-SPLIT over javaTypeMembers (built on the first ask, once)
+    // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol replaces a
+    // string-keyed probe per ask
+    const std::vector<std::uint8_t>&  ownerClassBit;
 };
 
 // ── Issue #74: the one taxonomy both JavaTypeCandidate give-up exits use ────────────────────────────
@@ -379,25 +386,16 @@ struct ResolveWorker : ResolveRefs
           stdWritten( ing, narrower, fieldNarrow.localNameSet, stdQualifiedDecls, recvEv, fieldTypeInFn, addNamedFn, ownerIsClassFn, anyCppDefinition ),
           ifaceTier( ing, recvEv, g.implementors, g.implementorBound, implementorsOpen )
     {
-        // LADDER-HOIST: sized and filled here, where recvEv.ownerClass and classNames are final
-        ownerClassBit.assign( recvEv.ownerClass.size(), 0 );
-        for( std::size_t s = 0; s < ownerClassBit.size(); ++s )
-        {
-            const std::string& owner = recvEv.ownerClass[ s ];
-            ownerClassBit[ s ]       = static_cast<std::uint8_t>( !owner.empty() && classNames.contains( owner ) );
-        }
+        javaNarrower.identity.canonIndex = &javaCanonSplit;
         langCandMemo.reserve( 1024 );
     }
 
     // MULTI-ROOT (sameWorkspaceRoot above): is a candidate in the same workspace root as the reference?
     bool sameRoot( NodeId candSym, std::uint32_t refFileId ) const noexcept { return sameWorkspaceRoot( ing, multiRoot, candSym, refFileId ); }
 
-    // Issue #74: the same Narrower over Java's containment-derived `Class::method` map, so a proven
-    // `Type::method` receiver resolves through the ONE type-side probe (methodOnTypeOrBases) instead of a
-    // second copy of its base walk. A separate instance rather than extra keys in canonByName: merging
-    // Java members into the shared map would put them in reach of the Kotlin↔Java bridge's Rule-1 lookups,
-    // which is a resolution change #74 does not ask for. Empty map on a Java-free corpus ⇒ never hits.
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> javaTypeMembers = buildJavaTypeMembers( ing );
+    // Issue #74: the same Narrower over Java's containment-derived `Class::method` map (ResolveRefs::javaTypeMembers), so a
+    // proven `Type::method` receiver resolves through the ONE type-side probe (methodOnTypeOrBases) instead of a second
+    // copy of its base walk.
     const Narrower javaNarrower;
     const ElixirResolver elixirResolver;
     // ONE apply step for every receiver rule (1 / 2 / 2c / 2b): keep the rule's definition ids that are
@@ -623,9 +621,7 @@ struct ResolveWorker : ResolveRefs
     // class or a free function in scope where the receiver is implicit, and elsewhere a definition the caller's scope
     // sees — its own file, a file it imports, Go's package directory — reached by a name that is not a local or a
     // parameter of the caller (a call THROUGH one holds whatever was passed in).
-    // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol, filled
-    // once here, where classNames and recvEv.ownerClass are final, replaces a string-keyed probe per ask
-    std::vector<std::uint8_t> ownerClassBit;   // sized and filled by the constructor, where recvEv.ownerClass is final
+    // LADDER-HOIST: ownerClassBit (ResolveRefs) answers "c's owner is a class" from one byte per symbol
     auto ownerIsClass( NodeId c ) -> std::string_view
     {
         return ownerClassBit[ c ] != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
@@ -3232,11 +3228,6 @@ struct ResolveWorker : ResolveRefs
         t.clauseAsks     = narrower.identity.clauseAsks;        t.clauseReads = narrower.identity.clauseReads;
         t.levelsQueued   = narrower.identity.levelsQueued;
         t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
-        t.memoCanonSplit     = narrower.identity.canonSplit.builds;
-        t.memoJavaCanonSplit = javaNarrower.identity.canonSplit.builds;
-        t.memoBaseEdges      = narrower.baseEdgeBuilds + javaNarrower.baseEdgeBuilds;
-        t.memoJavaMembers    = 1;   // buildJavaTypeMembers, at construction
-        t.memoOwnerClassBit  = 1;   // the constructor's fill
     }
 };
 
@@ -3651,7 +3642,11 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
 // N-worker run report the same ASKS; the work counters (builds, walks, reads) rise with the worker count exactly
 // as a split memo must — §11.1 of the profile audit measured that cost before this was written, and
 // test/resolveworkercheck.sh pins the ask totals as equal and the build totals as the same or higher.
-inline void reportResolveStats( std::span<const ResolveOut> outs )
+struct ResolveMemoBuilds   // `[mem] memo_builds`: times each shared whole-table memo was built (RESOLVE-SHARED-MEMOS)
+{
+    std::size_t canonSplit = 0, javaCanonSplit = 0, baseEdges = 0, javaMembers = 0, ownerClassBit = 0;
+};
+inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveMemoBuilds& memo )
 {
     if( !memstats::enabled() )
     {
@@ -3676,8 +3671,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs )
     rw::emitTo( stderr, "[mem] canon_split asks={} keyed={}\n", t.canonAsks, t.canonKeyed );
     rw::emitTo( stderr, "[mem] inherited asks={} walks={}\n", t.inheritedAsks, t.inheritedWalks );
     rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
-    rw::emitTo( stderr, "[mem] memo_builds canon_split={} java_canon_split={} base_edges={} java_members={} owner_class_bit={}\n", t.memoCanonSplit,
-                t.memoJavaCanonSplit, t.memoBaseEdges, t.memoJavaMembers, t.memoOwnerClassBit );
+    rw::emitTo( stderr, "[mem] memo_builds canon_split={} java_canon_split={} base_edges={} java_members={} owner_class_bit={}\n", memo.canonSplit,
+                memo.javaCanonSplit, memo.baseEdges, memo.javaMembers, memo.ownerClassBit );
 }
 
 }   // namespace rw
