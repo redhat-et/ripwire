@@ -383,7 +383,7 @@ struct ResolveWorker : ResolveRefs
         for( std::size_t s = 0; s < ownerClassBit.size(); ++s )
         {
             const std::string& owner = recvEv.ownerClass[ s ];
-            ownerClassBit[ s ]       = !owner.empty() && classNames.contains( owner ) ? kOwnerIsClass : std::uint8_t( 0 );
+            ownerClassBit[ s ]       = static_cast<std::uint8_t>( !owner.empty() && classNames.contains( owner ) );
         }
         langCandMemo.reserve( 1024 );
     }
@@ -625,18 +625,24 @@ struct ResolveWorker : ResolveRefs
     // parameter of the caller (a call THROUGH one holds whatever was passed in).
     // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol, filled
     // once here, where classNames and recvEv.ownerClass are final, replaces a string-keyed probe per ask
-    // LADDER-GROUPS: the same byte keeps Narrower::scopeNamesClass's answer for the symbol's written scope (a string assign and a
-    // string-keyed probe per ask), read on the first ask: the class table it reads is final before the resolve loop
-    static constexpr std::uint8_t kOwnerIsClass = 1, kScopeRead = 2, kScopeIsClass = 4;
     std::vector<std::uint8_t> ownerClassBit;   // sized and filled by the constructor, where recvEv.ownerClass is final
     auto ownerIsClass( NodeId c ) -> std::string_view
     {
-        return ( ownerClassBit[ c ] & kOwnerIsClass ) != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
+        return ownerClassBit[ c ] != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
     }
+    // LADDER-GROUPS: Narrower::scopeNamesClass's answer for a symbol's written scope (a string assign and a string-keyed probe
+    // per ask), kept per symbol in this worker's own byte and read on the first ask: the class table it reads is final before
+    // the resolve loop. Its own table, not ownerClassBit's spare bits: that byte is read as != 0 and may be shared read-only.
+    static constexpr std::uint8_t kScopeRead = 1, kScopeIsClass = 2;
+    std::vector<std::uint8_t> scopeClassBit;   // one byte per symbol, sized on the first ask (most runs never ask)
     auto scopeIsClass( NodeId c ) -> bool
     {
         ++ladderScopeAsks;
-        std::uint8_t& bits = ownerClassBit[ c ];
+        if( scopeClassBit.empty() )
+        {
+            scopeClassBit.assign( ing.symbols.size(), 0 );
+        }
+        std::uint8_t& bits = scopeClassBit[ c ];
         if( ( bits & kScopeRead ) == 0 )
         {
             ++ladderScopeReads;
@@ -758,11 +764,13 @@ struct ResolveWorker : ResolveRefs
     // LADDER-GROUPS (test/laddergroupscheck.sh): a memoized list's candidates by what the hedge ladder asks of them — the ones no
     // class owns, and the class-owned ones by owner name — as positions in `ids`. Built on the first call that reaches the
     // ladder with the list whole; every later call of the name reads it (ladderOpenPositions).
+    // Only for lists of kLadderGroupMin or more: a narrower list is asked candidate by candidate, a bounded cost per call, and
+    // keeps no groups. The groups are 4 bytes per candidate of such a list, in this worker, and die with it (with langCandMemo).
+    static constexpr std::size_t kLadderGroupMin = 16;
     struct LadderGroups
     {
-        using Owned = std::pair<std::string_view, std::uint32_t>;   // (owner class, position in ids)
         std::vector<std::uint32_t> freeAt;    // ascending
-        std::vector<Owned>         ownedAt;   // sorted: one owner's candidates are one run, ascending by position
+        std::vector<std::uint32_t> ownedAt;   // by ( owner class name, position ): one owner's candidates are one run, ascending
     };
     struct LangCandidates;   // defined with langCandMemo, below
     auto ladderGroupsOf( LangCandidates& memo ) -> const LadderGroups&
@@ -779,10 +787,15 @@ struct ResolveWorker : ResolveRefs
                 }
                 else
                 {
-                    memo.ladder->ownedAt.emplace_back( owner, at );
+                    memo.ladder->ownedAt.push_back( at );
                 }
             }
-            std::sort( memo.ladder->ownedAt.begin(), memo.ladder->ownedAt.end() );
+            // a total order (the position breaks ties), so the unstable sort has one answer
+            std::sort( memo.ladder->ownedAt.begin(), memo.ladder->ownedAt.end(), [ & ]( std::uint32_t a, std::uint32_t b )
+            {
+                const std::string_view oa = recvEv.ownerClass[ memo.ids[ a ] ], ob = recvEv.ownerClass[ memo.ids[ b ] ];
+                return oa != ob ? oa < ob : a < b;
+            } );
         }
         return *memo.ladder;
     }
@@ -841,11 +854,12 @@ struct ResolveWorker : ResolveRefs
         }
         if( coneOpen && !groups.ownedAt.empty() )
         {
+            const auto ownerAt   = [ & ]( std::uint32_t at ) { return std::string_view( recvEv.ownerClass[ memo.ids[ at ] ] ); };
             const auto openOwner = [ & ]( std::string_view owner )
             {
-                for( const LadderGroups::Owned& owned : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, &LadderGroups::Owned::first ) )
+                for( const std::uint32_t at : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, ownerAt ) )
                 {
-                    open.push_back( owned.second );
+                    open.push_back( at );
                 }
             };
             const std::size_t freeCount = open.size();
@@ -1223,6 +1237,32 @@ struct ResolveWorker : ResolveRefs
     static_assert( kLangCount <= 32 && kRefRoleCount <= 32, "the memo's language and role sets are 32-bit masks" );
     static constexpr std::size_t kLangCandMemoMin = 16;   // below this the walks are cheaper than the memo lookup
     HashMap<const rw::SmallVec<NodeId, 2>*, NameLangCandidates> langCandMemo;
+    // the candidates of `cand` the ladder proves, in cand's order, appended to `proved`.
+    // LADDER-GROUPS: a whole memoized list is asked by group (cand only ever loses candidates while candMemo is set, so the
+    // same size is the same list); any other list candidate by candidate, as before
+    void ladderProvedOf( LadderRefFacts& f, const std::vector<NodeId>& cand, LangCandidates* candMemo, std::vector<NodeId>& proved )
+    {
+        if( candMemo != nullptr && cand.size() == candMemo->ids.size() && cand.size() >= kLadderGroupMin && ladderOpenPositions( f, *candMemo, ladderOpenScratch ) )
+        {
+            DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
+            ++ladderGrouped;
+            for( const std::uint32_t at : ladderOpenScratch )
+            {
+                if( ladderProves( f, cand[ at ] ) )
+                {
+                    proved.push_back( cand[ at ] );
+                }
+            }
+            return;
+        }
+        for( NodeId c : cand )
+        {
+            if( ladderProves( f, c ) )
+            {
+                proved.push_back( c );
+            }
+        }
+    }
     auto fillLangCandidates( const rw::SmallVec<NodeId, 2>& ids, Lang lang, LangCandidates& out )
     {
         for( NodeId c : ids )
@@ -2608,30 +2648,7 @@ struct ResolveWorker : ResolveRefs
                 {
                     provedScratch.clear();
                     narrower.coneUnbound = false;
-                    // LADDER-GROUPS: a whole memoized list is asked by group (cand only ever loses candidates while candMemo is set, so
-                    // the same size is the same list); any other list candidate by candidate, as before
-                    if( candMemo != nullptr && cand.size() == candMemo->ids.size() && ladderOpenPositions( ladderFacts, *candMemo, ladderOpenScratch ) )
-                    {
-                        DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
-                        ++ladderGrouped;
-                        for( const std::uint32_t at : ladderOpenScratch )
-                        {
-                            if( ladderProves( ladderFacts, cand[ at ] ) )
-                            {
-                                provedScratch.push_back( cand[ at ] );
-                            }
-                        }
-                    }
-                    else
-                    {
-                        for( NodeId c : cand )
-                        {
-                            if( ladderProves( ladderFacts, c ) )
-                            {
-                                provedScratch.push_back( c );
-                            }
-                        }
-                    }
+                    ladderProvedOf( ladderFacts, cand, candMemo, provedScratch );
                     narrower.dropProvedIfUnbound( provedScratch );   // CPP-BASE-BY-NAME: the call may mean the member behind the unbound base — every candidate stays, hedged
                     if( provedScratch.empty() )
                     {
@@ -3479,7 +3496,9 @@ inline constexpr std::size_t kResolveWorkerDiminishing = 8;
 // calibration rather than a guess. Rounded UP to the larger of the two: under-estimating it is what spends
 // memory the machine does not have. (The stamp set in resolve.h is only ~4 B/symbol of it; the rest is the
 // Narrower, the ReceiverEvidence shell and the four counter arrays.)
-inline constexpr std::size_t kResolveWorkerBytesPerSymbol = 108;
+// LADDER-GROUPS adds, NOT measured, as upper bounds: 1 B/symbol (scopeClassBit, once a bare call's free candidate is asked
+// under a declared member) and 4 B per candidate of a (name, language) list of kLadderGroupMin or more that reached the ladder.
+inline constexpr std::size_t kResolveWorkerBytesPerSymbol = 113;
 
 // What the pool may add ON TOP of the footprint ingest has already spent. "capped=false" means no memory cap
 // applies at all, which is NOT the same as a budget of zero bytes.
