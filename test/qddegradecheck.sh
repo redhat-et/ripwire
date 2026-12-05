@@ -6,11 +6,11 @@
 #
 # THE CONTRACT these arms pin. Why a kind is LOCAL: every per-symbol baseline key is path-qualified (quality.h qualityKey)
 # and so is the canonical id, so an UNCHANGED file yields the same keys and metrics in both trees and no row of such a kind:
-#   * The 15 kinds split by input scope. LOCAL kinds (api-surface, complexity, error-masking, nesting, params,
+#   * The 16 kinds split by input scope. LOCAL kinds (api-surface, complexity, error-masking, nesting, params,
 #     placeholder, super-linear, tangle, verbosity) need only the changed files' trees. defect-shape is LOCAL when the changed files define
 #     the same C-family macro names on both sides and either the base's whole macro set was read (P1) or no changed
-#     file is C++ (P0); otherwise it is skipped. WHOLE-TREE kinds (dead-code, duplication, new-clone-of-reused-helper)
-#     need every file. short-horizon-churn is unavailable in the range form.
+#     file is C++ (P0); otherwise it is skipped. WHOLE-TREE kinds (dead-code, duplication, new-clone-of-reused-helper,
+#     perf-shape) need every file. short-horizon-churn is unavailable in the range form.
 #   * When the base commit fit but the target phase is projected past the limit (P1), when the guard stopped a commit's
 #     full ingest (P0), or when it stopped the target's ingest or graph after the projection said it fits (P1-late),
 #     the range form ingests only the changed files of BOTH commits (never through a cache) and runs the kinds that can
@@ -42,7 +42,7 @@
 #   (G) near misses under project:1: an empty diff, a rename-only diff, a non-code-only diff, and A..A.
 #   (H) --quality-kinds: unknown kind refused naming the 12; refused beside --quality-ack; each single kind = (A)'s rows of
 #       that kind (duplication: plus the per-group duplication row of each (A) reuse row); all 12 named = byte-identical to no flag; on the working-tree form (CHECK-DEFAULTS) a selected kind's rows
-#       are the full working-tree answer's rows of it, and all 15 named = that answer byte for byte.
+#       are the full working-tree answer's rows of it, and all 16 named = that answer byte for byte.
 #   (I) --quality-ack is never pre-empted by the projection (review C2: project:1 acks in full, the same ledger as an
 #       unpressured ack); a real stop (crawl:12) refuses it (exit 5) and leaves the ledger untouched.
 #   (J) --scope naming an unchanged file under pressure is not refused as "names nothing indexed".
@@ -87,8 +87,8 @@ echo "qddegradecheck: BIN=$BIN"
 
 LOCAL_KINDS="api-surface complexity defect-shape error-masking nesting params placeholder super-linear tangle verbosity"
 LOCAL_CSV="$( echo "$LOCAL_KINDS" | tr ' ' ',' )"
-WHOLE_KINDS="coupling,dead-code,duplication,new-clone-of-reused-helper"   # coupling (#845) reads the whole base import graph
-ALL15="api-surface,complexity,coupling,dead-code,defect-shape,duplication,error-masking,nesting,new-clone-of-reused-helper,params,placeholder,short-horizon-churn,super-linear,tangle,verbosity"
+WHOLE_KINDS="coupling,dead-code,duplication,new-clone-of-reused-helper,perf-shape"   # coupling (#845) reads the whole base import graph
+ALL16="api-surface,complexity,coupling,dead-code,defect-shape,duplication,error-masking,nesting,new-clone-of-reused-helper,params,perf-shape,placeholder,short-horizon-churn,super-linear,tangle,verbosity"
 
 g(){ git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
 
@@ -273,7 +273,7 @@ fi
 
 # ── (E) P0: the guard cut the base commit's FULL ingest (crawl seam: the full tree has more entries than the changed set) ─
 qd RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache; cp "$WORK/o" "$WORK/E.xml"; cp "$WORK/e" "$WORK/E.err"; ERC=$RC
-if [ -s "$WORK/E.xml" ] && [ "$( attr "$WORK/E.xml" kinds_skipped )" = "coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper" ] \
+if [ -s "$WORK/E.xml" ] && [ "$( attr "$WORK/E.xml" kinds_skipped )" = "coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper,perf-shape" ] \
    && [ "$( attr "$WORK/E.xml" ingest_scope )" = changed-files ] && [ "$( ingests )" = 3 ] && [ "$ERC" = "$( degrc "$WORK/E.xml" )" ]; then
     ok "(E) P0: the cut full ingest is never scored; the changed files answer (rc=$ERC); defect-shape skipped (a changed C++ file)"
 else
@@ -315,7 +315,7 @@ for ext in c m h cc hpp; do
     printf 'int one( int v ) { return v + 1; }\n' >"$FX3/src/x.$ext"; g "$FX3" add -A; g "$FX3" commit -qm target
     ( cd "$FX3" && TMPDIR="$WORK/tmp" RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache >"$WORK/E3.xml" 2>/dev/null )
     want="$WHOLE_KINDS"; why="defect-shape stays local"
-    case "$ext" in c|m) ;; *) want="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper"; why="defect-shape needs the whole macro set" ;; esac
+    case "$ext" in c|m) ;; *) want="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper,perf-shape"; why="defect-shape needs the whole macro set" ;; esac
     if [ "$( attr "$WORK/E3.xml" kinds_skipped )" = "$want" ]; then
         ok "(E3) P0, a changed .$ext file: kinds_skipped=\"$want\" ($why)"
     else no "(E3) P0, a changed .$ext file: kinds_skipped=\"$( attr "$WORK/E3.xml" kinds_skipped )\", want \"$want\""; fi
@@ -359,7 +359,7 @@ else no "(G) A..A: rc $r1 vs $r2 or the answers differ"; fi
 # ── (H) --quality-kinds ───────────────────────────────────────────────────────────────────────────────────────
 qd "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity,dupe --no-cache
 if [ "$RC" = 1 ] && [ ! -s "$WORK/o" ] && grep -q "dupe" "$WORK/e" && grep -q "new-clone-of-reused-helper" "$WORK/e" && grep -q "short-horizon-churn" "$WORK/e"; then
-    ok "(H) an unknown kind is refused (exit 1) naming it and the 15 kinds"
+    ok "(H) an unknown kind is refused (exit 1) naming it and the 16 kinds"
 else no "(H) unknown kind: rc=$RC stderr: $( head -c 300 "$WORK/e" )"; fi
 qd "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity --quality-ack --no-cache
 if [ "$RC" = 1 ] && [ ! -e "$FX/.ripwire_quality_acks" ] && grep -q -- '--quality-kinds.*--quality-ack\|--quality-ack.*--quality-kinds' "$WORK/e" && ! grep -q 'unknown flag' "$WORK/e"; then
@@ -378,7 +378,7 @@ qdin "$FW" "$BIN" . --quality-delta --no-cache; wrc=$RC; cp "$WORK/o" "$WORK/W.x
 [ -n "$( rows "$WORK/W.xml" complexity )" ] && [ -n "$( rows "$WORK/W.xml" error-masking )" ] \
     && ok "(H) presence: the working-tree answer has complexity and error-masking rows (rc=$wrc)" \
     || no "(H) presence: the working-tree answer lacks complexity or error-masking rows (rc=$wrc): $( head -c 300 "$WORK/e" )"
-NOTHERS=$(( $( printf '%s\n' "$ALL15" | tr ',' '\n' | grep -c . ) - 1 ))   # every kind but the selected one
+NOTHERS=$(( $( printf '%s\n' "$ALL16" | tr ',' '\n' | grep -c . ) - 1 ))   # every kind but the selected one
 for k in complexity error-masking; do
     qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$k" --no-cache
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/W.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ] \
@@ -386,8 +386,8 @@ for k in complexity error-masking; do
         ok "(H) working tree --quality-kinds=$k: exactly the full answer's $k rows, the other $NOTHERS in kinds_skipped= (selector)"
     else no "(H) working tree --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/W.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why ) skipped=$( attr "$WORK/o" kinds_skipped ) stderr: $( head -c 200 "$WORK/e" )"; fi
 done
-qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$ALL15" --no-cache
-if [ "$RC" = "$wrc" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/W.xml"; then ok "(H) working tree, all 15 named: byte-identical to no selector"; else no "(H) working tree, all 15 named: rc=$RC (want $wrc) or output differs"; fi
+qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$ALL16" --no-cache
+if [ "$RC" = "$wrc" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/W.xml"; then ok "(H) working tree, all 16 named: byte-identical to no selector"; else no "(H) working tree, all 15 named: rc=$RC (want $wrc) or output differs"; fi
 # A single clone kind keeps its per-group rows (#809, the 0.7.1 notes): one clone, one row is a merge of the full answer, so
 # --quality-kinds=duplication prints (A)'s duplication rows PLUS the duplication row of each group (A) reports as
 # new-clone-of-reused-helper — exactly one per reuse row, same members, and no other.
@@ -413,7 +413,7 @@ for k in api-surface complexity dead-code defect-shape error-masking nesting new
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ]; then ok "(H) --quality-kinds=$k: exactly (A)'s $k rows"
     else no "(H) --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/A.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why )"; fi
 done
-qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$ALL15" --no-cache
+qd "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$ALL16" --no-cache
 if [ "$RC" = "$ARC" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/A.xml"; then ok "(H) all 12 named: byte-identical to no selector"; else no "(H) all 12 named: rc=$RC or output differs from (A)"; fi
 
 # ── (I) --quality-ack: the projection never pre-empts it (C2); a real stop refuses it ───────────────────────────
@@ -641,7 +641,7 @@ qd RIPWIRE_TEST_MEMGUARD=crawl:12 "$BIN" . --quality-delta=HEAD~1..HEAD --qualit
 if [ "$RC" = 5 ] && [ ! -s "$WORK/o" ] && [ "$( grep -c '^ripwire: [^c]' "$WORK/e" )" = 1 ] && grep -q 'defect-shape' "$WORK/e"; then
     ok "(R) a defect-shape-only selection the changed files cannot decide (a changed C++ file, no whole macro set) refuses (exit 5) — never an empty pass"
 else no "(R) defect-shape-only under a stop: rc=$RC stdout=$( wc -c <"$WORK/o" | tr -d ' ' )B stderr: $( grep '^ripwire: [^c]' "$WORK/e" | head -c 300 )"; fi
-REPLAY_KINDS="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper"
+REPLAY_KINDS="coupling,dead-code,defect-shape,duplication,new-clone-of-reused-helper,perf-shape"
 qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD "--quality-kinds=$REPLAY_KINDS" --no-cache
 if [ -s "$WORK/o" ] && ! hasattr "$WORK/o" ingest_scope && [ "$( rows "$WORK/o" )" = "$( rows "$WORK/A.xml" "$REPLAY_KINDS" )" ] && [ -n "$( rows "$WORK/o" )" ] \
    && { [ "$RC" = 0 ] || [ "$RC" = 2 ]; }; then
@@ -785,7 +785,7 @@ if [ "$RC" = 6 ] && [ "$( attr "$WORK/o" gating )" = 0 ] && [ -n "$( rows "$WORK
 else no "(V) rc=$RC gating=$( attr "$WORK/o" gating ) rows=$( rows "$WORK/o" | grep -c . )"; fi
 
 # ── (W) C1: a selector's exclusions are not memory cuts ─────────────────────────────────────────────────────────
-others(){ echo "$ALL15" | tr ',' '\n' | grep -vx -e "$1" -e "${2:-}" | paste -sd, -; }   # the 15 kinds without $1 (and $2)
+others(){ echo "$ALL16" | tr ',' '\n' | grep -vx -e "$1" -e "${2:-}" | paste -sd, -; }   # the 16 kinds without $1 (and $2)
 emptyskip(){ grep -q 'skipped *$' "$WORK/e"; }
 qd RIPWIRE_TEST_MEMGUARD=project:1 "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity --no-cache
 if [ "$( attr "$WORK/o" ingest_scope )" = changed-files ] && [ "$( attr "$WORK/o" kinds_skipped )" = "$( others complexity )" ] \

@@ -1198,7 +1198,7 @@ inline FromTraceResult logLiteralBundle( const IngestResult& ing, const std::str
         {
             const std::uint64_t id = s.sym != kNoNode ? ( std::uint64_t( 1 ) << 63 ) | std::uint64_t( s.sym )
                                                       : ( std::uint64_t( s.fileId ) << 32 ) | std::uint64_t( s.line );
-            const auto it = std::ranges::lower_bound( seen, id );
+            const auto it = sortutil::lowerBound( seen, id );
             if( it != seen.end() && *it == id ) { continue; }
             seen.insert( it, id );
             rows.push_back( std::move( s ) );

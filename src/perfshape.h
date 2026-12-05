@@ -31,6 +31,8 @@
 #include <string>
 #include <string_view>
 
+#include "infra/namesplit.h"   // isIdentChar — the ONE ASCII identifier-byte test
+
 namespace rw::perfshape
 {
 
@@ -309,9 +311,9 @@ inline bool defMarkedDeprecated( std::string_view src, std::string_view name, st
 // file imports (`urllib.parse.splitquery( x )`, Go's `httpclient.UserAgentString()`).
 enum class CallReceiver : unsigned char { None, Imported, Other };
 
-inline constexpr bool isIdentByte( char c ) noexcept
+inline bool isIdentByte( char c ) noexcept
 {
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '$';
+    return namesplit::isIdentChar( c ) || c == '$';   // the house ASCII identifier byte, plus JS/PHP's `$`
 }
 
 // True when a line of `src` that reads as an import (import / from / use / require / a Go import-block path) names `root`
