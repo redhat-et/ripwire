@@ -888,6 +888,10 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // MCP verbs. Head term like disk_walk_failed=/refs_dropped= above; --notes itself is unaffected (its own
     // lines_skipped=/refused= rows already have readings, further up this table).
     { "notes_degraded",    "notes_degraded=1: the .ripwire_notes sidecar had unreadable lines or was refused this run (the notes verb's own listing names which)" },
+    // D7 (notestale.h): a surfaced note whose target changed since the commit it was written at. Present-only on the
+    // <note> element (wholeDoc, onTag) — a note on an unchanged target keeps its bytes, and so does this legend.
+    { "stale",             "<note stale=1 changed_since=SHA>: the note's target (symbol definition or file) changed since that commit; the note is still served, read the code before following it", true, "note" },
+    { "changed_since",     "changed_since=SHA: the commit a stale note's target was compared against (its sha=)", true, "note" },
     // 0.6.6 shallow-history honesty (gitstamp.h shallowAttr): the root of owners / hotspots / cochange on a depth-limited
     // clone. A head term — --doctor's <c shallow=> row (onTag "c", further down) is the same fact on another element.
     { "shallow",           "shallow=1: a depth-limited clone; churn, bf=/share= and co-change count only the commits fetched (deepen or unshallow it)" },
@@ -1390,6 +1394,13 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // definition at all — invisible until a roster run's own working-tree arm happened to touch a
     // file with zero real-body symbols (a doc/test-only diff), which is common and not an edge case.
     { "anchoring", "anchoring=file-level: a whole-file fallback row for a file with no real-body symbols, counted like any other changed file, just not attributed to one inside it", true, "sym", MapHeaderRead::No, {}, "merge-scout" },
+    // The contract lane (mergescoutcontract.h; writeScoutPair / writeScoutLanding): rows a pair prints only when one arm
+    // moved a parameter count the other arm's new call still passes the old way, so every reading here is present-only.
+    { "contracts", "pair contracts=N: its <contract> rows, a cross-symbol break neither conflicts= nor risks= counts; a floor (calls bind by name)", true, "pair", MapHeaderRead::No, {}, "merge-scout" },
+    { "contracts_ok", "pair contracts_ok=0: an arm's tree could not be re-read for the contract check, so contracts= is unknown, not zero", true, "pair", MapHeaderRead::No, {}, "merge-scout" },
+    { "by", "contract p= id= by= params_was= params_now= in= site= args=: arm by= moved callee id='s parameter count (params_was= to params_now=); the pair's other arm calls it in in= at site= (file:line) passing args= arguments, valid on its own tree and fitting no definition of the name on by='s or added by its own arm", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
+    { "amb_defs", "contract amb_defs=K: the callee's name has K definition sites the merge would hold (by= arm's plus the site arm's own), and the call fits none", true, "contract", MapHeaderRead::No, {}, "merge-scout" },
+    { "contract_fix", "landing contract_fix=: the arms that must refit a call site; no order removes a contract break, and on a conflict tie the by= arm lands first", true, "landing", MapHeaderRead::No, {}, "merge-scout" },
     // owners: src/verbs_report.h (CLI owners emitter near the <owners files=> comment); <uniform/> fold
     { "files", "files=N: files analysed", false, "owners", MapHeaderRead::No, {}, "owners" },
     { "files", "files=N: single-author files folded into this one row; detail=1 lists each", true, "uniform", MapHeaderRead::No, {}, "owners" },
@@ -1547,6 +1558,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // B31 USES-UNARMED-DISCLOSE (src/countfloor.h usesRolesUnindexed), present-only
     { "unindexed_roles", "unindexed_roles=read,write,type: such sites go uncaptured for some or all users of this definition (its language, or the C users of a C-family header), so count= is a floor: every call, value, import and extends site, only the captured read, write and type ones; a zero is not a count of its uses (grep lists the text uses)", false, "uses", MapHeaderRead::No, {}, "uses" },
     { "decl_scan", "decl_scan=capped: the scan for a lexical member declaration of this name (a field of a type whose language extracts no fields) stopped at its 16 MiB budget, so external=1 is unchecked past it (grep finds the declaration)", false, "uses", MapHeaderRead::No, {}, "uses" },
+    // USES-FILEGROUP (src/usesgroup.h): the file-grouped rows, read exactly where an <f p=> group rides (a <u l=> row)
+    { "l", "<f p=file><u role= l=line,.. in=>: one site per l= line, its in_id= is p::in", true, "u", MapHeaderRead::No, {}, "uses" },
     // XF-ALIAS-HOP (src/aliashop.h AliasReach): the sites written through an alias of of=, present-only
     { "via", "<u via=\"alias\" alias=A>: the site is written as the alias A, whose written target reaches of= (the head or a template argument, up to 4 alias hops); never a call edge; listed after the direct rows, counted in count= when that A is the one in scope at the site (its file, or a namespace or class enclosing it)", true, "u", MapHeaderRead::No, "alias", "uses" },
     { "hedge", "<u hedge=\"name\">: the alias site is matched by name only (no reaching alias encloses it, or a namesake does); listed last, in no count=", true, "u", MapHeaderRead::No, {}, "uses" },
@@ -1728,7 +1741,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "origin", "r origin=new-symbol: a finding on NEW code; moved: its body left another name or file, never gating (absent: preexisting-worse)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "churn", "r churn=self|ambient|unknown: the edit modifies lines committed inside the churn window (self) or only adds/touches older ones (ambient); unknown: the blame failed (unread_history=); informational", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "idiom", "r idiom=: the recognized clone-body shape of a duplication row", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "facet", "r facet=failure-default: an error-masking row whose growth includes a read/parse/spawn failure returned as an empty success; it never gates by itself. On a placeholder row: debug-leftover (its growth includes an added debug print). On a coupling row: new-cycle (gates outside test scope) or coupling-change (report-only)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // QD-COUPLING (#845): the coupling row's tail (quality.h Regression::attrs, qcoupling.h CouplingFinding::attrs)
     { "at", "r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "cbo", "r cbo=/rfc=: at=class: the coupled types as one set (C&K CBO) / its methods plus the methods they call (RFC), baseline..now", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines rfc=
@@ -1739,7 +1752,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "scope", "r scope=test: a new cycle whose new files are all test code: sev=minor, never gating", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "monster", "r monster=1: over 5x the ccx bar and grew by now-was (10+): major at any %; put the new branch in a helper", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "similar", "r similar=N: the params list is new or grew and holds N>=3 adjacent same-typed params (C/C++); a swapped call compiles; pass a named struct; never gates", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "why", "r why=: a tangle row's risen inputs, a minor clone row's differing operands or shrunk member, an unhandled-arm row's values with no outcome (add the arm or a default), a count-drift row's count against what its list or the tree's name array holds", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "rule", "r rule=: a perf-shape row's shape (a hint, never gates): deprecated-call = the symbol calls more in-repo names marked deprecated than at the baseline (why= lists them; matched by name, a floor)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "why", "r why=: a perf-shape row's deprecated names called now, a tangle row's risen inputs, a minor clone row's differing operands or shrunk member, an unhandled-arm row's values with no outcome (add the arm or a default), a count-drift row's count against what its list or the tree's name array holds", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // fix= rides on complexity rows WITHOUT why= (repeateddecision.h), so a row of its own: under the why row a complexity-only
     // answer emitted fix= with no definition (legendcoveragecheck G, quality-delta-refs-default | r@fix).
     { "fix", "r fix=: the shape the row calls for, with its lines (name the decision once / name the loop once: one condition or loop body repeated); report-only", true, "r", MapHeaderRead::No, {}, "quality-delta" },
@@ -1840,6 +1854,16 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "innermost", "innermost=1: the innermost in-corpus frame (rank 1); its full body is served", true, "frame", MapHeaderRead::No, {}, "from-trace" },
     // 0.6.6 D2: present-only — the root marker beside a next= that names a def handle instead of a spliced line
     { "line_mismatch", "line_mismatch=1: the innermost frame's name bound to a def in another file; next= names the def, not a line", true, "ctx", MapHeaderRead::No, {}, "from-trace" },
+    // E10 (r1204): the no-frame reading — src/tracelocus.h logLiteralBundle (<loglit> + <site> rows); present-only, so a frame answer's legend is unchanged
+    { "fragments", "loglit: no frame in the input, so its lines were read as log/exception MESSAGES and matched to string literals (format holes as wildcards); lines=/read=/matched=: non-empty input lines / those read (the first 64) / those with a site; fragments=: literal fragments searched; comments and code are never literals", true, "loglit", MapHeaderRead::No, {}, "from-trace" },   // also defines lines= read= matched=
+    { "sites", "loglit sites=/shown=: emitting sites matched / rows listed (the first 10)", true, "loglit", MapHeaderRead::No, {}, "from-trace" },   // also defines shown=
+    { "tie", "loglit tie=N: the first N rows share the best evidence; the input cannot tell them apart, so no next= is named", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "frag_capped", "loglit frag_capped=N: N searched fragments hit more than 1024 lines, the rest never scored", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "scan_unclean", "loglit scan_unclean=N: N fragment scans were incomplete (budget or unreadable file)", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "sites_floor", "loglit sites_floor=1: frag_capped= or scan_unclean= fired, so sites= and tie= are floors and rank 1 may be outranked by an unscored site; no next= is named", true, "loglit", MapHeaderRead::No, {}, "from-trace" },
+    { "via", "site via=log-literal: a string literal that renders the message, NOT a stack frame", true, "site", MapHeaderRead::No, {}, "from-trace" },
+    { "match", "site match=exact|fragment: the literal (holes as wildcards) renders the whole message / shares only fragments of it", true, "site", MapHeaderRead::No, {}, "from-trace" },
+    { "ln", "site r=N ln=N: rank N, rows in r= order; the input line this site renders; p=/l= the literal's file and line, n=/t= its enclosing symbol", true, "site", MapHeaderRead::No, {}, "from-trace" },
     // batch: src/mcpverbs.h (the <batch>/<q> emit)
     { "verb", "i=/verb=/ok=: sub-query index, its verb text, 1 answered (payload in CDATA) or 0 failed", true, "q", MapHeaderRead::No, {}, "batch" },   // also defines i= ok=
     { "err", "err=: why an ok=0 sub-query failed; no payload follows", true, "q", MapHeaderRead::No, {}, "batch" },
@@ -2182,6 +2206,98 @@ inline CompactRootInfo findCompactRoot( std::string_view doc ) noexcept
         return r;
     }
     return r;
+}
+
+// ── --legend=last ON EVERY VERB (r1204 lane legend-last-all-verbs, finding D1 O1) ──────────────────────────────────────
+// --for serves its own answer-first page (verbs_for.h); every other XML verb reaches stdout through the compact capture, and
+// until this lane a spelled --legend=last there was accepted and changed NO byte — a flag that silently does nothing. This moves
+// the answer's ONE legend comment (`<!-- ripwire VERB schema=...: ... -->`) after the rows and nothing else, keeping its parent:
+// a legend in the prolog goes to the epilog (straight after the root's close tag — a comment is legal Misc there), a legend
+// that opens the root goes straight before the root's close tag. A permutation: same bytes, same est_tokens= price, one legend
+// (G4 is about the count). test/legendlastcheck.sh (L3) holds it to "differs from the default by legend placement only".
+// No legend where the compact layer puts one, or a root with no close tag ending the answer: NotApplicable, and the caller
+// refuses the flag rather than serving the legend-first answer under a name that promised otherwise.
+enum class LegendLastOutcome : std::uint8_t
+{
+    Last,             // the answer now ends with its legend (moved there, or already there)
+    NotApplicable,
+};
+
+// [begin, end) of a "<!-- ripwire KEY schema=...:" comment that sits in the prolog or is the root's first child; npos otherwise
+// (a legend deeper in, or none — the caller does not guess).
+[[nodiscard]] inline std::pair<std::size_t, std::size_t> findLeadingLegend( std::string_view doc, const CompactRootInfo& root ) noexcept
+{
+    constexpr std::string_view kOpen      = "<!-- ripwire ";
+    const auto                 legendEnds = [doc, kOpen]( std::size_t at ) noexcept
+    {
+        if( at == std::string_view::npos || !doc.substr( at ).starts_with( kOpen ) )
+        {
+            return std::string_view::npos;
+        }
+        const std::size_t end    = doc.find( "-->", at );
+        const std::size_t colon  = doc.find( ':', at );
+        const std::size_t schema = doc.find( " schema=", at );
+        return ( end != std::string_view::npos && schema < colon && colon < end ) ? end + 3 : std::string_view::npos;
+    };
+    const std::size_t prologAt = doc.substr( 0, root.openBegin ).find( kOpen );
+    if( const std::size_t end = legendEnds( prologAt ); end != std::string_view::npos && end <= root.openBegin )
+    {
+        return { prologAt, end };
+    }
+    const std::size_t childAt = doc.find_first_not_of( " \n\r\t", root.openEnd );
+    if( const std::size_t end = legendEnds( childAt ); end != std::string_view::npos )
+    {
+        return { childAt, end };
+    }
+    return { std::string_view::npos, std::string_view::npos };
+}
+
+// Does everything from `from` on consist of whitespace and whole comments (the XML epilog this layer may append a comment to)?
+[[nodiscard]] inline bool epilogHoldsOnlyComments( std::string_view view, std::size_t from ) noexcept
+{
+    for( std::size_t at = view.find_first_not_of( " \n\r\t", from ); at != std::string_view::npos; )
+    {
+        const std::size_t commentEnd = view.substr( at ).starts_with( "<!--" ) ? view.find( "-->", at ) : std::string_view::npos;
+        if( commentEnd == std::string_view::npos )
+        {
+            return false;
+        }
+        at = view.find_first_not_of( " \n\r\t", commentEnd + 3 );
+    }
+    return true;
+}
+
+[[nodiscard]] inline LegendLastOutcome moveLegendLast( std::string& doc )
+{
+    const CompactRootInfo root = findCompactRoot( doc );
+    if( root.tag.empty() )
+    {
+        return LegendLastOutcome::NotApplicable;
+    }
+    const std::string_view view( doc );
+    const auto [begin, end] = findLeadingLegend( view, root );
+    // Where the root ends: its close tag, or the open tag itself when the root is self-closed (a rowless --quality-delta). Only
+    // whitespace and whole comments may follow it (a data comment such as <!--history_policy ...--> is legal epilog), or there is no
+    // one place that is "after the rows".
+    const bool        selfClosed = root.openEnd >= 2 && view[ root.openEnd - 2 ] == '/';
+    const std::string closeTag   = "</" + std::string( root.tag ) + ">";
+    const std::size_t closeAt    = selfClosed ? root.openEnd : view.rfind( closeTag );
+    const std::size_t rootEnd    = selfClosed || closeAt == std::string_view::npos ? closeAt : closeAt + closeTag.size();
+    const bool        epilogOk   = rootEnd != std::string_view::npos && rootEnd >= root.openEnd && epilogHoldsOnlyComments( view, rootEnd );
+    const bool inProlog = begin != std::string_view::npos && end <= root.openBegin;
+    if( !epilogOk || begin == std::string_view::npos || ( !inProlog && selfClosed ) )
+    {
+        // an answer that already ends with its legend (an answer-first page) IS the --legend=last order: nothing to move, nothing refused
+        const std::size_t tailLegend = view.rfind( "<!-- ripwire " );
+        return tailLegend != std::string_view::npos && tailLegend > root.openEnd ? LegendLastOutcome::Last : LegendLastOutcome::NotApplicable;
+    }
+    // a prolog legend goes to the very end of the answer (after any epilog comment); a first-child legend to just before </root>
+    const std::size_t docEnd = view.find_last_not_of( " \n\r\t" ) + 1;
+    const std::string legend( view.substr( begin, end - begin ) );
+    const std::size_t target = ( inProlog ? docEnd : closeAt ) - legend.size();   // offset after the erase below
+    doc.erase( begin, legend.size() );
+    doc.insert( target, legend );
+    return LegendLastOutcome::Last;
 }
 
 // The HEAD of the document: the root's open tag plus its FIRST CHILD's open tag (the <ctx>-wrapped verbs —

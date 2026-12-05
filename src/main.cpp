@@ -86,6 +86,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "binstale.h"              // --doctor's tracked-binary-staleness check (git-order, not mtime)
 #include "codexdoctor.h"           // --doctor --agent=codex: live binary/skills/hooks/MCP surface parity
 #include "crossref.h"              // --stray-content / --whereis — the cross-branch content index
+#include "notestale.h"             // D7: markStaleNotes — a surfaced note whose target changed since its sha says so
 #include "qdbestsince.h"           // D4: quality::tangleBestSince — the --quality-delta ratchet's history reader
 #include "qdunscanned.h"           // CHECK-DEFAULTS: quality::worktreeUnscannedLangs / rangeUnscannedLangs — the --quality-delta unscanned_langs= changed files
 #include "darkflags.h"             // --flags — the dark-content (compile/cmake/env gate) dashboard
@@ -98,6 +99,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
                                     // status ledger, terminal glyphs, stale hourglass lines, undischarged owed mentions)
 #include "gitoracle.h"             // --with-history: the shared "was this name ever here" git-history oracle
 #include "mergescout.h"            // L1: --merge-scout=REF[,REF...] — read-only cross-branch overlap + landing order
+#include "mergescoutcontract.h"    // --merge-scout's contract lane: one arm moves a parameter list, the other arm's new call still passes the old one
 #include "landingplan.h"           // --stray-content --plan — composes crossref's sweep with mergescout's overlap oracle
 #include "lanes.h"                 // --plan-lanes=N --task / --plan-lanes --brief — the PRE-HOC lane plan (JSON on stdout)
 #include "exemplar.h"              // A3-F5: shared --exemplar selection (ccx ceiling + fixture penalty + task→kind confidence)
@@ -975,6 +977,8 @@ std::optional<int> runNotes( const MainDispatch& d )
         notes::NotesReadStats    noteStats;
         std::vector<notes::Note> all = notes::readNotesRelative( notes::notesPath( d.root ), d.root, noteStats );
         notes::sortNotes( all );
+        notes::markStaleNotes( all, ing, d.root, !cfg.noCache );   // D7: stale="1" changed_since= on a note whose target moved on
+        const bool anyStale = std::any_of( all.begin(), all.end(), []( const notes::Note& n ) { return n.stale; } );
 
         // the set of LIVE targets in the indexed tree: every symbol's canonical id + every file path, BOTH
         // relativized against d.root (relForHash) to match the root-relative `all` targets above.
@@ -1022,6 +1026,12 @@ std::optional<int> runNotes( const MainDispatch& d )
                            " both omitted entirely on a note stored before provenance stamping (absent means none recorded, never empty) -->",
                            all.size(), targetCount, danglingCount );
             w.write( hdr );
+            // D7: the stale pair's definition, present ONLY when some row carries it (an all-fresh listing keeps its bytes).
+            if( anyStale )
+            {
+                w.write( "<!-- stale=\"1\" changed_since=SHA: this note's target (the symbol's definition, or the file) changed since that commit;"
+                         " the note is still listed: read the code before following it. Absent: unchanged, or not checkable (no sha=, git unavailable) -->" );
+            }
             // The read's own shortfall, on <notes> itself and ONLY when there is one (a clean sidecar's bytes are
             // unchanged), each carrying its definition in the same write so the attribute is never undefined where met.
             if( noteStats.symlinkRefused )
@@ -4561,6 +4571,22 @@ static void applyCliSeenPosture( const rw::Config& cfg, std::string& doc )
     }
 }
 
+// --legend=last on a captured (non---for) verb: the legend goes after the rows (compactlegend.h moveLegendLast). Only a SPELLED
+// `last` moves anything — the default posture also sets legendAnswerFirst, which is why this reads legendSpelled, and why every
+// default answer stays byte-identical. An answer with no leading legend to move is REFUSED, naming the flag and the accepted form:
+// serving it legend-first under --legend=last is the accepted-and-ignored flag this stage exists to end. false = refused.
+[[nodiscard]] static bool applyCliLegendLast( const rw::Config& cfg, std::string& doc )
+{
+    if( cfg.legendSpelled != "last" || rw::moveLegendLast( doc ) == rw::LegendLastOutcome::Last )
+    {
+        return true;
+    }
+    const rw::CompactRootInfo root = rw::findCompactRoot( doc );
+    rw::emitTo( stderr, "ripwire: --legend=last moves the legend after the rows, and this answer (<{}>) carries no leading legend to move — "
+                        "rerun with --legend=compact (e.g. ripwire <dir> --callers=SYM --legend=compact)\n", std::string_view( root.tag.data(), root.tag.size() ) );
+    return false;
+}
+
 // ITEM D: the prose-free DEFAULT, applied to a finished compact answer. Runs when nobody asked for a posture, or when
 // --legend=dict named this one; an asked --legend=compact clears legendProseOff and is the registered opt-out (D3).
 static void applyCliDictPosture( const rw::Config& cfg, std::string& doc )
@@ -4638,6 +4664,10 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
             // leaves the ref answer alone, so the order is safe either way rather than merely untested.
             applyCliDictPosture( cfg, doc );
             applyCliSeenPosture( cfg, doc );   // LS1: refused beside either posture above, so at most one of the three reduces
+            if( !applyCliLegendLast( cfg, doc ) )   // LAST: placement only, after every stage that reads or rewrites the legend
+            {
+                return 1;
+            }
             return emitCaptured();
         case rw::CompactOutcome::NotXml:
             if( cfg.legendDefaulted )
@@ -6779,7 +6809,13 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // (a workspace has no single repo root — notes are a per-repo artifact), and nullptr when EMPTY so every
     // surfacing seam (--for/--expand/MCP) stays byte-identical when there is nothing to show — the inertness
     // contract. Retrieval handlers below read notesPtr; --note-add/--notes have their own handler.
-    const rw::notes::NoteIndex noteIndex = multiRoot ? rw::notes::NoteIndex{} : rw::notes::loadNoteIndex( root );
+    rw::notes::NoteIndex noteIndex = multiRoot ? rw::notes::NoteIndex{} : rw::notes::loadNoteIndex( root );
+    // D7: a note whose target changed since its sha carries stale="1" changed_since= wherever it is surfaced. Inert (no
+    // I/O, no git) when no note is stamped; --notes/--note-add mark their own read (runNotes), so they skip this one.
+    if( !noteIndex.empty() && !cfg.notesList && !cfg.noteAddFlag )
+    {
+        rw::notes::markStaleNotes( noteIndex, ing, !cfg.noCache );
+    }
     const rw::notes::NoteIndex* const notesPtr = ( !multiRoot && !noteIndex.empty() ) ? &noteIndex : nullptr;
     // L3 follow-up (CodeRabbit 4053600616): read BEFORE notesPtr's emptiness nulling, so a sidecar that left
     // EVERY line unparsed (notes empty, but the read was not clean) still reaches the map/--expand roots —

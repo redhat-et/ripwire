@@ -762,6 +762,7 @@ for _g in \
     legenddefaultcheck \
     legenddriftcheck \
     legendhavecheck \
+    legendlastcheck \
     legendrefcheck \
     legendseenblockcheck \
     legendseencheck \
@@ -899,6 +900,7 @@ for _g in \
     notecanoncheck \
     notescheck \
     notesdegradecheck \
+    notestalecheck \
     notfoundtextcheck \
     nsfiltercheck \
     nulbytecheck \
@@ -987,10 +989,12 @@ for _g in \
     qbaselineproducercheck \
     qchurncheck \
     qchurnmemocheck \
+    qchurnwhitespacecheck \
     qdclonepaircheck \
     qdconstructscheck \
     qdcouplingcheck \
     qdcycletypecheck \
+    qddebugleftovercheck \
     qddegradecheck \
     qddialscheck \
     qdentryceilingcheck \
@@ -999,6 +1003,7 @@ for _g in \
     qdkindcountcheck \
     qdmetricfixcheck \
     qdmonstercheck \
+    qdperfshapecheck \
     qdrangecheck \
     qdrefpaircheck \
     qdrenameidentitycheck \
@@ -1260,6 +1265,7 @@ for _g in \
     unrescalleescheck \
     unresolvedcheck \
     usescheck \
+    usesgroupcheck \
     usesliteralcheck \
     usesselectorcheck \
     usesunarmedcheck \

@@ -1360,6 +1360,14 @@ Discloses: `cells_capped`, `decls_capped`
 | `kMaxCells` | `2048` | — | — |
 | `kRowCap` | `40` | — | — |
 
+### `src/notestale.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kStaleCacheMaxRows` | `4096` | — | a blow-up guard: past it only this run's rows are kept |
+
 ### `src/notfoundtext.h`
 
 Discloses: **none**
@@ -1470,6 +1478,14 @@ Discloses: `ellipsis_capped`, `hits_capped`
 | `kMaxHits` | `5000` | — | same per-verb budget --match spends |
 | `kMaxMetavars` | `32` | — | bindings live in a fixed-size env on the stack |
 | `kMaxPatternBytes` | `4096` | — | a pattern is a code SHAPE, not a file |
+
+### `src/perfshape.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxPerfRules` | `4` | — | a u32 holds four byte counters |
 
 ### `src/prcontext.h`
 
@@ -1761,10 +1777,13 @@ Discloses: `capped`
 
 ### `src/tracelocus.h`
 
-Discloses: `name_ladder_capped`
+Discloses: `frag_capped`, `name_ladder_capped`
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kLogLiteralHitsPerFragment` | `1024` | — | hits scored per searched fragment; frag_capped= counts the cut ones and the |
+| `kLogLiteralMaxLines` | `64` | — | message lines read; lines= counts them all, read= the ones read |
+| `kLogLiteralRowsShown` | `10` | — | rows listed; sites= is the total |
 | `kMeasuredDigitsPricedWidth` | `6` | OUTPUT | — |
 | `kNameCandidateCap` | `8` | OUTPUT | — |
 | `kTestHopBasenameRowCap` | `3` | OUTPUT | — |

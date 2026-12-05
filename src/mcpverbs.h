@@ -40,6 +40,7 @@
 #include "callhierarchy.h"  // H14/M13: the shared 1-hop call-hierarchy computation — find_symbol / find_referencing_symbols
 #include "graphlegend.h"   // §H4 §3.4: the ONE counts_floor= marker + shared graph-count legend wording (CLI ≡ MCP)
 #include "crossref.h"      // the shared cross-branch content index (whereis / stray_content)
+#include "notestale.h"     // D7: loadMarkedNoteIndex — the CLI surfaces' stale reading, on the MCP verbs too
 #include "qdbestsince.h"   // D4: quality::tangleBestSince — quality_delta's ratchet (CLI parity)
 #include "qdunscanned.h"   // CHECK-DEFAULTS: quality::worktreeUnscannedLangs — quality_delta's unscanned_langs= (CLI parity)
 #include "darkflags.h"     // the shared dark-content gate harvest (flags)
@@ -51,6 +52,7 @@
 #include "compactlegend.h" // M1: applyCompactDialect — the batch sub-answer compaction (applyCompactToBatchSubs)
 #include "sarif.h"         // G1 (2026-08-15): rw::sarif::rootRelativeUri/rootPrefixOf — grepHitsJson's root-relative `file` (CLI ≡ MCP, no re-derivation)
 #include "slice.h"         // lane/tc-sliceat: the shared --slice / MCP slice def-use core (sliceBundleText — ONE emitter, two surfaces)
+#include "usesgroup.h"     // USES-FILEGROUP: UseRowGrouper — the file-grouped <u> rows of the uses verb (CLI ≡ MCP)
 #include "fielduses.h"     // the member-variable round: the ONE --uses=Owner.field renderer (renderFieldUses — CLI ≡ MCP)
 #include "testmap.h"       // lane/t10-mcp-coverage: writeAffectedReport — the shared --affected / `affected` verb renderer
 #include "fordispatchhop.h"   // mf1-nx wave 4: the dispatch element (the CLI twin's rows)
@@ -3222,7 +3224,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
 
     // L3: field-notes surfacing — parity with the CLI --for lens. loadNoteIndex reads root/.ripwire_notes (a
     // small file); nullptr when EMPTY so the bundle stays byte-identical when there is nothing to surface.
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     // knob-honesty-068 (orchestrator ruling C3): the assembly is one pass (assembleMcpFor above), run once or twice below.
@@ -4130,6 +4132,19 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
     const std::string  usDefPrefix = ing.realPaths.empty() ? sarif::rootPrefixOf( root ) : std::string();
     const UsesDefTable usDefs      = usesDefTable( ing, defs, usDefPrefix );
 
+    // USES-FILEGROUP (usesgroup.h): the CLI --uses rows, grouped by the same writer; built before the legend, which defines the
+    // group only on an answer that carries one. usDefPrefix is the rows' root prefix too (usRootPrefix below, same value).
+    std::string   rowsText;
+    UseRowGrouper grouper( rowsText );
+    for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
+    {
+        const UseSite& u = sites[ siteIndex ];
+        const std::string_view up = ing.realPaths.empty() ? sarif::rootRelativeUri( ing.files[ u.fileId ], usDefPrefix ) : std::string_view( ing.files[ u.fileId ] );
+        const std::string path = ex( up );
+        const std::string in   = ex( u.in );   // §P8: MCP twin of the CLI --uses rename
+        grouper.add( UseRowFields{ refRoleTag( u.role ), path, u.line, in, {} } );
+    }
+    grouper.finish();
     rw::MemoryStream stream;
     std::FILE* const mem = stream.open();
     if( !mem )
@@ -4150,7 +4165,8 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsLegend( declinedLiteralCalls > 0 )
                     + unindexedRolesLegend( usUnindexed )
                     + memberDeclScanLegend( usDeclCapped )
-                    + usDefs.legend ).c_str(),   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usDefs.legend   // exactly when the root carries the depth disclosure / unindexed_roles=, as the CLI; VERB-DEF-ROWS
+                    + usesFileGroupLegend( grouper.grouped() ) ).c_str(),   // USES-FILEGROUP: exactly when an <f p=> group rides
                   capLegendClause( computePageDisclosure( upageRows, sites.size(), upw.end,
                                                           page.limit, page.offset, usDiscloseCap ).active ),
                   graphCountDisclosure( rw::graphGaugeClauses( ix.g ) ).c_str(),
@@ -4170,17 +4186,7 @@ inline std::optional<std::string> usesText( const std::string& root, const std::
                     + declinedLiteralCallsAttrXml( declinedLiteralCalls ) ).c_str(),   // of= echoes the selector as TYPED (an @-seed stays an @-seed)
                   usDefs.listedAttr );   // VERB-DEF-ROWS: a cut table says so, as on the CLI
     rw::emitRaw( mem, usDefs.rows.c_str() );   // VERB-DEF-ROWS: the definitions, before the use-site rows, as on the CLI
-    for( std::size_t siteIndex = upw.begin; siteIndex < upw.end; ++siteIndex )
-    {
-        const UseSite& u = sites[ siteIndex ];
-        const std::string_view up = usSingleRoot ? sarif::rootRelativeUri( ing.files[ u.fileId ], usRootPrefix ) : std::string_view( ing.files[ u.fileId ] );
-        rw::emitTo( mem, "<u role=\"{}\" p=\"{}:{}\"", refRoleTag( u.role ), ex( up ).c_str(), u.line );
-        if( !u.in.empty() )
-        {
-            rw::emitTo( mem, " in_id=\"{}\"", ex( u.in ).c_str() ); // §P8: MCP twin of the CLI --uses rename
-        }
-        rw::emitRaw( mem, "/>" );
-    }
+    rw::emitRaw( mem, rowsText.c_str() );
     rw::emitRaw( mem, "</uses>" );
     return mcpAnswerText( stream );
 }
@@ -4957,7 +4963,7 @@ inline std::string connectText( const std::string& root, const std::vector<std::
 //
 // quality_baseline WRITES the `.ripwire_quality_baseline` sidecar (a side-effect verb, like the edit verbs),
 // stamping the current HEAD sha. quality_delta is READ-ONLY: it reports ONLY what the working tree made WORSE
-// vs the baseline (14 kinds), honoring the exact precedence the CLI --quality-delta uses:
+// vs the baseline (15 kinds), honoring the exact precedence the CLI --quality-delta uses:
 //   (1) an explicit sidecar (from quality_baseline) wins — UNLESS it is STALE (pinned at a different HEAD),
 //   (2) else auto-compare vs git HEAD (computeHeadSnapshot), (3) else degrade with a clear message.
 // Both reuse quality::computeSnapshot / writeBaseline / selectBaseline / computeHeadSnapshot / gitHeadSha /
@@ -5523,7 +5529,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
         }
     }
 
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     // PAGING-POC (#294 + the #362 review round, item 6): the page branch sits AFTER every ranking
@@ -5591,7 +5597,7 @@ inline FromTraceResult fromTraceText( const std::string& root, const std::string
             fanIn[i] = ro[i + 1] - ro[i];
         }
     }
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     FromTraceInputs in;
@@ -5600,6 +5606,7 @@ inline FromTraceResult fromTraceText( const std::string& root, const std::string
     // forbudget-soft (sibling of the CLI --from-trace): the caller's budget_tokens is named on the root and read as a SOFT
     // target (no ceiling ladder, no over_ceiling for it) — this twin used to shape by it without naming it at all
     in.budgetTokens = budgetTokens;
+    in.logLiteral   = true;   // E10: the CLI twin reads a frameless input as log / exception messages too
     in.fanIn  = &fanIn;
     in.impure = &impure;
     in.redact = redact;
@@ -6280,7 +6287,7 @@ inline FetchOutcome fetchBody( const std::string& root, const std::string& handl
     // file leaves `notesJson` empty → the key is omitted → the payload is byte-identical (the inertness contract).
     std::string notesJson;
     {
-        const notes::NoteIndex ni    = notes::loadNoteIndex( root );
+        const notes::NoteIndex ni    = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
         const std::string      canon = canonicalId( relForHash( ing.files[ fileId ], ni.root ), s.scope, s.name );   // D5: root-relative note key
         if( const auto* hits = ni.find( canon ) )
         {
@@ -6304,6 +6311,10 @@ inline FetchOutcome fetchBody( const std::string& root, const std::string& handl
                     {
                         notesJson += ",\"branch\":\"" + mcpdetail::jsonEscape( n.branch ) + "\"";
                     }
+                }
+                if( n.stale )   // D7: present-only, the CLI JSON's pair (serialize.h appendJsonNoteArray)
+                {
+                    notesJson += ",\"stale\":true,\"changed_since\":\"" + mcpdetail::jsonEscape( n.changedSince ) + "\"";
                 }
                 notesJson += "}";
                 first = false;

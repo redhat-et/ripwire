@@ -658,6 +658,7 @@ std::optional<int> runFromTrace( const MainDispatch& d )
                                                 : cfg.packBudgetBytes;
     in.maxTokens            = cfg.maxTokens > 0 ? std::size_t( cfg.maxTokens ) : 0;   // H9: max_tokens= on the root
     in.compress = cfg.compress;
+    in.logLiteral = true;   // E10: a frameless input is read as log / exception messages before the refusal
     in.fanIn    = d.fanInPtr;
     in.impure   = d.impurePtr;
     in.tested   = d.testedPtr;
@@ -1181,7 +1182,8 @@ std::optional<int> runMergeScout( const MainDispatch& d )
             rw::emitRaw( stderr, "ripwire: --merge-scout needs REF[,REF...] (e.g. --merge-scout=branchA,branchB)\n" );
             return 1;
         }
-        const mergescout::ScoutResult result = mergescout::computeMergeScout( root, cfg.mergeScout, ing, cfg.excludes, cfg.maxFileBytes );
+        mergescout::ScoutResult result = mergescout::computeMergeScout( root, cfg.mergeScout, ing, cfg.excludes, cfg.maxFileBytes );
+        mergescout::attachContractBreaks( result, root, ing, cfg.excludes, cfg.maxFileBytes );   // no-op on a refusal, and when no arm moved a parameter count
         if( !result.ok )
         {
             // X9(a): a non-git root gets its OWN message — there is no offending ref to name, and "unknown
