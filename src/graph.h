@@ -11435,6 +11435,10 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     ScopedRecvDecls scopedRecvDecls = buildScopedRecvDecls( ing, &declPointees );   // not const: (L) call-result typing fills an `auto` declaration's type
     const HashMap<std::string, std::vector<std::string>> usingReexports = buildUsingReexports( ing );
     const Narrower narrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes );
+    // RESOLVE-SHARED-MEMOS: CANON-SPLIT's tables over canonByName and over the Java member map, one copy each for this
+    // Narrower and every resolve worker's (resolve.h CanonSplitIndex) — built by the first ask, once
+    ResolveSharedMemos sharedMemos;
+    narrower.identity.canonIndex = &sharedMemos.canonSplit;
     HashMap<std::string, char> memberFields = Narrower::memberFieldNames( ing );   // Rule 2c's member-field veto and Rule 2b's declared-member set, "<Owner>#<field>" (C/C++)
 
     // ── Phase 5: the external-name VETO (docs/EVALS.md "Phase 5", mechanism 1) — the predicate lives in
@@ -11912,8 +11916,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     fillImplementorBound( g, boundEdges );
     // CPP-BASE-BY-NAME: from here on the C-family base walk reads how each base clause was bound (resolve.h BaseWalkGuard)
     static_assert( Narrower::kBaseBoundOther == std::uint8_t( BaseBound::Other ), "resolve.h names BaseBound::Other by value" );
-    const Narrower::BaseWalkGuard baseWalkGuard{ classIds, g.implementors, g.implementorBound, chaUp, Narrower::baseClauseQualifiers( ing ) };
+    const Narrower::BaseWalkGuard baseWalkGuard{ classIds, g.implementors, g.implementorBound, chaUp, Narrower::baseClauseQualifiers( ing ), {} };
     narrower.baseGuard = &baseWalkGuard;
+    // RESOLVE-SHARED-MEMOS: the whole-table memos every worker reads, owned here so they exist ONCE whatever the pool's
+    // width (resolve.h BuiltOnce; test/resolveworkercheck.sh arm (K) counts the builds). The two eager ones are built on
+    // this thread; the lazy ones (both CANON-SPLIT indexes above, the guard's base-edge CSR) by the first worker that asks.
+    sharedMemos.buildEager( ing, recvTables.ownerClass, classNames );   // LADDER-HOIST: recvTables.ownerClass and classNames are final here
     g.rubyMainMixins = rubyMainObjectMixins( ing, rubyBases );
     // ── THE RESOLVE WORKERS (resolveworker.h) ───────────────────────────────────────────────────────
     // Every piece of state the resolve loop writes, and every rule it runs, live in ONE named unit —
@@ -11958,7 +11966,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         HashMap<std::string, FlatRecvType> wVarTypeAdds;
         const ExternalVeto       wExternalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
         const Narrower           wNarrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes, &wVarTypeAdds );
-        wNarrower.baseGuard = &baseWalkGuard;   // the same guard: it is read-only from here on
+        wNarrower.baseGuard = &baseWalkGuard;   // the same guard: read-only from here on, but for the CSR its first asker builds once
+        wNarrower.identity.canonIndex = &sharedMemos.canonSplit;
         ReceiverEvidence         wRecvEv( ing, chaUp, classNames, recvTables );
         const BuiltinMethodGate  wBuiltinGate{ ing, wExternalVeto, extVeto, includeAdj, jsImports, builtinGateTables };
         const FalseEdgeRules     wFalseEdges{ ing, classNames, wExternalVeto, extVeto, includeAdj, falseEdgeTables };
@@ -11986,7 +11995,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias,
             .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
-            .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop } );
+            .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop,
+            .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit } );
         worker.resolveRange( refRanges[ w ], refRanges[ w + 1 ] );
         worker.collectStats();
     };
@@ -12002,9 +12012,12 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                     jsImports.targets.bucket_count(), jsImports.shadows.size(), jsImports.shadows.bucket_count(), acc.bucket_count() );
     }
     runResolvePool( workerCount, runResolveRange );
+    // RESOLVE-SHARED-MEMOS: the workers were the last readers of the shared memos (no Narrower is called again, and the
+    // merge reads none of them), so they go before the merge builds on top of them rather than after it
+    const ResolveMemoBuilds memoBuilds = sharedMemos.release( baseWalkGuard );
     bool anyImplSite = false;
     mergeResolveOut( g, acc, outs, N, census, anyImplSite );
-    reportResolveStats( outs );
+    reportResolveStats( outs, memoBuilds );
 
     memstats::mark( "graph-resolved" );   // M0: the resolve loop done, every side table still alive (card G1c)
     if( memstats::enabled() )
