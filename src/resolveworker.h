@@ -1975,7 +1975,7 @@ struct ResolveWorker : ResolveRefs
                     {
                         // module scope only (no enclosing def or class by span): a method or nested def named f is no attribute of the module
                         if( langCompatible( symLang[ c ], r.lang ) && symFileId[ c ] == sit->second
-                            && ( ing.symbols[ c ].kind == SymKind::Function || ing.symbols[ c ].kind == SymKind::Class ) && pythonClassScopeChain( ing, c ).empty() )
+                            && ( ing.symbols[ c ].kind == SymKind::Function || ing.symbols[ c ].kind == SymKind::Class ) && pythonClassScopeChain( ing, extVeto, c ).empty() )
                         {
                             only = c;
                             if( ++found > 1 )

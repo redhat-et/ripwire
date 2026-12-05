@@ -72,9 +72,16 @@ gen(){
     done
 }
 
-# counters BIN DIR -> "calls visits" (empty when the line is missing)
+# counters BIN DIR -> "calls visits" (empty when the line is missing OR the run did not exit 0: a crash after the stats line
+# must not pass, so the exit status is read off the binary itself, never off a pipe's last stage)
 counters(){
-    RIPWIRE_STATS=1 "$1" "$2" --no-cache 2>&1 >/dev/null | sed -n 's/^\[mem\] py_scope_chain calls=\([0-9]*\) visits=\([0-9]*\)$/\1 \2/p'
+    local err="$TMP/counters.err" rc
+    RIPWIRE_STATS=1 "$1" "$2" --no-cache >/dev/null 2>"$err"; rc=$?
+    if [ "$rc" -ne 0 ]; then
+        echo "  counters: $1 $2 exited $rc" >&2
+        return
+    fi
+    sed -n 's/^\[mem\] py_scope_chain calls=\([0-9]*\) visits=\([0-9]*\)$/\1 \2/p' "$err"
 }
 
 # scale NAME PER — arm (S) / (C)
@@ -84,7 +91,7 @@ scale(){
     gen "$TMP/${name}_2" $(( 2 * N )) "$per2"
     a="$( counters "$BIN" "$TMP/${name}_1" )"; b="$( counters "$BIN" "$TMP/${name}_2" )"
     if [ -z "$a" ] || [ -z "$b" ]; then
-        no "($name) no '[mem] py_scope_chain' line under RIPWIRE_STATS=1"
+        no "($name) no '[mem] py_scope_chain' line under RIPWIRE_STATS=1, or the binary did not exit 0"
         return
     fi
     read -r c1 v1 <<<"$a"; read -r c2 v2 <<<"$b"
@@ -168,9 +175,12 @@ def outer_param(tgt):
 def after_all(v):
     return tgt(v) + 1
 PY
-got="$( "$BIN" "$NEST" --no-cache --callers=target 2>/dev/null | grep -o '<s t="fn" n="[^"]*"' | sed 's/.*n="//; s/"$//' | LC_ALL=C sort | tr '\n' ' ' )"
+"$BIN" "$NEST" --no-cache --callers=target >"$TMP/nest.callers" 2>/dev/null; arc=$?
+got="$( grep -o '<s t="fn" n="[^"]*"' "$TMP/nest.callers" | sed 's/.*n="//; s/"$//' | LC_ALL=C sort | tr '\n' ' ' )"
 want="Nested.nested_method after_all decorated_call sibling_plain "
-if [ "$got" = "$want" ]; then
+if [ "$arc" -ne 0 ]; then
+    no "(A) --callers=target exited $arc"
+elif [ "$got" = "$want" ]; then
     ok "(A) --callers=target is exactly: $want"
 else
     no "(A) --callers=target: want '$want', got '$got'"
@@ -184,13 +194,13 @@ if [ -n "$REF" ]; then
     for dir in "$NEST" "$TMP/hot_1"; do
         for argv in "" "--callers=target" "--for=renamed import target call"; do
             # shellcheck disable=SC2086
-            "$BIN" "$dir" --no-cache ${argv:+"$argv"} >"$TMP/new.out" 2>/dev/null
+            "$BIN" "$dir" --no-cache ${argv:+"$argv"} >"$TMP/new.out" 2>/dev/null; nrc=$?
             # shellcheck disable=SC2086
-            "$REF" "$dir" --no-cache ${argv:+"$argv"} >"$TMP/ref.out" 2>/dev/null
-            if [ -s "$TMP/new.out" ] && cmp -s "$TMP/new.out" "$TMP/ref.out"; then
+            "$REF" "$dir" --no-cache ${argv:+"$argv"} >"$TMP/ref.out" 2>/dev/null; rrc=$?
+            if [ "$nrc" -eq 0 ] && [ "$rrc" -eq 0 ] && [ -s "$TMP/new.out" ] && cmp -s "$TMP/new.out" "$TMP/ref.out"; then
                 ok "(R) ${dir##*/} ${argv:-<map>}: byte-identical"
             else
-                no "(R) ${dir##*/} ${argv:-<map>}: differs from the reference binary (or is empty)"
+                no "(R) ${dir##*/} ${argv:-<map>}: differs from the reference binary, is empty, or a run exited non-zero ($nrc/$rrc)"
             fi
         done
     done

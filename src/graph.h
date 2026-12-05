@@ -2923,6 +2923,129 @@ struct PythonScopeFacts
     std::vector<std::vector<std::uint32_t>>           starBytes;     // parallel to starTargets: each star statement's byte in its file
 };
 
+// PY-SCOPE-PARENT (r1204 SL-2, test/pyscopechaincheck.sh): each symbol's innermost enclosing def or class — the span test
+// pythonClassScopeChain applies (sigStartByte strictly before, endByte at or after) — swept once per file by
+// buildPythonEnclosingDefs, so a chain is a walk up this column instead of a read of the whole file per ask. The column holds
+// only the runs of files with a Python symbol (4 B per symbol of those files, 12 B per such file; a repo without Python pays
+// nothing). A parent of kNoNode: no enclosing def. A run that is not listed — no Python symbol, or def spans that do not nest
+// strictly (a tie or a partial overlap, where "the innermost" is not one parent) — is answered by the scan, as before.
+struct PythonEnclosingDefs
+{
+    std::vector<NodeId>        runLo;     // first symbol of each swept file's run, ascending
+    std::vector<NodeId>        runHi;     // one past the run's last symbol
+    std::vector<std::uint32_t> runBase;   // where the run's slice of `parent` starts
+    std::vector<NodeId>        parent;    // per run: parent[ runBase[ r ] + ( sym - runLo[ r ] ) ] = sym's innermost enclosing def
+    std::size_t                symbols = 0;   // ing.symbols.size() the column was built from (0: never built)
+};
+
+// the slice of the column holding `sym`'s run, its first symbol in `lo`; empty when the run was not swept
+inline std::span<const NodeId> pythonEnclosingRunOf( const PythonEnclosingDefs& d, NodeId sym, NodeId& lo )
+{
+    const auto it = rw::sortutil::upperBound( d.runLo, sym );
+    if( it == d.runLo.begin() )
+    {
+        return {};
+    }
+    const std::size_t r = std::size_t( it - d.runLo.begin() ) - 1;
+    if( sym >= d.runHi[ r ] )
+    {
+        return {};
+    }
+    lo = d.runLo[ r ];
+    return std::span<const NodeId>( d.parent ).subspan( d.runBase[ r ], d.runHi[ r ] - d.runLo[ r ] );
+}
+
+// the scratch buildPythonEnclosingDefs' sweep reuses from file to file: a run's symbols in signature order, the stack of open defs
+struct PythonScopeSweepScratch
+{
+    std::vector<NodeId> order;
+    std::vector<NodeId> open;
+};
+
+// does order[ k ] share its signature byte with order[ k - 1 ], where either is a def or class (then "the innermost" is not one parent)
+inline bool pythonScopeSignatureTie( const IngestResult& ing, const std::vector<NodeId>& order, std::size_t k ) noexcept
+{
+    if( k == 0 )
+    {
+        return false;
+    }
+    const Symbol& a = ing.symbols[ order[ k - 1 ] ];
+    const Symbol& b = ing.symbols[ order[ k ] ];
+    return a.sigStartByte == b.sigStartByte && ( isPythonScopeDefKind( a.kind ) || isPythonScopeDefKind( b.kind ) );
+}
+
+// one file's run [lo, hi) of ing.symbols in signature order, with a stack of the open defs: a symbol's parent is the stack's top
+// once every def that ends before it is popped. Proven equal to the scan's span test only when the def spans nest strictly; the
+// sweep returns false (the run is left to the scan) on the two shapes where they might not — a def sharing its signature byte
+// with another symbol, a def popped while it still reaches the signature byte of the symbol that popped it — and on a span that
+// ends before it starts. With those excluded, a popped def ends before every later symbol starts, so it encloses none of them.
+inline bool sweepPythonEnclosingRun( const IngestResult& ing, std::size_t lo, std::size_t hi, PythonScopeSweepScratch& w, std::span<NodeId> parent )
+{
+    w.order.clear();
+    for( std::size_t i = lo; i < hi; ++i )
+    {
+        w.order.push_back( NodeId( i ) );
+    }
+    std::ranges::sort( w.order, [ & ]( NodeId a, NodeId b )
+                       { return std::pair( ing.symbols[ a ].sigStartByte, a ) < std::pair( ing.symbols[ b ].sigStartByte, b ); } );
+    w.open.clear();
+    for( std::size_t k = 0; k < w.order.size(); ++k )
+    {
+        const NodeId  x = w.order[ k ];
+        const Symbol& s = ing.symbols[ x ];
+        if( pythonScopeSignatureTie( ing, w.order, k ) || s.endByte < s.sigStartByte )
+        {
+            return false;
+        }
+        while( !w.open.empty() && ing.symbols[ w.open.back() ].endByte < s.endByte )
+        {
+            if( ing.symbols[ w.open.back() ].endByte >= s.sigStartByte )
+            {
+                return false;   // a partial overlap (or a shared byte): the popped def might still enclose a later symbol
+            }
+            w.open.pop_back();
+        }
+        parent[ x - lo ] = w.open.empty() ? kNoNode : w.open.back();
+        if( isPythonScopeDefKind( s.kind ) )
+        {
+            w.open.push_back( x );
+        }
+    }
+    return true;
+}
+
+inline PythonEnclosingDefs buildPythonEnclosingDefs( const IngestResult& ing )
+{
+    PythonEnclosingDefs out;
+    out.symbols = ing.symbols.size();
+    PythonScopeSweepScratch scratch;
+    for( std::size_t lo = 0, hi = 0; lo < ing.symbols.size(); lo = hi )
+    {
+        bool python = false;
+        for( hi = lo; hi < ing.symbols.size() && ing.symbols[ hi ].fileId == ing.symbols[ lo ].fileId; ++hi )
+        {
+            python = python || ing.symbols[ hi ].lang == Lang::Python;
+        }
+        if( !python )
+        {
+            continue;
+        }
+        const std::size_t base = out.parent.size();
+        out.parent.resize( base + ( hi - lo ), kNoNode );
+        if( sweepPythonEnclosingRun( ing, lo, hi, scratch, std::span<NodeId>( out.parent ).subspan( base ) ) )
+        {
+            out.runLo.push_back( NodeId( lo ) );
+            out.runHi.push_back( NodeId( hi ) );
+            out.runBase.push_back( std::uint32_t( base ) );
+        }
+        else
+        {
+            out.parent.resize( base );
+        }
+    }
+    return out;
+}
+
 struct ExternalVetoTables
 {
     HashMap<std::string, char>          importBind;
@@ -2945,6 +3068,7 @@ struct ExternalVetoTables
     HashMap<std::string, std::uint32_t> scopedSubmoduleBindFile;
     HashMap<std::string, char>          scopedImportNames;   // "<fileId>#y": some def or class in the file imports y (pythonEnclosingDefBinds' pre-test)
     HashMap<std::string, char>          pythonMultiFileClasses;   // IMPORT-PROVED-SPLITS: pythonMultiFileClassNames, built once per run
+    PythonEnclosingDefs                 pythonEnclosing;          // PY-SCOPE-PARENT: pythonClassScopeChain's per-symbol parent column
 };
 
 // FE-A: resolvePythonModuleSuffix scans every indexed path, and FE-A asks it about every UNRESOLVED absolute import (the
@@ -3843,6 +3967,7 @@ inline ExternalVetoTables buildExternalVetoTables( const IngestResult& ing )
             }
         }
     }
+    t.pythonEnclosing = buildPythonEnclosingDefs( ing );
     return t;
 }
 
@@ -9405,7 +9530,7 @@ inline bool pyScopeChainStatsOn() noexcept
     static const bool on = memstats::enabled();   // read once: the chain is asked per call site, too often for a getenv each
     return on;
 }
-inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, NodeId derived )
+inline std::vector<NodeId> pythonClassScopeChainScan( const IngestResult& ing, NodeId derived )
 {
     const Symbol&       d = ing.symbols[ derived ];
     std::vector<NodeId> chain;
@@ -9443,6 +9568,43 @@ inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, NodeI
     return chain;
 }
 
+// pythonClassScopeChainScan's answer, read off the column: the parents of `derived` up to the module, the innermost one kept even
+// when it is a class and every other class dropped, in symbol-id order as the scan lists them
+inline std::vector<NodeId> pythonClassScopeChain( const IngestResult& ing, const ExternalVetoTables& t, NodeId derived )
+{
+    const PythonEnclosingDefs& d = t.pythonEnclosing;
+    if( d.symbols != ing.symbols.size() )
+    {
+        if( d.symbols != 0 )
+        {
+            DISCLOSE( Diagnostics::answerUnchanged, "a parent column built from another symbol table: the scan answers, the same chain at its old cost" );
+        }
+        return pythonClassScopeChainScan( ing, derived );
+    }
+    NodeId                        lo  = 0;
+    const std::span<const NodeId> run = pythonEnclosingRunOf( d, derived, lo );
+    if( run.empty() )
+    {
+        return pythonClassScopeChainScan( ing, derived );
+    }
+    std::vector<NodeId> chain;
+    std::uint64_t       hops = 1;
+    for( NodeId p = run[ derived - lo ]; p != kNoNode; p = run[ p - lo ], ++hops )
+    {
+        if( chain.empty() || ing.symbols[ p ].kind != SymKind::Class )
+        {
+            chain.push_back( p );
+        }
+    }
+    if( pyScopeChainStatsOn() )
+    {
+        gPyScopeChainCalls.fetch_add( 1, std::memory_order_relaxed );
+        gPyScopeChainVisits.fetch_add( hops, std::memory_order_relaxed );
+    }
+    std::ranges::sort( chain );
+    return chain;
+}
+
 // PY-LOCAL-BIND: does a def enclosing r's caller bind r.recvVar? Python then reads that def's y by closure, never the module's, so the
 // module-level tables must not prove the call (CodeRabbit #592). Only files where some def imports y are scanned (scopedImportNames).
 inline bool pythonEnclosingDefBinds( const IngestResult& ing, const ExternalVetoTables& t, const ExternalVeto& veto, const Reference& r, std::string& key )
@@ -9451,7 +9613,7 @@ inline bool pythonEnclosingDefBinds( const IngestResult& ing, const ExternalVeto
     {
         return false;
     }
-    return std::ranges::any_of( pythonClassScopeChain( ing, r.fromSymbol ), [ & ]( NodeId a ) {
+    return std::ranges::any_of( pythonClassScopeChain( ing, t, r.fromSymbol ), [ & ]( NodeId a ) {
         const SymKind k = ing.symbols[ a ].kind;
         return ( k == SymKind::Function || k == SymKind::Method ) && veto.localNameSet.contains( fileNameKey( key, a, r.recvVar ) );
     } );
@@ -9514,7 +9676,7 @@ inline const PythonNameBind* pythonBaseNameProven( const BaseEvidenceTables& t, 
         return nullptr;
     }
     const bool          scoped = std::ranges::any_of( it->second, []( const PythonNameBind& b ) { return b.scope != kNoNode; } );
-    const std::vector<NodeId> chain = scoped ? pythonClassScopeChain( t.ing, r.fromSymbol ) : std::vector<NodeId>{};
+    const std::vector<NodeId> chain = scoped ? pythonClassScopeChain( t.ing, t.extVeto, r.fromSymbol ) : std::vector<NodeId>{};
     int  here        = 0;
     const PythonNameBind* sole = nullptr;
     bool importOnly  = false;
@@ -9713,7 +9875,7 @@ inline bool pythonNameBoundLocally( const IngestResult& ing, const PythonImportP
     {
         return true;
     }
-    return std::ranges::any_of( pythonClassScopeChain( ing, r.fromSymbol ), [ & ]( NodeId outer )
+    return std::ranges::any_of( pythonClassScopeChain( ing, veto.tables, r.fromSymbol ), [ & ]( NodeId outer )
     {
         Reference at = r;
         at.fromSymbol = outer;
@@ -9759,7 +9921,7 @@ inline NodeId pythonRenamedImportPin( const IngestResult& ing, const PythonImpor
         const Symbol& s = ing.symbols[ c ];
         // module scope = no enclosing def or class by span (a Python class's Symbol::scope is its own name, so scope.empty() cannot say it)
         if( s.fileId == mf->second && s.lang == Lang::Python && ( s.kind == SymKind::Class || ( s.kind == SymKind::Function && !plain ) )   // a plain import pins only a class
-            && pythonClassScopeChain( ing, c ).empty() )
+            && pythonClassScopeChain( ing, v, c ).empty() )
         {
             if( only != kNoNode )
             {
