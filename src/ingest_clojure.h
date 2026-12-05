@@ -308,7 +308,7 @@ void clojureRecordCaseTests( TSNode caseList, std::vector<std::pair<std::uint32_
         tests.pop_back();   // an odd form count ends in the default
     }
     // Spans never overlap (a test is inert, so no case inside one is ever walked), so the block keeps the vector sorted.
-    const auto at = std::lower_bound( inertSpans.begin(), inertSpans.end(), tests.empty() ? std::pair<std::uint32_t, std::uint32_t>{} : tests.front() );
+    const auto at = rw::sortutil::lowerBound( inertSpans.begin(), inertSpans.end(), tests.empty() ? std::pair<std::uint32_t, std::uint32_t>{} : tests.front() );
     inertSpans.insert( at, tests.begin(), tests.end() );
 }
 
@@ -352,7 +352,7 @@ CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<
     {
         return { 0, false, true };
     }
-    if( std::binary_search( inertSpans.begin(), inertSpans.end(), std::pair{ ts_node_start_byte( n ), ts_node_end_byte( n ) } ) )
+    if( rw::sortutil::binarySearch( inertSpans.begin(), inertSpans.end(), std::pair{ ts_node_start_byte( n ), ts_node_end_byte( n ) } ) )
     {
         return { 0, false, true };
     }
