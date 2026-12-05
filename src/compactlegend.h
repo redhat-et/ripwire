@@ -888,6 +888,10 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // MCP verbs. Head term like disk_walk_failed=/refs_dropped= above; --notes itself is unaffected (its own
     // lines_skipped=/refused= rows already have readings, further up this table).
     { "notes_degraded",    "notes_degraded=1: the .ripwire_notes sidecar had unreadable lines or was refused this run (the notes verb's own listing names which)" },
+    // D7 (notestale.h): a surfaced note whose target changed since the commit it was written at. Present-only on the
+    // <note> element (wholeDoc, onTag) — a note on an unchanged target keeps its bytes, and so does this legend.
+    { "stale",             "<note stale=1 changed_since=SHA>: the note's target (symbol definition or file) changed since that commit; the note is still served, read the code before following it", true, "note" },
+    { "changed_since",     "changed_since=SHA: the commit a stale note's target was compared against (its sha=)", true, "note" },
     // 0.6.6 shallow-history honesty (gitstamp.h shallowAttr): the root of owners / hotspots / cochange on a depth-limited
     // clone. A head term — --doctor's <c shallow=> row (onTag "c", further down) is the same fact on another element.
     { "shallow",           "shallow=1: a depth-limited clone; churn, bf=/share= and co-change count only the commits fetched (deepen or unshallow it)" },

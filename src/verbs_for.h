@@ -5062,7 +5062,13 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
         // L3 follow-up (CodeRabbit 4053600616): known this early (d.notesDegraded needs no render), folded into
         // the SAME reserve as the splices above so the ladder's remaining-budget arithmetic sees it too.
         const std::string notesDegradedAttrStr = d.notesDegraded ? std::string( rw::notes::kNotesDegradedAttr ) : std::string();
-        const std::string notesDegradedNoteStr = d.notesDegraded ? ( " [" + std::string( rw::notes::kNotesDegradedReading ) + "]" ) : std::string();
+        // D7: the stale pair's reading rides the same splice, present only when a rendered row carries it (an answer whose
+        // notes are all on unchanged targets keeps its bytes); unrendered sigs fall back to "the index holds a stale note".
+        const bool        staleSurfaced = d.notesPtr != nullptr
+            && ( sigsPreRendered ? sigsStr.contains( " stale=\"1\" changed_since=" )
+                                 : std::any_of( d.notesPtr->notes.begin(), d.notesPtr->notes.end(), []( const rw::notes::Note& n ) { return n.stale; } ) );
+        const std::string notesDegradedNoteStr = ( d.notesDegraded ? ( " [" + std::string( rw::notes::kNotesDegradedReading ) + "]" ) : std::string() )
+                                               + ( staleSurfaced ? ( " [" + std::string( rw::notes::kNotesStaleReading ) + "]" ) : std::string() );
         const std::size_t droppedPositiveSpliceReserve = droppedPositiveNote.size() + sigsCeilingNote.size() + sigsCeilingAttr.size()
                                                        + capAttrsStr.size() + capNoteStr.size()
                                                        + notesDegradedAttrStr.size() + notesDegradedNoteStr.size();
