@@ -56,7 +56,9 @@ struct PageBudgetKnob
 // names; everything else is exploratory), read from the question's words, so every next= page re-derives it.
 // A page over its cap DEGRADES in a fixed order, each step only while it is still over (forpages.h budgetedPlan): (1) the core legend
 // leaves page 1 behind kFullLegendPointer, (2) bodies become pointer rows (forbodyptr.h), (3) rows are cut from the end at a row
-// boundary onto page 2 (the root's next=). Page 1 never holds a row today's page 1 does not.
+// boundary onto page 2 (the root's next=). Page 1 never holds a row today's page 1 does not. Step 3 never cuts the act line (<act
+// read=>, the reading instruction): when the row cut ends page 1 before it, page 1 still carries it, after its last row, and the cap
+// counts it, so one more row moves to page 2 instead (ACT-KEEP: on base 58289f5da the cut dropped it on 9 of 22 capped dev lookup pages).
 // MEASURED (FIRED + graded, dev-130, tmp/orch-1130/class-budget fire2): lookup 7000 B keeps every item at -50.8 % page-1 bytes.
 // EXPLORATORY (EXPLORE-CAP-BUILD, owner 12-04): 12,000 B. Parked at 0 after fire3 (10000 B lost 6 Complete / 15 items over 121 rows);
 // re-measured on the 171 exploratory dev rows (EXPLORE-CAP stage 0 Q1, real arms + class-path emulation, then fired on this
