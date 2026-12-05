@@ -1277,6 +1277,7 @@ for _g in \
     unresolvedcheck \
     usescheck \
     usesgqnextcheck \
+    usesgroupcheck \
     usesliteralcheck \
     usesselectorcheck \
     usesunarmedcheck \
