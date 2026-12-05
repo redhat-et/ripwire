@@ -11,7 +11,7 @@ rows (`--impact=X --limit=30 --offset=10` on page 1); `all_next=` still lists th
 `<files>` rollup, `next=`, `all_next=` and `stop=` are unchanged. The MCP `impact` tool follows the same rule. An answer
 that is not cut, a spelled `--limit` (MCP: `limit`), `--json` and `--format=columnar` are byte-identical to before.
 
-Measured on 60 `--impact` pages (20 subjects each on simplejson, mancode and ripwire's own tree): -10.8 % of impact
-bytes (see the lane RESULT for the per-repo median and p90). A plain row cut to 20 rows was rejected because it dropped
+Measured on 60 `--impact` pages (20 subjects each on simplejson, mancode and ripwire's own tree): -10.1 % of impact
+bytes (median 10,364 B to 8,986 B; every function name, line and file kept, `stop=` unchanged on all 60). A plain row cut to 20 rows was rejected because it dropped
 files that only rows 21-40 named on 20 of 70 measured pages. `RIPWIRE_IMPACT_PTR=0` serves every row full. Gate:
 test/impactptrcheck.sh.
