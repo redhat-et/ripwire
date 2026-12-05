@@ -1005,6 +1005,7 @@ for _g in \
     qdconstructscheck \
     qdcouplingcheck \
     qdcycletypecheck \
+    qddebugleftovercheck \
     qddegradecheck \
     qddepdeltacheck \
     qddialscheck \

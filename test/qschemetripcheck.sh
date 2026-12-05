@@ -43,6 +43,9 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   defect-shape site SET grew by silent-cap; defectSitesOf reads its sites through defectSiteAtOf + FileLineTable, the same
 #   newline table #868 built, now lazy) and 48 -> 49 (S1: the blob gains the super-linear site records and superLinearKnown after
 #   the body-set record; the key folds loopLangsSchemeFold() + superLinearOffKey()). kParserVer and kCacheVersion unchanged. Hash b078105470…5fcabcdb87.
+# 2026-12-04, lane qd-debug-leftover (rebased onto main 12-05: its 47 is 49; train-072 on train-072-s1's 49: 51): Watched text: kCacheVersion and kIngestCacheVersionMirror
+#   59 -> 60 (the construct hits gain the debug-print shape tag); kQSnapCacheScheme 50 -> 51 (debugBySym + its known byte after
+#   placeholderBySym). Re-pinned once at the train tip (see the train entry above when present).
 # 2026-12-04, lane qd-perf-shape (rebased onto main 12-05: its 47 is 48; train-072 on train-072-s1's 49: 50): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kQSnapCacheScheme 49 -> 50 (a BLOB SHAPE change: the
 #   Snapshot gains perfShapeBySym after placeholderBySym, the perf-shape kind's packed per-rule counts), serializeSnapshot and
 #   deserializeSnapshot write and read that map, and computeSnapshot's addKindPasses fills it. kParserVer stays: no extraction change.
