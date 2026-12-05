@@ -470,6 +470,14 @@ Discloses: **none**
 | `kExpandMaxPer` | `8` | OUTPUT | — |
 | `kExpandMaxSeeds` | `8` | OUTPUT | out-of-range env means OFF, never a clamp-and-guess |
 
+### `src/expandwindow.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kExpandWindowMaxStructLines` | `80` | — | structural lines kept past the head, at most |
+
 ### `src/fieldaffinity.h`
 
 Discloses: `capped`, `aggs_capped`, `as_loops_capped`, `as_query_capped`
@@ -978,6 +986,14 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxNameBytes` | `160` | — | — |
+
+### `src/impactptrswitch.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kImpactFullRows` | `10` | — | the direct callers first (graph.h orderImpactRows: depth, production, rank) |
 
 ### `src/infra/blanktext.h`
 
