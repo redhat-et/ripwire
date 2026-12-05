@@ -571,6 +571,12 @@ inline void appendOneNote( std::string& out, const notes::Note& n, std::vector<c
         out += " sha=\"";  out += escapeXml( notes::shortSha( n.sha ), esc );  out += "\"";
         if( !n.branch.empty() ) { out += " branch=\"";  out += escapeXml( n.branch, esc );  out += "\""; }
     }
+    // D7 (notestale.h): present ONLY on a note whose target changed since its sha — an unchanged target's note keeps its
+    // bytes exactly. The note itself is never dropped: staleness is a reading aid, the code decides.
+    if( n.stale )
+    {
+        out += " stale=\"1\" changed_since=\"";  out += escapeXml( n.changedSince, esc );  out += "\"";
+    }
     if( !onPath.empty() )
     {
         out += " p=\"";  out += escapeXml( onPath, esc );  out += "\"";
@@ -12858,6 +12864,11 @@ inline std::size_t appendJsonNoteArray( std::string& out, const notes::NoteIndex
             {
                 appendJsonStrField( out, ",\"branch\":", n.branch );
             }
+        }
+        if( n.stale )   // D7: the XML stale="1" changed_since= pair, present-only on both serializations
+        {
+            out += ",\"stale\":true";
+            appendJsonStrField( out, ",\"changed_since\":", n.changedSince );
         }
         appendJsonStrField( out, ",\"text\":", n.text );
         out += "}";
