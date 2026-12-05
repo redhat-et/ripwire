@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-04, lane qd-debug-leftover (rebased onto main 12-05: its 47 is 49): Watched text: kCacheVersion and kIngestCacheVersionMirror
+#   59 -> 60 (the construct hits gain the debug-print shape tag); kQSnapCacheScheme 48 -> 49 (debugBySym + its known byte after
+#   placeholderBySym). Re-pinned once at the train tip (see the train entry above when present).
 # 2026-12-04, lane qd-perf-shape (rebased onto main 12-05: its 47 is 48): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kQSnapCacheScheme 47 -> 48 (a BLOB SHAPE change: the
 #   Snapshot gains perfShapeBySym after placeholderBySym, the perf-shape kind's packed per-rule counts), serializeSnapshot and
 #   deserializeSnapshot write and read that map, and computeSnapshot's addKindPasses fills it. kParserVer stays: no extraction change.
