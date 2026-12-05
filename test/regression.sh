@@ -1251,6 +1251,7 @@ for _g in \
     timsortcheck \
     tinyshapecheck \
     tokenbudgetcheck \
+    tokentablecheck \
     tomllangcheck \
     toolcallroutecheck \
     tornreadcheck \
