@@ -980,6 +980,7 @@ for _g in \
     pyimportprecisecheck \
     pymodcallsitescheck \
     pymodulealiascheck \
+    pyscopechaincheck \
     pyshapecheck \
     qackconcurrencycheck \
     qackorigincheck \
