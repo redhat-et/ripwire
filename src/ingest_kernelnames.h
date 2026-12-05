@@ -153,7 +153,6 @@ private:
         m_line    = m.line;
         m_newline = m.newline;
     }
-    static bool identStart( char c ) noexcept { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '_'; }
 
     // Skip blanks and comments; an unescaped line end sets m_newline (a #define ends there).
     void skipBlank()
@@ -234,10 +233,10 @@ private:
         t.at   = std::uint32_t( m_pos );
         t.line = m_line;
         const char c = m_src[ m_pos ];
-        if( identStart( c ) )
+        if( namesplit::isIdentStart( c ) )
         {
             const std::size_t from = m_pos;
-            while( m_pos < m_src.size() && kernelNameIdentChar( m_src[ m_pos ] ) )
+            while( m_pos < m_src.size() && namesplit::isIdentChar( m_src[ m_pos ] ) )
             {
                 ++m_pos;
             }
@@ -261,7 +260,7 @@ private:
         if( c >= '0' && c <= '9' )
         {
             // a number, digit separators included (1'000): one opaque punctuation token
-            while( m_pos < m_src.size() && ( kernelNameIdentChar( m_src[ m_pos ] ) || m_src[ m_pos ] == '.' || m_src[ m_pos ] == '\'' ) )
+            while( m_pos < m_src.size() && ( namesplit::isIdentChar( m_src[ m_pos ] ) || m_src[ m_pos ] == '.' || m_src[ m_pos ] == '\'' ) )
             {
                 ++m_pos;
             }
@@ -364,7 +363,7 @@ private:
         a.ok = false;
         return a;
     }
-    static bool identOnly( std::string_view s ) noexcept { return std::ranges::all_of( s, kernelNameIdentChar ); }
+    static bool identOnly( std::string_view s ) noexcept { return std::ranges::all_of( s, namesplit::isIdentChar ); }
 
     // `host_name(` just read: the name argument, then the implementing name the declaration that follows instantiates.
     void exportAt( const Tok& at )
@@ -468,7 +467,7 @@ private:
                 m_fillsCut = m_fills.size() > kFillMaxCount;
             }
         }
-        if( c.size() < kKernelNameMinLiteral || !kernelNameIdentChar( c.front() ) )
+        if( c.size() < kKernelNameMinLiteral || !namesplit::isIdentChar( c.front() ) )
         {
             return;
         }

@@ -2803,29 +2803,7 @@ class PatternIndex
 public:
     PatternIndex( const IngestResult& ing, const ValueRefIndex& vri ) : m_ing( ing ), m_classes( ing )
     {
-        // GPU-STRING-BIND (kernelnames.h): a host string that names a GPU kernel is a site too; the table says which (built only
-        // when the tree holds one: the ingest prune leaves none in a tree that binds no kernel by string)
-        if( std::ranges::any_of( ing.references, [ ]( const Reference& r ) { return isKernelNameSite( r ); } ) )
-        {
-            m_kernels.emplace( ing );
-        }
-        for( std::uint32_t i = 0; i < ing.references.size(); ++i )
-        {
-            const Reference& r = ing.references[i];
-            if( r.role != RefRole::Pattern )
-            {
-                continue;
-            }
-            if( ValueRefIndex::scopeOf( r ) == kKernelNameScope )
-            {
-                if( isKernelNameSite( r ) && m_kernels->reachesAny( r ) )   // the export records are the table's, never a site
-                {
-                    m_patterns.push_back( i );
-                }
-                continue;
-            }
-            ( ValueRefIndex::scopeOf( r ) == 'w' ? m_patternsWide : m_patterns ).push_back( i );   // 'w' = too wide, a count, never a row
-        }
+        indexSites();
         m_member.assign( ing.symbols.size(), 0 );
         if( !m_patterns.empty() || !m_patternsWide.empty() )
         {
@@ -2881,6 +2859,32 @@ private:
             return std::ranges::any_of( defs, [ & ]( NodeId d ) { return canName( m_ing.references[i], m_ing.symbols[d] ); } );
         } );
         return out;
+    }
+    // The constructor's first half: every Pattern reference into its list, in reference order. GPU-STRING-BIND (kernelnames.h): a
+    // host string that names a GPU kernel is a site too; the table says which (built only when the tree holds one: the
+    // ingest prune leaves none in a tree that binds no kernel by string). The export records are the table's, never a site.
+    void indexSites()
+    {
+        if( std::ranges::any_of( m_ing.references, [ ]( const Reference& r ) { return isKernelNameSite( r ); } ) )
+        {
+            m_kernels.emplace( m_ing );
+        }
+        for( std::uint32_t i = 0; i < m_ing.references.size(); ++i )
+        {
+            const Reference& r = m_ing.references[i];
+            if( r.role != RefRole::Pattern )
+            {
+                continue;
+            }
+            if( ValueRefIndex::scopeOf( r ) != kKernelNameScope )
+            {
+                ( ValueRefIndex::scopeOf( r ) == 'w' ? m_patternsWide : m_patterns ).push_back( i );   // 'w' = too wide, a count, never a row
+            }
+            else if( isKernelNameSite( r ) && m_kernels->reachesAny( r ) )
+            {
+                m_patterns.push_back( i );
+            }
+        }
     }
     // Can site `r` name definition `s`? A kernel-name site (GPU-STRING-BIND): a kernel whose exported name fits the string, from a
     // directory that holds it (kernelnames.h). Every other site: a class member the template reaches.

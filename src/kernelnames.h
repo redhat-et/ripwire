@@ -20,6 +20,8 @@
 #include <vector>
 
 #include "model.h"
+#include "resolve.h"            // includerDir: a repo-relative path's directory
+#include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart: the one ASCII identifier pair
 
 namespace rw
 {
@@ -43,11 +45,6 @@ inline constexpr std::size_t kKernelNameMinLiteral = 6;
 inline constexpr bool kernelNameLang( Lang l ) noexcept
 {
     return l == Lang::C || l == Lang::Cpp || l == Lang::ObjC;
-}
-
-inline constexpr bool kernelNameIdentChar( char c ) noexcept
-{
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
 }
 
 // One printf conversion at s[at] == '%': the index one past it, or `at` when it is no conversion this reading knows (`%%`, a
@@ -87,7 +84,7 @@ inline std::vector<std::string_view> kernelNameSegments( std::string_view s )
             from = end;
             i    = end;
         }
-        else if( kernelNameIdentChar( s[i] ) )
+        else if( namesplit::isIdentChar( s[i] ) )
         {
             ++i;
         }
@@ -155,15 +152,9 @@ inline bool kernelTemplateFitsName( std::string_view tmpl, std::string_view name
     return at[n] != 0;
 }
 
-// The same fit with evidence: does the template fit `name` with at least one non-integer hole filled by one of `fills`
-// (comma-joined identifier literals written in the site's own function before it: `op_str = "add_id"`)? Two position
-// sets, without and with a filled hole.
-inline bool kernelTemplateFillsName( std::string_view tmpl, std::string_view name, std::string_view fills )
+// kernelTemplateFillsName's two halves. The literals of a comma-joined list:
+inline std::vector<std::string_view> kernelFillLiterals( std::string_view fills )
 {
-    if( fills.empty() || kernelNameSegments( tmpl ).size() < 2 )
-    {
-        return false;
-    }
     std::vector<std::string_view> lits;
     for( std::size_t from = 0; from <= fills.size(); )
     {
@@ -174,74 +165,75 @@ inline bool kernelTemplateFillsName( std::string_view tmpl, std::string_view nam
         }
         from = comma + 1;
     }
-    const std::size_t n = name.size();
-    std::vector<char> plain( n + 1, 0 ), filled( n + 1, 0 ), nextPlain, nextFilled;
-    plain[0] = 1;
+    return lits;
+}
+// One hole entered at name position p, reached plain and/or filled: every run it can take (an integer hole one or more
+// digits, any other hole any run, the empty one included) keeps both flags; a run that is exactly one of `lits` is filled.
+struct KernelFillSets
+{
+    std::vector<char> plain, filled;
+};
+inline void kernelFillAcrossHole( std::string_view name, std::size_t p, bool digits, const std::vector<std::string_view>& lits, const KernelFillSets& at, KernelFillSets& next )
+{
+    for( std::size_t q = digits ? p + 1 : p; q <= name.size(); ++q )
+    {
+        if( digits && ( name[ q - 1 ] < '0' || name[ q - 1 ] > '9' ) )
+        {
+            break;
+        }
+        next.plain[q]  = char( next.plain[q] | at.plain[p] );
+        next.filled[q] = char( next.filled[q] | at.filled[p] );
+    }
+    for( const std::string_view lit : lits )
+    {
+        if( !digits && name.substr( p ).starts_with( lit ) )
+        {
+            next.filled[ p + lit.size() ] = 1;
+        }
+    }
+}
+// The same fit with evidence: does the template fit `name` with at least one non-integer hole filled by one of `fills`
+// (comma-joined identifier literals written in the site's own function before it: `op_str = "add_id"`)? Two position
+// sets, without and with a filled hole.
+inline bool kernelTemplateFillsName( std::string_view tmpl, std::string_view name, std::string_view fills )
+{
+    if( fills.empty() || kernelNameSegments( tmpl ).size() < 2 )
+    {
+        return false;
+    }
+    const std::vector<std::string_view> lits = kernelFillLiterals( fills );
+    const std::size_t                   n    = name.size();
+    KernelFillSets at{ std::vector<char>( n + 1, 0 ), std::vector<char>( n + 1, 0 ) };
+    at.plain[0] = 1;
     for( std::size_t i = 0; i < tmpl.size(); )
     {
-        nextPlain.assign( n + 1, 0 );
-        nextFilled.assign( n + 1, 0 );
-        if( tmpl[i] == '%' )
+        KernelFillSets    next{ std::vector<char>( n + 1, 0 ), std::vector<char>( n + 1, 0 ) };
+        const bool        hole = tmpl[i] == '%';
+        const std::size_t end  = hole ? kernelNameConversionEnd( tmpl, i ) : i + 1;
+        const char        conv = tmpl[ end - 1 ];
+        for( std::size_t p = 0; p <= n; ++p )
         {
-            const std::size_t end    = kernelNameConversionEnd( tmpl, i );
-            const char        conv   = tmpl[ end - 1 ];
-            const bool        digits = conv == 'd' || conv == 'i' || conv == 'u';
-            for( std::size_t p = 0; p <= n; ++p )
+            if( at.plain[p] == 0 && at.filled[p] == 0 )
             {
-                if( plain[p] == 0 && filled[p] == 0 )
-                {
-                    continue;
-                }
-                for( std::size_t q = p; q <= n; ++q )
-                {
-                    if( digits && ( q == p || name[ q - 1 ] < '0' || name[ q - 1 ] > '9' ) )
-                    {
-                        if( q > p )
-                        {
-                            break;
-                        }
-                        continue;   // an integer hole is never empty
-                    }
-                    nextPlain[q]  = char( nextPlain[q] | plain[p] );
-                    nextFilled[q] = char( nextFilled[q] | filled[p] );
-                }
-                if( !digits )
-                {
-                    for( const std::string_view lit : lits )
-                    {
-                        if( name.substr( p ).starts_with( lit ) )
-                        {
-                            nextFilled[ p + lit.size() ] = 1;
-                        }
-                    }
-                }
+                continue;
             }
-            i = end;
-        }
-        else
-        {
-            for( std::size_t p = 0; p < n; ++p )
+            if( hole )
             {
-                if( name[p] == tmpl[i] )
-                {
-                    nextPlain[ p + 1 ]  = plain[p];
-                    nextFilled[ p + 1 ] = filled[p];
-                }
+                kernelFillAcrossHole( name, p, conv == 'd' || conv == 'i' || conv == 'u', lits, at, next );
             }
-            ++i;
+            else if( p < n && name[p] == tmpl[i] )
+            {
+                next.plain[ p + 1 ]  = at.plain[p];
+                next.filled[ p + 1 ] = at.filled[p];
+            }
         }
-        plain.swap( nextPlain );
-        filled.swap( nextFilled );
+        at = std::move( next );
+        i  = end;
     }
-    return filled[n] != 0;
+    return at.filled[n] != 0;
 }
 
-// The directory of a repo-relative path ("" for a root file), and whether directory `host` is `kernel` or one of its ancestors.
-inline std::string_view kernelNameDirOf( std::string_view path ) noexcept
-{
-    const std::size_t slash = path.rfind( '/' );
-    return slash == std::string_view::npos ? std::string_view() : path.substr( 0, slash );
-}
+// Is directory `host` the directory `kernel` or one of its ancestors? (directories as resolve.h includerDir gives them: "" = the root)
 inline bool kernelNameDirHolds( std::string_view host, std::string_view kernel ) noexcept
 {
     return host.empty() || kernel == host || ( kernel.size() > host.size() && kernel.starts_with( host ) && kernel[ host.size() ] == '/' );
@@ -341,13 +333,12 @@ public:
             }
         }
         std::ranges::sort( defs );
-        m_isImpl.assign( ing.symbols.size(), 0 );
         for( const Raw& x : raws )
         {
             const auto [ lo, hi ] = std::ranges::equal_range( defs, x.impl, {}, &std::pair<std::string_view, NodeId>::first );
             // the definition the export line means: of the export's own file (a self export), else of its directory (the shader
             // source includes the header that defines it), else every definition of that name — the candidate count says so
-            const std::string_view dir = kernelNameDirOf( ing.files[ x.fileId ] );
+            const std::string_view dir = includerDir( ing.files[ x.fileId ] );
             bool                   any = false;
             for( int pass = 0; pass < 3 && !any; ++pass )
             {
@@ -358,12 +349,11 @@ public:
                 for( auto it = lo; it != hi; ++it )
                 {
                     const std::uint32_t f    = ing.symbols[ it->second ].fileId;
-                    const bool          near = pass == 0 ? f == x.fileId : pass == 1 ? kernelNameDirOf( ing.files[f] ) == dir : true;
+                    const bool          near = pass == 0 ? f == x.fileId : pass == 1 ? includerDir( ing.files[f] ) == dir : true;
                     if( near )
                     {
                         m_exports.push_back( Export{ it->second, std::string( x.name ) } );
-                        m_isImpl[ it->second ] = 1;
-                        any                    = true;
+                        any = true;
                     }
                 }
             }
@@ -392,8 +382,6 @@ public:
         }
     }
 
-    bool isKernel( NodeId id ) const noexcept { return id < m_isImpl.size() && m_isImpl[id] != 0; }
-
     // Can host site `r` (a `ks` / `ke` record) name definition `s`? An exported name of s fits the string and the site's
     // directory holds s's file; and, because `"kernel_%s"` fits every kernel_ name, a TEMPLATE is listed only on evidence:
     //   - a hole filled by a string literal of the site's own function (`op_str = "add_id"` → kernel_add_id), or
@@ -401,11 +389,7 @@ public:
     // A whole-name literal is always listed. The rule hides sites, so the legend says it (valuerefs.h kKernelNameDispatchLegend).
     bool reaches( const Reference& r, const Symbol& s ) const
     {
-        if( !isKernel( s.id ) )
-        {
-            return false;
-        }
-        const auto [ lo, hi ] = std::ranges::equal_range( m_exports, s.id, {}, &Export::impl );
+        const auto [ lo, hi ] = std::ranges::equal_range( m_exports, s.id, {}, &Export::impl );   // empty: s is no kernel
         return std::any_of( lo, hi, [ & ]( const Export& e ) { return lists( r, e ); } );
     }
     // Does site `r` name any kernel at all? A string that lists under nothing is no site: no row on either side.
@@ -457,12 +441,11 @@ private:
     // The fit alone: the exported name fits the literal and the site's directory holds the kernel's file.
     bool fitsExport( const Reference& r, const Export& e ) const
     {
-        return kernelNameDirHolds( kernelNameDirOf( m_ing.files[ r.fileId ] ), kernelNameDirOf( m_ing.files[ m_ing.symbols[ e.impl ].fileId ] ) )
+        return kernelNameDirHolds( includerDir( m_ing.files[ r.fileId ] ), includerDir( m_ing.files[ m_ing.symbols[ e.impl ].fileId ] ) )
             && kernelSiteFitsExport( std::string_view( r.qualifier ) == kKernelSiteExact, r.calleeName, r.fieldName(), e.name );
     }
     const IngestResult&        m_ing;
     std::vector<Export>        m_exports;   // sorted by ( impl, name ), distinct
-    std::vector<std::uint8_t>  m_isImpl;    // per symbol: 1 = some export names it
     std::vector<std::uint32_t> m_best;      // per symbol: the most literal characters a fitting site writes (0 = no site fits)
     std::vector<std::uint8_t>  m_filled;    // per symbol: 1 = a template site fits it with a hole filled by its function's own literal
 };
