@@ -86,6 +86,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
 #include "binstale.h"              // --doctor's tracked-binary-staleness check (git-order, not mtime)
 #include "codexdoctor.h"           // --doctor --agent=codex: live binary/skills/hooks/MCP surface parity
 #include "crossref.h"              // --stray-content / --whereis — the cross-branch content index
+#include "notestale.h"             // D7: markStaleNotes — a surfaced note whose target changed since its sha says so
 #include "qdbestsince.h"           // D4: quality::tangleBestSince — the --quality-delta ratchet's history reader
 #include "qddepdelta.h"            // DEP-DELTA: quality::dependencyDelta — the <deps> facts of --quality-delta
 #include "qdunscanned.h"           // CHECK-DEFAULTS: quality::worktreeUnscannedLangs / rangeUnscannedLangs — the --quality-delta unscanned_langs= changed files
@@ -978,6 +979,8 @@ std::optional<int> runNotes( const MainDispatch& d )
         notes::NotesReadStats    noteStats;
         std::vector<notes::Note> all = notes::readNotesRelative( notes::notesPath( d.root ), d.root, noteStats );
         notes::sortNotes( all );
+        notes::markStaleNotes( all, ing, d.root, !cfg.noCache );   // D7: stale="1" changed_since= on a note whose target moved on
+        const bool anyStale = std::any_of( all.begin(), all.end(), []( const notes::Note& n ) { return n.stale; } );
 
         // the set of LIVE targets in the indexed tree: every symbol's canonical id + every file path, BOTH
         // relativized against d.root (relForHash) to match the root-relative `all` targets above.
@@ -1025,6 +1028,12 @@ std::optional<int> runNotes( const MainDispatch& d )
                            " both omitted entirely on a note stored before provenance stamping (absent means none recorded, never empty) -->",
                            all.size(), targetCount, danglingCount );
             w.write( hdr );
+            // D7: the stale pair's definition, present ONLY when some row carries it (an all-fresh listing keeps its bytes).
+            if( anyStale )
+            {
+                w.write( "<!-- stale=\"1\" changed_since=SHA: this note's target (the symbol's definition, or the file) changed since that commit;"
+                         " the note is still listed: read the code before following it. Absent: unchanged, or not checkable (no sha=, git unavailable) -->" );
+            }
             // The read's own shortfall, on <notes> itself and ONLY when there is one (a clean sidecar's bytes are
             // unchanged), each carrying its definition in the same write so the attribute is never undefined where met.
             if( noteStats.symlinkRefused )
@@ -6837,7 +6846,13 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // (a workspace has no single repo root — notes are a per-repo artifact), and nullptr when EMPTY so every
     // surfacing seam (--for/--expand/MCP) stays byte-identical when there is nothing to show — the inertness
     // contract. Retrieval handlers below read notesPtr; --note-add/--notes have their own handler.
-    const rw::notes::NoteIndex noteIndex = multiRoot ? rw::notes::NoteIndex{} : rw::notes::loadNoteIndex( root );
+    rw::notes::NoteIndex noteIndex = multiRoot ? rw::notes::NoteIndex{} : rw::notes::loadNoteIndex( root );
+    // D7: a note whose target changed since its sha carries stale="1" changed_since= wherever it is surfaced. Inert (no
+    // I/O, no git) when no note is stamped; --notes/--note-add mark their own read (runNotes), so they skip this one.
+    if( !noteIndex.empty() && !cfg.notesList && !cfg.noteAddFlag )
+    {
+        rw::notes::markStaleNotes( noteIndex, ing, !cfg.noCache );
+    }
     const rw::notes::NoteIndex* const notesPtr = ( !multiRoot && !noteIndex.empty() ) ? &noteIndex : nullptr;
     // L3 follow-up (CodeRabbit 4053600616): read BEFORE notesPtr's emptiness nulling, so a sidecar that left
     // EVERY line unparsed (notes empty, but the read was not clean) still reaches the map/--expand roots —

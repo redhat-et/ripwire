@@ -40,6 +40,7 @@
 #include "callhierarchy.h"  // H14/M13: the shared 1-hop call-hierarchy computation — find_symbol / find_referencing_symbols
 #include "graphlegend.h"   // §H4 §3.4: the ONE counts_floor= marker + shared graph-count legend wording (CLI ≡ MCP)
 #include "crossref.h"      // the shared cross-branch content index (whereis / stray_content)
+#include "notestale.h"     // D7: loadMarkedNoteIndex — the CLI surfaces' stale reading, on the MCP verbs too
 #include "qdbestsince.h"   // D4: quality::tangleBestSince — quality_delta's ratchet (CLI parity)
 #include "qddepdelta.h"    // DEP-DELTA: quality::dependencyDelta — the CLI's <deps> facts, as "deps"
 #include "qdunscanned.h"   // CHECK-DEFAULTS: quality::worktreeUnscannedLangs — quality_delta's unscanned_langs= (CLI parity)
@@ -3213,7 +3214,7 @@ inline std::optional<std::string> forTaskText( const std::string& root, const st
 
     // L3: field-notes surfacing — parity with the CLI --for lens. loadNoteIndex reads root/.ripwire_notes (a
     // small file); nullptr when EMPTY so the bundle stays byte-identical when there is nothing to surface.
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     // knob-honesty-068 (orchestrator ruling C3): the assembly is one pass (assembleMcpFor above), run once or twice below.
@@ -5528,7 +5529,7 @@ inline std::string packTaskText( const std::string& root, const std::string& tas
         }
     }
 
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     // PAGING-POC (#294 + the #362 review round, item 6): the page branch sits AFTER every ranking
@@ -5596,7 +5597,7 @@ inline FromTraceResult fromTraceText( const std::string& root, const std::string
             fanIn[i] = ro[i + 1] - ro[i];
         }
     }
-    const notes::NoteIndex        noteIndex = notes::loadNoteIndex( root );
+    const notes::NoteIndex        noteIndex = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
     const notes::NoteIndex* const notesPtr  = noteIndex.empty() ? nullptr : &noteIndex;
 
     FromTraceInputs in;
@@ -6285,7 +6286,7 @@ inline FetchOutcome fetchBody( const std::string& root, const std::string& handl
     // file leaves `notesJson` empty → the key is omitted → the payload is byte-identical (the inertness contract).
     std::string notesJson;
     {
-        const notes::NoteIndex ni    = notes::loadNoteIndex( root );
+        const notes::NoteIndex ni    = notes::loadMarkedNoteIndex( root, ing );   // D7: stale="1" changed_since= on a moved-on target
         const std::string      canon = canonicalId( relForHash( ing.files[ fileId ], ni.root ), s.scope, s.name );   // D5: root-relative note key
         if( const auto* hits = ni.find( canon ) )
         {
@@ -6309,6 +6310,10 @@ inline FetchOutcome fetchBody( const std::string& root, const std::string& handl
                     {
                         notesJson += ",\"branch\":\"" + mcpdetail::jsonEscape( n.branch ) + "\"";
                     }
+                }
+                if( n.stale )   // D7: present-only, the CLI JSON's pair (serialize.h appendJsonNoteArray)
+                {
+                    notesJson += ",\"stale\":true,\"changed_since\":\"" + mcpdetail::jsonEscape( n.changedSince ) + "\"";
                 }
                 notesJson += "}";
                 first = false;
