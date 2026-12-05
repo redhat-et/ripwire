@@ -2228,6 +2228,21 @@ enum class LegendLastOutcome : std::uint8_t
     return { std::string_view::npos, std::string_view::npos };
 }
 
+// Does everything from `from` on consist of whitespace and whole comments (the XML epilog this layer may append a comment to)?
+[[nodiscard]] inline bool epilogHoldsOnlyComments( std::string_view view, std::size_t from ) noexcept
+{
+    for( std::size_t at = view.find_first_not_of( " \n\r\t", from ); at != std::string_view::npos; )
+    {
+        const std::size_t commentEnd = view.substr( at ).starts_with( "<!--" ) ? view.find( "-->", at ) : std::string_view::npos;
+        if( commentEnd == std::string_view::npos )
+        {
+            return false;
+        }
+        at = view.find_first_not_of( " \n\r\t", commentEnd + 3 );
+    }
+    return true;
+}
+
 [[nodiscard]] inline LegendLastOutcome moveLegendLast( std::string& doc )
 {
     const CompactRootInfo root = findCompactRoot( doc );
@@ -2244,13 +2259,7 @@ enum class LegendLastOutcome : std::uint8_t
     const std::string closeTag   = "</" + std::string( root.tag ) + ">";
     const std::size_t closeAt    = selfClosed ? root.openEnd : view.rfind( closeTag );
     const std::size_t rootEnd    = selfClosed || closeAt == std::string_view::npos ? closeAt : closeAt + closeTag.size();
-    bool              epilogOk   = rootEnd != std::string_view::npos && rootEnd >= root.openEnd;
-    for( std::size_t at = epilogOk ? view.find_first_not_of( " \n\r\t", rootEnd ) : std::string_view::npos; at != std::string_view::npos; )
-    {
-        const std::size_t commentEnd = view.substr( at ).starts_with( "<!--" ) ? view.find( "-->", at ) : std::string_view::npos;
-        epilogOk                     = epilogOk && commentEnd != std::string_view::npos;
-        at                           = commentEnd == std::string_view::npos ? std::string_view::npos : view.find_first_not_of( " \n\r\t", commentEnd + 3 );
-    }
+    const bool        epilogOk   = rootEnd != std::string_view::npos && rootEnd >= root.openEnd && epilogHoldsOnlyComments( view, rootEnd );
     const bool inProlog = begin != std::string_view::npos && end <= root.openBegin;
     if( !epilogOk || begin == std::string_view::npos || ( !inProlog && selfClosed ) )
     {
