@@ -10,6 +10,7 @@
 //   kb  `M( "lit" #x, impl, …` — a name argument with a stringized hole, then an identifier (counts when M is a km)
 //   kd  `kernel void K(` / `[[kernel]] void K(`
 //   ks  a string literal that is wholly an identifier template with a printf hole and a prefix of kKernelNameMinLiteral
+//       (with the identifier literals its function body wrote in value positions before it: what may fill a hole)
 //   ke  a string literal that is wholly an identifier of kKernelNameMinLiteral characters with an underscore, in a value
 //       position (after `(` `,` `:` `?` `=` `@` or `return`)
 // A log message, a format with other text, `"%s"` alone, and a name with no underscore record nothing.
@@ -73,6 +74,26 @@ public:
                 kernelState = 0;
             }
 
+            // the function body a host site sits in (hole-fill literals are per body): a `{` after `)` opens one, its `}` ends it
+            if( t.kind == Kind::Punct && t.text == "{" )
+            {
+                if( m_fnDepth < 0 && prev.kind == Kind::Punct && prev.text == ")" )
+                {
+                    m_fnDepth  = m_depth;
+                    m_fillsCut = false;
+                    m_fills.clear();
+                }
+                ++m_depth;
+            }
+            else if( t.kind == Kind::Punct && t.text == "}" )
+            {
+                m_depth = std::max( m_depth - 1, 0 );
+                if( m_depth <= m_fnDepth )
+                {
+                    m_fnDepth = -1;
+                    m_fills.clear();
+                }
+            }
             if( t.kind == Kind::Punct && t.text == "#" && prev.kind != Kind::Str )
             {
                 readDefine();
@@ -435,6 +456,18 @@ private:
     void hostSite( const Tok& s, const Tok& prev )
     {
         const std::string_view c = s.text;
+        const bool value = ( prev.kind == Kind::Punct && ( prev.text == "(" || prev.text == "," || prev.text == ":" || prev.text == "?" || prev.text == "=" || prev.text == "@" ) )
+                        || ( prev.kind == Kind::Ident && prev.text == "return" );
+        // a hole-fill candidate: an identifier literal in a value position of this function body (`op_str = "add_id"`). Past the
+        // cap the list is dropped whole: a partial list would call a true fill absent
+        if( value && m_fnDepth >= 0 && !c.empty() && c.size() <= kFillMaxChars && identOnly( c ) && !m_fillsCut )
+        {
+            if( std::ranges::find( m_fills, c ) == m_fills.end() )
+            {
+                m_fills.emplace_back( c );
+                m_fillsCut = m_fills.size() > kFillMaxCount;
+            }
+        }
         if( c.size() < kKernelNameMinLiteral || !kernelNameIdentChar( c.front() ) )
         {
             return;
@@ -444,12 +477,15 @@ private:
             const std::vector<std::string_view> segs = kernelNameSegments( c );
             if( segs.size() >= 2 && segs.front().size() >= kKernelNameMinLiteral )
             {
-                emit( kKernelSiteTemplate, s.at, s.line, c, segs.front(), segs.back(), {} );
+                std::string fills;
+                for( std::size_t i = 0; i < m_fills.size() && !m_fillsCut; ++i )
+                {
+                    fills += ( i == 0 ? "" : "," ) + m_fills[i];
+                }
+                emit( kKernelSiteTemplate, s.at, s.line, c, segs.front(), segs.back(), fills );
             }
             return;
         }
-        const bool value = ( prev.kind == Kind::Punct && ( prev.text == "(" || prev.text == "," || prev.text == ":" || prev.text == "?" || prev.text == "=" || prev.text == "@" ) )
-                        || ( prev.kind == Kind::Ident && prev.text == "return" );
         if( value && identOnly( c ) && c.find( '_' ) != std::string_view::npos )
         {
             emit( kKernelSiteExact, s.at, s.line, c, c, {}, {} );   // fieldName = the literal: the --callees next= scan reads it
@@ -478,6 +514,12 @@ private:
     std::size_t              m_pos     = 0;
     std::uint32_t            m_line    = 1;
     bool                     m_newline = false;   // an unescaped line end was crossed since run() last looked
+    static constexpr std::size_t kFillMaxChars = 48;    // a hole-fill literal longer than this is no name piece
+    static constexpr std::size_t kFillMaxCount = 128;   // literals per function body; past it the body's list is dropped (m_fillsCut)
+    int                      m_depth    = 0;      // brace depth
+    int                      m_fnDepth  = -1;     // the depth the current function body opened at; -1 outside one
+    std::vector<std::string> m_fills;             // the current body's identifier literals in value positions, first-seen order
+    bool                     m_fillsCut = false;  // the current body passed kFillMaxCount
     std::string              m_defName;           // the function-like macro whose body is being read ("" outside one)
     std::vector<std::string> m_defParams;
 };

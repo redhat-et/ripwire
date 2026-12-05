@@ -27,7 +27,7 @@ namespace rw
 // The record kinds, Reference::qualifier of a RefRole::Pattern record. The first character is the scope PatternIndex and
 // NameKeyHops read (valuerefindex.h scopeOf): `k` = a kernel-name record, never one of the Python/JS template scopes.
 inline constexpr char             kKernelNameScope       = 'k';
-inline constexpr std::string_view kKernelSiteTemplate    = "ks";   // host: a printf identifier template. name = the literal, fieldName = its prefix, composeRel = its suffix
+inline constexpr std::string_view kKernelSiteTemplate    = "ks";   // host: a printf identifier template. name = the literal, fieldName = its prefix, composeRel = its suffix, recvVar = the function's identifier literals before it, comma-joined
 inline constexpr std::string_view kKernelSiteExact       = "ke";   // host: a whole identifier literal in a value position. name = the literal
 inline constexpr std::string_view kKernelExportAlias     = "ka";   // shader: [[host_name( NAME )]] … impl. name = NAME (`pre*suf` with a stringized hole), fieldName = impl
 inline constexpr std::string_view kKernelExportMacroUse  = "kb";   // shader: M( "lit" #x, impl, … ). name = `lit*`, fieldName = impl, recvVar = M; counts only when M is a `km`
@@ -153,6 +153,87 @@ inline bool kernelTemplateFitsName( std::string_view tmpl, std::string_view name
         at.swap( next );
     }
     return at[n] != 0;
+}
+
+// The same fit with evidence: does the template fit `name` with at least one non-integer hole filled by one of `fills`
+// (comma-joined identifier literals written in the site's own function before it: `op_str = "add_id"`)? Two position
+// sets, without and with a filled hole.
+inline bool kernelTemplateFillsName( std::string_view tmpl, std::string_view name, std::string_view fills )
+{
+    if( fills.empty() || kernelNameSegments( tmpl ).size() < 2 )
+    {
+        return false;
+    }
+    std::vector<std::string_view> lits;
+    for( std::size_t from = 0; from <= fills.size(); )
+    {
+        const std::size_t comma = std::min( fills.find( ',', from ), fills.size() );
+        if( comma > from )
+        {
+            lits.push_back( fills.substr( from, comma - from ) );
+        }
+        from = comma + 1;
+    }
+    const std::size_t n = name.size();
+    std::vector<char> plain( n + 1, 0 ), filled( n + 1, 0 ), nextPlain, nextFilled;
+    plain[0] = 1;
+    for( std::size_t i = 0; i < tmpl.size(); )
+    {
+        nextPlain.assign( n + 1, 0 );
+        nextFilled.assign( n + 1, 0 );
+        if( tmpl[i] == '%' )
+        {
+            const std::size_t end    = kernelNameConversionEnd( tmpl, i );
+            const char        conv   = tmpl[ end - 1 ];
+            const bool        digits = conv == 'd' || conv == 'i' || conv == 'u';
+            for( std::size_t p = 0; p <= n; ++p )
+            {
+                if( plain[p] == 0 && filled[p] == 0 )
+                {
+                    continue;
+                }
+                for( std::size_t q = p; q <= n; ++q )
+                {
+                    if( digits && ( q == p || name[ q - 1 ] < '0' || name[ q - 1 ] > '9' ) )
+                    {
+                        if( q > p )
+                        {
+                            break;
+                        }
+                        continue;   // an integer hole is never empty
+                    }
+                    nextPlain[q]  = char( nextPlain[q] | plain[p] );
+                    nextFilled[q] = char( nextFilled[q] | filled[p] );
+                }
+                if( !digits )
+                {
+                    for( const std::string_view lit : lits )
+                    {
+                        if( name.substr( p ).starts_with( lit ) )
+                        {
+                            nextFilled[ p + lit.size() ] = 1;
+                        }
+                    }
+                }
+            }
+            i = end;
+        }
+        else
+        {
+            for( std::size_t p = 0; p < n; ++p )
+            {
+                if( name[p] == tmpl[i] )
+                {
+                    nextPlain[ p + 1 ]  = plain[p];
+                    nextFilled[ p + 1 ] = filled[p];
+                }
+            }
+            ++i;
+        }
+        plain.swap( nextPlain );
+        filled.swap( nextFilled );
+    }
+    return filled[n] != 0;
 }
 
 // The directory of a repo-relative path ("" for a root file), and whether directory `host` is `kernel` or one of its ancestors.
@@ -289,9 +370,10 @@ public:
         }
         std::ranges::sort( m_exports, [ ]( const Export& a, const Export& b ) { return a.impl != b.impl ? a.impl < b.impl : a.name < b.name; } );
         m_exports.erase( std::ranges::unique( m_exports, [ ]( const Export& a, const Export& b ) { return a.impl == b.impl && a.name == b.name; } ).begin(), m_exports.end() );
-        // the longest-literal rule's input: per exported name, the most literal characters any fitting site writes (the sites are
-        // the few the ingest prune kept: ingest_kernelnames.h pruneKernelNameRefs)
-        m_best.assign( m_exports.size(), 0 );
+        // the listing rule's inputs, per kernel: the most literal characters any fitting site writes, and whether some template
+        // site fits it with a hole filled by a literal of its own function (the sites are the few the ingest prune kept)
+        m_best.assign( ing.symbols.size(), 0 );
+        m_filled.assign( ing.symbols.size(), 0 );
         for( const Reference& r : ing.references )
         {
             if( !isKernelNameSite( r ) )
@@ -299,11 +381,12 @@ public:
                 continue;
             }
             const std::uint32_t lit = std::uint32_t( siteLiteral( r ) );
-            for( std::size_t e = 0; e < m_exports.size(); ++e )
+            for( const Export& e : m_exports )
             {
-                if( lit > m_best[e] && fitsExport( r, m_exports[e] ) )
+                if( ( lit > m_best[ e.impl ] || m_filled[ e.impl ] == 0 ) && fitsExport( r, e ) )
                 {
-                    m_best[e] = lit;
+                    m_best[ e.impl ]   = std::max( m_best[ e.impl ], lit );
+                    m_filled[ e.impl ] = m_filled[ e.impl ] != 0 || fillsExport( r, e ) ? 1 : 0;
                 }
             }
         }
@@ -311,40 +394,24 @@ public:
 
     bool isKernel( NodeId id ) const noexcept { return id < m_isImpl.size() && m_isImpl[id] != 0; }
 
-    // Can host site `r` (a `ks` / `ke` record) name definition `s`? An exported name of s fits the literal, the site's directory
-    // holds s's file, and no other such site writes MORE of that name: `"kernel_%s"` fits every kernel_ name, so a name that
-    // `"kernel_cpy_%s_%s"` (or the whole name as a literal) also fits is listed under the longer one only. The rule hides a
-    // site, so the legend says it (valuerefs.h kKernelNameDispatchLegend).
+    // Can host site `r` (a `ks` / `ke` record) name definition `s`? An exported name of s fits the string and the site's
+    // directory holds s's file; and, because `"kernel_%s"` fits every kernel_ name, a TEMPLATE is listed only on evidence:
+    //   - a hole filled by a string literal of the site's own function (`op_str = "add_id"` → kernel_add_id), or
+    //   - when no template has that for s: it writes the most literal characters of every string that fits s.
+    // A whole-name literal is always listed. The rule hides sites, so the legend says it (valuerefs.h kKernelNameDispatchLegend).
     bool reaches( const Reference& r, const Symbol& s ) const
     {
         if( !isKernel( s.id ) )
         {
             return false;
         }
-        const std::uint32_t lit = std::uint32_t( siteLiteral( r ) );
         const auto [ lo, hi ] = std::ranges::equal_range( m_exports, s.id, {}, &Export::impl );
-        for( auto it = lo; it != hi; ++it )
-        {
-            if( lit == m_best[ std::size_t( it - m_exports.begin() ) ] && fitsExport( r, *it ) )
-            {
-                return true;
-            }
-        }
-        return false;
+        return std::any_of( lo, hi, [ & ]( const Export& e ) { return lists( r, e ); } );
     }
-    // Does site `r` name any kernel at all? A string that fits nothing it may bind (the far directory, a name a longer string
-    // took) is no site: no row on either side.
+    // Does site `r` name any kernel at all? A string that lists under nothing is no site: no row on either side.
     bool reachesAny( const Reference& r ) const
     {
-        const std::uint32_t lit = std::uint32_t( siteLiteral( r ) );
-        for( std::size_t e = 0; e < m_exports.size(); ++e )
-        {
-            if( lit == m_best[e] && fitsExport( r, m_exports[e] ) )
-            {
-                return true;
-            }
-        }
-        return false;
+        return std::ranges::any_of( m_exports, [ & ]( const Export& e ) { return lists( r, e ); } );
     }
 
 private:
@@ -368,6 +435,25 @@ private:
         }
         return n;
     }
+    // The listing rule for one exported name (reaches() has the contract).
+    bool lists( const Reference& r, const Export& e ) const
+    {
+        if( !fitsExport( r, e ) )
+        {
+            return false;
+        }
+        if( std::string_view( r.qualifier ) == kKernelSiteExact )
+        {
+            return true;
+        }
+        return m_filled[ e.impl ] != 0 ? fillsExport( r, e ) : siteLiteral( r ) == m_best[ e.impl ];
+    }
+    // A template site whose hole one of its function's own literals fills, for a whole exported name (recvVar: the literals).
+    static bool fillsExport( const Reference& r, const Export& e )
+    {
+        return std::string_view( r.qualifier ) == kKernelSiteTemplate && e.name.find( '*' ) == std::string::npos
+            && kernelTemplateFillsName( r.calleeName, e.name, r.recvVar );
+    }
     // The fit alone: the exported name fits the literal and the site's directory holds the kernel's file.
     bool fitsExport( const Reference& r, const Export& e ) const
     {
@@ -377,7 +463,8 @@ private:
     const IngestResult&        m_ing;
     std::vector<Export>        m_exports;   // sorted by ( impl, name ), distinct
     std::vector<std::uint8_t>  m_isImpl;    // per symbol: 1 = some export names it
-    std::vector<std::uint32_t> m_best;      // per m_exports row: the most literal characters a fitting site writes (0 = no site fits)
+    std::vector<std::uint32_t> m_best;      // per symbol: the most literal characters a fitting site writes (0 = no site fits)
+    std::vector<std::uint8_t>  m_filled;    // per symbol: 1 = a template site fits it with a hole filled by its function's own literal
 };
 
 }   // namespace rw

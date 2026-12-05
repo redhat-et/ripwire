@@ -663,6 +663,7 @@ for _g in \
     gointerfacecheck \
     gokindcheck \
     goscopecheck \
+    gpustringbindcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
     graphqueryrefusecheck \
@@ -876,7 +877,6 @@ for _g in \
     namedfileinputcheck \
     nameinfocheck \
     namekeyhopcheck \
-    gpustringbindcheck \
     namewalkcheck \
     namingcalibrationcheck \
     namingconsistencycheck \

@@ -30,6 +30,8 @@
 #   (B2) the sibling template: "block_softmax_float32" names softmax_single_row, never softmax_looped's row set.
 #   (W1) the longest-literal rule: "kernel_%s" fits every kernel_ name, so it is a row of kernel_abs (nothing longer fits) and
 #        of no kernel a longer template or a whole-name literal also fits.
+#   (W2) the hole-fill rule: a template whose hole a string literal of its own function fills (op = "add_id" + "kernel_%s") is
+#        listed, and hides a template that only fits (the longer "kernel_%s_%s" for kernel_add_id).
 #   (D1) decoy: a log message that mentions a kernel ("kernel_add failed", "%s: kernel_add not found") binds nothing.
 #   (D2) decoy: "%s" alone binds nothing.   (D3) a prefix under the floor ("ker%s") binds nothing.
 #   (D4) decoy: a template with no kernel family ("widget_%s") binds nothing and adds no row anywhere.
@@ -81,6 +83,20 @@ kernel void kernel_add(
     b[tpig] = a[tpig] + b[tpig];
 }
 
+kernel void kernel_add_id(
+        device const float * a,
+        device       float * b,
+        uint tpig[[thread_position_in_grid]]) {
+    b[tpig] = a[tpig];
+}
+
+kernel void kernel_geglu_f32(
+        device const float * a,
+        device       float * b,
+        uint tpig[[thread_position_in_grid]]) {
+    b[tpig] = a[tpig];
+}
+
 kernel void kernel_abs(
         device const float * a,
         device       float * b,
@@ -111,9 +127,17 @@ int pipeline_add() {
     return get_pipeline("kernel_add");
 }
 
-int pipeline_unary(const char * op) {
+int pipeline_unary(int k) {
+    const char * op = k ? "add_id" : "abs";
     char base[256];
     snprintf(base, 256, "kernel_%s", op);
+    return get_pipeline(base);
+}
+
+int pipeline_glu(const char * t) {
+    const char * op_str = "geglu";
+    char base[256];
+    snprintf(base, 256, "kernel_%s_%s", op_str, t);
     return get_pipeline(base);
 }
 
@@ -259,6 +283,19 @@ if has "$W1" '<pd in="pipeline_unary" p="metal/device.cpp:[0-9]*" pattern="kerne
     ok "(W1) --callers=kernel_abs: the wide template kernel_%s names it (nothing longer fits)"
 else
     bad "(W1) --callers=kernel_abs: $( printf '%s' "$W1" | head -c 400 )"
+fi
+# (W2) the hole-fill rule: a template is listed where a literal of its own function fills a hole; that hides a longer one that only fits.
+W2="$( run "$LL" --callers=kernel_add_id )"
+if has "$W2" '<pd in="pipeline_unary" [^>]*pattern="kernel_%s"/>' && ! has "$W2" 'in="pipeline_glu"'; then
+    ok "(W2) --callers=kernel_add_id: kernel_%s with op = \"add_id\" names it; the longer kernel_%s_%s (no literal fills it) does not"
+else
+    bad "(W2) --callers=kernel_add_id: $( printf '%s' "$W2" | head -c 500 )"
+fi
+W3="$( run "$LL" --callers=kernel_geglu_f32 )"
+if has "$W3" '<pd in="pipeline_glu" [^>]*pattern="kernel_%s_%s"/>' && has "$W3" 'pattern_dispatch="1"'; then
+    ok "(W2) --callers=kernel_geglu_f32: kernel_%s_%s with op_str = \"geglu\" names it, alone"
+else
+    bad "(W2) --callers=kernel_geglu_f32: $( printf '%s' "$W3" | head -c 500 )"
 fi
 if has "$C1$C2$C3" 'in="pipeline_unary"'; then
     bad "(W1) the wide template kernel_%s is a row of a kernel a longer string names: $( printf '%s' "$C1$C2$C3" | grep -o '<pd in="pipeline_unary"[^>]*>' | head -3 )"
