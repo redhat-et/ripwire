@@ -816,6 +816,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "fields",            "<by_type> column: 1 = reached only through a type mention (at depth 1 it names of= in a type position, not a call)", true, "cols", MapHeaderRead::No, "by_type", "impact" },
     { "by_depth",          "by_depth=k:n: n of reaches= at depth k, shallowest rows first", false, {}, MapHeaderRead::No, {}, "impact" },
     { "sym",               rw::impactptr::kPointerRowReading, true, "t", MapHeaderRead::No, {}, "impact" },   // IMPACT-POINTER-TAIL
+    { "rows_next",         rw::impactptr::kRowsNextReading, true, "impact", MapHeaderRead::No, {}, "impact" },   // ... and the root's call serving those rows
     // The same lens on the signature rows (2026-09-12, the follow-up): serialize.h's two <d> row writers print tested="1" from
     // computeQMetrics' tested[] column, which the same isTestedByReach fills, and never a literal 0. main.cpp computes that column
     // only under --metrics, --for or --exemplar, so the reading rides the answers that computed it (--pack-task --metrics; --for

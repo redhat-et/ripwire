@@ -9,7 +9,8 @@
 //
 // Grammar (recursive-descent; whitespace-insensitive):
 //   EXPR    := SOURCE | FILTER | CLOSURE | JOIN
-//   SOURCE  := name( "STR" )            symbols whose name == STR (unions same-name defs, like --callers)
+//   SOURCE  := name( "STR" )            symbols whose name == STR (unions same-name defs, like --callers); a literal is
+//                                         "STR" or 'STR' (USES-GQ-NEXT: the single-quoted form pastes raw out of a next=)
 //            | all                       every symbol  (parens optional: `all` or `all()`)
 //   FILTER  := kind( EXPR , KIND )       keep nodes of KIND  (fn|method|cls|struct|iface|var|sec|macro|modscope|type|alias|functype)
 //            | cx(   EXPR , INT )         keep nodes with cyclomatic complexity >= INT
@@ -129,28 +130,62 @@ std::vector<NodeId> evalAnd( Eval& e );
 // writes; deeper is refused with the reason, before evaluation starts.
 inline constexpr std::size_t kMaxQueryNesting = 256;
 
-// The deepest `(` nesting in `expr`, outside "quoted" literals (quoted() takes no escapes, so a quote always
-// toggles). A pure scan, so the refusal never depends on how far the evaluator got.
+// The deepest `(` nesting in `expr`, outside "quoted" and 'quoted' literals (quoted() takes no escapes, so the literal's own
+// delimiter always closes it). A pure scan, so the refusal never depends on how far the evaluator got.
 inline std::size_t queryParenNesting( std::string_view expr ) noexcept
 {
     std::size_t depth = 0, deepest = 0;
-    bool        inQuote = false;
+    char        quote = 0;   // the open literal's delimiter, 0 outside one
     for( const char c : expr )
     {
-        if( c == '"' )
+        if( quote != 0 )
         {
-            inQuote = !inQuote;
+            quote = c == quote ? 0 : quote;
         }
-        else if( !inQuote && c == '(' )
+        else if( c == '"' || c == '\'' )
+        {
+            quote = c;
+        }
+        else if( c == '(' )
         {
             deepest = std::max( deepest, ++depth );
         }
-        else if( !inQuote && c == ')' && depth > 0 )
+        else if( c == ')' && depth > 0 )
         {
             --depth;
         }
     }
     return deepest;
+}
+
+// USES-GQ-NEXT: `expr` with every "STR" literal spelled 'STR' — the same query (quoted() reads both), in the form a cut page's next=
+// prints: a `"` inside the "-delimited next= attribute is &quot;, which a raw paste hands the parser literally, while `'` prints raw
+// (nextverb.h appendNextValueXml). A literal holding a `'` keeps its `"` (quoted() takes no escapes); an unterminated one is copied.
+inline std::string singleQuotedLiterals( std::string_view expr )
+{
+    std::string out;
+    out.reserve( expr.size() );
+    for( std::size_t i = 0; i < expr.size(); )
+    {
+        const char c = expr[ i ];
+        if( c != '"' && c != '\'' )
+        {
+            out += c;
+            ++i;
+            continue;
+        }
+        const std::size_t close = expr.find( c, i + 1 );
+        if( close == std::string_view::npos )
+        {
+            out.append( expr.substr( i ) );
+            break;
+        }
+        const std::string_view body = expr.substr( i + 1, close - i - 1 );
+        const char             q    = body.find( '\'' ) == std::string_view::npos ? '\'' : c;
+        out.append( 1, q ).append( body ).append( 1, q );
+        i = close + 1;
+    }
+    return out;
 }
 
 // The position of the first non-space byte of `s` at or after `pos` — the one whitespace rule of the query language,
@@ -229,10 +264,11 @@ struct Eval
     std::string quoted()
     {
         skipWs();
-        if( peek() != '"' ) { fail( "expected a \"quoted\" string" ); return {}; }
+        const char q = peek();   // "STR" or 'STR', no escapes: the literal ends at its own delimiter
+        if( q != '"' && q != '\'' ) { fail( "expected a \"quoted\" string" ); return {}; }
         ++pos;
         const std::size_t start = pos;
-        while( pos < src.size() && src[pos] != '"' )
+        while( pos < src.size() && src[pos] != q )
         {
             ++pos;
         }

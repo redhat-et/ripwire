@@ -4,12 +4,14 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "nextverb.h"       // nextFlag / pagedNext — rows_next=, the one pasteable call that serves the <t> rows full
 #include "memberowner.h"   // MemberOwners / qualifiedMemberName — n="Owner.name", as the <s> row spells it
 #include "sarif.h"         // sarif::rootRelativeUri — the <s> row's root-relative p=
 #include "serialize.h"     // escapeXml
@@ -47,6 +49,18 @@ namespace rw::impactptr
         out.append( "<t p=\"" ).append( escapeXml( rp, esc ) ).append( "\" sym=\"" ).append( escapeXml( syms, esc ) ).append( "\"/>" );
     }
     return out;
+}
+
+// rows_next=: the ONE pasteable call that serves exactly the rows the <t> rows name — the window's [fullEnd, end) — as full <s>
+// rows (a spelled --limit never folds, impactptrswitch.h fullRowsEnd). "" when no <t> row rides (fullEnd == end). `selector` is
+// the --impact selector as typed. all_next= is not this call: it lists the whole reach, columnar.
+[[nodiscard]] inline std::string rowsNext( std::string_view selector, std::size_t fullEnd, std::size_t end )
+{
+    if( fullEnd >= end )
+    {
+        return {};
+    }
+    return pagedNext( nextFlag( "--impact=", selector ), static_cast<int>( end - fullEnd ), fullEnd );
 }
 
 }   // namespace rw::impactptr

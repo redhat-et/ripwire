@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# impactptrcheck.sh — IMPACT-POINTER-TAIL (src/impactptrswitch.h, verbs_navigate.h emitImpactPointerRows): on a CUT --impact window
+# impactptrcheck.sh — IMPACT-POINTER-TAIL (src/impactptrswitch.h, impactptrrows.h rw::impactptr::pointerRowsXml): on a CUT --impact window
 # (XML, no --limit spelled) rows 1-10 stay full <s> rows and the rest of the window is one <t p=FILE sym=name:L,…/> row per file,
 # naming every row it replaces. No file and no function name leaves the page; the root, the <files> rollup and stop= do not move.
 # Every arm is NEW: red on a binary without the pointer rows (no <t> row on a cut window).
@@ -7,10 +7,13 @@
 #   (O)  OFF: RIPWIRE_IMPACT_PTR=0 prints no <t> row and every window row as <s>; ON == OFF byte for byte where the rule does not apply
 #        (an uncut answer, a spelled --limit, --json, --format=columnar, --legend=full on an uncut answer); ON != OFF on every cut page.
 #        With RIPWIRE_BASE_BIN (the pre-change binary) OFF == BASE's default answer byte for byte, every case, both legend postures.
-#   (F)  FULL HEAD: ON's root open tag, <def>/<files> block and first 10 <s> rows are OFF's, byte for byte.
+#   (F)  FULL HEAD: ON's root open tag (less its rows_next=), <def>/<files> block and first 10 <s> rows are OFF's, byte for byte.
 #   (N)  NO ITEM LOST: the (name, file, line) of OFF's rows 11-40 equal the expanded <t> rows of ON, in order per file; every file of
 #        OFF's rows is on ON's page; one <t> row per file, files in first-row order.
 #   (R1) A cut page carries the same next= and all_next= as OFF (all_next= present on every cut page).
+#   (RN) ROWS_NEXT: a page with <t> rows carries rows_next=, OFF and a page without <t> rows none; pasting its RAW text (shlex, no
+#        entity decoding) serves exactly the rows the <t> rows name, in window order, as <s> rows and no <t> row; on page 1 and on an
+#        --offset page (the last one, which carries no all_next=). The full legend's clause names all_next= exactly when it rides.
 #   (R2) stop= on ON equals stop= on OFF on every page, through lookupstop.h kStopRules; stop pages on cut windows are counted (FAIL on 0).
 #   (WS) WRONG-STOP: on every ON stop page, every file the whole reach holds within the claim (every file; or d<=K for covered_d=K),
 #        read from --limit=2000 --exploratory-stop=off, is named on the page. 0 wrong.
@@ -31,10 +34,10 @@ WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "impactptrcheck: BIN=$BIN${RIPWIRE_BASE_BIN:+ BASE=$RIPWIRE_BASE_BIN}"
 fail=0
 python3 -I - "$BIN" "$WORK" "${RIPWIRE_BASE_BIN:-}" <<'PY' || fail=1
-import os, re, subprocess, sys
+import os, re, shlex, subprocess, sys
 BIN, WORK, BASE = sys.argv[1], sys.argv[2], sys.argv[3]
 bad = [0]
-seen = {"cut": 0, "uncut": 0, "stop": 0, "ws": 0, "names": 0, "files": 0, "base": 0, "mcp": 0}
+seen = {"cut": 0, "uncut": 0, "stop": 0, "ws": 0, "names": 0, "files": 0, "base": 0, "mcp": 0, "rows_next": 0, "legend_all": 0}
 def ok(m): print("  PASS  " + m)
 def no(m): print("  FAIL  " + m); bad[0] = 1
 
@@ -152,7 +155,8 @@ for name, files, sym in CASES:
     so, sn = srows(off), srows(on)
     b_on, b_off = body(on), body(off)
     head_off = b_off[:b_off.find(so[0])] if so else ""
-    if root_open(on) == ro and b_on.startswith(head_off) and sn == so[:10] and len(so) == 40:
+    ro_on = re.sub(r' rows_next="[^"]*"', "", root_open(on), count=1)
+    if ro_on == ro and b_on[len(root_open(on)):].startswith(head_off[len(ro):]) and sn == so[:10] and len(so) == 40:
         ok("(F) %s: root, rollup and the first 10 <s> rows are OFF's byte for byte (OFF shows %d rows)" % (name, len(so)))
     else:
         no("(F) %s: head differs (ON %d s rows, OFF %d)" % (name, len(sn), len(so)))
@@ -176,6 +180,23 @@ for name, files, sym in CASES:
     if attr(root_open(on), "all_next") and attr(root_open(on), "next") == attr(ro, "next") and attr(root_open(on), "all_next") == attr(ro, "all_next"):
         ok("(R1) %s: cut page carries next= and all_next=%s, as OFF" % (name, attr(root_open(on), "all_next")))
     else: no("(R1) %s: next=/all_next= differ or missing" % name)
+    # (RN): page 1, then the last --offset page of the same reach
+    for pg, argv in ((on, ["--impact=" + sym]), (None, ["--impact=" + sym, "--offset=%d" % (40 * ((int(attr(ro, "total") or attr(ro, "reaches")) - 1) // 40))])):
+        doc = pg if pg is not None else run(r, argv)
+        rt = root_open(doc); raw = re.search(r' rows_next="([^"]*)"', rt)
+        if not trows(doc):
+            if raw: no("(RN) %s %s: rows_next= without a <t> row" % (name, " ".join(argv)))
+            continue
+        if not raw: no("(RN) %s %s: <t> rows but no rows_next=" % (name, " ".join(argv))); continue
+        served = run(r, shlex.split(raw.group(1)))
+        want_rn = expand(trows(doc)); got_rn = [srow_item(x) for x in srows(served)]
+        if "&" not in raw.group(1) and not trows(served) and sorted(got_rn) == sorted(want_rn) and len(got_rn) == len(want_rn):
+            seen["rows_next"] += 1; ok("(RN) %s %s: rows_next=%r pasted raw serves the %d <t>-named rows as <s> rows" % (name, " ".join(argv), raw.group(1), len(got_rn)))
+        else: no("(RN) %s %s: rows_next=%r served %d s / %d t rows, want the %d named" % (name, " ".join(argv), raw.group(1), len(got_rn), len(trows(served)), len(want_rn)))
+        fl = run(r, argv + ["--legend=full"]); has_all = attr(root_open(fl), "all_next") is not None
+        if ("all_next= lists the whole reach in columnar form" in fl[:fl.find("<impact ")]) == has_all: seen["legend_all"] += 1
+        else: no("(RN) %s %s: the clause's all_next= half %s but the root %s all_next=" % (name, " ".join(argv), "rides" if not has_all else "is missing", "carries" if has_all else "lacks"))
+    if re.search(r' rows_next="', root_open(off)): no("(RN) %s: OFF carries rows_next=" % name)
     # (R2)
     st_on, st_off = attr(root_open(on), "stop"), attr(ro, "stop")
     if st_on == st_off:
@@ -205,11 +226,11 @@ for name, files, sym in CASES:
     else: no("(L) %s: --legend=full clause or rows wrong" % name)
     # (M)
     m_on, m_off, m_lim = mcp(r, sym), mcp(r, sym, off=True), mcp(r, sym, limit=40)
-    if trows(m_on) == trows(on) and "<t p= sym=>: past the first 10 rows" in m_on and not trows(m_off) and not trows(m_lim) and len(srows(m_off)) == 40:
+    if trows(m_on) == trows(on) and attr(root_open(m_on), "rows_next") == attr(root_open(on), "rows_next") and "<t p= sym=>: past the first 10 rows" in m_on and not trows(m_off) and not trows(m_lim) and len(srows(m_off)) == 40:
         seen["mcp"] += 1; ok("(M) %s: MCP impact serves the same %d <t> rows and the clause; none when off or limit=40" % (name, len(trows(on))))
     else: no("(M) %s: MCP <t> rows %d vs CLI %d (off %d, limit %d)" % (name, len(trows(m_on)), len(trows(on)), len(trows(m_off)), len(trows(m_lim))))
 
-for k, need in (("mcp", 3), ("cut", 3), ("uncut", 1), ("stop", 2), ("ws", 2), ("names", 60), ("files", 30)):
+for k, need in (("mcp", 3), ("cut", 3), ("rows_next", 4), ("legend_all", 4), ("uncut", 1), ("stop", 2), ("ws", 2), ("names", 60), ("files", 30)):
     if seen[k] < need: no("premise: %s seen %d < %d" % (k, seen[k], need))
 print("  counts: " + " ".join("%s=%d" % kv for kv in seen.items()) + ("" if BASE else "  (no RIPWIRE_BASE_BIN: the OFF == BASE arm SKIPPED)"))
 sys.exit(1 if bad[0] else 0)

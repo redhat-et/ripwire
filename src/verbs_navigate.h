@@ -11,6 +11,7 @@
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: exploratoryStopOn — covered_d= on the impact rollup
 #include "impactptrswitch.h"   // IMPACT-POINTER-TAIL: a cut window's rows past the first 10 as one <t> pointer row per file
 #include "impactptrrows.h"     // ... and their renderer, shared with the MCP twin
+#include "crawlscopeflags.h"   // crawlScopeFlags — the --uses / --graph-query next= replay the crawl scope
 #include "typeuse.h"   // L7: --impact of a type seeds its walk from the symbols that name it
 #include "contractseed.h" // BODILESS-SEED: a contract method seeds --impact/--callers/--safe-delete/--path from its implementors' bodies
 #include "forgraphverb.h" // GV-PATH-BIND: narrowRefusedSpelling — the --for block's M1 rule on the direct --path/--connect/--callers
@@ -610,8 +611,12 @@ inline std::string graphQueryNext( const rw::Config& cfg, std::size_t end, std::
     {
         return {};
     }
-    const std::string topK = cfg.topK != 200 ? " --top-k=" + std::to_string( cfg.topK ) : std::string();
-    return rw::pagedNext( rw::nextFlag( "--graph-query=", cfg.graphQuery ) + topK + crawlScopeFlags( cfg ), cfg.pageLimit, end );
+    // a SPELLED --top-k rides (topKExplicit), so an explicit --top-k=200 is kept too; the default is the next page's default
+    const std::string topK = cfg.topKExplicit ? " --top-k=" + std::to_string( cfg.topK ) : std::string();
+    // the expression in its single-quoted form (query.h singleQuotedLiterals): a "-quoted literal would print as &quot; in the
+    // "-delimited attribute and fail when the raw text is pasted; ' prints raw (nextverb.h appendNextValueXml)
+    return rw::pagedNext( rw::nextFlag( "--graph-query=", rw::query::singleQuotedLiterals( cfg.graphQuery ) ) + topK + crawlScopeFlags( cfg ),
+                          cfg.pageLimit, end );
 }
 
 std::optional<int> runGraphQuery( const MainDispatch& d )
@@ -1276,14 +1281,19 @@ inline int refuseUsesFileQualifier( const rw::IngestResult& ing, const rw::Confi
 // pages now, with NO display cap: completeness is this verb's whole contract, so a bare --uses must keep
 // printing every site (discloseCap=false, byte-identical un-paginated) and only an explicit --limit windows.
 // USES-GQ-NEXT: a --uses page that stops short of its last site (end < total) names the next page as one pasteable call, as --callers
-// does: the same SYM, --format=columnar on a columnar page and the crawl-scope flags ride; "" on the last page.
+// does: the same SYM, --format=columnar on a columnar page and the crawl-scope flags ride; "" on the last page. The stem (the call
+// without its --limit/--offset) is shared with the member arm (fielduses.h renderFieldUses), which pages the same way.
+inline std::string usesNextStem( const rw::Config& cfg, std::string_view sym )
+{
+    return rw::nextFlag( "--uses=", sym ) + ( cfg.columnar ? " --format=columnar" : "" ) + crawlScopeFlags( cfg );
+}
 inline std::string usesNext( const rw::Config& cfg, std::string_view sym, std::size_t end, std::size_t total )
 {
     if( end >= total )
     {
         return {};
     }
-    return rw::pagedNext( rw::nextFlag( "--uses=", sym ) + ( cfg.columnar ? " --format=columnar" : "" ) + crawlScopeFlags( cfg ), cfg.pageLimit, end );
+    return rw::pagedNext( usesNextStem( cfg, sym ), cfg.pageLimit, end );
 }
 
 std::optional<int> runUses( const MainDispatch& d )
@@ -1322,7 +1332,8 @@ std::optional<int> runUses( const MainDispatch& d )
         // member-variable round (card A3): ONE resolved field takes the per-site path (fielduses.h — the renderer
         // the MCP twin returns); a bare field name declared by several owners refuses with the Owner.field
         // spellings; a member selector on an unserved language refuses by language name. One arm, one branch.
-        if( const std::optional<int> memberExit = memberUsesArm( ing, g, defs, sym, usSingleRoot, cfg.roots[ 0 ], cfg.pageLimit, cfg.pageOffset ); memberExit )
+        if( const std::optional<int> memberExit = memberUsesArm( ing, g, defs, sym, usSingleRoot, cfg.roots[ 0 ], cfg.pageLimit, cfg.pageOffset,
+                                                                         usesNextStem( cfg, sym ) ); memberExit )
         {
             return memberExit;
         }
@@ -3652,6 +3663,8 @@ struct ImpactView
     const rw::ImpactRing*          ring = nullptr;  // HOP1 (backhops.h): the hedged slot ring — reaches_hedged= and its d=2 rows; never in reaches=
     std::size_t                    contractSeeds = 0;   // BODILESS-SEED (contractseed.h): the selector's contract seeds — impls= rides when > 0
     std::size_t                    implBodies    = 0;   // ... and the implementor bodies `seeds` holds for them: impls=
+    std::size_t                    rowsEnd       = 0;   // IMPACT-POINTER-TAIL: the end of the window's full <s> rows — runImpact's imRows.end,
+                                                        // the one value the legend predicates read too; past it, one <t> row per file
 };
 
 
@@ -3866,12 +3879,12 @@ int emitImpactXml( const ImpactView& v )
                                  v.pageLimit, v.pageOffset, true ),
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
                  rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
-                   + rw::nextAttrXml( impactAllNext( v ), "all_next" ) );   // BAND DC: a windowing root names the complete call
+                   + rw::nextAttrXml( impactAllNext( v ), "all_next" )   // BAND DC: a windowing root names the complete call
+                   + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too
     rw::emitImpactFileRollupXml( stdout, v.ing, v.fileRollup, v.rootPrefix );   // idea #6: before the symbol window
     const rw::MemberOwners imOwners( v.ing );   // QUALNAME-1: n="Owner.name" on a member row (memberowner.h)
-    const std::size_t      fullEnd = rw::impactptr::fullRowsEnd( v.page.begin, v.page.end, v.show.size(), v.pageLimit, true );   // IMPACT-POINTER-TAIL
-    for( std::size_t i = v.page.begin; i < fullEnd; ++i )
+    for( std::size_t i = v.page.begin; i < v.rowsEnd; ++i )   // IMPACT-POINTER-TAIL: the full rows; the rest of the window follows as <t> rows
     {
         const Symbol&          s  = v.ing.symbols[ v.show[i] ];
         const std::string_view rp = v.singleRoot ? rw::sarif::rootRelativeUri( v.ing.files[ s.fileId ], v.rootPrefix )
@@ -3885,7 +3898,7 @@ int emitImpactXml( const ImpactView& v )
                        + anchorMissAttr( imLink && rw::oneHopRowIsLink( v.g, v.seeds, v.show[ i ], true, &v.g.outAnchorMiss ) ),
                      v.attrib.ofDefXml( v.show[i] ) );                                     // attrib-multidef
     }
-    rw::emitRaw( stdout, rw::impactptr::pointerRowsXml( v.ing, std::span<const rw::NodeId>( v.show ).subspan( fullEnd, v.page.end - fullEnd ), imOwners,
+    rw::emitRaw( stdout, rw::impactptr::pointerRowsXml( v.ing, std::span<const rw::NodeId>( v.show ).subspan( v.rowsEnd, v.page.end - v.rowsEnd ), imOwners,
                                                         v.singleRoot, v.rootPrefix ).c_str() );   // IMPACT-POINTER-TAIL: the rest of the window, one <t> row per file
     rw::emitImportRowsXml( stdout, v.ing, v.importPage, v.rootPrefix, v.importLazyPage );
     rw::emitTo( stdout, "{}{}</impact>", rw::declinedSitesXml( v.dc.views, /*callersForm=*/true ),   // ix2-slice (IX-4): each declined call the count names
@@ -3917,6 +3930,7 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
         return;
     }
     const bool imHasModScope = anyModuleScopeRow( ing, std::span<const rw::NodeId>( show ).subspan( imPage.begin, imPage.end - imPage.begin ) );
+    const std::string imAllNext = rw::directRootAllNext( "--impact=", cfg.impactSym, imPage.end < show.size(), show.size() );   // the root's all_next= (impactAllNext)
     rw::emitTo( stdout, "{}{}. {}{}{}{}{}{}{}{}{}{}{}{}{}-->", rw::kImpactLegendOpen, rw::kPageRaiseCapClause,
                  reach.empty() ? std::string()
                                : std::string( rw::impactDepthLegend( cfg.columnar ) )
@@ -3930,12 +3944,12 @@ inline void emitImpactLegend( const rw::Config& cfg, const rw::IngestResult& ing
                                                      [ & ]( rw::NodeId n ) { return rw::impactRowNameOnly( imProven, n ); } ), true, cfg.columnar )
                    + rw::impactLinkLegendFor( g, seeds, imDepth, show, imRows.begin, imRows.end )
                    + rw::impactAnchorLegendFor( g, seeds, imDepth, show, imRows.begin, imRows.end )
-                   + std::string( imRows.end < imPage.end ? rw::impactptr::kPointerRowLegend : std::string_view() ) ).c_str(),   // the <t> rows past them
+                   + rw::impactptr::pointerRowLegend( imRows.end < imPage.end, !imAllNext.empty() ) ).c_str(),   // the <t> rows past them
                  ( std::string( rw::testedLensLegend( cfg.columnar ) ) + rw::assertedLensLegend( cfg.columnar, imRoot.anyAsserted ) ).c_str(), ( rw::impactTestedPartitionLegend( imRoot.radiusTests, cfg.ignoreTests, !cfg.columnar )   // IMPACT-TEST-TIER
                    + rw::testColumnLegend( cfg.columnar && rw::anyTestRowIn( ing, show, imPage.begin, imPage.end ) ) ).c_str(),   // TIER-FOLLOWUP: the <test> column
                  rw::kTestedLensBlindSpotLegend,
                  ( rw::unprovenDefsVerbLegend( rw::UnprovenDefsVerb::Impact, imUnprovenDefs > 0 ) + rw::implsLegend( imRoot.contract ) ).c_str(),   // BODILESS-SEED: impls=
-                 std::string( rw::allNextLegend( rw::directRootAllNext( "--impact=", cfg.impactSym, imPage.end < show.size(), show.size() ) ) )   // BAND DC: exactly when the root carries all_next=
+                 std::string( rw::allNextLegend( imAllNext ) )   // BAND DC: exactly when the root carries all_next=
                    + rw::declinedCallsLegendForRows( imDeclinedCalls > 0, g.gateDeclinedCalls > 0, g.stdMemberDeclinedCalls > 0, !imDc.views.empty() )
                    + rw::declinedSitesLegend( rw::declinedSitesLegendFlags( imDc.views, /*callersForm=*/true, imDc.cut, cfg.columnar ) ),   // ix2-slice: + the <dc> rows, one per counted call
                  rw::declinedIfaceLegend( imDeclinedIface > 0 ),
@@ -4210,7 +4224,8 @@ std::optional<int> runImpact( const MainDispatch& d )
                                imports, importPage, importLazyPage, prD, imSingleRoot, imRootPrefix, imRootAttr,
                                imSingleRoot ? cfg.roots[0] : std::string_view(), cfg.pageLimit, cfg.pageOffset,
                                &imTestReach, imRadius, cfg.ignoreTests, imDeclinedCalls, imDeclinedIface, g, imDepth, imByDepth, imValueRefs,
-                               imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls };
+                               imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
+                               imRows.end };   // IMPACT-POINTER-TAIL: the full rows' end, computed once above
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }

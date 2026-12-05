@@ -3772,7 +3772,7 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                   ( impactTsImportLegend( imports.importsUnresolved, imports.tsconfigUnread ) + impactNoFileEdgesLegend( imports.noFileEdgeLangs != 0 )   // #220: exactly when the root carries them, as on the CLI
                     + viaNameLegend( imHasVia, true )
                     + viaLinkLegend( imHasLink ) + impactAnchorLegendFor( g, seeds, depth, show, ipw.begin, imFullEnd )
-                    + std::string( imFullEnd < ipw.end ? impactptr::kPointerRowLegend : std::string_view() ) ).c_str(),   // IMPACT-POINTER-TAIL
+                    + impactptr::pointerRowLegend( imFullEnd < ipw.end, !imAllNext.empty() ) ).c_str(),   // IMPACT-POINTER-TAIL, as on the CLI
                   ( std::string( kTestedRowLegend ) + assertedLensLegend( false, anyAssertedRowIn( ing, impTestReach, show, ipw.begin, imFullEnd ) ) ).c_str(),   // lane asserted-signal: present-only
                   impactTestedPartitionLegend( radius.tests, /*testsIgnored=*/false ),   // A6; IMPACT-TEST-TIER, as on the CLI (the server never drops tests)
                   kTestedLensBlindSpotLegend,                       // F-02: rides with the partition, byte-identical to the CLI twin
@@ -3810,7 +3810,8 @@ inline std::optional<std::string> impactText( const std::string& root, const std
                   pageDisclosure( ipab, sizeof( ipab ), shownRows, show.size(), ipw.end, page.limit, page.offset, true ),
                   graphCountFloorAttrXml( g ).c_str(), renderDisclosure( prD, DiscloseAs::XmlAttrs ).c_str(),   // M15: gauge + marker
                   nextAttrXml( impactRootNext( ing, imRing, VrRender{ imSingleRoot, imRootPrefix }, nextFlag( "--safe-delete=", symbol ) ) )   // P3 (L7): the CLI twin's next=, same rule (mcpclidiffcheck)
-                    + nextAttrXml( imAllNext, "all_next" ) );   // BAND DC: the CLI twin's all_next=
+                    + nextAttrXml( imAllNext, "all_next" )   // BAND DC: the CLI twin's all_next=
+                    + nextAttrXml( impactptr::rowsNext( symbol, imFullEnd, ipw.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the CLI twin's rows_next=
     rw::emitRaw( mem, defTableXml( ing, imAttr.groups, imListing, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view(), DefRows::SoleToo ).c_str() );   // attrib-multidef; IMPACT-SOLE-DEF
     emitImpactFileRollupXml( mem, ing, imFiles, imSingleRoot ? std::string_view( imRootPrefix ) : std::string_view() );   // idea #6, as on the CLI
     const MemberOwners imOwners( ing );   // QUALNAME-1: n="Owner.name" on a member row, as on the CLI (memberowner.h)

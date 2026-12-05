@@ -1337,6 +1337,8 @@ inline constexpr char kHelpHead[] =
         "                               A windowed answer (has_more=\"1\") names in all_next= the ONE call that lists every row of total=, in columnar form;\n"
         "                               --limit sizes the declined call sites too: where that call holds more of them than rows it says shown_dc=\n"
         "                               (of declined_calls=), and its dc_next= lists them all\n"
+        "                               a cut window's rows past the first 10 print as one <t p= sym=name:L,...> row per file (XML, no --limit): rows_next= serves\n"
+        "                               exactly those rows as <s> rows; RIPWIRE_IMPACT_PTR=0 prints every row as <s>\n"
         "                               importers= is a SECOND, weaker reach beside it: the files that directly include/import a file defining SYM,\n"
         "                               emitted as <f p=> rows, lazy=\"1\" on a lazy one (format=columnar carries the count only; --limit sizes it). NEVER added to reaches= —\n"
         "                               files and symbols are different units, and an importer may use a different symbol from that file, or none at all.\n"
