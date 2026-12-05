@@ -24,6 +24,7 @@
 #include "filter.h"       // pathTierIndexOver / compareTierThenPath — the shared tier-then-path row order
 #include "sarif.h"        // rootPrefixOf / rootRelativeUri — root-relative p=
 #include "serialize.h"    // escapeXml
+#include "nextverb.h"     // pagedNext / nextAttrXml — a cut page's next= (USES-GQ-NEXT)
 #include "degradedscan.h" // readWhole / wholeWordAt / crossref's comment tests — the shared lexical helpers (unservedMemberDeclRefusal)
 #include "lexindex.h"     // forEachLexSubtoken / lexSubtokenHash — the per-definition token prefilter
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
@@ -49,6 +50,8 @@ struct FieldUsesArgs
     int              pageLimit;      // --limit / MCP limit (0 = the verb's default cap)
     int              pageOffset;     // --offset / MCP offset
     const Graph&     graph;          // M15: the gauge pair on the root (graphCountFloorAttrXml) reads ambOut/unresolvedOut
+    std::string_view nextStem = {};  // USES-GQ-NEXT: the CLI call a cut page's next= pages (verbs_navigate.h usesNextStem); empty = no
+                                     // next= (the MCP `uses` tool keeps its answer byte-identical)
 };
 
 inline std::string renderFieldUses( const IngestResult& ing, FieldId fieldId, const FieldUsesArgs& args )
@@ -94,7 +97,10 @@ inline std::string renderFieldUses( const IngestResult& ing, FieldId fieldId, co
     out.reserve( 4096 + rows.size() * 96 );
     out += kUsesLegendOpen;
     out += kUsesFieldLegend;
+    // USES-GQ-NEXT: a page that stops short of its last site names the next page as one pasteable call, as the name-matched arm does
+    const std::string next = args.nextStem.empty() || window.end >= rows.size() ? std::string() : pagedNext( args.nextStem, args.pageLimit, window.end );
     out += capLegendClause( computePageDisclosure( pageRows, rows.size(), window.end, args.pageLimit, args.pageOffset, discloseCap ).active );
+    out += pageNextLegend( !next.empty() );
     out += graphCountDisclosure( rw::graphGaugeClauses( args.graph ) );
     out += "-->";
     out += rootRelPathsLegend( args.singleRoot );
@@ -109,6 +115,7 @@ inline std::string renderFieldUses( const IngestResult& ing, FieldId fieldId, co
     }
     out += pageAttrs;
     out += graphCountFloorAttrXml( args.graph );   // M15: gauge + marker
+    out += nextAttrXml( next );                     // USES-GQ-NEXT: on a cut page only
     out += ">";
     for( std::size_t rowIndex = window.begin; rowIndex < window.end; ++rowIndex )
     {
@@ -434,7 +441,7 @@ inline const char* memberDeclScanLegend( bool capped ) noexcept
 }
 
 inline std::optional<int> memberUsesArm( const IngestResult& ing, const Graph& g, std::span<const NodeId> defs, std::string_view sym,
-                                         bool singleRoot, std::string_view root, int pageLimit, int pageOffset )
+                                         bool singleRoot, std::string_view root, int pageLimit, int pageOffset, std::string_view nextStem )
 {
     if( !defs.empty() )
     {
@@ -443,7 +450,7 @@ inline std::optional<int> memberUsesArm( const IngestResult& ing, const Graph& g
     const std::vector<FieldId> fields = resolveFieldSelector( ing, sym );
     if( fields.size() == 1 )
     {
-        std::fputs( renderFieldUses( ing, fields[ 0 ], FieldUsesArgs{ sym, singleRoot, root, pageLimit, pageOffset, g } ).c_str(), stdout );
+        std::fputs( renderFieldUses( ing, fields[ 0 ], FieldUsesArgs{ sym, singleRoot, root, pageLimit, pageOffset, g, nextStem } ).c_str(), stdout );
         return 0;
     }
     if( const std::string refusal = memberOwnerRefusal( ing, fields, sym, "--uses=" ); !refusal.empty() )
