@@ -28,7 +28,8 @@
 // gets no row and no attribute on any verb; a focus outside a backend file returns before any index is built.
 #include "model.h"
 #include "infra/emit.h"       // rw::emitTo — the --situ block
-#include "infra/ownedfile.h"
+#include "forunused.h"         // unusedfile::lineStartOf, docdrift::hasWholeWord, docparse::detail::readWholeFile, namesplit::isIdentChar
+#include "infra/strkern.h"    // strkern::lowerFoldAscii / lowerFoldedEquals — the house ASCII case fold
 #include "infra/sortutil.h"   // svLess — string_view order without libstdc++'s length subtraction (#344)
 
 #include <algorithm>
@@ -54,20 +55,12 @@ enum class Backend : std::uint8_t
     Cpu,
 };
 
+inline constexpr std::string_view kBackendNames[] = { "", "cuda", "hip", "metal", "sycl", "vulkan", "opencl", "cpu" };   // Backend order
+static_assert( std::size( kBackendNames ) == std::size_t( Backend::Cpu ) + 1, "kBackendNames is indexed by Backend: one name per enumerator" );
+
 inline constexpr std::string_view backendName( Backend b ) noexcept
 {
-    switch( b )
-    {
-        case Backend::Cuda:   return "cuda";
-        case Backend::Hip:    return "hip";
-        case Backend::Metal:  return "metal";
-        case Backend::Sycl:   return "sycl";
-        case Backend::Vulkan: return "vulkan";
-        case Backend::OpenCl: return "opencl";
-        case Backend::Cpu:    return "cpu";
-        case Backend::None:   break;
-    }
-    return "";
+    return kBackendNames[ std::size_t( b ) ];
 }
 
 struct BackendToken
@@ -85,32 +78,11 @@ inline constexpr std::size_t kOpKeyMinBytes   = 3;      // a shorter normalized 
 inline constexpr std::size_t kSiblingRowCap   = 8;      // rows printed per focus; siblings= on the root is the whole count
 inline constexpr std::size_t kMarkerWindowCap = 1024;   // bytes of declaration text read before the name for the marker
 
-inline char lowerAscii( char c ) noexcept
-{
-    return ( c >= 'A' && c <= 'Z' ) ? char( c - 'A' + 'a' ) : c;
-}
-
-inline bool equalsLower( std::string_view s, std::string_view lowerToken ) noexcept
-{
-    if( s.size() != lowerToken.size() )
-    {
-        return false;
-    }
-    for( std::size_t i = 0; i < s.size(); ++i )
-    {
-        if( lowerAscii( s[i] ) != lowerToken[i] )
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 inline Backend backendOfToken( std::string_view part ) noexcept
 {
     for( const BackendToken& t : kBackendDirTokens )
     {
-        if( equalsLower( part, t.token ) )
+        if( strkern::lowerFoldedEquals( part, t.token ) )
         {
             return t.backend;
         }
@@ -132,7 +104,7 @@ inline Backend backendOfComponent( std::string_view comp ) noexcept
         return Backend::None;
     }
     const std::size_t firstCut = comp.find_first_of( "-_" );
-    if( equalsLower( comp.substr( 0, firstCut ), "no" ) )
+    if( strkern::lowerFoldedEquals( comp.substr( 0, firstCut ), "no" ) )
     {
         return Backend::None;
     }
@@ -185,7 +157,7 @@ inline std::string fileStem( std::string_view rel )
     const std::size_t      slash = rel.rfind( '/' );
     const std::string_view base  = slash == std::string_view::npos ? rel : rel.substr( slash + 1 );
     std::string            stem( base.substr( 0, base.find( '.' ) ) );
-    std::transform( stem.begin(), stem.end(), stem.begin(), lowerAscii );
+    strkern::lowerFoldAscii( stem.data(), stem.size() );
     return stem;
 }
 
@@ -203,7 +175,7 @@ inline std::string opKeyOf( std::string_view name )
         name = name.substr( q + 1 );
     }
     std::string key( name );
-    std::transform( key.begin(), key.end(), key.begin(), lowerAscii );
+    strkern::lowerFoldAscii( key.data(), key.size() );
     for( std::string_view p : kOpPrefixes )
     {
         if( key.size() > p.size() && key.starts_with( p ) )
@@ -227,35 +199,18 @@ inline std::string opKeyOf( std::string_view name )
     return key.size() >= kOpKeyMinBytes ? key : std::string();
 }
 
-inline bool isIdentByte( char c ) noexcept
-{
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
-}
-
 // Does `text` hold `word` as a whole identifier at `at`?
 inline bool wordAt( std::string_view text, std::size_t at, std::string_view word ) noexcept
 {
-    return text.substr( at, word.size() ) == word && ( at == 0 || !isIdentByte( text[at - 1] ) )
-        && ( at + word.size() >= text.size() || !isIdentByte( text[at + word.size()] ) );
-}
-
-inline bool hasWord( std::string_view text, std::string_view word ) noexcept
-{
-    for( std::size_t at = text.find( word ); at != std::string_view::npos; at = text.find( word, at + 1 ) )
-    {
-        if( wordAt( text, at, word ) )
-        {
-            return true;
-        }
-    }
-    return false;
+    return text.substr( at, word.size() ) == word && ( at == 0 || !namesplit::isIdentChar( text[at - 1] ) )
+        && ( at + word.size() >= text.size() || !namesplit::isIdentChar( text[at + word.size()] ) );
 }
 
 // The kernel markers, read off the declaration text before the name: CUDA/HIP __global__, Metal [[kernel]] or the
 // `kernel` qualifier followed by `void`, OpenCL __kernel. `kernel` alone is not a marker (a parameter, a type alias).
 inline bool hasKernelMarker( std::string_view decl ) noexcept
 {
-    if( hasWord( decl, "__global__" ) || hasWord( decl, "__kernel" ) || decl.find( "[[kernel]]" ) != std::string_view::npos )
+    if( docdrift::hasWholeWord( decl, "__global__" ) || docdrift::hasWholeWord( decl, "__kernel" ) || decl.find( "[[kernel]]" ) != std::string_view::npos )
     {
         return true;
     }
@@ -281,24 +236,14 @@ inline bool hasKernelMarker( std::string_view decl ) noexcept
 // The declaration text a marker is read from: from the start of the line BEFORE the definition's first line up to the
 // name (at most kMarkerWindowCap bytes). isGpuKernel drops // comments from it and then keeps only what follows its last
 // ';', '{' or '}', so a previous statement's marker never counts.
-inline std::size_t lineBegin( std::string_view file, std::size_t pos ) noexcept
-{
-    if( pos == 0 )
-    {
-        return 0;
-    }
-    const std::size_t nl = file.rfind( '\n', pos - 1 );
-    return nl == std::string_view::npos ? 0 : nl + 1;
-}
-
 inline std::string_view markerWindow( std::string_view file, const Symbol& s ) noexcept
 {
     const std::size_t start  = std::min<std::size_t>( s.sigStartByte, file.size() );
     const std::size_t stop   = std::min<std::size_t>( std::max( s.sigEndByte, s.sigStartByte ), file.size() );
     const std::size_t found  = file.substr( start, stop - start ).find( s.name );
     const std::size_t nameAt = found == std::string_view::npos ? stop : start + found;
-    const std::size_t line   = lineBegin( file, start );
-    std::size_t       from   = line == 0 ? 0 : lineBegin( file, line - 1 );
+    const std::size_t line   = unusedfile::lineStartOf( file, start );
+    std::size_t       from   = line == 0 ? 0 : unusedfile::lineStartOf( file, line - 1 );
     if( nameAt - from > kMarkerWindowCap )
     {
         from = nameAt - kMarkerWindowCap;
@@ -346,13 +291,7 @@ private:
                 return f.body;
             }
         }
-        std::string body;
-        OwnedFile   in = openOwnedFile( diskPath( ing, fileId ).c_str(), "rb" );
-        char        buf[ 4096 ];
-        for( std::size_t n = 0; in && ( n = std::fread( buf, 1, sizeof( buf ), in.file ) ) > 0; )
-        {
-            body.append( buf, n );
-        }
+        std::string body = docparse::detail::readWholeFile( diskPath( ing, fileId ) ).value_or( std::string() );
         files.push_back( FileText{ fileId, std::move( body ) } );
         return files.back().body;
     }
