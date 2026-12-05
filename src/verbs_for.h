@@ -6228,12 +6228,13 @@ inline bool forPagingApplies( const rw::Config& cfg ) noexcept
 // form, AFTER paging cut it with its bodies in — so it ends at the row it ended at — and before the row lines encode it.
 // θ17 (forbodyptr.h pointEditBodies, default OFF: RIPWIRE_BODIES_EDIT): only an edit task's bodies in its top file become pointer rows.
 // CLASS-BUDGET (forpagebudgetswitch.h): `classPointed` — the page budget planned page 1 with its bodies as pointer rows (degrade step 2).
-inline void forBodyPointers( const MainDispatch& d, std::string& page, bool classPointed = false )
+// EDIT-ACT-KEEP: `editRead` — the uncapped edit form's act read= (serveForPage), kept whole on a class-pointed page.
+inline void forBodyPointers( const MainDispatch& d, std::string& page, bool classPointed = false, std::string_view editRead = {} )
 {
     const std::string_view root = d.ing.realPaths.empty() && d.cfg.roots.size() == 1 ? d.cfg.roots[0] : std::string_view();
     if( d.cfg.forPage == 1 && ( classPointed || rw::bodyptr::bodyPointersOn( d.cfg.bodiesSpec ) ) )
     {
-        (void)rw::bodyptr::pointBodies( page, d.ing, root );
+        (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, classPointed ? editRead : std::string_view() );
     }
     else if( d.cfg.forPage == 1 && rw::bodyptr::bodyEditFormOn( d.cfg.bodiesSpec ) )
     {
@@ -6313,6 +6314,7 @@ struct ServedForPage
     bool        pointBodies = false;
     std::size_t capBytes    = 0;   // CLASS-BUDGET + INLINE-GUARD 3a: page 1's tighter cap (0: none) — every report-only attribute added after paging fits under it
     std::size_t sitesPage   = 1;   // EXPLORE-CAP-BUILD ORD kOrderQsOff: the page the question-sites block rides (2: page 1 cut rows)
+    std::string editRead;          // EDIT-ACT-KEEP: the uncapped edit form's act read= a class-pointed page 1 keeps ("" : none)
 };
 // EXPLORE-CAP-BUILD ORD (forpagebudgetswitch.h capOrderBits): an exploratory page 1 that must cut rows reorders the tail rows it holds
 // (foranswerfirst.h capOrderTail, as step 3a) and, when `sites` (the question-sites block page 1 appends) is given, keeps only the
@@ -6354,6 +6356,20 @@ inline std::size_t capOrderInto( const MainDispatch& d, std::string& doc, rw::fo
     ask.reserveBytes = sites->empty() ? 0 : sites->size() + 1;
     return 1;
 }
+// EDIT-ACT-KEEP: the act read= the edit-file form gives page 1 as served WITHOUT the class cap (`ask` before the class steps: today's page
+// 1, as RIPWIRE_EXPLORATORY_CAP=0 / RIPWIRE_CLASS_BUDGET=0 serves it), or "" when the task is no edit task or the form does not apply.
+inline std::string forUncappedEditRead( const MainDispatch& d, const std::string& doc, const rw::forpages::PageAsk& ask, std::string_view root )
+{
+    if( !rw::bodyptr::bodyEditFormOn( d.cfg.bodiesSpec ) || !rw::bodyptr::isEditTask( d.cfg.forTask ) )
+    {
+        return {};
+    }
+    rw::forpages::PageAsk today = ask;
+    today.page                  = 1;
+    std::string pageOne         = doc;
+    (void)rw::forpages::pageAnswer( pageOne, today );
+    return rw::bodyptr::editFormRead( std::move( pageOne ), d.ing, root, d.cfg.forTask );
+}
 inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0, std::string* sites = nullptr )
 {
     const rw::Config& cfg = d.cfg;
@@ -6368,14 +6384,16 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
                                .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes,
                                .inlineCapBytes = forInlineCapBytes( cfg ) };
     std::size_t sitesPage = 1;
+    std::string editRead;
     if( classCap > 0 )
     {
+        const std::string_view root = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? cfg.roots[0] : std::string_view();
+        editRead         = forUncappedEditRead( d, doc, ask, root );   // before the class steps: the uncapped page 1
         ask.capBytes     = classCap;
         ask.capPercent   = 0;
         ask.classCap     = true;
         // every page plans page 1 the same way, so the pointer rows apply whatever page is asked (forBodyPointers serves page 1 only)
-        const std::string_view root = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? cfg.roots[0] : std::string_view();
-        ask.bodyPointers = [ &d, root ]( std::string& page ) { (void)rw::bodyptr::pointBodies( page, d.ing, root ); };
+        ask.bodyPointers = [ &d, root, editRead ]( std::string& page ) { (void)rw::bodyptr::pointBodiesKeepingEdit( page, d.ing, root, editRead ); };
         const rw::lookupgate::Lookup cls = rw::lookupgate::lookupClass( cfg.forTask );
         if( cls == rw::lookupgate::Lookup::WhoCalls )
         {
@@ -6397,7 +6415,7 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
     // posture with no class cap, still bounds what the caller adds after paging)
     const std::size_t cap = res.classCapBytes == 0 || res.inlineCapBytes == 0 ? std::max( res.classCapBytes, res.inlineCapBytes )
                                                                               : std::min( res.classCapBytes, res.inlineCapBytes );
-    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? cap : 0, .sitesPage = sitesPage };
+    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? cap : 0, .sitesPage = sitesPage, .editRead = std::move( editRead ) };
 }
 
 // CL1 (outputceiling.h): --page-bytes=0 is the caller's explicit request for the WHOLE answer (LT1: on every paged verb — --for here,
@@ -6828,7 +6846,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
         {
             return 1;
         }
-        forBodyPointers( d, doc, served.pointBodies );
+        forBodyPointers( d, doc, served.pointBodies, served.editRead );
         const std::ptrdiff_t rowsGap = encodeRowsGap( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger, served.capBytes ) );   // ANSWER-GRADE: after paging, so no row moves
         forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ), served.capBytes );   // QSUBJECT (report-only): after paging, so no row moves

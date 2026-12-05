@@ -609,4 +609,38 @@ inline Applied pointEditBodies( std::string& doc, const IngestResult& ing, std::
     return job.applied;
 }
 
+// EDIT-ACT-KEEP (owner 12-05, "Fix in 0.7.1"): the act line's read= value the edit-file form gives `uncappedPageOne` (page 1 as served
+// without the class cap), or "" when the form does not apply to it. MEASURED on int-071 r3 (tmp/orch-1204/early-rerun RESULT_R3 "Edit-target
+// act gap"): 52 of 93 dev edit rows went from body_form="edit" uncapped to "pointer" under the exploratory cap, and 24 of them lost
+// 34 act ranges, 6 of them the gold function's own.
+[[nodiscard]] inline std::string editFormRead( std::string uncappedPageOne, const IngestResult& ing, std::string_view rootArg, std::string_view task )
+{
+    if( pointEditBodies( uncappedPageOne, ing, rootArg, task ).bodies == 0 )
+    {
+        return {};
+    }
+    const std::optional<detail::ActValueSpan> at = detail::actValueSpan( uncappedPageOne );
+    return at ? uncappedPageOne.substr( at->valueAt, at->valueEnd - at->valueAt ) : std::string();
+}
+// The pointer form (pointBodies) for a page the class cap pointed, whose act line then holds every range of `editRead` — the uncapped
+// edit form's read= (editFormRead), in its order and folded by the same rule (appendActRanges) — so the cap never costs the edit task
+// a range: the page planner counts these bytes, and a page over its cap drops a row, not a range. `editRead` empty: pointBodies alone.
+inline Applied pointBodiesKeepingEdit( std::string& doc, const IngestResult& ing, std::string_view rootArg, std::string_view editRead )
+{
+    const Applied applied = pointBodies( doc, ing, rootArg );
+    std::vector<std::string> ranges;
+    for( std::size_t from = 0; !editRead.empty() && from <= editRead.size(); )
+    {
+        const std::size_t next = std::min( editRead.find( ',', from ), editRead.size() );
+        ranges.emplace_back( editRead.substr( from, next - from ) );
+        from = next + 1;
+    }
+    if( !ranges.empty() && detail::firstPageRoot( doc ) && detail::appendActRanges( doc, ranges ) )
+    {
+        detail::refreshActReadHint( doc );
+        forpages::detail::pricePage( doc );
+    }
+    return applied;
+}
+
 }   // namespace rw::bodyptr

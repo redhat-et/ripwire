@@ -14,8 +14,13 @@
 #   (2)  ONCE: page 2 of every such answer (by page 1's next=) carries no act line, and names no act in deferred=
 #   (V)  OVERLAP: on edit-form pages (body_form="edit") and on every ON page above, no two act read= ranges of one file overlap or
 #        abut; at least one edit-form page appended a range to its act line
+#   (E)  EDIT-ACT-KEEP: an edit task on this repo whose page 1 the class cap moves from the edit-file form (uncapped,
+#        RIPWIRE_EXPLORATORY_CAP=0: body_form="edit") to the pointer form keeps every act read= range the uncapped edit form gives (each
+#        held by a capped range), and still fits its budget_bytes=; at least one such page had more than 3 uncapped ranges (the pointer
+#        form's fixed 3 on the parent build)
 #   (R)  every run exited 0
-# RED FIRST: on the parent build (58289f5da) (A) fails on the cut-before-act lookups and (V) fails on the overlapping edit-form page.
+# RED FIRST: on the parent build (58289f5da) (A) fails on the cut-before-act lookups and (V) fails on the overlapping edit-form page;
+# on int-071 r3 (7675d5f9c) (E) fails: the capped pointer page holds 3 ranges where the uncapped edit form holds 4-5.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"   # no inherited agent homes / GIT_DIR / memory knobs
@@ -133,7 +138,13 @@ def overlaps(v):
 def held(off_v, on_v):
     on = spans(on_v)
     return all(any(p == q and l2 <= l and e2 >= e for q, l2, e2 in on) for p, l, e in spans(off_v))
-seen = {"P": 0, "A": 0, "B": 0, "2": 0, "V": 0, "Vapp": 0}
+seen = {"P": 0, "A": 0, "B": 0, "2": 0, "V": 0, "Vapp": 0, "E": 0, "E3": 0}
+# (E) edit tasks on this repo the exploratory cap moves from the edit form to the pointer form
+EDIT_CAPPED = [
+    "change pointEditBodies to keep the act ranges when the page is capped",
+    "fix appendActRanges so it folds overlapping ranges",
+    "fix markActLine to record the act line span",
+]
 for i, q in enumerate(QS):
     a = [f"--for={q}"]
     on, off = run(a, tag="on"), run(a, {"RIPWIRE_CLASS_BUDGET": "0"}, tag="off")
@@ -166,10 +177,24 @@ for j, q in enumerate(EDITS):
     say(act(t) is not None and not overlaps(act(t)), f"(V) e{j} [{q[:60]}]: edit-form act line {act(t)!r} has no overlapping or abutting ranges")
     seen["V"] += 1
     seen["Vapp"] += 1
+def bform(t): m = re.search(r'body_form="([^"]*)"', root(t)); return m.group(1) if m else None
+for k, q in enumerate(EDIT_CAPPED):
+    a = [f"--for={q}", "--no-cache"]
+    cap, unc = run(a, tag="edit-capped"), run(a, {"RIPWIRE_EXPLORATORY_CAP": "0"}, tag="edit-uncapped")
+    if bform(unc) != "edit" or bform(cap) != "pointer":
+        print(f"  ....  x{k} [{q[:60]}]: not an edit page the cap points (capped {bform(cap)}, uncapped {bform(unc)})")
+        continue
+    seen["E"] += 1
+    seen["E3"] += len(spans(act(unc))) > 3
+    bb = attr(root(cap), "budget_bytes")
+    say(held(act(unc), act(cap)) and bb is not None and len(cap.encode()) <= int(bb),
+        f"(E) x{k} [{q[:60]}]: capped read= holds the uncapped edit form's {len(spans(act(unc)))} ranges ({len(spans(act(cap)))} capped), "
+        f"page 1 {len(cap.encode())} B <= budget_bytes=\"{bb}\"")
 print(f"  counts: class-cut pages with an OFF act line {seen['P']} of {len(QS)}; act checks {seen['A']}; page-2 checks {seen['2']}; "
       f"overlap checks {seen['V']} (edit-form pages {seen['Vapp']})")
 for name, k in (("(P) class-cut pages whose OFF page 1 carries the act line", "P"), ("(A) act-kept checks", "A"), ("(B) budget checks", "B"),
-                ("(2) page-2 checks", "2"), ("(V) overlap checks", "V"), ("(V) edit-form pages", "Vapp")):
+                ("(2) page-2 checks", "2"), ("(V) overlap checks", "V"), ("(V) edit-form pages", "Vapp"),
+                ("(E) edit pages the cap points", "E"), ("(E) of them with more than 3 uncapped ranges", "E3")):
     say(seen[k] > 0, f"{name}: {seen[k]} seen (an arm that saw nothing fails)")
 rcf = os.path.join(WORK, "rc_fail.txt")
 say(not os.path.exists(rcf), "(R) every run exited 0" + ("" if not os.path.exists(rcf) else ": " + open(rcf).read().strip().replace("\n", "; ")[:400]))
