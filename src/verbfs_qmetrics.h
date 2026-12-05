@@ -142,12 +142,19 @@ inline std::uint64_t qmLayoutKey()
     return key;
 }
 
+// The record's path carries its layout key, as verbfs.h recordPath does and for the same reason: two builds alternating on one
+// root keep a record each instead of refusing and rewriting one (r1204).
+inline std::string qmRecordPath( const QmPart& part, std::string_view rootKey )
+{
+    return layoutKeyedRecordPath( part.name, rootKey, qmLayoutKey() );
+}
+
 // 5b's readRecord, for a part outside verbfs::Part (verbfs.h's readRecord, commitRecord and loadOnce take that closed enum).
 // `noSum`: the RIPWIRE_FAULT_VERBFS_QMETRICS_NOSUM mutant, which trusts a payload whose checksum fails.
 inline RecordFile readQmRecord( const QmPart& part, std::string_view rootKey, bool noSum )
 {
     RecordFile                 out;
-    std::optional<std::string> file = pathguard::readRegularFileNoFollow( quality::shaKeyedCachePath( "verbfs", std::string( rootKey ), std::string( part.name ), "" ) );
+    std::optional<std::string> file = pathguard::readRegularFileNoFollow( qmRecordPath( part, rootKey ) );
     if( !file )
     {
         return out;   // Absent: the ordinary first run
@@ -200,11 +207,13 @@ inline bool commitQmRecord( const QmPart& part, std::string_view rootKey, warmsn
     head.u64( depwatch::digest64( payload ) );
     ENSURES( head.bytes.size() == kHeaderBytes, "the header is the fixed 40 bytes readQmRecord takes" );
     std::memcpy( o.bytes.data(), head.bytes.data(), kHeaderBytes );
-    if( !quality::atomicWriteFile( quality::shaKeyedCachePath( "verbfs", std::string( rootKey ), std::string( part.name ), "" ), o.bytes ) )
+    const std::string path = qmRecordPath( part, rootKey );
+    if( !quality::atomicWriteFile( path, o.bytes ) )
     {
         DISCLOSE( Diagnostics::answerUnchanged, "this run's answer is already computed; only the next run's VERB-FS QMETRICS record is not there, and it computes in full" );
         return false;
     }
+    keepNewestLayouts( part.name, rootKey, path );
     return true;
 }
 

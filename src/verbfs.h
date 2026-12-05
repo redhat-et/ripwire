@@ -79,6 +79,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
+#include <cstdlib>
 #include <ctime>
 #include <cstdint>
 #include <cstring>
@@ -124,6 +126,49 @@ static_assert( std::size( kWhyNames ) == std::size_t( Why::Count ), "every Why n
 // The trigram filter's shape: part of the layout key, so a record built with other constants is refused, never misread.
 inline constexpr std::uint32_t kTrigramBitsPerEntry = 6;   // bits per distinct trigram: ~6 % false positives per absent trigram at 3 probes
 inline constexpr std::uint32_t kTrigramProbes       = 3;
+inline constexpr std::uint32_t kTrigramMaxProbes    = 8;   // the most slices one probe carries (four 64-bit mixes)
+inline constexpr std::uint32_t kTrigramMaxBits      = 16;  // bitCount = distinct (<= 2^24) * bits + 63 stays below 2^32
+
+struct BloomShape
+{
+    std::uint32_t bitsPerEntry = kTrigramBitsPerEntry;
+    std::uint32_t probes       = kTrigramProbes;
+};
+
+// EXPERIMENT (r1204 GREP_SIEVE, default OFF): RIPWIRE_VERBFS_BLOOM=<bits>x<probes>, e.g. 10x7 (~0.8 % false positives per
+// absent trigram against 6.1 % at the default 6x3), sizes the grep record's filters. Read once per process. The shape is
+// in the layout key, and the key is in the record's path, so each shape keeps its own record beside the default one. The
+// filter only ever over-admits, so the answer is the same under every shape; only opened= moves. A value that does not
+// parse, or is out of range, is the default.
+inline BloomShape parseBloomShape( std::string_view v ) noexcept
+{
+    BloomShape        shape;
+    const std::size_t x = v.find( 'x' );
+    if( x == std::string_view::npos )
+    {
+        return shape;
+    }
+    std::uint32_t bits   = 0;
+    std::uint32_t probes = 0;
+    const auto [ bEnd, bErr ] = std::from_chars( v.data(), v.data() + x, bits );
+    const auto [ pEnd, pErr ] = std::from_chars( v.data() + x + 1, v.data() + v.size(), probes );
+    const bool whole = bErr == std::errc{} && pErr == std::errc{} && bEnd == v.data() + x && pEnd == v.data() + v.size();
+    if( whole && bits >= 1 && bits <= kTrigramMaxBits && probes >= 1 && probes <= kTrigramMaxProbes )
+    {
+        shape = BloomShape{ bits, probes };
+    }
+    return shape;
+}
+
+inline const BloomShape& bloomShape() noexcept
+{
+    static const BloomShape shape = []() noexcept
+    {
+        const char* v = std::getenv( "RIPWIRE_VERBFS_BLOOM" );
+        return v != nullptr ? parseBloomShape( v ) : BloomShape{};
+    }();
+    return shape;
+}
 
 inline std::uint64_t layoutKey()
 {
@@ -132,7 +177,7 @@ inline std::uint64_t layoutKey()
     // build: which COMPILATION of those sources (buildkey.h kBuildKey), as warmsnap's own layoutKey folds it: a dev and a
     // Release build of one tree share the producer, and neither serves the other's record (refused as why=shape).
     return depwatch::digest64( std::format( "verbfs statsig={} little={} tri_bits={} tri_probes={} float={} producer={} build={}", sizeof( warmsnap::StatSig ),
-                                            std::endian::native == std::endian::little ? 1 : 0, kTrigramBitsPerEntry, kTrigramProbes, sizeof( float ),
+                                            std::endian::native == std::endian::little ? 1 : 0, bloomShape().bitsPerEntry, bloomShape().probes, sizeof( float ),
                                             quality::producerIdentityHash(), depwatch::digest64( kBuildKey ) ) );
 }
 
@@ -175,9 +220,30 @@ inline const ArmedRoot* armedFor( const IngestResult& ing ) noexcept
 
 // `ripwire-verbfs-<rootKey>-<part>-<hex>.bin` through the family-path helper every root-keyed cache shares: the root key is the
 // first 16-hex field, so the cache-dir sweep pins a root's records with its blobs.
+// THE LAST FIELD IS THE LAYOUT KEY (r1204). It was the digest of "" — one path per (root, part) for every build — while the
+// header refused any other layout: two builds alternating on one root (an installed binary and a dev build, two arms of an
+// A/B) refused each other's record (why=shape), rewrote it, and every such warm --grep read every file (80,576 on llvm).
+// Keyed by the layout, the builds' records sit side by side; kRecordsKeptPerPart bounds how many (commitRecord).
+// Shared with the QMETRICS parts (verbfs_qmetrics.h), which name their part and key their layout themselves.
+inline std::string layoutKeyedRecordPath( std::string_view partName, std::string_view rootKey, std::uint64_t layout )
+{
+    return quality::shaKeyedCachePath( "verbfs", std::string( rootKey ), std::string( partName ), std::format( "{:016x}", layout ) );
+}
+
 inline std::string recordPath( Part part, std::string_view rootKey )
 {
-    return quality::shaKeyedCachePath( "verbfs", std::string( rootKey ), std::string( kPartNames[ std::size_t( part ) ] ), "" );
+    return layoutKeyedRecordPath( kPartNames[ std::size_t( part ) ], rootKey, layoutKey() );
+}
+
+// Layouts (builds, Bloom shapes) whose record of one (root, part) is kept: newest written first. The pre-r1204 unkeyed name
+// shares the prefix and is the oldest, so it goes first. Four covers an installed binary, a dev and a Release build of the
+// working tree, and one more; a fifth alternating layout re-records on its turn (the old cost, only past four).
+inline constexpr std::size_t kRecordsKeptPerPart = 4;
+
+// After `written` (this layout's record of the part) was committed: keep the newest kRecordsKeptPerPart layouts of it.
+inline void keepNewestLayouts( std::string_view partName, std::string_view rootKey, const std::string& written )
+{
+    quality::evictOldCacheFamily( quality::cacheDirLadder(), std::format( "ripwire-verbfs-{}-{}-", rootKey, partName ), written, kRecordsKeptPerPart );
 }
 
 struct RecordFile
@@ -250,11 +316,13 @@ inline bool commitRecord( Part part, std::string_view rootKey, warmsnap::Out& o 
     head.u64( depwatch::digest64( payload ) );
     ENSURES( head.bytes.size() == kHeaderBytes, "the header is the fixed 40 bytes readRecord takes" );
     std::memcpy( o.bytes.data(), head.bytes.data(), kHeaderBytes );
-    if( !quality::atomicWriteFile( recordPath( part, rootKey ), o.bytes ) )
+    const std::string path = recordPath( part, rootKey );
+    if( !quality::atomicWriteFile( path, o.bytes ) )
     {
         DISCLOSE( Diagnostics::answerUnchanged, "this run's answer is already computed; only the next run's VERB-FS record is not there, and it does the full pass" );
         return false;
     }
+    keepNewestLayouts( kPartNames[ std::size_t( part ) ], rootKey, path );
     return true;
 }
 
@@ -342,17 +410,29 @@ inline void replaceLoaded( LoadedRecord<Rec>& slot, std::shared_ptr<const Rec> r
 // ═══ (1) GREP ════════════════════════════════════════════════════════════════════════════════════════════════════════
 inline constexpr std::uint32_t kNoFilter = 0xFFFF'FFFFu;   // an entry's bit count when no filter is stored for it
 
-// The probe slices of one trigram: kTrigramProbes 32-bit values, each mapped onto a filter by multiply-shift.
+// The probe slices of one trigram: bloomShape().probes 32-bit values, each mapped onto a filter by multiply-shift. The
+// default shape's three are the first three of the sequence, so its filters are the bits they always were.
 struct TrigramProbe
 {
-    std::uint32_t slice[ kTrigramProbes ];
+    std::uint32_t slice[ kTrigramMaxProbes ];
+    std::uint32_t count = 0;
+    std::span<const std::uint32_t> slices() const noexcept { return { slice, count }; }
 };
 
 inline TrigramProbe trigramProbe( std::uint32_t trigram ) noexcept
 {
-    const std::uint64_t h  = hashutil::hashMix( trigram );
-    const std::uint64_t h2 = hashutil::hashMix( h ^ 0x9e37'79b9'7f4a'7c15ull );
-    return { { std::uint32_t( h & 0xFFFF'FFFFu ), std::uint32_t( h >> 32 ), std::uint32_t( h2 & 0xFFFF'FFFFu ) } };
+    const std::uint32_t n  = bloomShape().probes;
+    std::uint64_t       h  = hashutil::hashMix( trigram );
+    std::uint64_t       h2 = hashutil::hashMix( h ^ 0x9e37'79b9'7f4a'7c15ull );
+    TrigramProbe        p{ { std::uint32_t( h & 0xFFFF'FFFFu ), std::uint32_t( h >> 32 ), std::uint32_t( h2 & 0xFFFF'FFFFu ), std::uint32_t( h2 >> 32 ) }, n };
+    for( std::uint32_t at = 4; at < n; at += 2 )
+    {
+        h                = hashutil::hashMix( h2 ^ ( 0xc2b2'ae3d'27d4'eb4full + at ) );
+        p.slice[ at ]     = std::uint32_t( h & 0xFFFF'FFFFu );
+        p.slice[ at + 1 ] = std::uint32_t( h >> 32 );
+        h2               = h;
+    }
+    return p;
 }
 
 // slice < 2^32 and bitCount < 2^32: the product fits 64 bits, the result is in [0, bitCount)
@@ -394,7 +474,7 @@ inline bool filterMayHold( const std::uint64_t* words, std::uint32_t bitCount, s
     }
     for( const TrigramProbe& probe : probes )
     {
-        for( const std::uint32_t slice : probe.slice )
+        for( const std::uint32_t slice : probe.slices() )
         {
             const std::uint64_t bit = filterBitOf( slice, bitCount );
             if( ( ( words[ bit >> 6 ] >> ( bit & 63 ) ) & 1u ) == 0 )
@@ -410,7 +490,7 @@ inline bool filterMayHold( const std::uint64_t* words, std::uint32_t bitCount, s
 class TrigramScratch
 {
 public:
-    // The filter of `bytes` into `words`; returns its bit count (kTrigramBitsPerEntry per distinct trigram, whole words; 0: no trigram).
+    // The filter of `bytes` into `words`; returns its bit count (bloomShape().bitsPerEntry per distinct trigram, whole words; 0: no trigram).
     std::uint32_t build( std::string_view bytes, std::vector<std::uint64_t>& words )
     {
         if( seen_.empty() )
@@ -439,13 +519,13 @@ public:
             return 0;
         }
         ASSUME( distinct_.size() <= ( std::size_t( 1 ) << 24 ), "a trigram is 24 bits: at most 2^24 distinct" );
-        const std::uint64_t bits64   = ( std::uint64_t( distinct_.size() ) * kTrigramBitsPerEntry + 63 ) / 64 * 64;
-        const std::uint32_t bitCount = std::uint32_t( bits64 );   // <= 6 * 2^24 + 63 < 2^32
+        const std::uint64_t bits64   = ( std::uint64_t( distinct_.size() ) * bloomShape().bitsPerEntry + 63 ) / 64 * 64;
+        const std::uint32_t bitCount = std::uint32_t( bits64 );   // <= kTrigramMaxBits * 2^24 + 63 < 2^32
         words.assign( bitCount / 64, 0 );
         for( const std::uint32_t t : distinct_ )
         {
             const TrigramProbe probe = trigramProbe( t );
-            for( const std::uint32_t slice : probe.slice )
+            for( const std::uint32_t slice : probe.slices() )
             {
                 const std::uint64_t bit = filterBitOf( slice, bitCount );
                 words[ bit >> 6 ] |= std::uint64_t( 1 ) << ( bit & 63 );
