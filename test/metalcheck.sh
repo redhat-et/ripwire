@@ -175,5 +175,91 @@ else
     head -c 400 "$TMP/msu"
 fi
 
+# ── M) THE METAL QUALIFIER MASK (src/metalmask.h) — fixture test/metalmaskfix, ONE FILE PER CONSTRUCT ────────────────
+#     The defect: MSL rides the C++ grammar, which has no keyword for a stage qualifier, an address space, an attribute
+#     between `template` and an explicit instantiation, or a loop/pragma/specifier macro — each leaves ERROR nodes, and a reference
+#     inside one is lost (measured on two real kernel trees: 3,332 ERROR nodes in 25 of 39 .metal files; a floor of
+#     4,598 in 78 of 98 Metal .h files). The repair: a Metal source whose first parse holds error bytes is re-parsed
+#     with those spans masked (same length, offsets unchanged) and the second tree adopted only with strictly fewer
+#     error bytes. RED on the pre-change binary: (M1) every row says degraded-parse, (M4) the header-only helper file is
+#     not recognised, (M6) the loop macro's header publishes a function named `for`.
+#       (M1) each construct file parses CLEAN once masked: its --skipped <h> row carries macro_blanked= and no degraded-parse
+#       (M2) every kernel is still a caller of the helper it calls — one per construct, plus the reference INSIDE a loop
+#            macro's header (mm_loop_bound), which blanking the header would have lost
+#       (M3) KNOWN-GAP (fails on the improvement): an explicit-instantiation line (both spellings) parses clean but is
+#            not a use site of the template it instantiates — the extractor records no use for that declarator, in C++ too
+#       (M4) a .h with no Metal include and no attribute is a Metal source on its qualifiers alone
+#       (M5) CONTROL: a C++ header using device/thread/kernel/vertex/fragment as ordinary names keeps its first parse
+#       (M6) definitions unchanged: every definition is present, bodies are verbatim, no MSL keyword became a symbol
+#       (M7) cold == cold, warm == cold
+#       (M8) references RECOVERED (zero before): a type behind `thread`, the typedef an explicit instantiation names
+MF="$ROOT/test/metalmaskfix"
+"$BIN" "$MF" --no-cache --skipped --legend=compact >"$TMP/mskip" 2>/dev/null
+for f in stage.metal address.metal instantiate.metal pragma.metal loop.metal specifier.metal helpers.h; do
+    row="$( grep -o "<h p=\"$f\"[^>]*>" "$TMP/mskip" )"
+    case "$f" in helpers.h) arm="M4";; *) arm="M1";; esac
+    if printf '%s' "$row" | grep -q 'macro_blanked="[1-9]' && ! printf '%s' "$row" | grep -q 'degraded-parse'; then
+        ok "($arm) $f parses clean once its Metal constructs are masked"
+    else
+        no "($arm) $f is not repaired: ${row:-no <h> row}"
+    fi
+done
+"$BIN" "$MF" --no-cache --callers=mm_scale --legend=compact >"$TMP/mcs" 2>/dev/null
+"$BIN" "$MF" --no-cache --callers=mm_bias --legend=compact >"$TMP/mcb" 2>/dev/null
+"$BIN" "$MF" --no-cache --callers=mm_loop_bound --legend=compact >"$TMP/mcl" 2>/dev/null
+miss=""
+for sym in mm_stage_kernel mm_stage_vertex mm_stage_fragment AddressPair::mm_address_span mm_address_kernel mm_inst_typed mm_pragma_kernel mm_loop_kernel mm_helper_unpack mm_spec_apply; do
+    grep -q "n=\"$sym\"" "$TMP/mcs" || miss="$miss $sym"
+done
+for sym in mm_address_sum mm_inst_attr mm_helper_fold mm_loop_kernel mm_pragma_kernel SpecBox::mm_spec_get; do
+    grep -q "n=\"$sym\"" "$TMP/mcb" || miss="$miss $sym(bias)"
+done
+grep -q 'n="mm_loop_kernel"' "$TMP/mcl" || miss="$miss mm_loop_kernel(loop-header)"
+if [ -z "$miss" ]; then ok "(M2) every construct's kernel is a caller of its helper (17 callers, incl. the loop-macro header's)"; else no "(M2) callers missing:$miss"; fi
+"$BIN" "$MF" --no-cache --uses=mm_inst_typed --legend=compact >"$TMP/mut" 2>/dev/null
+"$BIN" "$MF" --no-cache --uses=mm_inst_attr --legend=compact >"$TMP/mua" 2>/dev/null
+miss=""
+for line in 16 17; do grep -q "instantiate\.metal:$line\"" "$TMP/mut" || miss="$miss mm_inst_typed:$line"; done
+for line in 26 27; do grep -q "instantiate\.metal:$line\"" "$TMP/mua" || miss="$miss mm_inst_attr:$line"; done
+if [ "$miss" = " mm_inst_typed:16 mm_inst_typed:17 mm_inst_attr:26 mm_inst_attr:27" ]; then
+    ok "(M3) KNOWN-GAP METAL-INSTANTIATION-USE: the four explicit-instantiation lines parse clean (M1) but are not use sites, pinned as it stands"
+else
+    no "(M3) the explicit-instantiation use sites changed (still missing:${miss:- none}): if they are now listed the gap closed: update this arm"
+fi
+row="$( grep -o '<h p="control/host\.h"[^>]*>' "$TMP/mskip" )"
+if printf '%s' "$row" | grep -q 'why="degraded-parse" err="1"' && ! printf '%s' "$row" | grep -q 'macro_blanked'; then
+    ok "(M5) control/host.h (C++ using the same words as names) keeps its first parse: err=1, no macro_blanked"
+else
+    no "(M5) the control header was masked or its error count moved: ${row:-no <h> row}"
+fi
+"$BIN" "$MF" --no-cache >"$TMP/mmap" 2>/dev/null
+miss=""
+for sym in mm_scale mm_bias mm_stage_kernel mm_stage_vertex mm_stage_fragment mm_address_span mm_address_sum mm_address_kernel mm_inst_typed mm_inst_attr \
+           mm_pragma_kernel mm_loop_bound mm_loop_kernel mm_spec_apply mm_spec_get mm_spec_fold mm_helper_unpack mm_helper_fold mm_host_start mm_host_broken; do
+    grep -q "n=\"$sym\"" "$TMP/mmap" || miss="$miss $sym"
+done
+for kw in kernel vertex fragment constant threadgroup for; do   # `for`: the loop macro's header used to publish a fn named `for`
+    grep -q "n=\"$kw\"" "$TMP/mmap" && miss="$miss keyword:$kw"
+done
+"$BIN" "$MF" --no-cache --expand=mm_address_kernel >"$TMP/mexp" 2>/dev/null
+grep -q 'kernel void mm_address_kernel' "$TMP/mexp" || miss="$miss verbatim:kernel-qualifier"
+grep -q 'device const  char   \* src' "$TMP/mexp" || miss="$miss verbatim:device-parameter"
+grep -q 'device const float \* psrc = (device const float \*) (src + gid.x);' "$TMP/mexp" || miss="$miss verbatim:device-cast"
+"$BIN" "$MF" --no-cache --expand=mm_loop_kernel >"$TMP/mexl" 2>/dev/null
+grep -q 'MM_FOR_UNROLL (short i = 0; i < mm_loop_bound(args.count); ++i)' "$TMP/mexl" || miss="$miss verbatim:loop-macro"
+if [ -z "$miss" ]; then ok "(M6) all 20 definitions present, bodies verbatim (qualifiers and the loop macro as written), no keyword symbol"; else no "(M6)$miss"; fi
+# (M8) RECOVERED REFERENCES — zero on the pre-change binary: the type behind a `thread` local (`thread AddressPair pair;`)
+#      and the typedef each explicit instantiation names (`template [[host_name(…)]] kernel mm_inst_typed_t …;`, two lines).
+"$BIN" "$MF" --no-cache --uses=AddressPair --legend=compact >"$TMP/mup" 2>/dev/null
+"$BIN" "$MF" --no-cache --uses=mm_inst_typed_t --legend=compact >"$TMP/mui" 2>/dev/null
+if grep -q 'address\.metal:30"' "$TMP/mup" && grep -q 'instantiate\.metal:16"' "$TMP/mui" && grep -q 'instantiate\.metal:17"' "$TMP/mui"; then
+    ok "(M8) references recovered: AddressPair at address.metal:30, mm_inst_typed_t at instantiate.metal:16 and :17"
+else
+    no "(M8) a reference inside a former ERROR region is not recorded"; grep -o '<uses [^>]*>' "$TMP/mup" "$TMP/mui"
+fi
+"$BIN" "$MF" --no-cache >"$TMP/mmap2" 2>/dev/null
+"$BIN" "$MF" >"$TMP/mw1" 2>/dev/null; "$BIN" "$MF" >"$TMP/mw2" 2>/dev/null
+if cmp -s "$TMP/mmap" "$TMP/mmap2" && cmp -s "$TMP/mmap" "$TMP/mw2"; then ok "(M7) cold == cold and warm == cold on the mask fixture"; else no "(M7) the mask fixture is not deterministic or its warm read differs"; fi
+
 [ $fail -eq 0 ] && echo "metalcheck: ALL PASS" || echo "metalcheck: FAILURES"
 exit $fail

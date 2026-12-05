@@ -41,6 +41,10 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   Watched text: kParserVer 366 -> 368 (rich 369) and its mirror move together — a C/C++/CUDA function named as a value through a
 #   template-id, a qualified name or a cast is a Value row (test/fnvaluecheck.sh). kQSnapCacheScheme unchanged: the extraction
 #   key moves, the snapshot blob shape does not, and the parser key already keys the qsnap cache on extraction.
+# 2026-12-04, lane/metal-parse (the Metal qualifier mask, src/metalmask.h): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 366 -> 368 (rich file tag 369): a Metal source whose first parse holds error bytes is re-parsed with its
+#   stage/address-space qualifiers masked, so its definitions and references move. kCacheVersion 59 and kQSnapCacheScheme 46 stay: no
+#   record changes shape and no watched quality.h function moved. Hash 25b0a34fc2…792c98a7.
 # 2026-12-04, train-072 (cherry-pick of lane/no-arch-file c9e4136ba, #995 CYCLE-TYPECHECK-EXCLUDE): RE-PINNED with UPDATE_GOLDEN=1
 #   on the train tip, ONE re-pin naming both reasons the watched text moved: (1) kCacheVersion and kIngestCacheVersionMirror 58 -> 59
 #   (an include record gains the isDeferred u8: a Python import under `if TYPE_CHECKING:` or in a function body; the train was

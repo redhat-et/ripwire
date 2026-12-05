@@ -424,6 +424,11 @@ constexpr std::uint32_t kParserVer    = 368;          // bump on any grammar/.sc
                                                       //   function named as a VALUE through a template-id (`twice<int>`), a qualified name (`ns::f`, `Cls::make`,
                                                       //   `cu::kern<Op, In>`, `::f`) or under a cast (`(void*)f`) is a Value row (ingest_valuerefs.h transparent,
                                                       //   memberPointerValueAt; test/fnvaluecheck.sh). It recorded none. kCacheVersion unchanged: no record changes shape.
+                                                      // 368 = 2026-12-04, lane/metal-parse (rich file tag 369): the Metal qualifier mask (src/metalmask.h). A Metal
+                                                      //   source (.metal, or a .h its own bytes show is one) whose first parse holds error bytes is re-parsed with
+                                                      //   its stage/address-space qualifiers masked, so the references that sat in ERROR regions are extracted.
+                                                      //   Only Metal sources move; kCacheVersion unchanged. Caches written by 366 hold the unmasked extraction.
+                                                      // --- history: 366 ---
                                                       // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
                                                       //   PRs cherry-picked together (each carried 359 on its branch):
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,

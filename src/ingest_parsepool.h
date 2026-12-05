@@ -824,10 +824,20 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 // QD-CONSTRUCTS-AT-INGEST: from THIS tree, before the member-macro re-parse below can swap it — the tree
                 // findQualityConstructs' own parse would build (ingest_astquery.h collectConstructHits says why).
                 // Only an ingest that wants them runs the pass (ingest.h WantConstructHits); otherwise the record says absent.
-                collectWantedConstructHits( scan, *le, fileId, bytes, ts_tree_root_node( tree.get() ), constructCursor, out );
+                // A Metal source is the one exception: the query pass adopts the Metal layer's re-parse for it (adoptMetalMaskReparse),
+                // so its constructs are read from the tree that survives the adoption below, not from this one.
+                const bool isMetalCandidate = isMetalReparseCandidate( *le, bytes, tree.get(), macroWork );
+                if( !isMetalCandidate )
+                {
+                    collectWantedConstructHits( scan, *le, fileId, bytes, ts_tree_root_node( tree.get() ), constructCursor, out );
+                }
 
                 // §L1 — before `bytes` can be moved below. May swap `tree` for the member-macro re-parse (macroreparse.h).
-                scan.health[ fileId ] = measureHealthAdoptingMemberMacroReparse( pg.p, le->lang, bytes, tree, macroWork );
+                scan.health[ fileId ] = measureHealthAdoptingMemberMacroReparse( pg.p, *le, bytes, tree, macroWork );
+                if( isMetalCandidate )
+                {
+                    collectWantedConstructHits( scan, *le, fileId, bytes, ts_tree_root_node( tree.get() ), constructCursor, out );
+                }
                 const TSNode root = ts_tree_root_node( tree.get() );
                 // #72 follow-up: ONE preprocdead.h walk per file, shared by both capture drivers. It must
                 // be taken from the ADOPTED tree (the member-macro re-parse may have swapped it just
