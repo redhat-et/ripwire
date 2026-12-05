@@ -34,13 +34,14 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
-# 2026-12-04, lane CLONE-ROW-AT part 2 (#996 follow-up, on train-072 c19873820): RE-PINNED with UPDATE_GOLDEN=1. kQSnapCacheScheme
-#   46 -> 47, a BLOB SHAPE change: serializeSnapshot / deserializeSnapshot gain bodySetBySym (each overloaded key's sorted raw-body
-#   hashes: key, u32 count, the hashes) and its known byte after the coupling record, written and read by appendBodySetBlob /
-#   readBodySetBlob (both now in the manifest, with bodyHashSetsBySym; test/lib/qsnapblob.py walks the record); the reader
-#   VALIDATEs the count bound, key order and sort. computeSnapshot's kind passes record the sets (and the folds) also when only the
-#   duplication kind is selected; bodyHashesBySym is now foldBodyHashSets( bodyHashSetsBySym ), the same values. kParserVer and
-#   kCacheVersion unchanged. Hash 38267f41f0…a504184358.
+# 2026-12-04, int-071 round 2: RE-PINNED with UPDATE_GOLDEN=1, ONE re-pin for round 2 naming both reasons the watched text moved:
+#   (1) lane CLONE-ROW-AT part 2 (#996 follow-up; its own re-pin folded in here): kQSnapCacheScheme 46 -> 47, a BLOB SHAPE change:
+#   serializeSnapshot / deserializeSnapshot gain bodySetBySym (each overloaded key's sorted raw-body hashes: key, u32 count, the
+#   hashes) and its known byte after the coupling record, written and read by appendBodySetBlob / readBodySetBlob (both now in
+#   the manifest, with bodyHashSetsBySym; test/lib/qsnapblob.py walks the record); the reader VALIDATEs the count bound, key order
+#   and sort. computeSnapshot's kind passes record the sets (and the folds) also when only the duplication kind is selected;
+#   bodyHashesBySym is now foldBodyHashSets( bodyHashSetsBySym ), the same values. (2) kParserVer and kIngestParserVerMirror
+#   370 -> 372 (rich 373) for the CX-PARITY review fixes. kCacheVersion unchanged (59). Hash 7e8d96d2b5…af28c64c51.
 # 2026-12-04, int-071 (first 0.7.1 integration): RE-PINNED with UPDATE_GOLDEN=1, ONE re-pin for the integration. Watched text:
 #   kParserVer and kIngestParserVerMirror 368 -> 370 (rich 371), one bump above every lane number for #997 Clojure control
 #   metrics (367 on the train; its own re-pin 12328af3d dropped), ride-071 CUDA-CONST-DEFS (368) and CX-PARITY. kCacheVersion (59)

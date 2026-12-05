@@ -411,7 +411,11 @@ constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHEC
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 370;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 372;          // bump on any grammar/.scm/extraction change
+                                                      // 372 = 2026-12-04, int-071 round 2: ONE bump (rich file tag 373) for the CX-PARITY review fixes (Elixir default
+                                                      //   arms and rescue/catch handlers, Elixir fn lambdas, with/else default, Java `case null, default`): cx/ccx/nest
+                                                      //   move at ingest. kCacheVersion unchanged (59). Caches written by 370-371 hold the round-1 numbers.
+                                                      // --- history: 370 ---
                                                       // 370 = 2026-12-04, int-071 (first 0.7.1 integration): ONE bump above every lane number (rich file tag 371) for the
                                                       //   integrated lanes that move extraction: #997 Clojure control metrics (367 on the train), ride-071 CUDA-CONST-DEFS
                                                       //   (368 on its branch) and CX-PARITY (cx/ccx/nest the same in every language; no bump of its own). kCacheVersion
