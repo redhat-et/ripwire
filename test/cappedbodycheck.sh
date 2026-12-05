@@ -300,27 +300,18 @@ say( bool( pbig ) and attr( pbig, "cap_lines" ) is not None,
      "(C10) --pack-task still has no per-body cut: row=%s omitted=%s. Whole-body-or-nothing is the +109%% unit "
      "SR1 measured" % ( bool( pbig ), omitted.group( 1 ) if omitted else None ) )
 
-# ── (C13) THE CAPPED DEFAULT CUTS HONESTLY ─────────────────────────────────────────────────────────────────
-# With the exploratory cap on (the default), the subject's body is on page 1 as a <b>, or it is a pointer row (<skip n= next=>) whose
-# next= serves it and whose l=-e= range rides act read=. A page that drops the body with no pointer fails.
-for f, nm in ( ( "a120.cap", "budgetEdgeA" ), ( "b121.cap", "budgetEdgeB" ), ( "large.cap", "budgetLarge" ) ):
-    t = strip( rd( f ) )
-    body = any( attr( r, "n" ) == nm for r in re.findall( r"<b [^>]*>", t ) )
-    skip = [ r for r in re.findall( r"<skip [^>]*>", t ) if attr( r, "n" ) == nm ]
-    act = re.search( r'<act [^>]*read="([^"]*)"', t )
-    sk = skip[ 0 ] if skip else ""
-    pointed = bool( skip ) and bool( attr( sk, "next" ) ) and bool( act ) \
-        and ( "%s:%s-%s" % ( attr( sk, "p" ), attr( sk, "l" ), attr( sk, "e" ) ) ) in act.group( 1 ).split( "," )
-    say( body or pointed,
-         "(C13) capped default: %s is %s" % ( nm, "a body on page 1" if body else "a pointer row with next= and its range on act read=" ),
-         "(C13) capped default: %s is neither a body on page 1 nor a pointer row with next= and its range on act read=: skip=%r act=%r"
-         % ( nm, sk, act.group( 1 ) if act else None ) )
-
 # ── (C11) deterministic ────────────────────────────────────────────────────────────────────────────────────
 say( rd( "b121.for" ) == rd( "b121.for2" ), "(C11) two runs byte-identical", "(C11) two runs differ" )
 sys.exit( 1 if bad else 0 )
 PY
 [ $? -eq 0 ] || fail=1
+
+# ── (C13) THE CAPPED DEFAULT CUTS HONESTLY (test/lib/honestcut.py) ─────────────────────────────────────────────────────────
+# With the exploratory cap on (the default), each subject's body is on page 1 as a <b>, or a pointer row (<skip n= next=>) serves it.
+for pair in a120.cap:budgetEdgeA b121.cap:budgetEdgeB large.cap:budgetLarge; do
+    if WHY="$( python3 -I "$ROOT/test/lib/honestcut.py" "$DIR/${pair%%:*}" "${pair#*:}" )"; then ok "(C13) capped default: $WHY"
+    else no "(C13) capped default: ${WHY:-no answer}"; fi
+done
 
 # ── (C12) well formed ───────────────────────────────────────────────────────────────────────────────────────
 if command -v xmllint >/dev/null 2>&1; then
