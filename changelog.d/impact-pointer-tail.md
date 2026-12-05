@@ -1,8 +1,10 @@
 ### Changed — a cut `--impact` page names rows 11-40 as one pointer row per file
 
-On a cut `--impact` window (more reaching functions than the 40-row page, XML, no `--limit` given), rows 1-10 stay full
-`<s>` rows: the direct callers first, production before tests, as before. The window's other rows (rows 11-40 on page 1)
-are now one `<t p="FILE" sym="name:L,name:L"/>` row per file, files in the order of their first row. Every function name,
+On page 1 of a cut `--impact` window (more reaching functions than the 40-row page, XML, no `--limit` or `--offset`
+given), rows 1-10 stay full `<s>` rows: the direct callers first, production before tests, as before. Rows 11-40 are now
+one `<t p="FILE" sym="name:L,name:L"/>` row per file, files in the order of their first row. The root's `shown=` and
+`next_offset=` stop at row 10, so a walk by `--offset` (and a routed `--for` page's `next=`) serves rows 11-40 as `<s>`
+rows: every `--offset` page is unfolded, as before. Every function name,
 line and file of the window stays on the page. What the pointer rows drop is each row's own `d=`, `tested=`, `test=`,
 `via=` and `of_def=`. The root's new `rows_next=` is the one pasteable call that serves exactly those rows as full `<s>`
 rows (`--impact=X --limit=30 --offset=10` on page 1); `all_next=` still lists the whole reach in columnar form. The

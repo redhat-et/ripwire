@@ -11,7 +11,10 @@
 // as full <s> rows (impactptrrows.h rowsNext). all_next= is NOT that call: it lists the whole reach columnar, without via=/of_def=.
 //
 // WHERE IT APPLIES. The XML answer only (JSON and columnar are machine forms and keep every row), only when the window is cut
-// (fewer rows than reaches=), and only when no --limit was spelled (a spelled --limit asks for that many full rows). An uncut
+// (fewer rows than reaches=), only when no --limit was spelled (a spelled --limit asks for that many full rows), and only on PAGE 1
+// (no --offset). A folded page 1 says shown= and next_offset= of its full rows (kImpactFullRows), so an --offset walk from it — the
+// routed --for page's next=, a paging loop — serves rows 11.. as <s> rows: every --offset page is unfolded, exactly as before this
+// card, and the walk rebuilds every row (gate impactptrcheck (W); fix round 1 of REV-071, the int-071 suite's offset walks). An uncut
 // answer is byte-identical, so the stop page that rests on the whole reach ("covered: every function ...") never moves; the cut
 // window's stop= rests on the <files> rollup, which this does not touch (lookupstop.h impactClause). The MCP `impact` twin
 // (mcpverbs.h) follows the same rule through the same renderer (impactptrrows.h), so the two surfaces keep one legend and one row set.
@@ -65,11 +68,13 @@ inline constexpr std::string_view kPointerRowLegendAllNext = "; all_next= lists 
 }
 
 // The end of the FULL rows of the window [begin, end) over `total` rows: `end` (every row full) unless the switch is on, no --limit
-// was spelled (`pageLimit` <= 0) and the window is cut; then kImpactFullRows past `begin`.
-[[nodiscard]] inline std::size_t fullRowsEnd( std::size_t begin, std::size_t end, std::size_t total, int pageLimit, bool xml ) noexcept
+// was spelled (`pageLimit` <= 0), no --offset was spelled (`pageOffset` <= 0: page 1 only) and the window is cut; then
+// kImpactFullRows past `begin`. The root's shown= and next_offset= are this end (the full rows), so the next page starts at row 11.
+[[nodiscard]] inline std::size_t fullRowsEnd( std::size_t begin, std::size_t end, std::size_t total, int pageLimit, int pageOffset,
+                                              bool xml ) noexcept
 {
     const bool cut = end - begin < total;
-    if( !xml || pageLimit > 0 || !cut || !impactPtrOn() )
+    if( !xml || pageLimit > 0 || pageOffset > 0 || !cut || !impactPtrOn() )
     {
         return end;
     }
