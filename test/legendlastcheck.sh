@@ -26,6 +26,9 @@ command -v python3 >/dev/null 2>&1 || { echo "legendlastcheck: python3 required"
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "legendlastcheck: BIN=$BIN"
 cd "$ROOT" || exit 2
+fail=0
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 SYM="validateLegendModifier"
 run(){  # run NAME ARGS... -> $WORK/NAME.default.xml and $WORK/NAME.last.xml
@@ -60,7 +63,8 @@ git -C "$FX" init -q && git -C "$FX" -c user.name=gate -c user.email=gate@exampl
 # (L5) the ROWLESS answer: a clean tree's --quality-delta is a self-closed root (plus, on a real history, an epilog data comment) --
 # --legend=last must still answer, legend after the root, never refuse
 "$BIN" "$FX" --quality-delta >"$WORK/qd0.default.xml" 2>/dev/null
-"$BIN" "$FX" --quality-delta --legend=last >"$WORK/qd0.last.xml" 2>"$WORK/qd0.last.err"; echo "$?" >"$WORK/qd0.rc"
+"$BIN" "$FX" --quality-delta --legend=last >"$WORK/qd0.last.xml" 2>"$WORK/qd0.last.err"; qd0rc=$?; echo "$qd0rc" >"$WORK/qd0.rc"
+if [ "$qd0rc" = 0 ]; then ok "(L5) rowless --quality-delta --legend=last exits 0"; else no "(L5) rowless --quality-delta --legend=last exited $qd0rc, want 0"; fi
 python3 - "$FX/lib.py" <<'PYEOF'
 import sys
 body = "def grade(x):\n" + "".join(f"    if x == {i}:\n        if x > {i - 1}:\n            return {i}\n" for i in range(14)) + "    return x + 1\n"
@@ -80,7 +84,7 @@ printf '%s\n%s\n' \
   "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"find_referencing_symbols\",\"arguments\":{\"symbol\":\"$SYM\",\"legend\":\"last\"}}}" \
   | "$BIN" . --mcp >"$WORK/mcp.out" 2>/dev/null
 
-python3 - "$WORK" <<'PY'
+python3 - "$WORK" <<'PY' || fail=1
 import os, re, sys
 import xml.etree.ElementTree as ET
 W = sys.argv[1]
@@ -178,3 +182,5 @@ say(refused, "(LM) MCP legend:\"last\" is refused, not accepted and ignored")
 print("FAILURES" if fail else "ALL PASS")
 sys.exit(fail)
 PY
+if [ "$fail" = 0 ]; then echo "legendlastcheck: ALL PASS"; else echo "legendlastcheck: SOME CHECKS FAILED"; fi
+exit "$fail"

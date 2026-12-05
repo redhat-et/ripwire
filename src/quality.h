@@ -1610,7 +1610,7 @@ inline PerfShapeCounts perfShapeCountsBySym( const IngestResult& ing, std::strin
         for( NodeId i : byFile[f] )
         {
             const Symbol& s      = ing.symbols[i];
-            const bool    marked = mayMark && perfshape::defMarkedDeprecated( src, s.name, s.sigStartByte, s.sigEndByte, s.endByte, s.lang == Lang::Python );
+            const bool    marked = mayMark && perfshape::defMarkedDeprecated( src, s.name, s.sigStartByte, s.sigEndByte, s.endByte, langFacts( s.lang ).deprecationWarnInBody );
             symMarked[i] = marked ? 1 : 0;
             if( listSites && marked )
             {

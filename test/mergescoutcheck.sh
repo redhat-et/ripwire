@@ -678,8 +678,8 @@ while IFS='|' read -r lang callee caller site <&3; do
         && ok "contract/$lang: A,B landing keeps A,B and carries contract_fix=\"B\"" \
         || no "contract/$lang: A,B landing row — $( printf '%s' "$AB" | grep -o '<landing [^>]*>' )"
     # well-formed, deterministic, and every new attribute is defined in the answer's own legend (full and compact)
-    printf '%s' "$AB" | xmllint --noout - 2>/dev/null && ok "contract/$lang: answer is xmllint-clean" || no "contract/$lang: answer is not well-formed"
-    [ "$AB" = "$( cxs A,B )" ] && ok "contract/$lang: byte-identical run-to-run" || no "contract/$lang: two runs differ"
+    if printf '%s' "$AB" | xmllint --noout - 2>/dev/null; then ok "contract/$lang: answer is xmllint-clean"; else no "contract/$lang: answer is not well-formed"; fi
+    if [ "$AB" = "$( cxs A,B )" ]; then ok "contract/$lang: byte-identical run-to-run"; else no "contract/$lang: two runs differ"; fi
     for posture in full compact; do
         LG="$( cxs A,B --legend=$posture | grep -o '<!--.*-->' )"
         miss=""
