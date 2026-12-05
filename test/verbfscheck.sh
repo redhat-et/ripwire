@@ -393,12 +393,12 @@ if [ -n "$OTHER" ] && [ -x "$OTHER" ]; then
 else
     keB(){ ( cd "$FIX" && RIPWIRE_STATS=1 RIPWIRE_VERBFS_BLOOM=10x7 "$BIN" "$FIX" --cache="$TMP/ke-b.bin" "$@" </dev/null >"$TMP/keb.out" 2>"$TMP/keb.err" ); }; kelab="RIPWIRE_VERBFS_BLOOM=10x7"
 fi
-keA --grep=connection; keB --grep=connection          # each configuration records once (the fixture is long out of the racy window)
-( cd "$FIX" && "$BIN" "$FIX" --no-cache --grep=unique_token_37 </dev/null >"$TMP/keref.out" 2>/dev/null )
-kewhys=""; keok=1
-for ke in 1 2 3; do
-    keA --grep=unique_token_37; kewhys="$kewhys A:$( field kea grep why )"; [ "$( field kea grep why )" = ok ] || keok=0; cmp -s "$TMP/kea.out" "$TMP/keref.out" || keok=0
-    keB --grep=unique_token_37; kewhys="$kewhys B:$( field keb grep why )"; [ "$( field keb grep why )" = ok ] || keok=0; cmp -s "$TMP/keb.out" "$TMP/keref.out" || keok=0
+kewhys=""; keok=1                                       # a non-zero exit of any KE run is a failure of the arm, never an output-only read
+keA --grep=connection || { keok=0; kewhys="$kewhys A:exit"; }; keB --grep=connection || { keok=0; kewhys="$kewhys B:exit"; }   # each records once
+( cd "$FIX" && "$BIN" "$FIX" --no-cache --grep=unique_token_37 </dev/null >"$TMP/keref.out" 2>/dev/null ) || { keok=0; kewhys="$kewhys ref:exit"; }
+for _ in 1 2 3; do
+    keA --grep=unique_token_37 || keok=0; kewhys="$kewhys A:$( field kea grep why )"; [ "$( field kea grep why )" = ok ] || keok=0; cmp -s "$TMP/kea.out" "$TMP/keref.out" || keok=0
+    keB --grep=unique_token_37 || keok=0; kewhys="$kewhys B:$( field keb grep why )"; [ "$( field keb grep why )" = ok ] || keok=0; cmp -s "$TMP/keb.out" "$TMP/keref.out" || keok=0
 done
 kerecs="$( find "$TMP/t/ripwire" -name 'ripwire-verbfs-*-grep-*.bin' 2>/dev/null | wc -l | tr -d ' ' )"
 if [ "$kerecs" -lt 2 ]; then no "KE premise: one grep record for two layouts ($kelab): the two configurations share one path (records=$kerecs, runs:$kewhys)"
