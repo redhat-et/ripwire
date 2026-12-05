@@ -27,7 +27,7 @@ ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first"; exit 2; }
@@ -72,8 +72,8 @@ if printf '%s%s%s%s' "$A_FOR" "$A_EXP" "$A_NOTES" "$A_MAP" | grep -qE 'stale="1"
 else
     ok "(A) unchanged targets: no stale=/changed_since= on --for, --expand, --notes or the map"
 fi
-[ "$nA" -ge 3 ] && ok "(A) --for surfaced $nA notes" || no "(A) --for surfaced only $nA notes (want >= 3: compute, helper, b.cpp)"
-printf '%s' "$A_NOTES" | grep -q 'lonely note from an unknown commit' && ok "(D) a note on an unknown sha is listed" || no "(D) the unknown-sha note is missing from --notes"
+if [ "$nA" -ge 3 ]; then ok "(A) --for surfaced $nA notes"; else no "(A) --for surfaced only $nA notes (want >= 3: compute, helper, b.cpp)"; fi
+if printf '%s' "$A_NOTES" | grep -q 'lonely note from an unknown commit'; then ok "(D) a note on an unknown sha is listed"; else no "(D) the unknown-sha note is missing from --notes"; fi
 
 # ── (B) edit + commit compute's body (helper and lonely untouched) ───────────────────────────────────────────
 sed -i.bak 's/return helper( x ); }/return helper( x ) * 2; }/' "$REPO/src/a.cpp" && rm -f "$REPO/src/a.cpp.bak"
@@ -92,7 +92,7 @@ else ok "(B) a sibling symbol in the same edited file whose def did not change s
 if noteline "$B_NOTES" 'lonely note' | grep -q 'stale='; then no "(D) a note on an unknown sha is marked stale (not checkable is not stale)"
 else ok "(D) a note on an unknown sha is served unmarked"; fi
 nB="$( printf '%s' "$B_FOR" | grep -o '<note ' | wc -l | tr -d ' ' )"
-[ "$nB" = "$nA" ] && ok "(B) no note dropped ($nB before and after)" || no "(B) note count moved $nA -> $nB"
+if [ "$nB" = "$nA" ]; then ok "(B) no note dropped ($nB before and after)"; else no "(B) note count moved $nA -> $nB"; fi
 printf '%s' "$B_JSON" | grep -q "\"stale\":true,\"changed_since\":\"$SHA7\"" && ok "(B) --for --json carries \"stale\":true + changed_since" \
     || no "(B) --for --json lacks the stale pair"
 
@@ -108,7 +108,7 @@ for pair in "for:$B_FOR" "expand:$B_EXP" "notes:$B_NOTES"; do
     printf '%s' "$doc" | grep -qE 'stale=\\?"?1\\?"?[^>]{0,40}changed_since=SHA|stale=1 changed_since=SHA' \
         && ok "(E) --$verb defines stale=/changed_since= in its own legend" || no "(E) --$verb emits stale= with no legend reading"
     if command -v xmllint >/dev/null 2>&1; then
-        printf '%s' "$doc" | xmllint --noout - 2>/dev/null && ok "(E) --$verb xmllint-clean" || no "(E) --$verb is not well-formed"
+        if printf '%s' "$doc" | xmllint --noout - 2>/dev/null; then ok "(E) --$verb xmllint-clean"; else no "(E) --$verb is not well-formed"; fi
     fi
 done
 
