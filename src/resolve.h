@@ -67,6 +67,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>       // gIncludeAdjBuilds — the L3 build counter
 #include <charconv>     // from_chars: the test-only chunk-size knob
 #include <cstddef>
 #include <cstdint>
@@ -75,6 +76,7 @@
 #include <climits>      // PATH_MAX — the ancestor-config walk's realpath buffer
 #include <limits>
 #include <memory>
+#include <mutex>        // IncludeAdjMemo — one build per ingest, shared across threads
 #include <optional>
 #include <span>
 #include <string>
@@ -5626,6 +5628,25 @@ inline std::uint32_t resolveBareTsImport( BareTsResolver& bare, const WsIncludeC
 // to tsimport::ImportResolver (built on the first such specifier, so a tree without one reads no config file), and
 // what it resolves is an edge exactly like a relative import's. `extrasOut` (optional) receives its two disclosures:
 // how many of those edges land only on a declaration file, and how many owning configs name an unread `extends` base.
+//
+// L3 INCLUDE-ADJ-MEMO (r1204): how many times this process resolved the include adjacency a verb reads (every build but
+// buildGraph's call-narrow one, a different graph built once per cold graph build). RIPWIRE_STATS=1 prints one stderr line
+// per build, `[stats] include_adj adjacency_builds=<running count> dedup= cchain= lazy=`, so the last line is the process
+// total (test/includeadjmemocheck.sh). A count of work: no answer reads it.
+inline std::atomic<std::uint32_t> gIncludeAdjBuilds{ 0 };
+inline void noteIncludeAdjBuild( bool forCallNarrow, bool dedup, bool cChainOnly, bool lazy )
+{
+    if( forCallNarrow )
+    {
+        return;
+    }
+    const std::uint32_t nth = gIncludeAdjBuilds.fetch_add( 1, std::memory_order_relaxed ) + 1;
+    if( memstats::enabled() )
+    {
+        rw::emitTo( stderr, "[stats] include_adj adjacency_builds={} dedup={} cchain={} lazy={}\n", nth, int( dedup ), int( cChainOnly ), int( lazy ) );
+    }
+}
+
 inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithContext( const IngestResult& ing, bool dedup = true,
                                                                        HashMap<std::uint64_t, char>* lazyPairsOut = nullptr,
                                                                        bool forCallNarrow = false,
@@ -5635,6 +5656,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
                                                                        bool cChainOnly = false )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2a: precise include adjacency (resolve.h)" );
+    noteIncludeAdjBuild( forCallNarrow, dedup, cChainOnly, lazyPairsOut != nullptr );
     const std::uint32_t F = std::uint32_t( ing.files.size() );
     std::vector<std::uint32_t> edgeFrom, edgeTo;   // parallel, in directive order; FileAdjacency::fromEdges keeps that order per row
     edgeFrom.reserve( ing.includes.size() );
@@ -5856,13 +5878,180 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
     return { rw::FileAdjacency::fromEdges( F, edgeFrom, edgeTo, dedup ), std::move( wsCtx ) };
 }
 
+// ── L3 INCLUDE-ADJ-MEMO (r1204): one resolve of the include adjacency per IngestResult ─────────────────────────────────
+// WHY. Six builders asked buildPreciseIncludeAdjWithContext for the same graph independently (--expand's sibling lift,
+// DeclHome, importersOfFiles, resolveStructuralIncludeAdj, StaticIncludeCoupling, ValueRefIndex's C-chain build), so one
+// warm --for on envoy resolved every directive of the corpus three times and --impact twice (perf/VERB_PERF_AUDIT_1204.md
+// item 3: 7-26 % of the main thread).
+//
+// WHAT ONE BUILD SERVES. The memo keeps ONE build: un-deduped, lazy pairs recorded, both counts. Each caller's flags are
+// applied to it, never recomputed:
+//   * `dedup` is read only by the closing FileAdjacency::fromEdges; the edges, the lazy pairs and both counts do not read it.
+//     The memo re-runs fromEdges with the caller's flag over the build's own edges in the build's own order (a row of the
+//     un-deduped form IS its edges in directive order), so the same function sees the same input.
+//   * `lazyPairsOut` only adds a side output. It is merged into the caller's map with recordLazyPair's own AND rule.
+//   * `cChainOnly` keeps the directives of cChainIncluder files. Each directive resolves on its own (fileIndex, cBaseDirs,
+//     the Ruby/TS memos and the Rust roots are pure functions of the ingest, and memberSites belong to Python includers),
+//     so the narrowed build's edges are exactly the whole build's edges whose source is such an includer: the memo filters.
+//     A C-chain request that finds no build in the memo builds the whole graph when those includers hold at least half the
+//     directives (the narrowed build saves at most the other half, and the whole one serves every later caller), else the
+//     narrowed graph alone, kept in its own slot (cpython, vscode: a few C files in a large tree).
+// buildGraph's call-narrow build (forCallNarrow) is a different graph and is not memoized.
+//
+// WHEN IT IS SERVED. Only to the IngestResult it was built from, identified by the data pointer and size of the two arrays
+// a build reads rows from (files, includes). A copy shares the slot pointer (model.h) but has other arrays: it resets the
+// slot and builds its own. Never while the dependency log is armed (infra/depwatch.h): an armed computation records the
+// config reads its result depends on (tsconfig files), and a served adjacency reads nothing — the build runs as before and
+// the memo is left as it was. Not stored in the warm snapshot: the whole build reads config files the tree key does not pin
+// (the slotreg rule, verbfs_slotreg.h `nowrite=reads`).
+struct IncludeAdjMemo
+{
+    std::mutex                   guard;
+    const void*                  filesRows    = nullptr;
+    std::size_t                  filesSize    = 0;
+    const void*                  includesRows = nullptr;
+    std::size_t                  includesSize = 0;
+    std::optional<rw::FileAdjacency> whole;            // un-deduped, directive order within a row
+    HashMap<std::uint64_t, char> lazyPairs;            // of `whole`
+    std::uint64_t                importsUnresolved = 0;
+    TsImportExtras               extras;
+    std::optional<rw::FileAdjacency> cChain;           // the narrowed build (deduped), when it was built alone
+};
+
+inline std::shared_ptr<IncludeAdjMemo> includeAdjMemoOf( const IngestResult& ing )
+{
+    static std::mutex      slotGuard;   // the slot is a mutable member: two threads asking about one ingest must not both fill it
+    const std::scoped_lock hold( slotGuard );
+    if( !ing.includeAdjMemo )
+    {
+        ing.includeAdjMemo = std::make_shared<IncludeAdjMemo>();
+    }
+    return ing.includeAdjMemo;
+}
+
+// Caller holds m.guard. A slot built for other arrays (a copy, a re-filled ingest) is emptied first.
+inline void claimIncludeAdjMemo( IncludeAdjMemo& m, const IngestResult& ing )
+{
+    if( m.filesRows == ing.files.data() && m.filesSize == ing.files.size() && m.includesRows == ing.includes.data() && m.includesSize == ing.includes.size() )
+    {
+        return;
+    }
+    m.filesRows    = ing.files.data();
+    m.filesSize    = ing.files.size();
+    m.includesRows = ing.includes.data();
+    m.includesSize = ing.includes.size();
+    m.whole.reset();
+    m.lazyPairs.clear();
+    m.importsUnresolved = 0;
+    m.extras            = {};
+    m.cChain.reset();
+}
+
+// Caller holds m.guard.
+inline const rw::FileAdjacency& wholeIncludeAdjOf( IncludeAdjMemo& m, const IngestResult& ing )
+{
+    if( !m.whole )
+    {
+        HashMap<std::uint64_t, char> lazy;
+        std::uint64_t                unresolved = 0;
+        TsImportExtras               extras;
+        rw::FileAdjacency rows = buildPreciseIncludeAdjWithContext( ing, /*dedup=*/false, &lazy, /*forCallNarrow=*/false, &unresolved, &extras ).first;
+        m.lazyPairs         = std::move( lazy );
+        m.importsUnresolved = unresolved;
+        m.extras            = extras;
+        m.whole.emplace( std::move( rows ) );
+    }
+    return *m.whole;
+}
+
+// The caller's shape of the kept rows: fromEdges over the rows' edges, in order, keeping the sources `keep` accepts.
+template <class Keep>
+inline rw::FileAdjacency reshapeIncludeAdj( const rw::FileAdjacency& rows, bool dedup, Keep&& keep )
+{
+    std::vector<std::uint32_t> from, to;
+    from.reserve( rows.edgeCount() );
+    to.reserve( rows.edgeCount() );
+    for( std::uint32_t f = 0; f < rows.size(); ++f )
+    {
+        if( !keep( f ) )
+        {
+            continue;
+        }
+        for( const std::uint32_t t : rows[f] )
+        {
+            from.push_back( f );
+            to.push_back( t );
+        }
+    }
+    return rw::FileAdjacency::fromEdges( std::uint32_t( rows.size() ), from, to, dedup );
+}
+
 inline rw::FileAdjacency buildPreciseIncludeAdj( const IngestResult& ing, bool dedup = true,
                                          HashMap<std::uint64_t, char>* lazyPairsOut = nullptr,
                                          std::uint64_t* importsUnresolvedOut = nullptr,
                                          TsImportExtras* extrasOut = nullptr )
 {
-    auto built = buildPreciseIncludeAdjWithContext( ing, dedup, lazyPairsOut, /*forCallNarrow=*/false, importsUnresolvedOut, extrasOut );
-    return std::move( built.first );   // the adjacency alone; the workspace context stays with the one caller that needs it
+    if( ing.includes.empty() || depwatch::armed() )
+    {
+        auto built = buildPreciseIncludeAdjWithContext( ing, dedup, lazyPairsOut, /*forCallNarrow=*/false, importsUnresolvedOut, extrasOut );
+        return std::move( built.first );   // the adjacency alone; the workspace context stays with the one caller that needs it
+    }
+    const std::shared_ptr<IncludeAdjMemo> memo = includeAdjMemoOf( ing );
+    const std::scoped_lock                hold( memo->guard );
+    claimIncludeAdjMemo( *memo, ing );
+    const rw::FileAdjacency& rows = wholeIncludeAdjOf( *memo, ing );
+    if( lazyPairsOut != nullptr )
+    {
+        for( const auto& [ pair, bits ] : memo->lazyPairs )
+        {
+            if( const auto [ it, fresh ] = lazyPairsOut->try_emplace( pair, bits ); !fresh )
+            {
+                it->second = char( it->second & bits );   // recordLazyPair's rule: every occurrence of the pair
+            }
+        }
+    }
+    if( importsUnresolvedOut != nullptr )
+    {
+        *importsUnresolvedOut = memo->importsUnresolved;
+    }
+    if( extrasOut != nullptr )
+    {
+        *extrasOut = memo->extras;
+    }
+    return reshapeIncludeAdj( rows, dedup, []( std::uint32_t ) { return true; } );
+}
+
+// The C #include chain adjacency (buildPreciseIncludeAdjWithContext with cChainOnly, deduped), through the memo above.
+inline rw::FileAdjacency buildCChainIncludeAdj( const IngestResult& ing )
+{
+    const auto narrowed = [ & ] { return buildPreciseIncludeAdjWithContext( ing, /*dedup=*/true, nullptr, false, nullptr, nullptr, nullptr, /*cChainOnly=*/true ).first; };
+    if( ing.includes.empty() || depwatch::armed() )
+    {
+        return narrowed();
+    }
+    const std::uint32_t F = std::uint32_t( ing.files.size() );
+    std::vector<char>   isChain( F, 0 );
+    for( std::uint32_t f = 0; f < F; ++f )
+    {
+        isChain[f] = cChainIncluder( rootRelPath( ing, f ) ) ? 1 : 0;
+    }
+    const std::shared_ptr<IncludeAdjMemo> memo = includeAdjMemoOf( ing );
+    const std::scoped_lock                hold( memo->guard );
+    claimIncludeAdjMemo( *memo, ing );
+    if( !memo->whole && memo->cChain )
+    {
+        return *memo->cChain;
+    }
+    if( !memo->whole )
+    {
+        const auto chainDirectives = std::ranges::count_if( ing.includes, [ & ]( const Include& inc ) { return inc.fileId < F && isChain[ inc.fileId ] != 0; } );
+        if( std::size_t( chainDirectives ) * 2 < ing.includes.size() )
+        {
+            memo->cChain.emplace( narrowed() );
+            return *memo->cChain;
+        }
+    }
+    return reshapeIncludeAdj( wholeIncludeAdjOf( *memo, ing ), /*dedup=*/true, [ & ]( std::uint32_t f ) { return isChain[f] != 0; } );
 }
 
 // Transitive include-set per file: for each file f, the set of fileIds reachable from f by >= 1 include hop, f itself
