@@ -364,4 +364,129 @@ inline bool pythonLexicalScopePin( const PythonLexicalScopes& s, const IngestRes
     return true;
 }
 
+// PY-SCOPE-PARENT (r1204 SL-2, test/pyscopechaincheck.sh): each symbol's innermost enclosing def or class — the span test
+// pythonClassScopeChain applies (sigStartByte strictly before, endByte at or after) — swept once per file by
+// buildPythonEnclosingDefs, so a chain is a walk up this column instead of a read of the whole file per ask. The column holds
+// only the runs of files with a Python symbol (4 B per symbol of those files, 12 B per such file; a repo without Python pays
+// nothing). A parent of kNoNode: no enclosing def. A run that is not listed — no Python symbol, or def spans that do not nest
+// strictly (a tie or a partial overlap, where "the innermost" is not one parent) — is answered by the scan, as before. It lives
+// in this per-language file (it was graph.h's): the sweep asks each file whether it holds a Python symbol, a `Lang::` test that is the
+// point of the file here and would count on test/langidentity/ratchet.tsv's shared-file ceiling there.
+struct PythonEnclosingDefs
+{
+    std::vector<NodeId>        runLo;     // first symbol of each swept file's run, ascending
+    std::vector<NodeId>        runHi;     // one past the run's last symbol
+    std::vector<std::uint32_t> runBase;   // where the run's slice of `parent` starts
+    std::vector<NodeId>        parent;    // per run: parent[ runBase[ r ] + ( sym - runLo[ r ] ) ] = sym's innermost enclosing def
+    std::size_t                symbols = 0;   // ing.symbols.size() the column was built from (0: never built)
+};
+
+// the slice of the column holding `sym`'s run, its first symbol in `lo`; empty when the run was not swept
+inline std::span<const NodeId> pythonEnclosingRunOf( const PythonEnclosingDefs& d, NodeId sym, NodeId& lo )
+{
+    const auto it = rw::sortutil::upperBound( d.runLo, sym );
+    if( it == d.runLo.begin() )
+    {
+        return {};
+    }
+    const std::size_t r = std::size_t( it - d.runLo.begin() ) - 1;
+    if( sym >= d.runHi[ r ] )
+    {
+        return {};
+    }
+    lo = d.runLo[ r ];
+    return std::span<const NodeId>( d.parent ).subspan( d.runBase[ r ], d.runHi[ r ] - d.runLo[ r ] );
+}
+
+// the scratch buildPythonEnclosingDefs' sweep reuses from file to file: a run's symbols in signature order, the stack of open defs
+struct PythonScopeSweepScratch
+{
+    std::vector<NodeId> order;
+    std::vector<NodeId> open;
+};
+
+// does order[ k ] share its signature byte with order[ k - 1 ], where either is a def or class (then "the innermost" is not one parent)
+inline bool pythonScopeSignatureTie( const IngestResult& ing, const std::vector<NodeId>& order, std::size_t k ) noexcept
+{
+    if( k == 0 )
+    {
+        return false;
+    }
+    const Symbol& a = ing.symbols[ order[ k - 1 ] ];
+    const Symbol& b = ing.symbols[ order[ k ] ];
+    return a.sigStartByte == b.sigStartByte && ( isPythonScopeDefKind( a.kind ) || isPythonScopeDefKind( b.kind ) );
+}
+
+// one file's run [lo, hi) of ing.symbols in signature order, with a stack of the open defs: a symbol's parent is the stack's top
+// once every def that ends before it is popped. Proven equal to the scan's span test only when the def spans nest strictly; the
+// sweep returns false (the run is left to the scan) on the two shapes where they might not — a def sharing its signature byte
+// with another symbol, a def popped while it still reaches the signature byte of the symbol that popped it — and on a span that
+// ends before it starts. With those excluded, a popped def ends before every later symbol starts, so it encloses none of them.
+inline bool sweepPythonEnclosingRun( const IngestResult& ing, std::size_t lo, std::size_t hi, PythonScopeSweepScratch& w, std::span<NodeId> parent )
+{
+    w.order.clear();
+    for( std::size_t i = lo; i < hi; ++i )
+    {
+        w.order.push_back( NodeId( i ) );
+    }
+    std::ranges::sort( w.order, [ & ]( NodeId a, NodeId b )
+                       { return std::pair( ing.symbols[ a ].sigStartByte, a ) < std::pair( ing.symbols[ b ].sigStartByte, b ); } );
+    w.open.clear();
+    for( std::size_t k = 0; k < w.order.size(); ++k )
+    {
+        const NodeId  x = w.order[ k ];
+        const Symbol& s = ing.symbols[ x ];
+        if( pythonScopeSignatureTie( ing, w.order, k ) || s.endByte < s.sigStartByte )
+        {
+            return false;
+        }
+        while( !w.open.empty() && ing.symbols[ w.open.back() ].endByte < s.endByte )
+        {
+            if( ing.symbols[ w.open.back() ].endByte >= s.sigStartByte )
+            {
+                return false;   // a partial overlap (or a shared byte): the popped def might still enclose a later symbol
+            }
+            w.open.pop_back();
+        }
+        parent[ x - lo ] = w.open.empty() ? kNoNode : w.open.back();
+        if( isPythonScopeDefKind( s.kind ) )
+        {
+            w.open.push_back( x );
+        }
+    }
+    return true;
+}
+
+inline PythonEnclosingDefs buildPythonEnclosingDefs( const IngestResult& ing )
+{
+    PythonEnclosingDefs out;
+    out.symbols = ing.symbols.size();
+    PythonScopeSweepScratch scratch;
+    for( std::size_t lo = 0, hi = 0; lo < ing.symbols.size(); lo = hi )
+    {
+        bool python = false;
+        for( hi = lo; hi < ing.symbols.size() && ing.symbols[ hi ].fileId == ing.symbols[ lo ].fileId; ++hi )
+        {
+            python = python || ing.symbols[ hi ].lang == Lang::Python;
+        }
+        if( !python )
+        {
+            continue;
+        }
+        const std::size_t base = out.parent.size();
+        out.parent.resize( base + ( hi - lo ), kNoNode );
+        if( sweepPythonEnclosingRun( ing, lo, hi, scratch, std::span<NodeId>( out.parent ).subspan( base ) ) )
+        {
+            out.runLo.push_back( NodeId( lo ) );
+            out.runHi.push_back( NodeId( hi ) );
+            out.runBase.push_back( std::uint32_t( base ) );
+        }
+        else
+        {
+            out.parent.resize( base );
+        }
+    }
+    return out;
+}
+
 } // namespace rw
