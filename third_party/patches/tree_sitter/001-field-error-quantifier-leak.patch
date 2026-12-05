@@ -1,8 +1,8 @@
 diff --git a/third_party/deps/tree_sitter/lib/src/query.c b/third_party/deps/tree_sitter/lib/src/query.c
-index cdc38766..3385bf2c 100644
+index 5f6e284d..0d004bb0 100644
 --- a/third_party/deps/tree_sitter/lib/src/query.c
 +++ b/third_party/deps/tree_sitter/lib/src/query.c
-@@ -2836,6 +2836,12 @@ static TSQueryError ts_query__parse_pattern(
+@@ -2878,6 +2878,12 @@
        length
      );
      if (!field_id) {

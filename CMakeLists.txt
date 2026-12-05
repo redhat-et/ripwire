@@ -407,12 +407,13 @@ add_custom_target(ripwire_source_identity ALL
 # MUST precede MakeAvailable: tree-sitter defaults BUILD_SHARED_LIBS ON -> you'd get a dylib.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 # Dependency independence (SHA-pin): GIT_TAG is the commit the tag pointed to when resolved via
-# `git ls-remote --tags <repo> "refs/tags/<tag>^{}"` (2026-07-22) — an immutable, un-force-pushable ref.
+# `git ls-remote --tags <repo> "refs/tags/<tag>^{}"` (2026-07-22; the core re-resolved 2026-12-04 from a
+# `git clone --depth 1 --branch v0.27.2`, whose HEAD is the peeled tag) — an immutable, un-force-pushable ref.
 # The tag stays as a trailing comment so `git log`/README readers still see the human-legible version.
 ripwire_use_vendored_source(tree_sitter lib/src/lib.c)
 FetchContent_Declare(tree_sitter
   GIT_REPOSITORY https://github.com/tree-sitter/tree-sitter.git
-  GIT_TAG 7f534862c3ec939c3a6ee147f7600ef5c1bf900f  # v0.26.9
+  GIT_TAG 3fb7be49145acfb07e33b61ed5689e2b6771b2e9  # v0.27.2
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(tree_sitter)
 
@@ -478,22 +479,22 @@ add_ts_object(swift ${swift_SOURCE_DIR}/src)
 # understand C++ (templates/namespaces/::); C++-heavy regions of a .mm error-recover and are partial.
 add_ts_grammar(objc   https://github.com/amaanq/tree-sitter-objc.git            18802acf31d0b5c1c1d50bdbc9eb0e1636cab9ed)  # v3.0.2
 # JavaScript (.js/.jsx/.mjs/.cjs): the PARENT grammar of tree-sitter-typescript. Own repo (separate
-# clone from the TS one). v0.23.1 → ABI 14, in [MIN_COMPATIBLE, LANGUAGE_VERSION] for core v0.26.9.
+# clone from the TS one). v0.23.1 → ABI 14, in [MIN_COMPATIBLE, LANGUAGE_VERSION] for core v0.27.2.
 add_ts_grammar(javascript https://github.com/tree-sitter/tree-sitter-javascript.git 3a837b6f3658ca3618f2022f8707e29739c91364)  # v0.23.1
 # Bash (.sh/.bash/.zsh): ships a scanner.c (heredocs/expansions) which the macro picks up. v0.23.3 → ABI 14.
 add_ts_grammar(bash   https://github.com/tree-sitter/tree-sitter-bash.git        487734f87fd87118028a65a4599352fa99c9cde8)  # v0.23.3
 # Java (.java): big grammar (classes/interfaces/enums/methods/ctors). v0.23.5 → ABI 14, in
-# [MIN_COMPATIBLE, LANGUAGE_VERSION] for core v0.26.9. No external scanner (pure parser.c).
+# [MIN_COMPATIBLE, LANGUAGE_VERSION] for core v0.27.2. No external scanner (pure parser.c).
 add_ts_grammar(java   https://github.com/tree-sitter/tree-sitter-java.git        94703d5a6bed02b98e438d7cad1136c01a60ba2c)  # v0.23.5
 # Ruby (.rb): ships a scanner.c (heredocs/string interp) which the macro picks up. v0.23.1 → ABI 14.
 add_ts_grammar(ruby   https://github.com/tree-sitter/tree-sitter-ruby.git        71bd32fb7607035768799732addba884a37a6210)  # v0.23.1
 # JSON (.json): config-file visibility (package.json/tsconfig/composer.json). Small grammar, no external
-# scanner (pure parser.c). v0.24.8 → ABI 14, in [MIN_COMPATIBLE, LANGUAGE_VERSION] for core v0.26.9.
+# scanner (pure parser.c). v0.24.8 → ABI 14, in [MIN_COMPATIBLE, LANGUAGE_VERSION] for core v0.27.2.
 # Data only: keys become def nodes (t="sec"), NO call edges (see queries/json/tags.scm).
 add_ts_grammar(json   https://github.com/tree-sitter/tree-sitter-json.git        ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24)  # v0.24.8
 # TOML (.toml): config-file visibility, JSON's sibling lane (pyproject.toml / Cargo.toml / rustfmt.toml).
 # tree-sitter-grammars/, not tree-sitter/ — there is no first-party TOML grammar. v0.7.0 → ABI 14, in
-# [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.26.9 (SHA and ABI both re-verified against the
+# [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.27.2 (SHA and ABI both re-verified against the
 # tag at vendoring time, not taken on faith). Ships a scanner.c (multiline basic/literal strings and the
 # line-ending-or-EOF token) which the macro picks up; that scanner is STATELESS — create() returns NULL,
 # serialize() returns 0, and it never allocates — so it carries none of the serialization or leak
@@ -502,7 +503,7 @@ add_ts_grammar(json   https://github.com/tree-sitter/tree-sitter-json.git       
 add_ts_grammar(toml   https://github.com/tree-sitter-grammars/tree-sitter-toml.git 64b56832c2cffe41758f28e05c756a3a98d16f41)  # v0.7.0
 # YAML (.yml/.yaml): config-file visibility, the third data lane (CI workflows / k8s manifests / ansible).
 # tree-sitter-grammars/, not tree-sitter/ — there is no first-party YAML grammar. v0.7.2 → ABI 14, in
-# [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.26.9. Its scanner.c is STATEFUL (an indent-type/
+# [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.27.2. Its scanner.c is STATEFUL (an indent-type/
 # indent-length stack serialized between runs) and #includes schema.core.c from its own src/ dir — the
 # macro's ${_src} include path covers that. UNLIKE toml, this scanner's serialize() had a real
 # out-of-bounds write (4-byte writes behind a guard that only proves 1 byte fits; SIGABRT at ~254 block
@@ -517,7 +518,7 @@ add_ts_grammar(yaml   https://github.com/tree-sitter-grammars/tree-sitter-yaml.g
 # subdirectories; only the BLOCK grammar (tree-sitter-markdown/) is vendored, FLATTENED to the house
 # deps/<name>/src layout (the inline grammar is deferred: inline constructs are extracted by
 # ingest's own fence-aware line scan — see extractMarkdown). v0.5.3 → ABI 15, in [MIN_COMPATIBLE,
-# LANGUAGE_VERSION]=[13,15] for core v0.26.9. Its scanner.c is STATEFUL (an open-blocks stack
+# LANGUAGE_VERSION]=[13,15] for core v0.27.2. Its scanner.c is STATEFUL (an open-blocks stack
 # serialized between runs) and — LIKE yaml, worse — its serialize() had NO bounds check at all
 # (5-byte header + a raw memcpy of the stack; SIGABRT at ~255 nested blockquote/list markers,
 # SILENT heap corruption under NDEBUG): the vendored tree carries the whole-write clamp under
@@ -528,12 +529,12 @@ add_ts_grammar(yaml   https://github.com/tree-sitter-grammars/tree-sitter-yaml.g
 add_ts_grammar(markdown https://github.com/tree-sitter-grammars/tree-sitter-markdown.git f969cd3ae3f9fbd4e43205431d0ae286014c05b5)  # v0.5.3 (subdir tree-sitter-markdown/, flattened)
 # C# (.cs): the official tree-sitter org grammar (classes/structs/interfaces/records/enums/methods/
 # properties/ctors + invocation & object-creation calls). v0.23.5 → ABI 15, in [MIN_COMPATIBLE,
-# LANGUAGE_VERSION]=[13,15] for core v0.26.9. Ships a scanner.c (raw/interpolated string literals)
+# LANGUAGE_VERSION]=[13,15] for core v0.27.2. Ships a scanner.c (raw/interpolated string literals)
 # which the macro picks up.
 add_ts_grammar(csharp https://github.com/tree-sitter/tree-sitter-c-sharp.git     cac6d5fb595f5811a076336682d5d595ac1c9e85)  # v0.23.5
 # C (.c): the official tree-sitter org grammar (structs/unions/enums/typedefs/function definitions +
 # object-like & function-like #define macros + calls). v0.24.1 -> ABI 15, in [MIN_COMPATIBLE,
-# LANGUAGE_VERSION]=[13,15] for core v0.26.9 (same ABI as csharp above). No external scanner (pure
+# LANGUAGE_VERSION]=[13,15] for core v0.27.2 (same ABI as csharp above). No external scanner (pure
 # parser.c). `.h` deliberately stays routed to the C++ grammar (kLangTable, ingest.cpp) — see the
 # comment there and in model.h's Lang enum for the ownership rationale.
 add_ts_grammar(c      https://github.com/tree-sitter/tree-sitter-c.git           7fa1be1b694b6e763686793d97da01f36a0e5c12)  # v0.24.1
@@ -542,13 +543,13 @@ add_ts_grammar(c      https://github.com/tree-sitter/tree-sitter-c.git          
 # `<<<grid, block>>>` kernel-call — ALIASED to call_expression, so the C++ tags.scm captures launches
 # with no CUDA-specific patterns; see test/cudacheck.sh for the measured failure that justified a real
 # grammar over Metal-style C++-grammar riding). v0.21.1 → ABI 15, in [MIN_COMPATIBLE,
-# LANGUAGE_VERSION]=[13,15] for core v0.26.9. Ships a scanner.c (inherited from cpp: raw strings)
+# LANGUAGE_VERSION]=[13,15] for core v0.27.2. Ships a scanner.c (inherited from cpp: raw strings)
 # which the macro picks up. The tag is lightweight, so the SHA below IS the tagged commit.
 add_ts_grammar(cuda   https://github.com/tree-sitter-grammars/tree-sitter-cuda.git 48b066f334f4cf2174e05a50218ce2ed98b6fd01)  # v0.21.1
 add_ts_grammar(dart   https://github.com/UserNobody14/tree-sitter-dart.git be07cf7118d3dba06236a3f19541685a68209934)  # ABI 15
 add_ts_grammar(elixir https://github.com/elixir-lang/tree-sitter-elixir.git 4b0c7118760af58a2e7081bbc8396e136f820b37)  # ABI 14
 # Lua (.lua): tree-sitter-grammars/tree-sitter-lua — there is no first-party Lua grammar under
-# tree-sitter/. v0.5.0 → ABI 15, in [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.26.9.
+# tree-sitter/. v0.5.0 → ABI 15, in [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.27.2.
 # Ships a scanner.c (long-bracket `[[ … ]]` strings and `--[[ … ]]` block comments, whose level count
 # the LR parser cannot express) which the macro picks up. That scanner DOES allocate and DOES
 # serialize (unlike toml's stateless one), but through create/destroy/serialize callbacks the core
@@ -596,7 +597,7 @@ add_ts_grammar(proto https://github.com/coder3101/tree-sitter-proto.git 6c878d18
 # ERROR node when it does. Both sub-grammars' scanner.c `#include "../../common/scanner.h"`, so the
 # vendored tree keeps the repo-relative layout (deps/php/common + deps/php/php/src) exactly as
 # deps/ts_typescript does — flattening to deps/php/src would break that relative include.
-# v0.24.2 → ABI 15, in [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.26.9.
+# v0.24.2 → ABI 15, in [MIN_COMPATIBLE, LANGUAGE_VERSION]=[13,15] for core v0.27.2.
 ripwire_use_vendored_source(php php/src/parser.c)
 FetchContent_Declare(php
   GIT_REPOSITORY https://github.com/tree-sitter/tree-sitter-php.git
@@ -1036,7 +1037,7 @@ set(_ripwire_tree_sitter_ignorelist "${_ripwire_generated_dir}/tree_sitter_sanit
 set(_ripwire_swift_ignorelist "${_ripwire_generated_dir}/swift_sanitizer_ignorelist.txt")
 set(_ripwire_bash_ignorelist "${_ripwire_generated_dir}/bash_sanitizer_ignorelist.txt")
 set(_ripwire_libstdcxx_ignorelist "${_ripwire_generated_dir}/libstdcxx_sanitizer_ignorelist.txt")
-# Full G1 remains enabled on ripwire and every grammar. Pinned tree-sitter v0.26.9 intentionally uses
+# Full G1 remains enabled on ripwire and every grammar. Pinned tree-sitter v0.27.2 intentionally uses
 # defined C unsigned wrap throughout reverse loops and erase-at-zero iteration, so only that non-UB check
 # is disabled target-wide for the pinned core. All other integer/undefined/conversion checks remain on.
 # Pinned core uses defined unsigned wrap plus signed narrowing in its UINT16_MAX sentinel and inlined ICU
@@ -1045,12 +1046,12 @@ set(_ripwire_libstdcxx_ignorelist "${_ripwire_generated_dir}/libstdcxx_sanitizer
 # remains on upstream master as of 2026-07-12.
 # The two truncation exemptions are exact-function and both quantization-by-design in the pinned core:
 #   * ts_subtree_summarize_children stores a uint32 repeat depth into the uint16 repeat_depth field
-#     (subtree.c:469/471) — a >65535-deep repeat chain (a ~70K-element generated initializer, e.g.
+#     (subtree.c:481/483 in v0.27.2; 469/471 in v0.26.9) — a >65535-deep repeat chain (a ~70K-element generated initializer, e.g.
 #     cpython's Modules/unicodename_db.h) wraps it by design and balancing still succeeds. Verified
-#     live 2026-08-11: without this entry the G1 stack aborts at subtree.c:469:34 ("value 65536 …
+#     live 2026-08-11 on v0.26.9: without this entry the G1 stack aborts at subtree.c:469:34 ("value 65536 …
 #     changed the value to 0"); the historical balance_subtree entry alone never covered this site.
 #   * ts_parser__balance_subtree quantizes its compression counter into a uint8 operations budget
-#     (parser.c:1903, `i >> 4` into uint8_t) — live whenever i >= 4096, so that entry stays.
+#     (parser.c:1951 in v0.27.2, `i >> 4` into uint8_t) — live whenever i >= 4096, so that entry stays.
 # test/vendorpatchcheck.sh arms D/E/G pin this block: every fun: entry must name a function that
 # exists in the vendored tree, the summarize_children entry must be present, and a generated
 # 70001-element initializer must parse clean under the asan flavour.
@@ -1538,7 +1539,7 @@ if(RIPWIRE_FUZZ)
 
   add_library(ripwire_tree_sitter_fuzz STATIC EXCLUDE_FROM_ALL ${tree_sitter_SOURCE_DIR}/lib/src/lib.c)
   target_include_directories(ripwire_tree_sitter_fuzz PRIVATE
-    ${tree_sitter_SOURCE_DIR}/lib/src ${tree_sitter_SOURCE_DIR}/lib/src/wasm
+    ${tree_sitter_SOURCE_DIR}/lib/src ${tree_sitter_SOURCE_DIR}/lib/src/wasm-stdlib
     PUBLIC ${tree_sitter_SOURCE_DIR}/lib/include)
   target_compile_definitions(ripwire_tree_sitter_fuzz PRIVATE
     _POSIX_C_SOURCE=200112L _DEFAULT_SOURCE _BSD_SOURCE _DARWIN_C_SOURCE)

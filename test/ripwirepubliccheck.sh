@@ -1086,7 +1086,7 @@ _grammars = ('bash', 'c', 'clojure', 'cpp', 'csharp', 'cuda', 'dart', 'elixir', 
              'kotlin', 'objc', 'python', 'ruby', 'rust', 'swift', 'toml', 'yaml')
 roots = (['src', 'src/infra', 'third_party', '']                        # our targets
          + [f'{_deps}/tree_sitter/lib/include']                         # PUBLIC, given to every target
-         + [f'{_deps}/tree_sitter/lib/src', f'{_deps}/tree_sitter/lib/src/wasm']   # tree-sitter PRIVATE
+         + [f'{_deps}/tree_sitter/lib/src', f'{_deps}/tree_sitter/lib/src/wasm-stdlib']   # tree-sitter PRIVATE
          + [f'{_deps}/{g}/src' for g in _grammars]                      # add_ts_grammar(): PRIVATE ${_src}
          + [f'{_deps}/ts_typescript/typescript/src', f'{_deps}/ts_typescript/tsx/src']  # add_ts_object()
          + [f'{_deps}/doctest', f'{_deps}/doctest/doctest/parts'])      # doctest INTERFACE + dev root
