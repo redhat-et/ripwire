@@ -11,11 +11,14 @@
 // THE WINDOW (stage 0: tmp/orch-1204/expand-window/RESULT.md, 40 symbols in C++, Python/C and JS). A body of at most
 // kExpandWindowOverLines lines rides whole, byte-identical. A longer one keeps
 //   * lines 1..kExpandWindowHeadLines — the signature (wrapper prefix included) and the setup the agents' `head` read;
-//   * every STRUCTURAL line after the head: a decision line (a branch, loop, return, throw/raise, yield) or a nested
-//     definition's head, capped at kExpandWindowMaxStructLines, the shallowest-indented first when over;
+//   * every STRUCTURAL line after the head: a decision line (a branch, loop, return, throw/raise, yield, a C-family
+//     `#if`/`#else`/`#endif`, a `let x = match …` and its `=>` arms) or a nested definition's head — the INDEX's child
+//     symbols (their start lines, any language, keyword or not: a TS method, a C++ member function) plus a keyword
+//     test for what the index does not hold (a local lambda) — capped at kExpandWindowMaxStructLines, the
+//     shallowest-indented first when over, the LAST structural line always among them (the tail exit);
 //   * the last line (the closing brace of a braced body);
 //   * every elided run shorter than kExpandWindowMinGapLines (its marker would cost more than its text).
-// Each elided run becomes ONE marker line, indented like the first line it replaces: `... lines A-B elided`, A-B
+// Each elided run becomes ONE marker line, indented like the first non-blank line it replaces: `... lines A-B elided`, A-B
 // counted 1-based within the def's own body — the coordinates the `--expand=SYM:A-B` slice selector takes, so a
 // marker pastes straight into it.
 //
@@ -30,6 +33,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,10 +61,14 @@ namespace expandwindow_detail
 {
 
 // A line opening with one of these words (after its indentation and any closing brackets) decides or leaves.
-inline constexpr std::array<std::string_view, 28> kDecisionLead {
-    "if", "else", "elif", "elsif", "unless", "switch", "case", "for", "foreach", "while", "do", "loop", "match", "select",
-    "guard", "return", "throw", "raise", "try", "catch", "except", "finally", "rescue", "ensure", "break", "continue",
+inline constexpr std::array<std::string_view, 30> kDecisionLead {
+    "if", "else", "elif", "elsif", "unless", "until", "switch", "case", "when", "for", "foreach", "while", "do", "loop", "match",
+    "select", "guard", "return", "throw", "raise", "try", "catch", "except", "finally", "rescue", "ensure", "break", "continue",
     "goto", "yield" };
+// …and one of these bound to a name decides too: Rust's `let r = match x {`, `let v = if c {`, `let n = loop {`.
+inline constexpr std::array<std::string_view, 3> kBoundDecision { "= match ", "= if ", "= loop " };
+// A C-family preprocessor conditional, `#` then the directive with no space (a Python comment is `# …`): a branch.
+inline constexpr std::array<std::string_view, 6> kPreprocessorBranch { "if", "ifdef", "ifndef", "elif", "else", "endif" };
 // …and a line holding one of these anywhere, as a whole word, leaves the function (`if( x ) { return y; }`, `x || throw`).
 inline constexpr std::array<std::string_view, 5> kExitWord { "return", "throw", "raise", "co_return", "co_yield" };
 // A line opening with one of these (after the modifiers below) starts a nested definition.
@@ -77,6 +85,22 @@ inline std::size_t indentWidth( std::string_view line ) noexcept
 inline std::string_view leadingWord( std::string_view rest ) noexcept
 {
     return rest.substr( 0, std::size_t( std::find_if_not( rest.begin(), rest.end(), namesplit::isIdentChar ) - rest.begin() ) );
+}
+
+// A match arm: ` => ` outside every bracket (Rust `Some(x) => …`, Scala/PHP alike) — a JS callback `map(x => …)` is inside one.
+inline bool isArrowArm( std::string_view rest ) noexcept
+{
+    int depth = 0;
+    for( std::size_t i = 0; i + 3 < rest.size(); ++i )
+    {
+        const char c = rest[i];
+        depth += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( c == ')' || c == ']' || c == '}' ) ? -1 : 0;
+        if( depth == 0 && rest.substr( i, 4 ) == " => " )
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 // `default:` is a switch arm; a parameter or field named default is not.
@@ -106,19 +130,28 @@ inline bool isDefinitionHead( std::string_view rest ) noexcept
 
 }   // namespace expandwindow_detail
 
-// Is this line part of the body's STRUCTURE (see THE WINDOW above)? A comment line never is.
+// Is this line part of the body's STRUCTURE (see THE WINDOW above)? A comment line never is; a CRLF line reads as its LF twin.
 inline bool isWindowStructuralLine( std::string_view line ) noexcept
 {
     using namespace expandwindow_detail;
+    if( line.ends_with( '\r' ) )
+    {
+        line.remove_suffix( 1 );
+    }
     std::string_view rest = line.substr( indentWidth( line ) );
-    if( rest.starts_with( "//" ) || rest.starts_with( "#" ) || rest.starts_with( "/*" ) || rest.starts_with( "*" ) )
+    if( rest.starts_with( "#" ) )
+    {
+        return isOneOf( leadingWord( rest.substr( 1 ) ), kPreprocessorBranch );
+    }
+    if( rest.starts_with( "//" ) || rest.starts_with( "/*" ) || rest.starts_with( "*" ) )
     {
         return false;
     }
     rest.remove_prefix( std::min( rest.find_first_not_of( "})] \t" ), rest.size() ) );   // `} else {`, `} catch( … )`
     const auto wordAnywhere = [ & ]( std::string_view w ) { return namesplit::containsWordBoundedBy( rest, w, namesplit::isIdentChar ); };
-    return isOneOf( leadingWord( rest ), kDecisionLead ) || isDefaultArm( rest ) || isDefinitionHead( rest )
-        || std::any_of( kExitWord.begin(), kExitWord.end(), wordAnywhere );
+    const auto bound = [ & ]( std::string_view b ) { return rest.contains( b ); };
+    return isOneOf( leadingWord( rest ), kDecisionLead ) || isDefaultArm( rest ) || isDefinitionHead( rest ) || isArrowArm( rest )
+        || std::any_of( kExitWord.begin(), kExitWord.end(), wordAnywhere ) || std::any_of( kBoundDecision.begin(), kBoundDecision.end(), bound );
 }
 
 namespace expandwindow_detail
@@ -139,27 +172,52 @@ inline std::vector<std::string_view> splitLines( std::string_view body )
     return lines;
 }
 
-// Which lines the window keeps: the head, the structural lines (capped, shallowest first), the last line, then every
-// gap shorter than kExpandWindowMinGapLines.
-inline std::vector<char> keptLines( const std::vector<std::string_view>& lines )
+// The indentation a marker replacing lines [from, to) copies: its first non-blank line's (a run opening on a blank line
+// would otherwise print at column 0 — "the function ended" in Python); the next line's when the run is all blank.
+inline std::string_view markerIndent( const std::vector<std::string_view>& lines, std::size_t from, std::size_t to )
+{
+    for( std::size_t i = from; i < lines.size(); ++i )
+    {
+        if( i >= to || lines[i].find_first_not_of( " \t\r" ) != std::string_view::npos )
+        {
+            return lines[i].substr( 0, indentWidth( lines[i] ) );
+        }
+    }
+    return {};
+}
+
+// Which lines the window keeps: the head, the structural lines (keyword-tested, plus `nestedHeads` — the 0-based lines
+// the index's child definitions start on; capped, shallowest first, the last structural line always kept), the last
+// line, then every gap shorter than kExpandWindowMinGapLines.
+inline std::vector<char> keptLines( const std::vector<std::string_view>& lines, std::span<const std::uint32_t> nestedHeads = {} )
 {
     const std::size_t total = lines.size();
     std::vector<char> keep( total, 0 );
     std::fill( keep.begin(), keep.begin() + std::ptrdiff_t( std::min<std::size_t>( kExpandWindowHeadLines, total ) ), 1 );
     keep.back() = 1;
+    std::vector<char> nested( total, 0 );
+    for( const std::uint32_t i : nestedHeads )
+    {
+        nested[std::min<std::size_t>( i, total - 1 )] = 1;
+    }
     std::vector<std::size_t> structural;
     for( std::size_t i = kExpandWindowHeadLines; i + 1 < total; ++i )
     {
-        if( isWindowStructuralLine( lines[i] ) )
+        if( nested[i] != 0 || isWindowStructuralLine( lines[i] ) )
         {
             structural.push_back( i );
         }
     }
     if( structural.size() > kExpandWindowMaxStructLines )
     {
+        const std::size_t lastStructural = structural.back();   // the tail exit, whatever its depth
         std::stable_sort( structural.begin(), structural.end(),
                           [ & ]( std::size_t a, std::size_t b ) { return indentWidth( lines[a] ) < indentWidth( lines[b] ); } );
         structural.resize( kExpandWindowMaxStructLines );
+        if( std::find( structural.begin(), structural.end(), lastStructural ) == structural.end() )
+        {
+            structural.back() = lastStructural;
+        }
     }
     for( const std::size_t i : structural )
     {
@@ -183,8 +241,9 @@ inline std::vector<char> keptLines( const std::vector<std::string_view>& lines )
 
 }   // namespace expandwindow_detail
 
-// The window of `body` (THE WINDOW above), or isWindowed=false when the body rides whole.
-inline WindowedBody windowLongBody( std::string_view body )
+// The window of `body` (THE WINDOW above), or isWindowed=false when the body rides whole. `nestedHeads`: the 0-based body
+// lines the index's child definitions start on (packBodies' nestedDefinitionLines), kept as structure.
+inline WindowedBody windowLongBody( std::string_view body, std::span<const std::uint32_t> nestedHeads = {} )
 {
     using namespace expandwindow_detail;
     const std::vector<std::string_view> lines = splitLines( body );
@@ -194,7 +253,7 @@ inline WindowedBody windowLongBody( std::string_view body )
     {
         return out;
     }
-    const std::vector<char> keep = keptLines( lines );
+    const std::vector<char> keep = keptLines( lines, nestedHeads );
     out.text.reserve( body.size() / 2 );
     for( std::size_t i = 0; i < lines.size(); )
     {
@@ -214,8 +273,12 @@ inline WindowedBody windowLongBody( std::string_view body )
         {
             ++runEnd;
         }
-        out.text += lines[i].substr( 0, indentWidth( lines[i] ) );
+        out.text += markerIndent( lines, i, runEnd );
         out.text += "... lines " + std::to_string( i + 1 ) + "-" + std::to_string( runEnd ) + " elided";
+        if( lines[runEnd - 1].ends_with( '\r' ) )
+        {
+            out.text += '\r';   // a CRLF body keeps one line ending throughout
+        }
         i = runEnd;
     }
     // a window that elides nothing, or whose markers outweigh the short lines they replace, is not served

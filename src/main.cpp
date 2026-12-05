@@ -1739,11 +1739,11 @@ inline UnservedDefs unservedByOffset( const rw::IngestResult& ing, const std::ve
 }
 
 // EXPAND-WINDOW (src/expandwindow.h): a long body is windowed on a ONE-token, ONE-definition --expand only, on the default page. Served as before:
-// an ambiguous name or several tokens (the #289 multi-definition answers), a NAME:START-END slice (the caller's own range), --json (its
-// own twin), an explicit --pack-budget-bytes (the caller's size), --page-bytes=0 (the whole answer, which full_next= names) and --for.
+// an ambiguous name or several tokens (the #289 multi-definition answers), a NAME:START-END slice (the caller's own range), an explicit
+// --pack-budget-bytes (the caller's size), --page-bytes=0 (the whole answer, which full_next= names) and --for. (--expand refuses --json.)
 inline bool expandWindowApplies( const rw::Config& cfg, std::size_t definitions, bool sliced ) noexcept
 {
-    return cfg.expand.size() == 1 && definitions == 1 && !sliced && !cfg.json && cfg.forTask.empty() && !cfg.packBudgetExplicit && !rw::wholeAnswerAsked( cfg );
+    return cfg.expand.size() == 1 && definitions == 1 && !sliced && cfg.forTask.empty() && !cfg.packBudgetExplicit && !rw::wholeAnswerAsked( cfg );
 }
 
 // EXPAND-WINDOW: the root's full_next= when the render windowed a body: the request's one token (expandWindowApplies) as the whole answer
