@@ -1,3 +1,0 @@
-### Changed — the workflow text single-quotes every command template
-
-The workflow text and the README block now read `--exemplar='<the feature in plain words>'`, `--for='<the change in plain words>'` and `--exemplar='<what it does in plain words>'`, and the literal line reads `--grep='<the text, each ' as '\''>'`. Inside double quotes, a `$(...)` or backtick an agent pasted would run in its shell; inside single quotes it stays text. The verbatim-question line is unchanged. The text grows by 63 bytes (1,711 to 1,774). Gate: `test/workflowhookcheck.sh` (V6) now fails on a double-quoted template in the text or the README block. Not measured.

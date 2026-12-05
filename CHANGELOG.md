@@ -1413,6 +1413,202 @@ So this is a strengthening, not a relaxation: a cut that moved with load is repl
 
 **Correction (same day): the commit cap alone did not fix it; the clock did.** The two walk budgets in `src/gitmine.h` are independent, and `kGitWalkMaxCommits` is already `200'000` — exactly the value the script exports — so on a ~10,000-commit repository the cap never binds and exporting it changed nothing. The budget that was cutting is `kGitWalkMaxSeconds = 20`, which nothing set. Measured on one job across two heads: `after the newest 9963 commits` vs `9904`, then `9996` vs `9981` — still cut, still at different points, with the cap in force. The script now also exports `RIPWIRE_GIT_WALK_SECONDS=0`, which `gitWalkBudgetValue` documents as "no limit", so the walk **completes** and no output carries `history_unread` at all. The cap line stays because a cap *below* the history silently empties `churn=` (measured at 5,000 here) and its guard is what stops that passing unnoticed — but the guard never caught this flake, since 200,000 > 10,000 passes trivially. Found by the `lane/delivery-meter` session after three heads in a row still failed the job.
 
+### Added — `--dump-graph`: the whole file/import graph as one versioned JSON document (#477, `jflowers`)
+
+`ripwire <dir> --dump-graph` (or `--dump-graph --json`, the same bytes) prints the resolved file-to-file import graph that
+`--deps` and `--arch` count, for a tool rather than an agent: no ranking, no cap, no paging. Nodes are files in crawl order
+(id, root-relative path, lang); edges are distinct directed includer-to-included pairs; `totals` are totals, and a run that
+cannot emit the whole document exits 1 with nothing on stdout (a path that is not UTF-8 is refused rather than rewritten,
+and a stdout that will not take the write exits 1). `omitted` counts the lazy pairs, the unresolved in-repo imports and
+the tsconfig files whose `extends` base is not in the tree, `languages` says per language whether file edges were
+resolved or are not a total (Go, Java and Swift are `unmeasured`, not zero), and `at` is the house stamp of the crawl
+root, a git-URL root's clone included. `schemaVersion` 1 stands for the key set
+`test/dumpgraphcheck.sh` commits. This is slice 1: `--role=call` and `--role=all` parse and refuse until call edges land.
+
+### Fixed — a Ruby block deepens cognitive nesting (#965, thanks @rdxrahul12)
+
+A Ruby `do … end` or `{ … }` block was not a nesting level, so `xs.each do |x| if … end end` scored like a flat `if`. A
+block now deepens ccx and nest the way a lambda does. An arrow lambda `->(x) { }` is counted once, not once for the lambda
+and again for its body block. cx does not change, because a block is no decision. Ruby ccx and nest move upward for
+block-heavy methods. Gate: test/rubymetricscheck.sh.
+
+### Fixed — Java enhanced `for` loops count in cx, ccx, nest and ev (#993, thanks @inverteum)
+
+A Java `for (T x : xs)` loop (tree-sitter's `enhanced_for_statement`) was no decision, no nesting level and no ev loop, so
+a method built on enhanced-for loops scored as if it had no loops. It now counts as a classic `for` does. Java cx, ccx,
+nest and ev move upward for such methods. Gates: test/metricscheck.sh, test/essentialcxcheck.sh (enhancedBreak).
+
+### Fixed — `--quality-delta` no longer reports declined reuse for a near-clone wrapper that calls the helper (#996, thanks @shmuelremax870-dot)
+
+`new-clone-of-reused-helper` fired for any new clone group that held an existing helper with fan-in 3 or more. A new
+wrapper whose body near-clones the helper's while calling it was therefore reported as declining the reuse it performs,
+and the run exited 2 on that row. The kind now needs a member that the change added or rewrote and that has no resolved
+direct call to the helper. A wrapper that calls the helper keeps its `duplication` row and gets no declined-reuse row. An
+existing function whose body the change turns into an independent copy is still reported, and so is an independent new
+copy. A duplicate that sat unchanged beside the helper at the baseline counts as existing debt, not reuse this change
+declined. The fan-in floor, the baseline precondition, the grouping and the gating rules are unchanged.
+Gate: test/clonededupcheck.sh (b3).
+
+Each clone member is judged by its own body, not by its name, so C++ overloads that share a name are told apart (an edit to one overload no longer makes an unchanged sibling copy read as rewritten, and a new overload beside an existing name counts as new code), while a member whose match is unavailable or ambiguous is still reported.
+Gate: test/clonededupcheck.sh (b4).
+
+### Fixed — Clojure control forms count in cx, ccx and nest (#997, thanks @HelloItsJustin)
+
+A Clojure control form is an ordinary list whose head is a special form or macro, and the grammar has no control nodes,
+so every Clojure function scored cx=1 and nest=0. `if`, `if-not`, `when`, `when-not`, `if-let`, `when-let`, `if-some`,
+`when-some`, `doseq`, `for`, `dotimes`, `while` and `loop` now add one decision and one nesting level; `cond`, `condp`
+and `case` add one nesting level and one decision per test/result clause. A trailing default and a `cond` keyword test
+such as `:else` are the fall-through arm and add no decision, as a C-family `default:` adds none; a `condp` `:>>` clause
+and a `case` label list are one clause each. Quoted, discarded and commented forms stay out, and so does a head that a
+local shadows (a parameter, a `let`-style binding, `:keys` or `:app/keys` destructuring, a multi-arity `letfn`
+clause). Clojure cx, ccx and nest move upward. Fixes #874. Gate: test/clojurecheck.sh.
+
+### Changed — clone rows give every member's file:line
+
+`--quality-delta` clone rows (`duplication`, `new-clone-of-reused-helper`, and a merged overlap row) now carry `at=`: one
+`path:line` per member, where its definition starts, in the same order and with the same ` | ` separator as `members=` /
+`sym=`. Two definitions that share a name, such as C++ overloads, each get their own line. A `new-clone-of-reused-helper`
+row also carries `helper=`, the reused helper's name (`now=` is its fan-in). The `--json` and MCP rows carry the same two
+fields. An agent can open every copy straight from the row, without a grep or a `--defs` call per member. The cost per
+member is its path, a colon, its line number and the ` | ` separator, plus ` at=""` once per row and `helper="…"` on a reuse
+row: the reuse row of a two-member group in one-word files reads 48 B longer (` at="math.cpp:2 | copy.cpp:2"
+helper="calculate"`). `sym=`, `members=` and `p=` are unchanged, so acks and scripts that count kinds read the same.
+Gate: test/clonededupcheck.sh (b3-at).
+
+### Fixed — `--defs` treats an uninitialised CUDA `__constant__` variable as a definition
+
+A module-scope `__constant__ SimParams cudaParams;` owns its storage (the host fills it with `cudaMemcpyToSymbol`), but
+`--defs` printed it as `decl_only="1"`, a declaration with no definition behind it. On NVIDIA/cuda-samples that was every
+`--defs=cudaParams` and `--defs=c_Kernel` row. Such a variable, and an indexed `__device__` or `__managed__` table, is now a
+definition. `extern __constant__` (the `-rdc` shape) stays a declaration. Only CUDA rows change: `--defs` and `--for` on
+ripwire's own tree and the tmux map are byte-identical. The `in=` count on these rows still counts callers only, so a
+variable reads `in="0"`; `--uses` lists its readers. Gate: test/cudacheck.sh (7c).
+
+### Fixed — cx, ccx and nest count the same logic the same way in every language (CX-PARITY)
+
+The same three-case switch plus `if (a && b)` used to score anywhere from cx 2 (Swift) to cx 7 (Rust). One convention now
+holds for every language, stated beside `isDecisionType` in `src/ingest_metrics.h`: cx adds one per if/else-if, loop,
+non-default case arm, catch, ternary, short-circuit operator (`&&`, `||`, `and`, `or`, `??`, Kotlin `?:`) and Python
+comprehension `for`/`if` clause; a wildcard-only `_`, `default` or `else` arm adds none, nor does a match guard. ccx adds one
+per switch as a whole and per run of like boolean operators. A switch is one nesting level. `?.` is not a decision.
+
+Now counted:
+- Python: each `match` `case` (cx), the `match` itself (ccx +1, one nesting level), comprehension `for`/`if` clauses (cx).
+- TypeScript/JavaScript: each `switch` `case` (cx); `??` (cx +1, ccx +1).
+- Java: each `case` group and `case ->` rule, classic and switch-expression form (cx); `case null, default ->` is the default arm (no decision).
+- Swift: each `switch` `case` (cx); `&&`/`||` (cx); `??` (cx, ccx); each `catch` (cx, ccx, nest) instead of the `do`, so a bare
+  `do { }` scope no longer counts as a decision.
+- Kotlin: `&&`/`||` and `?:` (cx, ccx); a `when` `else ->` arm no longer counts.
+- Ruby: `&&`/`||`/`and`/`or` (cx; ccx already counted them).
+- Go: `switch`, type switch and `select` (ccx +1, one nesting level; their cases were already cx).
+- Rust `_ =>` and C# `_ =>` switch-expression arms no longer count (cx −1).
+- Elixir: `_ ->` (case/receive and `with … else`) and cond `true ->` arms no longer count; each `rescue`/`catch` clause scores and nests like a catch, `try` itself no longer does. An anonymous `fn x -> … end` is a lambda and adds nothing, as in every other language; a multi-clause `fn` adds one per clause after the first.
+- Clojure (on top of #997's control forms): `(and …)`/`(or …)` count like `&&`/`||` (cx one per extra operand, ccx one per
+  run); `catch` counts like every other catch (cx, ccx, nest); a `true` cond test is the default like `:else`; `for` is a
+  comprehension like Python's (cx one per binding and per `:when`/`:while`, no ccx, no nesting); `cond->`/`cond->>` clauses
+  are arms and `when-first` is a `when-let`; `clojure.core/`-qualified heads count like bare ones. `some->` stays
+  uncounted (nil propagation, like `?.`). A `cond` scores as one switch (ccx +1), not as an else-if chain.
+- C#, PHP: `??` (cx, ccx).
+- TS/JS `case` arms also enter essential complexity (ev) like every other language's arms, and Java/Swift/Python/Go type-switch
+  arms now carry their decision weight there; Swift's `do` no longer does, its `catch` does.
+
+Not changed: Dart and GDScript. Complexity numbers rise for switch-heavy Python, TypeScript/JavaScript, Java and Swift code, and
+for code that leans on `??`. `--quality-delta` compares both trees with the same binary, so an untouched function never gains
+a row, but a function a diff touches may show a new complexity row whose rise is partly the new counting. `--dmm`'s
+cyclomatic ≤ 5 threshold sees the same shift. Gate: test/cxparitycheck.sh.
+
+### Fixed — `--quality-delta` new-cycle no longer flags a Python import under `if TYPE_CHECKING:` or in a function body (#995)
+
+A Python import written under `if TYPE_CHECKING:` (or `typing.TYPE_CHECKING`), or inside a function or method body, does not
+run when its module loads. That is the standard way to break an import cycle at runtime, so the coupling kind's new-cycle
+facet no longer counts such an edge when it judges cycles. On textual, 16 of 42 new-cycle flags in the coupling backtest
+were closed this way, and all 12 that were labeled were noise. An edge still counts if any one of its imports runs at module
+level. A `try: … except ImportError:` import, a class-body import and a TypeScript `import type` still count. The root
+reports `coupling_deferred_edges=N` when N such edges would have closed a new cycle. `--deps`, navigation and
+co-change still list the edge, and their output is byte-identical.
+
+### Changed — a long `--expand` body is served as a window: its head, then its structure
+
+`--expand=NAME` on one definition over 80 lines now prints lines 1-40 (the signature first), then its branch, loop, return, throw/raise, yield and `#if`/`#else` lines and its nested definition heads (the index's methods and members included, keyword or not; at most 80, the shallowest-indented first, the last one always kept) plus the last line, and marks each elided run with one `... lines A-B elided` line (A-B counted within the definition, as the `NAME:START-END` slice takes them). The body carries `win="K/T"` (K of its T lines shown) and `next=` (the call printing lines 41-T as a slice, paged like any slice); the root carries `full_next=` (`--expand=NAME --page-bytes=0`, every body whole). A body of at most 80 lines, an ambiguous name's bodies, a `NAME:START-END` slice, an explicit `--pack-budget-bytes` and `--page-bytes=0` are served exactly as before. Why: in the 12-01 session forensics agents piped 41 of 93 `--expand` answers through `head`, and an answer is re-sent about six times over a session. Measured on 40 symbols across ripwire, simplejson and a JavaScript package (`--no-cache`, base vs head): the median answer falls from 9,490 B to 8,148 B and the p90 from 17,592 B to 13,974 B; every unwindowed answer is byte-identical. It does NOT mean the window is a control-flow analysis: decision lines are found by keyword, so a branch without a keyword (`?:`, a dispatch table) is elided like any other line, and every elision is marked and one call away. Gate: `test/expandwindowcheck.sh`.
+
+### Changed — an exploratory `--for` page 1 is capped, with a switch
+
+Page 1 of a paged default `--for` answer to an exploratory question (how something works, what to change: anything that is not a one-subject lookup) was the uncapped page, about 15 KB at the median on the dev rows. It is now capped (`src/forpagebudgetswitch.h` `kExploratoryCapBytes`); this change set the cap at 12,000 B, and the cap that ships is 10,000 B (next entry). A page over the cap degrades as a lookup page does: the core legend becomes the full-legend pointer, bodies become pointer rows, and only then are rows cut from the end onto page 2, behind the root's `next=`. `budget_bytes=` states the cap. `RIPWIRE_EXPLORATORY_CAP=0` turns the exploratory cap off (the lookup cap stays) and `RIPWIRE_EXPLORATORY_CAP=N` serves N bytes instead. Measured at 12,000 B on the 171 exploratory dev rows (page 1 plus up to 3 `next=` calls, page 3 followed where a row needs it): page-1 bytes -20.9 % (median 15,225 to 11,980 B); 3 of 123 rows complete on page 1 lose one item from it (cu-02, cu-19, ga-sinatra-03), each back within one or two calls (0.04 extra calls per question on average), and one row more is graded ✗ on page 1 (mf2-nest-07: page-1 ✗ 2 → 3; it is complete with its continuation); complete with continuations stays 138 of 171. Re-measured on a clean build of this branch: the same numbers, row for row. Gate: `test/classbudgetcheck.sh` (K).
+
+### Changed — an exploratory `--for` page 1 cuts its tail in a question-led order, capped at 10,000 B
+
+When an exploratory page 1 (see the cap above) still has to cut rows onto page 2, it now keeps first the tail rows for a file the page already names and for a file the question's words occur in, then the rest in rank order (`src/foranswerfirst.h` `capOrderTail`); `<tail cut_first="named-files,question-sites">` says so and a one-line comment defines it. The question-sites block moves to page 2 on such a page (page 1's root names it in `deferred="qs"`). With that order the cap is 10,000 B (`kExploratoryCapBytes`). `RIPWIRE_CAP_ORDER=0` turns the order off (rows cut from the end, the block stays on page 1) and `RIPWIRE_EXPLORATORY_CAP=12000` with it restores the previous page byte for byte. Measured on the 171 exploratory dev rows (page 1 plus up to 3 `next=` calls): page-1 bytes -33.1 % against the uncapped page (median 15,225 to 9,980 B) and -15.4 % against the 12,000 B plain cut; 120 rows complete on page 1, the same as the 12,000 B plain cut (cu-02, cu-12 and cu-19 lose one item from page 1, each back within one or two `next=` calls: 0.05 extra calls per question); complete with continuations stays 138 of 171. The plain 10,000 B cut loses 6 rows' page-1 completeness, 3 more than this order. Gate: `test/classbudgetcheck.sh` (Q0, Q, Qs).
+
+### Changed — a cut `--impact` page names rows 11-40 as one pointer row per file
+
+On page 1 of a cut `--impact` window (more reaching functions than the 40-row page, XML, no `--limit` or `--offset`
+given), rows 1-10 stay full `<s>` rows: the direct callers first, production before tests, as before. Rows 11-40 are now
+one `<t p="FILE" sym="name:L,name:L"/>` row per file, files in the order of their first row. The root's `shown=` and
+`next_offset=` stop at row 10, so a walk by `--offset` (and a routed `--for` page's `next=`) serves rows 11-40 as `<s>`
+rows: every `--offset` page is unfolded, as before. Every function name,
+line and file of the window stays on the page. What the pointer rows drop is each row's own `d=`, `tested=`, `test=`,
+`via=` and `of_def=`. The root's new `rows_next=` is the one pasteable call that serves exactly those rows as full `<s>`
+rows (`--impact=X --limit=30 --offset=10` on page 1); `all_next=` still lists the whole reach in columnar form. The
+`<files>` rollup, `next=`, `all_next=` and `stop=` are unchanged. The MCP `impact` tool follows the same rule. An answer
+that is not cut, a spelled `--limit` (MCP: `limit`), `--json` and `--format=columnar` are byte-identical to before.
+
+Measured on 60 `--impact` pages (20 subjects each on simplejson, mancode and ripwire's own tree): -10.1 % of impact
+bytes (median 10,364 B to 8,986 B; every function name, line and file kept, `stop=` unchanged on all 60). A plain row cut to 20 rows was rejected because it dropped
+files that only rows 21-40 named on 20 of 70 measured pages. `RIPWIRE_IMPACT_PTR=0` serves every row full. Gate:
+test/impactptrcheck.sh.
+
+### Fixed — a spelled `--legend=compact` gets the default `--for` page budget
+
+`--legend=compact` is the default legend, but spelling it turned off what the default `--for` page carries: the core legend and the per-class page-1 cap (`budget_bytes=`). 75 of 117 real agent `--for` calls spelled it, so the 7,000 B lookup cap never applied to a real lookup. Now (`src/verbs_for.h` `forDefaultLegendPosture`) `--legend=compact` and `--legend=dict` are served exactly as the flagless ranked page: the same page 1, byte for byte, and a `next=` that no longer spells the flag. A question the flagless call routes to a verb (`--defs`, `--callers`) is the exception: with the flag it still gets the ranked or tiny page, not the routed one. `--legend=last` keeps its whole legend, because it is where the core legend points for every definition, and its page 1 is still held to the class cap: it drops bodies to pointer rows, then cuts rows onto page 2. Its `next=` now spells `--legend=last`. `--legend=full` (and `RIPWIRE_CLASS_BUDGET=0`) keep today's page. The verb route and the early callers page still need the flagless call. Gate: `test/classbudgetcheck.sh` (C), (F).
+
+### Changed — the default legend defines only what the page prints
+
+The default (compact) legend now carries a reading only when the page prints what it defines. `--callers`, `--defs` and `--grep` carry the `set=exact` reading on a `set="exact"` page and the `set=floor` reading on a `set="floor"` page, instead of both. The `<def>` table reading names `bodyless=1` only when a declaration row carries it. The `--callers` line names `hop_tested=/hop_untested=` only when the root carries them; the stop page drops them. The `--expand` whole-file line names the `<s>` anchor rows only when the file has a scoped symbol. The map drops its module-scope and Go/C++ named-type comments from a page with no such row, and each named-type comment follows its own language: a page of C++ alias rows in a mixed Go + C++ repo no longer carries the Go comment, and the reverse. Before, these rode whenever the corpus had such a symbol. On a page with a `<file-scope>` row, the shorter compact module-scope reading replaces the comment. No reading was reworded, and the honesty readings (`counts_floor`, the absent-means rules, paging) stay on every page. `--legend=full` is unchanged byte for byte. The same holds when `--legend=compact` is spelled, since one compact layer serves both. New gate: `test/legendpresentcheck.sh` checks 60 answers on four fixture repos (C/C++ header, Python, TypeScript, mixed Go + C++), 18 of them with the flag spelled. No clause may name only what the page lacks, and every printed attribute must be named. Bytes per verb are in the lane's RESULT.md.
+
+### Changed — more one-subject lookups get the 7,000 B page, and a multi-part where-defined question keeps the ranked page
+
+Three changes, one switch (`RIPWIRE_LOOKUP_WIDEN=0` restores the old answers byte for byte).
+
+- **More lookups.** A `--for` question is now also a lookup (page 1 capped at 7,000 B) when it names exactly one code-shaped name and asks for its definition (`cmd_find_target definition`), its callers (`who launches reduce6`), what breaks if it changes (`impact of changing Region.intersection in geometry.py`), or is only the name (`status_message_set`). A question with two or more wh-words, a how/why/trace/flow word, an import form, or one that starts with an add, fix, rename or other edit verb stays exploratory; so does a multi-part where-defined or who-calls question that the old cue rule served at 7,000 B. Words inside backticks and file paths are not counted, `(s)`, `e.g` and `i.e` are not names, and "who uses" is not a callers question. Measured offline (EXPLORE-CAP stage 0, `src/lookupgate.h`): 10 dev rows move, with no Complete row lost and page-1 bytes going from 145,836 to 69,353. 9 of 106 real exploratory agent calls would move.
+- **A how/why or multi-part where-defined question is not routed to `--defs`.** In 0.7.1 dev builds, "Where is `cudaParams` defined, what is its type and how do host values get into it?" was answered with only the `--defs` rows and `stop="exact: … Nothing more to find."`. Five dev questions and three held-out ones lost their other parts that way. They now get the ranked `--for` page (`src/forroute.h` `multiPartQuestion`). One correct stop page (cu-13) is given up.
+- **A routed where-defined answer stops only on a one-part question.** `stop=` rides a routed `--defs` answer only when the whole question asks where the name is defined: filler, a kind noun, one backtick name, the definition word and an optional scope, after an optional leading "In the …," clause (`src/forroute.h` `asksDefinitionOnly`). "Where is `X` defined?", "Where is `which` defined?" and "In the live server, where is `X` defined?" keep their stop page. "Is `X` exported, and where is it defined?" and "Where is `X` defined? Does it handle …" do not.
+- **No stop on a multi-part question.** No routed page (`--impact`, `--grep`, `--defs`) carries `stop=` when the question has more than one part. A where-defined question that asks about re-export or import hops gets the ranked page with `next=` (in earlier dev builds of this change, it got an `--impact` page with `stop=`).
+
+Gate: `test/lookupwidencheck.sh`.
+
+### Changed — the workflow text says ripwire is on PATH, so agents skip the `--version` probe
+
+The workflow text and the README block now open with "ripwire is on PATH: no --version or which check." instead of "ripwire is installed for this repo." In 15 of 153 measured Claude Code sessions the agent spent a whole request, about 32K tokens, on `ripwire --version` or `which ripwire` before its first real call. The session hook speaks only when `ripwire` is on PATH, so the claim holds whenever the text arrives. Two lines are shortened with the same meaning ("in one parallel turn", "start each prompt"), so the text shrinks by 2 bytes (1,774 to 1,772; 1,881 with the zsh line); it is re-sent with every request. Gate: `test/workflowhookcheck.sh` (P) fails when line 1 of the text or the README block lacks the PATH claim, or when the text grows past 1,881 bytes. The probe rate after the change is not measured yet.
+
+### Fixed — a where-defined question about a namespace that does not exist is no longer graded exact
+
+`--for='Where is `nope::tinyAnswer` defined?'` on a tree that defines only `real::tinyAnswer` printed `grade="exact"` on the full page. The grade counted every definition of the bare name `tinyAnswer`. The full page's definitions grade (`src/answergrade.h` `gradeNameExactDefs`) now binds a qualified subject as the resolver does, as the tiny page's grade already did. A qualifier that binds nothing gets no grade, on any page. Gate: `test/answergradecheck.sh` (G5n).
+
+### Fixed — a cut `--uses` or `--graph-query` page names its next page as one pasteable call
+
+A `--uses` page past its 100-site window (a member `--uses=Owner.field` page too) and a `--graph-query` page past its
+`--top-k` window carried `has_more="1"` and `next_offset=`, but no `next=`, unlike `--callers`, `--impact` and `--grep`.
+The agent had to build the follow-up call by hand. Such a page now carries `next="--uses=SYM --offset=K"` or
+`next="--graph-query=EXPR --offset=K"` on its root. The call keeps a spelled `--limit`, a spelled `--top-k`,
+`--format=columnar` on a columnar `--uses` page, and the crawl-scope flags (`--exclude`, `--max-file-size`, `--no-ignore`,
+`--ignore-tests`), so it pages the same listing over the same files. The graph-query grammar now also takes a
+single-quoted literal (`name('X')`, `file(all,'RE')`), and the `--graph-query` next= spells its literals that way, so it
+pastes as printed: a double quote inside the attribute would print as `&quot;`. The MCP `uses` tool (and `--batch`) carries the
+same `next=` (the CLI call). A page that is not cut and the last page are byte-identical to
+before; both verbs refuse `--json`. Gate: test/usesgqnextcheck.sh.
+
+### Fixed — two builds on one root no longer refuse and rewrite each other's VERB-FS records
+
+A VERB-FS record's header carried its layout key (the build, the source identity, the trigram filter's shape), but its file name did not: every build wrote `ripwire-verbfs-<root>-<part>-<one fixed hex>.bin`. Two binaries alternating on one tree (an installed release and a dev build, or two arms of an A/B) each refused the other's record (`why=shape` on the `RIPWIRE_STATS=1` `[verbfs]` line), rewrote it, and read every indexed file on every warm `--grep` and `--for` literal scan. The last name field is now the layout key, so each build keeps its own record; the newest four layouts per root and part are kept. The QMETRICS records get the same name rule. Answers are unchanged. An experimental `RIPWIRE_VERBFS_BLOOM=<bits>x<probes>` (default 6x3, off) sizes the grep filter for measurement. Gate: `test/verbfscheck.sh` arm KE (two layouts alternating: every run after each one's first is served). Not timed.
+
+### Changed — the workflow text single-quotes every command template
+
+The workflow text and the README block now read `--exemplar='<the feature in plain words>'`, `--for='<the change in plain words>'` and `--exemplar='<what it does in plain words>'`, and the literal line reads `--grep='<the text, each ' as '\''>'`. Inside double quotes, a `$(...)` or backtick an agent pasted would run in its shell; inside single quotes it stays text. The verbatim-question line is unchanged. The text grows by 63 bytes (1,711 to 1,774). Gate: `test/workflowhookcheck.sh` (V6) now fails on a double-quoted template in the text or the README block. Not measured.
+
+### Changed — the workflow text tells agents to quote their own globs under zsh
+
+The workflow text and the README block gain one line after "search on your own only for what it says is missing.": "zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts the whole command." Under zsh (the macOS default shell) an unquoted glob that matches nothing aborts the whole command with "no matches found"; agents chain `cd … && grep …`, so the whole call is lost and re-issued. In measured Claude Code sessions this happened 1,215 times in 609 of 1,243 sessions (49 %), about 0.87 % of all session cost. The text grows by 109 bytes (1,772 to 1,881); it is re-sent with every request. Gate: `test/workflowhookcheck.sh` (Z) fails when the text or the README block lacks the line. The failure rate after the change is not measured yet.
+
 ### Changed — the versions this release moves, stated once
 
 The legend dictionary: `dictv=` 6c4aa81a81163d18 (0.7.0, 1,320 entries) → 4194771ee49870b9, entries 1,400, 177,480 B (`ripwire --legend-dict=tiers`, the `full` row, read at the cut from a build of this release's source). The core tier is unchanged: `have=6458b8da5fccacc6` (13 entries).
