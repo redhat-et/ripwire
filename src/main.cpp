@@ -4988,6 +4988,23 @@ static int answerLegendDict( int argc, char** argv )
 
 static int finishMainRun( const rw::Config& cfg, char** argv );
 
+// RIPWIRE_STATS: `[stats] decl-wrap asks=N parses=P` as main returns, when a verb asked where a declaration starts (declwrap.h) —
+// printed by a destructor so every return path of every verb prints it once. Nothing is printed when no verb asked.
+struct DeclWrapStatsLine
+{
+    DeclWrapStatsLine() = default;
+    DeclWrapStatsLine( const DeclWrapStatsLine& )            = delete;
+    DeclWrapStatsLine& operator=( const DeclWrapStatsLine& ) = delete;
+    ~DeclWrapStatsLine()
+    {
+        const rw::DeclWrapCounts c = rw::declWrapCounts();
+        if( c.asks > 0 && rw::memstats::enabled() )
+        {
+            rw::emitTo( stderr, "[stats] decl-wrap asks={} parses={}\n", c.asks, c.parses );
+        }
+    }
+};
+
 int main( int argc, char** argv )
 {
     using namespace rw;
@@ -5009,6 +5026,7 @@ int main( int argc, char** argv )
     {
         return 1;
     }
+    const DeclWrapStatsLine declWrapStats;   // RIPWIRE_STATS: printed as main returns, after every verb
     if( !checkLegendHandshake( cfg ) )
     {
         return 1;   // the refusal is on stderr, and it names both dictionary versions

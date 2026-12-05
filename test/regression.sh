@@ -475,6 +475,7 @@ for _g in \
     declinedlistcheck \
     declinedsitecheck \
     decltodefcheck \
+    declwrapparsecheck \
     deeptailcheck \
     defaultceilingcheck \
     defectackschemecheck \
