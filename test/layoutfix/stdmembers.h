@@ -5,6 +5,7 @@
 // COMPILES this header and compares every size and offset --layout prints against sizeof/offsetof, so no number here
 // is pinned: std::string is 24 B in libc++ and 32 B in libstdc++, and the gate holds on both.
 
+#include "fixlang.h"
 #include "textalias.h"
 
 #include <array>
@@ -59,6 +60,22 @@ struct DerivedRowCase : ColdBase
     TextId        name;
     bool          flag = false;
     std::string   text;
+};
+
+// Reference's `Lang lang` since #892: enum members whose enums live in fixlang.h, sized through that file's declarations.
+struct CrossEnumCase
+{
+    std::uint32_t n    = 0;
+    FixLang       lang = FixLang::A;
+    FixScoped     kind = FixScoped::X;
+    bool          flag = false;
+};
+
+// An unscoped enum with no fixed type in another file: its size is the compiler's choice, so the member stays unsized.
+struct CrossEnumPlainCase
+{
+    PlainColor    color = Red;
+    std::uint8_t  tag   = 0;
 };
 
 // Symbol's flag bytes: bitfields of 1-byte types, which every ABI packs the same way (fill a byte, then the next).

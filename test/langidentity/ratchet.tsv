@@ -61,7 +61,10 @@
 #   langFacts( l ).preprocessorDefine and left no `== Lang::` compare behind. Measured per file with the built binaries (base binary on the
 #   bee2097ba tree, lane binary on the lane tree): 311 before, 311 after, every per-file row the counter counts identical (the new
 #   `static_assert` adds one `== Lang::` line, a lambda with no `in=`, that the counter does not count; same pattern as #903). The ceiling does not move.
-ceiling	309
+# 309 -> 308 (#892 rebased onto 0.7.1 d0d7aabfa): the 309 ceiling was one above the tree; main d0d7aabfa itself counts 308
+#   (measured with the d318f8867 tag-gate binary, src identical to main), and #892 on top of it counts 308 too (its rebased
+#   binary), so #892 is still neutral and the ceiling comes down to the measured floor.
+ceiling	308
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h
