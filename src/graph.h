@@ -11437,8 +11437,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     const Narrower narrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes );
     // RESOLVE-SHARED-MEMOS: CANON-SPLIT's tables over canonByName and over the Java member map, one copy each for this
     // Narrower and every resolve worker's (resolve.h CanonSplitIndex) — built by the first ask, once
-    CanonSplitIndex canonSplitIndex, javaCanonSplitIndex;
-    narrower.identity.canonIndex = &canonSplitIndex;
+    ResolveSharedMemos sharedMemos;
+    narrower.identity.canonIndex = &sharedMemos.canonSplit;
     HashMap<std::string, char> memberFields = Narrower::memberFieldNames( ing );   // Rule 2c's member-field veto and Rule 2b's declared-member set, "<Owner>#<field>" (C/C++)
 
     // ── Phase 5: the external-name VETO (docs/EVALS.md "Phase 5", mechanism 1) — the predicate lives in
@@ -11921,19 +11921,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // RESOLVE-SHARED-MEMOS: the whole-table memos every worker reads, owned here so they exist ONCE whatever the pool's
     // width (resolve.h BuiltOnce; test/resolveworkercheck.sh arm (K) counts the builds). The two eager ones are built on
     // this thread; the lazy ones (both CANON-SPLIT indexes above, the guard's base-edge CSR) by the first worker that asks.
-    // `[mem] memo_builds java_members= owner_class_bit=`: each counter is incremented where its memo is built, so a build
-    // that moves back into the worker (or runs twice here) shows in the count
-    std::size_t javaMemberBuilds = 0, ownerClassBitBuilds = 0;
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> javaTypeMembers = buildJavaTypeMembers( ing );
-    ++javaMemberBuilds;
-    std::vector<std::uint8_t> ownerClassBitFill( recvTables.ownerClass.size(), 0 );   // LADDER-HOIST: recvTables.ownerClass and classNames are final here
-    for( std::size_t at = 0; at < ownerClassBitFill.size(); ++at )
-    {
-        const std::string& owner = recvTables.ownerClass[ at ];
-        ownerClassBitFill[ at ]  = static_cast<std::uint8_t>( !owner.empty() && classNames.contains( owner ) );
-    }
-    ++ownerClassBitBuilds;
-    std::vector<std::uint8_t> ownerClassBit = std::move( ownerClassBitFill );   // read-only from here: every worker reads it, none writes it
+    sharedMemos.buildEager( ing, recvTables.ownerClass, classNames );   // LADDER-HOIST: recvTables.ownerClass and classNames are final here
     g.rubyMainMixins = rubyMainObjectMixins( ing, rubyBases );
     // ── THE RESOLVE WORKERS (resolveworker.h) ───────────────────────────────────────────────────────
     // Every piece of state the resolve loop writes, and every rule it runs, live in ONE named unit —
@@ -11979,7 +11967,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         const ExternalVeto       wExternalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
         const Narrower           wNarrower( canonByName, varType, scopedRecvDecls, fileIncludes, symFileId, usingReexports, &rule3Includes, &wVarTypeAdds );
         wNarrower.baseGuard = &baseWalkGuard;   // the same guard: read-only from here on, but for the CSR its first asker builds once
-        wNarrower.identity.canonIndex = &canonSplitIndex;
+        wNarrower.identity.canonIndex = &sharedMemos.canonSplit;
         ReceiverEvidence         wRecvEv( ing, chaUp, classNames, recvTables );
         const BuiltinMethodGate  wBuiltinGate{ ing, wExternalVeto, extVeto, includeAdj, jsImports, builtinGateTables };
         const FalseEdgeRules     wFalseEdges{ ing, classNames, wExternalVeto, extVeto, includeAdj, falseEdgeTables };
@@ -12008,7 +11996,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
             .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop,
-            .javaTypeMembers = javaTypeMembers, .javaCanonSplit = javaCanonSplitIndex, .ownerClassBit = ownerClassBit } );
+            .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit } );
         worker.resolveRange( refRanges[ w ], refRanges[ w + 1 ] );
         worker.collectStats();
     };
@@ -12025,24 +12013,11 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     }
     runResolvePool( workerCount, runResolveRange );
     // RESOLVE-SHARED-MEMOS: the workers were the last readers of the shared memos (no Narrower is called again, and the
-    // merge reads none of them), so they go before the merge builds on top of them rather than after it. The `builds`
-    // counters live outside the storage released here.
-    for( CanonSplitIndex* index : { &canonSplitIndex, &javaCanonSplitIndex } )   // views into canonByName / javaTypeMembers
-    {
-        releaseStorage( index->scopeIds );
-        releaseStorage( index->nameIds );
-        releaseStorage( index->byIds );
-        releaseStorage( index->ownScope );
-        releaseStorage( index->nestedScope );
-    }
-    releaseStorage( baseWalkGuard.byDerived.start );
-    releaseStorage( baseWalkGuard.byDerived.edge );
-    releaseStorage( javaTypeMembers );
-    releaseStorage( ownerClassBit );
+    // merge reads none of them), so they go before the merge builds on top of them rather than after it
+    const ResolveMemoBuilds memoBuilds = sharedMemos.release( baseWalkGuard );
     bool anyImplSite = false;
     mergeResolveOut( g, acc, outs, N, census, anyImplSite );
-    reportResolveStats( outs, { .canonSplit = canonSplitIndex.built.builds, .javaCanonSplit = javaCanonSplitIndex.built.builds,
-                                .baseEdges = baseWalkGuard.byDerived.built.builds, .javaMembers = javaMemberBuilds, .ownerClassBit = ownerClassBitBuilds } );
+    reportResolveStats( outs, memoBuilds );
 
     memstats::mark( "graph-resolved" );   // M0: the resolve loop done, every side table still alive (card G1c)
     if( memstats::enabled() )

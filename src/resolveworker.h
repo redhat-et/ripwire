@@ -3675,4 +3675,49 @@ inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveM
                 memo.javaCanonSplit, memo.baseEdges, memo.javaMembers, memo.ownerClassBit );
 }
 
+// RESOLVE-SHARED-MEMOS (r1204 finding M-1): the whole-table memos every resolve worker reads, owned by buildGraph so they
+// exist ONCE whatever the pool's width (resolve.h BuiltOnce; test/resolveworkercheck.sh arm (K) counts the builds). The
+// two eager ones are built on buildGraph's thread before the pool; the lazy ones (both CANON-SPLIT indexes, and the base
+// guard's CSR, which lives in the guard) by the first worker that asks. Each counter is incremented where its memo is
+// built, so a build that moves back into a worker, or runs twice, shows in `[mem] memo_builds`.
+struct ResolveSharedMemos
+{
+    CanonSplitIndex                               canonSplit, javaCanonSplit;   // over canonByName / over javaTypeMembers
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> javaTypeMembers;
+    std::vector<std::uint8_t>                     ownerClassBit;   // per symbol: its owner is an in-repo class. Written here only
+    std::size_t                                   javaMemberBuilds = 0, ownerClassBitBuilds = 0;
+
+    void buildEager( const IngestResult& ing, const std::vector<std::string>& ownerClass, const HashMap<std::string, char>& classNames )
+    {
+        javaTypeMembers = buildJavaTypeMembers( ing );
+        ++javaMemberBuilds;
+        ownerClassBit.assign( ownerClass.size(), 0 );
+        for( std::size_t at = 0; at < ownerClassBit.size(); ++at )
+        {
+            const std::string& owner = ownerClass[ at ];
+            ownerClassBit[ at ]      = static_cast<std::uint8_t>( !owner.empty() && classNames.contains( owner ) );
+        }
+        ++ownerClassBitBuilds;
+    }
+    // every memo's storage back, once the pool has joined; the build counts are read first and returned
+    ResolveMemoBuilds release( const Narrower::BaseWalkGuard& guard ) noexcept
+    {
+        const ResolveMemoBuilds builds{ .canonSplit = canonSplit.built.builds, .javaCanonSplit = javaCanonSplit.built.builds,
+                                        .baseEdges = guard.byDerived.built.builds, .javaMembers = javaMemberBuilds, .ownerClassBit = ownerClassBitBuilds };
+        for( CanonSplitIndex* index : { &canonSplit, &javaCanonSplit } )   // views into canonByName / javaTypeMembers
+        {
+            releaseStorage( index->scopeIds );
+            releaseStorage( index->nameIds );
+            releaseStorage( index->byIds );
+            releaseStorage( index->ownScope );
+            releaseStorage( index->nestedScope );
+        }
+        releaseStorage( guard.byDerived.start );
+        releaseStorage( guard.byDerived.edge );
+        releaseStorage( javaTypeMembers );
+        releaseStorage( ownerClassBit );
+        return builds;
+    }
+};
+
 }   // namespace rw
