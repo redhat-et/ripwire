@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # honestcut.py FILE NAME [NAME...] — the honest-cut contract of a capped --for page 1, for each NAME (int-071 round 3).
+# honestcut.py FILE --from REF       — the same for every body REF (the uncapped twin) serves or points at (<b>/<skip> n=); a REF
+#                                      naming none fails (a vacuous arm is not a pass).
 #
 # Under the class budget (lookup 7,000 B, kLookupCapBytes) or the exploratory cap (10,000 B, kExploratoryCapBytes) a page 1 over its
 # cap serves its bodies as pointer rows (<skip n= l= e= next=>, body_form="pointer" on the root) instead of <b> rows. A gate that pins
@@ -33,14 +35,31 @@ def holds( page, name ):
         skips[ 0 ] if skips else None, act.group( 1 ) if act else None )
 
 
+def read_page( path ):
+    with open( path, encoding = "utf-8", errors = "replace" ) as fh:
+        return re.sub( r"<!--.*?-->", "", fh.read(), flags = re.S )
+
+
+def body_names( page ):
+    names = []
+    for r in re.findall( r"<(?:b|skip) [^>]*>", page ):
+        n = attr( r, "n" )
+        if n and n not in names:
+            names.append( n )
+    return names
+
+
 def main( argv ):
-    if len( argv ) < 3:
-        print( "usage: honestcut.py FILE NAME [NAME...]" )
+    if len( argv ) < 3 or ( argv[ 2 ] == "--from" and len( argv ) != 4 ):
+        print( "usage: honestcut.py FILE NAME [NAME...] | honestcut.py FILE --from REF" )
         return 2
-    with open( argv[ 1 ], encoding = "utf-8", errors = "replace" ) as fh:
-        page = re.sub( r"<!--.*?-->", "", fh.read(), flags = re.S )
+    page = read_page( argv[ 1 ] )
+    names = body_names( read_page( argv[ 3 ] ) ) if argv[ 2 ] == "--from" else argv[ 2: ]
+    if not names:
+        print( "vacuous: %s serves no body to check" % argv[ 3 ] )
+        return 1
     bad = 0
-    for name in argv[ 2: ]:
+    for name in names:
         ok, why = holds( page, name )
         print( "%s: %s" % ( name, why ) )
         bad += 0 if ok else 1

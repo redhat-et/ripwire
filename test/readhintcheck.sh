@@ -15,7 +15,9 @@
 #   (R5) PRESENT-ONLY LEGEND: the full legend carries the clause iff the answer carries Read= (once); the default page 1's core legend
 #        carries the short form iff the page carries Read=
 #   (R6) THE EDIT FORM: an edit task whose page took body_form="edit" (forbodyptr.h appendActRanges grew read=) carries a Read= derived
-#        from the GROWN read= (refreshActReadHint), not the three-row one
+#        from the GROWN read= (refreshActReadHint), not the three-row one. Read uncapped (RIPWIRE_EXPLORATORY_CAP=0): capped, these
+#        edit tasks take the cap's pointer form. (R6c): on the capped default Read= still derives read=, and every body is on page 1
+#        or behind a pointer row with next= (test/lib/honestcut.py)
 #   (R7) THE TINY SHAPE and MCP `for` carry Read= with its clause, derived the same way
 #   (R8) determinism, xmllint clean, no newline outside CDATA, on every ON answer
 #   (R9) A PATH WITH '|': an act line listing a path that holds '|' (the Read= item separator) carries no Read= (macOS/Linux)
@@ -209,19 +211,32 @@ else:
     say(len(pacts) > 0 and all(b"|" in r for r, _, _ in pacts) and all(h is None for _, h, _ in pacts),
         "(R9) a ranged path with '|': %d act line(s) list it, none carries Read= (%s)" % (len(pacts), b";".join(e for _, _, e in pacts)[:200]))
 
-# (R6) the edit form: appendActRanges grew read=, Read= follows it
+# (R6) the edit form: appendActRanges grew read=, Read= follows it. These edit tasks are exploratory pages over the 10,000 B cap
+# (EXPLORE-CAP + ORD), where the cap's pointer form decides and the edit form never runs, so R6 reads the uncapped page
+# (RIPWIRE_EXPLORATORY_CAP=0; int-071 round 3) and (R6c) holds the capped default to the same two contracts.
+UNCAP = {"RIPWIRE_EXPLORATORY_CAP": "0"}
 edit = None
 for task in ("change insertActLine to write the read hint attribute", "fix appendActRanges so it keeps the read hint", "add a margin parameter to readParams"):
-    on = run([SRC, "--no-cache", "--for=" + task], "1")
+    on = run([SRC, "--no-cache", "--for=" + task], "1", **UNCAP)
     if b'body_form="edit"' in on[:on.index(b">")] and acts(on): edit = (task, on); break
 if edit is None:
     say(False, "(R6) no edit task produced body_form=\"edit\" with an act line")
 else:
     task, on = edit; read, hint, _ = acts(on)[0]
-    off = run([SRC, "--no-cache", "--for=" + task])
+    off = run([SRC, "--no-cache", "--for=" + task], **UNCAP)
     say(hint == oracle(read) and read.count(b",") >= 1 and acts(off) and acts(off)[0][0] == read,
         "(R6) edit form (%s): Read= derives the grown read= (%d items), read= equals the OFF page's" % (task[:30], read.count(b",") + 1))
     say(b'body_form="edit"' in off[:off.index(b">")], "(R6) the switch does not change which form the page gets")
+    # (R6c) capped default: the act line's Read= still derives from its read=, and every body the uncapped edit page serves or points
+    # at is on page 1 or behind a pointer row with next= (test/lib/honestcut.py)
+    cap = run([SRC, "--no-cache", "--for=" + task], "1")
+    cacts = acts(cap)
+    say(bool(cacts) and cacts[0][1] == oracle(cacts[0][0]),
+        "(R6c) capped default (%s): Read= derives the act line's read= (%d items)" % (task[:30], cacts[0][0].count(b",") + 1 if cacts else 0))
+    capf, reff = os.path.join(W, "r6c.cap"), os.path.join(W, "r6c.ref")
+    open(capf, "wb").write(cap); open(reff, "wb").write(on)
+    hc = subprocess.run([sys.executable, "-I", os.path.join(REPO, "test", "lib", "honestcut.py"), capf, "--from", reff], capture_output=True, text=True)
+    say(hc.returncode == 0, "(R6c) capped default: " + (hc.stdout.strip().replace("\n", "; ") or hc.stderr.strip()[:300]))
 
 # (R7) the tiny shape and MCP `for`
 for lang in ("py", "go"):
