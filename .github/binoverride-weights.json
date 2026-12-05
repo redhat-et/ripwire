@@ -613,6 +613,7 @@
  "qdentryceilingcheck.sh": 2.1,
  "qdgitrenamehealcheck.sh": 5.0,
  "qdmonstercheck.sh": 0.6,
+ "qdpassoncecheck.sh": 0.2,
  "qdrangecheck.sh": 3.6,
  "qdrefpaircheck.sh": 2.6,
  "qdrenameidentitycheck.sh": 2.7,
