@@ -762,6 +762,7 @@ for _g in \
     legenddefaultcheck \
     legenddriftcheck \
     legendhavecheck \
+    legendlastcheck \
     legendrefcheck \
     legendseenblockcheck \
     legendseencheck \

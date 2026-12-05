@@ -2206,6 +2206,98 @@ inline CompactRootInfo findCompactRoot( std::string_view doc ) noexcept
     return r;
 }
 
+// ── --legend=last ON EVERY VERB (r1204 lane legend-last-all-verbs, finding D1 O1) ──────────────────────────────────────
+// --for serves its own answer-first page (verbs_for.h); every other XML verb reaches stdout through the compact capture, and
+// until this lane a spelled --legend=last there was accepted and changed NO byte — a flag that silently does nothing. This moves
+// the answer's ONE legend comment (`<!-- ripwire VERB schema=...: ... -->`) after the rows and nothing else, keeping its parent:
+// a legend in the prolog goes to the epilog (straight after the root's close tag — a comment is legal Misc there), a legend
+// that opens the root goes straight before the root's close tag. A permutation: same bytes, same est_tokens= price, one legend
+// (G4 is about the count). test/legendlastcheck.sh (L3) holds it to "differs from the default by legend placement only".
+// No legend where the compact layer puts one, or a root with no close tag ending the answer: NotApplicable, and the caller
+// refuses the flag rather than serving the legend-first answer under a name that promised otherwise.
+enum class LegendLastOutcome : std::uint8_t
+{
+    Last,             // the answer now ends with its legend (moved there, or already there)
+    NotApplicable,
+};
+
+// [begin, end) of a "<!-- ripwire KEY schema=...:" comment that sits in the prolog or is the root's first child; npos otherwise
+// (a legend deeper in, or none — the caller does not guess).
+[[nodiscard]] inline std::pair<std::size_t, std::size_t> findLeadingLegend( std::string_view doc, const CompactRootInfo& root ) noexcept
+{
+    constexpr std::string_view kOpen      = "<!-- ripwire ";
+    const auto                 legendEnds = [doc, kOpen]( std::size_t at ) noexcept
+    {
+        if( at == std::string_view::npos || !doc.substr( at ).starts_with( kOpen ) )
+        {
+            return std::string_view::npos;
+        }
+        const std::size_t end    = doc.find( "-->", at );
+        const std::size_t colon  = doc.find( ':', at );
+        const std::size_t schema = doc.find( " schema=", at );
+        return ( end != std::string_view::npos && schema < colon && colon < end ) ? end + 3 : std::string_view::npos;
+    };
+    const std::size_t prologAt = doc.substr( 0, root.openBegin ).find( kOpen );
+    if( const std::size_t end = legendEnds( prologAt ); end != std::string_view::npos && end <= root.openBegin )
+    {
+        return { prologAt, end };
+    }
+    const std::size_t childAt = doc.find_first_not_of( " \n\r\t", root.openEnd );
+    if( const std::size_t end = legendEnds( childAt ); end != std::string_view::npos )
+    {
+        return { childAt, end };
+    }
+    return { std::string_view::npos, std::string_view::npos };
+}
+
+// Does everything from `from` on consist of whitespace and whole comments (the XML epilog this layer may append a comment to)?
+[[nodiscard]] inline bool epilogHoldsOnlyComments( std::string_view view, std::size_t from ) noexcept
+{
+    for( std::size_t at = view.find_first_not_of( " \n\r\t", from ); at != std::string_view::npos; )
+    {
+        const std::size_t commentEnd = view.substr( at ).starts_with( "<!--" ) ? view.find( "-->", at ) : std::string_view::npos;
+        if( commentEnd == std::string_view::npos )
+        {
+            return false;
+        }
+        at = view.find_first_not_of( " \n\r\t", commentEnd + 3 );
+    }
+    return true;
+}
+
+[[nodiscard]] inline LegendLastOutcome moveLegendLast( std::string& doc )
+{
+    const CompactRootInfo root = findCompactRoot( doc );
+    if( root.tag.empty() )
+    {
+        return LegendLastOutcome::NotApplicable;
+    }
+    const std::string_view view( doc );
+    const auto [begin, end] = findLeadingLegend( view, root );
+    // Where the root ends: its close tag, or the open tag itself when the root is self-closed (a rowless --quality-delta). Only
+    // whitespace and whole comments may follow it (a data comment such as <!--history_policy ...--> is legal epilog), or there is no
+    // one place that is "after the rows".
+    const bool        selfClosed = root.openEnd >= 2 && view[ root.openEnd - 2 ] == '/';
+    const std::string closeTag   = "</" + std::string( root.tag ) + ">";
+    const std::size_t closeAt    = selfClosed ? root.openEnd : view.rfind( closeTag );
+    const std::size_t rootEnd    = selfClosed || closeAt == std::string_view::npos ? closeAt : closeAt + closeTag.size();
+    const bool        epilogOk   = rootEnd != std::string_view::npos && rootEnd >= root.openEnd && epilogHoldsOnlyComments( view, rootEnd );
+    const bool inProlog = begin != std::string_view::npos && end <= root.openBegin;
+    if( !epilogOk || begin == std::string_view::npos || ( !inProlog && selfClosed ) )
+    {
+        // an answer that already ends with its legend (an answer-first page) IS the --legend=last order: nothing to move, nothing refused
+        const std::size_t tailLegend = view.rfind( "<!-- ripwire " );
+        return tailLegend != std::string_view::npos && tailLegend > root.openEnd ? LegendLastOutcome::Last : LegendLastOutcome::NotApplicable;
+    }
+    // a prolog legend goes to the very end of the answer (after any epilog comment); a first-child legend to just before </root>
+    const std::size_t docEnd = view.find_last_not_of( " \n\r\t" ) + 1;
+    const std::string legend( view.substr( begin, end - begin ) );
+    const std::size_t target = ( inProlog ? docEnd : closeAt ) - legend.size();   // offset after the erase below
+    doc.erase( begin, legend.size() );
+    doc.insert( target, legend );
+    return LegendLastOutcome::Last;
+}
+
 // The HEAD of the document: the root's open tag plus its FIRST CHILD's open tag (the <ctx>-wrapped verbs —
 // lego/skipped/notes — put their facts on the child). Completeness terms are read HERE, never from the whole
 // payload: `at=` on a nonlocal-state <cell> row or `limit=` on a skipped <f> row are different attributes

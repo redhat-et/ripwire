@@ -405,6 +405,7 @@
  "legenddefaultcheck.sh": 0.0,
  "legenddriftcheck.sh": 0.9,
  "legendhavecheck.sh": 0.0,
+ "legendlastcheck.sh": 1.0,
  "legendrefcheck.sh": 0.2,
  "legendseenblockcheck.sh": 0.0,
  "legendseencheck.sh": 0.0,
