@@ -13703,7 +13703,7 @@ struct CloneBodyOracle
             keysSorted_ = keyByNode;
             std::ranges::sort( keysSorted_ );
         }
-        const auto [ first, last ] = std::equal_range( keysSorted_.begin(), keysSorted_.end(), key );
+        const auto [ first, last ] = rw::sortutil::equalRange( keysSorted_.begin(), keysSorted_.end(), key );
         return std::size_t( last - first );
     }
     // the per-definition rule applies: the sets were recorded, this definition has a body, and the key has two definitions on a side
@@ -13721,7 +13721,7 @@ struct CloneBodyOracle
     {
         if( const auto set = base.bodySetBySym.find( key ); set != base.bodySetBySym.end() )
         {
-            return std::ranges::binary_search( set->second, h );
+            return rw::sortutil::binarySearch( set->second, h );
         }
         return foldBodyHashes( std::span<const std::uint64_t>( &h, 1 ) ) == fold;
     }
