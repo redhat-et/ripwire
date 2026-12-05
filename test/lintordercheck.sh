@@ -211,9 +211,9 @@ say(rc == 0 and WHOLE_LINE not in small_err, "(D3) [P] a whole --lint answer und
 rc, ex_def, _ = run(BIN, EX, ["--expand=giant_body"])
 rc2, ex_whole, ex_err = run(BIN, EX, ["--expand=giant_body", "--page-bytes=0"])
 lines = ex_whole.count("acc += step_value(i, ")
-ex_win = re.search(r'<b [^>]* win="(\d+)/1404" next="--expand=giant\.cpp:2:giant_body:41-1404"', ex_def)
+ex_win = re.search(r'<b [^>]* win="(\d+)/1404" truncated="1" next="--expand=giant\.cpp:2:giant_body:41-1404"', ex_def)
 say(ex_win is not None and ' full_next="' in ex_def and len(ex_def) <= CEILING,
-    "(D4) [C] the default --expand windows the 1,400-line body under the ceiling (%d chars, win=%s/1404, next= the rest)" % (len(ex_def), ex_win.group(1) if ex_win else "-"))
+    "(D4) [C] the default --expand windows the 1,400-line body under the ceiling (%d chars, win=%s/1404 truncated=1, next= the rest)" % (len(ex_def), ex_win.group(1) if ex_win else "-"))
 rc, ex_cut, _ = run(BIN, EX, ["--expand=giant_body", "--pack-budget-bytes=16000"])
 say('truncated="1"' in ex_cut and ' win="' not in ex_cut and len(ex_cut) <= CEILING,
     "(D4b) [C] an explicit --pack-budget-bytes keeps the old byte cut under the ceiling (%d chars, truncated=1, no window)" % len(ex_cut))
