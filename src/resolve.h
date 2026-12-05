@@ -9514,7 +9514,7 @@ struct Narrower
     // ReceiverEvidence::kWalkCap, the cone's own bound. A closure the cap cut, or a name it never reached, proves nothing.
     static constexpr std::size_t kConeNameCap = 64;
     // CONE-MEMO (lane PF2, 2026-11-21): calls arrive caller by caller, but a bare call asks its caller's class cone
-    // (bareCallReachesFree) and the ladder proof the candidate's caller's — on llvm-project/clang the kept closure switched
+    // (bareCallMemberDeclared) and the ladder proof the candidate's caller's — on llvm-project/clang the kept closure switched
     // class often enough that re-expanding it (meantBase's class x class pairing, up to kConeNameCap names) was the next
     // hotspot after GUARDED-WALK-MEMO. Every closure is kept per class name (the same fixed inputs as guardedWalks), and a
     // switch copies the kept one into coneNames / coneMeant, which hold exactly what the expansion left.
@@ -9626,16 +9626,17 @@ struct Narrower
         return guardedConeOwns( cls, owner, c, baseGuard->chaUp );
     }
     // (b) a bare call's candidate with no owning class is a free / top-level function the call reaches — unless the caller's
-    //     class or a base declares the name with no body: C++ finds that member first, and its bodies are the subclasses',
-    //     which no lookup from here proves. `declared` memoises that per call (-1 unread). A member of a class the owner
-    //     table could not name (`struct Outer::Inner { void start(); }`, scope `candScope`) is no free function: as before.
-    bool bareCallReachesFree( std::int8_t& declared, const Reference& ref, std::string_view cls, std::string_view candScope ) const
+    //     class or a base declares the name with no body (this question): C++ finds that member first, and its bodies are the
+    //     subclasses', which no lookup from here proves. `declared` memoises that per call (-1 unread). Then only a member of a
+    //     class the owner table could not name (`struct Outer::Inner { void start(); }`: scopeNamesClass of the candidate's
+    //     scope, which the resolve loop keeps per symbol) stays proven, being no free function: as before.
+    bool bareCallMemberDeclared( std::int8_t& declared, const Reference& ref, std::string_view cls ) const
     {
         if( declared < 0 )
         {
             declared = !cls.empty() && baseGuard != nullptr && extent::inSet( extent::kHeadRuleLangs, ref.lang ) && guardedConeDeclares( cls, ref.calleeName, baseGuard->chaUp ) ? 1 : 0;
         }
-        return declared == 0 || scopeNamesClass( candScope );
+        return declared != 0;
     }
     // (c) a candidate sat behind a base nothing could bind (coneUnbound, set by guardedConeOwns since the caller reset it):
     //     the call may mean that member, so no other candidate is the proven one — `proved` is emptied and every candidate
