@@ -1265,6 +1265,7 @@ for _g in \
     unrescalleescheck \
     unresolvedcheck \
     usescheck \
+    usesgroupcheck \
     usesliteralcheck \
     usesselectorcheck \
     usesunarmedcheck \
