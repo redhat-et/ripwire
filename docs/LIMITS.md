@@ -738,7 +738,7 @@ Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
-| `kExploratoryCapBytes` | `12000` | — | — |
+| `kExploratoryCapBytes` | `10000` | — | — |
 | `kLookupCapBytes` | `7000` | — | — |
 | `kPageCapPercent` | `100` | OUTPUT | % of today's page 1; a cut row is on page 2 (root next=), disclosed by budget_bytes= page= withheld_bytes= |
 

@@ -6312,8 +6312,49 @@ struct ServedForPage
     bool        exists      = true;
     bool        pointBodies = false;
     std::size_t capBytes    = 0;   // CLASS-BUDGET + INLINE-GUARD 3a: page 1's tighter cap (0: none) — every report-only attribute added after paging fits under it
+    std::size_t sitesPage   = 1;   // EXPLORE-CAP-BUILD ORD kOrderQsOff: the page the question-sites block rides (2: page 1 cut rows)
 };
-inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0 )
+// EXPLORE-CAP-BUILD ORD (forpagebudgetswitch.h capOrderBits): an exploratory page 1 that must cut rows reorders the tail rows it holds
+// (foranswerfirst.h capOrderTail, as step 3a) and, when `sites` (the question-sites block page 1 appends) is given, keeps only the
+// entries naming a file or word that page 1 without them lacks, or under kOrderQsOff moves the whole block to page 2 (page 1 names it
+// in deferred=); the plan is made with what is left reserved, on every page, so each one windows the same document. `sites` is
+// rewritten in place for the caller to append. Returns the page the block rides.
+inline constexpr std::string_view kQsDeferred = " qs";   // what page 1's deferred= gains when the block moves to page 2
+inline std::size_t capOrderInto( const MainDispatch& d, std::string& doc, rw::forpages::PageAsk& ask, std::string* sites )
+{
+    const unsigned bits = rw::pagebudget::capOrderBits();
+    if( bits == 0 )
+    {
+        return 1;
+    }
+    rw::answerfirst::CapOrderAsk order{ .namedFiles = ( bits & rw::pagebudget::kOrderNamed ) != 0, .siteFiles = ( bits & rw::pagebudget::kOrderSites ) != 0,
+                                        .terms = ( bits & rw::pagebudget::kOrderTerms ) != 0, .diverse = ( bits & rw::pagebudget::kOrderDiverse ) != 0,
+                                        .sites = {}, .words = {} };
+    if( order.siteFiles && sites != nullptr ) { order.sites = rw::qsites::sitesFiles( *sites ); }
+    if( order.terms ) { order.words = rw::answerfirst::wordParts( d.cfg.forTask ); }
+    ask.leadForCut = [ order = std::move( order ) ]( std::string& whole, std::size_t within ) { return rw::answerfirst::capOrderTail( whole, within, order ); };
+    const bool qsOff = ( bits & rw::pagebudget::kOrderQsOff ) != 0;
+    if( ( ( bits & rw::pagebudget::kOrderNamed ) == 0 && !qsOff ) || sites == nullptr || sites->empty() )
+    {
+        return 1;
+    }
+    rw::forpages::PageAsk first = ask;
+    first.page                  = 1;
+    std::string probe           = doc;
+    if( !rw::forpages::pageAnswer( probe, first ).rowsCut )
+    {
+        return 1;
+    }
+    if( qsOff )
+    {
+        ask.reserveBytes = kQsDeferred.size() + std::string_view( " deferred=\"\"" ).size();   // page 1's deferred= naming the block
+        return 2;
+    }
+    *sites           = rw::qsites::keepAbsentSites( *sites, probe );
+    ask.reserveBytes = sites->empty() ? 0 : sites->size() + 1;
+    return 1;
+}
+inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std::size_t reserveBytes = 0, std::string* sites = nullptr )
 {
     const rw::Config& cfg = d.cfg;
     if( !forPagingApplies( cfg ) )
@@ -6326,6 +6367,7 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
     rw::forpages::PageAsk ask{ .pageBytes = cfg.forPageBytes, .page = cfg.forPage, .call = call, .coreLegend = forCoreLegendOn( cfg ),
                                .capBytes = knob.bytes, .capPercent = knob.percent, .reserveBytes = reserveBytes,
                                .inlineCapBytes = forInlineCapBytes( cfg ) };
+    std::size_t sitesPage = 1;
     if( classCap > 0 )
     {
         ask.capBytes     = classCap;
@@ -6334,9 +6376,14 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
         // every page plans page 1 the same way, so the pointer rows apply whatever page is asked (forBodyPointers serves page 1 only)
         const std::string_view root = d.ing.realPaths.empty() && cfg.roots.size() == 1 ? cfg.roots[0] : std::string_view();
         ask.bodyPointers = [ &d, root ]( std::string& page ) { (void)rw::bodyptr::pointBodies( page, d.ing, root ); };
-        if( rw::lookupgate::lookupClass( cfg.forTask ) == rw::lookupgate::Lookup::WhoCalls )
+        const rw::lookupgate::Lookup cls = rw::lookupgate::lookupClass( cfg.forTask );
+        if( cls == rw::lookupgate::Lookup::WhoCalls )
         {
             ask.leadForCut = []( std::string& whole, std::size_t within ) { return rw::answerfirst::leadSmallSubjectCallers( whole, within ); };
+        }
+        else if( cls == rw::lookupgate::Lookup::None )
+        {
+            sitesPage = capOrderInto( d, doc, ask, sites );   // EXPLORE-CAP-BUILD ORD: the exploratory cut's order
         }
     }
     const rw::forpages::PageResult res = rw::forpages::pageAnswer( doc, ask );
@@ -6350,7 +6397,7 @@ inline ServedForPage serveForPage( const MainDispatch& d, std::string& doc, std:
     // posture with no class cap, still bounds what the caller adds after paging)
     const std::size_t cap = res.classCapBytes == 0 || res.inlineCapBytes == 0 ? std::max( res.classCapBytes, res.inlineCapBytes )
                                                                               : std::min( res.classCapBytes, res.inlineCapBytes );
-    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? cap : 0 };
+    return { .exists = exists, .pointBodies = res.pointBodies, .capBytes = cfg.forPage == 1 ? cap : 0, .sitesPage = sitesPage };
 }
 
 // CL1 (outputceiling.h): --page-bytes=0 is the caller's explicit request for the WHOLE answer (LT1: on every paged verb — --for here,
@@ -6441,6 +6488,21 @@ inline rw::answergrade::AnswerGradeMarks tinyAnswerGrade( const MainDispatch& d,
 inline std::size_t forSitesBytes( const rw::ForAnswerLedger& ledger ) noexcept
 {
     return ledger.questionSites.empty() ? 0 : ledger.questionSites.size() + 1;
+}
+
+// EXPLORE-CAP-BUILD ORD kOrderQsOff: the question-sites bytes this page carries (0 when the block rides another page, see
+// ServedForPage::sitesPage); page 1 of a moved block names it in deferred= instead
+inline std::size_t forSitesBytesOnPage( const rw::ForAnswerLedger& ledger, const ServedForPage& served, std::size_t page, std::string& doc )
+{
+    if( served.sitesPage == page )
+    {
+        return forSitesBytes( ledger );
+    }
+    if( page == 1 )
+    {
+        rw::answerfirst::addDeferred( doc, kQsDeferred.substr( 1 ) );
+    }
+    return 0;
 }
 
 // The est_tokens= limit a page-1 insert must stay within: --token-budget, the --max-tokens ceiling under --detail, the tighter of the
@@ -6760,8 +6822,8 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
             std::fwrite( early->data(), 1, early->size(), stdout );
             return r.rc;
         }
-        const std::size_t sitesBytes = forSitesBytes( r.ledger );
-        const ServedForPage served = serveForPage( d, doc, sitesBytes );
+        const ServedForPage served = serveForPage( d, doc, forSitesBytes( r.ledger ), &r.ledger.questionSites );   // ORD may thin or move the block
+        const std::size_t sitesBytes = forSitesBytesOnPage( r.ledger, served, d.cfg.forPage, doc );
         if( !served.exists )
         {
             return 1;
@@ -6770,7 +6832,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
         const std::ptrdiff_t rowsGap = encodeRowsGap( doc, d.cfg.rowsSpec );   // FMT2 (forrowlines.h): after paging, so each page holds the rows it held
         applyAnswerGrade( doc, r.ledger.answerGrade, forGradeFit( d.cfg, r.ledger, served.capBytes ) );   // ANSWER-GRADE: after paging, so no row moves
         forSubjectInto( doc, d, sitesBytes, forInsertTokenLimit( d.cfg ), served.capBytes );   // QSUBJECT (report-only): after paging, so no row moves
-        rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage );   // θ11: before the size line, so it names the bytes delivered
+        rw::qsites::appendQuestionSites( doc, r.ledger, d.cfg.forPage, served.sitesPage );   // θ11: before the size line, so it names the bytes delivered
         // READ-NARROW-A (forreadnarrow.h): on the page as served, so the plan and the cut above are the switched-off answer's; the
         // logged pointer ranges go in while the page stays within the budget_bytes= it states and CLASS-BUDGET's cap, priced through
         // the render's ledger (both orders the same number; a page pricePage re-priced falls to its own as-delivered split: statedPrice)

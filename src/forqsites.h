@@ -40,6 +40,7 @@
 #include "ingest.h"      // looksBinary / kDefaultMaxFileBytes — the aux pass skips what grepCollectAux skips
 #include "sarif.h"       // rootRelativeUri — p= in the rows' own path dialect
 #include "serialize.h"   // escapeXml
+#include "infra/sortutil.h"   // sortUnique — the sort-then-erase(unique) pair, spelled once
 #include "darkflags.h"   // identByte / containsWord / forEachLine — the shared whole-word test and line splitter on raw file text
 #include "lexical.h"     // routeLower
 #include "forbudgetfit.h" // ForAnswerLedger::questionSites — the render hands its block to the page
@@ -53,6 +54,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -680,10 +682,72 @@ inline bool insertBlock( std::string& page, std::string_view block )
     return true;
 }
 
-// The CLI seam: page 1 of a --for answer gains the block the render left in its ledger.
-inline void appendQuestionSites( std::string& page, const ForAnswerLedger& ledger, std::size_t pageNo )
+// EXPLORE-CAP-BUILD ORD: each <qs> entry of `block` as its word and its files (the paths, :lines dropped), in block order.
+struct SitesEntry
 {
-    if( pageNo == 1 )
+    std::string_view              text;    // the whole <qs …>…</qs> element
+    std::string_view              word;    // t=, as printed (XML-escaped)
+    std::vector<std::string_view> files;   // as printed (XML-escaped), the page's p= dialect
+};
+[[nodiscard]] inline std::vector<SitesEntry> sitesEntries( std::string_view block )
+{
+    std::vector<SitesEntry> out;
+    for( std::size_t at = block.find( "<qs t=\"" ); at != std::string_view::npos; at = block.find( "<qs t=\"", at + 1 ) )
+    {
+        const std::size_t close = block.find( "</qs>", at );
+        const std::size_t gt    = block.find( '>', at );
+        const std::size_t wend  = block.find( '"', at + 7 );
+        if( close == std::string_view::npos || gt == std::string_view::npos || wend == std::string_view::npos || gt > close ) { break; }
+        SitesEntry e{ .text = block.substr( at, close + 5 - at ), .word = block.substr( at + 7, wend - at - 7 ), .files = {} };
+        const std::string_view list = block.substr( gt + 1, close - gt - 1 );
+        for( std::size_t from = 0; from < list.size(); )
+        {
+            std::size_t to = list.find( ' ', from );
+            to = to == std::string_view::npos ? list.size() : to;
+            const std::string_view site = list.substr( from, to - from );
+            const std::size_t colon = site.rfind( ':' );
+            if( colon != std::string_view::npos && colon > 0 ) { e.files.push_back( site.substr( 0, colon ) ); }
+            from = to + 1;
+        }
+        out.push_back( std::move( e ) );
+    }
+    return out;
+}
+// The files `block` names (sorted, unique, as printed): where the question's own words occur.
+[[nodiscard]] inline std::vector<std::string> sitesFiles( std::string_view block )
+{
+    const std::vector<SitesEntry> entries = sitesEntries( block );
+    auto                          files   = entries | std::views::transform( &SitesEntry::files ) | std::views::join;
+    std::vector<std::string>      out( files.begin(), files.end() );
+    rw::sortutil::sortUnique( out );
+    return out;
+}
+// `block` with only the entries that name a file `page` does not print as a p= path, or a word `page` does not hold ("" when none is
+// left): when an exploratory page 1 must cut rows, an entry page 1 already shows gives its bytes to rows (stage 0 QSOFF).
+[[nodiscard]] inline std::string keepAbsentSites( std::string_view block, std::string_view page )
+{
+    const auto shown = [ & ]( std::string_view file )
+    {
+        const std::string q = "p=\"" + std::string( file );
+        for( std::size_t at = page.find( q ); at != std::string_view::npos; at = page.find( q, at + 1 ) )
+        {
+            const std::size_t after = at + q.size();
+            if( after < page.size() && ( page[ after ] == '"' || page[ after ] == ':' ) ) { return true; }
+        }
+        return false;
+    };
+    std::string kept;
+    for( const SitesEntry& e : sitesEntries( block ) )
+    {
+        if( page.find( e.word ) == std::string_view::npos || !std::ranges::all_of( e.files, shown ) ) { kept += e.text; }
+    }
+    return kept.empty() ? std::string() : std::string( kLegend ) + kept;
+}
+
+// The CLI seam: page 1 of a --for answer (page `sitesPage`: EXPLORE-CAP-BUILD ORD moves it to 2) gains the block the render left in its ledger.
+inline void appendQuestionSites( std::string& page, const ForAnswerLedger& ledger, std::size_t pageNo, std::size_t sitesPage = 1 )
+{
+    if( pageNo == sitesPage )
     {
         (void)insertBlock( page, ledger.questionSites );
     }

@@ -61,9 +61,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <cstdlib>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -808,6 +810,168 @@ inline bool leadSmallSubjectCallers( std::string& doc, std::size_t within )
         return true;
     }
     return false;
+}
+
+// EXPLORE-CAP-BUILD ORD: the snake_case and camelCase parts of identifier `w` (a cut at '_', at a lower->Upper step and at an
+// UPPER->Upper+lower one), each handed to `keep`.
+template< class Keep >
+inline void identParts( std::string_view w, Keep&& keep )
+{
+    const auto up = [ & ]( std::size_t i ) { return std::isupper( static_cast<unsigned char>( w[ i ] ) ) != 0; };
+    const auto lo = [ & ]( std::size_t i ) { return std::islower( static_cast<unsigned char>( w[ i ] ) ) != 0; };
+    std::size_t a = 0;
+    for( std::size_t b = 1; b <= w.size(); ++b )
+    {
+        const bool snake = b == w.size() || w[ b ] == '_';
+        const bool camel = !snake && up( b ) && ( lo( b - 1 ) || ( up( b - 1 ) && b + 1 < w.size() && lo( b + 1 ) ) );
+        if( snake || camel )
+        {
+            if( b > a && w[ a ] != '_' ) { keep( w.substr( a, b - a ) ); }
+            a = snake ? b + 1 : b;
+        }
+    }
+}
+
+// EXPLORE-CAP-BUILD ORD: the words a question and a row are matched on: every identifier of 3+ bytes and its parts (identParts),
+// lowercased, 3+ bytes, not a stop word (sorted, unique). The stage-0 emulation's terms() (tmp/orch-1204/explore-cap/scripts/q4_refill.py).
+[[nodiscard]] inline std::vector<std::string> wordParts( std::string_view text )
+{
+    static constexpr std::string_view kStop[] = { "about", "after", "also", "and", "are", "before", "could", "does", "each", "every", "for",
+                                                  "from", "has", "have", "how", "into", "its", "more", "most", "only", "over", "should", "some",
+                                                  "such", "than", "that", "the", "their", "then", "there", "this", "under", "was", "were", "what",
+                                                  "when", "where", "which", "will", "with", "would" };
+    std::vector<std::string> out;
+    const auto keep = [ & ]( std::string_view w )
+    {
+        std::string low( w );
+        std::ranges::transform( low, low.begin(), []( unsigned char c ) { return static_cast<char>( std::tolower( c ) ); } );
+        if( low.size() >= 3 && std::ranges::find( kStop, std::string_view( low ) ) == std::end( kStop ) ) { out.push_back( std::move( low ) ); }
+    };
+    const auto ident = []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) != 0 || c == '_'; };
+    for( std::size_t i = 0; i < text.size(); )
+    {
+        const std::size_t e = std::find_if_not( text.begin() + i, text.end(), ident ) - text.begin();
+        const std::string_view w = text.substr( i, e - i );
+        i = e == i ? i + 1 : e;
+        if( w.size() >= 3 && !std::isdigit( static_cast<unsigned char>( w.front() ) ) )
+        {
+            keep( w );
+            identParts( w, keep );
+        }
+    }
+    rw::sortutil::sortUnique( out );
+    return out;
+}
+
+// Every p= path `text` prints, a :line suffix dropped (sorted, unique).
+[[nodiscard]] inline std::vector<std::string_view> printedPaths( std::string_view text )
+{
+    std::vector<std::string_view> out;
+    for( std::size_t at = text.find( " p=\"" ); at != std::string_view::npos; at = text.find( " p=\"", at + 4 ) )
+    {
+        const std::size_t from = at + 4, to = text.find( '"', from );
+        if( to == std::string_view::npos ) { break; }
+        const std::string_view p   = text.substr( from, to - from );
+        const std::string_view dir = pathDirOf( p );
+        const std::size_t      cut = p.find( ':', dir.size() );   // pathDirOf already reads a :line suffix off; the file keeps its name
+        const std::string_view file = cut != std::string_view::npos && p.find_first_not_of( "0123456789:-", cut ) == std::string_view::npos ? p.substr( 0, cut ) : p;
+        if( !file.empty() ) { out.push_back( file ); }
+    }
+    rw::sortutil::sortUnique( out, rw::sortutil::svLess );
+    return out;
+}
+
+// EXPLORE-CAP-BUILD ORD (forpagebudgetswitch.h capOrderBits; forpages.h PageAsk::leadForCut): an EXPLORATORY page 1 that must cut rows
+// reorders the <tail> rows today's page 1 holds, so the cut (rows from the end) takes the rows least tied to the page and the question.
+// A row ranks by the first of: `namedFiles` its file is already named above the tail (stage 0 O2: ORD-10000 kept 122 of 123 Complete
+// rows where the plain cut kept 117); `siteFiles` its file is one the question's own words occur in (the question-sites block's
+// files: the cross-file call and use sites, ga-libzmq-02); `terms` its path or symbols carry a question word (ga-zod-14). `diverse`
+// is namedFiles reversed: a file the page already names goes last (cu-12). Each part keeps rank order. Rows past `within` (today's
+// page 2) stay where they are: no row is pulled onto page 1, and every page windows the same reordered document. Order only, every
+// row's bytes kept; the tail states it (cut_first=, the keys that went first).
+struct CapOrderAsk
+{
+    bool                     namedFiles = false;
+    bool                     siteFiles  = false;
+    bool                     terms      = false;
+    bool                     diverse    = false;
+    std::vector<std::string> sites;   // sorted, unique: the files the question-sites block names, as the page prints p=
+    std::vector<std::string> words;   // wordParts( the question )
+};
+// The rank of one tail row `tag` (its open tag) under `ask`: 0 a named file, 1 a question-sites file, 2 a question word, 3 the rest,
+// 4 a named file under `diverse`.
+[[nodiscard]] inline int capOrderRank( std::string_view tag, const CapOrderAsk& ask, const std::vector<std::string_view>& named )
+{
+    const std::string_view p      = attrOf( tag, "p" );
+    const bool             isNamed = ( ask.namedFiles || ask.diverse ) && rw::sortutil::binarySearch( named.begin(), named.end(), p, rw::sortutil::svLess );
+    if( isNamed ) { return ask.diverse ? 4 : 0; }
+    if( ask.siteFiles && rw::sortutil::binarySearch( ask.sites.begin(), ask.sites.end(), p ) ) { return 1; }
+    if( !ask.terms ) { return 3; }
+    const std::size_t slash = p.rfind( '/' );
+    const std::string mine  = std::string( p.substr( slash == std::string_view::npos ? 0 : slash + 1 ) ) + " " + std::string( attrOf( tag, "sym" ) );
+    const std::vector<std::string> parts = wordParts( mine );
+    const bool hit = std::ranges::any_of( parts, [ & ]( const std::string& w ) { return rw::sortutil::binarySearch( ask.words.begin(), ask.words.end(), w ); } );
+    return hit ? 2 : 3;
+}
+// cut_first='s value: the keys `ask` puts first, comma-joined.
+[[nodiscard]] inline std::string capOrderKeys( const CapOrderAsk& ask )
+{
+    std::string keys;
+    for( const auto& [ on, key ] : { std::pair{ ask.namedFiles && !ask.diverse, "named-files" }, std::pair{ ask.siteFiles, "question-sites" },
+                                     std::pair{ ask.terms, "question-words" }, std::pair{ ask.diverse, "new-files" } } )
+    {
+        if( on ) { keys.append( keys.empty() ? "" : "," ).append( key ); }
+    }
+    return keys;
+}
+// `section` joins the root's deferred= (the sections that start on a later page; forpages.h writes it at the cut), the attribute
+// added when the root has none. For what the caller moves past page 1 after paging (EXPLORE-CAP-BUILD ORD: the question-sites block).
+inline void addDeferred( std::string& doc, std::string_view section )
+{
+    const std::optional<RootBody> rb = rootBody( doc );
+    if( !rb ) { return; }
+    const std::size_t at = std::string_view( doc ).substr( 0, rb->openEnd ).find( " deferred=\"" );
+    if( at == std::string_view::npos )
+    {
+        doc.insert( rb->openEnd, " deferred=\"" + std::string( section ) + "\"" );
+        return;
+    }
+    doc.insert( doc.find( '"', at + 11 ), " " + std::string( section ) );
+}
+inline constexpr std::string_view kCutFirstClause =
+    "<!-- tail cut_first=: the tail opens with the rows of these groups (named-files: a file named above it; question-sites: a file"
+    " the question's words occur in; question-words: a path or symbol with a question word; new-files: a file not named yet), each in"
+    " rank order, then the rest in rank order -->";
+inline bool capOrderTail( std::string& doc, std::size_t within, const CapOrderAsk& ask )
+{
+    const std::string_view        view = doc;
+    const std::optional<RootBody> rb   = rootBody( view );
+    const std::vector<Block>      bl   = rb ? topLevelBlocks( view, rb->openEnd + 1, rb->closeAt ) : std::vector<Block>{};
+    const auto                    tail = std::ranges::find_if( bl, []( const Block& b ) { return !b.comment && b.name == "tail"; } );
+    if( tail == bl.end() || capOrderKeys( ask ).empty() ) { return false; }
+    const std::vector<Block> rows = childBlocks( view, tail->begin, tail->end );
+    const bool contiguous = std::ranges::adjacent_find( rows, []( const Block& a, const Block& b ) { return a.end != b.begin || a.comment || b.comment; } ) == rows.end();
+    const std::size_t held = std::ranges::find_if( rows, [ & ]( const Block& r ) { return r.end > within; } ) - rows.begin();   // today's page 1
+    if( held < 2 || !contiguous ) { return false; }
+    const std::vector<std::string_view> named = printedPaths( view.substr( 0, tail->begin ) );
+    std::vector<int> ranks;
+    for( std::size_t i = 0; i < held; ++i ) { ranks.push_back( capOrderRank( view.substr( rows[ i ].begin, view.find( '>', rows[ i ].begin ) + 1 - rows[ i ].begin ), ask, named ) ); }
+    if( std::ranges::is_sorted( ranks ) ) { return false; }   // already in the order the cut wants: nothing to state
+    const std::size_t openEnd = view.find( '>', tail->begin );   // the open tag's '>'
+    std::string out( view.substr( tail->begin, openEnd - tail->begin ) );
+    out.append( " cut_first=\"" ).append( capOrderKeys( ask ) ).append( "\"" ).append( view.substr( openEnd, rows.front().begin - openEnd ) );
+    for( int pass = 0; pass <= 4; ++pass )
+    {
+        for( std::size_t i = 0; i < held; ++i )
+        {
+            if( ranks[ i ] == pass ) { out.append( view.substr( rows[ i ].begin, rows[ i ].end - rows[ i ].begin ) ); }
+        }
+    }
+    out.append( view.substr( rows[ held - 1 ].end, tail->end - rows[ held - 1 ].end ) );   // the rows past page 1, then </tail>
+    const std::size_t closeAt = rb->closeAt + out.size() - ( tail->end - tail->begin );
+    doc.replace( tail->begin, tail->end - tail->begin, out );
+    doc.insert( closeAt, kCutFirstClause );   // the document legend's last comment: the full legend defines cut_first=
+    return true;
 }
 
 // The order knobs a caller hands answerFirst (each read from argv or the A/B environment by the caller, never here).

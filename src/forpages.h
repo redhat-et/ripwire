@@ -111,6 +111,7 @@ struct PageResult
     // X2 INLINE-GUARD 3a: the inline cap page 1 is held to, whether or not the root states budget_bytes= (0: none) — the class cap's
     // twin for what the caller adds after paging (CodeRabbit #984); an oversized first unit's raised cap when the planner re-cut for it
     std::size_t inlineCapBytes = 0;
+    bool        rowsCut        = false;   // CLASS-BUDGET step 3 ran: page 1 cut rows under its class cap (EXPLORE-CAP-BUILD ORD reads it)
 };
 
 namespace detail
@@ -1017,7 +1018,7 @@ inline PageResult pageAnswer( std::string& doc, const PageAsk& asked )
     detail::pricePage( out );
     doc.swap( out );
     return { .outcome = PageResult::Outcome::Paged, .pages = pages, .pointBodies = ask.page == 1 && ask.pointBodies,
-             .classCapBytes = ask.classCap ? ask.capBytes : 0, .inlineCapBytes = detail::servedInlineCap( ask ) };
+             .classCapBytes = ask.classCap ? ask.capBytes : 0, .inlineCapBytes = detail::servedInlineCap( ask ), .rowsCut = ask.rowsCut };
 }
 
 }   // namespace rw::forpages

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 #include "infra/Diagnostics.h"  // VALIDATE — the environment is external input
@@ -58,23 +59,42 @@ struct PageBudgetKnob
 // leaves page 1 behind kFullLegendPointer, (2) bodies become pointer rows (forbodyptr.h), (3) rows are cut from the end at a row
 // boundary onto page 2 (the root's next=). Page 1 never holds a row today's page 1 does not.
 // MEASURED (FIRED + graded, dev-130, tmp/orch-1130/class-budget fire2): lookup 7000 B keeps every item at -50.8 % page-1 bytes.
-// EXPLORATORY (EXPLORE-CAP-BUILD, owner 12-04): 12,000 B. Parked at 0 after fire3 (10000 B lost 6 Complete / 15 items over 121 rows);
+// EXPLORATORY (EXPLORE-CAP-BUILD, owner 12-04): 10,000 B with the ORD cut order below (the plain cut held 12,000 B). Parked at 0
+// after fire3 (10000 B lost 6 Complete / 15 items over 121 rows);
 // re-measured on the 171 exploratory dev rows (EXPLORE-CAP stage 0 Q1, real arms + class-path emulation, then fired on this
 // build, tmp/orch-1204/explore-cap-build/RESULT.md): every item a cap moves off page 1 is on page 2, one next= away.
 inline constexpr std::size_t kLookupCapBytes      = 7000;
-inline constexpr std::size_t kExploratoryCapBytes = 12000;
+inline constexpr std::size_t kExploratoryCapBytes = 10000;
 
 // The exploratory cap this process serves: kExploratoryCapBytes, or RIPWIRE_EXPLORATORY_CAP=N bytes (a measurement arm). 0 is the
 // OFF switch: an exploratory page 1 is then byte-identical to the one served before the cap (classbudgetcheck (K)), the lookup cap
 // untouched. A value that is not one number is the default.
+// `name`'s number, or `fallback` when it is unset or not one number (external input: a bad value is the default).
+[[nodiscard]] inline std::uint64_t envNumberOr( const char* name, std::uint64_t fallback ) noexcept
+{
+    const EnvNumber knob = readEnvNumber( name );
+    return knob.set && VALIDATE( knob.parsed ) ? knob.value : fallback;
+}
 [[nodiscard]] inline std::size_t exploratoryCapBytes() noexcept
 {
-    const EnvNumber knob = readEnvNumber( "RIPWIRE_EXPLORATORY_CAP" );
-    if( !knob.set || !VALIDATE( knob.parsed ) )   // external input: a value that is not one number is the default
-    {
-        return kExploratoryCapBytes;
-    }
-    return static_cast<std::size_t>( knob.value );
+    return static_cast<std::size_t>( envNumberOr( "RIPWIRE_EXPLORATORY_CAP", kExploratoryCapBytes ) );
+}
+
+// EXPLORE-CAP-BUILD ORD: how an exploratory page 1 that must cut rows orders what it keeps (verbs_for.h serveForPage). kOrderNamed:
+// the question-sites block keeps only its entries naming a file or word page 1 lacks (forqsites.h keepAbsentSites), and the tail rows
+// page 1 holds put rows of files the page already names first (foranswerfirst.h capOrderTail); kOrderSites then rows of a file the
+// question's own words occur in; kOrderTerms then rows whose path or symbols carry a question word; kOrderDiverse puts the rows of a
+// file the page already names LAST instead (a file not yet on the page first); kOrderQsOff moves the whole question-sites block from
+// a page 1 that cuts rows to page 2 (stage 0 QSOFF; page 1's deferred= names it), instead of keepAbsentSites' thinning. Measured on
+// the 171 exploratory dev rows at 10,000 B, page 3 followed: the default (named + sites + qs-off) keeps 120 Complete rows on page 1,
+// the plain cut 117, the plain 12,000 B cut 120 (tmp/orch-1204/explore-cap-build/RESULT.md). RIPWIRE_CAP_ORDER=0 is the OFF
+// switch: the plain cut, byte for byte; RIPWIRE_CAP_ORDER=N serves the bits of N (a measurement arm). Unset, or not one number:
+// kCapOrderDefault. A lookup page keeps its own order (step 3a).
+inline constexpr unsigned kOrderNamed = 1, kOrderTerms = 2, kOrderSites = 4, kOrderDiverse = 8, kOrderQsOff = 16;
+inline constexpr unsigned kCapOrderDefault = kOrderNamed | kOrderSites | kOrderQsOff;
+[[nodiscard]] inline unsigned capOrderBits() noexcept
+{
+    return static_cast<unsigned>( envNumberOr( "RIPWIRE_CAP_ORDER", kCapOrderDefault ) & ( kOrderNamed | kOrderTerms | kOrderSites | kOrderDiverse | kOrderQsOff ) );
 }
 
 // ON by default (ship-ON rule: the sealed verdict runs on the lane branch). RIPWIRE_CLASS_BUDGET=0 turns it off: every answer is then
