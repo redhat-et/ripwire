@@ -352,8 +352,8 @@ public:
                 for( auto it = lo; it != hi; ++it )
                 {
                     const std::uint32_t f    = ing.symbols[ it->second ].fileId;
-                    const bool          near = pass == 0 ? f == x.fileId : pass == 1 ? includerDir( ing.files[f] ) == dir : true;
-                    if( near )
+                    const bool          inScope = pass == 0 ? f == x.fileId : pass == 1 ? includerDir( ing.files[f] ) == dir : true;
+                    if( inScope )
                     {
                         m_exports.push_back( Export{ it->second, std::string( x.name ) } );
                         any = true;
