@@ -489,8 +489,8 @@ case "$( uname -s )" in
         : >"$TMP/probe_body.cpp"; : >"$TMP/probe_want.txt"
         LAYOUT_RUN_FLAGS="--no-cache"; LAYOUT_RUN_ENV=""
         PROBE_INCLUDE='#include "stdmembers.h"'
-        layout_probe_rows "layoutfix::" "$CORPUS" StdMembersCase DerivedRowCase ByteBitsCase
-        probe_compare "fixture probe (std members, alias of a template, base class, byte bitfields)" -I"$CORPUS"
+        layout_probe_rows "layoutfix::" "$CORPUS" StdMembersCase DerivedRowCase ByteBitsCase CrossEnumCase
+        probe_compare "fixture probe (std members, alias of a template, base class, byte bitfields, cross-file enums)" -I"$CORPUS"
         ;;
 esac
 run DerivedRowCase
@@ -500,6 +500,16 @@ run DerivedRowCase
 [ "$( field name sz )" = "4" ] \
     && ok "DerivedRowCase.name: TextId (alias in textalias.h of the template in textid.h) sized 4 B through both files" \
     || no "DerivedRowCase.name: sz='$( field name sz )' why='$( field name why )' (want 4: the cross-file alias of an in-repo template)"
+# #892: an enum defined in ANOTHER file (lang.h's `enum class Lang : std::uint8_t`, Reference's field in model.h) is sized through
+# that file's declaration; an unscoped enum with no fixed type there stays unsized (the compiler picks its size).
+run CrossEnumCase
+{ [ "$( field lang sz )" = "1" ] && [ "$( field lang as )" = "std::uint8_t" ] && [ "$( field kind sz )" = "4" ] && [ "$( field flag off )" = "12" ]; } \
+    && ok "CrossEnumCase: fixlang.h's FixLang sized 1 B as std::uint8_t, FixScoped 4 B (scoped: int), flag at 12" \
+    || no "CrossEnumCase: lang.sz='$( field lang sz )' lang.as='$( field lang as )' lang.why='$( field lang why )' kind.sz='$( field kind sz )' flag.off='$( field flag off )' (want 1 / std::uint8_t / 4 / 12)"
+run CrossEnumPlainCase
+{ [ "$( field color sized )" = "0" ] && [ -z "$( field color sz )" ] && [ "$( attr 'def ' modeled )" = "0" ]; } \
+    && ok "CrossEnumPlainCase: fixlang.h's unscoped PlainColor stays unsized (why=$( field color why )), modeled=\"0\"" \
+    || no "CrossEnumPlainCase: color.sized='$( field color sized )' color.sz='$( field color sz )' modeled='$( attr 'def ' modeled )' (want an unsized member, modeled 0)"
 run ByteBitsCase
 { [ "$( field a bits )" = "1" ] && [ "$( field c bit )" = "4" ] && [ "$( field d off )" = "3" ] && [ "$( field e bit )" = "4" ] && [ "$( field x off )" = "4" ]; } \
     && ok "ByteBitsCase: 1-byte bitfields packed a|b|c into byte 2, d|e into byte 3, x at 4" \
