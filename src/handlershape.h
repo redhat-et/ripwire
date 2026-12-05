@@ -1595,9 +1595,10 @@ struct DebugPrintStart
     Lang             lang;
     std::string_view prefix;   // the trimmed line starts with it
     bool             whole;    // the trimmed line must BE it (`debugger`, `byebug`): a prefix would hit `debugger_url = ...`
+    std::string_view routedArg = {};   // an argument that routes the output on purpose (Python `print( ..., file=X )`): not a debug print
 };
 inline constexpr DebugPrintStart kDebugPrintStarts[] = {
-    { Lang::Python, "print(", false }, { Lang::Python, "pprint(", false }, { Lang::Python, "pprint.pprint(", false },
+    { Lang::Python, "print(", false, "file=" }, { Lang::Python, "pprint(", false }, { Lang::Python, "pprint.pprint(", false },
     { Lang::Python, "breakpoint(", false }, { Lang::Python, "pdb.set_trace(", false }, { Lang::Python, "ipdb.set_trace(", false },
     { Lang::JavaScript, "console.log(", false }, { Lang::JavaScript, "console.debug(", false }, { Lang::JavaScript, "console.dir(", false },
     { Lang::JavaScript, "console.trace(", false }, { Lang::JavaScript, "console.table(", false },
@@ -1629,6 +1630,14 @@ inline constexpr DebugPrintStart kDebugPrintStarts[] = {
 // debug word in the same line (debugDirectedLine). Bash is out of scope, stated: a script's stdout IS its product.
 inline constexpr std::string_view kDebugPrintCFamilyCalls[] = { "printf(", "fprintf(stderr", "std::cout", "std::cerr", "cout <<", "cerr <<", "puts(" };
 
+// Does the language have any debug-print rule at all? The walk skips the per-row test for one that has none (Bash on purpose:
+// a script's output is its product; prose, configuration and data files have no code lines).
+inline bool hasDebugPrintRule( Lang lang ) noexcept
+{
+    return langFacts( lang ).debugPrintNeedsDebugWord
+        || std::ranges::any_of( kDebugPrintStarts, [ & ]( const DebugPrintStart& d ) { return d.lang == lang; } );
+}
+
 // A word the author writes into a throwaway trace: "debug" anywhere, the whole words dbg / xxx / here, or !!! / ???.
 inline bool debugDirectedLine( std::string_view line ) noexcept
 {
@@ -1645,7 +1654,7 @@ inline bool debugDirectedLine( std::string_view line ) noexcept
 // Does this trimmed code line open with the language's native ad-hoc print? Pure: the line and the language decide.
 inline bool debugPrintRule( std::string_view t, Lang lang ) noexcept
 {
-    if( lang == Lang::C || lang == Lang::Cpp || lang == Lang::ObjC )
+    if( langFacts( lang ).debugPrintNeedsDebugWord )
     {
         const bool cCall = std::ranges::any_of( kDebugPrintCFamilyCalls, [ & ]( std::string_view c ) { return t.starts_with( c ); } );
         if( cCall && debugDirectedLine( t ) )
@@ -1664,7 +1673,7 @@ inline bool debugPrintRule( std::string_view t, Lang lang ) noexcept
         {
             return false;   // Ruby `p = 3` / `pp << row` / `pp += rows`: a local of that name under an operator, not a call
         }
-        if( lang == Lang::Python && d.prefix == "print(" && rest.find( "file=" ) != std::string_view::npos )
+        if( !d.routedArg.empty() && rest.find( d.routedArg ) != std::string_view::npos )
         {
             return false;   // print( ..., file=X ): output the code routes on purpose
         }
@@ -1790,8 +1799,7 @@ inline void walkHandlerShapes( TSNode root, std::string_view src, Lang lang, std
     std::vector<TSNode> stmts;
     ChildCursor         cursor( root );
     std::uint32_t       debugRow = ~std::uint32_t( 0 );   // the last source row the debug-print line test has seen (one test per row)
-    const bool          debugLang = lang != Lang::Bash && lang != Lang::Markdown && lang != Lang::Json && lang != Lang::Toml
-                                  && lang != Lang::Yaml && lang != Lang::Proto && lang != Lang::Unknown;
+    const bool          debugLang = hasDebugPrintRule( lang );
     stack.push_back( { root, 0 } );
     while( !stack.empty() )
     {
