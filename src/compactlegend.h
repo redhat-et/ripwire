@@ -42,6 +42,8 @@
 #include "infra/Diagnostics.h"   // EXPECTS/ENSURES — the reprice's contract
 #include "lookupstopswitch.h"     // S4 STOP-PAGE: kStopReading — the stop= reading, one text for every verb that prints it
 #include "exploratorystopswitch.h" // EXPLORATORY-STOP: the impact page's stop= and covered_d= readings
+#include "langfacts.h"            // LangFacts::aliasTargetDefs — which row-kind comment a row's language reads
+#include "lintrules.h"            // langOfPath — THE extension-to-language table; a row's file names its language
 
 namespace rw
 {
@@ -2348,15 +2350,10 @@ inline bool quotedValueListsItem( std::string_view value, std::string_view item 
     return false;
 }
 
-// Row-level terms: does ANY tag outside comments/CDATA carry ` <attr>="`? With `onTag`, only a `<onTag …>` element counts; with
-// `valueItem`, only a value that lists that item.
-inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std::string_view onTag = {}, std::string_view valueItem = {} )
+// The payload's tag walk: each `<…>` span outside comments and CDATA, in document order, until `stop(tag)` says true.
+template <class Stop>
+inline bool anyPayloadTag( std::string_view doc, Stop&& stop )
 {
-    std::string needle;
-    needle.reserve( attr.size() + 3 );
-    needle += ' ';
-    needle.append( attr );
-    needle += "=\"";
     std::size_t i = 0;
     while( i < doc.size() )
     {
@@ -2373,9 +2370,7 @@ inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std:
         else if( doc[ i ] == '<' )
         {
             const std::size_t j = doc.find( '>', i );
-            const std::string_view tag = doc.substr( i, j == std::string_view::npos ? doc.size() - i : j + 1 - i );
-            const std::size_t at = tag.find( needle );
-            if( at != std::string_view::npos && isElementNamed( tag, onTag ) && quotedValueListsItem( tag.substr( at + needle.size() ), valueItem ) ) { return true; }
+            if( stop( doc.substr( i, j == std::string_view::npos ? doc.size() - i : j + 1 - i ) ) ) { return true; }
             i = j == std::string_view::npos ? doc.size() : j + 1;
         }
         else
@@ -2385,6 +2380,34 @@ inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std:
         }
     }
     return false;
+}
+
+// The value of attribute `name` in one printed tag or row (its escaped bytes; "" when absent).
+inline std::string_view printedAttrOf( std::string_view row, std::string_view name )
+{
+    const std::string key = " " + std::string( name ) + "=\"";
+    const std::size_t at  = row.find( key );
+    if( at == std::string_view::npos )
+    {
+        return {};
+    }
+    const std::string_view v = row.substr( at + key.size() );
+    return v.substr( 0, v.find( '"' ) );
+}
+
+// Row-level terms: does ANY tag outside comments/CDATA carry ` <attr>="`? With `onTag`, only a `<onTag …>` element counts; with
+// `valueItem`, only a value that lists that item.
+inline bool payloadHasAnyAttr( std::string_view doc, std::string_view attr, std::string_view onTag = {}, std::string_view valueItem = {} )
+{
+    std::string needle;
+    needle.reserve( attr.size() + 3 );
+    needle += ' ';
+    needle.append( attr );
+    needle += "=\"";
+    return anyPayloadTag( doc, [ & ]( std::string_view tag ) {
+        const std::size_t at = tag.find( needle );
+        return at != std::string_view::npos && isElementNamed( tag, onTag ) && quotedValueListsItem( tag.substr( at + needle.size() ), valueItem );
+    } );
 }
 
 // Does a TAG of `head` carry ` <attr>="`? compactDocHead's span keeps the comments between the root and its first child, and when
@@ -2857,28 +2880,58 @@ inline std::string compactKeptLedger( std::string_view comment )
 
 // LEGEND-PRESENT-ALL (0.7.1): the map's named-type comments (serialize.h kNamedTypeMapLegend, kCppAliasMapLegend) are written
 // when the CORPUS has such a symbol, and they stay as data in this dialect because which one applies is a LANGUAGE fact no term row
-// can read. Under compact each rides only a page that prints a row of one of its kinds (t="type|alias|functype"): a --top-k page
-// whose rows are all functions carries neither. The full dialect keeps them as written.
+// can read. Under compact each rides only a page that prints a row of one of its kinds (t="type|alias|functype") IN ITS LANGUAGE:
+// a --top-k page whose rows are all functions carries neither, and a page of C++ alias rows does not carry the Go comment (C++ and
+// Go share the alias/functype kinds). The language split is the emitter's own (serialize.h typeKindLegend): the C++ comment reads
+// rows of a LangFacts::aliasTargetDefs language, the Go one every other. The full dialect keeps them as written.
 struct RowKindComment
 {
     std::string_view                opener;
-    std::array<std::string_view, 3> kinds;   // t= values, empty = unused
+    std::array<std::string_view, 3> kinds;             // t= values, empty = unused
+    bool                            aliasTargetLang;   // the row's language has LangFacts::aliasTargetDefs (C++), or not (Go)
 };
 inline constexpr RowKindComment kRowKindComments[] =
 {
-    { "<!-- t=type|alias|functype=a-Go-named-type", { "type", "alias", "functype" } },
-    { "<!-- t=alias|functype-in-C++", { "alias", "functype", {} } },
+    { "<!-- t=type|alias|functype=a-Go-named-type", { "type", "alias", "functype" }, false },
+    { "<!-- t=alias|functype-in-C++", { "alias", "functype", {} }, true },
 };
+
+// Does the page print a row of one of `k`'s kinds in `k`'s language? A row's file is its own p= (less any :line) or else its
+// enclosing <f p=>; a kind row whose file is unknown counts for every language (keeping a comment is the safe side).
+[[nodiscard]] inline bool pagePrintsKindRow( std::string_view doc, const RowKindComment& k )
+{
+    std::string_view filePath;
+    return anyPayloadTag( doc, [ & ]( std::string_view tag ) {
+        if( isElementNamed( tag, "f" ) )
+        {
+            filePath = printedAttrOf( tag, "p" );
+            return false;
+        }
+        if( tag.starts_with( "</f>" ) )
+        {
+            filePath = {};
+            return false;
+        }
+        const std::string_view kind = printedAttrOf( tag, "t" );
+        if( kind.empty() || std::ranges::find( k.kinds, kind ) == k.kinds.end() )
+        {
+            return false;
+        }
+        const std::string_view ownPath = printedAttrOf( tag, "p" );
+        std::string_view       path    = ownPath.empty() ? filePath : ownPath;
+        path = path.substr( 0, path.find( ':', path.rfind( '/' ) + 1 ) );   // a row's p= may carry :line
+        return path.empty() || langFacts( langOfPath( path ) ).aliasTargetDefs == k.aliasTargetLang;
+    } );
+}
 
 [[nodiscard]] inline bool isRowlessKindComment( std::string_view comment, std::string_view doc )
 {
     for( const RowKindComment& k : kRowKindComments )
     {
-        if( !comment.starts_with( k.opener ) )
+        if( comment.starts_with( k.opener ) )
         {
-            continue;
+            return !pagePrintsKindRow( doc, k );
         }
-        return std::ranges::none_of( k.kinds, [ & ]( std::string_view kind ) { return !kind.empty() && payloadHasAnyAttr( doc, "t", {}, kind ); } );
     }
     return false;
 }

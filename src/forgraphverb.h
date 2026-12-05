@@ -910,7 +910,7 @@ struct MetBridgePlan
 
 namespace metbridge_detail
 {
-// the value of attribute `name` in one printed row (handoffwindow.h printedAttrOf: one reader for both lanes)
+// the value of attribute `name` in one printed row (compactlegend.h printedAttrOf: one reader for both lanes)
 inline std::string_view attrOf( std::string_view row, std::string_view name ) { return printedAttrOf( row, name ); }
 // A place: file id and 1-based line, two uint32_t that a positional call could swap unseen.
 struct FileLinePlace
