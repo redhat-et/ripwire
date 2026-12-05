@@ -114,6 +114,20 @@ def strip(ans):
         a = re.sub(full, "", a)
     return a
 
+# the question-subject report (src/questionsubject.h subjectClause) rides a page only while the page has room for it under its
+# budget_bytes= cap (bodypointercheck B4 masks it the same way). On a default page 1 near the lookup class cap (7,000 B) the grade's own
+# bytes can decide whether it fits: measured on "17 callers (cut)" with a 48-56 char work path (the ubuntu CI shards), the ON page
+# sheds subject="many_fn" and the OFF page keeps it, with every row on both. It is a room-dependent report, not a row.
+SUBJ_ATTR = re.compile(r' subject(?:_type|_multi)?="[^"]*"')
+SUBJ_CLAUSES = [lead + c for lead in ("; ", ". route ") for c in (
+    "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: nothing was routed, ranked or cut by it",
+    "subject=: what the question asks about, read from its words (a symbol's selector unless subject_type= names another kind); report-only: the route did not read it",
+    "subject_type=literal|file|glob: a quoted text, a file or a name pattern", "subject_multi=1: it asks for every definition")]
+def unsubject(a):
+    a = SUBJ_ATTR.sub("", a, count=1)
+    for c in SUBJ_CLAUSES: a = a.replace(c, "")
+    return a
+
 def est(a):
     """est_tokens= prices the page's own bytes, so the grade's bytes move it; budget_bytes= caps the page and never moves"""
     return re.sub(r' est_tokens="\d+"', r' est_tokens="N"', a)   # budget_bytes= is the cap: never normalized, so a moved cap is red
@@ -245,9 +259,14 @@ for label, repo, task in cases:
     differ += a_on != a_env
     _, d_on, _ = run(repo, task, default_posture=True)
     _, d_off, _ = run(repo, task, default_posture=True, env_off=True)   # the env OFF: a spelled flag also rides next= (A8)
-    if est(strip(d_on)) != est(d_off):
-        no("(A0) %s: default posture (page 1, core legend): ON minus the grade != OFF" % label)
+    if est(unsubject(strip(d_on))) != est(unsubject(d_off)):
+        no("(A0) %s: default posture (page 1, core legend): ON minus the grade != OFF (the room-dependent subject report aside)" % label)
     dflt_differ += d_on != d_off
+    # the same default page with the lookup class cap off (int-071 round 3): no cap, no room decision, so nothing is masked
+    _, u_on, _ = run(repo, task, default_posture=True, extra_env={"RIPWIRE_CLASS_BUDGET": "0"})
+    _, u_off, _ = run(repo, task, default_posture=True, env_off=True, extra_env={"RIPWIRE_CLASS_BUDGET": "0"})
+    if est(strip(u_on)) != est(u_off):
+        no("(A0) %s: default posture, class budget off: ON minus the grade != OFF" % label)
     x = subprocess.run(["xmllint", "--noout", "-"], input=a_on.encode(), capture_output=True)
     if x.returncode != 0:
         no("(A7) %s: not well formed: %s" % (label, x.stderr.decode()[:200]))
