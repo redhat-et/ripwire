@@ -32,6 +32,15 @@ namespace rw
 // around it, then the attribute run in front of that. Returns defStart when there is none, and when it cannot tell.
 std::uint32_t wrappedDeclStart( std::string_view path, std::string_view src, std::uint32_t defStart, std::uint32_t defEnd );
 
+// RIPWIRE_STATS `[stats] decl-wrap asks=N parses=P` (main prints it as it returns; gate test/declwrapparsecheck.sh): how many
+// wrappedDeclStart questions reached a grammar, and how many tree-sitter parses answering them cost. Process-wide, every thread.
+struct DeclWrapCounts
+{
+    std::uint64_t asks   = 0;
+    std::uint64_t parses = 0;
+};
+DeclWrapCounts declWrapCounts() noexcept;
+
 // The same for a symbol, over the file text its body is cut from. `src` must be that FILE's bytes (not an extracted
 // doc unit's: a caller holding one keeps sigStartByte).
 inline std::size_t declStartByte( const IngestResult& ing, const Symbol& s, std::string_view src )

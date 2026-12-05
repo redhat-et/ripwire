@@ -8890,10 +8890,10 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         // table and dangle any reference held across it — never cache `src` past an insert.
         const std::string* unitText = extractedTextOfUnit( ing, s );
         const std::string& src      = unitText ? *unitText : contentOf( f );
-        // WRAPPER PREFIX (declwrap.h): the body starts at the declaration — `export`, a decorator, `template<…>`, an
-        // attribute run — not at the inner node the symbol's span starts at. An extracted doc unit keeps its own start.
-        const std::size_t  a = servedBodyStart( ing, s, src, unitText != nullptr ), b = s.endByte;
-        if( src.empty() || a >= b || b > src.size() )
+        // The span test reads sigStartByte: the served start (below) is at or before it, and equal to it whenever it is not
+        // inside [0, endByte), so `a >= b` and `sigStartByte >= b` are the same verdict — taken before any re-parse.
+        const std::size_t b = s.endByte;
+        if( src.empty() || s.sigStartByte >= b || b > src.size() )
         {
             continue; // graceful: file gone / empty, or an unreadable span — covered by total=/capped=
         }
@@ -8902,6 +8902,21 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
             spentTail.push_back( id );   // the budget is spent: the rest of the rank order is the tail, named below
             continue;
         }
+        // L2 (test/declwrapparsecheck.sh): a body the budget omits on its size alone is never re-parsed for its start.
+        // [sigStartByte, endByte) is a floor on the served body (its start is at or before sigStartByte), so once a body
+        // is shown (used > 0, where the oversized-first cut below cannot apply) one whose floor exceeds what is left takes
+        // the omission marker whatever its prefix: the decision the fit test below makes. Not for a sliced body
+        // (--expand=SYM:A-B cuts it before that test) nor under a line cap (CB1 cuts it there too).
+        const bool sliceAsked = ranges != nullptr && [ & ] { const auto it = ranges->find( id ); return it != ranges->end() && it->second.hasRange; }();
+        if( used > 0 && bodyLineCap == 0 && !sliceAsked && b - s.sigStartByte > budgetBytes - used )
+        {
+            omit( id, slot );
+            noteOmittedBody( outEmitted, id );   // §H5: the JSON dialect names the same ones
+            continue;
+        }
+        // WRAPPER PREFIX (declwrap.h): the body starts at the declaration — `export`, a decorator, `template<…>`, an
+        // attribute run — not at the inner node the symbol's span starts at. An extracted doc unit keeps its own start.
+        const std::size_t a = servedBodyStart( ing, s, src, unitText != nullptr );
 
         std::string body( src.data() + a, b - a );
 
