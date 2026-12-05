@@ -5362,7 +5362,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     putValMap( s.placeholderBySym );
     putValMap( s.debugBySym );                                    // v47 (debug-leftover), then whether it was counted at all
     qsnapPut( buf, std::uint8_t( s.debugKnown ? 1 : 0 ) );
-    putValMap( s.perfShapeBySym );        // v47 (perf-shape)
+    putValMap( s.perfShapeBySym );        // v48 (perf-shape)
     putHashMap( s.bodyHashBySym );
     putHashMap( s.moveCidBySym );   // v28 (MOVED-BODY)
     putHashMap( s.bodyCidBySym );   // v30 (QD-RENAME-IDENTITY)

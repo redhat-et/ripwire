@@ -378,7 +378,7 @@ fi
 SEL="$( cd "$R" && "$BIN" . --quality-delta --quality-kinds=placeholder --no-cache --legend=compact 2>/dev/null )"; SRC=$?
 nsel=$( printf '%s' "$SEL" | tr '>' '\n' | grep '<r kind="placeholder"' | grep -c 'facet="debug-leftover"' )
 nother=$( printf '%s' "$SEL" | tr '>' '\n' | grep '<r kind="' | grep -vc '<r kind="placeholder"' )
-if [ "$nsel" = "$(( fired + 1 ))" ] && [ "$fired" -gt 0 ] && [ "$nother" = 0 ]; then
+if [ "$SRC" = 0 ] && [ "$nsel" = "$(( fired + 1 ))" ] && [ "$fired" -gt 0 ] && [ "$nother" = 0 ]; then
     ok "(L) --quality-kinds=placeholder carries the same $nsel facet rows and nothing else (rc=$SRC)"
 else
     no "(L) --quality-kinds=placeholder: $nsel facet rows (want the full run's $fired + the new one), $nother other rows, rc=$SRC"

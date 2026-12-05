@@ -39,7 +39,7 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   the construct hits gain the debug-print shape tag; an older record lacks those hits); (2) kQSnapCacheScheme 46 -> 48 in one step
 #   (v47 history entry = debug-leftover's debugBySym + its known byte after placeholderBySym; v48 = perf-shape's perfShapeBySym after
 #   that known byte), with serializeSnapshot / deserializeSnapshot / computeSnapshot reading and writing both (test/lib/qsnapblob.py
-#   walks them). kParserVer stays 366: no extraction change.
+#   walks them). kParserVer stays 366: no extraction change. Hash 3c1d50d046…b0f475682e.
 # 2026-12-04, train-072 (cherry-pick of lane/no-arch-file c9e4136ba, #995 CYCLE-TYPECHECK-EXCLUDE): RE-PINNED with UPDATE_GOLDEN=1
 #   on the train tip, ONE re-pin naming both reasons the watched text moved: (1) kCacheVersion and kIngestCacheVersionMirror 58 -> 59
 #   (an include record gains the isDeferred u8: a Python import under `if TYPE_CHECKING:` or in a function body; the train was
