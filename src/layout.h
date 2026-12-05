@@ -1715,6 +1715,9 @@ struct ModelCtx
     // A type alias defined in ANOTHER file (`using InternedText = InternedTextOf<RefNames>;` in refnames.h, used in
     // model.h): name → the C-family files whose index holds an alias symbol of that name. Built on first use.
     gtl::btree_map<std::string, std::vector<std::uint32_t>> aliasFiles;
+    // …and an ENUM defined in another file (`enum class Lang : std::uint8_t` in lang.h, a field of Reference in model.h): the
+    // index files enums in the typedef/alias/enum bucket (SymKind::Struct), so name → the C-family files holding one of those.
+    gtl::btree_map<std::string, std::vector<std::uint32_t>> typeBucketFiles;
     bool                     aliasFilesBuilt   = false;
     std::vector<std::string> templateParams;    // while sizing an in-repo class template: its parameter names (never sized)
     bool                     allowTemplateHead = false;   // …and its `template <…>` head is not a refusal
@@ -2214,36 +2217,53 @@ inline bool resolveStdType( const TypeScope& scope, std::string_view rest, std::
     return true;
 }
 
-// The C-family files holding an indexed type alias named `name` (built once per run, on first use).
-inline const std::vector<std::uint32_t>* aliasFilesFor( ModelCtx& ctx, std::string_view name )
+// Once per run: name → the C-family files whose index holds an alias of it (aliasFiles), or a SymKind::Struct of it
+// (typeBucketFiles: the typedef/alias/enum bucket, where an enum lives).
+inline void buildTypeNameFiles( ModelCtx& ctx )
+{
+    for( const Symbol& sym : ctx.ing.symbols )
+    {
+        const bool alias = sym.kind == SymKind::Alias;
+        if( ( !alias && sym.kind != SymKind::Struct ) || sym.fileId >= ctx.ing.files.size() || !isCFamilyPath( ctx.ing.files[ sym.fileId ] ) )
+        {
+            continue;
+        }
+        std::vector<std::uint32_t>& files = ( alias ? ctx.aliasFiles : ctx.typeBucketFiles )[ std::string( sym.name ) ];
+        if( std::find( files.begin(), files.end(), sym.fileId ) == files.end() )
+        {
+            files.push_back( sym.fileId );
+        }
+    }
+}
+
+// The C-family files holding an indexed type alias named `name` (built on first use); `typeBucket` asks for the files holding
+// a SymKind::Struct of that name instead.
+inline const std::vector<std::uint32_t>* aliasFilesFor( ModelCtx& ctx, std::string_view name, bool typeBucket = false )
 {
     if( !ctx.aliasFilesBuilt )
     {
         ctx.aliasFilesBuilt = true;
-        for( const Symbol& sym : ctx.ing.symbols )
-        {
-            if( sym.kind != SymKind::Alias || sym.fileId >= ctx.ing.files.size() || !isCFamilyPath( ctx.ing.files[ sym.fileId ] ) )
-            {
-                continue;
-            }
-            std::vector<std::uint32_t>& files = ctx.aliasFiles[ std::string( sym.name ) ];
-            if( std::find( files.begin(), files.end(), sym.fileId ) == files.end() )
-            {
-                files.push_back( sym.fileId );
-            }
-        }
+        buildTypeNameFiles( ctx );
     }
-    const auto it = ctx.aliasFiles.find( std::string( name ) );
-    return ( it == ctx.aliasFiles.end() ) ? nullptr : &it->second;
+    const auto& byName = typeBucket ? ctx.typeBucketFiles : ctx.aliasFiles;
+    const auto  it     = byName.find( std::string( name ) );
+    return ( it == byName.end() ) ? nullptr : &it->second;
 }
 
 // An alias defined in ANOTHER indexed file: resolved in THAT file's scope (its own constants and aliases), and accepted
-// only when every file defining the name agrees on the size — the same rule the same-file alias lane applies.
+// only when every file defining the name agrees on the size — the same rule the same-file alias lane applies. With no alias
+// of the name anywhere, the typedef/alias/enum bucket's files are read the same way: there the enum harvest (a fixed
+// underlying type, or a scoped enum's `int`) is the entry, and a file whose table has none (a struct the nested lane could
+// not size, an unscoped enum with no fixed type) refuses the whole name rather than letting another file's answer stand.
 inline bool resolveCrossFileAlias( const TypeScope& scope, std::string_view single, std::size_t depth, ResolvedType& out )
 {
     for( std::string_view probe : { single, lastSegment( single ) } )
     {
         const std::vector<std::uint32_t>* files = aliasFilesFor( scope.ctx, probe );
+        if( files == nullptr )
+        {
+            files = aliasFilesFor( scope.ctx, probe, true );
+        }
         if( files == nullptr )
         {
             continue;
