@@ -4589,6 +4589,22 @@ static void applyCliSeenPosture( const rw::Config& cfg, std::string& doc )
     }
 }
 
+// --legend=last on a captured (non---for) verb: the legend goes after the rows (compactlegend.h moveLegendLast). Only a SPELLED
+// `last` moves anything — the default posture also sets legendAnswerFirst, which is why this reads legendSpelled, and why every
+// default answer stays byte-identical. An answer with no leading legend to move is REFUSED, naming the flag and the accepted form:
+// serving it legend-first under --legend=last is the accepted-and-ignored flag this stage exists to end. false = refused.
+[[nodiscard]] static bool applyCliLegendLast( const rw::Config& cfg, std::string& doc )
+{
+    if( cfg.legendSpelled != "last" || rw::moveLegendLast( doc ) == rw::LegendLastOutcome::Last )
+    {
+        return true;
+    }
+    const rw::CompactRootInfo root = rw::findCompactRoot( doc );
+    rw::emitTo( stderr, "ripwire: --legend=last moves the legend after the rows, and this answer (<{}>) carries no leading legend to move — "
+                        "rerun with --legend=compact (e.g. ripwire <dir> --callers=SYM --legend=compact)\n", std::string_view( root.tag.data(), root.tag.size() ) );
+    return false;
+}
+
 // ITEM D: the prose-free DEFAULT, applied to a finished compact answer. Runs when nobody asked for a posture, or when
 // --legend=dict named this one; an asked --legend=compact clears legendProseOff and is the registered opt-out (D3).
 static void applyCliDictPosture( const rw::Config& cfg, std::string& doc )
@@ -4666,6 +4682,10 @@ static int finishCompactCapture( const rw::Config& cfg, std::string& doc, int rc
             // leaves the ref answer alone, so the order is safe either way rather than merely untested.
             applyCliDictPosture( cfg, doc );
             applyCliSeenPosture( cfg, doc );   // LS1: refused beside either posture above, so at most one of the three reduces
+            if( !applyCliLegendLast( cfg, doc ) )   // LAST: placement only, after every stage that reads or rewrites the legend
+            {
+                return 1;
+            }
             return emitCaptured();
         case rw::CompactOutcome::NotXml:
             if( cfg.legendDefaulted )
