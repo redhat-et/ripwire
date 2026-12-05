@@ -6523,7 +6523,15 @@ All 62 false fires sat in vendored code (the vendored program's own CLI output, 
 traces), so vendored directories joined the guard; the 16 true ones come from 10 commits (effective n nearer 10), and
 15 of them are gone at HEAD. Limits, stated: one Go corpus, one rater; Python, JS and Ruby rules are not measured
 here; recall is not measured, and the role guard drops most added prints by design (a recall floor, never a finding).
-Gate: `test/qddebugleftovercheck.sh` (one arm per language family, the guard's negatives on the same run).
+A second read, Python / Ruby / TypeScript, on the prints that SURVIVED at HEAD of django, rails and vue-core (1-commit clones
+here, so no added-line population exists; every symbol made new against an empty base, the shipped C++ rule): 26 fired symbols,
+1 a leftover (vue-core's server renderer `console.log(err)`). A survivor population is mostly deliberate output by construction,
+so this is not a precision estimate; it named the Python and Ruby product-output classes the guard then took out — a print
+under a verbosity / debug / quiet switch (an `if verbose` modifier or the enclosing `if`'s condition), a Ruby local named
+`p`/`pp` under an operator (`pp << row`), `commands/` and `guides/` directories, a function named `pp` — after which the same
+trees fire 6 symbols, 1 a leftover. Those changes were fit on that sample: 1/6 is a training-set number.
+Gate: `test/qddebugleftovercheck.sh` (one arm per language family, the guard's negatives on the same run, and the facet on
+the `--json` and MCP surfaces).
 
 ### Co-change: the finding that contradicted the obvious design
 

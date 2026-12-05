@@ -6,7 +6,8 @@ PHP `var_dump(`, Ruby `p`/`pp`/`puts`, Elixir `IO.inspect(`, `NSLog(`, `debugger
 debug word in the line — is counted in the symbol's placeholder count, and its row carries `facet="debug-leftover"`; like
 every placeholder row it never gates (sev="minor" on a symbol that existed). Not counted: tests, vendored code (`vendor/`, `third_party/`, `node_modules/`), CLI, script, tool,
 example and doc directories, an entry-point file (`main.*`, `__main__`, `manage.py`, `setup.py`), a function whose name says
-it outputs (log, print, dump, report, usage...), file scope, and Bash. Precision on kubernetes history (the only corpus here
+it outputs (log, print, dump, report, usage...), a print under a verbosity/debug/quiet switch, a Ruby local named `p`/`pp`
+under an operator, file scope, and Bash. A row needs the placeholder total to grow. Precision on kubernetes history (the only corpus here
 with history), non-vendored fires: 16/16 (Wilson 95% [0.81, 1.00]); the vendored exclusion came from that read (62 of 78
 fires inside vendor/ were the vendored program's output). After arXiv:2610.11041.
 
