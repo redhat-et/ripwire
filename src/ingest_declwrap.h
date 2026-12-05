@@ -81,9 +81,10 @@ struct ParsedMemo
     ParsedMemo( const ParsedMemo& )            = delete;
     ParsedMemo& operator=( const ParsedMemo& ) = delete;
 
-    // The tree of `src` (whose FNV-1a is `contentHash`) under `g`, or nullptr when the parse gave none.
-    const TSTree* treeOf( const ::TSLanguage* g, std::string_view src, std::uint64_t contentHash )
+    // The tree of `src` under `g`, or nullptr when the parse gave none.
+    const TSTree* treeOf( const ::TSLanguage* g, std::string_view src )
     {
+        const std::uint64_t contentHash = hashutil::fnv1a64( src );
         if( tree.get() != nullptr && grammar == g && size == src.size() && hash == contentHash )
         {
             return tree.get();
@@ -214,7 +215,7 @@ std::uint32_t wrappedDeclStart( std::string_view path, std::string_view src, std
         return *known;
     }
     thread_local ParsedMemo memo;
-    const TSTree*           tree  = memo.treeOf( grammar, src, key.hash );
+    const TSTree*           tree  = memo.treeOf( grammar, src );
     const TSNode            def   = tree != nullptr ? definitionNodeAt( tree, defStart, defEnd ) : TSNode{};
     const std::uint32_t     start = ts_node_is_null( def ) ? defStart : std::min( attributeRunStart( outermostWrapper( def ) ), defStart );
     answered.keep( key, start );

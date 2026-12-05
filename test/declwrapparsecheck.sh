@@ -86,7 +86,7 @@ check(){
 # ── A: every body fits ──────────────────────────────────────────────────────────────────────────────────────────
 run a "$TMP/a" --expand=encode
 check a A 18
-[ "$( shownBodies a )" = 18 ] && ok "A: premise — all 18 definitions shown" || no "A: premise — $( shownBodies a ) of 18 definitions shown (want every one)"
+if [ "$( shownBodies a )" = 18 ]; then ok "A: premise — all 18 definitions shown"; else no "A: premise — $( shownBodies a ) of 18 definitions shown (want every one)"; fi
 
 # ── B: the budget holds a few; the rest are omitted on their size ───────────────────────────────────────────────
 run b "$TMP/b" --expand=encode --pack-budget-bytes=4000
