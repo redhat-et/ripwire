@@ -130,8 +130,11 @@ QUERIES_CAPPED=(stale cache buffer resize DISCLOSE)
 # GrepHit (68 hits on main b059ac593, 75 once forliteral-3 added its matches: any identifier the --grep code itself
 # uses grows with every grep change) was swapped for AstQuerySpec (34 hits on main and on that lane: a type of the
 # AST-query verb, which no --grep or --for change touches).
+# langOfPath (70 hits on train-072 89c597dd4, 71 once lane qd-churn-whitespace's blame reader added one more caller: every
+# per-language read reaches for it) was swapped for findClonesType3 (11 hits in October, 16 on 89c597dd4 and on that train:
+# the type-3 clone finder and its callers, which no --grep, --for or language change touches).
 UNCAPPED_HEADROOM=70
-QUERIES_UNCAPPED=(appendCdataSafe truncateUtf8WithEllipsis resolveAtSeed langOfPath RankedGraph McpPageArgs
+QUERIES_UNCAPPED=(appendCdataSafe truncateUtf8WithEllipsis resolveAtSeed findClonesType3 RankedGraph McpPageArgs
                   AstQuerySpec GrepRawHit lineStarts rankGraphTeleport findByField xmllint)
 
 # ── presence guards (CONTRIBUTING.md §2: a gate that cannot observe what it asserts is green for the

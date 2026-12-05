@@ -285,7 +285,7 @@ inline const char* multiRootTableLegend( bool multiRoot ) noexcept
 // `git grep -c 'xmlCommentText(' -- src/` (excluding this definition) and FAILS if it disagrees with the
 // count on the CALL-SITES line below, so the next divergence is a red gate rather than a stale sentence.
 //
-//   CALL-SITES: 17
+//   CALL-SITES: 18
 //     main.cpp     --for task echo · --exemplar request note · --query route note
 //                  · --run-trace command echo (runTraceLegendComment)                   (4)
 //                  · the history-signal verbs' policy sentence (discloseHistoryPolicy)  (1)
@@ -293,7 +293,8 @@ inline const char* multiRootTableLegend( bool multiRoot ) noexcept
 //                  · path-from upstream-callers note (PATH-FROM-UPSTREAM)                (1)
 //                  · siblift · expand lift notes (2026-09-10 lift disclosure)             (2)
 //     mcpverbs.h   for/pack-task task · exemplar request note                           (2)
-//     tracelocus.h --from-trace src note                                                (1)
+//     tracelocus.h --from-trace src note · the frameless log-line answer's src note       (2)
+//                  (logLiteralBundle, lane fromtrace-logline 2026-12-04)
 //     serialize.h  the <b>/<o> per-symbol name echo inside a comment: packBodies'        (2)
 //                  over-budget marker and spentTailComment (lane/cutfix-bodies, 2026-09-23)
 // 2026-08-08 (final-sweep): 14 -> 11. L1 (density audit) dropped the comment-echoed `route note` from THREE

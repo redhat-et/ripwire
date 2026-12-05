@@ -1712,25 +1712,26 @@ public:
     const PerfShapeCounts& perfShape( const IngestResult& ing, std::string_view root )
     {
         bind( ing );
-        if( !perfShape_ || perfShapeRoot_ != root )
-        {
-            perfShape_     = perfShapeCountsBySym( ing, root );
-            perfShapeRoot_ = std::string( root );
-        }
-        return *perfShape_;
+        return memoByRoot( perfShape_, perfShapeRoot_, root, [ & ] { return perfShapeCountsBySym( ing, root ); } );
     }
     const ConstructCounts& constructCounts( const IngestResult& ing, std::string_view root )
     {
         bind( ing );
-        if( !constructs_ || constructsRoot_ != root )
-        {
-            constructs_     = constructCountsBySym( ing, root );
-            constructsRoot_ = std::string( root );
-        }
-        return *constructs_;
+        return memoByRoot( constructs_, constructsRoot_, root, [ & ] { return constructCountsBySym( ing, root ); } );
     }
 
 private:
+    // One root-keyed memo: the value is computed on first use and again whenever the root differs from the one it was computed for.
+    template <class T, class Compute>
+    static const T& memoByRoot( std::optional<T>& slot, std::string& slotRoot, std::string_view root, Compute compute )
+    {
+        if( !slot || slotRoot != root )
+        {
+            slot     = compute();
+            slotRoot = std::string( root );
+        }
+        return *slot;
+    }
     void bind( const IngestResult& ing )
     {
         ASSUME( ing_ == nullptr || ing_ == &ing, "TreePasses: one instance serves one ingest" );
@@ -8306,10 +8307,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
         f << "stub " << std::hex << h << std::dec << ' ' << v << '\n'; // the placeholder count
     }
     writeDebugLines( f, s );
-    for( const auto& [h, v] : s.perfShapeBySym )
-    {
-        f << "perf " << std::hex << h << std::dec << ' ' << v << '\n'; // the perf-shape per-rule byte counts, packed
-    }
+    writeKnownCountLines( f, "perf", false, s.perfShapeBySym );   // the perf-shape per-rule byte counts, packed (no known line)
     writeTangleLines( f, s );
     for( const auto& [h, v] : s.defsBySym )
     {
