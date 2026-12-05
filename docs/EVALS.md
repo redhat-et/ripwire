@@ -7186,7 +7186,7 @@ recall@1 is 22.0 against 35.6 for plain `subtoken` — open, unexplained.
 Binary 0.7.0-dev.103+g9407cf4fc; counts only.
 
 - *`--affected` lists the fix's own test — django 23/30 (76.7%), kubernetes 26/30 (86.7%).* Rule
-  (deterministic, newest first): django/django `03988c5a5b`, `git log --first-parent --no-merges -n 600`,
+  (deterministic, newest first): django/django `03988c5a5b`, git log over the first-parent line, merges excluded, newest 600,
   keep commits that modify ≥ 1 `django/**.py` and ≥ 1 existing `tests/**/{tests,test_*}.py`, first 30;
   kubernetes `3596eb69d25`, `git log --no-merges -n 800`, ≥ 1 modified non-test `.go` and ≥ 1 modified
   `_test.go` outside `vendor/`, first 30. At each `c^`: `ripwire <tree> --affected=<modified source
