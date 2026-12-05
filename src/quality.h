@@ -28,6 +28,7 @@
 #include "clones.h"
 #include "repeateddecision.h"   // QD-REPEATED-DECISION — the "name the decision once" facet on complexity and tangle rows
 #include "cloneidiom.h"         // idiom-class demotion — the closed 3-idiom shape classifier that turns an idiom-COLLISION clone group into a minor row instead of a gating one
+#include "perfshape.h"          // defMarkedDeprecated + the packed per-rule counters — the perf-shape kind's text predicates
 #include "lintrules.h"          // findQualityConstructs — the built-in error-masking rule table (GitClear +47% kind) + the placeholder shapes
 #include "similarargs.h"        // the similar-argument-list scanner (the params kind's report-only similar= facet)
 #include "countdrift.h"         // the defect-shape kind's nine scanners (format-arity, utf8-cut, dedup-first, vacuous-assert, unchecked-status, unhandled-arm, zero-evidence, count-drift, borrowed-verdict)
@@ -420,6 +421,7 @@ struct Snapshot
     gtl::btree_map<std::uint64_t, std::uint32_t> maskBySym;   // §D#4 error-masking — hash(canonId) → COUNT of error-masking constructs in the symbol (SUM over overloads, see computeSnapshot)
     gtl::btree_map<std::uint64_t, std::uint32_t> maskReportBySym; // the REPORT-ONLY part of maskBySym's count: widened handler shapes that do not gate in the symbol's language (kHandlerShapeGates); absent = 0
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefaultBySym; // the failure-default part of maskBySym's count (handlershape.h): a row whose count of it grew carries facet="failure-default"; absent = 0
+    gtl::btree_map<std::uint64_t, std::uint32_t> perfShapeBySym;   // the perf-shape kind — pathQualifiedKey → one saturating byte COUNT per rule (perfshape.h kPerfRuleNames order, low byte first); only symbols with a hit
     gtl::btree_map<std::uint64_t, std::uint32_t> placeholderBySym; // the placeholder kind — hash(canonId) → COUNT of stub / TODO constructs in the symbol (SUM over overloads, like maskBySym)
     gtl::btree_map<std::uint64_t, std::uint64_t> bodyHashBySym; // §D#4 short-horizon-churn — pathQualifiedKey(path,scope,name) → fnv1a64 of the RAW body bytes (change detection; literal-only edits move NO metric, so metrics can't detect them). Path-qualified since v6: a bare canonId key folded every scope-less same-named symbol ACROSS FILES into one join identity (the W1-S2 cross-file churn misattribution)
     // v47 (#996 follow-up, owner 12-04) — pathQualifiedKey → the SORTED raw-body hashes (bodyHashSetsBySym) of every definition under a
@@ -559,7 +561,7 @@ inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResul
     }
 }
 
-// ─── THE FOURTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
+// ─── THE FIFTEEN KINDS AS A SET (qd-memory-degrade) ─────────────────────────────────────────────────────────
 // --quality-kinds=K[,K] runs a subset of the kinds (the replay a degraded --quality-delta=A..B hands back), and the
 // degraded range form runs the subset its changed files can decide. Each kind stays a separately reported, separately
 // skippable unit: the mask decides which passes run and which rows are kept, never how a row is computed — a kind that
@@ -567,20 +569,23 @@ inline void recordTangleOf( Snapshot& snap, std::uint64_t key, const IngestResul
 // of them (kinds_skipped=, the refusal, the help) is spelled in.
 inline constexpr std::string_view kQualityKindNames[] = {
     "api-surface", "complexity", "coupling", "dead-code", "defect-shape", "duplication", "error-masking", "nesting",
-    "new-clone-of-reused-helper", "params", "placeholder", "short-horizon-churn", "tangle", "verbosity",
+    "new-clone-of-reused-helper", "params", "perf-shape", "placeholder", "short-horizon-churn", "tangle", "verbosity",
 };
 using KindMask = std::uint16_t;
 inline constexpr KindMask kAllKinds = KindMask( ( 1u << std::size( kQualityKindNames ) ) - 1u );
-static_assert( std::size( kQualityKindNames ) == 14 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
-// the kind's bit, or 0 for a name that is not one of the fourteen
+static_assert( std::size( kQualityKindNames ) == 15 && std::size( kQualityKindNames ) <= 16, "one bit per kind" );
+// the kind's bit, or 0 for a name that is not one of the fifteen
 inline constexpr KindMask kindBit( std::string_view kind ) noexcept
 {
     const auto* const at = std::find( std::begin( kQualityKindNames ), std::end( kQualityKindNames ), kind );
     return at == std::end( kQualityKindNames ) ? KindMask( 0 ) : KindMask( 1u << ( at - std::begin( kQualityKindNames ) ) );
 }
 // the kinds that need EVERY file of the target tree (coupling: the whole file graph; dead-code: the whole graph's evidence;
-// the two clone kinds: every body) — what a changed-files answer cannot run
-inline constexpr KindMask kWholeTreeKinds = KindMask( kindBit( "coupling" ) | kindBit( "dead-code" ) | kindBit( "duplication" ) | kindBit( "new-clone-of-reused-helper" ) );
+// the two clone kinds: every body; perf-shape: every definition of a callee's name, marked or not — a changed-files answer would
+// miss a marker in an unchanged file and could not see the unmarked twin that makes a name ambiguous) — what a changed-files
+// answer cannot run
+inline constexpr KindMask kWholeTreeKinds = KindMask( kindBit( "coupling" ) | kindBit( "dead-code" ) | kindBit( "duplication" ) | kindBit( "new-clone-of-reused-helper" )
+                                                      | kindBit( "perf-shape" ) );
 inline constexpr bool kindSelected( KindMask mask, std::string_view kind ) noexcept { return ( mask & kindBit( kind ) ) != 0; }
 // the kinds of `mask`, alphabetical, joined by `sep`
 inline std::string kindList( KindMask mask, std::string_view sep )
@@ -1488,6 +1493,115 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
     return counts;
 }
 
+// ── perf-shape (the fifteenth kind): the per-symbol hint counts ─────────────────────────────────────────────
+// One rule today, deprecated-call: per CALLER, the number of DISTINCT in-repo callee names it calls whose every indexed
+// definition is marked deprecated (perfshape.h defMarkedDeprecated reads the marker from the definition's own lead-in
+// and signature). Name-based, like every call edge here, and conservative in both directions it can be: a name with one
+// marked and one unmarked definition is skipped (the call cannot be bound to either), and a caller that is itself
+// marked is skipped (a deprecated function keeping its deprecated helpers is not a new cost). A count that rose inside
+// a symbol the change rewrote is the row (appendPerfShapeRows); `deprecatedCallees` names what the caller calls NOW.
+// Reads every file that holds a function or method once; an unreadable file's definitions count as unmarked, so
+// their names are skipped — the result is a floor, never a total.
+struct PerfShapeCounts
+{
+    gtl::btree_map<std::uint64_t, std::uint32_t>        packed;              // → Snapshot::perfShapeBySym
+    std::vector<std::pair<std::uint64_t, std::string>> deprecatedCallees;   // (caller key, callee name), sorted, unique
+};
+
+inline PerfShapeCounts perfShapeCountsBySym( const IngestResult& ing, std::string_view root )
+{
+    PerfShapeCounts     counts;
+    const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s )
+    { return ( s.kind == SymKind::Function || s.kind == SymKind::Method ) && s.endByte > s.sigStartByte; } );
+    std::vector<std::uint64_t> markedNames;
+    std::vector<std::uint64_t> unmarkedNames;
+    std::vector<std::uint64_t> markedMemberNames;   // names with a marked definition that is a member: bound by name, receiver or not
+    std::vector<char>          symMarked( ing.symbols.size(), 0 );
+    // RIPWIRE_TEST_PERF_SHAPE_SITES=1: list each marked definition and each (caller, deprecated callee) pair on stderr, the
+    // whole-tree sweep the rule's precision read is drawn from. Test-only; no output and no cost on any normal run.
+    const bool listSites = std::getenv( "RIPWIRE_TEST_PERF_SHAPE_SITES" ) != nullptr;
+    for( std::uint32_t f = 0; f < byFile.size(); ++f )
+    {
+        if( byFile[f].empty() )
+        {
+            continue;
+        }
+        const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
+        const std::string_view           src   = bytes ? std::string_view( *bytes ) : std::string_view();
+        const bool mayMark = src.find( "eprecat" ) != std::string_view::npos || src.find( "Obsolete" ) != std::string_view::npos
+                          || src.find( "DEPRECAT" ) != std::string_view::npos;
+        for( NodeId i : byFile[f] )
+        {
+            const Symbol& s      = ing.symbols[i];
+            const bool    marked = mayMark && perfshape::defMarkedDeprecated( src, s.name, s.sigStartByte, s.sigEndByte, s.endByte, s.lang == Lang::Python );
+            symMarked[i] = marked ? 1 : 0;
+            if( listSites && marked )
+            {
+                rw::emitTo( stderr, "ripwire: perf-shape-marked {}:{} {}\n", ing.files[f], s.line, s.name );
+            }
+            ( marked ? markedNames : unmarkedNames ).push_back( fnv1a64( s.name ) );
+            if( marked && ( s.kind == SymKind::Method || !s.scope.empty() ) )
+            {
+                markedMemberNames.push_back( fnv1a64( s.name ) );
+            }
+        }
+    }
+    if( markedNames.empty() )
+    {
+        return counts;
+    }
+    rw::sortutil::sortUnique( markedNames );
+    rw::sortutil::sortUnique( unmarkedNames );
+    rw::sortutil::sortUnique( markedMemberNames );
+    // the caller's file, read again only for a call to a free-function-only name (few: the deprecated set is small)
+    std::uint32_t              readFileId = std::uint32_t( -1 );
+    std::optional<std::string> readBytes;
+    std::vector<std::uint64_t> deprecated;
+    std::set_difference( markedNames.begin(), markedNames.end(), unmarkedNames.begin(), unmarkedNames.end(), std::back_inserter( deprecated ) );
+    if( deprecated.empty() )
+    {
+        return counts;
+    }
+    for( const Reference& r : ing.references )
+    {
+        if( r.role != RefRole::Call || r.isInherit || r.isDocLink || r.isCompose || r.fromSymbol == kNoNode || r.fromSymbol >= ing.symbols.size() )
+        {
+            continue;
+        }
+        const std::string_view callee = r.calleeName;
+        const Symbol&          from   = ing.symbols[r.fromSymbol];
+        if( symMarked[r.fromSymbol] != 0 || from.name == callee || !rw::sortutil::binarySearch( deprecated.begin(), deprecated.end(), fnv1a64( callee ) ) )
+        {
+            continue;
+        }
+        if( !rw::sortutil::binarySearch( markedMemberNames.begin(), markedMemberNames.end(), fnv1a64( callee ) ) )
+        {
+            if( readFileId != r.fileId )
+            {
+                readBytes  = docparse::detail::readWholeFile( diskPath( ing, r.fileId ) );
+                readFileId = r.fileId;
+            }
+            // an unreadable caller file keeps the call (the name evidence stands; the receiver is unknown)
+            if( readBytes && perfshape::receiverOfCall( *readBytes, r.startByte, from.endByte, callee ) == perfshape::CallReceiver::Other )
+            {
+                continue;   // a method of some other type that shares the free function's name
+            }
+        }
+        counts.deprecatedCallees.emplace_back( pathQualifiedKey( relForHash( ing.files[from.fileId], root ), from ), std::string( callee ) );
+        if( listSites )
+        {
+            rw::emitTo( stderr, "ripwire: perf-shape-call {}:{} {} -> {}\n", ing.files[r.fileId], r.line, from.name, callee );
+        }
+    }
+    rw::sortutil::sortUnique( counts.deprecatedCallees );
+    for( const auto& [ key, name ] : counts.deprecatedCallees )
+    {
+        std::uint32_t& packed = counts.packed[ key ];
+        packed = perfshape::perfRuleBump( packed, 0 );
+    }
+    return counts;
+}
+
 // QD-IDENTITY-ONCE — the whole-tree passes that are PURE functions of one ingest, computed at most once per
 // `--quality-delta` call however many consumers read them. Under the IDENTITY BASIS (computeHeadBasis) the HEAD
 // snapshot is taken from the very ingest computeDelta then judges, so the clone passes (findClones +
@@ -1518,6 +1632,16 @@ public:
         return *type3_;
     }
     // The keys are root-relative, so a second root is a second value: recomputed, never served from the first.
+    const PerfShapeCounts& perfShape( const IngestResult& ing, std::string_view root )
+    {
+        bind( ing );
+        if( !perfShape_ || perfShapeRoot_ != root )
+        {
+            perfShape_     = perfShapeCountsBySym( ing, root );
+            perfShapeRoot_ = std::string( root );
+        }
+        return *perfShape_;
+    }
     const ConstructCounts& constructCounts( const IngestResult& ing, std::string_view root )
     {
         bind( ing );
@@ -1540,6 +1664,8 @@ private:
     std::optional<std::vector<CloneGroup>> type3_;
     std::optional<ConstructCounts>         constructs_;
     std::string                            constructsRoot_;
+    std::optional<PerfShapeCounts>         perfShape_;
+    std::string                            perfShapeRoot_;
 };
 
 
@@ -5113,7 +5239,10 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // key's sorted raw-body hashes) and its known byte, after the coupling record, and bodyHashBySym is now also recorded when only the
 // duplication kind is selected. The clone judgment reads a member's own body against its key's set, so an overload no longer stands
 // in for its sibling; a v46 blob has no sets and would judge every overload by the fold. Bumped 46 -> 47.
-constexpr std::uint32_t kQSnapCacheScheme = 47;
+// v48 (2026-12-04, lane qd-perf-shape; its own 47 renumbered on the rebase onto main) — a BLOB SHAPE change: the Snapshot gained
+// perfShapeBySym (after placeholderBySym), the perf-shape kind's per-symbol packed rule counts (perfshape.h). A v47 blob is short by
+// one map. Bumped 47 -> 48. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 48;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -5255,6 +5384,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     putValMap( s.maskReportBySym );
     putValMap( s.failureDefaultBySym );   // v31 (failure-default)
     putValMap( s.placeholderBySym );
+    putValMap( s.perfShapeBySym );        // v48 (perf-shape)
     putHashMap( s.bodyHashBySym );
     putHashMap( s.moveCidBySym );   // v28 (MOVED-BODY)
     putHashMap( s.bodyCidBySym );   // v30 (QD-RENAME-IDENTITY)
@@ -5453,7 +5583,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         return true;
     };
 
-    if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
+    if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getValMap( s.perfShapeBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
         || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling )
         || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) )
     {
@@ -7115,7 +7245,7 @@ inline void dropNonBaselineKeys( Snapshot& snap, const IngestResult& ing, std::s
             it = dropped( it->first ) ? m.erase( it ) : std::next( it );
         }
     };
-    for( gtl::btree_map<std::uint64_t, std::uint32_t>* m : { &snap.maskBySym, &snap.maskReportBySym, &snap.failureDefaultBySym, &snap.placeholderBySym } )
+    for( gtl::btree_map<std::uint64_t, std::uint32_t>* m : { &snap.maskBySym, &snap.maskReportBySym, &snap.failureDefaultBySym, &snap.placeholderBySym, &snap.perfShapeBySym } )
     {
         dropFrom( *m );
     }
@@ -7634,6 +7764,10 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
         snap.failureDefaultBySym = std::move( counts.failureDefault );
         snap.placeholderBySym  = std::move( counts.placeholder );
     }
+    if( kindSelected( scope.kinds, "perf-shape" ) )
+    {
+        snap.perfShapeBySym = passes.perfShape( ing, root ).packed;   // a copy: a shared value is read again by the delta
+    }
     // the defect-shape baseline: every offending site (a sorted multiset of anchor + site identity) and each
     // scanned file's presence record. Filtered to the baseline files inside defectSitesOf (IDENTITY BASIS).
     if( kindSelected( scope.kinds, "defect-shape" ) )
@@ -7644,9 +7778,10 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     }
     // §D#4 short-horizon-churn baseline: per-canonId RAW-body hash so the delta detects a rewrite that moved no
     // metric (a literal-only edit). Compared, never bar-checked — presence-or-difference IS the rewrite signal.
-    // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy), and both clone kinds read
-    // each overload's own body (v47 bodySetBySym: a new overload beside an existing name is new code).
-    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" ) )
+    // new-clone-of-reused-helper reads the same rewrite test (#996: a member this diff rewrote into a copy), both clone kinds read
+    // each overload's own body (v47 bodySetBySym: a new overload beside an existing name is new code), and so does perf-shape
+    // (appendPerfShapeRows: a count that rose around an untouched body makes no row).
+    if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" ) || kindSelected( scope.kinds, "perf-shape" ) )
     {
         gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets = bodyHashSetsBySym( ing, root );
         snap.bodyHashBySym = foldBodyHashSets( sets );
@@ -8206,6 +8341,10 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     {
         f << "stub " << std::hex << h << std::dec << ' ' << v << '\n'; // the placeholder count
     }
+    for( const auto& [h, v] : s.perfShapeBySym )
+    {
+        f << "perf " << std::hex << h << std::dec << ' ' << v << '\n'; // the perf-shape per-rule byte counts, packed
+    }
     writeTangleLines( f, s );
     for( const auto& [h, v] : s.defsBySym )
     {
@@ -8472,6 +8611,10 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         else if( kind == "stub" )
         {
             readValMap( out.placeholderBySym );
+        }
+        else if( kind == "perf" )
+        {
+            readValMap( out.perfShapeBySym );
         }
         else if( kind == "defs" )
         {
@@ -9334,6 +9477,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
     { "params",                     "similar" },   // QD-SWAP-1117: the longest run of adjacent same-typed parameters (similarargs.h)
     { "complexity",                 "monster" },   // QD-MONSTER-GROWTH: "1" when isMonsterGrowth made (or would make) the row major
+    { "perf-shape",                 "rule"    },   // the perf-shape rule the row's count rose under (perfshape.h kPerfRuleNames)
     { "tangle",                     "ratchet" },   // D4: the reference point (a tag) whose best this function is above (appendTangleRatchet)
     { "new-clone-of-reused-helper", "idiom"   },   // T13/fix2 gave this kind duplication's idiom demotion (Regression::facet
                                                     // is populated the same way, from the same CloneIdiomVerdict); this row was
@@ -10925,6 +11069,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     healMap( base.maskReportBySym );
     healMap( base.failureDefaultBySym );
     healMap( base.placeholderBySym );
+    healMap( base.perfShapeBySym );
     fillBodySetAliasHoles( base, al );   // v47: before the fold's hole is filled, so a set follows its fold (fillBodySetAliasHoles)
     healMap( base.bodyHashBySym );
     fillTangleAliasHoles( base, al );   // QD-TANGLE: re-filed like the metric maps, not counted (the count predates the kind)
@@ -11644,6 +11789,10 @@ inline std::optional<StaleAckWhy> staleWhyForKind( std::string_view base, std::u
     else if( base == "placeholder" )
     {
         why = staleForConstructCount( key, snap, snap.placeholderBySym );
+    }
+    else if( base == "perf-shape" )
+    {
+        why = staleForConstructCount( key, snap, snap.perfShapeBySym );
     }
     else if( base == "duplication" || base == "new-clone-of-reused-helper" )
     {
@@ -12433,6 +12582,74 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
         paramsRowAt.emplace( r.key, static_cast<std::uint32_t>( regs.size() ) );
         regs.push_back( { "params", cx.g.canonId[ r.at ], was, r.maxParams, r.key, /*isMinor=*/true, similar, isNew, isNew && cx.moved.isMoved( r.at ) } );
         stampLoc( r.at );
+    }
+}
+
+// ── perf-shape (the fifteenth kind) ──────────────────────────────────────────────────────────────────────────
+// A HINT, never a gate and never a verdict: one row per (symbol, rule) whose packed count ROSE against the baseline
+// inside a symbol this change wrote — a new symbol, or one whose body hash moved. The body test is what keeps a
+// marker added to the CALLEE from flagging every untouched caller: their counts rise too, and none of them changed.
+// A baseline with no body hashes cannot answer "touched", so an existing symbol then makes no row (a floor).
+// A row in a symbol that existed is sev="minor" (so it does not gate); in a new one it is origin="new-symbol".
+// why= lists the deprecated names the symbol calls now (the baseline keeps counts, not names, so the list is the
+// current set, of which now-was are new).
+template<class ExistedFn, class StampFn>
+inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root,
+                                 const std::vector<std::uint64_t>& keyByNode, const PerfShapeCounts& now, ExistedFn&& existedAtBaseline, StampFn&& stampLoc )
+{
+    if( now.packed.empty() )
+    {
+        return;
+    }
+    std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> nowBodyHash;
+    const auto rewrote = [ & ]( std::uint64_t key )
+    {
+        if( !nowBodyHash )
+        {
+            nowBodyHash = bodyHashesBySym( ing, root );
+        }
+        const auto nb = nowBodyHash->find( key );
+        const auto bb = base.bodyHashBySym.find( key );
+        return nb != nowBodyHash->end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
+    };
+    ScratchMap<std::uint8_t> seen( ing.symbols.size() );
+    for( NodeId i = 0; i < ing.symbols.size(); ++i )
+    {
+        if( i >= g.canonId.size() || g.canonId[i].empty() || i >= keyByNode.size() )
+        {
+            continue;
+        }
+        const std::uint64_t key   = keyByNode[i];
+        const auto          nowIt = now.packed.find( key );
+        if( nowIt == now.packed.end() || !insertScratchSeen( seen, key ) )
+        {
+            continue;
+        }
+        const auto          wasIt     = base.perfShapeBySym.find( key );
+        const std::uint32_t wasPacked = wasIt == base.perfShapeBySym.end() ? 0u : wasIt->second;
+        for( std::size_t ruleIndex = 0; ruleIndex < perfshape::kPerfRuleNames.size(); ++ruleIndex )
+        {
+            const std::uint32_t wasCount = perfshape::perfRuleCount( wasPacked, ruleIndex );
+            const std::uint32_t nowCount = perfshape::perfRuleCount( nowIt->second, ruleIndex );
+            if( nowCount <= wasCount )
+            {
+                continue;
+            }
+            const bool existed = existedAtBaseline( key );
+            if( existed && !rewrote( key ) )
+            {
+                continue;   // the count rose around an untouched body: the callee was marked, this symbol did not change
+            }
+            Regression row{ "perf-shape", g.canonId[i], wasCount, nowCount, key, existed, std::string( perfshape::kPerfRuleNames[ruleIndex] ), !existed };
+            const auto lo = rw::sortutil::lowerBound( now.deprecatedCallees.begin(), now.deprecatedCallees.end(), key, std::less<>(),
+                                                      []( const std::pair<std::uint64_t, std::string>& e ) { return e.first; } );
+            for( auto it = lo; it != now.deprecatedCallees.end() && it->first == key; ++it )
+            {
+                row.why += ( row.why.empty() ? "" : " " ) + it->second;
+            }
+            regs.push_back( std::move( row ) );
+            stampLoc( i );
+        }
     }
 }
 
@@ -14444,6 +14661,10 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     if( kindSelected( scope.kinds, "coupling" ) )
     {
         appendCouplingRows( regs, ing, g, base, root, extras );   // the fourteenth kind (qcoupling.h)
+    }
+    if( kindSelected( scope.kinds, "perf-shape" ) )
+    {
+        appendPerfShapeRows( regs, ing, g, base, root, keyByNode, passes.perfShape( ing, root ), existedAtBaseline, stampLoc );   // the fifteenth kind (see its doc)
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {
