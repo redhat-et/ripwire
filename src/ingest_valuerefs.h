@@ -1856,8 +1856,7 @@ private:
         // FN-AS-VALUE (C family; test/fnvaluecheck.sh): the operand of a cast (`(void*)f`: the value, never the type) and the name of a
         // template-id (`twice<int>`: the function, never an argument) stand where their wrapper stands. A template-id that is CALLED
         // sits in a call's function field, which classify() never reads as a value position.
-        if( m_fam == VrFam::C && c.field != 0
-            && ( ( kindIs( t, "cast_expression" ) && c.field == m_fValue ) || ( kindIs( t, "template_function" ) && c.field == m_fName ) ) )
+        if( cFamilyWrapper( t, c ) )
         {
             return true;
         }
@@ -1870,6 +1869,16 @@ private:
             return c.field != 0 && ( c.field == m_fConsequence || c.field == m_fAlternative );
         }
         return c.field != 0 && passesOperator( p, c );
+    }
+
+    // FN-AS-VALUE: is `c` the operand of a C-family cast or the name of a C++ template-id (parent kind `t`)?
+    bool cFamilyWrapper( const char* t, const VrAnc& c ) const noexcept
+    {
+        if( m_fam != VrFam::C || c.field == 0 )
+        {
+            return false;
+        }
+        return ( kindIs( t, "cast_expression" ) && c.field == m_fValue ) || ( kindIs( t, "template_function" ) && c.field == m_fName );
     }
 
     // A value-preserving binary operator (kVrPassOps) whose operand `c` can be the expression's result.
@@ -2253,11 +2262,28 @@ private:
         {
             return;
         }
-        // the written chain `[::]a::b::Cls::m`: every scope segment, the class last
         std::vector<std::string_view> segs;
-        TSNode                        scope = child( m_anc[i].node, m_fScope );
-        TSNode                        name  = child( m_anc[i].node, m_fName );
-        const bool                    anchored = ts_node_is_null( scope );
+        const bool   anchored = ts_node_is_null( child( m_anc[i].node, m_fScope ) );
+        const TSNode name     = qualifiedChain( m_anc[i].node, segs );
+        if( ts_node_is_null( name ) )
+        {
+            return;
+        }
+        if( segs.empty() )
+        {
+            landValue( i, j, text( name ), s, false, {} );   // `::f` / `&::f`: the global namespace, no owner
+            return;
+        }
+        landValue( i, j, text( name ), s, false, segs.back(), memberScopeOf( segs, anchored ) );
+    }
+
+    // The written chain `[::]a::b::Cls::m` of qualified_identifier `q`: every scope segment into `segs` (the class or namespace
+    // last) and the function's identifier returned (`ns::f<T>`: f). A null node when the last name is no identifier (an operator,
+    // a destructor, a type) or the last segment is unreadable.
+    TSNode qualifiedChain( TSNode q, std::vector<std::string_view>& segs ) const
+    {
+        TSNode scope = child( q, m_fScope );
+        TSNode name  = child( q, m_fName );
         for( int guard = 0; guard < 8; ++guard )
         {
             if( !ts_node_is_null( scope ) )
@@ -2273,18 +2299,10 @@ private:
         }
         if( !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "template_function" ) )
         {
-            name = child( name, m_fName );   // `ns::f<T>`: the function f
+            name = child( name, m_fName );
         }
-        if( ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "identifier" ) || ( !segs.empty() && segs.back().empty() ) )
-        {
-            return;
-        }
-        if( segs.empty() )
-        {
-            landValue( i, j, text( name ), s, false, {} );   // `::f` / `&::f`: the global namespace, no owner
-            return;
-        }
-        landValue( i, j, text( name ), s, false, segs.back(), memberScopeOf( segs, anchored ) );
+        const bool ok = !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "identifier" ) && ( segs.empty() || !segs.back().empty() );
+        return ok ? name : TSNode{};
     }
 
     // model.h VrMemberScope of a `&[::]a::Cls::m` written in segs (the class last): the qualifier, the enclosing scope, the directives.
