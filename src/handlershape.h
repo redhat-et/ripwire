@@ -23,6 +23,13 @@
 //                   NotImplementedException(), and any throw/raise/panic/fatalError/assert whose string
 //                   says "not implemented" / "unimplemented" / "implement me" / TODO.
 //     todo          a comment LINE that starts with TODO or FIXME and names no issue (#123, ABC-123, a URL).
+//   DEBUG-LEFTOVER (kind debug-leftover):
+//     debug-print   a CODE line that opens with the language's native ad-hoc print — print( / console.log( /
+//                   fmt.Println( / dbg!( / System.out.println( / NSLog( / Ruby p, pp, puts / IO.inspect( /
+//                   var_dump( / debugger — see kDebugPrintStarts. C and C++ printf / iostream are product output
+//                   too often, so they count only with a debug word in the line. Which FILES and SYMBOLS may
+//                   count it (tests, CLI-by-role paths, vendored code, a function whose name says it outputs) is
+//                   quality.h's question (debugPrintExempt*), asked where a hit meets its owner.
 //
 // WHY A WALK AND NOT A QUERY. Each shape is a question about ALL of a block's statements ("every statement
 // is a log call") or about a name NOT occurring below a node ("the caught identifier is never read"), and
@@ -39,6 +46,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -48,6 +56,7 @@
 #include <tree_sitter/api.h>
 
 #include "infra/Diagnostics.h"   // ASSUME
+#include "infra/namesplit.h"     // containsWordBoundedBy / isIdentChar — debugDirectedLine's whole-word test
 #include "infra/nodekind.h"      // kindIs
 #include "infra/strkern.h"       // strkern::lowerFoldAscii — the ONE ASCII case fold
 #include "infra/tablelookup.h"   // findByField
@@ -1575,6 +1584,174 @@ inline bool isPlaceholderStub( TSNode n, const char* type, std::string_view src,
     return isStubNode( n, type, src, lang ) && !declaresAbstractContract( nodeTextOf( n, src ) );
 }
 
+// ── debug-print (the debug-leftover kind) ─────────────────────────────────────────────────────────────
+// Chou et al., "Following Breadcrumbs in Code" (arXiv:2610.11041): 882K accidentally committed ad-hoc logs,
+// statement precision 81-98% (loose) for exactly these spellings. A LINE rule, not a node rule, because the
+// spelling is the evidence and it is the same question in every grammar; the tree only answers whether the
+// line is CODE — its first non-blank byte starts a node (so a print inside a docstring, a block comment or a
+// multi-line string never counts) whose parent is not an argument list.
+struct DebugPrintStart
+{
+    Lang             lang;
+    std::string_view prefix;   // the trimmed line starts with it
+    bool             whole;    // the trimmed line must BE it (`debugger`, `byebug`): a prefix would hit `debugger_url = ...`
+};
+inline constexpr DebugPrintStart kDebugPrintStarts[] = {
+    { Lang::Python, "print(", false }, { Lang::Python, "pprint(", false }, { Lang::Python, "pprint.pprint(", false },
+    { Lang::Python, "breakpoint(", false }, { Lang::Python, "pdb.set_trace(", false }, { Lang::Python, "ipdb.set_trace(", false },
+    { Lang::JavaScript, "console.log(", false }, { Lang::JavaScript, "console.debug(", false }, { Lang::JavaScript, "console.dir(", false },
+    { Lang::JavaScript, "console.trace(", false }, { Lang::JavaScript, "console.table(", false },
+    { Lang::JavaScript, "debugger;", true }, { Lang::JavaScript, "debugger", true },
+    { Lang::TypeScript, "console.log(", false }, { Lang::TypeScript, "console.debug(", false }, { Lang::TypeScript, "console.dir(", false },
+    { Lang::TypeScript, "console.trace(", false }, { Lang::TypeScript, "console.table(", false },
+    { Lang::TypeScript, "debugger;", true }, { Lang::TypeScript, "debugger", true },
+    { Lang::Go, "fmt.Println(", false }, { Lang::Go, "fmt.Printf(", false }, { Lang::Go, "fmt.Print(", false }, { Lang::Go, "println(", false },
+    { Lang::Go, "print(", false }, { Lang::Go, "spew.Dump(", false },
+    { Lang::Rust, "dbg!(", false }, { Lang::Rust, "println!(", false }, { Lang::Rust, "print!(", false }, { Lang::Rust, "eprintln!(", false },
+    { Lang::Rust, "eprint!(", false },
+    { Lang::Java, "System.out.println(", false }, { Lang::Java, "System.out.print(", false }, { Lang::Java, "System.out.printf(", false },
+    { Lang::Java, "System.err.println(", false }, { Lang::Java, "System.err.print(", false },
+    { Lang::Kotlin, "println(", false }, { Lang::Kotlin, "print(", false }, { Lang::Kotlin, "System.out.println(", false },
+    { Lang::CSharp, "Console.WriteLine(", false }, { Lang::CSharp, "Console.Write(", false },
+    { Lang::Swift, "print(", false }, { Lang::Swift, "debugPrint(", false }, { Lang::Swift, "dump(", false }, { Lang::Swift, "NSLog(", false },
+    { Lang::ObjC, "NSLog(", false },
+    { Lang::Ruby, "puts ", false }, { Lang::Ruby, "puts(", false }, { Lang::Ruby, "p ", false }, { Lang::Ruby, "p(", false },
+    { Lang::Ruby, "pp ", false }, { Lang::Ruby, "pp(", false }, { Lang::Ruby, "binding.pry", true }, { Lang::Ruby, "binding.irb", true },
+    { Lang::Ruby, "byebug", true }, { Lang::Ruby, "debugger", true },
+    { Lang::Php, "var_dump(", false }, { Lang::Php, "print_r(", false }, { Lang::Php, "dd(", false },
+    { Lang::Elixir, "IO.inspect(", false }, { Lang::Elixir, "dbg(", false },
+    { Lang::Dart, "print(", false }, { Lang::Dart, "debugPrint(", false },
+    { Lang::Lua, "print(", false },
+    { Lang::GDScript, "print(", false }, { Lang::GDScript, "prints(", false }, { Lang::GDScript, "print_debug(", false },
+    { Lang::Clojure, "(println ", false }, { Lang::Clojure, "(prn ", false }, { Lang::Clojure, "(pprint ", false },
+};
+// C, C++ and Objective-C print product output through printf / iostream all the time, so those spellings count only with a
+// debug word in the same line (debugDirectedLine). Bash is out of scope, stated: a script's stdout IS its product.
+inline constexpr std::string_view kDebugPrintCFamilyCalls[] = { "printf(", "fprintf(stderr", "std::cout", "std::cerr", "cout <<", "cerr <<", "puts(" };
+
+// A word the author writes into a throwaway trace: "debug" anywhere, the whole words dbg / xxx / here, or !!! / ???.
+inline bool debugDirectedLine( std::string_view line ) noexcept
+{
+    std::string low( line );
+    strkern::lowerFoldAscii( low.data(), low.size() );
+    if( low.find( "debug" ) != std::string::npos || low.find( "!!!" ) != std::string::npos || low.find( "???" ) != std::string::npos )
+    {
+        return true;
+    }
+    return std::ranges::any_of( std::initializer_list<std::string_view>{ "dbg", "xxx", "here" },
+                                [ & ]( std::string_view word ) { return namesplit::containsWordBoundedBy( low, word, namesplit::isIdentChar ); } );
+}
+
+// Does this trimmed code line open with the language's native ad-hoc print? Pure: the line and the language decide.
+inline bool debugPrintRule( std::string_view t, Lang lang ) noexcept
+{
+    if( lang == Lang::C || lang == Lang::Cpp || lang == Lang::ObjC )
+    {
+        const bool cCall = std::ranges::any_of( kDebugPrintCFamilyCalls, [ & ]( std::string_view c ) { return t.starts_with( c ); } );
+        if( cCall && debugDirectedLine( t ) )
+        {
+            return true;
+        }
+    }
+    for( const DebugPrintStart& d : kDebugPrintStarts )
+    {
+        if( d.lang != lang || !( d.whole ? t == d.prefix : t.starts_with( d.prefix ) ) )
+        {
+            continue;
+        }
+        const std::string_view rest = t.substr( d.prefix.size() );
+        if( d.prefix.ends_with( ' ' ) && !rest.empty() && std::string_view( "=<+-*/|&[.%^" ).find( rest.front() ) != std::string_view::npos )
+        {
+            return false;   // Ruby `p = 3` / `pp << row` / `pp += rows`: a local of that name under an operator, not a call
+        }
+        if( lang == Lang::Python && d.prefix == "print(" && rest.find( "file=" ) != std::string_view::npos )
+        {
+            return false;   // print( ..., file=X ): output the code routes on purpose
+        }
+        return true;
+    }
+    return false;
+}
+
+// A print the code ASKS for: the line itself (Ruby `puts x if verbose`) or the condition of the nearest enclosing `if` names a
+// verbosity / debug switch — `if verbosity >= 2: print(stmt)`, `if (debug) console.log(x)`. That is output behind a flag, the
+// product's own diagnostics; measured on kubernetes history, flag-guarded traces were the third false-positive class.
+inline bool namesOutputSwitch( std::string_view text )
+{
+    std::string low( text );
+    strkern::lowerFoldAscii( low.data(), low.size() );
+    return std::ranges::any_of( std::initializer_list<std::string_view>{ "verbos", "debug", "quiet", "silent" },
+                                [ & ]( std::string_view w ) { return low.find( w ) != std::string::npos; } );
+}
+inline bool isFlagGuardedPrint( TSNode n, std::string_view line, std::string_view src )
+{
+    if( const std::size_t ifAt = line.find( " if " ); ifAt != std::string_view::npos && namesOutputSwitch( line.substr( ifAt ) ) )
+    {
+        return true;   // a trailing modifier: `puts(text) if verbose`
+    }
+    TSNode up = ts_node_parent( n );
+    for( int hop = 0; hop < 4 && !ts_node_is_null( up ); ++hop, up = ts_node_parent( up ) )
+    {
+        if( std::string_view( ts_node_type( up ) ).find( "if" ) == std::string_view::npos )
+        {
+            continue;
+        }
+        const TSNode cond = ts_node_child_by_field_name( up, "condition", 9 );
+        return !ts_node_is_null( cond ) && namesOutputSwitch( nodeTextOf( cond, src ) );
+    }
+    return false;
+}
+
+// A node that is the first token of its source line, on a line debugPrintRule accepts, and not an argument: the debug-print hit.
+// `n` is the first node the pre-order walk met on its row, so it is the OUTERMOST node starting at that byte.
+inline bool isDebugPrintLine( TSNode n, std::string_view src, Lang lang )
+{
+    const std::uint32_t at = ts_node_start_byte( n );
+    if( at >= src.size() )
+    {
+        return false;
+    }
+    const std::size_t nl        = at == 0 ? std::string_view::npos : src.rfind( '\n', at - 1 );
+    const std::size_t lineStart = nl == std::string_view::npos ? 0 : nl + 1;
+    if( src.substr( lineStart, at - lineStart ).find_first_not_of( " \t" ) != std::string_view::npos )
+    {
+        return false;   // the line's first non-blank byte is no node start here: it continues a string or comment
+    }
+    std::size_t lineEnd = src.find( '\n', at );
+    lineEnd = lineEnd == std::string_view::npos ? src.size() : lineEnd;
+    std::string_view t = src.substr( at, lineEnd - at );
+    while( !t.empty() && ( t.back() == ' ' || t.back() == '\t' || t.back() == '\r' ) )
+    {
+        t.remove_suffix( 1 );
+    }
+    if( !debugPrintRule( t, lang ) )
+    {
+        return false;
+    }
+    const TSNode parent = ts_node_parent( n );
+    if( !ts_node_is_null( parent ) && std::string_view( ts_node_type( parent ) ).find( "argument" ) != std::string_view::npos )
+    {
+        return false;
+    }
+    return !isFlagGuardedPrint( n, t, src );
+}
+
+// The walk's debug-print step for one node: the pre-order walk meets the nodes of a row in start-byte order, so the FIRST node
+// seen on a new row is the outermost one at its earliest byte — the line's first token when the line is code. One test per row.
+inline void noteDebugPrintRow( TSNode n, std::string_view src, Lang lang, std::uint32_t& debugRow, std::vector<ShapeSpan>& out )
+{
+    const std::uint32_t row = ts_node_start_point( n ).row;
+    if( row == debugRow )
+    {
+        return;
+    }
+    debugRow = row;
+    if( isDebugPrintLine( n, src, lang ) )
+    {
+        out.push_back( { ts_node_start_byte( n ), ts_node_end_byte( n ), kShapeDebugPrint } );
+    }
+}
+
 // The tag this ONE node carries, if any — empty for almost every node.
 inline std::string_view shapeOfNode( TSNode n, std::string_view src, Lang lang, std::vector<TSNode>& stmts )
 {
@@ -1612,6 +1789,9 @@ inline void walkHandlerShapes( TSNode root, std::string_view src, Lang lang, std
     std::vector<TSNode> kids;
     std::vector<TSNode> stmts;
     ChildCursor         cursor( root );
+    std::uint32_t       debugRow = ~std::uint32_t( 0 );   // the last source row the debug-print line test has seen (one test per row)
+    const bool          debugLang = lang != Lang::Bash && lang != Lang::Markdown && lang != Lang::Json && lang != Lang::Toml
+                                  && lang != Lang::Yaml && lang != Lang::Proto && lang != Lang::Unknown;
     stack.push_back( { root, 0 } );
     while( !stack.empty() )
     {
@@ -1630,6 +1810,10 @@ inline void walkHandlerShapes( TSNode root, std::string_view src, Lang lang, std
                         "shapeOfNode answers one of the five tags or none" );
                 out.push_back( { ts_node_start_byte( frame.node ), ts_node_end_byte( frame.node ), tag } );
             }
+        }
+        if( debugLang )
+        {
+            noteDebugPrintRow( frame.node, src, lang, debugRow, out );
         }
         collectChildren( frame.node, cursor.cur, kids );
         for( std::size_t c = kids.size(); c > 0; --c )

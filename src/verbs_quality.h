@@ -1866,6 +1866,11 @@ inline constexpr const char* kQdPlaceholderLegend =
     "placeholder never gates: the finding is the stub or TODO the change added, never something that existed getting "
     "worse. origin= is the symbol's own; on one that existed at the baseline it is sev=\"minor\". ";
 
+// Emitted only when a placeholder row carries facet="debug-leftover": what the facet counts.
+inline constexpr const char* kQdDebugLeftoverLegend =
+    "placeholder facet=\"debug-leftover\": the row's growth includes a native debug print the change added as a code line "
+    "(print, console.log, fmt.Println, dbg!, System.out.println, NSLog, p/pp/puts...), counted outside tests, vendored code, "
+    "CLI/script/tool paths and functions named for output; was= and now= count stubs, TODOs and prints together. ";
 // Emitted only when a perf-shape row is in the document: what the row is (a hint), its one rule today, and its floors.
 inline constexpr const char* kQdPerfShapeLegend =
     "perf-shape is a hint and never gates: the change added a shape that costs later, inside a symbol it wrote; rule= names "
@@ -2169,6 +2174,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && r.isMinor; },      kQdMaskReportOnlyLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && !r.facet.empty(); }, kQdFailureDefaultLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "placeholder" && !r.facet.empty(); },   kQdDebugLeftoverLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "perf-shape"; },                        kQdPerfShapeLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
