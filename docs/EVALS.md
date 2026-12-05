@@ -1731,7 +1731,7 @@ is installed for this repo."): 15 of 153 measured sessions spent a request, abou
 ripwire` before their first real call. Two lines were shortened with the same meaning: 1,774 B to 1,772 B. Not measured.
 On 2026-12-04 (ZSH-LINE) the line "zsh: quote globs (grep -r --include='*.h', find -name '*.py'); an unmatched * or ? aborts
 the whole command." was added after the search-on-your-own line: an agent's own unquoted glob aborted the whole command under zsh
-in 609 of 1,243 measured sessions (49 %), 0.87 % of session cost. 1,774 B to 1,883 B. Not measured.
+in 609 of 1,243 measured sessions (49 %), 0.87 % of session cost. 1,772 B to 1,881 B. Not measured.
 
 ### Terminal-by-default `--for` — T3 round, PRE-REGISTERED 2026-08-12 (before the change)
 
