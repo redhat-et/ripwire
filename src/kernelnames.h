@@ -22,6 +22,7 @@
 #include "langfacts.h"          // langFacts( l ).api.mark: the C family the records are read in
 #include "model.h"
 #include "resolve.h"            // includerDir: a repo-relative path's directory
+#include "infra/sortutil.h"    // sortutil::binarySearch / equalRange: the house ordered searches (searchcallcheck)
 #include "infra/namesplit.h"   // namesplit::isIdentChar / isIdentStart: the one ASCII identifier pair
 
 namespace rw
@@ -312,7 +313,7 @@ public:
         std::ranges::sort( macros );
         for( const Reference* r : macroUses )
         {
-            if( std::ranges::binary_search( macros, std::string_view( r->recvVar ) ) )
+            if( sortutil::binarySearch( macros, std::string_view( r->recvVar ) ) )
             {
                 raws.push_back( Raw{ r->calleeName, r->fieldName(), r->fileId, false } );
             }
@@ -330,7 +331,7 @@ public:
         for( NodeId id = 0; id < ing.symbols.size(); ++id )
         {
             const Symbol& s = ing.symbols[id];
-            if( kernelNameLang( s.lang ) && std::ranges::binary_search( wanted, std::string_view( s.name ) ) )
+            if( kernelNameLang( s.lang ) && sortutil::binarySearch( wanted, std::string_view( s.name ) ) )
             {
                 defs.emplace_back( std::string_view( s.name ), id );
             }
@@ -338,7 +339,7 @@ public:
         std::ranges::sort( defs );
         for( const Raw& x : raws )
         {
-            const auto [ lo, hi ] = std::ranges::equal_range( defs, x.impl, {}, &std::pair<std::string_view, NodeId>::first );
+            const auto [ lo, hi ] = sortutil::equalRange( defs, x.impl, {}, &std::pair<std::string_view, NodeId>::first );
             // the definition the export line means: of the export's own file (a self export), else of its directory (the shader
             // source includes the header that defines it), else every definition of that name — the candidate count says so
             const std::string_view dir = includerDir( ing.files[ x.fileId ] );
@@ -392,7 +393,7 @@ public:
     // A whole-name literal is always listed. The rule hides sites, so the legend says it (valuerefs.h kKernelNameDispatchLegend).
     bool reaches( const Reference& r, const Symbol& s ) const
     {
-        const auto [ lo, hi ] = std::ranges::equal_range( m_exports, s.id, {}, &Export::impl );   // empty: s is no kernel
+        const auto [ lo, hi ] = sortutil::equalRange( m_exports, s.id, {}, &Export::impl );   // empty: s is no kernel
         return std::any_of( lo, hi, [ & ]( const Export& e ) { return lists( r, e ); } );
     }
     // Does site `r` name any kernel at all? A string that lists under nothing is no site: no row on either side.

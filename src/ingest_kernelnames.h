@@ -576,7 +576,7 @@ inline void pruneKernelNameRefs( std::vector<RawRef>& refs )
     std::ranges::sort( macros );
     for( const RawRef& r : refs )
     {
-        if( kind( r ) == kKernelExportMacroUse && std::ranges::binary_search( macros, std::string_view( r.recvVar ) ) )
+        if( kind( r ) == kKernelExportMacroUse && sortutil::binarySearch( macros, std::string_view( r.recvVar ) ) )
         {
             exported.push_back( r.name );
         }
@@ -586,7 +586,7 @@ inline void pruneKernelNameRefs( std::vector<RawRef>& refs )
     const auto fitsAny = [ & ]( const RawRef& r )
     {
         const bool exact = kind( r ) == kKernelSiteExact;
-        if( exact && std::ranges::binary_search( exported, std::string_view( r.name ) ) )
+        if( exact && sortutil::binarySearch( exported, std::string_view( r.name ) ) )
         {
             return true;
         }

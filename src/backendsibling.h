@@ -403,8 +403,8 @@ inline SiblingAnswer backendSiblingsOf( const IngestResult& ing, const SiblingIn
     const std::string    key = opKeyOf( f.name );
     std::vector<Sibling> rows;
     std::vector<char>    fileNamed( ing.files.size(), 0 );
-    const auto           lo = std::lower_bound( ix.keys.begin(), ix.keys.end(), key,
-                                                []( const SiblingIndex::Key& k, const std::string& v ) { return sortutil::svLess( k.key, v ); } );
+    const auto           lo = sortutil::lowerBound( ix.keys.begin(), ix.keys.end(), key,
+                                                    []( const SiblingIndex::Key& k, const std::string& v ) { return sortutil::svLess( k.key, v ); } );
     for( auto it = lo; !key.empty() && it != ix.keys.end() && it->key == key; ++it )
     {
         const Symbol& s  = ing.symbols[it->id];
