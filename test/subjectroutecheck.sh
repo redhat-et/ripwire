@@ -8,6 +8,8 @@
 #        verb="--defs=X">, the definitions root): a keyword in the backticks (C `struct`), a kind word beside the name (Python),
 #        several definitions (C + C++: defs= counts both), a name with no code shape (TS), one extra clause (C); under report it is not.
 #        A qualified subject (`Req.parseBody`) is not routed: the --for answer's <reexports> / <shortkey> rows prove the qualifier
+#        (a two-wh-word question — "defined, and what is its signature?" — is multi-part: HOW-NOT-DEFS-ROUTE keeps it off --defs,
+#        forroute.h multiPartQuestion, so its row wants no route)
 #   (L)  FIND-LITERAL: a quoted text and no name is answered by --grep on it (<route kind="find-literal">); a text the tree does not
 #        hold is not routed (the --for answer); under report neither is routed (the RT3 LITERAL veto). A dotted literal the tree does
 #        not hold is not routed either, though its last segment has hits: P1's last-segment retry is a name's, never a literal's
@@ -54,7 +56,7 @@ W	Where is `struct window_pane` defined?	where-defined	--defs=window_pane	-
 W	Where is the `Loader` class defined?	where-defined	--defs=Loader	-
 W	Where is `render` defined, for each backend?	where-defined	--defs=render	-
 W	Where is `Store` defined?	where-defined	--defs=Store	-
-W	Where is `layout_fix` defined, and what is its signature?	where-defined	--defs=layout_fix	-
+W	Where is `layout_fix` defined, and what is its signature?	-	-	-
 W	Where is `Req.parseBody` defined?	-	-	-
 L	Where is the string "connection refused" produced?	find-literal	--grep='connection refused'	-
 L	Where is the error text "no such message anywhere" raised?	-	-	-
