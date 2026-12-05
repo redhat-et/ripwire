@@ -965,6 +965,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // affected: src/verbs_change.h runAffected (+ src/testmap.h resolveAffectedSeeds/affectedAnswer)
     { "seeds", "seeds=N: symbols the argument matched; only those outside test files seed the caller walk", false, "affected", MapHeaderRead::No, {}, "affected" },
     { "seed_test_files", "seed_test_files=N: matched files that are TESTS; listed to run (seed_kind=test), never walk seeds", false, "affected", MapHeaderRead::No, {}, "affected" },
+    // E9 (testmap.h partitionAffectedSeedsByTestPath / kSeedTestHelpersLegend): present only when nonzero
+    { "seed_test_helpers", "seed_test_helpers=N: of seed_test_files, test-tree helpers not tests by their language's name rule (Go non-_test.go); listed AND walk seeds", false, "affected", MapHeaderRead::No, {}, "affected" },
     { "tests", "tests=N: test files listed to run (the rows)", false, "affected", MapHeaderRead::No, {}, "affected" },
     { "reached", "reached=N: symbols the transitive caller walk reached from the seeds (seeds excluded)", false, "affected", MapHeaderRead::No, {}, "affected" },
     { "script_gates_unmodelled", "script_gates_unmodelled=N: test/*.sh runners; their subprocess reach is unmodelled, never in tests=/reached=", false, "affected", MapHeaderRead::No, {}, "affected" },

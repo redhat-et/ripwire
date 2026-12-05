@@ -308,6 +308,7 @@ for _g in \
     affectedcheck \
     affectedfoldcheck \
     affectedgroupcheck \
+    affectedhelpercheck \
     affectedpathcheck \
     agentloopaccountingcheck \
     agentloopclaudecheck \
