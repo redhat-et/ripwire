@@ -1108,6 +1108,7 @@ for _g in \
     rootspellingcheck \
     roundcderivecheck \
     routecheck \
+    routedclasscapcheck \
     routeedgecheck \
     routehookcheck \
     routeoncecheck \

@@ -8,6 +8,7 @@
 #include "partialwarn.h"   // F1, the partial-answer evidence (lane W1, frozen)
 #include "questionsubject.h"   // QSUBJECT (card S1): the report-only subject= on <route/>
 #include "lookupstop.h"        // S4 STOP-PAGE: a routed exact where-defined / find-literal answer is a stop page
+#include "routedclasscap.h"    // ROUTED-VERB-BUDGET: the routed answer held to its question's class cap, with the act line
 
 // verbs_forroute.h — RT1 (owner decision 2026-11-18): a --for question that NAMES its symbol and asks a call-graph question is
 // answered by the verb that answers it, ROUTED.
@@ -878,9 +879,9 @@ inline void routeSubjectInto( RoutedHead& h )
     }
 }
 
-// Write the routed answer: the head, `page` as its last child when it rendered as a --for answer (else the route stops claiming
-// one: page1= is dropped), then the stderr of what was served. Returns the verb's exit code.
-inline int writeRouted( const RoutedAnswer& ra, RoutedHead& h, const RouteRender* page )
+// The routed answer as it is written: the head, `page` as its last child when it rendered as a --for answer (else the route stops
+// claiming one: page1= is dropped), the subject. Returns whether the page was carried.
+inline bool finishRouted( const RoutedAnswer& ra, RoutedHead& h, const RouteRender* page )
 {
     const bool hasPage = page != nullptr && page->captured && page->rc == 0 && rw::findCompactRoot( page->out ).tag == "ctx";
     if( hasPage )
@@ -892,6 +893,27 @@ inline int writeRouted( const RoutedAnswer& ra, RoutedHead& h, const RouteRender
         h.doc.erase( at, std::string_view( " page1=\"1\"" ).size() );
     }
     routeSubjectInto( h );
+    return hasPage;
+}
+
+// ROUTED-VERB-BUDGET (routedclasscap.h): the class cap this run's routed answer is held to; 0 where the class budget does not apply.
+// CLI only: MCP `for` serves its own answer under MCP's limit/offset contract with the full legend, which the class budget never
+// capped, so a routed MCP answer it could not hold would fall back to a LARGER page (mcpforroutepagecheck R1: deep/imp 12,841 B over
+// the 12,000 B page). mcpForVerbRoute keeps RL1/MR1's seam unchanged; the rule is the same where the class budget applies.
+inline std::size_t routedClassCap( const MainDispatch& d )
+{
+    return rw::routedcap::routedClassCapOn() ? forClassCapBytes( d.cfg ) : 0;
+}
+
+// Write the finished routed answer, then the stderr of what was served. Returns the verb's exit code; nullopt (nothing written) when
+// it cannot be held to its class cap — the caller serves the --for answer.
+inline std::optional<int> serveRouted( const MainDispatch& d, const RoutedAnswer& ra, RoutedHead& h, const RouteRender* page )
+{
+    const bool hasPage = finishRouted( ra, h, page );
+    if( !rw::routedcap::holdRoutedToClassCap( h.doc, d.ing, routedClassCap( d ) ) )
+    {
+        return std::nullopt;
+    }
     std::fwrite( h.doc.data(), 1, h.doc.size(), stdout );
     std::fwrite( ra.verb.err.data(), 1, ra.verb.err.size(), stderr );
     if( hasPage )
@@ -931,10 +953,10 @@ std::optional<int> runForVerbRoute( const MainDispatch& d )
     h.pageBytes = d.cfg.forPageBytes;
     if( !ra->wantPage )
     {
-        return fitRoutedHead( d, *ra, h, d.cfg.forPageBytes ) ? std::optional<int>( writeRouted( *ra, h, nullptr ) ) : std::nullopt;
+        return fitRoutedHead( d, *ra, h, d.cfg.forPageBytes ) ? serveRouted( d, *ra, h, nullptr ) : std::nullopt;
     }
     const std::optional<RouteRender> page = carryRoutedPage( d, *ra, h );
-    return page ? std::optional<int>( writeRouted( *ra, h, &*page ) ) : std::nullopt;   // nullopt: the --for answer, its own page 1
+    return page ? serveRouted( d, *ra, h, &*page ) : std::nullopt;   // nullopt: the --for answer, its own page 1
 }
 
 }   // namespace — verbs_forroute.h section of main.cpp

@@ -75,7 +75,9 @@ for line in p.stdout.splitlines():
         sys.stdout.write("".join(c.get("text", "") for c in r.get("result", {}).get("content", [])))
 PY
 }
-cli(){ ( cd "$DIR" && "$BIN" "$1" --for="$2" 2>/dev/null ); }
+# ROUTED-VERB-BUDGET (src/routedclasscap.h): the CLI's routed answer is held to its class cap and carries an act line; MCP `for` has no
+# class cap and serves RL1/MR1's routed answer (verbs_forroute.h routedClassCap), so its twin is the CLI answer with that rule off
+cli(){ ( cd "$DIR" && RIPWIRE_ROUTED_CLASS_CAP=0 "$BIN" "$1" --for="$2" 2>/dev/null ); }
 # the rows: comments dropped, root= dropped, and everything from the carried <ctx task= on cut (its own surface's page)
 rows(){ python3 -c '
 import re, sys

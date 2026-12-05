@@ -28,6 +28,9 @@
 # Arm classes: [P] positive — RED on the base binary (lane/af1-answerfirst + lane/v1-verbdef, which has no route): that is
 # the control; [N] the route must NOT fire — the answer is the unrouted --for byte for byte; [C] holds on every binary.
 set -u
+# ROUTED-VERB-BUDGET (src/routedclasscap.h): this gate pins the routed answer's own shape (RT1-RT3, KB1, S2-S4); the class-cap rule
+# that adds its act line, cores its legend or serves the --for page instead is pinned by test/routedclasscapcheck.sh, so it is off here.
+export RIPWIRE_ROUTED_CLASS_CAP=0
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
