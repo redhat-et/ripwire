@@ -390,7 +390,9 @@ if command -v python3 >/dev/null 2>&1; then
 import json, sys
 try:
     d = json.loads( sys.stdin.read() )
-    if "result" in d: d = json.loads( d["result"]["content"][0]["text"] )
+    if "result" in d:
+        if d["result"].get( "isError" ): print( "ISERROR %s" % d["result"]["content"][0]["text"][:200] ); raise SystemExit
+        d = json.loads( d["result"]["content"][0]["text"] )
 except Exception as e: print( "BROKEN %s" % e ); raise SystemExit
 rs = d.get( "r", [] )
 print( "FACET %d" % sum( 1 for r in rs if r.get( "kind" ) == "placeholder" and r.get( "facet" ) == "debug-leftover" ) )'
