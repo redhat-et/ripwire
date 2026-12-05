@@ -54,7 +54,10 @@
 #   (for_in_clause/if_clause, match_statement, conjunction/disjunction/elvis/nil-coalescing, Ruby `binary`) and folded the
 #   Swift catch_block test into Kotlin's line: 310 -> 309. Its Elixir follow-up moved the `stab_clause` decision from cc_walk's
 #   `lang == Lang::Elixir` disjunct into cc_elixirControlFacts: 309 -> 308. Measured with the lane binaries by langidentitycheck.
-ceiling	308
+# 308 -> 309 (int-071 round 2, the integration): the lane measured 308 on its own base, which lacked ride-071 CUDA-CONST-DEFS'
+#   `file.le.lang == Lang::Cpp` (fe16417df, ingest_names.h; the round-1 integration carried it under the 310 ceiling). With both:
+#   310 at fa5e6ac75, 309 after the Elixir follow-up's stab_clause move. Measured with this tip's binary by langidentitycheck.
+ceiling	309
 perlang	ingest_elixir.h
 perlang	elixir_resolve.h
 perlang	ingest_clojure.h
