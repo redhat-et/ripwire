@@ -1703,6 +1703,15 @@ inline void writeSituation( std::FILE* out, const std::string& root, const Inges
     rw::emitTo( out, "        script_gates_unmodelled={} — test/*.sh gates never appear above: script-to-binary "
                        "edges are not call edges (a path count)\n",
                   scriptGatesUnmodelledCount( ing ) );
+    // lane G6 (GPU audit HIGH-4): the same blindness for a changed GPU entry point — the host binds it by name, so the walk
+    // above starts with nothing to walk, and "(none transitively reach these files)" would read as "nothing tests this".
+    if( const NameBoundSeeds nb = nameBoundEntrySeeds( ing, g, changedSyms ); nb.count > 0 || nb.unread )
+    {
+        rw::emitTo( out, "        name_bound={}{} — changed GPU entry points (CUDA __global__, Metal kernel/vertex/fragment) with no caller edge: a "
+                           "host binds them by name (a string, a function pointer, a macro-built launch), which no walk here follows; the "
+                           "tests to run are the host's\n",
+                      nb.count, nb.unread ? " (a floor: a changed file could not be read back)" : "" );
+    }
 
     // (3) co-change partners NOT in the diff — "you usually edit these together; did you forget?"
     // A4-P10: mine the commit file-sets ONCE (not one `git log` popen per probed file) and answer every probe
@@ -1981,6 +1990,9 @@ struct TestGateResult
     // file. Set by the CLI arm after the gate is computed; never part of hasObligations (exit 4 keeps its one
     // meaning) — the arm exits 6 (partial, never 0) when it is non-empty and nothing gates.
     std::vector<UnusedItem>    unused;
+    // lane G6 (GPU audit HIGH-4): changed symbols that are caller-less GPU entry points (testmap.h nameBoundEntrySeeds) —
+    // bound by name, so neither tests= nor untested= can speak for them; name_bound=, absent at zero.
+    NameBoundSeeds             nameBound;
 };
 
 // --test-gate's exit code. AF5 (owner ruling 2026-11-21, "answer, never pass"): a list with an unusable item
@@ -2028,6 +2040,7 @@ inline TestGateResult computeTestGateFor( const IngestResult& ing, const Graph& 
 
     // blast radius — the ONE traversal (reused, not re-implemented): everything that transitively reaches the
     // changed symbols. Coverage — the forward dual from every test-file symbol (what the tests transitively call).
+    r.nameBound = nameBoundEntrySeeds( ing, g, changedSyms );   // lane G6: before the walk, which has nothing to start from for these
     std::vector<std::uint32_t> gateDepth;   // H2H-Graft F1: hops per reached node, for the <t> rows
     const std::vector<NodeId>  reach = transitiveCallersDepth( g, changedSyms, &gateDepth );
 
@@ -2390,7 +2403,8 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
     const TestRunnerIndex gateRunners( ing, root );
     const JoinedTestRows  tgRows = testRowsList( gateRunners, evidenceRowsOut( r.testRows, EvDialect::Xml, tgPathRel ), TestRowShape{ RowDialect::Xml, "t", {}, /*fold=*/true }, ex );
     const std::string tgUnused = unusedItemRowsXml( r.unused, ex );   // AF5: empty when every listed item resolved
-    rw::emitTo( out, "<!-- {}{}{}{}{}{}{}{}{}-->{}", kTestGateLegend,
+    const std::string tgNameBound = nameBoundAttrXml( r.nameBound );   // lane G6: empty unless a changed symbol is a caller-less GPU entry point
+    rw::emitTo( out, "<!-- {}{}{}{}{}{}{}{}{}{}-->{}", kTestGateLegend,
                   tgHasRows ? kTestGateRowLegend : "", std::string_view( kTestRowEvidenceLegend.data(), tgHasRows ? int( kTestRowEvidenceLegend.size() ) : 0 ),
                   runFirstLegend( !tgRunFirst.empty() ),   // exactly when the root carries run_first=
                   ( runHintClauseIfRows( testRows, runsAreRootRelative( ing, root ) )   // the ONE gate: this clause is about <t> rows, so an untested-only report pays nothing
@@ -2402,6 +2416,7 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
                     + rw::declinedCallsGateLegend( r.declinedCalls > 0 && g.gateDeclinedCalls > 0 ) ).c_str(),   // the short form above makes no
                     // claim the standard-member gate's declines would contradict, so its clause stays off this budgeted legend
                   tgUnused.empty() ? std::string() : ( std::string( kTestGateUnusedLegend ) + std::string( kUnusedReasonsLegend ) ),
+                  tgNameBound.empty() ? std::string_view() : kNameBoundLegend,   // lane G6: exactly when the root carries name_bound=
                   rw::rootRelPathsLegend( !tgRootAttr.empty() ) );
     // shown_tests= / tests_capped= are DERIVED from the rows this document actually emits, not asserted.
     // tests_capped= was the string literal "0" — a disclosure that could never become "1", so if a <t> row
@@ -2413,7 +2428,7 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
     rw::emitTo( out, "<test-gate changed=\"{}\" impacted=\"{}\" tests=\"{}\" untested=\"{}\" untested_modscope=\"{}\""
                        " shown_tests=\"{}\" tests_capped=\"{}\" shown_untested=\"{}\" untested_capped=\"{}\""
                        " script_gates_unmodelled=\"{}\" script_gates_registered=\"{}\" script_gates_mapped=\"{}\""
-                       " script_gates_unresolved_dynamic=\"{}\" ccx_bar=\"{}\"{}{}{}{}{}{}{}{}{}>",
+                       " script_gates_unresolved_dynamic=\"{}\" ccx_bar=\"{}\"{}{}{}{}{}{}{}{}{}{}>",
                   r.changedFiles, r.impactedSymbols, testRows, r.untested.size(), r.untestedModscope,
                   shownTests, shownTests < testRows ? 1 : 0, shownRows, shownRows < r.untested.size() ? 1 : 0,
                   scriptGatesUnmodelledCount( ing ),
@@ -2424,6 +2439,7 @@ inline void writeTestGateReport( std::FILE* out, const IngestResult& ing, const 
                   gitstamp::atAttr( root ).c_str(), tgRootAttr.c_str(),
                   declinedCallsAttrXml( r.declinedCalls ).c_str(),   // callers the radius could not walk; absent at zero
                   r.unused.empty() ? std::string() : std::format( " unused=\"{}\"", r.unused.size() ),   // AF5: absent at zero
+                  tgNameBound.c_str(),   // lane G6: the changed symbols no walk can reach; absent at zero
                   testGateGranularityAttrXml( r ).c_str(),   // the symbol-granular change set; absent without hunk evidence
                   nextAttrXml( testGateNextInvocation( ing, r, gateRunners ) ).c_str()  );   // P3 (L7)
     rw::emitRaw( out, tgRows.text.c_str() );   // E1: <g> where no runner is derivable; PATH-FOLD: pf= where the listing folds
