@@ -1285,6 +1285,7 @@ for _g in \
     versioncheck \
     versionlabelcheck \
     vrdeclscanlinearcheck \
+    vribysymbolcheck \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \
