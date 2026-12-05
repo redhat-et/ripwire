@@ -182,7 +182,14 @@ EOF
 # row reading rides only with a super-linear row). Measured on this fixture, base af1ffa1be vs the lane: clean 2754 -> 2782,
 # dirty 4082 -> 4110 and refpair 4486 -> 4514 without the registered qd-similar clause, scope 5356 -> 5384; no other legend
 # byte moved. clean and scope stay under their pins; dirty and refpair take the next multiple of 100.
-run_budget qd_clean       2800  8574  "$FX"  --quality-delta
+# qd 2800/4100/5400/4500 -> 2900/4200/5500/4600 (2026-12-05, train integration/m5-1204-qd, the fifteenth kind perf-shape from
+# lane qd-perf-shape): the ALWAYS-printed core's kind list names it ("FOURTEEN" -> "FIFTEEN", ", perf-shape (a hint: rule= names
+# the shape)"), which every form states because kind= can name it in every form (+42 B, the same sentence). Measured on CI's
+# Release leg for the train (run 47488567830, shard 4/4): clean 2803 (3 over 2800), dirty/scope/refpair 37/11/41 B over their pins
+# past the registered present-only clauses. Each pin is the next multiple of 100 over the old one, as for the twelfth and
+# thirteenth kinds.
+# train-072 (2026-12-07): both kinds ride (super-linear 15th + perf-shape 16th): pins re-measured on the train tip.
+run_budget qd_clean       2900  8574  "$FX"  --quality-delta
 printf '%s' "$DIRT" >> "$FX/src/base.cpp"
 # qd_dirty 3800 -> 3900 (2026-09-10, the string/perf round): the --quality-delta legend gained two facts a reader
 # needs to act on a row — the api-new-surface= count (one sentence, +105 B in every form, "printed even at zero"
@@ -191,7 +198,7 @@ printf '%s' "$DIRT" >> "$FX/src/base.cpp"
 # Three forms still clear their ceilings; the dirty form's 3800 had 158 B of headroom and the two sentences cost
 # 213 there, so the ceiling moves by less than the growth (45 B of headroom left) — a ratchet, not an allowance.
 run_budget qd_dirty       4200  8574  "$FX"  --quality-delta
-run_budget qd_dirty_scope 5400 10512  "$FX"  --quality-delta "--scope=src/*"
+run_budget qd_dirty_scope 5500 10512  "$FX"  --quality-delta "--scope=src/*"
 # sd_uses 3800 -> 4100 (2026-10-07, lane count-floor-068, CALLSITE-LINE): every safe-delete <c> row now carries
 # sites_l=, the caller's call-site LINES beside p= (the caller's definition line) — graded answers that named every
 # caller were scored wrong for printing only definition lines — and the law this gate pins (no emitted name is

@@ -19,6 +19,7 @@
 #   (LM)  the MCP twin: legend:"last" is REFUSED (closed set compact|full|ref), never accepted and ignored
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"   # the throwaway fixture repos must not answer from an inherited GIT_DIR / agent home
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 if [ ! -x "$BIN" ]; then echo "no ripwire binary at $BIN -- build first (cmake --build build -j)"; exit 2; fi
