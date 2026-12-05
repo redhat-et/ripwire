@@ -411,7 +411,20 @@ constexpr std::uint32_t kCacheVersion = 59;           // 59: #995 CYCLE-TYPECHEC
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 366;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 370;          // bump on any grammar/.scm/extraction change
+                                                      // 370 = 2026-12-05, train m5-1204-gpu: ONE bump above every lane number in play (each GPU lane carried the
+                                                      //   placeholder 368 / rich 369, as does G6 #1002), rich file tag 371, for four extraction changes landed together:
+                                                      //   - gpu-string-bind (G1): C/C++/ObjC kernel-name records (RefRole::Pattern, qualifier k*: ingest_kernelnames.h) —
+                                                      //     host string sites and host_name / macro / kernel-function exports.
+                                                      //   - gpu-cuda-headers (G2): a C++-spelled header (.h/.hpp/.hh/.hxx) whose LIVE code carries a CUDA marker (__global__,
+                                                      //     __device__, __shared__, a <<< launch) parses under tree_sitter_cuda (ingest_crawl.h rerouteByContent), so its
+                                                      //     launches extract as call refs; a record cached under the C++ grammar for the same bytes would be served stale.
+                                                      //   - fn-as-value-refs (G3): a C/C++/CUDA function named as a VALUE through a template-id (`twice<int>`), a qualified
+                                                      //     name (`ns::f`, `Cls::make`, `cu::kern<Op, In>`, `::f`) or under a cast (`(void*)f`) is a Value row
+                                                      //     (ingest_valuerefs.h transparent, memberPointerValueAt; test/fnvaluecheck.sh).
+                                                      //   - metal-parse (G5): the Metal qualifier mask (src/metalmask.h). A Metal source (.metal, or a .h its own bytes show
+                                                      //     is one) whose first parse holds error bytes is re-parsed with stage/address-space qualifiers masked.
+                                                      //   kCacheVersion unchanged: no record changes shape. Caches written by 366 hold the old extraction.
                                                       // 366 = 2026-12-03, train-072: ONE bump above the train's 364 (rich file tag 367) for two community
                                                       //   PRs cherry-picked together (each carried 359 on its branch):
                                                       //   - #993 (@inverteum): Java enhanced_for_statement is a decision, a nesting control and an ev loop,

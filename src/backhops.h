@@ -688,7 +688,7 @@ private:
     // `o[ 'p' + e ] = fn`; both are still <pd> clues, ingest_valuerefs.h emitPattern).
     static bool isCall( const Reference& r ) noexcept
     {
-        return r.role == RefRole::Pattern && ValueRefIndex::scopeOf( r ) == 'x';
+        return r.role == RefRole::Pattern && ( ValueRefIndex::scopeOf( r ) == 'x' || isKernelNameSite( r ) );   // GPU-STRING-BIND: a host string that names a kernel binds it
     }
     // Built on first use, and only when the tree holds a usable template lookup: every other tree pays one reference scan.
     bool any() const

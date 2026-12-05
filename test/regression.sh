@@ -343,6 +343,7 @@ for _g in \
     attribmultidefcheck \
     attrvocabcheck \
     auditregresscheck \
+    backendsiblingcheck \
     barrelshortkeycheck \
     baselinecheck \
     baselinedirtycheck \
@@ -581,6 +582,7 @@ for _g in \
     fnliteralcheck \
     fnptrcheck \
     fnslotcheck \
+    fnvaluecheck \
     fnvbasischeck \
     foranchornscheck \
     foranswerfirstcheck \
@@ -663,6 +665,7 @@ for _g in \
     gointerfacecheck \
     gokindcheck \
     goscopecheck \
+    gpustringbindcheck \
     graphformendpointscheck \
     graphlegendbudgetcheck \
     graphqueryrefusecheck \

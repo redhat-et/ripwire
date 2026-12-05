@@ -1853,6 +1853,13 @@ private:
             const TSNode first = ts_node_child( p.node, 0 );
             return text( first ) == "&";
         }
+        // FN-AS-VALUE (C family; test/fnvaluecheck.sh): the operand of a cast (`(void*)f`: the value, never the type) and the name of a
+        // template-id (`twice<int>`: the function, never an argument) stand where their wrapper stands. A template-id that is CALLED
+        // sits in a call's function field, which classify() never reads as a value position.
+        if( cFamilyWrapper( t, c ) )
+        {
+            return true;
+        }
         if( kindIs( t, "conditional_expression" ) || kindIs( t, "ternary_expression" ) )
         {
             if( m_fam == VrFam::Py )
@@ -1862,6 +1869,16 @@ private:
             return c.field != 0 && ( c.field == m_fConsequence || c.field == m_fAlternative );
         }
         return c.field != 0 && passesOperator( p, c );
+    }
+
+    // FN-AS-VALUE: is `c` the operand of a C-family cast or the name of a C++ template-id (parent kind `t`)?
+    bool cFamilyWrapper( const char* t, const VrAnc& c ) const noexcept
+    {
+        if( m_fam != VrFam::C || c.field == 0 )
+        {
+            return false;
+        }
+        return ( kindIs( t, "cast_expression" ) && c.field == m_fValue ) || ( kindIs( t, "template_function" ) && c.field == m_fName );
     }
 
     // A value-preserving binary operator (kVrPassOps) whose operand `c` can be the expression's result.
@@ -2222,19 +2239,51 @@ private:
 
     // FN-SLOT S2 (C++, model.h kVrSlotLangs memberPointers): `&Cls::m` in a value position — a Value row naming m with memberRoot
     // = Cls (the class segment written last before m; a template `Cls<T>` is Cls), resolved to that class's method m only
-    // (valuerefindex.h ownedBy). A bare `Cls::m` (a static member or a namespace function), an operator or destructor name, and
-    // a member pointer to data (no method m) are no rows.
+    // (valuerefindex.h ownedBy). An operator or destructor name and a member pointer to data (no method m) are no rows.
+    // FN-AS-VALUE (test/fnvaluecheck.sh): the same row for a QUALIFIED function named without `&` or as a template-id
+    // (`ns::worker`, `Cls::make`, `cu::binary_g<Op, In, Out>`): memberRoot = the last scope segment, which the join reads as a
+    // class when the repo defines one of that name and as a NAMESPACE otherwise (valuerefindex.h namespaceFunctionsOf). `::f`
+    // names the global scope: a bare-name row no local or parameter can hide. A qualified name that is called, declared or
+    // a type is in no value position (classify), and a segment of a longer chain is read once, at the outermost node.
     void memberPointerValueAt( std::size_t i )
     {
-        if( i < 2 || !kindIs( m_anc[i - 1].kind, "pointer_expression" ) || text( ts_node_child( m_anc[i - 1].node, 0 ) ) != "&" )
+        if( i < 2 || kindIs( m_anc[i - 1].kind, "qualified_identifier" ) )
         {
             return;
         }
-        // the written chain `[::]a::b::Cls::m`: every scope segment, the class last
+        // The position FIRST: most qualified names are a callee, a declarator or a type, and the chain is only worth reading for a value.
+        std::size_t j = i;
+        while( j > 1 && transparent( j ) )
+        {
+            --j;
+        }
+        Slot s;
+        if( !classify( i, j, s ) )
+        {
+            return;
+        }
         std::vector<std::string_view> segs;
-        TSNode                        scope = child( m_anc[i].node, m_fScope );
-        TSNode                        name  = child( m_anc[i].node, m_fName );
-        const bool                    anchored = ts_node_is_null( scope );
+        const bool   anchored = ts_node_is_null( child( m_anc[i].node, m_fScope ) );
+        const TSNode name     = qualifiedChain( m_anc[i].node, segs );
+        if( ts_node_is_null( name ) )
+        {
+            return;
+        }
+        if( segs.empty() )
+        {
+            landValue( i, j, text( name ), s, false, {} );   // `::f` / `&::f`: the global namespace, no owner
+            return;
+        }
+        landValue( i, j, text( name ), s, false, segs.back(), memberScopeOf( segs, anchored ) );
+    }
+
+    // The written chain `[::]a::b::Cls::m` of qualified_identifier `q`: every scope segment into `segs` (the class or namespace
+    // last) and the function's identifier returned (`ns::f<T>`: f). A null node when the last name is no identifier (an operator,
+    // a destructor, a type) or the last segment is unreadable.
+    TSNode qualifiedChain( TSNode q, std::vector<std::string_view>& segs ) const
+    {
+        TSNode scope = child( q, m_fScope );
+        TSNode name  = child( q, m_fName );
         for( int guard = 0; guard < 8; ++guard )
         {
             if( !ts_node_is_null( scope ) )
@@ -2248,22 +2297,12 @@ private:
             scope = child( name, m_fScope );
             name  = child( name, m_fName );
         }
-        if( segs.empty() || segs.back().empty() || ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "identifier" ) )
+        if( !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "template_function" ) )
         {
-            return;   // `&::f`: the global namespace, no class
+            name = child( name, m_fName );
         }
-        const std::string_view owner = segs.back();
-        std::size_t j = i;
-        while( j > 1 && transparent( j ) )
-        {
-            --j;
-        }
-        Slot s;
-        if( !classify( i, j, s ) )
-        {
-            return;
-        }
-        landValue( i, j, text( name ), s, false, owner, memberScopeOf( segs, anchored ) );
+        const bool ok = !ts_node_is_null( name ) && kindIs( ts_node_type( name ), "identifier" ) && ( segs.empty() || !segs.back().empty() );
+        return ok ? name : TSNode{};
     }
 
     // model.h VrMemberScope of a `&[::]a::Cls::m` written in segs (the class last): the qualifier, the enclosing scope, the directives.

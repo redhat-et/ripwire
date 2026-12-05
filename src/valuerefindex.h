@@ -11,6 +11,7 @@
 #include "infra/idkeyedmap.h"    // IdKeyedMap: the narrow base's ( owner, interned name ) tables, no text per key
 #include "verbfs_slotreg_seam.h"   // SLOTREG: a served index answers the includers adjacency from its record (src/verbfs_slotreg.h)
 #include "model.h"
+#include "kernelnames.h"       // GPU-STRING-BIND: the kernel-name sites PatternIndex answers for
 
 #include <algorithm>
 #include <cstddef>
@@ -1778,7 +1779,8 @@ private:
         }
         if( fam == VrLangFamily::C )
         {
-            return memberOf( owner, fns, module );
+            std::vector<NodeId> members = memberOf( owner, fns, module );
+            return ( !members.empty() || classDefsNamed( owner ) != 0 ) ? members : namespaceFunctionsOf( owner, fns );   // FN-AS-VALUE: no in-tree class of that name
         }
         std::vector<NodeId> out;
         for( const NodeId id : fns )
@@ -1791,6 +1793,24 @@ private:
             }
         }
         return out;
+    }
+    // FN-AS-VALUE (C++ `ns::f`, `ns::f<T>`, `&ns::f` in a value position; test/fnvaluecheck.sh): `owner` names no in-tree class, so
+    // it is read as a NAMESPACE — the free functions named f (`fns`) whose innermost enclosing scope is `owner`: the definitions
+    // with a body, else the bodyless declarations. A symbol's scope is its innermost segment only, so `a::ns::f` and `b::ns::f`
+    // both answer (a hedge the row already is: a value is never a proven call); a namespace ALIAS spells no symbol's scope and
+    // an external namespace has no in-tree function, so both stay floors — no target, never a namesake of another scope.
+    std::vector<NodeId> namespaceFunctionsOf( std::string_view owner, std::span<const NodeId> fns ) const
+    {
+        std::vector<NodeId> bodies, decls;
+        for( const NodeId id : fns )
+        {
+            const Symbol& s = m_ing.symbols[id];
+            if( s.kind != SymKind::Method && valueRefFamily( s.lang ) == VrLangFamily::C && s.scope == owner )
+            {
+                ( s.sigEndByte < s.endByte ? bodies : decls ).push_back( id );
+            }
+        }
+        return bodies.empty() ? decls : bodies;
     }
     // FN-SLOT S2 (C++ `&Cls::m`): the methods a pointer to `owner`'s member `m` (`fns` = the functions named m) MAY run, as a
     // candidate SET: the definitions with a body of the declaring class (owner itself, else — F-3 — the nearest base that
@@ -2802,13 +2822,7 @@ class PatternIndex
 public:
     PatternIndex( const IngestResult& ing, const ValueRefIndex& vri ) : m_ing( ing ), m_classes( ing )
     {
-        for( std::uint32_t i = 0; i < ing.references.size(); ++i )
-        {
-            if( ing.references[i].role == RefRole::Pattern )
-            {
-                ( ValueRefIndex::scopeOf( ing.references[i] ) == 'w' ? m_patternsWide : m_patterns ).push_back( i );   // 'w' = too wide, a count, never a row
-            }
-        }
+        indexSites();
         m_member.assign( ing.symbols.size(), 0 );
         if( !m_patterns.empty() || !m_patternsWide.empty() )
         {
@@ -2831,7 +2845,7 @@ public:
         const Reference& r = m_ing.references[ refIdx ];
         for( NodeId id = 0; id < m_ing.symbols.size(); ++id )
         {
-            if( m_member[id] != 0 && reaches( r, m_ing.symbols[id] ) )
+            if( canName( r, m_ing.symbols[id] ) )
             {
                 out.push_back( id );
             }
@@ -2861,9 +2875,45 @@ private:
         std::vector<std::uint32_t> out;
         std::ranges::copy_if( sites, std::back_inserter( out ), [ & ]( std::uint32_t i )
         {
-            return std::ranges::any_of( defs, [ & ]( NodeId d ) { return m_member[d] != 0 && reaches( m_ing.references[i], m_ing.symbols[d] ); } );
+            return std::ranges::any_of( defs, [ & ]( NodeId d ) { return canName( m_ing.references[i], m_ing.symbols[d] ); } );
         } );
         return out;
+    }
+    // The constructor's first half: every Pattern reference into its list, in reference order. GPU-STRING-BIND (kernelnames.h): a
+    // host string that names a GPU kernel is a site too; the table says which (built only when the tree holds one: the
+    // ingest prune leaves none in a tree that binds no kernel by string). The export records are the table's, never a site.
+    void indexSites()
+    {
+        if( std::ranges::any_of( m_ing.references, [ ]( const Reference& r ) { return isKernelNameSite( r ); } ) )
+        {
+            m_kernels.emplace( m_ing );
+        }
+        for( std::uint32_t i = 0; i < m_ing.references.size(); ++i )
+        {
+            const Reference& r = m_ing.references[i];
+            if( r.role != RefRole::Pattern )
+            {
+                continue;
+            }
+            if( ValueRefIndex::scopeOf( r ) != kKernelNameScope )
+            {
+                ( ValueRefIndex::scopeOf( r ) == 'w' ? m_patternsWide : m_patterns ).push_back( i );   // 'w' = too wide, a count, never a row
+            }
+            else if( isKernelNameSite( r ) && m_kernels->reachesAny( r ) )
+            {
+                m_patterns.push_back( i );
+            }
+        }
+    }
+    // Can site `r` name definition `s`? A kernel-name site (GPU-STRING-BIND): a kernel whose exported name fits the string, from a
+    // directory that holds it (kernelnames.h). Every other site: a class member the template reaches.
+    bool canName( const Reference& r, const Symbol& s ) const
+    {
+        if( ValueRefIndex::scopeOf( r ) == kKernelNameScope )
+        {
+            return m_kernels.has_value() && m_kernels->reaches( r, s );
+        }
+        return m_member[ s.id ] != 0 && reaches( r, s );
     }
     // Can Pattern reference `r` name class member `s`? Same value-ref family; the literal sides around a non-empty hole;
     // a self/this/cls receiver inside a class keeps only that class's family.
@@ -2896,6 +2946,7 @@ private:
     std::vector<std::uint32_t>                             m_patternsWide;   // too-wide Pattern references
     std::vector<std::uint8_t>                              m_member;         // per symbol: 1 = a class member (all 0 when no Pattern reference exists)
     ClassFamilies                                          m_classes;        // a self/this/cls receiver's class family
+    std::optional<KernelNameTable>                         m_kernels;        // GPU-STRING-BIND: only when the tree holds a kernel-name site
 };
 
 // ── the rows every surface serves ─────────────────────────────────────────────────────────────────────────────

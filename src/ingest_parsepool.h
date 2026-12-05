@@ -332,6 +332,7 @@ struct ParsePoolShared
     std::atomic<bool>&               dirty;                 // any file re-parsed ⇒ cache must be re-saved
     std::atomic<std::size_t>&        reparsedCount;         // A1 drift observable
     std::atomic<std::size_t>&        warmGrowths;           // P1-11: warm-hit accumulator reallocations (RIPWIRE_CACHE_STATS)
+    std::atomic<std::size_t>&        cudaHeaderReroutes;    // G2: parsed C++-spelled headers rerouteByContent sent to tree_sitter_cuda (RIPWIRE_STATS)
     std::size_t                      nfiles;
     bool                             needsCacheHash;
     bool                             captureValueUses;      // the RICH extraction: value-use rows + subtoken stats (every blob-writing run, ONE-PARSE)
@@ -448,12 +449,9 @@ inline void fillAbsentConstructHits( ParsePoolShared& sh, const HitFile& file, s
     {
         return;
     }
-    if( !bytesLoaded && le->ext == ".h" && looksObjC( bytes ) )
+    if( !bytesLoaded )
     {
-        if( const LangEntry* objcLe = lookupLang( ".m" ) )
-        {
-            le = objcLe;
-        }
+        le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header (ingest_crawl.h)
     }
     markMissDirty( sh );   // the record is rewritten with its hits (RIPWIRE_CACHE_STATS reparsed= counts this file)
     sh.scan.constructsKnown[ fileId ] = 1;
@@ -528,6 +526,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
     IngestFileScan& scan = sh.scan;
     RawFacts&       out  = sh.tFacts[ t ];
     std::size_t     warmGrowths = 0;   // P1-11: thread-local, folded into sh.warmGrowths once at the end (never an atomic in the loop)
+    std::size_t     cudaReroutes = 0;  // G2: thread-local, folded into sh.cudaHeaderReroutes once at the end
 
     // Neither allocation can come back null: tree-sitter's allocator aborts rather than return null (third_party/deps/tree_sitter/lib/src/alloc.c), and no ripwire code calls ts_set_allocator — so there is no degrade here to disclose.
     ParserGuard pg;
@@ -676,12 +675,10 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 {
                     continue;
                 }
-                if( le->ext == ".h" && looksObjC( bytes ) )
                 {
-                    if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                    {
-                        le = objcLe;
-                    }
+                    const LangEntry* const crawled = le;
+                    le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
+                    cudaReroutes += ( le != crawled && le->ext == ".cuh" ) ? 1 : 0;
                 }
                 if( sh.needsCacheHash )
                 {
@@ -744,12 +741,10 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                     noteFactlessMiss( sh, fileId, false );
                     continue;
                 }
-                if( le->ext == ".h" && looksObjC( bytes ) )
                 {
-                    if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                    {
-                        le = objcLe;
-                    }
+                    const LangEntry* const crawled = le;
+                    le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
+                    cudaReroutes += ( le != crawled && le->ext == ".cuh" ) ? 1 : 0;
                 }
             }
 
@@ -829,10 +824,20 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
                 // QD-CONSTRUCTS-AT-INGEST: from THIS tree, before the member-macro re-parse below can swap it — the tree
                 // findQualityConstructs' own parse would build (ingest_astquery.h collectConstructHits says why).
                 // Only an ingest that wants them runs the pass (ingest.h WantConstructHits); otherwise the record says absent.
-                collectWantedConstructHits( scan, *le, fileId, bytes, ts_tree_root_node( tree.get() ), constructCursor, out );
+                // A Metal source is the one exception: the query pass adopts the Metal layer's re-parse for it (adoptMetalMaskReparse),
+                // so its constructs are read from the tree that survives the adoption below, not from this one.
+                const bool isMetalCandidate = isMetalReparseCandidate( *le, bytes, tree.get(), macroWork );
+                if( !isMetalCandidate )
+                {
+                    collectWantedConstructHits( scan, *le, fileId, bytes, ts_tree_root_node( tree.get() ), constructCursor, out );
+                }
 
                 // §L1 — before `bytes` can be moved below. May swap `tree` for the member-macro re-parse (macroreparse.h).
-                scan.health[ fileId ] = measureHealthAdoptingMemberMacroReparse( pg.p, le->lang, bytes, tree, macroWork );
+                scan.health[ fileId ] = measureHealthAdoptingMemberMacroReparse( pg.p, *le, bytes, tree, macroWork );
+                if( isMetalCandidate )
+                {
+                    collectWantedConstructHits( scan, *le, fileId, bytes, ts_tree_root_node( tree.get() ), constructCursor, out );
+                }
                 const TSNode root = ts_tree_root_node( tree.get() );
                 // #72 follow-up: ONE preprocdead.h walk per file, shared by both capture drivers. It must
                 // be taken from the ADOPTED tree (the member-macro re-parse may have swapped it just
@@ -883,6 +888,7 @@ inline void runParseWorker( ParsePoolShared& sh, unsigned t )
     flushPendingParsed();
     ts_query_cursor_delete( cursor );
     sh.warmGrowths.fetch_add( warmGrowths, std::memory_order_relaxed );   // P1-11: one relaxed add per worker, ordered by the pool join
+    sh.cudaHeaderReroutes.fetch_add( cudaReroutes, std::memory_order_relaxed );   // G2: same shape, read after the join
 }
 
 // One fact family of the merge: reserve its exact total, move every thread's rows in, and free each thread's array as soon
@@ -988,15 +994,11 @@ inline std::size_t parseLateMisses( const ParsePoolShared& pool, std::vector<con
         candidates[ fileId ]     = nullptr;
         hits[ fileId ]           = nullptr;
         pool.scan.hash[ fileId ] = 0;
-        if( const LangEntry* le = pool.scan.lang[ fileId ] )
+        for( const LangEntry* candidate : rerouteCandidates( pool.scan.lang[ fileId ] ) )
         {
-            grammars.push_back( le );
-            if( le->ext == ".h" )
+            if( candidate != nullptr )
             {
-                if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                {
-                    grammars.push_back( objcLe );   // the worker's content sniff may reroute the header
-                }
+                grammars.push_back( candidate );   // its own row, and every row the worker's content sniff may reroute it to
             }
         }
     }
@@ -1004,7 +1006,7 @@ inline std::size_t parseLateMisses( const ParsePoolShared& pool, std::vector<con
     std::atomic<std::size_t>  next{ 0 };
     std::vector<std::uint8_t> noLateMiss;   // never written: no file of this pass is a hit
     ParsePoolShared           shared{ pool.files, pool.cache, pool.scan, pool.prewarm, pool.gate, candidates, hits, noLateMiss,
-                                      pool.tFacts, late, next, pool.dirty, pool.reparsedCount, pool.warmGrowths, late.size(),
+                                      pool.tFacts, late, next, pool.dirty, pool.reparsedCount, pool.warmGrowths, pool.cudaHeaderReroutes, late.size(),
                                       pool.needsCacheHash, pool.captureValueUses, nullptr };
     runParseWorker( shared, 0 );
     return late.size();
@@ -1082,6 +1084,10 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
     // skew (a worker that draws more than its 1/nthreads share), not a missing reserve. Reported only under
     // RIPWIRE_CACHE_STATS, like reparsed=/cached_records= beside it.
     std::atomic<std::size_t> warmGrowths{ 0 };
+
+    // G2: how many PARSED headers the CUDA content sniff rerouted (a warm hit is not parsed and not counted). Printed under
+    // RIPWIRE_STATS only when non-zero, so a tree with no CUDA-marked header prints exactly what it printed before.
+    std::atomic<std::size_t> cudaHeaderReroutes{ 0 };
 
     const std::size_t nfiles = result.files.size();
     if( nfiles )
@@ -1189,7 +1195,7 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         std::atomic<std::size_t>          nextFile{ 0 };   // lock-free work queue: threads fetch_add for the next parseOrder slot
 
         ParsePoolShared shared{ result.files, cache, scan, prewarm, queryReadyGate, cacheCandidateFacts, cacheHitFacts, lateMiss,
-                                tFacts, parseOrder, nextFile, dirty, reparsedCount, warmGrowths, nfiles, needsCacheHash, parseRich,
+                                tFacts, parseOrder, nextFile, dirty, reparsedCount, warmGrowths, cudaHeaderReroutes, nfiles, needsCacheHash, parseRich,
                                 memWatch };
 
         for( unsigned t = 0; t < nthreads; ++t )
@@ -1244,6 +1250,13 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
                           warmGrowths.load( std::memory_order_relaxed ), nthreads );
         }
 
+        // G2 disclosure: the CUDA header reroute is a grammar choice the map does not show (the file keeps Lang::Cpp), so the
+        // stats channel names how many parsed headers took it. Silent when zero: a non-CUDA tree's stderr is unchanged.
+        if( const std::size_t cudaRerouted = cudaHeaderReroutes.load( std::memory_order_relaxed ); cudaRerouted > 0 && std::getenv( "RIPWIRE_STATS" ) != nullptr )
+        {
+            rw::emitTo( stderr, "ripwire: stats cuda-header-reroute parsed={} files={}\n", cudaRerouted, nfiles );
+        }
+
         // Win 2: rewrite cache only when at least one file changed (dirty flag set by workers above).
         // Skips the ~11ms / 7 MB serialization+write on a no-change warm run.
         if( parseCut && !cacheFile.empty() && dirty.load() )
@@ -1265,6 +1278,7 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
             dropRichOnlyFacts( raw );
         }
     }
+    pruneKernelNameRefs( raw.refs );   // GPU-STRING-BIND: after the blob holds every record; a tree that binds no kernel by string keeps none
     return raw;
 }
 

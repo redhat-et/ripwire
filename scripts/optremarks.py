@@ -128,6 +128,11 @@ COLD_INGEST_FILES = (
       "Ruby's Rails/DSL capture lane (schema columns, Jbuilder typing, the factory and class-side DSL walks): per node, but behind "
       "the contains-\"attr\" / contains-\"create_table\" per-file early-outs and one grammar family's corpus share. Same argument as "
       "ingest_jsimports.h and ingest_elixir.h above; the general per-node walk shapes it was carved from stay covered by ingest_binds.h." ),
+    ( "src/ingest_kernelnames.h",
+      "GPU-STRING-BIND's kernel-name text scan (train m5-1204-gpu): per C/C++/ObjC file, but behind kernelNameFileMarked's per-file early-out — a file that "
+      "never mentions host_name, [[kernel]], kernel void, metal, Metal or MTL costs six substring searches and no scan. On a non-GPU tree it runs on almost "
+      "nothing (envoy cache blob +0.026%), so a remark here cannot be validated against a general corpus. Same corpus-share argument as ingest_ruby.h above; "
+      "REVISIT with a llama.cpp / mlx profile if the scan shows up there." ),
     ( "src/ingest_declwrap.h",
       "rw::wrappedDeclStart, the wrapper-prefix lookup (declwrap.h). It is not on the crawl or parse path at all: its only callers are the body serializer "
       "(serialize.h) and the edit verbs (mcpedit.h, editpreview.h), once per SERVED body, behind a one-entry per-thread tree memo. A plain `ripwire <dir>` never "

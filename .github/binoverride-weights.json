@@ -236,6 +236,7 @@
  "fnliteralcheck.sh": 0.7,
  "fnptrcheck.sh": 0.4,
  "fnslotcheck.sh": 1.3,
+ "fnvaluecheck.sh": 0.3,
  "foranchornscheck.sh": 1.3,
  "foranswerfirstcheck.sh": 0.1,
  "forautobodycheck.sh": 0.5,

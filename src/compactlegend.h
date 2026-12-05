@@ -536,7 +536,7 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     { "external",          "external=K: K calls proven outside the tree, no edge", false, {}, MapHeaderRead::Only },
     { "locality_pinned",   "locality_pinned=K: K calls pinned by locality alone (a guess)", false, {}, MapHeaderRead::Only },
     { "extent_suspect_syms", "extent_suspect_syms=K: K defs failed containment, corpus-wide", false, {}, MapHeaderRead::Only },
-    { "macro_blanked_files", "macro_blanked_files=K: K files indexed from a macro-blanked re-parse", false, {}, MapHeaderRead::Only },
+    { "macro_blanked_files", "macro_blanked_files=K: K files indexed from a macro-blanked or Metal-masked re-parse", false, {}, MapHeaderRead::Only },
     // #157: the map header's own nest-refused gauge (kNestRefusedMapLegend, serialize.h) — same absent-at-zero,
     // header-only shape as its siblings just above.
     { "nest_refused",       "nest_refused=K: K indexed files a pre-parse nesting guard refused (json/yaml/markdown/kotlin)", false, {}, MapHeaderRead::Only },
@@ -1015,6 +1015,11 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "decl_pairs", "decl_pairs=N: N such declarations (decl_pair= names the first)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
     // CodeRabbit #856: present-only — calls the count would flag whose list could not be re-read (a macro or multi-value argument)
     { "calls_unread", "calls_unread=N: N call sites the count would flag but whose list could not be re-read: flag withheld, incompatible= a floor", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    // G4 BACKEND-SIBLING (backendsibling.h): present-only — rides only a definition with a same-op definition in another backend
+    { "siblings", "siblings=N: same-op definitions in another backend (cuda|hip|metal|sycl|vulkan|opencl|cpu, by extension or nearest backend-named dir), each a sibling row (at most 8); a pair holds a GPU kernel; a HINT matched by name or path, never traced", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "siblings_capped", "siblings_capped=1: siblings= exceeds the rows", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },
+    { "backend", "sibling backend= sym= p=: the other backend and its definition (no sym=: a file row)", true, "sibling", MapHeaderRead::No, {}, "edit-check" },
+    { "via", "sibling via=name: equal op names once kernel_/k_ prefixes and _f32/_f16/_bf16/_kernel-style suffixes are cut; via=stem: SYM is a kernel and that file shares its stem", true, "sibling", MapHeaderRead::No, {}, "edit-check" },
     // exemplar: src/verbs_for.h + src/exemplar.h selectExemplar/pickWinnerOfKind
     { "candidates", "candidates=N: instances of kind= under the ccx ceiling the pick was ranked from", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },
     { "low_confidence", "low_confidence=1: weak task-to-kind match, fell back to fn unless off_task=1; pass a kind (fn|method|class...)", false, "exemplar", MapHeaderRead::No, {}, "exemplar" },
@@ -2067,6 +2072,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "n", "enc n=: an enclosing symbol of this page's hits, first-appearance order", true, "enc", MapHeaderRead::No, {}, "grep" },
     { "n", "hit n=N: N byte-identical sites in this file folded into this row, one sibling per extra site (absent: 1)", true, "hit", MapHeaderRead::No, {}, "grep" },
     { "pattern_dispatch", "pattern_dispatch=N: lookups that build a member NAME from a template; pd l= pattern= cands=K shown=: its line, the template, the K members it can name (first 8 as t rows)", false, "callees", MapHeaderRead::No, {}, "callees" },
+    // GPU-STRING-BIND (train m5-1204-gpu; valuerefs.h kKernelNameDispatchLegend is the full text): present-only, on a callers root
+    { "pattern_dispatch", "pattern_dispatch=N: N hedged sites that may reach of= BY NAME, never a call edge and in no count: pds total= shown=; pd in= p= pattern=: the function, its line, the literal or name template (a member name built from a template, or a GPU kernel name a host string builds and the shader exports by host_name or kernel)", false, "callers", MapHeaderRead::No, {}, "callers" },
     { "t", "b t= l=: the body's kind and first line", true, "b", MapHeaderRead::No, {}, "exemplar" },
     { "n", "t n= / s n=: a terminal's / a join's symbol name", true, "t", MapHeaderRead::No, {}, "connect" },
     { "t", "t=: sym='s kind (fn|cls|...)", false, "edit-check", MapHeaderRead::No, {}, "edit-check" },

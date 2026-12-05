@@ -34,6 +34,13 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-05, train m5-1204-gpu (integration/m5-1204-gpu on train-072 89c597dd4): RE-DERIVED ONCE on the train tip with
+#   UPDATE_GOLDEN=1, not taken from any member. kParserVer and kIngestParserVerMirror 366 -> 370 (rich file tag 371): ONE bump above
+#   every lane number in play (G1 gpu-string-bind, G2 gpu-cuda-headers, G3 fn-as-value-refs and G5 metal-parse each carried the
+#   placeholder 368 / rich 369, as does G6 #1002). Extraction moves: G1 kernel-name records, G2 CUDA-marked C++ headers parse as
+#   CUDA, G3 C/C++ template-id/qualified/cast function values, G5 the Metal qualifier mask. kCacheVersion 59 and kQSnapCacheScheme
+#   46 unchanged: no record or snapshot blob changes shape. The lanes' own pins are not taken.
+#   Hash 6dc9329d8e…f46a49f48.
 # 2026-12-04, train-072 (cherry-pick of lane/no-arch-file c9e4136ba, #995 CYCLE-TYPECHECK-EXCLUDE): RE-PINNED with UPDATE_GOLDEN=1
 #   on the train tip, ONE re-pin naming both reasons the watched text moved: (1) kCacheVersion and kIngestCacheVersionMirror 58 -> 59
 #   (an include record gains the isDeferred u8: a Python import under `if TYPE_CHECKING:` or in a function body; the train was

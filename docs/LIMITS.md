@@ -178,6 +178,15 @@ Discloses: `count_capped`
 | --- | --- | --- | --- |
 | `kAtomsQueryBudget` | `100000` | — | — |
 
+### `src/backendsibling.h`
+
+Discloses: `siblings_capped`
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMarkerWindowCap` | `1024` | — | bytes of declaration text read before the name for the marker |
+| `kSiblingRowCap` | `8` | — | rows printed per focus; siblings= on the root is the whole count |
+
 ### `src/backhops.h`
 
 Discloses: **none**
@@ -1062,6 +1071,15 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxEditDistance` | `3` | BOUNDARY | same bandwidth as didYouMean()'s symbol-name cutoff |
+
+### `src/ingest_kernelnames.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kFillMaxChars` | `48` | — | a hole-fill literal longer than this is no name piece |
+| `kFillMaxCount` | `128` | — | literals per function body; past it the body's list is dropped (m_fillsCut) |
 
 ### `src/ingest_metrics.h`
 

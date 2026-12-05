@@ -870,14 +870,17 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
     // a statement about the QUERY and not about the corpus, and is therefore still decided over the full
     // table.
     // The `.h` remap is deliberately conservative: whether a header is ObjC is a fact about its BYTES,
-    // read per file inside the walk, so any `.h` at all admits the ObjC grammar here.
+    // read per file inside the walk, so any `.h` at all admits the ObjC grammar here — and, for the same
+    // reason, any C++-spelled header admits the CUDA grammar (G2: rerouteByContent's CUDA sniff).
     std::vector<const TSLanguage*> presentGrammars;
     {
         bool anyCHeader = false;
+        bool anyCudaSniffHeader = false;
         for( std::size_t fileId = 0; fileId < ing.files.size(); ++fileId )
         {
             const std::string ext = lowerExtensionOf( diskPath( ing, std::uint32_t( fileId ) ) );
             anyCHeader = anyCHeader || ext == ".h";
+            anyCudaSniffHeader = anyCudaSniffHeader || isCudaSniffHeaderExt( ext );
             const LangEntry* le = lookupLangOfCrawledFile( ext );
             if( le == nullptr || le->grammar == nullptr )
             {
@@ -889,11 +892,13 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                 presentGrammars.push_back( g );
             }
         }
-        const LangEntry* objcLe = anyCHeader ? lookupLang( ".m" ) : nullptr;
-        if( objcLe != nullptr && objcLe->grammar != nullptr
-            && std::find( presentGrammars.begin(), presentGrammars.end(), objcLe->grammar() ) == presentGrammars.end() )
+        for( const LangEntry* sniffLe : { anyCHeader ? lookupLang( ".m" ) : nullptr, anyCudaSniffHeader ? lookupLang( ".cuh" ) : nullptr } )
         {
-            presentGrammars.push_back( objcLe->grammar() );
+            if( sniffLe != nullptr && sniffLe->grammar != nullptr
+                && std::find( presentGrammars.begin(), presentGrammars.end(), sniffLe->grammar() ) == presentGrammars.end() )
+            {
+                presentGrammars.push_back( sniffLe->grammar() );
+            }
         }
     }
 
@@ -1082,6 +1087,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
             {
                 return;
             }
+            MemberMacroReparse metalWork;   // per-worker scratch for the Metal layer's re-parse
             TSQueryCursor* cur = ts_query_cursor_new();
             std::string    readBuf;   // worker-local scratch, reused across files unless the read is retained below
             for( ;; )
@@ -1123,13 +1129,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                     {
                         continue;   // L7: no group's literal occurs in this file, so no group can match in it
                     }
-                    if( ext == ".h" && looksObjC( readBuf ) )
-                    {
-                        if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                        {
-                            le = objcLe;
-                        }
-                    }
+                    le = rerouteByContent( le, readBuf );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
 
                     if( le->grammar == nullptr )
                     {
@@ -1172,6 +1172,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                     {
                         continue;
                     }
+                    adoptMetalMaskReparse( pg.p, *le, bytes, tree, metalWork );   // a Metal source: the tree the index kept (src/metalmask.h)
                     const TSNode root = ts_tree_root_node( tree );
                     const std::vector<std::uint32_t> nlOffsets = buildNewlineOffsets( bytes );   // one pass, then binary-search per capture
 
@@ -1851,13 +1852,7 @@ SpanTierBatch spanTiersOfFiles( std::span<const std::string> diskPaths, bool use
                 {
                     continue;
                 }
-                if( ext == ".h" && looksObjC( bytes ) )
-                {
-                    if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                    {
-                        le = objcLe;   // the SAME reroute the crawl and the AST walk both apply
-                    }
-                }
+                le = rerouteByContent( le, bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
                 const TSLanguage* g = le->grammar();
                 if( g == nullptr || !ts_parser_set_language( pg.p, g ) || !grammarAbiOk( g ) )
                 {
@@ -2110,9 +2105,9 @@ TangleDetailFacts tangleDetailOf( std::string_view fileBytes, std::string_view p
 {
     TangleDetailFacts out;
     const LangEntry* le = lookupLang( lowerExtensionOf( path ) );
-    if( le != nullptr && le->grammar != nullptr && lowerExtensionOf( path ) == ".h" && looksObjC( fileBytes ) )
+    if( le != nullptr && le->grammar != nullptr )
     {
-        le = lookupLang( ".m" );   // the SAME reroute the crawl applies
+        le = rerouteByContent( le, fileBytes );   // the SAME reroute the crawl applies
     }
     if( le == nullptr || le->grammar == nullptr || startByte >= endByte || endByte > fileBytes.size() )
     {
@@ -2190,7 +2185,7 @@ inline bool tagsDefinitionsOfBlob( std::string_view bytes, const LangEntry& le, 
     }
     if( ts_node_has_error( ts_tree_root_node( tree.get() ) ) )   // a clean parse has no error bytes: the re-parse never adopts
     {
-        (void)measureHealthAdoptingMemberMacroReparse( parser, le.lang, bytes, tree, macroWork );   // may adopt it, as the worker does
+        (void)measureHealthAdoptingMemberMacroReparse( parser, le, bytes, tree, macroWork );   // may adopt it, as the worker does
     }
     const TSNode                        root   = ts_tree_root_node( tree.get() );
     const std::vector<PreprocDeadRange> ppDead = preprocDeadRangesFor( le, root, bytes );
@@ -2226,13 +2221,7 @@ inline const LangEntry* rawDefsOfOneBlob( const BlobText& blob, TSParser* parser
         slot.status = BlobDefsStatus::Unread;   // the crawl's own ceiling and binary sniff: the index skips these too
         return nullptr;
     }
-    if( le->ext == ".h" && looksObjC( blob.bytes ) )
-    {
-        if( const LangEntry* objcLe = lookupLang( ".m" ) )
-        {
-            le = objcLe;
-        }
-    }
+    le = rerouteByContent( le, blob.bytes );   // ObjC .h / CUDA C++-spelled header — the SAME reroute every grammar pick applies (ingest_crawl.h)
     const std::string pathText( blob.path );
     scan.nestRefusedBytes[ 0 ] = 0;
     if( refuseNesting( *le, blob.bytes, pathText.c_str(), 0, scan ) )
@@ -2290,7 +2279,7 @@ inline void definitionLinesOfOneBlob( const BlobText& blob, std::string_view nam
 }
 
 // The query set, single-threaded and BEFORE any worker: every grammar a blob can reach — its extension's, plus ObjC's for a
-// .h (the content reroute is decided inside the worker). compiledQueryFor only ever READS the cache, so a grammar is
+// .h and CUDA's for a header that sniffs CUDA (the content reroute is decided inside the worker). compiledQueryFor only ever READS the cache, so a grammar is
 // compiled here once and the cache owns it from then on (CompiledQueryCache frees it at teardown).
 inline void installBlobQueries( std::span<const BlobText> blobs )
 {
@@ -2313,6 +2302,10 @@ inline void installBlobQueries( std::span<const BlobText> blobs )
         if( ext == ".h" )
         {
             need( lookupLang( ".m" ) );
+        }
+        if( isCudaSniffHeaderExt( ext ) && looksCuda( b.bytes ) )
+        {
+            need( lookupLang( ".cuh" ) );   // G2: the worker's rerouteByContent sends this blob to tree_sitter_cuda
         }
     }
     for( const LangEntry* le : want )
