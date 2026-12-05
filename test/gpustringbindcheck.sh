@@ -349,8 +349,9 @@ if [ -s "$TMP/map1" ] && cmp -s "$TMP/map1" "$TMP/map2"; then
 else
     bad "(R1) the flagless map moved with the host template (a hedged site fed the graph or the rank)"
 fi
-N2="$( "$BIN" "$TMP/ll2" --callers=kernel_norm_impl --no-cache --legend=compact 2>/dev/null )"
-if has "$N2" 'kernal_'; then bad "(R1) a template that fits no exported name still binds"; else ok "(R1) a template that fits no exported name binds nothing"; fi
+N2="$( run "$TMP/ll2" --callers=kernel_norm_impl )"
+if ! answered "$N2" callers; then bad "(R1) --callers=kernel_norm_impl on the edited tree gave no answer: $( printf '%s' "$N2" | head -c 200 )"
+elif has "$N2" 'kernal_'; then bad "(R1) a template that fits no exported name still binds"; else ok "(R1) a template that fits no exported name binds nothing"; fi
 
 # ── legend + well-formedness ─────────────────────────────────────────────────────────────────────────────────
 L1="$( "$BIN" "$LL" --callers=kernel_norm_impl --no-cache --legend=full 2>/dev/null )"   # the full legend: the kernel clause rides behind pattern_dispatch

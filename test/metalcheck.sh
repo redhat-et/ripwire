@@ -259,7 +259,7 @@ else
 fi
 "$BIN" "$MF" --no-cache >"$TMP/mmap2" 2>/dev/null
 "$BIN" "$MF" >"$TMP/mw1" 2>/dev/null; "$BIN" "$MF" >"$TMP/mw2" 2>/dev/null
-if cmp -s "$TMP/mmap" "$TMP/mmap2" && cmp -s "$TMP/mmap" "$TMP/mw2"; then ok "(M7) cold == cold and warm == cold on the mask fixture"; else no "(M7) the mask fixture is not deterministic or its warm read differs"; fi
+if [ -s "$TMP/mmap" ] && grep -q '<r schema=' "$TMP/mmap" && cmp -s "$TMP/mmap" "$TMP/mmap2" && cmp -s "$TMP/mmap" "$TMP/mw2"; then ok "(M7) cold == cold and warm == cold on the mask fixture"; else no "(M7) the mask fixture is not deterministic or its warm read differs"; fi
 
 [ $fail -eq 0 ] && echo "metalcheck: ALL PASS" || echo "metalcheck: FAILURES"
 exit $fail
