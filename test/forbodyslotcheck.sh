@@ -123,6 +123,10 @@ export RIPWIRE_TESTLIB="$ROOT/test/lib"   # softbudget.py set_prefix: the head r
 # class, a .d.ts or a test body by rank (forbodyfoldcheck owns that contract). Every arm here is about the ONE owner body, so the
 # answers are read fold-off; arm (FX), before the optional (I) arms, pins that the fold changes nothing of the slot on the default answer.
 export RIPWIRE_NO_BODY_FOLD=1
+# EXPLORE-CAP + ORD (0.7.1, int-071 round 2): an exploratory page 1 over kExploratoryCapBytes (10000) turns its bodies into pointer
+# rows (body_form="pointer"), so Q1's five member-owner fixtures (about 7.3 KB capped) served 0 <b>. This gate pins WHICH body the
+# slot picks, not the page cap (classbudgetcheck owns that): pin the uncapped page, as foranswerfirstcheck does (576d88c2d).
+export RIPWIRE_EXPLORATORY_CAP=0
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 echo "forbodyslotcheck: BIN=$BIN"
