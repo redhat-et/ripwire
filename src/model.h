@@ -2580,6 +2580,7 @@ struct MemoryStop
 };
 
 struct RustCrateRoots;   // resolve.h — IngestResult::rustCrateRoots holds one
+struct IncludeAdjMemo;   // resolve.h — IngestResult::includeAdjMemo holds one
 
 struct IngestResult
 {
@@ -2703,6 +2704,11 @@ struct IngestResult
     //    re-reads each Cargo.toml, so the three passes of a run would read them three times). A fresh IngestResult starts
     //    empty, so a re-ingest never sees a stale table; a copy shares the pointer (same files, same table).
     mutable std::shared_ptr<const RustCrateRoots> rustCrateRoots;
+
+    // ── Derived, never stored: the include adjacency every verb-side builder shares (resolve.h IncludeAdjMemo, L3 r1204), built on
+    //    the first request and served only to the IngestResult whose files/includes arrays it was built from. A copy shares the
+    //    pointer and, having other arrays, resets the slot and builds its own; a fresh IngestResult starts empty.
+    mutable std::shared_ptr<IncludeAdjMemo> includeAdjMemo;
 };
 
 // A callable's tangle inputs: its own facts, and its block facts when the walk measured them (`blocks` = IngestResult::tangleBlocks).
