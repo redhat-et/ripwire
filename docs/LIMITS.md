@@ -693,6 +693,14 @@ Discloses: `capped`, `lit_capped`
 | `kForTableRows` | `32` | — | shape=table: <ls> rows per anchor (next= lists all) |
 | `kForVerbatimMaxSites` | `3` | — | MSG-VERBATIM: a cue-less whole text with more source sites is no single message |
 
+### `src/formacrodefines.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kForMacroDefinesCap` | `8` | — | — |
+
 ### `src/formanifest.h`
 
 Discloses: `capped`

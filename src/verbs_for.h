@@ -25,6 +25,7 @@
 #include "forfold.h"    // body-fold: the whole bodies of the top ranked rows, appended to a compact-route answer
 #include "fordemoteall.h" // DEMOTE-ALL-DIALECTS: the demote rules in --json and under a soft target
 #include "formembers.h" // member-names: mem= on the shown owner rows of a compact-route answer
+#include "formacrodefines.h" // MACRO-MINTED: defines= on the shown Rust macro_rules! rows of a compact-route answer
 #include "forslots.h"   // FOR-SLOTS: slots= on the shown initializer rows of a compact-route answer
 #include "fordottedstring.h" // STRING-IMPORT: the dotted-string literals naming a shown row
 #include "fordocbody.h"   // FOR-DOC-BODY: a prose task's top-ranked doc sections, before </ctx>
@@ -674,6 +675,8 @@ struct ForLensHeaderParts
                                             // <sigs> splice), so its clause defines it
     bool             initSlotsPresent = false;   // FOR-SLOTS (forslots.h): a shown initializer row carries slots= (set after the
                                             // <sigs> splice), so its clause defines it
+    bool             macroDefinesPresent = false; // MACRO-MINTED (formacrodefines.h): a shown Rust macro_rules! row carries
+                                            // defines= (set after the <sigs> splice), so its clause defines it
     bool             regPresent = false;         // registrar (regindex.h spliceRegRows): a <reg> row rides in <sigs>
     bool             slotJoinPresent = false;    // IX1-V2 (forslots.h spliceSlotJoinRows): a shown row carries slot_by= / slot_fields=
     bool             slotNamePresent = false;    // fix1 F-4: a printed slot caller carries the field-name-only mark (`~`)
@@ -1345,6 +1348,7 @@ inline void appendCompactForLegend( std::string& h, const ForLensHeaderParts& p,
     h += bodySlotLegend( p, /*compact=*/true );   // for-body-slot: present-only, after the owner clause
     h += bodyFoldLegend( p, /*compact=*/true );   // body-fold: present-only, after the slot clause
     h += presentOnlyClause( p.memberNamesPresent, /*compact=*/true, rw::kForCompactMemberNamesLegend, rw::kForMemberNamesLegend );   // member-names: after the fold clause
+    h += presentOnlyClause( p.macroDefinesPresent, /*compact=*/true, rw::kForCompactMacroDefinesLegend, rw::kForMacroDefinesLegend );   // MACRO-MINTED: beside member-names
     h += peerRowClauses( p, /*compact=*/true );   // FOR-SLOTS + OWNER-CTOR-HOP: present-only, after mem=
     h += hopClauses( p, /*compact=*/true );  // mf1-nx: present-only, after the fold clause
     // The unconditionally-droppable-free tail of this dialect: five clauses that ride exactly when the bit beside
@@ -1505,6 +1509,7 @@ inline std::string forLensHeaderText( const ForLensHeaderParts& p, bool withRout
     h.append( bodySlotLegend( p, /*compact=*/false ) );   // for-body-slot: present-only, after the owner clause
     h.append( bodyFoldLegend( p, /*compact=*/false ) );   // body-fold: present-only, after the slot clause
     h.append( presentOnlyClause( p.memberNamesPresent, /*compact=*/false, rw::kForCompactMemberNamesLegend, rw::kForMemberNamesLegend ) );   // member-names
+    h.append( presentOnlyClause( p.macroDefinesPresent, /*compact=*/false, rw::kForCompactMacroDefinesLegend, rw::kForMacroDefinesLegend ) );   // MACRO-MINTED
     h.append( peerRowClauses( p, /*compact=*/false ) );   // FOR-SLOTS + OWNER-CTOR-HOP
     h.append( hopClauses( p, /*compact=*/false ) );  // mf1-nx: present-only, after the fold clause
     if( p.tailLegend )
@@ -5602,6 +5607,18 @@ std::optional<int> runForLensPass( const MainDispatch& d, rw::LensRanking lr, co
             if( rw::spliceInitSlots( sigsStr, ing, shownSigIds, answerBodies ) > 0 )
             {
                 headerParts.initSlotsPresent = true;   // the clause rides beside the attribute it defines
+                headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
+            }
+        }
+        // ── MACRO-MINTED (formacrodefines.h, MR1): defines= on the shown Rust macro_rules! rows, the same posture and the same
+        // "text already served" rule
+        if( autoBundleMode && plan.compact && !cfg.json && cfg.tokenBudget <= 0 && rw::forMacroDefinesOn() && sigsPreRendered
+            && !enrich.surfaceOff && !enrich.hopsCutMarker )
+        {
+            const rw::MemberNamesServed answerBodies = servedAnswerBodies();
+            if( rw::spliceMacroDefines( sigsStr, ing, shownSigIds, answerBodies ) > 0 )
+            {
+                headerParts.macroDefinesPresent = true;   // the clause rides beside the attribute it defines
                 headerStr = buildForHeader( /*withRouteAttr=*/true, /*withTaskEcho=*/true, {} );
             }
         }
