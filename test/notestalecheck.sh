@@ -13,6 +13,9 @@
 #   (C) an uncommitted edit to a file target — that file's note is stale
 #   (D) a sha unknown to the repo — the note is served, unmarked (not checkable is not stale)
 #   (E) every answer that carries stale= defines it in its own legend; xmllint-clean
+#   (G) that warm run walks no symbols and asks git nothing (RIPWIRE_STATS=1 `stats notestale … symbol_scans=0 asked=0`)
+#   (H) a "sha unknown here" verdict is keyed by the ref state: after `git fetch` brings the commit, the note is checked
+#   every run's exit status is checked, so an absence arm cannot pass on a crash
 #   (F) the warm path: with the verdict record warm and the target files unchanged, a --for run starts exactly as many
 #       git children as the same run on a sidecar with no stamped notes (RIPWIRE_STATS=1 git_spawns=)
 #
@@ -50,7 +53,10 @@ UNKNOWN="0123456789abcdef0123456789abcdef01234567"
 
 echo "notestalecheck: BIN=$BIN  (temp git repo, note sha $SHA7)"
 
-run(){ ( cd "$REPO" && "$BIN" . --no-cache "$@" 2>/dev/null ); }
+# every run's exit status is checked: an absence arm ((A), (D)) must not pass on a crash's empty output
+CRASH="$WORK/crashes"; : > "$CRASH"
+run(){ ( cd "$REPO" && "$BIN" . --no-cache "$@" 2>/dev/null ); r=$?; [ "$r" = 0 ] || echo "rc=$r: $*" >> "$CRASH"; return 0; }
+runc(){ ( cd "$REPO" && "$BIN" . "$@" 2>/dev/null ); r=$?; [ "$r" = 0 ] || echo "rc=$r (cached): $*" >> "$CRASH"; return 0; }
 
 # the canonical id of Widget::compute exactly as this binary spells it (the notes gate's own discovery rule)
 COMPUTE_ID="$( run --expand=compute | grep -oE 'id="[^"]*compute"' | head -1 | sed -E 's/id="([^"]*)"/\1/' )"
@@ -72,7 +78,8 @@ printf '%s' "$A_NOTES" | grep -q 'lonely note from an unknown commit' && ok "(D)
 # ── (B) edit + commit compute's body (helper and lonely untouched) ───────────────────────────────────────────
 sed -i.bak 's/return helper( x ); }/return helper( x ) * 2; }/' "$REPO/src/a.cpp" && rm -f "$REPO/src/a.cpp.bak"
 ( cd "$REPO" && git commit -qam "change compute" >/dev/null 2>&1 )
-B_FOR="$( run --for="compute helper lonely other" )"; B_EXP="$( run --expand=compute )"; B_NOTES="$( run --notes )"; B_JSON="$( run --for="compute helper" --json )"
+B_FOR="$( run --for="compute helper lonely other" --legend=last )";   # the default page-1 core legend points at legend=last for <note> attributes (sha=, branch=, stale=)
+ B_EXP="$( run --expand=compute )"; B_NOTES="$( run --notes )"; B_JSON="$( run --for="compute helper" --json )"
 want="stale=\"1\" changed_since=\"$SHA7\""
 noteline(){ printf '%s' "$1" | grep -oE "<note [^>]*>(<!\[CDATA\[)?$2" | head -1; }
 for pair in "for:$B_FOR" "expand:$B_EXP" "notes:$B_NOTES"; do
@@ -115,6 +122,30 @@ cp "$WORK/notes.keep" "$REPO/.ripwire_notes"
 spawns >/dev/null; warm="$( spawns )"
 if [ -n "$base" ] && [ "$base" = "$warm" ]; then ok "(F) warm --for with stamped notes on unchanged files: git_spawns=$warm (unstamped baseline $base)"
 else no "(F) warm --for git_spawns=${warm:-?} vs unstamped baseline ${base:-?}"; fi
+
+# ── (G) the warm run's work: no symbol walk, no git question, when the record answers every note ─────────────────
+stats="$( cd "$REPO" && RIPWIRE_STATS=1 "$BIN" . --for="compute helper" 2>&1 >/dev/null | grep 'stats notestale' | tail -1 )"
+case "$stats" in
+    *"symbol_scans=0 asked=0"*) ok "(G) warm: $stats" ;;
+    *) no "(G) warm run still walks symbols or asks git: ${stats:-no stats notestale line}" ;;
+esac
+
+# ── (H) a "sha unknown here" verdict does not outlive the fetch that brings the commit ─────────────────────────
+OTHER="$WORK/other"; mkdir -p "$OTHER/src"
+printf 'int other( int z ) { return z + 100; }\n' > "$OTHER/src/b.cpp"
+( cd "$OTHER" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm other >/dev/null 2>&1 )
+OSHA="$( git -C "$OTHER" rev-parse HEAD )"
+printf 'src/b.cpp\t2026-12-02\tnote from a commit fetched later\t%s\tother\n' "$OSHA" >> "$REPO/.ripwire_notes"
+H1="$( runc --notes )"
+if noteline "$H1" 'note from a commit fetched later' | grep -q 'stale='; then no "(H) a note on a not-yet-fetched commit is marked stale"
+else ok "(H) a note on a not-yet-fetched commit is served unmarked (verdict recorded)"; fi
+git -C "$REPO" fetch -q "$OTHER" HEAD 2>/dev/null
+H2="$( runc --notes )"
+noteline "$H2" 'note from a commit fetched later' | grep -qF "stale=\"1\" changed_since=\"${OSHA:0:7}\"" \
+    && ok "(H) after the fetch the recorded 'unknown' verdict is re-asked: the note is stale" \
+    || no "(H) the recorded 'sha unknown' verdict survived the fetch: $( noteline "$H2" 'note from a commit fetched later' )"
+
+if [ -s "$CRASH" ]; then no "a run exited non-zero: $( tr '\n' ';' < "$CRASH" )"; else ok "every run exited 0"; fi
 
 [ "$fail" = 0 ] && { echo "notestalecheck: PASS"; exit 0; }
 echo "notestalecheck: FAIL"; exit 1

@@ -373,6 +373,11 @@ inline constexpr const char* kNotesDegradedReading =
 inline constexpr const char* kNotesDegradedComment =
     "<!-- notes_degraded=\"1\": the .ripwire_notes sidecar had unreadable lines or was refused this run (the notes verb's own listing names which, lines_skipped=/refused=) -->";
 
+// D7 (notestale.h): the stale pair's plain-text reading, for a surface whose legend is ONE comment it splices into (the
+// --for header). Present only on an answer that carries a stale note; no double hyphen (G4, see above).
+inline constexpr const char* kNotesStaleReading =
+    "note stale=1 changed_since=SHA: the note's target (symbol definition or file) changed since that commit; the note is still served, read the code before following it";
+
 inline rw::pathguard::NoFollowRead readNotesSidecar( const std::string& path, NotesReadStats& stats )
 {
     rw::pathguard::NoFollowRead sidecar = rw::pathguard::openNoFollowRead( "the field-notes sidecar", path );

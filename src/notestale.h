@@ -33,10 +33,12 @@
 #include "crossref.h"          // streamBlobs — the one `git cat-file --batch` of the run; isBlobSha — the object-name gate
 #include "cachedir.h"          // cacheDirLadder — the per-user cache dir
 #include "quality.h"           // cacheRootKeyHex / atomicWriteFile
+#include "mcpindex.h"           // gitHeadMoveToken / statOf — the spawn-free ref-state token for "sha unknown" rows
 #include "infra/gitblob.h"     // blobOid — git's blob id of the CURRENT bytes, computed without a git child
 
 #include <algorithm>
 #include <cstdint>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -63,6 +65,7 @@ struct StaleProbe
     std::string                                              curOid;       // blob id of the file's current bytes
     std::string                                              key;          // cache key: sha \t target \t curOid
     StaleVerdict                                             verdict = StaleVerdict::Unchecked;
+    bool                                                     open = false; // asked of git this run (the record had no row)
 };
 
 inline constexpr std::string_view kStaleCacheHeader = "# ripwire notestale v1: <sha>\\t<target>\\t<current blob id>\\t<0 fresh|1 stale|2 sha unknown here>";
@@ -138,17 +141,20 @@ inline bool readCurrentFile( const std::string& root, const std::string& rel, st
     return !in.bad();
 }
 
-// Resolve each stamped note to the file + current def spans it is compared on. One pass over the files and one over
-// the symbols, and only when some note carries a sha (the caller checks).
-inline std::vector<StaleProbe> resolveStaleProbes( const std::vector<Note>& notes, const IngestResult& ing, const std::string& root )
+// The per-run counters RIPWIRE_STATS=1 prints (`ripwire: stats notestale …`): how much of the check ran, so a gate can
+// pin that a warm run over unchanged files neither walks the symbols nor asks git.
+struct StaleRunStats
 {
-    HashMap<std::string, std::uint32_t> fileIdOf;
-    fileIdOf.reserve( ing.files.size() );
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
-    {
-        fileIdOf[ std::string( relForHash( ing.files[ f ], root ) ) ] = f;
-    }
+    std::size_t probes       = 0;   // stamped notes with a comparable target
+    std::size_t cacheHits    = 0;   // verdicts served from the record
+    std::size_t symbolScans  = 0;   // symbols visited by the span walk (0 when every symbol target was a cache hit)
+    std::size_t asked        = 0;   // object names handed to the one `git cat-file --batch`
+};
 
+// The stamped notes as probes — no symbol walk: a scoped target's path is its prefix, a path-shaped target is a file,
+// a bare word is a free-function name whose file only the symbols can say.
+inline std::vector<StaleProbe> stampedProbes( const std::vector<Note>& notes )
+{
     std::vector<StaleProbe> probes;
     for( std::size_t i = 0; i < notes.size(); ++i )
     {
@@ -157,40 +163,34 @@ inline std::vector<StaleProbe> resolveStaleProbes( const std::vector<Note>& note
         {
             continue;   // legacy (unstamped) or a hand-edited sha that is not an object name: never handed to git
         }
-        StaleProbe p;
-        p.note = i;
+        StaleProbe        p;
         const std::size_t sep = n.target.find( "::" );
-        if( sep != std::string::npos )
-        {
-            p.path     = n.target.substr( 0, sep );
-            p.isSymbol = true;
-        }
-        else if( fileIdOf.find( n.target ) != fileIdOf.end() || noteTargetIsPathShaped( n.target ) )
-        {
-            p.path = n.target;   // a file target — indexed, or path-shaped (a README the crawl does not parse)
-        }
-        else
-        {
-            p.isSymbol = true;   // a bare free-function name: its file comes from the symbols that define it
-        }
+        p.note     = i;
+        p.isSymbol = sep != std::string::npos || !noteTargetIsPathShaped( n.target );
+        p.path     = sep != std::string::npos ? n.target.substr( 0, sep ) : ( p.isSymbol ? std::string() : n.target );
         probes.push_back( std::move( p ) );
     }
+    return probes;
+}
 
-    // the symbol spans: canonicalIdRelTo's spelling, compared without building a string per symbol
+// The span walk, for the symbol probes the record could not answer (`want`): ONE pass over the symbols, compared without
+// building a string per symbol. A bare name defined in more than one file is not one comparison, so it gets no spans.
+inline void collectStaleSpans( std::vector<StaleProbe*>& want, const std::vector<Note>& notes, const IngestResult& ing, const std::string& root,
+                               StaleRunStats& stats )
+{
+    std::vector<std::uint8_t> multiFile( want.size(), 0 );
     for( const Symbol& s : ing.symbols )
     {
+        ++stats.symbolScans;
         if( s.fileId >= ing.files.size() || s.endByte <= s.sigStartByte )
         {
             continue;
         }
-        for( StaleProbe& p : probes )
+        for( std::size_t w = 0; w < want.size(); ++w )
         {
-            if( !p.isSymbol )
-            {
-                continue;
-            }
+            StaleProbe&        p      = *want[ w ];
             const std::string& t      = notes[ p.note ].target;
-            const bool         scoped = t.find( "::" ) != std::string::npos;   // path::scope::name (its path fixed above) vs a bare name
+            const bool         scoped = t.find( "::" ) != std::string::npos;
             bool               hit    = false;
             if( scoped && t.size() > p.path.size() + 2 )
             {
@@ -199,21 +199,12 @@ inline std::vector<StaleProbe> resolveStaleProbes( const std::vector<Note>& note
                 hit = last != std::string_view::npos && tail.substr( last + 2 ) == s.name && tail.substr( 0, last ) == s.scope
                    && relForHash( ing.files[ s.fileId ], root ) == p.path;
             }
-            else if( !scoped )
+            else if( !scoped && s.scope.empty() && s.name == t )
             {
-                hit = s.scope.empty() && s.name == t;
-                if( hit )
-                {
-                    const std::string rel( relForHash( ing.files[ s.fileId ], root ) );
-                    if( p.path.empty() )
-                    {
-                        p.path = rel;
-                    }
-                    else if( p.path != rel )
-                    {
-                        p.path = "\t";   // defined in more than one file: not one comparison, so not checked
-                    }
-                }
+                const std::string_view rel = relForHash( ing.files[ s.fileId ], root );
+                multiFile[ w ] |= static_cast<std::uint8_t>( !p.path.empty() && p.path != rel );
+                p.path = std::string( rel );
+                hit    = true;
             }
             if( hit )
             {
@@ -221,27 +212,57 @@ inline std::vector<StaleProbe> resolveStaleProbes( const std::vector<Note>& note
             }
         }
     }
-    std::erase_if( probes, []( const StaleProbe& p ) { return p.path.empty() || p.path == "\t" || ( p.isSymbol && p.spans.empty() ); } );
-    return probes;
+    for( std::size_t w = 0; w < want.size(); ++w )
+    {
+        if( multiFile[ w ] )
+        {
+            want[ w ]->spans.clear();
+        }
+    }
+}
+
+// A cheap, spawn-free token of the repository's ref state (mcpindex.h gitHeadMoveToken: HEAD, its branch ref, the reflog,
+// packed-refs) plus FETCH_HEAD, which every fetch rewrites. It keys ONLY the "sha unknown here" rows: a commit that is
+// absent today can arrive with the next fetch or pull, and that verdict must not outlive it. (A fetch in a linked
+// worktree, whose FETCH_HEAD this does not read, is seen at that worktree's next HEAD move.)
+inline std::string refStateToken( const std::string& root )
+{
+    std::uint64_t h = gitHeadMoveToken( root );
+    const auto    st = mcpdetail::statOf( root + "/.git/FETCH_HEAD" );
+    h ^= static_cast<std::uint64_t>( st.mtimeNs );
+    h = hashutil::fnv1aMultiply( h );
+    h ^= static_cast<std::uint64_t>( st.sizeBytes );
+    h = hashutil::fnv1aMultiply( h );
+    return std::format( "@{:016x}", h );
 }
 
 // THE ENTRY POINT: set Note::stale / Note::changedSince on every note whose target changed since its sha. Never
-// removes or reorders a note.
+// removes or reorders a note. Order is cost order: the record first (one read of each target file, no symbol walk, no
+// git), the span walk only for symbol targets the record could not answer, git only for what is still open.
 inline void markStaleNotes( std::vector<Note>& notes, const IngestResult& ing, const std::string& root, bool useCache )
 {
     if( root.empty() || std::none_of( notes.begin(), notes.end(), []( const Note& n ) { return crossref::isBlobSha( n.sha ); } ) )
     {
         return;   // the inert case: no stamped note, no I/O, no git
     }
-    std::vector<StaleProbe> probes = resolveStaleProbes( notes, ing, root );
-    if( probes.empty() )
-    {
-        return;
-    }
+    StaleRunStats           stats;
+    std::vector<StaleProbe> probes = stampedProbes( notes );
+    stats.probes = probes.size();
 
-    // the current bytes of each target file, read once per path
-    HashMap<std::string, std::string> current;
-    for( StaleProbe& p : probes )
+    HashMap<std::string, std::string> current;   // the current bytes of each target file, read once per path
+    const std::string    cachePath = useCache ? staleCachePath( root ) : std::string();
+    const StaleCacheRows cached    = useCache ? readStaleCache( cachePath ) : StaleCacheRows{};
+    std::string          refToken;               // computed on the first "sha unknown" lookup only
+    const auto refKey = [ & ]( const StaleProbe& p ) -> std::string
+    {
+        if( refToken.empty() )
+        {
+            refToken = refStateToken( root );
+        }
+        return p.key + "\t" + refToken;
+    };
+    // read the target file, key the probe, and try the record; true = the record answered
+    const auto lookUp = [ & ]( StaleProbe& p ) -> bool
     {
         auto it = current.find( p.path );
         if( it == current.end() )
@@ -249,30 +270,76 @@ inline void markStaleNotes( std::vector<Note>& notes, const IngestResult& ing, c
             std::string bytes;
             if( !readCurrentFile( root, p.path, bytes ) )
             {
-                continue;   // unreadable now: Unchecked
+                return false;   // unreadable now: Unchecked
             }
             it = current.emplace( p.path, std::move( bytes ) ).first;
         }
         p.curOid = gitblob::blobOid( it->second );
         p.key    = notes[ p.note ].sha + "\t" + notes[ p.note ].target + "\t" + p.curOid;
-    }
-
-    const std::string    cachePath = useCache ? staleCachePath( root ) : std::string();
-    const StaleCacheRows cached    = useCache ? readStaleCache( cachePath ) : StaleCacheRows{};
-    std::vector<std::string> ask;   // `<sha>:<path>` object names the cache could not answer
-    for( StaleProbe& p : probes )
-    {
-        if( p.curOid.empty() )
+        const StaleVerdict* v = findStaleRow( cached, p.key );
+        if( v == nullptr && useCache )
         {
-            continue;
+            v = findStaleRow( cached, refKey( p ) );
         }
-        if( const StaleVerdict* v = findStaleRow( cached, p.key ) )
+        if( v != nullptr )
         {
             p.verdict = *v;
-            continue;
+            ++stats.cacheHits;
         }
-        ask.push_back( notes[ p.note ].sha + ":" + p.path );
+        return v != nullptr;
+    };
+
+    // A bare name's file is what the last span walk found, recorded as a "where" row (`W <sha> <target> <path>`): a hit on
+    // that file's verdict row needs no walk. A def that left that file changed it, so the verdict row misses and the walk runs.
+    const auto whereKey = [ & ]( const StaleProbe& p ) { return "W\t" + notes[ p.note ].sha + "\t" + notes[ p.note ].target + "\t"; };
+    StaleCacheRows           whereRows;
+    std::vector<StaleProbe*> needSpans;
+    for( StaleProbe& p : probes )
+    {
+        const bool bare = p.isSymbol && p.path.empty();
+        if( bare && useCache )
+        {
+            const std::string prefix = whereKey( p );
+            const auto it = std::lower_bound( cached.begin(), cached.end(), prefix, []( const auto& row, const std::string& k ) { return row.first < k; } );
+            if( it != cached.end() && it->first.starts_with( prefix ) )
+            {
+                p.path = it->first.substr( prefix.size() );
+            }
+        }
+        if( ( p.path.empty() || !lookUp( p ) ) && p.isSymbol )
+        {
+            if( bare )
+            {
+                p.path.clear();   // the walk decides the file afresh
+                p.curOid.clear();
+            }
+            needSpans.push_back( &p );   // a bare name (file unknown yet) or a symbol the record could not answer
+        }
     }
+    if( !needSpans.empty() )
+    {
+        collectStaleSpans( needSpans, notes, ing, root, stats );
+        for( StaleProbe* p : needSpans )
+        {
+            if( p->curOid.empty() && !p->spans.empty() )
+            {
+                (void)lookUp( *p );   // a bare name's file is known now
+                whereRows.emplace_back( whereKey( *p ) + p->path, StaleVerdict::Fresh );
+            }
+        }
+    }
+
+    std::vector<std::string> ask;   // `<sha>:<path>` object names still open
+    for( StaleProbe& p : probes )
+    {
+        const bool answered = findStaleRow( cached, p.key ) != nullptr || ( useCache && !refToken.empty() && findStaleRow( cached, refKey( p ) ) != nullptr );
+        p.open = !p.curOid.empty() && !answered && ( !p.isSymbol || !p.spans.empty() );
+        if( p.open )
+        {
+            ask.push_back( notes[ p.note ].sha + ":" + p.path );
+        }
+    }
+    stats.asked = ask.size();
 
     if( !ask.empty() )
     {
@@ -298,7 +365,7 @@ inline void markStaleNotes( std::vector<Note>& notes, const IngestResult& ing, c
         StaleCacheRows runRows;
         for( StaleProbe& p : probes )
         {
-            if( p.curOid.empty() || p.verdict != StaleVerdict::Unchecked )
+            if( !p.open )
             {
                 continue;
             }
@@ -316,7 +383,7 @@ inline void markStaleNotes( std::vector<Note>& notes, const IngestResult& ing, c
                     const std::string& sha  = notes[ p.note ].sha;
                     const bool         have = !quality::gitOneLine( root, "rev-parse -q --verify " + sha + "^{commit}" ).empty();
                     p.verdict = have ? StaleVerdict::Stale : StaleVerdict::Unchecked;
-                    runRows.emplace_back( p.key, p.verdict );
+                    runRows.emplace_back( have ? p.key : refKey( p ), p.verdict );   // "unknown here" is keyed by the ref state
                 }
                 continue;
             }
@@ -341,12 +408,18 @@ inline void markStaleNotes( std::vector<Note>& notes, const IngestResult& ing, c
             runRows.emplace_back( p.key, p.verdict );
         }
 
-        if( useCache && !runRows.empty() )
-        {
-            writeStaleCache( cachePath, cached, runRows );
-        }
+        whereRows.insert( whereRows.end(), runRows.begin(), runRows.end() );
+    }
+    if( useCache && !whereRows.empty() )
+    {
+        writeStaleCache( cachePath, cached, whereRows );   // this run's where rows and verdicts
     }
 
+    if( std::getenv( "RIPWIRE_STATS" ) != nullptr )
+    {
+        rw::emitTo( stderr, "ripwire: stats notestale probes={} cache_hits={} symbol_scans={} asked={}\n", stats.probes, stats.cacheHits, stats.symbolScans,
+                    stats.asked );
+    }
     for( const StaleProbe& p : probes )
     {
         if( p.verdict == StaleVerdict::Stale )
