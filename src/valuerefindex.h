@@ -2120,7 +2120,7 @@ private:
     // when it draws one, the whole-corpus adjacency is built instead. RIPWIRE_STATS prints which, and the directives resolved.
     static FileAdjacency includeChainAdjOf( const IngestResult& ing, bool& escapes )
     {
-        FileAdjacency adj = buildPreciseIncludeAdjWithContext( ing, /*dedup=*/true, nullptr, /*forCallNarrow=*/false, nullptr, nullptr, nullptr, /*cChainOnly=*/true ).first;
+        FileAdjacency adj = buildCChainIncludeAdj( ing );   // resolve.h: the cChainOnly build, through the per-ingest memo (L3)
         escapes           = false;
         for( std::uint32_t f = 0; f < adj.size() && !escapes; ++f )
         {
