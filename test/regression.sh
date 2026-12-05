@@ -475,6 +475,7 @@ for _g in \
     declinedlistcheck \
     declinedsitecheck \
     decltodefcheck \
+    declwrapparsecheck \
     deeptailcheck \
     defaultceilingcheck \
     defectackschemecheck \
@@ -725,6 +726,7 @@ for _g in \
     importprovedsplitscheck \
     importrowshortcheck \
     importspellingcheck \
+    includeadjmemocheck \
     includeanglecheck \
     includeprecisecheck \
     indexoutcheck \
@@ -748,6 +750,7 @@ for _g in \
     jsxcallcheck \
     knownitemcheck \
     kotlincheck \
+    laddergroupscheck \
     landingcheck \
     langcensuscheck \
     langcheck \
@@ -979,6 +982,7 @@ for _g in \
     pyimportprecisecheck \
     pymodcallsitescheck \
     pymodulealiascheck \
+    pyscopechaincheck \
     pyshapecheck \
     qackconcurrencycheck \
     qackorigincheck \
@@ -999,6 +1003,7 @@ for _g in \
     qdkindcountcheck \
     qdmetricfixcheck \
     qdmonstercheck \
+    qdpassoncecheck \
     qdrangecheck \
     qdrefpaircheck \
     qdrenameidentitycheck \
@@ -1275,6 +1280,7 @@ for _g in \
     versioncheck \
     versionlabelcheck \
     vrdeclscanlinearcheck \
+    vribysymbolcheck \
     w2verbscheck \
     w3fixbudgetcheck \
     w3fixlegendcheck \

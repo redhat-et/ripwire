@@ -747,7 +747,7 @@ inline void addRenamedImportBases( const IngestResult& ing, std::vector<std::pai
         const auto       it = imports.renamed.find( fileNameKey( buf, r.fileId, r.calleeName ) );
         if( it == imports.renamed.end() || it->second != c.entry->member || rebound( r.fileId, r.calleeName ) || rebound( r.fileId, kPythonDynamicWrite )
             || ( r.fileId < veto.pythonScopes.starTargets.size() && !veto.pythonScopes.starTargets[ r.fileId ].empty() )
-            || !pythonClassScopeChain( ing, r.fromSymbol ).empty() )
+            || !pythonClassScopeChain( ing, veto, r.fromSymbol ).empty() )
         {
             continue;
         }
@@ -759,7 +759,7 @@ inline void addRenamedImportBases( const IngestResult& ing, std::vector<std::pai
         }
         const auto named = rw::sortutil::equalRange( classes, std::pair( c.entry->member, file ), classKeyLess,
                                                      []( const auto& t ) { return std::pair( std::get<0>( t ), std::get<1>( t ) ); } );
-        if( named.size() == 1 && pythonClassScopeChain( ing, std::get<2>( named.front() ) ).empty() )
+        if( named.size() == 1 && pythonClassScopeChain( ing, veto, std::get<2>( named.front() ) ).empty() )
         {
             edges.emplace_back( r.fromSymbol, std::get<2>( named.front() ) );
         }

@@ -93,7 +93,8 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 17;                       // bump on ANY layout change in the header or the three sections
+inline constexpr std::uint32_t kVersion = 18;                       // bump on ANY layout change in the header or the three sections
+                                                                    // 18: L3 include-adj memo (r1204) — sizeof( IngestResult ) 1256 -> 1272 (includeAdjMemo, not stored)
                                                                     // 17: #486 rebase-landed (#452) — the MODEL section carries IngestResult::entryDeclTypes (after
                                                                     //     tangleBlocks); 15 and 16 are held by in-flight lanes (revision-gate, uses-external-credit)
                                                                     // 7: lane tangle-rule — the MODEL section carries IngestResult::tangleBlocks (after fnLocalScopes)

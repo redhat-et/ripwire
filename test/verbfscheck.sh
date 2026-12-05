@@ -6,7 +6,7 @@
 #   (1) the literal scan (search.h grepCollectEach) read every indexed file        893 ms main-thread wait
 #   (2) findClones (clones.h) re-read every file holding a shared clone key           343 ms
 #   (3) the manifest probe (formanifest.h) symlink_status'd 3 names per directory     109 ms
-# Each is now a lookup in a record kept in the cache directory (ripwire-verbfs-<part>-<rootKey>.bin), validated per use:
+# Each is now a lookup in a record kept in the cache directory (ripwire-verbfs-<rootKey>-<part>-<layout>.bin), validated per use:
 #   (1) a per-file trigram Bloom filter, keyed by the file's stat signature (dev, inode, size, mtime, ctime) and the racy
 #       rule: a file is skipped only when no pattern can occur in it AND its signature still matches;
 #   (2) the clone groups, keyed by a digest of every input the pass reads from the model AND the stat signature of every
@@ -42,7 +42,10 @@
 #   MM  MUTATION: RIPWIRE_FAULT_VERBFS_DIRS_NOSTAT=1 (serve without the directory check) turns M2..M9 red;
 #       RIPWIRE_FAULT_VERBFS_DIRS_LINKS=1 (store a link's resolved kind) turns M7 (the target became a directory) red
 #   KB  the BUILD: with RIPWIRE_BIN_OTHER (the other build type of this tree), neither build serves the other's grep
-#       record (why=shape) and the answer equals the serving build's --no-cache; SKIP without it
+#       record (why=absent: the path carries the layout; why=shape before r1204) and the answer equals the serving build's
+#       --no-cache; SKIP without it
+#   KE  two LAYOUTS alternating on one root (RIPWIRE_BIN_OTHER, else RIPWIRE_VERBFS_BLOOM=10x7): two records, every run
+#       after each one's first is served (why=ok), answers == --no-cache. Red before r1204 (one path: shape/absent)
 #   D   determinism: two served calls are byte-identical
 #
 # Usage:  bash test/verbfscheck.sh [BIN]   |   RIPWIRE_BIN=build/ripwire bash test/verbfscheck.sh
@@ -371,11 +374,36 @@ else
             ( cd "$FIX" && RIPWIRE_STATS=1 "$ks" "$FIX" --cache="$kc" --grep=connection </dev/null >"$TMP/kbs.out" 2>"$TMP/kbs.err" ); echo $? >"$TMP/kbs.rc"
             ( cd "$FIX" && "$ks" "$FIX" --no-cache --grep=connection </dev/null >"$TMP/kbf.out" 2>/dev/null ); echo $? >"$TMP/kbf.rc"
             kw="$( field kbs grep why )"
-            if [ "$kw" = shape ]; then ok "KB ($kdir) the other build refuses the record (why=shape)"; else no "KB ($kdir) the other build's record was not refused as another build's: why='${kw:-absent}'"; fi
+            if [ "$kw" = absent ] || [ "$kw" = shape ]; then ok "KB ($kdir) the other build does not serve the record (why=$kw: its own layout's path)"; else no "KB ($kdir) the other build's record was not refused as another build's: why='${kw:-absent}'"; fi
             if same kbs kbf; then ok "KB ($kdir) ...and its answer == its own --no-cache"; else no "KB ($kdir) the answer differs from the serving build's --no-cache"; fi
         done
     fi
 fi
+
+# ── KE: two LAYOUTS alternating on one root ────────────────────────────────────────────────────────────────────────
+# The record's layout key folds the build and the Bloom shape (verbfs.h layoutKey), so two binaries — or one binary under
+# RIPWIRE_VERBFS_BLOOM=10x7 — read different records. Until r1204 the record PATH did not carry that key: the two
+# configurations met at one file, each refused the other's (why=shape) and rewrote it, and every alternating warm --grep
+# read every file. The path now carries the layout key: after each configuration's first recording run, every later run of
+# either is served (why=ok), there are two grep records, and each answer equals the default --no-cache answer.
+# The other layout is RIPWIRE_BIN_OTHER when given (another build), else this binary under RIPWIRE_VERBFS_BLOOM=10x7.
+keA(){ ( cd "$FIX" && RIPWIRE_STATS=1 "$BIN" "$FIX" --cache="$TMP/ke-a.bin" "$@" </dev/null >"$TMP/kea.out" 2>"$TMP/kea.err" ); }
+if [ -n "$OTHER" ] && [ -x "$OTHER" ]; then
+    keB(){ ( cd "$FIX" && RIPWIRE_STATS=1 "$OTHER" "$FIX" --cache="$TMP/ke-b.bin" "$@" </dev/null >"$TMP/keb.out" 2>"$TMP/keb.err" ); }; kelab="RIPWIRE_BIN_OTHER"
+else
+    keB(){ ( cd "$FIX" && RIPWIRE_STATS=1 RIPWIRE_VERBFS_BLOOM=10x7 "$BIN" "$FIX" --cache="$TMP/ke-b.bin" "$@" </dev/null >"$TMP/keb.out" 2>"$TMP/keb.err" ); }; kelab="RIPWIRE_VERBFS_BLOOM=10x7"
+fi
+kewhys=""; keok=1                                       # a non-zero exit of any KE run is a failure of the arm, never an output-only read
+keA --grep=connection || { keok=0; kewhys="$kewhys A:exit"; }; keB --grep=connection || { keok=0; kewhys="$kewhys B:exit"; }   # each records once
+( cd "$FIX" && "$BIN" "$FIX" --no-cache --grep=unique_token_37 </dev/null >"$TMP/keref.out" 2>/dev/null ) || { keok=0; kewhys="$kewhys ref:exit"; }
+for _ in 1 2 3; do
+    keA --grep=unique_token_37 || keok=0; kewhys="$kewhys A:$( field kea grep why )"; [ "$( field kea grep why )" = ok ] || keok=0; cmp -s "$TMP/kea.out" "$TMP/keref.out" || keok=0
+    keB --grep=unique_token_37 || keok=0; kewhys="$kewhys B:$( field keb grep why )"; [ "$( field keb grep why )" = ok ] || keok=0; cmp -s "$TMP/keb.out" "$TMP/keref.out" || keok=0
+done
+kerecs="$( find "$TMP/t/ripwire" -name 'ripwire-verbfs-*-grep-*.bin' 2>/dev/null | wc -l | tr -d ' ' )"
+if [ "$kerecs" -lt 2 ]; then no "KE premise: one grep record for two layouts ($kelab): the two configurations share one path (records=$kerecs, runs:$kewhys)"
+elif [ "$keok" = 1 ]; then ok "KE two layouts ($kelab) alternate on one root and each is served every time (records=$kerecs,$kewhys), answers == --no-cache"
+else no "KE two layouts ($kelab) alternating refuse each other's record or differ in the answer (records=$kerecs, runs:$kewhys)"; fi
 
 # ── D: determinism ────────────────────────────────────────────────────────────────────────────────────────────────
 run d1 warm --for="$MT"; run d2 warm --for="$MT"

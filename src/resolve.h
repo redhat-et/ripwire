@@ -45,6 +45,8 @@
 //            Language-agnostic (C/C++/ObjC `#include`, Py/JS/TS `import`/`from…import`, Go/Rust/Swift import)
 //            because it operates on the resolved file→file include graph, not on any language's name-lookup.
 
+#include <atomic>   // the cells of CanonSplitIndex; the flag of BuiltOnce
+#include <mutex>    // std::once_flag / std::call_once — BuiltOnce
 #include "model.h"
 #include "infra/sortutil.h"   // sortUnique
 #include "depdialect.h"    // dependencyDialect — rustInlineMods keeps the Rust dialect's module symbols
@@ -67,6 +69,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>       // gIncludeAdjBuilds — the L3 build counter
 #include <charconv>     // from_chars: the test-only chunk-size knob
 #include <cstddef>
 #include <cstdint>
@@ -75,6 +78,7 @@
 #include <climits>      // PATH_MAX — the ancestor-config walk's realpath buffer
 #include <limits>
 #include <memory>
+#include <mutex>        // IncludeAdjMemo — one build per ingest, shared across threads
 #include <optional>
 #include <span>
 #include <string>
@@ -5626,6 +5630,25 @@ inline std::uint32_t resolveBareTsImport( BareTsResolver& bare, const WsIncludeC
 // to tsimport::ImportResolver (built on the first such specifier, so a tree without one reads no config file), and
 // what it resolves is an edge exactly like a relative import's. `extrasOut` (optional) receives its two disclosures:
 // how many of those edges land only on a declaration file, and how many owning configs name an unread `extends` base.
+//
+// L3 INCLUDE-ADJ-MEMO (r1204): how many times this process resolved the include adjacency a verb reads (every build but
+// buildGraph's call-narrow one, a different graph built once per cold graph build). RIPWIRE_STATS=1 prints one stderr line
+// per build, `[stats] include_adj adjacency_builds=<running count> dedup= cchain= lazy=`, so the last line is the process
+// total (test/includeadjmemocheck.sh). A count of work: no answer reads it.
+inline std::atomic<std::uint32_t> gIncludeAdjBuilds{ 0 };
+inline void noteIncludeAdjBuild( bool forCallNarrow, bool dedup, bool cChainOnly, bool lazy )
+{
+    if( forCallNarrow )
+    {
+        return;
+    }
+    const std::uint32_t nth = gIncludeAdjBuilds.fetch_add( 1, std::memory_order_relaxed ) + 1;
+    if( memstats::enabled() )
+    {
+        rw::emitTo( stderr, "[stats] include_adj adjacency_builds={} dedup={} cchain={} lazy={}\n", nth, int( dedup ), int( cChainOnly ), int( lazy ) );
+    }
+}
+
 inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithContext( const IngestResult& ing, bool dedup = true,
                                                                        HashMap<std::uint64_t, char>* lazyPairsOut = nullptr,
                                                                        bool forCallNarrow = false,
@@ -5635,6 +5658,7 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
                                                                        bool cChainOnly = false )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2a: precise include adjacency (resolve.h)" );
+    noteIncludeAdjBuild( forCallNarrow, dedup, cChainOnly, lazyPairsOut != nullptr );
     const std::uint32_t F = std::uint32_t( ing.files.size() );
     std::vector<std::uint32_t> edgeFrom, edgeTo;   // parallel, in directive order; FileAdjacency::fromEdges keeps that order per row
     edgeFrom.reserve( ing.includes.size() );
@@ -5856,13 +5880,180 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
     return { rw::FileAdjacency::fromEdges( F, edgeFrom, edgeTo, dedup ), std::move( wsCtx ) };
 }
 
+// ── L3 INCLUDE-ADJ-MEMO (r1204): one resolve of the include adjacency per IngestResult ─────────────────────────────────
+// WHY. Six builders asked buildPreciseIncludeAdjWithContext for the same graph independently (--expand's sibling lift,
+// DeclHome, importersOfFiles, resolveStructuralIncludeAdj, StaticIncludeCoupling, ValueRefIndex's C-chain build), so one
+// warm --for on envoy resolved every directive of the corpus three times and --impact twice (perf/VERB_PERF_AUDIT_1204.md
+// item 3: 7-26 % of the main thread).
+//
+// WHAT ONE BUILD SERVES. The memo keeps ONE build: un-deduped, lazy pairs recorded, both counts. Each caller's flags are
+// applied to it, never recomputed:
+//   * `dedup` is read only by the closing FileAdjacency::fromEdges; the edges, the lazy pairs and both counts do not read it.
+//     The memo re-runs fromEdges with the caller's flag over the build's own edges in the build's own order (a row of the
+//     un-deduped form IS its edges in directive order), so the same function sees the same input.
+//   * `lazyPairsOut` only adds a side output. It is merged into the caller's map with recordLazyPair's own AND rule.
+//   * `cChainOnly` keeps the directives of cChainIncluder files. Each directive resolves on its own (fileIndex, cBaseDirs,
+//     the Ruby/TS memos and the Rust roots are pure functions of the ingest, and memberSites belong to Python includers),
+//     so the narrowed build's edges are exactly the whole build's edges whose source is such an includer: the memo filters.
+//     A C-chain request that finds no build in the memo builds the whole graph when those includers hold at least half the
+//     directives (the narrowed build saves at most the other half, and the whole one serves every later caller), else the
+//     narrowed graph alone, kept in its own slot (cpython, vscode: a few C files in a large tree).
+// buildGraph's call-narrow build (forCallNarrow) is a different graph and is not memoized.
+//
+// WHEN IT IS SERVED. Only to the IngestResult it was built from, identified by the data pointer and size of the two arrays
+// a build reads rows from (files, includes). A copy shares the slot pointer (model.h) but has other arrays: it resets the
+// slot and builds its own. Never while the dependency log is armed (infra/depwatch.h): an armed computation records the
+// config reads its result depends on (tsconfig files), and a served adjacency reads nothing — the build runs as before and
+// the memo is left as it was. Not stored in the warm snapshot: the whole build reads config files the tree key does not pin
+// (the slotreg rule, verbfs_slotreg.h `nowrite=reads`).
+struct IncludeAdjMemo
+{
+    std::mutex                   guard;
+    const void*                  filesRows    = nullptr;
+    std::size_t                  filesSize    = 0;
+    const void*                  includesRows = nullptr;
+    std::size_t                  includesSize = 0;
+    std::optional<rw::FileAdjacency> whole;            // un-deduped, directive order within a row
+    HashMap<std::uint64_t, char> lazyPairs;            // of `whole`
+    std::uint64_t                importsUnresolved = 0;
+    TsImportExtras               extras;
+    std::optional<rw::FileAdjacency> cChain;           // the narrowed build (deduped), when it was built alone
+};
+
+inline std::shared_ptr<IncludeAdjMemo> includeAdjMemoOf( const IngestResult& ing )
+{
+    static std::mutex      slotGuard;   // the slot is a mutable member: two threads asking about one ingest must not both fill it
+    const std::scoped_lock hold( slotGuard );
+    if( !ing.includeAdjMemo )
+    {
+        ing.includeAdjMemo = std::make_shared<IncludeAdjMemo>();
+    }
+    return ing.includeAdjMemo;
+}
+
+// Caller holds m.guard. A slot built for other arrays (a copy, a re-filled ingest) is emptied first.
+inline void claimIncludeAdjMemo( IncludeAdjMemo& m, const IngestResult& ing )
+{
+    if( m.filesRows == ing.files.data() && m.filesSize == ing.files.size() && m.includesRows == ing.includes.data() && m.includesSize == ing.includes.size() )
+    {
+        return;
+    }
+    m.filesRows    = ing.files.data();
+    m.filesSize    = ing.files.size();
+    m.includesRows = ing.includes.data();
+    m.includesSize = ing.includes.size();
+    m.whole.reset();
+    m.lazyPairs.clear();
+    m.importsUnresolved = 0;
+    m.extras            = {};
+    m.cChain.reset();
+}
+
+// Caller holds m.guard.
+inline const rw::FileAdjacency& wholeIncludeAdjOf( IncludeAdjMemo& m, const IngestResult& ing )
+{
+    if( !m.whole )
+    {
+        HashMap<std::uint64_t, char> lazyPairs;   // the builder's lazy-pair table (a value is read: 0 once an eager import of the pair is seen)
+        std::uint64_t                unresolved = 0;
+        TsImportExtras               extras;
+        rw::FileAdjacency rows = buildPreciseIncludeAdjWithContext( ing, /*dedup=*/false, &lazyPairs, /*forCallNarrow=*/false, &unresolved, &extras ).first;
+        m.lazyPairs         = std::move( lazyPairs );
+        m.importsUnresolved = unresolved;
+        m.extras            = extras;
+        m.whole.emplace( std::move( rows ) );
+    }
+    return *m.whole;
+}
+
+// The caller's shape of the kept rows: fromEdges over the rows' edges, in order, keeping the sources `keep` accepts.
+template <class Keep>
+inline rw::FileAdjacency reshapeIncludeAdj( const rw::FileAdjacency& rows, bool dedup, Keep&& keep )
+{
+    std::vector<std::uint32_t> from, to;
+    from.reserve( rows.edgeCount() );
+    to.reserve( rows.edgeCount() );
+    for( std::uint32_t f = 0; f < rows.size(); ++f )
+    {
+        if( !keep( f ) )
+        {
+            continue;
+        }
+        for( const std::uint32_t t : rows[f] )
+        {
+            from.push_back( f );
+            to.push_back( t );
+        }
+    }
+    return rw::FileAdjacency::fromEdges( std::uint32_t( rows.size() ), from, to, dedup );
+}
+
 inline rw::FileAdjacency buildPreciseIncludeAdj( const IngestResult& ing, bool dedup = true,
                                          HashMap<std::uint64_t, char>* lazyPairsOut = nullptr,
                                          std::uint64_t* importsUnresolvedOut = nullptr,
                                          TsImportExtras* extrasOut = nullptr )
 {
-    auto built = buildPreciseIncludeAdjWithContext( ing, dedup, lazyPairsOut, /*forCallNarrow=*/false, importsUnresolvedOut, extrasOut );
-    return std::move( built.first );   // the adjacency alone; the workspace context stays with the one caller that needs it
+    if( ing.includes.empty() || depwatch::armed() )
+    {
+        auto built = buildPreciseIncludeAdjWithContext( ing, dedup, lazyPairsOut, /*forCallNarrow=*/false, importsUnresolvedOut, extrasOut );
+        return std::move( built.first );   // the adjacency alone; the workspace context stays with the one caller that needs it
+    }
+    const std::shared_ptr<IncludeAdjMemo> memo = includeAdjMemoOf( ing );
+    const std::scoped_lock                hold( memo->guard );
+    claimIncludeAdjMemo( *memo, ing );
+    const rw::FileAdjacency& rows = wholeIncludeAdjOf( *memo, ing );
+    if( lazyPairsOut != nullptr )
+    {
+        for( const auto& [ pair, bits ] : memo->lazyPairs )
+        {
+            if( const auto [ it, fresh ] = lazyPairsOut->try_emplace( pair, bits ); !fresh )
+            {
+                it->second = char( it->second & bits );   // recordLazyPair's rule: every occurrence of the pair
+            }
+        }
+    }
+    if( importsUnresolvedOut != nullptr )
+    {
+        *importsUnresolvedOut = memo->importsUnresolved;
+    }
+    if( extrasOut != nullptr )
+    {
+        *extrasOut = memo->extras;
+    }
+    return reshapeIncludeAdj( rows, dedup, []( std::uint32_t ) { return true; } );
+}
+
+// The C #include chain adjacency (buildPreciseIncludeAdjWithContext with cChainOnly, deduped), through the memo above.
+inline rw::FileAdjacency buildCChainIncludeAdj( const IngestResult& ing )
+{
+    const auto narrowed = [ & ] { return buildPreciseIncludeAdjWithContext( ing, /*dedup=*/true, nullptr, false, nullptr, nullptr, nullptr, /*cChainOnly=*/true ).first; };
+    if( ing.includes.empty() || depwatch::armed() )
+    {
+        return narrowed();
+    }
+    const std::uint32_t F = std::uint32_t( ing.files.size() );
+    std::vector<char>   isChain( F, 0 );
+    for( std::uint32_t f = 0; f < F; ++f )
+    {
+        isChain[f] = cChainIncluder( rootRelPath( ing, f ) ) ? 1 : 0;
+    }
+    const std::shared_ptr<IncludeAdjMemo> memo = includeAdjMemoOf( ing );
+    const std::scoped_lock                hold( memo->guard );
+    claimIncludeAdjMemo( *memo, ing );
+    if( !memo->whole && memo->cChain )
+    {
+        return *memo->cChain;
+    }
+    if( !memo->whole )
+    {
+        const auto chainDirectives = std::ranges::count_if( ing.includes, [ & ]( const Include& inc ) { return inc.fileId < F && isChain[ inc.fileId ] != 0; } );
+        if( std::size_t( chainDirectives ) * 2 < ing.includes.size() )
+        {
+            memo->cChain.emplace( narrowed() );
+            return *memo->cChain;
+        }
+    }
+    return reshapeIncludeAdj( wholeIncludeAdjOf( *memo, ing ), /*dedup=*/true, [ & ]( std::uint32_t f ) { return isChain[f] != 0; } );
 }
 
 // Transitive include-set per file: for each file f, the set of fileIds reachable from f by >= 1 include hop, f itself
@@ -7361,6 +7552,79 @@ struct WrittenType
     std::string_view qualifier;
 };
 
+// RESOLVE-SHARED-MEMOS (r1204 finding M-1; test/resolveworkercheck.sh arm (K)). A whole-table memo that is a pure function
+// of tables every resolve worker shares was a member of each worker's own objects: built once PER WORKER, its bytes and
+// its build paid as many times as the pool is wide. Such a memo now lives in ONE object buildGraph owns and every worker's
+// shell points at. It stays lazy (a corpus that never asks never pays): the first worker to ask builds it inside a
+// std::call_once, the others wait for that build and then read tables nobody writes again. The answer cannot depend on
+// which worker built it — the build reads only tables that were final before the pool started — and `builds` is the
+// counter `[mem] memo_builds` reports (written inside the once, read after the workers have joined).
+struct BuiltOnce
+{
+    std::once_flag    once;
+    std::atomic<bool> done { false };   // the hot path's test: one load, no lock, once the build is in
+    std::size_t       builds = 0;
+    template<typename Build>
+    void ensure( Build&& build )
+    {
+        if( !done.load( std::memory_order_acquire ) )
+        {
+            std::call_once( once, [ & ]
+            {
+                build();
+                ++builds;
+                done.store( true, std::memory_order_release );
+            } );
+        }
+    }
+};
+
+// CANON-SPLIT's tables (IdentityNarrower::CanonSplit below states the rule): one definitions table's keys split at their
+// LAST "::" into (scope, name) ids, and per symbol the scope id of its key text. Shared by every Narrower over that table.
+// The three maps are written by the one build and read-only after it. The two per-symbol columns fill on first ask, from
+// any worker: each cell is an atomic written with the SAME value whoever writes it (a pure function of the symbol and of
+// the maps), so a cell two workers race to fill holds one answer either way — no lock, and nothing a schedule can change.
+struct CanonSplitIndex
+{
+    static constexpr std::uint32_t kUnread = 0xFFFFFFFFu, kNone = 0xFFFFFFFEu;
+    HashMap<std::string_view, std::uint32_t>               scopeIds;   // a key's text before its last "::" -> id
+    HashMap<std::string_view, std::uint32_t>               nameIds;    // a key's text after it -> id
+    HashMap<std::uint64_t, const rw::SmallVec<NodeId, 2>*> byIds;      // packPair( scope id, name id ) -> the table's entry
+    std::vector<std::atomic<std::uint32_t>>                ownScope;     // per symbol: the scope id of its name (kUnread / kNone)
+    std::vector<std::atomic<std::uint32_t>>                nestedScope;  // per symbol: the scope id of "scope::name"
+    BuiltOnce                                              built;
+
+    void ensureBuilt( const HashMap<std::string, rw::SmallVec<NodeId, 2>>& table, std::size_t symbolCount )
+    {
+        built.ensure( [ & ] { build( table, symbolCount ); } );
+    }
+
+private:
+    void build( const HashMap<std::string, rw::SmallVec<NodeId, 2>>& table, std::size_t symbolCount )
+    {
+        ownScope    = std::vector<std::atomic<std::uint32_t>>( symbolCount );
+        nestedScope = std::vector<std::atomic<std::uint32_t>>( symbolCount );
+        for( std::size_t s = 0; s < symbolCount; ++s )
+        {
+            ownScope[ s ].store( kUnread, std::memory_order_relaxed );
+            nestedScope[ s ].store( kUnread, std::memory_order_relaxed );
+        }
+        byIds.reserve( table.size() );
+        for( const auto& [ key, defs ] : table )
+        {
+            const std::size_t sep = key.rfind( "::" );
+            if( sep == std::string::npos )
+            {
+                continue;   // no "::": no "Class::callee" lookup can name it
+            }
+            const std::string_view whole( key );
+            const std::uint32_t scope = scopeIds.try_emplace( whole.substr( 0, sep ), std::uint32_t( scopeIds.size() ) ).first->second;
+            const std::uint32_t name  = nameIds.try_emplace( whole.substr( sep + 2 ), std::uint32_t( nameIds.size() ) ).first->second;
+            byIds.emplace( hashutil::packPair( scope, name ), &defs );   // a key splits one way: one entry per pair
+        }
+    }
+};
+
 // Rule 2 through class identity — the narrowing half, owned by the Narrower and called from rule2RecvVarType. References
 // buildGraph's tables plus reused scratch; one instance drives the single-threaded resolve loop.
 //   (1) keep the final-segment hits whose owning class the written type NAMES (C++ lookup outward from the caller; a
@@ -8203,64 +8467,45 @@ struct IdentityNarrower
     // into (the class's key text, the callee) — the callee holds no "::" and cannot extend one — so the lookup becomes a
     // per-symbol scope id (kept), the callee's id (kept for the last callee asked) and one integer-keyed probe. A callee with
     // a ':' (or none) keeps the text lookup.
+    // The tables live in a CanonSplitIndex every Narrower over this definitions table shares (RESOLVE-SHARED-MEMOS); what is
+    // left here is one caller's scratch.
     struct CanonSplit
     {
-        static constexpr std::uint32_t kUnread = 0xFFFFFFFFu, kNone = 0xFFFFFFFEu;
-        HashMap<std::string_view, std::uint32_t>                  scopeIds;   // a key's text before its last "::" -> id
-        HashMap<std::string_view, std::uint32_t>                  nameIds;    // a key's text after it -> id
-        HashMap<std::uint64_t, const rw::SmallVec<NodeId, 2>*>    byIds;      // packPair( scope id, name id ) -> canonByName's entry
-        std::vector<std::uint32_t>                                ownScope;     // per symbol: the scope id of its name (kUnread / kNone)
-        std::vector<std::uint32_t>                                nestedScope;  // per symbol: the scope id of "scope::name"
+        static constexpr std::uint32_t kUnread = CanonSplitIndex::kUnread, kNone = CanonSplitIndex::kNone;
         std::string                                               lastCallee;   // the callee text the last name id was read for
         std::uint32_t                                             lastCalleeId = kNone;
         std::string                                               text;         // "scope::name" scratch
-        bool                                                      built = false, lastRead = false;
+        bool                                                      lastRead = false;
         std::size_t                                               asks = 0, keyed = 0;   // RIPWIRE_STATS `[mem] canon_split`
     };
     mutable CanonSplit canonSplit;
-    void buildCanonSplit( std::size_t symbolCount ) const
-    {
-        canonSplit.built = true;
-        canonSplit.ownScope.assign( symbolCount, CanonSplit::kUnread );
-        canonSplit.nestedScope.assign( symbolCount, CanonSplit::kUnread );
-        canonSplit.byIds.reserve( canonByName.size() );
-        for( const auto& [ key, defs ] : canonByName )
-        {
-            const std::size_t sep = key.rfind( "::" );
-            if( sep == std::string::npos )
-            {
-                continue;   // no "::": no "Class::callee" lookup can name it
-            }
-            const std::string_view whole( key );
-            const std::uint32_t scope = canonSplit.scopeIds.try_emplace( whole.substr( 0, sep ), std::uint32_t( canonSplit.scopeIds.size() ) ).first->second;
-            const std::uint32_t name  = canonSplit.nameIds.try_emplace( whole.substr( sep + 2 ), std::uint32_t( canonSplit.nameIds.size() ) ).first->second;
-            canonSplit.byIds.emplace( hashutil::packPair( scope, name ), &defs );   // a key splits one way: one entry per pair
-        }
-    }
+    // the shared tables over canonByName, set by whoever builds this Narrower (buildGraph; ResolveWorker for the Java one).
+    // Unset, every lookup takes the text path: the same answers, and `[mem] canon_split keyed=0` says so.
+    mutable CanonSplitIndex* canonIndex = nullptr;
     // the callee's name id (kNone: no key ends in it), or nullopt when the text lookup must answer (a ':' in the callee, or none)
     std::optional<std::uint32_t> canonSplitName( std::string_view callee, const ClassIdentity& ids ) const
     {
-        if( callee.empty() || callee.find( ':' ) != std::string_view::npos )
+        if( canonIndex == nullptr || callee.empty() || callee.find( ':' ) != std::string_view::npos )
         {
             return std::nullopt;
         }
-        if( !canonSplit.built )
-        {
-            buildCanonSplit( ids.symbols->size() );
-        }
+        canonIndex->ensureBuilt( canonByName, ids.symbols->size() );
         if( !canonSplit.lastRead || callee != canonSplit.lastCallee )
         {
-            const auto it              = canonSplit.nameIds.find( callee );
+            const auto it              = canonIndex->nameIds.find( callee );
             canonSplit.lastRead        = true;
             canonSplit.lastCallee.assign( callee );
-            canonSplit.lastCalleeId    = it == canonSplit.nameIds.end() ? CanonSplit::kNone : it->second;
+            canonSplit.lastCalleeId    = it == canonIndex->nameIds.end() ? CanonSplit::kNone : it->second;
         }
         return canonSplit.lastCalleeId;
     }
     // the scope id of class `cls`'s key text — its name, or (nested) "scope::name" — kept per symbol; kNone: no key has it
     std::uint32_t canonSplitScope( NodeId cls, bool nested, const ClassIdentity& ids ) const
     {
-        std::uint32_t& kept = ( nested ? canonSplit.nestedScope : canonSplit.ownScope )[ cls ];
+        // reached only after canonSplitName answered, so the index is set and built. A relaxed load and store: the cell's
+        // value is the same whoever fills it (CanonSplitIndex above)
+        std::atomic<std::uint32_t>& cell = ( nested ? canonIndex->nestedScope : canonIndex->ownScope )[ cls ];
+        std::uint32_t               kept = cell.load( std::memory_order_relaxed );
         if( kept == CanonSplit::kUnread )
         {
             const Symbol& c = ( *ids.symbols )[ cls ];
@@ -8270,8 +8515,9 @@ struct IdentityNarrower
                 canonSplit.text.assign( c.scope ).append( "::" ).append( c.name );
                 text = canonSplit.text;
             }
-            const auto it = canonSplit.scopeIds.find( text );
-            kept          = it == canonSplit.scopeIds.end() ? CanonSplit::kNone : it->second;
+            const auto it = canonIndex->scopeIds.find( text );
+            kept          = it == canonIndex->scopeIds.end() ? CanonSplit::kNone : it->second;
+            cell.store( kept, std::memory_order_relaxed );
         }
         return kept;
     }
@@ -8281,8 +8527,8 @@ struct IdentityNarrower
         {
             return nullptr;
         }
-        const auto it = canonSplit.byIds.find( hashutil::packPair( scope, name ) );
-        return it == canonSplit.byIds.end() ? nullptr : it->second;
+        const auto it = canonIndex->byIds.find( hashutil::packPair( scope, name ) );
+        return it == canonIndex->byIds.end() ? nullptr : it->second;
     }
 
     // the plausible direct bases of `c` (its base clause read from its own file) not in `visited`, appended to it and to `next`
@@ -8490,6 +8736,14 @@ struct Narrower
     // bodiless declaration in ANY class of the root's name stops the walk (a refusal, never a wrong row); a scope is compared
     // by its innermost name (`a::detail` and `b::detail` read alike: then the next evidence decides); a walk through a type
     // ALIAS or a class with no definition in the tree has no deriving class to judge by and stays by name.
+    // BASE-EDGES-BY-DERIVED's CSR (baseEdgesOf below): a pure function of the guard's implementors map, so ONE copy, kept in
+    // the guard every worker's Narrower points at (RESOLVE-SHARED-MEMOS), built by whichever worker asks first.
+    struct BaseEdgesByDerived
+    {
+        std::vector<std::uint32_t>                   start;   // derived id -> its first edge in `edge`; size implementors + 1
+        std::vector<std::pair<NodeId, std::uint8_t>> edge;
+        BuiltOnce                                    built;
+    };
     struct BaseWalkGuard
     {
         const ClassIdentity&                          ids;
@@ -8497,6 +8751,7 @@ struct Narrower
         const std::vector<std::vector<std::uint8_t>>& bound;          // parallel: how each edge was bound (ifacedispatch.h BaseBound)
         const HashMap<std::string, std::vector<std::string>>& chaUp;  // class name → its direct base names: the graph the cone questions walk
         HashMap<std::string, std::string_view>        baseQualifier;  // "<derived class id>#<base name>" → the qualifier its base clause wrote (views into ing.references)
+        mutable BaseEdgesByDerived                    byDerived;      // the implementors map read backwards: built once, on the first ask of any worker
     };
     // the qualifier each C-family base clause wrote (`Http` for `: public Http::FilterManager`; Reference::memberRoot on an inherit
     // reference, ingest_relations.h emitBaseRef). Two clauses of one class naming one base keep the first.
@@ -9073,27 +9328,23 @@ struct Narrower
     // whether the edge b -> d was drawn (a binary search in implementors[ b ]) for EVERY class b of the base's name: K x K binary searches per base name where a name repeats K
     // times (hundreds in llvm-project), the first-expansion cost left once the walks were kept. A derived class has a
     // handful of base edges; the classes of the name it is drawn to are those edges whose base is of that name.
-    mutable std::vector<std::uint32_t> basesOfStart;   // derived id -> its first edge in basesOfEdge; size implementors + 1
-    mutable std::vector<std::pair<NodeId, std::uint8_t>> basesOfEdge;
-    mutable const BaseWalkGuard*       basesOfFor = nullptr;
-    mutable std::size_t                baseEdgePairs = 0;   // RIPWIRE_STATS `[mem] base_edges pairs=`: (derived, base) edges examined
+    mutable std::size_t baseEdgePairs = 0;   // RIPWIRE_STATS `[mem] base_edges pairs=`: (derived, base) edges examined
     std::span<const std::pair<NodeId, std::uint8_t>> baseEdgesOf( NodeId d ) const
     {
-        if( basesOfFor != baseGuard )
-        {
-            buildBaseEdgesByDerived();
-        }
-        if( std::size_t( d ) + 1 >= basesOfStart.size() )
+        BaseEdgesByDerived& by = baseGuard->byDerived;
+        by.built.ensure( [ & ] { buildBaseEdgesByDerived( *baseGuard ); } );
+        if( std::size_t( d ) + 1 >= by.start.size() )
         {
             return {};
         }
-        return std::span<const std::pair<NodeId, std::uint8_t>>( basesOfEdge.data() + basesOfStart[ d ], basesOfStart[ d + 1 ] - basesOfStart[ d ] );
+        return std::span<const std::pair<NodeId, std::uint8_t>>( by.edge.data() + by.start[ d ], by.start[ d + 1 ] - by.start[ d ] );
     }
-    void buildBaseEdgesByDerived() const
+    static void buildBaseEdgesByDerived( const BaseWalkGuard& guard )
     {
-        basesOfFor = baseGuard;
-        const std::vector<std::vector<NodeId>>&       kids  = baseGuard->implementors;
-        const std::vector<std::vector<std::uint8_t>>& bound = baseGuard->bound;
+        std::vector<std::uint32_t>&                   basesOfStart = guard.byDerived.start;
+        std::vector<std::pair<NodeId, std::uint8_t>>& basesOfEdge  = guard.byDerived.edge;
+        const std::vector<std::vector<NodeId>>&       kids  = guard.implementors;
+        const std::vector<std::vector<std::uint8_t>>& bound = guard.bound;
         const std::size_t edgesOf = std::min( kids.size(), bound.size() );   // baseEdgeBound reads an edge only where both hold it
         std::size_t       ids     = kids.size();
         for( std::size_t b = 0; b < edgesOf; ++b )
@@ -9452,7 +9703,7 @@ struct Narrower
     // ReceiverEvidence::kWalkCap, the cone's own bound. A closure the cap cut, or a name it never reached, proves nothing.
     static constexpr std::size_t kConeNameCap = 64;
     // CONE-MEMO (lane PF2, 2026-11-21): calls arrive caller by caller, but a bare call asks its caller's class cone
-    // (bareCallReachesFree) and the ladder proof the candidate's caller's — on llvm-project/clang the kept closure switched
+    // (bareCallMemberDeclared) and the ladder proof the candidate's caller's — on llvm-project/clang the kept closure switched
     // class often enough that re-expanding it (meantBase's class x class pairing, up to kConeNameCap names) was the next
     // hotspot after GUARDED-WALK-MEMO. Every closure is kept per class name (the same fixed inputs as guardedWalks), and a
     // switch copies the kept one into coneNames / coneMeant, which hold exactly what the expansion left.
@@ -9564,16 +9815,17 @@ struct Narrower
         return guardedConeOwns( cls, owner, c, baseGuard->chaUp );
     }
     // (b) a bare call's candidate with no owning class is a free / top-level function the call reaches — unless the caller's
-    //     class or a base declares the name with no body: C++ finds that member first, and its bodies are the subclasses',
-    //     which no lookup from here proves. `declared` memoises that per call (-1 unread). A member of a class the owner
-    //     table could not name (`struct Outer::Inner { void start(); }`, scope `candScope`) is no free function: as before.
-    bool bareCallReachesFree( std::int8_t& declared, const Reference& ref, std::string_view cls, std::string_view candScope ) const
+    //     class or a base declares the name with no body (this question): C++ finds that member first, and its bodies are the
+    //     subclasses', which no lookup from here proves. `declared` memoises that per call (-1 unread). Then only a member of a
+    //     class the owner table could not name (`struct Outer::Inner { void start(); }`: scopeNamesClass of the candidate's
+    //     scope, which the resolve loop keeps per symbol) stays proven, being no free function: as before.
+    bool bareCallMemberDeclared( std::int8_t& declared, const Reference& ref, std::string_view cls ) const
     {
         if( declared < 0 )
         {
             declared = !cls.empty() && baseGuard != nullptr && extent::inSet( extent::kHeadRuleLangs, ref.lang ) && guardedConeDeclares( cls, ref.calleeName, baseGuard->chaUp ) ? 1 : 0;
         }
-        return declared == 0 || scopeNamesClass( candScope );
+        return declared != 0;
     }
     // (c) a candidate sat behind a base nothing could bind (coneUnbound, set by guardedConeOwns since the caller reset it):
     //     the call may mean that member, so no other candidate is the proven one — `proved` is emptied and every candidate

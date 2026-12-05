@@ -1489,6 +1489,7 @@ inline std::vector<const MemberShape*> groupShapes( const CloneGroup& gp, const 
 // construction. Files are opened once each, in file-id order.
 inline std::vector<CloneIdiomVerdict> classifyCloneGroupIdioms( const IngestResult& ing, const std::vector<CloneGroup>& groups )
 {
+    PROFILE_SCOPE_DESCRIBE( "cloneidiom: classifyCloneGroupIdioms" );
     using cloneidiomdetail::MemberShape;
 
     std::vector<CloneIdiomVerdict> out( groups.size() );

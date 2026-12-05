@@ -71,6 +71,7 @@ struct ResolveStats
     std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -86,6 +87,8 @@ struct ResolveStats
         canonAsks += o.canonAsks;       canonKeyed += o.canonKeyed; inheritedAsks += o.inheritedAsks; inheritedWalks += o.inheritedWalks;
         clauseAsks += o.clauseAsks;     clauseReads += o.clauseReads;   levelsQueued += o.levelsQueued;
         reachAsks += o.reachAsks;       reachKept += o.reachKept;
+        ladderSites += o.ladderSites;   ladderCands += o.ladderCands;   ladderGrouped += o.ladderGrouped;
+        ladderScopeAsks += o.ladderScopeAsks;                           ladderScopeReads += o.ladderScopeReads;
     }
 };
 
@@ -270,6 +273,17 @@ struct ResolveRefs
     const RubyTypedReceivers& rubyTypes;
     const RubyClassObjects&   rubyClasses;
     const RubyTopSelf&        rubyTop;
+
+    // ── RESOLVE-SHARED-MEMOS: whole-table memos built ONCE by buildGraph, read by every worker ──────
+    // Issue #74: Java's containment-derived `Class::method` map (graph.h buildJavaTypeMembers) — the table javaNarrower
+    // narrows over. A separate table rather than extra keys in canonByName: merging Java members into the shared map would
+    // put them in reach of the Kotlin↔Java bridge's Rule-1 lookups, which is a resolution change #74 does not ask for.
+    // Empty on a Java-free corpus ⇒ never hits.
+    const HashMap<std::string, rw::SmallVec<NodeId, 2>>& javaTypeMembers;
+    CanonSplitIndex&                  javaCanonSplit;   // CANON-SPLIT over javaTypeMembers (built on the first ask, once)
+    // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol replaces a
+    // string-keyed probe per ask
+    const std::vector<std::uint8_t>&  ownerClassBit;
 };
 
 // ── Issue #74: the one taxonomy both JavaTypeCandidate give-up exits use ────────────────────────────
@@ -375,25 +389,16 @@ struct ResolveWorker : ResolveRefs
           stdWritten( ing, narrower, fieldNarrow.localNameSet, stdQualifiedDecls, recvEv, fieldTypeInFn, addNamedFn, ownerIsClassFn, anyCppDefinition ),
           ifaceTier( ing, recvEv, g.implementors, g.implementorBound, implementorsOpen )
     {
-        // LADDER-HOIST: sized and filled here, where recvEv.ownerClass and classNames are final
-        ownerClassBit.assign( recvEv.ownerClass.size(), 0 );
-        for( std::size_t s = 0; s < ownerClassBit.size(); ++s )
-        {
-            const std::string& owner = recvEv.ownerClass[ s ];
-            ownerClassBit[ s ]       = static_cast<std::uint8_t>( !owner.empty() && classNames.contains( owner ) );
-        }
+        javaNarrower.identity.canonIndex = &javaCanonSplit;
         langCandMemo.reserve( 1024 );
     }
 
     // MULTI-ROOT (sameWorkspaceRoot above): is a candidate in the same workspace root as the reference?
     bool sameRoot( NodeId candSym, std::uint32_t refFileId ) const noexcept { return sameWorkspaceRoot( ing, multiRoot, candSym, refFileId ); }
 
-    // Issue #74: the same Narrower over Java's containment-derived `Class::method` map, so a proven
-    // `Type::method` receiver resolves through the ONE type-side probe (methodOnTypeOrBases) instead of a
-    // second copy of its base walk. A separate instance rather than extra keys in canonByName: merging
-    // Java members into the shared map would put them in reach of the Kotlin↔Java bridge's Rule-1 lookups,
-    // which is a resolution change #74 does not ask for. Empty map on a Java-free corpus ⇒ never hits.
-    HashMap<std::string, rw::SmallVec<NodeId, 2>> javaTypeMembers = buildJavaTypeMembers( ing );
+    // Issue #74: the same Narrower over Java's containment-derived `Class::method` map (ResolveRefs::javaTypeMembers), so a
+    // proven `Type::method` receiver resolves through the ONE type-side probe (methodOnTypeOrBases) instead of a second
+    // copy of its base walk.
     const Narrower javaNarrower;
     const ElixirResolver elixirResolver;
     // ONE apply step for every receiver rule (1 / 2 / 2c / 2b): keep the rule's definition ids that are
@@ -610,6 +615,7 @@ struct ResolveWorker : ResolveRefs
         }
     }
     std::vector<NodeId>      provedScratch;   // reused: the name-ladder candidates the language's own lookup proves
+    std::vector<std::uint32_t> ladderOpenScratch;   // reused: ladderOpenPositions' answer
     std::vector<NodeId>      declaredScratch; // reused: FreeDeclReach::keepDeclared's survivors
     const FreeDeclReach::Lookup freeDeclLookup{ .ing = ing, .types = recvEv.types, .qualScopes = cppQualScopes, .closure = rule3Includes };
     std::vector<NodeId>      memberRule3;     // reused: Rule 3's included-file candidates for a MEMBER call — a hedge tier, never a proof
@@ -619,12 +625,30 @@ struct ResolveWorker : ResolveRefs
     // class or a free function in scope where the receiver is implicit, and elsewhere a definition the caller's scope
     // sees — its own file, a file it imports, Go's package directory — reached by a name that is not a local or a
     // parameter of the caller (a call THROUGH one holds whatever was passed in).
-    // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol, filled
-    // once here, where classNames and recvEv.ownerClass are final, replaces a string-keyed probe per ask
-    std::vector<std::uint8_t> ownerClassBit;   // sized and filled by the constructor, where recvEv.ownerClass is final
+    // LADDER-HOIST: ownerClassBit (ResolveRefs) answers "c's owner is a class" from one byte per symbol
     auto ownerIsClass( NodeId c ) -> std::string_view
     {
         return ownerClassBit[ c ] != 0 ? std::string_view( recvEv.ownerClass[ c ] ) : std::string_view{};
+    }
+    // LADDER-GROUPS: Narrower::scopeNamesClass's answer for a symbol's written scope (a string assign and a string-keyed probe
+    // per ask), kept per symbol in this worker's own byte and read on the first ask: the class table it reads is final before
+    // the resolve loop. Its own table, not ownerClassBit's spare bits: that byte is read as != 0 and may be shared read-only.
+    static constexpr std::uint8_t kScopeRead = 1, kScopeIsClass = 2;
+    std::vector<std::uint8_t> scopeClassBit;   // one byte per symbol, sized on the first ask (most runs never ask)
+    auto scopeIsClass( NodeId c ) -> bool
+    {
+        ++ladderScopeAsks;
+        if( scopeClassBit.empty() )
+        {
+            scopeClassBit.assign( ing.symbols.size(), 0 );
+        }
+        std::uint8_t& bits = scopeClassBit[ c ];
+        if( ( bits & kScopeRead ) == 0 )
+        {
+            ++ladderScopeReads;
+            bits |= narrower.scopeNamesClass( ing.symbols[ c ].scope ) ? std::uint8_t( kScopeRead | kScopeIsClass ) : kScopeRead;
+        }
+        return ( bits & kScopeIsClass ) != 0;
     }
     // LADDER-HOIST: what ladderProves reads of the CALL alone, filled on first need and kept for all of that call's candidates
     // (35-93 per call on envoy, cockroach, vscode). Each fact is a pure function of the call and of tables that are final
@@ -733,9 +757,128 @@ struct ResolveWorker : ResolveRefs
         return f.namesCls != 0 && recvEv.inCone( f.cls, owner )   // a class-name receiver: the class or a base,
             && recvEv.onSide( ref, c, /*classSide=*/true );          // its CLASS side
     }
+    // RIPWIRE_STATS `[mem] ladder sites= cands= grouped= scope_asks= scope_reads=` (test/laddergroupscheck.sh): calls that entered
+    // the hedge ladder, the candidates ladderProves was asked about, the calls answered through their list's groups
+    // (ladderOpenPositions), and scopeIsClass's asks and the scope lookups they cost
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
+    // LADDER-GROUPS (test/laddergroupscheck.sh): a memoized list's candidates by what the hedge ladder asks of them — the ones no
+    // class owns, and the class-owned ones by owner name — as positions in `ids`. Built on the first call that reaches the
+    // ladder with the list whole; every later call of the name reads it (ladderOpenPositions).
+    // Only for lists of kLadderGroupMin or more: a narrower list is asked candidate by candidate, a bounded cost per call, and
+    // keeps no groups. The groups are 4 bytes per candidate of such a list, in this worker, and die with it (with langCandMemo).
+    static constexpr std::size_t kLadderGroupMin = 16;
+    struct LadderGroups
+    {
+        std::vector<std::uint32_t> freeAt;    // ascending
+        std::vector<std::uint32_t> ownedAt;   // by ( owner class name, position ): one owner's candidates are one run, ascending
+    };
+    struct LangCandidates;   // defined with langCandMemo, below
+    auto ladderGroupsOf( LangCandidates& memo ) -> const LadderGroups&
+    {
+        if( memo.ladder == nullptr )
+        {
+            memo.ladder = std::make_unique<LadderGroups>();
+            for( std::uint32_t at = 0; at < memo.ids.size(); ++at )
+            {
+                const std::string_view owner = ownerIsClass( memo.ids[ at ] );
+                if( owner.empty() )
+                {
+                    memo.ladder->freeAt.push_back( at );
+                }
+                else
+                {
+                    memo.ladder->ownedAt.push_back( at );
+                }
+            }
+            // a total order (the position breaks ties), so the unstable sort has one answer
+            std::sort( memo.ladder->ownedAt.begin(), memo.ladder->ownedAt.end(), [ & ]( std::uint32_t a, std::uint32_t b )
+            {
+                const std::string_view oa = recvEv.ownerClass[ memo.ids[ a ] ], ob = recvEv.ownerClass[ memo.ids[ b ] ];
+                return oa != ob ? oa < ob : a < b;
+            } );
+        }
+        return *memo.ladder;
+    }
+    // LADDER-GROUPS: which candidates of a whole memoized list can ladderProves answer true for, by the call's facts alone?
+    // Their positions go to `open`, ascending, and the caller asks ladderProves of those only; false when the call's facts
+    // leave every candidate open (a module-alias or class-name receiver, a receiverless call the caller's scope decides).
+    // Each case below is ladderProves' own, read for what it needs of the candidate before it can return true:
+    //   a member call through an unproven or hidden root          nothing proves any candidate
+    //   this / self, super, a bare call in an implicit-receiver   a class-owned candidate needs its owner in the caller class's
+    //     language                                                by-name cone (ReceiverEvidence::inCone: the class, then coneAbove)
+    //   this / self outside any class, a bare call                a candidate no class owns
+    //   a receiverless call through a local or parameter          nothing proves any candidate
+    // A candidate left out is one ladderProves returns false for having read only the owner byte and the cone (inCone counts
+    // each ask it is not asked here: `[mem] recv_cone asks=` is lower by exactly those).
+    auto ladderOpenPositions( LadderRefFacts& f, LangCandidates& memo, std::vector<std::uint32_t>& open ) -> bool
+    {
+        using Root = LadderRefFacts::Root;
+        const Reference& ref = f.ref;
+        open.clear();
+        bool freeOpen = false, coneOpen = false;
+        if( isMemberCallRef( ref ) )
+        {
+            if( f.root == Root::Unread )
+            {
+                f.root = ladderRoot( f );
+            }
+            if( f.root == Root::Named )
+            {
+                return false;
+            }
+            if( f.root == Root::This || f.root == Root::Super )
+            {
+                ladderCaller( f );
+                coneOpen = !f.callerCls.empty();
+                freeOpen = f.callerCls.empty() && f.root == Root::This;   // an object literal's own member
+            }
+        }
+        else if( langFacts( ref.lang ).implicitReceiver )
+        {
+            ladderCaller( f );
+            freeOpen = true;
+            coneOpen = !f.callerCls.empty();
+        }
+        else if( langFacts( ref.lang ).scopeDecidesBareCalls || !falseEdges.isLocalOfCaller( ref ) )
+        {
+            return false;
+        }
+        if( !freeOpen && !coneOpen )
+        {
+            return true;
+        }
+        const LadderGroups& groups = ladderGroupsOf( memo );
+        if( freeOpen )
+        {
+            open.assign( groups.freeAt.begin(), groups.freeAt.end() );
+        }
+        if( coneOpen && !groups.ownedAt.empty() )
+        {
+            const auto ownerAt   = [ & ]( std::uint32_t at ) { return std::string_view( recvEv.ownerClass[ memo.ids[ at ] ] ); };
+            const auto openOwner = [ & ]( std::string_view owner )
+            {
+                for( const std::uint32_t at : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, ownerAt ) )
+                {
+                    open.push_back( at );
+                }
+            };
+            const std::size_t freeCount = open.size();
+            openOwner( f.callerCls );
+            for( const std::string_view base : recvEv.coneAbove( f.callerCls ) )
+            {
+                openOwner( base );
+            }
+            if( open.size() > freeCount )
+            {
+                std::sort( open.begin(), open.end() );
+            }
+        }
+        return true;
+    }
     auto ladderProves( LadderRefFacts& f, NodeId c ) -> bool
     {
         using Root = LadderRefFacts::Root;
+        ++ladderCands;
         const Reference& ref = f.ref;
         const Symbol&    cs  = ing.symbols[ c ];
         if( isMemberCallRef( ref ) )
@@ -778,11 +921,12 @@ struct ResolveWorker : ResolveRefs
             ladderCaller( f );
             if( owner.empty() )
             {
-                return narrower.bareCallReachesFree( f.memberDeclared, ref, f.callerCls, cs.scope );   // a free / top-level function (CPP-BASE-BY-NAME: unless a member hides it)
+                // a free / top-level function (CPP-BASE-BY-NAME: unless a member hides it — then only a member of a class the owner table could not name)
+                return !narrower.bareCallMemberDeclared( f.memberDeclared, ref, f.callerCls ) || scopeIsClass( c );
             }
             return !f.callerCls.empty() && narrower.coneProves( recvEv.inCone( f.callerCls, owner ), ref.lang, f.callerCls, owner, c );
         }
-        if( ref.lang == Lang::Rust || ref.lang == Lang::C )
+        if( langFacts( ref.lang ).scopeDecidesBareCalls )
         {
             // FE-A's rules already keep a receiverless call to what its scope reaches; RUST-USE-PRINT-NAMESPACE: unless an outside glob
             // may bind the name instead (rustOutsideGlobHedges), when only Rule 3's proof keeps the candidate
@@ -1083,6 +1227,7 @@ struct ResolveWorker : ResolveRefs
         std::vector<NodeId> ids;                  // the name's candidates the language filter admits, in list order
         std::uint32_t       nsPassRoles  = 0;     // bit k: every one passes namespaceCompatible( RefRole( k ), … )
         bool                sortedByFile = false; // ids is non-decreasing in symFileId, so one file's ids are one run
+        std::unique_ptr<LadderGroups> ladder;     // null until a call reaches the ladder with this list
     };
     struct NameLangCandidates
     {
@@ -1092,6 +1237,32 @@ struct ResolveWorker : ResolveRefs
     static_assert( kLangCount <= 32 && kRefRoleCount <= 32, "the memo's language and role sets are 32-bit masks" );
     static constexpr std::size_t kLangCandMemoMin = 16;   // below this the walks are cheaper than the memo lookup
     HashMap<const rw::SmallVec<NodeId, 2>*, NameLangCandidates> langCandMemo;
+    // the candidates of `cand` the ladder proves, in cand's order, appended to `proved`.
+    // LADDER-GROUPS: a whole memoized list is asked by group (cand only ever loses candidates while candMemo is set, so the
+    // same size is the same list); any other list candidate by candidate, as before
+    void ladderProvedOf( LadderRefFacts& f, const std::vector<NodeId>& cand, LangCandidates* candMemo, std::vector<NodeId>& proved )
+    {
+        if( candMemo != nullptr && cand.size() == candMemo->ids.size() && cand.size() >= kLadderGroupMin && ladderOpenPositions( f, *candMemo, ladderOpenScratch ) )
+        {
+            DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
+            ++ladderGrouped;
+            for( const std::uint32_t at : ladderOpenScratch )
+            {
+                if( ladderProves( f, cand[ at ] ) )
+                {
+                    proved.push_back( cand[ at ] );
+                }
+            }
+            return;
+        }
+        for( NodeId c : cand )
+        {
+            if( ladderProves( f, c ) )
+            {
+                proved.push_back( c );
+            }
+        }
+    }
     auto fillLangCandidates( const rw::SmallVec<NodeId, 2>& ids, Lang lang, LangCandidates& out )
     {
         for( NodeId c : ids )
@@ -1317,7 +1488,7 @@ struct ResolveWorker : ResolveRefs
 
             cand.clear();
             tier.clear();
-            const LangCandidates* candMemo = nullptr;              // set when cand is exactly a memoized list (see langCandMemo)
+            LangCandidates* candMemo = nullptr;                    // set when cand is exactly a memoized list (see langCandMemo)
             float tierConf = 1.0f;                                 // tier 1: same file (default; overridden below)
             // census bookkeeping (inert unless armed): which narrowing stages actually FIRED on this site, and
             // how wide the tier was when it reached the locality tie-break. Read only at the emission point.
@@ -1975,7 +2146,7 @@ struct ResolveWorker : ResolveRefs
                     {
                         // module scope only (no enclosing def or class by span): a method or nested def named f is no attribute of the module
                         if( langCompatible( symLang[ c ], r.lang ) && symFileId[ c ] == sit->second
-                            && ( ing.symbols[ c ].kind == SymKind::Function || ing.symbols[ c ].kind == SymKind::Class ) && pythonClassScopeChain( ing, c ).empty() )
+                            && ( ing.symbols[ c ].kind == SymKind::Function || ing.symbols[ c ].kind == SymKind::Class ) && pythonClassScopeChain( ing, extVeto, c ).empty() )
                         {
                             only = c;
                             if( ++found > 1 )
@@ -2453,6 +2624,7 @@ struct ResolveWorker : ResolveRefs
                 PROFILE_SCOPE_DESCRIBE( "buildGraph/3a: hedge ladder (ladderProves over one call's candidates)" );
                 provedScratch.clear();
                 LadderRefFacts ladderFacts( r );   // the call's own facts, read once for all its candidates
+                ++ladderSites;
                 if( !memberRule3.empty() && !isMemberCallRef( r ) )
                 {
                     // an implicit receiver's Rule 3 answer, kept where the lookup proves it — Rule 3's own decision, as before
@@ -2476,13 +2648,7 @@ struct ResolveWorker : ResolveRefs
                 {
                     provedScratch.clear();
                     narrower.coneUnbound = false;
-                    for( NodeId c : cand )
-                    {
-                        if( ladderProves( ladderFacts, c ) )
-                        {
-                            provedScratch.push_back( c );
-                        }
-                    }
+                    ladderProvedOf( ladderFacts, cand, candMemo, provedScratch );
                     narrower.dropProvedIfUnbound( provedScratch );   // CPP-BASE-BY-NAME: the call may mean the member behind the unbound base — every candidate stays, hedged
                     if( provedScratch.empty() )
                     {
@@ -3228,6 +3394,8 @@ struct ResolveWorker : ResolveRefs
         t.clauseAsks     = narrower.identity.clauseAsks;        t.clauseReads = narrower.identity.clauseReads;
         t.levelsQueued   = narrower.identity.levelsQueued;
         t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
+        t.ladderSites    = ladderSites;             t.ladderCands = ladderCands;         t.ladderGrouped = ladderGrouped;
+        t.ladderScopeAsks = ladderScopeAsks;        t.ladderScopeReads = ladderScopeReads;
     }
 };
 
@@ -3328,7 +3496,9 @@ inline constexpr std::size_t kResolveWorkerDiminishing = 8;
 // calibration rather than a guess. Rounded UP to the larger of the two: under-estimating it is what spends
 // memory the machine does not have. (The stamp set in resolve.h is only ~4 B/symbol of it; the rest is the
 // Narrower, the ReceiverEvidence shell and the four counter arrays.)
-inline constexpr std::size_t kResolveWorkerBytesPerSymbol = 108;
+// LADDER-GROUPS adds, NOT measured, as upper bounds: 1 B/symbol (scopeClassBit, once a bare call's free candidate is asked
+// under a declared member) and 4 B per candidate of a (name, language) list of kLadderGroupMin or more that reached the ladder.
+inline constexpr std::size_t kResolveWorkerBytesPerSymbol = 113;
 
 // What the pool may add ON TOP of the footprint ingest has already spent. "capped=false" means no memory cap
 // applies at all, which is NOT the same as a budget of zero bytes.
@@ -3642,7 +3812,11 @@ inline void mergeResolveOut( Graph& g, HashMap<std::uint64_t, EdgeAcc>& acc, std
 // N-worker run report the same ASKS; the work counters (builds, walks, reads) rise with the worker count exactly
 // as a split memo must — §11.1 of the profile audit measured that cost before this was written, and
 // test/resolveworkercheck.sh pins the ask totals as equal and the build totals as the same or higher.
-inline void reportResolveStats( std::span<const ResolveOut> outs )
+struct ResolveMemoBuilds   // `[mem] memo_builds`: times each shared whole-table memo was built (RESOLVE-SHARED-MEMOS)
+{
+    std::size_t canonSplit = 0, javaCanonSplit = 0, baseEdges = 0, javaMembers = 0, ownerClassBit = 0;
+};
+inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveMemoBuilds& memo )
 {
     if( !memstats::enabled() )
     {
@@ -3655,6 +3829,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs )
     }
     rw::emitTo( stderr, "[mem] alias_walk calls={} pushes={} elements={} depth_cut={}\n", t.elementCalls, t.elementPushes, t.elements, t.depthCut );
     rw::emitTo( stderr, "[mem] arrow_walk calls={} visits={}\n", t.arrowCalls, t.arrowVisits );
+    rw::emitTo( stderr, "[mem] py_scope_chain calls={} visits={}\n", gPyScopeChainCalls.load( std::memory_order_relaxed ),
+                gPyScopeChainVisits.load( std::memory_order_relaxed ) );
     rw::emitTo( stderr, "[mem] guarded_walk calls={} walks={} cones={} meant_asks={} meant={}\n", t.gwCalls, t.gwWalks, t.gwCones, t.meantAsks, t.gwMeant );
     rw::emitTo( stderr, "[mem] guarded_answer asks={} kept={}\n", t.gwCalls, t.gwAnswered );
     rw::emitTo( stderr, "[mem] plausible owned_asks={} reads={}\n", t.ownedAsks, t.plausibleReads );
@@ -3667,6 +3843,55 @@ inline void reportResolveStats( std::span<const ResolveOut> outs )
     rw::emitTo( stderr, "[mem] canon_split asks={} keyed={}\n", t.canonAsks, t.canonKeyed );
     rw::emitTo( stderr, "[mem] inherited asks={} walks={}\n", t.inheritedAsks, t.inheritedWalks );
     rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
+    rw::emitTo( stderr, "[mem] memo_builds canon_split={} java_canon_split={} base_edges={} java_members={} owner_class_bit={}\n", memo.canonSplit,
+                memo.javaCanonSplit, memo.baseEdges, memo.javaMembers, memo.ownerClassBit );
+    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped, t.ladderScopeAsks,
+                t.ladderScopeReads );
 }
+
+// RESOLVE-SHARED-MEMOS (r1204 finding M-1): the whole-table memos every resolve worker reads, owned by buildGraph so they
+// exist ONCE whatever the pool's width (resolve.h BuiltOnce; test/resolveworkercheck.sh arm (K) counts the builds). The
+// two eager ones are built on buildGraph's thread before the pool; the lazy ones (both CANON-SPLIT indexes, and the base
+// guard's CSR, which lives in the guard) by the first worker that asks. Each counter is incremented where its memo is
+// built, so a build that moves back into a worker, or runs twice, shows in `[mem] memo_builds`.
+struct ResolveSharedMemos
+{
+    CanonSplitIndex                               canonSplit, javaCanonSplit;   // over canonByName / over javaTypeMembers
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> javaTypeMembers;
+    std::vector<std::uint8_t>                     ownerClassBit;   // per symbol: its owner is an in-repo class. Written here only
+    std::size_t                                   javaMemberBuilds = 0, ownerClassBitBuilds = 0;
+
+    void buildEager( const IngestResult& ing, const std::vector<std::string>& ownerClass, const HashMap<std::string, char>& classNames )
+    {
+        javaTypeMembers = buildJavaTypeMembers( ing );
+        ++javaMemberBuilds;
+        ownerClassBit.assign( ownerClass.size(), 0 );
+        for( std::size_t at = 0; at < ownerClassBit.size(); ++at )
+        {
+            const std::string& owner = ownerClass[ at ];
+            ownerClassBit[ at ]      = static_cast<std::uint8_t>( !owner.empty() && classNames.contains( owner ) );
+        }
+        ++ownerClassBitBuilds;
+    }
+    // every memo's storage back, once the pool has joined; the build counts are read first and returned
+    ResolveMemoBuilds release( const Narrower::BaseWalkGuard& guard ) noexcept
+    {
+        const ResolveMemoBuilds builds{ .canonSplit = canonSplit.built.builds, .javaCanonSplit = javaCanonSplit.built.builds,
+                                        .baseEdges = guard.byDerived.built.builds, .javaMembers = javaMemberBuilds, .ownerClassBit = ownerClassBitBuilds };
+        for( CanonSplitIndex* index : { &canonSplit, &javaCanonSplit } )   // views into canonByName / javaTypeMembers
+        {
+            releaseStorage( index->scopeIds );
+            releaseStorage( index->nameIds );
+            releaseStorage( index->byIds );
+            releaseStorage( index->ownScope );
+            releaseStorage( index->nestedScope );
+        }
+        releaseStorage( guard.byDerived.start );
+        releaseStorage( guard.byDerived.edge );
+        releaseStorage( javaTypeMembers );
+        releaseStorage( ownerClassBit );
+        return builds;
+    }
+};
 
 }   // namespace rw

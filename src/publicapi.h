@@ -24,6 +24,7 @@
 // `module.exports = { a, b }` object is no export list (ES `export`, export lists and `exports.NAME =` are); a Python `__all__` built by anything but one
 // literal list is no list (the name rule applies); a Ruby `private :name` call is unread, and a section line inside a nested class
 // also closes the outer class's later members.
+#include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "docparse.h"   // docparse::detail::readWholeFile — the canonical whole-file read
 #include "filter.h"     // isTestPath
 #include "graph.h"      // namespaceCompatible: what a type definition is
@@ -547,6 +548,7 @@ inline void judgeFileDefs( const IngestResult& ing, std::span<const NodeId> ids,
 // An unreadable file reads as empty text: no word, list or package line of its own (each row's default for a definition).
 inline std::vector<std::uint8_t> apiByNode( const IngestResult& ing, std::string_view root, std::span<const NodeId> only = {} )
 {
+    PROFILE_SCOPE_DESCRIBE( "publicapi: apiByNode (public surface decision per symbol)" );
     namespace fs = std::filesystem;
     std::vector<std::uint8_t> out( ing.symbols.size(), 0 );
     const auto exports = exportNamesByFile( ing );
