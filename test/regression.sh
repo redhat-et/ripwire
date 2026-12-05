@@ -999,6 +999,7 @@ for _g in \
     qdkindcountcheck \
     qdmetricfixcheck \
     qdmonstercheck \
+    qdpassoncecheck \
     qdrangecheck \
     qdrefpaircheck \
     qdrenameidentitycheck \
