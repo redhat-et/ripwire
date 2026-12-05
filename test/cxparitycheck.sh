@@ -12,6 +12,7 @@
 #       SEQUENCE of like boolean operators (?? included). Comprehension clauses add no ccx.
 #   nest: a switch/match/when is one nesting level.
 #   `?.` (optional chaining) is NOT a decision: it propagates a null, it does not branch the reader's path.
+#   A lambda is NOT a decision (an Elixir one-clause `fn x -> … end` included); Java `case null, default ->` is the default arm.
 #
 # Before CX-PARITY the 0.7.1 binary scored the probe switch+&& anywhere from cx 2 (Swift) to cx 7 (Rust):
 # Python match/case, TS/JS switch_case, Java switch groups/rules, Swift switch_entry, Kotlin/Swift/Ruby &&,
@@ -51,13 +52,14 @@ SHAPES = {
     'co': (3, 0, 0),   # [y for y in xs if y > a]
     'nc': (2, 1, 0),   # a ?? b   (Kotlin: a ?: b)
     'oc': (1, 0, 0),   # a?.b?.c — not a decision
+    'la': (1, 0, 0),   # map(xs, x -> x + 1) — a lambda is not a decision (Elixir: a one-clause `fn x -> … end`)
 }
 # file -> the function names it must contribute (a missing extraction is a FAIL, not a skip)
 REQUIRED = {
-    'p.py':    ['sw', 'bo', 'te', 'nl', 'tc', 't2', 'co'],
-    't.ts':    ['sw', 'bo', 'te', 'nl', 'tc', 'nc', 'oc'],
+    'p.py':    ['sw', 'bo', 'te', 'nl', 'tc', 't2', 'co'],   # no 'la': a Python lambda scores nest=2 (pre-existing, outside this lane)
+    't.ts':    ['sw', 'bo', 'te', 'nl', 'tc', 'nc', 'oc', 'la'],
     'j.js':    ['sw', 'bo', 'te', 'nl', 'tc', 'nc', 'oc'],
-    'J.java':  ['sw', 'swx', 'bo', 'te', 'nl', 'tc', 't2'],
+    'J.java':  ['sw', 'swx', 'swn', 'bo', 'te', 'nl', 'tc', 't2'],
     'c.cpp':   ['sw', 'bo', 'te', 'nl', 'tc', 't2'],
     'C.cs':    ['Sw', 'Swx', 'Bo', 'Te', 'Nl', 'Tc', 'T2', 'Nc'],
     'g.go':    ['sw', 'bo', 'nl'],
@@ -67,7 +69,7 @@ REQUIRED = {
     'rb.rb':   ['sw', 'bo', 'te', 'nl', 'tc', 't2'],
     'ph.php':  ['sw', 'bo', 'te', 'nl', 'tc', 't2', 'nc'],
     'l.lua':   ['bo', 'nl'],
-    'e.ex':    ['sw', 'swc', 'bo', 'tc', 't2'],
+    'e.ex':    ['sw', 'swc', 'bo', 'tc', 't2', 'la'],
     'cl.clj':  ['sw', 'swc', 'swt', 'swd', 'bo', 'te', 'teq', 'tef', 'nl', 'tc', 't2', 'co', 'oc'],
 }
 # KNOWN exceptions: none. (Elixir's `_ ->` arm and per-`rescue` ccx were KNOWN until the CX-PARITY Elixir follow-up.)

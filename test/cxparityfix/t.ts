@@ -39,3 +39,6 @@ export function nc(a: number | null, b: number): number {
 export function oc(a: { b?: { c?: number } } | null): number | undefined {
   return a?.b?.c;
 }
+export function la(xs: number[]): number[] {
+  return xs.map((x) => x + 1);
+}

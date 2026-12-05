@@ -45,4 +45,13 @@ class J {
   void tc(Runnable f, Runnable g) {
     try { f.run(); } catch (RuntimeException e) { g.run(); }
   }
+
+  int swn(Object x) {
+    return switch (x) {
+      case Integer i -> 10;
+      case String t -> 20;
+      case Long l -> 30;
+      case null, default -> 0;
+    };
+  }
 }
