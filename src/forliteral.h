@@ -4284,7 +4284,7 @@ inline void classifyLiteralSpans( const IngestResult& ing, std::span<Site> src, 
             if( t == SpanTier::String && langFacts( langOfPath( ing.files[s.raw.fileId] ) ).leadingDocstring )
             {
                 // a Python docstring (the first statement of a module / class / def body): documentation, counted with the comments
-                const auto        it    = std::upper_bound( m.startByte.begin(), m.startByte.end(), s.raw.byteOffset );
+                const auto        it    = rw::sortutil::upperBound( m.startByte.begin(), m.startByte.end(), s.raw.byteOffset );
                 const std::size_t start = it == m.startByte.begin() ? 0 : m.startByte[std::size_t( it - m.startByte.begin() ) - 1];
                 if( isPythonDocstringAt( scan.file.of( ing, s.raw.fileId ), start ) )
                 {
