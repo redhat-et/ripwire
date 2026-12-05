@@ -34,9 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
-# 2026-12-04, lane qd-perf-shape: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kQSnapCacheScheme 46 -> 47 (a BLOB SHAPE change: the
-#   Snapshot gains perfShapeBySym after placeholderBySym, the perf-shape kind's packed per-rule counts), serializeSnapshot and
-#   deserializeSnapshot write and read that map, and computeSnapshot's addKindPasses fills it. kParserVer stays: no extraction change.
+# 2026-12-05, train integration/m5-1204-qd (lanes qd-perf-shape + qd-debug-leftover, both pinned 47 on 89c597dd4): RE-PINNED ONCE
+#   with UPDATE_GOLDEN=1 on the merged train. Watched text: (1) kCacheVersion and kIngestCacheVersionMirror 59 -> 60 (debug-leftover:
+#   the construct hits gain the debug-print shape tag; an older record lacks those hits); (2) kQSnapCacheScheme 46 -> 48 in one step
+#   (v47 history entry = debug-leftover's debugBySym + its known byte after placeholderBySym; v48 = perf-shape's perfShapeBySym after
+#   that known byte), with serializeSnapshot / deserializeSnapshot / computeSnapshot reading and writing both (test/lib/qsnapblob.py
+#   walks them). kParserVer stays 366: no extraction change.
 # 2026-12-04, train-072 (cherry-pick of lane/no-arch-file c9e4136ba, #995 CYCLE-TYPECHECK-EXCLUDE): RE-PINNED with UPDATE_GOLDEN=1
 #   on the train tip, ONE re-pin naming both reasons the watched text moved: (1) kCacheVersion and kIngestCacheVersionMirror 58 -> 59
 #   (an include record gains the isDeferred u8: a Python import under `if TYPE_CHECKING:` or in a function body; the train was

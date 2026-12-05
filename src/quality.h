@@ -41,6 +41,8 @@
 #include "docparse.h"           // docparse::detail::readWholeFile — THE canonical whole-file byte read (commentcoherence.h names it that); reused rather than re-rolled, see forEachSymbolBody
 #include "publicapi.h"          // Q1 api-surface: the one public-surface decision (apiByNode, surfaceUnread)
 #include "filter.h"             // B10.1a: isTestPath — the general test-dir convention behind isTestScriptPath
+#include "infra/strkern.h"      // strkern::lowerFoldAscii — the debug-leftover guard's case fold
+#include "lexindex.h"           // forEachLexSubtoken — the debug-leftover guard reads a function name's whole subtokens
 #include "memguard.h"           // #387: loadRefTree reads the hard line between a commit's ingest and its graph
 #include "infra/rootworker.h"   // RootWorkerSlot — QD-SPAWN-DIET: the early HEAD archive's worker
 #include "infra/Diagnostics.h"  // DISCLOSE — the degrade path when git archive/ingest fails (no-op under NDEBUG; a gate-visible degrade line needs its own fprintf)
@@ -418,6 +420,8 @@ struct Snapshot
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefaultBySym; // the failure-default part of maskBySym's count (handlershape.h): a row whose count of it grew carries facet="failure-default"; absent = 0
     gtl::btree_map<std::uint64_t, std::uint32_t> perfShapeBySym;   // the perf-shape kind — pathQualifiedKey → one saturating byte COUNT per rule (perfshape.h kPerfRuleNames order, low byte first); only symbols with a hit
     gtl::btree_map<std::uint64_t, std::uint32_t> placeholderBySym; // the placeholder kind — hash(canonId) → COUNT of stub / TODO constructs in the symbol (SUM over overloads, like maskBySym)
+    gtl::btree_map<std::uint64_t, std::uint32_t> debugBySym;  // placeholder's debug-leftover facet — the part of placeholderBySym's count that is counted debug prints (absent = 0)
+    bool                                         debugKnown = false;   // placeholderBySym counts the prints: a sidecar or blob without it is compared without them
     gtl::btree_map<std::uint64_t, std::uint64_t> bodyHashBySym; // §D#4 short-horizon-churn — pathQualifiedKey(path,scope,name) → fnv1a64 of the RAW body bytes (change detection; literal-only edits move NO metric, so metrics can't detect them). Path-qualified since v6: a bare canonId key folded every scope-less same-named symbol ACROSS FILES into one join identity (the W1-S2 cross-file churn misattribution)
     gtl::btree_map<std::uint64_t, std::uint64_t> moveCidBySym;  // QD-ENTRY-CEILING MOVED-BODY — qualityKey → moveCidOf (the scrubbed hash of the callable's BODY), recorded only for a function or method over the ccx or the line bar or able to reach the tangle bar (tangleCanReachBar): the baseline half of "this new function is a body the same diff removed elsewhere" (origin="moved"). A sidecar or blob without it recognizes no move
     gtl::btree_map<std::uint64_t, std::uint64_t> bodyCidBySym;  // QD-RENAME-IDENTITY — qualityKey → moveCidOf of EVERY function or method (the MAX over overloads, read only where defsBySym is 1): the baseline half of "this new key is a vacated key's body under a new name or file" (ContentMoves). A sidecar or blob without it matches no rename
@@ -1329,6 +1333,7 @@ struct ConstructCounts
     gtl::btree_map<std::uint64_t, std::uint32_t> mask;         // every error-masking hit (→ Snapshot::maskBySym)
     gtl::btree_map<std::uint64_t, std::uint32_t> maskReport;   // the REPORT-ONLY subset of `mask` (→ maskReportBySym): widened shapes whose (shape, language) is not in kHandlerShapeGates
     gtl::btree_map<std::uint64_t, std::uint32_t> placeholder;  // stub / TODO hits (→ Snapshot::placeholderBySym)
+    gtl::btree_map<std::uint64_t, std::uint32_t> debug;        // debug-print hits outside the exempt files and symbols, ALSO counted in `placeholder` (→ Snapshot::debugBySym)
     gtl::btree_map<std::uint64_t, std::uint32_t> failureDefault; // the failure-default subset of `mask` (→ failureDefaultBySym): it names the row's facet
 };
 
@@ -1436,11 +1441,94 @@ inline void tallyMaskHit( ConstructCounts& counts, std::uint64_t key, std::strin
     }
 }
 
+// ── placeholder's debug-leftover facet — its precision guard: WHERE a debug print counts ─────────────────────────────
+// A print is the product in some code and a leftover in the rest; the line cannot tell them apart, its ROLE can.
+// Measured (r1204, kubernetes history, the only corpus here with history: 200 added print-like lines): 170 sat in
+// cmd/, test/, *_test files, hack/, examples/ or tools/ — the program's output or a test's — and every fire left
+// after this guard outside vendored code was a real leftover (16/16), while 62 of the 78 fires inside vendor/ were
+// the vendored program's own output. So a file under a test, CLI, script, example, doc, build or vendored directory,
+// a test file (filter.h isTestPath), or an entry-point / build file by name, never counts; neither does a symbol whose
+// NAME says printing is its job (log, print, dump, report, usage, ...). Each is a recall floor, never a finding.
+// The facet= a placeholder row carries when its growth includes a counted debug print.
+inline constexpr std::string_view kPlaceholderDebugFacet = "debug-leftover";
+inline constexpr std::string_view kDebugPrintExemptDirs[] = {
+    "__mocks__", "__tests__", "bench", "benches", "benchmark", "benchmarks", "bin", "cli", "cmd", "commands", "demo", "demos", "doc", "docs", "e2e",
+    "example", "examples", "fixture", "fixtures", "generators", "guides", "hack", "management", "node_modules", "playground", "sample", "samples",
+    "script", "scripts", "spec", "tasks", "test", "testdata", "tests", "third_party", "tool", "tools", "vendor",
+};
+inline constexpr std::string_view kDebugPrintExemptStems[] = {
+    "__main__", "build", "cli", "conftest", "gruntfile", "gulpfile", "main", "manage", "rakefile", "rollup.config", "setup", "vite.config", "webpack.config",
+};
+// Whole SUBTOKENS of the name (lexindex.h's split: printUsage -> print, usage), so login, logic, catalog and blueprint stay counted.
+inline constexpr std::string_view kDebugPrintExemptNameWords[] = {
+    "banner", "debug", "describe", "display", "dump", "dumper", "echo", "help", "inspect", "log", "logger", "logging", "logs", "main", "output",
+    "pp", "pprint", "print", "printer", "printf", "println", "prints", "repl", "report", "reporter", "show", "summary", "trace", "tracer", "tracing",
+    "usage", "warn", "warning",
+};
+
+inline std::string lowerAsciiCopy( std::string_view s )
+{
+    std::string low( s );
+    strkern::lowerFoldAscii( low.data(), low.size() );
+    return low;
+}
+
+// Is this ROOT-RELATIVE path one whose debug prints never count (see the guard above)?
+inline bool debugPrintExemptPath( std::string_view rel )
+{
+    if( isTestPath( rel ) )
+    {
+        return true;
+    }
+    const std::string low = lowerAsciiCopy( rel );
+    std::string_view  rest = low;
+    for( std::size_t sl = rest.find( '/' ); sl != std::string_view::npos; sl = rest.find( '/' ) )
+    {
+        if( std::ranges::contains( kDebugPrintExemptDirs, rest.substr( 0, sl ) ) )
+        {
+            return true;
+        }
+        rest.remove_prefix( sl + 1 );
+    }
+    // the file name's stem up to its LAST dot: main.go, __main__.py, manage.py, webpack.config.js
+    const std::size_t dot = rest.rfind( '.' );
+    return std::ranges::contains( kDebugPrintExemptStems, dot == std::string_view::npos ? rest : rest.substr( 0, dot ) );
+}
+
+inline bool debugPrintExemptName( std::string_view name )
+{
+    bool exempt = false;
+    forEachLexSubtoken( name, [ & ]( std::size_t tokStartByte, std::size_t tokEndByte )
+    {
+        const std::string tok = lowerAsciiCopy( name.substr( tokStartByte, tokEndByte - tokStartByte ) );
+        exempt = exempt || std::ranges::contains( kDebugPrintExemptNameWords, std::string_view( tok ) );
+    } );
+    return exempt;
+}
+
+// The debug-leftover facet's tally: a print at file scope has no owner (a script's top level is its output), the guard above decides
+// the rest, and each counted print is ALSO a placeholder hit (the facet is part of the placeholder count; see computeDelta).
+template<class KeyOf>
+inline void tallyDebugHits( ConstructCounts& counts, const std::vector<ErrorMaskHit>& debugHits, const IngestResult& ing, std::string_view root,
+                            const DefSpansByFile& spans, KeyOf keyOf )
+{
+    for( const ErrorMaskHit& h : debugHits )
+    {
+        const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
+        if( owner != kNoNode && !debugPrintExemptPath( relForHash( ing.files[h.fileId], root ) ) && !debugPrintExemptName( ing.symbols[owner].name ) )
+        {
+            const std::uint64_t key = keyOf( owner );
+            ++counts.debug[ key ];
+            ++counts.placeholder[ key ];
+        }
+    }
+}
+
 inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::string_view root )
 {
     ConstructCounts            counts;
     const QualityConstructHits hits = findQualityConstructs( ing );
-    if( hits.mask.empty() && hits.placeholder.empty() )
+    if( hits.mask.empty() && hits.placeholder.empty() && hits.debug.empty() )
     {
         return counts;
     }
@@ -1476,6 +1564,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
             ++counts.placeholder[ keyOf( owner ) ];
         }
     }
+    tallyDebugHits( counts, hits.debug, ing, root, spans, keyOf );
     ENSURES( counts.maskReport.size() <= counts.mask.size() && counts.failureDefault.size() <= counts.maskReport.size(),
              "every report-only hit was also counted in the total, and every failure-default hit is report-only, under the same key" );
     return counts;
@@ -3616,7 +3705,7 @@ inline std::string cacheRootKeyHex( const std::string& root )
 // `static_assert( quality::kIngestParserVerMirror == kParserVer && … )`, so a missed mirror now fails the build. It does
 // not include this header; it relies on ingest.cpp including quality.h (line 13) before ingest_cache.h, and a reorder
 // that broke that fails the build on the undeclared name rather than passing.
-constexpr std::uint32_t kIngestCacheVersionMirror   = 59;   // MUST equal ingest.cpp's kCacheVersion (gated); 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
+constexpr std::uint32_t kIngestCacheVersionMirror   = 60;   // MUST equal ingest.cpp's kCacheVersion (gated); 60 = lane qd-debug-leftover (construct-hit debug-print tag), 59 = #995 (include record isDeferred u8), 58 = #486 (#452 def record entryDecl u8), 57 = lane asserted-signal (Python assert statement refs; above main's 56), 56 = lane c1-one-parse (one blob family, ref valueUse byte), 55 = lane tangle-rule (def record block facts maxBlock10 + cross), 54 = lane qd-tangle (def record steering-locals byte), 53 = lane rust-self-chain (LocalBindKind RecvCall), 52 = lane failure-default (construct-hit failure-default tag), 51 = lane qd-constructs (FILE record construct-hit family), 50 = lane clones-persist (Function/Method def record clone key), 49 = lane warm-direct (FILE record head family counts), 48 = train 42b (alias-import LocalBindKind ReExport; its placeholder 47), 46 = train 40 (js-def-naming JsObjectLiteral; its placeholder 45), 44 = train 37b (rust-degraded FileHealth::useBoundsBlanked; its placeholder 42), 43 = train 36 (#155 trailingLambda ref byte; above main 40, #438's placeholder 41, rust-degraded's 42), 40 = train 34 (fc3-js-rebind JsRebind; above main 39), 39 = train 33 (above main 36 and l6-iface 38), 38 = train 32 lane l6-iface fix round 1: LocalBindKind ImplBlock (train renumbers), 37 = train 32 lane l6-iface: LocalBindKind DispatchType (train renumbers), 36 = train 30 (above call-result-typing's and fcall-forward's 33, name-template-dispatch's 35, main's 34), 34 = train 29 (above lane arity-min's and call-result-typing's 33), 33 = train 29 lane arity-min: def record paramsMin (the train renumbers), 33 = lane call-result-typing: RawBind resultIndex + unwrapDepth, 33 = lane fcall-forward: ref `forwarded` byte, 35 = lane name-template-dispatch: RefRole Pattern 11, 32 = train 28: RefRole Subscript 9 + Inert 10, 31 = train 27: lego-transitive's inherit-ref baseBind (the lane's 30), 29 = FE-B ref memberPath/memberCtor + 4 bind kinds, 28 = FE-A ref memberCall/memberRoot, 27 = corrected fnScope values, 26 = function-local def scope span (25 = #157 + #150)
 constexpr std::uint32_t kIngestParserVerMirror    = 366;  // MUST equal ingest.cpp's kParserVer   (gated)
                                                           // 366 = 2026-12-03, train-072: ONE bump above 364 (rich 367) for #993 Java enhanced for
                                                           //   (@inverteum) and #965 Ruby block nesting (@rdxrahul12), each 359 on its branch.
@@ -5177,10 +5266,13 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // v46 (2026-12-03, lane CYCLE-TYPECHECK-EXCLUDE, #995; train-072 renumbers the lane's placeholder 45) — a BLOB SHAPE change:
 // the coupling record gained CouplingSnap::deferred (after cut), the edges whose every directive is a Python import that does not run at module load (an `if TYPE_CHECKING:` arm,
 // a function body), which the new-cycle facet leaves out of its cycles. A v45 blob is short by that list. Bumped 45 -> 46.
-// v47 (2026-12-04, lane qd-perf-shape) — a BLOB SHAPE change: the Snapshot gained perfShapeBySym (after placeholderBySym), the
-// perf-shape kind's per-symbol packed rule counts (perfshape.h). A v46 blob is short by one map. Bumped 46 -> 47. kParserVer
-// stays: no extraction change.
-constexpr std::uint32_t kQSnapCacheScheme = 47;
+// v47 (2026-12-04, lane qd-debug-leftover) — a BLOB SHAPE change AND a meaning change: placeholderBySym now also counts the debug
+// prints of placeholder's debug-leftover facet, and the Snapshot gained debugBySym (that part of the count) and its known byte, after
+// placeholderBySym. A v46 blob is short by them, and its placeholder counts lack the prints. Bumped 46 -> 47.
+// v48 (2026-12-05, train integration/m5-1204-qd; lane qd-perf-shape's own 47 renumbered) — a BLOB SHAPE change: the Snapshot gained
+// perfShapeBySym, the perf-shape kind's per-symbol packed rule counts (perfshape.h), written after debugBySym and its known byte.
+// A v47 blob is short by one map. Bumped 47 -> 48. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 48;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -5268,6 +5360,8 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     putValMap( s.maskReportBySym );
     putValMap( s.failureDefaultBySym );   // v31 (failure-default)
     putValMap( s.placeholderBySym );
+    putValMap( s.debugBySym );                                    // v47 (debug-leftover), then whether it was counted at all
+    qsnapPut( buf, std::uint8_t( s.debugKnown ? 1 : 0 ) );
     putValMap( s.perfShapeBySym );        // v47 (perf-shape)
     putHashMap( s.bodyHashBySym );
     putHashMap( s.moveCidBySym );   // v28 (MOVED-BODY)
@@ -5466,7 +5560,7 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         return true;
     };
 
-    if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getValMap( s.perfShapeBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
+    if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getValMap( s.debugBySym ) || !getKnown( s.debugKnown ) || !getValMap( s.perfShapeBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
         || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling ) )
     {
         return false;
@@ -7120,7 +7214,7 @@ inline void dropNonBaselineKeys( Snapshot& snap, const IngestResult& ing, std::s
     std::sort( dropKeys.begin(), dropKeys.end() );
     const auto dropped = [ & ]( std::uint64_t k ) noexcept
     { return rw::sortutil::binarySearch( dropKeys.begin(), dropKeys.end(), k ); };
-    for( gtl::btree_map<std::uint64_t, std::uint32_t>* m : { &snap.maskBySym, &snap.maskReportBySym, &snap.failureDefaultBySym, &snap.placeholderBySym, &snap.perfShapeBySym } )
+    for( gtl::btree_map<std::uint64_t, std::uint32_t>* m : { &snap.maskBySym, &snap.maskReportBySym, &snap.failureDefaultBySym, &snap.placeholderBySym, &snap.debugBySym, &snap.perfShapeBySym } )
     {
         for( auto it = m->begin(); it != m->end(); )
         {
@@ -7643,6 +7737,8 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
         snap.maskReportBySym   = std::move( counts.maskReport );
         snap.failureDefaultBySym = std::move( counts.failureDefault );
         snap.placeholderBySym  = std::move( counts.placeholder );
+        snap.debugBySym        = std::move( counts.debug );
+        snap.debugKnown        = true;
     }
     if( kindSelected( scope.kinds, "perf-shape" ) )
     {
@@ -8084,16 +8180,29 @@ inline void writeDefectSiteLines( std::ostream& f, const std::vector<DefectSiteK
 // "tangle <key> <packed>" (packTangle), both hex; and the block facts alike: "tanglecapon 1", then "tanglecap <key> <packed>"
 // (packTangleCap). A sidecar without "tanglecapon" was scored without the block cap.
 // API-ARITY-PUBLIC-SET: the public-only arity map, after its recorded-at-all line (a sidecar without it compares the all-symbol MAX)
+// A count map with its recorded-at-all line: "<tag>on 1" when known, then "<tag> <key hex> <count decimal>" per entry.
+inline void writeKnownCountLines( std::ostream& f, std::string_view tag, bool known, const gtl::btree_map<std::uint64_t, std::uint32_t>& m )
+{
+    if( known )
+    {
+        f << tag << "on 1\n";
+    }
+    for( const auto& [h, v] : m )
+    {
+        f << tag << ' ' << std::hex << h << std::dec << ' ' << v << '\n';
+    }
+}
+
 inline void writePublicArityLines( std::ostream& f, const Snapshot& s )
 {
-    if( s.publicParamsKnown )
-    {
-        f << "apiparamson 1\n";
-    }
-    for( const auto& [h, v] : s.publicParamsBySym )
-    {
-        f << "apiparams " << std::hex << h << std::dec << ' ' << v << '\n';
-    }
+    writeKnownCountLines( f, "apiparams", s.publicParamsKnown, s.publicParamsBySym );
+}
+
+// placeholder's debug-leftover facet: whether its counts were taken (a sidecar without `dbgon` is compared without them), then the part
+// of each placeholder count that is counted prints.
+inline void writeDebugLines( std::ostream& f, const Snapshot& s )
+{
+    writeKnownCountLines( f, "dbg", s.debugKnown, s.debugBySym );
 }
 
 inline void writeTangleLines( std::ostream& f, const Snapshot& s )
@@ -8196,6 +8305,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     {
         f << "stub " << std::hex << h << std::dec << ' ' << v << '\n'; // the placeholder count
     }
+    writeDebugLines( f, s );
     for( const auto& [h, v] : s.perfShapeBySym )
     {
         f << "perf " << std::hex << h << std::dec << ' ' << v << '\n'; // the perf-shape per-rule byte counts, packed
@@ -8448,6 +8558,14 @@ inline bool readBaseline( const std::string& path, Snapshot& out, BaselineReadSt
         else if( kind == "stub" )
         {
             readValMap( out.placeholderBySym );
+        }
+        else if( kind == "dbgon" )
+        {
+            readOnFlag( out.debugKnown );   // debug-leftover: a sidecar without this line was written before the kind and judges no row
+        }
+        else if( kind == "dbg" )
+        {
+            readValMap( out.debugBySym );
         }
         else if( kind == "perf" )
         {
@@ -9288,6 +9406,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict
     { "coupling",                   "facet"   },   // QD-COUPLING: new-cycle / coupling-change
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
+    { "placeholder",                "facet"   },   // debug-leftover: the growth includes an added native debug print (kPlaceholderDebugFacet)
     { "params",                     "similar" },   // QD-SWAP-1117: the longest run of adjacent same-typed parameters (similarargs.h)
     { "complexity",                 "monster" },   // QD-MONSTER-GROWTH: "1" when isMonsterGrowth made (or would make) the row major
     { "perf-shape",                 "rule"    },   // the perf-shape rule the row's count rose under (perfshape.h kPerfRuleNames)
@@ -10867,6 +10986,7 @@ inline std::size_t remapSnapshotIdentity( Snapshot& base, const IdentityAliases&
     healMap( base.maskReportBySym );
     healMap( base.failureDefaultBySym );
     healMap( base.placeholderBySym );
+    healMap( base.debugBySym );
     healMap( base.perfShapeBySym );
     healMap( base.bodyHashBySym );
     fillTangleAliasHoles( base, al );   // QD-TANGLE: re-filed like the metric maps, not counted (the count predates the kind)
@@ -14244,7 +14364,11 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             }
             const std::uint64_t key     = keyByNode[i];
             const std::uint32_t nowMask = countIn( nowCounts.mask, key );
-            const std::uint32_t nowStub = countIn( nowCounts.placeholder, key );
+            // the placeholder count holds the debug-leftover prints too (constructCountsBySym); a baseline that took no debug count
+            // (an older sidecar: debugKnown false) is compared without them, so its existing prints never read as added
+            const std::uint32_t nowDbgAll = countIn( nowCounts.debug, key );
+            const std::uint32_t nowDbg    = base.debugKnown ? nowDbgAll : 0u;
+            const std::uint32_t nowStub   = countIn( nowCounts.placeholder, key ) - ( base.debugKnown ? 0u : nowDbgAll );
             if( ( nowMask == 0 && nowStub == 0 ) || !insertScratchSeen( maskSeen, key ) )
             {
                 continue; // nothing here now, or already reported at an earlier overload of this id
@@ -14262,11 +14386,18 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                                   failureDefault ? std::string( kShapeFailureDefault ) : std::string(), !existedAtBaseline( key ) } );
                 stampLoc( i );
             }
-            const std::uint32_t wasStub = countIn( base.placeholderBySym, key );
+            // facet="debug-leftover" (placeholder's one facet): a native debug print the change ADDED, outside the exempt files and
+            // symbols (debugPrintExemptPath / debugPrintExemptName). It is part of the placeholder count, the way failure-default is
+            // part of error-masking's, so a symbol keeps ONE placeholder row and one ack identity; the facet names that the row's
+            // growth includes a print. A row needs the TOTAL to grow (now > was, like every placeholder row): a TODO removed while
+            // a print was added holds the total and makes no row — a stated miss, never a row whose was= is not below its now=.
+            const std::uint32_t wasStub  = countIn( base.placeholderBySym, key );
+            const bool          debugGrew = nowDbg > countIn( base.debugBySym, key );
             if( nowStub > wasStub )
             {
                 const bool existed = existedAtBaseline( key );   // origin tells the truth; an existing symbol's row is minor so it never gates
-                regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, existed, {}, !existed } );
+                regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, existed,
+                                  debugGrew ? std::string( kPlaceholderDebugFacet ) : std::string(), !existed } );
                 stampLoc( i );
             }
         }
