@@ -87,7 +87,9 @@
 #          (hdr.h);  C5 [P] a method only declared (`&Hdr::Stop`) targets its declaration
 #   N20 [G] two classes named Twin (namespaces a, b; a symbol's scope has no namespace): `&a::Twin::Go` is no row (never a guess)
 #   N21 [G] a member pointer in a plain variable `( ninja.*local )( … )` and `->*` (an ERROR node) are no slot calls
-#   N22 [G] `&helpers::freeFn` (a namespace function, not a method) is no row (floor);  N23 [G] an inline member-pointer field
+#   N22 [G] `&helpers::freeFn` (a namespace function, not a method) is a value row of the NAMESPACE's function (lane fn-as-value,
+#          by-design change: this arm said "no row (floor)" while a qualified name was read as a class only; test/fnvaluecheck.sh
+#          holds the decoys);  N23 [G] an inline member-pointer field
 #          declarator `int ( Hdr2::*fn )( int )` (an ERROR node) makes no claim
 #   X20 [G] a Go field of the same name (x.Hook.cb) never joins the C++ Hook2.cb (family guard), nor the reverse
 #   H1 [P] htop's class tables: `.super = { .writeField = Linux_writeField }` nested in a ProcessClass literal keys the path
@@ -390,7 +392,7 @@ hasnt "N20 two classes named Twin: &a::Twin::Go is no row" "$o" '<vr '
 o="$( run --callees=plain_var )"
 hasnt "N21 a member pointer in a plain variable, and ->*, are no slot calls" "$o" '<vs '
 o="$( run --callers=freeFn )"
-hasnt "N22 &helpers::freeFn (a namespace function) is no row" "$o" '<vr '
+has   "N22 &helpers::freeFn (a namespace function) is a value row of helpers' own function" "$o" '<vr bind="src/tool.cc:44"'
 o="$( run --callers=Walk )"
 hasnt "N23 an inline member-pointer field declarator makes no claim" "$o" 'called_by='
 o="$( run --callers=goTool )"

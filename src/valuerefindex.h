@@ -1779,7 +1779,8 @@ private:
         }
         if( fam == VrLangFamily::C )
         {
-            return memberOf( owner, fns, module );
+            std::vector<NodeId> members = memberOf( owner, fns, module );
+            return ( !members.empty() || classDefsNamed( owner ) != 0 ) ? members : namespaceFunctionsOf( owner, fns );   // FN-AS-VALUE: no in-tree class of that name
         }
         std::vector<NodeId> out;
         for( const NodeId id : fns )
@@ -1792,6 +1793,24 @@ private:
             }
         }
         return out;
+    }
+    // FN-AS-VALUE (C++ `ns::f`, `ns::f<T>`, `&ns::f` in a value position; test/fnvaluecheck.sh): `owner` names no in-tree class, so
+    // it is read as a NAMESPACE — the free functions named f (`fns`) whose innermost enclosing scope is `owner`: the definitions
+    // with a body, else the bodyless declarations. A symbol's scope is its innermost segment only, so `a::ns::f` and `b::ns::f`
+    // both answer (a hedge the row already is: a value is never a proven call); a namespace ALIAS spells no symbol's scope and
+    // an external namespace has no in-tree function, so both stay floors — no target, never a namesake of another scope.
+    std::vector<NodeId> namespaceFunctionsOf( std::string_view owner, std::span<const NodeId> fns ) const
+    {
+        std::vector<NodeId> bodies, decls;
+        for( const NodeId id : fns )
+        {
+            const Symbol& s = m_ing.symbols[id];
+            if( s.kind != SymKind::Method && valueRefFamily( s.lang ) == VrLangFamily::C && s.scope == owner )
+            {
+                ( s.sigEndByte < s.endByte ? bodies : decls ).push_back( id );
+            }
+        }
+        return bodies.empty() ? decls : bodies;
     }
     // FN-SLOT S2 (C++ `&Cls::m`): the methods a pointer to `owner`'s member `m` (`fns` = the functions named m) MAY run, as a
     // candidate SET: the definitions with a body of the declaring class (owner itself, else — F-3 — the nearest base that

@@ -3495,6 +3495,7 @@ constexpr std::uint32_t kIngestParserVerMirror    = 368;  // MUST equal ingest.c
                                                           // 368 = 2026-12-04 (lane gpu-string-bind; reservation 368/369, the train renumbers):
                                                           //   C-family kernel-name records (ingest_kernelnames.h). Rich file tag 369.
                                                           // 368 = 2026-12-04, lane gpu-cuda-headers (G2): CUDA-marked C++-spelled headers parse as CUDA.
+                                                          // 368 = 2026-12-04, lane fn-as-value (placeholder; rich 369): C/C++ template-id, qualified and cast function values.
                                                           // 366 = 2026-12-03, train-072: ONE bump above 364 (rich 367) for #993 Java enhanced for
                                                           //   (@inverteum) and #965 Ruby block nesting (@rdxrahul12), each 359 on its branch.
                                                           // 364 = 2026-12-03, train-072: ONE bump above main's 362 (rich 365) for QD-METRIC-FIXES (#985),
