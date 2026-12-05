@@ -100,6 +100,7 @@ static_assert( rw::kTestGateCcxBarMirror == rw::quality::kCcxBar, "situ.h kTestG
                                     // status ledger, terminal glyphs, stale hourglass lines, undischarged owed mentions)
 #include "gitoracle.h"             // --with-history: the shared "was this name ever here" git-history oracle
 #include "mergescout.h"            // L1: --merge-scout=REF[,REF...] — read-only cross-branch overlap + landing order
+#include "mergescoutcontract.h"    // --merge-scout's contract lane: one arm moves a parameter list, the other arm's new call still passes the old one
 #include "landingplan.h"           // --stray-content --plan — composes crossref's sweep with mergescout's overlap oracle
 #include "lanes.h"                 // --plan-lanes=N --task / --plan-lanes --brief — the PRE-HOC lane plan (JSON on stdout)
 #include "dumpgraph.h"             // --dump-graph — the lossless file/import graph export for tool consumers (#477)
