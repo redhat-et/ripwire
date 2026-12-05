@@ -188,6 +188,68 @@ struct ContractPairTrees
     const ContractTree& siteTree;
 };
 
+// The definitions of the name the site arm authored (changed there, untouched by the changing arm): the merge keeps
+// them beside the changing arm's, so rule 4 reads them too.
+inline std::vector<NodeId> contractOwnNodes( const ContractPairTrees& p, std::span<const NodeId> siteNodes )
+{
+    std::vector<NodeId> own;
+    for( NodeId n : siteNodes )
+    {
+        const std::uint64_t key = contractSymKey( p.siteTree, p.siteTree.ing->symbols[n] );
+        if( changedSymByKey( p.armSite.changed, key ) != nullptr && changedSymByKey( p.armBy.changed, key ) == nullptr )
+        {
+            own.push_back( n );
+        }
+    }
+    return own;
+}
+
+// The arity tests one name's calls are put to: the site arm's every definition (rule 3), the changing arm's every
+// definition and the site arm's own authored ones (rule 4).
+struct ContractNameTests
+{
+    EditCheckCalleeTest                site;
+    EditCheckCalleeTest                by;
+    std::optional<EditCheckCalleeTest> own;
+    EditCheckSources                   sources;
+
+    // rules 3 and 4: valid where it was written, and admitted by no definition the merged tree would hold
+    bool breaks( const Reference& r )
+    {
+        if( editCheckProvenIncompatible( site, sources, r ) || !editCheckProvenIncompatible( by, sources, r ) )
+        {
+            return false;
+        }
+        return !own || editCheckProvenIncompatible( *own, sources, r );
+    }
+};
+
+// Rule 2: is the call inside the site arm's own work, and not in a symbol the pair already fights over?
+inline bool contractCallerIsSiteArmsOwn( const ContractPairTrees& p, const Symbol& caller )
+{
+    const std::uint64_t callerKey = contractSymKey( p.siteTree, caller );
+    return changedSymByKey( p.armSite.changed, callerKey ) != nullptr && changedSymByKey( p.armBy.changed, callerKey ) == nullptr;
+}
+
+inline ContractBreak contractRow( const ContractPairTrees& p, const ContractCandidate& cand, const Reference& r, std::uint32_t defSites )
+{
+    const IngestResult& siteIng = *p.siteTree.ing;
+    const Symbol&       caller  = siteIng.symbols[ r.fromSymbol ];
+    ContractBreak row;
+    row.byArm     = p.byArm;
+    row.siteArm   = p.siteArm;
+    row.file      = cand.sym->file;
+    row.id        = cand.sym->id;
+    row.paramsWas = cand.sym->paramsWas;
+    row.paramsNow = cand.sym->params;
+    row.callerId  = canonicalId( relForHash( siteIng.files[ caller.fileId ], p.siteTree.root ), caller.scope, caller.name );
+    row.siteFile  = std::string( relForHash( siteIng.files[ r.fileId < siteIng.files.size() ? r.fileId : caller.fileId ], p.siteTree.root ) );
+    row.siteLine  = r.line;
+    row.args      = r.argCount;
+    row.ambDefs   = defSites > 1 ? defSites : 0;
+    return row;
+}
+
 // One candidate name against the site arm's calls to it: rules 2-4 of this file's header.
 inline void contractBreaksForName( std::vector<ContractBreak>& out, const ContractPairTrees& p, const ContractCandidate& cand )
 {
@@ -199,59 +261,22 @@ inline void contractBreaksForName( std::vector<ContractBreak>& out, const Contra
     {
         return;   // the name is gone from one side: a deletion is the changed-symbol rows' story, not an arity one
     }
-    EditCheckCalleeTest byTest( byIng, byIng.symbols[ byNodes.front() ], byNodes, {} );
-    EditCheckCalleeTest siteTest( siteIng, siteIng.symbols[ siteNodes.front() ], siteNodes, {} );
-    EditCheckSources    sources( siteIng, EditCheckSpliced{} );
-    // rule 4's second half: the definitions of the name the site arm authored, which the merge keeps beside the changing arm's
-    std::vector<NodeId> ownNodes;
-    for( NodeId n : siteNodes )
-    {
-        const std::uint64_t key = contractSymKey( p.siteTree, siteIng.symbols[n] );
-        if( changedSymByKey( p.armSite.changed, key ) != nullptr && changedSymByKey( p.armBy.changed, key ) == nullptr )
-        {
-            ownNodes.push_back( n );
-        }
-    }
-    std::optional<EditCheckCalleeTest> ownTest;
+    const std::vector<NodeId> ownNodes = contractOwnNodes( p, siteNodes );
+    ContractNameTests tests{ EditCheckCalleeTest( siteIng, siteIng.symbols[ siteNodes.front() ], siteNodes, {} ),
+                             EditCheckCalleeTest( byIng, byIng.symbols[ byNodes.front() ], byNodes, {} ),
+                             std::nullopt, EditCheckSources( siteIng, EditCheckSpliced{} ) };
     if( !ownNodes.empty() )
     {
-        ownTest.emplace( siteIng, siteIng.symbols[ ownNodes.front() ], ownNodes, std::span<const ProvenSite>{} );
+        tests.own.emplace( siteIng, siteIng.symbols[ ownNodes.front() ], ownNodes, std::span<const ProvenSite>{} );
     }
     const std::uint32_t defSites = contractDefinitionSites( p.byTree, byNodes ) + contractDefinitionSites( p.siteTree, ownNodes );
     for( const Reference& r : siteIng.references )
     {
-        if( !contractJudgeableCall( siteIng, r ) || r.calleeName.str() != cand.name || !langCompatible( r.lang, cand.lang ) )
+        const bool named = contractJudgeableCall( siteIng, r ) && r.calleeName.str() == cand.name && langCompatible( r.lang, cand.lang );
+        if( named && contractCallerIsSiteArmsOwn( p, siteIng.symbols[ r.fromSymbol ] ) && tests.breaks( r ) )
         {
-            continue;
+            out.push_back( contractRow( p, cand, r, defSites ) );
         }
-        const Symbol&       caller    = siteIng.symbols[ r.fromSymbol ];
-        const std::uint64_t callerKey = contractSymKey( p.siteTree, caller );
-        if( changedSymByKey( p.armSite.changed, callerKey ) == nullptr || changedSymByKey( p.armBy.changed, callerKey ) != nullptr )
-        {
-            continue;   // rule 2: the site arm's own work, and not a symbol the pair already fights over
-        }
-        if( editCheckProvenIncompatible( siteTest, sources, r ) || !editCheckProvenIncompatible( byTest, sources, r ) )
-        {
-            continue;   // rules 3 and 4
-        }
-        if( ownTest && !editCheckProvenIncompatible( *ownTest, sources, r ) )
-        {
-            continue;   // rule 4: a definition the site arm brings with it admits the call
-        }
-        const std::string siteFile( relForHash( siteIng.files[ r.fileId < siteIng.files.size() ? r.fileId : caller.fileId ], p.siteTree.root ) );
-        ContractBreak row;
-        row.byArm     = p.byArm;
-        row.siteArm   = p.siteArm;
-        row.file      = cand.sym->file;
-        row.id        = cand.sym->id;
-        row.paramsWas = cand.sym->paramsWas;
-        row.paramsNow = cand.sym->params;
-        row.callerId  = canonicalId( relForHash( siteIng.files[ caller.fileId ], p.siteTree.root ), caller.scope, caller.name );
-        row.siteFile  = siteFile;
-        row.siteLine  = r.line;
-        row.args      = r.argCount;
-        row.ambDefs   = defSites > 1 ? defSites : 0;
-        out.push_back( std::move( row ) );
     }
 }
 
@@ -274,6 +299,32 @@ inline bool armMovedAContract( const Arm& arm ) noexcept
     return std::any_of( arm.changed.begin(), arm.changed.end(), []( const ChangedSym& s ) { return s.contractMoved && !s.fileLevel; } );
 }
 
+// One changing arm against every other arm that has work: rows into result.contracts, an unreadable pair disclosed.
+inline void contractBreaksOfArm( ScoutResult& result, const ContractTreeSource& src, std::size_t by )
+{
+    const Arm&                           armBy  = result.arms[by];
+    const std::unique_ptr<ContractTree>  byTree = loadContractTree( src, armBy );
+    const bool                           byRead = byTree->ing != nullptr;
+    const std::vector<ContractCandidate> cands  = byRead ? contractCandidates( armBy, *byTree ) : std::vector<ContractCandidate>{};
+    for( std::size_t site = 0; site < result.arms.size(); ++site )
+    {
+        const Arm& armSite = result.arms[site];
+        if( site == by || armSite.changed.empty() )
+        {
+            continue;
+        }
+        const std::unique_ptr<ContractTree> siteTree = byRead ? loadContractTree( src, armSite ) : nullptr;
+        if( siteTree == nullptr || siteTree->ing == nullptr )
+        {
+            // a tree the index pass read could not be read again: the pair's contract count is unknown, not zero
+            DISCLOSE( result, ScoutResult::DisclosureWhy::ContractTreeUnavailable, "merge-scout: an arm's tree could not be re-read for the contract lane — contracts unknown for the pair" );
+            result.contractPairsUnread.emplace_back( std::min( by, site ), std::max( by, site ) );
+            continue;
+        }
+        contractBreaksForPair( result.contracts, ContractPairTrees{ by, site, armBy, armSite, *byTree, *siteTree }, cands );
+    }
+}
+
 // The lane. Fills result.contracts (sorted: changing arm, callee, site) and result.contractPairsUnread.
 inline void attachContractBreaks( ScoutResult& result, const std::string& root, const IngestResult& workingIng,
                                   const std::vector<std::string>& excludes, std::size_t maxFileBytes )
@@ -285,29 +336,9 @@ inline void attachContractBreaks( ScoutResult& result, const std::string& root, 
     const ContractTreeSource src{ root, workingIng, excludes, maxFileBytes, quality::cacheRootKeyHex( root ), msExclHex( excludes ) };
     for( std::size_t by = 0; by < result.arms.size(); ++by )
     {
-        const Arm& armBy = result.arms[by];
-        if( !armMovedAContract( armBy ) )
+        if( armMovedAContract( result.arms[by] ) )
         {
-            continue;
-        }
-        const std::unique_ptr<ContractTree>  byTree = loadContractTree( src, armBy );
-        const std::vector<ContractCandidate> cands  = byTree->ing != nullptr ? contractCandidates( armBy, *byTree ) : std::vector<ContractCandidate>{};
-        for( std::size_t site = 0; site < result.arms.size(); ++site )
-        {
-            const Arm& armSite = result.arms[site];
-            if( site == by || armSite.changed.empty() )
-            {
-                continue;
-            }
-            const std::unique_ptr<ContractTree> siteTree = byTree->ing != nullptr ? loadContractTree( src, armSite ) : nullptr;
-            if( siteTree == nullptr || siteTree->ing == nullptr )
-            {
-                // a tree the index pass read could not be read again: the pair's contract count is unknown, not zero
-                DISCLOSE( result, ScoutResult::DisclosureWhy::ContractTreeUnavailable, "merge-scout: an arm's tree could not be re-read for the contract lane — contracts unknown for the pair" );
-                result.contractPairsUnread.emplace_back( std::min( by, site ), std::max( by, site ) );
-                continue;
-            }
-            contractBreaksForPair( result.contracts, ContractPairTrees{ by, site, armBy, armSite, *byTree, *siteTree }, cands );
+            contractBreaksOfArm( result, src, by );
         }
     }
     std::sort( result.contracts.begin(), result.contracts.end(), []( const ContractBreak& x, const ContractBreak& y )
