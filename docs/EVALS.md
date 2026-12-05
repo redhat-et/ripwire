@@ -426,6 +426,84 @@ commit, local Release build with profile-guided optimization), codegraph 1.6.2, 
 repository for now. The rule at the top of this file asks for an in-repo pin, and these numbers do not have one yet.
 Treat them as reported, not yet reproducible from this checkout, until the harness is committed.
 
+## 2c. ripwire 0.7.1 against 0.7.0 (measured 2026-12-05)
+
+ripwire's column in the README's speed and memory tables, and what changed from 0.7.0, verb by verb. Both versions were
+built the same way: Release, LTO and profile-guided optimization through `scripts/pgobuild.sh`, with a fresh profile per
+version from the same training corpus. 0.7.1 is the int-071 source at 9b77feb1c (the binary was built from a commit whose
+tree is byte-identical); 0.7.0 is the release commit. Same machine as §2b (Apple M5 Pro, 18 cores, 48 GB). Corpora:
+envoy 744a11b5bea6, vscode de1c71b869a5, llvm-project 392dfff97d29.
+
+**How.**
+- The two versions alternate within each repetition, and the order flips every repetition, so neither always runs first.
+- A third arm, a byte copy of the 0.7.1 binary (a placebo), ran beside them in the per-verb timing. It landed within 0-5 %
+  of 0.7.1 on every row, which is the noise floor for those figures.
+- Each run starts only when the 1-minute load average is under 2.2 (about 0.12 per core, the §2b bar). For two of the 52
+  timed README-row commands (both vscode) the load did not fall that far within 10 minutes (3.2 and 4.4) and the run went
+  ahead. Both are kept; dropping them moves no median by more than 2 %.
+- README rows: the §2b method. A cold index writes the cache, as a default run does. Peak memory is the process tree
+  summed, sampled 8 times a second. Median of 5 runs (llvm-project: 3).
+- Per-verb table: wall clock and peak resident memory from `/usr/bin/time -l`. Median of 5 runs; 3 for every cold
+  llvm-project row, for `--quality-delta` cold on every repo, and for `--quality-delta` warm on llvm-project. "Cold" there means `--no-cache` (no cache read or
+  written); "warm" repeats the call on a warm cache.
+
+**README rows, both versions on 2026-12-05** (median; GB = 2³⁰ bytes):
+
+| | envoy 0.7.0 | envoy 0.7.1 | vscode 0.7.0 | vscode 0.7.1 | llvm-project 0.7.0 | llvm-project 0.7.1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold index (cache written) | 2.26 s | 2.28 s | 5.22 s | 4.67 s | 28.9 s | 20.8 s |
+| Cold index, `--no-cache` | 2.08 s | 1.77 s | 4.75 s | 3.67 s | 26.8 s | 16.7 s |
+| First question right after the index | 3.16 s | 1.61 s | 6.20 s | 2.55 s | 35.6 s | 16.6 s |
+| The same question asked again | 0.72 s | 0.43 s | 1.05 s | 0.66 s | 26.6 s ¹ | 2.50 s |
+| A second, different question | 2.21 s | 0.47 s | 3.74 s | 0.62 s | 27.9 s | 2.68 s |
+| Peak memory, cold index | 0.65 GB | 0.74 GB | 1.06 GB | 1.21 GB | 3.79 GB | 4.50 GB |
+| Peak memory, first question | 0.83 GB | 0.60 GB | 1.26 GB | 0.87 GB | 5.08 GB | 4.61 GB |
+
+¹ 0.7.0's repeats on llvm-project ranged from 4.7 s to 27.8 s; 0.7.1's from 2.48 s to 2.52 s.
+
+The README's "first answer from nothing" is the cold index plus the median of repeated asks, the same for every tool in
+§2b. The 0.7.0 figures here reproduce the published ones within 3 % (cold index 2.3 / 5.1 / 28 s, llvm-project memory
+5.1 GB). The vscode index on disk is 0.32 GB (0.7.0: 0.27 GB). ripwire still indexes 80,576 of llvm-project's 180,650
+git files.
+
+**Per verb, 0.7.0 → 0.7.1** (wall clock, median):
+
+| Verb | Cache | envoy | vscode | llvm-project |
+| --- | --- | ---: | ---: | ---: |
+| `--for` | none (`--no-cache`) | 2.79 s → 2.38 s (-15 %) | 5.54 s → 4.41 s (-20 %) | 31.7 s → 21.8 s (-31 %) |
+| `--for` | warm | 0.72 s → 0.43 s (-40 %) | 1.01 s → 0.62 s (-39 %) | 4.75 s → 2.40 s (-49 %) |
+| `--defs` | none (`--no-cache`) | 2.12 s → 1.76 s (-17 %) | 4.61 s → 3.54 s (-23 %) | 26.9 s → 17.0 s (-37 %) |
+| `--defs` | warm | 0.24 s → 0.23 s (-4 %) | 0.21 s → 0.20 s (-5 %) | 1.56 s → 1.40 s (-10 %) |
+| `--callers` | none (`--no-cache`) | 2.28 s → 1.93 s (-15 %) | 4.66 s → 3.57 s (-23 %) | 26.8 s → 17.0 s (-37 %) |
+| `--callers` | warm | 0.40 s → 0.39 s (-3 %) | 0.27 s → 0.26 s (-4 %) | 1.45 s → 1.20 s (-17 %) |
+| `--impact` | none (`--no-cache`) | 2.41 s → 2.01 s (-17 %) | 4.89 s → 3.78 s (-23 %) | 27.5 s → 17.4 s (-37 %) |
+| `--impact` | warm | 0.51 s → 0.46 s (-10 %) | 0.47 s → 0.46 s (-2 %) | 2.06 s → 1.80 s (-13 %) |
+| `--expand` | none (`--no-cache`) | 2.53 s → 1.75 s (-31 %) | 4.74 s → 3.62 s (-24 %) | 27.0 s → 16.6 s (-38 %) |
+| `--expand` | warm | 0.61 s → 0.16 s (-74 %) | 0.22 s → 0.20 s (-9 %) | 1.23 s → 0.79 s (-36 %) |
+| `--uses` | none (`--no-cache`) | 2.43 s → 2.07 s (-15 %) | 4.73 s → 3.67 s (-22 %) | 28.3 s → 18.6 s (-34 %) |
+| `--uses` | warm | 0.38 s → 0.31 s (-18 %) | 0.28 s → 0.25 s (-11 %) | 1.67 s → 1.33 s (-20 %) |
+| `--grep` | none (`--no-cache`) | 2.12 s → 1.78 s (-16 %) | 4.77 s → 3.68 s (-23 %) | 27.0 s → 17.1 s (-37 %) |
+| `--grep` | warm | 0.29 s → 0.16 s (-45 %) | 0.49 s → 0.34 s (-31 %) | 2.08 s → 1.09 s (-48 %) |
+| `--quality-delta` | none (`--no-cache`) | 10.9 s → 12.3 s (+13 %) | 14.8 s → 14.5 s (-2 %) | 81.1 s → 84.0 s (+4 %) |
+| `--quality-delta` | warm | 8.92 s → 10.6 s (+19 %) | 10.1 s → 10.7 s (+6 %) | 55.1 s → 67.6 s (+23 %) |
+
+Arguments: `--for` takes one question per repo; `--defs`, `--callers`, `--impact`, `--expand` and `--uses` take one symbol
+(envoy `encodeHeaders`, vscode `createDecorator`, llvm-project `visitSelectInst`); `--grep` takes one identifier
+(`maxConnectionDuration`, `onDidChangeContent`, `isKnownNonZero`). `--quality-delta` runs against HEAD on a clean checkout.
+
+**Where 0.7.1 is not faster, stated plainly.**
+- `--quality-delta` is slower: up to +23 % warm on llvm-project. It checks more in 0.7.1 (the coupling kind, api-surface in
+  every parsed language, tangle). An A/B of int-071 with and without the performance changes gave the same time and
+  byte-identical output, so the cost comes from the new checks, not from the speed work.
+- Writing the cache costs more. With the cache written, envoy's cold index is level with 0.7.0 (2.28 s against 2.26 s),
+  where `--no-cache` is 15 % faster; on llvm-project writing the cache adds about 4 s (0.7.0: about 2 s).
+- Peak memory while indexing is 15-19 % higher: the call graph now resolves on up to eight workers. Repeated calls on a
+  warm cache use the same memory as 0.7.0, and the first question after an index uses 9-31 % less, so llvm-project's
+  peak over a whole session falls from 5.1 GB to 4.6 GB.
+
+**Provenance.** The timing runner, its plans and raw logs live outside this repository, as for §2b. Treat these numbers as
+reported, not yet reproducible from this checkout.
+
 ---
 
 ## 3. LocBench — localization accuracy

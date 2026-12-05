@@ -207,25 +207,29 @@ agent's context every session, whether or not it calls them.
 
 ### How ripwire compares
 
-Six tools on one machine (Apple M5 Pro, 18 cores, 48 GB), one tool at a time, default settings, measured 2026-11-22:
-ripwire 0.7.0, codegraph 1.6.2, cbm 0.12.1, graphify 0.9.108, graft 0.29.0, crg 2.4.0. ripwire's column is a
-profile-guided release build (`scripts/pgobuild.sh`, what CI ships), not the default `cmake --build build` (LTO on,
-PGO off) that PGO beats by 6-16% cold. **Bold** = the best value in a
-row. How each number was measured: [docs/EVALS.md §2b](docs/EVALS.md#2b-the-070-comparison-tables-measured-2026-11-22).
+Six tools on one machine (Apple M5 Pro, 18 cores, 48 GB), one tool at a time, default settings. ripwire 0.7.1 was
+measured 2026-12-05; the other five on 2026-11-22: codegraph 1.6.2, cbm 0.12.1, graphify 0.9.108, graft 0.29.0,
+crg 2.4.0. ripwire's column is a profile-guided release build (`scripts/pgobuild.sh`, what CI ships), not the default
+`cmake --build build` (LTO on, PGO off) that PGO beats by 6-16% cold. **Bold** = the best value in a
+row. How each number was measured: [docs/EVALS.md §2b](docs/EVALS.md#2b-the-070-comparison-tables-measured-2026-11-22)
+(the method and the other tools) and [§2c](docs/EVALS.md#2c-ripwire-071-against-070-measured-2026-12-05) (ripwire 0.7.1,
+with 0.7.0 measured beside it, verb by verb).
 
 #### Speed
 
 | Wall clock | ripwire | codegraph | cbm | graphify | graft | crg |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Cold index, envoy | **2.3 s** | 37.6 s | 14.6 s | 102.8 s | 22.8 s | 58.6 s |
-| Cold index, vscode | **5.1 s** | 173.9 s | 61.1 s | 257.5 s | 54.6 s | 184.5 s |
-| Cold index, llvm-project (limit 1 h) | **28 s** | 509 s | 291 s | stopped at 1 h | failed | stopped at 1 h |
-| First answer from nothing, envoy | **3.0 s** | 38.5 s | 15.3 s | 108.8 s | 24.7 s | 58.9 s |
-| First answer from nothing, vscode | **6.2 s** | 176.3 s | 61.8 s | 267.7 s | 59.5 s | 184.8 s |
+| Cold index, vscode | **4.7 s** | 173.9 s | 61.1 s | 257.5 s | 54.6 s | 184.5 s |
+| Cold index, llvm-project (limit 1 h) | **21 s** | 509 s | 291 s | stopped at 1 h | failed | stopped at 1 h |
+| First answer from nothing, envoy | **2.7 s** | 38.5 s | 15.3 s | 108.8 s | 24.7 s | 58.9 s |
+| First answer from nothing, vscode | **5.3 s** | 176.3 s | 61.8 s | 267.7 s | 59.5 s | 184.8 s |
 
 <sub>Cold = index from nothing. "First answer from nothing" = the cold index plus one question asked through each tool's documented
-query entry (ripwire `--for`), the sum of the two medians: what an agent waits for at the start of a session. ripwire: median of 5 runs;
-others: median of 3; all on 2026-11-22 on a quiet machine. llvm-project: one run per tool, each alone, limit 1 hour and
+query entry (ripwire `--for`), the sum of the two medians: what an agent waits for at the start of a session. The question's median
+is over repeated asks on one index, for every tool. ripwire's first question right after an index takes longer: 1.6 s on
+envoy, 2.5 s on vscode (0.7.0: 3.2 s and 6.2 s). ripwire: median of 5 runs (llvm-project: 3) on 2026-12-05; others: median
+of 3 on 2026-11-22; each on a quiet machine. llvm-project, other tools: one run per tool, each alone, limit 1 hour and
 36 GB; "stopped at 1 h" is our limit, not the tool failing (crg had parsed 16,600 of 77,918 files; graphify had finished
 parsing and was still building). graft failed: its parser aborted on 59,479 of 73,559 files and the process exited with
 an error after 42 s, the same on a second attempt.</sub>
@@ -235,13 +239,13 @@ an error after 42 s, the same on a second attempt.</sub>
 | Peak memory | ripwire | codegraph | cbm | graphify | graft | crg |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Indexing envoy | **0.7 GB** | 5.3 GB | 2.0 GB | 3.4 GB | 3.4 GB | 2.1 GB |
-| Indexing vscode | **1.1 GB** | 12.0 GB | 4.5 GB | 4.0 GB | 5.5 GB | 3.2 GB |
-| Indexing llvm-project (limit 36 GB) | **5.1 GB** | 16.1 GB ▲ | 19.2 GB ▲ | 9.5 GB at the stop | 5.9 GB at the failure | 5.5 GB at the stop |
+| Indexing vscode | **1.2 GB** | 12.0 GB | 4.5 GB | 4.0 GB | 5.5 GB | 3.2 GB |
+| Indexing llvm-project (limit 36 GB) | **4.6 GB** | 16.1 GB ▲ | 19.2 GB ▲ | 9.5 GB at the stop | 5.9 GB at the failure | 5.5 GB at the stop |
 | Index on disk, vscode | **0.3 GB** | 2.0 GB | 1.6 GB | 0.6 GB | 1.3 GB | 5.5 GB |
 
 <sub>▲ = more than a 16 GB machine has. Peak resident memory over the whole process tree, background daemon included; GB = 2³⁰ bytes. llvm-project: ripwire's
-figure is the larger of its cold index (3.7 GB) and its first question; ripwire indexes 80,576 of the 180,650 files git
-tracks. codegraph sizes itself to the machine, so its figures are what it took with 48 GB available. Its llvm-project peak is not much above its vscode peak because, measured per file indexed, vscode cost it about 3.5 times as much: 16,305 files at 12.0 GB on vscode (almost all TypeScript), 76,181 files at 16.1 GB on llvm-project (mostly C and C++); its vscode figure repeats within 7% over three runs (11.9 to 12.6 GB).</sub>
+figure is the larger of its cold index (4.5 GB) and its first question (4.6 GB); ripwire indexes 80,576 of the 180,650
+files git tracks. codegraph sizes itself to the machine, so its figures are what it took with 48 GB available. Its llvm-project peak is not much above its vscode peak because, measured per file indexed, vscode cost it about 3.5 times as much: 16,305 files at 12.0 GB on vscode (almost all TypeScript), 76,181 files at 16.1 GB on llvm-project (mostly C and C++); its vscode figure repeats within 7% over three runs (11.9 to 12.6 GB).</sub>
 
 #### Answers
 
