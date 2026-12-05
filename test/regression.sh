@@ -1001,6 +1001,7 @@ for _g in \
     qbaselineproducercheck \
     qchurncheck \
     qchurnmemocheck \
+    qchurnwhitespacecheck \
     qdclonepaircheck \
     qdconstructscheck \
     qdcouplingcheck \
