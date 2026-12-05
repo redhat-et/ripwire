@@ -15,7 +15,14 @@
 #   (F) the opt-outs: a range slice, an explicit --pack-budget-bytes, --page-bytes=0
 #   (G) long Python body: windowed, the marker indented like the line it replaces
 #   (H) determinism and well-formedness
-# Every arm counts what it saw and FAILs on zero. Red on the pre-window binary: (A), (B), (C), (G) fail there.
+#   (I) class-like bodies (TS class, C++ struct, Python class): every method/member head the index holds is kept,
+#       keyword or not (fix round 1 HIGH — a keyword-only test elided `public async handle0(…)` and `int member0( … ) const`)
+#   (J) Rust `let r = match x {` and its `=>` arms; C/C++ `#if/#else/#endif` kept as structure (fix round 1 MED)
+#   (K) past the 80-line structural cap the LAST structural line (the tail return) is still kept (fix round 1 MED)
+#   (L) marker coordinates: every windowed body rebuilt from its kept lines + markers equals the --page-bytes=0 body
+#       line for line, and one marker's NAME:A-B slice prints exactly source lines A-B
+# Every arm counts what it saw and FAILs on zero. Red on the pre-window binary: (A), (B), (C), (G) fail there; red on
+# d1b69baa2 (the first window): (I), (J), (K).
 #
 # Usage: test/expandwindowcheck.sh [BIN]    (default build/ripwire)
 
@@ -31,7 +38,7 @@ no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
 [ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
 [ -d "$CORPUS" ] || { echo "no test/expandwindowfix directory"; exit 2; }
-command -v python3 >/dev/null || { echo "SKIP: python3 not found"; exit 0; }
+command -v python3 >/dev/null || { echo "  FAIL  python3 not found: every arm here needs it (a SKIP would be a vacuous green)"; exit 1; }
 echo "expandwindowcheck: BIN=$BIN  CORPUS=$CORPUS"
 
 run(){ ( cd "$CORPUS" && "$BIN" . --no-cache "$@" ) 2>"$TMP/err"; }
@@ -157,8 +164,87 @@ cmp -s "$TMP/long.xml" "$TMP/long2.xml" && ok "(H) the windowed answer is byte-i
 if command -v xmllint >/dev/null; then
     xmllint --noout "$TMP/long.xml" "$TMP/py.xml" 2>"$TMP/xl" && ok "(H) windowed answers are well-formed XML" || { no "(H) xmllint rejects a windowed answer"; head -3 "$TMP/xl"; }
 else
-    ok "(H) SKIP well-formedness: xmllint not found"
+    python3 -I -c 'import sys, xml.dom.minidom as m; [m.parse(f) for f in sys.argv[1:]]' "$TMP/long.xml" "$TMP/py.xml" 2>"$TMP/xl" \
+        && ok "(H) windowed answers are well-formed XML (python3 minidom; xmllint not found)" || { no "(H) a windowed answer is not well-formed XML"; head -3 "$TMP/xl"; }
 fi
+
+# ── (I) class-like bodies: every indexed member head is kept ─────────────────────────────────────────────────────
+# heads(): the window lines equal to a member head of the source (the lines matching $2), and how many the source has.
+heads(){ local want got=0 have=0
+    while IFS= read -r line; do have=$(( have + 1 )); grep -qxF -- "$line" "$1" && got=$(( got + 1 )); done < <( grep -E "$2" "$3" )
+    echo "$got/$have"; }
+for spec in "ServiceDesk|desk.ts|^  public async handle[0-9]+\(" "Gadget|gadget.h|^    int member[0-9]+\( int x \) const$" "Pipeline|pipeline.py|^    def step[0-9]+\("; do
+    IFS='|' read -r sym file re <<<"$spec"
+    run --expand="$sym" >"$TMP/cls.xml"
+    cn=$( bodies "$TMP/cls.xml" cls )
+    cw=$( attr "$TMP/cls/tags.txt" win )
+    if [ "$cn" = 1 ] && [ -n "$cw" ]; then
+        h=$( heads "$TMP/cls/body0.txt" "$re" "$CORPUS/$file" )
+        # every head past line 40 of the class counts; the ones inside the head are kept as the head anyway
+        [ "${h%/*}" = "${h#*/}" ] && [ "${h#*/}" -ge 8 ] && ok "(I) $sym ($file) win=\"$cw\": all $h member heads kept" || no "(I) $sym ($file): only $h member heads kept"
+        cp "$TMP/cls.xml" "$TMP/win_$sym.xml"
+    else
+        no "(I) $sym ($file) not windowed (bodies=$cn win='$cw')"
+    fi
+done
+
+# ── (J) Rust match-as-expression and preprocessor conditionals ───────────────────────────────────────────────────
+run --expand=rust_long >"$TMP/rs.xml"
+rn=$( bodies "$TMP/rs.xml" rs )
+rlet=$( grep -cE '^    let r[0-9]+ = match x \{$' "$TMP/rs/body0.txt" ); rarm=$( grep -cE '^        (Some[0-9]+\(y\)|[0-9]+) => ' "$TMP/rs/body0.txt" )
+[ "$rn" = 1 ] && grep -q ' win="' "$TMP/rs.xml" && [ "$rlet" -ge 7 ] && [ "$rarm" -ge 14 ] && ok "(J) rust_long: $rlet 'let r = match' heads and $rarm '=>' arms kept" \
+    || no "(J) rust_long: bodies=$rn, $rlet 'let r = match' heads, $rarm arms kept (want >= 7, >= 14)"
+cp "$TMP/rs.xml" "$TMP/win_rust_long.xml"
+run --expand=ppLong >"$TMP/pp.xml"
+pn=$( bodies "$TMP/pp.xml" pp )
+ppk=$( grep -cE '^#(if defined|else|endif)' "$TMP/pp/body0.txt" ); pps=$( sed -n '/^int ppLong/,/^}/p' "$CORPUS/ppcap.cpp" | tail -n +41 | grep -cE '^#(if|else|endif)' )
+[ "$pn" = 1 ] && grep -q ' win="' "$TMP/pp.xml" && [ "$pps" -gt 0 ] && [ "$ppk" -ge "$pps" ] && ok "(J) ppLong: every #if/#else/#endif past the head kept ($pps)" \
+    || no "(J) ppLong: bodies=$pn, $ppk of $pps preprocessor conditionals past the head kept"
+cp "$TMP/pp.xml" "$TMP/win_ppLong.xml"
+
+# ── (K) the tail return survives the structural cap ──────────────────────────────────────────────────────────────
+run --expand=capLong >"$TMP/cap.xml"
+kn=$( bodies "$TMP/cap.xml" cap )
+kst=$( sed -n '/^int capLong/,/^}/p' "$CORPUS/ppcap.cpp" | tail -n +41 | grep -cE '^ *(if|return)\b' )
+[ "$kn" = 1 ] && grep -q ' win="' "$TMP/cap.xml" && [ "$kst" -gt 80 ] && [ "$( tail -2 "$TMP/cap/body0.txt" | head -1 )" = "        return a;" ] && ok "(K) capLong: $kst structural lines past the head (> 80), the tail return still kept" \
+    || no "(K) capLong: bodies=$kn win=$( attr "$TMP/cap/tags.txt" win ) structural=$kst; second-last window line is '$( tail -2 "$TMP/cap/body0.txt" | head -1 )'"
+cp "$TMP/cap.xml" "$TMP/win_capLong.xml"
+
+# ── (L) marker coordinates against the source ────────────────────────────────────────────────────────────────────
+cat >"$TMP/recon.py" <<'PY'
+import re, sys
+win = re.findall(r'<!\[CDATA\[(.*?)\]\]>', open(sys.argv[1], encoding="utf-8").read(), re.S)[0].split("\n")
+whole = re.findall(r'<!\[CDATA\[(.*?)\]\]>', open(sys.argv[2], encoding="utf-8").read(), re.S)[0].split("\n")
+j, markers, first = 0, 0, ""
+for ln in win:
+    m = re.fullmatch(r'\s*\.\.\. lines (\d+)-(\d+) elided', ln)
+    if m:
+        a, b = int(m.group(1)), int(m.group(2))
+        if a != j + 1 or b < a or b > len(whole): sys.exit(f"marker {a}-{b} after body line {j} (of {len(whole)})")
+        markers += 1; first = first or f"{a}-{b}"; j = b; continue
+    if j >= len(whole) or whole[j] != ln: sys.exit(f"kept line {j + 1} differs from the source: {ln[:60]!r}")
+    j += 1
+if j != len(whole) or markers == 0: sys.exit(f"rebuilt {j} of {len(whole)} lines with {markers} markers")
+print(markers, first)
+PY
+lsyms=0
+for sym in longRouter long_planner ServiceDesk Gadget Pipeline rust_long ppLong capLong; do
+    w="$TMP/win_$sym.xml"; [ -f "$w" ] || run --expand="$sym" >"$w"
+    run --expand="$sym" --page-bytes=0 >"$TMP/whole_$sym.xml"
+    if r=$( python3 -I "$TMP/recon.py" "$w" "$TMP/whole_$sym.xml" 2>&1 ); then
+        lsyms=$(( lsyms + 1 )); ab=${r#* }
+        run --expand="$sym:$ab" >"$TMP/slice.xml"; bodies "$TMP/slice.xml" slice >/dev/null
+        python3 -I - "$TMP/slice/body0.txt" "$TMP/whole_$sym.xml" "$ab" <<'PY' && ok "(L) $sym: ${r% *} markers rebuild the body exactly; slice $sym:$ab = source lines $ab" || no "(L) $sym: slice $sym:$ab is not source lines $ab"
+import re, sys
+whole = re.findall(r'<!\[CDATA\[(.*?)\]\]>', open(sys.argv[2], encoding="utf-8").read(), re.S)[0].split("\n")
+a, b = map(int, sys.argv[3].split("-"))
+sys.exit(open(sys.argv[1], encoding="utf-8").read() != "\n".join(whole[a - 1:b]))
+PY
+    else
+        no "(L) $sym: $r"
+    fi
+done
+[ "$lsyms" = 8 ] && ok "(L) 8 windowed bodies rebuilt from their markers" || no "(L) only $lsyms of 8 windowed bodies rebuilt"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "SOME FAILED"; fi
 exit "$fail"

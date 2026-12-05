@@ -7693,7 +7693,7 @@ struct EmittedBody
                                                           // emission, carried here so BOTH dialects can disclose it.
     std::vector<EmittedBodyCall> calls;
     std::uint32_t                callsTotal  = 0;   // outOff[id+1]-outOff[id] — the denominator behind calls.size()
-    std::string                  next;              // isTruncated ⇒ the --expand call that serves the rest (bodyNextCall); else empty
+    std::string                  next;              // isTruncated or isWindowed ⇒ the --expand call that serves the rest (bodyNextCall); else empty
     bool                         isOverCeiling = false;   // served past the budget: its first line alone exceeds it (BodyCut)
     bool                         isWindowed    = false;   // EXPAND-WINDOW: `text` is the body's window (expandwindow.h); `next` the rest
 };
@@ -8553,8 +8553,7 @@ inline BodyCut capBodyAtLines( std::string& body, std::uint32_t maxLines, std::u
 // definition). Unescaped — each dialect escapes its own way.
 inline std::string bodyNextCall( std::string_view path, const Symbol& s, std::uint32_t fromLine, std::uint32_t toLine )
 {
-    std::string next = "--expand=";
-    next += path;
+    std::string next( path );
     next += ':';
     next += std::to_string( s.line );
     next += ':';
@@ -8563,7 +8562,7 @@ inline std::string bodyNextCall( std::string_view path, const Symbol& s, std::ui
     next += std::to_string( fromLine );
     next += '-';
     next += std::to_string( std::max( fromLine, toLine ) );
-    return next;
+    return nextFlag( "--expand=", next );   // quoted where a shell would split it (a path with a space or a quote), as every next= is
 }
 
 // the reading of <b truncated="1">, written only into a document that carries it (the kBodylessBodiesLegend rule).
@@ -8577,17 +8576,38 @@ inline constexpr const char* kOverCeilingBodyLegend =
     "<!-- b over_ceiling=\"1\": its first line alone exceeds the byte budget, served whole -->";
 // …and of <b win="K/T">, written only into a document that carries it (EXPAND-WINDOW, expandwindow.h). No double hyphen: it is a comment.
 inline constexpr const char* kWindowedBodyLegend =
-    "<!-- b win=\"K/T\": a long body served as its WINDOW, K of its T lines: lines 1-40, then every branch, loop, return, throw and "
-    "nested definition head; each elided run is one '... lines A-B elided' line (A-B within the def, the NAME:A-B slice serves them); "
-    "next=: lines 41-T whole; the root's full_next=: every body whole -->";
+    "<!-- b win=\"K/T\": a long body served as its WINDOW, K of its T lines: lines 1-40, then its branch/loop/return/throw lines and "
+    "nested definition heads, up to 80, shallowest first, the last always kept; each elided run is one '... lines A-B elided' line (A-B "
+    "within the def, the NAME:A-B slice serves them); next=: lines 41-T as a slice, paged like any slice; the root's full_next=: every "
+    "body whole -->";
 
 // EXPAND-WINDOW: `body` becomes its window (expandwindow.h) when it is long and the window fits `remainingBytes`; the result is then the
 // <b> attributes saying so — win="K/T" and next= the call printing lines 41-T whole (the NAME:A-B slice, which is never windowed) — and
 // `next` holds that call. A short body, one with nothing to elide, and a window still over the budget ride on unchanged and the result
 // is "": packBodies' byte path then runs exactly as it did before the window existed.
-inline std::string windowBodyInPlace( std::string& body, std::size_t remainingBytes, std::string_view path, const Symbol& s, std::string& next )
+// The 0-based lines of `body` (the def `s`, served from byte `bodyStart` of its file) that the INDEX's child definitions start on — a
+// method, a member function, a nested def, whatever the grammar indexed, keyword or not (expandwindow.h keeps them as structure).
+inline std::vector<std::uint32_t> nestedDefinitionLines( const IngestResult& ing, const Symbol& s, std::string_view body, std::size_t bodyStart )
 {
-    WindowedBody w = windowLongBody( body );
+    std::vector<std::uint32_t> heads;
+    if( std::size_t( std::count( body.begin(), body.end(), '\n' ) ) < kExpandWindowOverLines )
+    {
+        return heads;   // a body that rides whole needs none (and the scan below is over every symbol)
+    }
+    for( const Symbol& c : ing.symbols )
+    {
+        if( c.fileId == s.fileId && c.id != s.id && c.sigStartByte > bodyStart && c.sigStartByte < bodyStart + body.size() )
+        {
+            heads.push_back( std::uint32_t( std::count( body.begin(), body.begin() + std::ptrdiff_t( c.sigStartByte - bodyStart ), '\n' ) ) );
+        }
+    }
+    return heads;
+}
+
+inline std::string windowBodyInPlace( std::string& body, std::size_t remainingBytes, std::string_view path, const Symbol& s, std::string& next,
+                                      std::span<const std::uint32_t> nestedHeads )
+{
+    WindowedBody w = windowLongBody( body, nestedHeads );
     if( !w.isWindowed || w.text.size() > remainingBytes )
     {
         return {};
@@ -8913,7 +8933,8 @@ inline void packBodies( std::FILE* out, const IngestResult& ing, const std::vect
         bool              lineCapped     = false;   // CB1: this body was cut by the LINE cap, not by the byte budget
         std::string       nextCall;   // the call that serves what a truncation cut; empty on a whole body
         // EXPAND-WINDOW (expandwindow.h): a long --expand body rides as its window when that fits; a SLICED body is the caller's range.
-        const std::string windowAttrs = windowLongBodies && !isSliced ? windowBodyInPlace( body, remainingBytes, pathRel( f ), s, nextCall ) : std::string();
+        const std::string windowAttrs = windowLongBodies && !isSliced ? windowBodyInPlace( body, remainingBytes, pathRel( f ), s, nextCall, nestedDefinitionLines( ing, s, body, a ) )
+                                                                      : std::string();
 
         // CB1 — THE LINE CAP RUNS FIRST, AND IT IS THE REASON A LARGE BODY STOPS BEING DROPPED.
         // Before this, `--pack-task` was whole-body-or-nothing: a body that did not fit the REMAINING budget
