@@ -25,6 +25,8 @@
 #   (D)  deterministic: two default runs are byte-identical
 #   (V)  --version names pagebudget=on by default and pagebudget=off under RIPWIRE_PAGE_BUDGET=0
 #   (X)  every page served is well-formed (xmllint when present)
+#   (A)  READ-NARROW-A (on by default; the arms above read it off): the decorated page 1 is the undecorated one but for the ranges it
+#        writes into tail rows and their legend line, and stays within budget_bytes=
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -35,6 +37,12 @@ WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 echo "pagebudgetcheck: BIN=$BIN"
 unset RIPWIRE_PAGE_BUDGET
 export RIPWIRE_CLASS_BUDGET=0   # CLASS-BUDGET off: this gate pins SIZE-PAGE's own cap (test/classbudgetcheck.sh pins the class cap)
+# READ-NARROW-A off (int-071 round 3): it writes pointer ranges on the FINISHED page into the room left under its ceiling, so a capped
+# page 1 (budget 14006) gains ranges the off page 1 (7500) has no room for: q2's tail row "src/verbs_for.h CapturedForAnswer" became
+# "src/verbs_for.h 3637-3642 CapturedForAnswer" plus its 'P L-E SYMS' legend line, 61 B, and (C)/(I) read that as growth. This gate
+# pins SIZE-PAGE's cut, so it reads the undecorated pages, as forpagescheck and bodyeditcheck (E6) do; (A) holds the decorated
+# default to "ranges only: no row moves, every byte under budget_bytes=".
+export RIPWIRE_READ_NARROW_A=0
 cd "$ROOT" || exit 2
 QS=( "how does the answer-first page cut decide where page 1 ends and what the legend says about it"
      "where is the question-sites block appended and how many bytes may it hold"
@@ -50,6 +58,7 @@ for q in "${QS[@]}"; do
     ok env RIPWIRE_PAGE_BUDGET=9000 "$BIN" . --for="$q" >"$WORK/b9000_$i.xml" 2>/dev/null
     ok env RIPWIRE_PAGE_BUDGET=101 "$BIN" . --for="$q" --legend=last >"$WORK/b101_$i.xml" 2>/dev/null
     ok "$BIN" . --for="$q" --rows=elements >"$WORK/el$i.xml" 2>/dev/null
+    ok env -u RIPWIRE_READ_NARROW_A "$BIN" . --for="$q" >"$WORK/dec$i.xml" 2>/dev/null
     ok "$BIN" . --for="$q" --page-bytes=0 >"$WORK/u$i.xml" 2>/dev/null
     ok env RIPWIRE_PAGE_BUDGET=0 "$BIN" . --for="$q" --page-bytes=0 >"$WORK/uoff$i.xml" 2>/dev/null
     printf '%s' "$q" >"$WORK/q$i.txt"
@@ -72,7 +81,7 @@ def root(t): m = re.search(r'<ctx\b[^>]*>', t); return m.group(0) if m else ''
 def attr(tag, a):
     m = re.search(r'\s' + a + r'="([^"]*)"', tag); return m.group(1) if m else None
 def paged(t): r = root(t); return attr(r, 'pages') not in (None, '1') and attr(r, 'page') == '1'
-cap_seen = cap_neg = item_seen = item_neg = whole_seen = rows_seen = k_seen = e_seen = 0
+cap_seen = cap_neg = item_seen = item_neg = whole_seen = rows_seen = k_seen = e_seen = dec_seen = dec_ranged = 0
 for i in range(n):
     q = open(os.path.join(work, f'q{i}.txt')).read()
     on, off, u = rd(f'on{i}.xml'), rd(f'off{i}.xml'), rd(f'u{i}.xml')
@@ -94,6 +103,16 @@ for i in range(n):
             f'(I) q{i}: page 1 is the off page 1 but for the cap digits: no row leaves it, withheld_bytes="{attr(root(on), "withheld_bytes")}" == "{attr(root(off), "withheld_bytes")}", next= kept')
         item_seen += 1
         if digits(rd(f'p50_{i}.xml')) != digits(off): item_neg += 1
+    # (A) the READ-NARROW-A decorated default: the same page 1 but for the ranges it writes into tail rows ('P L-E SYMS') and that
+    # form's legend line; within budget_bytes=
+    dec = rd(f'dec{i}.xml')
+    if paged(on):
+        undec = re.sub(r"(?m)^(\S+) \d+-\d+ ", r"\1 ", dec.replace("<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->", ""))
+        bbd = attr(root(dec), 'budget_bytes')
+        say(digits(undec) == digits(on) and bbd is not None and len(dec.encode()) <= int(bbd),
+            f'(A) q{i}: READ-NARROW-A on: page 1 is the undecorated page 1 but for its ranges ({len(dec.encode()) - len(on.encode())} B), {len(dec.encode())} B <= budget_bytes="{bbd}"')
+        dec_seen += 1
+        dec_ranged += dec != on
     # (W)
     say(u == rd(f'uoff{i}.xml'), f'(W) q{i}: the whole answer ({len(u.encode())} B) is the off one byte for byte'); whole_seen += 1
     # (P) follow the chain
@@ -144,8 +163,9 @@ for i in range(n):
 # counted arms fail on zero
 for name, c in (('(C) capped pages', cap_seen), ('(Cn) off pages over their budget_bytes=', cap_neg), 
                 ('(I) page 1s that keep every item', item_seen), ('(In) a 50 % cap moves rows', item_neg), ('(W) whole answers', whole_seen), ('(P) page chains', rows_seen), ('(K) arms', k_seen),
-                ('(E) element-form pages', e_seen)):
+                ('(E) element-form pages', e_seen), ('(A) decorated page 1s compared', dec_seen)):
     say(c > 0, f'{name}: {c} seen (an arm that saw nothing fails)')
+print(f'  INFO  (A) {dec_ranged} of {dec_seen} decorated page 1s carry READ-NARROW-A ranges')
 rcf = os.path.join(work, 'rc_fail.txt')
 say(not os.path.exists(rcf), '(R) every run exited 0' + ('' if not os.path.exists(rcf) else ': ' + open(rcf).read().strip().replace('\n', '; ')[:400]))
 von, voff = open(os.path.join(work, 'ver_on.txt')).read(), open(os.path.join(work, 'ver_off.txt')).read()
