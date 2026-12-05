@@ -12,8 +12,10 @@
 #   (G) the precision GUARD, each read off the same successful run that produced every (F) row:
 #       a CLI print in main.go and under cmd/ (a program's output is its product), a test file, a vendor/ file,
 #       a function whose name says it prints (printUsage), print(..., file=sys.stderr), a C printf with no debug word,
-#       Ruby `p = 3` (an assignment), a print inside a Python docstring (not a code line) — none is a row.
+#       Ruby `p = 3` (an assignment) and `pp << x` (a local named pp), a print inside a Python docstring (not a code line),
+#       a print under `if verbose:` (output the code asks for) — none is a row.
 #   (L) the facet's legend sentence is present when a row is, and --quality-kinds=placeholder carries the facet rows.
+#   (S) the --json and MCP quality_delta surfaces carry "facet": "debug-leftover" on the same rows.
 #
 # Red on the pre-facet binary: (F), (N) and (L) find no debug-leftover row. Operates in temp dirs; the repo is never touched.
 #
@@ -55,7 +57,11 @@ def py_doc(x):
     return x
 
 def report_status(x):
-    return x' 'import sys
+    return x
+
+def py_verbose(x, verbose):
+    y = x - 1
+    return y' 'import sys
 
 def py_handle(x):
     y = x + 1
@@ -76,6 +82,12 @@ def py_doc(x):
 def report_status(x):
     print(x)
     return x
+
+def py_verbose(x, verbose):
+    y = x - 1
+    if verbose:
+        print("y is", y)
+    return y
 
 def py_fresh(x):
     print("fresh", x)
@@ -225,6 +237,11 @@ end
 def rb_assign(x)
   y = x
   y
+end
+
+def rb_rows(x)
+  pp = []
+  pp
 end' 'def rb_build(x)
   y = x + 1
   p y
@@ -235,6 +252,12 @@ def rb_assign(x)
   p = 3
   y = x + p
   y
+end
+
+def rb_rows(x)
+  pp = []
+  pp << x
+  pp
 end'
 pair lib/thing.ex 'defmodule Thing do
   def ex_go(x) do
@@ -304,7 +327,7 @@ else
     RUN_OK=0; no "the delta run failed (rc=$RC): $( head -c 300 "$WORK/err" )"
 fi
 rows(){ printf '%s' "$OUT" | tr '>' '\n' | grep '<r kind="placeholder"' | grep 'facet="debug-leftover"'; }
-row(){ rows | grep "sym=\"[^\"]*$1\""; }
+row(){ rows | grep -E "sym=\"([^\"]*::)?$1(/[0-9]+)?\""; }   # the bare name, or a canonical id ending ::NAME (Elixir adds /ARITY)
 
 # ── (F) one arm per language family ─────────────────────────────────────────────────────────────────────
 fired=0
@@ -336,7 +359,8 @@ fi
 if [ "$RUN_OK" = 1 ] && [ "$fired" -gt 0 ]; then
     for neg in "serve:a CLI print in main.go" "Run:a print under cmd/" "Vendored:a print under vendor/" "helper_check:a print in a test file" \
                "printUsage:a function named for printing" "report_status:a function named for reporting" "py_warn:print(..., file=sys.stderr)" \
-               "c_emit:a C printf with no debug word" "rb_assign:Ruby p = 3, an assignment" "py_doc:a print inside a docstring"; do
+               "c_emit:a C printf with no debug word" "rb_assign:Ruby p = 3, an assignment" "py_doc:a print inside a docstring" \
+               "py_verbose:a print under if verbose" "rb_rows:Ruby pp << x, a local named pp"; do
         sym="${neg%%:*}"; why="${neg#*:}"
         r="$( row "$sym" )"
         if [ -z "$r" ]; then ok "(G) $why ($sym): no row"; else no "(G) $why ($sym) fired: '$r'"; fi
@@ -354,10 +378,37 @@ fi
 SEL="$( cd "$R" && "$BIN" . --quality-delta --quality-kinds=placeholder --no-cache --legend=compact 2>/dev/null )"; SRC=$?
 nsel=$( printf '%s' "$SEL" | tr '>' '\n' | grep '<r kind="placeholder"' | grep -c 'facet="debug-leftover"' )
 nother=$( printf '%s' "$SEL" | tr '>' '\n' | grep '<r kind="' | grep -vc '<r kind="placeholder"' )
-if [ "$nsel" = "$fired" ] && [ "$fired" -gt 0 ] && [ "$nother" = 0 ]; then
+if [ "$nsel" = "$(( fired + 1 ))" ] && [ "$fired" -gt 0 ] && [ "$nother" = 0 ]; then
     ok "(L) --quality-kinds=placeholder carries the same $nsel facet rows and nothing else (rc=$SRC)"
 else
-    no "(L) --quality-kinds=placeholder: $nsel facet rows (full run $fired), $nother other rows, rc=$SRC"
+    no "(L) --quality-kinds=placeholder: $nsel facet rows (want the full run's $fired + the new one), $nother other rows, rc=$SRC"
+fi
+
+# ── (S) every row surface carries the facet: --json and the MCP quality_delta tool ──────────────────────
+if command -v python3 >/dev/null 2>&1; then
+    PROBE='
+import json, sys
+try:
+    d = json.loads( sys.stdin.read() )
+    if "result" in d: d = json.loads( d["result"]["content"][0]["text"] )
+except Exception as e: print( "BROKEN %s" % e ); raise SystemExit
+rs = d.get( "r", [] )
+print( "FACET %d" % sum( 1 for r in rs if r.get( "kind" ) == "placeholder" and r.get( "facet" ) == "debug-leftover" ) )'
+    JS="$( cd "$R" && "$BIN" . --quality-delta --no-cache --json 2>/dev/null )"
+    MC="$( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' \
+        '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"quality_delta","arguments":{"path":"'"$R"'"}}}' \
+        | "$BIN" --mcp 2>/dev/null | tail -1 )"
+    for surf in json mcp; do
+        if [ "$surf" = json ]; then V="$( printf '%s' "$JS" | python3 -c "$PROBE" )"; else V="$( printf '%s' "$MC" | python3 -c "$PROBE" )"; fi
+        n="${V#FACET }"
+        if [ "${V%% *}" = FACET ] && [ "$n" = "$(( fired + 1 ))" ] && [ "$fired" -gt 0 ]; then
+            ok "(S) $surf: $n placeholder rows carry \"facet\": \"debug-leftover\" (the XML's $fired existing-symbol rows + the new one)"
+        else
+            no "(S) $surf: '$V' facet rows, want $(( fired + 1 )) (XML fired $fired)"
+        fi
+    done
+else
+    echo "  SKIP  (S) --json and MCP facet checks (python3 not installed)"
 fi
 
 [ "$fail" = 0 ] && echo "qddebugleftovercheck: OK" || echo "qddebugleftovercheck: FAIL"

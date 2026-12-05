@@ -1447,8 +1447,8 @@ inline void tallyMaskHit( ConstructCounts& counts, std::uint64_t key, std::strin
 // The facet= a placeholder row carries when its growth includes a counted debug print.
 inline constexpr std::string_view kPlaceholderDebugFacet = "debug-leftover";
 inline constexpr std::string_view kDebugPrintExemptDirs[] = {
-    "__mocks__", "__tests__", "bench", "benches", "benchmark", "benchmarks", "bin", "cli", "cmd", "demo", "demos", "doc", "docs", "e2e",
-    "example", "examples", "fixture", "fixtures", "generators", "hack", "management", "node_modules", "playground", "sample", "samples",
+    "__mocks__", "__tests__", "bench", "benches", "benchmark", "benchmarks", "bin", "cli", "cmd", "commands", "demo", "demos", "doc", "docs", "e2e",
+    "example", "examples", "fixture", "fixtures", "generators", "guides", "hack", "management", "node_modules", "playground", "sample", "samples",
     "script", "scripts", "spec", "tasks", "test", "testdata", "tests", "third_party", "tool", "tools", "vendor",
 };
 inline constexpr std::string_view kDebugPrintExemptStems[] = {
@@ -1457,7 +1457,7 @@ inline constexpr std::string_view kDebugPrintExemptStems[] = {
 // Whole SUBTOKENS of the name (lexindex.h's split: printUsage -> print, usage), so login, logic, catalog and blueprint stay counted.
 inline constexpr std::string_view kDebugPrintExemptNameWords[] = {
     "banner", "debug", "describe", "display", "dump", "dumper", "echo", "help", "inspect", "log", "logger", "logging", "logs", "main", "output",
-    "pprint", "print", "printer", "printf", "println", "prints", "repl", "report", "reporter", "show", "summary", "trace", "tracer", "tracing",
+    "pp", "pprint", "print", "printer", "printf", "println", "prints", "repl", "report", "reporter", "show", "summary", "trace", "tracer", "tracing",
     "usage", "warn", "warning",
 };
 
@@ -1501,6 +1501,24 @@ inline bool debugPrintExemptName( std::string_view name )
     return exempt;
 }
 
+// The debug-leftover facet's tally: a print at file scope has no owner (a script's top level is its output), the guard above decides
+// the rest, and each counted print is ALSO a placeholder hit (the facet is part of the placeholder count; see computeDelta).
+template<class KeyOf>
+inline void tallyDebugHits( ConstructCounts& counts, const std::vector<ErrorMaskHit>& debugHits, const IngestResult& ing, std::string_view root,
+                            const DefSpansByFile& spans, KeyOf keyOf )
+{
+    for( const ErrorMaskHit& h : debugHits )
+    {
+        const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
+        if( owner != kNoNode && !debugPrintExemptPath( relForHash( ing.files[h.fileId], root ) ) && !debugPrintExemptName( ing.symbols[owner].name ) )
+        {
+            const std::uint64_t key = keyOf( owner );
+            ++counts.debug[ key ];
+            ++counts.placeholder[ key ];
+        }
+    }
+}
+
 inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::string_view root )
 {
     ConstructCounts            counts;
@@ -1541,17 +1559,7 @@ inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::strin
             ++counts.placeholder[ keyOf( owner ) ];
         }
     }
-    for( const ErrorMaskHit& h : hits.debug )
-    {
-        // a print at file scope has no owner (a script's top level is its output); the guard above decides the rest
-        const NodeId owner = enclosingDefOf( spans, h.fileId, h.startByte );
-        if( owner != kNoNode && !debugPrintExemptPath( relForHash( ing.files[h.fileId], root ) ) && !debugPrintExemptName( ing.symbols[owner].name ) )
-        {
-            const std::uint64_t key = keyOf( owner );
-            ++counts.debug[ key ];
-            ++counts.placeholder[ key ];   // the debug-leftover facet is part of the placeholder count (see computeDelta)
-        }
-    }
+    tallyDebugHits( counts, hits.debug, ing, root, spans, keyOf );
     ENSURES( counts.maskReport.size() <= counts.mask.size() && counts.failureDefault.size() <= counts.maskReport.size(),
              "every report-only hit was also counted in the total, and every failure-default hit is report-only, under the same key" );
     return counts;
@@ -8049,6 +8057,20 @@ inline void writePublicArityLines( std::ostream& f, const Snapshot& s )
     }
 }
 
+// placeholder's debug-leftover facet: whether its counts were taken (a sidecar without `dbgon` is compared without them), then the part
+// of each placeholder count that is counted prints.
+inline void writeDebugLines( std::ostream& f, const Snapshot& s )
+{
+    if( s.debugKnown )
+    {
+        f << "dbgon 1\n";
+    }
+    for( const auto& [h, v] : s.debugBySym )
+    {
+        f << "dbg " << std::hex << h << std::dec << ' ' << v << '\n';
+    }
+}
+
 inline void writeTangleLines( std::ostream& f, const Snapshot& s )
 {
     if( s.tangleKnown )
@@ -8149,14 +8171,7 @@ inline bool writeBaseline( const Snapshot& s, const std::string& path, std::stri
     {
         f << "stub " << std::hex << h << std::dec << ' ' << v << '\n'; // the placeholder count
     }
-    if( s.debugKnown )
-    {
-        f << "dbgon 1\n";   // the debug-leftover counts were taken (a sidecar without this line judges no debug-leftover row)
-    }
-    for( const auto& [h, v] : s.debugBySym )
-    {
-        f << "dbg " << std::hex << h << std::dec << ' ' << v << '\n'; // the debug-leftover count
-    }
+    writeDebugLines( f, s );
     writeTangleLines( f, s );
     for( const auto& [h, v] : s.defsBySym )
     {
@@ -9249,6 +9264,7 @@ inline constexpr FacetAttr kFacetAttrs[] = {
     { "defect-shape",               "defect"  },   // format-arity / utf8-cut / dedup-first / vacuous-assert / unchecked-status / unhandled-arm / zero-evidence / count-drift / borrowed-verdict
     { "coupling",                   "facet"   },   // QD-COUPLING: new-cycle / coupling-change
     { "error-masking",              "facet"   },   // failure-default: the growth includes a read failure returned as an empty success
+    { "placeholder",                "facet"   },   // debug-leftover: the growth includes an added native debug print (kPlaceholderDebugFacet)
     { "params",                     "similar" },   // QD-SWAP-1117: the longest run of adjacent same-typed parameters (similarargs.h)
     { "complexity",                 "monster" },   // QD-MONSTER-GROWTH: "1" when isMonsterGrowth made (or would make) the row major
     { "tangle",                     "ratchet" },   // D4: the reference point (a tag) whose best this function is above (appendTangleRatchet)
@@ -14157,10 +14173,11 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             // facet="debug-leftover" (placeholder's one facet): a native debug print the change ADDED, outside the exempt files and
             // symbols (debugPrintExemptPath / debugPrintExemptName). It is part of the placeholder count, the way failure-default is
             // part of error-masking's, so a symbol keeps ONE placeholder row and one ack identity; the facet names that the row's
-            // growth includes a print. A TODO removed while a print was added holds the total: either growth is a row.
+            // growth includes a print. A row needs the TOTAL to grow (now > was, like every placeholder row): a TODO removed while
+            // a print was added holds the total and makes no row — a stated miss, never a row whose was= is not below its now=.
             const std::uint32_t wasStub  = countIn( base.placeholderBySym, key );
             const bool          debugGrew = nowDbg > countIn( base.debugBySym, key );
-            if( nowStub > wasStub || debugGrew )
+            if( nowStub > wasStub )
             {
                 const bool existed = existedAtBaseline( key );   // origin tells the truth; an existing symbol's row is minor so it never gates
                 regs.push_back( { "placeholder", g.canonId[i], wasStub, nowStub, key, existed,

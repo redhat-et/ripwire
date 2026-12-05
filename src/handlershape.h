@@ -46,6 +46,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -55,6 +56,7 @@
 #include <tree_sitter/api.h>
 
 #include "infra/Diagnostics.h"   // ASSUME
+#include "infra/namesplit.h"     // containsWordBoundedBy / isIdentChar — debugDirectedLine's whole-word test
 #include "infra/nodekind.h"      // kindIs
 #include "infra/strkern.h"       // strkern::lowerFoldAscii — the ONE ASCII case fold
 #include "infra/tablelookup.h"   // findByField
@@ -1627,11 +1629,6 @@ inline constexpr DebugPrintStart kDebugPrintStarts[] = {
 // debug word in the same line (debugDirectedLine). Bash is out of scope, stated: a script's stdout IS its product.
 inline constexpr std::string_view kDebugPrintCFamilyCalls[] = { "printf(", "fprintf(stderr", "std::cout", "std::cerr", "cout <<", "cerr <<", "puts(" };
 
-inline bool isAsciiWordByte( char c ) noexcept
-{
-    return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_';
-}
-
 // A word the author writes into a throwaway trace: "debug" anywhere, the whole words dbg / xxx / here, or !!! / ???.
 inline bool debugDirectedLine( std::string_view line ) noexcept
 {
@@ -1641,19 +1638,8 @@ inline bool debugDirectedLine( std::string_view line ) noexcept
     {
         return true;
     }
-    for( std::string_view word : { std::string_view( "dbg" ), std::string_view( "xxx" ), std::string_view( "here" ) } )
-    {
-        for( std::size_t at = low.find( word ); at != std::string::npos; at = low.find( word, at + 1 ) )
-        {
-            const bool openL = at == 0 || !isAsciiWordByte( low[at - 1] );
-            const bool openR = at + word.size() == low.size() || !isAsciiWordByte( low[at + word.size()] );
-            if( openL && openR )
-            {
-                return true;
-            }
-        }
-    }
-    return false;
+    return std::ranges::any_of( std::initializer_list<std::string_view>{ "dbg", "xxx", "here" },
+                                [ & ]( std::string_view word ) { return namesplit::containsWordBoundedBy( low, word, namesplit::isIdentChar ); } );
 }
 
 // Does this trimmed code line open with the language's native ad-hoc print? Pure: the line and the language decide.
@@ -1674,15 +1660,44 @@ inline bool debugPrintRule( std::string_view t, Lang lang ) noexcept
             continue;
         }
         const std::string_view rest = t.substr( d.prefix.size() );
-        if( d.prefix.ends_with( ' ' ) && rest.starts_with( '=' ) )
+        if( d.prefix.ends_with( ' ' ) && !rest.empty() && std::string_view( "=<+-*/|&[.%^" ).find( rest.front() ) != std::string_view::npos )
         {
-            return false;   // Ruby `p = 3` / `puts = x`: an assignment to a local of that name, not a call
+            return false;   // Ruby `p = 3` / `pp << row` / `pp += rows`: a local of that name under an operator, not a call
         }
         if( lang == Lang::Python && d.prefix == "print(" && rest.find( "file=" ) != std::string_view::npos )
         {
             return false;   // print( ..., file=X ): output the code routes on purpose
         }
         return true;
+    }
+    return false;
+}
+
+// A print the code ASKS for: the line itself (Ruby `puts x if verbose`) or the condition of the nearest enclosing `if` names a
+// verbosity / debug switch — `if verbosity >= 2: print(stmt)`, `if (debug) console.log(x)`. That is output behind a flag, the
+// product's own diagnostics; measured on kubernetes history, flag-guarded traces were the third false-positive class.
+inline bool namesOutputSwitch( std::string_view text )
+{
+    std::string low( text );
+    strkern::lowerFoldAscii( low.data(), low.size() );
+    return std::ranges::any_of( std::initializer_list<std::string_view>{ "verbos", "debug", "quiet", "silent" },
+                                [ & ]( std::string_view w ) { return low.find( w ) != std::string::npos; } );
+}
+inline bool isFlagGuardedPrint( TSNode n, std::string_view line, std::string_view src )
+{
+    if( const std::size_t ifAt = line.find( " if " ); ifAt != std::string_view::npos && namesOutputSwitch( line.substr( ifAt ) ) )
+    {
+        return true;   // a trailing modifier: `puts(text) if verbose`
+    }
+    TSNode up = ts_node_parent( n );
+    for( int hop = 0; hop < 4 && !ts_node_is_null( up ); ++hop, up = ts_node_parent( up ) )
+    {
+        if( std::string_view( ts_node_type( up ) ).find( "if" ) == std::string_view::npos )
+        {
+            continue;
+        }
+        const TSNode cond = ts_node_child_by_field_name( up, "condition", 9 );
+        return !ts_node_is_null( cond ) && namesOutputSwitch( nodeTextOf( cond, src ) );
     }
     return false;
 }
@@ -1714,7 +1729,27 @@ inline bool isDebugPrintLine( TSNode n, std::string_view src, Lang lang )
         return false;
     }
     const TSNode parent = ts_node_parent( n );
-    return ts_node_is_null( parent ) || std::string_view( ts_node_type( parent ) ).find( "argument" ) == std::string_view::npos;
+    if( !ts_node_is_null( parent ) && std::string_view( ts_node_type( parent ) ).find( "argument" ) != std::string_view::npos )
+    {
+        return false;
+    }
+    return !isFlagGuardedPrint( n, t, src );
+}
+
+// The walk's debug-print step for one node: the pre-order walk meets the nodes of a row in start-byte order, so the FIRST node
+// seen on a new row is the outermost one at its earliest byte — the line's first token when the line is code. One test per row.
+inline void noteDebugPrintRow( TSNode n, std::string_view src, Lang lang, std::uint32_t& debugRow, std::vector<ShapeSpan>& out )
+{
+    const std::uint32_t row = ts_node_start_point( n ).row;
+    if( row == debugRow )
+    {
+        return;
+    }
+    debugRow = row;
+    if( isDebugPrintLine( n, src, lang ) )
+    {
+        out.push_back( { ts_node_start_byte( n ), ts_node_end_byte( n ), kShapeDebugPrint } );
+    }
 }
 
 // The tag this ONE node carries, if any — empty for almost every node.
@@ -1776,15 +1811,9 @@ inline void walkHandlerShapes( TSNode root, std::string_view src, Lang lang, std
                 out.push_back( { ts_node_start_byte( frame.node ), ts_node_end_byte( frame.node ), tag } );
             }
         }
-        // debug-print: the pre-order walk meets the nodes of a row in start-byte order, so the FIRST node seen on a new row is
-        // the outermost one at its earliest byte — the line's first token when the line is code.
-        if( const std::uint32_t row = ts_node_start_point( frame.node ).row; debugLang && row != debugRow )
+        if( debugLang )
         {
-            debugRow = row;
-            if( isDebugPrintLine( frame.node, src, lang ) )
-            {
-                out.push_back( { ts_node_start_byte( frame.node ), ts_node_end_byte( frame.node ), kShapeDebugPrint } );
-            }
+            noteDebugPrintRow( frame.node, src, lang, debugRow, out );
         }
         collectChildren( frame.node, cursor.cur, kids );
         for( std::size_t c = kids.size(); c > 0; --c )
