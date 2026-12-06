@@ -3337,7 +3337,7 @@ void emitQdStderrLines( const QdReport& rep )
                     runs.bodyHash.load( std::memory_order_relaxed ), runs.defectSites.load( std::memory_order_relaxed ), runs.coupling.load( std::memory_order_relaxed ),
                     runs.macroIds.load( std::memory_order_relaxed ) );
         const quality::FileWalkCounts& walk = quality::fileWalkCounts();   // QD-SPEED-2 (test/qdfilewalkcheck.sh): the per-file walks this process ran
-        rw::emitTo( stderr, "ripwire: quality-file-walk walks={} files_read={}\n", walk.walks, walk.filesRead );
+        rw::emitTo( stderr, "ripwire: quality-file-walk walks={} files_read={} workers={}\n", walk.walks, walk.filesRead.load( std::memory_order_relaxed ), walk.workers );
     }
     if( rep.counts.gating == 0 && c.basis.historyUnread.any() )
     {
