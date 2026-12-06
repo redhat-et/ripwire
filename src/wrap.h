@@ -478,7 +478,7 @@ inline constexpr std::string_view kBlurbLinesDiet[] = {
         kBlurbEditSlot[ 0 ],
         kBlurbEditSlot[ 1 ],
         "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact`.",
-        "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact` (tests to run).",
+        "- Before calling work done: `--quality-delta --legend=compact` once (what you made worse); fix the rows that gate, then stop. `--test-gate --legend=compact` (tests to run) when you do not know the change's tests.",
         "- A zero means \"none found\", never \"none exists\"; counts marked counts_floor are floors.",
         "Defaults to break (less context is more accurate, not just cheaper):",
         "- Do NOT read a whole file to understand one symbol: `--expand=SYM --legend=compact` gives the body + callee sigs.",
