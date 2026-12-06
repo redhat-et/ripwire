@@ -53,6 +53,9 @@
 #   (R5)  UNROUTED UNTOUCHED (RC1: 0 of 39 unrouted --for cross): a bare unrouted --for answer is
 #         byte-identical. Needs RIPWIRE_BASE_BIN.
 #   (R6)  deterministic on a second run, and well formed under xmllint.
+#   (R7)  THE DEFAULT CLI (class cap on, ROUTED-VERB-BUDGET): the answer is routed and still carries the page, or is
+#         the --no-verb-route --for page byte for byte with its cut disclosed. R0-R6 run with RIPWIRE_ROUTED_CLASS_CAP=0,
+#         the routed assembly MCP `for` serves, because on the CLI this fixture's routed answer is over its class cap.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
@@ -93,10 +96,17 @@ for f in a b; do printf '#include "lib.h"\nint use_%s( void )\n{\n    return TOT
 
 Q='Who calls `compute_total`?'
 # BARE --for: no flag that shapes the answer, or the route does not fire at all (see R0).
-"$BIN" "$M" --for="$Q" >"$DIR/routed.xml" 2>"$DIR/routed.err"
-"$BIN" "$M" --for="$Q" >"$DIR/routed2.xml" 2>/dev/null
-"$BIN" "$T" --for="$Q" >"$DIR/tiny.xml" 2>/dev/null
-"$BIN" "$M" --for="$Q" --no-verb-route >"$DIR/unrouted.xml" 2>/dev/null
+# ROUTED-VERB-BUDGET (src/routedclasscap.h): on the CLI a routed answer that its question's class cap cannot hold is
+# not routed -- this fixture's 14.5 KB routed answer is served as the class-capped --for page instead (R7). The
+# routed assembly this gate bounds is still what MCP `for` serves (no class cap there) and what the CLI serves with
+# RIPWIRE_ROUTED_CLASS_CAP=0, so R0-R6 run with the switch off; R7 asserts the default CLI answer.
+CAPOFF=RIPWIRE_ROUTED_CLASS_CAP=0
+env "$CAPOFF" "$BIN" "$M" --for="$Q" >"$DIR/routed.xml" 2>"$DIR/routed.err"
+env "$CAPOFF" "$BIN" "$M" --for="$Q" >"$DIR/routed2.xml" 2>/dev/null
+env "$CAPOFF" "$BIN" "$T" --for="$Q" >"$DIR/tiny.xml" 2>/dev/null
+env "$CAPOFF" "$BIN" "$M" --for="$Q" --no-verb-route >"$DIR/unrouted.xml" 2>/dev/null
+env -u RIPWIRE_ROUTED_CLASS_CAP "$BIN" "$M" --for="$Q" >"$DIR/default.xml" 2>/dev/null
+env -u RIPWIRE_ROUTED_CLASS_CAP "$BIN" "$M" --for="$Q" --no-verb-route >"$DIR/default_unrouted.xml" 2>/dev/null
 if [ -n "$BASE" ] && [ -x "$BASE" ]; then
     "$BASE" "$T" --for="$Q" >"$DIR/tiny.base" 2>/dev/null
     "$BASE" "$M" --for="$Q" >"$DIR/routed.base" 2>/dev/null
@@ -219,6 +229,23 @@ else:
 
 # ── (R6) determinism ───────────────────────────────────────────────────────────────────────────────────────
 say( x != "" and x == rd( "routed2.xml" ), "(R6) two runs byte-identical", "(R6) two runs differ" )
+
+# ── (R7) THE DEFAULT CLI NEVER SERVES ROUTED ROWS WITHOUT THE PAGE ───────────────────────────────────────────
+# With the class cap on, the answer is either the routed one still carrying its page (page1="1"), or -- the cap could
+# not hold it -- the --no-verb-route answer byte for byte: the --for page itself, its cut disclosed on its own root
+# (page=/pages=/withheld_bytes=). Either way the page survives; routed rows with the page dropped FAIL.
+dx, du = rd( "default.xml" ), rd( "default_unrouted.xml" )
+d_route = re.search( r"<route [^>]*>", dx )
+d_at    = dx.find( "<ctx", 1 )
+d_carry = d_route is not None and d_at > 0 and 'page1="1"' in d_route.group( 0 )
+d_root  = re.search( r"<ctx [^>]*>", dx )
+d_unr   = dx != "" and dx == du and d_route is None and d_root is not None
+d_disc  = d_unr and ( 'pages="1"' in d_root.group( 0 ) or "withheld_bytes=" in d_root.group( 0 ) )
+say( dx != "" and ( d_carry or d_disc ),
+     "(R7) default CLI (%d B): %s" % ( len( dx ), "routed, page carried (%d B)" % ( len( dx ) - d_at ) if d_carry else
+         "not routed -- the class-capped --for page byte for byte, its root disclosing pages/withheld_bytes" ),
+     "(R7) default CLI answer (%d B) neither carries the page on a routed answer nor is the --no-verb-route page "
+     "with its cut disclosed (routed=%s identical_to_unrouted=%s)" % ( len( dx ), d_route is not None, dx == du ) )
 sys.exit( 1 if bad else 0 )
 PY
 [ $? -eq 0 ] || fail=1
