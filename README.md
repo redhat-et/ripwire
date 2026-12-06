@@ -290,6 +290,30 @@ nothing outside the repository. graphify reads the API keys in the environment t
 merged PR reviews (graft ran here without `init`), and it edited the tracked `.gitignore` (observed); codegraph writes
 agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own `.gitignore`.</sub>
 
+### Why agents reach for it
+
+- **One install, nothing to run beside it.** One line installs the binary and the skills for every agent on the machine
+  (Claude Code, Codex, Cursor, Windsurf, Gemini, opencode, aider). No API key, no embeddings, no server.
+- **The best column in every table above.** Complete answers on 126 of 213 held-out tasks against 68 for the next
+  tool, and on 57 of the 135 multi-file tasks against 16. vscode indexes cold in 4.7 s at a 1.2 GB peak.
+- **It checks the code your agent just wrote.** `--quality-delta` lists what a change made worse before it lands: a
+  duplicated function, a function past the complexity ceiling, new tangle. It exits 2 when existing code got worse,
+  so an agent or CI can gate on it.
+- **Fast enough for agent hooks.** A hook gets a few seconds before the agent moves on. From nothing, ripwire answers
+  in 2.7 s on envoy and 5.3 s on vscode; once indexed it is faster still.
+- **Measured the hard way.** Held-out tasks no tool was tuned on, one grader with its rules fixed before any tool ran,
+  and every loss printed beside the wins.
+- **Built in the open.** 50 people have contributed; [the changelog](CHANGELOG.md) names each one.
+
+| You want to know | Ask ripwire | Without it, an agent |
+| --- | --- | --- |
+| Who calls X? | `--callers=X` | greps the name, then reads each hit to drop the false matches |
+| What breaks if I change X? | `--impact=X` | follows callers by hand, one grep per hop |
+| Where is X defined, and as what? | `--defs=X` | greps, then opens whole files |
+| How does this feature work? | `--for="how does … work"` | greps keywords and reads files until the picture forms |
+| Did my edit break a caller? | `--edit-check=X` | rereads every caller |
+| What did my change make worse? | `--quality-delta` | nothing; a reviewer catches it later, or nobody does |
+
 ### The goal: one question, one complete answer.
 
 **Terminality is the objective.** Ask the codebase a question and the answer should carry everything
