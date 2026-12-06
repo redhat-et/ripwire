@@ -23,11 +23,13 @@
 # PERMISSIONS. `permissionDecision` is never returned: the rewritten call goes through the user's normal permission
 # flow, and the binary word stays as typed so a `Bash(ripwire:*)` rule still matches.
 #
-# REWRITE. Only a command whose FIRST word is `ripwire` or a path ending in `/ripwire`. The first simple command
-# (up to the first quote, escape or metacharacter) is inspected; ` --legend-seen=PATH` is inserted right after the
-# binary word, and everything after it passes through byte for byte. Not rewritten: `--legend*` (a posture or the
-# dictionary itself), `--json`, `--mcp`, `--lsp`, `--listen`, `--batch`, help/version, `wrap`, or a state path holding
-# anything but [A-Za-z0-9._/+-] (nothing to quote, so nothing to get wrong).
+# REWRITE. Only a command whose FIRST word is `ripwire` or a path ending in `/ripwire`. ` --legend-seen=PATH` is
+# inserted right after the binary word, and everything after it passes through byte for byte. Not rewritten: any
+# `--legend*` or `--mcp`/`--lsp`/`--listen` ANYWHERE in the command, past a quote too (a posture, the dictionary itself or a
+# server, which the binary refuses beside the flag), except `--legend=compact`, the default posture spelled out (the
+# CLAUDE.md block and the skills spell it on most commands); `--json`, `--batch`, help/version or `wrap` in the first
+# simple command (up to the first quote, escape or metacharacter); or a state path holding anything but [A-Za-z0-9._/+-]
+# (nothing to quote, so nothing to get wrong).
 #
 # Opt-out: RIPWIRE_LEGEND_SEEN=0. State: ${RIPWIRE_LEGEND_STATE:-${RIPWIRE_HOME:-~/.ripwire}/legend-seen}/SESSION/AGENT/
 # {seen,compacts}, keyed by agent_id too (a subagent shares session_id, not context). Dirs older than 2 days expire.
@@ -83,8 +85,12 @@ case "$rest" in " --legend-seen=$seen "*|" --legend-seen=$seen") injected=1; res
 # the first simple command, cut at the first metacharacter, quote or escape (newline included)
 seg="$( printf '%s' "$rest" | LC_ALL=C sed -n '1{s/[|;&<>()$`"'"'"'\\].*//;p;}' )"
 case " $seg " in
-    *" --legend"*|*" --json"*|*" --mcp"*|*" --lsp"*|*" --listen"*|*" --batch"*|*" --help"*|*" -h "*|*" --version"*|*" -v "*|*" wrap "*)
-        exit 0 ;;
+    *" --json"*|*" --batch"*|*" --help"*|*" -h "*|*" --version"*|*" -v "*|*" wrap "*) exit 0 ;;
+esac
+# a posture or a server ANYWHERE, past a quote too (`--for="..." --legend=full`, which the binary refuses beside the flag);
+# `--legend=compact` alone is the default spelled out
+case "$( printf '%s' "$rest" | LC_ALL=C sed -E 's/ --legend=compact([^A-Za-z0-9_=-]|$)/\1/g' )" in
+    *--legend*|*--mcp*|*--lsp*|*--listen*) exit 0 ;;
 esac
 
 # ── the binary the shell will run ────────────────────────────────────────────────────────────────────────────────
