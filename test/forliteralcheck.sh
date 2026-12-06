@@ -961,7 +961,9 @@ if [ -n "$expectedDict" ] && [ "${LD%%$'\n'*}" = "$expectedDict" ] && ! has "$LD
 else no 'T22l the inline location legend entered the shared dictionary'; fi
 for n in {1..20}; do printf 'var disabled%d = flag_disabled // %080d\n' "$n" 0; done >> "$TL/opts.go"
 LFirst="$( "$BIN" "$TL" --no-cache '--for=register `flag_enabled` `flag_disabled`' --page-bytes=4800:1 </dev/null )"
-LPrefix="$( run --for=APPTOOL_RENDER_MODE --page-bytes=2600:1 )"
+# 2800 B (rebased onto 0.7.1, #994): 0.7.1's page-1 inserts left 2600 B too little room for the anchor with its location legend,
+# so the whole <lit> section was deferred; 2700-3100 B is the band that holds the legend and no <lo> row.
+LPrefix="$( run --for=APPTOOL_RENDER_MODE --page-bytes=2800:1 )"
 qualifiedPrice='est_tokens= excludes lo rows and their legends;'
 if has "$LFirst" 'page="1"' && has "$LFirst" '<lo p="docs/flags.md" l="1"/>' \
    && has "$LFirst" 'lo: counted comment, test and doc hit' && has "$LFirst" "$qualifiedPrice" && ! has "$LFirst" 'every byte of it' \
