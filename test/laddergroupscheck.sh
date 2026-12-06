@@ -79,7 +79,10 @@ for shape in member bare free; do
     if [ "$premise" = 1 ]; then ok "P1 $shape: every run exits 0 and each of its 2N calls reaches the ladder"; else no "P1 $shape premise: a run failed or its ladder sites are not 2N (INFO lines above)"; fi
     s1="$( count "${shape}1" ladder sites )"; c1="$( count "${shape}1" ladder cands )"; w1=$(( ${s1:-0} + ${c1:-0} ))
     s2="$( count "${shape}2" ladder sites )"; c2="$( count "${shape}2" ladder cands )"; w2=$(( ${s2:-0} + ${c2:-0} ))
-    if [ "$w1" -gt 0 ] && [ $(( w2 * 10 )) -le $(( w1 * 25 )) ]; then
+    # every counter must have printed (CodeRabbit #1009 #23: a missing cands= read as 0, so S1 passed at exactly 2x)
+    if [ -z "$s1" ] || [ -z "$c1" ] || [ -z "$s2" ] || [ -z "$c2" ]; then
+        no "S1 $shape: a ladder counter did not print (sites=${s1:-none}/${s2:-none} cands=${c1:-none}/${c2:-none})"
+    elif [ "$w1" -gt 0 ] && [ $(( w2 * 10 )) -le $(( w1 * 25 )) ]; then
         ok "S1 $shape: ladder work (sites + cands) grows linearly: $w1 -> $w2 for 2x the definitions and calls"
     else
         no "S1 $shape: ladder work (sites + cands) $w1 -> $w2 for 2x the definitions and calls (want <= 2.5x; a candidate asked per call is 4x)"
