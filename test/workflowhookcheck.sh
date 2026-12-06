@@ -61,7 +61,7 @@ BASHBIN="$( command -v bash )" || { echo "workflowhookcheck: bash is required"; 
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 # PATHs holding exactly the tools under test: macOS ships /usr/bin/jq, so a PATH that keeps /usr/bin cannot prove the no-jq arm.
 PBIN="$TMP/pbin"; NORW="$TMP/norw"; NOJQ="$TMP/nojq"; mkdir -p "$PBIN" "$NORW" "$NOJQ"
-for tool in cat tr sed grep head dirname; do
+for tool in cat tr sed grep head dirname wc; do   # wc: the CLAUDE.md check sizes each memory file (hooks/ripwire-claudemd.sh)
     tp="$( command -v "$tool" )" || { echo "workflowhookcheck: $tool is required"; exit 2; }
     ln -s "$tp" "$NORW/$tool"; ln -s "$tp" "$NOJQ/$tool"
 done
@@ -564,8 +564,8 @@ fi
 # (V6) WORKFLOW-QUOTE (2026-12-04, owner 0.7.1: single quotes + plain words): in the workflow text and its README copy, no
 #      command template is double-quoted (inside "..." a pasted $(...) or backtick runs), every template is single-quoted,
 #      and the literal line's `--grep='<the text, each ' as '\''>'` clause, with its own ' rule applied, passes every V6
-#      question through byte for byte under sh, bash and zsh and runs nothing. PREMISE: 2 copies, at least 5 single-quoted
-#      templates in each, and the grep clause runs with apostrophes and injections; zero of any FAILS.
+#      question through byte for byte under sh, bash and zsh and runs nothing. PREMISE: 2 copies, at least 4 single-quoted
+#      templates in each (5 until WORKFLOW-TEXT-DIET folded the two --exemplar lines into one), and the grep clause runs with apostrophes and injections; zero of any FAILS.
 V6TOUT="$( python3 - "$TEXT" "$TMP/readme_block" "$TMP/vstub" "$TMP/vrun" <<'PY'
 import os, re, subprocess, sys
 text, block, stub, run = sys.argv[1:5]
@@ -584,8 +584,8 @@ for f in ( text, block ):
         bad.append( "%s double-quotes a template: %s" % ( name, line[:140] ) )
     n = len( sq.findall( t ) )
     counts.append( n )
-    if n < 5:
-        bad.append( "PREMISE: %s holds %d single-quoted templates (want >= 5)" % ( name, n ) )
+    if n < 4:
+        bad.append( "PREMISE: %s holds %d single-quoted templates (want >= 4)" % ( name, n ) )
     clauses += [ m.group( 0 ) for m in grep_clause.finditer( t ) ]
 if len( clauses ) != 2 or len( set( clauses ) ) != 1:
     bad.append( "want one --grep='<…>' clause in each copy, spelled the same: %r" % clauses )
@@ -721,8 +721,9 @@ done <<<"$prefixes"
 [ "$npfx" -gt 0 ] && [ "$bad" = 0 ] && ok "(D1) $npfx prefixes, each starts exactly one line" \
     || { [ "$npfx" -gt 0 ] || no "(D1) premise: no prefix read from the hook"; }
 # The expected delivery: the text minus those lines (the trailing newline added back, as delivered() does).
-awk -v list="$prefixes" 'BEGIN { n = split(list, P, "\n") } { for( i = 1; i <= n; i++ ) if( P[i] != "" && index($0, P[i]) == 1 ) next; print }' \
-    "$TEXT" >"$TMP/short"
+printf '%s\n' "$prefixes" >"$TMP/prefixes"   # a file, not awk -v: BSD awk refuses a newline inside a -v string
+awk 'NR == FNR { if( $0 != "" ) P[++n] = $0; next } { for( i = 1; i <= n; i++ ) if( index($0, P[i]) == 1 ) next; print }' \
+    "$TMP/prefixes" "$TEXT" >"$TMP/short"
 DREPO="$TMP/drepo"; mkdir -p "$DREPO" && git -C "$DREPO" init -q
 "$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' >"$DREPO/CLAUDE.md"
 [ -s "$DREPO/CLAUDE.md" ] && ok "(D) premise: the fixture CLAUDE.md holds the block ($( wc -c <"$DREPO/CLAUDE.md" | tr -d ' ' ) B)" \

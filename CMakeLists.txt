@@ -338,6 +338,19 @@ foreach(_ripwire_query_name IN LISTS _ripwire_query_names)
 endforeach()
 file(APPEND "${_ripwire_embedded_queries}" "}};\n\ninline constexpr std::string_view queryFor( std::string_view sub ) noexcept\n{\n    for( const EmbeddedQuery& query : kEmbeddedQueries )\n    {\n        if( query.sub == sub )\n            return query.source;\n    }\n    return {};\n}\n\n} // namespace rw::embedded_queries\n")
 
+# ---- generated embedded_workflow.h ----
+# `ripwire --help=workflow` prints the workflow text: hooks/ripwire-workflow.md, the README block and the Claude SessionStart
+# hook's text, read here so the binary carries the same bytes (one source; test/workflowhookcheck.sh (H) compares the output).
+set(_ripwire_workflow_path "${CMAKE_CURRENT_SOURCE_DIR}/hooks/ripwire-workflow.md")
+file(READ "${_ripwire_workflow_path}" _ripwire_workflow_text)
+string(FIND "${_ripwire_workflow_text}" ")CTXWF\"" _ripwire_workflow_collision)
+if(NOT _ripwire_workflow_collision EQUAL -1)
+  message(FATAL_ERROR "hooks/ripwire-workflow.md collides with its generated raw-string delimiter")
+endif()
+file(WRITE "${_ripwire_generated_dir}/embedded_workflow.h"
+  "#pragma once\n\n#include <string_view>\n\nnamespace rw::embedded_workflow\n{\ninline constexpr std::string_view kText = R\"CTXWF(${_ripwire_workflow_text})CTXWF\";\n} // namespace rw::embedded_workflow\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ripwire_workflow_path}")
+
 # ---- generated version.h ----
 # The version string lives in ONE place: the project(ripwire VERSION ...) call above. --version reads
 # this generated header; test/versioncheck.sh diffs its output against CMakeLists.txt's own VERSION so
