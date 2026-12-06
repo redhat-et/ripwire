@@ -142,12 +142,12 @@ inline std::size_t skipQuoted( std::string_view s, std::size_t openIndex, char q
 {
     for( std::size_t i = openIndex + 1; i < s.size(); ++i )
     {
-        if( s[ i ] == '\\' )
+        if( s[i] == '\\' )
         {
-            ++i;   // the escaped byte, a quote included
+            ++i; // the escaped byte, a quote included
             continue;
         }
-        if( s[ i ] == quote || s[ i ] == '\n' )
+        if( s[i] == quote || s[i] == '\n' )
         {
             return i;
         }
