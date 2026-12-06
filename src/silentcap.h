@@ -241,7 +241,7 @@ inline std::vector<NsMark> namespaceMarks( std::string_view src, const std::vect
 
 inline const std::string& namespaceAt( const std::vector<NsMark>& marks, std::size_t k ) noexcept
 {
-    const auto it = std::upper_bound( marks.begin(), marks.end(), k, []( std::size_t t, const NsMark& m ) { return t < m.at; } );
+    const auto it = rw::sortutil::upperBound( marks.begin(), marks.end(), k, []( std::size_t t, const NsMark& m ) { return t < m.at; } );
     return std::prev( it )->path;
 }
 
@@ -1775,7 +1775,7 @@ inline bool capCallBindsTo( const CapTreeNames& tree, std::string_view name, std
     for( std::string_view at = from;; )
     {
         const std::string key = std::string( name ) + '\x1f' + std::string( at );
-        const auto [lo, hi]  = std::equal_range( tree.defined.begin(), tree.defined.end(), key );
+        const auto [lo, hi]  = rw::sortutil::equalRange( tree.defined.begin(), tree.defined.end(), key );
         if( lo != hi )
         {
             return hi - lo == 1 && at == ns;
@@ -1793,7 +1793,7 @@ inline bool capCallBindsTo( const CapTreeNames& tree, std::string_view name, std
 inline bool capCallerCounts( const CapFinding& f, const CapTreeNames& tree )
 {
     const std::string key = f.function + '\x1f';
-    for( auto it = std::lower_bound( tree.counted.begin(), tree.counted.end(), key ); it != tree.counted.end() && it->starts_with( key ); ++it )
+    for( auto it = rw::sortutil::lowerBound( tree.counted.begin(), tree.counted.end(), key ); it != tree.counted.end() && it->starts_with( key ); ++it )
     {
         if( capCallBindsTo( tree, f.function, std::string_view( *it ).substr( key.size() ), f.ns ) )
         {
@@ -1821,7 +1821,7 @@ inline CapVerdict capResolve( const CapFinding& f, const CapTreeNames& tree )
     }
     // a static_assert of the SAME constant: a same-named one in a sibling namespace ties nothing here
     const std::string key = f.limit + '\x1f';
-    for( auto it = std::lower_bound( tree.asserted.begin(), tree.asserted.end(), key ); it != tree.asserted.end() && it->starts_with( key ); ++it )
+    for( auto it = rw::sortutil::lowerBound( tree.asserted.begin(), tree.asserted.end(), key ); it != tree.asserted.end() && it->starts_with( key ); ++it )
     {
         const std::string_view path = std::string_view( *it ).substr( key.size() );
         const bool             tied = f.qual.empty() ? ( path.empty() || path == f.ns || ( f.ns.starts_with( path ) && f.ns.substr( path.size() ).starts_with( "::" ) ) )

@@ -28,6 +28,7 @@ import os, re, sys
 root = sys.argv[1]
 bad = re.compile(r'\bstd::(?:ranges::)?(?:binary_search|lower_bound|upper_bound|equal_range)\b')
 house = re.compile(r'\b(?:lowerBound|upperBound|equalRange|binarySearch)\s*\(')
+strlit = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 scanned = 0
 uses = 0
 for d, dirs, files in os.walk(root):
@@ -39,7 +40,9 @@ for d, dirs, files in os.walk(root):
         rel = os.path.relpath(p, root)
         scanned += 1
         for n, line in enumerate(open(p, encoding='utf-8', errors='replace'), 1):
-            code = line.split('//', 1)[0]
+            # a string literal names a function, it does not call one (a loop-reader table spelling "std::lower_bound"):
+            # its contents are blanked BEFORE the comment cut, so a "//" inside a literal cannot hide the code after it
+            code = strlit.sub('""', line).split('//', 1)[0]
             if rel.replace(os.sep, '/').endswith(('infra/sortutil.h', 'infra/timsort.hpp')):
                 continue
             uses += len(house.findall(code))   # adopters only: the family's own definitions are no use of it (CodeRabbit #984)
@@ -57,6 +60,7 @@ auto b = std::ranges::binary_search ( v, k );
 using std::upper_bound;
 auto c = std::ranges::equal_range;
 // std::lower_bound( mentioned in a comment only )
+static const char* kTable[] = { "std::lower_bound", "std::equal_range" };   // names in a table, not calls
 auto d = rw::sortutil::lowerBound( v, k );
 EOF
 cat > "$WORK/ctl/infra/sortutil.h" <<'EOF'
@@ -70,7 +74,7 @@ if [ "$CTL_HITS" -ne 4 ] || [ "$CTL_LINES" != "1 2 3 4 " ] || printf '%s\n' "$CT
     printf '%s\n' "$CTL" | sed 's/^/    /'
     exit 1
 fi
-echo "  PASS  planted controls: 4/4 spellings flagged (call, ranges call, using-declaration, function object); comment + sortutil.h exempt"
+echo "  PASS  planted controls: 4/4 spellings flagged (call, ranges call, using-declaration, function object); comment, string-literal table + sortutil.h exempt"
 # non-vacuity control: a tree holding only the implementation header (its definitions and forwarding calls) has NO adopter
 mkdir -p "$WORK/ctl-impl/infra"
 cat > "$WORK/ctl-impl/infra/sortutil.h" <<'IMPL'
