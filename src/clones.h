@@ -700,6 +700,33 @@ private:
 
 inline std::vector<CloneGroup> findClonesComputed( const IngestResult& ing, int minTokens );
 
+// VERB-FS, both clone passes: the record's groups for `digest` while every file their computation read still carries its stored
+// signature; otherwise `compute()`'s, offered to the record with the files it read (each through readCloneSourceFile, on this thread).
+struct RecordedCloneGroups
+{
+    std::vector<CloneGroup> groups;
+    bool                    served = false;
+};
+template<class Compute>
+inline RecordedCloneGroups recordedCloneGroups( const verbfs::Seams& seam, const IngestResult& ing, int minTokens, std::uint64_t digest, Compute&& compute )
+{
+    RecordedCloneGroups      r;
+    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, r.groups );
+    if( served.served )
+    {
+        r.served = true;
+        return r;
+    }
+    std::vector<std::uint32_t> reads;
+    {
+        const clonepass::CloneReadLog log( reads );
+        r.groups = compute();
+    }
+    sortutil::sortUnique( reads );
+    seam.cloneKeep( ing, minTokens, digest, r.groups, reads, served.startNs );
+    return r;
+}
+
 // Find function/method bodies with identical normalized token streams (≥ minTokens, ≥2 members).
 // VERB-FS (src/verbfs.h): on the primary index of a cached run, the groups of an input digest whose read files all still carry
 // their stored signatures are the stored ones; otherwise the pass runs exactly as it always did and offers its result.
@@ -710,21 +737,7 @@ inline std::vector<CloneGroup> findClones( const IngestResult& ing, int minToken
     {
         return findClonesComputed( ing, minTokens );
     }
-    const std::uint64_t      digest = clonepass::cloneInputDigest( ing, minTokens );
-    std::vector<CloneGroup>  out;
-    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, out );
-    if( served.served )
-    {
-        return out;
-    }
-    std::vector<std::uint32_t> reads;
-    {
-        const clonepass::CloneReadLog log( reads );
-        out = findClonesComputed( ing, minTokens );
-    }
-    sortutil::sortUnique( reads );
-    seam.cloneKeep( ing, minTokens, digest, out, reads, served.startNs );
-    return out;
+    return recordedCloneGroups( seam, ing, minTokens, clonepass::cloneInputDigest( ing, minTokens ), [ & ] { return findClonesComputed( ing, minTokens ); } ).groups;
 }
 
 // The exact pass itself: key, verify, group, order.
@@ -1454,23 +1467,14 @@ inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int min
     {
         return findClonesType3Computed( ing, minTokens, statsOut );
     }
-    const std::uint64_t      digest = hashutil::hashMix( clonepass::cloneInputDigest( ing, minTokens ) ^ kType3DigestSalt );
-    std::vector<CloneGroup>  out;
-    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, out );
-    if( served.served )
+    const std::uint64_t digest = hashutil::hashMix( clonepass::cloneInputDigest( ing, minTokens ) ^ kType3DigestSalt );
+    RecordedCloneGroups r      = recordedCloneGroups( seam, ing, minTokens, digest, [ & ] { return findClonesType3Computed( ing, minTokens, nullptr ); } );
+    if( r.served )   // a computed value counted itself
     {
         gType3PassRuns.fetch_add( 1, std::memory_order_relaxed );
-        gType3PassPairs.fetch_add( out.size(), std::memory_order_relaxed );
-        return out;
+        gType3PassPairs.fetch_add( r.groups.size(), std::memory_order_relaxed );
     }
-    std::vector<std::uint32_t> reads;
-    {
-        const clonepass::CloneReadLog log( reads );
-        out = findClonesType3Computed( ing, minTokens, nullptr );
-    }
-    sortutil::sortUnique( reads );
-    seam.cloneKeep( ing, minTokens, digest, out, reads, served.startNs );
-    return out;
+    return std::move( r.groups );
 }
 
 inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut )
