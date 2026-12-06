@@ -102,7 +102,7 @@ PYKE
     # PARSE-POOL-MEM (owner 12-06, option b): an explicit --max-memory below the machine's own limit is a TARGET at the parse
     # line, so a real reading past it narrows the parse to one worker instead of stopping it (one line says so); what the
     # premise needs is unchanged: a real reading reaches the parse line on this tree without the seam.
-    if grep -q '^ripwire: the parse passed its line (half of the 64M limit, from --max-memory)' "$TMP/ke0.err"; then
+    if grep -q '^ripwire: passed half the 64M limit at [0-9]*M; going on with one worker' "$TMP/ke0.err"; then
         ok "Ke premise: eager readings reach the parse line on this tree without the seam (rc $rck)"
     else
         no "Ke premise: eager readings did not reach the parse line, so Ke would prove nothing (rc $rck): $( head -c 300 "$TMP/ke0.err" )"
