@@ -716,6 +716,7 @@ for _g in \
     htmlhostcheck \
     htmlrendercheck \
     identitycheck \
+    identpartscheck \
     ifacedispatchcheck \
     ifacepeelcheck \
     impactdepthcheck \

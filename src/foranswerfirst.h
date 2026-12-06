@@ -826,7 +826,9 @@ inline void identParts( std::string_view w, Keep&& keep )
         const bool camel = !snake && up( b ) && ( lo( b - 1 ) || ( up( b - 1 ) && b + 1 < w.size() && lo( b + 1 ) ) );
         if( snake || camel )
         {
-            if( b > a && w[ a ] != '_' ) { keep( w.substr( a, b - a ) ); }
+            // a part's leading underscores are not the part (CodeRabbit #1009 #4: `_parse_config` lost `parse`)
+            const std::size_t from = std::min( w.find_first_not_of( '_', a ), b );
+            if( b > from ) { keep( w.substr( from, b - from ) ); }
             a = snake ? b + 1 : b;
         }
     }
