@@ -6,15 +6,15 @@
 // and read every file again: the code-line counts with the move identities, the raw-body hashes, the defect sites, the
 // public surface, the register-macro scan, the trailing-default and similar-argument signatures (round 1's ccxt profile:
 // 7-8 whole-corpus open + read passes, a third of the call). QdPassMemo::walkFiles reads each file ONCE and runs every
-// pass that call needs on it, on up to kMaxWorkers workers.
+// pass that call needs on it (quality.h FileWalk), on up to kMaxWorkers workers.
 //
 // THE DETERMINISM RULE. A worker writes only its own file's slots: a per-node value at a node of that file, or the file's
 // own slot of a per-file list. The merge then walks the slots in file-id order on one thread, which is the order the
 // serial pass appended in, so the answer is the serial answer for ANY worker count and any schedule. A throw is held
 // per file and the lowest file's is rethrown after the join: the failure the serial loop would have raised first.
 //
-// THE KNOBS. RIPWIRE_QD_SERIAL=1 is the kill switch: no walk runs and every pass reads its own files on this thread, as
-// before (test/qdfilewalkcheck.sh's reference arm). RIPWIRE_QD_WORKERS=N (1..64) fixes the worker count for the
+// THE KNOBS. RIPWIRE_QD_SERIAL=1 is the kill switch (quality.h fileWalkDeclined): no walk runs and every pass reads its own
+// files on this thread, as before (test/qdfilewalkcheck.sh's reference arm). RIPWIRE_QD_WORKERS=N (1..64) fixes the worker count for the
 // determinism arm; unset, one per core up to kMaxWorkers.
 
 #include "poolworkers.h"   // rw::poolWorkersFromEnv — the one "how many workers" rule every pool reads
@@ -37,13 +37,6 @@ inline constexpr std::size_t kMaxWorkers = 8;
 inline constexpr std::size_t kMinFilesPerWorker = 64;
 // Files a worker claims at a time: small enough to balance a tree with a few huge files, large enough to keep the claim cheap.
 inline constexpr std::size_t kFilesPerClaim = 4;
-
-// RIPWIRE_QD_SERIAL=1: the kill switch (read once per process).
-inline bool serialAsked() noexcept
-{
-    static const bool asked = std::getenv( "RIPWIRE_QD_SERIAL" ) != nullptr;
-    return asked;
-}
 
 // The worker count for a walk over `files` files: RIPWIRE_QD_WORKERS when set (the determinism arm may ask for more than
 // the ceiling), else one per core up to kMaxWorkers; never more than the work splits into, never fewer than one.
