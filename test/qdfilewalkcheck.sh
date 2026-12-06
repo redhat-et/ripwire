@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # qdfilewalkcheck.sh — QD-SPEED-2: --quality-delta's per-file passes run in ONE walk that reads each file once (quality.h
-# QdPassMemo::walkFiles, FileWalk), and the answer is the separate-pass answer byte for byte.
+# QdPassMemo::walkFiles, FileWalk) on a worker pool (src/qdfilewalk.h), and the answer is the separate-pass answer byte for byte.
 #
 # THE CHANGE. Each per-file pass (code lines + move identities, raw-body hashes, defect sites, public surface, the
 # register-macro scan, trailing defaults, similar-argument runs) used to read every file again. The walk reads each file
-# once and runs every wanted pass on it; each visit writes only its file's slots and the merges walk them in file order.
+# once and runs every wanted pass on it, on up to 8 workers; each visit writes only its file's slots and the merges walk
+# them in file order on one thread.
 #
 # THE FIXTURE. A generated tree of 800 files over C, C++, Python, Bash, Markdown and TypeScript, written so every walked
 # pass has work: enum switches with a missing arm and unchecked status calls (defect-shape), printf arity mismatches,
@@ -21,6 +22,8 @@
 #       default clean-tree run equals the first.
 #   C   COUNTS: each whole-tree value still runs once per call (quality-pass-runs code_loc=1 public_api=1 defect_sites=1
 #       macro_ids=1 on the clean tree), walked as separate.
+#   D   DETERMINISM: RIPWIRE_QD_WORKERS=1, 2 and 8 each equal the kill switch, three runs at 8; workers= reads back the count.
+#   M   MEMORY: a limit below the default (RIPWIRE_MAX_MEMORY=512M) walks on one worker, and equals the kill switch.
 # Wall time is never asserted.
 #
 # Usage:  bash test/qdfilewalkcheck.sh [BIN]   |   RIPWIRE_BIN=build/ripwire bash test/qdfilewalkcheck.sh
@@ -166,13 +169,14 @@ same(){   # A B NAME — stdout + rc byte-identical, both answered
     else no "$3: the answer differs"; diff "$TMP/$1.out" "$TMP/$2.out" | head -6 | sed 's/^/    /'; fi
 }
 
-# ── clean tree: P, S, D, C ─────────────────────────────────────────────────────────────────────────────
+# ── clean tree: P, S, C, D, M ─────────────────────────────────────────────────────────────────────────────
 run ser clean RIPWIRE_QD_SERIAL=1
 run thr clean
 w="$( walkf clean.thr walks )"; fr="$( walkf clean.thr files_read )"; ws="$( walkf clean.ser walks )"
 files="$( git -C "$REPO" ls-files | wc -l | tr -d ' ' )"
 if [ "${w:-0}" = 1 ] && [ "$files" -ge 100 ] && [ "${fr:-0}" = "$files" ]; then ok "P: the default call walked once, each file read once (walks=$w files_read=$fr of $files files)"
 else no "P: want one walk reading each of the $files files once (walks=${w:-absent} files_read=${fr:-absent})"; fi
+echo "  INFO  default worker count here: $( walkf clean.thr workers )"
 if [ "${ws:-x}" = 0 ]; then ok "P: the kill switch ran no walk (walks=0)"; else no "P: the kill switch walked (walks=${ws:-absent}, want 0)"; fi
 rows="$( grep -o '<r ' "$TMP/clean.ser.out" | wc -l | tr -d ' ' )"
 echo "  INFO  clean tree: $rows row(s), rc $( cat "$TMP/clean.ser.rc" )"
@@ -186,6 +190,17 @@ run thrj clean -- --json
 same clean.thrj clean.serj "S clean (--json)"
 run thr2 clean
 same clean.thr2 clean.thr "S clean (text), second run"
+for n in 1 2 8; do
+    run "w$n" clean "RIPWIRE_QD_WORKERS=$n"
+    same "clean.w$n" clean.ser "D workers=$n"
+    got="$( walkf "clean.w$n" workers )"
+    if [ "$got" = "$n" ]; then ok "D: workers=$n read back"; else no "D: asked for $n workers, the walk reports ${got:-absent}"; fi
+done
+for r in 2 3; do run "w8r$r" clean RIPWIRE_QD_WORKERS=8; same "clean.w8r$r" clean.w8 "D workers=8 run $r"; done
+run mem clean RIPWIRE_MAX_MEMORY=512M
+same clean.mem clean.ser "M a 512M limit"
+got="$( walkf clean.mem workers )"
+if [ "$got" = 1 ]; then ok "M: a limit below the default walks on one worker"; else no "M: under RIPWIRE_MAX_MEMORY=512M the walk reports workers=${got:-absent} (want 1)"; fi
 
 # ── untracked file: identity basis with a baseline mask ─────────────────────────────────────────────
 printf 'int untracked_helper( int z, int y, int x )\n{\n    printf( "%%d\\n" );\n    return z - 1;\n}\n' > "$REPO/c/untracked.c"

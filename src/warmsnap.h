@@ -62,6 +62,7 @@
 #include "model.h"
 #include "infra/depwatch.h"
 #include "infra/os.h"
+#include "infra/parallelfor.h"   // rw::parallelFor — parallelFor below sizes it for the stat sweeps
 #include "infra/ownedfile.h"   // SnapWriter::out: the streamed write's FILE*, owned from the line that opens it
 #include "infra/statclock.h"   // saturatingNanoseconds
 #include "infra/Diagnostics.h"
@@ -438,29 +439,13 @@ struct WatchedPath
     std::uint8_t follow = 0;
 };
 
-// fn( i ) for every i in [0, n), on up to hardware_concurrency threads; fn must touch only slot i and shared atomics.
+// fn( i ) for every i in [0, n), on up to hardware_concurrency threads (one per 2 048 items), 256 items a claim; fn must touch
+// only slot i and shared atomics (infra/parallelfor.h, the loop --quality-delta's file walk shares).
 template <class Fn>
 inline void parallelFor( std::size_t n, Fn&& fn )
 {
     const std::size_t workers = std::min<std::size_t>( std::max<unsigned>( std::thread::hardware_concurrency(), 1u ), ( n + 2047 ) / 2048 );
-    if( workers <= 1 )
-    {
-        for( std::size_t i = 0; i < n; ++i ) { fn( i ); }
-        return;
-    }
-    std::atomic<std::size_t> next{ 0 };
-    const auto body = [ & ]() noexcept
-    {
-        for( std::size_t at = next.fetch_add( 256, std::memory_order_relaxed ); at < n; at = next.fetch_add( 256, std::memory_order_relaxed ) )
-        {
-            for( std::size_t i = at; i < std::min( n, at + 256 ); ++i ) { fn( i ); }
-        }
-    };
-    std::vector<std::thread> pool;
-    pool.reserve( workers - 1 );
-    for( std::size_t t = 1; t < workers; ++t ) { pool.emplace_back( body ); }
-    body();
-    for( std::thread& th : pool ) { th.join(); }
+    rw::parallelFor( n, workers, 256, fn );
 }
 
 // ── what the crawl hands over while it walks (ingest_crawl.h collectSources) ────────────────────────────────────────

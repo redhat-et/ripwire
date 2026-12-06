@@ -39,6 +39,8 @@
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
+#include "qdfilewalk.h"         // QD-READ-POOL: how many workers the one-read file walk runs on (QdPassMemo::walkFiles)
+#include "infra/parallelfor.h"  // rw::parallelFor — the slot-disjoint loop the walk runs its files on
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
 #include "diffhunks.h"          // DiffHunk + gitDiffHunksVsHead + diffHunksMemoized — THE zero-context hunk primitive (extracted from this header 2026-09-27; situ.h's change-set narrowing is its second consumer)
 #include "docparse.h"           // docparse::detail::readWholeFile — THE canonical whole-file byte read (commentcoherence.h names it that); reused rather than re-rolled, see forEachSymbolBody
@@ -70,6 +72,7 @@
 #include <chrono>       // A5: the 30-day cache-blob age cutoff (evictOldCacheFamily)
 #include <cstdio>
 #include <cstdlib>
+#include <exception>    // std::exception_ptr — a walk worker's throw, held for its file (QdPassMemo::walkFiles)
 #include <cstring>      // std::memcpy / std::memcmp — POD (de)serialization of the qsnap blob
 #include <charconv>     // archivePipeInto: each side's exit status
 #include <filesystem>
@@ -7940,6 +7943,18 @@ struct CapTreeScan
         names.add( scan );
     }
 
+    // Another scan's pending sites and names, appended after this one's (a per-file scan merged in file order). The names are
+    // sorted at seal(), so only the pending order carries the file order.
+    void absorb( CapTreeScan& other )
+    {
+        pending.insert( pending.end(), std::make_move_iterator( other.pending.begin() ), std::make_move_iterator( other.pending.end() ) );
+        for( auto [ to, from ] : { std::pair{ &names.named, &other.names.named }, std::pair{ &names.asserted, &other.names.asserted },
+                                   std::pair{ &names.counted, &other.names.counted }, std::pair{ &names.defined, &other.names.defined } } )
+        {
+            to->insert( to->end(), std::make_move_iterator( from->begin() ), std::make_move_iterator( from->end() ) );
+        }
+    }
+
     void resolveInto( std::vector<DefectSiteAt>& out )
     {
         names.seal();
@@ -7990,7 +8005,8 @@ inline bool defectScansFile( const IngestResult& ing, const DefectTree& t, std::
 }
 // One scanned file's records and sites, appended to `out` in the order the whole-tree loop appended them; `bytes` its text (nullopt:
 // it did not read, so it leaves the unreadable record). A C++ file's silent-cap scan leaves its pending sites and names in `caps`,
-// resolved once every file is read (CapTreeScan). Writes only `out`, `caps` and `shellCut`.
+// resolved once every file is read (CapTreeScan). Writes only `out`, `caps` and `shellCut`: files may be scanned on several
+// threads, each with its own `caps`.
 inline void defectSitesOfFile( const IngestResult& ing, const DefectTree& t, std::uint32_t f, const std::optional<std::string>& bytes,
                                std::vector<DefectSiteAt>& out, CapTreeScan& caps, std::uint32_t* shellCut )
 {
@@ -8315,10 +8331,11 @@ inline std::vector<T> concatInFileOrder( std::vector<std::vector<T>>& perFile )
     return all;
 }
 
-// What the walks of this process did (RIPWIRE_STATS: the quality-file-walk line): walks run, files read.
+// What the walks of this process did (RIPWIRE_STATS: the quality-file-walk line): walks run, files read, the last worker count.
 struct FileWalkCounts
 {
-    std::uint32_t walks = 0, filesRead = 0;
+    std::uint32_t              walks = 0, workers = 0;
+    std::atomic<std::uint32_t> filesRead{ 0 };   // counted by the workers
 };
 inline FileWalkCounts& fileWalkCounts() noexcept
 {
@@ -8328,12 +8345,12 @@ inline FileWalkCounts& fileWalkCounts() noexcept
 
 // QD-SPEED-2 — THE PER-FILE PASS DRIVER: one walk's inputs and slots. Before, each wanted value was its own whole-tree pass on
 // the main thread, each opening and reading every file again (forEachSymbolBody, defectSitesOf, apiByNode). visit( f ) reads
-// file f ONCE and runs every wanted pass on its bytes; walkFiles runs it for every file in id order on this thread (the
+// file f ONCE and runs every wanted pass on its bytes; walkFiles runs it for every file on filewalk::workersFor workers (the
 // C-family enum and name tables every C-family scan reads are their own walk first, in the constructor). A visit
 // writes only its file's slots: a per-node value at a node of that file (code lines, move identities, raw-body hash,
 // register-macro flag, trailing default, similar run, public decision), or the file's own list (move sketches, defect sites).
 // The take* merges walk the files in id order, so every list is the serial pass's list in the serial order and every value
-// the serial value. The per-file bodies are the serial passes' own (codeLocOfBody, trailingDefaultOfBody,
+// the serial value, for any worker count. The per-file bodies are the serial passes' own (codeLocOfBody, trailingDefaultOfBody,
 // similarRunOfBody, registersItself, defectSitesOfFile, publicapi::apiJudgeFile), so the two paths cannot drift.
 struct FileWalk
 {
@@ -8354,8 +8371,8 @@ struct FileWalk
     std::vector<char>                                        macroFlag;
     std::vector<std::uint8_t>                                trailing, similar, api;
     std::vector<std::vector<DefectSiteAt>>                   defectsOf;
-    CapTreeScan                                              caps;   // the silent-cap scan across the visited files (CapTreeScan)
-    std::uint32_t                                            shellCut = 0;
+    std::vector<CapTreeScan>                                 capsOf;   // each file's silent-cap scan, merged in file order
+    std::atomic<std::uint32_t>                               shellCut{ 0 };
 
     FileWalk( const IngestResult& walked, std::string_view rootPath, FileWalkWants wanted )
         : ing( walked ), root( rootPath ), want( wanted ),
@@ -8371,7 +8388,8 @@ struct FileWalk
           trailing( want.trailingDefault ? ing.symbols.size() : 0, 0 ),
           similar( want.similarRun ? ing.symbols.size() : 0, 0 ),
           api( want.publicApi ? ing.symbols.size() : 0, 0 ),
-          defectsOf( want.defects ? ing.files.size() : 0 )
+          defectsOf( want.defects ? ing.files.size() : 0 ),
+          capsOf( want.defects ? ing.files.size() : 0 )
     {
     }
 
@@ -8385,7 +8403,7 @@ struct FileWalk
         if( bodiesHere || defectHere || apiNeeds == publicapi::ApiFileNeeds::Text )
         {
             bytes = docparse::detail::readWholeFile( ing.files[f] );   // == diskPath: a walk runs only when realPaths is empty
-            ++fileWalkCounts().filesRead;
+            fileWalkCounts().filesRead.fetch_add( 1, std::memory_order_relaxed );
         }
         if( bodiesHere && bytes && !bytes->empty() )   // forEachSymbolBody's rule: an unreadable or empty file holds no body
         {
@@ -8393,7 +8411,9 @@ struct FileWalk
         }
         if( defectHere )
         {
-            defectSitesOfFile( ing, defectTree, f, bytes, defectsOf[f], caps, &shellCut );
+            std::uint32_t cut = 0;
+            defectSitesOfFile( ing, defectTree, f, bytes, defectsOf[f], capsOf[f], &cut );
+            shellCut.fetch_add( cut, std::memory_order_relaxed );
         }
         if( apiNeeds != publicapi::ApiFileNeeds::Nothing )
         {
@@ -8401,7 +8421,7 @@ struct FileWalk
         }
     }
 
-    // The merges, after the walk, in file order.
+    // The merges, on one thread after the walk, in file order.
     std::vector<std::pair<NodeId, CloneSketch>> takeSketches() { return concatInFileOrder( sketchesOf ); }
     // bodyHashSetsBySym's value: each pathQualifiedKey's raw-body hashes, sorted.
     gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> takeBodyHashSets() const
@@ -8439,6 +8459,11 @@ struct FileWalk
     std::vector<DefectSiteAt> takeDefectSites()
     {
         std::vector<DefectSiteAt> sites = concatInFileOrder( defectsOf );
+        CapTreeScan               caps;
+        for( CapTreeScan& fileCaps : capsOf )
+        {
+            caps.absorb( fileCaps );
+        }
         caps.resolveInto( sites );   // after every file's own sites, as defectSitesOf appends them
         sortDefectSites( sites );
         return sites;
@@ -8649,7 +8674,7 @@ inline FileWalkWants QdPassMemo::unheld( FileWalkWants want ) const noexcept
 
 // NO WALK (each accessor then runs its own pass on this thread, as before): RIPWIRE_QD_SERIAL=1 (the kill switch, read once per
 // process), a multi-root ingest (a body pass reads a file's labeled path and the defect scan its disk path: one read cannot
-// stand for both), and an armed dependency log (infra/depwatch.h: its rows are in read order, which one walk interleaves differently).
+// stand for both), and an armed dependency log (infra/depwatch.h: its rows are in read order, which the walk's workers would shuffle).
 inline bool fileWalkDeclined( const IngestResult& ing )
 {
     static const bool killSwitch = std::getenv( "RIPWIRE_QD_SERIAL" ) != nullptr;
@@ -8663,13 +8688,30 @@ inline void QdPassMemo::walkFiles( const IngestResult& ing, FileWalkWants want )
     {
         return;
     }
-    PROFILE_SCOPE_DESCRIBE( "qd: walkFiles (every per-file pass, one read per file)" );
-    FileWalk walk( ing, root, want );
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    PROFILE_SCOPE_DESCRIBE( "qd: walkFiles (every per-file pass, one read per file, on the workers)" );
+    FileWalk                        walk( ing, root, want );
+    const std::size_t               workers = filewalk::workersFor( ing.files.size() );
+    std::vector<std::exception_ptr> threw( ing.files.size() );   // a visit's throw, rethrown below for the lowest file: the serial loop's
+    rw::parallelFor( ing.files.size(), workers, filewalk::kFilesPerClaim, [ & ]( std::size_t f ) noexcept
     {
-        walk.visit( f );
-    }
+        try
+        {
+            walk.visit( std::uint32_t( f ) );
+        }
+        catch( ... )
+        {
+            threw[f] = std::current_exception();
+        }
+    } );
     ++fileWalkCounts().walks;
+    fileWalkCounts().workers = std::uint32_t( workers );
+    for( const std::exception_ptr& e : threw )
+    {
+        if( e )
+        {
+            std::rethrow_exception( e );
+        }
+    }
     adoptWalk( walk );
 }
 
@@ -8689,7 +8731,7 @@ inline void QdPassMemo::adoptWalk( FileWalk& walk )
     }
     if( walk.want.defects )
     {
-        defectShellCut_ = walk.shellCut;
+        defectShellCut_ = walk.shellCut.load( std::memory_order_relaxed );
         memoOnce( defectSites_, runs.defectSites, [ & ] { return walk.takeDefectSites(); } );
     }
     if( walk.want.macroIds )
