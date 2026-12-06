@@ -34,6 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-06, lane/qd-kinds-migrate step 1 (QD-KINDS: Facts): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot
+#   reads its facts from quality::Facts (QdPassMemo and TreePasses merged into one object, gathered once per ingest:
+#   recordNeeds | judgeNeeds replaces snapshotWalkWants' shared flag), the same derivations in the same order. Proof no byte
+#   moved: a zulip tracked-edit qsnap blob from the step-0 base and from this binary differ in 16 of 15 971 356 bytes, offsets
+#   17-24 (the header's producer identity) and the last 8 (the trailer checksum). kQSnapCacheScheme unchanged. Hash 9c5ed96649…e2a1a46c16.
+#   QD-KINDS-LAND: rebased onto integration/train-072 7828c4fa4 and re-pinned there; the proof above is the pre-rebase one.
 # 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
 #   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
 #   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
