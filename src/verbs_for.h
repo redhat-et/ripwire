@@ -6884,18 +6884,41 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
 // cap with the whole full legend after its rows, and the rows past the cap one next= away (`--legend=full --page-bytes=12000:2`, which
 // cli.h validateLegendModifier reads as that form). An answer within the cap is the legend-first answer byte for byte (the measuring
 // render is the one runForLensLegendFirstAct prints). nullopt: not this posture, or no capture — the paths below serve it as before.
+//
+// LEGEND-FULL-LEAK (owner 12-06, "cap still applies"): --legend=full grows ONLY the legend; it never lifts the question class's cap
+// (forClassCapBytes). MEASURED (L4-BASE-071, full sessions): 22 of 41 0.7.1 agent --for calls added it — the wrap block and the route
+// hooks said "add --legend=full if a definition is unclear" — and their page 1 ran at a median 19,579 B against 9,986 B capped. So the
+// cap the legend-first answer is measured against is the class cap of the DEFAULT posture when it has one, and over it the legend is
+// cut to the core: the call is served the default page itself (runForLens on forDefaultPostureOf) — its rows, bodies, act line and a
+// next= that spells no --legend, byte for byte as without the flag. That is the rule that keeps rows: a 3-8 KB prose legend counted
+// inside a 7-10 KB cap would push rows to page 2. Within the cap the legend-first answer is served as before. With no class cap
+// (RIPWIRE_CLASS_BUDGET=0, a RIPWIRE_PAGE_BUDGET arm) the inline cap alone applies, as before. Gate: test/legendfullcapcheck.sh.
+std::optional<int> runForLens( const MainDispatch& d );
+inline rw::Config forDefaultPostureOf( const rw::Config& cfg )
+{
+    rw::Config c        = cfg;
+    c.legend            = rw::kDefaultLegendPosture;
+    c.legendSpelled     = {};
+    c.legendDefaulted   = true;   // validateLegendModifier's flagless resolution, so every downstream reader serves the default page
+    c.legendAnswerFirst = true;
+    return c;
+}
 inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
 {
     const rw::Config& cfg   = d.cfg;
     rw::Config        paged = cfg;
     paged.legendAnswerFirst = true;
     paged.pageBytesSpec     = "12000";   // as the next= pages spell it: no tiny shape and no early page, so page 1 plans as page 2 does
+    const rw::Config  dflt      = forDefaultPostureOf( cfg );
+    const std::size_t classCap  = rw::pageBytesConflict( dflt ) == nullptr ? forClassCapBytes( dflt ) : 0;   // LEGEND-FULL-LEAK
+    const std::size_t inlineCap = rw::pageBytesConflict( paged ) == nullptr ? forInlineCapBytes( paged ) : 0;
     const bool measured     = rw::actline::actLineOn() || rw::qsites::thetaElevenOn();   // runForLensLegendFirstAct's capture
     if( cfg.legendAnswerFirst || cfg.legend != "full" || !cfg.pageBytesSpec.empty() || cfg.forPage != 1 || !measured
-        || rw::pageBytesConflict( paged ) != nullptr || forInlineCapBytes( paged ) == 0 )
+        || ( classCap == 0 && inlineCap == 0 ) )
     {
         return std::nullopt;
     }
+    const std::size_t cap = classCap == 0 || inlineCap == 0 ? std::max( classCap, inlineCap ) : std::min( classCap, inlineCap );
     const rw::RedactCounts redactedBefore = d.redactCounts;
     ForPostureRender       r              = renderForPostureCaptured( d );
     if( !r.stdoutCaptured || !r.out || r.out->failed || !capturedWhole( r.out ) )
@@ -6904,13 +6927,20 @@ inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
     }
     std::string doc = r.out->bytes;
     finishLegendFirstPage( d, doc, r );   // the legend-first answer as runForLensLegendFirstAct prints it, measured against the cap
-    if( doc.size() <= forInlineCapBytes( paged ) )
+    if( doc.size() <= cap )
     {
         replayForPostureNotices( r );
         std::fwrite( doc.data(), 1, doc.size(), stdout );
         return r.rc;
     }
     d.redactCounts = redactedBefore;   // the measuring render's tally is discarded with its answer: the run reports the one it prints
+    if( classCap > 0 )   // LEGEND-FULL-LEAK: over the class cap — the default page, as a flagless run serves it
+    {
+        rw::readnarrow::resetRangeLog();   // the measuring render's pointer ranges go with it: the default render logs its own, as on a fresh run
+        const MainDispatch dd{ dflt, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
+                               d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
+        return runForLens( dd );
+    }
     const MainDispatch pd{ paged, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
     if( std::optional<int> rc = runForLensAnswerFirst( pd ) )

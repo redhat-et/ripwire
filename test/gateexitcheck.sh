@@ -339,6 +339,7 @@ FAILFAST = {
     "classbudgetcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's. rc READ, not inferred: run against the parent build f3c42a41f (no class budget: 31 arms red) and the lane's pre-step-3a build c12e8fe50 ((L) + (S) red), rc 1 both times (2026-11-30)", 1 ),
     "pagebudgetcheck.sh":        ( "verdict is a TRAILING python3 heredoc (sys.exit(1 if fails)); its rc IS the script's. rc READ, not inferred: run against two intermediate lane binaries (SIZE-PAGE final5: 5 arms red; final6: (P) red), rc 1 both times", 1 ),
     "inlinecapcheck.sh":         ( "its arms accumulate inside one python3 heredoc (bad, sys.exit(1 if bad else 0)); its rc is captured into `rc` and re-exited. rc READ, not inferred: run against the pre-lane main binary d46e04e80 (9 arms red) it exits 1 (2026-12-02)", 1 ),
+    "legendfullcapcheck.sh":     ( "verdict is a TRAILING python3 heredoc (sys.exit(1 if bad else 0)); its rc IS the script's. rc READ, not inferred: run against the pre-lane main binary d0d7aabfa (8 arms red) it exits 1 (2026-12-06)", 1 ),
     "mcplisttrimcheck.sh":       ( "verdict is a TRAILING python3 heredoc (sys.exit); FORCED on the pre-trim base binary 82ed4c8bf (ceiling arm (2) fails), rc 1 read, not inferred", 1 ),
     # lane/quadratic-hoists: four counter gates, each a TRAILING python3 heredoc (sys.exit( fail )) whose rc the
     # shell re-exits as 0/1. rc READ TWICE each, not inferred: against a binary built from the same source with
