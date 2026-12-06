@@ -87,6 +87,9 @@ def cli( verb, sym, cold=False, stats=False ):
     env = dict( ENV )
     if stats: env[ "RIPWIRE_SNAPSHOT_STATS" ] = "1"
     r = subprocess.run( [ BIN, ".", a, "--legend=compact" ] + ( [ "--no-cache" ] if cold else [] ), cwd=WORK, env=env, capture_output=True, text=True )
+    if r.returncode != 0:   # CodeRabbit #1009 #24: a failed run is no answer — "" here, which check() and P2 refuse
+        no( f"cli {verb}({sym}){' cold' if cold else ''}: exited {r.returncode}: {r.stderr.strip()[:200]}" )
+        return "", r.stderr
     return r.stdout, r.stderr
 
 TOOL = { "for": ( "for", "task" ), "callers": ( "find_referencing_symbols", "symbol" ), "defs": ( "find_symbol", "symbol" ), "impact": ( "impact", "symbol" ) }
@@ -108,7 +111,11 @@ class Mcp:
         val = f"where is {sym} defined and who calls {sym}" if verb == "for" else sym
         r = self.call( { "jsonrpc": "2.0", "id": self.rid, "method": "tools/call", "params": { "name": tool, "arguments": { "path": WORK, key: val } } } )
         if r is None: return ""
-        if "error" in r: return "__ERROR__:" + r[ "error" ].get( "message", "" )
+        # CodeRabbit #1009 #25: an error reply (JSON-RPC error, or a result with isError) is no answer. It is "" here, which check()
+        # refuses: two servers' identical error strings used to compare equal and count as answers
+        if "error" in r or r.get( "result", {} ).get( "isError" ):
+            print( f"  ....  mcp {tool}({val}): error reply {json.dumps( r.get( 'error' ) or r.get( 'result' ) )[:200]}" )
+            return ""
         return r[ "result" ][ "content" ][ 0 ][ "text" ]
     def close( self ):
         self.p.stdin.close(); self.p.wait( timeout=60 )
@@ -153,7 +160,7 @@ for where in ( "cli", "mcp" ):
             else: no( f"P1 cli {kind}: only {served}/{len( VERBS )} pre-edit runs served the warm snapshot — the post-edit query would not start warm" )
         else:
             for v in VERBS: pre[ v ] = srv.ask( v, SYM )
-            if all( pre[ v ] and not pre[ v ].startswith( "__ERROR__" ) for v in VERBS ): ok( f"P2 mcp {kind}: the warm server answered every pre-edit query" )
+            if all( pre[ v ] for v in VERBS ): ok( f"P2 mcp {kind}: the warm server answered every pre-edit query" )
             else: no( f"P2 mcp {kind}: a pre-edit query went unanswered" )
         qs, gone = edit( kind )
         warm = { ( v, q ): ( srv.ask( v, q ) if srv else cli( v, q )[ 0 ] ) for v in VERBS for q in qs }     # AT ONCE
