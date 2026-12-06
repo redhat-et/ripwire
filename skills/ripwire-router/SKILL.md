@@ -3,6 +3,7 @@ name: ripwire-router
 description: >
   Start HERE when unsure which ripwire skill fits, or 'how do I use ripwire?': the moment → skill map.
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # ripwire router — the moment → skill map

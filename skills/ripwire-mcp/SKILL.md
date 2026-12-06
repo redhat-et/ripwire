@@ -4,6 +4,7 @@ description: >
   Wire ripwire into an agent as an MCP server (`ripwire wrap AGENT`). Also tool HEALTH: an expected symbol
   missing from the ranked output, the index stale after a rebase, 'is my ripwire setup broken?'
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # ripwire as an MCP server

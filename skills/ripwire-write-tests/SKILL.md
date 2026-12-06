@@ -1,10 +1,8 @@
 ---
 name: ripwire-write-tests
 description: >
-  Write tests for EXISTING code that has none — 'this is untested, add coverage', 'add a safety net
-  first'; verify a new test reaches its intended code: --seams ranks untested cross-module edges,
-  --callers the outside contract. Diff test selection → change-check. For one target one --seams or
-  --callers pass suffices.
+  Tests for EXISTING untested code, or check a new test reaches its target: --seams, --callers. Page:
+  `ripwire --help=write-tests`
 allowed-tools: Bash, Read
 ---
 

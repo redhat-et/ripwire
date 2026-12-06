@@ -5,6 +5,7 @@ description: >
   cycles, the godfile, propagation cost, --arch rules with a baseline gate. Overview → orient. One pass
   answers it.
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # Layers with ripwire
