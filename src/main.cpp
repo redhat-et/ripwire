@@ -3540,6 +3540,7 @@ inline constexpr std::string_view kJsonRideAlongFlags[] =
     "--anchor", "--no-route", "--adaptive", "--no-mention-boost", "--cochange-boost", "--no-doc-mention", "--signatures-only",
     "--auto-bodies", "--with-graph", "--scope", "--task", "--brief",
     "--role",         // --dump-graph's edge family (cli.h validateDumpGraphRole refuses it anywhere else)
+    "--show-stale",   // STALE-ACK-FOLD: --quality-delta --json folds its "sa" rows too, and its "stale_next" replays with this flag
 };
 
 // the first flag set on this invocation that is NEITHER a JSON verb NOR a ride-along — the verb to name in the
