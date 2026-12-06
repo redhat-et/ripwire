@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-06, train-072-s1 (#758 silent-cap + QD-SUPERLINEAR S1 on main d0d7aabfa): RE-PINNED with UPDATE_GOLDEN=1 on the train
+#   tip, ONE re-pin for both members (their own pins, 42/43 on older bases, are not taken). kQSnapCacheScheme 47 -> 48 (#758: the
+#   defect-shape site SET grew by silent-cap; defectSitesOf reads its sites through defectSiteAtOf + FileLineTable, the same
+#   newline table #868 built, now lazy) and 48 -> 49 (S1: the blob gains the super-linear site records and superLinearKnown after
+#   the body-set record; the key folds loopLangsSchemeFold() + superLinearOffKey()). kParserVer and kCacheVersion unchanged. Hash b078105470…5fcabcdb87.
 # 2026-12-04, int-071 round 2: RE-PINNED with UPDATE_GOLDEN=1, ONE re-pin for round 2 naming both reasons the watched text moved:
 #   (1) lane CLONE-ROW-AT part 2 (#996 follow-up; its own re-pin folded in here): kQSnapCacheScheme 46 -> 47, a BLOB SHAPE change:
 #   serializeSnapshot / deserializeSnapshot gain bodySetBySym (each overloaded key's sorted raw-body hashes: key, u32 count, the
