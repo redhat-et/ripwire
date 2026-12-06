@@ -13,7 +13,7 @@
 # blurb. This text is one fixed file for every session, measured as its own delivery, and installs without the meter: a Claude
 # skills install and --hook register it by default (--no-hook-workflow skips it); --hook-workflow registers it alone.
 #
-# PROMPT-INJECTION POSTURE. The injected text is that file, read as is. Nothing from the payload reaches it: the cwd is only
+# PROMPT-INJECTION POSTURE. The injected text is that file, read as is (or its lines the CLAUDE.md block does not repeat, below). Nothing from the payload reaches it: the cwd is only
 # handed to `git -C` to ask whether it is a work tree.
 #
 # OFF SWITCH. RIPWIRE_WORKFLOW_HOOK=0 (or off) silences it; unset, on or 1 speaks; any other value, the empty one included, is
@@ -95,6 +95,32 @@ here="$( cd "$( dirname "${BASH_SOURCE[0]}" )" 2>/dev/null && pwd )" || exit 0
 [ -f "$here/ripwire-workflow.md" ] || exit 0
 text="$( < "$here/ripwire-workflow.md" )"   # the trailing newline is dropped, as in the measured delivery
 [ -n "$text" ] || exit 0
+
+# NO SECOND COPY (lane WORKFLOW-TEXT-DIET, 2026-12-06). A Claude install also puts the `ripwire wrap claude` block in CLAUDE.md, and
+# 9 of this text's lines repeat a block line (the same verb for the same question, the ranged Read, "stop there", subagents, the
+# done step). L4-BASE-071 (48 sessions) measured both copies in every session and no effect of the second: the 0.7.0 arm, with
+# the block alone, ran the same verbs at the same rates. So when a memory file Claude Code loads holds this version's block word
+# for word (claudeMdHoldsBlurb, the check the --session-start primer makes), those lines are left out; the rest (the PATH claim,
+# the run-first rule, `ripwire .`, the feature line, --grep, --dead-code, zsh quoting) is still sent. Any doubt keeps the full
+# text: no ripwire wrap output, no shared check file, a settings key that may stop CLAUDE.md loading, an edited block.
+# test/workflowhookcheck.sh (D) pins that every prefix below starts exactly one line of the text, and both deliveries.
+kRepeatsBlock=( "- how does X work" "- where is X defined" "- who calls X" "- what breaks if I change X"
+                "- after changing a function's signature" "If the answer already holds" "Read only the lines you need"
+                "Subagents: start each prompt" "Before you say done" )
+blurb="$( ripwire wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' )"
+if [ -n "$blurb" ] && . "$here/ripwire-claudemd.sh" 2>/dev/null && claudeMdHoldsBlurb "$dir" "$blurb"
+then
+    kept=""
+    while IFS= read -r line
+    do
+        for p in "${kRepeatsBlock[@]}"
+        do
+            [[ "$line" == "$p"* ]] && continue 2
+        done
+        kept+="${kept:+$'\n'}$line"
+    done <<<"$text"
+    text="$kept"
+fi
 
 if command -v jq >/dev/null 2>&1
 then

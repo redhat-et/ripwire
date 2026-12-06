@@ -31,7 +31,7 @@ cp "$ROOT/skills/agents/ripwire-locator.md" "$TMP/assets/ripwire-0.3.6-macos-arm
 printf '%s\n' '#!/bin/sh' >"$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/ripwire-nudge.sh"
 printf '%s\n' '#!/bin/sh' >"$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/ripwire-codex-nudge.sh"
 # the workflow hook and its text, real (release.yml packages hooks/ whole): a Claude activation registers it by default (E4)
-cp "$ROOT/hooks/ripwire-workflow.sh" "$ROOT/hooks/ripwire-workflow.md" "$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/"
+cp "$ROOT/hooks/ripwire-workflow.sh" "$ROOT/hooks/ripwire-workflow.md" "$ROOT/hooks/ripwire-claudemd.sh" "$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/"
 chmod +x "$TMP/assets/ripwire-0.3.6-macos-arm64/skills/install.sh" "$TMP/assets/ripwire-0.3.6-macos-arm64/hooks/"*.sh
 tar -C "$TMP/assets" -czf "$TMP/assets/ripwire-0.3.6-macos-arm64.tar.gz" ripwire-0.3.6-macos-arm64
 ( cd "$TMP/assets" && shasum -a 256 ripwire-0.3.6-macos-arm64.tar.gz >ripwire-0.3.6-macos-arm64.tar.gz.sha256 )
