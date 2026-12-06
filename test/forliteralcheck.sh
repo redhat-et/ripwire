@@ -940,11 +940,11 @@ if python3 -I -c '
 import re, sys, xml.etree.ElementTree as ET
 page = sys.stdin.buffer.read().rstrip(b"\n")
 root = ET.fromstring(page)
-rows = re.findall(rb"<lo p=\"[^\"]*\" l=\"[0-9]+\"/>", page)
+locs = re.findall(rb"<lo p=\"[^\"]*\" l=\"[0-9]+\"/>", page)
 legends = re.findall(rb"<!-- ripwire for lit: lo: .*?-->", page)
 assert int(root.attrib["page"]) > 1 and root.find("./lit/lo") is not None
-assert len(rows) == len(legends) == 1 and root.find("bodies") is None
-markup = len(page) - sum(map(len, rows + legends))
+assert len(locs) == len(legends) == 1 and root.find("bodies") is None
+markup = len(page) - sum(map(len, locs + legends))
 assert int(root.attrib["est_tokens"]) == (4 * markup + 5) // 10
 ' <<<"$PL"; then
     ok 'T22k [P] a continuation prices its markup without the location and its legend'
