@@ -535,7 +535,7 @@ inline bool parseWorkerMayClaim( memguard::Watch& watch, bool reportFinished, un
         watch.parseFileDone();
         if( const std::uint64_t narrowedAt = watch.takeNarrowedNotice(); narrowedAt != 0 )
         {
-            rw::emitTo( stderr, "ripwire: {}\n", memguard::narrowedLine( narrowedAt, os::mem_footprint_peak() ) );
+            rw::emitTo( stderr, "ripwire: {}\n", memguard::narrowedLine( narrowedAt ) );
         }
     }
     return !watch.isStopped() && ( t == 0 || !watch.oneWorkerOnly() );
@@ -1006,14 +1006,14 @@ inline ParsePoolSizing parsePoolSizing( std::span<const std::uintmax_t> parsedFi
 
 // The pool's disclosure, never a byte of stdout: the projection line on stderr when even ONE worker's need passes the parse
 // line (said before the parse starts, with the --max-memory that fits), and the `[mem] pool name=parse` stats line.
-inline void sayParsePoolSizing( const ParsePoolSizing& sizing, std::string_view largestFile )
+inline void sayParsePoolSizing( const ParsePoolSizing& sizing )
 {
     const std::uint64_t hard = memguard::limits().hardBytes;
     const std::uint64_t need = sizing.inUse + sizing.oneWorker;
     // RIPWIRE_TEST_SOFTLINES=0 drops the parse line itself (memguard.h), so there is no line left for the projection to pass
     if( hard != 0 && sizing.inUse != 0 && need > hard / 2 && !memguard::softLinesOffForTest() )
     {
-        rw::emitTo( stderr, "ripwire: {}\n", memguard::oneWorkerProjectionLine( need, sizing.inUse, largestFile.empty() ? std::string_view( "none to parse" ) : largestFile ) );
+        rw::emitTo( stderr, "ripwire: {}\n", memguard::oneWorkerProjectionLine( need ) );
     }
     if( memstats::enabled() )
     {
@@ -1187,21 +1187,6 @@ inline std::vector<std::uintmax_t> parsedFirstBytes( std::span<const std::size_t
     return bytes;
 }
 
-// `path` as the answer names it, from the root (the whole path when it is not under the root)
-inline std::string_view pathFromRoot( std::string_view path, const char* rootDir ) noexcept
-{
-    const std::string_view root( rootDir != nullptr ? rootDir : "" );
-    if( root.empty() || path.size() <= root.size() || !path.starts_with( root ) )
-    {
-        return path;
-    }
-    if( root.back() == '/' )
-    {
-        return path.substr( root.size() );
-    }
-    return path[ root.size() ] == '/' ? path.substr( root.size() + 1 ) : path;
-}
-
 // Cold: no cache to size from, so each worker's accumulators are sized from the crawl's parseable byte count
 // (coldParseReserve carries the calibration and the reasoning behind the numbers).
 inline void reserveColdFamilies( std::vector<RawFacts>& tFacts, const ColdParseReserve& cold )
@@ -1311,7 +1296,7 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         }
         const ParsePoolSizing sizing   = parsePoolSizing( parsedFirstBytes( parseOrder, fileByteSize, parsePriority ), nfiles );
         const unsigned        nthreads = static_cast<unsigned>( sizing.choice.workers );
-        sayParsePoolSizing( sizing, parseOrder.empty() ? std::string_view() : pathFromRoot( result.files[ parseOrder.front() ], rootDir ) );
+        sayParsePoolSizing( sizing );
 
         std::vector<RawFacts> tFacts( nthreads );
         if( warmRun )
