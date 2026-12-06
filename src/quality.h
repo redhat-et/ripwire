@@ -4905,6 +4905,8 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 //   bodyHashSetsBySym          (quality.h) — v47: the per-definition body hashes bodySetBySym stores and bodyHashBySym folds
 //   appendBodySetBlob          (quality.h) — v47: the body-set record of the on-disk blob shape
 //   readBodySetBlob            (quality.h) — v47: that record's read side
+//   appendSuperLinearBlob      (quality.h) — v49: the super-linear site record of the on-disk blob shape
+//   readSuperLinearBlob        (quality.h) — v49: that record's read side
 //   readRegisterMacrosConfig   (quality.h) — the .ripwire_config register_macros= parse feeding
 //                                             registeredMacroNames (P2.2)
 //   registeredMacroNames       (quality.h) — the built-in + .ripwire_config name list isDeadCandidate's
@@ -5314,6 +5316,38 @@ inline bool readBodySetBlob( const char*& p, const char* end, gtl::btree_map<std
     return true;
 }
 
+// v49 (QD-SUPERLINEAR S1): the super-linear (anchor, site) records in sorted order, then whether the kind ran at all (a run
+// with it off records none and must not be read as "no site"). After the body-set record. No facet bits and no file
+// records, so none of the defect-site reader's checks apply.
+inline void appendSuperLinearBlob( std::string& buf, const std::vector<DefectSiteKey>& sites, bool known )
+{
+    qsnapPut( buf, std::uint32_t( sites.size() ) );
+    for( const DefectSiteKey& d : sites )
+    {
+        qsnapPut( buf, d.anchor );
+        qsnapPut( buf, d.site );
+    }
+    qsnapPut( buf, std::uint8_t( known ? 1 : 0 ) );
+}
+
+inline bool readSuperLinearBlob( const char*& p, const char* end, std::vector<DefectSiteKey>& sites, bool& known )
+{
+    std::uint32_t n = 0;
+    if( !qsnapGet( p, end, n ) || !qsnapCountFits( p, end, n, 2 * sizeof( std::uint64_t ) ) )
+    {
+        return false;
+    }
+    sites.resize( n );
+    std::uint8_t knownByte = 0;
+    if( !std::ranges::all_of( sites, [ &p, end ]( DefectSiteKey& d ) { return qsnapGet( p, end, d.anchor ) && qsnapGet( p, end, d.site ); } )
+        || !qsnapGet( p, end, knownByte ) )
+    {
+        return false;
+    }
+    known = knownByte != 0;
+    return true;
+}
+
 inline std::string serializeSnapshot( const Snapshot& s, const std::string& headSha )
 {
     std::string buf;
@@ -5366,13 +5400,7 @@ inline std::string serializeSnapshot( const Snapshot& s, const std::string& head
     }
     appendCouplingBlob( buf, s.coupling );   // v44 (QD-COUPLING)
     appendBodySetBlob( buf, s.bodySetBySym, s.bodySetKnown );   // v47
-    qsnapPut( buf, std::uint32_t( s.superLinearSites.size() ) );   // v49: the super-linear (anchor, site) records, in sorted order
-    for( const DefectSiteKey& d : s.superLinearSites )
-    {
-        qsnapPut( buf, d.anchor );
-        qsnapPut( buf, d.site );
-    }
-    qsnapPut( buf, std::uint8_t( s.superLinearKnown ? 1 : 0 ) );   // v49: whether the super-linear sites were recorded at all
+    appendSuperLinearBlob( buf, s.superLinearSites, s.superLinearKnown );   // v49
 
     const std::uint64_t sum = fnv1a64( std::string_view( buf.data(), buf.size() ) );
     qsnapPut( buf, sum );
@@ -5551,39 +5579,9 @@ inline bool deserializeSnapshot( const std::string& blob, const std::string& hea
         return true;
     };
 
-    const auto getSuperLinearKnown = [ & ]() -> bool
-    {
-        std::uint8_t known = 0;
-        if( !qsnapGet( p, end, known ) )
-        {
-            return false;
-        }
-        s.superLinearKnown = known != 0;
-        return true;
-    };
-
-    // v49: the super-linear (anchor, site) records — no facet bits and no file records, so none of getDefectSites' checks
-    const auto getSuperLinearSites = [ & ]( std::vector<DefectSiteKey>& v ) -> bool
-    {
-        std::uint32_t n = 0;
-        if( !qsnapGet( p, end, n ) || !qsnapCountFits( p, end, n, 2 * sizeof( std::uint64_t ) ) )
-        {
-            return false;
-        }
-        v.resize( n );
-        for( DefectSiteKey& d : v )
-        {
-            if( !qsnapGet( p, end, d.anchor ) || !qsnapGet( p, end, d.site ) )
-            {
-                return false;
-            }
-        }
-        return true;
-    };
-
     if( !getValMap( s.ccxBySym ) || !getValMap( s.locBySym ) || !getValMap( s.nestBySym ) || !getValMap( s.paramsBySym ) || !getValMap( s.defsBySym ) || !getValMap( s.maskBySym ) || !getValMap( s.maskReportBySym ) || !getValMap( s.failureDefaultBySym ) || !getValMap( s.placeholderBySym ) || !getHashMap( s.bodyHashBySym ) || !getHashMap( s.moveCidBySym ) || !getHashMap( s.bodyCidBySym ) || !getHashMap( s.tangleBySym ) || !getKnown( s.tangleKnown ) || !getHashMap( s.tangleCapBySym ) || !getKnown( s.tangleCapKnown ) || !getSketchMap( s.moveSketchBySym ) || !getVec( s.cloneGroups ) || !getVec( s.dead ) || !getVec( s.publicApi )
         || !getValMap( s.publicParamsBySym ) || !getKnown( s.publicParamsKnown ) || !getDefectSites( s.defectSites ) || !readCouplingBlob( p, end, s.coupling )
-        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !getSuperLinearSites( s.superLinearSites ) || !getSuperLinearKnown() )
+        || !readBodySetBlob( p, end, s.bodySetBySym, s.bodySetKnown ) || !readSuperLinearBlob( p, end, s.superLinearSites, s.superLinearKnown ) )
     {
         return false;
     }
@@ -7960,10 +7958,9 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     // the super-linear baseline: every site of order N^2 or more, keyed like a defect site (anchor + identity)
     if( kindSelected( scope.kinds, "super-linear" ) )
     {
-        for( const SuperLinearSiteAt& st : superLinearSitesOf( ing, root, fileInBaseline ) )
-        {
-            snap.superLinearSites.push_back( st.at.key );
-        }
+        const std::vector<SuperLinearSiteAt> sites = superLinearSitesOf( ing, root, fileInBaseline );
+        snap.superLinearSites.resize( sites.size() );
+        std::ranges::transform( sites, snap.superLinearSites.begin(), &DefectSiteAt::key, &SuperLinearSiteAt::at );
         snap.superLinearKnown = !qualityOffNames( "super-linear" );
     }
     // §D#4 short-horizon-churn baseline: per-canonId RAW-body hash so the delta detects a rewrite that moved no
