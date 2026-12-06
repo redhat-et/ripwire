@@ -15,7 +15,7 @@
 #include "infra/sparseCsr.h"     // first-party infra math (src/infra/)
 #include "infra/csrverify.h"     // structural gate, ASSUME'd after every production CSR build
 #include "infra/hashutil.h"      // packPair — composite integer keys
-#include "poolworkers.h"         // rw::poolWorkersFromEnv — ONE statement of a thread pool's worker count and its knob
+#include "poolworkers.h"         // rw::choosePoolWorkers — ONE statement of a thread pool's worker count: its knob, its work, its ceiling, its memory
 #include "memguard.h"            // rw::memguard::limits — the ONE hard memory limit; the resolve pool's cap reads it, never a second policy
 #include "infra/os.h"            // rw::os::mem_footprint — what ingest has already spent, which that cap subtracts
 #include "pagerank.h"            // double-precision PageRank kernel over float CSR storage

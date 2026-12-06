@@ -3500,83 +3500,20 @@ inline constexpr std::size_t kResolveWorkerDiminishing = 8;
 // under a declared member) and 4 B per candidate of a (name, language) list of kLadderGroupMin or more that reached the ladder.
 inline constexpr std::size_t kResolveWorkerBytesPerSymbol = 113;
 
-// What the pool may add ON TOP of the footprint ingest has already spent. "capped=false" means no memory cap
-// applies at all, which is NOT the same as a budget of zero bytes.
-struct ResolvePoolBudget
-{
-    bool          capped = false;
-    std::uint64_t bytes  = 0;
-};
-
-// ONE definition of "how much memory may this process use" already exists: memguard.h's hard limit, which is
-// 65% of min( RAM, cgroup memory.max ), or --max-memory / RIPWIRE_MAX_MEMORY when either is given. This reads
-// that rather than inventing a second policy, so a container's memory.max binds here too.
-// RIPWIRE_RESOLVE_MEMORY_MB=<MiB> overrides it for one run and =0 turns the memory cap off; it exists so
+// The resolve pool's worker count through the ONE sizing function every pool shares (src/poolworkers.h
+// choosePoolWorkers): the knob or one per core, the work floor, the ceiling above, and the workers whose state fits the
+// room — memguard's HARD limit less the footprint ingest has already spent, and never more than the OS has available now.
+// RIPWIRE_RESOLVE_MEMORY_MB=<MiB> replaces that room for one run and =0 turns the memory cap off; it exists so
 // resolveworkercheck arms (H) and (I) can exercise the cap on a machine with memory to spare, exactly as
-// RIPWIRE_RESOLVE_THREADS exists for arm (D).
-inline ResolvePoolBudget resolvePoolBudget()
-{
-    if( const rw::EnvNumber asked = rw::readEnvNumber( "RIPWIRE_RESOLVE_MEMORY_MB" ); asked.set )
-    {
-        if( !asked.parsed )
-        {
-            rw::emitTo( stderr, "ripwire: ignoring RIPWIRE_RESOLVE_MEMORY_MB=\"{}\" (not a whole number of MiB) - the pool is not memory-capped\n", asked.text );
-            return {};
-        }
-        if( asked.value == 0 )
-        {
-            return {};
-        }
-        return { true, std::uint64_t( asked.value ) * 1024ull * 1024ull };
-    }
-    const std::uint64_t hard = rw::memguard::limits().hardBytes;
-    if( hard == 0 )
-    {
-        return {};   // the machine's memory is unknown: memguard caps nothing either, so neither does this
-    }
-    const std::uint64_t spent = rw::os::mem_footprint();
-    return { true, hard > spent ? hard - spent : 0 };
-}
-
-// The worker count, and WHICH of the four terms chose it. The name is disclosed on the RIPWIRE_STATS line
-// (graph.h) because a reader who sees n=8 on an 18-core machine must be able to tell a ceiling from a memory
-// cut from a small corpus without reading this file - honesty in output, CONTRIBUTING non-negotiable 3.
-struct ResolvePoolChoice
-{
-    std::size_t workers = 1;
-    const char* cap     = "cores";   // cores (the requested count) | work | memory | ceiling
-};
+// RIPWIRE_RESOLVE_THREADS exists for arm (D). A worker's cost is linear in the symbol count (kResolveWorkerBytesPerSymbol).
+using ResolvePoolChoice = rw::PoolChoice;
 
 inline ResolvePoolChoice resolvePoolChoice( const IngestResult& ing )
 {
-    const std::size_t byRequest = std::max<std::size_t>( 1, resolveThreadsRequested() );
-    const std::size_t byWork    = std::max<std::size_t>( 1, ing.references.size() / kMinRefsPerResolveWorker );
-    const ResolvePoolBudget budget = resolvePoolBudget();
-
-    std::size_t byMemory = byRequest;
-    if( budget.capped )
-    {
-        // never zero: the floor of ONE worker is the serial loop, which creates no thread and adds no state
-        const std::size_t perWorker = std::max<std::size_t>( 1, kResolveWorkerBytesPerSymbol * ing.symbols.size() );
-        byMemory                    = std::max<std::size_t>( 1, std::size_t( budget.bytes / perWorker ) );
-    }
-
-    const std::size_t workers = std::min( { byRequest, byWork, byMemory, kResolveWorkerDiminishing } );
-    const char*       cap     = "cores";
-    if( budget.capped && workers == byMemory )
-    {
-        cap = "memory";   // named first: it is the term that keeps a run inside the machine it is on
-    }
-    else if( workers == byWork )
-    {
-        cap = "work";
-    }
-    else if( workers == kResolveWorkerDiminishing )
-    {
-        cap = "ceiling";
-    }
-    ENSURES( workers >= 1, "the resolve pool always has at least one worker" );
-    return { workers, cap };
+    const std::uint64_t perWorker = std::max<std::uint64_t>( 1, std::uint64_t( kResolveWorkerBytesPerSymbol ) * ing.symbols.size() );
+    return rw::choosePoolWorkers( resolveThreadsRequested(), ing.references.size() / kMinRefsPerResolveWorker, kResolveWorkerDiminishing,
+                                  rw::poolBudget( rw::PoolLine::Hard, "RIPWIRE_RESOLVE_MEMORY_MB" ),
+                                  [ perWorker ]( std::size_t workers ) noexcept { return std::uint64_t( workers ) * perWorker; } );
 }
 
 

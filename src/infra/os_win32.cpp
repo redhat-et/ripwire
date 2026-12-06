@@ -2924,12 +2924,19 @@ void file_unmap( const char* p, std::size_t ) noexcept { ::UnmapViewOfFile( p );
 std::uint64_t mem_footprint() { return commitCharge( false ); }
 std::uint64_t mem_footprint_peak() { return commitCharge( true ); }
 
-std::uint64_t mem_physical()
+// GlobalMemoryStatusEx's reading, all zero when the call fails (each caller's "unknown")
+static MEMORYSTATUSEX memoryStatus()
 {
     MEMORYSTATUSEX status {};
     status.dwLength = sizeof( status );
-    return ::GlobalMemoryStatusEx( &status ) ? std::uint64_t( status.ullTotalPhys ) : 0;
+    if( !::GlobalMemoryStatusEx( &status ) )
+    {
+        status = MEMORYSTATUSEX {};
+    }
+    return status;
 }
+std::uint64_t mem_physical() { return std::uint64_t( memoryStatus().ullTotalPhys ); }
+std::uint64_t mem_available() { return std::uint64_t( memoryStatus().ullAvailPhys ); }
 
 // The low-memory notification object is created once and kept for the process's life by a function-local static's
 // RAII owner; QueryMemoryResourceNotification only reads its state, so a poll is one call and no thread waits on it.
