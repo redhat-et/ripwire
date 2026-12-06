@@ -769,6 +769,7 @@ for _g in \
     legendcoveragecheck \
     legenddefaultcheck \
     legenddriftcheck \
+    legendfullcapcheck \
     legendhavecheck \
     legendpresentcheck \
     legendrefcheck \

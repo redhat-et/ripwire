@@ -408,10 +408,11 @@ mcp_for_at(){ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"n
                      "$1" "$2" | "$BIN" --mcp 2>/dev/null | python3 "$TMP/mcptext.py"; }
 FLAT_Q="widget ping route"
 # L1 (2026-09-19): the CLI default legend is compact and words the scope reading differently; this arm reads the
-# FULL legend's sc= clause (the MCP twin serves that wording), so both CLI runs ask for --legend=full.
-"$BIN" "$FLAT" --for="$FLAT_Q" --no-cache --legend=full >"$TMP/sc_flat_cli.xml" 2>/dev/null
+# FULL legend's sc= clause (the MCP twin serves that wording), so both CLI runs ask for --legend=full -- class cap off, since over
+# it --legend=full is served the default page and its core legend (LEGEND-FULL-LEAK, legendfullcapcheck).
+RIPWIRE_CLASS_BUDGET=0 "$BIN" "$FLAT" --for="$FLAT_Q" --no-cache --legend=full >"$TMP/sc_flat_cli.xml" 2>/dev/null   # status: the (7) sc= arm reads the content (an empty answer fails it)
 mcp_for_at "$FLAT" "$FLAT_Q"                >"$TMP/sc_flat_mcp.xml"
-cli_for "$INERT_Q" --legend=full >"$TMP/sc_scoped_cli.xml"
+RIPWIRE_CLASS_BUDGET=0 cli_for "$INERT_Q" --legend=full >"$TMP/sc_scoped_cli.xml"   # status: the (7) sc= arm reads the content (an empty answer fails it)
 mcp_for "$INERT_Q" >"$TMP/sc_scoped_mcp.xml"
 sc_has(){ grep -qF "$SC_CLAUSE" "$1" && echo 1 || echo 0; }
 # the premise: both fixtures must have produced a bundle with a header at all

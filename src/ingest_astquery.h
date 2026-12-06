@@ -5,6 +5,10 @@
 
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
+#include <iterator>          // std::back_inserter — astQueryGrouped joins its first-K budgets
+#include <mutex>             // astQueryGrouped: the shared first-K budgets
+#include <exception>         // std::exception_ptr — a worker's failed drain, rethrown after the join
+#include <tuple>             // std::tie — FirstKBudgets' total key
 
 // ingest_astquery.h — the narrow-parse query services, moved VERBATIM from ingest.cpp in the
 // 2026-08-29 split: the --match/--lint shared AST-query pass (capture text + predicate evaluation,
@@ -839,6 +843,236 @@ static void collectPredicateRegexRefusals( const HashMap<const TSLanguage*, Gram
     }
 }
 
+// STREAM-GO1: astQueryGrouped's per-tag budgets (§P0.2), filled while files are walked instead of after the join.
+// Each budget is a max-heap on the TOTAL key — path (a u32 rank in ing.files string order), start, end, tag — so its
+// front is the row that falls out first, and it ends holding the `maxMatches` smallest rows it was offered in ANY
+// arrival order: cap membership stays a pure function of the input (no shared counter raced by workers), and the
+// rows past the cap are never held (collect-all-then-cut held every capture in the corpus until the join). Equal keys are
+// identical records (text and line derive from [start,end)), so ties cannot reach the output. A spec group has one
+// budget per spec TAG (duplicate tags share one, by design); a built-in walk group emits one tag and has one budget.
+class FirstKBudgets
+{
+public:
+    FirstKBudgets( const IngestResult& ing, const std::vector<AstQueryGroup>& groups ) : m_groups( groups ), m_pathRank( ing.files.size() ),
+                                                                                         m_tagSlotOf( groups.size() ), m_budgets( groups.size() )
+    {
+        std::vector<std::uint32_t> byPath( ing.files.size() );
+        std::iota( byPath.begin(), byPath.end(), std::uint32_t( 0 ) );
+        std::stable_sort( byPath.begin(), byPath.end(), [ & ]( std::uint32_t a, std::uint32_t b ) { return ing.files[a] < ing.files[b]; } );
+        for( std::size_t rankIndex = 0; rankIndex < byPath.size(); ++rankIndex )
+        {
+            m_pathRank[byPath[rankIndex]] = static_cast<std::uint32_t>( rankIndex );
+        }
+        for( std::size_t groupIndex = 0; groupIndex < groups.size(); ++groupIndex )
+        {
+            HashMap<std::string, std::uint32_t>& tagSlot = m_tagSlotOf[groupIndex];
+            if( groups[groupIndex].specs != nullptr )
+            {
+                for( const AstQuerySpec& spec : *groups[groupIndex].specs )
+                {
+                    tagSlot.emplace( spec.tag, static_cast<std::uint32_t>( tagSlot.size() ) );
+                }
+            }
+            m_budgets[groupIndex].resize( std::max<std::size_t>( tagSlot.size(), 1 ) );
+        }
+    }
+
+    // One worker's rows from the file it just finished; any thread. The buckets are cleared, capacity kept.
+    void drain( std::vector<std::vector<AstMatch>>& fileRows )
+    {
+        if( std::all_of( fileRows.begin(), fileRows.end(), []( const std::vector<AstMatch>& rows ) { return rows.empty(); } ) )
+        {
+            return;   // no rows: no lock
+        }
+        const std::lock_guard<std::mutex> lock( m_mutex );
+        for( std::size_t groupIndex = 0; groupIndex < m_groups.size(); ++groupIndex )
+        {
+            for( AstMatch& row : fileRows[groupIndex] )
+            {
+                offer( m_budgets[groupIndex][budgetIndexOf( groupIndex, row.tag )], std::move( row ), m_groups[groupIndex].maxMatches );
+            }
+            fileRows[groupIndex].clear();
+        }
+    }
+
+    // After the join: the union of one group's budgets in total-key order — what collect-all, sort, per-tag cut kept.
+    std::vector<AstMatch> take( std::size_t groupIndex )
+    {
+        std::size_t keptCount = 0;
+        for( const std::vector<AstMatch>& budget : m_budgets[groupIndex] )
+        {
+            keptCount += budget.size();
+        }
+        std::vector<AstMatch> kept;
+        kept.reserve( keptCount );
+        for( std::vector<AstMatch>& budget : m_budgets[groupIndex] )
+        {
+            std::move( budget.begin(), budget.end(), std::back_inserter( kept ) );
+            std::vector<AstMatch>().swap( budget );
+        }
+        std::sort( kept.begin(), kept.end(), [ this ]( const AstMatch& x, const AstMatch& y ) { return before( x, y ); } );
+        return kept;
+    }
+
+private:
+    bool before( const AstMatch& x, const AstMatch& y ) const noexcept
+    {
+        // end breaks nested same-start captures (outer+inner call at one byte)
+        return std::tie( m_pathRank[x.fileId], x.startByte, x.endByte, x.tag ) < std::tie( m_pathRank[y.fileId], y.startByte, y.endByte, y.tag );
+    }
+
+    std::uint32_t budgetIndexOf( std::size_t groupIndex, const std::string& tag ) const
+    {
+        const HashMap<std::string, std::uint32_t>& tagSlot = m_tagSlotOf[groupIndex];
+        if( tagSlot.empty() )
+        {
+            return 0;   // a walk group: one budget
+        }
+        const auto slotIt = tagSlot.find( tag );
+        ASSUME( slotIt != tagSlot.end() );   // every emitted tag came from a spec
+        return slotIt->second;
+    }
+
+    void offer( std::vector<AstMatch>& heap, AstMatch&& row, std::size_t cap )
+    {
+        const auto heapBefore = [ this ]( const AstMatch& x, const AstMatch& y ) { return before( x, y ); };
+        if( heap.size() < cap )
+        {
+            heap.push_back( std::move( row ) );
+            std::push_heap( heap.begin(), heap.end(), heapBefore );
+            return;
+        }
+        if( cap == 0 || !before( row, heap.front() ) )
+        {
+            return;   // at or past the budget's last row: it could never survive the cut
+        }
+        std::pop_heap( heap.begin(), heap.end(), heapBefore );
+        heap.back() = std::move( row );
+        std::push_heap( heap.begin(), heap.end(), heapBefore );
+    }
+
+    const std::vector<AstQueryGroup>&                m_groups;
+    std::vector<std::uint32_t>                       m_pathRank;    // fileId → rank in ing.files string order
+    std::vector<HashMap<std::string, std::uint32_t>> m_tagSlotOf;   // per group: spec tag → budget (empty: walk group)
+    std::vector<std::vector<std::vector<AstMatch>>>  m_budgets;     // per group, per budget: the max-heap
+    std::mutex                                       m_mutex;
+};
+
+// One file of astQueryGrouped's walk: the refusals ingest applies, the read, the parse, then the built-in walk groups
+// and the grammar's compiled specs, every capture into fileRows (per group). Throws only what the caller's per-file
+// degrade catches.
+struct AstQueryWalk
+{
+    const IngestResult&                              ing;
+    const std::vector<AstQueryGroup>&                groups;
+    const HashMap<const TSLanguage*, GrammarQueries>& byGrammar;
+    std::vector<std::string>*                        keptBytesOut;        // non-null: retain each file's read
+    bool                                             anyWalk;             // some group is a built-in walk
+    bool                                             allGroupsFiltered;   // L7: every group names a mustContain literal
+};
+
+inline void astQueryOneFile( const AstQueryWalk& walk, std::size_t fileId, TSParser* parser, TSQueryCursor* cur, std::string& readBuf,
+                             std::vector<std::vector<AstMatch>>& fileRows )
+{
+    // #157: stay consistent with ingest's own refusal — a file the nesting guard refused
+    // before ingest ever extracted a fact from it must not be handed to THIS parse either,
+    // or the structural-query walk (--match/--pattern/--lint) would return hits from content
+    // the map itself declined to index. Ask ing.nestRefusedFile (model.h) rather than
+    // re-running the prescan: same source of truth, no second guard to drift out of sync.
+    if( fileId < walk.ing.nestRefusedFile.size() && walk.ing.nestRefusedFile[ fileId ] != 0 )
+    {
+        return;
+    }
+    const std::string& path = diskPath( walk.ing, std::uint32_t( fileId ) );   // multi-root: labeled ing.files → on-disk path
+    const std::string ext = lowerExtensionOf( path );
+    const LangEntry* le = lookupLangOfCrawledFile( ext );
+    if( le == nullptr )
+    {
+        return;
+    }
+    if( !readFile( path, readBuf ) )
+    {
+        return;
+    }
+    if( looksBinary( readBuf ) )
+    {
+        return;
+    }
+    if( walk.allGroupsFiltered && std::none_of( walk.groups.begin(), walk.groups.end(), [ & ]( const AstQueryGroup& gq )
+                                                { return readBuf.find( gq.mustContain ) != std::string::npos; } ) )
+    {
+        return;   // L7: no group's literal occurs in this file, so no group can match in it
+    }
+    if( ext == ".h" && looksObjC( readBuf ) )
+    {
+        if( const LangEntry* objcLe = lookupLang( ".m" ) )
+        {
+            le = objcLe;
+        }
+    }
+
+    if( le->grammar == nullptr )
+    {
+        return; // markdown — no grammar (would deref a null fn ptr)
+    }
+    const TSLanguage* g          = le->grammar();
+    const auto        it         = walk.byGrammar.find( g );
+    const bool        hasQueries = ( it != walk.byGrammar.end() && !it->second.perSpec.empty() );
+    if( !hasQueries && !walk.anyWalk )
+    {
+        return; // no spec applies to this grammar, and no built-in walk wants the tree either
+    }
+
+    // THE retention point, and the reason it is here rather than at any of the exits below:
+    // handing the read over BEFORE the tree is built means every path that follows works from
+    // the retained slot, so no exit can forget to keep it and no branch can keep it twice. When
+    // nothing is retaining, `bytes` binds the worker's own scratch and the loop reuses one
+    // buffer exactly as it always did. Markdown is already gone by here — a file with no
+    // grammar has no symbol a later pass could ask about.
+    std::string& bytes = ( walk.keptBytesOut != nullptr ) ? ( ( *walk.keptBytesOut )[fileId] = std::move( readBuf ) ) : readBuf;
+
+    if( !ts_parser_set_language( parser, g ) || !grammarAbiOk( g ) )
+    {
+        return;
+    }
+    // .astro: the SAME frontmatter restriction the ingest parse applies. Without it this pass
+    // would read the template the symbol index cannot see, and --lint/--match would report
+    // positions no other verb can corroborate.
+    IncludedRangeGuard rangeGuard;
+    if( restrictAstroToFrontmatter( parser, *le, bytes, rangeGuard ) != AstroFrontmatter::Ok )
+    {
+        return;
+    }
+    TSTree* tree = nullptr;
+    {
+    PROFILE_SCOPE_DESCRIBE( "astQuery/worker: tree-sitter parse" );
+    tree = ts_parser_parse_string( parser, nullptr, bytes.data(), static_cast<std::uint32_t>( bytes.size() ) );
+    }
+    if( !tree )
+    {
+        return;
+    }
+    const TSNode root = ts_tree_root_node( tree );
+    const std::vector<std::uint32_t> nlOffsets = buildNewlineOffsets( bytes );   // one pass, then binary-search per capture
+
+    // Built-in walk groups first: they read the SAME tree and the SAME newline index the
+    // query groups below use, into their own per-group bucket, so nothing crosses over.
+    if( walk.anyWalk )
+    {
+        PROFILE_SCOPE_DESCRIBE( "astQuery/worker: built-in tree walk" );
+        runWalkGroups( walk.groups, root, std::uint32_t( fileId ), bytes, nlOffsets, g, le->lang, fileRows );
+    }
+    if( !hasQueries )
+    {
+        ts_tree_delete( tree );
+        return;   // walk-only file — no compiled spec for this grammar
+    }
+
+    PROFILE_SCOPE_DESCRIBE( "astQuery/worker: cursor exec + captures" );
+    execGrammarQueries( cur, it->second, root, std::uint32_t( fileId ), bytes, nlOffsets, walk.groups, fileRows );
+    ts_tree_delete( tree );
+}
+
 std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, const std::vector<AstQueryGroup>& groups,
                                                     std::vector<std::string>* keptBytesOut )
 {
@@ -1026,20 +1260,19 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
     collectPredicateRegexRefusals( byGrammar, groups );   // opt-in per group, the same way (regexRefusedOut)
 
     const std::size_t nfiles = ing.files.size();
-    unsigned hw = std::thread::hardware_concurrency();
-    if( hw == 0 )
-    {
-        hw = 1;
-    }
-    const unsigned nthreads = static_cast<unsigned>( std::min<std::size_t>( hw, nfiles ) );
+    // One worker per core, or RIPWIRE_PARSE_THREADS=<n>: this walk is a parse pool too, and the knob is what lets a
+    // one-worker run and a many-worker run of --match/--lint show the same bytes (the first-K budgets below).
+    const unsigned nthreads = static_cast<unsigned>( std::min<std::size_t>( parsePoolWorkers(), nfiles ) );
 
-    // NO mid-flight global cap: a shared match counter raced by workers makes WHICH matches survive the
-    // cap scheduling-dependent (nondeterministic --lint/--match on repos past maxMatches). Collect every
-    // file's matches fully (per-file counts are naturally bounded and short-lived), sort deterministically,
-    // THEN truncate to maxMatches — cap membership becomes a pure function of the input.
+    // NO mid-flight counter cap: a shared match counter raced by workers makes WHICH matches survive the cap
+    // scheduling-dependent. Each worker drains every finished file into FirstKBudgets, whose survivors do not depend
+    // on arrival order (see the class).
+    FirstKBudgets     budgets( ing, groups );
+    const AstQueryWalk walk{ ing, groups, byGrammar, keptBytesOut, anyWalk, allGroupsFiltered };
     std::vector<std::vector<std::vector<AstMatch>>> tHits( nthreads, std::vector<std::vector<AstMatch>>( groups.size() ) );
     std::atomic<std::size_t>                        nextSlot{ 0 };
     std::vector<std::thread>                        pool;  pool.reserve( nthreads );
+    std::vector<std::exception_ptr>                 drainFailed( nthreads );   // a budget that could not grow: rethrown after the join
 
     // BIGGEST FILE FIRST (longest-processing-time-first) -- the same work order, for the same reason, that
     // the ingest parse pool builds before it fans out. Handing files out in crawl order leaves the corpus's
@@ -1086,6 +1319,15 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
             std::string    readBuf;   // worker-local scratch, reused across files unless the read is retained below
             for( ;; )
             {
+                try
+                {
+                    budgets.drain( tHits[t] );   // the previous file's rows, whichever exit it took (a walk-only file returns with rows)
+                }
+                catch( ... )   // never out of a noexcept worker: the pass fails after the join, as a collect after it threw before
+                {
+                    drainFailed[t] = std::current_exception();
+                    break;
+                }
                 const std::size_t slot = nextSlot.fetch_add( 1, std::memory_order_relaxed );
                 if( slot >= nfiles )
                 {
@@ -1094,103 +1336,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
                 const std::size_t fileId = walkOrder[slot];
                 try
                 {
-                    // #157: stay consistent with ingest's own refusal — a file the nesting guard refused
-                    // before ingest ever extracted a fact from it must not be handed to THIS parse either,
-                    // or the structural-query walk (--match/--pattern/--lint) would return hits from content
-                    // the map itself declined to index. Ask ing.nestRefusedFile (model.h) rather than
-                    // re-running the prescan: same source of truth, no second guard to drift out of sync.
-                    if( fileId < ing.nestRefusedFile.size() && ing.nestRefusedFile[ fileId ] != 0 )
-                    {
-                        continue;
-                    }
-                    const std::string& path = diskPath( ing, std::uint32_t( fileId ) );   // multi-root: labeled ing.files → on-disk path
-                    const std::string ext = lowerExtensionOf( path );
-                    const LangEntry* le = lookupLangOfCrawledFile( ext );
-                    if( le == nullptr )
-                    {
-                        continue;
-                    }
-                    if( !readFile( path, readBuf ) )
-                    {
-                        continue;
-                    }
-                    if( looksBinary( readBuf ) )
-                    {
-                        continue;
-                    }
-                    if( allGroupsFiltered && std::none_of( groups.begin(), groups.end(), [ & ]( const AstQueryGroup& gq )
-                                                           { return readBuf.find( gq.mustContain ) != std::string::npos; } ) )
-                    {
-                        continue;   // L7: no group's literal occurs in this file, so no group can match in it
-                    }
-                    if( ext == ".h" && looksObjC( readBuf ) )
-                    {
-                        if( const LangEntry* objcLe = lookupLang( ".m" ) )
-                        {
-                            le = objcLe;
-                        }
-                    }
-
-                    if( le->grammar == nullptr )
-                    {
-                        continue; // markdown — no grammar (would deref a null fn ptr)
-                    }
-                    const TSLanguage* g          = le->grammar();
-                    const auto        it         = byGrammar.find( g );
-                    const bool        hasQueries = ( it != byGrammar.end() && !it->second.perSpec.empty() );
-                    if( !hasQueries && !anyWalk )
-                    {
-                        continue; // no spec applies to this grammar, and no built-in walk wants the tree either
-                    }
-
-                    // THE retention point, and the reason it is here rather than at any of the exits below:
-                    // handing the read over BEFORE the tree is built means every path that follows works from
-                    // the retained slot, so no exit can forget to keep it and no branch can keep it twice. When
-                    // nothing is retaining, `bytes` binds the worker's own scratch and the loop reuses one
-                    // buffer exactly as it always did. Markdown is already gone by here — a file with no
-                    // grammar has no symbol a later pass could ask about.
-                    std::string& bytes = ( keptBytesOut != nullptr ) ? ( ( *keptBytesOut )[fileId] = std::move( readBuf ) ) : readBuf;
-
-                    if( !ts_parser_set_language( pg.p, g ) || !grammarAbiOk( g ) )
-                    {
-                        continue;
-                    }
-                    // .astro: the SAME frontmatter restriction the ingest parse applies. Without it this pass
-                    // would read the template the symbol index cannot see, and --lint/--match would report
-                    // positions no other verb can corroborate.
-                    IncludedRangeGuard rangeGuard;
-                    if( restrictAstroToFrontmatter( pg.p, *le, bytes, rangeGuard ) != AstroFrontmatter::Ok )
-                    {
-                        continue;
-                    }
-                    TSTree* tree = nullptr;
-                    {
-                    PROFILE_SCOPE_DESCRIBE( "astQuery/worker: tree-sitter parse" );
-                    tree = ts_parser_parse_string( pg.p, nullptr, bytes.data(), static_cast<std::uint32_t>( bytes.size() ) );
-                    }
-                    if( !tree )
-                    {
-                        continue;
-                    }
-                    const TSNode root = ts_tree_root_node( tree );
-                    const std::vector<std::uint32_t> nlOffsets = buildNewlineOffsets( bytes );   // one pass, then binary-search per capture
-
-                    // Built-in walk groups first: they read the SAME tree and the SAME newline index the
-                    // query groups below use, into their own per-group bucket, so nothing crosses over.
-                    if( anyWalk )
-                    {
-                        PROFILE_SCOPE_DESCRIBE( "astQuery/worker: built-in tree walk" );
-                        runWalkGroups( groups, root, std::uint32_t( fileId ), bytes, nlOffsets, g, le->lang, tHits[t] );
-                    }
-                    if( !hasQueries )
-                    {
-                        ts_tree_delete( tree );
-                        continue;   // walk-only file — no compiled spec for this grammar
-                    }
-
-                    PROFILE_SCOPE_DESCRIBE( "astQuery/worker: cursor exec + captures" );
-                    execGrammarQueries( cur, it->second, root, std::uint32_t( fileId ), bytes, nlOffsets, groups, tHits[t] );
-                    ts_tree_delete( tree );
+                    astQueryOneFile( walk, fileId, pg.p, cur, readBuf, tHits[t] );
                 }
                 catch( ... ) { /* per-file degrade — never abort the pass */ }
             }
@@ -1214,88 +1360,22 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
         }
     }
 
-    // Per group, exactly what a standalone pass produced: merge the per-thread buckets in thread order,
-    // sort on the total key, then spend each tag's own budget. Nothing crosses a group boundary.
+    for( const std::exception_ptr& failed : drainFailed )
+    {
+        if( failed )
+        {
+            std::rethrow_exception( failed );
+        }
+    }
+
+    // Per group, exactly what a standalone pass produced; nothing crosses a group boundary.
     for( std::size_t groupIndex = 0; groupIndex < groups.size(); ++groupIndex )
     {
         const bool hasSpecs = ( groups[groupIndex].specs != nullptr && !groups[groupIndex].specs->empty() );
-        if( !hasSpecs && groups[groupIndex].walk == AstWalk::None )
+        if( hasSpecs || groups[groupIndex].walk != AstWalk::None )
         {
-            continue;   // a caller may pass an inert slot to keep its group indices stable
+            out[groupIndex] = budgets.take( groupIndex );   // an inert slot (no specs, no walk) keeps its index, empty
         }
-        std::vector<AstMatch> merged;
-        std::size_t           tot = 0;
-        for( const auto& perGroup : tHits )
-        {
-            tot += perGroup[groupIndex].size();
-        }
-        merged.reserve( tot );
-        for( auto& perGroup : tHits )
-        {
-            for( auto& m : perGroup[groupIndex] )
-            {
-                merged.push_back( std::move( m ) );
-            }
-        }
-        std::sort( merged.begin(), merged.end(), [ & ]( const AstMatch& x, const AstMatch& y ) // deterministic order
-                   {
-                       if( ing.files[x.fileId] != ing.files[y.fileId] )
-                       {
-                           return ing.files[x.fileId] < ing.files[y.fileId];
-                       }
-                       if( x.startByte != y.startByte )
-                       {
-                           return x.startByte < y.startByte;
-                       }
-                       if( x.endByte != y.endByte )
-                       {
-                           return x.endByte < y.endByte; // nested same-start captures (outer+inner call at one byte) need this or std::sort leaks thread arrival order
-                       }
-                       return x.tag < y.tag;                                                // equal keys ⇒ identical records (text derives from [start,end)) — order among them can't affect output
-                   } );
-
-        // A built-in walk group has no spec table to budget against, and emits ONE tag — so the per-tag
-        // cap below degenerates to a single truncation of the sorted list, which is byte-for-byte the tail
-        // the standalone spelling ran (collect all, sort on the same total key, resize to maxMatches).
-        if( !hasSpecs )
-        {
-            if( merged.size() > groups[groupIndex].maxMatches )
-            {
-                merged.resize( groups[groupIndex].maxMatches );
-            }
-            out[groupIndex] = std::move( merged );
-            continue;
-        }
-
-        // ── deterministic PER-SPEC cap (§P0.2), applied AFTER the sort so the survivors are a pure function of
-        // the input. One POOLED budget let the noisiest query eat it: `(number_literal)` alone filled 5000, the
-        // pool was path-sorted then cut, and every other rule was starved of the tail of the tree — `--lint`
-        // reported goto=1 on a tree with two and do-while=0 on a tree with one. Each tag now spends its OWN
-        // budget, which is exactly what a separate pass per spec would have produced (same collected set, same
-        // (file, startByte) order within a tag) at the cost of ONE tree walk instead of N.
-        const std::vector<AstQuerySpec>&    specs = *groups[groupIndex].specs;
-        HashMap<std::string, std::uint32_t> tagSlot;   tagSlot.reserve( specs.size() * 2 );
-        for( const AstQuerySpec& spec : specs )
-        {
-            const std::uint32_t nextSlot = static_cast<std::uint32_t>( tagSlot.size() );
-            tagSlot.emplace( spec.tag, nextSlot );                          // duplicate tags share one budget, by design
-        }
-
-        std::vector<std::size_t> keptPerTag( tagSlot.size(), 0 );
-        std::vector<AstMatch>    keep;   keep.reserve( merged.size() );
-        for( AstMatch& m : merged )
-        {
-            const auto slotIt = tagSlot.find( m.tag );
-            ASSUME( slotIt != tagSlot.end() );                              // every emitted tag came from a spec
-            std::size_t& keptCount = keptPerTag[ slotIt->second ];
-            if( keptCount >= groups[groupIndex].maxMatches )
-            {
-                continue; // this spec's own budget is spent — never another's
-            }
-            ++keptCount;
-            keep.push_back( std::move( m ) );
-        }
-        out[groupIndex] = std::move( keep );
     }
     return out;
 }

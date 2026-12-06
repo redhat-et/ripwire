@@ -419,7 +419,7 @@ inline constexpr std::string_view kBlurbLinesFull[] = {
         "- Before writing a new fn/class/helper: `--exemplar=\"<what you're writing>\" --legend=compact` — duplicates are born on small tasks.",
         "- Before calling work done: `--quality-delta --legend=compact` (what you made worse), then `--test-gate --legend=compact`.",
         "- Trust notes: counts marked counts_floor are floors, not totals; a zero means \"none found\", never \"none exists\".",
-        "- Legend posture: the commands above ask for the compact legend (terse definitions of only the attributes present); add `--legend=full` when a definition's reasoning is needed — a term you do not recognise, a floor or cap you need explained, a map a human will read. On a session of about 10 or more ripwire calls, `ripwire --legend-dict=core` read in FULL (13 definitions, about 1.5 KB; its line 1 carries `have=`) lets `--legend-have=<that have>` leave those definitions out of every answer, nothing lost: a definition you do not hold stays in the answer that needs it. `ripwire --legend-dict=KEY` (callers, impact, grep…) is the core plus one verb's pack and repays within 3 calls of that verb. The flag asserts you read the lines, and a value you merely looked up backs nothing — so on a shorter session pass none.",
+        "- Legend posture: the commands above ask for the compact legend (terse definitions of only the attributes present); add `--legend=full` only after an answer leaves a definition's reasoning unclear — a term you do not recognise, a floor or cap you need explained, a map a human will read; it lengthens the legend, not the page (a capped `--for` page stays capped), so never up front. On a session of about 10 or more ripwire calls, `ripwire --legend-dict=core` read in FULL (13 definitions, about 1.5 KB; its line 1 carries `have=`) lets `--legend-have=<that have>` leave those definitions out of every answer, nothing lost: a definition you do not hold stays in the answer that needs it. `ripwire --legend-dict=KEY` (callers, impact, grep…) is the core plus one verb's pack and repays within 3 calls of that verb. The flag asserts you read the lines, and a value you merely looked up backs nothing — so on a shorter session pass none.",
         // HONEST COST (2026-11-17, lane dict-core-packs): this line first taught a first-line cut of the dictionary (78 B
         // read, 130 KB asserted), then the whole dictionary (about 131 calls to repay). It now teaches the core TIER:
         // 1,512 B, repaid in 11 calls over 453 measured answers (9 over the 388 that are not --for), and a verb's pack
@@ -468,7 +468,7 @@ inline constexpr std::string_view kBlurbLinesFull[] = {
 }
 inline constexpr std::string_view kBlurbLinesDiet[] = {
         "## ripwire — deterministic codebase maps (on PATH as `ripwire`)",
-        "Reach for it BEFORE blind grep + whole-file reads; add `--legend=full` when a definition is unclear.",
+        "Reach for it BEFORE blind grep + whole-file reads; add `--legend=full` only after an answer leaves a definition unclear.",
         "- Orient on a task, \"how does X work / where is Y\": `ripwire <dir> --for=\"<task in words>\"` — ranked, quality-annotated",
         kOrientAnchorLine,
         kPlanLanesLine,
@@ -963,9 +963,10 @@ inline void wrapEmitCliFirst( const AgentTarget& row, const std::string& token,
         "{} . --for=\"<your task>\"\n"
         "#\n"
         "# ...every follow-up call answers with the compact legend by default (terse definitions of only the\n"
-        "# attributes the answer carries; the payload is byte-identical either way). Add --legend=full when a\n"
-        "# definition's reasoning is needed -- `ripwire --help` carries the measured saving (one place,\n"
-        "# gate-held) -- this line does not repeat it, because two copies of a number is one that goes stale:\n"
+        "# attributes the answer carries; the payload is byte-identical either way). Add --legend=full only after an\n"
+        "# answer leaves a definition's reasoning unclear (it lengthens the legend, not the page) -- `ripwire\n"
+        "# --help` carries the measured saving (one place, gate-held) -- this line does not repeat it, because\n"
+        "# two copies of a number is one that goes stale:\n"
         "#   ripwire . --callers=SYM --legend=full\n", row.contextFile, token.c_str() );
     if( !row.contextNote.empty() )
     {

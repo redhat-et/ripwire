@@ -3040,6 +3040,8 @@ inline constexpr char kHelpTail[] =
         "                               INLINE CAP: when stdout is a pipe or a file, page 1 at the default page size holds at most\n"
         "                               28000 B (an agent harness shows about 30000 inline); a --legend=full answer past it is served\n"
         "                               answer-first in pages (--legend=full --page-bytes=12000:K). RIPWIRE_INLINE_CAP_BYTES=0 off.\n"
+        "                               --legend=full grows only the legend: a --for answer over its class cap (7000 or 10000) is\n"
+        "                               served the default page, byte for byte, and one within it the full-legend answer.\n"
         "                               Every page's rows, joined, are the whole answer's rows byte for byte. --legend=first\n"
         "                               (legend-first, unpaged) and --token-budget= (a shed, not a page) do not page.\n"
         "                               ROWS AS LINES: the answer-first answer serves the rows of <sigs> and <tail> as text lines in\n"

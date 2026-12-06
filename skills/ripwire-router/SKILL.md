@@ -43,7 +43,7 @@ answer it for a fraction of the bytes (`defaults.md`).
 
 ## The legend
 
-Answers carry the compact legend by default; add `--legend=full` when a definition's reasoning is needed. On a long
+Answers carry the compact legend by default; add `--legend=full` only after an answer leaves a definition's reasoning unclear (it lengthens the legend, not the page). On a long
 session (about 10+ ripwire calls), read `ripwire --legend-dict=core` in full — 13 definitions, about 1.5 KB — and pass
 its `have=` as `--legend-have=<value>`; on a shorter one pass nothing. Never pass a value whose lines you did not read
 (`legend.md`).
