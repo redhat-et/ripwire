@@ -24,6 +24,7 @@ question; if it is not the one you meant, re-ask with that name alone in backtic
 
 | Anything else | Run |
 |---|---|
+| who calls X AND what X calls (trace through X, both sides before a change) | `ripwire <dir> --around=SYM` (one answer, `role=in\|out`) |
 | what X calls | `ripwire <dir> --callees=SYM --legend=compact` |
 | X's full body + its callees' signatures | `ripwire <dir> --expand=SYM` |
 | an exact literal: error text, config key, emitted string | `ripwire <dir> --grep=STR --legend=compact` (literal + enclosing symbol) |

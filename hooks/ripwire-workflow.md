@@ -5,6 +5,7 @@ Before you open or search any file, run the one command that fits the question, 
 - add a feature → `ripwire . --exemplar='<the feature in plain words>'`, reuse what it names; change behaviour → `ripwire . --for='<the change in plain words>'`
 - where is X defined → `ripwire . --defs=X`
 - who calls X → `ripwire . --callers=X`
+- who calls X and what X calls, or trace through X → `ripwire . --around=X`
 - what breaks if I change X → `ripwire . --impact=X`
 - is X risky to change → `ripwire . --callers=X`
 - find a literal string, error text or key → `ripwire . --grep='<the text, each ' as '\''>'`
