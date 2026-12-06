@@ -1544,6 +1544,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kReadabilityRowCap` | `40` | — | — |
 
+### `src/readwindow.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxListed` | `3` | — | a window over more functions than this is an inventory read |
+
 ### `src/recall.h`
 
 Discloses: `terms_capped`

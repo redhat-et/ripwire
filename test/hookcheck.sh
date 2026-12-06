@@ -823,15 +823,15 @@ HOME="$DEFAULT_HOME" bash "$INSTALL" >/dev/null 2>&1
 if [ -f "$DEFAULT_HOME/.claude/settings.json" ] && grep -q 'ripwire-workflow' "$DEFAULT_HOME/.claude/settings.json"; then
     grep -q 'ripwire-nudge' "$DEFAULT_HOME/.claude/settings.json" \
         && no "default install.sh (no flag) registered the nudge hook — --hook must be opt-in only" \
-        || ok "default install.sh (no flag) registers no nudge hook (its one settings.json entry is the workflow hook)"
+        || ok "default install.sh (no flag) registers no nudge hook (its settings.json entries are the default workflow and read-window hooks)"
 else
     no "default install.sh (no flag) wrote no workflow entry: the arm above inspected nothing"
 fi
 OPTOUT_HOME="$TMP/optouthome"; mkdir -p "$OPTOUT_HOME"
-HOME="$OPTOUT_HOME" bash "$INSTALL" --no-hook-workflow >/dev/null 2>&1
+HOME="$OPTOUT_HOME" bash "$INSTALL" --no-hook-workflow --no-hook-read-window >/dev/null 2>&1   # both default hooks opted out
 [ -f "$OPTOUT_HOME/.claude/settings.json" ] \
-    && no "install.sh --no-hook-workflow touched settings.json" \
-    || ok "install.sh --no-hook-workflow never touches settings.json"
+    && no "install.sh --no-hook-workflow --no-hook-read-window touched settings.json" \
+    || ok "install.sh --no-hook-workflow --no-hook-read-window never touches settings.json"
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 # (11) THE SUBSTITUTION METER (Track B §S2, 2026-08-11)

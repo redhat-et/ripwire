@@ -2310,7 +2310,10 @@ inline constexpr char kHelpHead[] =
         "                               that verb's LINE SEED instead of a competing verb (see --slice). A malformed seed, an\n"
         "                               ambiguous or unmatched path, a line past EOF, a line inside no indexed definition, or\n"
         "                               two disjoint definitions sharing the line each REFUSE with a specific diagnosis (exit\n"
-        "                               1) — never a guess, never an empty chain.\n"
+        "                               1) — never a guess, never an empty chain. RANGE FORM --at=FILE:A-B (a read window): one\n"
+        "                               plain line when the window is over 3x the function it sits in (or the 1-3 functions it\n"
+        "                               covers) and at least 40 lines wider, naming fn=NAME S-E; nothing otherwise (exit 0). The\n"
+        "                               default-on Read hook (hooks/ripwire-read-window.sh) asks it before a wide Read or sed.\n"
         "    --pr-context[=BASEREF]     build the review evidence for a diff: per file, its callers, blast radius, tests and owners\n"
         "                               no-LLM review-evidence bundle for the diff (working-tree, or vs BASEREF): per changed file,\n"
         "                               its symbols + callers + blast radius + affected tests + co-change partners + owners.\n"
@@ -3865,7 +3868,7 @@ inline constexpr ViewFlag kViewFlags[] =
     { "--edit-check=",  &Config::editCheckSym    , EmptyValue::Refuse, "a symbol name (file:name disambiguates)", "--edit-check=parseArgs" },
     { "--safe-delete=", &Config::safeDeleteSym   , EmptyValue::Refuse, "a symbol name (file:name disambiguates)", "--safe-delete=parseArgs" },
     { "--slice=",       &Config::sliceSpec       , EmptyValue::Refuse, "SYM (list its locals) or SYM:VAR (slice VAR; file:name:VAR disambiguates)", "--slice=parseArgs:argIndex" },
-    { "--at=",          &Config::atSpec          , EmptyValue::Refuse, "FILE:LINE (a 1-based line) — the enclosing-definition chain there", "--at=src/main.cpp:120" },
+    { "--at=",          &Config::atSpec          , EmptyValue::Refuse, "FILE:LINE (a 1-based line) — the enclosing-definition chain there; FILE:A-B — is that read window wide", "--at=src/main.cpp:120" },
     { "--slice-flow=",  &Config::sliceFlow       , EmptyValue::Refuse, "a flow direction: back|fwd|both (modifies --slice=SYM:VAR)", "--slice-flow=back" },
     { "--replace-symbol-body=", &Config::replaceSymbolBody, EmptyValue::Refuse, "a symbol name", "--replace-symbol-body=parseArgs" },
     { "--insert-before-symbol=", &Config::insertBeforeSymbol, EmptyValue::Refuse, "a symbol name", "--insert-before-symbol=parseArgs" },

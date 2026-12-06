@@ -1060,6 +1060,7 @@ for _g in \
     readmeexamplecheck \
     readnarrowacheck \
     readnudgecheck \
+    readwindowcheck \
     recallanchorcheck \
     recallboundarycheck \
     recallbudgetcheck \

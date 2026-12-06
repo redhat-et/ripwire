@@ -20,6 +20,7 @@
 #include "notfoundtext.h"   // BX2 FIX 9: a callers / uses / impact miss carries the name's plain-text occurrences
 #include "infra/envnumber.h"   // readEnvNumber: the RIPWIRE_DEFS_ENRICH=0 kill switch
 #include "defsdecl.h"   // DEFS-DECL-TYPED: decl= / type= on a named-location row (RIPWIRE_DEFS_DECL)
+#include "readwindow.h"     // READ-WINDOW-NUDGE: the at flag's range form (--at=FILE:A-B), the read-window hook's decision
 #include "fortinyshape.h"   // the theta6 edge ranking: a --defs row's by= callers (rankedCrossFileEdges, kSpreadEdgeMax)
 #include "infra/sortutil.h"   // svLess: the explicit byte order the alias-name table is sorted and binary-searched by (portablebuildcheck #6)
 #include <string_view>       // std::string_view — the %.*s (precision, pointer) pair collapses to one view
@@ -2084,6 +2085,13 @@ std::optional<int> runAt( const MainDispatch& d )
     if( cfg.atSpec.empty() )
     {
         return std::nullopt;
+    }
+
+    // READ-WINDOW-NUDGE: the range form FILE:A-B (which the line form refused as malformed) asks whether a read window is
+    // much wider than the functions it covers — one plain line naming them, or nothing. hooks/ripwire-read-window.sh asks it.
+    if( readwindow::answerRangeSpec( ing, cfg.atSpec ) )
+    {
+        return 0;
     }
 
     const AtSeed seed = resolveAtSeed( ing, cfg.atSpec );

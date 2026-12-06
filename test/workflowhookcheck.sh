@@ -42,6 +42,9 @@ set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 . "$ROOT/test/lib/clean-env.sh"
 unset RIPWIRE_WORKFLOW_HOOK RIPWIRE_NO_WORKFLOW_HOOK
+# The default-on read-window hook (READ-WINDOW-NUDGE, 2026-12-05) is skipped here so the (D) arms keep pinning the workflow hook's
+# own footprint ("the only entry", "no settings.json written"); test/readwindowcheck.sh (I1)-(I4) pins the read-window entry.
+export RIPWIRE_NO_READ_WINDOW_HOOK=1
 TEXT="$ROOT/hooks/ripwire-workflow.md"
 HOOK="$ROOT/hooks/ripwire-workflow.sh"
 README="$ROOT/README.md"
