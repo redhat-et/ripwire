@@ -45,7 +45,8 @@ if "$CXX" "$CXXSTD" -I "$SRCROOT/src" -I "$SRCROOT/src/infra" -I "$SRCROOT/third
 else no "(1) the probe did not build: $( head -c 600 "$TMP/build.err" )"; echo "identpartscheck: FAIL"; exit 1; fi
 seen=0
 # has WORD... : every listed part is among the words wordParts gives for the identifier
-check(){ local arm="$1" id="$2"; shift 2; local got; got=" $( "$TMP/probe" "$id" ) "; seen=$(( seen + 1 ))
+check(){ local arm="$1" id="$2"; shift 2; local got; seen=$(( seen + 1 ))
+    got=" $( "$TMP/probe" "$id" ) " || { no "($arm) \`$id\`: the probe exited $? (gateexitcheck H1: its status carries its own checks)"; return; }
     for w in "$@"; do case "$got" in *" $w "*) ;; *) no "($arm) \`$id\`: no part '$w' (got:${got% })"; return; esac; done
     ok "($arm) \`$id\` -> $* (got:${got% })"; }
 check U _parse_config parse config
