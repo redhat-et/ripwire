@@ -2004,6 +2004,12 @@ inline constexpr const char* kQdOperandLegend =
     "(0 and 1 left out), or the same number of concrete parameters with a different type at some position; under 80 tokens, "
     "in distinct contexts. A type alias reads as a different type. ";
 
+// QD-PRECISION (WRAPPER-FAMILY) — printed only when a clone row's why= is the forwarder family's (cloneidiom.h kCloneForwarderWhy).
+inline constexpr const char* kQdForwarderLegend =
+    "why=\"thin forwarders, different targets\" on a clone row: every member carries a decorator, annotation, attribute or "
+    "registration macro, and its body is one or two statements that only pass arguments on to functions this repository defines; "
+    "no member calls only what another calls, so the shared text is the signature and the plumbing, not the work; reported minor. ";
+
 // QD-SHRINK-PAIR — printed only when a clone row's why= says it crossed the bar because a member shrank (quality.h demoteShrinkOnlyClones).
 inline constexpr const char* kQdShrinkLegend =
     "why=\"... crossed the bar because X shrank N->M tok\" on a clone row: every member existed at the base, a member's body lost "
@@ -2150,16 +2156,24 @@ inline bool qdAnyLegendRow( const QualityDeltaLegendParts& p, Pred pred )
     return std::ranges::any_of( p.rows, pred ) || std::ranges::any_of( p.disclosedRows, pred );
 }
 
-// The two readings of a clone row's why=: the operand path's (QD-IDIOM-ELEMTYPE) and the shrink rule's (QD-SHRINK-PAIR).
-enum class CloneWhyReading : std::uint8_t { Operands, Shrink };
+// The three readings of a clone row's why=: the operand path's (QD-IDIOM-ELEMTYPE), the shrink rule's (QD-SHRINK-PAIR) and the
+// forwarder family's (QD-PRECISION). Row order IS the enum's declaration order.
+enum class CloneWhyReading : std::uint8_t { Operands, Shrink, Forwarders };
+inline constexpr const char* kQdCloneWhyLegends[] = { kQdOperandLegend, kQdShrinkLegend, kQdForwarderLegend };
+static_assert( std::size( kQdCloneWhyLegends ) == std::size_t( CloneWhyReading::Forwarders ) + 1, "one legend sentence per CloneWhyReading" );
+
+// Which reading a non-empty clone why= is.
+inline CloneWhyReading cloneWhyReadingOf( std::string_view why ) noexcept
+{
+    return rw::quality::isShrinkOnlyWhy( why ) ? CloneWhyReading::Shrink : why == rw::kCloneForwarderWhy ? CloneWhyReading::Forwarders : CloneWhyReading::Operands;
+}
 
 // The sentence for `reading` when a clone row's why= is of that reading, else "" (kept out of emitQualityDeltaLegend's own branches).
 inline const char* qdCloneWhyLegendFor( const QualityDeltaLegendParts& p, CloneWhyReading reading )
 {
-    const bool wantShrink = reading == CloneWhyReading::Shrink;
-    const bool any        = qdAnyLegendRow( p, [ wantShrink ]( const rw::quality::Regression& r )
-                                            { return ( r.kind == "duplication" || r.kind == "new-clone-of-reused-helper" ) && !r.why.empty() && rw::quality::isShrinkOnlyWhy( r.why ) == wantShrink; } );
-    return !any ? "" : wantShrink ? kQdShrinkLegend : kQdOperandLegend;
+    const bool any = qdAnyLegendRow( p, [ reading ]( const rw::quality::Regression& r )
+                                     { return ( r.kind == "duplication" || r.kind == "new-clone-of-reused-helper" ) && !r.why.empty() && cloneWhyReadingOf( r.why ) == reading; } );
+    return any ? kQdCloneWhyLegends[ std::size_t( reading ) ] : "";
 }
 
 // QD-REPEATED-DECISION's sentence when a row's fix= names a repeated decision or loop, else "".
@@ -2238,6 +2252,7 @@ inline void emitQualityDeltaRowLegend( const QualityDeltaLegendParts& p, std::FI
         }
         rw::emitRaw( out, qdCloneWhyLegendFor( p, CloneWhyReading::Operands ) );
         rw::emitRaw( out, qdCloneWhyLegendFor( p, CloneWhyReading::Shrink ) );
+        rw::emitRaw( out, qdCloneWhyLegendFor( p, CloneWhyReading::Forwarders ) );
     }
     for( const QdRowReadingLegend& reading : kQdRowReadings )
     {

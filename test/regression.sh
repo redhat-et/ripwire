@@ -1021,6 +1021,7 @@ for _g in \
     qdmonstercheck \
     qdpassoncecheck \
     qdperfshapecheck \
+    qdprecisioncheck \
     qdrangecheck \
     qdrefpaircheck \
     qdrenameidentitycheck \
