@@ -1741,14 +1741,17 @@ inline UnservedDefs unservedByOffset( const rw::IngestResult& ing, const std::ve
 
 // EXPAND-WINDOW (src/expandwindow.h): a long body is windowed on a ONE-token, ONE-definition --expand only, on the default page. Served as before:
 // an ambiguous name or several tokens (the #289 multi-definition answers), a NAME:START-END slice (the caller's own range), an explicit
-// --pack-budget-bytes (the caller's size), --page-bytes=0 (the whole answer, which full_next= names) and --for. (--expand refuses --json.)
+// --pack-budget-bytes (the caller's size), --page-bytes=0 (the whole answer, which full_next= names), --for, and --compress (CodeRabbit
+// #1009 #2: compressBody strips comments across the window's elided gaps, so a `/*` opened before a gap and closed inside it deleted
+// the gap marker and the kept lines after it; the compressed body is served as before). (--expand refuses --json.)
 inline bool expandWindowApplies( const rw::Config& cfg, std::size_t definitions, bool sliced ) noexcept
 {
-    return cfg.expand.size() == 1 && definitions == 1 && !sliced && cfg.forTask.empty() && !cfg.packBudgetExplicit && !rw::wholeAnswerAsked( cfg );
+    return cfg.expand.size() == 1 && definitions == 1 && !sliced && cfg.forTask.empty() && !cfg.packBudgetExplicit && !rw::wholeAnswerAsked( cfg )
+        && !cfg.compress;
 }
 
 // EXPAND-WINDOW: the root's full_next= when the render windowed a body: the request's one token (expandWindowApplies) as the whole answer
-// (--page-bytes=0), with the crawl scope, as unserved_next= spells its call. "" when no body was windowed.
+// (--page-bytes=0), with the request's --offset and the crawl scope, as unserved_next= spells its call. "" when no body was windowed.
 inline std::string expandWindowFullNext( const rw::Config& cfg, const rw::EmittedBodies& record )
 {
     if( std::none_of( record.kept.begin(), record.kept.end(), []( const rw::EmittedBody& b ) { return b.isWindowed; } ) )
@@ -1756,7 +1759,9 @@ inline std::string expandWindowFullNext( const rw::Config& cfg, const rw::Emitte
         return {};
     }
     ASSUME( cfg.expand.size() == 1, "only a one-token --expand windows a body (expandWindowApplies)" );
-    return rw::nextAttrXml( rw::nextFlag( "--expand=", cfg.expand.front() ) + " --page-bytes=0" + crawlScopeFlags( cfg ), "full_next" );
+    // an --offset continuation keeps its offset (CodeRabbit #1009 #5): the definitions before it were served by the pages before this one
+    const std::string offset = cfg.pageOffset > 0 ? " --offset=" + std::to_string( cfg.pageOffset ) : std::string();
+    return rw::nextAttrXml( rw::nextFlag( "--expand=", cfg.expand.front() ) + " --page-bytes=0" + offset + crawlScopeFlags( cfg ), "full_next" );
 }
 
 // PG1: `--expand=… --offset=K` continues a many-definition --expand (the offset form of unserved_next=, unservedByOffset): the first K

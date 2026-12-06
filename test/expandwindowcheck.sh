@@ -21,6 +21,8 @@
 #   (K) past the 80-line structural cap the LAST structural line (the tail return) is still kept (fix round 1 MED)
 #   (L) marker coordinates: every windowed body rebuilt from its kept lines + markers equals the --page-bytes=0 body
 #       line for line, and one marker's NAME:A-B slice prints exactly source lines A-B
+#   (M)/(N)/(O) CodeRabbit #1009: --compress serves the body unwindowed (#2); a windowed body's compact legend gives the win= reading,
+#       not the byte-cut truncated= one (#3); an --offset continuation's full_next= keeps --offset (#5)
 # Every arm counts what it saw and FAILs on zero. Red on the pre-window binary: (A), (B), (C), (G) fail there; red on
 # d1b69baa2 (the first window): (I), (J), (K).
 #
@@ -292,6 +294,39 @@ done
 [ "$lsyms" = 8 ] \
     && ok "(L) 8 windowed bodies rebuilt from their markers" \
     || no "(L) only $lsyms of 8 windowed bodies rebuilt"
+
+# ── CodeRabbit #1009 (red on d0d7aabfa): (M) #2 --compress, (N) #3 the compact legend, (O) #5 full_next= keeps --offset ──
+# The fixture: a long C body whose block comment opens in the head (line 34) and closes inside an elided gap, a short `twin`
+# and a long `twin` (the --offset=1 continuation windows the second).
+FX="$TMP/cr1009"; mkdir -p "$FX"
+python3 -I - "$FX" <<'PY'
+import sys
+d = sys.argv[1]
+a = ["int longfn(int x)", "{", "    int a = 0;"] + ["    a += x * %d;" % i for i in range(30)]
+a += ["    /* start of a long comment"] + ["       comment line %d" % i for i in range(20)] + ["       end of comment */"]
+a += ["    a -= %d;" % i for i in range(40)] + ["    if( a > 3 ) {", "        a = 3;", "    }", "    return a;", "}"]
+open(d + "/a.c", "w").write("\n".join(a) + "\n")
+open(d + "/b.c", "w").write("int twin(int x)\n{\n    return x;\n}\n")
+c = ["int twin(int y)", "{"] + ["    y += %d;" % i for i in range(120)] + ["    if( y > 3 ) { y--; }", "    return y;", "}"]
+open(d + "/c.c", "w").write("\n".join(c) + "\n")
+PY
+fx(){ ( cd "$FX" && "$BIN" . --no-cache --top-k=0 "$@" ) 2>"$TMP/err"; }
+fx --expand=longfn --compress >"$TMP/cmp.xml"; rc=$?
+if [ "$rc" = 0 ] && grep -q '<b [^>]*n="longfn"' "$TMP/cmp.xml" && ! grep -q '<b [^>]*win="' "$TMP/cmp.xml" && grep -qF 'return a;' "$TMP/cmp.xml" \
+   && grep -qF 'if( a > 3 )' "$TMP/cmp.xml"; then ok "(M) --compress serves longfn unwindowed: no win=, its if/return kept"
+else no "(M) --compress (rc=$rc): win=$( attr "$TMP/cmp.xml" win ), 'return a;' $( grep -cF 'return a;' "$TMP/cmp.xml" )x"; fi
+fx --expand=longfn >"$TMP/cl.xml"; rc=$?
+if [ "$rc" = 0 ] && grep -q '<b [^>]*win="' "$TMP/cl.xml" && grep -qF '<b win=K/T truncated=1 next=>' "$TMP/cl.xml" \
+   && ! grep -qF '<b truncated=1 lines=lo-hi/T>' "$TMP/cl.xml"; then ok "(N) a windowed body's compact legend reads win= alone, not the byte-cut truncated= clause"
+else no "(N) windowed compact legend (rc=$rc): win clause $( grep -cF '<b win=K/T' "$TMP/cl.xml" ), byte-cut clause $( grep -cF '<b truncated=1 lines=lo-hi/T>' "$TMP/cl.xml" )"; fi
+fx --expand=twin --offset=1 >"$TMP/off.xml"; rc=$?; fnx="$( attr "$TMP/off.xml" full_next )"
+if [ "$rc" = 0 ] && [ -n "$fnx" ]; then
+    eval "set -- $fnx"; fx "$@" >"$TMP/offw.xml"
+    nb="$( grep -o '<b [^>]*n="twin"' "$TMP/offw.xml" | grep -c . )"
+    if printf '%s' "$fnx" | grep -q -- '--offset=1' && [ "$nb" = 1 ] && grep -q '<b [^>]*p="c.c"' "$TMP/offw.xml"; then
+        ok "(O) full_next=\"$fnx\" keeps --offset=1 and serves the one skipped-past definition (c.c) whole"
+    else no "(O) full_next=\"$fnx\" served $nb twin bodies ($( grep -o '<b [^>]*p="[^"]*"' "$TMP/offw.xml" | tr '\n' ' ' ))"; fi
+else no "(O) --expand=twin --offset=1 (rc=$rc): no full_next= (the long twin was not windowed)"; fi
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "SOME FAILED"; fi
 exit "$fail"

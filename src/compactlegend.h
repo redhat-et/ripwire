@@ -873,7 +873,11 @@ inline constexpr CompactCompletenessTerm kCompactCompletenessTerms[] =
     // three attributes on the <b> (serialize.h kTruncatedBodyLegend is the full reading). ELEMENT-qualified: pr-context's
     // root truncated= and the doctor/naming-calibration truncated= rows below are other elements' attributes.
     // next= is NOT restated here: the generic next= term above rides every document that carries one (review N1).
-    { "truncated",         "<b truncated=1 lines=lo-hi/T>: cut at the byte budget, or at cap_lines= when that is present; lines= shown of its T", true, "b" },
+    // CodeRabbit #1009 #3: a WINDOWED <b> carries truncated=1 too, but no lines=; its own win= reading (below) gives the cause, so this one
+    // steps aside on a payload whose <b> carries win=. Only a one-definition --expand windows (main.cpp expandWindowApplies): that
+    // payload holds one <b>, so no byte-cut body shares it.
+    { "truncated",         "<b truncated=1 lines=lo-hi/T>: cut at the byte budget, or at cap_lines= when that is present; lines= shown of its T", true, "b",
+      MapHeaderRead::No, {}, {}, "b", "win" },
     // review M1: a body whose FIRST line alone exceeds the budget is served whole, never as a fragment
     { "over_ceiling",      "<b over_ceiling=1>: its first line alone exceeds the budget, served whole", true, "b" },
     // CB1: the CAUSE of the cut, not its extent. Without this, truncated= alone would read as "cut at the byte
