@@ -37,6 +37,7 @@
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
+#include "qdfilewalk.h"         // QD-SPEED-2: the worker pool the per-file passes run on (QdPassMemo::walkFiles)
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
 #include "diffhunks.h"          // DiffHunk + gitDiffHunksVsHead + diffHunksMemoized — THE zero-context hunk primitive (extracted from this header 2026-09-27; situ.h's change-set narrowing is its second consumer)
 #include "docparse.h"           // docparse::detail::readWholeFile — THE canonical whole-file byte read (commentcoherence.h names it that); reused rather than re-rolled, see forEachSymbolBody
@@ -2394,21 +2395,11 @@ inline bool tangleCanReachBar( const Symbol& s ) noexcept
 // the tangle kind can rate over its bar (tangleCanReachBar: CR #721 r8), the only bodies a new-function row (and so a move) can be about; 0
 // elsewhere. Same pass, so the corpus is read once. QD-RENAME-IDENTITY: and
 // moveCidOf of every callable in `body`, the identity a rename or move keeps (ContentMoves).
-inline std::vector<std::uint32_t> codeLocByNode( const IngestResult& ing, MoveIdentities* moveOut = nullptr )
+// One symbol's share of codeLocByNode: out[i] and, with `moveOut`, its move identities, its sketch appended to `sketches` (the serial
+// pass's moveOut->sketch; the per-file walk's own slot of that file, concatenated in file order after).
+inline void codeLocOfBody( NodeId i, const Symbol& s, std::string_view body, std::vector<std::uint32_t>& out, MoveIdentities* moveOut,
+                           std::vector<std::pair<NodeId, CloneSketch>>& sketches )
 {
-    PROFILE_SCOPE_DESCRIBE( "qd: codeLocByNode (code lines + move identities, whole corpus)" );
-    std::vector<std::uint32_t> out( ing.symbols.size(), 0 );
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        out[i] = ing.symbols[i].loc;
-    }
-    if( moveOut != nullptr )
-    {
-        moveOut->cid.assign( ing.symbols.size(), 0 );
-        moveOut->body.assign( ing.symbols.size(), 0 );
-    }
-    forEachSymbolBody( ing, [ & ]( NodeId i, const Symbol& s, std::string_view body )
-    {
         if( s.kind == SymKind::Section || s.kind == SymKind::ModuleScope )
         {
             return;   // a markdown SECTION is prose: there is no code/comment line to separate, and counting
@@ -2431,9 +2422,36 @@ inline std::vector<std::uint32_t> codeLocByNode( const IngestResult& ing, MoveId
         if( s.ccx > kCcxBar || out[i] > kLocBar || tangleCanReachBar( s ) )
         {
             moveOut->cid[i] = moveOut->body[i];
-            moveOut->sketch.emplace_back( i, moveSketchOf( s, body ) );
+            sketches.emplace_back( i, moveSketchOf( s, body ) );
         }
-    } );
+}
+
+// codeLocByNode's starting values: every node's physical span, and (with `moveOut`) no move identity yet.
+inline std::vector<std::uint32_t> codeLocSeed( const IngestResult& ing, MoveIdentities* moveOut )
+{
+    std::vector<std::uint32_t> out( ing.symbols.size(), 0 );
+    for( NodeId i = 0; i < ing.symbols.size(); ++i )
+    {
+        out[i] = ing.symbols[i].loc;
+    }
+    if( moveOut != nullptr )
+    {
+        moveOut->cid.assign( ing.symbols.size(), 0 );
+        moveOut->body.assign( ing.symbols.size(), 0 );
+    }
+    return out;
+}
+
+inline std::vector<std::uint32_t> codeLocByNode( const IngestResult& ing, MoveIdentities* moveOut = nullptr )
+{
+    PROFILE_SCOPE_DESCRIBE( "qd: codeLocByNode (code lines + move identities, whole corpus)" );
+    std::vector<std::uint32_t> out = codeLocSeed( ing, moveOut );
+    std::vector<std::pair<NodeId, CloneSketch>> sketches;
+    forEachSymbolBody( ing, [ & ]( NodeId i, const Symbol& s, std::string_view body ) { codeLocOfBody( i, s, body, out, moveOut, sketches ); } );
+    if( moveOut != nullptr )
+    {
+        moveOut->sketch = std::move( sketches );
+    }
     return out;
 }
 
@@ -2677,19 +2695,21 @@ inline bool trailingParamHasDefault( std::string_view signature ) noexcept
 
 // The per-NODE answer for THIS tree, read off each symbol's own signature bytes in the same one-pass shape
 // codeLocByNode uses. forEachSymbolBody hands back [sigStartByte, endByte), and the signature is its prefix.
+// One symbol's answer: 1 when its signature's last parameter has a default.
+inline std::uint8_t trailingDefaultOfBody( const Symbol& s, std::string_view body )
+{
+    const std::size_t sigLen = s.sigEndByte > s.sigStartByte ? std::size_t( s.sigEndByte - s.sigStartByte ) : 0;
+    if( sigLen == 0 || sigLen > body.size() )
+    {
+        return 0;
+    }
+    return trailingParamHasDefault( body.substr( 0, sigLen ) ) ? 1 : 0;
+}
 inline std::vector<std::uint8_t> trailingDefaultByNode( const IngestResult& ing )
 {
     PROFILE_SCOPE_DESCRIBE( "qd delta: trailingDefaultByNode" );
     std::vector<std::uint8_t> out( ing.symbols.size(), 0 );
-    forEachSymbolBody( ing, [ & ]( NodeId i, const Symbol& s, std::string_view body )
-    {
-        const std::size_t sigLen = s.sigEndByte > s.sigStartByte ? std::size_t( s.sigEndByte - s.sigStartByte ) : 0;
-        if( sigLen == 0 || sigLen > body.size() )
-        {
-            return;
-        }
-        out[i] = trailingParamHasDefault( body.substr( 0, sigLen ) ) ? 1 : 0;
-    } );
+    forEachSymbolBody( ing, [ & ]( NodeId i, const Symbol& s, std::string_view body ) { out[i] = trailingDefaultOfBody( s, body ); } );
     return out;
 }
 
@@ -7683,25 +7703,55 @@ struct DefectTreeTables
     defectshape::EnumTable    enums;
     defectshape::NameSetTable names;
 };
-inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline )
+// `workers` > 1 (QD-SPEED-2): the C-family files are read and parsed on that many workers, each file's enums and name sets
+// into its own slot, added in file order after: the same tables the one-thread loop builds.
+inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, std::size_t workers = 1 )
 {
     DefectTreeTables                  t;
     std::vector<defectshape::NameSet> nameSets;
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    struct FileTables
+    {
+        decltype( defectshape::cEnumsOf( std::string_view() ) ) enums;
+        std::vector<defectshape::NameSet>                         names;
+    };
+    std::vector<FileTables> slots( workers > 1 ? ing.files.size() : 0 );
+    const auto tablesOfFile = [ & ]( std::uint32_t f, FileTables& into )
     {
         const DefectScan scan = defectScanOf( relForHash( ing.files[f], root ) );
         if( !fileIsInBaseline( fileInBaseline, f ) || ( scan != DefectScan::Cpp && scan != DefectScan::C ) )
         {
-            continue;
+            return;
         }
         const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
         if( bytes )
         {
-            for( auto& d : defectshape::cEnumsOf( *bytes ) )
-            {
-                t.enums.add( std::move( d ) );
-            }
-            defectshape::appendNameSetsOfCpp( *bytes, nameSets );
+            into.enums = defectshape::cEnumsOf( *bytes );
+            defectshape::appendNameSetsOfCpp( *bytes, into.names );
+        }
+    };
+    const auto addTables = [ & ]( FileTables& from )
+    {
+        for( auto& d : from.enums )
+        {
+            t.enums.add( std::move( d ) );
+        }
+        nameSets.insert( nameSets.end(), std::make_move_iterator( from.names.begin() ), std::make_move_iterator( from.names.end() ) );
+    };
+    if( workers > 1 )
+    {
+        quality::filewalk::forEachFile( ing.files.size(), workers, [ & ]( std::size_t f ) { tablesOfFile( std::uint32_t( f ), slots[f] ); } );
+        for( FileTables& slot : slots )
+        {
+            addTables( slot );
+        }
+    }
+    else
+    {
+        for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+        {
+            FileTables one;
+            tablesOfFile( f, one );
+            addTables( one );
         }
     }
     t.enums.seal();
@@ -7712,34 +7762,51 @@ inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::strin
 // `macroOverride`, when given, is the macro-name set to scan C++ files against instead of this index's own — the whole
 // tree's, when this index holds only some of its files (a degraded --quality-delta=A..B's changed files).
 // `shellCut`, when given, counts the shell files whose scan the nesting budget cut (shstatus kMaxShellNest): the answer's shell_cut=.
-inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
-                                                const std::vector<std::string>* macroOverride = nullptr, std::uint32_t* shellCut = nullptr )
+// What defectSitesOf judges every file against, built once per tree before any file is scanned: the definitions per file and their
+// spans, the macro names, and the C-family tables. `workers` > 1: the tables' C-family read runs on that many workers.
+struct DefectTree
 {
-    PROFILE_SCOPE_DESCRIBE( "qd: defectSitesOf (defect-shape sites, whole corpus)" );
-    std::vector<DefectSiteAt> out;
-    const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
-    const DefSpansByFile           spans      = defSpansByFile( ing, byFile );   // row 3: the file's defs once, not once per site
-    const std::vector<std::string> ownMacros  = macroOverride == nullptr ? cFamilyMacroNames( ing ) : std::vector<std::string>{};
-    const std::vector<std::string>& treeMacros = macroOverride == nullptr ? ownMacros : *macroOverride;
-    const DefectTreeTables          tables     = cFamilyDefectTables( ing, root, fileInBaseline );
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
-    {
-        if( !fileIsInBaseline( fileInBaseline, f ) )
-        {
-            continue;
-        }
-        const std::string_view rel  = relForHash( ing.files[f], root );
-        const DefectScan       scan = defectScanOf( rel );
-        if( scan == DefectScan::None )
-        {
-            continue;
-        }
-        const std::uint64_t        fileAnchor = defectFileAnchor( rel );
-        std::optional<std::string> bytes      = docparse::detail::readWholeFile( diskPath( ing, f ) );
+    std::string_view               root;
+    const std::vector<char>*       fileInBaseline = nullptr;
+    SymbolsByFile                  byFile;
+    DefSpansByFile                 spans;
+    std::vector<std::string>       ownMacros;
+    const std::vector<std::string>* treeMacros = nullptr;
+    DefectTreeTables               tables;
+};
+inline void defectTreeOf( DefectTree& t, const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
+                          const std::vector<std::string>* macroOverride, std::size_t workers )
+{
+    t.root           = root;
+    t.fileInBaseline = fileInBaseline;
+    t.byFile         = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
+    t.spans          = defSpansByFile( ing, t.byFile );   // row 3: the file's defs once, not once per site
+    t.ownMacros      = macroOverride == nullptr ? cFamilyMacroNames( ing ) : std::vector<std::string>{};
+    t.treeMacros     = macroOverride == nullptr ? &t.ownMacros : macroOverride;
+    t.tables         = cFamilyDefectTables( ing, root, fileInBaseline, workers );
+}
+// Whether file f is scanned at all: a baseline file whose language has a defect-shape scanner.
+inline bool defectScansFile( const IngestResult& ing, const DefectTree& t, std::uint32_t f )
+{
+    return fileIsInBaseline( t.fileInBaseline, f ) && defectScanOf( relForHash( ing.files[f], t.root ) ) != DefectScan::None;
+}
+// One scanned file's records and sites, appended to `out` in the order the whole-tree loop appended them; `bytes` its text (nullopt:
+// it did not read, so it leaves the unreadable record). Writes only `out` and `shellCut`: files may be scanned on several threads.
+inline void defectSitesOfFile( const IngestResult& ing, const DefectTree& t, std::uint32_t f, const std::optional<std::string>& bytes,
+                               std::vector<DefectSiteAt>& out, std::uint32_t* shellCut )
+{
+        const std::string_view root       = t.root;
+        const SymbolsByFile&   byFile     = t.byFile;
+        const DefSpansByFile&  spans      = t.spans;
+        const std::vector<std::string>& treeMacros = *t.treeMacros;
+        const DefectTreeTables& tables    = t.tables;
+        const std::string_view rel        = relForHash( ing.files[f], root );
+        const DefectScan       scan       = defectScanOf( rel );
+        const std::uint64_t    fileAnchor = defectFileAnchor( rel );
         if( !bytes )
         {
             out.push_back( { { fileAnchor, kDefectFileUnreadable }, kNoNode, f, 0 } );
-            continue;
+            return;
         }
         out.push_back( { { fileAnchor, kDefectFilePresent }, kNoNode, f, 0 } );
         const std::string_view          src = *bytes;
@@ -7827,8 +7894,29 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
             const std::uint32_t line   = static_cast<std::uint32_t>( 1 + ( rw::sortutil::lowerBound( newlineAt, st.startByte ) - newlineAt.begin() ) );
             out.push_back( { { anchor, defectSiteValue( st.facet, st.text ) }, owner, f, line, st.call, st.why, defectLegacySiteValues( st.facet, st.text ) } );
         }
-    }
+}
+
+// The whole tree's sites in their one order: by key, ties in file order (a stable sort of the file-order concatenation).
+inline void sortDefectSites( std::vector<DefectSiteAt>& out )
+{
     std::stable_sort( out.begin(), out.end(), []( const DefectSiteAt& a, const DefectSiteAt& b ) { return a.key < b.key; } );
+}
+
+inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
+                                                const std::vector<std::string>* macroOverride = nullptr, std::uint32_t* shellCut = nullptr )
+{
+    PROFILE_SCOPE_DESCRIBE( "qd: defectSitesOf (defect-shape sites, whole corpus)" );
+    std::vector<DefectSiteAt> out;
+    DefectTree                tree;
+    defectTreeOf( tree, ing, root, fileInBaseline, macroOverride, 1 );
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        if( defectScansFile( ing, tree, f ) )
+        {
+            defectSitesOfFile( ing, tree, f, docparse::detail::readWholeFile( diskPath( ing, f ) ), out, shellCut );
+        }
+    }
+    sortDefectSites( out );
     return out;
 }
 
@@ -7869,6 +7957,7 @@ inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g,
 struct QdPassRunCounts
 {
     std::atomic<std::uint32_t> keys{ 0 }, codeLoc{ 0 }, publicApi{ 0 }, bodyHash{ 0 }, defectSites{ 0 }, coupling{ 0 }, macroIds{ 0 };
+    std::atomic<std::uint32_t> trailingDefault{ 0 }, similarRun{ 0 };   // QD-SPEED-2: the delta side's two signature passes
 };
 inline QdPassRunCounts& qdPassRuns() noexcept
 {
@@ -7876,11 +7965,41 @@ inline QdPassRunCounts& qdPassRuns() noexcept
     return counts;
 }
 
+// ── similar-argument lists (QD-SWAP-1117, report-only: similarargs.h) ─────────────────────────────────
+// The longest run of adjacent same-typed parameters of each C or C++ function or method definition, read off its own
+// signature bytes ([sigStartByte, sigEndByte), the span trailingDefaultByNode reads); 0 where there is none.
+inline std::uint8_t similarRunOfBody( const Symbol& s, std::string_view body )
+{
+    const std::size_t sigLen     = s.sigEndByte > s.sigStartByte ? std::size_t( s.sigEndByte - s.sigStartByte ) : 0;
+    const bool        isCallable = s.kind == SymKind::Function || s.kind == SymKind::Method;
+    if( sigLen == 0 || sigLen > body.size() || !isCallable || !langFacts( s.lang ).typeFirstParameters )
+    {
+        return 0;
+    }
+    return std::uint8_t( std::min<std::uint32_t>( similarargs::longestSimilarRun( { .text = body.substr( 0, sigLen ), .name = s.name } ), UINT8_MAX ) );
+}
+inline std::vector<std::uint8_t> similarRunByNode( const IngestResult& ing )
+{
+    std::vector<std::uint8_t> out( ing.symbols.size(), 0 );
+    forEachSymbolBody( ing, [ & ]( NodeId i, const Symbol& s, std::string_view body ) { out[i] = similarRunOfBody( s, body ); } );
+    return out;
+}
+
+// QD-SPEED-2 — the per-file values one QdPassMemo::walkFiles call computes together (each only when not already held).
+struct FileWalkWants
+{
+    bool codeLoc = false, publicApi = false, bodyHash = false, defects = false, macroIds = false, trailingDefault = false, similarRun = false;
+};
+
 struct QdPassMemo
 {
     const Graph* g = nullptr;
     std::string  root;
     MoveIdentities moveIds;   // filled by codeLoc()
+
+    // QD-SPEED-2 — computes every wanted value this memo does not hold yet in ONE walk over the files: each file is read once and
+    // every wanted pass runs on it, on up to filewalk::kMaxWorkers workers; the accessors below then serve them. See walkFiles.
+    void walkFiles( const IngestResult& ing, FileWalkWants want );
 
     const std::vector<std::uint64_t>& keys( const IngestResult& ing )
     {
@@ -7967,6 +8086,24 @@ struct QdPassMemo
         }
         return *macroIds_;
     }
+    const std::vector<std::uint8_t>& trailingDefault( const IngestResult& ing )
+    {
+        if( !trailingDefault_ )
+        {
+            trailingDefault_ = trailingDefaultByNode( ing );
+            qdPassRuns().trailingDefault.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *trailingDefault_;
+    }
+    const std::vector<std::uint8_t>& similarRun( const IngestResult& ing )
+    {
+        if( !similarRun_ )
+        {
+            similarRun_ = similarRunByNode( ing );
+            qdPassRuns().similarRun.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *similarRun_;
+    }
     // QD-COUPLING: the file graph, the directory rollup and the class facts (qcoupling.h).
     const CouplingSnap& coupling( const IngestResult& ing )
     {
@@ -7987,7 +8124,10 @@ private:
         {
             return;
         }
-        gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets = bodyHashSetsBySym( ing, root );
+        adoptBodyHashSets( bodyHashSetsBySym( ing, root ) );
+    }
+    void adoptBodyHashSets( gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets )
+    {
         bodyHash_ = foldBodyHashSets( sets );
         for( auto& [ key, hs ] : sets )
         {
@@ -8008,7 +8148,199 @@ private:
     std::uint32_t                                               defectShellCut_ = 0;
     std::optional<CouplingSnap>                                 coupling_;
     std::optional<std::vector<NodeId>>                          macroIds_;
+    std::optional<std::vector<std::uint8_t>>                    trailingDefault_;
+    std::optional<std::vector<std::uint8_t>>                    similarRun_;
 };
+
+// QD-SPEED-2 — THE PER-FILE PASS DRIVER. Before, each wanted value was its own whole-tree pass on this thread, each opening and
+// reading every file again (forEachSymbolBody, defectSitesOf, apiByNode). Here each file is read ONCE (the C-family enum and
+// name tables, which every C-family scan reads, are their own walk first) and every wanted pass runs on its bytes, on up to
+// filewalk::kMaxWorkers workers. A worker writes only its file's slots: a per-node value at a node of that file (code lines,
+// move identities, raw-body hash, register-macro flag, trailing default, similar run, public decision), or the file's own
+// list (move sketches, defect sites). The merge below walks the files in id order, so every list is the serial pass's list in
+// the serial order and every value is the serial value, for any worker count. The per-file bodies are the serial passes' own
+// (codeLocOfBody, trailingDefaultOfBody, similarRunOfBody, registersItself, defectSitesOfFile, apiJudgeFile), so the two
+// cannot drift. NO WALK (each accessor then runs its own serial pass, as before): RIPWIRE_QD_SERIAL=1 (the kill switch), a
+// multi-root ingest (a body pass reads a file's labeled path, the defect scan its disk path: one read cannot stand for both),
+// and an armed dependency log (infra/depwatch.h: its rows are in read order, which a pool would shuffle).
+inline void QdPassMemo::walkFiles( const IngestResult& ing, FileWalkWants want )
+{
+    want.codeLoc         = want.codeLoc && !codeLoc_;
+    want.publicApi       = want.publicApi && !publicByNode_;
+    want.bodyHash        = want.bodyHash && !bodyHash_;
+    want.defects         = want.defects && !defectSites_;
+    want.macroIds        = want.macroIds && !macroIds_;
+    want.trailingDefault = want.trailingDefault && !trailingDefault_;
+    want.similarRun      = want.similarRun && !similarRun_;
+    const bool bodyPass = want.codeLoc || want.bodyHash || want.macroIds || want.trailingDefault || want.similarRun;
+    if( ( !bodyPass && !want.defects && !want.publicApi ) || filewalk::serialAsked() || !ing.realPaths.empty() || depwatch::armed() )
+    {
+        return;
+    }
+    PROFILE_SCOPE_DESCRIBE( "qd: walkFiles (every per-file pass, one read per file, on the pool)" );
+    const std::size_t files   = ing.files.size();
+    const std::size_t workers = filewalk::workersFor( files );
+    const std::size_t nodes   = ing.symbols.size();
+    // the inputs every file reads, built once on this thread
+    const SymbolsByFile bodyIds = bodyPass ? symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte; } ) : SymbolsByFile();
+    const std::vector<std::string> macroNames = want.macroIds ? registeredMacroNames( root ) : std::vector<std::string>();
+    DefectTree defectTree;
+    if( want.defects )
+    {
+        defectTreeOf( defectTree, ing, root, nullptr, nullptr, workers );
+    }
+    const publicapi::ApiTree         apiTree = want.publicApi ? publicapi::apiTreeOf( ing, root ) : publicapi::ApiTree();
+    std::vector<std::vector<NodeId>> apiIds  = want.publicApi ? publicapi::defsByFile( ing, {} ) : std::vector<std::vector<NodeId>>();
+    // the slots
+    MoveIdentities             moves;
+    std::vector<std::uint32_t> loc = want.codeLoc ? codeLocSeed( ing, &moves ) : std::vector<std::uint32_t>();
+    std::vector<std::vector<std::pair<NodeId, CloneSketch>>> sketchesOf( want.codeLoc ? files : 0 );
+    NodeBodyHashes             bodyHashes;
+    if( want.bodyHash )
+    {
+        bodyHashes.hash.assign( nodes, 0 );
+        bodyHashes.hasBody.assign( nodes, 0 );
+    }
+    std::vector<char>                      macroFlag( want.macroIds ? nodes : 0, 0 );
+    std::vector<std::uint8_t>              trailing( want.trailingDefault ? nodes : 0, 0 );
+    std::vector<std::uint8_t>              similar( want.similarRun ? nodes : 0, 0 );
+    std::vector<std::uint8_t>              api( want.publicApi ? nodes : 0, 0 );
+    std::vector<std::vector<DefectSiteAt>> defectsOf( want.defects ? files : 0 );
+    std::atomic<std::uint32_t>             shellCut{ 0 };
+    filewalk::forEachFile( files, workers, [ & ]( std::size_t fi )
+    {
+        const std::uint32_t f = std::uint32_t( fi );
+        const bool bodiesHere = bodyPass && !bodyIds[f].empty();
+        const bool defectHere = want.defects && defectScansFile( ing, defectTree, f );
+        const publicapi::ApiFileNeeds apiNeeds = want.publicApi ? publicapi::apiFileNeeds( ing, root, f, apiIds[f] ) : publicapi::ApiFileNeeds::Nothing;
+        if( !bodiesHere && !defectHere && apiNeeds != publicapi::ApiFileNeeds::Text )
+        {
+            if( apiNeeds == publicapi::ApiFileNeeds::NoText )
+            {
+                publicapi::apiJudgeFile( ing, apiTree, f, apiIds[f], {}, api );
+            }
+            return;
+        }
+        const std::optional<std::string> bytes = docparse::detail::readWholeFile( ing.files[f] );   // == diskPath: realPaths is empty here
+        filewalk::walkCounts().filesRead.fetch_add( 1, std::memory_order_relaxed );
+        if( bodiesHere && bytes && !bytes->empty() )   // forEachSymbolBody's rules: an unreadable or empty file holds no body
+        {
+            const std::string_view file( *bytes );
+            for( NodeId i : bodyIds[f] )
+            {
+                const Symbol& s = ing.symbols[i];
+                if( s.endByte > file.size() || s.sigStartByte >= s.endByte )
+                {
+                    continue;
+                }
+                const std::string_view body = file.substr( s.sigStartByte, s.endByte - s.sigStartByte );
+                if( want.codeLoc )
+                {
+                    codeLocOfBody( i, s, body, loc, &moves, sketchesOf[f] );
+                }
+                if( want.bodyHash )
+                {
+                    bodyHashes.hash[i]    = fnv1a64( body );
+                    bodyHashes.hasBody[i] = 1;
+                }
+                if( want.macroIds && !macroNames.empty() )
+                {
+                    macroFlag[i] = registersItself( s, file, body, macroNames ) ? 1 : 0;
+                }
+                if( want.trailingDefault )
+                {
+                    trailing[i] = trailingDefaultOfBody( s, body );
+                }
+                if( want.similarRun )
+                {
+                    similar[i] = similarRunOfBody( s, body );
+                }
+            }
+        }
+        if( defectHere )
+        {
+            std::uint32_t cut = 0;
+            defectSitesOfFile( ing, defectTree, f, bytes, defectsOf[f], &cut );
+            shellCut.fetch_add( cut, std::memory_order_relaxed );
+        }
+        if( apiNeeds != publicapi::ApiFileNeeds::Nothing )
+        {
+            publicapi::apiJudgeFile( ing, apiTree, f, apiIds[f], bytes ? std::string_view( *bytes ) : std::string_view(), api );
+        }
+    } );
+    // the merge, in file order, on this thread
+    if( want.codeLoc )
+    {
+        for( auto& fileSketches : sketchesOf )
+        {
+            moves.sketch.insert( moves.sketch.end(), std::make_move_iterator( fileSketches.begin() ), std::make_move_iterator( fileSketches.end() ) );
+        }
+        measureCallableNotItsContainer( ing, keys( ing ), loc );
+        moveIds  = std::move( moves );
+        codeLoc_ = std::move( loc );
+        qdPassRuns().codeLoc.fetch_add( 1, std::memory_order_relaxed );
+    }
+    if( want.bodyHash )
+    {
+        gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets;   // bodyHashSetsBySym's value: pathQualifiedKey → its sorted hashes
+        for( std::uint32_t f = 0; f < files; ++f )
+        {
+            for( NodeId i : bodyIds[f] )
+            {
+                if( bodyHashes.hasBody[i] != 0 )
+                {
+                    const Symbol& s = ing.symbols[i];
+                    sets[ pathQualifiedKey( relForHash( ing.files[ s.fileId ], root ), s ) ].push_back( bodyHashes.hash[i] );
+                }
+            }
+        }
+        for( auto& [ key, hs ] : sets )
+        {
+            std::sort( hs.begin(), hs.end() );
+        }
+        adoptBodyHashSets( std::move( sets ) );
+    }
+    if( want.macroIds )
+    {
+        std::vector<NodeId> ids;
+        for( NodeId i = 0; i < macroFlag.size(); ++i )
+        {
+            if( macroFlag[i] != 0 )
+            {
+                ids.push_back( i );
+            }
+        }
+        macroIds_ = std::move( ids );
+        qdPassRuns().macroIds.fetch_add( 1, std::memory_order_relaxed );
+    }
+    if( want.trailingDefault )
+    {
+        trailingDefault_ = std::move( trailing );
+        qdPassRuns().trailingDefault.fetch_add( 1, std::memory_order_relaxed );
+    }
+    if( want.similarRun )
+    {
+        similarRun_ = std::move( similar );
+        qdPassRuns().similarRun.fetch_add( 1, std::memory_order_relaxed );
+    }
+    if( want.publicApi )
+    {
+        publicByNode_ = std::move( api );
+        qdPassRuns().publicApi.fetch_add( 1, std::memory_order_relaxed );
+    }
+    if( want.defects )
+    {
+        std::vector<DefectSiteAt> sites;
+        for( auto& fileSites : defectsOf )
+        {
+            sites.insert( sites.end(), std::make_move_iterator( fileSites.begin() ), std::make_move_iterator( fileSites.end() ) );
+        }
+        sortDefectSites( sites );
+        defectShellCut_ = shellCut.load( std::memory_order_relaxed );
+        defectSites_    = std::move( sites );
+        qdPassRuns().defectSites.fetch_add( 1, std::memory_order_relaxed );
+    }
+}
 
 inline QdPassMemo& TreePasses::memo( const IngestResult& ing, const Graph& g, std::string_view root )
 {
@@ -8103,6 +8435,14 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     QdPassMemo  ownMemo;
     TreePasses& treePasses = passes != nullptr ? *passes : ownPasses;
     QdPassMemo& memo       = passMemoOf( treePasses, ownMemo, ing, g, root );   // QD-PASS-ONCE: the delta side reads these too
+    // QD-SPEED-2: this side's per-file values in one walk; with a shared memo (the identity basis: the delta judges this ingest next)
+    // the delta's too, so the files are read once for both sides. A masked defect scan is another value (computed by its own pass).
+    const bool shared = passes != nullptr;
+    memo.walkFiles( ing, { .codeLoc = true, .publicApi = true,
+                           .bodyHash = ( scope.kinds & ( kindBit( "short-horizon-churn" ) | kindBit( "new-clone-of-reused-helper" ) | kindBit( "duplication" ) | kindBit( "perf-shape" ) ) ) != 0,
+                           .defects  = kindSelected( scope.kinds, "defect-shape" ) && scope.macroOverride == nullptr && ( fileInBaseline == nullptr || shared ),
+                           .macroIds = kindSelected( scope.kinds, "dead-code" ),
+                           .trailingDefault = shared, .similarRun = shared && kindSelected( scope.kinds, "params" ) } );
     const std::vector<std::uint64_t>& keyOf        = memo.keys( ing );      // path-qualified ALWAYS — see qualityKey
     const std::vector<std::uint32_t>& codeLoc      = memo.codeLoc( ing );   // Q-DIAL-3: CODE lines; EXTENT-CTOR: the same rule computeDelta applies
     const MoveIdentities&             moveIds      = memo.moveIds;          // MOVED-BODY: the move identity of every body over a bar
@@ -12824,24 +13164,6 @@ inline std::pair<std::string, std::string> scopeDisclosure( const Scope& scope, 
     return out;
 }
 
-// ── similar-argument lists (QD-SWAP-1117, report-only: similarargs.h) ─────────────────────────────────
-// The longest run of adjacent same-typed parameters of each C or C++ function or method definition, read off its own
-// signature bytes ([sigStartByte, sigEndByte), the span trailingDefaultByNode reads); 0 where there is none.
-inline std::vector<std::uint8_t> similarRunByNode( const IngestResult& ing )
-{
-    std::vector<std::uint8_t> out( ing.symbols.size(), 0 );
-    forEachSymbolBody( ing, [ & ]( NodeId i, const Symbol& s, std::string_view body )
-    {
-        const std::size_t sigLen     = s.sigEndByte > s.sigStartByte ? std::size_t( s.sigEndByte - s.sigStartByte ) : 0;
-        const bool        isCallable = s.kind == SymKind::Function || s.kind == SymKind::Method;
-        if( sigLen == 0 || sigLen > body.size() || !isCallable || !langFacts( s.lang ).typeFirstParameters )
-        {
-            return;
-        }
-        out[i] = std::uint8_t( std::min<std::uint32_t>( similarargs::longestSimilarRun( { .text = body.substr( 0, sigLen ), .name = s.name } ), UINT8_MAX ) );
-    } );
-    return out;
-}
 
 // One qualityKey's longest run: `at` the definition that holds it (the first, in id order), `maxParams` the key's
 // parameter count as paramsBySym aggregates it (the MAX over every definition of the key).
@@ -12853,9 +13175,10 @@ struct SimilarKeyRun
     std::uint32_t maxParams = 0;
 };
 // Every key that holds a run of similarargs::kSimilarRunMin or more, ascending by key.
-inline std::vector<SimilarKeyRun> similarRunsByKey( const IngestResult& ing, const Graph& g, const std::vector<std::uint64_t>& keyByNode )
+// `runByNode`: similarRunByNode( ing ) (QdPassMemo::similarRun).
+inline std::vector<SimilarKeyRun> similarRunsByKey( const IngestResult& ing, const Graph& g, const std::vector<std::uint64_t>& keyByNode,
+                                                    const std::vector<std::uint8_t>& runByNode )
 {
-    const std::vector<std::uint8_t> runByNode = similarRunByNode( ing );
     std::vector<SimilarKeyRun>      perNode;
     for( NodeId i = 0; i < ing.symbols.size() && i < keyByNode.size(); ++i )
     {
@@ -14400,6 +14723,8 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     // it is the "is this an indexed definition at all" gate every pass depends on, NOT the key derivation.
     QdPassMemo  ownMemo;
     QdPassMemo& memo = passMemoOf( passes, ownMemo, ing, g, root );   // QD-PASS-ONCE: what computeSnapshot derived from this ingest is not derived again
+    memo.walkFiles( ing, { .codeLoc = true, .publicApi = true, .defects = kindSelected( scope.kinds, "defect-shape" ) && scope.macroOverride == nullptr,
+                           .macroIds = kindSelected( scope.kinds, "dead-code" ), .trailingDefault = true, .similarRun = kindSelected( scope.kinds, "params" ) } );   // QD-SPEED-2
     const std::vector<std::uint64_t>& keyByNode  = memo.keys( ing );
     const std::vector<std::uint32_t>& nowCodeLoc = memo.codeLoc( ing );   // Q-DIAL-3 and EXTENT-CTOR — the same rules computeSnapshot recorded the baseline with
     const MoveIdentities&             nowMove    = memo.moveIds;
@@ -14853,7 +15178,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         if( r.kind == "params" ) { paramsRowKeys.push_back( r.key ); }
     }
     std::sort( paramsRowKeys.begin(), paramsRowKeys.end() );
-    const std::vector<std::uint8_t> trailingDefaults = trailingDefaultByNode( ing );
+    const std::vector<std::uint8_t>& trailingDefaults = memo.trailingDefault( ing );
 
     ScratchMap<std::uint8_t> apiSeen( ing.symbols.size() );
     const std::vector<std::uint8_t>& publicByNode = memo.publicApi( ing );
@@ -15033,7 +15358,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {
-        appendSimilarArgsRows( regs, { g, base, moved }, similarRunsByKey( ing, g, keyByNode ), existedAtBaseline, stampLoc );
+        appendSimilarArgsRows( regs, { g, base, moved }, similarRunsByKey( ing, g, keyByNode, memo.similarRun( ing ) ), existedAtBaseline, stampLoc );
     }
 
     // ── §D#4-2 short-horizon churn (code rewritten again within two weeks of landing, whoever wrote it) ───────────────────
