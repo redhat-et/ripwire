@@ -686,7 +686,12 @@ tool's index and only the verbs above apply.
 
 ### Interfaces
 
-- **Structured-binding returns** over out-params: `auto [ nodes, edges ] = build( … );`.
+- **Inputs in, outputs out.** Pass every input as an argument. Return every output, and unpack it with structured bindings:
+  `auto [ nodes, edges ] = build( … );`. If an out-param can't be avoided, put it after all the inputs.
+- **Group values that go together into a struct**, when they form a real concept; don't make a grab-bag. Runs of same-type
+  primitives (`size_t, size_t, size_t`) are where callers swap arguments silently, and the type checker can't catch it.
+- **Don't bundle pointers or references into a struct** just to shorten a signature. That hides aliasing. As separate
+  arguments the risk is visible, and `ASSUME_NO_ALIAS` can go on the pair (see "Aliasing" below).
 - **Views at seams** (`std::span`, `std::string_view`). The caller owns the storage; allocate from
   a caller-owned arena.
 - **Symmetric bare scopes** for deterministic RAII teardown.
