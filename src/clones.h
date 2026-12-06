@@ -477,8 +477,12 @@ struct CloneGroup
 {
     std::vector<NodeId> members;
     std::uint32_t       tokens;
-    std::uint8_t        type       = 2;      // 2 = exact (Type-1/2), 3 = gapped near-miss (Type-3)
-    float               similarity = 1.0f;   // 1.0 for exact; LCS-ratio in [kType3MinSimilarity,1) for Type-3
+    std::uint8_t        type       = 2;      // 2 = exact (Type-1/2), 3 = gapped near-miss (Type-3), 4 = shared block (cloneblock.h)
+    float               similarity = 1.0f;   // 1.0 for exact; LCS-ratio in [kType3MinSimilarity,1) for Type-3; run/smaller body for a block
+    // NEARCLONE-BLOCK, type 4 only (zero otherwise): the shared run's first and last line in members[0] and members[1].
+    // `tokens` is then the run's length, not a body's.
+    std::uint32_t       runLine[2] = { 0, 0 };
+    std::uint32_t       runEnd[2]  = { 0, 0 };
 };
 
 // CLONES-PERSIST: findClones runs in two passes over flat arrays (no per-body string, no node map).
@@ -1648,9 +1652,17 @@ struct CloneMeasure
     std::uint8_t simPct   = 0;
     std::uint8_t coverPct = 0;
 };
+// The tokens a member shares with the first: the LCS for a near group; for a block group (NEARCLONE-BLOCK) its contiguous run
+// (cg.tokens), a floor on the LCS, so the same two ratios read it.
+inline std::size_t cloneSharedTokens( const CloneGroup& cg, CloneLcsBits& firstMember, const std::vector<std::uint32_t>& other )
+{
+    return cg.type == 4 ? std::size_t( cg.tokens ) : firstMember.lcs( other );
+}
+// The group types whose measure reads the bodies: near (3) and block (4); an exact group (2) is 100/100 by definition.
+inline constexpr bool cloneTypeReadsBodies( std::uint8_t type ) noexcept { return type == 3 || type == 4; }
 inline CloneMeasure measureCloneGroup( const CloneGroup& cg, const IngestResult& ing )
 {
-    if( cg.type != 3 )
+    if( !cloneTypeReadsBodies( cg.type ) )
     {
         return { 100, 100 };
     }
@@ -1683,7 +1695,7 @@ inline CloneMeasure measureCloneGroup( const CloneGroup& cg, const IngestResult&
     lcs.load( streams.front() );
     for( std::size_t k = 1; k < streams.size(); ++k )
     {
-        const std::size_t shared = lcs.lcs( streams[k] );
+        const std::size_t shared = cloneSharedTokens( cg, lcs, streams[k] );
         const std::size_t a = streams.front().size(), b = streams[k].size();
         m.simPct   = std::min( m.simPct, std::uint8_t( 200 * shared / ( a + b ) ) );
         m.coverPct = std::min( m.coverPct, std::uint8_t( 100 * shared / std::max( a, b ) ) );
