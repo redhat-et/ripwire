@@ -2874,6 +2874,13 @@ QdPartition applyScopeAndAcks( const rw::quality::Scope& scope, DeltaBasis& basi
     return out;
 }
 
+// A FACET NAME selects that facet alone: --ack-only=silent-cap must not also ack a format-arity row in src/silent-cap.cpp
+// because its canonical id holds the word (CR758). The api-surface facets and every defect-shape facet are names.
+inline bool isAckFacetName( std::string_view pat )
+{
+    return pat == "contract-change" || pat == "new-symbol" || std::ranges::find( rw::defectshape::kFacetNames, pat ) != rw::defectshape::kFacetNames.end();
+}
+
 // --ack-only=SUBSTR[,SUBSTR]: ack a SUBSET instead of everything on screen. Without it, the only way to accept one
 // deliberate contract change was to accept the whole report — which is how a ratchet quietly becomes a rubber stamp. A
 // finding matches if a pattern occurs in its kind, its canonical id or its FACET (so "api-surface", "src/quality.h", one
@@ -2900,10 +2907,7 @@ bool ackOnlySelects( std::string_view ackOnly, const rw::quality::Regression& r,
         {
             return gates;
         }
-        // a FACET NAME selects that facet alone: --ack-only=silent-cap must not also ack a format-arity row in
-        // src/silent-cap.cpp because its canonical id holds the word (CR758)
-        if( pat == "contract-change" || pat == "new-symbol"
-            || std::find( rw::defectshape::kFacetNames.begin(), rw::defectshape::kFacetNames.end(), pat ) != rw::defectshape::kFacetNames.end() )
+        if( isAckFacetName( pat ) )
         {
             return r.facet == pat;
         }

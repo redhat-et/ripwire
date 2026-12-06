@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-06, train-072-s1 quality-delta follow-up: RE-PINNED with UPDATE_GOLDEN=1. REFACTOR ONLY: the v49 super-linear record is
+#   written and read by appendSuperLinearBlob / readSuperLinearBlob (both join the manifest, beside the body-set pair) instead
+#   of inline code and two lambdas in serializeSnapshot / deserializeSnapshot. Same bytes; kQSnapCacheScheme stays 49.
+#   Hash 5183f66794…0c294ec565.
 # 2026-12-06, train-072-s1 (#758 silent-cap + QD-SUPERLINEAR S1 on main d0d7aabfa): RE-PINNED with UPDATE_GOLDEN=1 on the train
 #   tip, ONE re-pin for both members (their own pins, 42/43 on older bases, are not taken). kQSnapCacheScheme 47 -> 48 (#758: the
 #   defect-shape site SET grew by silent-cap; defectSitesOf reads its sites through defectSiteAtOf + FileLineTable, the same
