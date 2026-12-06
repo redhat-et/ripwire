@@ -1117,9 +1117,9 @@ struct DeltaBasis
     // and never looks at it, which keeps the two runs' reported findings identical.
     std::vector<rw::quality::CloneIdiomFact> cloneIdioms;
     rw::quality::HistoryUnread               historyUnread;   // hwh-fix4 (N1): history a gating kind could not read (unread_history=, exit 6)
-    // QD-IDENTITY-ONCE: pure passes over the judged ingest (d.ing or tree B), reused by the delta and overlap display.
+    // QD-IDENTITY-ONCE: the facts of the judged ingest (d.ing or tree B), gathered once for the delta and overlap display.
     // In the working-tree form the identity-basis and --show-stale snapshots share them too.
-    rw::quality::TreePasses                  passes;
+    rw::quality::Facts                       facts;
     // D4 best-since source (working-tree form only: the ref-pair form judges two committed trees and reads no ratchet) and what
     // computeDelta hands back beside the rows: the QD-CREDIT-ROW improvements and the ratchet's disclosure.
     rw::quality::DeltaExtras                 extras;
@@ -1156,7 +1156,7 @@ void refPairBasis( const rw::Config& cfg, const std::string& root, RefPairDelta&
     out.regs    = quality::computeDelta( refs.target().ing, refs.target().g, out.baseSel.snapshot,
                                          out.deltaRoot, cfg.excludes, cfg.maxFileBytes, &out.registerMacroExcluded, &out.apiNewSurface,
                                          cfg.qualityAck ? &out.cloneIdioms : nullptr, &out.declinedCallExcluded, &out.valueRefExcluded,
-                                         quality::KindScope{ refs.kinds, refs.macroOverride() }, &out.historyUnread, &out.passes, &out.extras );
+                                         quality::KindScope{ refs.kinds, refs.macroOverride() }, &out.historyUnread, &out.facts, &out.extras );
     out.rustTestExcluded = out.registerMacroExcluded > 0 && quality::anyRustTestScopeDef( refs.target().ing );
 }
 
@@ -1217,7 +1217,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
         // #228 part 1 — the IDENTITY BASIS (quality.h): when the tracked tree already IS HEAD, the baseline is
         // this tree's own snapshot, so a no-op diff is empty by construction instead of by luck. Falls back to
         // the archived HEAD snapshot on any modified tree, unchanged.
-        quality::HeadBasis basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &out.passes );
+        quality::HeadBasis basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &out.facts );
         if( !basis.ok )
         {
             // w1 MED: this used to say "no <file>" in BOTH cases — factually false when the file is a STALE
@@ -1268,7 +1268,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
     out.extras.bestSince = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
     out.extras.baseBodies = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, "HEAD", relPaths ); };   // QD-SHRINK-PAIR
     out.regs = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, &out.registerMacroExcluded, &out.apiNewSurface,
-                                      &out.cloneIdioms, &out.declinedCallExcluded, &out.valueRefExcluded, quality::KindScope{ refs.kinds }, &out.historyUnread, &out.passes, &out.extras );
+                                      &out.cloneIdioms, &out.declinedCallExcluded, &out.valueRefExcluded, quality::KindScope{ refs.kinds }, &out.historyUnread, &out.facts, &out.extras );
     out.rustTestExcluded = out.registerMacroExcluded > 0 && quality::anyRustTestScopeDef( d.ing );
     // hwh-fix4 (N1): against a pinned sidecar the rename record re-files baseline rows; refused on a partial clone, it is unread history
     out.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
@@ -2583,8 +2583,8 @@ DirtyPinVerdict inspectDirtyBaselinePin( const MainDispatch& d, const std::strin
     // statement about the delta, so computing it another way is how the two would come to disagree. #228: on a
     // tree whose tracked files are HEAD this now absorbs nothing, which is what unblocks --quality-baseline on
     // exactly the repositories that needed the escape hatch.
-    quality::TreePasses passes;   // QD-IDENTITY-ONCE: one clone/construct pass for the identity snapshot and the delta below
-    quality::HeadBasis  basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &passes );
+    quality::Facts     facts;   // QD-IDENTITY-ONCE: one gather for the identity snapshot and the delta below
+    quality::HeadBasis basis = quality::computeHeadBasis( root, d.ing, d.g, cfg.rootPath, cfg.maxFileBytes, cfg.excludes, &facts );
     if( !basis.ok )
     {
         return verdict;   // no HEAD tree to compare against — nothing can be absorbed, so nothing is claimed
@@ -2596,9 +2596,9 @@ DirtyPinVerdict inspectDirtyBaselinePin( const MainDispatch& d, const std::strin
     pinExtras.baseBodies = [ pinRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( pinRoot, "HEAD", relPaths ); };
     std::vector<quality::Regression> regs =
         quality::computeDelta( d.ing, d.g, basis.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, nullptr, nullptr, nullptr, nullptr, nullptr,
-                               quality::KindScope{}, &verdict.historyUnread, &passes, &pinExtras );
+                               quality::KindScope{}, &verdict.historyUnread, &facts, &pinExtras );
     quality::applyAckRatchet( regs, acks );
-    quality::mergeOverlappingCloneRows( regs, passes, d.g, d.ing, cfg.rootPath );
+    quality::mergeOverlappingCloneRows( regs, facts, d.g, d.ing, cfg.rootPath );
 
     for( const quality::Regression& r : regs )
     {
@@ -3175,7 +3175,7 @@ std::vector<char> ackOnlyMergedRows( std::string_view ackOnly, DeltaBasis& basis
     } };
     if( !ackOnly.empty() )
     {
-        rw::quality::mergeOverlappingCloneRows( basis.regs, basis.passes, judgedGraph, judgedIndex, basis.deltaRoot, rw::quality::kAllKinds, &overlap );
+        rw::quality::mergeOverlappingCloneRows( basis.regs, basis.facts, judgedGraph, judgedIndex, basis.deltaRoot, rw::quality::kAllKinds, &overlap );
     }
     return std::move( overlap.rows );
 }
@@ -3409,7 +3409,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
 
 // COMPUTE — the counts, the <sa> rows and every root disclosure of one answer. Prints nothing: its stderr lines are
 // emitQdStderrLines'. `staleAcks` are the ledger rows the judged tree no longer supports (the caller computes them, since
-// the bare form's snapshot writes the shared tree passes).
+// the bare form's snapshot writes the shared facts).
 QdReport computeQdReport( const QdComparison& c, std::vector<rw::quality::StaleAck> staleAcks, const std::string& baselineFile )
 {
     PROFILE_SCOPE_DESCRIBE( "qd verb: computeQdReport" );
@@ -4119,7 +4119,7 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
         part.ackOnlyMerged = ackOnlyMergedRows( cfg.qualityAckOnly, basis, judgedGraph, judgedIndex );
         return runQualityAckWrite( cfg, scope, part, basis, acksFile );
     }
-    quality::mergeOverlappingCloneRows( basis.regs, basis.passes, judgedGraph, judgedIndex, basis.deltaRoot, refs.kinds );
+    quality::mergeOverlappingCloneRows( basis.regs, basis.facts, judgedGraph, judgedIndex, basis.deltaRoot, refs.kinds );
 
     // L2 — stale-ack disclosure (rationale: quality.h's computeStaleAcks). Checked against the CURRENT tree, not the baseline,
     // so it costs one more computeSnapshot; skipped when the ledger is empty. Reported, never gated — the exit code reads the
@@ -4127,11 +4127,11 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     // the working tree there would report acks as stale because of edits that have nothing to do with the comparison.
     // qd-memory-degrade: refPairStaleAcks owns the two range-form departures (a changed-files answer judges none; a kind
     // selection judges its own kinds' acks only). The bare form's snapshot is the working tree's own (d.ing, d.g) and reuses
-    // the clone and construct passes the delta already ran (QD-IDENTITY-ONCE), so it writes basis.passes — here, in view.
+    // the facts the delta already gathered (QD-IDENTITY-ONCE), so it writes basis.facts — here, in view.
     std::vector<quality::StaleAck> staleAcks = basis.acks.empty() ? std::vector<quality::StaleAck>{}
                                              : refPair            ? refPairStaleAcks( basis.acks, refs )
                                                                   : staleAcksOfKinds( basis.acks, refs.selected, [ & ]( const quality::KindScope& ks )
-                                                                                      { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.passes ); } );
+                                                                                      { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.facts ); } );
     // DEP-DELTA: the manifests the compared pair touched (the working-tree form: HEAD against the files on disk, untracked included),
     // found in the changed-path listing unscanned_langs= reads too, so the facts start no listing child of their own
     basis.changedPaths = refPair ? quality::rangeChangedPaths( d.root, refs.baseSha, refs.targetSha ) : quality::worktreeChangedListing( d.root, basis.treeIsHead );

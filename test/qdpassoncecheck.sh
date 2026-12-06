@@ -5,7 +5,7 @@
 # (quality.h computeHeadBasis) takes the HEAD snapshot from the working tree's own ingest, computeDelta then judges that
 # SAME ingest, and a non-empty ack ledger snapshots it a third time. Six values are pure functions of that ingest and
 # each side derived them again: the quality keys, the code-line counts with the move identities, the public surface,
-# the raw-body hashes, the defect sites and the coupling facts. quality::QdPassMemo (riding the TreePasses the sides
+# the raw-body hashes, the defect sites and the coupling facts. quality::Facts (the one object the sides
 # already share) keeps the first derivation.
 #
 # THE ARMS (counts are read off the RIPWIRE_STATS line `ripwire: quality-pass-runs keys=N code_loc=N public_api=N
