@@ -11,6 +11,9 @@
 #   (e) held at baseline: both copies already in the base, an unrelated edit -> no duplication row, exit 0.
 #   (f) nested: the block in a nested def AND in its enclosing function -> block groups, but never outer paired with its own inner.
 #   (g) determinism: (a) twice is byte-identical.
+#   (h) new-new: both copies are NEW in the head (the base holds an unrelated file) -> block_at= rows, every one
+#       origin="new-symbol" and none gating, exit 0 — the duplication origin rule (cloneGroupIsNew): a block row gates only
+#       when a member existed at the baseline, so new code duplicating itself is printed, never gated. Zero rows seen FAILs.
 # Each arm counts what it saw: zero block rows on a positive arm is a FAIL, not a pass.
 #
 # Usage: test/cloneblockcheck.sh [BIN]   (default build/ripwire). Red before the matcher: (a), (b), (c) fail.
@@ -210,6 +213,7 @@ run_case ts    'tsparse >config.ts' 'tsservice >service.ts'
 run_case minor 'pyparsebig >config.py' 'pyservicebig >service.py'
 run_case idiom 'printf "def fmt_value(a, b):\n    return b\n" >fmt.py; pytable test_first 3 >test_fmt.py' 'pytable test_second 5 >>test_fmt.py'
 run_case held  'pyparse >config.py; pyservice >service.py' 'echo "VERSION = 2" >version.py'
+run_case newnew 'echo "VERSION = 1" >version.py' 'pyparse >config.py; pyservice >service.py'
 run_case nested 'pyparse >config.py' '{ echo "def outer(payload, owner):"; echo "    def inner(payload):"; pyblock | sed "s/^/    /"; echo "        return label"; echo "    prefix = owner.strip()"; pyblock; echo "    return inner(payload), prefix, label"; } >outer.py'
 
 seen=0
@@ -234,6 +238,10 @@ if answered nested && [ -n "$groups_nested" ] && ! printf '%s\n' "$groups_nested
 else no "(f) nested: groups=[$groups_nested]"; fi
 "$BIN" "$TMP/py" --quality-delta=HEAD~1..HEAD --legend=compact >"$TMP/py2.out" 2>/dev/null; rc2=$?
 if [ "$rc2" = "$( rc py )" ] && grep -q 'block_at=' "$TMP/py.out" && cmp -s "$TMP/py.out" "$TMP/py2.out"; then ok "(g) deterministic (a block_at= answer)"; else no "(g) py: rc $( rc py ) then $rc2, or no block_at= answer, or the two answers differ"; fi
+n="$( brows newnew | wc -l | tr -d ' ' )"; nn="$( brows newnew | grep -c 'origin="new-symbol"' )"
+if answered newnew && [ "$n" -ge 1 ] && [ "$nn" = "$n" ] && ! brows newnew | grep -q 'gating="1"' && [ "$( rc newnew )" = 0 ]; then
+    ok "(h) new-new: $n block_at= row(s) seen, all origin=\"new-symbol\", none gating, exit 0"
+else no "(h) new-new: rows=$n new-symbol=$nn rc=$( rc newnew ) (expected >= 1 row, all new-symbol, none gating, exit 0)"; rows newnew; fi
 [ "$seen" -ge 3 ] || no "premise: saw $seen block_at= rows over the positive arms, expected at least 3"
 
 echo
