@@ -16,6 +16,8 @@
 #   * the carried page is MCP's whole `for` bundle when it fits what the verb's part left, else MCP's FILE PAGE of the same ranking
 #     (`for` limit=L, a <files> root with has_more="1" next_offset=K) cut to fit: `for` limit=L offset=K continues it — MCP has no
 #     byte page of the bundle, and limit/offset is the paging contract its `for` already answers.
+# MCP-ROUTED-ACT (src/routedclasscap.h mcpActLineBytes): a routed answer carries the CLI's routed act line INSIDE the page — its bytes
+# are kept from what the rows and the carried page may fill. (A1) checks the line is there; (N3) that nothing else moved where it fit.
 # Arm classes (LANE_CONSTRAINTS §17): [P] NEW — red on 36a95d732; [C] holds on every binary; [N] must not change; [M] mutation control.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
@@ -151,7 +153,8 @@ def attr(tag, name):
     return html.unescape(m.group(1).decode()) if m else ""
 
 
-FIXED = (b"!", b"route", b"text_only", b"def", b"bodies", b"ctx", b"files")   # (callers/uses: a <files> child is only ever the carried page)
+FIXED = (b"!", b"route", b"text_only", b"def", b"act", b"bodies", b"ctx", b"files")   # (callers/uses: a <files> child is only ever the carried page;
+#                                                                                     <act>: MCP-ROUTED-ACT's act line, not a verb row)
 
 
 def verb_rows(doc):
@@ -271,14 +274,44 @@ say(all(b"<route " not in re.sub(rb"<!--.*?-->", b"", d, flags=re.S) for d in
 small = [c for c in routed if c[0] == "small"]   # every routed answer on small/ fits
 say(all(attr(blocks(ANS[c])[0].group(0), "has_more") != "1" and c not in fpage for c in small),
     "(N2) [N] a routed answer that fits the page is unwindowed and carries no file page (small/: %d answers)" % len(small))
-# (N3) [N] against BASE_BIN, both in element rows (the row form is mcpforrowscheck's): what fitted before is byte-identical
+# (A1) [P] MCP-ROUTED-ACT: every routed answer carries an act line — the routed one, right behind <route/> (and its fold) with its clause
+# before the root, unless the verb's capped page or the carried page already brings one; (R1) holds it inside the page
+ACT = re.compile(rb'<act read="[^"]*"/>')
+CLAUSE = b"<!-- act read= P:L-E: the functions holding the top 3 rows; Read ALL in ONE turn (parallel ranged Reads) but a served key body -->"
+
+
+def act_after_route(doc):
+    _, bl = blocks(doc)
+    el = [b for b in bl if b[0] != b"!"]
+    i = next((k for k, b in enumerate(el) if b[0] == b"act"), None)
+    return i is not None and i >= 1 and el[i - 1][0] in (b"route", b"text_only") and CLAUSE in doc[:blocks(doc)[0].start()]
+
+
+withact = [c for c in routed if CLAUSE in ANS[c]]
+miss = ["%s/%s" % c for c in routed if not ACT.search(ANS[c])]
+misplaced = ["%s/%s" % c for c in withact if len(ACT.findall(ANS[c][:ANS[c].find(b"<ctx ")] if b"<ctx " in ANS[c] else ANS[c])) != 1 or not act_after_route(ANS[c])]
+say(withact and not miss and not misplaced, "(A1) [P] every routed answer carries an act line; %d of %d the routed one, behind <route/> with its clause "
+    "before the root (the rest: the verb's capped page or the carried page brings its own)" % (len(withact), len(routed))
+    if withact and not miss and not misplaced else "(A1) [P] no act line: %s; misplaced: %s; routed ones seen: %d" % (miss, misplaced, len(withact)))
+# (N3) [N] against BASE_BIN, both in element rows (the row form is mcpforrowscheck's): an answer BASE_BIN kept inside the page with room
+# for the act line is byte-identical once the act line and its clause are taken out; one that needed the room is still inside the page
 if BASE:
     mine = {c: mcp(c[0], [dict(task=Q[c[1]])], env_off=True)[0] for c in ANS}
     base = {c: mcp(c[0], [dict(task=Q[c[1]])], binary=BASE, env_off=True)[0] for c in ANS}
-    kept = [c for c in sorted(ANS) if counted(base[c]) <= PAGE]
-    diff = [c for c in kept if base[c] != mine[c]]
-    say(kept and not diff, "(N3) [N] every MCP `for` answer BASE_BIN already kept inside the page is byte-identical (%d of %d)" % (len(kept), len(ANS))
-        if not diff else "(N3) [N] changed although BASE_BIN's answer fitted: %s" % diff)
+    def plain(doc):   # the routed act line is the first one (behind <route/>), present only with its clause
+        return ACT.sub(b"", doc, count=1).replace(CLAUSE, b"", 1) if CLAUSE in doc else doc
+
+    def room(c):
+        m = ACT.search(mine[c])
+        return len(m.group(0)) if m and CLAUSE in mine[c] else 0
+    kept = [c for c in sorted(ANS) if counted(base[c]) + room(c) <= PAGE]
+    diff = [c for c in kept if base[c] != plain(mine[c])]
+    roomed = [c for c in sorted(ANS) if counted(base[c]) <= PAGE < counted(base[c]) + room(c)]
+    say(kept and not diff, "(N3) [N] every MCP `for` answer BASE_BIN kept inside the page with the act line's room is byte-identical but "
+        "for the act line (%d of %d)" % (len(kept), len(ANS)) if not diff else "(N3) [N] changed beyond the act line although BASE_BIN's answer fitted: %s" % diff)
+    say(roomed and all(counted(mine[c]) <= PAGE for c in roomed), "(N3b) [P] %d answers BASE_BIN filled to within the act line's bytes "
+        "of the page are cut to make its room and stay inside it: %s" % (len(roomed), ", ".join("%s/%s %d->%d B" % (c[0], c[1], counted(base[c]),
+        counted(mine[c])) for c in roomed)))
 print("mcpforroutepagecheck: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
 sys.exit(1 if bad else 0)
 PY
