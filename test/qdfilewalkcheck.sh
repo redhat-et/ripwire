@@ -154,8 +154,8 @@ run(){
     local envs=(); while [ "$#" -gt 0 ] && [ "$1" != -- ]; do envs+=( "$1" ); shift; done; [ "$#" -gt 0 ] && shift
     local args=( "$@" ); [ "${#args[@]}" -eq 0 ] && args=( --legend=compact )   # --legend applies to the XML answer only
     mkdir -p "$TMP/cache-$tag"
-    ( cd "$REPO" && env TMPDIR="$TMP/cache-$tag" XDG_CACHE_HOME="$TMP/cache-$tag" RIPWIRE_STATS=1 ${envs[@]+"${envs[@]}"} \
-        "$BIN" . --quality-delta "${args[@]}" > "$TMP/$st.$tag.out" 2> "$TMP/$st.$tag.err" ); echo $? > "$TMP/$st.$tag.rc"
+    ( cd "$REPO" && export TMPDIR="$TMP/cache-$tag" XDG_CACHE_HOME="$TMP/cache-$tag" RIPWIRE_STATS=1 ${envs[@]+"${envs[@]}"} \
+        && "$BIN" . --quality-delta "${args[@]}" > "$TMP/$st.$tag.out" 2> "$TMP/$st.$tag.err" ); echo $? > "$TMP/$st.$tag.rc"
 }
 answered(){ grep -q '<quality-delta\|"baseline":' "$TMP/$1.out" && [ "$( cat "$TMP/$1.rc" )" -le 2 ]; }
 walkf(){ sed -n "s/.*ripwire: quality-file-walk.* $2=\([0-9][0-9]*\).*/\1/p" "$TMP/$1.err" | tail -1; }
