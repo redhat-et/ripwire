@@ -1013,6 +1013,7 @@ for _g in \
     qddialscheck \
     qdentryceilingcheck \
     qdfilescopecheck \
+    qdfilewalkcheck \
     qdgitrenamehealcheck \
     qdkindcountcheck \
     qdmetricfixcheck \
