@@ -13,7 +13,7 @@
 # Plus: per-language fileEdges availability (go is "unmeasured", never zero edges), at= is the house stamp or null.
 # And the review arms (PR #986): (R) a git-URL root dumps paths relative to the clone and stamps it, (W) a failed stdout
 # write exits non-zero, (W2) the default posture never stages the dump in a capture file, (T) an unread tsconfig base is counted in omitted.tsconfigUnread, (U) a path that is not UTF-8
-# refuses the dump instead of printing a rewritten path.
+# refuses the dump instead of printing a rewritten path, (OC) an Objective-C .h dumps lang objc (CodeRabbit #1009 #19).
 # Usage: test/dumpgraphcheck.sh [BIN]   (needs git and python3)
 set -u
 . "$( cd "$( dirname "$0" )" && pwd )/lib/clean-env.sh"
@@ -242,6 +242,19 @@ if ( printf 'int y();\n' >"$U/$( printf 'bad\377.h' )" ) 2>/dev/null && [ "$( ls
 else
     skip "(U) this filesystem will not hold a non-UTF-8 filename"
 fi
+
+# (OC) CodeRabbit #1009 #19: a `.h` the crawl parses as Objective-C (looksObjC: an @interface) is lang "objc" in nodes[], as its symbols
+# are; a plain C++ `.h` beside it stays "cpp" (control). Red on d0d7aabfa: the extension row said cpp for both.
+O="$TMP/objc"; mkdir -p "$O"
+printf '#import <Foundation/Foundation.h>\n@interface Widget : NSObject\n- (int)spin;\n@end\n' >"$O/Widget.h"
+printf '#import "Widget.h"\n@implementation Widget\n- (int)spin { return 1; }\n@end\n' >"$O/Widget.m"
+printf '#pragma once\nint plain();\n' >"$O/plain.h"
+"$BIN" "$O" --no-cache --dump-graph >"$TMP/objc.out" 2>/dev/null; rc=$?
+ol="$( python3 -I -c 'import json,sys; d = json.load( open( sys.argv[1] ) ); print( " ".join( "%s=%s" % ( n[ "path" ], n[ "lang" ] ) for n in d[ "nodes" ] ) )' "$TMP/objc.out" 2>/dev/null )"
+case " $ol " in
+    *" Widget.h=objc "*" plain.h=cpp "*|*" plain.h=cpp "*" Widget.h=objc "*) ok "(OC) an Objective-C .h dumps lang objc, a C++ .h cpp ($ol)" ;;
+    *) no "(OC) rc=$rc nodes: '${ol:-none}' (want Widget.h=objc and plain.h=cpp)" ;;
+esac
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME CHECKS FAILED"
 exit "$fail"
