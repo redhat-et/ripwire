@@ -592,7 +592,7 @@ inline ApiFileNeeds apiFileNeeds( const IngestResult& ing, std::string_view root
     return ApiFileNeeds::Text;
 }
 
-// One file's decisions into out[ ids ] (each node of file f: one walk judges the files one at a time). `ids` is
+// One file's decisions into out[ ids ] (each node of file f, so files may be judged on several threads at once). `ids` is
 // file f's definitions (enclosingOf reorders them); `src` its text, read only when apiFileNeeds says Text.
 inline void apiJudgeFile( const IngestResult& ing, const ApiTree& tree, std::uint32_t f, std::vector<NodeId>& ids, std::string_view src, std::vector<std::uint8_t>& out )
 {
