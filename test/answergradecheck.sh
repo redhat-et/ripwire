@@ -646,10 +646,15 @@ nsfix = fixture("tiny-ns", {"real.cpp": "namespace real\n{\nint tinyAnswer(int x
                             "use.cpp": "namespace real\n{\nint tinyAnswer(int x);\n}\nint useAnswer()\n{\n    return real::tinyAnswer(2);\n}\n"})
 ns_seen = [0, 0]
 for posture in (dict(default_posture=True), dict(default_posture=True, routed=True), dict()):
-    _, tn, _ = run(nsfix, "Where is `nope::tinyAnswer` defined?", **posture)
-    _, tr, _ = run(nsfix, "Where is `real::tinyAnswer` defined?", **posture)
-    rn = re.search(r"<ctx\b[^>]*>", tn); rr = re.search(r"<ctx\b[^>]*>", tr)
+    cn, tn, _ = run(nsfix, "Where is `nope::tinyAnswer` defined?", **posture)
+    cr, tr, _ = run(nsfix, "Where is `real::tinyAnswer` defined?", **posture)
+    # the answer's ROOT, whichever verb answered it (CodeRabbit #1009 #14: a routed answer may be a <defs> root, not <ctx>); a run
+    # that failed or printed no root is no answer, never a pass (#15: the rc was discarded and an empty page carried no grade)
+    rn = re.search(r"<(?![!?])[A-Za-z_][\w-]*\b[^>]*>", tn); rr = re.search(r"<(?![!?])[A-Za-z_][\w-]*\b[^>]*>", tr)
     rn = rn.group(0) if rn else ""; rr = rr.group(0) if rr else ""
+    if cn != 0 or not rn or cr != 0 or not rr:
+        no("(G5n) %s: a run failed or printed no answer root (nope:: rc=%d %dB, real:: rc=%d %dB)" % (posture or "whole full page", cn, len(tn), cr, len(tr)))
+        continue
     gn = re.search(r' grade="([a-z]+)"', rn); sn = re.search(r'<sigs [^>]*set="([a-z]+)"', tn)
     print("  (G5n) %s: nope:: shape=%s grade=%s sigs set=%s stop=%s | real:: grade=%s" % (
         posture or "whole full page", (re.search(r' shape="(\w+)"', rn) or re.match("()", "")).group(1) or "full", gn.group(1) if gn else "-",
