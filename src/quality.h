@@ -16434,7 +16434,9 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     {
         std::erase_if( regs, [ &scope ]( const Regression& r ) { return !kindSelected( scope.kinds, r.kind ); } );
     }
-    std::sort( regs.begin(), regs.end(), regressionDisplayLess );
+    // QD-KINDS step 0: stable, so rows tied on (kind, unit, sym) keep each kind's own push order — the output never depends on
+    // how the kinds' pushes interleave, which lets a kind's rows come from one module in any registry slot.
+    std::stable_sort( regs.begin(), regs.end(), regressionDisplayLess );
     if( historyUnreadOut )
     {
         *historyUnreadOut = historyUnread;
