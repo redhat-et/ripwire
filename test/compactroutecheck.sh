@@ -67,8 +67,8 @@ bodycount(){ python3 -c 'import re,sys; t=open(sys.argv[1]).read(); print(len(re
 # so the two full-legend reads below turn the class cap off to keep reading the full legend's prose and the 3a paged form.
 rw --for="$CONC"                  >"$TMP/concpage"
 rw --for="$CONC" --page-bytes=0   >"$TMP/conc"
-RIPWIRE_CLASS_BUDGET=0 RIPWIRE_INLINE_CAP_BYTES=0 rw --for="$CONC" --legend=full >"$TMP/concfull"   # the legend-first whole form (class cap + SPILL off)
-RIPWIRE_CLASS_BUDGET=0 rw --for="$CONC" --legend=full >"$TMP/concspill"   # non-tty, class cap off: over the inline cap this is the answer-first paged form
+RIPWIRE_CLASS_BUDGET=0 RIPWIRE_INLINE_CAP_BYTES=0 rw --for="$CONC" --legend=full >"$TMP/concfull"   # status: arm (3) reads the content -- the legend-first whole form (class cap + SPILL off)
+RIPWIRE_CLASS_BUDGET=0 rw --for="$CONC" --legend=full >"$TMP/concspill"   # status: arm (3s) reads the content -- non-tty, class cap off: over the inline cap this is the answer-first paged form
 rw --for="$CONC" --auto-bodies --page-bytes=0 >"$TMP/optout"
 rw --for="$CONC" --signatures-only --legend=full >"$TMP/sigonly"
 rw --for="$CONC" --no-route       >"$TMP/noroute"
