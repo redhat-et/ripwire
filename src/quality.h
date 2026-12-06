@@ -7821,6 +7821,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         return out;
     }
     const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
+    const DefSpansByFile spans  = defSpansByFile( ing, byFile );   // the file's defs once, not once per site (defectSitesOf's row 3)
     std::array<std::int8_t, kLangCount> killed;
     killed.fill( -1 );   // per language: -1 not asked yet, 0 on, 1 the kill switch names its table
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
@@ -7866,7 +7867,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         std::vector<std::uint32_t>        lineStarts;   // one table per file: a site's line is a binary search, not a count from byte 0
         for( const loopfacts::LoopSite& st : sites )
         {
-            const NodeId owner = enclosingDefOf( ing, byFile, f, st.startByte );
+            const NodeId owner = enclosingDefOf( spans, f, st.startByte );
             if( owner == kNoNode )
             {
                 continue;   // a loop at file scope: no definition to anchor it on (stated miss)
@@ -7882,7 +7883,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
                     }
                 }
             }
-            const auto          lineIt = std::upper_bound( lineStarts.begin(), lineStarts.end(), st.startByte );
+            const auto          lineIt = rw::sortutil::upperBound( lineStarts, st.startByte );
             const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineStarts.begin() );
             SuperLinearSiteAt   rec;
             rec.at      = { { qualityKey( ing, owner, root ), superLinearSiteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
@@ -13072,7 +13073,7 @@ inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestRe
     std::sort( nowVals.begin(), nowVals.end() );
     const auto countIn = []( const auto& v, const auto& x )
     {
-        const auto r = std::equal_range( v.begin(), v.end(), x );
+        const auto r = rw::sortutil::equalRange( v.begin(), v.end(), x );
         return static_cast<std::uint32_t>( r.second - r.first );
     };
     HashMap<std::uint64_t, std::uint32_t> excess;   // per identity: how many more the tree holds now than at the baseline
@@ -13133,7 +13134,7 @@ inline void appendSuperLinearRows( std::vector<Regression>& regs, const IngestRe
             continue;
         }
         std::uint32_t was = 0;
-        const auto    lo  = std::lower_bound( base.superLinearSites.begin(), base.superLinearSites.end(), DefectSiteKey{ anchor, 0 } );
+        const auto    lo  = rw::sortutil::lowerBound( base.superLinearSites.begin(), base.superLinearSites.end(), DefectSiteKey{ anchor, 0 } );
         for( auto it = lo; it != base.superLinearSites.end() && it->anchor == anchor; ++it )
         {
             ++was;

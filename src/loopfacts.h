@@ -498,8 +498,8 @@ private:
     // ── one function ──
     void scanFunction( const Span& sp, std::vector<LoopSite>& out, ScanStats& stats )
     {
-        const auto lo = std::lower_bound( toks_.begin(), toks_.end(), sp.begin, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
-        const auto hi = std::lower_bound( lo, toks_.end(), sp.end, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
+        const auto lo = rw::sortutil::lowerBound( toks_.begin(), toks_.end(), sp.begin, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
+        const auto hi = rw::sortutil::lowerBound( lo, toks_.end(), sp.end, []( const Tok& t, std::uint32_t b ) { return t.begin < b; } );
         if( hi - lo < 4 )
         {
             return;
