@@ -76,8 +76,11 @@ for line in p.stdout.splitlines():
 PY
 }
 # ROUTED-VERB-BUDGET (src/routedclasscap.h): the CLI's routed answer is held to its class cap and carries an act line; MCP `for` has no
-# class cap and serves RL1/MR1's routed answer (verbs_forroute.h routedClassCap), so its twin is the CLI answer with that rule off
-cli(){ ( cd "$DIR" && RIPWIRE_ROUTED_CLASS_CAP=0 "$BIN" "$1" --for="$2" 2>/dev/null ); }
+# class cap and serves RL1/MR1's routed answer (verbs_forroute.h routedClassCap) with the same act line (MCP-ROUTED-ACT). These
+# fixtures fit every cap, so the two surfaces' rows are compared twice: as served (act line and all) and with the rule off (*off).
+cli(){ ( cd "$DIR" && "$BIN" "$1" --for="$2" 2>/dev/null ); }
+clioff(){ ( cd "$DIR" && RIPWIRE_ROUTED_CLASS_CAP=0 "$BIN" "$1" --for="$2" 2>/dev/null ); }
+mcpforoff(){ RIPWIRE_ROUTED_CLASS_CAP=0 mcpfor "$@"; }
 # the rows: comments dropped, root= dropped, and everything from the carried <ctx task= on cut (its own surface's page)
 rows(){ python3 -c '
 import re, sys
@@ -100,6 +103,16 @@ pair(){ # $1 id, $2 fixture, $3 question, $4 kind, $5 warned (1/0), $6 fold (1/0
     say $? "($1) [P] the MCP <route> element equals the CLI's" "($1) [P] <route> differs: MCP '$RM' vs CLI '$RC'"
     [ -n "$RM" ] && [ "$( printf '%s' "$M" | rows )" = "$( printf '%s' "$C" | rows )" ]
     say $? "($1) [P] the MCP payload carries the CLI routed answer's rows, byte for byte (legend and root= aside)" "($1) [P] rows differ: MCP '$( printf '%s' "$M" | rows | head -c 300 )' vs CLI '$( printf '%s' "$C" | rows | head -c 300 )'"
+    # MCP-ROUTED-ACT: both surfaces carry the same act line — the routed one, or (a carried <ctx>) the carried page's own — and with
+    # the rule off, the same rows without the routed one
+    local M0 C0; M0="$( mcpforoff "$DIR/$2" "$3" )"; C0="$( clioff "$2" "$3" )"
+    local AM AC; AM="$( printf '%s' "$M" | rows | grep -o '<act read="[^"]*"/>' | head -1 )"; AC="$( printf '%s' "$C" | rows | grep -o '<act read="[^"]*"/>' | head -1 )"
+    if [ "$5" = 1 ]; then   # a carried <ctx> brings its own act line on both surfaces: no routed one is added
+        [ -z "$AM" ] && [ -z "$AC" ] && printf '%s' "$M" | grep -q '<act read=' && printf '%s' "$C" | grep -q '<act read='
+    else   # a route whose rows are not <s>/<u> rows (r6: --defs) has no routed act line on either surface
+        [ -n "$AM" ] && ACTSEEN=$(( ACTSEEN + 1 )); [ "$AM" = "$AC" ]
+    fi && [ -n "$M0" ] && [ "$( printf '%s' "$M0" | rows )" = "$( printf '%s' "$C0" | rows )" ] && ! printf '%s' "$M0" | rows | grep -q '<act read='
+    say $? "($1) [P] MCP and CLI serve the same act line (${AM:-no routed one}), and with RIPWIRE_ROUTED_CLASS_CAP=0 the same rows, no routed act line" "($1) [P] act line MCP '$AM' vs CLI '$AC' (or the switch-off rows differ)"
     if [ "$5" = 1 ]; then
         [ "$( attr "$RM" warn )" = 1 ] && [ "$( attr "$RM" page1 )" = 1 ] && printf '%s' "$M" | grep -q '<ctx task='
         say $? "($1) [P] warned: warn=1 page1=1, MCP's own for answer rides as the carried page" "($1) [P] warned arm reads '$RM'"
@@ -116,6 +129,7 @@ pair(){ # $1 id, $2 fixture, $3 question, $4 kind, $5 warned (1/0), $6 fold (1/0
         say $? "($1) [C] the MCP payload is one well-formed XML document" "($1) [C] not well-formed"
     fi
 }
+ACTSEEN=0
 pair r1 plain 'Who calls `compute_total`?'                                      who-calls     0 0
 pair r2 gap   'Which files are affected if `compute_total` changes?'            direct-radius 0 1
 pair r3 hop   'Trace the transitive callers of `report_error`, including callback registrations.' transitive 1 0
@@ -123,6 +137,8 @@ pair r4 mac   'Who calls `compute_total`?'                                      
 pair r5 plain 'Where is `compute_total` used?'                                  where-used    0 0
 # r6 (CodeRabbit #984): a route chosen ON the subject (S2 where-defined) — the MCP <route> states the read as the CLI's does
 pair r6 plain 'Where is `compute_total` defined?'                               where-defined 0 0
+[ "$ACTSEEN" -ge 3 ]
+say $? "(a1) [P] $ACTSEEN routed MCP answers (r1 r2 r5) carry the routed act line the CLI serves" "(a1) [P] only $ACTSEEN routed answers carried a routed act line"
 # the subject's legend clause: a route chosen on the subject says so on both surfaces, never MCP's report-only "nothing was routed"
 R6M="$( cat "$DIR/r6.mcp" )"; R6C="$( cat "$DIR/r6.cli" )"
 case "$R6C" in *"the route read it"*)

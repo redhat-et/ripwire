@@ -18,9 +18,12 @@
 #       function of the corpus: line L opens a definition, line E is its "}".
 #   (O) RIPWIRE_ROUTED_CLASS_CAP=0: the routed answer comes back ROUTED and over the cap on wide (the rule moved it), with no routed act line.
 #   (N) RIPWIRE_NO_CORE_LEGEND=1 (the class budget does not apply): the rule does nothing — the same bytes as under (O).
-#   (M) MCP `for` is untouched: its own answer carries no class cap (MCP's limit/offset contract, the full legend), so its routed answer
-#       stays RL1/MR1's, byte for byte with the switch off — and routed on wide/who, where the CLI now serves the --for page.
-#   (B) BASE_BIN given: under RIPWIRE_ROUTED_CLASS_CAP=0 every answer is byte-identical to BASE_BIN's default answer.
+#   (M) MCP `for` keeps RL1/MR1's routed answer — its own answer carries no class cap (MCP's limit/offset contract, the full legend) —
+#       and still routes on wide/who, where the CLI now serves the --for page; MCP-ROUTED-ACT gives it step (1) alone, the act line:
+#       on small/ (fits) the answer is the switch-off answer plus the act line and its clause, byte for byte, and the act line is the
+#       CLI's for the same question (CLI/MCP parity); an unrouted MCP answer is the switch-off one, byte for byte.
+#   (B) BASE_BIN given (a binary before this rule): under RIPWIRE_ROUTED_CLASS_CAP=0 every answer, CLI and MCP `for`, is
+#       byte-identical to BASE_BIN's default answer.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
@@ -142,10 +145,10 @@ say(len(nocore) > 0 and nocore == nocore_off, "(N) RIPWIRE_NO_CORE_LEGEND=1 (no 
 
 
 # (M) MCP parity
-def mcpfor(fx, task, **env):
+def mcpfor(fx, task, binary=None, **env):
     req = [{"jsonrpc": "2.0", "id": 1, "method": "initialize"},
            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "for", "arguments": {"path": FX[fx], "task": task}}}]
-    p = subprocess.run([BIN, "--mcp"], input="".join(json.dumps(r) + "\n" for r in req), capture_output=True, text=True, env=dict(ENV, **env))
+    p = subprocess.run([binary or BIN, "--mcp"], input="".join(json.dumps(r) + "\n" for r in req), capture_output=True, text=True, env=dict(ENV, **env))
     if p.returncode != 0:
         say(False, "(M) %s: ripwire --mcp exited %d" % (fx, p.returncode))
         return ""
@@ -162,12 +165,29 @@ def mcpfor(fx, task, **env):
     return ""
 
 
-seen = 0
+ACT = re.compile(r'<act read="([^"]*)"/>')
+CLAUSE = "<!-- act read= P:L-E: the functions holding the top 3 rows; Read ALL in ONE turn (parallel ranged Reads) but a served key body -->"
+seen = acts = added = 0
 for fx in ("wide", "small"):
     mcp, mcp_off = mcpfor(fx, Q["who"]), mcpfor(fx, Q["who"], RIPWIRE_ROUTED_CLASS_CAP="0")
     seen += bool(mcp) and "<route " in mcp
-    say(bool(mcp) and mcp == mcp_off, "(M) %s/who: MCP `for` is the RL1/MR1 routed answer, unchanged by the rule (%d B)" % (fx, len(mcp)))
+    # the routed act line (its clause on, gone with the switch off), or — wide's capped verb page — the verb's own, unchanged
+    add = CLAUSE in mcp and CLAUSE not in mcp_off and len(ACT.findall(mcp)) == len(ACT.findall(mcp_off)) + 1
+    acts += bool(mcp) and (add or (CLAUSE not in mcp and ACT.search(mcp) is not None and mcp == mcp_off))
+    added += add
+    if fx == "small":   # fits the page: nothing but the act line moves
+        say(bool(mcp) and ACT.sub("", mcp, count=1).replace(CLAUSE, "", 1) == mcp_off,
+            "(M) small/who: MCP `for` is the RL1/MR1 routed answer plus the act line and its clause, byte for byte (%d B)" % len(mcp))
+        cli = run("small", ["--for=" + Q["who"]])
+        m, c = ACT.search(mcp), ACT.search(re.sub(r"<!--.*?-->", "", cli, flags=re.S))
+        say(root(cli)[0] != "ctx" and m is not None and c is not None and m.group(1) == c.group(1),
+            "(M) small/who: the MCP act line is the CLI routed answer's (read=\"%s\")" % (m.group(1) if m else ""))
 say(seen == 2, "(M) MCP routed %d of 2 calls (wide/who routes on MCP while the CLI serves it unrouted)" % seen)
+say(acts == 2 and added > 0, "(M) %d of 2 routed MCP answers carry an act line, %d of them the routed one (gone with RIPWIRE_ROUTED_CLASS_CAP=0)" % (acts, added))
+nm = [(fx, mcpfor(fx, "How does the running total get computed?"), mcpfor(fx, "How does the running total get computed?", RIPWIRE_ROUTED_CLASS_CAP="0"))
+      for fx in ("wide", "small")]
+say(all(a and "<route " not in a and a == b for _, a, b in nm),
+    "(M) an unrouted MCP `for` answer is unchanged by the switch, byte for byte (%s)" % ", ".join("%s %d B" % (fx, len(a)) for fx, a, _ in nm))
 
 # (B) the switch against the base binary
 if BASE:
@@ -177,6 +197,9 @@ if BASE:
             n += 1
             same += run(fx, ["--for=" + text], RIPWIRE_ROUTED_CLASS_CAP="0") == run(fx, ["--for=" + text], binary=BASE)
     say(n > 0 and same == n, "(B) RIPWIRE_ROUTED_CLASS_CAP=0: %d of %d answers byte-identical to BASE_BIN" % (same, n))
+    pairs = [(mcpfor(fx, text, RIPWIRE_ROUTED_CLASS_CAP="0"), mcpfor(fx, text, binary=BASE)) for fx in FX for text in Q.values()]
+    same = sum(1 for a, b in pairs if a and a == b)
+    say(same == len(pairs) > 0, "(B) RIPWIRE_ROUTED_CLASS_CAP=0: %d of %d MCP `for` answers byte-identical to BASE_BIN's" % (same, len(pairs)))
 print("routedclasscapcheck: %s" % ("PASS" if bad == 0 else "FAIL (%d)" % bad))
 sys.exit(1 if bad else 0)
 PY

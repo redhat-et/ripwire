@@ -899,7 +899,8 @@ inline bool finishRouted( const RoutedAnswer& ra, RoutedHead& h, const RouteRend
 // ROUTED-VERB-BUDGET (routedclasscap.h): the class cap this run's routed answer is held to; 0 where the class budget does not apply.
 // CLI only: MCP `for` serves its own answer under MCP's limit/offset contract with the full legend, which the class budget never
 // capped, so a routed MCP answer it could not hold would fall back to a LARGER page (mcpforroutepagecheck R1: deep/imp 12,841 B over
-// the 12,000 B page). mcpForVerbRoute keeps RL1/MR1's seam unchanged; the rule is the same where the class budget applies.
+// the 12,000 B page). mcpForVerbRoute keeps RL1/MR1's seam and adds only the act line (MCP-ROUTED-ACT); the rule is the same where
+// the class budget applies.
 inline std::size_t routedClassCap( const MainDispatch& d )
 {
     return rw::routedcap::routedClassCapOn() ? forClassCapBytes( d.cfg ) : 0;
@@ -1029,7 +1030,7 @@ inline std::optional<std::string> mcpFittedFilePage( const McpRoutedPages& pages
 // did not render, and the route carries no page (as before MR1).
 inline std::optional<std::optional<std::string>> mcpCarryRoutedPage( const MainDispatch& d, RoutedAnswer& ra, RoutedHead& h, const McpRoutedPages& pages )
 {
-    const std::size_t          pageBytes = d.cfg.forPageBytes;
+    const std::size_t          pageBytes = h.pageBytes;   // MR1: the page (MCP-ROUTED-ACT: less the act line's room)
     std::optional<std::string> whole     = pages.whole();
     const bool                 rendered  = whole && !whole->empty();
     const std::size_t          need      = rendered ? routedCount( *whole ).stream : 0;
@@ -1054,44 +1055,63 @@ inline std::optional<std::optional<std::string>> mcpCarryRoutedPage( const MainD
 // (has_more="1" next_offset=K: `for` offset=K) and a carried bundle that does not fit what they leave becomes MCP's file page of the
 // same ranking cut to fit (has_more="1" next_offset=K: `for` limit=L offset=K). An answer that cannot be held is not routed: MCP's
 // `for` answer, as for any unrouted question. Gate: test/mcpforroutepagecheck.sh.
+// MR1's routed MCP answer held to `pageBytes` (the page, or MCP-ROUTED-ACT's page less the act line's room). nullopt: not routed.
+inline std::optional<std::string> mcpRoutedAnswer( const MainDispatch& d, const McpRoutedPages& pages, std::size_t pageBytes )
+{
+    std::optional<RoutedAnswer> ra = routeQuestion( d );
+    if( !ra )
+    {
+        return std::nullopt;
+    }
+    RoutedHead h;
+    h.doc       = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
+    h.subject   = routeSubjectFor( d, ra->subjectRead );   // QSUBJECT: the CLI's <route/> and clause (mcpforroutecheck r1-r6)
+    h.pageBytes = pageBytes;
+    if( !ra->wantPage )
+    {
+        if( !fitRoutedHead( d, *ra, h, pageBytes ) )
+        {
+            return std::nullopt;
+        }
+        routeSubjectInto( h );
+        return std::move( h.doc );
+    }
+    const std::optional<std::optional<std::string>> page = mcpCarryRoutedPage( d, *ra, h, pages );
+    if( !page )
+    {
+        return std::nullopt;
+    }
+    if( *page )
+    {
+        appendCarriedPage( h.doc, **page, h.keyMoved );
+    }
+    else if( const std::size_t at = h.doc.find( " page1=\"1\"" ); at != std::string::npos && at < h.doc.find( "/>", h.doc.find( "<route " ) ) )
+    {
+        h.doc.erase( at, std::string_view( " page1=\"1\"" ).size() );   // the bundle did not render: the route claims no page
+    }
+    routeSubjectInto( h );
+    return std::move( h.doc );
+}
+
 std::optional<std::string> mcpForVerbRoute( const IngestResult& ing, const Graph& g, const std::string& root, const std::string& task,
                                             const McpRoutedPages& pages )
 {
     return withMcpRouteDispatch( ing, g, root, task, 0, [ & ]( const MainDispatch& d ) -> std::optional<std::string>
     {
-        std::optional<RoutedAnswer> ra = routeQuestion( d );
-        if( !ra )
+        // MCP-ROUTED-ACT (routedclasscap.h step 1): the CLI's routed act line, inside the page — an answer it would push over is
+        // assembled again with its room kept (its first renders' redactions taken back), and one that cannot be is not routed
+        std::optional<std::string> doc  = mcpRoutedAnswer( d, pages, d.cfg.forPageBytes );
+        const std::size_t          room = doc ? rw::routedcap::mcpActLineBytes( ing, *doc ) : 0;
+        if( room > 0 && routedCount( *doc ).stream + room > d.cfg.forPageBytes )
         {
-            return std::nullopt;
+            pages.settle( false );
+            doc = mcpRoutedAnswer( d, pages, d.cfg.forPageBytes - room );
         }
-        RoutedHead h;
-        h.doc       = assembleRoutedHead( d, *ra, ra->wantPage, h.keyMoved );
-        h.subject   = routeSubjectFor( d, ra->subjectRead );   // QSUBJECT: the CLI's <route/> and clause (mcpforroutecheck r1-r6)
-        h.pageBytes = d.cfg.forPageBytes;
-        if( !ra->wantPage )
+        if( doc )
         {
-            if( !fitRoutedHead( d, *ra, h, d.cfg.forPageBytes ) )
-            {
-                return std::nullopt;
-            }
-            routeSubjectInto( h );
-            return std::move( h.doc );
+            rw::routedcap::addMcpRoutedActLine( *doc, ing );
         }
-        const std::optional<std::optional<std::string>> page = mcpCarryRoutedPage( d, *ra, h, pages );
-        if( !page )
-        {
-            return std::nullopt;
-        }
-        if( *page )
-        {
-            appendCarriedPage( h.doc, **page, h.keyMoved );
-        }
-        else if( const std::size_t at = h.doc.find( " page1=\"1\"" ); at != std::string::npos && at < h.doc.find( "/>", h.doc.find( "<route " ) ) )
-        {
-            h.doc.erase( at, std::string_view( " page1=\"1\"" ).size() );   // the bundle did not render: the route claims no page
-        }
-        routeSubjectInto( h );
-        return std::move( h.doc );
+        return doc;
     } );
 }
 

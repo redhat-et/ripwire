@@ -16,7 +16,8 @@
 //       first cut to its 1 KiB core (forpages.h coreSchema), then, still over, the pointer alone (pointerLegend).
 //   (3) still over the cap: NOT ROUTED — the --for answer, class-capped with its own act line and next= (RL1's not-routed rule; the
 //       routed answer's own next= was that call). The CLI only: MCP `for`'s own answer carries no class cap (MCP's limit/offset
-//       contract, the full legend), so MCP keeps RL1/MR1's routed answer unchanged (verbs_forroute.h routedClassCap).
+//       contract, the full legend), so MCP keeps RL1/MR1's routed answer (verbs_forroute.h routedClassCap) — with step (1)'s act
+//       line (MCP-ROUTED-ACT, addMcpRoutedActLine): 0 of 36 routed MCP answers on the r4 rows carried one, as unrouted ones do.
 // WHY NOT CUT THE ROUTED ANSWER INSTEAD (stage 0, tmp/orch-1205/routed-verb-budget): cutting the carried page and the verb's rows to the
 // cap credited 58 of 70 items on the 33 routed rows and turned 4 rows ✗; serving the class-capped --for page where (1)-(2) do not fit
 // credited 69 of 70 (act-on ✓ 1 lost, 1 gained; 0 new wrong picks; WRONG-STOP 0) at −269,794 B of q page 1 (p90 21,034 → 9,998 B).
@@ -172,6 +173,23 @@ inline bool insertRoutedActLine( std::string& doc, const IngestResult& ing )
     doc.insert( at, "<act read=\"" + *value + "\"/>" );
     doc.insert( root.openBegin, kRoutedActClause );
     return true;
+}
+
+// MCP-ROUTED-ACT: MCP `for`'s routed answer gets step (1) alone — no class cap applies there (the header's (3)) — under the same
+// switch, inside RL1/MR1's page (verbs_forroute.h mcpForVerbRoute): mcpActLineBytes is what the act line would add to `doc`, 0 when
+// it would add none (switch off, an act line already there, no row resolves); addMcpRoutedActLine adds it.
+[[nodiscard]] inline std::size_t mcpActLineBytes( const IngestResult& ing, std::string_view doc )
+{
+    const bool                       wanted = routedClassCapOn() && doc.find( "<act read=\"" ) == std::string_view::npos;
+    const std::optional<std::string> value  = wanted ? routedActRead( ing, doc ) : std::nullopt;
+    return value ? std::string_view( "<act read=\"\"/>" ).size() + value->size() : 0;
+}
+inline void addMcpRoutedActLine( std::string& doc, const IngestResult& ing )
+{
+    if( routedClassCapOn() )
+    {
+        (void)insertRoutedActLine( doc, ing );
+    }
 }
 
 // Step (2): the verb's leading legend comment cut to the class budget's core (`pointerOnly`: to the pointer alone), ending with
