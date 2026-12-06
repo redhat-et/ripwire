@@ -8148,12 +8148,12 @@ inline std::uint64_t superLinearRowKey( std::uint64_t anchor, std::span<const st
 
 // The dead set of a snapshot: every dead-code candidate the --dead-code verb's rule leaves dead, keyed like every per-symbol
 // record. Its own pass (and its four evidence structures) so a snapshot computed for kinds without dead-code skips it.
-inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline )
+// `macroIds`: registeredMacroSymbolIds against registeredMacroNames( root ) (P2.2: built-ins + .ripwire_config), QdPassMemo::macroIds.
+inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline,
+                        const std::vector<NodeId>& macroIds )
 {
     PROFILE_SCOPE_DESCRIBE( "qd: addDeadSet (dead-code set of the snapshot side)" );
     const std::vector<std::uint64_t> topLevelCallees = topLevelCalleeNameHashes( ing );          // W1-S2: dead-kind evidence, built once
-    const std::vector<std::string>   macroNames      = registeredMacroNames( root );             // P2.2: built-ins + .ripwire_config
-    const std::vector<NodeId>        macroIds        = registeredMacroSymbolIds( ing, macroNames );
     const std::vector<NodeId>        dropIds         = rustDropImplMethodIds( ing );             // issue #494: Drop::drop by its impl block
     const std::vector<NodeId>        pythonDispatch  = pythonDispatchedMethodIds( ing, g );
     const ValueRefIndex              valueRefs( ing );                                           // a value-held function is not dead
@@ -8182,7 +8182,7 @@ inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g,
 // The counts are whole-tree computations this process ran (RIPWIRE_STATS: the quality-pass-runs line).
 struct QdPassRunCounts
 {
-    std::atomic<std::uint32_t> keys{ 0 }, codeLoc{ 0 }, publicApi{ 0 }, bodyHash{ 0 }, defectSites{ 0 }, coupling{ 0 };
+    std::atomic<std::uint32_t> keys{ 0 }, codeLoc{ 0 }, publicApi{ 0 }, bodyHash{ 0 }, defectSites{ 0 }, coupling{ 0 }, macroIds{ 0 };
 };
 inline QdPassRunCounts& qdPassRuns() noexcept
 {
@@ -8270,6 +8270,17 @@ struct QdPassMemo
         }
         return *defectSites_;
     }
+    // The register-macro exemption's set (P2.2): the dead set of the snapshot side and the dead-code rows of the delta side read
+    // the same scan of every signature, against this root's names (built-ins + .ripwire_config).
+    const std::vector<NodeId>& macroIds( const IngestResult& ing )
+    {
+        if( !macroIds_ )
+        {
+            macroIds_ = registeredMacroSymbolIds( ing, registeredMacroNames( root ) );
+            qdPassRuns().macroIds.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *macroIds_;
+    }
     // QD-COUPLING: the file graph, the directory rollup and the class facts (qcoupling.h).
     const CouplingSnap& coupling( const IngestResult& ing )
     {
@@ -8310,6 +8321,7 @@ private:
     std::optional<std::vector<DefectSiteAt>>                    defectSites_;
     std::uint32_t                                               defectShellCut_ = 0;
     std::optional<CouplingSnap>                                 coupling_;
+    std::optional<std::vector<NodeId>>                          macroIds_;
 };
 
 inline QdPassMemo& TreePasses::memo( const IngestResult& ing, const Graph& g, std::string_view root )
@@ -8455,7 +8467,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     recordMoveSketches( snap, moveIds, keyOf );   // MOVES: the sketch beside each recorded move identity
     if( kindSelected( scope.kinds, "dead-code" ) )
     {
-        addDeadSet( snap, ing, g, root, fileInBaseline );   // sorted below with the rest; its order of insertion never reaches a reader
+        addDeadSet( snap, ing, g, root, fileInBaseline, memo.macroIds( ing ) );   // sorted below with the rest; its order of insertion never reaches a reader
     }
     addKindPasses( snap, ing, root, fileInBaseline, scope, treePasses, memo );
     if( kindSelected( scope.kinds, "coupling" ) )
@@ -13738,14 +13750,14 @@ struct DeadExclusionCounts
     std::size_t* declinedCall  = nullptr;   // ... but for a declined call that may reach it
     std::size_t* valueRef      = nullptr;   // ... but for a table/field/argument holding it as a value
 };
+// `macroIds`: the register-macro exemption's set, as addDeadSet reads it (QdPassMemo::macroIds: the scan runs once for both sides).
 template<class ExistedFn, class StampFn>
 inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root,
-                                const std::vector<std::uint64_t>& keyByNode, ExistedFn&& existedAtBaseline, StampFn&& stampLoc, DeadExclusionCounts excluded )
+                                const std::vector<std::uint64_t>& keyByNode, ExistedFn&& existedAtBaseline, StampFn&& stampLoc, DeadExclusionCounts excluded,
+                                const std::vector<NodeId>& macroIds )
 {
     PROFILE_SCOPE_DESCRIBE( "qd delta: appendDeadCodeRows (dead-code candidates of the current tree)" );
     const std::vector<std::uint64_t> topLevelCallees = topLevelCalleeNameHashes( ing );   // W1-S2: dead-kind evidence, built once
-    const std::vector<std::string>   macroNames      = registeredMacroNames( root );      // P2.2: built-ins + .ripwire_config
-    const std::vector<NodeId>        macroIds        = registeredMacroSymbolIds( ing, macroNames );
     const std::vector<NodeId>        dropIds         = rustDropImplMethodIds( ing );       // issue #494: Drop::drop by its impl block, as addDeadSet
     const std::vector<NodeId>        pythonDispatch  = pythonDispatchedMethodIds( ing, g );
     const ValueRefIndex              valueRefs( ing );                                     // reference-as-value round: the --dead-code verb's rule
@@ -15301,7 +15313,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     {
         const std::size_t deadFrom = regs.size();
         appendDeadCodeRows( regs, ing, g, base, root, keyByNode, existedAtBaseline, stampLoc,
-                            DeadExclusionCounts{ registerMacroExcludedOut, declinedCallExcludedOut, valueRefExcludedOut } );
+                            DeadExclusionCounts{ registerMacroExcludedOut, declinedCallExcludedOut, valueRefExcludedOut }, memo.macroIds( ing ) );
         contentMoves.markMovedDeadRows( regs, deadFrom );   // QD-RENAME-IDENTITY
         markRenamedDeadRows( regs, deadFrom, base.renamedKeys );   // QD-GIT-RENAME-HEAL: the same reading for a file rename git recorded
     }

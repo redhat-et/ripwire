@@ -9,7 +9,8 @@
 # already share) keeps the first derivation.
 #
 # THE ARMS (counts are read off the RIPWIRE_STATS line `ripwire: quality-pass-runs keys=N code_loc=N public_api=N
-# body_hash=N defect_sites=N coupling=N`: whole-tree computations this process ran):
+# body_hash=N defect_sites=N coupling=N macro_ids=N`: whole-tree computations this process ran; macro_ids, QD-SPEED-2: the
+# register-macro scan the dead set and the dead-code rows both read):
 #   C1  CLEAN TREE (identity basis): every count == 1. Red before the change (the line is absent; the passes ran twice).
 #   K   KILL SWITCH, the reference arm: RIPWIRE_QD_NO_PASS_MEMO=1 runs each side's own derivation (keys, code_loc and
 #       public_api == 2: the premise that the counter counts), and its stdout + rc equal C1's byte for byte.
@@ -113,14 +114,14 @@ same(){   # TAG REF NAME — stdout + rc byte-identical, both answered
     elif cmp -s "$TMP/$1.out" "$TMP/$2.out" && cmp -s "$TMP/$1.rc" "$TMP/$2.rc"; then ok "$3: stdout + rc byte-identical to the reference"
     else no "$3: the answer differs from the reference"; diff "$TMP/$1.out" "$TMP/$2.out" | head -4 | sed 's/^/    /'; fi
 }
-ALL1="keys=1 code_loc=1 public_api=1 body_hash=1 defect_sites=1 coupling=1"
+ALL1="keys=1 code_loc=1 public_api=1 body_hash=1 defect_sites=1 coupling=1 macro_ids=1"
 
 # ── C1 / K / D: clean tree, identity basis ────────────────────────────────────────────────────
 run_qd clean
 if grep -q 'head_basis="identity"' "$TMP/clean.out"; then ok "C1: premise — head_basis=\"identity\" on the root"; else no "C1: premise — the clean tree did not take the identity basis"; fi
 counts clean C1 "$ALL1"
 run_qd cleanref RIPWIRE_QD_NO_PASS_MEMO=1
-counts cleanref K "keys=2 code_loc=2 public_api=2"
+counts cleanref K "keys=2 code_loc=2 public_api=2 macro_ids=2"
 same clean cleanref K
 run_qd clean2
 same clean2 clean D
@@ -159,7 +160,7 @@ printf 'int untracked_helper( int z )\n{\n    return z - 1;\n}\n' > "$REPO/src/u
 run_qd untr
 run_qd untrref RIPWIRE_QD_NO_PASS_MEMO=1
 if grep -q 'head_basis="identity"' "$TMP/untr.out"; then ok "U: premise — head_basis=\"identity\" with an untracked file"; else no "U: premise — the untracked-file tree did not take the identity basis"; fi
-counts untr U "keys=1 code_loc=1 public_api=1 body_hash=1 defect_sites=2 coupling=1"
+counts untr U "keys=1 code_loc=1 public_api=1 body_hash=1 defect_sites=2 coupling=1 macro_ids=1"
 same untr untrref U
 rm -f "$REPO/src/untracked.c"
 
@@ -170,7 +171,7 @@ if answered mod1; then ok "M: the first modified-tree call answered"; else no "M
 run_qd mod2
 run_qd modref RIPWIRE_QD_NO_PASS_MEMO=1
 if answered mod2 && ! grep -q 'head_basis=' "$TMP/mod2.out"; then ok "M: premise — archived-HEAD basis (no head_basis=)"; else no "M: premise — the modified tree did not take the archived basis"; fi
-counts mod2 M "keys=1 code_loc=1 public_api=1 defect_sites=1 coupling=1"   # body_hash: read only when the churn window has a candidate
+counts mod2 M "keys=1 code_loc=1 public_api=1 defect_sites=1 coupling=1 macro_ids=1"   # body_hash: read only when the churn window has a candidate
 same mod2 modref M
 
 # ── T3: a near-clone member edited after the record was written: the answer is the unrecorded one ───────────
