@@ -19,6 +19,7 @@
 #pragma once
 
 #include "infra/emit.h"   // rw::emitTo — the range form prints its one line
+#include "infra/sortutil.h"   // rw::sortutil::upperBound — the house ordered search (searchcallcheck)
 #include "graph.h"   // resolveAtSeed / AtSeed / AtFault: the file resolution and line table the at flag already uses
 #include <algorithm>
 #include <format>
@@ -95,7 +96,7 @@ inline std::vector<FnLines> functionLines( const IngestResult& ing, const AtSeed
 {
     const auto lineOfByte = [ & ]( std::uint32_t byte ) -> std::uint32_t
     {
-        const auto it = std::upper_bound( seed.lineStarts.begin(), seed.lineStarts.end(), byte );
+        const auto it = rw::sortutil::upperBound( seed.lineStarts, byte );
         return std::uint32_t( it - seed.lineStarts.begin() );
     };
     std::vector<FnLines> out;

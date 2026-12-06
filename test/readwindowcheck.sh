@@ -32,7 +32,7 @@ mkdir -p "$TMP/bin" "$TMP/tmpdir"; ln -s "$BIN" "$TMP/bin/ripwire"
 export RIPWIRE_READ_WINDOW_MS=60000      # a loaded CI box must not turn a positive arm into a silent timeout
 unset RIPWIRE_READ_WINDOW
 fail=0; seen=0
-ok(){ printf '  PASS  %s\n' "$*"; seen=$(( seen + 1 )); }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; seen=$(( seen + 1 )); return 0; }
 no(){ echo "  FAIL  $1"; fail=1; }
 
 # ── fixture: one C++ file with known spans, a markdown file, an ignored code file
@@ -102,7 +102,7 @@ hook "$( bashp "sed -n '33,77p' src/a.cpp" )"; want_silent "(N2)" "45 lines over
 [ "$( wc -l < "$REPO/README.md" )" -ge 200 ] && { hook "$( readp "$REPO/README.md" '{"offset":1,"limit":200}' )"; want_silent "(N3)" "200 lines of README.md"; } \
     || no "(N3) premise: README.md under 200 lines"
 md="$( cd "$REPO" && "$BIN" . --at=README.md:1-200 2>/dev/null )"; mrc=$?
-[ "$mrc" = 0 ] && [ -z "$md" ] && ok "(N3b) --at=README.md:1-200 prints nothing (no function there)" || no "(N3b) --at=README.md:1-200: rc=$mrc printed '$md'"
+if [ "$mrc" = 0 ] && [ -z "$md" ]; then ok "(N3b) --at=README.md:1-200 prints nothing (no function there)"; else no "(N3b) --at=README.md:1-200: rc=$mrc printed '$md'"; fi
 if ( cd "$REPO" && ! "$BIN" . --at=src/gen/skip.cpp:5 >/dev/null 2>&1 ) && [ -f "$REPO/src/gen/skip.cpp" ]; then
     hook "$( bashp "sed -n '1,120p' src/gen/skip.cpp" )"; want_silent "(N4)" "an ignored, unindexed .cpp (premise: --at refuses it, the file exists)"
 else no "(N4) premise: src/gen/skip.cpp is indexed or missing"; fi
