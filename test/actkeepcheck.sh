@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # actkeepcheck.sh — ACT-KEEP (src/forpages.h actCarried, firstPage, continuationPage; src/forbodyptr.h mergeListedRange): a class cap
-# (lookup 7,000 B, exploratory 12,000 B: forpagebudgetswitch.h) never cuts the act line. When step 3 (rows cut from the end) would end
+# (lookup 7,000 B, exploratory 10,000 B: forpagebudgetswitch.h) never cuts the act line. When step 3 (rows cut from the end) would end
 # page 1 before <act read=>, page 1 carries the act line after its last row, inside the cap, and the cut takes one more row instead; the
 # rows cut are on page 2 (root next=), which does not serve the act line again. And the edit-file form (θ17, pointEditBodies) merges a
 # body range into an act read= range of the same file that overlaps or abuts it, so one body is one range (one Read).
 # ARMS (each counts what it saw and FAILS on zero)
 #   (P)  PREMISE: questions on this repo whose page 1 the class cap cuts (ON page 1 differs from RIPWIRE_CLASS_BUDGET=0's, ON withholds
-#        more) while the OFF page 1 carries <act read=>; the count is printed
+#        more) while the OFF page 1 carries <act read=>; the count is printed, and at least one of them is an EXPLORATORY page
+#        (budget_bytes= under the 10,000 B cap; CodeRabbit #1009 #8: a stale 12000 in CAPS skipped every exploratory page silently)
 #   (A)  ACT KEPT: every such ON page 1 carries <act read=>, every range of OFF's act line held by one of ON's, and its root's deferred=
 #        does not name act
 #   (B)  BUDGET: every such ON page 1 is no larger than its root's budget_bytes=, which is no larger than its class cap, and its root
@@ -40,13 +41,14 @@ def say(ok, msg):
     global fails
     print(("  PASS  " if ok else "  FAIL  ") + msg)
     fails += 0 if ok else 1
-CAPS = {"7000", "12000"}   # kLookupCapBytes, kExploratoryCapBytes
+LOOKUP_CAP, EXPLORATORY_CAP = "7000", "10000"   # forpagebudgetswitch.h kLookupCapBytes, kExploratoryCapBytes
+CAPS = {LOOKUP_CAP, EXPLORATORY_CAP}
 # questions whose class-capped page 1 cuts rows on this repo; on the parent build several of them ended page 1 before the act line
 QS = [
     "who calls topLevelBlocks", "who calls readEnvNumber",                       # base: the cut ended page 1 before the act line
     "who calls budgetedPlan", "who calls firstPage", "who calls readStream", "who calls attrOf",
     "where PageAsk used in verbs_for.h is defined",
-    "how does a --for call reach pageAnswer from main",                          # exploratory (12,000 B)
+    "how does a --for call reach pageAnswer from main",                          # exploratory (10,000 B)
     "how are environment knobs read and validated",
 ]
 # edit-task questions whose edit-file form appends body ranges to the act line (θ17)
@@ -138,7 +140,7 @@ def overlaps(v):
 def held(off_v, on_v):
     on = spans(on_v)
     return all(any(p == q and l2 <= l and e2 >= e for q, l2, e2 in on) for p, l, e in spans(off_v))
-seen = {"P": 0, "A": 0, "B": 0, "2": 0, "V": 0, "Vapp": 0, "E": 0, "E3": 0}
+seen = {"P": 0, "Px": 0, "A": 0, "B": 0, "2": 0, "V": 0, "Vapp": 0, "E": 0, "E3": 0}
 # (E) edit tasks on this repo the exploratory cap moves from the edit form to the pointer form
 EDIT_CAPPED = [
     "change pointEditBodies to keep the act ranges when the page is capped",
@@ -155,6 +157,7 @@ for i, q in enumerate(QS):
         print(f"  ....  q{i} [{q[:60]}]: not a class-cut page with an OFF act line (cut={cut}, OFF act={act(off) is not None})")
         continue
     seen["P"] += 1
+    seen["Px"] += attr(ro, "budget_bytes") == EXPLORATORY_CAP
     deferred = (attr(ro, "deferred") or "").split()
     say(act(on) is not None and held(act(off), act(on)) and "act" not in deferred,
         f"(A) q{i} [{q[:60]}]: page 1 carries the act line (OFF {act(off)[:70]!r}), deferred={' '.join(deferred)!r}")
@@ -190,9 +193,9 @@ for k, q in enumerate(EDIT_CAPPED):
     say(held(act(unc), act(cap)) and bb is not None and len(cap.encode()) <= int(bb),
         f"(E) x{k} [{q[:60]}]: capped read= holds the uncapped edit form's {len(spans(act(unc)))} ranges ({len(spans(act(cap)))} capped), "
         f"page 1 {len(cap.encode())} B <= budget_bytes=\"{bb}\"")
-print(f"  counts: class-cut pages with an OFF act line {seen['P']} of {len(QS)}; act checks {seen['A']}; page-2 checks {seen['2']}; "
+print(f"  counts: class-cut pages with an OFF act line {seen['P']} of {len(QS)} ({seen['Px']} exploratory); act checks {seen['A']}; page-2 checks {seen['2']}; "
       f"overlap checks {seen['V']} (edit-form pages {seen['Vapp']})")
-for name, k in (("(P) class-cut pages whose OFF page 1 carries the act line", "P"), ("(A) act-kept checks", "A"), ("(B) budget checks", "B"),
+for name, k in (("(P) class-cut pages whose OFF page 1 carries the act line", "P"), ("(P) of them exploratory (budget_bytes=\"10000\")", "Px"), ("(A) act-kept checks", "A"), ("(B) budget checks", "B"),
                 ("(2) page-2 checks", "2"), ("(V) overlap checks", "V"), ("(V) edit-form pages", "Vapp"),
                 ("(E) edit pages the cap points", "E"), ("(E) of them with more than 3 uncapped ranges", "E3")):
     say(seen[k] > 0, f"{name}: {seen[k]} seen (an arm that saw nothing fails)")
