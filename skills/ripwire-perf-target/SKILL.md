@@ -4,6 +4,7 @@ description: >
   A MEASURED performance problem: from a benchmark, flame graph or profiler run, locate the hot symbol the
   profile names and test layout hypotheses (memory-bound → cache-line data layout).
 allowed-tools: Bash, Read
+disable-model-invocation: true
 ---
 
 # Performance targeting with ripwire

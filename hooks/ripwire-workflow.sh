@@ -97,16 +97,18 @@ text="$( < "$here/ripwire-workflow.md" )"   # the trailing newline is dropped, a
 [ -n "$text" ] || exit 0
 
 # NO SECOND COPY (lane WORKFLOW-TEXT-DIET, 2026-12-06). A Claude install also puts the `ripwire wrap claude` block in CLAUDE.md, and
-# 9 of this text's lines repeat a block line (the same verb for the same question, the ranged Read, "stop there", subagents, the
-# done step). L4-BASE-071 (48 sessions) measured both copies in every session and no effect of the second: the 0.7.0 arm, with
+# 8 of this text's lines repeat a block line (the same verb for the same question, the ranged Read, "stop there", subagents).
+# L4-BASE-071 (48 sessions) measured both copies in every session and no effect of the second: the 0.7.0 arm, with
 # the block alone, ran the same verbs at the same rates. So when a memory file Claude Code loads holds this version's block word
 # for word (claudeMdHoldsBlurb, the check the --session-start primer makes), those lines are left out; the rest (the PATH claim,
-# the run-first rule, `ripwire .`, the feature line, --grep, --dead-code, zsh quoting) is still sent. Any doubt keeps the full
+# the run-first rule, `ripwire .`, the feature line, --grep, --dead-code, zsh quoting, the done step) is still sent. The done step
+# stays on purpose: with it left out too, the WORKFLOW-TEXT-DIET L4 slice saw multi-file sessions run --quality-delta in 4-5 of
+# 12, against 11 of 12 with both copies (owner 12-06: send it). Any doubt keeps the full
 # text: no ripwire wrap output, no shared check file, a settings key that may stop CLAUDE.md loading, an edited block.
 # test/workflowhookcheck.sh (D) pins that every prefix below starts exactly one line of the text, and both deliveries.
 kRepeatsBlock=( "- how does X work" "- where is X defined" "- who calls X" "- what breaks if I change X"
                 "- after changing a function's signature" "If the answer already holds" "Read only the lines you need"
-                "Subagents: start each prompt" "Before you say done" )
+                "Subagents: start each prompt" )
 # The block is cut out of `ripwire wrap claude` with parameter expansion, not sed: a SessionStart hook has a 5 s budget, and on a
 # loaded machine each process it starts costs a few hundred ms (L4 slice smoke, 12-06: the hook timed out at load average 15).
 blurb=""

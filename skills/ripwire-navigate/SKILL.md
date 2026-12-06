@@ -1,9 +1,8 @@
 ---
 name: ripwire-navigate
 description: >
-  A symbol you can NAME: who calls it, what it calls, the path from A to B, its full body, an exact
-  literal/regex match. 'Safe to change or rename X — what breaks downstream?' = the transitive blast
-  radius, not 1-hop callers. One verb, then stop.
+  A symbol you can NAME: callers, body, path A→B, literal match, a call-graph query; 'what breaks?' = the
+  blast radius. Page: `ripwire --help=navigate`
 allowed-tools: Bash, Read
 ---
 
