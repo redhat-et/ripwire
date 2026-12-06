@@ -776,27 +776,23 @@ inline std::string stopCause( const MemoryStop& stop )
 // PARSE-POOL-MEM: the parse's one-worker projection, said BEFORE the parse when even one worker's need (`needBytes`: the
 // footprint now plus the parse tree of the largest file it will parse) passes the parse line, with the --max-memory that
 // fits (twice the need: the parse line is half the limit). Under an explicit target the run goes on with one worker; with
-// the machine's own limit the parse line still stops it, and the line says which.
-inline std::string oneWorkerProjectionLine( std::uint64_t needBytes, std::uint64_t inUseBytes, std::string_view largestFile )
+// nothing behind the limit the parse line still stops it, and the line says which.
+inline std::string oneWorkerProjectionLine( std::uint64_t needBytes )
 {
     const Limits& l = limits();
-    return std::format( "one parse worker needs about {} here ({} in use + the parse tree of the largest file, {}), over the parse line (half of the {} limit, {}); "
-                        "--max-memory={} would fit — {}",
-                        limitSpelling( needBytes ), limitSpelling( inUseBytes ), largestFile, limitSpelling( l.hardBytes ), limitSourceClause(),
+    return std::format( "one parse worker needs ~{}, over half the {} limit; --max-memory={} fits — {}", limitSpelling( needBytes ), limitSpelling( l.hardBytes ),
                         limitSpelling( needBytes > UINT64_MAX / 2 ? UINT64_MAX : needBytes * 2 ),
-                        l.backstopBytes != 0 ? "the parse runs on one worker and goes on past the line" : "the parse may stop at that line" );
+                        l.backstopBytes != 0 ? "parsing on one worker anyway" : "the parse may stop there" );
 }
 
 // PARSE-POOL-MEM: the parse passed an explicit target's parse line and goes on with one worker (Watch::oneWorkerOnly), said
-// the moment it happens. `peak` is the process peak then, 0 when the OS cannot say. The answer is whole, so this is the only
-// place it is said; a peak that went over the target itself is ALSO said by the overshoot line (memory_peak=, `_memory_peak`).
-inline std::string narrowedLine( std::uint64_t atBytes, std::uint64_t peakBytes )
+// the moment it happens. The answer is whole, so this is the only place it is said; a peak that went over the target itself
+// is ALSO said by the overshoot line (memory_peak=, `_memory_peak`).
+inline std::string narrowedLine( std::uint64_t atBytes )
 {
     const Limits& l = limits();
-    return std::format( "the parse passed its line (half of the {} limit, {}) at a {} footprint and goes on with one worker instead of stopping{}; "
-                        "the answer will be complete. A limit set below {} (65% of this machine's memory) is a target; that limit still stops a runaway",
-                        limitSpelling( l.hardBytes ), limitSourceClause(), limitSpelling( atBytes ),
-                        peakBytes != 0 ? " (peak so far " + limitSpelling( peakBytes ) + ")" : std::string(), limitSpelling( l.backstopBytes ) );
+    return std::format( "passed half the {} limit at {}; going on with one worker, answer complete (the {} default still stops a runaway)", limitSpelling( l.hardBytes ),
+                        limitSpelling( atBytes ), limitSpelling( l.backstopBytes ) );
 }
 
 // a soft stop that left nothing to answer from — named by its cause, never as the limit it did not reach
