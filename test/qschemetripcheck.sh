@@ -34,6 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-06, lane/qd-speed-2 (QD-SPEED round 2, serial one-read walk): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY:
+#   codeLocByNode's per-body loop moved into codeLocOfBody + codeLocSeed (the walk and the serial pass share them); computeSnapshot
+#   first asks QdPassMemo::walkFiles to fill its per-file values in one read per file, and addDeadSet takes the register-macro ids
+#   from the memo (the same registeredMacroSymbolIds value it computed itself). Proof no byte moved: a zulip tracked-edit qsnap blob
+#   from the round-1 binary and from this one differ in 16 of 15 971 356 bytes, the header's producer identity and the trailer
+#   checksum only; 72/72 identity stdout+rc on cpython/zulip/ccxt. kQSnapCacheScheme unchanged. Hash c2bb64cf86…d9769439.
 # 2026-12-05, lane/qd-speed-1 (QD-SPEED round 1: lane/qd-snapshot-cost ac25c4ca8 + f26ca4fb2 cherry-picked onto the train tip
 #   3cb1c47d5): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot reads its quality keys, code lines, move
 #   identities, public surface and coupling facts from QdPassMemo (QD-PASS-ONCE: the same derivations, kept so computeDelta does
