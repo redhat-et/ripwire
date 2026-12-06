@@ -1669,24 +1669,18 @@ pad_graph_element "$TMP/ptu_graph.out" "$TMP/ptu_graph.nograph" \
     && ok "#11 A11 control: the bare --pack-task at the same budget is conformant AND unlabelled" \
     || no "#11 A11 control: the bare --pack-task at --token-budget=$PT_TB is $PTB B / labelled — the A11 arm proves nothing"
 
-# A12 — --around's appended <compose>/<routes>. Pick a focus whose ego-graph is SMALL, so the sibling blocks
-# are a large fraction of the document and an uncharged block moves the rate hard (base: 3.07 B/tok).
+# A12 — --around's <compose>/<routes>. AROUND-SLIM (2026-12-06) moved --around off the map renderer onto its own page
+# (src/aroundpage.h), which carries no est_tokens= at all, as --callers and --callees carry none: there is no estimate left for
+# an uncharged sibling block to skew. The arm now pins that state, so an estimate that comes back un-gated is caught here: the
+# page must still carry its <compose>/<routes> (else the arm saw nothing — re-anchor it) and must carry no est_tokens=.
 rw src --around=Config >"$TMP/around.out" 2>/dev/null
-AB="$( bytes_of "$TMP/around.out" )"
 AE="$( est_of "$TMP/around.out" )"
-if grep -aq '<compose\|<routes' "$TMP/around.out" && [ -n "$AE" ] && [ "$AE" -gt 0 ] 2>/dev/null; then
-    AR=$(( AB * 100 / AE ))
-    # TIGHTER than #1's shared 3.20 markup ceiling, and deliberately: --around emits XML markup ONLY (no body
-    # text, so no kBytesPerTokenBody bytes and no JSON 3.10 content to accommodate), and every map-family
-    # shape measured on src/ sits at 2.46-2.50 because a small map's bytesPerToken() falls back to
-    # kBytesPerTokenDefault=2.50. 2.70 leaves the envelope's share of a tiny ego-graph room and still reds the
-    # defect: the pre-fix binary measures 3.07 here and PASSES a 3.20 ceiling, which is the whole reason a
-    # per-member arm exists instead of one shared band. A band, never a pinned count (house rule).
-    { [ "$AR" -ge 200 ] && [ "$AR" -le 270 ]; } \
-        && ok "#11 A12 --around=Config: $AB B / est_tokens=$AE = $(( AR / 100 )).$(( AR % 100 )) B/tok — inside the 2.00-2.70 markup-only band (the sibling block is charged)" \
-        || no "#11 A12 --around=Config: $AB B / est_tokens=$AE = $(( AR / 100 )).$(( AR % 100 )) B/tok — OUTSIDE the 2.00-2.70 markup-only band (the appended <compose>/<routes> is uncharged)"
+if ! grep -aq '<compose\|<routes' "$TMP/around.out"; then
+    no "#11 A12 --around=Config emitted no <compose>/<routes> — re-anchor this arm on a focus that has one"
+elif [ -n "$AE" ]; then
+    no "#11 A12 --around=Config carries est_tokens=$AE again — restore the 2.00-2.70 markup-only band arm (the appended <compose>/<routes> must be charged)"
 else
-    no "#11 A12 --around=Config emitted no <compose>/<routes> or no est_tokens — re-anchor this arm on a focus that has one"
+    ok "#11 A12 --around=Config: <compose>/<routes> inside <around>, and no est_tokens= to mischarge (the page carries none, as --callers/--callees)"
 fi
 }
 

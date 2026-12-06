@@ -1523,47 +1523,6 @@ inline std::FILE* openChargeStream( rw::MemoryStream& stream ) noexcept
     return stream.openWith( []( char** bufOut, std::size_t* sizeOut ) noexcept { return openChargeBuffer( bufOut, sizeOut ); } );
 }
 
-// ── §B4b: the <ctx> WRAPPER RULE for a verb that appends a section beside serialize()'s root ─────────────
-// serialize() OWNS a root element — it writes `<r …>` and it writes `</r>` — so anything a caller emits after
-// it is a SECOND top-level element and the document is not XML. G4 ("output | xmllint --noout clean") is one
-// of the four hard guardrails, and `--around` breached it at exit 0: `--around=buildRecall` tailed
-// `…</f></r><compose>…</compose>`, xmllint said "Extra content at the end of the document", ripwire said 0.
-// MEASURED 5 of 135 sampled symbols on this repo — every focus symbol whose ego-graph carries compose or
-// route edges — and the pre-wave binary breaches byte-identically, so it was pre-existing, not wave damage.
-//
-// The other two serialize() call sites already had the answer: runDefaultMap wraps <r> plus its four appended
-// sections in <ctx>…</ctx> whenever `hasExtension`, and the --for lens roots everything in ctxRootOpen().
-// This is that wrapper, expressed once, for the call site that never got it.
-//
-// The predicate is what will ACTUALLY BE EMITTED, not what edges exist: packCompose/packRoutes write nothing
-// when no edge touches the relevant node set, and a bare <ctx></ctx> around <r> would be 11 bytes of wrapper
-// disclosing nothing. A section whose charge DEGRADED (isRendered=false) is re-rendered straight to the sink
-// by emitChargedSection, so its byte count is unknown here — assume it emits and wrap, which is well-formed
-// either way.
-inline constexpr std::size_t kCtxWrapBytes = 11;   // "<ctx>" (5) + "</ctx>" (6) — charged, per trap #8
-
-struct CtxWrap
-{
-    bool        isNeeded = false;
-    std::size_t tokens   = 0;   // the wrapper's own charge, 0 when it is not emitted
-};
-
-inline bool sectionWillEmit( const ChargedSection& section, bool hasEdges ) noexcept
-{
-    return hasEdges && ( !section.isRendered || !section.xml.empty() );
-}
-
-// The whole decision — wrap or not, and what it costs — as ONE value, so the calling verb carries no boolean
-// algebra and no rate arithmetic of its own.
-inline CtxWrap ctxWrapFor( const ChargedSection& a, bool aHasEdges, const ChargedSection& b, bool bHasEdges ) noexcept
-{
-    if( !sectionWillEmit( a, aHasEdges ) && !sectionWillEmit( b, bHasEdges ) )
-    {
-        return {};
-    }
-    return { true, tokensForEmittedBytes( kCtxWrapBytes, kBytesPerTokenDefault ) };
-}
-
 template<typename RenderFn>
 inline ChargedSection chargeSection( RenderFn&& render, double bytesPerToken )
 {
@@ -2035,57 +1994,21 @@ struct MapAnnotations
     // make "no PageRank ran" and "the caller forgot to pass it" the same null — the silence this removes.
     RankDisclosure prDisclosure{};
 
-    // M20 (capture-audit 2026-09-04, lens 6 F12, lens 2 L8) — the SEED disclosure, for a map a SEEDED verb
-    // produced. `--around=SYM` renders through this same serializer and came out under the PLAIN map root,
-    // `<r root="." est_tokens="10788">`: the seed was recoverable only by spotting the k="1.0000" row, and
-    // the two BOUNDS that decide what the neighbourhood even contains — --around-depth (default 2) and
-    // --around-fanout (default 32) — were not recoverable at all, from the output or from --help. A reader
-    // handed 189 rows could not tell a 1-hop from a 3-hop answer. defs= is the same single-pick disclosure
-    // --callers/--uses/--impact/--path already carry: resolveFocus takes ONE definition (graph.h states which), so a name
-    // with several says so on the root instead of silently answering about one of them.
-    // Held by value with a default that renders NOTHING (empty `of`), so every unseeded map is byte-identical.
-    struct SeedDisclosure
-    {
-        std::string of;             // the RESOLVED seed name (of= — the family's "what this is about" attribute)
-        int         depth  = 0;     // of the ego walk (depth=)
-        int         fanout = 0;     // per-hop neighbour cap (fanout=)
-        std::size_t defs   = 0;     // definitions the seed NAME has; >1 means a pick was made
-        // harvest B card C2: the bound that BIT, not only the bound that was SET. Stating depth=/fanout= made
-        // the boundary readable; it did not tell the reader whether either one CUT — and "fanout=32" alone
-        // cannot distinguish a ceiling that never bound from a knife. Both render ONLY when non-zero, so a
-        // neighbourhood the bounds did not clip is byte-identical to before (presence has to mean something).
-        std::uint32_t fanoutCut      = 0;       // symbols the fanout cap dropped that are absent from the whole answer (exact)
-        bool          depthTruncated = false;   // ≥1 symbol one hop past the last emitted hop is absent
-        // Task D4: the language the seed answer ANCHORED to, and where that language came from. Null pair on every
-        // map and every un-anchored seed (byte-free); arms A1/A6 pin the row, (28)/A5 pin the fallback sentence.
-        const char*   reflang        = nullptr;   // langTag of the anchor (a static string — never freed, never escaped)
-        const char*   reflangOrigin  = nullptr;   // anchorOriginName: explicit / context / corpus
-        // The adopted rule (#440) has a disclosure half: an anchor that DECIDED NOTHING says nothing — a corpus
-        // majority that never moved a row renders neither attribute above. When its tie-break DID move a row,
-        // the reader deserves the disagree-here step: the pasteable --defs=NAME listing every definition the
-        // name has and the spellings that pick one. Emits ONLY beside a disclosed corpus tie (presence means).
-        std::string   nextDefs;                   // the seed name to quote in next="--defs=NAME"; empty ⇒ absent
-        // H1: the decl→def residue of a file:name seed — same-named definitions the selector found and could not tie to the
-        // file it named, so the walk never started from them. unproven_defs= beside defs= and its clause in the legend,
-        // both absent at zero (graphlegend.h unprovenDefsAttrXml / unprovenDefsVerbComment).
-        std::size_t   unprovenDefs   = 0;
-    };
     // F3 (H2H-Graft): rank_by=churn-decay's file-level <recent> rows; null/empty ⇒ absent, byte-free. Positional
-    // slots 8 and 9 at main.cpp's mapAnn (seed below is filled by assignment, never positionally).
+    // slots 8 and 9 at main.cpp's mapAnn.
     const std::vector<RecentFile>* recent   = nullptr;
     std::size_t                    recentOf = 0;
     // WAS HISTORY MINED, as a fact and not as a reading of the rows (CodeRabbit, review 5195637558). The block
     // used to ride on `!recent->empty() || recentMergeBombsSkipped > 0`, which cannot tell a window that read
     // no commit from one whose commits touched no indexed file: the first has no answer, the second answers
-    // n="0". main.cpp fills this from DecayedChurnMined::anyHistory. Filled by assignment, like seed.
+    // n="0". main.cpp fills this from DecayedChurnMined::anyHistory. Filled by assignment.
     bool                           recentMinedHistory = false;
-    SeedDisclosure seed{};
     // merge_bombs_skipped= on <recent> (2026-09-12): commits in the mined window the >kChurnMergeBombMaxFiles rule
     // skipped, uncounted. Filled by assignment (after the positional slots), always emitted with the block.
     std::uint32_t                  recentMergeBombsSkipped = 0;
     // C1-b (2026-09-12): in=DIR. scopedRecent != nullptr ⇒ a SECOND <recent scope=> block follows the global one (even with
     // zero rows: of="0" is "none found"); stubSymbols ⇒ the <f> groups collapse to <symbols total= shown="0" next=/>. Views
-    // point into main.cpp runDefaultMap locals that outlive every serialize() call. Filled by assignment, like seed.
+    // point into main.cpp runDefaultMap locals that outlive every serialize() call. Filled by assignment.
     const std::vector<RecentFile>* scopedRecent   = nullptr;
     std::string_view               scopeDir;            // DIR as typed, trailing '/' stripped — the scope= value
     std::size_t                    scopedRecentOf = 0;  // DIR's files any counted commit touched — the block's of=
@@ -2118,11 +2041,6 @@ struct MapAnnotations
     // analyze on a clean working set, MCP rank_by=pagerank) except under --max-tokens (mapInventoryWanted). Filled by
     // assignment, like the trailing fields above.
     bool               inventoryTier = false;
-    // --around only: its map states declined=N without the builtin-method gate and standard-member breakdown clauses. --around
-    // predates both counters and passed their defaulted 0 positionally (cb044ec94). serialize() now reads them from the Graph,
-    // so this keeps --around byte-identical. Every other map, including the inert-quote clause on this one, states the full
-    // breakdown. Filled by assignment, like the trailing fields above.
-    bool               declineBreakdownUnstated = false;
 };
 
 // ── the code-first row pick: data_sections_cut= / next= (docs/EVALS.md "Map data Sections never crowd code out of the
@@ -2481,31 +2399,6 @@ inline void writeRecentRows( XmlWriter& w, const MapAnnotations& ann, const Path
     }
 }
 
-// ---- C2 (harvest B): the seeded map's BITE disclosure, attribute half and legend half -------------------
-// Kept beside each other and out of serialize() so the pair can never drift: an attribute this tool emits
-// with no legend clause is exactly what legendcoveragecheck exists to catch, and the two conditions below
-// are the SAME condition written once each.
-inline std::string seedBiteAttrs( const MapAnnotations::SeedDisclosure& s )
-{
-    // countFieldIfAbove IS the "shown only when it says something the default doesn't already imply" idiom
-    // (see its comment above) — exactly this attribute's rule, so it composes rather than re-derives it.
-    std::string a = s.depthTruncated ? std::string( " depth_truncated=\"1\"" ) : std::string();
-    return a += countFieldIfAbove( s.fanoutCut, 0, " fanout_cut=\"", "\"" );
-}
-
-// "" on a walk neither bound clipped — absent attributes, absent clause, zero bytes, byte-identical output.
-inline const char* seedBiteLegend( const MapAnnotations::SeedDisclosure& s ) noexcept
-{
-    if( !s.depthTruncated && s.fanoutCut == 0 )
-    {
-        return "";
-    }
-    return "<!-- a bound BIT this walk, so raising it would return more: depth_truncated=1 means at least one symbol one hop past "
-           "depth= is absent; fanout_cut=N means N distinct symbols were dropped by the fanout= cap and appear NOWHERE here (exact, "
-           "not a floor: a neighbour another hub re-admitted is not counted). Neither attribute is emitted when its bound cut "
-           "nothing, so absent means that bound did not bind and raising it returns nothing new. The knobs are around-depth=N and "
-           "around-fanout=K. -->";
-}
 
 // §B2.1 — the ranker-specific legend clause, one per non-default ranker, emitted ONLY on that ranker's map
 // for the same reason kChurnRankLegend is: a flag-only fact does not belong in the string every other run
@@ -3785,30 +3678,6 @@ inline constexpr GaugeClause kDeclineClauses[] = {
     { &MapHonestyGauges::declinedInert, kInertDeclinedMapLegend },
 };
 
-// M20: the seeded-verb clause, emitted only on a seeded map (see MapAnnotations::SeedDisclosure).
-inline std::string seedLegend( const MapAnnotations::SeedDisclosure& seed )
-{
-    if( seed.of.empty() )
-    {
-        return {};
-    }
-    std::string clauses = "<!-- of= is the resolved SEED this neighbourhood is centred on; depth= call hops walked and fanout= "
-                          "neighbours kept per hop are its whole boundary, so a row's absence means outside them, not nonexistent. "
-                          "defs= (only when >1) = that NAME has N definitions and the most specific one was walked (a stated language first, else kind, the "
-                          "repo's majority language on a kind tie, then path order: a CODE definition before a doc heading or config key, and a C/C++ declaration without a body yields to "
-                          "the first bodied definition of its scope in that order); qualify with "
-                          "file:name or @FILE:LINE to pick another. -->";
-    if( seed.reflang != nullptr )   // D4: the FULL dialect's definition for the anchor pair — legendcoveragecheck (A) flags the --legend=full row when the seed stanza is silent,
-    {
-        clauses += std::string( "<!-- reflang=" ) + seed.reflang + ": the language this answer anchored to; reflang-origin=" + seed.reflangOrigin
-            + ": explicit (the @lang typed), context (the file asked from), client (the editor's languageId) or corpus (the repo's majority language "
-              "broke a same-kind tie for the front; next= lists every definition). -->";   // charged only when the row carries the attributes (seedBiteLegend's rule); kept short, the verb dict defines the pair in full
-    }
-    clauses += seedBiteLegend( seed );   // C2: charged only on a run whose root carries a bite attribute (the at= rule)
-    // H1: charged only on a run whose root carries unproven_defs= — the same rule, and part of the head est_tokens prices.
-    clauses += unprovenDefsVerbComment( UnprovenDefsVerb::Around, seed.unprovenDefs > 0, "<!-- ripwire around: " );
-    return clauses;
-}
 
 // How THIS map was produced (MapAnnotations and the run's flags), one clause per annotation the root or header carries.
 inline std::string runAnnotationLegend( const IngestResult& ing, const MapAnnotations& ann, std::string_view rootArg, bool metrics )
@@ -3839,7 +3708,6 @@ inline std::string runAnnotationLegend( const IngestResult& ing, const MapAnnota
     {
         clauses += rbLegend;
     }
-    clauses += seedLegend( ann.seed );
     if( metrics )
     {
         clauses += kMetricsLegend; // §B7.3, metrics-only (ditto)
@@ -4066,32 +3934,6 @@ inline std::string renderMapStats( const MapStatsFacts& f, std::size_t estTokens
     return stats;
 }
 
-// M20: the seeded-verb stanza on <r>, after root= and before the ranker attributes. Absent (and therefore byte-free) on every
-// map that had no seed.
-inline std::string seedRootAttrs( const MapAnnotations::SeedDisclosure& seed, std::vector<char>& esc )
-{
-    if( seed.of.empty() )
-    {
-        return {};
-    }
-    std::string h;
-    h += " of=\"";      h += escapeXml( seed.of, esc );        h += "\"";
-    h += " depth=\"";   h += std::to_string( seed.depth );     h += "\"";
-    h += " fanout=\"";  h += std::to_string( seed.fanout );    h += "\"";
-    if( seed.defs > 1 ) { h += " defs=\"";  h += std::to_string( seed.defs );  h += "\""; }
-    h += unprovenDefsAttrXml( seed.unprovenDefs );   // H1: beside defs=, the rest of what the seed name resolved to
-    h += seedBiteAttrs( seed );   // C2: each bound's BITE, right after the bound it qualifies (empty when neither bit)
-    if( seed.reflang != nullptr )   // D4: after the bite pair, same slot logic — the anchor qualifies the whole seed stanza
-    {
-        h += " reflang=\""; h += seed.reflang;
-        h += "\" reflang-origin=\""; h += seed.reflangOrigin; h += "\"";
-        if( !seed.nextDefs.empty() )   // the corpus tie's pasteable follow-up, beside the disclosure it belongs to —
-        {                              // the ONE next= builder the house keeps (nextverb.h, darkflags/docdrift precedents)
-            h += nextAttrXml( nextFlag( "--defs=", seed.nextDefs ) );
-        }
-    }
-    return h;
-}
 
 // What the <r> root tag states besides est_tokens: the provenance stamp in front, the row-selection disclosures behind.
 struct MapRootFacts
@@ -4113,7 +3955,6 @@ inline std::string renderMapRootTag( const MapRootFacts& r, std::size_t estToken
     // R-E: after at= (so gitstampcheck's `<r at="<sha>` byte sequence is unmoved), same slot --grep uses right after its own
     // identifying attributes — the crawl root every <f p=…> below is now RELATIVE to.
     if( !r.rootArg.empty() ) { h += " root=\"";  h += escapeXml( r.rootArg, esc );  h += "\""; }
-    h += seedRootAttrs( ann.seed, esc );
     // §A9.6: after at= (so gitstampcheck's `<r at="<sha>` byte sequence is unmoved) — see MapAnnotations.
     if( ann.churnWindow != nullptr ) { h += " rank_by=\"";  h += ann.churnRankLabel;  h += "\" window=\"";  h += escapeXml( *ann.churnWindow, esc );  h += "\""; }
     // §B2.1: the windowless rankers stamp the same attribute in the same slot. `else if` states the exclusivity the caller
@@ -4562,9 +4403,6 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
     const std::vector<std::uint32_t>* unresolvedOut = &g.unresolvedOut;
     const std::vector<std::uint32_t>* locPinOut     = &g.locPinOut;
     const std::vector<std::uint32_t>* declinedOut   = &g.declinedOut;
-    // ann.declineBreakdownUnstated (--around only): see its comment on MapAnnotations.
-    const std::size_t gateDeclinedCalls      = ann.declineBreakdownUnstated ? 0 : g.gateDeclinedCalls;
-    const std::size_t stdMemberDeclinedCalls = ann.declineBreakdownUnstated ? 0 : g.stdMemberDeclinedCalls;
     // R-E: normalize once, reuse at every <f p=…> row — rootPrefixOf just strips a trailing '/'.
     const std::string rootPrefix = rootArg.empty() ? std::string() : rw::sarif::rootPrefixOf( rootArg );
     const auto         pathRel   = [ & ]( std::uint32_t fileId ) -> std::string_view
@@ -4577,7 +4415,7 @@ inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Gra
                                   MapOrderRequest{ .stable = stable, .mostImportantLast = mostImportantLast, .autoOrder = autoOrder },
                                   MapResolverCounters{ .ambOut = ambOut, .unresolvedOut = unresolvedOut, .locPinOut = locPinOut,
                                                        .declinedOut = declinedOut, .externalCalls = g.externalCalls,
-                                                       .gateDeclinedCalls = gateDeclinedCalls, .stdMemberDeclined = stdMemberDeclinedCalls,
+                                                       .gateDeclinedCalls = g.gateDeclinedCalls, .stdMemberDeclined = g.stdMemberDeclinedCalls,
                                                        .inertDeclinedCalls = g.inertDeclinedCalls },
                                   MapStubPolicy::HonourAnnotation, pathRel );
     std::vector<char> esc;

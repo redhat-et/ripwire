@@ -3,6 +3,7 @@
 #error "verbs_navigate.h is a SECTION of src/main.cpp's translation unit - include it only from main.cpp (see the verb-family split note there)"
 #endif
 
+#include "aroundpage.h"   // AROUND-SLIM: the --around answer — callers and callees of one definition, one page
 #include "fordottedstring.h"   // STRING-IMPORT: the dotted strings that name a --callers target
 #include "infra/emit.h" // rw::emitTo — THE emitter (std::print, or std::format+fputs where <print> is absent)
 #include "hopbody.h"   // PATH-HOP-BODY: the middle hops' bodies of a reached --path
@@ -4354,7 +4355,7 @@ inline bool refuseUnknownLangTail( const rw::IngestResult& ing, std::string_view
 // must MEAN something — an inferred corpus majority that fronts nothing and ties nothing decided nothing,
 // so it says nothing; when its tie-break really did move the front, the root carries the disagree-here
 // step (next=--defs=NAME: the verb that lists every definition and the spellings that pick one).
-inline void aroundAnchorDisclosure( const rw::LangAnchor& arAnchor, rw::MapAnnotations::SeedDisclosure& seedAnn )
+inline void aroundAnchorDisclosure( const rw::LangAnchor& arAnchor, rw::AroundSeed& seedAnn )
 {
     const bool decides = arAnchor.active()
         && ( arAnchor.origin == rw::AnchorOrigin::Explicit || arAnchor.frontMoved || arAnchor.fellBack );   // a typed @lang always shows; a file
@@ -4374,105 +4375,50 @@ inline void aroundAnchorDisclosure( const rw::LangAnchor& arAnchor, rw::MapAnnot
 std::optional<int> runAround( const MainDispatch& d )
 {
     using namespace rw;
-    const Config&                     cfg          = d.cfg;
-    const IngestResult&               ing          = d.ing;
-    const Graph&                      g            = d.g;
-    const std::vector<std::uint32_t>* fanInPtr     = d.fanInPtr;
-    const std::vector<std::uint32_t>* cboPtr       = d.cboPtr;
-    const std::vector<std::uint8_t>*  testedPtr    = d.testedPtr;
-    const std::vector<std::uint32_t>* lcom4Ptr     = d.lcom4Ptr;
-    const std::vector<std::uint32_t>* ampPtr       = d.ampPtr;
-    // R-E (2026-08-17 harvest): same single-root condition every other verb's root= uses.
-    const bool             aroundSingleRoot = ing.realPaths.empty() && cfg.roots.size() == 1;
-    const std::string_view aroundRootArg    = aroundSingleRoot ? cfg.roots[0] : std::string_view();
-
-    // --around=SYMBOL: emit a focused ego-graph pack (bounded k-hop neighbourhood) instead of the
-    // whole-repo map — "give me the context centered on THIS symbol".
-    if( !cfg.around.empty() )
+    const Config&       cfg = d.cfg;
+    const IngestResult& ing = d.ing;
+    const Graph&        g   = d.g;
+    if( cfg.around.empty() )
     {
-        // H1: the out-param is the decl→def widening's residue — definitions a file:name seed found and could not tie to the
-        // file it named, so the ego walk below never starts from them. Unreported, a drop reached the reader as the
-        // declaration's own row standing for the whole neighbourhood.
-        std::size_t  arUnprovenDefs = 0;
-        if( refuseUnknownLangTail( ing, cfg.around, "--around" ) )
-        {
-            return 1;   // A4: a bad @lang tail named no language — the vocabulary went to stderr with the refusal
-        }
-        rw::LangAnchor arAnchor;   // D4: which language the answer anchored to, and whether the stated one came up empty
-        const NodeId focus          = resolveFocus( ing, cfg.around, &arUnprovenDefs, &arAnchor );
-        if( focus == kNoNode )
-        {
-            rw::emitTo( stderr, "{}\n", selectorNotFoundMessage( ing, "ripwire: --around symbol not found: ",
-                                                                   cfg.around, "--around=" ).c_str() );   // §B4.2
-            return 1;
-        }
-        const EgoGraph eg = egoGraph( g, focus, cfg.aroundDepth, cfg.aroundFanout );
-        std::vector<float> rank( ing.symbols.size(), 0.f );
-        for( std::size_t i = 0; i < eg.nodes.size(); ++i )
-        {
-            rank[ eg.nodes[i] ] = 1.0f / ( 1.0f + float( eg.hopDist[i] ) );   // focus + closest neighbours lead
-        }
-        // §F1 — the two sibling blocks --around appends after its map, RENDERED AND CHARGED before the map's
-        // header states est_tokens. They were emitted straight to stdout afterwards, so this verb reported the
-        // map only: MEASURED on src/, `--around=Config` = 804 B at est_tokens="262" (3.07 B/tok, outside the
-        // 2.36-2.59 markup band) because a 157-byte <compose> block rode in free. Same funnel as the default
-        // map's four sections and the --for lens's two, at the same rates.
-        //
-        // S5-E HAS-A: compose view for the ego-graph neighbourhood.
-        // B6.3: HTTP-route cross-service view for the same neighbourhood.
-        rw::ChargedSection aroundCompose, aroundRoutes;
-        if( !g.composeEdges.empty() )
-        {
-            aroundCompose = rw::chargeSection( [ & ]( std::FILE* f ) { packCompose( f, ing, g.composeEdges, eg.nodes ); },
-                                                rw::kBytesPerTokenDefault );
-        }
-        if( !g.routeEdges.empty() )
-        {
-            aroundRoutes = rw::chargeSection( [ & ]( std::FILE* f ) { packRoutes( f, ing, g.routeEdges, eg.nodes ); },
-                                               rw::kBytesPerTokenDefault );
-        }
-
-        // §B4b — G4: serialize() owns <r>…</r> and CLOSES it, so these two sibling blocks were a SECOND
-        // top-level element (`--around=buildRecall` tailed `…</r><compose>…</compose>`, xmllint rejected it,
-        // ripwire exited 0). See rw::aroundNeedsCtxWrap above for the full finding and the wrapper rule.
-        // Trap #8 ("a disclosure has BYTES"): the 11 wrapper bytes are charged at the markup rate, like the
-        // sections they enclose.
-        const rw::CtxWrap wrap = rw::ctxWrapFor( aroundCompose, !g.composeEdges.empty(),
-                                                   aroundRoutes,  !g.routeEdges.empty() );
-
-        if( wrap.isNeeded )
-        {
-            std::fputs( "<ctx>", stdout );
-        }
-
-        // M20: --around renders through the shared map serializer, so its root used to be the PLAIN map
-        // root — no of=, no depth=, no fanout=. The seed and the two bounds that decide what the
-        // neighbourhood contains now ride on it (serialize.h::MapAnnotations::SeedDisclosure).
-        // C2 (harvest B): the last two are which bound CUT — only the walk knows, so they ride out of EgoGraph.
-        rw::MapAnnotations aroundAnn;
-        aroundAnn.seed = { ing.symbols[ focus ].name, cfg.aroundDepth, cfg.aroundFanout, definitionCountOfName( ing, focus ), eg.fanoutCut, eg.depthTruncated };
-        aroundAnn.seed.unprovenDefs = arUnprovenDefs;   // H1: unproven_defs= beside defs= on the root, its clause in the map legend
-        aroundAnchorDisclosure( arAnchor, aroundAnn.seed );   // D4: reflang= / reflang-origin= on the root + the A5 stderr sentence, in one call
-        aroundAnn.declineBreakdownUnstated = true;            // byte-identity with the pre-Graph& call (see MapAnnotations)
-
-        serialize( stdout, ing, g, rank, int( eg.nodes.size() ), cfg.mostImportantLast, cfg.metrics, fanInPtr, /*stable=*/false, cboPtr, testedPtr, lcom4Ptr, ampPtr, /*autoOrder=*/false, aroundCompose.tokens + aroundRoutes.tokens + wrap.tokens, aroundAnn, /*statsFirstScreen=*/false, aroundRootArg );
-
-        if( !g.composeEdges.empty() )
-        {
-            rw::emitChargedSection( stdout, aroundCompose, [ & ]{ packCompose( stdout, ing, g.composeEdges, eg.nodes ); } );
-        }
-        if( !g.routeEdges.empty() )
-        {
-            rw::emitChargedSection( stdout, aroundRoutes, [ & ]{ packRoutes( stdout, ing, g.routeEdges, eg.nodes ); } );
-        }
-
-        if( wrap.isNeeded )
-        {
-            std::fputs( "</ctx>", stdout );
-        }
-        return 0;
+        return std::nullopt;
     }
-    return std::nullopt;
+    // --around=SYMBOL: the callers AND the callees of one definition in one answer (aroundpage.h says why it is not a map).
+    // H1: the out-param is the decl→def widening's residue — definitions a file:name seed found and could not tie to the file it
+    // named, so the walk never starts from them (unproven_defs=).
+    std::size_t arUnprovenDefs = 0;
+    if( refuseUnknownLangTail( ing, cfg.around, "--around" ) )
+    {
+        return 1;   // A4: a bad @lang tail named no language — the vocabulary went to stderr with the refusal
+    }
+    rw::LangAnchor arAnchor;   // D4: which language the answer anchored to, and whether the stated one came up empty
+    const NodeId   focus = resolveFocus( ing, cfg.around, &arUnprovenDefs, &arAnchor );
+    if( focus == kNoNode )
+    {
+        rw::emitTo( stderr, "{}\n", selectorNotFoundMessage( ing, "ripwire: --around symbol not found: ",
+                                                               cfg.around, "--around=" ).c_str() );   // §B4.2
+        return 1;
+    }
+    // --metrics used to annotate the map --around rendered through; the page's rows are the callers/callees verbs' rows and carry
+    // no fan-in/out. Say so rather than let the pairing look honored (the --sarif-with-match rule, softened: the answer stands).
+    if( cfg.metrics )
+    {
+        rw::emitRaw( stderr, "ripwire: --metrics has no effect with --around (its rows are the --callers/--callees rows); run --metrics alone for fan-in/out\n" );
+    }
+    const AroundPage page = collectAroundPage( ing, g, focus, { cfg.aroundDepth, cfg.aroundFanout } );
+    AroundSeed       seed { .of = ing.symbols[ focus ].name, .depth = cfg.aroundDepth, .fanout = cfg.aroundFanout, .defs = definitionCountOfName( ing, focus ),
+                            .fanoutCut = page.fanoutCut, .depthTruncated = page.depthTruncated, .unprovenDefs = arUnprovenDefs };
+    aroundAnchorDisclosure( arAnchor, seed );   // D4: reflang= / reflang-origin= on the root + the A5 stderr sentence, in one call
+    // R-E (2026-08-17 harvest): same single-root condition every other verb's root= uses.
+    const std::string_view rootArg = ( ing.realPaths.empty() && cfg.roots.size() == 1 ) ? std::string_view( cfg.roots[0] ) : std::string_view();
+    if( cfg.json )
+    {
+        writeAroundJson( stdout, { ing, g, page, seed, cfg.around, rootArg } );
+    }
+    else
+    {
+        writeAroundXml( stdout, { ing, g, page, seed, cfg.around, rootArg }, cfg.legend == "full" );
+    }
+    return 0;
 }
 
 }   // namespace — verbs_navigate.h section of main.cpp

@@ -170,6 +170,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kArgTypeSigCap` | `16384` | — | --edit-check's kEditCheckSigCap: a longer signature is not read |
 
+### `src/aroundpage.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kAroundActRows` | `3` | — | act= names at most this many rows: two callers and one callee |
+
 ### `src/atoms.h`
 
 Discloses: `count_capped`

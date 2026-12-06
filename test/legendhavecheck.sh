@@ -323,7 +323,7 @@ def parse(text):
         elif line:
             entries.add(line)
     return purposes, entries
-LEGEND = re.compile(r"<!-- ripwire (\S+) schema=ripwire\.\1/v1: (.*?) -->", re.S)
+LEGEND = re.compile(r"<!-- ripwire (\S+) schema=ripwire\.\1/v[0-9]+: (.*?) -->", re.S)   # v2: ripwire.around/v2 (AROUND-SLIM)
 WINDOW = re.compile(r"^ window: [a-z_= ]+ \(capped=1 cut(?:; next_offset= pastes as offset=)?\)\.")
 SUBCAP = re.compile(r"^ [A-Za-z0-9_]+_capped=(?:/[A-Za-z0-9_]+_capped=)*: 1 = cut\.")
 def residue(answer, purposes, entries, used=None):

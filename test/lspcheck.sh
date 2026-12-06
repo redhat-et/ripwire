@@ -559,17 +559,18 @@ printf '%s' "$resp50" | grep -qF "\"uri\":\"file://$WORK/cppdd/quad.h\",\"range\
     && printf '%s' "$resp50" | grep -qF "\"uri\":\"file://$WORK/cppdd/z_quad.cpp\",\"range\":{\"start\":{\"line\":0" \
     || { no "(21) the def list no longer names both the prototype (quad.h:2) and the body (z_quad.cpp:1)"; printf '%s\n' "$resp50" | head -c 300; }
 ar21="$( cd "$WORK/cppdd" && "$BIN" --around=quad . 2>/dev/null )"
-printf '%s' "$ar21" | grep -q '<r [^>]*defs="2"' \
-    || no "(21) premise broken — --around=quad's root carries no defs=\"2\", so the name has no pick for the refinement to make: $( printf '%s' "$ar21" | grep -m1 -o '<r [^>]*>' | head -c 160 )"
-w21="$( printf '%s' "$ar21" | grep -cF '<f p="z_quad.cpp"><s t="fn" n="quad"' )"
+printf '%s' "$ar21" | grep -q '<around [^>]*defs="2"' \
+    || no "(21) premise broken — --around=quad's root carries no defs=\"2\", so the name has no pick for the refinement to make: $( printf '%s' "$ar21" | grep -m1 -o '<around [^>]*>' | head -c 160 )"
+# AROUND-SLIM (2026-12-06): the walked definition is the <def> row (p=file:L-E), its callers and callees the <s> rows.
+w21="$( printf '%s' "$ar21" | grep -cE '<def t="fn" n="quad"( sc="[^"]*")? p="z_quad.cpp:' )"
 c21="$( printf '%s' "$ar21" | grep -cF '<s t="fn" n="use_quad"' )"
-n21="$( printf '%s' "$ar21" | grep -cF '<f p="quad.h">' )"
+n21="$( printf '%s' "$ar21" | grep -cE '<def [^>]*p="quad.h:' )"
 [ "$w21" = 1 ] && [ "$c21" = 1 ] && [ "$n21" = 0 ] \
     && ok "(21) single-pick decl/def refinement composes with the sort: --around walks the bodyful .cpp def and reaches its caller, never the lower-id header prototype" \
-    || { no "(21) the pick did not move to the body — the same-scope yield is what does that here (bodyRow=$w21 caller=$c21 declRow=$n21)"; printf '%s\n' "$ar21" | grep -o '<r [^>]*>\|<f p="[^"]*">' | head -4; }
+    || { no "(21) the pick did not move to the body — the same-scope yield is what does that here (bodyRow=$w21 caller=$c21 declRow=$n21)"; printf '%s\n' "$ar21" | grep -o '<around [^>]*>\|<def [^>]*>' | head -4; }
 
 # ── (23) known-gap coherence: the CLI row shows the tower front AND its defs= count ───────────────────
-c23="$( cd "$WORK/collide" && "$BIN" --around=name . 2>/dev/null | grep -m1 -o '<s t="method" n="name" sc="AllFour"' )"
+c23="$( cd "$WORK/collide" && "$BIN" --around=name . 2>/dev/null | grep -m1 -o '<def t="method" n="name" sc="AllFour"' )"
 d23="$( cd "$WORK/collide" && "$BIN" --around=name . 2>/dev/null | grep -m1 -o 'defs="[0-9]*"' )"
 [ -n "$c23" ] && [ "$d23" = 'defs="19"' ] \
     && ok "(23) --around names the tower front (t=method AllFour::name) while disclosing defs=\"19\" — the edge-vs-display gap is visible on the row" \
@@ -605,18 +606,18 @@ nm24="$( cd "$WORK/ctorj" && "$BIN" --around=Sq . 2>/dev/null )"
 printf '%s' "$lj24" | grep -q '<iface n="Shape" [^>]*defs="2" implementors="1"' && printf '%s' "$lj24" | grep -qF '<impl n="Sq"' \
     && ok "(24) Java: --lego=Shape answers the class (implementors=1, Sq), not its constructor" \
     || { no "(24) Java --lego=Shape lost the class to its constructor"; printf '%s' "$lj24" | grep -o '<iface [^>]*>' | head -1; }
-printf '%s' "$aj24" | grep -qF '<s t="cls" n="Shape"' \
+printf '%s' "$aj24" | grep -qF '<def t="cls" n="Shape"' \
     && ok "(24) Java: --around=Shape focuses the class row" \
-    || { no "(24) Java --around=Shape focus is not the class"; printf '%s' "$aj24" | grep -o '<s [^>]*>' | head -1; }
+    || { no "(24) Java --around=Shape focus is not the class"; printf '%s' "$aj24" | grep -o '<def [^>]*>' | head -1; }
 printf '%s' "$lc24" | grep -q '<iface n="Widget" p="a_widget.h" [^>]*implementors="1"' && printf '%s' "$lc24" | grep -qF '<impl n="Button"' \
     && ok "(24) C++: --lego=Widget answers the header class (implementors=1, Button), not the out-of-line Widget::Widget()" \
     || { no "(24) C++ --lego=Widget lost the class to its constructor"; printf '%s' "$lc24" | grep -o '<iface [^>]*>' | head -1; }
-printf '%s' "$ac24" | grep -qF '<f p="a_widget.h"><s t="cls" n="Widget"' \
+printf '%s' "$ac24" | grep -qE '<def t="cls" n="Widget"( sc="[^"]*")? p="a_widget.h:' \
     && ok "(24) C++: --around=Widget focuses the class row in a_widget.h" \
-    || { no "(24) C++ --around=Widget focus is not the class"; printf '%s' "$ac24" | grep -o '<f p="[^"]*"><s [^>]*>' | head -1; }
-printf '%s' "$nm24" | grep -qF '<f p="Shape.java"><s t="method" n="Sq"' \
+    || { no "(24) C++ --around=Widget focus is not the class"; printf '%s' "$ac24" | grep -o '<def [^>]*>' | head -1; }
+printf '%s' "$nm24" | grep -qE '<def t="method" n="Sq"( sc="[^"]*")? p="Shape.java:' \
     && ok "(24) near-miss: Maker.Sq(), a method named like ANOTHER class, keeps the Method rung (not a constructor)" \
-    || { no "(24) near-miss: the constructor rung swallowed a method that merely shares a class's name"; printf '%s' "$nm24" | grep -o '<s [^>]*>' | head -1; }
+    || { no "(24) near-miss: the constructor rung swallowed a method that merely shares a class's name"; printf '%s' "$nm24" | grep -o '<def [^>]*>' | head -1; }
 
 # ── (25) a prototype beside its body is COUNTED, never called a split ──────────────────────────────
 # The graph binds helper(2) to the body alone (no amb=), so the sentence may count the prototype but must not say the

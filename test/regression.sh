@@ -335,6 +335,7 @@ for _g in \
     arisefollowupcheck \
     ariseshimcheck \
     aritycheck \
+    aroundslimcheck \
     artifactcheck \
     assertedcheck \
     astqueryregexcheck \

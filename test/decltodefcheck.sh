@@ -261,8 +261,9 @@ for m in re.finditer(r"<!--.*?-->|<"+re.escape(sys.argv[2])+r"(?=[\s/>])",d,re.S
         sys.stdout.write("".join(seen)); break
     seen.append(m.group(0))' "$1" "$2"; }
 
-# The n= of every <s> row outside comments — --around's neighbourhood, read as a NAME SET.
-rowNamesNC(){ elNC "$1" s n; }
+# The n= of the <def> and every <s> row outside comments — --around's neighbourhood (the walked definition and its callers and
+# callees, AROUND-SLIM 2026-12-06), read as a NAME SET.
+rowNamesNC(){ { elNC "$1" def n; [ -n "$( elNC "$1" def n )" ] && echo; elNC "$1" s n; }; }
 
 # ── corpora, built here rather than committed: each is a minimal repro and a committed .h/.cpp fixture
 #    would also join every OTHER gate's view of test/. ────────────────────────────────────────────────
@@ -1311,34 +1312,34 @@ echo "=== (E2r) --around carries the residue beside a neighbourhood of one row =
 run "$TMP/dord" --around=api.h:helper >"$TMP/e2_ar.xml"
 run "$TMP/dord" --around=helper       >"$TMP/e2_ar_bare.xml"
 run "$TMP/dctl" --around=api.h:helper >"$TMP/e2_ar_ctl.xml"
-R_AR="$( elNC "$TMP/e2_ar.xml" r )"
-if nonempty "(E2r) no <r> root for --around=api.h:helper" "$R_AR"; then
+R_AR="$( elNC "$TMP/e2_ar.xml" around )"
+if nonempty "(E2r) no <around> root for --around=api.h:helper" "$R_AR"; then
     if ! rowNamesNC "$TMP/e2_ar.xml" | grep -qx helper || rowNamesNC "$TMP/e2_ar.xml" | grep -qx useHelper; then
         no "(E2r) premise broken — the neighbourhood is not the declaration alone ($( rowNamesNC "$TMP/e2_ar.xml" | tr '\n' ' ')); the arm would be about a zero that is not there"
     else
         G_AR="$( attr "$R_AR" unproven_defs )"
         if [ "$G_AR" = "1" ]; then
-            ok "(E2r) --around=api.h:helper: a one-row neighbourhood, and <r> carries unproven_defs=\"1\""
+            ok "(E2r) --around=api.h:helper: a one-row neighbourhood, and <around> carries unproven_defs=\"1\""
         else
-            no "(E2r) --around=api.h:helper: <r> unproven_defs=\"${G_AR:-<absent>}\", expected \"1\" — the header row reaches the reader as the whole neighbourhood"
+            no "(E2r) --around=api.h:helper<around> unproven_defs=\"${G_AR:-<absent>}\", expected \"1\" — the header row reaches the reader as the whole neighbourhood"
         fi
-        if [ "$( fullClauseIn "$( legendBefore "$TMP/e2_ar.xml" r )" )" = 1 ]; then
-            ok "(E2r) --around=api.h:helper: the legend met before <r> defines unproven_defs="
+        if [ "$( fullClauseIn "$( legendBefore "$TMP/e2_ar.xml" around )" )" = 1 ]; then
+            ok "(E2r) --around=api.h:helper: the legend met before <around> defines unproven_defs="
         else
-            no "(E2r) --around=api.h:helper: no clause defining unproven_defs= in the legend met before <r>"
+            no "(E2r) --around=api.h:helper: no clause defining unproven_defs= in the legend met before <around>"
         fi
     fi
 fi
 for pair in "e2_ar_bare.xml:bare name" "e2_ar_ctl.xml:every candidate proven"; do
     f="${pair%%:*}"; what="${pair#*:}"
-    R="$( elNC "$TMP/$f" r )"
-    nonempty "(E2r) no <r> root in $f" "$R" || continue
+    R="$( elNC "$TMP/$f" around )"
+    nonempty "(E2r) no <around> root in $f" "$R" || continue
     if ! rowNamesNC "$TMP/$f" | grep -qx useHelper; then
         no "(E2r) $f ($what): control broken — useHelper is not in the neighbourhood; an answer that walked nothing carries no attribute either"
     elif [ -n "$( attr "$R" unproven_defs )" ]; then
         no "(E2r) $f ($what): carries unproven_defs=\"$( attr "$R" unproven_defs )\" — nothing was dropped"
     else
-        case "$( legendBefore "$TMP/$f" r )" in
+        case "$( legendBefore "$TMP/$f" around )" in
             *'unproven_defs='*) no "(E2r) $f ($what): nothing dropped, yet the legend defines unproven_defs=" ;;
             *)                  ok "(E2r) $f ($what): useHelper in the neighbourhood, and neither unproven_defs= nor its clause is present" ;;
         esac
@@ -1367,7 +1368,7 @@ mcpText e2_mcp_ec_cmp edit_check "" "path=$TMP/mcp_ec"   "symbol=api.h:helper"
 mcpText e2_mcp_lg_cmp lego       "" "path=$TMP/mcp_lego" "type=fwd.h:Shape"
 mcpText e2_mcp_cn_cmp connect    "" "path=$TMP/mcp_dord" "symbols=api.h:helper,useHelper"
 mcpText e2_mcp_sl_cmp slice      "" "path=$TMP/mcp_dord" "symbol=api.h:helper" "var=a"
-for pair in "e2_ec_cmp.xml:edit-check" "e2_lg_cmp.xml:lego" "e2_cn_cmp.xml:connect" "e2_ar_cmp.xml:r" "e2_sl_cmp.xml:slice" \
+for pair in "e2_ec_cmp.xml:edit-check" "e2_lg_cmp.xml:lego" "e2_cn_cmp.xml:connect" "e2_ar_cmp.xml:around" "e2_sl_cmp.xml:slice" \
             "e2_mcp_ec_cmp.xml:edit-check" "e2_mcp_lg_cmp.xml:lego" "e2_mcp_cn_cmp.xml:connect" "e2_mcp_sl_cmp.xml:slice"; do
     f="${pair%%:*}"; el="${pair#*:}"
     R="$( elNC "$TMP/$f" "$el" )"
@@ -1687,16 +1688,16 @@ run "$TMP/hctl" --around=api.h:helper >"$TMP/e3_ar_ctl.xml"
 run "$TMP/hord" --around=api.h:helper >"$TMP/e3_ar_drop.xml"
 for pair in "e3_ar_bare.xml:bare name, header first" "e3_ar_ctl.xml:every candidate proven, header first"; do
     f="${pair%%:*}"; what="${pair#*:}"
-    R="$( elNC "$TMP/$f" r )"
-    nonempty "(E3a) no <r> root in $f" "$R" || continue
+    R="$( elNC "$TMP/$f" around )"
+    nonempty "(E3a) no <around> root in $f" "$R" || continue
     if rowNamesNC "$TMP/$f" | grep -qx useHelper && [ -z "$( attr "$R" unproven_defs )" ]; then
         ok "(E3a) $f ($what): useHelper is in the neighbourhood, and nothing was dropped"
     else
         no "(E3a) $f ($what): the neighbourhood is { $( rowNamesNC "$TMP/$f" | paste -sd ' ' - ) } with unproven_defs=\"$( attr "$R" unproven_defs )\" — the focus is the declaration"
     fi
 done
-R_E3D="$( elNC "$TMP/e3_ar_drop.xml" r )"
-if nonempty "(E3a) no <r> root for the dropping selector" "$R_E3D"; then
+R_E3D="$( elNC "$TMP/e3_ar_drop.xml" around )"
+if nonempty "(E3a) no <around> root for the dropping selector" "$R_E3D"; then
     # The row set JOINED, never compared through tr: elNC prints no trailing newline, so a trailing-space spelling of the
     # expected set could not match the right answer (measured: this row read red on a correct document).
     if [ "$( rowNamesNC "$TMP/e3_ar_drop.xml" | paste -sd ' ' - )" = "helper" ] && [ "$( attr "$R_E3D" unproven_defs )" = "1" ]; then
@@ -1792,8 +1793,9 @@ done
 echo
 echo "=== (E3g) every legend that describes the pick names its same-scope condition ==="
 # Two corpora, so the reading is checked where the condition DECIDES the answer: pvirt, where the only body is Derived's and
-# the focus stays on Base's pure virtual (the neighbourhood is its own row), and hord, where the body is in the declaration's
-# scope and wins (useHelper is reached). A reading with no condition is true of hord and false of pvirt.
+# the focus stays on Base's pure virtual (<def n="area" sc="Base">; since AROUND-SLIM its one row is total, the caller the callers
+# verb reads through the bodiless contract, impls="1"), and hord, where the body is in the declaration's scope and wins
+# (useHelper is reached). A reading with no condition is true of hord and false of pvirt.
 run2 "$TMP/pvirt" --around=area   --legend=compact >"$TMP/e3_ar_pv_cmp.xml"
 run2 "$TMP/hord"  --around=helper --legend=compact >"$TMP/e3_ar_bare_cmp.xml"
 run  "$TMP/pvirt" --around=area                    >"$TMP/e3_ar_pv.xml"
@@ -1807,19 +1809,19 @@ e3Reading(){
         *)            no "$_lbl: the '$_head' reading states no same-scope condition, so it describes a pick the answer does not always make: $_C" ;;
     esac
 }
-for pair in "e3_ar_pv_cmp.xml:area" "e3_ar_bare_cmp.xml:helper useHelper"; do
+for pair in "e3_ar_pv_cmp.xml:area total" "e3_ar_bare_cmp.xml:helper useHelper"; do
     f="${pair%%:*}"; rows="${pair#*:}"
-    R="$( elNC "$TMP/$f" r )"
-    nonempty "(E3g) no <r> root in $f" "$R" || continue
+    R="$( elNC "$TMP/$f" around )"
+    nonempty "(E3g) no <around> root in $f" "$R" || continue
     GOT="$( rowNamesNC "$TMP/$f" | paste -sd ' ' - )"
     if [ "$( attr "$R" defs )" != "2" ] || [ "$GOT" != "$rows" ]; then
         no "(E3g) $f: premise broken — defs=\"$( attr "$R" defs )\" rows={ $GOT }, expected defs=\"2\" rows={ $rows }"
         continue
     fi
-    e3Reading "(E3g) compact --around, rows { $rows }" "$TMP/$f" r "defs=N:" "same scope"
+    e3Reading "(E3g) compact --around, rows { $rows }" "$TMP/$f" around "defs=N:" "same scope"
 done
-e3Reading "(E3g) full --around seed clause (pvirt)" "$TMP/e3_ar_pv.xml"   r       "defs= (only when >1)"   "of its scope"
-e3Reading "(E3g) full --around seed clause (hord)"  "$TMP/e3_ar_bare.xml" r       "defs= (only when >1)"   "of its scope"
+e3Reading "(E3g) full --around seed clause (pvirt)" "$TMP/e3_ar_pv.xml"   around       "defs= (only when >1)"   "of its scope"
+e3Reading "(E3g) full --around seed clause (hord)"  "$TMP/e3_ar_bare.xml" around       "defs= (only when >1)"   "of its scope"
 e3Reading "(E3g) --connect header (pvirt)"          "$TMP/e3_cn_pv.xml"   connect "defs= on a terminal row" "of its scope"
 
 echo

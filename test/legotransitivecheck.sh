@@ -524,7 +524,8 @@ then
 fi
 if "$BIN" "$FIX" --no-cache --around=Loader >"$DIR/around" 2>"$DIR/err"
 then
-    if grep -o '<s [^>]*n="Loader"[^>]*>' "$DIR/around" | grep -q 'js/loader.js\|t="cls"'; then ok "--around=Loader centres on the class (the same resolver)"; else no "--around=Loader rows: $( grep -o '<s [^>]*n="Loader"[^>]*>' "$DIR/around" | head -2 )"; fi
+    # AROUND-SLIM (2026-12-06): the walked definition is the page's <def> row (p=file:L-E), no longer an <s> row of a map.
+    if grep -o '<def [^>]*n="Loader"[^>]*>' "$DIR/around" | grep -q 'js/loader.js\|t="cls"'; then ok "--around=Loader centres on the class (the same resolver)"; else no "--around=Loader def: $( grep -o '<def [^>]*n="Loader"[^>]*>' "$DIR/around" | head -2 )"; fi
 else
     no "--around=Loader exited non-zero: $( head -2 "$DIR/err" )"
 fi

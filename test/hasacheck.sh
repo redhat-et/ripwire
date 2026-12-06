@@ -91,22 +91,22 @@ printf '%s' "$AROUND" | grep -q 'owner="CanyonScreen"' \
     && ok "--around: owner=CanyonScreen present" \
     || no "--around: owner=CanyonScreen missing"
 
-# ── 5) compose edges NOT in call graph: edges=0 on CanyonScreen ───────────────
-# The default map header reports edges=N (resolved call edges). With compose edges
-# excluded from the CSR, CanyonScreen should show NO <c> children pointing to
-# SpherePool or SoundEngine (edges=0 in the --around output header).
-EDGES="$( printf '%s' "$AROUND" | grep -o 'edges=[0-9]*' | grep -o '[0-9]*' )"
-[ "$EDGES" = "0" ] \
-    && ok "compose edges NOT in call graph (edges=0, no <c> to member types)" \
-    || no "compose edges LEAKED into call graph (edges=${EDGES:-?}, expected 0)"
+# ── 5) compose edges NOT in call graph: CanyonScreen has no callers and no callees ──────
+# --around's rows are the callers and callees of the focus (AROUND-SLIM 2026-12-06: <around in= out=>, one <s role=in|out>
+# per call edge). With compose edges excluded from the CSR, CanyonScreen has in="0" out="0" and no row names SpherePool or
+# SoundEngine; the members reach the reader through <compose> alone.
+IN="$( printf '%s' "$AROUND" | sed 's/<!--.*-->//' | grep -o '<around [^>]*' | grep -o ' in="[0-9]*"' | grep -o '[0-9][0-9]*' )"
+OUT="$( printf '%s' "$AROUND" | sed 's/<!--.*-->//' | grep -o '<around [^>]*' | grep -o ' out="[0-9]*"' | grep -o '[0-9][0-9]*' )"
+[ "$IN" = "0" ] && [ "$OUT" = "0" ] \
+    && ok "compose edges NOT in call graph (in=0 out=0 on CanyonScreen)" \
+    || no "compose edges LEAKED into call graph (in=${IN:-?} out=${OUT:-?}, expected 0 and 0)"
 
-# Double-check: no <c n="SpherePool"> or <c n="SoundEngine"> in the around output
-printf '%s' "$AROUND" | grep -q '<c n="SpherePool"' \
-    && no "LEAKED: <c n=\"SpherePool\"> found in call graph" \
-    || ok "no <c n=\"SpherePool\"> in call graph (correct)"
-printf '%s' "$AROUND" | grep -q '<c n="SoundEngine"' \
-    && no "LEAKED: <c n=\"SoundEngine\"> found in call graph" \
-    || ok "no <c n=\"SoundEngine\"> in call graph (correct)"
+# Double-check: no call row names a member type in the around output
+for t in SpherePool SoundEngine; do
+    printf '%s' "$AROUND" | sed 's/<!--.*-->//' | grep -q "<s [^>]*n=\"$t\"" \
+        && no "LEAKED: a call row <s n=\"$t\"> in the around output" \
+        || ok "no call row <s n=\"$t\"> in the around output (correct)"
+done
 
 # ── 6) well-formed XML ───────────────────────────────────────────────────────
 # Note: --around + compose concatenates two well-formed XML fragments. We wrap them

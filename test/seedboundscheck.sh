@@ -56,7 +56,7 @@ EOF
 echo
 echo "=== --around: the root echoes of= and BOTH bounds, always ==="
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════
-ROOTEL(){ "$BIN" "$R" "$@" --no-cache 2>/dev/null | sed 's/<!--[^>]*-->//g' | grep -o '<r [^>]*>' | head -1; }
+ROOTEL(){ "$BIN" "$R" "$@" --no-cache 2>/dev/null | sed 's/<!--[^>]*-->//g' | grep -o '<around [^>]*>' | head -1; }
 
 EL="$( ROOTEL --around=mid )"
 # RE-PINNED 2026-09-05 (capture-audit P4, lane L7): the default depth is 1 (cli.h aroundDepth; --around-depth=2 restores).
@@ -82,9 +82,9 @@ printf '%s' "$EL" | grep -q 'defs=' \
   || ok "--around=mid (one definition): no defs= (absent means unambiguous)"
 
 # the legend defines what it emits (the house rule, and legendcoveragecheck's subject)
-# everything BEFORE the <r …> root element is legend (a map legend comment legally contains '>', e.g.
+# everything BEFORE the <around …> root element is legend (RE-PINNED 2026-12-06, AROUND-SLIM: --around is its own page, root <around>) (a map legend comment legally contains '>', e.g.
 # "absent=>p=is-the-raw-ingest-path", so a `<!--[^>]*-->` extraction silently truncates at the first one).
-LEG="$( "$BIN" "$R" --around=dup --no-cache 2>/dev/null | sed 's/<r .*//' )"
+LEG="$( "$BIN" "$R" --around=dup --no-cache 2>/dev/null | sed 's/<around .*//' )"
 for word in 'of=' 'depth=' 'fanout=' 'defs='; do
     printf '%s' "$LEG" | grep -qF "$word" \
       && ok "--around legend defines $word" \
@@ -140,7 +140,7 @@ int hub( int x ) { return n1( x ) + n2( x ) + n3( x ) + n4( x ) + n5( x ) + n6( 
 int mid2( int x ) { return hub( x ); }
 int top2( int x ) { return mid2( x ); }
 EOF
-ROOT2(){ "$BIN" "$R2" "$@" --no-cache 2>/dev/null | sed 's/<!--[^>]*-->//g' | grep -o '<r [^>]*>' | head -1; }
+ROOT2(){ "$BIN" "$R2" "$@" --no-cache 2>/dev/null | sed 's/<!--[^>]*-->//g' | grep -o '<around [^>]*>' | head -1; }
 
 # Three runs over ONE fixture isolate the two bounds from each other, which is the property that makes each
 # attribute worth reading: a single "something was cut" flag would not tell the agent WHICH knob to turn.
@@ -149,9 +149,11 @@ ROOT2(){ "$BIN" "$R2" "$@" --no-cache 2>/dev/null | sed 's/<!--[^>]*-->//g' | gr
 #     (6 callees + mid2) so the cap cuts 5, and hub is their ONLY route, so no later hop re-admits them —
 #     fanout_cut="5", exactly. The depth is deliberately generous: the walk exhausts what the cap left it,
 #     so depth_truncated must be ABSENT even though 5 symbols are missing. Wrong attribution is a failure.
+# RE-PINNED 2026-12-06 (AROUND-SLIM): fanout= now caps each DIRECTION (aroundpage.h), not the undirected neighbour list:
+#     hub has 1 caller (mid2, kept) and 6 callees (2 kept), so the cut is 4, still exact.
 EL="$( ROOT2 --around=hub --around-depth=9 --around-fanout=2 )"
-printf '%s' "$EL" | grep -qF 'fanout_cut="5"' \
-  && ok '--around fanout=2 on a 7-neighbour hub: root discloses fanout_cut="5" (exact, not a floor)' \
+printf '%s' "$EL" | grep -qF 'fanout_cut="4"' \
+  && ok '--around fanout=2 on a hub with 1 caller + 6 callees: root discloses fanout_cut="4" (exact, not a floor)' \
   || no "--around: the fanout cap cut 5 symbols and the answer does not say so — 'X is absent' is unreadable: $EL"
 printf '%s' "$EL" | grep -q 'depth_truncated=' \
   && no "--around: a FANOUT cut is reported as a DEPTH truncation — the agent would raise the wrong knob: $EL" \
@@ -178,7 +180,7 @@ printf '%s' "$EL" | grep -q 'depth_truncated=' \
   || ok "--around depth=9: no depth_truncated= (absent means the walk reached the end)"
 
 # the legend defines what it emits (the house rule, legendcoveragecheck's subject)
-LEG="$( "$BIN" "$R2" --around=hub --around-depth=1 --around-fanout=2 --no-cache 2>/dev/null | sed 's/<r .*//' )"
+LEG="$( "$BIN" "$R2" --around=hub --around-depth=1 --around-fanout=2 --no-cache 2>/dev/null | sed 's/<around .*//' )"
 for word in 'depth_truncated=' 'fanout_cut='; do
     # charged where the attribute is (the at= rule): the clause must be ABSENT from an unclipped run too,
     # asserted just below — a legend the default map pays for is the defect this house rule exists to stop.
@@ -186,7 +188,7 @@ for word in 'depth_truncated=' 'fanout_cut='; do
       && ok "--around legend defines $word" \
       || no "--around emits $word with no legend clause"
 done
-LEG="$( "$BIN" "$R2" --around=hub --around-depth=9 --around-fanout=50 --no-cache 2>/dev/null | sed 's/<r .*//' )"
+LEG="$( "$BIN" "$R2" --around=hub --around-depth=9 --around-fanout=50 --no-cache 2>/dev/null | sed 's/<around .*//' )"
 printf '%s' "$LEG" | grep -qE 'depth_truncated=|fanout_cut=' \
   && no "--around: an unclipped walk still pays for the bite legend — charge the clause where the attributes are" \
   || ok "--around: an unclipped walk carries no bite clause (zero bytes when neither bound bit)"

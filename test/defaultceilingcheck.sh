@@ -48,8 +48,8 @@ echo "=== (1) --around: default depth 1, disclosed, a subset of depth 2 ==="
 run --around=rankGraphTeleport >"$TMP/ar1"; run --around=rankGraphTeleport --around-depth=2 >"$TMP/ar2"
 [ "$( bytes "$TMP/ar1" )" -le 12000 ] && ok "(1) --around at defaults is $( bytes "$TMP/ar1" ) B (<= 12,000; depth 2 is $( bytes "$TMP/ar2" ) B)" \
                                         || no "(1) --around at defaults is $( bytes "$TMP/ar1" ) B (> 12,000)"
-if [ "$( rootattr "$TMP/ar1" r depth )" = 1 ]; then ok "(1) root discloses depth=\"1\""; else no "(1) root depth= is '$( rootattr "$TMP/ar1" r depth )' (want 1)"; fi
-if [ "$( rootattr "$TMP/ar2" r depth )" = 2 ]; then ok "(1) --around-depth=2 restores depth=\"2\""; else no "(1) --around-depth=2 did not restore depth 2"; fi
+if [ "$( rootattr "$TMP/ar1" around depth )" = 1 ]; then ok "(1) root discloses depth=\"1\""; else no "(1) root depth= is '$( rootattr "$TMP/ar1" around depth )' (want 1)"; fi
+if [ "$( rootattr "$TMP/ar2" around depth )" = 2 ]; then ok "(1) --around-depth=2 restores depth=\"2\""; else no "(1) --around-depth=2 did not restore depth 2"; fi
 grep -o '<s [^>]*n="[^"]*"' "$TMP/ar1" | grep -o 'n="[^"]*"' | sort -u >"$TMP/ar1.n"
 grep -o '<s [^>]*n="[^"]*"' "$TMP/ar2" | grep -o 'n="[^"]*"' | sort -u >"$TMP/ar2.n"
 missing="$( comm -23 "$TMP/ar1.n" "$TMP/ar2.n" | wc -l | tr -d ' ' )"

@@ -752,6 +752,10 @@ probeFor()
 # A name with several definitions now serves lean (no ride-along map), so the whole-file answer this probe reaches carries
 # topk_default="0" (+112 B reading) and map_next= (+56 B reading) on its root, both present-only (compactlegend.h). The
 # (U-twin-expand) arm below keeps the OLD 360 B pin for everything else in that legend.
+# PINNED 2026-12-06 (AROUND-SLIM, the commit that adds the page): ripwire.around/v2 260 on 237 B, the --around=distance probe.
+# --around left the map renderer for its own <around> page (src/aroundpage.h) and its compact PROSE legend went from 1,239 B
+# (ripwire.around/v1, the map legend plus the seed clauses) to 237 B: the page's own purpose line, present-only clauses.
+# The v1 history below is kept for the record; nothing answers ripwire.around/v1 any more.
 # RE-PINNED 2026-10-26 (this review-fix commit, the SAME one that adds the bytes): ripwire.around/v1 1230 -> 1240
 # (measured 1239, the --expand/--around=distance probes unchanged). The CodeRabbit round corrected the defs= READING to
 # the order applyNameTower now implements — anchor's exact language, family, kind, id — replacing the C-era "most-specific
@@ -866,7 +870,7 @@ ripwire.grep/v1                  1432  1420
 ripwire.match/v1                  370   355
 ripwire.lego/v1                  290   275
 ripwire.exemplar/v1               440   422
-ripwire.around/v1               1240  1239
+ripwire.around/v2                260   237
 ripwire.callers/v1               450   438
 ripwire.callees/v1                500   484
 ripwire.uses/v1                   510   500
@@ -1099,7 +1103,8 @@ UGEOF
     fi
     schema="$( leg schema "$TMP/u.c" )"
     lb="$( leg prose "$TMP/u.c" "$TMP/u.full" )"; lball="$( leg bytes "$TMP/u.c" )"; lbfull="$( leg bytes "$TMP/u.full" )"
-    case "$schema" in ripwire.*/v1) ;; *) no "(U) $probe compact root has no schema=\"ripwire.<key>/v1\" (got '$schema')" ;; esac
+    # ripwire.around/v2 (AROUND-SLIM 2026-12-06): --around left the map renderer for its own <around> page, a new shape, so v2.
+    case "$schema" in ripwire.*/v1|ripwire.around/v2) ;; *) no "(U) $probe compact root has no schema=\"ripwire.<key>/v1\" (got '$schema')" ;; esac
     # A1′ (2026-09-12): --for is pinned like every other verb now (the ripwire.for/v1 row) — its native compact
     # legend defines only the terms the document carries; the "shrinks vs full" arm below still runs on it.
     pin="$( pinFor "$schema" )"
@@ -1666,7 +1671,8 @@ fi
 # --legend=compact by name, so it reads the same dialect on any binary (red on one whose layer does not reprice).
 # (--query is not in this list: its FULL dialect already prices 2,024 B at 781 tokens, 2.59 B/token — under-read before
 # the compact layer ever runs, recorded as a found item in the L1 lane report; this arm is about what the layer does.)
-for v in "--connect=total_area,distance,perimeter" --edit-check=total_area --handoff --around=distance "--order=stable"; do
+# --around left this list with AROUND-SLIM (2026-12-06): its page carries no est_tokens= at all, as --callers/--callees carry none.
+for v in "--connect=total_area,distance,perimeter" --edit-check=total_area --handoff "--order=stable"; do
     rrun $v --legend=compact >"$TMP/p3.c"
     pb="$( wc -c <"$TMP/p3.c" | tr -d ' ' )"; pe="$( grep -oE ' est_tokens="?[0-9]+' "$TMP/p3.c" | head -1 | tr -dc '0-9' )"   # root attr, or the map header field under order=stable
     if [ -z "$pe" ]; then no "(P3) $v --legend=compact carries no est_tokens= on its root — nothing priced"; continue; fi
@@ -2261,7 +2267,7 @@ condPair D10 "the map over test/macroreparsefix" "$MLEAK" "" "#macro_blanked_fil
 condPair D10 "the map over a git tree whose .gitignore cuts a file and a subtree" "$IGN" "" "#ignored_files" "#ignored_dirs"
 condPair D10 "--max-tokens=50 (the fit_bytes form)" "$FIX" "--max-tokens=50" "#max_tokens" "#fit_bytes" "#over_ceiling"
 condPair D10 "--order=stable (est_tokens= rides the trailing header alone)" "$FIX" "--order=stable" "#est_tokens"
-condPair D11 "--around=distance (the seed name has two defs)" "$FIX" "--around=distance" r:defs
+condPair D11 "--around=distance (the seed name has two defs)" "$FIX" "--around=distance" around:defs
 condPair D11 "--rank-by=hub (a HITS order)" "$FIX" "--rank-by=hub" r:rank_by
 condPair D11 "--rank-by=churn (a git-weighted PageRank)" "$REPO" "--rank-by=churn" r:rank_by r:window pr_iters
 
@@ -2275,7 +2281,7 @@ condPair D11 "--rank-by=churn (a git-weighted PageRank)" "$REPO" "--rank-by=chur
 rrun --rank-by=hub --legend=compact >"$TMP/d12.hub"
 [ "$( ca carries "$TMP/d12.hub" r:rank_by )" = 1 ] && [ "$( ca carries "$TMP/d12.hub" r:window )" != 1 ] \
     || no "(D12) control: --rank-by=hub no longer carries rank_by= without window=, so its mirror row proves nothing"
-[ "$( rrun --around=total_area --legend=compact | grep -c '<r [^>]* defs="' )" = 0 ] \
+[ "$( rrun --around=total_area --legend=compact | grep -c '<around [^>]* defs="' )" = 0 ] \
     || no "(D12) control: --around=total_area now carries defs=, so it no longer proves the defs= reading is present-only"
 d12bad=0; d12n=0
 for v in "" "--query=distance" "--rank-by=hub" "--around=total_area" "--impact=distance"; do
@@ -2357,8 +2363,8 @@ condPair D16 "the map over test/lpinfix (a locality-pinned call)" "$LPIN" "" s:l
 # construction, like (D7)/(D12). Its failing state: with a reading spliced into four real compact legends from the fix
 # (<recent n= of=> into --around, children= into --zoom, prov= into the map, --zoom's identity into --communities), this
 # check fired on all four, and on none of the unspliced four (landing commit).
-[ "$( rrun --around=distance --legend=compact | grep -c '<r [^>]* of="' )" -ge 1 ] \
-    || no "(D17) control: --around=distance carries no <r of=> any more, so it no longer proves the <recent of=> reading is element-qualified"
+[ "$( rrun --around=distance --legend=compact | grep -c '<around [^>]* of="' )" -ge 1 ] \
+    || no "(D17) control: --around=distance carries no <around of=> any more, so it no longer proves the <recent of=> reading is element-qualified"
 [ "$( rrun --zoom --legend=compact | grep -c ' children="' )" = 0 ] \
     || no "(D17) control: --zoom on this fixture now carries children=, so it no longer proves the children= reading is present-only"
 d17bad=0; d17n=0
@@ -2717,7 +2723,7 @@ schemaRow()
 schemaRow D36 "--pack-task=helper --metrics (a pack-task bundle; --metrics shapes its rows)" "$TESTED" "--pack-task=helper --metrics" "ripwire.pack-task/v1"
 schemaRow D36 "--from-trace --metrics (a from-trace bundle)" "$REPO" "--from-trace=$TMP/trace.txt --metrics" "ripwire.from-trace/v1"
 schemaRow D36 "--pack-task=geometry --around=distance (--pack-task answers)" "$REPO" "--pack-task=geometry --around=distance" "ripwire.pack-task/v1"
-schemaRow D36 "--around=distance --expand=distance (--around answers; the neighbour a flag reorder breaks)" "$REPO" "--around=distance --expand=distance" "ripwire.around/v1"
+schemaRow D36 "--around=distance --expand=distance (--around answers; the neighbour a flag reorder breaks)" "$REPO" "--around=distance --expand=distance" "ripwire.around/v2"
 cat > "$TMP/allattrs.py" <<'PY'
 import re, sys
 buf = open( sys.argv[1], encoding = "utf-8", errors = "replace" ).read()
@@ -2883,8 +2889,10 @@ dispatchRow D38 "--from-trace --notes" "$REPO" "--from-trace=$TMP/trace.txt --no
 dispatchRow D38 "--from-trace --skipped" "$REPO" "--from-trace=$TMP/trace.txt --skipped" "--from-trace=$TMP/trace.txt" "ripwire.from-trace/v1"
 dispatchRow D38 "--notes --skipped" "$REPO" "--notes --skipped" "--notes" "ripwire.notes/v1"
 dispatchRow D38 "--query=distance --map-diff (the query arm answers; map-diff's arm never runs)" "$REPO" "--query=distance --map-diff" "--query=distance" "ripwire.query/v1"
-dispatchRow D38 "--around=distance --map-diff" "$REPO" "--around=distance --map-diff" "--around=distance" "ripwire.around/v1"
-schemaRow D38 "--metrics --around=distance (both render into --around's answer; the tie-break keeps metrics)" "$REPO" "--metrics --around=distance" "ripwire.metrics/v1"
+dispatchRow D38 "--around=distance --map-diff" "$REPO" "--around=distance --map-diff" "--around=distance" "ripwire.around/v2"
+# RE-PINNED 2026-12-06 (AROUND-SLIM): --around is its own page now and --metrics has no effect on it (stderr says so), so the
+# pair answers under the around schema; the old row pinned the map renderer the page left.
+schemaRow D38 "--metrics --around=distance (--around answers; --metrics has no effect on its page and says so on stderr)" "$REPO" "--metrics --around=distance" "ripwire.around/v2"
 schemaRow D38 "--map-diff --metrics (both render into the map-diff answer)" "$REPO" "--map-diff --metrics" "ripwire.map-diff/v1"
 schemaRow D38 "--pack-signatures --expand=distance (both render into the default map's bundle)" "$REPO" "--pack-signatures --expand=distance" "ripwire.expand/v1"
 # Every MARKED verb alone keeps its own schema, so a mark its own answer never carries is red on its own row rather than hidden in a

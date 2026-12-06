@@ -139,7 +139,7 @@ struct Config
     int              detail          = 0;                  // --detail=N (RESEARCH lever 3): with --for, emit FULL bodies for the
                                                            // top-N ranked symbols + signatures for the rest, in ONE call. 0 = off
                                                            // (byte-identical to no flag). Composes with --max-tokens and --adaptive.
-    std::string_view around;                               // --around=SYMBOL (or file:name): focused ego pack
+    std::string_view around;                               // --around=SYMBOL (or file:name): its callers and callees, one page
     std::string_view callers;                              // --callers=SYMBOL (or file:name): who calls it (1-hop in-edges)
     std::string_view callees;                              // --callees=SYMBOL (or file:name): what it calls (1-hop out-edges)
     std::string_view usesSym;                              // --uses=SYM (or file:name): the statically resolvable use-sites of SYM (call/read/write/import/extends/type) + external flag (ABS-3); file: narrows defs= + the call-role sites, other roles stay name-wide (§P10.2/§A6b)
@@ -1269,7 +1269,7 @@ inline constexpr char kHelpHead[] =
         "                               on the CLI it changes nothing and says so on stderr (the map is important-first\n"
         "                               unless you pass --order=stable)\n\n"
         "  navigate / answer a question\n"
-        "    --around=SYM               ego graph around SYM   [--around-depth=N, default 1] [--around-fanout=K, default 32]\n"
+        "    --around=SYM               callers AND callees of SYM at once   [--around-depth=N, default 1] [--around-fanout=K, default 32]\n"
         "                               (default depth 1 since 2026-09-05: depth 2 was 3x the whole default map on this repo; the\n"
         "                               root's depth= says which; --around-depth=2 restores the 2-hop neighbourhood)\n"
         "                               the root echoes all three (of= depth= fanout=), so the boundary of what could appear is readable\n"

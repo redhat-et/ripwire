@@ -3519,7 +3519,7 @@ void warnMapModifierDiscarded( const rw::Config& c, const VerbPrecedence& prec )
 // the verbs with a JSON twin — the read sites of cfg.json outside this refusal (`ripwire . --grep=cfg.json`)
 inline constexpr std::string_view kJsonVerbs[] =
 {
-    "--for", "--pack-task", "--callers", "--callees", "--impact", "--quality-delta", "--test-gate", "--metrics", "--defs",
+    "--for", "--pack-task", "--callers", "--callees", "--around", "--impact", "--quality-delta", "--test-gate", "--metrics", "--defs",
     "--flags",        // the gate rows, Bash env reads (form/colon/default) included — a CI contract check's input
     "--plan-lanes",   // JSON-NATIVE: emits JSON with or without the flag, and says so (the redundancy note in main)
     "--dump-graph",   // JSON-NATIVE (#477): the lossless graph export for tool consumers; --json is its documented spelling, so no note
@@ -3536,6 +3536,7 @@ inline constexpr std::string_view kJsonRideAlongFlags[] =
     "--anchor", "--no-route", "--adaptive", "--no-mention-boost", "--cochange-boost", "--no-doc-mention", "--signatures-only",
     "--auto-bodies", "--with-graph", "--scope", "--task", "--brief",
     "--role",         // --dump-graph's edge family (cli.h validateDumpGraphRole refuses it anywhere else)
+    "--around-depth", "--around-fanout",   // --around's two bounds
 };
 
 // the first flag set on this invocation that is NEITHER a JSON verb NOR a ride-along — the verb to name in the
@@ -4278,12 +4279,11 @@ struct CompactKeyRule
 
 // Each mark read against its one emitter: changed= is serialize.h's changedCount, which only runDefaultMap's map-diff arm passes
 // (a clean tree still prints changed=0, and the query arm ahead of it never does); the metrics block is serialize.h's
-// `if( metrics )` legend; of= is the SeedDisclosure only --around's annotation fills.
+// `if( metrics )` legend. (--around left this family in AROUND-SLIM: its <around> root carries its own schema= and legend.)
 static constexpr CompactKeyRule kMapKeyRules[] =
 {
     { "map-diff", []( const rw::Config& c ) noexcept { return c.mapDiff; },         CompactKeyMark::MapHeaderField, "changed" },
     { "metrics",  []( const rw::Config& c ) noexcept { return c.metrics; },         CompactKeyMark::CommentOpener,  "<!-- metrics: " },
-    { "around",   []( const rw::Config& c ) noexcept { return !c.around.empty(); }, CompactKeyMark::RootAttr,       "of" },
     { "query",    []( const rw::Config& c ) noexcept { return !c.query.empty(); },  CompactKeyMark::None,           {} },
 };
 
@@ -5464,7 +5464,7 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
                 // caller obeying THIS refusal never learned the one flag it was actually looking for existed.
                 // The sentence is the allow-list (kJsonVerbs) spelled out; keep the two in step.
                 rw::emitTo( stderr, "ripwire: --json is not yet supported for {} — supported: the default map, "
-                              "--for, --pack-task, --callers/--callees, --impact, --quality-delta, --test-gate, "
+                              "--for, --pack-task, --callers/--callees, --around, --impact, --quality-delta, --test-gate, "
                               "--metrics, --defs, --flags, and --plan-lanes and --dump-graph which are JSON-native (e.g. ripwire <dir> --callers=SYM --json)\n", std::string_view( unsupported.data(), unsupported.size() ) );
             }
             return 1;
