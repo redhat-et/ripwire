@@ -368,11 +368,15 @@ else
         for kdir in fwd rev; do
             kr="$BIN"; ks="$OTHER"; [ "$kdir" = rev ] && { kr="$OTHER"; ks="$BIN"; }
             kc="$TMP/kb-$kdir.bin"
-            for kp in 1 2; do ( cd "$FIX" && "$kr" "$FIX" --cache="$kc" --grep=connection </dev/null >/dev/null 2>&1 ); done
-            ( cd "$FIX" && RIPWIRE_STATS=1 "$kr" "$FIX" --cache="$kc" --grep=connection </dev/null >"$TMP/kbp.out" 2>"$TMP/kbp.err" )
+            # each direction on its OWN copy of the fixture (CodeRabbit #1009 #1): the record path is keyed by the root and the layout
+            # (verbfs.h layoutKeyedRecordPath), not by --cache, so on one root the rev pass's serving build met the record it wrote
+            # itself in the fwd pass (why=ok) and the arm failed a correct build
+            kf="$TMP/kb-$kdir-fix"; rm -rf "$kf"; cp -R "$FIX" "$kf"
+            for kp in 1 2; do ( cd "$kf" && "$kr" "$kf" --cache="$kc" --grep=connection </dev/null >/dev/null 2>&1 ); done
+            ( cd "$kf" && RIPWIRE_STATS=1 "$kr" "$kf" --cache="$kc" --grep=connection </dev/null >"$TMP/kbp.out" 2>"$TMP/kbp.err" )
             if [ "$( field kbp grep why )" != ok ]; then no "KB ($kdir) VACUOUS: the recording build never served its own record (why='$( field kbp grep why )')"; continue; fi
-            ( cd "$FIX" && RIPWIRE_STATS=1 "$ks" "$FIX" --cache="$kc" --grep=connection </dev/null >"$TMP/kbs.out" 2>"$TMP/kbs.err" ); echo $? >"$TMP/kbs.rc"
-            ( cd "$FIX" && "$ks" "$FIX" --no-cache --grep=connection </dev/null >"$TMP/kbf.out" 2>/dev/null ); echo $? >"$TMP/kbf.rc"
+            ( cd "$kf" && RIPWIRE_STATS=1 "$ks" "$kf" --cache="$kc" --grep=connection </dev/null >"$TMP/kbs.out" 2>"$TMP/kbs.err" ); echo $? >"$TMP/kbs.rc"
+            ( cd "$kf" && "$ks" "$kf" --no-cache --grep=connection </dev/null >"$TMP/kbf.out" 2>/dev/null ); echo $? >"$TMP/kbf.rc"
             kw="$( field kbs grep why )"
             if [ "$kw" = absent ] || [ "$kw" = shape ]; then ok "KB ($kdir) the other build does not serve the record (why=$kw: its own layout's path)"; else no "KB ($kdir) the other build's record was not refused as another build's: why='${kw:-absent}'"; fi
             if same kbs kbf; then ok "KB ($kdir) ...and its answer == its own --no-cache"; else no "KB ($kdir) the answer differs from the serving build's --no-cache"; fi
