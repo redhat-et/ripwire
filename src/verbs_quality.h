@@ -1142,6 +1142,7 @@ void refPairBasis( const rw::Config& cfg, const std::string& root, RefPairDelta&
 std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& baselineFile,
                                       RefPairDelta& refs, DeltaBasis& out )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd verb: resolveDeltaBasis (baseline select + snapshot + heal + delta)" );
     using namespace rw;
     const Config&       cfg  = d.cfg;
     const std::string&  root = d.root;
@@ -3347,6 +3348,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
 // the bare form's snapshot writes the shared tree passes).
 QdReport computeQdReport( const QdComparison& c, std::vector<rw::quality::StaleAck> staleAcks, const std::string& baselineFile )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd verb: computeQdReport" );
     using namespace rw;
     QdReport rep{ .c = c, .staleAcks = std::move( staleAcks ) };
     // P1.4 — the <sa> family now carries THREE whys, and the third is counted SEPARATELY: stale= means
@@ -3386,6 +3388,10 @@ void emitQdStderrLines( const QdReport& rep )
     {
         rw::emitTo( stderr, "ripwire: quality-passes type3_runs={} type3_pairs={}\n", gType3PassRuns.load( std::memory_order_relaxed ),
                     gType3PassPairs.load( std::memory_order_relaxed ) );
+        const quality::QdPassRunCounts& runs = quality::qdPassRuns();   // QD-PASS-ONCE cost bound (test/qdpassoncecheck.sh): whole-tree passes this process ran
+        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={}\n",
+                    runs.keys.load( std::memory_order_relaxed ), runs.codeLoc.load( std::memory_order_relaxed ), runs.publicApi.load( std::memory_order_relaxed ),
+                    runs.bodyHash.load( std::memory_order_relaxed ), runs.defectSites.load( std::memory_order_relaxed ), runs.coupling.load( std::memory_order_relaxed ) );
     }
     if( rep.counts.gating == 0 && c.basis.historyUnread.any() )
     {
