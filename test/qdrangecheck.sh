@@ -157,8 +157,11 @@ qd "$TMP/c2.out" -C "$R" main; rc=$?
 
 # ── (D) clean: new-symbol rows only (counted), and an empty range ──────────────────────────────────────────────────
 git checkout -q -b fresh main
+# fresh's branches subtract (t -= k) where steer's add: with `+=` its chain repeated steer's line for line, a real
+# 14-line block copy of code main already had, which the block clone pass (cloneblock.h) rightly reports as a gating
+# duplication row (cloneblockcheck (py)/(ts)). This arm wants new-symbol rows only, so fresh must not copy old code.
 python3 - <<'EOF'
-body = "".join(f"        else if( i % {p} == 0 ) {{ t += {k}; }}\n" for k, p in enumerate((3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67)))
+body = "".join(f"        else if( i % {p} == 0 ) {{ t -= {k}; }}\n" for k, p in enumerate((3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67)))
 open('fresh.h', 'w').write("#pragma once\ninline int fresh( int a )\n{\n    int t = 0;\n    for( int i = 0; i < a; ++i )\n    {\n        if( i % 2 == 0 ) { t += 1; }\n" + body + "    }\n    return t;\n}\n")
 EOF
 printf '#include "fresh.h"\nint useFresh() { return fresh( 3 ); }\n' > usefresh.cpp
