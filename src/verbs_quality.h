@@ -1937,6 +1937,13 @@ inline constexpr const char* kQdCloneSimLegend =
     "sim= % alike, floored: 100 exact, else 2*LCS/(|a|+|b|) over the whole normalized bodies (the near matcher's ratio, 80-99); "
     "cover= % of a member's own body the copy shares, LCS/|body|, least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable, changed since the scan, or past 4096 tokens. ";
 
+// NEARCLONE-BLOCK — printed only when a clone row carries block_at= (quality.h cloneBlockLocations).
+inline constexpr const char* kQdCloneBlockLegend =
+    "block_at= on a duplication row: the two bodies are not alike as wholes but share one contiguous run of 60+ normalized tokens "
+    "(8+ lines, 3+ statements; a block pasted inside a bigger function, or one half of a split), at these lines in at= order; "
+    "tokens= is the run, sim=/cover= count it as the shared part; it gates only when the run is at least half the smaller body, "
+    "else minor. Fix: call one shared helper from both. ";
+
 // #809 — printed only when a row IS a merge of overlapping exact and near groups (quality.h mergeOverlappingCloneRows sets
 // Regression::cloneMerged), so an answer without one keeps its legend bytes.
 inline constexpr const char* kQdCloneMergedLegend =
@@ -2128,6 +2135,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "error-masking" && !r.facet.empty(); }, kQdFailureDefaultLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
+    { []( const rw::quality::Regression& r ) { return !r.blockAt.empty(); },                            kQdCloneBlockLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
     { []( const rw::quality::Regression& r ) { return !r.call.empty(); },                               kQdUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )

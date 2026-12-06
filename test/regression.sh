@@ -407,6 +407,7 @@ for _g in \
     clierrorreplaycheck \
     clojurecheck \
     clonebandcheck \
+    cloneblockcheck \
     clonecachecheck \
     clonededupcheck \
     cloneidiomcheck \

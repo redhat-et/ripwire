@@ -26,6 +26,7 @@
 #include "graph.h"
 #include "valuerefindex.h"       // reference-as-value round: a function a table/field/argument holds is not dead (dead kind)
 #include "clones.h"
+#include "cloneblock.h"         // NEARCLONE-BLOCK: a block copied inside a bigger function (the third clone pass)
 #include "repeateddecision.h"   // QD-REPEATED-DECISION — the "name the decision once" facet on complexity and tangle rows
 #include "cloneidiom.h"         // idiom-class demotion — the closed 3-idiom shape classifier that turns an idiom-COLLISION clone group into a minor row instead of a gating one
 #include "lintrules.h"          // findQualityConstructs — the built-in error-masking rule table (GitClear +47% kind) + the placeholder shapes
@@ -1517,6 +1518,12 @@ public:
         }
         return *type3_;
     }
+    // NEARCLONE-BLOCK: the block pairs (cloneblock.h), which leave out the near pass's pairs, so they read it first.
+    const std::vector<CloneGroup>& blockClones( const IngestResult& ing )
+    {
+        bind( ing );
+        return sharedOnce( block_, [ & ] { return findClonesBlock( ing, type3Clones( ing ) ); } );
+    }
     // The keys are root-relative, so a second root is a second value: recomputed, never served from the first.
     const ConstructCounts& constructCounts( const IngestResult& ing, std::string_view root )
     {
@@ -1538,6 +1545,7 @@ private:
     const IngestResult*                    ing_ = nullptr;
     std::optional<std::vector<CloneGroup>> exact_;
     std::optional<std::vector<CloneGroup>> type3_;
+    std::optional<std::vector<CloneGroup>> block_;
     std::optional<ConstructCounts>         constructs_;
     std::string                            constructsRoot_;
 };
@@ -7246,6 +7254,10 @@ inline std::vector<std::uint64_t> baselineCloneGroupHashes( const IngestResult& 
     {
         if( cloneGroupIsInBaseline( cg, ing, fileInBaseline ) ) { out.push_back( cloneGroupHash( cg, ing, root ) ); }
     }
+    for( const CloneGroup& cg : passes.blockClones( ing ) )   // NEARCLONE-BLOCK: a block pair the baseline already had is held
+    {
+        if( cloneGroupIsInBaseline( cg, ing, fileInBaseline ) ) { out.push_back( cloneGroupHash( cg, ing, root ) ); }
+    }
     const HeldClonePairSink sink{ out, ing, root, fileInBaseline };
     pushExactGroupPairs( sink, exact );
     pushTwinWidenedPairs( sink, exact, type3 );
@@ -9238,6 +9250,8 @@ struct Regression
     // member now= is the fan-in of), as members= spells it, printed as helper=. Both empty on every other kind.
     std::string   memberAt;
     std::string   helper;
+    // NEARCLONE-BLOCK — a block duplication row's shared run in each member, "path:first-last", in the at= order; printed as block_at=.
+    std::string   blockAt;
     // QD-COUPLING — a coupling row's tail (at= ca= ce= i= a= d= cand= cycle= joined= merged= scope=), in emit order; empty on every
     // other kind (CouplingFinding::attrs, qcoupling.h).
     std::vector<std::pair<std::string_view, std::string>> attrs;
@@ -12019,7 +12033,7 @@ template<class Escape>
 inline std::string cloneLocationAttrs( const Regression& r, bool json, Escape&& esc )
 {
     std::string out;
-    for( const auto& [ name, text ] : { std::pair<const char*, const std::string*>{ "at", &r.memberAt }, { "helper", &r.helper } } )
+    for( const auto& [ name, text ] : { std::pair<const char*, const std::string*>{ "at", &r.memberAt }, { "helper", &r.helper }, { "block_at", &r.blockAt } } )
     {
         if( !text->empty() )
         {
@@ -12159,18 +12173,21 @@ inline void stampRegressionLocation( Regression& row, NodeId node, const IngestR
 // rw::sortutil::svLess), so the k-th entry locates the k-th name. Members that share a canonId (C++ overloads, two `run` in one file)
 // each keep their own line, ordered by path then line. The members= filter is the same (an id-less member is still listed);
 // a member with no file to name makes the whole list empty: a shorter list would pair a name with another member's line.
-inline std::string cloneMemberLocations( const CloneGroup& cg, const Graph& g, const IngestResult& ing, std::string_view root )
+template<class Text>
+inline std::string joinCloneMemberTexts( const CloneGroup& cg, const Graph& g, const IngestResult& ing, std::string_view root, Text&& text )
 {
     struct MemberAt
     {
         std::string_view id;
         std::string_view path;
         std::uint32_t    line = 0;
+        std::size_t      index = 0;   // the member's index in cg.members
     };
     std::vector<MemberAt> located;
     located.reserve( cg.members.size() );
-    for( NodeId member : cg.members )
+    for( std::size_t index = 0; index < cg.members.size(); ++index )
     {
+        const NodeId member = cg.members[index];
         if( member >= g.canonId.size() )
         {
             continue;   // not in members= either
@@ -12180,7 +12197,7 @@ inline std::string cloneMemberLocations( const CloneGroup& cg, const Graph& g, c
             return {};
         }
         const Symbol& s = ing.symbols[ member ];
-        located.push_back( { g.canonId[ member ], relForHash( ing.files[ s.fileId ], root ), s.line } );
+        located.push_back( { g.canonId[ member ], relForHash( ing.files[ s.fileId ], root ), s.line, index } );
     }
     std::ranges::sort( located, []( const MemberAt& a, const MemberAt& b )
     {
@@ -12194,11 +12211,21 @@ inline std::string cloneMemberLocations( const CloneGroup& cg, const Graph& g, c
     for( const MemberAt& m : located )
     {
         out += out.empty() ? "" : " | ";
-        out += m.path;
-        out += ':';
-        out += std::to_string( m.line );
+        out += text( m.index, m.path, m.line );
     }
     return out;
+}
+
+inline std::string cloneMemberLocations( const CloneGroup& cg, const Graph& g, const IngestResult& ing, std::string_view root )
+{
+    return joinCloneMemberTexts( cg, g, ing, root, []( std::size_t, std::string_view path, std::uint32_t line ) { return std::format( "{}:{}", path, line ); } );
+}
+
+// NEARCLONE-BLOCK — a block group's shared run in each member, "path:first-last", in cloneMemberLocations' order.
+inline std::string cloneBlockLocations( const CloneGroup& cg, const Graph& g, const IngestResult& ing, std::string_view root )
+{
+    return joinCloneMemberTexts( cg, g, ing, root, [ & ]( std::size_t index, std::string_view path, std::uint32_t )
+                                 { return index < 2 ? std::format( "{}:{}-{}", path, cg.runLine[index], cg.runEnd[index] ) : std::string( path ); } );
 }
 
 // CLONE-ROW-AT — the reused helper of a clone group (helper=): the member of highest fan-in, ties broken by members= order (svLess on
@@ -14168,7 +14195,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     std::vector<ShrinkCandidate> shrinkCands;
     const auto noteShrinkCandidate = [ & ]( const CloneGroup& cg, std::size_t index )
     {
-        if( rowGates( regs.back() ) )
+        if( cg.type != 4 && rowGates( regs.back() ) )   // a block row is no member of the exact/near index the shrink and merge passes read
         {
             regs.back().cloneGroupIndex = index + 1 + ( cg.type == 3 ? exactClones.size() : 0 );
             shrinkCands.push_back( { regs.size() - 1, &cg } );
@@ -14214,11 +14241,22 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                               std::string( cloneIdiomName( vd.idiom ) ), cloneGroupIsNew( cg ) } );   // ack identity = the member-set hash; origin = "no member existed"
             regs.back().why = cloneOperandWhy( vd.operands );
             stampCloneLoc( cg );
+            if( cg.type == 4 )
+            {
+                // NEARCLONE-BLOCK: gates only when the shared run is at least half the smaller body; a smaller block is minor
+                regs.back().isMinor = regs.back().isMinor || blockSharePct( cg ) < kBlockGatePct;
+                regs.back().blockAt = cloneBlockLocations( cg, g, ing, root );
+            }
             noteShrinkCandidate( cg, ci );
         }
     };
     reportNewClones( exactClones, exactIdioms );
     reportNewClones( type3Clones, type3Idioms );
+    if( wantClones )
+    {
+        const std::vector<CloneGroup>& blockClones = passes.blockClones( ing );   // NEARCLONE-BLOCK: idiom verdicts do not read a block
+        reportNewClones( blockClones, std::vector<CloneIdiomVerdict>( blockClones.size() ) );
+    }
 
     if( kindSelected( scope.kinds, "dead-code" ) )   // qd-memory-degrade: the pass and its four evidence structures, only for its kind
     {
