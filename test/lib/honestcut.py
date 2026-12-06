@@ -6,7 +6,8 @@
 # Under the class budget (lookup 7,000 B, kLookupCapBytes) or the exploratory cap (10,000 B, kExploratoryCapBytes) a page 1 over its
 # cap serves its bodies as pointer rows (<skip n= l= e= next=>, body_form="pointer" on the root) instead of <b> rows. A gate that pins
 # what a served body looks like reads the uncapped page (RIPWIRE_CLASS_BUDGET=0 / RIPWIRE_EXPLORATORY_CAP=0) and runs this on the
-# capped default beside it: each NAME's body is on page 1 as a <b n=NAME>, or it is a pointer row <skip n=NAME> whose next= serves it.
+# capped default beside it: each NAME's body is on page 1 as a <b n=NAME>, or it is a pointer row <skip n=NAME> whose next= serves it
+# (an --expand selector naming that row's file, line and name: serves() below).
 # A page that drops the body with no pointer fails. Whether the pointer's p:l-e range also rides <act read=> is REPORTED, not required:
 # the pointer form (cap) grows no act range, unlike the edit form it replaces on an edit task. Comments are stripped first (legends
 # spell <b>).
@@ -20,6 +21,20 @@ def attr( tag, name ):
     return m.group( 1 ) if m else None
 
 
+# CodeRabbit #1009 #11: any non-empty next= used to pass. A pointer row's next= must serve THAT body: an --expand selector naming
+# the row's own definition — `P:L:NAME` (the row's p= and l=), `P:NAME` or the bare NAME (shell-quoted or not).
+def serves( skip, name ):
+    m = re.match( r"--expand=(?:'([^']*)'|(\S+))(?:\s|$)", attr( skip, "next" ) or "" )
+    if not m:
+        return False
+    parts = ( m.group( 1 ) if m.group( 1 ) is not None else m.group( 2 ) ).split( ":" )
+    if parts[ -1 ] != name:
+        return False
+    if len( parts ) >= 2 and parts[ 0 ] != attr( skip, "p" ):
+        return False
+    return len( parts ) < 3 or parts[ 1 ] == attr( skip, "l" )
+
+
 def holds( page, name ):
     bodied = any( attr( r, "n" ) == name for r in re.findall( r"<b [^>]*>", page ) )
     if bodied:
@@ -28,10 +43,10 @@ def holds( page, name ):
     act = re.search( r'<act [^>]*read="([^"]*)"', page )
     reads = act.group( 1 ).split( "," ) if act else []
     for s in skips:
-        if attr( s, "next" ):
+        if serves( s, name ):
             on_act = "%s:%s-%s" % ( attr( s, "p" ), attr( s, "l" ), attr( s, "e" ) ) in reads
-            return True, "a pointer row with next= (its range %s act read=)" % ( "on" if on_act else "not on" )
-    return False, "neither a body on page 1 nor a pointer row with next= (skip=%r act=%r)" % (
+            return True, "a pointer row whose next= serves it (its range %s act read=)" % ( "on" if on_act else "not on" )
+    return False, "neither a body on page 1 nor a pointer row whose next= serves it (skip=%r act=%r)" % (
         skips[ 0 ] if skips else None, act.group( 1 ) if act else None )
 
 
