@@ -17,6 +17,7 @@
 #   (RN) ROWS_NEXT: a page with <t> rows carries rows_next=, OFF and a page without <t> rows none; pasting its RAW text (shlex, no
 #        entity decoding) serves exactly the rows the <t> rows name, in window order, as <s> rows and no <t> row (page 1 only: an
 #        --offset page carries no <t> row and no rows_next=). The full legend's clause names all_next= exactly when it rides.
+#   (RS) rows_next= keeps the crawl-scope flags (here --exclude) a cut page was asked with (CodeRabbit #1009 #6).
 #   (R2) stop= on ON equals stop= on OFF on every page, through lookupstop.h kStopRules; stop pages on cut windows are counted (FAIL on 0).
 #   (WS) WRONG-STOP: on every ON stop page, every file the whole reach holds within the claim (every file; or d<=K for covered_d=K),
 #        read from --limit=2000 --exploratory-stop=off, is named on the page. 0 wrong.
@@ -40,7 +41,7 @@ python3 -I - "$BIN" "$WORK" "${RIPWIRE_BASE_BIN:-}" <<'PY' || fail=1
 import os, re, shlex, subprocess, sys
 BIN, WORK, BASE = sys.argv[1], sys.argv[2], sys.argv[3]
 bad = [0]
-seen = {"cut": 0, "uncut": 0, "stop": 0, "ws": 0, "names": 0, "files": 0, "base": 0, "mcp": 0, "rows_next": 0, "legend_all": 0, "walk": 0}
+seen = {"cut": 0, "uncut": 0, "stop": 0, "ws": 0, "names": 0, "files": 0, "base": 0, "mcp": 0, "rows_next": 0, "rows_scope": 0, "legend_all": 0, "walk": 0}
 def ok(m): print("  PASS  " + m)
 def no(m): print("  FAIL  " + m); bad[0] = 1
 
@@ -211,6 +212,13 @@ for name, files, sym in CASES:
         fl = run(r, argv + ["--legend=full"]); has_all = attr(root_open(fl), "all_next") is not None
         if ("all_next= lists the whole reach in columnar form" in fl[:fl.find("<impact ")]) == has_all: seen["legend_all"] += 1
         else: no("(RN) %s %s: the clause's all_next= half %s but the root %s all_next=" % (name, " ".join(argv), "rides" if not has_all else "is missing", "carries" if has_all else "lacks"))
+    # (RS) CodeRabbit #1009 #6: rows_next= replays the crawl-scope flags (crawlScopeFlags), as next= does: under --exclude it names the
+    # same --exclude, so a pasted rows_next= indexes the same files. Red on d0d7aabfa (rows_next= was --impact --limit --offset only).
+    # (an --exclude that matches no file keeps the page cut; --ignore-tests could drop the rows that cut it)
+    sc = run(r, ["--impact=" + sym, "--exclude=zz_cr1009_none"]); rs = re.search(r' rows_next="([^"]*)"', root_open(sc))
+    if rs and "--exclude=zz_cr1009_none" in rs.group(1) and trows(sc) == trows(on):
+        seen["rows_scope"] += 1; ok("(RS) %s: rows_next=%r keeps --exclude" % (name, rs.group(1)))
+    else: no("(RS) %s: rows_next= under --exclude is %r" % (name, rs.group(1) if rs else None))
     if re.search(r' rows_next="', root_open(off)): no("(RN) %s: OFF carries rows_next=" % name)
     # (R2)
     st_on, st_off = attr(root_open(on), "stop"), attr(ro, "stop")
@@ -245,7 +253,7 @@ for name, files, sym in CASES:
         seen["mcp"] += 1; ok("(M) %s: MCP impact serves the same %d <t> rows and the clause; none when off or limit=40" % (name, len(trows(on))))
     else: no("(M) %s: MCP <t> rows %d vs CLI %d (off %d, limit %d)" % (name, len(trows(m_on)), len(trows(on)), len(trows(m_off)), len(trows(m_lim))))
 
-for k, need in (("mcp", 3), ("cut", 3), ("rows_next", 3), ("legend_all", 3), ("walk", 3), ("uncut", 1), ("stop", 2), ("ws", 2), ("names", 60), ("files", 30)):
+for k, need in (("mcp", 3), ("cut", 3), ("rows_next", 3), ("rows_scope", 3), ("legend_all", 3), ("walk", 3), ("uncut", 1), ("stop", 2), ("ws", 2), ("names", 60), ("files", 30)):
     if seen[k] < need: no("premise: %s seen %d < %d" % (k, seen[k], need))
 print("  counts: " + " ".join("%s=%d" % kv for kv in seen.items()) + ("" if BASE else "  (no RIPWIRE_BASE_BIN: the OFF == BASE arm SKIPPED)"))
 sys.exit(1 if bad[0] else 0)

@@ -53,14 +53,16 @@ namespace rw::impactptr
 
 // rows_next=: the ONE pasteable call that serves exactly the rows the <t> rows name — the window's [fullEnd, end) — as full <s>
 // rows (a spelled --limit never folds, impactptrswitch.h fullRowsEnd). "" when no <t> row rides (fullEnd == end). `selector` is
-// the --impact selector as typed. all_next= is not this call: it lists the whole reach, columnar.
-[[nodiscard]] inline std::string rowsNext( std::string_view selector, std::size_t fullEnd, std::size_t end )
+// the --impact selector as typed; `scopeFlags` the crawl-scope flags the run was given (crawlscopeflags.h crawlScopeFlags, each with its
+// leading space; CodeRabbit #1009 #6: without them a pasted rows_next= under --exclude / --ignore-tests indexed another file set).
+// all_next= is not this call: it lists the whole reach, columnar.
+[[nodiscard]] inline std::string rowsNext( std::string_view selector, std::size_t fullEnd, std::size_t end, std::string_view scopeFlags = {} )
 {
     if( fullEnd >= end )
     {
         return {};
     }
-    return pagedNext( nextFlag( "--impact=", selector ), static_cast<int>( end - fullEnd ), fullEnd );
+    return pagedNext( nextFlag( "--impact=", selector ) + std::string( scopeFlags ), static_cast<int>( end - fullEnd ), fullEnd );
 }
 
 }   // namespace rw::impactptr
