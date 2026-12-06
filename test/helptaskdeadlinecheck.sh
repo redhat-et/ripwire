@@ -9,10 +9,14 @@
 #   (B)  NO REGRESSION: on a small fixture the in-time run's stdout and exit code are byte-identical to the run without
 #        the flag, for a recommend, an abstain and a --legend=full task; an in-time run writes no meter row
 #   (C)  slow index (the test-only RIPWIRE_TEST_HELPTASK_DELAY_MS knob): exit 0 by N + slack with status="abstain",
-#        well-formed XML, a `deferred` cause=overrun row; the child then finishes (status file state=finished rc=0),
-#        appends `warm-done` with rc=0 files=1, the root's cache blob exists, and the next call is the plain answer
+#        well-formed XML, a `deferred` cause=cold row (a root with no parse cache abstains at once, ROUTE-HOOK-DELIVER);
+#        the child then finishes (status file state=finished rc=0), appends `warm-done` with rc=0 files=1, the root's
+#        cache blob exists, and the next call is the plain answer
+#   (M)  a WARM root whose answer outlasts N (the knob again) abstains by N + slack with ONE cause=overrun row
+#   (N)  a warm answer that lands between N/2 (where the abstention's git facts are read) and N is still relayed,
+#        byte-identical to the plain run, with no deferred row
 #   (D)  a second prompt while the deferred child still runs abstains at once (cause=busy), not after its own deadline
-#   (E)  two concurrent cold calls: both exit 0 (never 2), both abstain, ONE overrun row, ONE warm-done row (one index)
+#   (E)  two concurrent cold calls: both exit 0 (never 2), both abstain, ONE cold row, ONE warm-done row (one index)
 #   (F)  a child killed mid-index is visible: the next call writes `warm-crashed` and answers like the plain run
 #   (G)  a stale `running` record (started long ago) with the lock held is ignored: the call waits for the lock up to
 #        its deadline (cause=lock-wait), never takes the busy shortcut
@@ -22,8 +26,10 @@
 #   (J)  the relay pipes and the warm lock are close-on-exec: git grandchildren that outlive their git (a fake git on
 #        PATH that backgrounds a sleep) keep neither the parent's pipe write ends (the in-time answer would wait out N)
 #        nor the child's flock (every later call would wait on a lock nobody indexes under)
-#   (K)  an abstention whose git facts outlast the deadline (a fake git whose `status` sleeps in the parent) still relays a
-#        child that finished in time: the answer, byte-identical to the plain run, not the abstention
+#   (K)  an abstention whose git facts outlast the deadline still relays a child that finished in time, the moment it
+#        finishes: the answer, byte-identical to the plain run, not the abstention. The facts are read by the facts helper
+#        from N/2 (helpdeadline.h); the knob holds the child past N/2, and a fake git makes the helper's `status` sleep 8 s,
+#        past N
 #   (I), (J) and (K) are red on f9079aa56 (before the CodeRabbit round 1 fixes on #598); (K) there exits 141: the
 #        parent's 'D' to a child that had already exited raised SIGPIPE (os::write_nosigpipe now).
 #
@@ -152,10 +158,10 @@ if xmllint --noout "$E/c.out" 2>/dev/null; then
 else
     no "(C) the abstention fails xmllint"
 fi
-if [ "$( causes overrun )" = 1 ]; then
-    ok "(C) one deferred cause=overrun meter row"
+if [ "$( causes cold )" = 1 ] && [ "$( causes overrun )" = 0 ]; then
+    ok "(C) one deferred cause=cold meter row (a root with no index abstains at once)"
 else
-    no "(C) overrun rows: $( causes overrun )"
+    no "(C) cold rows: $( causes cold ), overrun rows: $( causes overrun )"
 fi
 if ! grep -q '"agent":"claude"' "$RIPWIRE_HOME/routing.jsonl" && grep -q '"agent":"ripwire","router":"warm"' "$RIPWIRE_HOME/routing.jsonl"; then
     ok "(C) the rows are agent=ripwire router=warm (never pooled into the agent=claude A/B readout)"
@@ -212,6 +218,30 @@ else
     no "(C) the next call differs from the plain run"
 fi
 
+# ── (M) a warm root that overruns N abstains by N + slack (cause=overrun) ───────────────────────────────────────
+N=1000
+t0=$( now_ms )
+RIPWIRE_TEST_HELPTASK_DELAY_MS=4000 "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" --deadline-ms=$N >"$E/m.out" 2>/dev/null; rc=$?; note_rc $rc
+t1=$( now_ms ); wall=$(( t1 - t0 ))
+if [ "$rc" = 0 ] && [ "$wall" -lt $(( N + SLACK_MS )) ] && grep -q '<task-route[^>]* status="abstain"' "$E/m.out" && [ "$( causes overrun )" = 1 ]; then
+    ok "(M) warm overrun: exit 0 in ${wall} ms (N=$N, slack $SLACK_MS) with status=\"abstain\" and one cause=overrun row"
+else
+    no "(M) warm overrun: exit $rc in ${wall} ms, overrun rows $( causes overrun ); stdout: $( head -c 200 "$E/m.out" )"
+fi
+wait_children "$TMPDIR" || no "(M) the child never finished"
+
+# ── (N) an answer after N/2 (the facts are read from there) but before N is relayed ─────────────────────────────
+fresh_env n
+"$BIN" "$WORK/repo" --help-task="$TASK_NAMED" >"$E/n.plain" 2>/dev/null   # warm: the parse cache exists
+[ -s "$E/n.plain" ] || no "zero-evidence premise (helptaskdeadlinecheck.sh (N)): the plain answer is empty, so the identity proves nothing"
+RIPWIRE_TEST_HELPTASK_DELAY_MS=6500 "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" --deadline-ms=12000 >"$E/n.out" 2>/dev/null; rc=$?; note_rc $rc
+if [ "$rc" = 0 ] && cmp -s "$E/n.plain" "$E/n.out" && [ "$( rows deferred )" = 0 ]; then
+    ok "(N) an answer past N/2 is relayed, byte-identical to the plain run, no deferred row"
+else
+    no "(N) answer past N/2: exit $rc, deferred rows $( rows deferred ); stdout $( head -c 200 "$E/n.out" )"
+fi
+wait_children "$TMPDIR" || no "(N) the child never finished"
+
 # ── (E) two concurrent cold calls index once ──────────────────────────────────────────────────────────────────────
 fresh_env e
 for k in 1 2; do
@@ -225,10 +255,10 @@ if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && grep -q 'status="abstain"' "$E/e1.out" &&
 else
     no "(E) concurrent calls: exit $rc1 / $rc2"
 fi
-if [ "$( causes overrun )" = 1 ]; then
-    ok "(E) exactly one call started an index (one overrun row)"
+if [ "$( causes cold )" = 1 ]; then
+    ok "(E) exactly one call started an index (one cold row)"
 else
-    no "(E) overrun rows: $( causes overrun )"
+    no "(E) cold rows: $( causes cold )"
 fi
 wait_children "$TMPDIR" || no "(E) the child never finished"
 if [ "$( rows warm-done )" = 1 ]; then
@@ -307,8 +337,9 @@ fi
 wait_children "$TMPDIR" || no "(I) a deadline child never finished"
 
 # fake_git DIR MODE: a `git` on PATH that runs the real one; MODE=linger backgrounds an 8 s sleep that inherits every
-# descriptor not marked close-on-exec; MODE=slowstatus makes every `status` call in THIS gate's process group sleep 2 s —
-# the supervising parent's (the abstention's facts), never the deadline child's, which setsid moved to a group of its own.
+# descriptor not marked close-on-exec; MODE=slowfacts makes every `status` call of the facts helper sleep 8 s: outside
+# THIS gate's process group (the helper and the deadline child each left it, setsid) and not under the deadline child
+# (the pid its status file names, found among the call's ancestors).
 REAL_GIT="$( command -v git )"
 GATE_PGID="$( ps -o pgid= -p $$ | tr -d ' ' )"
 fake_git(){
@@ -317,8 +348,11 @@ fake_git(){
 #!/bin/sh
 case "$2" in
     linger) ( sleep 8 ) </dev/null >/dev/null 2>&1 & ;;
-    slowstatus) case " \$* " in *" status "*)
-        [ "\$( ps -o pgid= -p \$\$ | tr -d ' ' )" = "$GATE_PGID" ] && { mkdir -p "$1/slept"; sleep 2; } ;; esac ;;
+    slowfacts) case " \$* " in *" status "*)
+        child=\$( find "\$TMPDIR/ripwire/locks" -name 'ripwire-warm-*.status' -exec sed -n 's/^pid=//p' {} + 2>/dev/null | head -1 )
+        p=\$\$; mine=0
+        for _ in 1 2 3 4; do p=\$( ps -o ppid= -p "\$p" | tr -d ' ' ); [ "\$p" = "\$child" ] && mine=1; done
+        [ "\$( ps -o pgid= -p \$\$ | tr -d ' ' )" != "$GATE_PGID" ] && [ "\$mine" = 0 ] && { mkdir -p "$1/slept"; sleep 8; } ;; esac ;;
 esac
 exec "$REAL_GIT" "\$@"
 EOF
@@ -350,12 +384,14 @@ fi
 # ── (K) slow abstention facts never cost an in-time answer ────────────────────────────────────────────────────────
 fresh_env k
 "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" >"$E/k.plain" 2>/dev/null   # warm: the child answers in well under N
-fake_git "$E/bin" slowstatus
-PATH="$E/bin:$PATH" "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" --deadline-ms=1000 >"$E/k.out" 2>/dev/null; rc=$?; note_rc $rc
-if [ -d "$E/bin/slept" ] && [ "$rc" = 0 ] && cmp -s "$E/k.plain" "$E/k.out"; then
-    ok "(K) git facts slower than N: the child's in-time answer is relayed, byte-identical to the plain run"
+fake_git "$E/bin" slowfacts
+t0=$( now_ms )
+RIPWIRE_TEST_HELPTASK_DELAY_MS=6500 PATH="$E/bin:$PATH" "$BIN" "$WORK/repo" --help-task="$TASK_NAMED" --deadline-ms=12000 >"$E/k.out" 2>/dev/null; rc=$?; note_rc $rc
+t1=$( now_ms ); wall=$(( t1 - t0 ))
+if [ -d "$E/bin/slept" ] && [ "$rc" = 0 ] && cmp -s "$E/k.plain" "$E/k.out" && [ "$wall" -lt 12000 ]; then
+    ok "(K) git facts slower than N: the child's in-time answer is relayed (${wall} ms of 12000), byte-identical to the plain run"
 else
-    no "(K) slow git facts: slept=$( [ -d "$E/bin/slept" ] && echo 1 || echo 0 ) exit $rc, stdout $( head -c 200 "$E/k.out" )"
+    no "(K) slow git facts: slept=$( [ -d "$E/bin/slept" ] && echo 1 || echo 0 ) exit $rc in ${wall} ms, stdout $( head -c 200 "$E/k.out" )"
 fi
 wait_children "$TMPDIR" || no "(K) the child never finished"
 
@@ -365,7 +401,7 @@ wait_children "$TMPDIR" || no "(K) the child never finished"
 started=$( sed -nE 's/.*kStartedWaitMs *= *([0-9]+);.*/\1/p' "$ROOT/src/helpdeadline.h" )
 for pair in "claude:Ripwire routing hook" "codex:Selecting a focused Ripwire CLI route"; do
     agent=${pair%%:*}
-    dl=$( sed -nE 's/.*--deadline-ms=([0-9]+) \).*/\1/p' "$ROOT/hooks/ripwire-$agent-route.sh" | head -1 )
+    dl=$( sed -nE 's/.*--deadline-ms=([0-9]+).*/\1/p' "$ROOT/hooks/ripwire-$agent-route.sh" | head -1 )
     if [ "$agent" = claude ]; then
         to=$( grep -E 'UserPromptSubmit \+=' "$ROOT/skills/install.sh" | sed -nE 's/.*timeout: *([0-9]+).*/\1/p' | head -1 )
     else

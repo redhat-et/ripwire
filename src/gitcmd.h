@@ -67,6 +67,7 @@
 // asserts every git child carries the prefix; a structural arm refuses an executed git command spelled
 // outside gitCmd(). test/gitchildoptscheck.sh gates the filter pins and the diff-program options.
 
+#include "infra/os.h"        // os::which — the git a shell would run, for the xcrun shim below
 #include "infra/shquote.h"   // rw::shSingleQuote — a driver name is the repository's text, quoted for the shell
 
 #include <algorithm>
@@ -76,10 +77,16 @@
 #include <string_view>
 #include <vector>
 
+#if defined( __APPLE__ )
+#include <unistd.h>   // readlink: where xcode-select points, read without starting xcrun
+#endif
+
 namespace rw
 {
 
 inline constexpr std::string_view kGitCmdPrefix = "git --no-optional-locks -c core.fsmonitor=false -c log.showSignature=false";
+inline constexpr std::string_view kGitProgramWord = "git";   // kGitCmdPrefix's program word, replaced by gitProgram()
+static_assert( kGitCmdPrefix.starts_with( kGitProgramWord ) && kGitCmdPrefix[ kGitProgramWord.size() ] == ' ' );
 
 // An option no git version accepts: git exits 129 before it reads a config file or a working tree. Carried by
 // every child once a repository names a filter driver the -c pins cannot spell (see FILTER DRIVERS above).
@@ -152,6 +159,54 @@ inline DriverPinResult pinGitFilterDrivers( const std::vector<std::string>& name
     return result;
 }
 
+// THE PROGRAM. "git", or on macOS the real git behind /usr/bin/git. /usr/bin/git is not git: it is Apple's xcrun shim,
+// which looks up the active developer directory and then execs <developer dir>/usr/bin/git, so every git child is two
+// execs plus the lookup. Measured 2026-12-06 (ROUTE-HOOK-DELIVER) on a machine whose endpoint agent checks each exec:
+// `sh -c '/usr/bin/git … 2>/dev/null'` 555-676 ms, the same git started directly ~100 ms — and a --help-task
+// prompt hook starts two to five. The lookup is reproduced here without an exec, in xcrun's own order: DEVELOPER_DIR when
+// set, else the /var/db/xcode_select_link symlink `xcode-select -s` writes. Only when the git a shell would run IS
+// /usr/bin/git and that developer directory holds an executable usr/bin/git; any other PATH (a test shim, a Homebrew
+// git first) and every other platform keep "git", spelled exactly as before. Resolved once per process.
+#if defined( __APPLE__ )
+// The active developer directory, as xcrun finds it: DEVELOPER_DIR when set, else the /var/db/xcode_select_link symlink
+// `xcode-select -s` writes. Empty when neither names one.
+inline std::string xcodeDeveloperDir()
+{
+    if( const char* env = std::getenv( "DEVELOPER_DIR" ); env != nullptr && *env != '\0' )
+    {
+        return env;
+    }
+    char          link[ 4096 ];
+    const ssize_t n = ::readlink( "/var/db/xcode_select_link", link, sizeof( link ) - 1 );
+    return n > 0 ? std::string( link, std::size_t( n ) ) : std::string();
+}
+#endif
+
+inline const std::string& gitProgram()
+{
+    static const std::string program = []() -> std::string
+    {
+#if defined( __APPLE__ )
+        if( os::which( "git" ) != "/usr/bin/git" )
+        {
+            return "git";
+        }
+        const std::string developerDir = xcodeDeveloperDir();
+        if( developerDir.empty() || developerDir.front() != '/' )
+        {
+            return "git";
+        }
+        const std::string real = developerDir + "/usr/bin/git";
+        if( os::which( real ) == real )   // a regular file with execute permission, the test os::which makes
+        {
+            return shSingleQuote( real );
+        }
+#endif
+        return "git";
+    }();
+    return program;
+}
+
 // `rest` is everything after the program name and the policy options, starting with its own leading space
 // (" -c core.quotepath=false -C "), exactly as the call site spelled it after "git" before this header existed.
 inline std::string gitCmdWith( bool downloadAllowed, std::string_view rest )
@@ -159,12 +214,14 @@ inline std::string gitCmdWith( bool downloadAllowed, std::string_view rest )
     gitcmddetail::DriverPins&   pins = gitcmddetail::driverPins();
     const std::lock_guard<std::mutex> guard( pins.lock );
     std::string cmd;
-    cmd.reserve( kGitNoDownloadEnv.size() + kGitCmdPrefix.size() + pins.options.size() + rest.size() );
+    const std::string& program = gitProgram();
+    cmd.reserve( kGitNoDownloadEnv.size() + program.size() + kGitCmdPrefix.size() + pins.options.size() + rest.size() );
     if( !downloadAllowed )
     {
         cmd += kGitNoDownloadEnv;
     }
-    cmd += kGitCmdPrefix;
+    cmd += program;
+    cmd += kGitCmdPrefix.substr( kGitProgramWord.size() );   // the policy options after the word "git"
     cmd += pins.options;
     cmd += rest;
     return cmd;
