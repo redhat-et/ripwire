@@ -387,7 +387,7 @@ struct RoleRule
     std::string_view verb, element, role;   // verb "*": any verb
 };
 // What a located element is in each answer. A role ending in ':' takes the row's own kind (role=/kind=) after it.
-inline constexpr std::array<RoleRule, 28> kRoles{ {
+inline constexpr std::array<RoleRule, 29> kRoles{ {
     { "callers", "s", "caller" }, { "callees", "s", "callee" }, { "*", "def", "def" }, { "defs", "d", "def" },
     { "impact", "s", "reach" }, { "impact", "rf", "file" }, { "impact", "f", "importer" }, { "impact", "t", "reach" },
     { "uses", "u", "use:" }, { "grep", "hit", "hit" }, { "*", "dc", "declined" }, { "exemplar", "exemplar", "exemplar" },
@@ -395,7 +395,7 @@ inline constexpr std::array<RoleRule, 28> kRoles{ {
     { "test-gate", "u", "untested" }, { "test-gate", "t", "test" }, { "for", "d", "def" }, { "for", "t", "file" },
     { "for", "skip", "skip" }, { "grep", "f", "" }, { "callers", "dc", "declined" }, { "callees", "dc", "declined" },
     { "uses", "dc", "declined" }, { "impact", "dc", "declined" },
-    { "for", "h", "hop" }, { "for", "y", "sym" },
+    { "for", "h", "hop" }, { "for", "y", "sym" }, { "quality-delta", "sa", "stale:" },
 } };
 
 // The role of `n` in a `verb` answer: "" for a section (no location of its own), else its role.
@@ -441,7 +441,7 @@ inline void appendLoc( std::string& out, const LocAsk& ask )
     }
     if( l != 0 ) { loc += ":" + std::to_string( l ); }
     if( l != 0 && e >= l ) { loc += "-" + std::to_string( e ); }
-    appendToken( out, loc );
+    appendToken( out, loc.empty() ? std::string( "-" ) : loc );   // a row with no location of its own (a stale ack the tree no longer names)
 }
 
 // Where a row is: its p= ("f:l" or "f" with l=/e=), else the enclosing file and its l=.
@@ -650,6 +650,7 @@ private:
         rec += ' ';
         rec.append( role );
         appendFacts( rec, n, Facts::Row );
+        if( w.line.find( ',' ) != std::string::npos ) { rec.append( " lines=" ).append( w.line ); }   // several candidate definitions: no one L
         appendDepth( rec, n );
         appendText( rec, n );
         out_.append( rec );
