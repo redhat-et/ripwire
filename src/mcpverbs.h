@@ -474,21 +474,15 @@ inline std::string analyzeToString( const std::string& root, int topK, bool stab
     //    uses; serialize() emits root= and the shared legend clause from there, so nothing else moves.
     const std::string_view anRootArg = ix.ing.realPaths.empty() ? std::string_view( root ) : std::string_view();
     return captureXml( [ & ]( std::FILE* f )
-                       { serialize( f, ix.ing, ix.rank, ix.g.outOff, ix.g.outTargets, topK,
-                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr,
-                                    &ix.g.ambOut, stable,
-                                    ix.g.outProv.empty() ? nullptr : &ix.g.outProv,
-                                    /*cbo=*/nullptr, /*tested=*/nullptr,
-                                    /*lcom4=*/nullptr, /*amp=*/nullptr, &ix.g.unresolvedOut,
-                                    ix.g.bindLabel.empty() ? nullptr : &ix.g.bindLabel,
-                                    /*autoOrder=*/false, /*outEstTokens=*/nullptr,
-                                    /*extraPayloadTokens=*/0,
+                       { serialize( f, ix.ing, ix.g, ix.rank, topK,
+                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr, stable,
+                                    /*cbo=*/nullptr, /*tested=*/nullptr, /*lcom4=*/nullptr, /*amp=*/nullptr,
+                                    /*autoOrder=*/false, /*extraPayloadTokens=*/0,
                                     // W2-F: the map's convergence disclosure. The CLI map carries pr_iters= and
                                     // this one must too — "the clause landed at 3 of its 5 echo sites" is the
                                     // §B4 family, and mcpclidiffcheck is the gate that keeps the two surfaces one.
                                     /*ann=*/rw::MapAnnotations{ .prDisclosure = ix.prDisclosure, .codeFirstRows = ix.isCleanWorkingSet, .inventoryTier = ix.isCleanWorkingSet },
-                                    /*statsFirstScreen=*/true, anRootArg, &ix.g.locPinOut, ix.g.externalCalls, &ix.g.declinedOut, ix.g.gateDeclinedCalls,
-                                    ix.g.outNameOnly.empty() ? nullptr : &ix.g.outNameOnly, ix.g.stdMemberDeclinedCalls, ix.g.inertDeclinedCalls ); } );
+                                    /*statsFirstScreen=*/true, anRootArg ); } );
 }
 
 // `rank_by` verb (lane/t10-mcp-coverage): the MCP twin of --rank-by=pagerank|authority|hub|rrf — the SAME
@@ -545,18 +539,12 @@ inline std::string rankByText( const std::string& root, std::string_view mode, i
 
     const std::string_view rbRootArg = ix.ing.realPaths.empty() ? std::string_view( root ) : std::string_view();
     return captureXml( [ & ]( std::FILE* f )
-                       { serialize( f, ix.ing, rank, ix.g.outOff, ix.g.outTargets, topK,
-                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr,
-                                    &ix.g.ambOut, stable,
-                                    ix.g.outProv.empty() ? nullptr : &ix.g.outProv,
-                                    /*cbo=*/nullptr, /*tested=*/nullptr,
-                                    /*lcom4=*/nullptr, /*amp=*/nullptr, &ix.g.unresolvedOut,
-                                    ix.g.bindLabel.empty() ? nullptr : &ix.g.bindLabel,
-                                    /*autoOrder=*/false, /*outEstTokens=*/nullptr,
-                                    /*extraPayloadTokens=*/0,
+                       { serialize( f, ix.ing, ix.g, rank, topK,
+                                    /*mostImportantLast=*/false, /*metrics=*/false, /*fanIn=*/nullptr, stable,
+                                    /*cbo=*/nullptr, /*tested=*/nullptr, /*lcom4=*/nullptr, /*amp=*/nullptr,
+                                    /*autoOrder=*/false, /*extraPayloadTokens=*/0,
                                     /*ann=*/rw::MapAnnotations{ .rankByLabel = rankByLabel, .prDisclosure = disclosure, .codeFirstRows = rankByLabel == nullptr, .inventoryTier = rankByLabel == nullptr },   // pagerank: the map scope's code-first pick
-                                    /*statsFirstScreen=*/true, rbRootArg, &ix.g.locPinOut, ix.g.externalCalls, &ix.g.declinedOut, ix.g.gateDeclinedCalls,
-                                    ix.g.outNameOnly.empty() ? nullptr : &ix.g.outNameOnly, ix.g.stdMemberDeclinedCalls, ix.g.inertDeclinedCalls ); } );
+                                    /*statsFirstScreen=*/true, rbRootArg ); } );
 }
 
 // ─── the cross-branch + dark-content MCP twins (`whereis`, `stray_content`, `flags`) ───

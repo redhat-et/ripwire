@@ -2118,6 +2118,11 @@ struct MapAnnotations
     // analyze on a clean working set, MCP rank_by=pagerank) except under --max-tokens (mapInventoryWanted). Filled by
     // assignment, like the trailing fields above.
     bool               inventoryTier = false;
+    // --around only: its map states declined=N without the builtin-method gate and standard-member breakdown clauses. --around
+    // predates both counters and passed their defaulted 0 positionally (cb044ec94). serialize() now reads them from the Graph,
+    // so this keeps --around byte-identical. Every other map, including the inert-quote clause on this one, states the full
+    // breakdown. Filled by assignment, like the trailing fields above.
+    bool               declineBreakdownUnstated = false;
 };
 
 // ── the code-first row pick: data_sections_cut= / next= (docs/EVALS.md "Map data Sections never crowd code out of the
@@ -4499,76 +4504,67 @@ inline SettledHeadTail settleEstTokens( std::size_t modelledTokens, std::size_t 
     return s;
 }
 
-inline void serialize( std::FILE* out, const IngestResult& ing, const std::vector<float>& rank,
-                       const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets,
-                       int topK, bool mostImportantLast = false,
-                       bool metrics = false, const std::vector<std::uint32_t>* fanIn = nullptr,
-                       const std::vector<std::uint32_t>* ambOut = nullptr, bool stable = false,
-                       const std::vector<std::uint8_t>* outProv = nullptr,
-                       // Q-compute per-symbol metrics — surfaced on --metrics ONLY (descriptive facts, never gates).
-                       // All optional (nullptr ⇒ that attribute is omitted); loc/params/nest live on Symbol itself.
-                       const std::vector<std::uint32_t>* cbo    = nullptr,   // Q5a distinct in-repo dependency targets
-                       const std::vector<std::uint8_t>*  tested = nullptr,   // Q2   referenced from a test-path file
-                       const std::vector<std::uint32_t>* lcom4  = nullptr,   // Q4   class cohesion (kLcom4NA ⇒ omit)
-                       const std::vector<std::uint32_t>* amp    = nullptr,   // Q2   change-amplification (callers + co-change partners)
-                       const std::vector<std::uint32_t>* unresolvedOut = nullptr,  // honesty lever #2: per-symbol lang-filtered
-                                                                                   // unresolved calls; summed into `unresolved=N`
-                       const SparseLabels*               bind = nullptr,      // A4-R5 per-symbol cross-language binding
-                                                                               // label (graph.h g.bindLabel) — JNI decoded
-                                                                               // Java_pkg_Cls_method → "pkg.Cls.method".
-                                                                               // Emitted as bind="…" ONLY when non-empty
-                                                                               // (nullptr/empty-vector default ⇒ zero
-                                                                               // token cost, byte-identical golden map).
-                       bool autoOrder = false,                               // T3: fill-aware auto important-last (see above)
-                       std::size_t* outEstTokens = nullptr,                  // --token-budget: hand back the SAME est_tokens the
-                                                                              // header prints (no second counter) — nullptr ⇒ unused
-                       std::size_t extraPayloadTokens = 0,                   // §H7 (was extraBodyTokens): tokens of
-                                                                              // EVERY block the caller appends after this map —
-                                                                              // <sigs>, <src>, <bodies>, <outline> — each MEASURED
-                                                                              // from its rendered bytes by the caller (main.cpp's
-                                                                              // renderMapPayload) and converted through
-                                                                              // tokensForEmittedBytes. The old name said "body"
-                                                                              // and only --expand ever filled it, which is
-                                                                              // precisely why the four siblings went uncharged.
-                       const MapAnnotations& ann = {},                       // how THIS map was produced (see MapAnnotations
-                                                                              // above); defaulted ⇒ byte-identical golden map.
-                       // §B6 M10: keep the files=/symbols=/shown=/order= stanza on the FIRST SCREEN even under
-                       // `stable`. --stable moves it to a TRAILING comment to protect the cacheable prefix, which is
-                       // right for a CLI map a provider KV-caches and wrong for the MCP `analyze` verb, whose result
-                       // is ONE tool payload an agent reads top-down: there the reader met 197 of 6368 symbols with
-                       // no denominator and no order marker until the last line. The stanza is emitted ONCE either
-                       // way (never both places), so no count is stated twice. Only the MCP analyze front door
-                       // passes true; every CLI caller keeps the default and stays byte-identical.
-                       bool statsFirstScreen = false,
-                       // R-E (2026-08-17 harvest, report-memgraph §F6 seconded): the run's OWN root argument,
-                       // single-root callers only (empty ⇒ multi-root — already carries the roots=/<root
-                       // label=…> disclosure above and stays untouched — or a caller that never passes one, e.g.
-                       // a pure sizing pass, where a root= attribute would add bytes nothing reads). Same fact
-                       // --grep's root= states, same helper (sarif.h's rootPrefixOf/rootRelativeUri) — the two
-                       // verbs must not diverge on what "root-relative" means.
-                       std::string_view rootArg = {},
-                       // Phase 4: the S6-C locality-pin counter (graph.h g.locPinOut) → lpin="K" on the row, header
-                       // locality_pinned=N — both absent when zero, so a pin-free corpus is byte-identical.
-                       const std::vector<std::uint32_t>* locPinOut = nullptr,
-                       // Phase 5: the external-name veto's refusal count (graph.h g.externalCalls) → header external=N,
-                       // absent when zero, so a veto-free corpus is byte-identical.
-                       std::size_t externalCalls = 0,
-                       // Tier 3's per-caller declines (graph.h g.declinedOut) → header declined=N, absent when zero, so a
-                       // corpus where no call reached tier 3 undecided stays byte-identical.
-                       const std::vector<std::uint32_t>* declinedOut = nullptr,
-                       // of those, the calls the builtin-method name gate declined (graph.h g.gateDeclinedCalls) → the
-                       // kDeclinedGateMapLegend clause, absent when zero.
-                       std::size_t gateDeclinedCalls = 0,
-                       // FE-B: Graph::outNameOnly (parallel to outTargets) → via="name" on a <c> row and the via legend
-                       // comment; nullptr/empty ⇒ every edge is evidence-bound and the map is byte-identical.
-                       const std::vector<std::uint8_t>* outNameOnly = nullptr,
-                       // of declined=, the calls the standard-member gate declined (graph.h g.stdMemberDeclinedCalls) →
-                       // the kDeclinedStdMapLegend clause, absent when zero.
-                       std::size_t stdMemberDeclinedCalls = 0,
-                       // of declined=, the Elixir call candidates inside inert quote AST (g.inertDeclinedCalls, #380) →
-                       // the kInertDeclinedMapLegend clause, absent when zero.
-                       std::size_t inertDeclinedCalls = 0 )
+// Returns est_tokens: the SAME number the header prints, which --token-budget gates on (no second counter).
+//
+// THE RESOLVER'S COLUMNS COME FROM THE GRAPH THAT OWNS THEM. `g` is where every per-edge and per-symbol resolver column the
+// map prints is computed and kept (graph.h): the CSR adjacency (outOff/outTargets), outProv, outNameOnly, ambOut,
+// unresolvedOut, locPinOut, declinedOut and bindLabel, plus the corpus-wide decline gauges. Every caller used to pass each
+// of them by pointer from the same `g`, repeating "empty ⇒ nullptr" at each call site; that conversion now lives here once.
+// The --metrics columns are NOT on Graph (main.cpp computes fanIn/amp as locals beside QMetrics), so they stay pointers.
+inline std::size_t serialize( std::FILE* out, const IngestResult& ing, const Graph& g, const std::vector<float>& rank,
+                              int topK, bool mostImportantLast = false,
+                              bool metrics = false, const std::vector<std::uint32_t>* fanIn = nullptr, bool stable = false,
+                              // Q-compute per-symbol metrics — surfaced on --metrics ONLY (descriptive facts, never gates).
+                              // All optional (nullptr ⇒ that attribute is omitted); loc/params/nest live on Symbol itself.
+                              const std::vector<std::uint32_t>* cbo    = nullptr,   // Q5a distinct in-repo dependency targets
+                              const std::vector<std::uint8_t>*  tested = nullptr,   // Q2   referenced from a test-path file
+                              const std::vector<std::uint32_t>* lcom4  = nullptr,   // Q4   class cohesion (kLcom4NA ⇒ omit)
+                              const std::vector<std::uint32_t>* amp    = nullptr,   // Q2   change-amplification (callers + co-change partners)
+                              bool autoOrder = false,                               // T3: fill-aware auto important-last (see above)
+                              std::size_t extraPayloadTokens = 0,                   // §H7 (was extraBodyTokens): tokens of
+                                                                                     // EVERY block the caller appends after this map —
+                                                                                     // <sigs>, <src>, <bodies>, <outline> — each MEASURED
+                                                                                     // from its rendered bytes by the caller (main.cpp's
+                                                                                     // renderMapPayload) and converted through
+                                                                                     // tokensForEmittedBytes. The old name said "body"
+                                                                                     // and only --expand ever filled it, which is
+                                                                                     // precisely why the four siblings went uncharged.
+                              const MapAnnotations& ann = {},                       // how THIS map was produced (see MapAnnotations
+                                                                                     // above); defaulted ⇒ byte-identical golden map.
+                              // §B6 M10: keep the files=/symbols=/shown=/order= stanza on the FIRST SCREEN even under
+                              // `stable`. --stable moves it to a TRAILING comment to protect the cacheable prefix, which is
+                              // right for a CLI map a provider KV-caches and wrong for the MCP `analyze` verb, whose result
+                              // is ONE tool payload an agent reads top-down: there the reader met 197 of 6368 symbols with
+                              // no denominator and no order marker until the last line. The stanza is emitted ONCE either
+                              // way (never both places), so no count is stated twice. Only the MCP analyze front door
+                              // passes true; every CLI caller keeps the default and stays byte-identical.
+                              bool statsFirstScreen = false,
+                              // R-E (2026-08-17 harvest, report-memgraph §F6 seconded): the run's OWN root argument,
+                              // single-root callers only (empty ⇒ multi-root — already carries the roots=/<root
+                              // label=…> disclosure above and stays untouched — or a caller that never passes one, e.g.
+                              // a pure sizing pass, where a root= attribute would add bytes nothing reads). Same fact
+                              // --grep's root= states, same helper (sarif.h's rootPrefixOf/rootRelativeUri) — the two
+                              // verbs must not diverge on what "root-relative" means.
+                              std::string_view rootArg = {} )
 {
+    // Read from `g` (graph.h documents each one). An empty column means "not computed on this run" and reads as absent:
+    // outProv/outNameOnly/bindLabel ⇒ nullptr, so a corpus without them is byte-identical. What each one prints:
+    //   ambOut / unresolvedOut / locPinOut (lpin="K", locality_pinned=N) / declinedOut (declined=N) — per-symbol counters;
+    //   outNameOnly — via="name" on a <c> row and the via legend comment; bindLabel — bind="…" (A4-R5, JNI-decoded);
+    //   externalCalls (external=N) and, of declined=, the builtin-method gate / standard-member gate / inert-quote
+    //   counts — each a legend clause, absent when zero.
+    const std::vector<std::uint32_t>& outOff        = g.outOff;
+    const std::vector<NodeId>&        outTargets    = g.outTargets;
+    const std::vector<std::uint8_t>*  outProv       = g.outProv.empty() ? nullptr : &g.outProv;
+    const std::vector<std::uint8_t>*  outNameOnly   = g.outNameOnly.empty() ? nullptr : &g.outNameOnly;
+    const SparseLabels*               bind          = g.bindLabel.empty() ? nullptr : &g.bindLabel;
+    const std::vector<std::uint32_t>* ambOut        = &g.ambOut;
+    const std::vector<std::uint32_t>* unresolvedOut = &g.unresolvedOut;
+    const std::vector<std::uint32_t>* locPinOut     = &g.locPinOut;
+    const std::vector<std::uint32_t>* declinedOut   = &g.declinedOut;
+    // ann.declineBreakdownUnstated (--around only): see its comment on MapAnnotations.
+    const std::size_t gateDeclinedCalls      = ann.declineBreakdownUnstated ? 0 : g.gateDeclinedCalls;
+    const std::size_t stdMemberDeclinedCalls = ann.declineBreakdownUnstated ? 0 : g.stdMemberDeclinedCalls;
     // R-E: normalize once, reuse at every <f p=…> row — rootPrefixOf just strips a trailing '/'.
     const std::string rootPrefix = rootArg.empty() ? std::string() : rw::sarif::rootPrefixOf( rootArg );
     const auto         pathRel   = [ & ]( std::uint32_t fileId ) -> std::string_view
@@ -4580,9 +4576,9 @@ inline void serialize( std::FILE* out, const IngestResult& ing, const std::vecto
     const MapPlan plan = planMap( ing, rank, outOff, outTargets, ann, topK,
                                   MapOrderRequest{ .stable = stable, .mostImportantLast = mostImportantLast, .autoOrder = autoOrder },
                                   MapResolverCounters{ .ambOut = ambOut, .unresolvedOut = unresolvedOut, .locPinOut = locPinOut,
-                                                       .declinedOut = declinedOut, .externalCalls = externalCalls,
+                                                       .declinedOut = declinedOut, .externalCalls = g.externalCalls,
                                                        .gateDeclinedCalls = gateDeclinedCalls, .stdMemberDeclined = stdMemberDeclinedCalls,
-                                                       .inertDeclinedCalls = inertDeclinedCalls },
+                                                       .inertDeclinedCalls = g.inertDeclinedCalls },
                                   MapStubPolicy::HonourAnnotation, pathRel );
     std::vector<char> esc;
 
@@ -4658,18 +4654,14 @@ inline void serialize( std::FILE* out, const IngestResult& ing, const std::vecto
         writeChildren( direct );
         direct.write( buildTail( modelledTokens ) );   // trailing volatile summary — kept out of the byte-stable prefix
         direct.flush();
-        if( outEstTokens )
-        {
-            *outEstTokens = modelledTokens;
-        }
+        return modelledTokens;
     };
     rw::MemoryStream childStream;
     std::FILE* const childMem = openChargeStream( childStream );
     if( !childMem )
     {
         DISCLOSE( estimate, MapEstimate::DisclosureWhy::ChargeBufferFailed, "serialize: open_memstream failed — est_tokens reports the MODELLED bytes, not the emitted ones" );
-        emitModelled();
-        return;
+        return emitModelled();
     }
 
     // ── PHASE 2: measure, decide, then write ───────────────────────────────────────────────────────────────────────
@@ -4686,21 +4678,17 @@ inline void serialize( std::FILE* out, const IngestResult& ing, const std::vecto
     {
         DISCLOSE( estimate, MapEstimate::DisclosureWhy::ChargeBufferFailed,
                   "serialize: the charge buffer did not finish whole — the map is rendered again, est_tokens reports the MODELLED bytes" );
-        emitModelled();
-        return;
+        return emitModelled();
     }
     const std::string_view childrenStr = children.bytes;   // owned by childStream, alive to the end of this function
     const SettledHeadTail  settled     = settleEstTokens( modelledTokens, childrenStr.size(), plan.mapEst.bytesPerToken(), extraPayloadTokens, buildHead, buildTail );
-    if( outEstTokens )
-    {
-        *outEstTokens = settled.estTokens; // --token-budget reads THIS value — never a second counter
-    }
     std::fwrite( settled.head.data(), 1, settled.head.size(), out );
     std::fwrite( childrenStr.data(), 1, childrenStr.size(), out );
     if( !settled.tail.empty() )
     {
         std::fwrite( settled.tail.data(), 1, settled.tail.size(), out );
     }
+    return settled.estTokens;   // --token-budget reads THIS value — never a second counter
 }
 
 // --pack-top-n: append raw source of the top-N files (by aggregate symbol rank),
@@ -12618,28 +12606,29 @@ inline void writeJsonMapFileGroup( JsonWriter& w, const IngestResult& ing, std::
 //     discriminator.
 //   * prov/precise: an edge the SCIP overlay or an FFI binding actually PINNED read identical to a name-guessed one. Same
 //     absent-unless-present rule as the XML attribute.
-inline void serializeJson( std::FILE* out, const IngestResult& ing, const std::vector<float>& rank,
-                           const std::vector<std::uint32_t>& outOff, const std::vector<NodeId>& outTargets,
-                           int topK, bool mostImportantLast, bool metrics,
-                           const std::vector<std::uint32_t>* fanIn, const std::vector<std::uint32_t>* ambOut,
-                           bool stable,
-                           const std::vector<std::uint32_t>* cbo, const std::vector<std::uint8_t>* tested,
-                           const std::vector<std::uint32_t>* lcom4, const std::vector<std::uint32_t>* amp,
-                           const std::vector<std::uint32_t>* unresolvedOut,
-                           const SparseLabels* bind,
-                           bool autoOrder, std::size_t* outEstTokens,
-                           const std::vector<std::uint8_t>* outProv = nullptr,
-                           const MapAnnotations& ann = {},      // §B1.2: same value the XML serialize() takes;
-                                                                // defaulted ⇒ every field null ⇒ no stamp keys.
-                           std::string_view rootArg = {},      // R-E: same single-root-only root argument the
-                                                                 // XML serialize() takes (see its own comment)
-                           const std::vector<std::uint32_t>* locPinOut = nullptr,   // Phase 4: same as serialize()'s
-                           std::size_t externalCalls = 0,                           // Phase 5: same as serialize()'s
-                           const std::vector<std::uint32_t>* declinedOut = nullptr, // tier-3 declines: same as serialize()'s
-                           std::size_t /*gateDeclinedCalls*/ = 0,   // serialize()'s legend clause; JSON carries no legend, so unread here
-                           const std::vector<std::uint8_t>* outNameOnly = nullptr,   // FE-B: same as serialize()'s → "via":"name"
-                           std::size_t /*stdMemberDeclinedCalls*/ = 0 )   // serialize()'s legend clause; JSON carries no legend, so unread here
+// Returns est_tokens, as serialize() does. The resolver's columns come from `g`, the Graph that owns them (see serialize()).
+// JSON carries no legend, so the decline breakdown (gate / standard-member / inert counts) is not read here.
+inline std::size_t serializeJson( std::FILE* out, const IngestResult& ing, const Graph& g, const std::vector<float>& rank,
+                                  int topK, bool mostImportantLast, bool metrics,
+                                  const std::vector<std::uint32_t>* fanIn, bool stable,
+                                  const std::vector<std::uint32_t>* cbo, const std::vector<std::uint8_t>* tested,
+                                  const std::vector<std::uint32_t>* lcom4, const std::vector<std::uint32_t>* amp,
+                                  bool autoOrder,
+                                  const MapAnnotations& ann = {},      // §B1.2: same value the XML serialize() takes;
+                                                                       // defaulted ⇒ every field null ⇒ no stamp keys.
+                                  std::string_view rootArg = {} )      // R-E: same single-root-only root argument the
+                                                                       // XML serialize() takes (see its own comment)
 {
+    const std::vector<std::uint32_t>& outOff        = g.outOff;
+    const std::vector<NodeId>&        outTargets    = g.outTargets;
+    const std::vector<std::uint8_t>*  outProv       = g.outProv.empty() ? nullptr : &g.outProv;
+    const std::vector<std::uint8_t>*  outNameOnly   = g.outNameOnly.empty() ? nullptr : &g.outNameOnly;   // FE-B → "via":"name"
+    const SparseLabels*               bind          = g.bindLabel.empty() ? nullptr : &g.bindLabel;
+    const std::vector<std::uint32_t>* ambOut        = &g.ambOut;
+    const std::vector<std::uint32_t>* unresolvedOut = &g.unresolvedOut;
+    const std::vector<std::uint32_t>* locPinOut     = &g.locPinOut;
+    const std::vector<std::uint32_t>* declinedOut   = &g.declinedOut;
+    const std::size_t                 externalCalls = g.externalCalls;
     const std::string rootPrefix = rootArg.empty() ? std::string() : rw::sarif::rootPrefixOf( rootArg );
     const auto         pathRel   = [ & ]( std::uint32_t fileId ) -> std::string_view
     {
@@ -12710,15 +12699,11 @@ inline void serializeJson( std::FILE* out, const IngestResult& ing, const std::v
         JsonWriter direct( out );
         writeRows( direct );
         direct.flush();
-        if( outEstTokens )
-        {
-            *outEstTokens = plan.mapEst.tokens;
-        }
+        return plan.mapEst.tokens;
     };
     if( !rowsMem )
     {
-        emitModelled();
-        return;
+        return emitModelled();
     }
     {
         JsonWriter w( rowsMem );
@@ -12733,8 +12718,7 @@ inline void serializeJson( std::FILE* out, const IngestResult& ing, const std::v
         // a write was lost inside the rows: never print them — write the whole document again, on the modelled path
         DISCLOSE( estimate, MapEstimate::DisclosureWhy::ChargeBufferFailed,
                   "serializeJson: the charge buffer did not finish whole — the map is rendered again, est_tokens reports the MODELLED bytes" );
-        emitModelled();
-        return;
+        return emitModelled();
     }
     const std::string_view rowsStr = rows.bytes;   // owned by rowsStream, alive to the end of this function
 
@@ -12771,12 +12755,9 @@ inline void serializeJson( std::FILE* out, const IngestResult& ing, const std::v
 
     const std::size_t estTokens = tokensForEmittedBytes( headerBytes + kEstTokensFieldReserve + rowsStr.size(),
                                                          plan.mapEst.bytesPerToken() );
-    if( outEstTokens )
-    {
-        *outEstTokens = estTokens;
-    }
     emitHeader( out, estTokens );
     std::fwrite( rowsStr.data(), 1, rowsStr.size(), out );
+    return estTokens;
 }
 
 // ── §A4a: the JSON signature bundle's collected form ────────────────────────────────────────────────────
