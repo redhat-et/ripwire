@@ -31,6 +31,7 @@
 
 #include "clones.h"
 #include "infra/hashutil.h"
+#include "infra/sortutil.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -264,7 +265,7 @@ inline bool pairExcluded( const IngestResult& ing, NodeId a, NodeId b, const std
     {
         return true;
     }
-    return std::binary_search( nearPairs.begin(), nearPairs.end(), pairKey( a, b ) );
+    return rw::sortutil::binarySearch( nearPairs, pairKey( a, b ) );
 }
 
 // The end of the selected-gram group that starts at marks[i] (one hash), and how many distinct candidates hold it.
