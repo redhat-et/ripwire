@@ -128,7 +128,10 @@ def cliAt( corpus, args ):
     # operand asks for full too — unless the arm spells its own --legend=, or reads --json (no XML legend).
     if not any( a.startswith( "--legend=" ) or a == "--json" for a in args ):
         args = args + [ "--legend=full" ]
-    return subprocess.run( [ BIN, corpus ] + args, capture_output = True, text = True ).stdout
+    # LEGEND-FULL-LEAK (2026-12-06): over the class cap a --for --legend=full call is served the default PAGE (legendfullcapcheck);
+    # the unpaged full answer these twins compare with the MCP payload is the class-cap-off one, so --legend=full runs turn it off.
+    env = dict( os.environ, RIPWIRE_CLASS_BUDGET = "0" ) if "--legend=full" in args else None
+    return subprocess.run( [ BIN, corpus ] + args, capture_output = True, text = True, env = env ).stdout
 
 def cli( args ):
     return cliAt( ROOT, args )
@@ -347,7 +350,7 @@ else:
     # walk cache's key, so no other run is served this prefix). Unforced, history_unread rides the CLI root only on a runner slow
     # enough to hit the 20 s clock, and this arm flaked red there (#688). Premise first: the cut root must carry it (else vacuous).
     forCutXml = subprocess.run( [ BIN, ROOT, "--for=pagerank power iteration", "--signatures-only", "--legend=full" ], capture_output = True,
-                                text = True, env = dict( os.environ, RIPWIRE_GIT_WALK_COMMITS = "1" ) ).stdout
+                                text = True, env = dict( os.environ, RIPWIRE_GIT_WALK_COMMITS = "1", RIPWIRE_CLASS_BUDGET = "0" ) ).stdout
     forCutRoot = xmlRootAttrs( forCutXml, "ctx" ) or set()
     check( "history_unread" in forCutRoot, "for root, walk cut at 1 commit: premise: the CLI root carries history_unread (got %s)" % ",".join( sorted( forCutRoot ) ) )
     report( "for root, walk cut at 1 commit", forCutRoot, xmlRootAttrs( forMcp, "ctx" ) or set(), declaredLens( forMcp ) )

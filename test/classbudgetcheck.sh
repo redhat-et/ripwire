@@ -30,7 +30,8 @@
 #   (C)  LEGEND-FLAG-BUDGET (owner 12-04): a SPELLED --legend=compact (75 of 117 real agent --for calls) and --legend=dict are the default
 #        posture: every lookup page 1 the default caps is <= 7000 with the flag spelled and byte-identical to the flagless page 1;
 #        --legend=last keeps its whole legend (no pointer) and is still held to the lookup cap, its next= spelling --legend=last
-#   (F)  FULL OPTS OUT: --legend=full on the same lookup questions states no lookup cap and serves no class step (no pointer legend)
+#   (F)  FULL GROWS ONLY THE LEGEND (LEGEND-FULL-LEAK, owner 12-05): --legend=full on the same lookup questions is served the flagless
+#        page 1 byte for byte when its full-legend answer is over the cap, else that whole answer within the cap (legendfullcapcheck owns it)
 #   (Q)  ORD (EXPLORE-CAP-BUILD item 5, foranswerfirst.h capOrderTail): an exploratory page 1 that cuts rows leads its tail with the
 #        rows of files the page names and of the question-sites files (cut_first= on <tail>, defined by --legend=last): order only, no
 #        row past the plain cut's pages 1-2 on page 1 and every plain page-1 row on page 1 or 2; a question-sites block leaves page 1
@@ -211,9 +212,11 @@ for i, (q, want, what, *where) in enumerate(QS):
         say(len(pl.stdout) <= int(LOOKUP) and attr(rl, "budget_bytes") == LOOKUP and POINTER not in tl and "--legend=last" in unesc(attr(rl, "next") or ""),
             f"(C) q{i} --legend=last: page 1 {len(pl.stdout)} B <= {LOOKUP} (budget_bytes=\"{attr(rl, 'budget_bytes')}\"), whole legend kept, next= spells --legend=last")
         seen["Cl"] += 1
-        pf = run(BIN, a + ["--legend=full"], tag="full"); tf = text(pf); rff = root(tf)
-        say(attr(rff, "budget_bytes") != LOOKUP and POINTER not in tf and 'body_form="pointer"' not in rff,
-            f"(F) q{i} --legend=full: no lookup cap (budget_bytes=\"{attr(rff, 'budget_bytes')}\", {len(pf.stdout)} B), no class step")
+        pf = run(BIN, a + ["--legend=full"], tag="full"); tf = text(pf)
+        same = pf.stdout == pon.stdout and pf.returncode == pon.returncode
+        whole = len(pf.stdout) <= int(LOOKUP) and POINTER not in tf
+        say(same or whole,
+            f"(F) q{i} --legend=full: {len(pf.stdout)} B, {'the flagless page 1 byte for byte' if same else 'the whole full-legend answer' if whole else 'NEITHER the flagless page nor within the cap'}")
         seen["F"] += 1
     # (O)
     say(POINTER not in off[i] and 'body_form="pointer"' not in rf,

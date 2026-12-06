@@ -68,6 +68,9 @@ w(W + "/small/lib.c", "/* Add one. */\nint inc(int x) { return x + 1; }\nint twi
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
 ENV.update(HOME=W + "/home", TMPDIR=W + "/tmp/")
+# LEGEND-FULL-LEAK (2026-12-06): with the class cap on, a --for --legend=full answer over the class cap is served the default page
+# (legendfullcapcheck); the 3a inline cap this gate owns applies when no class cap does, so every run here turns the class cap off.
+ENV["RIPWIRE_CLASS_BUDGET"] = "0"
 os.makedirs(W + "/home", exist_ok=True); os.makedirs(W + "/tmp", exist_ok=True)
 Q = "how does the widget row renderer measure glyphs and paint the cells of each row"
 
