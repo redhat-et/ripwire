@@ -2142,14 +2142,13 @@ int runDefaultMap( const MainDispatch& d )
     // is unchanged, so this hoist adds no git subprocess to any path that did not already run one.
     const bool        isChurnRanked = ( cfg.rankBy == RankBy::Churn || cfg.rankBy == RankBy::ChurnDecay ) && !multiRoot;
     const std::string mapDiffAt     = ( mapDiffActive && !multiRoot ) || isChurnRanked ? gitstamp::stampAt( root ) : std::string();
-    // §A4d: BOTH serializations take the same per-edge provenance vector — resolved once here rather than
-    // spelled as the same empty-check ternary on each arm, so the two formats cannot drift on this input.
-    const std::vector<std::uint8_t>* mapProvPtr = g.outProv.empty() ? nullptr : &g.outProv;
+    // §A4d: BOTH serializations read the same per-edge provenance column — from `g` itself (serialize.h), so the two formats
+    // cannot drift on this input.
 
     int                               mapTopK = cfg.topK;
     rw::MapAnnotations::MaxTokensFit maxTokensFit;
-    // §B1.2: the run-provenance annotations, resolved ONCE for both serializations for the same reason
-    // mapProvPtr is — the churn stamp used to be spelled on the XML arm only, so `--rank-by=churn --json`
+    // §B1.2: the run-provenance annotations, resolved ONCE for both serializations so they cannot drift
+    // — the churn stamp used to be spelled on the XML arm only, so `--rank-by=churn --json`
     // and `--rank-by=pagerank --json` emitted keyset-identical headers over differently-meaning k=.
     // §B2.1: the windowless ranker label, from the ONE table serialize.h holds — so "which rankers stamp"
     // is a property of that table rather than of a switch here that a new ranker could be added without.
@@ -2227,7 +2226,7 @@ int runDefaultMap( const MainDispatch& d )
         {
             return {};
         }
-        serialize( m, ing, rank, g.outOff, g.outTargets, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, cfg.stable, mapProvPtr, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, /*outEstTokens=*/nullptr, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls, g.inertDeclinedCalls );
+        serialize( m, ing, g, rank, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg );
         const rw::MemoryStreamBytes measured = probe.finish();
         return measured.isWhole ? std::string( measured.bytes ) : std::string();
     };
@@ -2240,7 +2239,7 @@ int runDefaultMap( const MainDispatch& d )
             DISCLOSE( maxTokensFit, rw::MapAnnotations::MaxTokensFit::DisclosureWhy::ProbeUnmeasured, "runDefaultMap: open_memstream failed for the --max-tokens fit probe — the map is emitted unshaped and its ceiling unverified" );
             return 0;
         }
-        serialize( m, ing, rank, g.outOff, g.outTargets, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, cfg.stable, mapProvPtr, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, /*outEstTokens=*/nullptr, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls, g.inertDeclinedCalls );
+        serialize( m, ing, g, rank, k, cfg.mostImportantLast, cfg.metrics, fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, extraPayloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg );
         const rw::MemoryStreamBytes measured = probe.finish();
         if( !measured.isWhole )
         {
@@ -2282,9 +2281,8 @@ int runDefaultMap( const MainDispatch& d )
             DISCLOSE( maxTokensFit, rw::MapAnnotations::MaxTokensFit::DisclosureWhy::ProbeUnmeasured, "runDefaultMap: open_memstream failed for the --max-tokens JSON ceiling probe — the ceiling verdict is unverified" );
             return 0;                                // reads as "fits" — the same safe direction measureMapBytes takes
         }
-        serializeJson( m, ing, rank, g.outOff, g.outTargets, k, cfg.mostImportantLast, cfg.metrics,
-                       fanInPtr, &g.ambOut, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut,
-                       g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, /*outEstTokens=*/nullptr, mapProvPtr, mapAnn, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls );
+        serializeJson( m, ing, g, rank, k, cfg.mostImportantLast, cfg.metrics,
+                       fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, mapAnn, mapRootArg );
         const rw::MemoryStreamBytes measured = probe.finish();
         if( !measured.isWhole )
         {
@@ -3046,18 +3044,17 @@ int runDefaultMap( const MainDispatch& d )
         // extension blocks below (hasExtension) are correctly no-ops since their trigger flags are all
         // refused above. §A4b: MULTI-ROOT was never in that refusal list despite serialize.h's comment
         // claiming it was — the JSON sibling emits the roots table itself now, as the XML always has.
-        // §F5: mapAnn / mapProvPtr / mapAutoOrder are resolved once, ABOVE the --max-tokens search, so the
+        // §F5: mapAnn / mapAutoOrder are resolved once, ABOVE the --max-tokens search, so the
         // probe and this emission describe the same document — see their definitions there (that hoist carries
         // the r26-stamp / §A9.6 / §A4d / §B1.2 rationale the ternaries used to carry here).
         if( cfg.json )
         {
-            serializeJson( out, ing, rank, g.outOff, g.outTargets, mapTopK, cfg.mostImportantLast, cfg.metrics,
-                           fanInPtr, &g.ambOut, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut,
-                           g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, &mapEstTokens, mapProvPtr, mapAnn, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls );
+            mapEstTokens = serializeJson( out, ing, g, rank, mapTopK, cfg.mostImportantLast, cfg.metrics,
+                                          fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, mapAnn, mapRootArg );
         }
         else
         {
-            serialize( out, ing, rank, g.outOff, g.outTargets, mapTopK, cfg.mostImportantLast, cfg.metrics, fanInPtr, &g.ambOut, cfg.stable, mapProvPtr, cboPtr, testedPtr, lcom4Ptr, ampPtr, &g.unresolvedOut, g.bindLabel.empty() ? nullptr : &g.bindLabel, mapAutoOrder, &mapEstTokens, payloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg, &g.locPinOut, g.externalCalls, &g.declinedOut, g.gateDeclinedCalls, g.outNameOnly.empty() ? nullptr : &g.outNameOnly, g.stdMemberDeclinedCalls, g.inertDeclinedCalls );
+            mapEstTokens = serialize( out, ing, g, rank, mapTopK, cfg.mostImportantLast, cfg.metrics, fanInPtr, cfg.stable, cboPtr, testedPtr, lcom4Ptr, ampPtr, mapAutoOrder, payloadTokens, mapAnn, /*statsFirstScreen=*/false, mapRootArg );
         }
     }
     else
