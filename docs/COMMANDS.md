@@ -3019,9 +3019,9 @@ $ ./build/ripwire . --quality-baseline --allow-dirty
 
 ### `--show-stale`
 
-**Answers:** (with --quality-delta) print the stale-ack rows and the full header the default answer collapses — the default keeps stale= and stale_by_kind= (its <sa> rows collapsed, every <r> row kept), and on a tree that IS its HEAD only the verdict;
+**Answers:** (with --quality-delta) print the stale-ack rows and the full header the default answer collapses — the default keeps stale= and stale_by_kind= (its <sa> rows always collapsed, every <r> row kept), and on a tree that IS its HEAD only the verdict when that saves a quarter of the bytes.
 
-either fold only when it saves a quarter of the bytes. Refused alone.
+Refused alone.
 
 **Try it**
 

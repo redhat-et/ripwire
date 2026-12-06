@@ -5205,9 +5205,9 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
 //
 // Lane lean2b (ideas-32b card #9, owner bar LOSSLESS): `showStale` is the MCP `show_stale` argument, the CLI --show-stale
 // twin. Absent/false, an answer with stale acks folds its "sa" rows to "stale_by_kind" (stale split by ack
-// kind, quality::staleByKindValue — the CLI's own counts) and "stale_next" (the argument that prints them), but only when
-// that PAYS (compactlegend.h foldPays, the CLI's margin). Every count (stale, acked, regressions, gating, ...) stays on the
-// root either way, and so is every "r" row (STALE-ACK-FOLD: a stale ack never gates, so the fold no longer waits for an empty
+// kind, quality::staleByKindValue — the CLI's own counts) and "stale_next" (the argument that prints them), ALWAYS,
+// whatever the saving (owner 12-06, "always fold stale acks"). Every count (stale, acked, regressions, gating, ...) stays on
+// the root, and so does every "r" row (STALE-ACK-FOLD: a stale ack never gates, so the fold no longer waits for an empty
 // "r"); show_stale=true returns the full document byte for byte as it read before this fold existed.
 inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& root, bool showStale = false )
 {
@@ -5335,20 +5335,19 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
         out += "}";
     }
     out += "],";
-    // the stale fold (lane lean2b; STALE-ACK-FOLD: "r" kept whole): the stale rows are the only thing left out — counted per kind
-    std::string folded;
+    // the stale fold (lane lean2b; STALE-ACK-FOLD: "r" kept whole, always folded): the stale rows are the only thing left
+    // out — counted per kind
     if( !showStale && !oc.staleAcks.empty() )
     {
-        folded = out + "\"stale_by_kind\":\"" + mcpdetail::jsonEscape( rw::quality::staleByKindValue( oc.staleAcks ) )
-               + "\",\"stale_next\":\"" + mcpdetail::jsonEscape( rw::nextFlag( "show_stale=", "true" ) ) + "\"" + rw::quality::improvedJson( oc.extras.improved, root ) + "}";
+        out += "\"stale_by_kind\":\"" + mcpdetail::jsonEscape( rw::quality::staleByKindValue( oc.staleAcks ) )
+             + "\",\"stale_next\":\"" + mcpdetail::jsonEscape( rw::nextFlag( "show_stale=", "true" ) ) + "\"";
     }
-    out += rw::quality::staleAcksJsonArray( oc.staleAcks );   // L2 — "sa":[...], same taxonomy the CLI's <sa kind= key= why=/> rows carry
+    else
+    {
+        out += rw::quality::staleAcksJsonArray( oc.staleAcks );   // L2 — "sa":[...], same taxonomy the CLI's <sa kind= key= why=/> rows carry
+    }
     out += rw::quality::improvedJson( oc.extras.improved, root );   // QD-CREDIT-ROW (the CLI's own renderer; absent when none)
     out += "}";
-    if( !folded.empty() && rw::foldPays( folded, out ) )
-    {
-        return { std::move( folded ), std::string() };
-    }
     return { std::move( out ), std::string() };
 }
 
