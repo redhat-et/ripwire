@@ -32,7 +32,7 @@ no() { echo "  FAIL $*"; fail=1; }
 
 # Ceilings. The pre-diet prefix (main 9c53d4283) was 5,442 B of ripwire listing lines + a 3,934 B block = 9,376 B (L4 trace
 # audit: 2.57 B per token, so 3,648 tokens). The ceilings sit about 2 % over the diet text: room for a word, not a paragraph.
-LISTING_MAX=4450
+LISTING_MAX=1340   # WORKFLOW-TEXT-DIET (2026-12-06): 8 listed skills, 1,311 B (was 16 skills, 4,436 B, ceiling 4450)
 BLOCK_MAX=2600
 FULL_BLOCK_SHA=c955907c28c97bfafa38234c6df5e4f8eb6412e66141df64d11f7b1e3e4de820
 FULL_BLOCK_BYTES=3934
@@ -55,8 +55,8 @@ for name in sorted(os.listdir(root)):
     if not s.startswith('---\n'):
         continue
     fm = s[4:s.find('\n---', 4)]
-    if re.search(r'^audience: contributor', fm, re.M):
-        continue
+    if re.search(r'^audience: contributor', fm, re.M) or re.search(r'^disable-model-invocation:[ \t]*true[ \t]*$', fm, re.M):
+        continue   # Claude Code leaves a disable-model-invocation skill out of the listing (WORKFLOW-TEXT-DIET hides 8 of 16)
     m = re.search(r'^description:[ \t]*(>[-+]?)?[ \t]*(.*)\n((?:[ \t]+.*\n?)*)', fm + '\n', re.M)
     if not m:
         continue

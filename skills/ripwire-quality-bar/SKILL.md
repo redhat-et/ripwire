@@ -1,9 +1,8 @@
 ---
 name: ripwire-quality-bar
 description: >
-  Code QUALITY of what YOU just wrote, before commit or 'done', or a cleanup: --quality-delta lists what
-  got WORSE; exit 2 if old code did (new-symbol rows never gate, except defect-shape format-arity, a new
-  function at the ceiling and a tangled new one). Merge safety → change-check. Even a single-line leaf fix runs it.
+  Code QUALITY of what YOU just wrote: --quality-delta once before 'done'; fix the rows that gate. Page:
+  `ripwire --help=quality-bar`
 allowed-tools: Bash, Read
 ---
 
