@@ -1716,7 +1716,7 @@ public:
     QdPassMemo& memo( const IngestResult& ing, const Graph& g, std::string_view root );
     const std::vector<CloneGroup>& exactClones( const IngestResult& ing )
     {
-        bind( ing );
+        bindIngest( ing );
         if( !exact_ )
         {
             exact_ = findClones( ing, int( kMinCloneTokens ) );
@@ -1725,7 +1725,7 @@ public:
     }
     const std::vector<CloneGroup>& type3Clones( const IngestResult& ing )
     {
-        bind( ing );
+        bindIngest( ing );
         if( !type3_ )
         {
             type3_ = findClonesType3( ing, int( kMinCloneTokens ) );
@@ -1735,12 +1735,12 @@ public:
     // The keys are root-relative, so a second root is a second value: recomputed, never served from the first.
     const PerfShapeCounts& perfShape( const IngestResult& ing, std::string_view root )
     {
-        bind( ing );
+        bindIngest( ing );
         return memoByRoot( perfShape_, perfShapeRoot_, root, [ & ] { return perfShapeCountsBySym( ing, root ); } );
     }
     const ConstructCounts& constructCounts( const IngestResult& ing, std::string_view root )
     {
-        bind( ing );
+        bindIngest( ing );
         return memoByRoot( constructs_, constructsRoot_, root, [ & ] { return constructCountsBySym( ing, root ); } );
     }
 
@@ -1756,7 +1756,7 @@ private:
         }
         return *slot;
     }
-    void bind( const IngestResult& ing )
+    void bindIngest( const IngestResult& ing )
     {
         ASSUME( ing_ == nullptr || ing_ == &ing, "TreePasses: one instance serves one ingest" );
         ing_ = &ing;
@@ -8712,7 +8712,7 @@ inline void QdPassMemo::adoptWalk( FileWalk& walk )
 
 inline QdPassMemo& TreePasses::memo( const IngestResult& ing, const Graph& g, std::string_view root )
 {
-    bind( ing );
+    bindIngest( ing );
     if( !memo_ || memo_->g != &g || memo_->root != root )
     {
         memo_       = std::make_shared<QdPassMemo>();
