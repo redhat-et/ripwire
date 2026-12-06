@@ -11,6 +11,8 @@
 #include <array>
 #include <string_view>
 
+#include "infra/tablelookup.h"  // findByField — find
+
 namespace rw::helptopics
 {
 
@@ -107,14 +109,7 @@ inline constexpr Topic kTopics[] = {
 
 [[nodiscard]] inline constexpr const Topic* find( std::string_view name ) noexcept
 {
-    for( const Topic& t : kTopics )
-    {
-        if( t.name == name )
-        {
-            return &t;
-        }
-    }
-    return nullptr;
+    return rw::findByField( kTopics, &Topic::name, name );
 }
 
 } // namespace rw::helptopics
