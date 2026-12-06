@@ -129,7 +129,8 @@ extern "C" char** environ;
 #if defined( __APPLE__ )
   #include <crt_externs.h>          // _NSGetEnviron — spawn_self's inherited environment (a dylib has no `environ` symbol)
   #include <mach-o/dyld.h>          // _NSGetExecutablePath
-  #include <mach/mach.h>            // task_info( TASK_VM_INFO ) — mem_footprint's phys_footprint
+  #include <mach/mach.h>            // task_info( TASK_VM_INFO ) — mem_footprint's phys_footprint; host_statistics64 — mem_available
+  #include <mach/vm_page_size.h>    // vm_kernel_page_size — the unit host_statistics64 counts pages in (16 KiB on Apple silicon)
   #include <sys/sysctl.h>           // sysctlbyname — mem_physical (hw.memsize), mem_pressure (kern.memorystatus_vm_pressure_level)
 #elif defined( __linux__ )
   #include <sys/syscall.h>          // SYS_gettid
@@ -772,6 +773,11 @@ struct dirwatch_event
 //   cannot be dropped). Read only when the leaf has a finite memory.max, because there the OOM killer acts on the
 //   leaf's charge: it counts every process in the leaf, and anonymous memory the kernel charged to the leaf that
 //   /proc/self/statm does not show. 0 = no such leaf, no limit on it, or unreadable (Linux only; 0 elsewhere).
+// mem_available: bytes the OS could hand this process NOW, 0 = unknown (PARSE-POOL-MEM: the pools size their workers from it,
+//   so the default is right on a machine that is already busy). macOS: host_statistics64( HOST_VM_INFO64 ) free + inactive +
+//   purgeable pages (what the kernel can give without paging anything that is in use). Linux: /proc/meminfo MemAvailable,
+//   or the leaf cgroup's room (memory.max less its unreclaimable charge, mem_cgroup_unreclaimable's measure) when that is
+//   lower; a leaf with no room reads 1 byte, never 0, because 0 means "unknown".
 // mem_pressure: 0 unknown, 1 normal, 2 warning, 3 critical. macOS kern.memorystatus_vm_pressure_level (1/2/4);
 //   Linux /proc/pressure/memory, critical when "full avg10" (every non-idle task stalled on memory, 10 s mean)
 //   reaches 20%, warning when "some avg10" does. Integer percent only — no float parse, no locale.
@@ -809,6 +815,19 @@ inline std::uint64_t mem_physical()
 }
 inline std::uint64_t mem_cgroup_max() { return 0; }
 inline std::uint64_t mem_cgroup_unreclaimable() { return 0; }
+inline std::uint64_t mem_available()
+{
+    vm_statistics64_data_t vm {};
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    const mach_port_t      host  = ::mach_host_self();
+    const kern_return_t    got   = ::host_statistics64( host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>( &vm ), &count );
+    ::mach_port_deallocate( ::mach_task_self(), host );   // mach_host_self adds a send right on every call
+    if( got != KERN_SUCCESS || vm_kernel_page_size == 0 )
+    {
+        return 0;
+    }
+    return ( std::uint64_t( vm.free_count ) + std::uint64_t( vm.inactive_count ) + std::uint64_t( vm.purgeable_count ) ) * std::uint64_t( vm_kernel_page_size );
+}
 inline int mem_pressure()
 {
     int         level = 0;
@@ -854,11 +873,13 @@ struct procfs
         }
         return any ? value : -1;
     }
-    // leading_int of what follows the first `key` in `text` ("avg10=23.45 ..." -> 23); -1 when `key` is absent
+    // leading_int of what follows the first `key` in `text`, blanks skipped ("avg10=23.45 ..." -> 23, "MemAvailable:   12 kB" -> 12);
+    // -1 when `key` is absent
     static long long field_after( std::string_view text, std::string_view key )
     {
         const std::size_t at = text.find( key );
-        return at == std::string_view::npos ? -1 : leading_int( text.substr( at + key.size() ) );
+        const std::size_t to = at == std::string_view::npos ? at : text.find_first_not_of( " \t", at + key.size() );
+        return to == std::string_view::npos ? -1 : leading_int( text.substr( to ) );
     }
     // this process's own cgroup v2 leaf as a /sys/fs/cgroup directory ending in '/', or "" when /proc/self/cgroup has no
     // cgroup v2 unified line (v1 hierarchies are not read)
@@ -963,6 +984,19 @@ inline std::uint64_t mem_cgroup_unreclaimable()
     const std::uint64_t reclaimable = file > shmem ? std::uint64_t( file - shmem ) : 0;
     return charged > reclaimable ? charged - reclaimable : 0;
 }
+inline std::uint64_t mem_available()
+{
+    char            buf[ 2048 ];   // /proc/meminfo is ~1.5 KiB; MemAvailable is its third line
+    const long long kib       = procfs::read_small( "/proc/meminfo", buf, sizeof( buf ) ) != 0 ? procfs::field_after( std::string_view( buf ), "MemAvailable:" ) : -1;
+    std::uint64_t   available = kib > 0 ? std::uint64_t( kib ) * 1024u : 0;
+    if( const std::uint64_t leafMax = mem_cgroup_max(); leafMax != 0 )
+    {
+        const std::uint64_t charged = mem_cgroup_unreclaimable();
+        const std::uint64_t room    = leafMax > charged ? leafMax - charged : 1;   // a full leaf is known and tiny, not unknown
+        available                   = available == 0 || room < available ? room : available;
+    }
+    return available;
+}
 inline int mem_pressure()
 {
     char buf[ 256 ];
@@ -986,6 +1020,7 @@ inline std::uint64_t mem_footprint_peak() { return 0; }
 inline std::uint64_t mem_physical()   { return 0; }
 inline std::uint64_t mem_cgroup_max() { return 0; }
 inline std::uint64_t mem_cgroup_unreclaimable() { return 0; }
+inline std::uint64_t mem_available()  { return 0; }
 inline int           mem_pressure()   { return 0; }
 #endif
 
@@ -1391,7 +1426,7 @@ int dirwatch_add( int watchFd, int dirFd, dirwatch_event* change );
 int dirwatch_poll( int watchFd, dirwatch_event* events, int eventCount, const ::timespec* timeout );
 
 // ── memory (see the POSIX branch): PrivateUsage from GetProcessMemoryInfo (its peak: PeakPagefileUsage, the same commit
-// charge's high-water mark), ullTotalPhys from GlobalMemoryStatusEx, no cgroup (0, both cgroup helpers), and
+// charge's high-water mark), ullTotalPhys (mem_available: ullAvailPhys) from GlobalMemoryStatusEx, no cgroup (0, both cgroup helpers), and
 // QueryMemoryResourceNotification on a low-memory notification object created once (3 when the system signals low
 // memory, else 1).
 // vm_map / vm_unmap (see the POSIX branch): VirtualAlloc committed read-write, VirtualFree. No Windows caller yet.
@@ -1404,6 +1439,7 @@ void        file_unmap( const char* p, std::size_t bytes ) noexcept;
 std::uint64_t mem_footprint();
 std::uint64_t mem_footprint_peak();
 std::uint64_t mem_physical();
+std::uint64_t mem_available();
 [[gnu::always_inline]] inline std::uint64_t mem_cgroup_max() { return 0; }
 [[gnu::always_inline]] inline std::uint64_t mem_cgroup_unreclaimable() { return 0; }
 int           mem_pressure();

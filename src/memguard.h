@@ -21,6 +21,12 @@
 //          2026-09-28 on a 160,000-file synthetic C tree, the ingest's own tail (dedup, symbols, attribution) grows the
 //          footprint ~1.5x past the moment the parse stops, and with a 4/5 line every stop the 5 s cadence caught
 //          became a hard stop after the ingest instead of a partial answer.
+//          AN EXPLICIT LIMIT BELOW THE MACHINE'S OWN IS A TARGET HERE (PARSE-POOL-MEM, owner 12-06, option b): when
+//          --max-memory / RIPWIRE_MAX_MEMORY is below 65% of the machine's memory, crossing ITS parse line does not stop
+//          the parse — every worker but one stops claiming files, the one parses the rest, and one stderr line says so
+//          (narrowedLine). The machine-derived limit stays the backstop (Limits::backstopBytes): its parse line still
+//          stops the parse, so #350's runaway protection does not depend on the flag. The parse seam (parse:N) is that
+//          backstop's trip. The crawl line and the hard line keep the explicit limit as they always did.
 //   hard   at the limit itself, checked between phases (main.cpp; --quality-delta=A..B, which dispatches before main()'s
 //          ingest, between its own: verbs_quality.h refPairOverHardLimit) and before each MCP tool call: no partial answer.
 //          It reads the footprint at that moment, so a run whose memory PEAKED above the limit and was given back before the
@@ -63,7 +69,8 @@
 // `--deps` and `--arch=FILE` run again the second) stops at its first component (test/propcostcheck.sh).
 // The one seam that REMOVES readings is a separate variable, so RIPWIRE_TEST_MEMGUARD keeps its only-stricter contract:
 // RIPWIRE_TEST_SOFTLINES=0 drops every time-gated soft reading (the crawl line, the parse line and the pressure signal),
-// so only the hard line between phases (and RIPWIRE_TEST_MEMGUARD's fixed trips) can stop the run. It exists for the gate
+// so only the hard line between phases (and RIPWIRE_TEST_MEMGUARD's fixed trips) can stop the run, and with the parse line
+// gone the parse pool's one-worker projection line (ingest_parsepool.h) has nothing to project against and is not said. It exists for the gate
 // arms that assert the HARD ingest line exactly (test/memguardcheck.sh B8s/B8bs): on a host slow enough that the ingest
 // outlives the five-second gate, the parse line (half the limit) fires first and the hard line is never what stopped it
 // (macOS CI, 12-01). The hard line, the allocator line (memceiling.h) and the post-answer peak reading are untouched.
@@ -113,8 +120,10 @@ enum class Source : std::uint8_t
 // The process-wide limit. Written once by main() before any worker thread exists (install), read everywhere after.
 struct Limits
 {
-    std::uint64_t hardBytes = 0;   // 0 = the machine's memory is unknown: no footprint cap, pressure only
-    Source        source    = Source::Default;
+    std::uint64_t hardBytes     = 0;   // 0 = the machine's memory is unknown: no footprint cap, pressure only
+    Source        source        = Source::Default;
+    std::uint64_t backstopBytes = 0;   // an explicit limit below the machine's own: that own limit (the parse line is then a
+                                       // target, and this one's parse line stops); 0 = the limit IS the backstop
 };
 inline Limits& limitsSlot() noexcept
 {
@@ -282,9 +291,11 @@ inline bool seamCallTrips( TripAt at, std::atomic<std::uint64_t>& seen, bool lat
 // install: main() calls this once, before any thread, with the resolved limit. A zero `bytes` means "the default".
 inline void install( std::uint64_t bytes, Source source )
 {
-    Limits& slot  = limitsSlot();
-    slot.hardBytes = bytes != 0 ? bytes : defaultLimitBytes();
-    slot.source    = bytes != 0 ? source : Source::Default;
+    Limits&             slot    = limitsSlot();
+    const std::uint64_t machine = defaultLimitBytes();
+    slot.hardBytes     = bytes != 0 ? bytes : machine;
+    slot.source        = bytes != 0 ? source : Source::Default;
+    slot.backstopBytes = bytes != 0 && machine != 0 && bytes < machine ? machine : 0;   // only a limit BELOW the machine's is a target
 }
 
 // ── the per-ingest watch ───────────────────────────────────────────────────────────────────────────────────
@@ -298,6 +309,7 @@ public:
         : trip_( testTrip() )
         , softLinesOff_( softLinesOffForTest() )
         , hardBytes_( limits().hardBytes )
+        , backstopBytes_( limits().backstopBytes )
         , ingestOrdinal_( seamCounters().ingests.fetch_add( 1, std::memory_order_relaxed ) + 1 )
     {
         baseFootprint_ = measuredFootprint();
@@ -333,6 +345,16 @@ public:
 
     // the parse: a worker asks BEFORE claiming its next file (a relaxed load, nothing else)
     [[nodiscard]] bool isStopped() const noexcept { return stopped_.load( std::memory_order_relaxed ); }
+    // ... and a worker other than the first also asks this: the parse passed an explicit target's line, so only worker 0
+    // claims files from here on (every claimed file still completes, so the parsed set stays whole)
+    [[nodiscard]] bool oneWorkerOnly() const noexcept { return narrowedAt_.load( std::memory_order_relaxed ) != 0; }
+    // the footprint that passed the target's parse line, to exactly ONE caller (the worker that says it, at once: a later
+    // refusal or hard stop must not swallow the line), else 0
+    [[nodiscard]] std::uint64_t takeNarrowedNotice() noexcept
+    {
+        const std::uint64_t at = narrowedAt_.load( std::memory_order_relaxed );
+        return at != 0 && !narrowedSaid_.exchange( true, std::memory_order_relaxed ) ? at : 0;
+    }
 
     // the parse seam (parse:N): the work-order slot at which claims are abandoned, or SIZE_MAX when no parse seam is set
     [[nodiscard]] std::size_t seamParseCutoff() const noexcept
@@ -351,7 +373,15 @@ public:
         const std::uint64_t footprint = measuredFootprint();
         if( hardBytes_ != 0 && footprint != 0 && footprint >= softLine() )
         {
-            (void)tripSoft( false );
+            if( backstopBytes_ != 0 && footprint < backstopBytes_ / 2 )
+            {
+                narrowToOneWorker( footprint );   // an explicit target's line: go on with one worker, never stop
+            }
+            else
+            {
+                stopLimit_.store( backstopBytes_ != 0 ? backstopBytes_ : hardBytes_, std::memory_order_relaxed );
+                (void)tripSoft( false );
+            }
         }
         else if( underPressure( footprint ) )
         {
@@ -371,8 +401,21 @@ public:
     [[nodiscard]] bool tripped() const noexcept { return stopped_.load( std::memory_order_acquire ); }
     [[nodiscard]] bool trippedByPressure() const noexcept { return byPressure_; }   // read after tripped() / the pool join
     [[nodiscard]] std::uint64_t hardBytes() const noexcept { return hardBytes_; }
+    // the limit whose line a parse stop crossed: the backstop's when a real reading passed it under an explicit target,
+    // else the limit (a seam trip and every stop without a target)
+    [[nodiscard]] std::uint64_t stopLimitBytes() const noexcept
+    {
+        const std::uint64_t crossed = stopLimit_.load( std::memory_order_relaxed );
+        return crossed != 0 ? crossed : hardBytes_;
+    }
 
 private:
+    void narrowToOneWorker( std::uint64_t footprint ) noexcept
+    {
+        std::uint64_t expected = 0;
+        (void)narrowedAt_.compare_exchange_strong( expected, footprint, std::memory_order_relaxed );   // the first crossing is the one said
+    }
+
     [[nodiscard]] std::uint64_t softLine() const noexcept { return hardBytes_ / 2; }
 
     [[nodiscard]] bool underPressure( std::uint64_t footprint ) const noexcept
@@ -413,7 +456,11 @@ private:
     const TestTrip&             trip_;
     const bool                  softLinesOff_;
     const std::uint64_t         hardBytes_;
+    const std::uint64_t         backstopBytes_;
     const std::uint64_t         ingestOrdinal_;
+    std::atomic<std::uint64_t>  narrowedAt_{ 0 };
+    std::atomic<bool>           narrowedSaid_{ false };
+    std::atomic<std::uint64_t>  stopLimit_{ 0 };
     std::uint64_t               baseFootprint_ = 0;
     std::atomic<GateClock::rep> nextCheckTick_{ 0 };
     std::atomic<bool>           stopped_{ false };
@@ -724,6 +771,32 @@ inline std::string stopCause( const MemoryStop& stop )
     return stop.phase == MemoryStop::Phase::Crawl
          ? "at the crawl line (footprint growth of an eighth of the " + limitSpelling( stop.limitBytes ) + " limit)"
          : "at the parse line (half of the " + limitSpelling( stop.limitBytes ) + " limit)";
+}
+
+// PARSE-POOL-MEM: the parse's one-worker projection, said BEFORE the parse when even one worker's need (`needBytes`: the
+// footprint now plus the parse tree of the largest file it will parse) passes the parse line, with the --max-memory that
+// fits (twice the need: the parse line is half the limit). Under an explicit target the run goes on with one worker; with
+// the machine's own limit the parse line still stops it, and the line says which.
+inline std::string oneWorkerProjectionLine( std::uint64_t needBytes, std::uint64_t inUseBytes, std::string_view largestFile )
+{
+    const Limits& l = limits();
+    return std::format( "one parse worker needs about {} here ({} in use + the parse tree of the largest file, {}), over the parse line (half of the {} limit, {}); "
+                        "--max-memory={} would fit — {}",
+                        limitSpelling( needBytes ), limitSpelling( inUseBytes ), largestFile, limitSpelling( l.hardBytes ), limitSourceClause(),
+                        limitSpelling( needBytes > UINT64_MAX / 2 ? UINT64_MAX : needBytes * 2 ),
+                        l.backstopBytes != 0 ? "the parse runs on one worker and goes on past the line" : "the parse may stop at that line" );
+}
+
+// PARSE-POOL-MEM: the parse passed an explicit target's parse line and goes on with one worker (Watch::oneWorkerOnly), said
+// the moment it happens. `peak` is the process peak then, 0 when the OS cannot say. The answer is whole, so this is the only
+// place it is said; a peak that went over the target itself is ALSO said by the overshoot line (memory_peak=, `_memory_peak`).
+inline std::string narrowedLine( std::uint64_t atBytes, std::uint64_t peakBytes )
+{
+    const Limits& l = limits();
+    return std::format( "the parse passed its line (half of the {} limit, {}) at a {} footprint and goes on with one worker instead of stopping{}; "
+                        "the answer will be complete. A limit set below {} (65% of this machine's memory) is a target; that limit still stops a runaway",
+                        limitSpelling( l.hardBytes ), limitSourceClause(), limitSpelling( atBytes ),
+                        peakBytes != 0 ? " (peak so far " + limitSpelling( peakBytes ) + ")" : std::string(), limitSpelling( l.backstopBytes ) );
 }
 
 // a soft stop that left nothing to answer from — named by its cause, never as the limit it did not reach

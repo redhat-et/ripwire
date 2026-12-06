@@ -99,11 +99,13 @@ for f in range( 160 ):
         "".join( "int z%d_%d(int x){ return x>0 ? z%d_%d(x-1)+%d : %d; }\n" % ( f, k, f, ( k + 1 ) % 1500, k, k ) for k in range( 1500 ) ) )
 PYKE
     RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$KE" --no-cache --max-memory=64M >"$TMP/ke0.out" 2>"$TMP/ke0.err"; rck=$?
-    if grep -q '^ripwire: the memory guard stopped the parse at the parse line (half of the 64M limit)' "$TMP/ke0.err" \
-       && ! grep -q '^ripwire: refused by the memory ceiling' "$TMP/ke0.err"; then
-        ok "Ke premise: eager readings cut the parse at the parse line before the ceiling without the seam (rc $rck)"
+    # PARSE-POOL-MEM (owner 12-06, option b): an explicit --max-memory below the machine's own limit is a TARGET at the parse
+    # line, so a real reading past it narrows the parse to one worker instead of stopping it (one line says so); what the
+    # premise needs is unchanged: a real reading reaches the parse line on this tree without the seam.
+    if grep -q '^ripwire: the parse passed its line (half of the 64M limit, from --max-memory)' "$TMP/ke0.err"; then
+        ok "Ke premise: eager readings reach the parse line on this tree without the seam (rc $rck)"
     else
-        no "Ke premise: eager readings did not reach the parse line first, so Ke would prove nothing (rc $rck): $( head -c 300 "$TMP/ke0.err" )"
+        no "Ke premise: eager readings did not reach the parse line, so Ke would prove nothing (rc $rck): $( head -c 300 "$TMP/ke0.err" )"
     fi
     RIPWIRE_TEST_SOFTLINES=0 RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$KE" --no-cache --max-memory=64M >"$TMP/ke.out" 2>"$TMP/ke.err"; rck=$?
     refused "Ke RIPWIRE_TEST_SOFTLINES=0 under eager readings" '--max-memory=64M' "$TMP/ke.err" "$TMP/ke.out" "$rck"
