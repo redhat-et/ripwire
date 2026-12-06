@@ -139,6 +139,14 @@ bool clojureBindingNames( TSNode pattern, std::string_view name, std::string_vie
     return found;
 }
 
+// CX-PARITY: `clojure.core/when` names the same control form as `when`; the qualifier is stripped. A qualified head is
+// never a local binding, so only a bare head pays the shadowing test (callers ask it last, on a control head only).
+constexpr std::string_view kClojureCore = "clojure.core/";
+std::string_view clojureCoreForm( std::string_view head ) noexcept
+{
+    return head.starts_with( kClojureCore ) ? head.substr( kClojureCore.size() ) : head;
+}
+
 bool clojureFunctionHead( std::string_view head ) noexcept
 {
     constexpr std::string_view heads[] = { "defn", "defn-", "defmacro", "defmethod", "fn", "fn*" };
@@ -170,10 +178,11 @@ bool clojureVectorBinds( TSNode bindings, std::string_view name, std::string_vie
 
 bool clojureScopeBinds( TSNode scope, std::string_view name, std::string_view src, std::uint32_t site ) noexcept
 {
+    // `when-first` binds as `when-let` does (CodeRabbit #1009 #28); a `clojure.core/`-qualified head is the same form (#27)
     constexpr std::string_view bindingHeads[] = {
-        "let", "let*", "loop", "loop*", "if-let", "when-let", "if-some", "when-some", "doseq", "for", "dotimes", "with-open"
+        "let", "let*", "loop", "loop*", "if-let", "when-let", "if-some", "when-some", "when-first", "doseq", "for", "dotimes", "with-open"
     };
-    const auto head = clojureListHead( scope, src );
+    const auto head = clojureCoreForm( clojureListHead( scope, src ) );
     bool found = false;
     if( head == "catch" )
     {
@@ -189,11 +198,11 @@ bool clojureScopeBinds( TSNode scope, std::string_view name, std::string_view sr
     const auto letfnSpec = [ & ]( TSNode list )
     {
         const TSNode bindings = ts_node_is_null( list ) ? TSNode{} : parentOf( list );
-        return !ts_node_is_null( bindings ) && kindIs( ts_node_type( bindings ), "vec_lit" ) && clojureListHead( parentOf( bindings ), src ) == "letfn";
+        return !ts_node_is_null( bindings ) && kindIs( ts_node_type( bindings ), "vec_lit" ) && clojureCoreForm( clojureListHead( parentOf( bindings ), src ) ) == "letfn";
     };
     const TSNode parent = parentOf( scope );
     const bool function = clojureFunctionHead( head ) || letfnSpec( scope )
-                          || ( head.empty() && ( clojureFunctionHead( clojureListHead( parent, src ) ) || letfnSpec( parent ) ) );
+                          || ( head.empty() && ( clojureFunctionHead( clojureCoreForm( clojureListHead( parent, src ) ) ) || letfnSpec( parent ) ) );
     const bool binding = std::find( std::begin( bindingHeads ), std::end( bindingHeads ), head ) != std::end( bindingHeads );
     if( !function && !binding && head != "letfn" )
     {
@@ -335,14 +344,6 @@ std::uint32_t clojureForClauses( TSNode n, std::string_view src ) noexcept
         return true;
     } );
     return decisions;
-}
-
-// CX-PARITY: `clojure.core/when` names the same control form as `when`; the qualifier is stripped. A qualified head is
-// never a local binding, so only a bare head pays the shadowing test (callers ask it last, on a control head only).
-constexpr std::string_view kClojureCore = "clojure.core/";
-std::string_view clojureCoreForm( std::string_view head ) noexcept
-{
-    return head.starts_with( kClojureCore ) ? head.substr( kClojureCore.size() ) : head;
 }
 
 CcKeywordFacts clojureControlFacts( TSNode n, std::string_view src, std::vector<std::pair<std::uint32_t, std::uint32_t>>& inertSpans )

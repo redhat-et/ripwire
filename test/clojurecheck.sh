@@ -211,6 +211,9 @@ cat >"$TMP/metrics/probe.clj" <<'CLJ'
 ; #997 review: a local named comment is an ordinary call whose arguments run; quote is a special form, never shadowed.
 (defn shadow-comment [comment x] (comment (if x 1 0)))
 (defn shadow-quote [quote x] (quote (if x 1 0)))
+; CodeRabbit #1009 #27/#28: a clojure.core/-qualified binding head binds as the bare one does; when-first binds as when-let does.
+(defn shadow-core-let [x] (clojure.core/let [when identity] (when x)))
+(defn shadow-when-first [xs] (when-first [when xs] (when xs)))
 CLJ
 "$BIN" "$TMP/metrics" --metrics --no-cache >"$TMP/control-metrics.xml"
 python3 - "$TMP/control-metrics.xml" <<'PY'
@@ -232,6 +235,7 @@ expected = {
     'shadow-ns-keys': (1, 0, 0), 'shadow-ns-entry': (1, 0, 0), 'shadow-kwd-entry': (1, 0, 0), 'keys-near-miss': (2, 1, 1),
     'shadow-letfn-multi': (1, 0, 0), 'letfn-multi-other': (2, 1, 1),
     'shadow-comment': (2, 1, 1), 'shadow-quote': (1, 0, 0),
+    'shadow-core-let': (1, 0, 0), 'shadow-when-first': (2, 1, 1),
 }
 failures = []
 for name, want in expected.items():
