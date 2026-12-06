@@ -227,12 +227,21 @@ Discloses: `capped`, `bridges_capped`, `count_capped`, `files_capped`, `inc_capp
 | `kIntFlagMax` | `1000000000` | — | parsePosInt/parseNonNegInt's own overflow ceiling |
 | `kPageValueMax` | `1000000000` | — | — |
 
+### `src/cloneblock.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kBlockMaxBucket` | `64` | — | a selected gram in more bodies than this seeds nothing (boilerplate) |
+
 ### `src/cloneidiom.h`
 
 Discloses: **none**
 
 | constant | value | class | note |
 | --- | --- | --- | --- |
+| `kForwarderMaxStatements` | `2` | — | — |
 | `kIdiomMaxCondTokens` | `8` | BOUNDARY | `( a.b < Limit::Hi )` is 7; anything longer is not a scalar threshold |
 | `kIdiomMaxLabelTokens` | `6` | BOUNDARY | `case Enum::Member :` |
 | `kIdiomMaxReturnTokens` | `6` | BOUNDARY | `return Enum::Member ;` is 3; a call or an expression is not a table return |
@@ -1535,6 +1544,7 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kClonePairExpandCap` | `512` | — | — |
 | `kImprovedShown` | `20` | — | the section lists at most this many (largest fall first), then more=N |
+| `kLuaMaxLongLevel` | `8` | — | `--[========[`: deeper levels read as a plain `--` line |
 | `kMaxCacheBlobAgeDays` | `30.0` | BOUNDARY | — |
 | `kMaxCacheBlobCount` | `4096` | BOUNDARY | bound every future hygiene scan |
 | `kMaxEditLockAgeDays` | `1.0` | BOUNDARY | — |
