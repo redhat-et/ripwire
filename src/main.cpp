@@ -4212,9 +4212,18 @@ static std::vector<std::future<rw::quality::HistoryWalk>> startHistoryWalks( con
 
 // C1-STAMP: the run whose at= stamp and history key may come from the STAMP record and whose status probe starts early —
 // a one-shot --for over one root (dispatchMainBody; gitstamp.h, gitstampcache.h).
+// ROUTE-HOOK-DELIVER (2026-12-06): --help-task stamps too (runHelpTask's git=/dirty= facts are stampAt's), and it is the
+// call a prompt hook makes under a deadline, so it takes the same two savings: the rev-parse answers from the STAMP record
+// and `git status` started beside the load. Measured on the L4 machine, where each git child costs ~0.2-0.6 s, they were
+// most of a warm answer's time.
 static bool isOneShotStampedFor( const rw::Config& cfg, bool multiRoot, const char* winner )
 {
-    return !multiRoot && cfg.roots.size() == 1 && cfg.helpTask.empty() && winner != nullptr && std::string_view( winner ) == "--for";
+    if( multiRoot || cfg.roots.size() != 1 || winner == nullptr )
+    {
+        return false;
+    }
+    const std::string_view verb( winner );
+    return verb == "--help-task" || ( cfg.helpTask.empty() && verb == "--for" );
 }
 
 // GIT-SPAWN-DIET-2: under RIPWIRE_STATS, `ripwire: stats <verb> git_spawns=N` when the run's dispatch returns — every child it
@@ -4758,6 +4767,10 @@ static bool compactCaptures( const rw::Config& cfg, char** argv ) noexcept
 // since nothing was resolved), in the dialect the run would have printed it in.
 static std::string deadlineAbstainDoc( const rw::Config& cfg, const std::string& root )
 {
+    // ROUTE-HOOK-DELIVER: the same per-process git memo a one-shot run arms (gitcallmemo.h), so HEAD and the shallow bit
+    // come from ONE folded rev-parse child instead of two. Disarmed again on return, before any fork that follows.
+    rw::gitcallmemo::Session gitMemo;
+    gitMemo.arm( root, true );
     const std::string              stamp = rw::gitstamp::stampAt( root );
     rw::taskroute::TaskRouteResult route;
     route.facts.git   = !stamp.empty();
@@ -6500,7 +6513,13 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // history mining so a hook or agent asking where to start pays the least repository-aware cost available.
     if( !cfg.helpTask.empty() )
     {
-        return runHelpTask( cfg, ing, root );
+        // ROUTE-HOOK-DELIVER: keep what this ingest learned. Without the save every --help-task walked the tree again
+        // and started its git children (ls-files, rev-parse, config) to record a snapshot it then dropped; the next
+        // prompt's hook replays the crawl instead. Answer first: the save is cost, never content (warmsnap.h).
+        const int rc = runHelpTask( cfg, ing, root );
+        std::fflush( stdout );
+        finishWarmSnapshot( warmSnap );
+        return rc;
     }
 
     if( std::getenv( "RIPWIRE_STATS" ) )   // how many std::strings the stored model holds (+ their bytes)
