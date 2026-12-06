@@ -32,7 +32,7 @@ no() { echo "  FAIL $*"; fail=1; }
 
 # Ceilings. The pre-diet prefix (main 9c53d4283) was 5,442 B of ripwire listing lines + a 3,934 B block = 9,376 B (L4 trace
 # audit: 2.57 B per token, so 3,648 tokens). The ceilings sit about 2 % over the diet text: room for a word, not a paragraph.
-LISTING_MAX=1340   # WORKFLOW-TEXT-DIET (2026-12-06): 8 listed skills, 1,311 B (was 16 skills, 4,436 B, ceiling 4450)
+LISTING_MAX=1060   # WORKFLOW-TEXT-DIET (2026-12-06): 8 listed skills, 1,037 B (was 16 skills, 4,436 B, ceiling 4450)
 BLOCK_MAX=2600
 FULL_BLOCK_SHA=d9e78a3b0e386d31845cf8297f683f654a732a1a083f572dabfbf7ac07864828
 FULL_BLOCK_BYTES=4050   # the pre-diet block with its Legend posture line as of LEGEND-FULL-LEAK (f3588be87); 3,934 B before it
@@ -159,9 +159,10 @@ echo "=== E. the installer's OFF arm: --prefix-full installs the pre-diet descri
 RIPWIRE_NO_LOCATOR_AGENT=1 bash "$SKILLS/install.sh" --prefix-full "$TMP/inst" >"$TMP/inst_full.log" 2>&1; rcF=$?
 read -r nFull fullBytes < <( listing "$TMP/inst" )
 want="$( awk -F'\t' '!/^#/ && NF == 2 { n++; b += length("- " $1 ": " $2 "\n") } END { print n + 0 }' "$SKILLS/PREFIX_FULL_DESCRIPTIONS.tsv" )"
-[ "$rcF" -eq 0 ] && [ "${nFull:-0}" -gt 0 ] && [ "$nFull" -eq "$nSkills" ] && [ "$nFull" -eq "$want" ] \
-    && ok "E: --prefix-full installed ${nFull} skills (rc 0), one per line of PREFIX_FULL_DESCRIPTIONS.tsv" \
-    || no "E: --prefix-full rc=${rcF}, installed ${nFull:-0} skills, expected ${nSkills} = ${want} file lines"
+# The OFF arm lists every skill (the copy drops disable-model-invocation), so it lists more than the ON arm's ${nSkills}.
+[ "$rcF" -eq 0 ] && [ "${nFull:-0}" -gt 0 ] && [ "$nFull" -ge "$nSkills" ] && [ "$nFull" -eq "$want" ] \
+    && ok "E: --prefix-full listed ${nFull} skills (rc 0; ON lists ${nSkills}), one per line of PREFIX_FULL_DESCRIPTIONS.tsv" \
+    || no "E: --prefix-full rc=${rcF}, listed ${nFull:-0} skills, expected ${want} file lines (at least the ${nSkills} ON lists)"
 bad=0
 while IFS="$( printf '\t' )" read -r name desc; do
     case "$name" in '#'*|'') continue ;; esac

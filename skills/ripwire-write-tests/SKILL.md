@@ -1,8 +1,7 @@
 ---
 name: ripwire-write-tests
 description: >
-  Tests for EXISTING untested code, or check a new test reaches its target: --seams, --callers. Page:
-  `ripwire --help=write-tests`
+  Tests for EXISTING untested code, or check a new test reaches its target: --seams, --callers.
 allowed-tools: Bash, Read
 ---
 

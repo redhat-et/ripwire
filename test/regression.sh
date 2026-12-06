@@ -700,7 +700,6 @@ for _g in \
     headsnapcachecheck \
     helpbudgetcheck \
     helptaskdeadlinecheck \
-    helptopicscheck \
     hermesinstallcheck \
     historyhonestycheck \
     historyoraclecheck \

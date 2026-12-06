@@ -2,7 +2,7 @@
 name: ripwire-navigate
 description: >
   A symbol you can NAME: callers, body, path A→B, literal match, a call-graph query; 'what breaks?' = the
-  blast radius. Page: `ripwire --help=navigate`
+  blast radius.
 allowed-tools: Bash, Read
 ---
 
