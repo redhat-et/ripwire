@@ -3614,14 +3614,9 @@ inline void printHelpTopicList( std::FILE* out ) noexcept
 
 // `--help=X` — tier 2. Its own function rather than an arm inside parseArgs, which is already the
 // most complex function in this file and does not need eleven more branches to serve a help selector.
-[[noreturn]] inline void serveHelpSelector( std::string_view want, bool fullLegend ) noexcept
+[[noreturn]] inline void serveHelpSelector( std::string_view want ) noexcept
 {
     if( want == "all" ) { printUsage( stdout ); std::exit( 0 ); }
-    // The workflow text (which command answers which question), the bytes of hooks/ripwire-workflow.md and the README block.
-    if( want == "workflow" ) { rw::emitTo( stdout, "{}", rw::embedded_workflow::kText ); std::exit( 0 ); }
-    // A task page wins over a section whose heading contains the same word (`navigate` once printed the 28 KB "navigate /
-    // answer a question" family; `--help=answer` still does).
-    if( const rw::helptopics::Topic* t = rw::helptopics::find( want ) ) { serveHelpTopic( *t, fullLegend ); }
     if( want.empty() )
     {
         rw::emitRaw( stderr, "ripwire: --help= needs a flag, a section name, or 'all' (e.g. --help=--for, --help=quality, --help=all)\n" );
@@ -3631,6 +3626,17 @@ inline void printHelpTopicList( std::FILE* out ) noexcept
     // An honest miss names the tier that WOULD have the answer rather than printing it unasked.
     rw::emitTo( stderr, "ripwire: --help={} matched no flag or section — `ripwire --help` lists every row, `--help=all` is the whole catalog\n", std::string_view( want.data(), want.size() ) );
     std::exit( 2 );
+}
+
+// `--help=X` or `--help X`: the workflow text, a task page (its level read from the whole line), else the tier-2 selector.
+[[noreturn]] inline void serveHelpArg( std::string_view want, int argc, char** argv ) noexcept
+{
+    // The workflow text (which command answers which question), the bytes of hooks/ripwire-workflow.md and the README block.
+    if( want == "workflow" ) { rw::emitTo( stdout, "{}", rw::embedded_workflow::kText ); std::exit( 0 ); }
+    // A task page wins over a section whose heading contains the same word (`navigate` once printed the 28 KB "navigate /
+    // answer a question" family; `--help=answer` still does).
+    if( const rw::helptopics::Topic* t = rw::helptopics::find( want ) ) { serveHelpTopic( *t, argvAsksFullLegend( argc, argv ) ); }
+    serveHelpSelector( want );
 }
 
 // A parse error is not a request for the catalog. Forgetting the positional <dir> is the most likely
@@ -6488,13 +6494,13 @@ inline Config parseArgs( int argc, char** argv ) noexcept
             // `ripwire --help TOPIC`, the space form of --help=TOPIC: only a topic name is taken, so `--help .` stays the catalog.
             if( i + 1 < argc && ( rw::helptopics::find( argv[ i + 1 ] ) != nullptr || std::string_view( argv[ i + 1 ] ) == "workflow" ) )
             {
-                serveHelpSelector( argv[ i + 1 ], argvAsksFullLegend( argc, argv ) );
+                serveHelpArg( argv[ i + 1 ], argc, argv );
             }
             printHelpTopicList( stdout );
             printUsageTier( stdout, HelpTier::Concise, {} );
             std::exit( 0 );
         }
-        if( a.starts_with( "--help=" ) ) { serveHelpSelector( a.substr( 7 ), argvAsksFullLegend( argc, argv ) ); }   // never returns
+        if( a.starts_with( "--help=" ) ) { serveHelpArg( a.substr( 7 ), argc, argv ); }   // never returns
 
         // --version — one line, exit 0. Version + compiler come from the SAME generated
         // version.h --help's "determinism" line points at (single source: project(ripwire VERSION ...)
