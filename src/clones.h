@@ -15,6 +15,7 @@
 #include "verbfs_seam.h"        // VERB-FS: the groups of an unchanged input are served from the record (src/verbfs.h)
 #include "infra/namesplit.h"    // isIdentChar / isIdentStart — the ONE ASCII identifier-byte pair (scanCodeTokens)
 #include "infra/strkern.h"      // strkern::find — the block-comment close (scanCodeTokens)
+#include "infra/emit.h"         // rw::faultSwitchOnOnce — RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO (Type3PairSearch)
 
 #include <algorithm>
 #include <array>
@@ -1197,6 +1198,7 @@ using Type3Buckets = HashMap<std::uint64_t, rw::SmallVec<std::uint32_t, 4>>;
 // The partner list holds each partner ONCE (CodeRabbit 4542253208): a per-candidate stamp drops a repeat as it is
 // visited, so the list is bounded by the candidate count, not by ia's raw bucket visits. Shipped corpora do not reach the cap, and test/clonebandcheck.sh runs both walks, capped and
 // uncapped, against each other (-DCTX_TYPE3_BUCKET_WALK compiles the candidate walk out).
+struct FaultType3PairCapZero;   // the fault switch's tag (rw::faultSwitchOnOnce); never defined
 class Type3PairSearch
 {
 public:
@@ -1251,7 +1253,7 @@ private:
     // the order the pass has always run them; false = the cap stops the pass before this pair.
     bool gatePair( std::uint32_t ia, std::uint32_t ib )
     {
-        if( comparedPairs_ >= kType3MaxPairs )
+        if( comparedPairs_ >= maxPairs_ )
         {
             return false;
         }
@@ -1428,6 +1430,9 @@ private:
     Type3Stats&                       st_;
     std::vector<CloneGroup>           out_;
     std::size_t                       comparedPairs_ = 0;
+    // kType3MaxPairs; 0 under the non-NDEBUG fault switch RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO (test/qdpassoncecheck.sh P: a capped
+    // value, served from the clone record, discloses the cap again), so a fixture reaches the cap a shipped corpus does not
+    const std::size_t                 maxPairs_ = rw::faultSwitchOnOnce<FaultType3PairCapZero>( "RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO" ) ? 0 : kType3MaxPairs;
     CloneLcsBits                      lcsBits_;   // the bit-parallel LCS, loaded with candidate lcsBitsFor_ (QD-LCS)
     std::uint32_t                     lcsBitsFor_ = ~std::uint32_t( 0 );   // the candidate lcsBits_ holds; none at the start
     std::vector<std::uint32_t>        verifyPrevRow_, verifyCurRow_;   // the RIPWIRE_LCS_VERIFY plain DP's rows
@@ -1459,6 +1464,7 @@ inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing,
 // type3_runs / type3_pairs (the quality-passes stats line) count the value a call OBTAINED, computed or served; the `[verbfs] clones`
 // line beside it says which.
 inline constexpr std::uint64_t kType3DigestSalt = 0x5433'5f50'4149'5253ull;   // "SRIAP_3T"
+inline constexpr std::uint64_t kType3CapHitSalt = 0x5433'5f50'4143'4150ull;   // "PACAP_3T": the pairs of a run whose cap fired
 
 inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int minTokens, Type3Stats* statsOut = nullptr )
 {
@@ -1468,13 +1474,30 @@ inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int min
         return findClonesType3Computed( ing, minTokens, statsOut );
     }
     const std::uint64_t digest = hashutil::hashMix( clonepass::cloneInputDigest( ing, minTokens ) ^ kType3DigestSalt );
-    RecordedCloneGroups r      = recordedCloneGroups( seam, ing, minTokens, digest, [ & ] { return findClonesType3Computed( ing, minTokens, nullptr ); } );
-    if( r.served )   // a computed value counted itself
+    // A value computed with the pair cap fired is a FLOOR and its run disclosed that; it is kept under its own digest, so a
+    // served copy discloses it again (the cap's degrade line, never on stdout) instead of passing a floor off as complete.
+    const std::uint64_t capDigest = hashutil::hashMix( digest ^ kType3CapHitSalt );
+    Type3Stats          st;
+    std::vector<CloneGroup> groups;
+    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, groups );
+    if( served.served || seam.cloneServe( ing, minTokens, capDigest, groups ).served )
     {
-        gType3PassRuns.fetch_add( 1, std::memory_order_relaxed );
-        gType3PassPairs.fetch_add( r.groups.size(), std::memory_order_relaxed );
+        if( !served.served )
+        {
+            DISCLOSE( st, Type3Stats::DisclosureWhy::PairCapHit, "clones: Type-3 pair cap hit — first N compared (both-gate-surviving) near-misses kept, rest skipped" );
+        }
+        gType3PassRuns.fetch_add( 1, std::memory_order_relaxed );   // a computed value counts itself
+        gType3PassPairs.fetch_add( groups.size(), std::memory_order_relaxed );
+        return groups;
     }
-    return std::move( r.groups );
+    std::vector<std::uint32_t> reads;
+    {
+        const clonepass::CloneReadLog log( reads );
+        groups = findClonesType3Computed( ing, minTokens, &st );
+    }
+    sortutil::sortUnique( reads );
+    seam.cloneKeep( ing, minTokens, st.pairCapHit ? capDigest : digest, groups, reads, served.startNs );
+    return groups;
 }
 
 inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut )
