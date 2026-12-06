@@ -671,23 +671,7 @@ inline bool parsePosInt( const char* s, int& out ) noexcept
     return true;
 }
 
-// like parsePosInt but 0 is VALID (for --offset=0 = "from the start"). Rejects empty / non-numeric /
-// negative / overflow. Kept separate so --limit / --top-k stay strictly positive (0 = "emit all" trap).
-inline bool parseNonNegInt( const char* s, int& out ) noexcept
-{
-    if( s[0] < '0' || s[0] > '9' )
-    {
-        return false; // reject "-1"/"" (strtol would wrap/accept)
-    }
-    char*      end = nullptr;
-    const long v   = std::strtol( s, &end, 10 );
-    if( end == s || *end != '\0' || v < 0 || v > 1000000000 )
-    {
-        return false;
-    }
-    out = int( v );
-    return true;
-}
+// parseNonNegInt (0 is valid, for --offset=0) lives in infra/sizeparse.h beside its u64 twin parsePosU64.
 
 // §A10.2 — WHY a --limit/--offset value was refused, not just THAT it was. Both flags used to answer every
 // bad value with the same one-liner, and for an out-of-range value that sentence is simply untrue:

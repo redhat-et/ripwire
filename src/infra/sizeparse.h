@@ -27,6 +27,24 @@ inline bool parsePosU64( const char* s, std::size_t& out ) noexcept
     return true;
 }
 
+// like parsePosInt (cli.h) but 0 is VALID (for --offset=0 = "from the start"). Rejects empty / non-numeric /
+// negative / overflow. Kept separate so --limit / --top-k stay strictly positive (0 = "emit all" trap).
+inline bool parseNonNegInt( const char* s, int& out ) noexcept
+{
+    if( s[0] < '0' || s[0] > '9' )
+    {
+        return false; // reject "-1"/"" (strtol would wrap/accept)
+    }
+    char*      end = nullptr;
+    const long v   = std::strtol( s, &end, 10 );
+    if( end == s || *end != '\0' || v < 0 || v > 1000000000 )
+    {
+        return false;
+    }
+    out = int( v );
+    return true;
+}
+
 // parse a "...=<u64>[K|M|G]" BYTE-SIZE value: an optional single-char suffix (case-insensitive, powers of
 // 1024, a trailing "B" tolerated so "10MB" works) scales the number; a bare number is bytes. Same reject
 // rules as parsePosU64 (empty / signed / zero / bad-suffix / overflow). Used by --max-file-size.
