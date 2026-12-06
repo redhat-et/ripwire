@@ -2956,7 +2956,7 @@ inline constexpr char kHelpTail[] =
         "                               a doctor/batch/server run), under multi-root, beside a --top-k of any value (the map it\n"
         "                               sizes is the stub), and beside --json. COMPOSES with --limit/--offset, which page the\n"
         "                               scoped block, and with the byte budgets, which shape the document that is emitted.\n"
-        "    --format=xml|columnar|rows   choose the output shape for the flat list verbs\n"
+        "    --format=xml|columnar|rows|lines   choose the output shape for the flat list verbs; lines = one record per result\n"
         "                               output shape for the FLAT list verbs (--callers/--callees/--uses/--impact):\n"
         "                               xml (default, byte-identical) or columnar (a <paths> table + parallel arrays: fields=\n"
         "                               path,name,line,kind on --callers/--callees/--impact, path,line,role,in_id on --uses —\n"
@@ -2966,6 +2966,29 @@ inline constexpr char kHelpTail[] =
         "                               for columnar. Any OTHER verb refuses (exit 1) — it has no row list to re-encode. Map is\n"
         "                               unaffected. More than 16 declined call sites (<dc>) ride as ONE <dcols> block of the same\n"
         "                               parallel arrays (path indexes <paths>); 16 or fewer stay rows.\n"
+        "                               lines (the ten row verbs: --for, --callers/--callees, --defs, --impact, --uses, --grep, --exemplar,\n"
+        "                               --quality-delta, --test-gate, --expand): the finished answer re-encoded as ONE line per result row,\n"
+        "                               `LOC SYM ROLE [k=v …] [| TEXT]`, LOC = path:L-E (path:L when no end is known, never invented);\n"
+        "                               body and hit text continue on TAB-led lines. The answer's facts ride a `#VERB k=v …` header,\n"
+        "                               a section's own next= rides `#also NAME ARGV`, and the page's next= is the last line,\n"
+        "                               `#next ARGV` (it keeps --format=lines). Same rows, same order, same exit code as the page;\n"
+        "                               a median ~0.5x its bytes. Refused (exit 1) beside --json, --format=columnar|candidates,\n"
+        "                               an asked --legend=, --rows=elements, a server mode, and on any other verb.\n"
+        "                               lines — one record per result, for scripts and agents that read with grep/awk/split rather than an XML parser.\n"
+        "                                 The default page is produced first and re-encoded, so the rows, their order, the paging and the exit code are the\n"
+        "                                 page's. Grammar:\n"
+        "                                   #VERB k=v …                      the answer's facts (has_more, next_offset, stop, page, pages, totals …)\n"
+        "                                   #SECTION k=v …                   a section's own facts, when it has any\n"
+        "                                   LOC SYM ROLE [k=v …] [| TEXT]    one per result row; TEXT is the first line of the signature, hit or body\n"
+        "                                   <TAB>text                        the rest of that row's text\n"
+        "                                   #also NAME ARGV                  a section's own follow-up call\n"
+        "                                   #next ARGV                       the page's next=, always last\n"
+        "                                 LOC is path:L-E, or path:L when neither the page nor the index knows the end, or path for a file row. A token\n"
+        "                                 holding a space, tab, quote or newline is double-quoted with \\\" \\\\ \\n \\t escapes. ROLE names what the row is:\n"
+        "                                 caller callee def reach file importer use:ROLE hit declined exemplar body reg:KIND imp:KIND stale:KIND untested\n"
+        "                                 test skip hop sym. A row with no location of its own (a stale ack the tree no longer names) has LOC -. A row whose\n"
+        "                                 name resolves to several definitions keeps them as lines=L1,L2,… and LOC path.\n"
+        "                                 --impact's folded rows 11-40 are unfolded, one reach record per name.\n"
         "    --format=candidates        (with --for/--query) a flat top-K export for an external reranker\n"
         "                               (with --for/--query) a FLAT top-K export for an EXTERNAL reranker: one\n"
         "                               <cand r= s= n= id= k= p= l=><sig>..</sig></cand> row per result — identity + score +\n"
@@ -6770,7 +6793,7 @@ inline Config parseArgs( int argc, char** argv ) noexcept
                 }
                 else
                 {
-                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates)\n", std::string_view( v.data(), v.size() ) );
+                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates|lines)\n", std::string_view( v.data(), v.size() ) );
                     c.ok = false;
                     return c;
                 }

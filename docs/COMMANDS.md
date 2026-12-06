@@ -50,7 +50,7 @@ Two limits apply to nearly everything here and are not repeated in every section
 
 **security — scan skill files for injection / exfiltration patterns (exit 2 = CRITICAL, 1 = WARN,** — [`--scan-skill`](#--scan-skillfile) · [`--scan-skills`](#--scan-skillsdir) · [`--force`](#--force)
 
-**knobs / modes** — [`--rank-by`](#--rank-bypagerankauthorityhubrrfchurnchurn-decay) · [`--in`](#--indir) · [`--format`](#--formatxmlcolumnarrows) · [`--format`](#--formatcandidates) · [`--legend`](#--legendfullcompactdictlastfirst) · [`--page-bytes`](#--page-bytesnk) · [`--rows`](#--rowslineselements) · [`--bodies`](#--bodiesinlinepointer) · [`--answer-grade`](#--answer-gradeonoff) · [`--def-sigs`](#--def-sigsonoff) · [`--qsubject`](#--qsubjectonreportoff) · [`--skeleton`](#--skeletononoff) · [`--lookup-stop`](#--lookup-stoponoff) · [`--exploratory-stop`](#--exploratory-stoponoff) · [`--no-verb-route`](#--no-verb-route) · [`--legend-dict`](#--legend-dictcorekey) · [`--legend-have`](#--legend-havehavehave) · [`--legend-seen`](#--legend-seenfile) · [`--json`](#--json) · [`--limit`](#--limitn---offsetm) · [`--exclude`](#--excludesubstr) · [`--map-diff`](#--map-diff) · [`--cache`](#--cachepath) · [`--index-out`](#--index-outbase) · [`--no-cache`](#--no-cache) · [`--no-ignore`](#--no-ignore) · [`--max-file-size`](#--max-file-sizenkmg) · [`--max-memory`](#--max-memorynkmg) · [`--refetch`](#--refetch) · [`--scip`](#--scipindexscip) · [`--pin-census`](#--pin-censusfile) · [`--mcp`](#--mcp) · [`--mcp-legend`](#--mcp-legendwhen) · [`--mcp-tools`](#--mcp-toolslist) · [`--lsp`](#--lsp) · [`--lsp-langmap`](#--lsp-langmapfile) · [`--listen`](#--listenhostport) · [`--mcp-token`](#--mcp-tokent) · [`--allow-remote-edits`](#--allow-remote-edits) · [`--eval-stray`](#--eval-strayfile) · [`--eval`](#--eval) · [`--eval-retrieval`](#--eval-retrieval) · [`--eval-mined`](#--eval-minedfile) · [`--eval-skills`](#--eval-skillsfile) · [`-h`](#-h---help) · [`-v`](#-v---version)
+**knobs / modes** — [`--rank-by`](#--rank-bypagerankauthorityhubrrfchurnchurn-decay) · [`--in`](#--indir) · [`--format`](#--formatxmlcolumnarrowslines) · [`--format`](#--formatcandidates) · [`--legend`](#--legendfullcompactdictlastfirst) · [`--page-bytes`](#--page-bytesnk) · [`--rows`](#--rowslineselements) · [`--bodies`](#--bodiesinlinepointer) · [`--answer-grade`](#--answer-gradeonoff) · [`--def-sigs`](#--def-sigsonoff) · [`--qsubject`](#--qsubjectonreportoff) · [`--skeleton`](#--skeletononoff) · [`--lookup-stop`](#--lookup-stoponoff) · [`--exploratory-stop`](#--exploratory-stoponoff) · [`--no-verb-route`](#--no-verb-route) · [`--legend-dict`](#--legend-dictcorekey) · [`--legend-have`](#--legend-havehavehave) · [`--legend-seen`](#--legend-seenfile) · [`--json`](#--json) · [`--limit`](#--limitn---offsetm) · [`--exclude`](#--excludesubstr) · [`--map-diff`](#--map-diff) · [`--cache`](#--cachepath) · [`--index-out`](#--index-outbase) · [`--no-cache`](#--no-cache) · [`--no-ignore`](#--no-ignore) · [`--max-file-size`](#--max-file-sizenkmg) · [`--max-memory`](#--max-memorynkmg) · [`--refetch`](#--refetch) · [`--scip`](#--scipindexscip) · [`--pin-census`](#--pin-censusfile) · [`--mcp`](#--mcp) · [`--mcp-legend`](#--mcp-legendwhen) · [`--mcp-tools`](#--mcp-toolslist) · [`--lsp`](#--lsp) · [`--lsp-langmap`](#--lsp-langmapfile) · [`--listen`](#--listenhostport) · [`--mcp-token`](#--mcp-tokent) · [`--allow-remote-edits`](#--allow-remote-edits) · [`--eval-stray`](#--eval-strayfile) · [`--eval`](#--eval) · [`--eval-retrieval`](#--eval-retrieval) · [`--eval-mined`](#--eval-minedfile) · [`--eval-skills`](#--eval-skillsfile) · [`-h`](#-h---help) · [`-v`](#-v---version)
 
 ---
 
@@ -500,7 +500,7 @@ inline bool kindIs( const char* t, const char ( &lit )[N] ) noexcept
 ... [3 more line(s); run it to see the whole thing]
 ```
 
-**Shaped by:** `--compress`, `--metrics`, `--doctor`, `--limit`, `--index-out`
+**Shaped by:** `--compress`, `--metrics`, `--doctor`, `--format`, `--limit`, `--index-out`
 
 ### `--recall=TASK`
 
@@ -987,7 +987,7 @@ $ ./build/ripwire . --defs=main,rankGraphTeleport
 ... [12 more line(s); run it to see the whole thing]
 ```
 
-**Shaped by:** `--answer-grade`, `--def-sigs`, `--lookup-stop`, `--limit`
+**Shaped by:** `--format`, `--answer-grade`, `--def-sigs`, `--lookup-stop`, `--limit`
 
 ### `--connect=A,B,C`
 
@@ -1237,7 +1237,7 @@ $ ./build/ripwire . --test-gate
 </test-gate>
 ```
 
-**Shaped by:** `--affected`, `--quality-delta`, `--edit-target-file`, `--json`, `--limit`
+**Shaped by:** `--affected`, `--quality-delta`, `--edit-target-file`, `--format`, `--json`, `--limit`
 
 **Caveats (stated by the binary):**
 
@@ -4640,11 +4640,11 @@ $ ./build/ripwire . --rank-by=churn-decay --since=HEAD~3 --exclude=test --exclud
 - It pages: 40 rows by default, then capped="1" has_more="1" next_offset=N offset=M limit=L and a pasteable next= (--offset=N continues, --limit=N sets the page size).
 - a presentation flag is not replayed, since it cannot move of=.
 
-### `--format=xml|columnar|rows`
+### `--format=xml|columnar|rows|lines`
 
-**Answers:** choose the output shape for the flat list verbs output shape for the FLAT list verbs (--callers/--callees/--uses/--impact): xml (default, byte-identical) or columnar (a <paths> table + parallel arrays: fields= path,name,line,kind on --callers/--callees/--impact, path,line,role,in_id on --uses — the emitted block's own legend states the zip/n=/&#44;-escape contract;
+**Answers:** choose the output shape for the flat list verbs;
 
-~15-60% fewer tokens on multi-row results, by de-duplicating the repeated per-row markup + paths; results of a few rows can be LARGER — the paths/cols scaffold has a fixed cost). rows is an alias for columnar. Any OTHER verb refuses (exit 1) — it has no row list to re-encode. Map is unaffected. More than 16 declined call sites (<dc>) ride as ONE <dcols> block of the same parallel arrays (path indexes <paths>); 16 or fewer stay rows.
+lines = one record per result output shape for the FLAT list verbs (--callers/--callees/--uses/--impact): xml (default, byte-identical) or columnar (a <paths> table + parallel arrays: fields= path,name,line,kind on --callers/--callees/--impact, path,line,role,in_id on --uses — the emitted block's own legend states the zip/n=/&#44;-escape contract; ~15-60% fewer tokens on multi-row results, by de-duplicating the repeated per-row markup + paths; results of a few rows can be LARGER — the paths/cols scaffold has a fixed cost). rows is an alias for columnar. Any OTHER verb refuses (exit 1) — it has no row list to re-encode. Map is unaffected. More than 16 declined call sites (<dc>) ride as ONE <dcols> block of the same parallel arrays (path indexes <paths>); 16 or fewer stay rows. lines (the ten row verbs: --for, --callers/--callees, --defs, --impact, --uses, --grep, --exemplar, --quality-delta, --test-gate, --expand): the finished answer re-encoded as ONE line per result row, `LOC SYM ROLE [k=v …] [| TEXT]`, LOC = path:L-E (path:L when no end is known, never invented); body and hit text continue on TAB-led lines. The answer's facts ride a `#VERB k=v …` header, a section's own next= rides `#also NAME ARGV`, and the page's next= is the last line, `#next ARGV` (it keeps --format=lines). Same rows, same order, same exit code as the page; a median ~0.5x its bytes. Refused (exit 1) beside --json, --format=columnar|candidates, an asked --legend=, --rows=elements, a server mode, and on any other verb. lines — one record per result, for scripts and agents that read with grep/awk/split rather than an XML parser. The default page is produced first and re-encoded, so the rows, their order, the paging and the exit code are the page's. Grammar: #VERB k=v …                      the answer's facts (has_more, next_offset, stop, page, pages, totals …) #SECTION k=v …                   a section's own facts, when it has any LOC SYM ROLE [k=v …] [| TEXT]    one per result row; TEXT is the first line of the signature, hit or body <TAB>text                        the rest of that row's text #also NAME ARGV                  a section's own follow-up call #next ARGV                       the page's next=, always last LOC is path:L-E, or path:L when neither the page nor the index knows the end, or path for a file row. A token holding a space, tab, quote or newline is double-quoted with \" \\ \n \t escapes. ROLE names what the row is: caller callee def reach file importer use:ROLE hit declined exemplar body reg:KIND imp:KIND stale:KIND untested test skip hop sym. A row with no location of its own (a stale ack the tree no longer names) has LOC -. A row whose name resolves to several definitions keeps them as lines=L1,L2,… and LOC path. --impact's folded rows 11-40 are unfolded, one reach record per name.
 
 **Try it**
 
@@ -4660,6 +4660,8 @@ $ ./build/ripwire . --callers=rankGraphTeleport --format=bogus
 **Caveats (stated by the binary):**
 
 - Any OTHER verb refuses (exit 1) — it has no row list to re-encode.
+- lines (the ten row verbs: --for, --callers/--callees, --defs, --impact, --uses, --grep, --exemplar, --quality-delta, --test-gate, --expand): the finished answer re-encoded as ONE line per result row, `LOC SYM ROLE [k=v …] [| TEXT]`, LOC = path:L-E (path:L when no end is known, never invented);
+- Refused (exit 1) beside --json, --format=columnar|candidates, an asked --legend=, --rows=elements, a server mode, and on any other verb.
 
 ### `--format=candidates`
 
@@ -4700,7 +4702,7 @@ $ ./build/ripwire . --quality-delta --legend=full
 ... [26 more line(s); run it to see the whole thing]
 ```
 
-**Shaped by:** `--page-bytes`, `--lookup-stop`, `--legend-dict`, `--legend-have`, `--legend-seen`
+**Shaped by:** `--format`, `--page-bytes`, `--lookup-stop`, `--legend-dict`, `--legend-have`, `--legend-seen`
 
 **Caveats (stated by the binary):**
 
@@ -4771,6 +4773,8 @@ $ ./build/ripwire . --for="rankGraphTeleport" --rows=elements
 </tail>
 ... [23 more line(s); run it to see the whole thing]
 ```
+
+**Shaped by:** `--format`
 
 **Caveats (stated by the binary):**
 
@@ -5097,7 +5101,7 @@ $ ./build/ripwire . --hotspots --json
 (empty)
 ```
 
-**Shaped by:** `--max-tokens`, `--token-budget`, `--for`, `--dump-graph`, `--flags`, `--in`, `--legend`, `--page-bytes`
+**Shaped by:** `--max-tokens`, `--token-budget`, `--for`, `--dump-graph`, `--flags`, `--in`, `--format`, `--legend`
 
 **Caveats (stated by the binary):**
 
