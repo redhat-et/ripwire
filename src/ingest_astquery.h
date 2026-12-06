@@ -7,6 +7,7 @@
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
 #include <iterator>          // std::back_inserter — astQueryGrouped joins its first-K budgets
 #include <mutex>             // astQueryGrouped: the shared first-K budgets
+#include <exception>         // std::exception_ptr — a worker's failed drain, rethrown after the join
 #include <tuple>             // std::tie — FirstKBudgets' total key
 
 // ingest_astquery.h — the narrow-parse query services, moved VERBATIM from ingest.cpp in the
@@ -1271,6 +1272,7 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
     std::vector<std::vector<std::vector<AstMatch>>> tHits( nthreads, std::vector<std::vector<AstMatch>>( groups.size() ) );
     std::atomic<std::size_t>                        nextSlot{ 0 };
     std::vector<std::thread>                        pool;  pool.reserve( nthreads );
+    std::vector<std::exception_ptr>                 drainFailed( nthreads );   // a budget that could not grow: rethrown after the join
 
     // BIGGEST FILE FIRST (longest-processing-time-first) -- the same work order, for the same reason, that
     // the ingest parse pool builds before it fans out. Handing files out in crawl order leaves the corpus's
@@ -1317,7 +1319,15 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
             std::string    readBuf;   // worker-local scratch, reused across files unless the read is retained below
             for( ;; )
             {
-                budgets.drain( tHits[t] );   // the previous file's rows, whichever exit it took (a walk-only file returns with rows)
+                try
+                {
+                    budgets.drain( tHits[t] );   // the previous file's rows, whichever exit it took (a walk-only file returns with rows)
+                }
+                catch( ... )   // never out of a noexcept worker: the pass fails after the join, as a collect after it threw before
+                {
+                    drainFailed[t] = std::current_exception();
+                    break;
+                }
                 const std::size_t slot = nextSlot.fetch_add( 1, std::memory_order_relaxed );
                 if( slot >= nfiles )
                 {
@@ -1347,6 +1357,14 @@ std::vector<std::vector<AstMatch>> astQueryGrouped( const IngestResult& ing, con
         if( qs.combined != nullptr )
         {
             ts_query_delete( qs.combined );
+        }
+    }
+
+    for( const std::exception_ptr& failed : drainFailed )
+    {
+        if( failed )
+        {
+            std::rethrow_exception( failed );
         }
     }
 

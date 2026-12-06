@@ -149,8 +149,10 @@ inline void repriceAddedMarkup( std::string& out, ForAnswerLedger* ledger, std::
 {
     if( ledger != nullptr && ledger->priced )
     {
+        // repriceRootAfterCut's own sum, taken before its est_tokens= can widen `out` (the ledger never counts that attribute)
+        const std::size_t markup = ledger->markupBytes + out.size() - pricedBytes;
         repriceRootAfterCut( out, PricedRootInputs{ ledger->markupBytes, ledger->bodyTokens }, pricedBytes );
-        ledger->markupBytes = ledger->markupBytes + out.size() - pricedBytes;   // repriceRootAfterCut's own sum
+        ledger->markupBytes = markup;
         return;
     }
     (void)repriceEstTokensIn( out, 0, out.find( '>', out.find( "<ctx" ) ), pricedBytes, out.size() );

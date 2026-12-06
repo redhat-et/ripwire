@@ -64,10 +64,12 @@ w(W + "/small/lib.c", "/* Add one. */\nint inc(int x) { return x + 1; }\nint twi
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("RIPWIRE_")}
 ENV.update(HOME=W + "/home", TMPDIR=W + "/tmp/")
 os.makedirs(W + "/home", exist_ok=True); os.makedirs(W + "/tmp", exist_ok=True)
-# (repo, question, class cap): an exploratory how question, a who-calls lookup, a where-defined lookup
+# (repo, question, class cap): an exploratory how question, a who-calls lookup, a where-defined lookup, and a who-calls question
+# the flagless call ROUTES to the callers verb (verbs_forroute.h): over the cap --legend=full is that routed answer too (CodeRabbit #1011)
 BIG = [("big", "how does the widget row renderer measure glyphs and paint the cells of each row", EXPLORATORY),
        ("big", "who calls widget_measure_glyphs_07", LOOKUP),
-       ("big", "where is widget_paint_cells_12 defined", LOOKUP)]
+       ("big", "where is widget_paint_cells_12 defined", LOOKUP),
+       ("big", "Who calls `widget_measure_glyphs_07`?", LOOKUP)]
 
 
 def run(repo, *args, env=None):
@@ -123,6 +125,27 @@ for repo, q, cap in BIG:
         print("        first difference at %d: full %r | default %r" % (at, full[at - 40:at + 40], dflt[at - 40:at + 40]))
     say("<act " not in dflt or "<act " in full, "[P] H %r: the act line rides --legend=full page 1 when the default carries it" % q[:48])
 say(held > 0, "[P] H %d questions served the default page under --legend=full" % held)
+routed = run("big", "--for=" + BIG[3][1])
+say(routed[0] == 0 and routed[1].startswith("<!-- ripwire callers"), "[C] H premise: the flagless %r is the routed callers answer" % BIG[3][1])
+
+# ── [P] K: with every page-1 insert off (act line, grade, θ11 block, subject) the legend-first answer is not finished, and the cap
+# still holds: over it, the default page under the same knobs (CodeRabbit #1011: the cap was skipped with the act line and θ11 off) ──
+print("[K] the inserts off: the cap still holds")
+KNOBS = {"RIPWIRE_NO_ACTLINE": "1", "RIPWIRE_THETA11": "0", "RIPWIRE_QSUBJECT": "0"}
+knobbed = 0
+for repo, q, cap in BIG[:1]:
+    rc, full, err = run(repo, "--for=" + q, "--legend=full", "--answer-grade=off", env=KNOBS)
+    drc, dflt, derr = run(repo, "--for=" + q, "--answer-grade=off", env=KNOBS)
+    ok = rc == 0 and drc == 0 and full == dflt and err == derr and 0 < len(full.encode()) <= cap
+    knobbed += ok
+    say(ok, "[P] K %r: --legend=full == the flagless call under the knobs (%d B vs %d B, cap %d)" % (q[:48], len(full.encode()), len(dflt.encode()), cap))
+for q in ("how does twice add one",):
+    rc, full, _ = run("small", "--for=" + q, "--legend=full", "--answer-grade=off", env=KNOBS)
+    orc, old, _ = run("small", "--for=" + q, "--legend=full", "--answer-grade=off", env=dict(KNOBS, RIPWIRE_CLASS_BUDGET="0"))
+    ok = rc == 0 and orc == 0 and full == old and "<!-- ripwire lens for" in full
+    knobbed += ok
+    say(ok, "[C] K small %r: within the cap the unfinished answer is served as with the class budget off (%d B)" % (q, len(full.encode())))
+say(knobbed == 2, "[P] K %d answers under the knobs" % knobbed)
 
 # ── [P] N: next= continues the DEFAULT answer — it spells no --legend, and the page it names is the default page 2 ───────────
 print("[N] page 2: the next= of the held page")

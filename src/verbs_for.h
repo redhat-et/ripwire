@@ -6702,15 +6702,18 @@ inline void finishLegendFirstPage( const MainDispatch& d, std::string& doc, ForP
     (void)decorateRendered( doc, {}, r.ledger );   // READ-NARROW-A (forreadnarrow.h): last; never paged, so no ceiling
 }
 
+// Whether runForLensLegendFirstAct finishes the legend-first page (finishLegendFirstPage) instead of letting the render through.
+// ANSWER-GRADE needs the finished answer too. QSUBJECT: the subject is a page-1 insert too, so it alone takes this path (CodeRabbit on
+// #914: with the act line and θ11 both off the legend-first answer went straight through, without it).
+inline bool legendFirstFinishes( const rw::Config& cfg )
+{
+    return rw::actline::actLineOn() || rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) || rw::qsites::thetaElevenOn()
+        || rw::qsubject::questionSubjectOn( cfg.qsubjectSpec );
+}
 inline std::optional<int> runForLensLegendFirstAct( const MainDispatch& d )
 {
     const rw::Config& cfg = d.cfg;
-    const bool        act    = rw::actline::actLineOn();
-    const bool        graded = rw::answergrade::answerGradeOn( cfg.answerGradeSpec );   // ANSWER-GRADE needs the finished answer too
-    // QSUBJECT: the subject is a page-1 insert too, so it alone takes this path (CodeRabbit on #914: with the act line and θ11 both off
-    // the legend-first answer went straight through, without it); off, the guard is the act line's, the grade's and θ11's as before
-    const bool        inserts = act || graded || rw::qsites::thetaElevenOn() || rw::qsubject::questionSubjectOn( cfg.qsubjectSpec );
-    if( cfg.legendAnswerFirst || !inserts || cfg.json || cfg.columnar || cfg.candidates )
+    if( cfg.legendAnswerFirst || !legendFirstFinishes( cfg ) || cfg.json || cfg.columnar || cfg.candidates )
     {
         return std::nullopt;
     }
@@ -6894,6 +6897,7 @@ inline std::optional<int> runForLensAnswerFirst( const MainDispatch& d )
 // inside a 7-10 KB cap would push rows to page 2. Within the cap the legend-first answer is served as before. With no class cap
 // (RIPWIRE_CLASS_BUDGET=0, a RIPWIRE_PAGE_BUDGET arm) the inline cap alone applies, as before. Gate: test/legendfullcapcheck.sh.
 std::optional<int> runForLens( const MainDispatch& d );
+std::optional<int> runForVerbRoute( const MainDispatch& d );
 inline rw::Config forDefaultPostureOf( const rw::Config& cfg )
 {
     rw::Config c        = cfg;
@@ -6903,22 +6907,47 @@ inline rw::Config forDefaultPostureOf( const rw::Config& cfg )
     c.legendAnswerFirst = true;
     return c;
 }
+// LEGEND-FULL-LEAK over the class cap: the default page, as main() dispatches a flagless --for — the verb route first (an explicit
+// --legend=full is never routed), then the lens (CodeRabbit #1011: a who-calls question over the cap was a ranked <ctx>, not the routed
+// answer). The measuring render's pointer ranges go with it: the default render logs its own, as on a fresh run.
+inline std::optional<int> runForFlaglessDefault( const MainDispatch& d, const rw::Config& dflt )
+{
+    rw::readnarrow::resetRangeLog();
+    MainDispatch dd{ dflt, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
+                     d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
+    dd.gradeSet = d.gradeSet;   // the flagless dispatch's: a routed verb answer carries its set= grade there
+    if( std::optional<int> routed = runForVerbRoute( dd ) )
+    {
+        return routed;
+    }
+    return runForLens( dd );
+}
+// The caps a --legend=full page 1 is measured against: the default posture's class cap and the X2 3a inline cap (0: none).
+struct FullLegendCaps
+{
+    std::size_t classCap = 0, inlineCap = 0;
+    [[nodiscard]] std::size_t tighter() const noexcept
+    {
+        return classCap == 0 || inlineCap == 0 ? std::max( classCap, inlineCap ) : std::min( classCap, inlineCap );
+    }
+};
 inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
 {
     const rw::Config& cfg   = d.cfg;
     rw::Config        paged = cfg;
     paged.legendAnswerFirst = true;
     paged.pageBytesSpec     = "12000";   // as the next= pages spell it: no tiny shape and no early page, so page 1 plans as page 2 does
-    const rw::Config  dflt      = forDefaultPostureOf( cfg );
-    const std::size_t classCap  = rw::pageBytesConflict( dflt ) == nullptr ? forClassCapBytes( dflt ) : 0;   // LEGEND-FULL-LEAK
-    const std::size_t inlineCap = rw::pageBytesConflict( paged ) == nullptr ? forInlineCapBytes( paged ) : 0;
-    const bool measured     = rw::actline::actLineOn() || rw::qsites::thetaElevenOn();   // runForLensLegendFirstAct's capture
-    if( cfg.legendAnswerFirst || cfg.legend != "full" || !cfg.pageBytesSpec.empty() || cfg.forPage != 1 || !measured
-        || ( classCap == 0 && inlineCap == 0 ) )
+    const rw::Config     dflt = forDefaultPostureOf( cfg );
+    const FullLegendCaps caps{ .classCap  = rw::pageBytesConflict( dflt ) == nullptr ? forClassCapBytes( dflt ) : 0,   // LEGEND-FULL-LEAK
+                               .inlineCap = rw::pageBytesConflict( paged ) == nullptr ? forInlineCapBytes( paged ) : 0 };
+    // runForLensLegendFirstAct's own test: a finished page is what it prints. An unfinished one goes straight through; the class cap
+    // still measures it (CodeRabbit #1011), the 3a inline cap as before does not
+    const bool finished = legendFirstFinishes( cfg );
+    if( cfg.legendAnswerFirst || cfg.legend != "full" || !cfg.pageBytesSpec.empty() || cfg.forPage != 1
+        || ( caps.classCap == 0 && ( caps.inlineCap == 0 || !finished ) ) )
     {
         return std::nullopt;
     }
-    const std::size_t cap = classCap == 0 || inlineCap == 0 ? std::max( classCap, inlineCap ) : std::min( classCap, inlineCap );
     const rw::RedactCounts redactedBefore = d.redactCounts;
     ForPostureRender       r              = renderForPostureCaptured( d );
     if( !r.stdoutCaptured || !r.out || r.out->failed || !capturedWhole( r.out ) )
@@ -6926,20 +6955,26 @@ inline std::optional<int> runForLensFullCapped( const MainDispatch& d )
         return std::nullopt;
     }
     std::string doc = r.out->bytes;
-    finishLegendFirstPage( d, doc, r );   // the legend-first answer as runForLensLegendFirstAct prints it, measured against the cap
-    if( doc.size() <= cap )
+    if( finished )
+    {
+        finishLegendFirstPage( d, doc, r );   // the legend-first answer as runForLensLegendFirstAct prints it, measured against the cap
+    }
+    const bool within = doc.size() <= caps.tighter();
+    if( within && finished )
     {
         replayForPostureNotices( r );
         std::fwrite( doc.data(), 1, doc.size(), stdout );
         return r.rc;
     }
     d.redactCounts = redactedBefore;   // the measuring render's tally is discarded with its answer: the run reports the one it prints
-    if( classCap > 0 )   // LEGEND-FULL-LEAK: over the class cap — the default page, as a flagless run serves it
+    if( within )   // unfinished: the paths below print it as before, from their own render
     {
-        rw::readnarrow::resetRangeLog();   // the measuring render's pointer ranges go with it: the default render logs its own, as on a fresh run
-        const MainDispatch dd{ dflt, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
-                               d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
-        return runForLens( dd );
+        rw::readnarrow::resetRangeLog();
+        return std::nullopt;
+    }
+    if( caps.classCap > 0 )   // LEGEND-FULL-LEAK: over the class cap — the default page, as a flagless run serves it
+    {
+        return runForFlaglessDefault( d, dflt );
     }
     const MainDispatch pd{ paged, d.ing, d.g, d.root, d.multiRoot, d.ws, d.fanIn, d.fanInPtr, d.qmetrics, d.ampPtr, d.cboPtr, d.testedPtr,
                            d.lcom4Ptr, d.impurePtr, d.forChurn, d.redactCounts, d.redactPtr, d.notesPtr, d.notesDegraded, d.grepPhases, d.valueUses };
