@@ -725,6 +725,7 @@ for _g in \
     htmlmapcheck \
     htmlrendercheck \
     identitycheck \
+    identpartscheck \
     ifacedispatchcheck \
     ifacepeelcheck \
     impactdepthcheck \
