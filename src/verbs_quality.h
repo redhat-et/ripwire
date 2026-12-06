@@ -2343,8 +2343,8 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     if( p.staleCollapsed )
     {
         // idea #11: the collapse, named where its attributes are. No flag spelling (a double dash is illegal in a comment).
-        std::fputs( "stale_by_kind= splits stale= by ack kind (kind:N, comma-separated): on an answer with no regression the stale "
-                    "sa rows are collapsed to these counts when that saves at least a quarter of the bytes, and stale_next= is the call that prints them. ", out );
+        std::fputs( "stale_by_kind= splits stale= by ack kind (kind:N, comma-separated): the stale sa rows are collapsed to these "
+                    "counts when that saves at least a quarter of the bytes (r rows are never collapsed), and stale_next= is the call that prints them. ", out );
     }
     std::fputs( "-->", out );   // every section constant above ends with its own separating space
 }
@@ -3487,43 +3487,44 @@ void emitQdJsonRows( std::FILE* out, const std::vector<rw::quality::Regression>&
 
 // RENDER, --json — same regressions, keys mirror the XML attr names (kind/sym/members/tokens/was/now/sev/churn/surface).
 // jsonUnsupportedVerb already refused --quality-baseline/--quality-ack, so reaching here with cfg.json means the plain
-// --quality-delta report. Every optional root member is the JSON spelling of a QdRootField.
-void emitQualityDeltaJson( const QdReport& rep )
+// --quality-delta report. Every optional root member is the JSON spelling of a QdRootField. This is the document up to
+// its stale rows: the root, "r" and "oos" (emitQdJsonDocument, after the stale fold, closes it).
+void emitQdJsonDocumentHead( std::FILE* out, const QdReport& rep )
 {
     using namespace rw;
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
-    rw::emitTo( stdout, "{{\"baseline\":\"{}\",\"regressions\":{},\"minor\":{},\"acked\":{}{},"
+    rw::emitTo( out, "{{\"baseline\":\"{}\",\"regressions\":{},\"minor\":{},\"acked\":{}{},"
                  "\"preexisting-worse\":{},\"new-symbol\":{},\"gating\":{}{},\"api-new-surface\":{}{},\"r\":[",
                  jsonStr( basis.baseSel.marker ), basis.regs.size(), rep.counts.minor, c.part.ackedCount, rep.root.stale.json,
                  rep.counts.preexisting, rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.json, basis.apiNewSurface,
                  qdRootTail( rep.root, QdFormat::Json, {} ) );
-    emitQdJsonRows( stdout, basis.regs, /*gatingAllowed=*/true, basis.deltaRoot );
-    rw::emitRaw( stdout, "]," );
+    emitQdJsonRows( out, basis.regs, /*gatingAllowed=*/true, basis.deltaRoot );
+    rw::emitRaw( out, "]," );
     if( c.scope.active() )
     {
         // The JSON sibling of the XML out-of-scope element: a SEPARATE array, never a flag on a row
         // in "r", so a consumer that reads "r" and checks "gating" cannot accidentally count someone
         // else's debt as this run's. Emitted (possibly empty) whenever a scope was given, so its
         // absence means "no scope", never "no disclosed rows".
-        rw::emitRaw( stdout, "\"oos\":[" );
-        emitQdJsonRows( stdout, c.part.outOfScope, /*gatingAllowed=*/false, basis.deltaRoot );
-        rw::emitRaw( stdout, "]," );
+        rw::emitRaw( out, "\"oos\":[" );
+        emitQdJsonRows( out, c.part.outOfScope, /*gatingAllowed=*/false, basis.deltaRoot );
+        rw::emitRaw( out, "]," );
     }
-    std::fputs( quality::staleAcksJsonArray( rep.saRows ).c_str(), stdout );   // L2 — "sa":[...], same taxonomy as the XML sa= rows
-    std::fputs( quality::improvedJson( basis.extras.improved, basis.deltaRoot ).c_str(), stdout );   // QD-CREDIT-ROW (absent when none)
-    rw::emitRaw( stdout, "}" );
 }
 
-// idea #11 — THE CLEAN-TREE PAYLOAD. A regression-free answer folds its stale-ack rows to counts (stale= and
-// stale_by_kind=), and stale_next= is the call that prints them; on a tree that IS its HEAD (head_basis="identity": the
-// floor is this tree's own snapshot) with nothing else to disclose, the verdict is the whole answer. Foreign-scope rows are
-// never folded: they are about findings suppressed RIGHT NOW. --show-stale restores today's document byte for byte, so
-// every folded row and attribute is one flag away (PROCESS rule 5).
+// idea #11 — THE STALE FOLD. An answer folds its stale-ack rows to counts (stale= and stale_by_kind=), and stale_next= is
+// the call that prints them; on a tree that IS its HEAD (head_basis="identity": the floor is this tree's own snapshot) with
+// nothing else to disclose, the verdict is the whole answer. Foreign-scope rows are never folded: they are about findings
+// suppressed RIGHT NOW. Regression and out-of-scope rows are never folded either: stale acks never gate, so the rows an
+// agent acts on stay whole beside the count (STALE-ACK-FOLD, 2026-12-06: on this repo's 5-commit range the 234 stale rows
+// were 20 KB of a 25.7 KB answer whose 11 regression rows were 1.9 KB). --show-stale restores today's document byte for
+// byte, so every folded row and attribute is one flag away (PROCESS rule 5).
 struct QdStaleFold
 {
     bool        verdictOnly = false;   // the identity-tree VERDICT: the root line alone (qdNothingElseToDisclose)
-    std::string attrs;                 // stale_by_kind= + stale_next=, on the folded root
+    std::string attrs;                 // stale_by_kind= + stale_next=, on the folded XML root
+    std::string json;                  // the same two, as the "stale_by_kind"/"stale_next" members of the folded --json document
 };
 
 // The identity-tree verdict's precondition: a working-tree answer whose floor is this tree's own snapshot
@@ -3535,24 +3536,24 @@ bool qdNothingElseToDisclose( const QdReport& rep )
 {
     const QdComparison& c     = rep.c;
     const DeltaBasis&   basis = c.basis;
-    return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity"
+    return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity" && basis.regs.empty()
         && !c.scope.active() && c.part.foreignAcks.empty() && c.part.ackedCount == 0 && rep.configDiag.total() == 0 && rep.baselineAbsorbed == 0
         && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0
         && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.extras.apiUnread == 0;
 }
 
-// The stale fold this answer could ship (whether it PAYS is emitQualityDeltaXml's to measure), or nullopt when it has a
-// regression, an out-of-scope row, no stale ack, or --show-stale.
-template<class Escape>
-std::optional<QdStaleFold> qdStaleFold( const QdReport& rep, const Escape& ex )
+// The stale fold this answer could ship (whether it PAYS is emitQdFoldIfItPays' to measure), or nullopt when it has no
+// stale ack or --show-stale was passed.
+std::optional<QdStaleFold> qdStaleFold( const QdReport& rep )
 {
     using namespace rw;
     const QdComparison& c = rep.c;
-    if( !c.basis.regs.empty() || !c.part.outOfScope.empty() || c.cfg.showStale || rep.staleAcks.empty() )
+    if( c.cfg.showStale || rep.staleAcks.empty() )
     {
         return std::nullopt;
     }
     const std::string kinds  = quality::staleByKindValue( rep.staleAcks );   // shared with the MCP twin (lane lean2b)
+    std::vector<char> esc;
     // A range replay names the two commits this answer compared (CR721), not the symbolic range: HEAD~1..HEAD followed after
     // HEAD moved would compare another pair. It carries the --quality-kinds selector too, so the replay lists the stale acks
     // of the kinds this answer counted and no others, in either form.
@@ -3566,7 +3567,57 @@ std::optional<QdStaleFold> qdStaleFold( const QdReport& rep, const Escape& ex )
         replay += " " + rw::nextFlag( "--scope=", c.cfg.qualityScope );
     }
     return QdStaleFold{ .verdictOnly = qdNothingElseToDisclose( rep ),
-                        .attrs       = " stale_by_kind=\"" + ex( kinds ) + "\"" + rw::nextAttrXml( replay + " --show-stale", "stale_next" ) };
+                        .attrs       = " stale_by_kind=\"" + std::string( escapeXml( kinds, esc ) ) + "\"" + rw::nextAttrXml( replay + " --show-stale", "stale_next" ),
+                        .json        = "\"stale_by_kind\":\"" + jsonStr( kinds ) + "\"" + rw::nextFieldJson( replay + " --show-stale --json", "stale_next" ) };
+}
+
+// A FOLD ships only when it PAYS (compactlegend.h foldPays: shorter by its margin, as written AND as the compact layer
+// delivers it), in both formats. `render( out, fold )` writes one whole document; both candidates are rendered and measured,
+// and the full document (fold null) wins a fold that does not pay or a failed render.
+template<class Render>
+void emitQdFoldIfItPays( const std::optional<QdStaleFold>& fold, const Render& render )
+{
+    using namespace rw;
+    if( !fold )
+    {
+        render( stdout, nullptr );
+        return;
+    }
+    const Rendered full   = renderToString( [ & ]( std::FILE* f ) { render( f, nullptr ); } );
+    const Rendered folded = renderToString( [ & ]( std::FILE* f ) { render( f, &*fold ); } );
+    if( !full.ok || !folded.ok )
+    {
+        // renderToString DISCLOSEd the failed buffer; the full document is the superset, written straight to stdout
+        render( stdout, nullptr );
+        return;
+    }
+    const std::string& chosen = foldPays( folded.text, full.text ) ? folded.text : full.text;   // compactlegend.h: the margin and why
+    std::fwrite( chosen.data(), 1, chosen.size(), stdout );
+}
+
+// The whole --json document over one FILE*. `fold` null renders every stale row as "sa"; otherwise "sa" carries only the
+// foreign-scope rows (absent when there are none) and the fold's "stale_by_kind"/"stale_next" stand where the rest were —
+// the MCP quality_delta twin's folded shape.
+void emitQdJsonDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* fold )
+{
+    using namespace rw;
+    emitQdJsonDocumentHead( out, rep );
+    const std::vector<quality::StaleAck>& served = fold != nullptr ? rep.c.part.foreignAcks : rep.saRows;
+    if( fold == nullptr || !served.empty() )
+    {
+        std::fputs( quality::staleAcksJsonArray( served ).c_str(), out );   // L2 — "sa":[...], same taxonomy as the XML sa= rows
+        rw::emitRaw( out, fold != nullptr ? "," : "" );
+    }
+    std::fputs( fold != nullptr ? fold->json.c_str() : "", out );
+    std::fputs( quality::improvedJson( rep.c.basis.extras.improved, rep.c.basis.deltaRoot ).c_str(), out );   // QD-CREDIT-ROW (absent when none)
+    rw::emitRaw( out, "}" );
+}
+
+// RENDER, --json.
+void emitQualityDeltaJson( const QdReport& rep )
+{
+    emitQdFoldIfItPays( qdStaleFold( rep ),
+                        [ & ]( std::FILE* out, const QdStaleFold* fold ) { emitQdJsonDocument( out, rep, fold ); } );
 }
 
 // The whole XML document over one FILE*: legend, root, rows, improvements, the out-of-scope disclosure and the <sa> rows.
@@ -3652,32 +3703,16 @@ void emitQdVerdict( std::FILE* out, const QdReport& rep, const QdStaleFold& fold
 // ONE state per run, the one in force, rather than all five on every call (emitQualityDeltaLegend).
 // Fix round 1 (rv-lean-trio item 5, owner ruling 5): a fold ships only when it PAYS (compactlegend.h foldPays: shorter
 // by its margin, as written AND as the compact layer delivers it). The whole XML document is one renderer over a FILE*,
-// so both candidates are rendered and measured, and the full document wins a fold that does not pay or a failed render
-// (fx, dirty tree, one stale ack: 1512 B folded vs 1481 B full).
+// so emitQdFoldIfItPays renders and measures both candidates, and the full document wins a fold that does not pay or a
+// failed render (fx, dirty tree, one stale ack: 1512 B folded vs 1481 B full).
 void emitQualityDeltaXml( const QdReport& rep )
 {
-    using namespace rw;
-    std::vector<char>                esc;
-    const std::optional<QdStaleFold> fold = qdStaleFold( rep, [ & ]( std::string_view s ) -> std::string { return std::string( escapeXml( s, esc ) ); } );
-    if( !fold )
-    {
-        emitQdXmlDocument( stdout, rep, /*fold=*/nullptr );
-        return;
-    }
-    const Rendered full   = renderToString( [ & ]( std::FILE* f ) { emitQdXmlDocument( f, rep, /*fold=*/nullptr ); } );
-    const Rendered folded = renderToString( [ & ]( std::FILE* f )
-                                            {
-                                                if( fold->verdictOnly ) { emitQdVerdict( f, rep, *fold ); }
-                                                else { emitQdXmlDocument( f, rep, &*fold ); }
-                                            } );
-    if( !full.ok || !folded.ok )
-    {
-        // renderToString DISCLOSEd the failed buffer; the full document is the superset, written straight to stdout
-        emitQdXmlDocument( stdout, rep, /*fold=*/nullptr );
-        return;
-    }
-    const std::string& chosen = foldPays( folded.text, full.text ) ? folded.text : full.text;   // compactlegend.h: the margin and why
-    std::fwrite( chosen.data(), 1, chosen.size(), stdout );
+    emitQdFoldIfItPays( qdStaleFold( rep ),
+                        [ & ]( std::FILE* out, const QdStaleFold* fold )
+                        {
+                            if( fold != nullptr && fold->verdictOnly ) { emitQdVerdict( out, rep, *fold ); }
+                            else { emitQdXmlDocument( out, rep, fold ); }
+                        } );
 }
 
 // --quality-baseline / --quality-delta (the convergence-loop oracle): snapshot ccx + clone groups + dead candidates to

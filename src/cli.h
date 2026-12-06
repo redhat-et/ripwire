@@ -393,7 +393,7 @@ struct Config
     bool             allowDirty      = false;              // --allow-dirty: let --quality-baseline pin on a tree that DIFFERS from HEAD (H11) — the sidecar is
                                                             // then stamped dirty=1/absorbed=N and every later --quality-delta carries baseline_absorbed=
     bool             showStale       = false;              // --show-stale: with --quality-delta, print the stale-ack rows (and the full header) a
-                                                            // regression-free answer collapses to counts (idea #11)
+                                                            // default answer collapses to counts (idea #11; STALE-ACK-FOLD: with <r> rows too)
     bool             qualityDelta    = false;              // --quality-delta: report only code-quality regressions vs that baseline (exit 2 if any MAJOR unacked one)
     std::string_view qualityDeltaRange;                    // --quality-delta=REV|A..B (R-I): compare two COMMITTED trees instead of the working
                                                             // tree vs a baseline — the WAVE-level measurement. Same grammar --dmm= takes
@@ -1978,8 +1978,8 @@ inline constexpr char kHelpHead[] =
         "                               (with --quality-baseline) pin anyway: the sidecar is stamped with the dirty pin and the absorbed count, and every\n"
         "                               later --quality-delta against it carries baseline_absorbed=\"N\" — so a green exit beside that attribute reads as\n"
         "                               \"clean SINCE THE PIN\", never \"clean\". Refused alone.\n"
-        "    --show-stale               (with --quality-delta) print the stale-ack rows and the full header a clean answer collapses\n"
-        "                               — a regression-free answer keeps only stale= and stale_by_kind= (its <sa> rows collapsed), and on a tree\n"
+        "    --show-stale               (with --quality-delta) print the stale-ack rows and the full header the default answer collapses\n"
+        "                               — the default keeps stale= and stale_by_kind= (its <sa> rows collapsed, every <r> row kept), and on a tree\n"
         "                               that IS its HEAD only the verdict; either fold only when it saves a quarter of the bytes. Refused alone.\n"
         "    --quality-delta            before a PR: report ONLY what your change made worse, across 14 kinds\n"
         "                               — pair with --test-gate. Each kind is measured against the baseline (complexity/verbosity/nesting/params/dup/dead/api-surface + error-masking/short-horizon-churn/new-clone-of-reused-helper + placeholder + defect-shape + tangle + coupling at class/file/dir);\n"
@@ -5761,10 +5761,10 @@ inline void validateModifierGuards( Config& c ) noexcept
     // baseline arm) and reaches nothing else, so alone it is the accept-and-ignore class every modifier
     // around it refuses. Named with the flag it modifies, because a caller who typed it alone was reaching
     // for that verb.
-    // idea #11: --show-stale restores the rows a regression-free --quality-delta collapses, and is read nowhere else.
+    // idea #11: --show-stale restores the stale rows --quality-delta collapses, and is read nowhere else.
     if( c.showStale && !c.qualityDelta )
     {
-        rw::emitRaw( stderr, "ripwire: --show-stale modifies --quality-delta (it prints the stale-ack rows a regression-free answer collapses) — pass both (e.g. ripwire <dir> --quality-delta --show-stale)\n" );
+        rw::emitRaw( stderr, "ripwire: --show-stale modifies --quality-delta (it prints the stale-ack rows the default answer collapses) — pass both (e.g. ripwire <dir> --quality-delta --show-stale)\n" );
         c.ok = false;
     }
 

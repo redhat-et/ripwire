@@ -1153,7 +1153,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "h", "hm n= h= in= site= posts= cands=K: a posted class (widest first), its handler name, first post site, K defs of h=; <h n= p=> every handler def when handlers= <= 16", true, "hm", MapHeaderRead::No, {}, "path" },
     // quality-delta: src/verbs_quality.h (root emit) + src/quality.h identityDisclosure
     { "stale", "stale=N: ack ledger rows whose target no longer applies (sa rows); never gating", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
-    // idea #11 (lane lean-trio): present-only, on a regression-free answer whose stale sa rows were collapsed to counts
+    // idea #11 (lane lean-trio): present-only, on an answer whose stale sa rows were collapsed to counts (any r rows stay)
     { "stale_by_kind", "stale_by_kind=: stale= split by ack kind (kind:N,...); the sa rows are collapsed", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     { "stale_next", "stale_next=: the call printing the sa rows and the full header", false, "quality-delta", MapHeaderRead::No, {}, "quality-delta" },
     // D4 (src/quality.h ratchetAttrsXml): present when the tangle ratchet read its reference point
