@@ -227,6 +227,14 @@ Discloses: `capped`, `bridges_capped`, `count_capped`, `files_capped`, `inc_capp
 | `kIntFlagMax` | `1000000000` | — | parsePosInt/parseNonNegInt's own overflow ceiling |
 | `kPageValueMax` | `1000000000` | — | — |
 
+### `src/cloneblock.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kBlockMaxBucket` | `64` | — | a selected gram in more bodies than this seeds nothing (boilerplate) |
+
 ### `src/cloneidiom.h`
 
 Discloses: **none**
