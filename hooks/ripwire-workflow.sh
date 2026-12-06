@@ -107,8 +107,21 @@ text="$( < "$here/ripwire-workflow.md" )"   # the trailing newline is dropped, a
 kRepeatsBlock=( "- how does X work" "- where is X defined" "- who calls X" "- what breaks if I change X"
                 "- after changing a function's signature" "If the answer already holds" "Read only the lines you need"
                 "Subagents: start each prompt" "Before you say done" )
-blurb="$( ripwire wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' )"
-if [ -n "$blurb" ] && . "$here/ripwire-claudemd.sh" 2>/dev/null && claudeMdHoldsBlurb "$dir" "$blurb"
+# The block is cut out of `ripwire wrap claude` with parameter expansion, not sed: a SessionStart hook has a 5 s budget, and on a
+# loaded machine each process it starts costs a few hundred ms (L4 slice smoke, 12-06: the hook timed out at load average 15).
+blurb=""
+wrapped="$( ripwire wrap claude 2>/dev/null )"
+if [[ "$wrapped" == *$'\n# --- paste into '*$'\n# --- end paste ---'* ]]
+then
+    blurb="${wrapped#*$'\n# --- paste into '}"
+    blurb="${blurb#*$'\n'}"
+    blurb="${blurb%%$'\n# --- end paste ---'*}"
+    while [[ "$blurb" == *$'\n' ]]
+    do
+        blurb="${blurb%$'\n'}"
+    done
+fi
+if [ -n "$blurb" ] &&. "$here/ripwire-claudemd.sh" 2>/dev/null && claudeMdHoldsBlurb "$dir" "$blurb"
 then
     kept=""
     while IFS= read -r line
