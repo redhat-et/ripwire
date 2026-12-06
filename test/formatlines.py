@@ -90,7 +90,7 @@ def page_rows(xml, verb):
             rows += [(a['p'], item.rpartition(':')[2], None) for item in a.get('sym', '').split(',')]
         elif verb == 'quality-delta' and name in ('r', 'i') and 'p' not in a:   # a file-scope row: its sym= is the file
             rows.append((a.get('sym') if a.get('at') == 'file' else None, None, None))
-        elif name == 'c' and 'p' not in a and verb in ('expand', 'exemplar'):
+        elif name == 'c' and 'p' not in a and verb in ('expand', 'exemplar', 'for'):
             rows.append((None, a.get('l'), None))
         elif 'p' in a:
             p, l = a['p'], a.get('l')

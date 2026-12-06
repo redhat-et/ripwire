@@ -387,7 +387,7 @@ struct RoleRule
     std::string_view verb, element, role;   // verb "*": any verb
 };
 // What a located element is in each answer. A role ending in ':' takes the row's own kind (role=/kind=) after it.
-inline constexpr std::array<RoleRule, 26> kRoles{ {
+inline constexpr std::array<RoleRule, 28> kRoles{ {
     { "callers", "s", "caller" }, { "callees", "s", "callee" }, { "*", "def", "def" }, { "defs", "d", "def" },
     { "impact", "s", "reach" }, { "impact", "rf", "file" }, { "impact", "f", "importer" }, { "impact", "t", "reach" },
     { "uses", "u", "use:" }, { "grep", "hit", "hit" }, { "*", "dc", "declined" }, { "exemplar", "exemplar", "exemplar" },
@@ -395,6 +395,7 @@ inline constexpr std::array<RoleRule, 26> kRoles{ {
     { "test-gate", "u", "untested" }, { "test-gate", "t", "test" }, { "for", "d", "def" }, { "for", "t", "file" },
     { "for", "skip", "skip" }, { "grep", "f", "" }, { "callers", "dc", "declined" }, { "callees", "dc", "declined" },
     { "uses", "dc", "declined" }, { "impact", "dc", "declined" },
+    { "for", "h", "hop" }, { "for", "y", "sym" },
 } };
 
 // The role of `n` in a `verb` answer: "" for a section (no location of its own), else its role.
