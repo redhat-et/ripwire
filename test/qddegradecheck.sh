@@ -42,7 +42,7 @@
 #   (G) near misses under project:1: an empty diff, a rename-only diff, a non-code-only diff, and A..A.
 #   (H) --quality-kinds: unknown kind refused naming the 12; refused beside --quality-ack; each single kind = (A)'s rows of
 #       that kind (duplication: plus the per-group duplication row of each (A) reuse row); all 12 named = byte-identical to no flag; on the working-tree form (CHECK-DEFAULTS) a selected kind's rows
-#       are the full working-tree answer's rows of it, and all 13 named = that answer byte for byte.
+#       are the full working-tree answer's rows of it, and all 15 named = that answer byte for byte.
 #   (I) --quality-ack is never pre-empted by the projection (review C2: project:1 acks in full, the same ledger as an
 #       unpressured ack); a real stop (crawl:12) refuses it (exit 5) and leaves the ledger untouched.
 #   (J) --scope naming an unchanged file under pressure is not refused as "names nothing indexed".
@@ -378,15 +378,16 @@ qdin "$FW" "$BIN" . --quality-delta --no-cache; wrc=$RC; cp "$WORK/o" "$WORK/W.x
 [ -n "$( rows "$WORK/W.xml" complexity )" ] && [ -n "$( rows "$WORK/W.xml" error-masking )" ] \
     && ok "(H) presence: the working-tree answer has complexity and error-masking rows (rc=$wrc)" \
     || no "(H) presence: the working-tree answer lacks complexity or error-masking rows (rc=$wrc): $( head -c 300 "$WORK/e" )"
+NOTHERS=$(( $( printf '%s\n' "$ALL15" | tr ',' '\n' | grep -c . ) - 1 ))   # every kind but the selected one
 for k in complexity error-masking; do
     qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$k" --no-cache
     if [ "$( rows "$WORK/o" )" = "$( rows "$WORK/W.xml" "$k" )" ] && [ -n "$( rows "$WORK/o" )" ] && [ "$( attr "$WORK/o" skipped_why )" = selector ] \
-       && [ "$( attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -c . )" = 13 ] && ! attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -qx "$k"; then
-        ok "(H) working tree --quality-kinds=$k: exactly the full answer's $k rows, the other 13 in kinds_skipped= (selector)"
+       && [ "$( attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -c . )" = "$NOTHERS" ] && ! attr "$WORK/o" kinds_skipped | tr ',' '\n' | grep -qx "$k"; then
+        ok "(H) working tree --quality-kinds=$k: exactly the full answer's $k rows, the other $NOTHERS in kinds_skipped= (selector)"
     else no "(H) working tree --quality-kinds=$k: rc=$RC rows=$( rows "$WORK/o" | grep -c . ) want $( rows "$WORK/W.xml" "$k" | grep -c . ) why=$( attr "$WORK/o" skipped_why ) skipped=$( attr "$WORK/o" kinds_skipped ) stderr: $( head -c 200 "$WORK/e" )"; fi
 done
 qdin "$FW" "$BIN" . --quality-delta "--quality-kinds=$ALL15" --no-cache
-if [ "$RC" = "$wrc" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/W.xml"; then ok "(H) working tree, all 13 named: byte-identical to no selector"; else no "(H) working tree, all 13 named: rc=$RC (want $wrc) or output differs"; fi
+if [ "$RC" = "$wrc" ] && grep -q '<quality-delta ' "$WORK/o" && cmp -s "$WORK/o" "$WORK/W.xml"; then ok "(H) working tree, all 15 named: byte-identical to no selector"; else no "(H) working tree, all 15 named: rc=$RC (want $wrc) or output differs"; fi
 # A single clone kind keeps its per-group rows (#809, the 0.7.1 notes): one clone, one row is a merge of the full answer, so
 # --quality-kinds=duplication prints (A)'s duplication rows PLUS the duplication row of each group (A) reports as
 # new-clone-of-reused-helper — exactly one per reuse row, same members, and no other.
