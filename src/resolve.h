@@ -5901,8 +5901,8 @@ inline std::pair<rw::FileAdjacency, WsIncludeCtx> buildPreciseIncludeAdjWithCont
 // buildGraph's call-narrow build (forCallNarrow) is a different graph and is not memoized.
 //
 // WHEN IT IS SERVED. Only to the IngestResult it was built from, identified by the data pointer and size of the two arrays
-// a build reads rows from (files, includes). A copy shares the slot pointer (model.h) but has other arrays: it resets the
-// slot and builds its own. Never while the dependency log is armed (infra/depwatch.h): an armed computation records the
+// a build reads rows from (files, includes). A copy shares the slot pointer (model.h) but has other arrays: it takes a slot of
+// its own (includeAdjMemoOf) and builds there, leaving its source's slot as it was. Never while the dependency log is armed (infra/depwatch.h): an armed computation records the
 // config reads its result depends on (tsconfig files), and a served adjacency reads nothing — the build runs as before and
 // the memo is left as it was. Not stored in the warm snapshot: the whole build reads config files the tree key does not pin
 // (the slotreg rule, verbfs_slotreg.h `nowrite=reads`).
@@ -5920,11 +5920,21 @@ struct IncludeAdjMemo
     std::optional<rw::FileAdjacency> cChain;           // the narrowed build (deduped), when it was built alone
 };
 
+// A copied IngestResult shares its source's slot pointer. When that slot is already claimed for OTHER arrays, this ingest takes a slot of
+// its own instead of resetting the shared one (CodeRabbit #1009 #20: two copies asked in turn reset each other's adjacency, and every
+// request rebuilt it). The ingest that claimed the slot keeps it; a re-filled ingest (new arrays) gets a fresh slot, as the reset gave.
+inline bool includeAdjMemoClaimedElsewhere( IncludeAdjMemo& m, const IngestResult& ing )
+{
+    const std::scoped_lock hold( m.guard );
+    return m.filesRows != nullptr
+        && ( m.filesRows != ing.files.data() || m.filesSize != ing.files.size() || m.includesRows != ing.includes.data() || m.includesSize != ing.includes.size() );
+}
+
 inline std::shared_ptr<IncludeAdjMemo> includeAdjMemoOf( const IngestResult& ing )
 {
     static std::mutex      slotGuard;   // the slot is a mutable member: two threads asking about one ingest must not both fill it
     const std::scoped_lock hold( slotGuard );
-    if( !ing.includeAdjMemo )
+    if( !ing.includeAdjMemo || includeAdjMemoClaimedElsewhere( *ing.includeAdjMemo, ing ) )
     {
         ing.includeAdjMemo = std::make_shared<IncludeAdjMemo>();
     }
