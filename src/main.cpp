@@ -25,6 +25,7 @@
 #include "pathgaps.h"              // PATH-GAP: --path's gap analysis + clause, shared with MCP path_between
 #include "defslookup.h"            // D2: --defs and --path's inline alternatives (lookupDefs)
 #include "pathpairs.h"             // TRACE-EP: --path's reaching definition pairs, shared with MCP path_between
+#include "lineform.h"              // FORMAT-LINES: --format=lines, one line per result, a pass over the finished page
 #include "columnar.h"              // RESEARCH lever 1: opt-in columnar re-serialization for the flat list verbs (--format=columnar)
 #include "redact.h"                // RedactCounts + reportRedactions for the emitted-body secret redaction
 #include "filter.h"
@@ -4693,7 +4694,7 @@ static void discloseGitWalkCuts( const rw::Config& cfg, char** argv )
     const std::string sentence = rw::gitWalkCutSentence( cuts );
     // The servers' stdout is the protocol, so a comment there is a line no client can parse: they carry the sentence per request in the
     // envelope (`_history_cut`, mcp.h) and here only on stderr.
-    if( !cfg.json && !cfg.candidates && !cfg.sarif && !cfg.mcp && !cfg.lsp && cfg.listen.empty() && !certainlyNonXmlAnswer( cfg, argv ) )
+    if( !cfg.json && !cfg.candidates && !cfg.formatLines && !cfg.sarif && !cfg.mcp && !cfg.lsp && cfg.listen.empty() && !certainlyNonXmlAnswer( cfg, argv ) )
     {
         rw::emitTo( stdout, "<!--{}-->\n", sentence.c_str() );
     }
@@ -4726,7 +4727,7 @@ static void discloseHistoryPolicy( const rw::Config& cfg, char** argv )
         return;
     }
     // the same stream rule as history_cut (discloseGitWalkCuts): a comment where the answer can hold one, never on a protocol stream
-    if( !cfg.json && !cfg.candidates && !cfg.sarif && !cfg.mcp && !cfg.lsp && cfg.listen.empty() && !certainlyNonXmlAnswer( cfg, argv ) )
+    if( !cfg.json && !cfg.candidates && !cfg.formatLines && !cfg.sarif && !cfg.mcp && !cfg.lsp && cfg.listen.empty() && !certainlyNonXmlAnswer( cfg, argv ) )
     {
         rw::emitTo( stdout, "<!--{}-->\n", rw::xmlCommentText( sentence ) );   // `--` is not well-formed in a comment
     }
@@ -5087,11 +5088,37 @@ int main( int argc, char** argv )
     return rc;
 }
 
+// FORMAT-LINES (lineform.h): the run's whole page, every post-pass included, captured and served as lines. The page is the one the
+// run without the flag prints, so the records are its rows; a capture that failed serves the page itself and says so.
+static int runAsLines( const rw::Config& cfg, char** argv )
+{
+    StdoutCapture                       out( true );
+    const int                           rc  = runWithCompactLegend( cfg, argv );
+    const std::optional<StdoutCaptured> cap = out.finish();
+    if( !cap || cap->failed || !cap->restored )
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "the page is served in its own form and stderr says so",
+                  "runAsLines: the page could not be captured — it is served as XML, not as lines" );
+        std::fputs( "ripwire: --format=lines could not capture the answer — it is served as the page instead\n", stderr );
+        return cap && !cap->failed && cap->restored ? emitCapturedDoc( cap->bytes, rc ) : rc;
+    }
+    if( cap->bytes.empty() )
+    {
+        return rc;   // a refusal: stderr says why, the exit code says what happened
+    }
+    const rw::lineform::Encoded lines = rw::lineform::encode( cap->bytes );
+    if( !lines.encoded )
+    {
+        std::fputs( "ripwire: --format=lines: this answer is not a page of rows — it is served as printed\n", stderr );
+    }
+    return emitCapturedDoc( lines.text, rc );
+}
+
 // Everything main() does after the fork seam: the verb, then the memory guard's backstop and peak disclosure.
 static int finishMainRun( const rw::Config& cfg, char** argv )
 {
     using namespace rw;
-    const int rc = runWithCompactLegend( cfg, argv );
+    const int rc = cfg.formatLines ? runAsLines( cfg, argv ) : runWithCompactLegend( cfg, argv );
     discloseGitWalkCuts( cfg, argv );
     discloseHistoryPolicy( cfg, argv );
     // #350: the backstop — an ingest the memory guard stopped inside a verb that does not read the stop (memguard.h).
@@ -6826,6 +6853,10 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     // the exact gap notesPtr's own nullptr would otherwise hide (see MainDispatch::notesDegraded).
     const bool                        notesDegraded = noteIndex.degraded;
 
+    if( cfg.formatLines )
+    {
+        rw::lineform::noteSpans( ing, cfg.roots );   // FORMAT-LINES: the spans the line form reads ends from, after the verb's ingest is gone
+    }
     // Phase B7.2: bundle the shared post-graph state; each verb handler below reads what it needs.
     const MainDispatch dsp{ cfg, ing, g, root, multiRoot, ws, fanIn, fanInPtr, qmetrics,
                            ampPtr, cboPtr, testedPtr, lcom4Ptr, impurePtr, forChurn, redactCounts, redactPtr, notesPtr,

@@ -91,6 +91,9 @@ struct Config
                                                            // rerankers — one <cand r= s= n= id= k= p= l=><sig>…</sig></cand> row
                                                            // per --for/--query result (NO lens extras, NO doc bodies). Composes
                                                            // with --top-k. Still XML (G4). Default (unset) leaves output unchanged.
+    bool             formatLines     = false;              // --format=lines (lane FORMAT-LINES, lineform.h): the finished page of a row verb
+                                                           // re-encoded as one line per result (LOC SYM ROLE [k=v] [| TEXT]) for scripts.
+                                                           // A pass over the page's bytes: the page itself never changes.
     bool             json            = false;              // --json (L2): the SAME content as the XML, machine-parseable, for the
                                                            // CORE verbs ONLY (default map, --for, --pack-task, --callers/--callees/
                                                            // --impact, --quality-delta, --test-gate). Keys mirror the XML attr names
@@ -4513,6 +4516,47 @@ inline void validateColumnarVerb( Config& c ) noexcept
     c.ok = false;
 }
 
+// FORMAT-LINES — --format=lines re-encodes the finished page of the ten row verbs (lineform.h). Any other verb, another output
+// shape beside it, an asked legend posture (the form serves no legend) or --rows=elements (the form reads rows, not their XML
+// spelling) refuses with exit 1 rather than being accepted and ignored — the §A5b rule columnar's guard above keeps.
+inline bool formatLinesVerb( const Config& c ) noexcept
+{
+    const std::string_view named[] = { c.forTask, c.callers, c.callees, c.defsSpec, c.impactSym, c.usesSym, c.grep, c.exemplar };
+    return c.qualityDelta || c.testGate || !c.expand.empty() || std::ranges::any_of( named, []( std::string_view v ) { return !v.empty(); } );
+}
+
+inline std::string_view formatLinesConflict( const Config& c ) noexcept
+{
+    if( c.json ) { return "--json"; }
+    if( c.columnar ) { return "--format=columnar"; }
+    if( c.candidates ) { return "--format=candidates"; }
+    if( !c.legendDefaulted && !c.legend.empty() ) { return "--legend="; }
+    if( c.rowsSpec == "elements" ) { return "--rows=elements"; }
+    if( c.mcp || c.lsp || !c.listen.empty() ) { return "a server mode (--mcp/--lsp/--listen)"; }
+    return {};
+}
+
+inline void validateFormatLines( Config& c ) noexcept
+{
+    if( !c.formatLines )
+    {
+        return;
+    }
+    if( const std::string_view other = formatLinesConflict( c ); !other.empty() )
+    {
+        rw::emitTo( stderr, "ripwire: --format=lines and {} are two output shapes for one answer — pass one, not both "
+                            "(e.g. ripwire <dir> --callers=SYM --format=lines)\n", other );
+        c.ok = false;
+        return;
+    }
+    if( !formatLinesVerb( c ) )
+    {
+        rw::emitRaw( stderr, "ripwire: --format=lines re-encodes the row verbs only — supported: --for, --callers/--callees, --defs, --impact, "
+                             "--uses, --grep, --exemplar, --quality-delta, --test-gate, --expand (e.g. ripwire <dir> --callers=SYM --format=lines)\n" );
+        c.ok = false;
+    }
+}
+
 // §B9 (capture-audit-4, 2026-07-30) — --top-k / --max-tokens on the report/paging family: the exact mirror
 // of validatePagingHonored above, same family (honorsPaging IS that family — reused directly rather than
 // re-deriving a second list that could drift out of sync with it, the trap-ledger #6 lesson from the ruling
@@ -5667,6 +5711,7 @@ inline void validateModifierGuards( Config& c ) noexcept
     validateLspShaping( c );         // the server transport refuses the shaping knobs outright — see its header
 
     validateLegendModifier( c );
+    validateFormatLines( c );        // FORMAT-LINES: after the posture, which tells an asked legend from the default one
     validatePageBytes( c );          // AF1: after the posture, which decides whether the answer is answer-first at all
     applyExpandCeiling( c );         // CL1: a bare --expand's body budget keeps the whole answer under the output ceiling
     validateForClosedModifiers( c ); // FMT2 --rows= is lines|elements, NB1 --bodies= is inline|pointer; each with --for only
@@ -6719,9 +6764,13 @@ inline Config parseArgs( int argc, char** argv ) noexcept
                 {
                     c.candidates = true; // R6: flat top-K export for external rerankers
                 }
+                else if( v == "lines" )
+                {
+                    c.formatLines = true; // FORMAT-LINES: one line per result, a pass over the finished page (lineform.h)
+                }
                 else
                 {
-                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates)\n", std::string_view( v.data(), v.size() ) );
+                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates|lines)\n", std::string_view( v.data(), v.size() ) );
                     c.ok = false;
                     return c;
                 }

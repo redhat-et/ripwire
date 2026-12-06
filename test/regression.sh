@@ -619,6 +619,7 @@ for _g in \
     forliteralcheck \
     formanifestcheck \
     formatgatecheck \
+    formatlinescheck \
     formaxtokenscheck \
     formembernamescheck \
     fornotesbudgetcheck \
