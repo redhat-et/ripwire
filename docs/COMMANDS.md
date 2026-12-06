@@ -3019,7 +3019,7 @@ $ ./build/ripwire . --quality-baseline --allow-dirty
 
 ### `--show-stale`
 
-**Answers:** (with --quality-delta) print the stale-ack rows and the full header a clean answer collapses — a regression-free answer keeps only stale= and stale_by_kind= (its <sa> rows collapsed), and on a tree that IS its HEAD only the verdict;
+**Answers:** (with --quality-delta) print the stale-ack rows and the full header the default answer collapses — the default keeps stale= and stale_by_kind= (its <sa> rows collapsed, every <r> row kept), and on a tree that IS its HEAD only the verdict;
 
 either fold only when it saves a quarter of the bytes. Refused alone.
 
