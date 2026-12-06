@@ -22,6 +22,10 @@
 #       from the VERB-FS record (two `[verbfs] clones served=1` lines; one before the change), the served value holds the
 #       near-clone pair, and stdout + rc equal RIPWIRE_NO_VERBFS=1 (no record read or written).
 #   T3  a near-clone member edited after the record was written: stdout + rc equal RIPWIRE_NO_VERBFS=1.
+#   P   A SERVED FLOOR SAYS SO (non-NDEBUG fault switch RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO: the near-miss pair cap is 0, so the
+#       fixture reaches the cap a shipped corpus does not; its own cache directory, TMPDIR included: the ladder reads it first). The recording call discloses the cap; the
+#       second call is served both clone values from the record AND discloses the cap again (red before the cap-hit digest:
+#       the served value was a floor that said nothing); its stdout + rc equal the same fault under RIPWIRE_NO_VERBFS=1.
 # Counts are deterministic; wall time is never asserted.
 #
 # Usage:  bash test/qdpassoncecheck.sh [BIN]   |   RIPWIRE_BIN=build/ripwire bash test/qdpassoncecheck.sh
@@ -132,6 +136,23 @@ pairs="$( sed -n 's/.*ripwire: quality-passes .*type3_pairs=\([0-9][0-9]*\).*/\1
 if [ "${pairs:-0}" -ge 1 ]; then ok "T: premise — the fixture's near-clone pair is in the served value (type3_pairs=$pairs)"; else no "T: premise — type3_pairs=${pairs:-absent} (want >= 1)"; fi
 if [ "$served" = 2 ]; then ok "T: the exact groups and the near-miss pairs were both served from the record"; else no "T: $served '[verbfs] clones served=1' line(s) (want 2: the exact pass and the near-miss pass)"; fi
 same t2 tref T
+
+# ── P: a near-miss value computed at the pair cap is a floor; served from the record, it says so again ─────────────────
+capped(){ ( cd "$REPO" && env TMPDIR="$TMP/cachep" XDG_CACHE_HOME="$TMP/cachep" RIPWIRE_FAULT_TYPE3_PAIR_CAP_ZERO=1 ${2:+"$2"} RIPWIRE_STATS=1 "$BIN" . --quality-delta --legend=compact > "$TMP/$1.out" 2> "$TMP/$1.err" ); echo $? > "$TMP/$1.rc"; }
+caplines(){ grep -c 'Type-3 pair cap hit' "$TMP/$1.err"; }
+mkdir -p "$TMP/cachep"
+capped p1
+if [ "$( caplines p1 )" -ge 1 ]; then
+    ok "P: premise — the fault switch fires the pair cap on the recording call ($( caplines p1 ) disclosure line)"
+    capped p2
+    capped pref RIPWIRE_NO_VERBFS=1
+    served="$( grep -c '^\[verbfs\] clones served=1 ' "$TMP/p2.err" )"
+    if [ "$served" = 2 ]; then ok "P: premise — both clone values were served from the record"; else no "P: $served '[verbfs] clones served=1' line(s) (want 2)"; fi
+    if [ "$( caplines p2 )" -ge 1 ]; then ok "P: the served capped value discloses the cap"; else no "P: the served value is a floor and its call said nothing"; fi
+    same p2 pref P
+else
+    printf '  INFO  P this binary compiles fault switches out (NDEBUG); the arm runs on the plain-flavour leg\n'
+fi
 
 # ── U: an untracked file — identity basis with a baseline-file mask ───────────────────────────────────
 printf 'int untracked_helper( int z )\n{\n    return z - 1;\n}\n' > "$REPO/src/untracked.c"
