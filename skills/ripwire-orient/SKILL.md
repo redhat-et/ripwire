@@ -2,7 +2,7 @@
 name: ripwire-orient
 description: >
   Landing COLD, 'how does X work / where is Y', or briefing someone else: map first, read only what ranks
-  top. Page: `ripwire --help=orient`
+  top.
 allowed-tools: Bash, Read
 ---
 

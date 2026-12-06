@@ -2,7 +2,7 @@
 name: ripwire-fresh-eyes
 description: >
   Risk in code you did NOT write: hotspots, dead code, clones, cycles, layer rules. YOUR code →
-  quality-bar. Page: `ripwire --help=fresh-eyes`
+  quality-bar.
 allowed-tools: Bash, Read
 ---
 

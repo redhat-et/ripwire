@@ -1,8 +1,7 @@
 ---
 name: ripwire-quality-bar
 description: >
-  Code QUALITY of what YOU just wrote: --quality-delta once before 'done'; fix the rows that gate. Page:
-  `ripwire --help=quality-bar`
+  Code QUALITY of what YOU just wrote: --quality-delta once before 'done'; fix the rows that gate.
 allowed-tools: Bash, Read
 ---
 

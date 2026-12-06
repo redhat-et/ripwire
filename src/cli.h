@@ -20,9 +20,6 @@
 
 #include "ingest.h"   // rw::kDefaultMaxFileBytes — the canonical crawl size ceiling (--max-file-size)
 #include "version.h"  // configure-generated kRipwireVersion + short build info (--version)
-#include "embedded_workflow.h" // configure-generated rw::embedded_workflow::kText — --help=workflow
-#include "helptopics.h"        // rw::helptopics::kTopics — --help=TOPIC, the task pages bare --help lists first
-#include "infra/tablelookup.h" // rw::findByField — a --help=TOPIC name in kTopics
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "answergradeswitch.h" // rw::answergrade::kOn / kOff — the --answer-grade= closed set
 #include "lookupstopswitch.h" // rw::lookupstop::kOn / kOff — the --lookup-stop= closed set
@@ -3561,58 +3558,6 @@ inline bool printUsageTier( std::FILE* out, HelpTier tier, std::string_view want
 /// Print the authoritative CLI usage and flag catalog to the caller-provided output stream.
 inline void printUsage( std::FILE* out ) noexcept { printUsageTier( out, HelpTier::Full, {} ); }
 
-// THE TOPIC LIST bare --help prints first: one line per task page, then the workflow text's page. The pages are the
-// lean skill descriptions' pointer target (src/helptopics.h says why), so they lead the catalog instead of trailing it.
-inline void printHelpTopicList( std::FILE* out ) noexcept
-{
-    rw::emitRaw( out, "start here: one page per task (add --legend=full for every flag, the answer's legend and examples):\n" );
-    for( const rw::helptopics::Topic& t : rw::helptopics::kTopics )
-    {
-        rw::emitTo( out, "  ripwire --help={:<18}{}\n", t.name, t.summary );
-    }
-    rw::emitRaw( out, "  ripwire --help=workflow          the whole session routine: which command answers which question\n\n" );
-}
-
-// One task page. Concise: the page itself. Full (--legend=full anywhere on the line): the page, then each flag's full
-// entry (the --help=--FLAG text, the one source), the legend command, and worked examples.
-[[noreturn]] inline void serveHelpTopic( const rw::helptopics::Topic& t, bool full ) noexcept
-{
-    rw::emitTo( stdout, "ripwire --help={}: {}\n{}", t.name, t.summary, t.concise );
-    if( !full )
-    {
-        rw::emitTo( stdout, "More: ripwire --help={} --legend=full\n", t.name );
-        std::exit( 0 );
-    }
-    rw::emitRaw( stdout, "\nFlags, in full:\n" );
-    for( const std::string_view flag : t.flags )
-    {
-        if( !flag.empty() )
-        {
-            printUsageTier( stdout, HelpTier::Pick, flag );
-        }
-    }
-    if( !t.legendKey.empty() )
-    {
-        rw::emitTo( stdout, "\nThe answer's legend (every attribute it prints, defined):\n  ripwire --legend-dict={}\n", t.legendKey );
-    }
-    rw::emitTo( stdout, "\nWorked examples:\n{}", t.examples );
-    std::exit( 0 );
-}
-
-// Does argv carry --legend=full? A help page is served while parseArgs is still on the --help argument, so the level is
-// read from the whole line: `ripwire --help=orient --legend=full` and `ripwire --legend=full --help=orient` agree.
-[[nodiscard]] inline bool argvAsksFullLegend( int argc, char** argv ) noexcept
-{
-    for( int i = 1; i < argc; ++i )
-    {
-        if( std::string_view( argv[ i ] ) == "--legend=full" )
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 // `--help=X` — tier 2. Its own function rather than an arm inside parseArgs, which is already the
 // most complex function in this file and does not need eleven more branches to serve a help selector.
 [[noreturn]] inline void serveHelpSelector( std::string_view want ) noexcept
@@ -3627,17 +3572,6 @@ inline void printHelpTopicList( std::FILE* out ) noexcept
     // An honest miss names the tier that WOULD have the answer rather than printing it unasked.
     rw::emitTo( stderr, "ripwire: --help={} matched no flag or section — `ripwire --help` lists every row, `--help=all` is the whole catalog\n", std::string_view( want.data(), want.size() ) );
     std::exit( 2 );
-}
-
-// `--help=X` or `--help X`: the workflow text, a task page (its level read from the whole line), else the tier-2 selector.
-[[noreturn]] inline void serveHelpArg( std::string_view want, int argc, char** argv ) noexcept
-{
-    // The workflow text (which command answers which question), the bytes of hooks/ripwire-workflow.md and the README block.
-    if( want == "workflow" ) { rw::emitTo( stdout, "{}", rw::embedded_workflow::kText ); std::exit( 0 ); }
-    // A task page wins over a section whose heading contains the same word (`navigate` once printed the 28 KB "navigate /
-    // answer a question" family; `--help=answer` still does).
-    if( const rw::helptopics::Topic* t = rw::findByField( rw::helptopics::kTopics, &rw::helptopics::Topic::name, want ) ) { serveHelpTopic( *t, argvAsksFullLegend( argc, argv ) ); }
-    serveHelpSelector( want );
 }
 
 // A parse error is not a request for the catalog. Forgetting the positional <dir> is the most likely
@@ -6490,18 +6424,8 @@ inline Config parseArgs( int argc, char** argv ) noexcept
 
         // self-doc; first instinct must not error. Bare --help is TIER 1 (one line per row); --help=X
         // is tier 2 — the whole entry for one flag, one section, or `all` for the entire catalog.
-        if( a == "--help" || a == "-h" )
-        {
-            // `ripwire --help TOPIC`, the space form of --help=TOPIC: only a topic name is taken, so `--help .` stays the catalog.
-            if( i + 1 < argc && ( rw::findByField( rw::helptopics::kTopics, &rw::helptopics::Topic::name, std::string_view( argv[ i + 1 ] ) ) != nullptr || std::string_view( argv[ i + 1 ] ) == "workflow" ) )
-            {
-                serveHelpArg( argv[ i + 1 ], argc, argv );
-            }
-            printHelpTopicList( stdout );
-            printUsageTier( stdout, HelpTier::Concise, {} );
-            std::exit( 0 );
-        }
-        if( a.starts_with( "--help=" ) ) { serveHelpArg( a.substr( 7 ), argc, argv ); }   // never returns
+        if( a == "--help" || a == "-h" ) { printUsageTier( stdout, HelpTier::Concise, {} ); std::exit( 0 ); }
+        if( a.starts_with( "--help=" ) ) { serveHelpSelector( a.substr( 7 ) ); }   // never returns
 
         // --version — one line, exit 0. Version + compiler come from the SAME generated
         // version.h --help's "determinism" line points at (single source: project(ripwire VERSION ...)

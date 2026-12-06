@@ -2,7 +2,7 @@
 name: ripwire-change-check
 description: >
   Merge-SAFETY of a diff or PR: blast radius, tests to run, broken contracts, untrusted SKILL.md or
-  .mcp.json. Page: `ripwire --help=change-check`
+  .mcp.json.
 allowed-tools: Bash, Read
 ---
 
