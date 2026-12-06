@@ -5,6 +5,7 @@
 // Moved down from quality.h 2026-12-02 (WALK-CLOCK-SILENCE) so gitmine.h's slow-walk log can name the same directory without
 // reaching up into quality.h; quality.h re-exports it with a using-declaration, so quality::cacheDirLadder still resolves.
 
+#include <atomic>
 #include <cstdlib>
 #include <string>
 
@@ -48,37 +49,53 @@ struct CacheDirSource
     const char* location = "the platform temp directory";
 };
 
-inline std::string cacheDirLadder( CacheDirSource* source = nullptr )
+// #303: the rung that names the cache's parent directory: RIPWIRE_CACHE_DIR, TMPDIR, XDG_CACHE_HOME, or none (parent
+// "" = the per-uid fallback). A relative override is not usable (usable=false), so the ladder fails closed; its error
+// prints once per process, however many cache lookups ask (a plain run asks twice, one --for about fifteen times).
+struct CacheDirParent
 {
-    std::string parent;
-    CacheDirSource selected;
+    std::string    parent;
+    CacheDirSource source;
+    bool           usable = true;
+};
+
+inline CacheDirParent cacheDirParent()
+{
     if( const char* overrideDir = std::getenv( "RIPWIRE_CACHE_DIR" ); overrideDir && *overrideDir )
     {
-        selected = { "override", "RIPWIRE_CACHE_DIR" };
-        if( source )
+        const CacheDirSource source { "override", "RIPWIRE_CACHE_DIR" };
+        if( VALIDATE( os::path_is_absolute( overrideDir ), "RIPWIRE_CACHE_DIR must be absolute" ) )
         {
-            *source = selected;
+            return { overrideDir, source };
         }
-        if( !VALIDATE( os::path_is_absolute( overrideDir ), "RIPWIRE_CACHE_DIR must be absolute" ) )
+        static std::atomic<bool> warned { false };
+        if( !warned.exchange( true, std::memory_order_relaxed ) )
         {
             rw::emitTo( stderr, "ripwire: RIPWIRE_CACHE_DIR must be an absolute path — got '{}'\n", overrideDir );
-            return os::rebased_path( "/dev/null/ripwire-cache-unavailable" );
         }
-        parent = overrideDir;
+        return { "", source, false };
     }
-    else if( const char* tmpDir = std::getenv( "TMPDIR" ); tmpDir && *tmpDir )
+    if( const char* tmpDir = std::getenv( "TMPDIR" ); tmpDir && *tmpDir )
     {
-        selected = { "tmpdir", "TMPDIR" };
-        parent = tmpDir;
+        return { tmpDir, { "tmpdir", "TMPDIR" } };
     }
-    else if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
+    if( const char* xdgCache = std::getenv( "XDG_CACHE_HOME" ); xdgCache && *xdgCache )
     {
-        selected = { "xdg", "XDG_CACHE_HOME" };
-        parent = xdgCache;
+        return { xdgCache, { "xdg", "XDG_CACHE_HOME" } };
     }
+    return {};
+}
+
+inline std::string cacheDirLadder( CacheDirSource* source = nullptr )
+{
+    auto [parent, selected, usable] = cacheDirParent();
     if( source )
     {
         *source = selected;
+    }
+    if( !usable )
+    {
+        return os::rebased_path( "/dev/null/ripwire-cache-unavailable" );
     }
 
     const bool fallback = parent.empty();
