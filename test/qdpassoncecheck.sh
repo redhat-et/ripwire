@@ -124,6 +124,7 @@ same clean2 clean D
 # ── T: the near-miss pairs ride the clone record (QD-TYPE3-RECORD) ──────────────────────────────────────
 sleep 3   # a record keeps a file's signature only once it is settled (two seconds, src/verbfs.h)
 run_qd t1
+if answered t1; then ok "T: the recording call answered"; else no "T: the recording call exited $( cat "$TMP/t1.rc" )"; fi
 run_qd t2
 run_qd tref RIPWIRE_NO_VERBFS=1
 served="$( grep -c '^\[verbfs\] clones served=1 ' "$TMP/t2.err" )"

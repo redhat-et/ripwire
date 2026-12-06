@@ -34,6 +34,13 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-05, lane/qd-speed-1 (QD-SPEED round 1: lane/qd-snapshot-cost ac25c4ca8 + f26ca4fb2 cherry-picked onto the train tip
+#   3cb1c47d5): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot reads its quality keys, code lines, move
+#   identities, public surface and coupling facts from QdPassMemo (QD-PASS-ONCE: the same derivations, kept so computeDelta does
+#   not repeat them); the memo's one bodyHashSetsBySym pass now serves both bodyHashBySym (the folds) and v47 bodySetBySym (the
+#   keys with two or more definitions), as the train's addKindPasses built them; the manifest functions that are whole-tree passes
+#   gain a PROFILE_SCOPE_DESCRIBE line (compiled out unless -DRIPWIRE_PROFILE=ON). No record, key or blob byte changes, so
+#   kQSnapCacheScheme stays the train's 49 (the lane's own pin e38dd1618d… on 89c597dd4 is not taken). Hash c6892e0059…f4f806c9.
 # 2026-12-05, train integration/train-072-qd (#1008's m5-1204-qd linearized onto main d0d7aabfa): RE-PINNED ONCE with
 #   UPDATE_GOLDEN=1 on the train tip. Watched text: (1) kCacheVersion and kIngestCacheVersionMirror 59 -> 60 (debug-leftover:
 #   the construct hits gain the debug-print shape tag); (2) kQSnapCacheScheme 47 -> 49 in one step above main's v47
