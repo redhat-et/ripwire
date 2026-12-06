@@ -6770,7 +6770,7 @@ inline Config parseArgs( int argc, char** argv ) noexcept
                 }
                 else
                 {
-                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates|lines)\n", std::string_view( v.data(), v.size() ) );
+                    rw::emitTo( stderr, "ripwire: --format: unknown value '{}' (supported: xml|columnar|rows|candidates)\n", std::string_view( v.data(), v.size() ) );
                     c.ok = false;
                     return c;
                 }
