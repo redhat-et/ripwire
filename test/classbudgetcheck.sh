@@ -36,6 +36,8 @@
 #        row past the plain cut's pages 1-2 on page 1 and every plain page-1 row on page 1 or 2; a question-sites block leaves page 1
 #        for page 2 whole (deferred= names qs). (Q0) RIPWIRE_CAP_ORDER=0 states neither, and with ORD_BASE_BIN set (a build of the
 #        parent commit) RIPWIRE_CAP_ORDER=0 RIPWIRE_EXPLORATORY_CAP=12000 is byte-identical to it
+#   (QN) DEFERRED-NEEDS-NEXT (CodeRabbit #1009 #7): on src/infra questions a page 1 whose deferred= names qs has a next= whose page 2
+#        carries the block; a block whose bytes were the whole overflow stays on page 1 (counted, FAIL on zero)
 #   (R)  every run exited 0; (X) every page served is well-formed (xmllint when present); (Z) two ON runs are byte-identical (3 questions)
 # RED FIRST: on the parent build (no class budget) (P), (S), (K), (D), (L) and the --version arm fail; on the item-4 build (Q) and
 # the question-sites move fail (nothing reordered); (L) also fails on a build without
@@ -119,7 +121,7 @@ def rows(t):
     return keys
 on, off, on2 = {}, {}, {}
 seen = {"P": 0, "S": 0, "K7": 0, "K10": 0, "K0": 0, "N": 0, "D": 0, "D12": 0, "L": 0, "O": 0, "Ob": 0, "C": 0, "Cl": 0, "F": 0,
-        "Q0": 0, "Q": 0, "Qs": 0, "Qb": 0}
+        "Q0": 0, "Q": 0, "Qs": 0, "Qb": 0, "QNk": 0, "QNd": 0}
 SMALLCALLERS = re.compile(r'<graph_verb endpoints="subject" verb="--callers=[^"]*"[^>]*><callers [^>]*defs="1" count="[1-8]"')
 def first_row_block(t):
     """the name of page 1's first top-level row element after the root (comments skipped)"""
@@ -264,6 +266,26 @@ for i, (q, want, what, *where) in enumerate(QS):
         seen["Qs"] += 1
         say("qs" in (attr(root(on[i]), "deferred") or "").split() and qs0.group(0) in on2.get(i, ""),
             f"(Q) q{i}: the question-sites block ({len(qs0.group(0))} B) left page 1 for page 2: deferred= names qs and page 2 carries it whole")
+# (QN) DEFERRED-NEEDS-NEXT (CodeRabbit #1009 #7): a page 1 whose deferred= names qs carries the next= that serves the block, and page 2
+# carries it; when the block's bytes were the whole overflow (page 1 holds every row without it) the block stays on page 1. Red on
+# d0d7aabfa: these src/infra questions said deferred="qs" with no next=/pages= and the 5 question-sites entries were lost.
+QN = ["how is the emit fallback chosen when print is missing", "what happens when the output ceiling is exceeded",
+      "how does strkern pick the SIMD kernel", "how are environment knobs parsed"]
+CUR_ROOT = "src/infra"
+for j, q in enumerate(QN):
+    t = text(run(BIN, [f"--for={q}", "--no-cache"], tag="qn")); r = root(t)
+    if not r:
+        say(False, f"(QN) n{j}: no <ctx> page 1"); continue
+    if "<qs " in t:
+        seen["QNk"] += 1
+        say("qs" not in (attr(r, "deferred") or "").split(), f"(QN) n{j}: the question-sites block rides page 1 and deferred= does not name it")
+        continue
+    if "qs" not in (attr(r, "deferred") or "").split():
+        print(f"  ....  n{j} [{q[:50]}]: no question-sites block on this page"); continue
+    seen["QNd"] += 1
+    nx = attr(r, "next")
+    t2 = text(run(BIN, shlex.split(unesc(nx)) + ["--no-cache"], tag="qn-p2")) if nx else ""
+    say(nx is not None and "<qs " in t2, f"(QN) n{j}: deferred=\"qs\" with next={nx!r} whose page 2 carries the block ({'<qs ' in t2})")
 # an arm keeps its meaning; --version
 CUR_ROOT = "."
 arm = run(BIN, [f"--for={QS[13][0]}"], {"RIPWIRE_PAGE_BUDGET": "9000"}, tag="arm9000")
@@ -276,7 +298,8 @@ print(f"  counts: ON != OFF on {seen['P']} of {len(QS)}; capped pages {seen['S']
 for name, k in (("(P) questions where the switch changes the answer", "P"), ("(S) capped pages", "S"), ("(K) lookup-cap keys", "K7"),
                 ("(K) exploratory keys", "K10"), ("(K) exploratory keys under RIPWIRE_EXPLORATORY_CAP=0", "K0"), ("(N) row censuses", "N"), ("(D) cut pages", "D"), ("(D) pages steps 1-2 alone brought under", "D12"), ("(L) cut who-calls pages with a subject callers block", "L"),
                 ("(O) off answers", "O"), ("(C) spelled compact/dict lookup pages", "C"), ("(C) spelled last lookup pages", "Cl"), ("(F) spelled full lookup pages", "F"),
-                ("(Q0) plain-cut pages", "Q0"), ("(Q) reordered cut pages", "Q"), ("(Q) question-sites blocks moved to page 2", "Qs")):
+                ("(Q0) plain-cut pages", "Q0"), ("(Q) reordered cut pages", "Q"), ("(Q) question-sites blocks moved to page 2", "Qs"),
+                ("(QN) src/infra pages that keep the question-sites block on page 1", "QNk")):
     say(seen[k] > 0, f"{name}: {seen[k]} seen (an arm that saw nothing fails)")
 rcf = os.path.join(WORK, "rc_fail.txt")
 say(not os.path.exists(rcf), "(R) every run exited 0" + ("" if not os.path.exists(rcf) else ": " + open(rcf).read().strip().replace("\n", "; ")[:400]))
