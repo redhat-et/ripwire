@@ -135,6 +135,26 @@ inline std::string_view stripTrailingGroup( std::string_view f, char open, char 
 // drop a trailing balanced `<…>` template-argument group: `make<Foo,Bar>` -> `make`.
 inline std::string_view stripTemplateArgs( std::string_view f ) noexcept { return stripTrailingGroup( f, '<', '>' ); }
 
+/// A "…" / '…' literal with backslash escapes, opened at s[openIndex]: the index of the byte that closes it (its quote), or of the
+/// newline that ends its line unterminated (a scan resumes on the next line: a lone quote in broken code masks nothing past it),
+/// or npos when `s` ends inside it. ingest.cpp's ObjC header sniff and quality.h's documentation line rule (a Clojure docstring).
+inline std::size_t skipQuoted( std::string_view s, std::size_t openIndex, char quote ) noexcept
+{
+    for( std::size_t i = openIndex + 1; i < s.size(); ++i )
+    {
+        if( s[ i ] == '\\' )
+        {
+            ++i;   // the escaped byte, a quote included
+            continue;
+        }
+        if( s[ i ] == quote || s[ i ] == '\n' )
+        {
+            return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
 /// Strip exactly one matched `'...'`/`"..."` pair from `text` — the ONE quote-strip
 /// ingest_relations.h::importSpecifierText (a TS/JS/Python import/require specifier) and
 /// jsrunner.h::isNodeTestStringLiteral (#60's node:test import/require check) both apply to a `string`
