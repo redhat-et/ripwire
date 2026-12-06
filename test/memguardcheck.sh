@@ -671,7 +671,7 @@ fi
 RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_LARGEALLOC=off RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$EG" --no-cache --max-memory=64M >"$TMP/b8sp.out" 2>"$TMP/b8sp.err"; rc=$?
 # PARSE-POOL-MEM (owner 12-06, option b): an explicit --max-memory below the machine's own limit is a TARGET at the parse
 #   line — crossing it narrows the parse to one worker instead of stopping it — so the premise reads that line instead.
-if grep -q '^ripwire: the parse passed its line (half of the 64M limit, from --max-memory)' "$TMP/b8sp.err"; then
+if grep -q '^ripwire: passed half the 64M limit at [0-9]*M; going on with one worker' "$TMP/b8sp.err"; then
     ok "(B8se) premise: eager readings (the slowest host) reach the parse line on this fixture without the seam (rc=$rc)"
 else
     no "(B8se) premise: eager readings did not reach the parse line, so the arm below would prove nothing: $( b8why "$rc" "$TMP/b8sp.out" "$TMP/b8sp.err" )"
@@ -1201,7 +1201,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
     # limit) refuses the moment the trees in flight pass the limit, before any file completes, so it would decide the run instead.
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}quarantine_size_mb=0" RIPWIRE_MEM_BUDGET_MB=0 RIPWIRE_TEST_MEMGUARD=eager:1 "$BIN" "$EG12" --no-cache --max-memory=$B12LIM --top-k=3 >"$TMP/b12.out" 2>"$TMP/b12.err"; rc=$?
     hdr="$( grep -oE '<!-- files=[^>]*-->' "$TMP/b12.out" | head -1 )"
-    b12passed=0; grep -q "^ripwire: the parse passed its line (half of the $B12LIM limit" "$TMP/b12.err" && b12passed=1
+    b12passed=0; grep -q "^ripwire: passed half the $B12LIM limit at " "$TMP/b12.err" && b12passed=1
     b12trail="$b12trail [${b12lad[$b12i]} elems: rc=$rc passed_line=$b12passed]"
     if [ "$rc" = 0 ] && [ "$b12passed" = 1 ] && ! grep -q 'memory_stop=' "$TMP/b12.out"; then
         # the answer is the unconstrained one: same fixture, same readings, the machine's own limit (the overshoot's
@@ -1235,10 +1235,10 @@ if [ "$b12" = pass ]; then
 else
     no "(B12) rc=$rc header: $hdr stderr: $( grep '^ripwire:' "$TMP/b12.err" | head -c 200 ) rungs:$b12trail$b12diag"
 fi
-if [ "$b12" = pass ] && [ "$( grep -c '^ripwire: the parse passed its line' "$TMP/b12.err" )" = 1 ] \
-   && grep -q "^ripwire: the parse passed its line (half of the $B12LIM limit, from --max-memory) at a [0-9]*M footprint and goes on with one worker instead of stopping" "$TMP/b12.err" \
+if [ "$b12" = pass ] && [ "$( grep -c '^ripwire: passed half the ' "$TMP/b12.err" )" = 1 ] \
+   && grep -q "^ripwire: passed half the $B12LIM limit at [0-9]*M; going on with one worker, answer complete (the [0-9]*M default still stops a runaway)$" "$TMP/b12.err" \
    && ! grep -q '^ripwire: the memory guard stopped' "$TMP/b12.err"; then
-    ok "(B12b) one stderr line names the target, the footprint that passed its parse line, and that the parse went on with one worker; no stop line"
+    ok "(B12b) one stderr line names the limit, the footprint that passed half of it, that the parse went on with one worker, and the default that still stops a runaway; no stop line"
 else
     no "(B12b) stderr: $( grep '^ripwire:' "$TMP/b12.err" | head -c 250 )"
 fi
@@ -1366,8 +1366,8 @@ for i in range( 24 ):
 PYP
 RIPWIRE_STATS=1 "$BIN" "$PX" --no-cache --max-memory=64M >"$TMP/p3.out" 2>"$TMP/p3.err"; rc=$?
 "$BIN" "$PX" --no-cache >"$TMP/p3u.out" 2>/dev/null
-p3n="$( grep -c '^ripwire: one parse worker needs about ' "$TMP/p3.err" )"
-if [ "$p3n" = 1 ] && grep -q '^ripwire: one parse worker needs about [0-9]*M here .* over the parse line (half of the 64M limit, from --max-memory); --max-memory=[0-9]*M would fit' "$TMP/p3.err"; then
+p3n="$( grep -c '^ripwire: one parse worker needs ~' "$TMP/p3.err" )"
+if [ "$p3n" = 1 ] && grep -q '^ripwire: one parse worker needs ~[0-9]*M, over half the 64M limit; --max-memory=[0-9]*M fits — parsing on one worker anyway$' "$TMP/p3.err"; then
     ok "(P3) a limit below one worker's need: the projection line was seen once, before the parse, with the need and a --max-memory that fits"
 else
     no "(P3) projection lines seen: $p3n (want 1): $( grep '^ripwire:' "$TMP/p3.err" | head -c 300 )"
