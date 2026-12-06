@@ -3315,9 +3315,18 @@ EOF
 fx_run swap
 ds_has "$L swapped" format-arity legend gating
 if [ "$QD_OK" = 1 ]; then
-    if printf '%s' "$QD_OUT" | tr '>' '\n' | grep '<sa ' | grep 'kind="defect-shape"' | grep -q 'why="finding-gone"'; then ok "$L swapped: the ack of the fixed A is listed stale (finding-gone)"
-    else no "$L swapped: no finding-gone sa row for the ack of the fixed A"; fi
+    # STALE-ACK-FOLD (owner 12-06, "always fold stale acks"): the default answer folds the stale row to stale= +
+    # stale_by_kind= beside B's gating row; --show-stale prints it. RED on d0d7aabfa for the fold half (the row was inline).
+    if [ "$( hdr_attr stale )" = 1 ] && printf '%s' "$QD_OUT" | grep -q 'stale_by_kind="defect-shape:1"' \
+       && ! printf '%s' "$QD_OUT" | grep -q '<sa '; then ok "$L swapped: the ack of the fixed A is counted stale (stale=1, stale_by_kind=defect-shape:1), its row folded"
+    else no "$L swapped: the stale ack of the fixed A is not folded into stale=1 + stale_by_kind=defect-shape:1 (stale=$( hdr_attr stale ))"; fi
     if [ "$( hdr_attr acked )" = 0 ]; then ok "$L swapped: nothing is acked (A's ack does not cover B)"; else no "$L swapped: acked=$( hdr_attr acked ) — A's ack covered B"; fi
+fi
+fx_run swap --show-stale
+ds_has "$L swapped --show-stale" format-arity legend gating
+if [ "$QD_OK" = 1 ]; then
+    if printf '%s' "$QD_OUT" | tr '>' '\n' | grep '<sa ' | grep 'kind="defect-shape"' | grep -q 'why="finding-gone"'; then ok "$L swapped --show-stale: the ack of the fixed A is listed stale (finding-gone)"
+    else no "$L swapped --show-stale: no finding-gone sa row for the ack of the fixed A"; fi
 fi
 sed -i.bak 's|"c={}", c )|"c={}", c, a )|' "$WORK/swap_beside/a.cpp" && rm -f "$WORK/swap_beside/a.cpp.bak"
 fx_run swap_beside
