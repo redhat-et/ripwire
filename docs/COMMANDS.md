@@ -72,7 +72,7 @@ $ ./build/ripwire . --top-k=5
 <!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=4520 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="4520" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -80,7 +80,7 @@ $ ./build/ripwire . --top-k=5
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
@@ -108,7 +108,7 @@ $ ./build/ripwire . --top-k=5 --no-inventory
 <!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=1005 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="1005" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -116,9 +116,9 @@ $ ./build/ripwire . --top-k=5 --no-inventory
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
-... [12 more line(s); run it to see the whole thing]
+... [13 more line(s); run it to see the whole thing]
 ```
 
 **Caveats (stated by the binary):**
@@ -142,7 +142,7 @@ $ ./build/ripwire . --max-tokens=1500
 <!-- files=5212 symbols=52394 edges=53858 shown=1 est_tokens=806 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 max_tokens=1500 fit_bytes=3186 over_ceiling=1 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="806" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 </r>
@@ -719,7 +719,7 @@ $ ./build/ripwire . --no-stable --top-k=3
 <!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -727,7 +727,7 @@ $ ./build/ripwire . --no-stable --top-k=3
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
@@ -1177,7 +1177,7 @@ _Mid-task situational report for the current git diff — recorded against a DIR
 
 ```
 $ ./build/ripwire . --situ
-ripwire situational-awareness — 0 changed file(s), 0 symbols in them
+ripwire situational-awareness — 1 changed file(s), 138 symbols in them
 root: .
 at: 268bbb9d3+dirty
   (0 changed files — working tree is clean, nothing to analyze)
@@ -1600,7 +1600,7 @@ $ ./build/ripwire . --pack-signatures --top-k=10
 <!-- files=5212 symbols=52394 edges=53858 shown=10 est_tokens=5604 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r root="." est_tokens="6757" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -1761,14 +1761,14 @@ _--no-redact: emit bodies verbatim (credential redaction is on by default)._
 
 ```
 $ ./build/ripwire . --expand=readAckRecords --top-k=0 --no-redact
-<ctx schema="ripwire.expand/v1" root="." est_tokens="3110">
+<ctx schema="ripwire.expand/v1" root="." est_tokens="3112">
 <!-- ripwire expand schema=ripwire.expand/v1: full bodies: <bodies shown= total= capped=> of <b t= l= p= n= sibs= sibs_total= sibs_capped= inc=>; <calls>
 <c n= l= p=> resolved callees (p= when not the b's file). window: shown= total= capped= (capped=1 cut). sibs_capped=/inc_capped=: 1 = cut. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. <c via="name">: that callee matched by name alone (receiver unproven); it … [line truncated: 410 more bytes on this line]
 <bodies shown="3" total="3" capped="0">
-<b t="fn" l="10246" p="src/quality.h" n="readAckRecords" sibs="&lt;file-scope&gt;,QualityScanCounters,qualityScanCounters,qscanAdd,QualityScanCounterReporter,kBaselineFile,kMinCloneTokens,kCcxBar,kLocBar,kNestBar,kParamBar,kShortHorizonDays,kShortHorizonMinCommits,kReusedHelperMinFanin,kMinorCcxDelt … [line truncated: 1780 more bytes on this line]
+<b t="fn" l="10603" p="src/quality.h" n="readAckRecords" sibs="&lt;file-scope&gt;,QualityScanCounters,qualityScanCounters,qscanAdd,QualityScanCounterReporter,kBaselineFile,kMinCloneTokens,kCcxBar,kLocBar,kNestBar,kParamBar,kShortHorizonDays,kShortHorizonMinCommits,kReusedHelperMinFanin,kMinorCcxDelt … [line truncated: 1782 more bytes on this line]
 <![CDATA[inline gtl::btree_map<std::string, AckRecord> readAckRecords( const std::string& path, std::size_t& badLines );]]>
 </b>
-<b t="fn" l="10248" p="src/quality.h" n="readAckRecords" sibs="&lt;file-scope&gt;,QualityScanCounters,qualityScanCounters,qscanAdd,QualityScanCounterReporter,kBaselineFile,kMinCloneTokens,kCcxBar,kLocBar,kNestBar,kParamBar,kShortHorizonDays,kShortHorizonMinCommits,kReusedHelperMinFanin,kMinorCcxDelt … [line truncated: 1780 more bytes on this line]
+<b t="fn" l="10605" p="src/quality.h" n="readAckRecords" sibs="&lt;file-scope&gt;,QualityScanCounters,qualityScanCounters,qscanAdd,QualityScanCounterReporter,kBaselineFile,kMinCloneTokens,kCcxBar,kLocBar,kNestBar,kParamBar,kShortHorizonDays,kShortHorizonMinCommits,kReusedHelperMinFanin,kMinorCcxDelt … [line truncated: 1782 more bytes on this line]
 <![CDATA[inline gtl::btree_map<std::string, AckRecord> readAckRecords( const std::string& path )
 {
     std::size_t ignored = 0;
@@ -1800,7 +1800,7 @@ $ ./build/ripwire . --metrics --top-k=10
 <!-- files=5212 symbols=52394 edges=53858 shown=10 est_tokens=5599 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.metrics/v1" root="." est_tokens="5599" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" in="490" out="0" cx="3" ccx="3" role="hub" loc="11" params="2" nest="2" locals="0" locals_floor="1" cbo="0" amp="503" tested="1" k="0.0029" ev="3" ev_floor="1" ev_why="guard-return:1">
+<s t="fn" n="kindIs" sc="rw" in="490" out="0" cx="3" ccx="3" role="hub" loc="11" params="2" nest="2" locals="0" locals_floor="1" cbo="0" amp="503" tested="1" k="0.0028" ev="3" ev_floor="1" ev_why="guard-return:1">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -1808,7 +1808,7 @@ $ ./build/ripwire . --metrics --top-k=10
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" in="166" out="2" cx="0" ccx="0" role="hub" loc="2" cbo="2" amp="237" tested="1" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" in="166" out="2" cx="0" ccx="0" role="hub" loc="2" cbo="2" amp="237" tested="1" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
@@ -1934,7 +1934,7 @@ $ ./build/ripwire . --clones
 <f n="rw_is_ripwire_call" p="hooks/ripwire-codex-route.sh:104"/>
 <f n="rw_is_ripwire_call" p="hooks/ripwire-nudge.sh:711"/>
 </group>
-<group type="2" gid="324" tokens="213" n="2" exempt="shell-runner">
+<group type="2" gid="331" tokens="213" n="2" exempt="shell-runner">
 <f n="call_sites" p="test/declinecheck.sh:116"/>
 <f n="call_sites" p="test/usesselectorcheck.sh:55"/>
 ... [17 more line(s); run it to see the whole thing]
@@ -2201,8 +2201,9 @@ $ ./build/ripwire . --lint --naming-locals
 <rule name="c-style-cast" count="821" shown_rows="144" rows_capped="1"/>
 <rule name="goto" count="17" shown_rows="0" rows_capped="1"/>
 <rule name="do-while" count="23" shown_rows="0" rows_capped="1"/>
+<rule name="unsafe-c-fn" count="2" shown_rows="2" rows_capped="0"/>
 <rule name="typedef-over-using" count="50" shown_rows="0" rows_capped="1"/>
-<rule name="magic-number" count="375" shown_rows="0" rows_capped="1" count_capped="1"/>
+<rule name="magic-number" count="376" shown_rows="0" rows_capped="1" count_capped="1"/>
 <rule name="empty-catch" count="1" shown_rows="0" rows_capped="1"/>
 <rule name="self-assign" count="3" shown_rows="1" rows_capped="1"/>
 <rule name="large-function" count="401" shown_rows="0" rows_capped="1"/>
@@ -2420,7 +2421,7 @@ $ ./build/ripwire . --arch=test/archfix/rules.txt
 <!-- ripwire arch schema=ripwire.arch/v1: layering rules fit: v from= fromLayer= to= toLayer=: a file-to-file include/import a rule denies, with each end's layer (fromLayer=path: a regex path-rule, toLayer= that rule); layers= rules= pathRules= declared; violations= the v rows; baselined= those the baseline sidecar accepts, baselined=1 on the row (under baseline-update: every hash it now holds); a row without it is NEW, exit 2 if any; rules match root-relative paths. graph_partial=1: measured over resolved edges; unresolved imports could add, merge or remove cycles and change ratios. no_file_edges=LANGS: this build resolves almost none of these languages' imports to files (Go only across go.mod replace); counts over them (ca/ce and violations= of the arch verb) are floors over the resolved edges only, and a coupling number absent beside it is unknown, not zero. unmeasured_files=N: files in the no_file_edges= languages; an edge to or from them is in a count only where this build resolved it. masked_files=N: no_file_edges= files, left out of dep_files=/ccd/nccd/shape and propagation_cost (an edgeless one would count as a cone of one; one with an edge has only a floor). unqualified=N: files on a rule's FROM side whose imports were never read (no_file_edges= language or an unindexed code extension); rule text= unqualified= verdict=unknown: a rule they sit under, UNKNOWN, never PASS, whatever the exit code. root=: from=/to=/path= relative to it. metrics: Martin metrics per directory, estimated from name-based deps; descriptive, never a gate. modules= the m rows, typed_modules= those with types>0; zone_pain= zone_useless= zone_ok= zone_na= partition modules=: the two main-sequence corners (a heuristic with no outcome-based validation: folklore, not proof), typed modules in neither, types=0 modules (no abstractness score). zone_unknown=: modules holding a file in a no_file_edges= language: zone and coupling unknown, not zero; a fifth part of the partition. propagation_cost=: density of the file-dep transitive closure (MacCormack): the fraction of files reachable from an average file. m path= ca= ce= types= abstract= I= A= D= zone= reachable=: a directory module: ca= modules depending on it, ce= modules it depends on, types= declared, abstract= abstract ones, I=ce/(ca+ce), A=abstract/types, D=|A+I-1| (distance from the main sequence), zone=pain|useless: D past 0.5 with A+I below|not below 1, else ok; n/a at types=0; reachable=0: no main and no module nothing depends on reaches it; isolated=1: ca=ce=0; leaf=1: ce=0 under ca>0. -->
 <arch schema="ripwire.arch/v1" layers="2" rules="1" pathRules="0" violations="0" baselined="0" no_file_edges="go,swift,java,cs,php,dart,kt,gd,clj" unmeasured_files="415" graph_partial="1" unqualified="415" root=".">
 <rule text="deny test -&gt; render" unqualified="415" verdict="unknown"/>
-<metrics modules="1441" typed_modules="709" zone_pain="387" zone_useless="3" zone_ok="146" zone_na="658" zone_unknown="247" propagation_cost="0.002" masked_files="400">
+<metrics modules="1503" typed_modules="740" zone_pain="405" zone_useless="3" zone_ok="159" zone_na="689" zone_unknown="247" propagation_cost="0.002" masked_files="400">
 <m path="." ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
 <m path=".codex-plugin" ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
 <m path=".github" ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
@@ -2452,7 +2453,7 @@ $ ./build/ripwire . --arch=test/archfix/rules.txt
 <!-- ripwire arch schema=ripwire.arch/v1: layering rules fit: v from= fromLayer= to= toLayer=: a file-to-file include/import a rule denies, with each end's layer (fromLayer=path: a regex path-rule, toLayer= that rule); layers= rules= pathRules= declared; violations= the v rows; baselined= those the baseline sidecar accepts, baselined=1 on the row (under baseline-update: every hash it now holds); a row without it is NEW, exit 2 if any; rules match root-relative paths. graph_partial=1: measured over resolved edges; unresolved imports could add, merge or remove cycles and change ratios. no_file_edges=LANGS: this build resolves almost none of these languages' imports to files (Go only across go.mod replace); counts over them (ca/ce and violations= of the arch verb) are floors over the resolved edges only, and a coupling number absent beside it is unknown, not zero. unmeasured_files=N: files in the no_file_edges= languages; an edge to or from them is in a count only where this build resolved it. masked_files=N: no_file_edges= files, left out of dep_files=/ccd/nccd/shape and propagation_cost (an edgeless one would count as a cone of one; one with an edge has only a floor). unqualified=N: files on a rule's FROM side whose imports were never read (no_file_edges= language or an unindexed code extension); rule text= unqualified= verdict=unknown: a rule they sit under, UNKNOWN, never PASS, whatever the exit code. root=: from=/to=/path= relative to it. metrics: Martin metrics per directory, estimated from name-based deps; descriptive, never a gate. modules= the m rows, typed_modules= those with types>0; zone_pain= zone_useless= zone_ok= zone_na= partition modules=: the two main-sequence corners (a heuristic with no outcome-based validation: folklore, not proof), typed modules in neither, types=0 modules (no abstractness score). zone_unknown=: modules holding a file in a no_file_edges= language: zone and coupling unknown, not zero; a fifth part of the partition. propagation_cost=: density of the file-dep transitive closure (MacCormack): the fraction of files reachable from an average file. m path= ca= ce= types= abstract= I= A= D= zone= reachable=: a directory module: ca= modules depending on it, ce= modules it depends on, types= declared, abstract= abstract ones, I=ce/(ca+ce), A=abstract/types, D=|A+I-1| (distance from the main sequence), zone=pain|useless: D past 0.5 with A+I below|not below 1, else ok; n/a at types=0; reachable=0: no main and no module nothing depends on reaches it; isolated=1: ca=ce=0; leaf=1: ce=0 under ca>0. -->
 <arch schema="ripwire.arch/v1" layers="2" rules="1" pathRules="0" violations="0" baselined="0" no_file_edges="go,swift,java,cs,php,dart,kt,gd,clj" unmeasured_files="415" graph_partial="1" unqualified="415" root=".">
 <rule text="deny test -&gt; render" unqualified="415" verdict="unknown"/>
-<metrics modules="1441" typed_modules="709" zone_pain="387" zone_useless="3" zone_ok="146" zone_na="658" zone_unknown="247" propagation_cost="0.002" masked_files="400">
+<metrics modules="1503" typed_modules="740" zone_pain="405" zone_useless="3" zone_ok="159" zone_na="689" zone_unknown="247" propagation_cost="0.002" masked_files="400">
 <m path="." ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
 <m path=".codex-plugin" ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
 <m path=".github" ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
@@ -2479,7 +2480,7 @@ $ ./build/ripwire . --arch=test/archfix/rules.txt
 <!-- ripwire arch schema=ripwire.arch/v1: layering rules fit: v from= fromLayer= to= toLayer=: a file-to-file include/import a rule denies, with each end's layer (fromLayer=path: a regex path-rule, toLayer= that rule); layers= rules= pathRules= declared; violations= the v rows; baselined= those the baseline sidecar accepts, baselined=1 on the row (under baseline-update: every hash it now holds); a row without it is NEW, exit 2 if any; rules match root-relative paths. graph_partial=1: measured over resolved edges; unresolved imports could add, merge or remove cycles and change ratios. no_file_edges=LANGS: this build resolves almost none of these languages' imports to files (Go only across go.mod replace); counts over them (ca/ce and violations= of the arch verb) are floors over the resolved edges only, and a coupling number absent beside it is unknown, not zero. unmeasured_files=N: files in the no_file_edges= languages; an edge to or from them is in a count only where this build resolved it. masked_files=N: no_file_edges= files, left out of dep_files=/ccd/nccd/shape and propagation_cost (an edgeless one would count as a cone of one; one with an edge has only a floor). unqualified=N: files on a rule's FROM side whose imports were never read (no_file_edges= language or an unindexed code extension); rule text= unqualified= verdict=unknown: a rule they sit under, UNKNOWN, never PASS, whatever the exit code. root=: from=/to=/path= relative to it. metrics: Martin metrics per directory, estimated from name-based deps; descriptive, never a gate. modules= the m rows, typed_modules= those with types>0; zone_pain= zone_useless= zone_ok= zone_na= partition modules=: the two main-sequence corners (a heuristic with no outcome-based validation: folklore, not proof), typed modules in neither, types=0 modules (no abstractness score). zone_unknown=: modules holding a file in a no_file_edges= language: zone and coupling unknown, not zero; a fifth part of the partition. propagation_cost=: density of the file-dep transitive closure (MacCormack): the fraction of files reachable from an average file. m path= ca= ce= types= abstract= I= A= D= zone= reachable=: a directory module: ca= modules depending on it, ce= modules it depends on, types= declared, abstract= abstract ones, I=ce/(ca+ce), A=abstract/types, D=|A+I-1| (distance from the main sequence), zone=pain|useless: D past 0.5 with A+I below|not below 1, else ok; n/a at types=0; reachable=0: no main and no module nothing depends on reaches it; isolated=1: ca=ce=0; leaf=1: ce=0 under ca>0. -->
 <arch schema="ripwire.arch/v1" layers="2" rules="1" pathRules="0" violations="0" baselined="0" no_file_edges="go,swift,java,cs,php,dart,kt,gd,clj" unmeasured_files="415" graph_partial="1" unqualified="415" root=".">
 <rule text="deny test -&gt; render" unqualified="415" verdict="unknown"/>
-<metrics modules="1441" typed_modules="709" zone_pain="387" zone_useless="3" zone_ok="146" zone_na="658" zone_unknown="247" propagation_cost="0.002" masked_files="400">
+<metrics modules="1503" typed_modules="740" zone_pain="405" zone_useless="3" zone_ok="159" zone_na="689" zone_unknown="247" propagation_cost="0.002" masked_files="400">
 <m path="." ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
 <m path=".codex-plugin" ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
 <m path=".github" ca="0" ce="0" types="0" abstract="0" I="0.00" A="0.00" D="1.00" zone="n/a" reachable="1" isolated="1"/>
@@ -2510,8 +2511,9 @@ $ ./build/ripwire . --lint
 <rule name="c-style-cast" count="821" shown_rows="144" rows_capped="1"/>
 <rule name="goto" count="17" shown_rows="0" rows_capped="1"/>
 <rule name="do-while" count="23" shown_rows="0" rows_capped="1"/>
+<rule name="unsafe-c-fn" count="2" shown_rows="2" rows_capped="0"/>
 <rule name="typedef-over-using" count="50" shown_rows="0" rows_capped="1"/>
-<rule name="magic-number" count="375" shown_rows="0" rows_capped="1" count_capped="1"/>
+<rule name="magic-number" count="376" shown_rows="0" rows_capped="1" count_capped="1"/>
 <rule name="empty-catch" count="1" shown_rows="0" rows_capped="1"/>
 <rule name="self-assign" count="3" shown_rows="1" rows_capped="1"/>
 <rule name="large-function" count="401" shown_rows="0" rows_capped="1"/>
@@ -2619,15 +2621,15 @@ $ ./build/ripwire . --lint --lint-ignore=naming-,cache-
 <rule name="c-style-cast" count="821" shown_rows="144" rows_capped="1"/>
 <rule name="goto" count="17" shown_rows="0" rows_capped="1"/>
 <rule name="do-while" count="23" shown_rows="0" rows_capped="1"/>
+<rule name="unsafe-c-fn" count="2" shown_rows="2" rows_capped="0"/>
 <rule name="typedef-over-using" count="50" shown_rows="0" rows_capped="1"/>
-<rule name="magic-number" count="375" shown_rows="0" rows_capped="1" count_capped="1"/>
+<rule name="magic-number" count="376" shown_rows="0" rows_capped="1" count_capped="1"/>
 <rule name="empty-catch" count="1" shown_rows="0" rows_capped="1"/>
 <rule name="self-assign" count="3" shown_rows="1" rows_capped="1"/>
 <rule name="large-function" count="401" shown_rows="0" rows_capped="1"/>
 <rule name="deep-nesting" count="588" shown_rows="0" rows_capped="1"/>
 <rule name="inconsistent-return" count="3" shown_rows="0" rows_capped="1"/>
 <rule name="unreachable-code" count="5" shown_rows="0" rows_capped="1"/>
-<rule name="atom-comma-operator" count="5" shown_rows="0" rows_capped="1"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -2798,6 +2800,8 @@ $ ./build/ripwire . --zoom
 <module level="3" id="6957" size="3648" dir="./test" children="16">
 </module>
 </module>
+<module level="4" id="6960" size="3642" dir="./test">
+<module level="3" id="6962" size="3642" dir="./test" children="16">
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -3039,7 +3043,7 @@ Each kind is measured against the baseline (complexity/verbosity/nesting/params/
 
 **Try it**
 
-_The regression-free answer on a clone whose ledger holds stale acknowledgements (its HEAD's own history plus one demo row keyed to a finding that no longer measures as worse): the verdict-only document, every stale row collapsed to stale= and stale_by_kind=, with stale_next= naming the call below. Recorded in a throwaway clean clone so the contrast is structural — not a race with the release checkout's drift — and every regeneration on every machine sees the same pair._
+_The regression-free answer on a clone whose ledger holds stale acknowledgements (its HEAD's own history plus one demo row keyed to a finding that no longer measures as worse): the verdict-only document, every stale row collapsed to stale= and stale_by_kind=, with stale_next= naming the call below. Recorded in a throwaway clone of the clean HEAD whose ONE uncommitted change is that demo row in the tracked ledger, so its at= stamp reads <sha>+dirty by construction; the contrast is structural — not a race with the release checkout's drift — and every regeneration on every machine sees the same pair._
 
 ```
 $ ./build/ripwire . --quality-delta
@@ -3065,7 +3069,7 @@ $ ./build/ripwire . --quality-delta
 
 **Try it**
 
-_The regression-free answer on a clone whose ledger holds stale acknowledgements (its HEAD's own history plus one demo row keyed to a finding that no longer measures as worse): the verdict-only document, every stale row collapsed to stale= and stale_by_kind=, with stale_next= naming the call below. Recorded in a throwaway clean clone so the contrast is structural — not a race with the release checkout's drift — and every regeneration on every machine sees the same pair._
+_The regression-free answer on a clone whose ledger holds stale acknowledgements (its HEAD's own history plus one demo row keyed to a finding that no longer measures as worse): the verdict-only document, every stale row collapsed to stale= and stale_by_kind=, with stale_next= naming the call below. Recorded in a throwaway clone of the clean HEAD whose ONE uncommitted change is that demo row in the tracked ledger, so its at= stamp reads <sha>+dirty by construction; the contrast is structural — not a race with the release checkout's drift — and every regeneration on every machine sees the same pair._
 
 ```
 $ ./build/ripwire . --quality-delta
@@ -3091,7 +3095,7 @@ A named kind's rows are exactly its rows in a full answer (same code, same bars)
 
 **Try it**
 
-_A ref range run for two of the fourteen kinds only: the named kinds' rows are exactly their rows in the full answer, the header names the others (kinds_skipped=, skipped_why="selector"), and a pass no named kind needs does not run. The replay a memory-stopped range answer hands back (kinds_next=) is this flag. It needs --quality-delta (either form); refused beside --quality-ack or --quality-baseline._
+_A ref range run for two of the fifteen kinds only: the named kinds' rows are exactly their rows in the full answer, the header names the others (kinds_skipped=, skipped_why="selector"), and a pass no named kind needs does not run. The replay a memory-stopped range answer hands back (kinds_next=) is this flag. It needs --quality-delta (either form); refused beside --quality-ack or --quality-baseline._
 
 ```
 $ ./build/ripwire . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity,dead-code
@@ -5208,11 +5212,12 @@ $ ./build/ripwire . --map-diff --top-k=5
 <f p="src/infra/namesplit.h" layer="infra">
 <s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
-</f>
-<f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
-<c n="RW_ASSUME_" prov="split"/>
-... [12 more line(s); run it to see the whole thing]
+<s t="fn" n="inSince" k="0.0117">
+</s>
+<s t="fn" n="fmt_block" k="0.0112">
+<c n="explode"/>
+<c n="trailing_legend_start"/>
+... [6 more line(s); run it to see the whole thing]
 ```
 
 **Shaped by:** `--json`, `--limit`
@@ -5236,7 +5241,7 @@ $ ./build/ripwire . --cache=<scratch>/aux/warm2.ripwirecache --top-k=3
 <!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -5244,7 +5249,7 @@ $ ./build/ripwire . --cache=<scratch>/aux/warm2.ripwirecache --top-k=3
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
@@ -5286,7 +5291,7 @@ $ ./build/ripwire . --no-cache --top-k=3
 <!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -5294,7 +5299,7 @@ $ ./build/ripwire . --no-cache --top-k=3
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
@@ -5317,7 +5322,7 @@ $ ./build/ripwire . --no-ignore --top-k=3
 <!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -5325,7 +5330,7 @@ $ ./build/ripwire . --no-ignore --top-k=3
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
@@ -5353,7 +5358,7 @@ $ ./build/ripwire . --max-file-size=8K --top-k=3
 <!-- files=3741 symbols=15031 edges=4949 shown=3 est_tokens=2090 ambiguous=388 unresolved=1329 locality_pinned=5 external=1400 declined=1712 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=1486 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="2090" pr_iters="37">
 <f p="test/forcallerhopfix/d2inherit/pycap/m.py" layer="test">
-<s t="fn" n="post_entry" sc="Ledger" k="0.0016">
+<s t="fn" n="post_entry" sc="Ledger" k="0.0015">
 </s>
 </f>
 <f p="test/forcallerhopfix/c/fan.c" layer="test">
@@ -5433,7 +5438,7 @@ $ ./build/ripwire . --pin-census=<scratch>/aux/pin_census.tsv --top-k=3
 <!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0029">
+<s t="fn" n="kindIs" sc="rw" k="0.0028">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -5441,7 +5446,7 @@ $ ./build/ripwire . --pin-census=<scratch>/aux/pin_census.tsv --top-k=3
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
-<s t="macro" n="EXPECTS" amb="1" k="0.0020">
+<s t="macro" n="EXPECTS" amb="1" k="0.0019">
 <c n="RW_ASSUME_" prov="split"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
@@ -5505,7 +5510,7 @@ _--mcp-tools=core: the server lists only the core profile's tools (explore, batc
 $ ./build/ripwire '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | ./build/ripwire --mcp --mcp-tools=core
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ripwire","version":"0.7.1-dev.8+gdbad6333a.dirty"},"capabilities":{"tools":{},"resources":{}},"instructions":"Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus u … [line truncated: 980 more bytes on this line]
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"fetch_body","description":"Full (or partial-range) source of a symbol's definition, addressed by the stable `handle` a read verb attached to it (bodies on request, not by default). start_line/end_line: optional, 1-based, INCLUSIVE, BODY-RELATIVE (l … [line truncated: 911 more bytes on this line]
-{"name":"quality_delta","description":"Your PR self-check, run every time you think a change is DONE — pairs with the CLI-only --test-gate (names the tests to run + the untested blast radius; not MCP-exposed) to form the pre-PR gate. Reports ONLY what your tree made WORSE vs baseline, in 14 kinds  … [line truncated: 841 more bytes on this line]
+{"name":"quality_delta","description":"Your PR self-check, run every time you think a change is DONE — pairs with the CLI-only --test-gate (names the tests to run + the untested blast radius; not MCP-exposed) to form the pre-PR gate. Reports ONLY what your tree made WORSE vs baseline, in 15 kinds  … [line truncated: 855 more bytes on this line]
 {"name":"impact","description":"IS IT SAFE TO CHANGE X? — the TRANSITIVE blast radius of a symbol via calls, nearest first (d= hop depth), then PageRank. Use before modifying or deleting a symbol; find_referencing_symbols is direct callers only, 'uses' adds read/write/import sites. Call edges are  … [line truncated: 877 more bytes on this line]
 ... [5 more line(s); run it to see the whole thing]
 ```
