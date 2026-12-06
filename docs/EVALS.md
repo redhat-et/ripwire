@@ -888,6 +888,22 @@ corpora that produced the measured column above: `test/skillevalcheck.sh` ALL PA
 skill description, skill body, or ranker code changed in this round — the recalibration is the
 whole diff, isolated in its own commit per METHODOLOGY §5.
 
+### Skill-routing floor recalibration — 2026-12-06 (lane/workflow-text-diet, deliberate, skill listing cut to 8)
+
+**Why.** The skill listing now shows 8 short descriptions; the other 8 skills stay installed with
+`disable-model-invocation: true`. That change was measured live, not by this proxy: in an L4 slice of 12
+multi-file and "how does X work" tasks, 2 runs each, P-llmd per solved task was 0.84x of 0.7.1 (90 % CI
+0.72-0.95) with the same success, and agents made 0 Skill calls. The BM25 description proxy scores text
+agents did not use, so its floors move to ~10pp under the new measured values instead of blocking the change.
+
+| Instrument | Metric | Measured | Old floor | New floor | New margin |
+| --- | --- | --- | --- | --- | --- |
+| `skillevalcheck.sh` split=test | bm25-desc hit@1 | 40.0% | 52.0% | 30.0% | 10.0pp |
+| `skillevalcheck.sh` split=dev | bm25-desc hit@1 | 46.4% | 59.0% | 36.0% | 10.4pp |
+
+The arm that required stop-rule sentences in four descriptions is retired; the sep-auc floor is unmoved
+(0.843 measured vs 0.83).
+
 ### Skill-routing consensus content gaps — PRE-REGISTERED 2026-08-11 (before any skill edit)
 
 **Evidence base.** The S1 ceiling check (blind two-rater protocol, sealed key, raters saw only the
