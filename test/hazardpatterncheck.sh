@@ -551,7 +551,7 @@ infra/profileScope.h	create	new	1	profiling build only: registered in m_threads,
 infra/profileScope.h	registry	new	1	profiling build only: the registry core is leaked on purpose so retire() is safe during static destruction
 valuerefindex.h	buildBase	new	1	handed in the same statement to NarrowBase::index, a std::unique_ptr; ValueRefIndex( const Narrowed& ) is private, so std::make_unique cannot reach it
 infra/svector.h	grow	new	1	the spilled buffer is owned by the svector: delete[] on every regrow, clear and destruction
-ingest_astquery.h	astQueryGrouped	ts_parser_parse_string	1	the tree is deleted by hand in the same block after the walk
+ingest_astquery.h	astQueryOneFile	ts_parser_parse_string	1	the tree is deleted by hand before each return that follows the parse
 ingest_astquery.h	astQueryGrouped	ts_query_cursor_new	1	deleted by hand after the file loop; the per-file catch keeps a throw from leaving the loop early
 ingest_astquery.h	astQueryGrouped	ts_query_new	1	a compile probe, deleted inside the same if
 ingest_astquery.h	collectGatedLocalNames	ts_parser_new	1	deleted before each of the three returns
