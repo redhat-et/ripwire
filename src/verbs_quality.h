@@ -3379,9 +3379,10 @@ void emitQdStderrLines( const QdReport& rep )
         rw::emitTo( stderr, "ripwire: quality-passes type3_runs={} type3_pairs={}\n", gType3PassRuns.load( std::memory_order_relaxed ),
                     gType3PassPairs.load( std::memory_order_relaxed ) );
         const quality::QdPassRunCounts& runs = quality::qdPassRuns();   // QD-PASS-ONCE cost bound (test/qdpassoncecheck.sh): whole-tree passes this process ran
-        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={}\n",
+        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={} macro_ids={}\n",
                     runs.keys.load( std::memory_order_relaxed ), runs.codeLoc.load( std::memory_order_relaxed ), runs.publicApi.load( std::memory_order_relaxed ),
-                    runs.bodyHash.load( std::memory_order_relaxed ), runs.defectSites.load( std::memory_order_relaxed ), runs.coupling.load( std::memory_order_relaxed ) );
+                    runs.bodyHash.load( std::memory_order_relaxed ), runs.defectSites.load( std::memory_order_relaxed ), runs.coupling.load( std::memory_order_relaxed ),
+                    runs.macroIds.load( std::memory_order_relaxed ) );
     }
     if( rep.counts.gating == 0 && c.basis.historyUnread.any() )
     {
