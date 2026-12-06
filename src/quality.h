@@ -1,4 +1,5 @@
 #pragma once
+#include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
@@ -76,6 +77,7 @@
 #include <thread>       // QD-SPAWN-DIET: the early HEAD archive's worker (infra/rootworker.h)
 #include <mutex>        // Phase-M: serialize concurrent ingest() (prefetch worker vs request thread)
 #include <bit>          // std::bit_width — a lower_bound's probe count, the unit row 3's cost counter charges per site
+#include <memory>       // QD-PASS-ONCE: TreePasses holds its QdPassMemo by shared_ptr (incomplete at the member)
 #include <optional>     // L2 — computeStaleAcks' per-kind dispatch: nullopt = "not stale"
 #include <sstream>
 #include <string>
@@ -1538,6 +1540,7 @@ inline void tallyDebugHits( ConstructCounts& counts, const std::vector<ErrorMask
 
 inline ConstructCounts constructCountsBySym( const IngestResult& ing, std::string_view root )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: constructCountsBySym (error-masking/placeholder construct pass, whole corpus)" );
     ConstructCounts            counts;
     const QualityConstructHits hits = findQualityConstructs( ing );
     if( hits.mask.empty() && hits.placeholder.empty() && hits.debug.empty() )
@@ -1699,9 +1702,13 @@ inline PerfShapeCounts perfShapeCountsBySym( const IngestResult& ing, std::strin
 // value after, which is byte-identical BY CONSTRUCTION: the passes are deterministic and read nothing but `ing`
 // (and `root`, for the construct keys). One instance serves ONE ingest; binding a second one is a plumbing bug.
 // A caller with nothing to share passes nullptr and each consumer computes its own, exactly as before.
+struct QdPassMemo;   // QD-PASS-ONCE: defined beside computeSnapshot
+
 class TreePasses
 {
 public:
+    // QD-PASS-ONCE: the per-tree values computeSnapshot and computeDelta both derive (QdPassMemo), one per (ingest, graph, root).
+    QdPassMemo& memo( const IngestResult& ing, const Graph& g, std::string_view root );
     const std::vector<CloneGroup>& exactClones( const IngestResult& ing )
     {
         bind( ing );
@@ -1753,6 +1760,7 @@ private:
     std::optional<std::vector<CloneGroup>> exact_;
     std::optional<std::vector<CloneGroup>> type3_;
     std::optional<ConstructCounts>         constructs_;
+    std::shared_ptr<QdPassMemo>            memo_;   // shared_ptr: QdPassMemo is incomplete here
     std::string                            constructsRoot_;
     std::optional<PerfShapeCounts>         perfShape_;
     std::string                            perfShapeRoot_;
@@ -2388,6 +2396,7 @@ inline bool tangleCanReachBar( const Symbol& s ) noexcept
 // moveCidOf of every callable in `body`, the identity a rename or move keeps (ContentMoves).
 inline std::vector<std::uint32_t> codeLocByNode( const IngestResult& ing, MoveIdentities* moveOut = nullptr )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: codeLocByNode (code lines + move identities, whole corpus)" );
     std::vector<std::uint32_t> out( ing.symbols.size(), 0 );
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
@@ -2670,6 +2679,7 @@ inline bool trailingParamHasDefault( std::string_view signature ) noexcept
 // codeLocByNode uses. forEachSymbolBody hands back [sigStartByte, endByte), and the signature is its prefix.
 inline std::vector<std::uint8_t> trailingDefaultByNode( const IngestResult& ing )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd delta: trailingDefaultByNode" );
     std::vector<std::uint8_t> out( ing.symbols.size(), 0 );
     forEachSymbolBody( ing, [ & ]( NodeId i, const Symbol& s, std::string_view body )
     {
@@ -3025,6 +3035,7 @@ struct NodeBodyHashes
 inline gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> bodyHashSetsBySym( const IngestResult& ing, std::string_view root,
                                                                                     NodeBodyHashes* byNode = nullptr )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: bodyHashesBySym (raw-body hash per symbol, whole corpus)" );
     gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> perId;   // pathQualifiedKey → its symbols' raw-body hashes
     if( byNode != nullptr )
     {
@@ -6239,6 +6250,7 @@ inline void recordMoveIdentity( gtl::btree_map<std::uint64_t, std::uint64_t>& m,
 // not hold (outside the baseline's files, no canonical id) get no sketch either.
 inline void recordMoveSketches( Snapshot& snap, const MoveIdentities& ids, const std::vector<std::uint64_t>& keyOf )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: recordMoveSketches" );
     for( const auto& [ i, sketch ] : ids.sketch )
     {
         const auto it = i < keyOf.size() ? snap.moveCidBySym.find( keyOf[i] ) : snap.moveCidBySym.end();
@@ -6278,6 +6290,7 @@ inline std::pair<Snapshot, bool> computeHeadSnapshot( const std::string& root, c
                                                       std::size_t maxFileBytes = kDefaultMaxFileBytes,
                                                       const std::vector<std::string>& excludes = {} )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: computeHeadSnapshot (archived HEAD tree: qsnap probe, else archive + re-ingest + snapshot)" );
     (void)cacheNever;
 
     // 1) require a git repo with a resolvable HEAD tree — the SAME windowless `rev-parse --verify HEAD` probe
@@ -7319,6 +7332,7 @@ inline bool cloneGroupIsInBaseline( const CloneGroup& cg, const IngestResult& in
 inline void dropNonBaselineKeys( Snapshot& snap, const IngestResult& ing, std::string_view root,
                                  const std::vector<char>* fileInBaseline )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: dropNonBaselineKeys" );
     if( fileInBaseline == nullptr )
     {
         return;
@@ -7461,6 +7475,7 @@ inline void pushTwinWidenedPairs( const HeldClonePairSink& sink, const std::vect
 inline std::vector<std::uint64_t> baselineCloneGroupHashes( const IngestResult& ing, std::string_view root,
                                                             const std::vector<char>* fileInBaseline, TreePasses& passes )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: baselineCloneGroupHashes (clone groups of the baseline side)" );
     std::vector<std::uint64_t>     out;
     const std::vector<CloneGroup>& exact = passes.exactClones( ing );
     const std::vector<CloneGroup>& type3 = passes.type3Clones( ing );
@@ -7700,6 +7715,7 @@ inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::strin
 inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
                                                 const std::vector<std::string>* macroOverride = nullptr, std::uint32_t* shellCut = nullptr )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: defectSitesOf (defect-shape sites, whole corpus)" );
     std::vector<DefectSiteAt> out;
     const SymbolsByFile byFile = symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte && s.kind != SymKind::ModuleScope; } );
     const DefSpansByFile           spans      = defSpansByFile( ing, byFile );   // row 3: the file's defs once, not once per site
@@ -7820,6 +7836,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
 // record. Its own pass (and its four evidence structures) so a snapshot computed for kinds without dead-code skips it.
 inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: addDeadSet (dead-code set of the snapshot side)" );
     const std::vector<std::uint64_t> topLevelCallees = topLevelCalleeNameHashes( ing );          // W1-S2: dead-kind evidence, built once
     const std::vector<std::string>   macroNames      = registeredMacroNames( root );             // P2.2: built-ins + .ripwire_config
     const std::vector<NodeId>        macroIds        = registeredMacroSymbolIds( ing, macroNames );
@@ -7840,13 +7857,177 @@ inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g,
     }
 }
 
+// ─── QD-PASS-ONCE: the whole-tree passes the snapshot side and the delta side both run, run once ───────────────────
+// Under the identity basis (computeHeadBasis) the baseline snapshot, the delta and the stale-ack snapshot all read ONE
+// ingest, and each derived the same six values from it again: the quality keys, the code-line counts with the move
+// identities, the public surface, the raw-body hashes, the defect sites and the coupling facts. Each is a pure function
+// of (ing, g, root) and the files on disk, so the second derivation returns what the first did; the memo keeps the first.
+// It rides the TreePasses the caller already shares between the sides (QD-IDENTITY-ONCE), so a caller that shares none
+// computes each value once per call, as before. RIPWIRE_QD_NO_PASS_MEMO=1 is the kill switch and the gate's reference
+// arm (test/qdpassoncecheck.sh): every computeSnapshot / computeDelta call then derives its own.
+// The counts are whole-tree computations this process ran (RIPWIRE_STATS: the quality-pass-runs line).
+struct QdPassRunCounts
+{
+    std::atomic<std::uint32_t> keys{ 0 }, codeLoc{ 0 }, publicApi{ 0 }, bodyHash{ 0 }, defectSites{ 0 }, coupling{ 0 };
+};
+inline QdPassRunCounts& qdPassRuns() noexcept
+{
+    static QdPassRunCounts counts;
+    return counts;
+}
+
+struct QdPassMemo
+{
+    const Graph* g = nullptr;
+    std::string  root;
+    MoveIdentities moveIds;   // filled by codeLoc()
+
+    const std::vector<std::uint64_t>& keys( const IngestResult& ing )
+    {
+        if( !keys_ )
+        {
+            std::vector<std::uint64_t> out( ing.symbols.size(), 0 );   // path-qualified ALWAYS — see qualityKey
+            for( NodeId i = 0; i < ing.symbols.size(); ++i )
+            {
+                if( i < g->canonId.size() && !g->canonId[i].empty() )
+                {
+                    out[i] = qualityKey( ing, i, root );
+                }
+            }
+            keys_ = std::move( out );
+            qdPassRuns().keys.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *keys_;
+    }
+    // Q-DIAL-3 code lines under the EXTENT-CTOR container rule (measureCallableNotItsContainer), and the move identities.
+    const std::vector<std::uint32_t>& codeLoc( const IngestResult& ing )
+    {
+        if( !codeLoc_ )
+        {
+            const std::vector<std::uint64_t>& keyOf = keys( ing );
+            std::vector<std::uint32_t>        out   = codeLocByNode( ing, &moveIds );
+            measureCallableNotItsContainer( ing, keyOf, out );
+            codeLoc_ = std::move( out );
+            qdPassRuns().codeLoc.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *codeLoc_;
+    }
+    const std::vector<std::uint8_t>& publicApi( const IngestResult& ing )
+    {
+        if( !publicByNode_ )
+        {
+            publicByNode_ = publicapi::apiByNode( ing, root );
+            qdPassRuns().publicApi.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *publicByNode_;
+    }
+    // bodyHashSetsBySym, once: every key's fold (bodyHashBySym's values, read by both sides) and the sets of the keys holding two or
+    // more definitions (v47 bodySetBySym's source); a one-definition key's set is not kept, its fold says the same.
+    const gtl::btree_map<std::uint64_t, std::uint64_t>& bodyHash( const IngestResult& ing )
+    {
+        buildBodyHashes( ing );
+        return *bodyHash_;
+    }
+    const gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>& bodySets( const IngestResult& ing )
+    {
+        buildBodyHashes( ing );
+        return bodySets_;
+    }
+    // The whole tree's sites against its own macro names are kept; a baseline-file mask or a macro override is another
+    // value and is computed into `own`, as before. `shellCut` receives the scan's cut count either way.
+    const std::vector<DefectSiteAt>& defects( const IngestResult& ing, const std::vector<char>* fileInBaseline, const std::vector<std::string>* macroOverride,
+                                              std::vector<DefectSiteAt>& own, std::uint32_t* shellCut )
+    {
+        if( fileInBaseline != nullptr || macroOverride != nullptr )
+        {
+            own = defectSitesOf( ing, root, fileInBaseline, macroOverride, shellCut );
+            qdPassRuns().defectSites.fetch_add( 1, std::memory_order_relaxed );
+            return own;
+        }
+        if( !defectSites_ )
+        {
+            defectShellCut_ = 0;
+            defectSites_    = defectSitesOf( ing, root, nullptr, nullptr, &defectShellCut_ );
+            qdPassRuns().defectSites.fetch_add( 1, std::memory_order_relaxed );
+        }
+        if( shellCut != nullptr )
+        {
+            *shellCut += defectShellCut_;
+        }
+        return *defectSites_;
+    }
+    // QD-COUPLING: the file graph, the directory rollup and the class facts (qcoupling.h).
+    const CouplingSnap& coupling( const IngestResult& ing )
+    {
+        if( !coupling_ )
+        {
+            CouplingSnap now = couplingSnapOf( ing, root );
+            couplingClassesOf( now, ing, *g, root );
+            coupling_ = std::move( now );
+            qdPassRuns().coupling.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *coupling_;
+    }
+
+private:
+    void buildBodyHashes( const IngestResult& ing )
+    {
+        if( bodyHash_ )
+        {
+            return;
+        }
+        gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets = bodyHashSetsBySym( ing, root );
+        bodyHash_ = foldBodyHashSets( sets );
+        for( auto& [ key, hs ] : sets )
+        {
+            if( hs.size() >= 2 )
+            {
+                bodySets_.emplace( key, std::move( hs ) );
+            }
+        }
+        qdPassRuns().bodyHash.fetch_add( 1, std::memory_order_relaxed );
+    }
+
+    std::optional<std::vector<std::uint64_t>>                   keys_;
+    std::optional<std::vector<std::uint32_t>>                   codeLoc_;
+    std::optional<std::vector<std::uint8_t>>                    publicByNode_;
+    std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> bodyHash_;
+    gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>   bodySets_;   // filled with bodyHash_
+    std::optional<std::vector<DefectSiteAt>>                    defectSites_;
+    std::uint32_t                                               defectShellCut_ = 0;
+    std::optional<CouplingSnap>                                 coupling_;
+};
+
+inline QdPassMemo& TreePasses::memo( const IngestResult& ing, const Graph& g, std::string_view root )
+{
+    bind( ing );
+    if( !memo_ || memo_->g != &g || memo_->root != root )
+    {
+        memo_       = std::make_shared<QdPassMemo>();
+        memo_->g    = &g;
+        memo_->root = std::string( root );
+    }
+    return *memo_;
+}
+
+// The memo one computeSnapshot / computeDelta call reads: the shared one, or under the kill switch (read once per process) the call's own.
+inline QdPassMemo& passMemoOf( TreePasses& passes, QdPassMemo& own, const IngestResult& ing, const Graph& g, std::string_view root )
+{
+    static const bool killSwitch = std::getenv( "RIPWIRE_QD_NO_PASS_MEMO" ) != nullptr;
+    if( killSwitch )
+    {
+        own.g    = &g;
+        own.root = std::string( root );
+        return own;
+    }
+    return passes.memo( ing, g, root );
+}
+
 // The snapshot's whole-file passes, each only for the kinds it feeds (see computeSnapshot): clone groups, construct
 // counts, defect sites, body hashes.
 inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, const KindScope& scope,
-                           TreePasses* shared )
+                           TreePasses& passes, QdPassMemo& memo )   // QD-IDENTITY-ONCE / QD-PASS-ONCE: the caller's, when the delta side reads the same ingest
 {
-    TreePasses  own;
-    TreePasses& passes = shared != nullptr ? *shared : own;   // QD-IDENTITY-ONCE: the caller's, when the delta side reads the same ingest
     if( ( scope.kinds & ( kindBit( "duplication" ) | kindBit( "new-clone-of-reused-helper" ) ) ) != 0 )
     {
         snap.cloneGroups = baselineCloneGroupHashes( ing, root, fileInBaseline, passes );
@@ -7870,7 +8051,8 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     // scanned file's presence record. Filtered to the baseline files inside defectSitesOf (IDENTITY BASIS).
     if( kindSelected( scope.kinds, "defect-shape" ) )
     {
-        const std::vector<DefectSiteAt> sites = defectSitesOf( ing, root, fileInBaseline, scope.macroOverride );
+        std::vector<DefectSiteAt>        ownSites;
+        const std::vector<DefectSiteAt>& sites = memo.defects( ing, fileInBaseline, scope.macroOverride, ownSites, nullptr );
         snap.defectSites.resize( sites.size() );
         std::ranges::transform( sites, snap.defectSites.begin(), &DefectSiteAt::key );
     }
@@ -7881,20 +8063,15 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     // (appendPerfShapeRows: a count that rose around an untouched body makes no row).
     if( kindSelected( scope.kinds, "short-horizon-churn" ) || kindSelected( scope.kinds, "new-clone-of-reused-helper" ) || kindSelected( scope.kinds, "duplication" ) || kindSelected( scope.kinds, "perf-shape" ) )
     {
-        gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets = bodyHashSetsBySym( ing, root );
-        snap.bodyHashBySym = foldBodyHashSets( sets );
-        for( auto& [ key, hs ] : sets )
+        snap.bodyHashBySym = memo.bodyHash( ing );
+        for( const auto& [ key, hs ] : memo.bodySets( ing ) )   // v47: the keys holding two or more definitions
         {
-            if( hs.size() >= 2 && hs.size() <= kMaxBodySetSize )
+            if( hs.size() <= kMaxBodySetSize )
             {
-                snap.bodySetBySym.emplace( key, std::move( hs ) );
+                snap.bodySetBySym.emplace( key, hs );
             }
         }
         snap.bodySetKnown = true;
-    }
-    if( kindSelected( scope.kinds, "coupling" ) )
-    {
-        snap.coupling = couplingSnapOf( ing, root );   // QD-COUPLING: the file graph and the directory rollup (qcoupling.h)
     }
 }
 
@@ -7906,22 +8083,19 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
 inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::string_view root,
                                  const std::vector<char>* fileInBaseline, const KindScope& scope, TreePasses* passes )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: computeSnapshot (whole-corpus snapshot, all passes)" );
     Snapshot snap;
     snap.tangleKnown = true;                                                             // QD-TANGLE: this binary records the tangle inputs
     snap.tangleCapKnown = true;                                                          // TANGLE-RULE: ... and their block facts
-    MoveIdentities moveIds;                                                              // MOVED-BODY: the move identity of every body over a bar
-    std::vector<std::uint32_t> codeLoc = codeLocByNode( ing, &moveIds );                 // Q-DIAL-3: the verbosity kind's metric is CODE lines
-    const std::vector<std::uint64_t>& moveCid = moveIds.cid;
-    std::vector<std::uint64_t> keyOf( ing.symbols.size(), 0 );                           // path-qualified ALWAYS — see qualityKey
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i < g.canonId.size() && !g.canonId[i].empty() )
-        {
-            keyOf[i] = qualityKey( ing, i, root );
-        }
-    }
-    measureCallableNotItsContainer( ing, keyOf, codeLoc );                               // EXTENT-CTOR: the same rule computeDelta applies
-    const std::vector<std::uint8_t> publicByNode = publicapi::apiByNode( ing, root );     // Q1: the public surface, one decision (publicapi.h)
+    TreePasses  ownPasses;
+    QdPassMemo  ownMemo;
+    TreePasses& treePasses = passes != nullptr ? *passes : ownPasses;
+    QdPassMemo& memo       = passMemoOf( treePasses, ownMemo, ing, g, root );   // QD-PASS-ONCE: the delta side reads these too
+    const std::vector<std::uint64_t>& keyOf        = memo.keys( ing );      // path-qualified ALWAYS — see qualityKey
+    const std::vector<std::uint32_t>& codeLoc      = memo.codeLoc( ing );   // Q-DIAL-3: CODE lines; EXTENT-CTOR: the same rule computeDelta applies
+    const MoveIdentities&             moveIds      = memo.moveIds;          // MOVED-BODY: the move identity of every body over a bar
+    const std::vector<std::uint64_t>& moveCid      = moveIds.cid;
+    const std::vector<std::uint8_t>&  publicByNode = memo.publicApi( ing ); // Q1: the public surface, one decision (publicapi.h)
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
         if( i >= g.canonId.size() || g.canonId[i].empty() )
@@ -7961,10 +8135,10 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     {
         addDeadSet( snap, ing, g, root, fileInBaseline );   // sorted below with the rest; its order of insertion never reaches a reader
     }
-    addKindPasses( snap, ing, root, fileInBaseline, scope, passes );
+    addKindPasses( snap, ing, root, fileInBaseline, scope, treePasses, memo );
     if( kindSelected( scope.kinds, "coupling" ) )
     {
-        couplingClassesOf( snap.coupling, ing, g, root );   // QD-COUPLING at="class": the type graph needs the call graph addKindPasses has not
+        snap.coupling = memo.coupling( ing );   // QD-COUPLING at="class": the type graph needs the call graph addKindPasses has not
     }
 
     dropNonBaselineKeys( snap, ing, root, fileInBaseline );   // IDENTITY BASIS membership, on the two key-built maps
@@ -8043,6 +8217,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
 // (not a repo, unborn HEAD, git absent) reads as "not identical" and falls back to the archived baseline.
 inline bool workingTreeMatchesHead( const std::string& root )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: workingTreeMatchesHead (git child)" );
     const std::string cmd = gitCmd( " -c core.quotepath=false -C " ) + shSingleQuote( root ) + " diff --no-ext-diff --no-textconv --ignore-submodules=dirty --quiet HEAD -- . >/dev/null 2>&1";
     return gitcallmemo::trackedDiffStatus( root, [ &cmd ] { return os::system( cmd.c_str() ); } ) == 0;   // QD-SPAWN-DIET: asked once per armed run
 }
@@ -8135,6 +8310,7 @@ inline bool indexHidesTrackedContent( const std::string& root )
 inline bool baselineFileMaskAtHead( const std::string& root, const IngestResult& ing, std::string_view rootPath,
                                     std::vector<char>& outMask, std::size_t& outNotAtHead )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: baselineFileMaskAtHead (git ls-tree child + mask)" );
     EXPECTS( outMask.empty(), "the mask is built here, never appended to a caller's" );
 
     // -z: NUL-separated, so a path containing a newline or a quote arrives as its own bytes rather than as
@@ -8210,6 +8386,7 @@ inline HeadBasis computeHeadBasis( const std::string& root, const IngestResult& 
                                    std::string_view rootPath, std::size_t maxFileBytes = kDefaultMaxFileBytes,
                                    const std::vector<std::string>& excludes = {}, TreePasses* passes = nullptr )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: computeHeadBasis (identity basis or archived HEAD)" );
     HeadBasis out;
     // THREE conditions, cheapest first, and all three are required. The third — indexHidesTrackedContent — is
     // not a refinement of the second: `git diff` is SPECIFIED to answer "clean" for a skip-worktree or
@@ -11644,6 +11821,7 @@ inline IdentityHealing healIdentity( Snapshot& base, gtl::btree_map<std::string,
                                      const std::string& gitRoot, bool wantContentIds, const std::string& span = {},
                                      bool treeWideRescues = true )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: healIdentity (rename/identity healing of both sidecars)" );
     IdentityHealing h;
     if( acks.empty() && !wantContentIds )
     {
@@ -11973,6 +12151,7 @@ inline std::optional<StaleAckWhy> staleWhyForKind( std::string_view base, std::u
 
 inline std::vector<StaleAck> computeStaleAcks( const gtl::btree_map<std::string, AckRecord>& acks, const Snapshot& snap )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: computeStaleAcks" );
     std::vector<StaleAck> out;
     for( const auto& [ mapKey, rec ] : acks )
     {
@@ -12819,10 +12998,11 @@ inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResu
 // The target's coupling facts against the baseline's, as rows: sym= is the unit (type, file, directory, or for new-cycle the
 // first file the change put in the cycle), was=/now= are Ca+Ce (new-cycle: the cycle's size), the tail is the finding's attrs.
 // A test-scope new cycle is sev="minor"; rowGates says the rest. The disclosures land in `extras` (the verb's root attributes).
-inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root, DeltaExtras* extras )
+inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root, DeltaExtras* extras,
+                                QdPassMemo& memo )
 {
-    CouplingSnap now = couplingSnapOf( ing, root );
-    couplingClassesOf( now, ing, g, root );
+    PROFILE_SCOPE_DESCRIBE( "qd delta: appendCouplingRows" );
+    const CouplingSnap& now = memo.coupling( ing );   // QD-PASS-ONCE
     std::size_t   rowCount      = 0;
     std::uint32_t deferredEdges = 0;
     for( CouplingFinding& f : couplingFindings( base.coupling, now, base.renamedFrom, &deferredEdges ) )
@@ -12867,10 +13047,12 @@ inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResul
 // Called from computeDelta with its origin oracle (existedAtBaseline) and its locator (stampLoc).
 template<class ExistedFn, class StampFn>
 inline void appendDefectShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base,
-                                   std::string_view root, ExistedFn&& existedAtBaseline, StampFn&& stampLoc,
+                                   std::string_view root, ExistedFn&& existedAtBaseline, StampFn&& stampLoc, QdPassMemo& memo,
                                    const std::vector<std::string>* macroOverride = nullptr, std::uint32_t* shellCut = nullptr )
 {
-    const std::vector<DefectSiteAt> nowSites = defectSitesOf( ing, root, nullptr, macroOverride, shellCut );
+    PROFILE_SCOPE_DESCRIBE( "qd delta: appendDefectShapeRows" );
+    std::vector<DefectSiteAt>        ownSites;
+    const std::vector<DefectSiteAt>& nowSites = memo.defects( ing, nullptr, macroOverride, ownSites, shellCut );   // QD-PASS-ONCE
     const auto isRealSite = []( std::uint64_t v ) { return v != kDefectFilePresent && v != kDefectFileUnreadable; };
     std::vector<std::uint64_t> baseVals, nowVals, baseUnreadable;
     for( const DefectSiteKey& d : base.defectSites )
@@ -13042,6 +13224,7 @@ template<class ExistedFn, class StampFn>
 inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root,
                                 const std::vector<std::uint64_t>& keyByNode, ExistedFn&& existedAtBaseline, StampFn&& stampLoc, DeadExclusionCounts excluded )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd delta: appendDeadCodeRows (dead-code candidates of the current tree)" );
     const std::vector<std::uint64_t> topLevelCallees = topLevelCalleeNameHashes( ing );   // W1-S2: dead-kind evidence, built once
     const std::vector<std::string>   macroNames      = registeredMacroNames( root );      // P2.2: built-ins + .ripwire_config
     const std::vector<NodeId>        macroIds        = registeredMacroSymbolIds( ing, macroNames );
@@ -13794,6 +13977,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
                                        const Graph& g, const IngestResult& ing, std::string_view root, KindMask kinds = kAllKinds,
                                        CloneOverlapSelection* selection = nullptr )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: mergeOverlappingCloneRows" );
     if( !kindSelected( kinds, "duplication" ) || !kindSelected( kinds, "new-clone-of-reused-helper" ) )
     {
         return;
@@ -13811,6 +13995,7 @@ inline void mergeOverlappingCloneRows( std::vector<Regression>& regs, TreePasses
 // definition (the symbol the complexity row's now= is), one file read per file.
 inline void appendRepeatedDecisionFixes( std::vector<Regression>& regs, const IngestResult& ing, const std::vector<std::uint64_t>& keyByNode )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd delta: appendRepeatedDecisionFixes" );
     gtl::btree_map<std::uint64_t, NodeId> atOfKey;   // only the keys of the rows the facet can ride
     for( const Regression& r : regs )
     {
@@ -13917,6 +14102,7 @@ inline void appendTangleRows( std::vector<Regression>& regs, const IngestResult&
                               const Snapshot& base, std::string_view root, const KindScope& scope, Existed&& existed, MovedAt&& movedAt, Stamp&& stamp,
                               DeltaExtras* extras, const std::vector<std::uint64_t>& nowBody )
 {
+    PROFILE_SCOPE_DESCRIBE( "qd delta: appendTangleRows" );
     if( !kindSelected( scope.kinds, "tangle" ) || !base.tangleKnown )
     {
         return;
@@ -14168,6 +14354,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                                              TreePasses* sharedPasses = nullptr,                      // QD-IDENTITY-ONCE: pure passes over `ing` another consumer may already hold
                                              DeltaExtras* extras = nullptr )                          // D4 best-since source in; QD-CREDIT-ROW improvements + ratchet disclosure out
 {
+    PROFILE_SCOPE_DESCRIBE( "qd: computeDelta (current tree vs baseline snapshot, every kind)" );
     TreePasses  ownPasses;
     TreePasses& passes = sharedPasses != nullptr ? *sharedPasses : ownPasses;
     HistoryUnread historyUnread;
@@ -14199,18 +14386,11 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     // qualityKey, NOT fnv1a64(baselineCanonId) — it must be byte-identical to what computeSnapshot stored, and
     // the two now share one rule so they cannot drift. The canonId presence test below is retained deliberately:
     // it is the "is this an indexed definition at all" gate every pass depends on, NOT the key derivation.
-    std::vector<std::uint64_t> keyByNode( ing.symbols.size(), 0 );
-    for( NodeId i = 0; i < ing.symbols.size(); ++i )
-    {
-        if( i < g.canonId.size() && !g.canonId[i].empty() )
-        {
-            keyByNode[i] = qualityKey( ing, i, root );
-        }
-    }
-
-    MoveIdentities nowMove;
-    std::vector<std::uint32_t> nowCodeLoc = codeLocByNode( ing, &nowMove );      // Q-DIAL-3 — the same rule computeSnapshot recorded the baseline with
-    measureCallableNotItsContainer( ing, keyByNode, nowCodeLoc );                 // EXTENT-CTOR — and the same container rule
+    QdPassMemo  ownMemo;
+    QdPassMemo& memo = passMemoOf( passes, ownMemo, ing, g, root );   // QD-PASS-ONCE: what computeSnapshot derived from this ingest is not derived again
+    const std::vector<std::uint64_t>& keyByNode  = memo.keys( ing );
+    const std::vector<std::uint32_t>& nowCodeLoc = memo.codeLoc( ing );   // Q-DIAL-3 and EXTENT-CTOR — the same rules computeSnapshot recorded the baseline with
+    const MoveIdentities&             nowMove    = memo.moveIds;
     // QD-RENAME-IDENTITY — a renamed or moved body keeps its identity: the baseline every kind below reads is re-filed under the new
     // keys first (a copy, only when something matched; see ContentMoves).
     const ContentMoves      contentMoves( baseline, keyByNode, nowMove.body );
@@ -14664,7 +14844,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     const std::vector<std::uint8_t> trailingDefaults = trailingDefaultByNode( ing );
 
     ScratchMap<std::uint8_t> apiSeen( ing.symbols.size() );
-    const std::vector<std::uint8_t> publicByNode = publicapi::apiByNode( ing, root );
+    const std::vector<std::uint8_t>& publicByNode = memo.publicApi( ing );
     gtl::btree_map<std::uint64_t, std::uint32_t> nowPublicParamsBySym = base.publicParamsKnown ? publicArityByKey( ing, g, keyByNode, publicByNode )
                                                                                                 : gtl::btree_map<std::uint64_t, std::uint32_t>{};
     const auto& wasArity = base.publicParamsKnown ? base.publicParamsBySym : base.paramsBySym;   // one set on both sides
@@ -14829,11 +15009,11 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
 
     if( kindSelected( scope.kinds, "defect-shape" ) )
     {
-        appendDefectShapeRows( regs, ing, g, base, root, existedAtBaseline, stampLoc, scope.macroOverride, extras != nullptr ? &extras->shellCut : nullptr );   // the twelfth kind (see its doc)
+        appendDefectShapeRows( regs, ing, g, base, root, existedAtBaseline, stampLoc, memo, scope.macroOverride, extras != nullptr ? &extras->shellCut : nullptr );   // the twelfth kind (see its doc)
     }
     if( kindSelected( scope.kinds, "coupling" ) )
     {
-        appendCouplingRows( regs, ing, g, base, root, extras );   // the fourteenth kind (qcoupling.h)
+        appendCouplingRows( regs, ing, g, base, root, extras, memo );   // the fourteenth kind (qcoupling.h)
     }
     if( kindSelected( scope.kinds, "perf-shape" ) )
     {
@@ -14876,7 +15056,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
         std::vector<ChurnCandidate> candidates;
         if( anyChurn || walkUnread )
         {
-            const gtl::btree_map<std::uint64_t, std::uint64_t> nowBody = bodyHashesBySym( ing, root );
+            const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBody = memo.bodyHash( ing );
 
             // fixture exemption, hoisted per file (path scan once, not per symbol).
             std::vector<std::uint8_t> fixtureByFile( ing.files.size(), 0 );
