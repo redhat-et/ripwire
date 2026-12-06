@@ -2,7 +2,6 @@
 name: ripwire-before-you-build
 description: >
   About to write a symbol or feature, or add a dependency: reuse what exists (--exemplar), plan the scope.
-  Page: `ripwire --help=before-you-build`
 allowed-tools: Bash, Read
 ---
 

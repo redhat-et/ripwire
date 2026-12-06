@@ -5,8 +5,8 @@
 # or 8,000 chars) and, on overflow, hands description characters out round-robin — every over-long
 # description ends at the same count and the tail, where the routing boundaries live, is what vanishes.
 # Codex also REJECTS a description over 1,024 characters; Claude Code caps an entry at 1,536. So two things
-# are gated, both real: no description over 1,024 (Codex would drop the skill), and a set total of 5,400
-# (amended from 4,800 before measurement, see docs/EVALS.md "Skill descriptions under a client budget") so
+# are gated, both real: no description over 1,024 (Codex would drop the skill), and a set total (5,400 until
+# 2026-12-06, now SET_MAX below; amended from 4,800 before measurement, see docs/EVALS.md "Skill descriptions under a client budget") so
 # the skills together stay a minority of those budgets. There is deliberately no tighter per-description
 # number: the registered 320 was a design ceiling, not a client limit, and holding it pushed routing
 # boundaries and stop rules out of the text — retired 2026-09-10 (the amendment in that EVALS section).
@@ -28,9 +28,13 @@ printf '%s\n' "$out" | sed 's/^/    /'
 
 total="$( printf '%s' "$summary" | sed -n 's/.* total=\([0-9]*\).*/\1/p' )"
 count="$( printf '%s' "$summary" | sed -n 's/.*skills=\([0-9]*\).*/\1/p' )"
-[ -n "$total" ] && [ "$total" -le 5400 ] \
-    && ok "set total ${total} chars over ${count} skills (ceiling 5400)" \
-    || no "set total ${total:-?} chars exceeds the 5400 ceiling — the skills as a set crowd out every other skill the user installs"
+# WORKFLOW-TEXT-DIET (2026-12-06): the 8 listed skills' descriptions went to <= 150 chars; the set measured 2,758 chars over 17
+# (the 8 hidden from Claude Code's listing count here: a client that ignores disable-model-invocation still lists them).
+# The ceiling sits about 2 % over it, as prefixbudgetcheck's do: room for a word, not a paragraph.
+SET_MAX=2810
+[ -n "$total" ] && [ "$total" -le "$SET_MAX" ] \
+    && ok "set total ${total} chars over ${count} skills (ceiling ${SET_MAX})" \
+    || no "set total ${total:-?} chars exceeds the ${SET_MAX} ceiling — the skills as a set crowd out every other skill the user installs"
 
 # the measurement must agree with the gate's own notion of a description: a description written as a
 # folded block scalar and the same text inline must measure identically (the > marker is not content)

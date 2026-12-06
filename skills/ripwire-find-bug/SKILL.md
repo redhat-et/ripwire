@@ -2,7 +2,7 @@
 name: ripwire-find-bug
 description: >
   A SYMPTOM (crash, wrong output, failing test, error text, a slow profile) and no idea which code: ranks
-  candidates. Page: `ripwire --help=find-bug`
+  candidates.
 allowed-tools: Bash, Read
 ---
 
