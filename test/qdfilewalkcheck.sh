@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# qdfilewalkcheck.sh — QD-SPEED-2: --quality-delta's per-file passes run in ONE walk on a worker pool (quality.h
-# QdPassMemo::walkFiles, src/qdfilewalk.h), and the answer is the one-thread answer byte for byte.
+# qdfilewalkcheck.sh — QD-SPEED-2: --quality-delta's per-file passes run in ONE walk that reads each file once (quality.h
+# QdPassMemo::walkFiles, FileWalk), and the answer is the separate-pass answer byte for byte.
 #
 # THE CHANGE. Each per-file pass (code lines + move identities, raw-body hashes, defect sites, public surface, the
-# register-macro scan, trailing defaults, similar-argument runs) used to read every file again on the main thread. The
-# walk reads each file once and runs every wanted pass on it, on up to 8 workers; each worker writes only its file's
-# slots and the merge walks them in file order.
+# register-macro scan, trailing defaults, similar-argument runs) used to read every file again. The walk reads each file
+# once and runs every wanted pass on it; each visit writes only its file's slots and the merges walk them in file order.
 #
-# THE FIXTURE. A generated tree of 640 files over C, C++, Python, Bash, Markdown and TypeScript, written so every walked
+# THE FIXTURE. A generated tree of 800 files over C, C++, Python, Bash, Markdown and TypeScript, written so every walked
 # pass has work: enum switches with a missing arm and unchecked status calls (defect-shape), printf arity mismatches,
 # GoogleTest-registered functions (the register-macro scan), trailing defaults and runs of same-typed parameters,
 # near-duplicate bodies (clones, move identities), exported and header surface (public API), and count-drift prose.
 #
 # THE ARMS (each compared on stdout + rc; every arm runs in its own cache directory):
-#   P   PREMISE: the default call ran a walk (`quality-file-walk walks=N` with N >= 1 pool runs, files_read >= 100, workers >= 2)
-#       and the kill switch ran none (walks=0): a compare of two runs that both took one path proves nothing.
-#   S   SERIAL vs THREADED: RIPWIRE_QD_SERIAL=1 (the kill switch: every pass reads its own files on this thread, as
-#       before the change) equals the default — on a clean tree (identity basis, text and --json), with an untracked
-#       file (identity basis with a baseline mask), and with tracked edits (archived-HEAD basis, first and second call).
-#   D   DETERMINISM: RIPWIRE_QD_WORKERS=1, 2 and 8 each equal the kill switch, three runs at 8; workers= reads back the count.
+#   P   PREMISE + READ ONCE: the default clean-tree call ran exactly one walk (`quality-file-walk walks=1`) that read
+#       every tracked file exactly once (files_read = tracked files: the fixture gives every file a reading pass), and
+#       the kill switch ran none (walks=0): a compare of two runs that both took one path proves nothing.
+#   S   WALK vs SEPARATE PASSES: RIPWIRE_QD_SERIAL=1 (the kill switch: every pass reads its own files, as before the
+#       change) equals the default — on a clean tree (identity basis, text and --json), with an untracked file (identity
+#       basis with a baseline mask), and with tracked edits (archived-HEAD basis, first and second call); and a second
+#       default clean-tree run equals the first.
 #   C   COUNTS: each whole-tree value still runs once per call (quality-pass-runs code_loc=1 public_api=1 defect_sites=1
-#       macro_ids=1 on the clean tree), threaded as serial.
+#       macro_ids=1 on the clean tree), walked as separate.
 # Wall time is never asserted.
 #
 # Usage:  bash test/qdfilewalkcheck.sh [BIN]   |   RIPWIRE_BIN=build/ripwire bash test/qdfilewalkcheck.sh
@@ -169,27 +169,23 @@ same(){   # A B NAME — stdout + rc byte-identical, both answered
 # ── clean tree: P, S, D, C ─────────────────────────────────────────────────────────────────────────────
 run ser clean RIPWIRE_QD_SERIAL=1
 run thr clean
-w="$( walkf clean.thr walks )"; fr="$( walkf clean.thr files_read )"; wk="$( walkf clean.thr workers )"; ws="$( walkf clean.ser walks )"
-if [ "${w:-0}" -ge 1 ] && [ "${fr:-0}" -ge 100 ] && [ "${wk:-0}" -ge 2 ]; then ok "P: the default call walked (walks=$w files_read=$fr workers=$wk)"
-else no "P: the default call did not walk on a pool (walks=${w:-absent} files_read=${fr:-absent} workers=${wk:-absent}; want >=1, >=100, >=2)"; fi
+w="$( walkf clean.thr walks )"; fr="$( walkf clean.thr files_read )"; ws="$( walkf clean.ser walks )"
+files="$( git -C "$REPO" ls-files | wc -l | tr -d ' ' )"
+if [ "${w:-0}" = 1 ] && [ "$files" -ge 100 ] && [ "${fr:-0}" = "$files" ]; then ok "P: the default call walked once, each file read once (walks=$w files_read=$fr of $files files)"
+else no "P: want one walk reading each of the $files files once (walks=${w:-absent} files_read=${fr:-absent})"; fi
 if [ "${ws:-x}" = 0 ]; then ok "P: the kill switch ran no walk (walks=0)"; else no "P: the kill switch walked (walks=${ws:-absent}, want 0)"; fi
 rows="$( grep -o '<r ' "$TMP/clean.ser.out" | wc -l | tr -d ' ' )"
 echo "  INFO  clean tree: $rows row(s), rc $( cat "$TMP/clean.ser.rc" )"
 same clean.thr clean.ser "S clean (text)"
 for pf in code_loc public_api defect_sites macro_ids; do
     a="$( passf clean.thr $pf )"; b="$( passf clean.ser $pf )"
-    if [ "$a" = 1 ] && [ "$b" = 1 ]; then ok "C: $pf=1 threaded and serial"; else no "C: $pf threaded=${a:-absent} serial=${b:-absent} (want 1 and 1)"; fi
+    if [ "$a" = 1 ] && [ "$b" = 1 ]; then ok "C: $pf=1 walked and separate"; else no "C: $pf walked=${a:-absent} separate=${b:-absent} (want 1 and 1)"; fi
 done
 run serj clean RIPWIRE_QD_SERIAL=1 -- --json
 run thrj clean -- --json
 same clean.thrj clean.serj "S clean (--json)"
-for n in 1 2 8; do
-    run "w$n" clean "RIPWIRE_QD_WORKERS=$n"
-    same "clean.w$n" clean.ser "D workers=$n"
-    got="$( walkf "clean.w$n" workers )"
-    if [ "$got" = "$n" ]; then ok "D: workers=$n read back"; else no "D: asked for $n workers, the walk reports ${got:-absent}"; fi
-done
-for r in 2 3; do run "w8r$r" clean RIPWIRE_QD_WORKERS=8; same "clean.w8r$r" clean.w8 "D workers=8 run $r"; done
+run thr2 clean
+same clean.thr2 clean.thr "S clean (text), second run"
 
 # ── untracked file: identity basis with a baseline mask ─────────────────────────────────────────────
 printf 'int untracked_helper( int z, int y, int x )\n{\n    printf( "%%d\\n" );\n    return z - 1;\n}\n' > "$REPO/c/untracked.c"
