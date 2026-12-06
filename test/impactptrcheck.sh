@@ -206,7 +206,10 @@ for name, files, sym in CASES:
         if not raw: no("(RN) %s %s: <t> rows but no rows_next=" % (name, " ".join(argv))); continue
         served = run(r, shlex.split(raw.group(1)))
         want_rn = expand(trows(doc)); got_rn = [srow_item(x) for x in srows(served)]
-        if "&" not in raw.group(1) and not trows(served) and sorted(got_rn) == sorted(want_rn) and len(got_rn) == len(want_rn):
+        # in WINDOW order (CodeRabbit #1009 #18: sorting both lists passed a reversed window): the <t>-named rows as OFF's whole
+        # rank-ordered list holds them; the <t> rows themselves are grouped by file, so their own order is not the window's
+        want_set = set(want_rn); want_order = [x for x in whole_rows if x in want_set]
+        if "&" not in raw.group(1) and not trows(served) and got_rn == want_order and sorted(got_rn) == sorted(want_rn) and len(got_rn) == len(want_rn):
             seen["rows_next"] += 1; ok("(RN) %s %s: rows_next=%r pasted raw serves the %d <t>-named rows as <s> rows" % (name, " ".join(argv), raw.group(1), len(got_rn)))
         else: no("(RN) %s %s: rows_next=%r served %d s / %d t rows, want the %d named" % (name, " ".join(argv), raw.group(1), len(got_rn), len(trows(served)), len(want_rn)))
         fl = run(r, argv + ["--legend=full"]); has_all = attr(root_open(fl), "all_next") is not None
