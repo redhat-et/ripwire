@@ -72,6 +72,8 @@ def root(a):
     m = re.search(r"<[a-z][\w-]*\b[^>]*>", body); return m.group(0) if m else ""
 def attr(tag, a):
     m = re.search(r"\s" + a + r'="([^"]*)"', tag); return m.group(1) if m else None
+def nostop(a):   # a page less every stop= attribute and the legend's stop= clause (lookupstop.h applyStopPage adds both)
+    return re.sub(r"stop=: [^;]*; search only past it\. ", "", re.sub(r' stop="[^"]*"', "", a))
 def routed_defs(a): return re.search(r'<route [^>]*--defs=', a) is not None
 def routed(a): return re.search(r'<route ', a) is not None
 def routed_impact(a): return re.search(r'<route [^>]*--impact=', a) is not None
@@ -181,7 +183,9 @@ I = [("cu-21", "I want to change the signature of `_ConvertSMVer2Cores` in Commo
 for rid, q in I:
     on, off = pair(fx, ["--for=" + q], rid)
     # a multi-part question is never a stop page (REV-071 F1); the route is OFF's (the stop page's own form aside, applyStopPage)
-    same = on == off or (attr(root(off), "stop") is not None and routed_impact(on) == routed_impact(off) and routed(on) == routed(off))
+    # OFF's stop page is the same page plus its stop= attribute and that attribute's legend clause: compare the whole page with both
+    # taken out (CodeRabbit #1009 #16: with OFF stop=, equality used to reduce to two route booleans and compared no row)
+    same = on == off or (attr(root(off), "stop") is not None and on == nostop(off) and routed_impact(on) == routed_impact(off) and routed(on) == routed(off))
     say(same and attr(root(on), "stop") is None,
         f"(I) {rid}: ON is OFF but for stop= (route={routed(on)}, ON stop={attr(root(on), 'stop')!r}, OFF stop={attr(root(off), 'stop') is not None}, {len(on)} B)")
     seen["I"] += 1
