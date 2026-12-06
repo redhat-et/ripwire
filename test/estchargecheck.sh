@@ -1743,6 +1743,32 @@ done
     || no "#11 A9/A10 CLI --for, roots 1-5 bytes longer: $cli_bad of 20 mispriced —$cli_res"
 }
 
+est_11_resid_fold(){
+# ── #11 A9/A10 ESTCHARGE-EXACT. Its own section, chained after est_11_resid (its five padded roots and caches) and est_11_a7d
+# (foldconsistent). The DEFAULT compact answer (the fold's bodies at 3.80, the rest at 2.50) through the same five roots. SIGX (forsigx.h)
+# and KB1 (forkeybody.h) add markup after the render and re-price through its ledger; the ledger must follow those bytes, or it stops
+# reproducing the root's number and READ-NARROW-A prices its ranges as est + round(added): two roundings, one token high on some
+# residues (8824 vs 8823 on the #969 tree; the <fold>'s bodies are outside <bodies>, so the page's own split cannot stand in). PREMISE,
+# counted: every residue judged, each answer carries <sigx> and <fold>, and READ-NARROW-A really added bytes (its =0 twin is shorter).
+fold_res=""; fold_bad=0; fold_seen=0
+for pad in a ab abc abcd abcde; do
+    rwcall "$TMP/r$pad/src" --for="$FOR_TASK" --page-bytes=0 --cache="$TMP/r$pad.cli.cache" >"$TMP/f_fold_r.out" 2>/dev/null
+    grep -aq '<sigx>' "$TMP/f_fold_r.out" && grep -aq '<fold ' "$TMP/f_fold_r.out" && fold_seen=$(( fold_seen + 1 ))
+    r="$( foldconsistent "$TMP/f_fold_r.out" )" || { fold_bad=$(( fold_bad + 1 )); r="MISPRICED:${r:-unreadable}"; }
+    fold_res="$fold_res ${r// /,}"
+done
+RIPWIRE_READ_NARROW_A=0 rwcall "$TMP/ra/src" --for="$FOR_TASK" --page-bytes=0 --cache="$TMP/ra.cli.cache" >"$TMP/f_fold_rn0.out" 2>/dev/null
+rwcall "$TMP/ra/src" --for="$FOR_TASK" --page-bytes=0 --cache="$TMP/ra.cli.cache" >"$TMP/f_fold_rn1.out" 2>/dev/null
+fold_added=$(( $( wc -c <"$TMP/f_fold_rn1.out" ) - $( wc -c <"$TMP/f_fold_rn0.out" ) ))
+if [ "$fold_seen" -ne 5 ] || [ "$fold_added" -le 0 ]; then
+    no "#11 A9/A10 CLI --for default (fold), roots 1-5 bytes longer: premise — $fold_seen of 5 answers carry <sigx> and <fold>, READ-NARROW-A added $fold_added B (needs 5 and > 0)"
+elif [ "$fold_bad" -eq 0 ]; then
+    ok "#11 A9/A10 CLI --for default (fold, SIGX, READ-NARROW-A +$fold_added B), roots 1-5 bytes longer: markup@2.50 + fold bodies@3.80 on all 5 —$fold_res"
+else
+    no "#11 A9/A10 CLI --for default (fold), roots 1-5 bytes longer: $fold_bad of 5 mispriced (bytes,span,est,expected) —$fold_res"
+fi
+}
+
 est_12(){
 # ── #12 (bucket B of the enumeration): the two DELIBERATE non-conventions, pinned so a future change to them
 #    is a decision rather than a drift. Neither is a defect; both are things a reader could mistake for one. ─
@@ -2821,8 +2847,8 @@ fi
 # #5 8 + #5b 11 + #5c + #5d 3 (mapbytes_of; #5d's legend arm reads #5's mt1500.out); #14 19; every other section
 # stands alone (<= 8 s). A dependency missed here shows up as a diff between two serial runs in opposite chain orders.
 POOL_ROSTER=( est_1 est_2 est_3 est_4 est_5 est_5b est_5c est_5d est_6 est_7 est_8 est_9 est_10 est_11 est_11_sweep
-              est_11_a7r est_11_a7d est_11_resid est_11_cdata est_12 est_13 est_14 est_14f est_14g est_c1c2 est_c4 est_15 est_16 est_17 est_18 est_19 )
-POOL_CHAINS=( "est_11 est_11_a7r est_11_a7d est_11_resid" "est_11_sweep" "est_15 est_16 est_17" "est_1 est_2 est_3 est_7 est_8 est_9 est_10"
+              est_11_a7r est_11_a7d est_11_resid est_11_resid_fold est_11_cdata est_12 est_13 est_14 est_14f est_14g est_c1c2 est_c4 est_15 est_16 est_17 est_18 est_19 )
+POOL_CHAINS=( "est_11 est_11_a7r est_11_a7d est_11_resid est_11_resid_fold" "est_11_sweep" "est_15 est_16 est_17" "est_1 est_2 est_3 est_7 est_8 est_9 est_10"
               "est_5 est_5b est_5c est_5d" "est_14" "est_14f" "est_14g" "est_c1c2" "est_c4" "est_19" "est_18" "est_6"
               "est_4" "est_12" "est_13" "est_11_cdata" )
 for pool_s in "${POOL_ROSTER[@]}"; do
