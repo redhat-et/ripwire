@@ -13,6 +13,9 @@ allowed-tools: Bash, Read
 
 Measure the delta, don't eyeball it. Even a single-line leaf fix runs it: the warm run is well under a second.
 
+--quality-delta lists what got WORSE; exit 2 if old code did (new-symbol rows never gate, except defect-shape
+format-arity, a new function at the ceiling and a tangled new one).
+
 ## The one call
 
 ```

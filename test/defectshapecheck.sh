@@ -3180,9 +3180,10 @@ for doc in "$SKILL" "$ROOT/docs/COMMANDS.md" "$ROOT/README.md"; do
     phrase_ok "$L $rel" "$DTEXT"
 done
 if [ -f "$SKILL" ]; then
-    FM="$( awk 'NR==1 && /^---$/ {f=1; next} f && /^---$/ {exit} f' "$SKILL" )"
-    if printf '%s' "$FM" | tr '\n' ' ' | tr -s ' ' | grep -q "$PHRASE"; then ok "$L: the quality-bar skill's trigger text states the format-arity exception"
-    else no "$L: the quality-bar skill's trigger text (frontmatter description) does not state '$PHRASE'"; fi
+    #   WORKFLOW-TEXT-DIET (owner 12-06): the description is the short listing text; the exception lives in the body.
+    SBODY="$( awk 'NR==1 && /^---$/ {f=1; next} f==1 && /^---$/ {f=2; next} f==2' "$SKILL" )"
+    if printf '%s' "$SBODY" | tr '\n' ' ' | tr -s ' ' | grep -q "$PHRASE"; then ok "$L: the quality-bar skill's body states the format-arity exception"
+    else no "$L: the quality-bar skill's body (below the frontmatter) does not state '$PHRASE'"; fi
 fi
 if command -v python3 >/dev/null 2>&1; then
     #   D2 at every exit-predicate site: the new-symbol freshbad row carries "gating": true, and the top-level
