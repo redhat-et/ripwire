@@ -1,6 +1,6 @@
 #pragma once
 
-// qdfilewalk.h — how many workers --quality-delta's one-read file walk runs on (quality.h QdPassMemo::walkFiles).
+// qdfilewalk.h — how many workers --quality-delta's one-read file walk runs on (quality.h Facts::gather).
 //
 // THE WORK. A visit (quality.h FileWalk::visit) reads one file and runs every wanted per-file pass on its bytes, writing
 // only that file's slots; the merges after the walk go in file-id order. So the answer is the one-worker answer for any
