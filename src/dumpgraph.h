@@ -153,10 +153,31 @@ inline std::size_t countNonUtf8Paths( const IngestResult& ing ) noexcept
     return bad;
 }
 
+// The language a file was PARSED as: the extension row (crawlLangOfPath), except an Objective-C `.h` — the crawl reroutes a `.h` whose
+// bytes look Objective-C to the ObjC grammar (ingest_parsepool.h looksObjC) and its symbols carry Lang::ObjC, while the extension row
+// says cpp (CodeRabbit #1009 #19). A file with no symbol keeps the extension row: the reroute leaves no other record.
+inline std::vector<Lang> parsedFileLangs( const IngestResult& ing )
+{
+    std::vector<Lang> langs( ing.files.size() );
+    for( std::size_t id = 0; id < ing.files.size(); ++id )
+    {
+        langs[ id ] = crawlLangOfPath( ing.files[ id ] );
+    }
+    for( const Symbol& s : ing.symbols )
+    {
+        if( s.fileId < langs.size() && s.lang == Lang::ObjC && langs[ s.fileId ] == Lang::Cpp )
+        {
+            langs[ s.fileId ] = Lang::ObjC;
+        }
+    }
+    return langs;
+}
+
 inline void writeNodes( std::FILE* out, const IngestResult& ing, std::vector<char>& langSeen )
 {
+    const std::vector<Lang> langs = parsedFileLangs( ing );
     writeJsonArray( out, "nodes", ing.files.size(), [ & ]( std::size_t id ) {
-        const Lang l = crawlLangOfPath( ing.files[ id ] );
+        const Lang l = langs[ id ];
         langSeen[ static_cast<std::size_t>( l ) ] = 1;
         rw::emitTo( out, "{{\"id\":{},\"path\":\"{}\",\"lang\":\"{}\"}}", id, jsonStr( rootRelPath( ing, static_cast<std::uint32_t>( id ) ) ), langName( l ) );
     } );
