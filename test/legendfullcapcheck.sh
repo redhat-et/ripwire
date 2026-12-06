@@ -97,11 +97,11 @@ def nextargs(doc):
 print("[P] premise: the full answer is over the cap, the default page is held to it")
 premise = 0
 for repo, q, cap in BIG:
-    _, whole, _ = run(repo, "--for=" + q, "--legend=full", env={"RIPWIRE_CLASS_BUDGET": "0", "RIPWIRE_INLINE_CAP_BYTES": "0"})
+    wrc, whole, _ = run(repo, "--for=" + q, "--legend=full", env={"RIPWIRE_CLASS_BUDGET": "0", "RIPWIRE_INLINE_CAP_BYTES": "0"})
     rc, dflt, _ = run(repo, "--for=" + q)
     n, d = len(whole.encode()), len(dflt.encode())
     stated = attr(root(dflt), "budget_bytes")   # a paged default page states its cap; a tiny page (a named location) states none
-    ok = rc == 0 and n > cap and 0 < d <= cap and stated in (None, str(cap))
+    ok = wrc == 0 and rc == 0 and n > cap and 0 < d <= cap and stated in (None, str(cap))
     premise += ok
     say(ok, "[C] P %r: the legend-first full answer %d B > cap %d; the default page 1 %d B (budget_bytes=%s)" % (q[:48], n, cap, d, stated))
 say(premise > 0, "[C] P premise held on %d questions" % premise)
@@ -111,7 +111,8 @@ print("[H] --legend=full over the cap: the default page, byte for byte")
 held = 0
 for repo, q, cap in BIG:
     rc, full, err = run(repo, "--for=" + q, "--legend=full")
-    _, dflt, derr = run(repo, "--for=" + q)
+    drc, dflt, derr = run(repo, "--for=" + q)
+    say(drc == 0, "[P] H %r: the flagless call exited 0 (rc %d)" % (q[:48], drc))
     n = len(full.encode())
     say(rc == 0 and 0 < n <= cap, "[P] H %r: --legend=full page 1 is %d B (cap %d; parent: the legend-first answer)" % (q[:48], n, cap))
     same = full == dflt and err == derr
@@ -127,13 +128,16 @@ say(held > 0, "[P] H %d questions served the default page under --legend=full" %
 print("[N] page 2: the next= of the held page")
 cont = 0
 for repo, q, cap in BIG:
-    _, full, _ = run(repo, "--for=" + q, "--legend=full")
+    frc, full, _ = run(repo, "--for=" + q, "--legend=full")
+    say(frc == 0, "[P] N %r: --legend=full page 1 exited 0 (rc %d)" % (q[:48], frc))
     a = nextargs(full)
     if attr(root(full), "pages") in (None, "1") or not a:
         continue
     say(not any(x.startswith("--legend") for x in a), "[P] N %r: next= spells no --legend (%s)" % (q[:48], " ".join(a[1:])))
-    _, p2, _ = run(repo, *a)
-    _, d2, _ = run(repo, *nextargs(run(repo, "--for=" + q)[1]))
+    prc, p2, _ = run(repo, *a)
+    drc, d1, _ = run(repo, "--for=" + q)
+    d2rc, d2, _ = run(repo, *nextargs(d1))
+    say(prc == 0 and drc == 0 and d2rc == 0, "[P] N %r: page 2, flagless page 1 and its page 2 exited 0 (rc %d/%d/%d)" % (q[:48], prc, drc, d2rc))
     cont += p2 == d2 and len(p2) > 0
     say(p2 == d2 and len(p2) > 0, "[P] N %r: its page 2 is the default page 2 (%d B)" % (q[:48], len(p2.encode())))
 say(cont > 0, "[P] N followed %d next= pages" % cont)
@@ -143,8 +147,8 @@ print("[W] within the cap: the full legend answer, unchanged")
 within = 0
 for q in ("how does twice add one", "who calls inc"):
     rc, full, _ = run("small", "--for=" + q, "--legend=full")
-    _, old, _ = run("small", "--for=" + q, "--legend=full", env={"RIPWIRE_CLASS_BUDGET": "0"})
-    ok = rc == 0 and full == old and 0 < len(full.encode()) <= LOOKUP and "<!-- ripwire lens for" in full
+    orc, old, _ = run("small", "--for=" + q, "--legend=full", env={"RIPWIRE_CLASS_BUDGET": "0"})
+    ok = rc == 0 and orc == 0 and full == old and 0 < len(full.encode()) <= LOOKUP and "<!-- ripwire lens for" in full
     within += ok
     say(ok, "[C] W small %r: %d B, the legend-first prose answer, as with the class budget off" % (q, len(full.encode())))
 say(within > 0, "[C] W %d answers within the cap" % within)
@@ -166,6 +170,7 @@ print("[M] MCP for: no legend argument")
 def mcp(args):
     req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "for", "arguments": args}})
     p = subprocess.run([BIN, "--mcp"], input=(req + "\n").encode(), env=dict(ENV), capture_output=True, timeout=600)
+    say(p.returncode == 0, "[C] M the MCP server exited 0 at end of input (rc %d)" % p.returncode)
     for line in p.stdout.decode("utf-8", "replace").splitlines():
         try:
             r = json.loads(line)
@@ -185,7 +190,8 @@ for legend in ("full", "compact"):
     say(ok, "[C] M MCP for legend=%s is refused as an unknown field (%s)" % (legend, msg[:60]))
 plain = mcp({"path": W + "/big", "task": BIG[0][1]})
 text = ((plain.get("result") or {}).get("content") or [{}])[0].get("text", "")
-say(len(text) > 0, "[C] M MCP for without it answers (%d B)" % len(text.encode()))
+say(len(text) > 0 and (plain.get("result") or {}).get("isError") is not True,
+    "[C] M MCP for without it answers, isError not set (%d B)" % len(text.encode()))
 say(mp == 2, "[C] M %d refusals" % mp)
 
 # ── [C] R/Z: every run exited 0 above; two runs are byte-identical ────────────────────────────────────────────────────────
