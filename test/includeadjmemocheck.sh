@@ -59,7 +59,9 @@ mk "$DIR/py"
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf 'from pkg import b\nfrom pkg import a\n\ndef f%s():\n    return b.base()\n' "$i" >"$DIR/py/pkg/m$i.py"; done
 
 # one run: stdout is the answer, stderr carries the RIPWIRE_STATS lines
-run(){ ( cd "$DIR/$1" && RIPWIRE_STATS=1 "$BIN" . --no-cache "$2" >"$DIR/$3.out" 2>"$DIR/$3.err" ); }
+# a run that exits non-zero is a FAIL of its own (CodeRabbit #1009 #22: the status was discarded, so a crash after the stats line passed)
+run(){ local rc; ( cd "$DIR/$1" && RIPWIRE_STATS=1 "$BIN" . --no-cache "$2" >"$DIR/$3.out" 2>"$DIR/$3.err" ); rc=$?
+       if [ "$rc" != 0 ]; then no "($3) $2 exited $rc: $( tail -c 300 "$DIR/$3.err" | tr '\n' ' ' )"; fi; }
 builds(){ grep -F '[stats] include_adj adjacency_builds=' "$DIR/$1.err" | tail -1 | sed 's/.*adjacency_builds=\([0-9]*\).*/\1/'; }
 one(){ local n; n="$( builds "$1" )"; if [ "$n" = 1 ]; then ok "$2 (adjacency_builds=1)"; else no "$2 — adjacency_builds=${n:-none}, want 1: $( grep -F '[stats] include_adj' "$DIR/$1.err" | tr '\n' ' ' )"; fi; }
 
