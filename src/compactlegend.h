@@ -986,6 +986,8 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "clone_groups", "clone_groups=N: clusters after merging pairs (rows sharing gid=); a floor under type3_capped=1", false, "clones", MapHeaderRead::No, {}, "clones" },
     { "type3_capped", "type3_capped=1: the Type-3 pair cap fired; later pairs went uncompared, so clone_groups=/dup_loc=/dup_pct= are floors", false, "clones", MapHeaderRead::No, {}, "clones" },
     { "total_loc", "total_loc=N: lines of every function body the detector considered; dup_pct= is dup_loc= over it", false, "clones", MapHeaderRead::No, {}, "clones" },
+    // NEARCLONE-BLOCK: present only with a type=block row (verbs_report.h cloneBlockRootAttrs)
+    { "block", "block=N: type=block rows, two bodies not alike as wholes sharing one contiguous 60+ token run; block_capped=1: the seed list was cut, a floor", false, "clones", MapHeaderRead::No, {}, "clones" },   // also defines block_capped=
     // connect: src/mcpverbs.h packConnect (radius from src/graph.h connectSubgraph, clamped 1..12)
     { "nodes", "nodes=N: symbols printed, terminals plus joins (a floor)", false, "connect", MapHeaderRead::No, {}, "connect" },
     { "radius", "radius=N: undirected hop bound searched (default 6, max 12); raise it with connect-radius=N", false, "connect", MapHeaderRead::No, {}, "connect" },
@@ -2046,6 +2048,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // clones: src/verbs_report.h emitClonesReport (groupExemptKind, cloneIdiomAttrs)
     { "exempt", "group exempt=fixture|shell-runner: every member is on such a path; quality-delta duplication ignores it", true, "group", MapHeaderRead::No, {}, "clones" },
     { "idiom", "group idiom=: the recognized shape every member spells: threshold-ladder, switch-name-table, builder-chain, one-statement, call-sequence", true, "group", MapHeaderRead::No, {}, "clones" },
+    { "share", "group type=block share=/lines=: the shared run over the smaller body / its line span; each f p= is the line the run starts on in that member", true, "group", MapHeaderRead::No, {}, "clones" },   // also defines lines=
     { "demoted", "group demoted=1: idiom collision (no shared identifier or context, under 80 tokens, where one-statement and call-sequence leave out parameter names, std:: chains and container words and never demote a parameter-renamed copy); quality-delta: minor", true, "group", MapHeaderRead::No, {}, "clones" },
     // quality-delta: src/verbs_quality.h (range attrs, duplication r row); staleAcksXml in src/quality.h
     { "key", "sa key=/why=: the stale ack's ledger hash / target-gone (names nothing now) or finding-gone (no longer fires)", true, "sa", MapHeaderRead::No, {}, "quality-delta" },   // also defines why=
@@ -2053,6 +2056,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     // LAND-809: tokens= rides both clone kinds (new-clone-of-reused-helper prints it beside now= = the helper's fan-in)
     { "tokens", "r tokens=: clone group size in normalized tokens (near pair: larger member; merged row: largest), on its duplication row or on the new-clone-of-reused-helper row that replaces it", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "helper", "r helper=: on new-clone-of-reused-helper, the reused helper (now= is its fan-in)", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "block_at", "r block_at=: a block duplication row's shared run per member, path:first-last in at= order (tokens= the run); gates only when the run is half the smaller body", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // sim= and cover= are printed together or not at all (quality.h cloneRowAttrs), so one reading defines both
     { "sim", "r sim=/cover=: clone % alike (exact 100; near 2*LCS/(|a|+|b|), 80-99) / % of a member's body shared (LCS/|body|); floored, least", true, "r", MapHeaderRead::No, {}, "quality-delta" },   // also defines cover=
     // #228: which git-HEAD floor answered. A zero from a self-comparison and a zero from an archived
