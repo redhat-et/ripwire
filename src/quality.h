@@ -2047,80 +2047,257 @@ inline std::vector<NodeId> pythonDispatchedMethodIds( const IngestResult& ing, c
 // directive, which is code — that is why this is per-language and not one union set), `--` for Lua. Markdown
 // and JSON have no comment syntax, so every non-blank line there is content.
 // Slice 6c: hashComment moved to langFacts(l) in langfacts.h
+//
+// VERBOSITY-DOCSTRINGS (2026-12-06) — DOCUMENTATION IS NOT CODE in any language. The C family's doc comments (`///`, `//!`,
+// `/** … */`, `/*! … */`: Doxygen, JSDoc, rustdoc, KDoc, DartDoc, C# XML docs) already open with a comment marker, but four
+// spellings did not, and a Python DOCSTRING read as code: an L4 agent facing a gating verbosity row (list_graph_stats, bar 60)
+// cut the function's docstring 79 -> 62 lines, which the row rewarded. Now left out, as a comment is:
+//   * a Python docstring (LangFacts::leadingDocstring): a string statement that is the first thing after a `def` / `async def` /
+//     `class` header — the header's brackets closed on a line ending in ':' (comments and blank lines between are fine) — through
+//     its closing quote; nested defs' and classes' docstrings too. A string anywhere else is code;
+//   * Ruby `=begin` .. `=end`, Lua `--[[` .. `]]` (any level), Elixir `@moduledoc` / `@doc` / `@typedoc` lines and the heredoc they
+//     open, Clojure's docstring after a `(defn name` head line, and Clojure's `;` comments (LangFacts::docBlocks, semicolonComments).
+// Still a line rule: a docstring that shares its line with code (`def f(): """x"""`) is a code line, and a block's close is the
+// first line that contains its closing text.
+namespace codelines
+{
+// `t` up to its first `#` outside a quoted string (a Python header line's trailing comment cut), trimmed.
+inline std::string_view beforeHashComment( std::string_view t ) noexcept
+{
+    char quote = 0;
+    for( std::size_t k = 0; k < t.size(); ++k )
+    {
+        const char c = t[k];
+        if( quote != 0 )
+        {
+            quote = c == quote ? char( 0 ) : quote;
+            k += c == '\\' ? 1 : 0;
+        }
+        else if( c == '"' || c == '\'' )
+        {
+            quote = c;
+        }
+        else if( c == '#' )
+        {
+            return lintdetail::trim( t.substr( 0, k ) );
+        }
+    }
+    return t;
+}
+
+// Opening minus closing brackets on a line (a multi-line header closes when this sums to 0).
+inline int bracketBalance( std::string_view t ) noexcept
+{
+    int depth = 0;
+    for( const char c : t )
+    {
+        depth += ( c == '(' || c == '[' || c == '{' ) ? 1 : ( c == ')' || c == ']' || c == '}' ) ? -1 : 0;
+    }
+    return depth;
+}
+
+inline constexpr std::string_view kPythonHeaderOpeners[]  = { "def ", "async def ", "class " };
+inline constexpr std::string_view kElixirDocAttributes[]  = { "@moduledoc", "@doc", "@typedoc" };
+inline constexpr std::string_view kClojureDocHeads[]      = { "(defn ", "(defn- ", "(defmacro ", "(defmulti ", "(defprotocol ", "(ns " };
+constexpr std::size_t             kLuaMaxLongLevel        = 8;   // `--[========[`: deeper levels read as a plain `--` line
+
+// Reads a body one line at a time, in order, and says which lines are CODE. The state is what a line rule must carry across lines:
+// an open C block comment, an open documentation block (its closing text), and the Python header / Clojure head that makes the
+// next string a docstring.
+class CodeLineReader
+{
+public:
+    explicit CodeLineReader( Lang lang ) noexcept
+        : m_facts( langFacts( lang ) ), m_cLike( !m_facts.hashComment && lang != Lang::Markdown && lang != Lang::Json && !m_facts.dashDashComments
+                                                    && !m_facts.semicolonComments ) {}
+
+    bool isCode( std::string_view raw ) noexcept
+    {
+        std::string_view t = lintdetail::trim( raw );
+        if( !m_docClose.empty() )
+        {
+            m_docClose = t.find( m_docClose ) != std::string_view::npos ? std::string_view() : m_docClose;
+            return false;   // a documentation block's line, its closing line included
+        }
+        if( m_inBlock && !leaveCBlock( t ) )
+        {
+            return false;
+        }
+        if( t.empty() || opensDocumentation( raw, t ) || isLineComment( t ) || ( m_cLike && t.starts_with( "/*" ) && !afterLeadingCBlock( t ) ) )
+        {
+            return false;
+        }
+        noteCodeLine( t );
+        return true;
+    }
+
+private:
+    // Inside a C block comment: false while it stays open; at its close, `t` becomes the rest of the line.
+    bool leaveCBlock( std::string_view& t ) noexcept
+    {
+        const std::size_t close = t.find( "*/" );
+        if( close == std::string_view::npos )
+        {
+            return false;
+        }
+        m_inBlock = false;
+        t         = lintdetail::trim( t.substr( close + 2 ) );
+        return true;
+    }
+
+    // A line that opens with `/*`: true when code follows the comment's close on the same line (the line is code); else the
+    // line is a comment, and a comment still open at its end leaves m_inBlock set.
+    bool afterLeadingCBlock( std::string_view t ) noexcept
+    {
+        const std::size_t close = t.find( "*/", 2 );
+        m_inBlock               = close == std::string_view::npos;
+        return !m_inBlock && !lintdetail::trim( t.substr( close + 2 ) ).empty();
+    }
+
+    bool isLineComment( std::string_view t ) const noexcept
+    {
+        return ( m_cLike && t.starts_with( "//" ) ) || ( m_facts.hashComment && t.front() == '#' ) || ( m_facts.dashDashComments && t.starts_with( "--" ) )
+            || ( m_facts.semicolonComments && t.front() == ';' );
+    }
+
+    // A documentation line: the docstring a header or head line made due, or a block of the language's documentation form. Sets
+    // m_docClose when the block runs on past this line.
+    bool opensDocumentation( std::string_view raw, std::string_view t ) noexcept
+    {
+        if( m_docNext && opensDocString( t ) )
+        {
+            m_docNext = false;
+            return true;
+        }
+        switch( m_facts.docBlocks )
+        {
+            case DocBlockForm::RubyBeginEnd:       return opensRubyBlock( raw );
+            case DocBlockForm::LuaLongComment:     return opensLuaLongComment( t );
+            case DocBlockForm::ElixirDocAttribute: return opensElixirDoc( t );
+            case DocBlockForm::ClojureDocString:
+            case DocBlockForm::None:               return false;
+        }
+        return false;
+    }
+
+    // The docstring a Python header or a Clojure def head made due: its first line, and m_docClose when it runs on.
+    bool opensDocString( std::string_view t ) noexcept
+    {
+        const std::string_view q = m_facts.leadingDocstring ? pythonDocstringQuote( t ) : std::string_view();
+        if( !q.empty() )
+        {
+            m_docClose = q.size() == 3 && t.find( q, t.find( q ) + 3 ) == std::string_view::npos ? q : std::string_view();
+            return true;
+        }
+        if( m_facts.docBlocks == DocBlockForm::ClojureDocString && t.front() == '"' )
+        {
+            m_docClose = namesplit::skipQuoted( t, 0, '"' ) == std::string_view::npos ? std::string_view( "\"" ) : std::string_view();
+            return true;
+        }
+        return false;
+    }
+
+    // `=begin` at column 0 (Ruby's block comment), closed by the first line that holds `=end`.
+    bool opensRubyBlock( std::string_view raw ) noexcept
+    {
+        if( !raw.starts_with( "=begin" ) )
+        {
+            return false;
+        }
+        m_docClose = "=end";
+        return true;
+    }
+
+    // `--[[`, `--[=[` … : a long comment, closed by `]]` / `]=]` with the same number of `=`.
+    bool opensLuaLongComment( std::string_view t ) noexcept
+    {
+        if( !t.starts_with( "--[" ) )
+        {
+            return false;
+        }
+        const std::size_t level = t.find_first_not_of( '=', 3 ) == std::string_view::npos ? t.size() - 3 : t.find_first_not_of( '=', 3 ) - 3;
+        if( level > kLuaMaxLongLevel || 3 + level >= t.size() || t[3 + level] != '[' )
+        {
+            return false;   // `--[` alone, or `--[==` with no second bracket: a plain line comment
+        }
+        m_luaClose[0] = ']';
+        for( std::size_t k = 0; k < level; ++k )
+        {
+            m_luaClose[1 + k] = '=';
+        }
+        m_luaClose[1 + level]        = ']';
+        const std::string_view close( m_luaClose.data(), level + 2 );
+        m_docClose = t.find( close, 4 + level ) == std::string_view::npos ? close : std::string_view();
+        return true;
+    }
+
+    // `@moduledoc` / `@doc` / `@typedoc` (then a space or the end): a documentation line, opening a heredoc that runs on when the
+    // line holds one triple quote.
+    bool opensElixirDoc( std::string_view t ) noexcept
+    {
+        const bool doc = std::ranges::any_of( kElixirDocAttributes, [ t ]( std::string_view a )
+                                              { return t.starts_with( a ) && ( t.size() == a.size() || t[ a.size() ] == ' ' ); } );
+        if( !doc )
+        {
+            return false;
+        }
+        for( const std::string_view q : { std::string_view( "\"\"\"" ), std::string_view( "'''" ) } )
+        {
+            const std::size_t open = t.find( q );
+            if( open != std::string_view::npos && t.find( q, open + 3 ) == std::string_view::npos )
+            {
+                m_docClose = q;
+            }
+        }
+        return true;
+    }
+
+    // A code line: is it (part of) a Python def/class header, or a Clojure def head, after which a string is the docstring?
+    void noteCodeLine( std::string_view t ) noexcept
+    {
+        m_docNext = false;
+        if( m_facts.leadingDocstring )
+        {
+            const std::string_view code = beforeHashComment( t );
+            if( !m_header && std::ranges::none_of( kPythonHeaderOpeners, [ code ]( std::string_view o ) { return code.starts_with( o ); } ) )
+            {
+                return;
+            }
+            m_depth += bracketBalance( code );
+            m_header = m_depth > 0;
+            m_docNext = !m_header && code.ends_with( ':' );
+            m_depth   = m_header ? m_depth : 0;
+            return;
+        }
+        if( m_facts.docBlocks == DocBlockForm::ClojureDocString )
+        {
+            m_docNext = t.find_first_of( "\"[" ) == std::string_view::npos
+                     && std::ranges::any_of( kClojureDocHeads, [ t ]( std::string_view h ) { return t.starts_with( h ); } );
+        }
+    }
+
+    LangFacts             m_facts;
+    std::string_view      m_docClose;                 // the open documentation block's closing text ("" = none open)
+    std::array<char, kLuaMaxLongLevel + 2> m_luaClose{};   // a Lua long comment's `]==]`, which m_docClose then views
+    int                   m_depth   = 0;              // a Python header's open brackets
+    bool                  m_cLike   = false;
+    bool                  m_inBlock = false;          // inside a C block comment
+    bool                  m_header  = false;          // inside a multi-line Python def/class header
+    bool                  m_docNext = false;          // the next string statement is a docstring
+};
+}   // namespace codelines
 
 inline std::uint32_t codeLinesInBody( std::string_view body, Lang lang ) noexcept
 {
-    const bool hash   = langFacts( lang ).hashComment;
-    const bool cLike  = !hash && lang != Lang::Markdown && lang != Lang::Json && lang != Lang::Lua;
-    const bool lua    = lang == Lang::Lua;
-    std::uint32_t  code    = 0;
-    bool           inBlock = false;
-    std::size_t    at      = 0;
+    codelines::CodeLineReader reader( lang );
+    std::uint32_t             code = 0;
+    std::size_t               at   = 0;
     while( at <= body.size() )
     {
-        const std::size_t nl   = body.find( '\n', at );
-        std::string_view  line = body.substr( at, ( nl == std::string_view::npos ? body.size() : nl ) - at );
-        at = ( nl == std::string_view::npos ) ? body.size() + 1 : nl + 1;
-        while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' || line.front() == '\r' ) )
-        {
-            line.remove_prefix( 1 );
-        }
-        while( !line.empty() && ( line.back() == ' ' || line.back() == '\t' || line.back() == '\r' ) )
-        {
-            line.remove_suffix( 1 );
-        }
-        if( inBlock )
-        {
-            const std::size_t close = line.find( "*/" );
-            if( close == std::string_view::npos )
-            {
-                continue;   // still inside the block comment
-            }
-            inBlock = false;
-            line.remove_prefix( close + 2 );
-            while( !line.empty() && ( line.front() == ' ' || line.front() == '\t' ) )
-            {
-                line.remove_prefix( 1 );
-            }
-        }
-        if( line.empty() )
-        {
-            continue;   // blank
-        }
-        if( cLike && line.rfind( "//", 0 ) == 0 )
-        {
-            continue;
-        }
-        if( hash && line.front() == '#' )
-        {
-            continue;
-        }
-        if( lua && line.rfind( "--", 0 ) == 0 )
-        {
-            continue;
-        }
-        if( cLike && line.rfind( "/*", 0 ) == 0 )
-        {
-            inBlock = line.find( "*/", 2 ) == std::string_view::npos;
-            if( !inBlock )
-            {
-                const std::size_t close = line.find( "*/", 2 );
-                std::string_view  rest  = line.substr( close + 2 );
-                while( !rest.empty() && ( rest.front() == ' ' || rest.front() == '\t' ) )
-                {
-                    rest.remove_prefix( 1 );
-                }
-                if( rest.empty() )
-                {
-                    continue;   // `/* … */` alone on the line
-                }
-            }
-            else
-            {
-                continue;
-            }
-        }
-        ++code;
+        const std::size_t      nl   = body.find( '\n', at );
+        const std::string_view line = body.substr( at, ( nl == std::string_view::npos ? body.size() : nl ) - at );
+        at                          = ( nl == std::string_view::npos ) ? body.size() + 1 : nl + 1;
+        code += reader.isCode( line ) ? 1u : 0u;
     }
     return code;
 }
@@ -5121,7 +5298,11 @@ inline void seedHeadSnapCache( const std::string& dir, const std::string& repoHe
 // key's sorted raw-body hashes) and its known byte, after the coupling record, and bodyHashBySym is now also recorded when only the
 // duplication kind is selected. The clone judgment reads a member's own body against its key's set, so an overload no longer stands
 // in for its sibling; a v46 blob has no sets and would judge every overload by the fold. Bumped 46 -> 47.
-constexpr std::uint32_t kQSnapCacheScheme = 47;
+// v48 (2026-12-06, lane QD-PRECISION, VERBOSITY-DOCSTRINGS) — no blob shape change; the locBySym VALUES moved. codeLinesInBody leaves
+// out Python docstrings, Ruby =begin blocks, Lua long comments, Elixir @doc heredocs and Clojure docstrings and ; comments, so a v47
+// blob's loc values for those languages are larger and a head scan would read every documented body as having shrunk. Bumped
+// 47 -> 48. kParserVer stays: no extraction change.
+constexpr std::uint32_t kQSnapCacheScheme = 48;
 constexpr char          kQSnapMagic[4]    = { 'Q', 'S', 'N', 'P' };
 
 // The qsnap EXCLUDES-config key folds the qsnap SCHEME (independent of the ingest cache's kHeadSnapCacheScheme)
@@ -14237,9 +14418,9 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
             }
             // isMinor = the demotion; facet = the recognized shape, emitted as idiom= (facetAttrName).
             // QD-IDIOM-ELEMTYPE: a group whose members operate on different data (cloneidiom.h's operand path) is minor too, why= naming it.
-            regs.push_back( { "duplication", joinCloneMemberIds( cg, g ), 0, cg.tokens, h, vd.demoted || vd.operands != CloneOperandDiff::None,
+            regs.push_back( { "duplication", joinCloneMemberIds( cg, g ), 0, cg.tokens, h, cloneVerdictMinor( vd ),
                               std::string( cloneIdiomName( vd.idiom ) ), cloneGroupIsNew( cg ) } );   // ack identity = the member-set hash; origin = "no member existed"
-            regs.back().why = cloneOperandWhy( vd.operands );
+            regs.back().why = cloneVerdictWhy( vd );   // QD-PRECISION: the forwarder family's why= too
             stampCloneLoc( cg );
             if( cg.type == 4 )
             {
@@ -14705,9 +14886,9 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
                 {
                     continue; // same member-set already reported
                 }
-                regs.push_back( { "new-clone-of-reused-helper", joinCloneMemberIds( cg, g ), 0, helper.fanin, h, vd.demoted || vd.operands != CloneOperandDiff::None,
+                regs.push_back( { "new-clone-of-reused-helper", joinCloneMemberIds( cg, g ), 0, helper.fanin, h, cloneVerdictMinor( vd ),
                                   std::string( cloneIdiomName( vd.idiom ) ), cloneGroupIsNew( cg ) } );   // now = the eroded helper's fan-in; ack identity = the member-set hash
-                regs.back().why = cloneOperandWhy( vd.operands );   // QD-IDIOM-ELEMTYPE, as on the duplication row
+                regs.back().why = cloneVerdictWhy( vd );   // QD-IDIOM-ELEMTYPE / QD-PRECISION, as on the duplication row
                 regs.back().helper = displaySym( g.canonId[ helper.at ], root );   // spelled as sym= spells it (the same display rule)
                 stampCloneLoc( cg );
                 noteShrinkCandidate( cg, ci );

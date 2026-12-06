@@ -1768,7 +1768,7 @@ inline constexpr CompactCompletenessTerm kCompactAttributeReadings[] =
     { "scope", "r scope=test: a new cycle whose new files are all test code: sev=minor, never gating", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "monster", "r monster=1: over 5x the ccx bar and grew by now-was (10+): major at any %; put the new branch in a helper", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     { "similar", "r similar=N: the params list is new or grew and holds N>=3 adjacent same-typed params (C/C++); a swapped call compiles; pass a named struct; never gates", true, "r", MapHeaderRead::No, {}, "quality-delta" },
-    { "why", "r why=: a tangle row's risen inputs, a minor clone row's differing operands or shrunk member, an unhandled-arm row's values with no outcome (add the arm or a default), a count-drift row's count against what its list or the tree's name array holds", true, "r", MapHeaderRead::No, {}, "quality-delta" },
+    { "why", "r why=: a tangle row's risen inputs, a minor clone row's differing operands, shrunk member or thin-forwarder family, an unhandled-arm row's values with no outcome (add the arm or a default), a count-drift row's count against what its list or the tree's name array holds", true, "r", MapHeaderRead::No, {}, "quality-delta" },
     // fix= rides on complexity rows WITHOUT why= (repeateddecision.h), so a row of its own: under the why row a complexity-only
     // answer emitted fix= with no definition (legendcoveragecheck G, quality-delta-refs-default | r@fix).
     { "fix", "r fix=: the shape the row calls for, with its lines (name the decision once / name the loop once: one condition or loop body repeated); report-only", true, "r", MapHeaderRead::No, {}, "quality-delta" },

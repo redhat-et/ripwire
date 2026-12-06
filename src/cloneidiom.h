@@ -101,6 +101,25 @@
 // house rule is demotion, never deletion — and the --clones verb, which reports groups rather than changes, does
 // not read this verdict at all.
 //
+// THE FORWARDER FAMILY (WRAPPER-FAMILY, QD-PRECISION 2026-12-06), --quality-delta only. An L4 agent added one parameter to an MCP
+// tool, `@mcp.tool() async def list_graph_stats_tool(…)`, and got six GATING duplication rows pairing it with sibling tools (sim
+// 80-93): thirty such wrappers in one file, each `root = _resolve_repo_root( repo_root )` then `return await _offload( "name",
+// lambda: target( k=v, … ), root )`. The shared text is the signature, the forwarded arguments and the two calls to existing helpers;
+// what each tool DOES is its target, and the targets differ. A DECORATED THIN FORWARDER is a definition that
+//     (D) carries a registry marker on the line(s) above it or at its head (LangFacts::decoratorForm: `@x` in Python, TS/JS, Java,
+//         Kotlin, Dart, Swift, GDScript; `#[x]` in Rust and PHP; `[X]` in C#; an all-caps macro call alone on its line in C, C++
+//         and ObjC: `UFUNCTION(BlueprintCallable)`), comment lines between allowed, AND
+//     (T) whose body, a leading docstring aside, is ONE or TWO statements, each `[decl] [name [: T] | T name] =`? `return`?
+//         `await`? then a call of a name chain (`a.b`, `a->b`, `a::b`, `self.`/`this.`) whose arguments are plumbing: names,
+//         member reads, literals, `name=value` keyword arguments, operators, and expression lambdas (`lambda: f(x)`, `() => f(x)`);
+//         no block, no `;` inside, no declaration, no assignment, no control keyword. Every call in it — the statement's and
+//         any nested one — names a function or method the index defines (a builtin or library call is not plumbing).
+// A group whose every member is one is reported minor, why="thin forwarders, different targets", when for every pair NEITHER
+// member's callee set contains the other's: each forwards to something the other does not call. Two forwarders over the same
+// callees are a copy (an argument changed, nothing else) and keep gating, as does any group with one member that is not a
+// forwarder. Same file and same scope are fine here — a registry of tools is one file by construction — and there is no token
+// ceiling: the body is bounded by (T), the length is the signature. The rows still print.
+//
 // ON (4), AND WHY IT IS A CEILING RATHER THAN A DROP. The design note that prompted this asked for a
 // "higher token floor (e.g. 2x the normal one) before it can group at all". Implemented literally that
 // DELETES rows — a 47-token ladder pair would simply stop being reported — and the house rule is demotion,
@@ -133,6 +152,9 @@
 #include "clones.h"    // scanCodeTokens / CodeTokenKind — THE one code scanner; this is a second projection of it
 #include "infra/sortutil.h"  // sortutil::sortUnique — the one sorted-unique step
 #include "docparse.h"  // docparse::detail::readWholeFile — the canonical whole-file byte read (never re-rolled)
+#include "langfacts.h" // LangFacts::decoratorForm / leadingDocstring — the forwarder family's registry marker and docstring
+#include "lintrules.h" // lintdetail::trim — the one line trim
+#include "infra/namesplit.h"  // namesplit::isIdentStart — a decorator's name byte
 #include "model.h"
 
 #include <algorithm>
@@ -1162,7 +1184,23 @@ struct CloneIdiomVerdict
     CloneIdiom       idiom    = CloneIdiom::None;         // the idiom EVERY member classifies to (None = no agreement, or none recognized)
     bool             demoted  = false;                    // the full conjunction held: annotated AND no longer gating
     CloneOperandDiff operands = CloneOperandDiff::None;   // quality-delta only: not demoted above, but every pair's operands differ (the --clones verb never reads it)
+    bool             forwarders = false;                  // quality-delta only: neither of the above, and every member is a decorated thin forwarder to its own targets
 };
+
+// The why= a forwarder-family clone row carries (cloneVerdictWhy).
+inline constexpr std::string_view kCloneForwarderWhy = "thin forwarders, different targets";
+
+// Whether a clone group's verdict makes its row minor, and the why= the row carries ("" for none): one spelling for the duplication
+// and the new-clone-of-reused-helper rows.
+inline bool cloneVerdictMinor( const CloneIdiomVerdict& v ) noexcept
+{
+    return v.demoted || v.operands != CloneOperandDiff::None || v.forwarders;
+}
+
+inline std::string_view cloneVerdictWhy( const CloneIdiomVerdict& v ) noexcept
+{
+    return v.forwarders ? kCloneForwarderWhy : cloneOperandWhy( v.operands );
+}
 
 // The literals the operand path compares: numbers, strings and characters, plus the value keywords (`true`,
 // `nullptr`, `None` …) — but not 0 and 1, the index arithmetic every loop spells (`i = 0`, `> 0`, `- 1`).
@@ -1213,6 +1251,7 @@ struct MemberShape
     std::vector<std::uint64_t> valueIds;         // the subset of `ids` used as a value somewhere (operand path (6))
     std::vector<std::uint64_t> callIds;          // the subset of `ids` called somewhere, `f(` not after `.`/`->` (operand path (6))
     std::vector<std::uint64_t> paramTypes;       // IdiomParams::types, in parameter order
+    std::vector<std::uint64_t> forwardCallees;   // a decorated thin forwarder's callee names (FNV-1a, sorted + unique); empty = not one
     std::uint64_t              alpha  = 0;   // one-statement and call-sequence only: the parameter-renamed body hash (OneStatementFacts::alpha)
     std::uint32_t              fileId = 0;
     CloneIdiom                 idiom  = CloneIdiom::None;
@@ -1289,6 +1328,225 @@ inline bool idiomLiteralArgument( const std::vector<IdiomTok>& body )
     return false;
 }
 
+// ── the forwarder family (see the header) ──────────────────────────────────────────────────────────────────────────
+
+// Words that make a body logic rather than plumbing, wherever they stand: control flow, a block-defining keyword, a declaration.
+inline constexpr std::string_view kForwarderRefusedWords[] = { "if", "elif", "else", "for", "while", "do", "switch", "case", "try", "catch", "except",
+                                                               "finally", "with", "yield", "raise", "throw", "del", "global", "nonlocal", "class",
+                                                               "def", "match", "goto", "break", "continue", "assert", "new", "delete", "loop",
+                                                               "unsafe", "defer", "go", "select", "struct", "enum", "when", "const", "let", "var",
+                                                               "val", "auto", "final" };
+// A statement may open with one of these before its target name (`const root = …`, `auto r = …`).
+inline constexpr std::string_view kForwarderDeclWords[] = { "const", "let", "var", "val", "auto", "final" };
+// The few keywords that precede a call's `(` without being its callee.
+inline constexpr std::string_view kForwarderNonCallees[] = { "lambda", "function", "return", "await", "async" };
+// A statement's own prefix words before its call.
+inline constexpr std::string_view kForwarderAwaitWords[] = { "await", "co_await" };
+// The bound on (T): one or two statements.
+constexpr std::size_t kForwarderMaxStatements = 2;
+
+// A name a call chain may start from: an identifier, or the receiver keyword.
+inline bool forwarderChainStart( const IdiomTok& t ) noexcept
+{
+    return t.kind == CodeTokenKind::Identifier || t.text == "self" || t.text == "this";
+}
+
+// Whether the `=` at t[k] is a keyword argument's: `name=value` right after the argument list's `(` or a `,` (the arguments start at t[a]).
+inline bool forwarderKeywordArgument( const std::vector<IdiomTok>& t, std::size_t a, std::size_t k ) noexcept
+{
+    if( k < 2 || k <= a )
+    {
+        return false;
+    }
+    const IdiomTok& name = t[k - 1];
+    return ( name.kind == CodeTokenKind::Identifier || name.kind == CodeTokenKind::Keyword ) && ( t[k - 2].text == "(" || t[k - 2].text == "," );
+}
+
+// A call `(` inside the arguments, preceded by `before`: whether that call is still plumbing; a named callee is added to `callees`.
+inline bool forwarderNestedCallIsPlumbing( const IdiomTok& before, std::vector<std::uint64_t>& callees )
+{
+    if( before.kind == CodeTokenKind::Identifier )
+    {
+        callees.push_back( fnv1a64( before.text ) );
+        return true;
+    }
+    if( before.text == ")" || before.text == "]" || before.text == ">" )
+    {
+        return false;   // a call of a call's result, a subscript or a template argument list: the callee is not a name
+    }
+    // a keyword-named call (`sizeof(`, `type(`) is not a call to a function of this repository; `lambda (`, `return (` are no calls
+    return before.kind != CodeTokenKind::Keyword || std::ranges::contains( kForwarderNonCallees, before.text );
+}
+
+// Whether the arguments t[a, b) are plumbing (see (T)); every callee found is added to `callees`.
+inline bool forwarderArgumentsArePlumbing( const std::vector<IdiomTok>& t, std::size_t a, std::size_t b, std::vector<std::uint64_t>& callees )
+{
+    for( std::size_t k = a; k < b; ++k )
+    {
+        const std::string_view w = t[k].text;
+        if( std::ranges::contains( kForwarderRefusedWords, w ) || w == "{" || w == "}" || w == ";" )
+        {
+            return false;   // a block (a closure with statements), a declaration or control flow: logic, not plumbing
+        }
+        if( w == "=" && !forwarderKeywordArgument( t, a, k ) )
+        {
+            return false;   // an assignment
+        }
+        if( w == "(" && k > a && !forwarderNestedCallIsPlumbing( t[k - 1], callees ) )
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Past a statement's `[decl] name =`, `[decl] name : T =` or `T name =` target at t[i], or i when it has none.
+inline std::size_t forwarderPastTarget( const std::vector<IdiomTok>& t, std::size_t i ) noexcept
+{
+    const std::size_t m  = i < t.size() && std::ranges::contains( kForwarderDeclWords, t[i].text ) ? i + 1 : i;
+    const auto        at = [ & ]( std::size_t k, std::string_view w ) { return k < t.size() && t[k].text == w; };
+    const auto        id = [ & ]( std::size_t k ) { return k < t.size() && t[k].kind == CodeTokenKind::Identifier; };
+    if( id( m ) && at( m + 1, "=" ) )
+    {
+        return m + 2;
+    }
+    if( id( m ) && at( m + 1, ":" ) && id( m + 2 ) && at( m + 3, "=" ) )
+    {
+        return m + 4;
+    }
+    return id( m ) && id( m + 1 ) && at( m + 2, "=" ) ? m + 3 : i;
+}
+
+// Past a call chain `name(.name)*` / `self.name(?.name)*` at t[j]: the index of its call's `(`, or npos when the chain is not one.
+inline std::size_t forwarderChainCallOpen( const std::vector<IdiomTok>& t, std::size_t j ) noexcept
+{
+    if( j >= t.size() || !forwarderChainStart( t[j] ) )
+    {
+        return std::string_view::npos;
+    }
+    for( ++j; j + 1 < t.size() && ( idiomIsAccessOp( t[j].text ) || t[j].text == "?." ); j += 2 )
+    {
+        if( t[j + 1].kind != CodeTokenKind::Identifier )
+        {
+            return std::string_view::npos;
+        }
+    }
+    return j < t.size() && t[j].text == "(" && t[j - 1].kind == CodeTokenKind::Identifier ? j : std::string_view::npos;
+}
+
+// Past a call's close at t[j]: Rust's `?` and `.await`, then an optional `;`.
+inline std::size_t forwarderPastCallSuffix( const std::vector<IdiomTok>& t, std::size_t j ) noexcept
+{
+    j += j < t.size() && t[j].text == "?" ? 1 : 0;
+    j += j + 1 < t.size() && t[j].text == "." && t[j + 1].text == "await" ? 2 : 0;
+    return j < t.size() && t[j].text == ";" ? j + 1 : j;
+}
+
+// One statement of (T) at t[i]: its end (past an optional `;`), or npos when it is not `[target =] [return] [await] chain( plumbing )`.
+// The chain's callee and every callee in its arguments are added to `callees`.
+inline std::size_t forwarderStatementEnd( const std::vector<IdiomTok>& t, std::size_t i, std::vector<std::uint64_t>& callees )
+{
+    std::size_t j = forwarderPastTarget( t, i );
+    j += j < t.size() && t[j].text == "return" ? 1 : 0;
+    j += j < t.size() && std::ranges::contains( kForwarderAwaitWords, t[j].text ) ? 1 : 0;
+    const std::size_t open = forwarderChainCallOpen( t, j );
+    if( open == std::string_view::npos )
+    {
+        return std::string_view::npos;
+    }
+    callees.push_back( fnv1a64( t[open - 1].text ) );
+    const std::size_t close = idiomCloseOf( t, open, t.size() );
+    if( close >= t.size() || !forwarderArgumentsArePlumbing( t, open + 1, close, callees ) )
+    {
+        return std::string_view::npos;
+    }
+    return forwarderPastCallSuffix( t, close + 1 );
+}
+
+// (T) over a body's tokens: the sorted + unique callees when it is one or two forwarding statements, else empty. `docstring`: the
+// language's first string statement is documentation (LangFacts::leadingDocstring).
+inline std::vector<std::uint64_t> thinForwarderCallees( std::vector<IdiomTok> t, bool docstring )
+{
+    std::size_t a = 0, b = t.size();
+    a += a < b && ( t[a].text == ":" || t[a].text == "=" || t[a].text == "=>" ) ? 1 : 0;   // Python's `:`, an expression body
+    if( a < b && t[a].text == "{" && t[b - 1].text == "}" )
+    {
+        ++a;
+        --b;
+    }
+    a += docstring && a < b && t[a].kind == CodeTokenKind::String ? 1 : 0;
+    t = std::vector<IdiomTok>( t.begin() + std::ptrdiff_t( a ), t.begin() + std::ptrdiff_t( b ) );
+    std::vector<std::uint64_t> callees;
+    std::size_t                statements = 0;
+    for( std::size_t i = 0; i < t.size(); )
+    {
+        const std::size_t end = forwarderStatementEnd( t, i, callees );
+        if( end == std::string_view::npos || ++statements > kForwarderMaxStatements )
+        {
+            return {};
+        }
+        i = end;
+    }
+    sortutil::sortUnique( callees );
+    return statements == 0 ? std::vector<std::uint64_t>() : callees;
+}
+
+// Whether trimmed line `t` is a registry marker of `form` (D).
+inline bool isDecoratorLine( std::string_view t, DecoratorForm form ) noexcept
+{
+    const bool opensCode = !t.empty() && !t.ends_with( ";" ) && !t.ends_with( "{" ) && !t.ends_with( "}" );
+    switch( form )
+    {
+        case DecoratorForm::AtSigil:     return t.size() > 1 && t[0] == '@' && namesplit::isIdentStart( t[1] );
+        case DecoratorForm::HashBracket: return t.starts_with( "#[" );
+        case DecoratorForm::Bracket:     return t.size() > 2 && t[0] == '[' && namesplit::isIdentStart( t[1] ) && t.ends_with( "]" );
+        case DecoratorForm::CapsMacro:
+        {
+            std::size_t k = 0;
+            while( k < t.size() && ( ( t[k] >= 'A' && t[k] <= 'Z' ) || ( t[k] >= '0' && t[k] <= '9' ) || t[k] == '_' ) )
+            {
+                ++k;
+            }
+            return opensCode && k >= 3 && t[0] >= 'A' && t[0] <= 'Z' && ( k == t.size() || t[k] == '(' );
+        }
+        case DecoratorForm::None:        return false;
+    }
+    return false;
+}
+
+constexpr std::size_t kDecoratorLookbackLines = 16;   // comment and blank lines a marker may sit above
+
+// (D): the definition's own head line, or the nearest line above it that is not blank or a comment, is a registry marker.
+inline bool decoratedDefinition( const Symbol& s, const std::string& bytes )
+{
+    const DecoratorForm form = langFacts( s.lang ).decoratorForm;
+    if( form == DecoratorForm::None || s.sigStartByte > bytes.size() )
+    {
+        return false;
+    }
+    const std::string_view file( bytes );
+    const std::size_t      headEnd = file.find( '\n', s.sigStartByte );
+    if( isDecoratorLine( lintdetail::trim( file.substr( s.sigStartByte, headEnd == std::string_view::npos ? std::string_view::npos : headEnd - s.sigStartByte ) ), form ) )
+    {
+        return true;   // the span starts at its decorator (Python: the def's span holds its decorator lines)
+    }
+    std::size_t end = file.rfind( '\n', s.sigStartByte == 0 ? 0 : s.sigStartByte - 1 );
+    for( std::size_t n = 0; n < kDecoratorLookbackLines && end != std::string_view::npos && end > 0; ++n )
+    {
+        const std::size_t      nl   = file.rfind( '\n', end - 1 );
+        const std::size_t      from = nl == std::string_view::npos ? 0 : nl + 1;
+        const std::string_view t    = lintdetail::trim( file.substr( from, end - from ) );
+        const bool             note = t.empty() || t.starts_with( "//" ) || t.starts_with( "/*" ) || t.starts_with( "*" )
+                                   || ( t.starts_with( "#" ) && !t.starts_with( "#[" ) && langFacts( s.lang ).hashComment );
+        if( !note )
+        {
+            return isDecoratorLine( t, form );
+        }
+        end = nl;
+    }
+    return false;
+}
+
 inline MemberShape memberShapeOf( const Symbol& s, const std::string& bytes )
 {
     MemberShape out;
@@ -1314,6 +1572,13 @@ inline MemberShape memberShapeOf( const Symbol& s, const std::string& bytes )
     out.paramTypes = params.types;
     out.typed      = params.typed && !idiomTemplateHeaderBefore( bytes, s.sigStartByte, usesHashLineComments( s.lang ) );
     out.idiom      = classifyCloneIdiom( toks );
+    if( decoratedDefinition( s, bytes ) )
+    {
+        std::vector<IdiomTok> body;   // string-aware: a docstring with a quote inside it is one token, not words
+        scanCodeTokens( bytes, s.sigEndByte, s.endByte, stringAwareScanOptions( s.lang, true ),
+                        [ & ]( std::string_view w, CodeTokenKind kind ) { body.push_back( { w, kind } ); } );
+        out.forwardCallees = thinForwarderCallees( std::move( body ), langFacts( s.lang ).leadingDocstring );
+    }
     if( out.idiom == CloneIdiom::None )
     {
         return out;
@@ -1464,6 +1729,36 @@ inline CloneOperandDiff groupOperandDiff( const IngestResult& ing, const CloneGr
     return CloneOperandDiff( held );
 }
 
+// The forwarder family (see the header): every member a decorated thin forwarder whose every callee the index defines (`fnNames`,
+// filled on first need), and for every pair neither callee set contains the other.
+inline bool forwarderFamily( const IngestResult& ing, const std::vector<const MemberShape*>& ms, std::vector<std::uint64_t>& fnNames )
+{
+    if( std::ranges::any_of( ms, []( const MemberShape* m ) { return m->forwardCallees.empty(); } ) )
+    {
+        return false;
+    }
+    if( fnNames.empty() )
+    {
+        fnNames = functionNameHashes( ing );
+    }
+    const auto inRepo = [ & ]( std::uint64_t h ) { return rw::sortutil::binarySearch( fnNames, h ); };
+    for( std::size_t a = 0; a < ms.size(); ++a )
+    {
+        if( !std::ranges::all_of( ms[a]->forwardCallees, inRepo ) )
+        {
+            return false;   // a builtin or library call is not plumbing to this repository's code
+        }
+        for( std::size_t b = a + 1; b < ms.size(); ++b )
+        {
+            if( std::ranges::includes( ms[a]->forwardCallees, ms[b]->forwardCallees ) || std::ranges::includes( ms[b]->forwardCallees, ms[a]->forwardCallees ) )
+            {
+                return false;   // one forwards to nothing the other does not: the same forwarder twice
+            }
+        }
+    }
+    return true;
+}
+
 // The shapes of one group's members, or empty when a member is not among `want`.
 inline std::vector<const MemberShape*> groupShapes( const CloneGroup& gp, const std::vector<NodeId>& want, const std::vector<MemberShape>& shapes )
 {
@@ -1510,7 +1805,7 @@ inline std::vector<CloneIdiomVerdict> classifyCloneGroupIdioms( const IngestResu
         return out;
     }
     const std::vector<MemberShape> shapes = cloneidiomdetail::readMemberShapes( ing, want );
-    std::vector<std::uint64_t>     fnNames;   // operand path (6), filled on first need
+    std::vector<std::uint64_t>     fnNames;   // operand path (6) and the forwarder family, filled on first need
 
     for( std::size_t g = 0; g < groups.size(); ++g )
     {
@@ -1526,6 +1821,7 @@ inline std::vector<CloneIdiomVerdict> classifyCloneGroupIdioms( const IngestResu
         out[g].idiom    = agree ? idiom : CloneIdiom::None;
         out[g].demoted  = agree && cloneidiomdetail::idiomDemotes( gp, ms, idiom );
         out[g].operands = out[g].demoted ? CloneOperandDiff::None : cloneidiomdetail::groupOperandDiff( ing, gp, ms, out[g].idiom, fnNames );
+        out[g].forwarders = !out[g].demoted && out[g].operands == CloneOperandDiff::None && cloneidiomdetail::forwarderFamily( ing, ms, fnNames );
     }
     return out;
 }
