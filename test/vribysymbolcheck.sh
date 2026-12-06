@@ -92,6 +92,8 @@ for t in c1 c2 p1 p2; do
     echo "  INFO  $t: functions=$n ${f}_asks=${a:-none} ${f}_steps=${s:-none} targets_steps=$( count "$t" targets_steps ) rc=$rc"
     if [ "$rc" != 0 ] || [ "${a:-0}" -lt "$n" ] || [ "${s:-0}" -le 0 ] || ! grep -q 'reachable="0"' "$TMP/$t.out"; then premise=0; fi
 done
+# the --callees premise reads its exit status too (CodeRabbit #1009 #26): a run that failed after printing a through= row is no premise
+if [ "$( cat "$TMP/callees.rc" 2>/dev/null )" != 0 ]; then echo "  INFO  callees: rc=$( cat "$TMP/callees.rc" 2>/dev/null || echo none )"; premise=0; fi
 grep -q 'through="' "$TMP/callees.out" || premise=0
 if [ "$premise" = 1 ]; then
     ok "P1 every walk answers reachable=0, asks once per reached function and reads index rows; the C tree's Through is a through= row"
