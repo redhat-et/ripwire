@@ -798,16 +798,28 @@ def cutOwnComment( d, lo, hi, c ):
     mut   = d[ :cs ] + re.sub( rb'(?<![\w:.-])' + re.escape( a.encode() ) + rb'\s*=', a.encode() + b' ', cb ) + d[ cs + len( cb ): ]
     return tag, a, gapsOf( d, True )[ 3 ], gapsOf( mut, True )[ 3 ]
 live = [ ( n, d ) for ( n, _ ), ( d, e ) in zip( ROSTER, RESULTS ) if e is None and d and n.endswith( "-default" ) and trailingBlocks( d ) ]
+# The FIRST live block with an attribute only its own comment defines. Not simply live[ 0 ]'s first block: the roster runs on this
+# repo's own src/, so which rows an answer serves moves with every source edit, and a --for answer that also serves a body fold
+# defines <qs>'s t= and n= in its head legend (the fold clause's `b t= n=`), leaving that block nothing to cut (DOGFOOD-1 12-06:
+# a refactor that moved no output byte turned this arm red on CI). Every block seen is counted; none cuttable is still a FAIL.
+seenBlocks, cut = [], None
+for n, d in live:
+    for blk in trailingBlocks( d ):
+        tag, a, before, after = cutOwnComment( d, *blk )
+        seenBlocks.append( f"{n}:<{tag}>" )
+        if a is not None:
+            cut = ( n, tag, a, before, after )
+            break
+    if cut:
+        break
 if not live:
     tarm( False, "(T6) no default roster answer carries a trailing block: the live mutation has nothing to cut" )
+elif cut is None:
+    tarm( False, f"(T6) every attribute of every live trailing block is defined by its head legend: nothing to cut ({len( seenBlocks )} blocks: {' '.join( seenBlocks[ :6 ] )})" )
 else:
-    n, d = live[ 0 ]
-    tag, a, before, after = cutOwnComment( d, *trailingBlocks( d )[ 0 ] )
-    if a is None:
-        tarm( False, f"(T6) {n}: every attribute of <{tag}> is defined by the head legend: nothing to cut" )
-    else:
-        tarm( f"{tag}@{a}" not in before and f"{tag}@{a}" in after,
-              f"(T6) {n}: live <{tag}> defines {a}= in its own comment, and cutting it reds {tag}@{a} (before {before}, after {after})" )
+    n, tag, a, before, after = cut
+    tarm( f"{tag}@{a}" not in before and f"{tag}@{a}" in after,
+          f"(T6) {n}: live <{tag}> defines {a}= in its own comment, and cutting it reds {tag}@{a} (before {before}, after {after}; block {len( seenBlocks )} of the live ones read)" )
 # (T6b) the same cut when the FIRST block is a LEADING one: the <bodies> comment that defines shown= follows its open tag. Premise:
 # the fixture's first block must be that leading block (counted; zero is a FAIL, not a pass).
 LD   = tdoc( b'<bodies shown="1"><!-- shown=N: bodies printed; via="name": matched by name alone --><b n="x"><c n="y" via="name"/></b></bodies>' )
