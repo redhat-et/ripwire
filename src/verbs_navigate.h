@@ -3665,6 +3665,7 @@ struct ImpactView
     std::size_t                    implBodies    = 0;   // ... and the implementor bodies `seeds` holds for them: impls=
     std::size_t                    rowsEnd       = 0;   // IMPACT-POINTER-TAIL: the end of the window's full <s> rows — runImpact's imRows.end,
                                                         // the one value the legend predicates read too; past it, one <t> row per file
+    std::string_view               scopeFlags    = {};  // crawlScopeFlags( cfg ): what rows_next= replays so it indexes the same files
 };
 
 
@@ -3880,7 +3881,7 @@ int emitImpactXml( const ImpactView& v )
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
                  rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
                    + rw::nextAttrXml( impactAllNext( v ), "all_next" )   // BAND DC: a windowing root names the complete call
-                   + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
+                   + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end, v.scopeFlags ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too
     rw::emitImpactFileRollupXml( stdout, v.ing, v.fileRollup, v.rootPrefix );   // idea #6: before the symbol window
     const rw::MemberOwners imOwners( v.ing );   // QUALNAME-1: n="Owner.name" on a member row (memberowner.h)
@@ -4219,13 +4220,15 @@ std::optional<int> runImpact( const MainDispatch& d )
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant
         // --callers/--callees use, so the family's default lives in one place instead of three literals.
+        const std::string imScopeFlags = crawlScopeFlags( cfg );   // rows_next= replays the crawl scope (CodeRabbit #1009 #6)
         const ImpactView view{ ing, cfg.impactSym, seeds.size(), imUnprovenDefs, reach.size(), show,
                                imPage,   // the same window the legend predicate above reads — one expression, not two
                                imports, importPage, importLazyPage, prD, imSingleRoot, imRootPrefix, imRootAttr,
                                imSingleRoot ? cfg.roots[0] : std::string_view(), cfg.pageLimit, cfg.pageOffset,
                                &imTestReach, imRadius, cfg.ignoreTests, imDeclinedCalls, imDeclinedIface, g, imDepth, imByDepth, imValueRefs,
                                imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
-                               imRows.end };   // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imRows.end,   // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imScopeFlags };
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }
