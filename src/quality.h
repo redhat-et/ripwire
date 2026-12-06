@@ -37,7 +37,6 @@
 #include "qsnapio.h"            // qsnapPut / qsnapGet / qsnapCountFits: the blob primitives this header and qcoupling.h share
 #include "qcoupling.h"          // the coupling kind (#845): CouplingSnap, its blob form and couplingFindings
 #include "pathguard.h"          // CWE-59/367: rw::pathguard::openNoFollowTruncate — writeBaseline truncates, so its open must refuse a link atomically
-#include "qdfilewalk.h"         // QD-SPEED-2: the worker pool the per-file passes run on (QdPassMemo::walkFiles)
 #include "gitmine.h"            // shSingleQuote + gitFileCommitCountsInDayWindow — short-horizon-churn window mining
 #include "diffhunks.h"          // DiffHunk + gitDiffHunksVsHead + diffHunksMemoized — THE zero-context hunk primitive (extracted from this header 2026-09-27; situ.h's change-set narrowing is its second consumer)
 #include "docparse.h"           // docparse::detail::readWholeFile — THE canonical whole-file byte read (commentcoherence.h names it that); reused rather than re-rolled, see forEachSymbolBody
@@ -7710,55 +7709,25 @@ struct DefectTreeTables
     defectshape::EnumTable    enums;
     defectshape::NameSetTable names;
 };
-// `workers` > 1 (QD-SPEED-2): the C-family files are read and parsed on that many workers, each file's enums and name sets
-// into its own slot, added in file order after: the same tables the one-thread loop builds.
-inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline, std::size_t workers = 1 )
+inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline )
 {
     DefectTreeTables                  t;
     std::vector<defectshape::NameSet> nameSets;
-    struct FileTables
-    {
-        decltype( defectshape::cEnumsOf( std::string_view() ) ) enums;
-        std::vector<defectshape::NameSet>                         names;
-    };
-    std::vector<FileTables> slots( workers > 1 ? ing.files.size() : 0 );
-    const auto tablesOfFile = [ & ]( std::uint32_t f, FileTables& into )
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         const DefectScan scan = defectScanOf( relForHash( ing.files[f], root ) );
         if( !fileIsInBaseline( fileInBaseline, f ) || ( scan != DefectScan::Cpp && scan != DefectScan::C ) )
         {
-            return;
+            continue;
         }
         const std::optional<std::string> bytes = docparse::detail::readWholeFile( diskPath( ing, f ) );
         if( bytes )
         {
-            into.enums = defectshape::cEnumsOf( *bytes );
-            defectshape::appendNameSetsOfCpp( *bytes, into.names );
-        }
-    };
-    const auto addTables = [ & ]( FileTables& from )
-    {
-        for( auto& d : from.enums )
-        {
-            t.enums.add( std::move( d ) );
-        }
-        nameSets.insert( nameSets.end(), std::make_move_iterator( from.names.begin() ), std::make_move_iterator( from.names.end() ) );
-    };
-    if( workers > 1 )
-    {
-        quality::filewalk::forEachFile( ing.files.size(), workers, [ & ]( std::size_t f ) { tablesOfFile( std::uint32_t( f ), slots[f] ); } );
-        for( FileTables& slot : slots )
-        {
-            addTables( slot );
-        }
-    }
-    else
-    {
-        for( std::uint32_t f = 0; f < ing.files.size(); ++f )
-        {
-            FileTables one;
-            tablesOfFile( f, one );
-            addTables( one );
+            for( auto& d : defectshape::cEnumsOf( *bytes ) )
+            {
+                t.enums.add( std::move( d ) );
+            }
+            defectshape::appendNameSetsOfCpp( *bytes, nameSets );
         }
     }
     t.enums.seal();
@@ -7770,7 +7739,7 @@ inline DefectTreeTables cFamilyDefectTables( const IngestResult& ing, std::strin
 // tree's, when this index holds only some of its files (a degraded --quality-delta=A..B's changed files).
 // `shellCut`, when given, counts the shell files whose scan the nesting budget cut (shstatus kMaxShellNest): the answer's shell_cut=.
 // What defectSitesOf judges every file against, built once per tree before any file is scanned: the definitions per file and their
-// spans, the macro names, and the C-family tables. `workers` > 1: the tables' C-family read runs on that many workers.
+// spans, the macro names, and the C-family tables.
 struct DefectTree
 {
     std::string_view               root;
@@ -7784,7 +7753,7 @@ struct DefectTree
     const std::vector<std::string>& macros() const noexcept { return macroOverride != nullptr ? *macroOverride : ownMacros; }
 };
 inline DefectTree defectTreeOf( const IngestResult& ing, std::string_view root, const std::vector<char>* fileInBaseline,
-                                const std::vector<std::string>* macroOverride, std::size_t workers )
+                                const std::vector<std::string>* macroOverride )
 {
     DefectTree t;
     t.root           = root;
@@ -7793,7 +7762,7 @@ inline DefectTree defectTreeOf( const IngestResult& ing, std::string_view root, 
     t.spans          = defSpansByFile( ing, t.byFile );   // row 3: the file's defs once, not once per site
     t.ownMacros      = macroOverride == nullptr ? cFamilyMacroNames( ing ) : std::vector<std::string>{};
     t.macroOverride  = macroOverride;
-    t.tables         = cFamilyDefectTables( ing, root, fileInBaseline, workers );
+    t.tables         = cFamilyDefectTables( ing, root, fileInBaseline );
     return t;
 }
 // Whether file f is scanned at all: a baseline file whose language has a defect-shape scanner.
@@ -7802,7 +7771,7 @@ inline bool defectScansFile( const IngestResult& ing, const DefectTree& t, std::
     return fileIsInBaseline( t.fileInBaseline, f ) && defectScanOf( relForHash( ing.files[f], t.root ) ) != DefectScan::None;
 }
 // One scanned file's records and sites, appended to `out` in the order the whole-tree loop appended them; `bytes` its text (nullopt:
-// it did not read, so it leaves the unreadable record). Writes only `out` and `shellCut`: files may be scanned on several threads.
+// it did not read, so it leaves the unreadable record). Writes only `out` and `shellCut`.
 inline void defectSitesOfFile( const IngestResult& ing, const DefectTree& t, std::uint32_t f, const std::optional<std::string>& bytes,
                                std::vector<DefectSiteAt>& out, std::uint32_t* shellCut )
 {
@@ -7918,7 +7887,7 @@ inline std::vector<DefectSiteAt> defectSitesOf( const IngestResult& ing, std::st
 {
     PROFILE_SCOPE_DESCRIBE( "qd: defectSitesOf (defect-shape sites, whole corpus)" );
     std::vector<DefectSiteAt> out;
-    const DefectTree          tree = defectTreeOf( ing, root, fileInBaseline, macroOverride, 1 );
+    const DefectTree          tree = defectTreeOf( ing, root, fileInBaseline, macroOverride );
     for( std::uint32_t f = 0; f < ing.files.size(); ++f )
     {
         if( defectScansFile( ing, tree, f ) )
@@ -8031,14 +8000,25 @@ inline std::vector<T> concatInFileOrder( std::vector<std::vector<T>>& perFile )
     return all;
 }
 
+// What the walks of this process did (RIPWIRE_STATS: the quality-file-walk line): walks run, files read.
+struct FileWalkCounts
+{
+    std::uint32_t walks = 0, filesRead = 0;
+};
+inline FileWalkCounts& fileWalkCounts() noexcept
+{
+    static FileWalkCounts counts;
+    return counts;
+}
+
 // QD-SPEED-2 — THE PER-FILE PASS DRIVER: one walk's inputs and slots. Before, each wanted value was its own whole-tree pass on
 // the main thread, each opening and reading every file again (forEachSymbolBody, defectSitesOf, apiByNode). visit( f ) reads
-// file f ONCE and runs every wanted pass on its bytes; filewalk::forEachFile runs it for every file on up to kMaxWorkers
-// workers (the C-family enum and name tables every C-family scan reads are their own walk first, in the constructor). A visit
+// file f ONCE and runs every wanted pass on its bytes; walkFiles runs it for every file in id order on this thread (the
+// C-family enum and name tables every C-family scan reads are their own walk first, in the constructor). A visit
 // writes only its file's slots: a per-node value at a node of that file (code lines, move identities, raw-body hash,
 // register-macro flag, trailing default, similar run, public decision), or the file's own list (move sketches, defect sites).
 // The take* merges walk the files in id order, so every list is the serial pass's list in the serial order and every value
-// the serial value, for any worker count. The per-file bodies are the serial passes' own (codeLocOfBody, trailingDefaultOfBody,
+// the serial value. The per-file bodies are the serial passes' own (codeLocOfBody, trailingDefaultOfBody,
 // similarRunOfBody, registersItself, defectSitesOfFile, publicapi::apiJudgeFile), so the two paths cannot drift.
 struct FileWalk
 {
@@ -8059,13 +8039,13 @@ struct FileWalk
     std::vector<char>                                        macroFlag;
     std::vector<std::uint8_t>                                trailing, similar, api;
     std::vector<std::vector<DefectSiteAt>>                   defectsOf;
-    std::atomic<std::uint32_t>                               shellCut{ 0 };
+    std::uint32_t                                            shellCut = 0;
 
-    FileWalk( const IngestResult& walked, std::string_view rootPath, FileWalkWants wanted, std::size_t workers )
+    FileWalk( const IngestResult& walked, std::string_view rootPath, FileWalkWants wanted )
         : ing( walked ), root( rootPath ), want( wanted ),
           bodyIds( want.bodies() ? symbolsByFileInIdOrder( ing, []( const Symbol& s ) { return s.endByte > s.sigStartByte; } ) : SymbolsByFile() ),
           macroNames( want.macroIds ? registeredMacroNames( root ) : std::vector<std::string>() ),
-          defectTree( want.defects ? defectTreeOf( ing, root, nullptr, nullptr, workers ) : DefectTree() ),
+          defectTree( want.defects ? defectTreeOf( ing, root, nullptr, nullptr ) : DefectTree() ),
           apiTree( want.publicApi ? publicapi::apiTreeOf( ing, root ) : publicapi::ApiTree() ),
           apiIds( want.publicApi ? publicapi::defsByFile( ing, {} ) : std::vector<std::vector<NodeId>>() ),
           loc( want.codeLoc ? codeLocSeed( ing, &moves ) : std::vector<std::uint32_t>() ),
@@ -8089,7 +8069,7 @@ struct FileWalk
         if( bodiesHere || defectHere || apiNeeds == publicapi::ApiFileNeeds::Text )
         {
             bytes = docparse::detail::readWholeFile( ing.files[f] );   // == diskPath: a walk runs only when realPaths is empty
-            filewalk::walkCounts().filesRead.fetch_add( 1, std::memory_order_relaxed );
+            ++fileWalkCounts().filesRead;
         }
         if( bodiesHere && bytes && !bytes->empty() )   // forEachSymbolBody's rule: an unreadable or empty file holds no body
         {
@@ -8097,9 +8077,7 @@ struct FileWalk
         }
         if( defectHere )
         {
-            std::uint32_t cut = 0;
-            defectSitesOfFile( ing, defectTree, f, bytes, defectsOf[f], &cut );
-            shellCut.fetch_add( cut, std::memory_order_relaxed );
+            defectSitesOfFile( ing, defectTree, f, bytes, defectsOf[f], &shellCut );
         }
         if( apiNeeds != publicapi::ApiFileNeeds::Nothing )
         {
@@ -8107,7 +8085,7 @@ struct FileWalk
         }
     }
 
-    // The merges, on one thread after the walk, in file order.
+    // The merges, after the walk, in file order.
     std::vector<std::pair<NodeId, CloneSketch>> takeSketches() { return concatInFileOrder( sketchesOf ); }
     // bodyHashSetsBySym's value: each pathQualifiedKey's raw-body hashes, sorted.
     gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> takeBodyHashSets() const
@@ -8206,7 +8184,7 @@ struct QdPassMemo
     MoveIdentities moveIds;   // filled by codeLoc()
 
     // QD-SPEED-2 — computes every wanted value this memo does not hold yet in ONE walk over the files (FileWalk): each file is
-    // read once and every wanted pass runs on it, on up to filewalk::kMaxWorkers workers; the accessors below then serve them.
+    // read once and every wanted pass runs on it; the accessors below then serve them.
     void walkFiles( const IngestResult& ing, FileWalkWants want );
 
     const std::vector<std::uint64_t>& keys( const IngestResult& ing )
@@ -8354,7 +8332,7 @@ inline FileWalkWants QdPassMemo::unheld( FileWalkWants want ) const noexcept
 
 // NO WALK (each accessor then runs its own pass on this thread, as before): RIPWIRE_QD_SERIAL=1 (the kill switch, read once per
 // process), a multi-root ingest (a body pass reads a file's labeled path and the defect scan its disk path: one read cannot
-// stand for both), and an armed dependency log (infra/depwatch.h: its rows are in read order, which a pool would shuffle).
+// stand for both), and an armed dependency log (infra/depwatch.h: its rows are in read order, which one walk interleaves differently).
 inline bool fileWalkDeclined( const IngestResult& ing )
 {
     static const bool killSwitch = std::getenv( "RIPWIRE_QD_SERIAL" ) != nullptr;
@@ -8368,10 +8346,13 @@ inline void QdPassMemo::walkFiles( const IngestResult& ing, FileWalkWants want )
     {
         return;
     }
-    PROFILE_SCOPE_DESCRIBE( "qd: walkFiles (every per-file pass, one read per file, on the pool)" );
-    const std::size_t workers = filewalk::workersFor( ing.files.size() );
-    FileWalk          walk( ing, root, want, workers );
-    filewalk::forEachFile( ing.files.size(), workers, [ & ]( std::size_t f ) { walk.visit( std::uint32_t( f ) ); } );
+    PROFILE_SCOPE_DESCRIBE( "qd: walkFiles (every per-file pass, one read per file)" );
+    FileWalk walk( ing, root, want );
+    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
+    {
+        walk.visit( f );
+    }
+    ++fileWalkCounts().walks;
     adoptWalk( walk );
 }
 
@@ -8391,7 +8372,7 @@ inline void QdPassMemo::adoptWalk( FileWalk& walk )
     }
     if( walk.want.defects )
     {
-        defectShellCut_ = walk.shellCut.load( std::memory_order_relaxed );
+        defectShellCut_ = walk.shellCut;
         memoOnce( defectSites_, runs.defectSites, [ & ] { return walk.takeDefectSites(); } );
     }
     if( walk.want.macroIds )
@@ -8505,7 +8486,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     QdPassMemo  ownMemo;
     TreePasses& treePasses = passes != nullptr ? *passes : ownPasses;
     QdPassMemo& memo       = passMemoOf( treePasses, ownMemo, ing, g, root );   // QD-PASS-ONCE: the delta side reads these too
-    memo.walkFiles( ing, snapshotWalkWants( scope, fileInBaseline, passes != nullptr ) );   // QD-SPEED-2: one read per file, on the pool
+    memo.walkFiles( ing, snapshotWalkWants( scope, fileInBaseline, passes != nullptr ) );   // QD-SPEED-2: one read per file
     const std::vector<std::uint64_t>& keyOf        = memo.keys( ing );      // path-qualified ALWAYS — see qualityKey
     const std::vector<std::uint32_t>& codeLoc      = memo.codeLoc( ing );   // Q-DIAL-3: CODE lines; EXTENT-CTOR: the same rule computeDelta applies
     const MoveIdentities&             moveIds      = memo.moveIds;          // MOVED-BODY: the move identity of every body over a bar
@@ -14786,7 +14767,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     // it is the "is this an indexed definition at all" gate every pass depends on, NOT the key derivation.
     QdPassMemo  ownMemo;
     QdPassMemo& memo = passMemoOf( passes, ownMemo, ing, g, root );   // QD-PASS-ONCE: what computeSnapshot derived from this ingest is not derived again
-    memo.walkFiles( ing, deltaWalkWants( scope ) );   // QD-SPEED-2: one read per file, on the pool
+    memo.walkFiles( ing, deltaWalkWants( scope ) );   // QD-SPEED-2: one read per file
     const std::vector<std::uint64_t>& keyByNode  = memo.keys( ing );
     const std::vector<std::uint32_t>& nowCodeLoc = memo.codeLoc( ing );   // Q-DIAL-3 and EXTENT-CTOR — the same rules computeSnapshot recorded the baseline with
     const MoveIdentities&             nowMove    = memo.moveIds;
