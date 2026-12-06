@@ -107,7 +107,8 @@ for i in range(n):
     # form's legend line; within budget_bytes=
     dec = rd(f'dec{i}.xml')
     if paged(on):
-        undec = re.sub(r"(?m)^(\S+) \d+-\d+ ", r"\1 ", dec.replace("<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->", ""))
+        # a ranged row starts a line, or (the FIRST tail row) follows the <tail …><![CDATA[ opener on the tag's line (CodeRabbit #1009 #12)
+        undec = re.sub(r"(?m)(^|<!\[CDATA\[)(\S+) \d+-\d+ ", r"\1\2 ", dec.replace("<!-- 'P L-E SYMS' is <t p=P sym=SYMS l=L e=E/> -->", ""))
         bbd = attr(root(dec), 'budget_bytes')
         say(digits(undec) == digits(on) and bbd is not None and len(dec.encode()) <= int(bbd),
             f'(A) q{i}: READ-NARROW-A on: page 1 is the undecorated page 1 but for its ranges ({len(dec.encode()) - len(on.encode())} B), {len(dec.encode())} B <= budget_bytes="{bbd}"')
