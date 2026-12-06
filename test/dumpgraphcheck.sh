@@ -251,10 +251,10 @@ printf '#import "Widget.h"\n@implementation Widget\n- (int)spin { return 1; }\n@
 printf '#pragma once\nint plain();\n' >"$O/plain.h"
 "$BIN" "$O" --no-cache --dump-graph >"$TMP/objc.out" 2>/dev/null; rc=$?
 ol="$( python3 -I -c 'import json,sys; d = json.load( open( sys.argv[1] ) ); print( " ".join( "%s=%s" % ( n[ "path" ], n[ "lang" ] ) for n in d[ "nodes" ] ) )' "$TMP/objc.out" 2>/dev/null )"
-case " $ol " in
-    *" Widget.h=objc "*" plain.h=cpp "*|*" plain.h=cpp "*" Widget.h=objc "*) ok "(OC) an Objective-C .h dumps lang objc, a C++ .h cpp ($ol)" ;;
-    *) no "(OC) rc=$rc nodes: '${ol:-none}' (want Widget.h=objc and plain.h=cpp)" ;;
-esac
+oc=0
+case " $ol " in *" Widget.h=objc "*) case " $ol " in *" plain.h=cpp "*) oc=1 ;; esac ;; esac
+if [ "$rc" = 0 ] && [ "$oc" = 1 ]; then ok "(OC) an Objective-C .h dumps lang objc, a C++ .h cpp ($ol)"
+else no "(OC) rc=$rc nodes: '${ol:-none}' (want rc=0, Widget.h=objc and plain.h=cpp)"; fi
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME CHECKS FAILED"
 exit "$fail"
