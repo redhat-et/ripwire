@@ -22,6 +22,7 @@
 #include "version.h"  // configure-generated kRipwireVersion + short build info (--version)
 #include "embedded_workflow.h" // configure-generated rw::embedded_workflow::kText — --help=workflow
 #include "helptopics.h"        // rw::helptopics::kTopics — --help=TOPIC, the task pages bare --help lists first
+#include "infra/tablelookup.h" // rw::findByField — a --help=TOPIC name in kTopics
 #include "infra/emit.h" // rw::emitTo + kEmitterName — --version discloses the emitter that compiled in (emit=)
 #include "answergradeswitch.h" // rw::answergrade::kOn / kOff — the --answer-grade= closed set
 #include "lookupstopswitch.h" // rw::lookupstop::kOn / kOff — the --lookup-stop= closed set
@@ -3647,7 +3648,7 @@ inline void printHelpTopicList( std::FILE* out ) noexcept
     if( want == "workflow" ) { rw::emitTo( stdout, "{}", rw::embedded_workflow::kText ); std::exit( 0 ); }
     // A task page wins over a section whose heading contains the same word (`navigate` once printed the 28 KB "navigate /
     // answer a question" family; `--help=answer` still does).
-    if( const rw::helptopics::Topic* t = rw::helptopics::find( want ) ) { serveHelpTopic( *t, argvAsksFullLegend( argc, argv ) ); }
+    if( const rw::helptopics::Topic* t = rw::findByField( rw::helptopics::kTopics, &rw::helptopics::Topic::name, want ) ) { serveHelpTopic( *t, argvAsksFullLegend( argc, argv ) ); }
     serveHelpSelector( want );
 }
 
@@ -6536,7 +6537,7 @@ inline Config parseArgs( int argc, char** argv ) noexcept
         if( a == "--help" || a == "-h" )
         {
             // `ripwire --help TOPIC`, the space form of --help=TOPIC: only a topic name is taken, so `--help .` stays the catalog.
-            if( i + 1 < argc && ( rw::helptopics::find( argv[ i + 1 ] ) != nullptr || std::string_view( argv[ i + 1 ] ) == "workflow" ) )
+            if( i + 1 < argc && ( rw::findByField( rw::helptopics::kTopics, &rw::helptopics::Topic::name, std::string_view( argv[ i + 1 ] ) ) != nullptr || std::string_view( argv[ i + 1 ] ) == "workflow" ) )
             {
                 serveHelpArg( argv[ i + 1 ], argc, argv );
             }
