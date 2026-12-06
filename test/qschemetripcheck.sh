@@ -42,6 +42,11 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   UPDATE_GOLDEN=1 on the rebased sources. The rebase kept the train's pin (01dcce221b…), which describes the train's kParserVer
 #   372; this branch carries the two resolver-gaps bumps below (kParserVer and kIngestParserVerMirror 372 -> 376, rich 377).
 #   kCacheVersion (60) and kQSnapCacheScheme (52) are the train's, unchanged. Hash 0bc3019b7d…9401374af.
+# 2026-12-06, lane/qd-kinds-migrate step 2 (QD-KINDS H7 + H8): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot
+#   hands addDeadSet the dead-kind evidence from Facts::deadEvidence (DeadEvidence: the same four builders in the same order, now
+#   built once for both sides). Proof no byte moved: this repo's HEAD qsnap blob from the step-1 binary and from this one differ
+#   in 16 of 5 503 487 bytes, the header's producer identity and the trailer checksum. kQSnapCacheScheme unchanged. Hash e9762407e4…a95d83ab2c.
+#   QD-KINDS-LAND: rebased onto integration/train-072 7828c4fa4 and re-pinned there; the proof above is the pre-rebase one.
 # 2026-12-06, lane/qd-kinds-migrate step 1 (QD-KINDS: Facts): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot
 #   reads its facts from quality::Facts (QdPassMemo and TreePasses merged into one object, gathered once per ingest:
 #   recordNeeds | judgeNeeds replaces snapshotWalkWants' shared flag), the same derivations in the same order. Proof no byte

@@ -8620,25 +8620,37 @@ inline std::uint64_t superLinearRowKey( std::uint64_t anchor, std::span<const st
     return siteSetRowKey( "super-linear", anchor, siteVals );
 }
 
+// The dead-code kind's evidence over one ingest (index-only: no file read), read by the snapshot's dead set and the delta's dead-code
+// rows alike: one value per ingest (QD-KINDS H8, Facts::deadEvidence), built in this member order.
+struct DeadEvidence
+{
+    std::vector<std::uint64_t> topLevelCallees;   // W1-S2
+    std::vector<NodeId>        dropIds;           // issue #494: Drop::drop by its impl block
+    std::vector<NodeId>        pythonDispatch;
+    ValueRefIndex              valueRefs;         // a value-held function is not dead (the --dead-code verb's rule)
+
+    DeadEvidence( const IngestResult& ing, const Graph& g )
+        : topLevelCallees( topLevelCalleeNameHashes( ing ) ), dropIds( rustDropImplMethodIds( ing ) ), pythonDispatch( pythonDispatchedMethodIds( ing, g ) ),
+          valueRefs( ing )
+    {
+    }
+};
+
 // The dead set of a snapshot: every dead-code candidate the --dead-code verb's rule leaves dead, keyed like every per-symbol
-// record. Its own pass (and its four evidence structures) so a snapshot computed for kinds without dead-code skips it.
+// record. Its own pass so a snapshot computed for kinds without dead-code skips it.
 // `macroIds`: registeredMacroSymbolIds against registeredMacroNames( root ) (P2.2: built-ins + .ripwire_config), Facts::macroIds.
 inline void addDeadSet( Snapshot& snap, const IngestResult& ing, const Graph& g, std::string_view root, const std::vector<char>* fileInBaseline,
-                        const std::vector<NodeId>& macroIds )
+                        const std::vector<NodeId>& macroIds, const DeadEvidence& evidence )
 {
     PROFILE_SCOPE_DESCRIBE( "qd: addDeadSet (dead-code set of the snapshot side)" );
-    const std::vector<std::uint64_t> topLevelCallees = topLevelCalleeNameHashes( ing );          // W1-S2: dead-kind evidence, built once
-    const std::vector<NodeId>        dropIds         = rustDropImplMethodIds( ing );             // issue #494: Drop::drop by its impl block
-    const std::vector<NodeId>        pythonDispatch  = pythonDispatchedMethodIds( ing, g );
-    const ValueRefIndex              valueRefs( ing );                                           // a value-held function is not dead
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
         if( i >= g.canonId.size() || g.canonId[i].empty() || !fileIsInBaseline( fileInBaseline, ing.symbols[i].fileId ) )
         {
             continue;
         }
-        if( isDeadCandidate( ing, g, i, topLevelCallees, macroIds, pythonDispatch, dropIds ) && !declinedCallMayReach( g, i )
-            && !valueRefs.isValueReferenced( i ) )
+        if( isDeadCandidate( ing, g, i, evidence.topLevelCallees, macroIds, evidence.pythonDispatch, evidence.dropIds ) && !declinedCallMayReach( g, i )
+            && !evidence.valueRefs.isValueReferenced( i ) )
         {
             snap.dead.push_back( qualityKey( ing, i, root ) );
         }
@@ -8658,6 +8670,7 @@ struct QdPassRunCounts
 {
     std::atomic<std::uint32_t> keys{ 0 }, codeLoc{ 0 }, publicApi{ 0 }, bodyHash{ 0 }, defectSites{ 0 }, coupling{ 0 }, macroIds{ 0 };
     std::atomic<std::uint32_t> trailingDefault{ 0 }, similarRun{ 0 };   // QD-SPEED-2: the delta side's two signature passes
+    std::atomic<std::uint32_t> deadEvidence{ 0 };                       // QD-KINDS H8: the dead-kind evidence (DeadEvidence)
 };
 inline QdPassRunCounts& qdPassRuns() noexcept
 {
@@ -8993,6 +9006,22 @@ public:
         buildBodyHashes( ing );
         return tree_.bodySets;
     }
+    // QD-KINDS H7: every definition's own raw-body hash, at its NodeId (the clone judgment's per-definition test, CloneBodyOracle).
+    const NodeBodyHashes& bodyByNode( const IngestResult& ing )
+    {
+        buildBodyHashes( ing );
+        return tree_.bodyByNode;
+    }
+    // QD-KINDS H8: the dead-kind evidence both sides read (DeadEvidence).
+    const DeadEvidence& deadEvidence( const IngestResult& ing )
+    {
+        if( !tree_.deadEvidence )
+        {
+            tree_.deadEvidence = std::make_unique<const DeadEvidence>( ing, *g_ );
+            qdPassRuns().deadEvidence.fetch_add( 1, std::memory_order_relaxed );
+        }
+        return *tree_.deadEvidence;
+    }
     // The whole tree's sites against its own macro names are kept; a baseline-file mask or a macro override is another
     // value and is computed into `own`, as before. `shellCut` receives the scan's cut count either way.
     const std::vector<DefectSiteAt>& defects( const IngestResult& ing, const std::vector<char>* fileInBaseline, const std::vector<std::string>* macroOverride,
@@ -9075,13 +9104,15 @@ private:
         std::optional<std::vector<std::uint32_t>>                   codeLoc;
         std::optional<std::vector<std::uint8_t>>                    publicByNode;
         std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> bodyHash;
-        gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>   bodySets;   // filled with bodyHash
+        gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>   bodySets;     // filled with bodyHash
+        NodeBodyHashes                                              bodyByNode;   // filled with bodyHash
         std::optional<std::vector<DefectSiteAt>>                    defectSites;
         std::uint32_t                                               defectShellCut = 0;
         std::optional<CouplingSnap>                                 coupling;
         std::optional<std::vector<NodeId>>                          macroIds;
         std::optional<std::vector<std::uint8_t>>                    trailingDefault;
         std::optional<std::vector<std::uint8_t>>                    similarRun;
+        std::unique_ptr<const DeadEvidence>                         deadEvidence;   // a pointer: ValueRefIndex is not assignable
     };
 
     FactNeeds unheld( FactNeeds needs ) const noexcept;   // gather: the wanted facts not held yet
@@ -9092,7 +9123,7 @@ private:
         {
             return;
         }
-        adoptBodyHashSets( bodyHashSetsBySym( ing, root_ ) );
+        adoptBodyHashSets( bodyHashSetsBySym( ing, root_, &tree_.bodyByNode ) );
     }
     void adoptBodyHashSets( gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> sets )
     {
@@ -9200,6 +9231,7 @@ inline void Facts::adoptWalk( FileWalk& walk )
     if( walk.want.bodyHash )
     {
         adoptBodyHashSets( walk.takeBodyHashSets() );
+        tree_.bodyByNode = std::move( walk.bodyHashes );   // after the take: it reads them
     }
     if( walk.want.defects )
     {
@@ -9354,7 +9386,8 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     recordMoveSketches( snap, moveIds, keyOf );   // MOVES: the sketch beside each recorded move identity
     if( kindSelected( scope.kinds, "dead-code" ) )
     {
-        addDeadSet( snap, ing, g, root, fileInBaseline, facts.macroIds( ing ) );   // sorted below with the rest; its order of insertion never reaches a reader
+        const std::vector<NodeId>& macroIds = facts.macroIds( ing );
+        addDeadSet( snap, ing, g, root, fileInBaseline, macroIds, facts.deadEvidence( ing ) );   // sorted below with the rest; its order of insertion never reaches a reader
     }
     addKindPasses( snap, ing, root, fileInBaseline, scope, facts );
     if( kindSelected( scope.kinds, "coupling" ) )
@@ -14221,24 +14254,22 @@ inline void appendSimilarArgsRows( std::vector<Regression>& regs, const SimilarR
 // A row in a symbol that existed is sev="minor" (so it does not gate); in a new one it is origin="new-symbol".
 // why= lists the deprecated names the symbol calls now (the baseline keeps counts, not names, so the list is the
 // current set, of which now-was are new).
+// `facts`: the tree's facts; the body hashes are read (and gathered, once per ingest: QD-KINDS H7) only for a candidate row.
 template<class ExistedFn, class StampFn>
 inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root,
-                                 const std::vector<std::uint64_t>& keyByNode, const PerfShapeCounts& now, ExistedFn&& existedAtBaseline, StampFn&& stampLoc )
+                                 const std::vector<std::uint64_t>& keyByNode, const PerfShapeCounts& now, ExistedFn&& existedAtBaseline, StampFn&& stampLoc,
+                                 Facts& facts )
 {
     if( now.packed.empty() )
     {
         return;
     }
-    std::optional<gtl::btree_map<std::uint64_t, std::uint64_t>> nowBodyHash;
     const auto rewrote = [ & ]( std::uint64_t key )
     {
-        if( !nowBodyHash )
-        {
-            nowBodyHash = bodyHashesBySym( ing, root );
-        }
-        const auto nb = nowBodyHash->find( key );
+        const gtl::btree_map<std::uint64_t, std::uint64_t>& nowBodyHash = facts.bodyHash( ing );
+        const auto nb = nowBodyHash.find( key );
         const auto bb = base.bodyHashBySym.find( key );
-        return nb != nowBodyHash->end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
+        return nb != nowBodyHash.end() && bb != base.bodyHashBySym.end() && nb->second != bb->second;
     };
     ScratchMap<std::uint8_t> seen( ing.symbols.size() );
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
@@ -14635,17 +14666,18 @@ struct DeadExclusionCounts
     std::size_t* declinedCall  = nullptr;   // ... but for a declined call that may reach it
     std::size_t* valueRef      = nullptr;   // ... but for a table/field/argument holding it as a value
 };
-// `macroIds`: the register-macro exemption's set, as addDeadSet reads it (Facts::macroIds: the scan runs once for both sides).
+// `macroIds`, `evidence`: the register-macro exemption's set and the dead-kind evidence, as addDeadSet reads them (Facts::macroIds,
+// Facts::deadEvidence: each built once for both sides).
 template<class ExistedFn, class StampFn>
 inline void appendDeadCodeRows( std::vector<Regression>& regs, const IngestResult& ing, const Graph& g, const Snapshot& base, std::string_view root,
                                 const std::vector<std::uint64_t>& keyByNode, ExistedFn&& existedAtBaseline, StampFn&& stampLoc, DeadExclusionCounts excluded,
-                                const std::vector<NodeId>& macroIds )
+                                const std::vector<NodeId>& macroIds, const DeadEvidence& evidence )
 {
     PROFILE_SCOPE_DESCRIBE( "qd delta: appendDeadCodeRows (dead-code candidates of the current tree)" );
-    const std::vector<std::uint64_t> topLevelCallees = topLevelCalleeNameHashes( ing );   // W1-S2: dead-kind evidence, built once
-    const std::vector<NodeId>        dropIds         = rustDropImplMethodIds( ing );       // issue #494: Drop::drop by its impl block, as addDeadSet
-    const std::vector<NodeId>        pythonDispatch  = pythonDispatchedMethodIds( ing, g );
-    const ValueRefIndex              valueRefs( ing );                                     // reference-as-value round: the --dead-code verb's rule
+    const std::vector<std::uint64_t>& topLevelCallees = evidence.topLevelCallees;
+    const std::vector<NodeId>&        dropIds         = evidence.dropIds;
+    const std::vector<NodeId>&        pythonDispatch  = evidence.pythonDispatch;
+    const ValueRefIndex&              valueRefs       = evidence.valueRefs;
     for( NodeId i = 0; i < ing.symbols.size(); ++i )
     {
         if( i >= g.canonId.size() || g.canonId[i].empty() )
@@ -15608,13 +15640,15 @@ inline gtl::btree_map<std::uint64_t, std::uint32_t> publicArityByKey( const Inge
 // outside the set is new when every baseline definition of its key is still there, unchanged, else rewritten or new — not told
 // apart, so it stays existing (the conservative side: reported, and gating as before). A key with one definition on each side reads
 // as today's fold compare, the same answer; a baseline without the sets (an older sidecar), or a member with no body, reads as
-// before. The now-side pass (every definition's body hash) runs once, and only when a clone member's key has two definitions.
+// before. The now side is the tree's gathered body hashes (Facts: once per ingest, QD-KINDS H7), read only when a clone member's key
+// has two definitions. Its sets hold the keys with two or more definitions: every lookup below reads a key's set only there.
 struct CloneBodyOracle
 {
     const IngestResult&               ing;
     std::string_view                  root;
     const Snapshot&                   base;
     const std::vector<std::uint64_t>& keyByNode;
+    Facts&                            facts;
 
     // today's #996 rewrite test (short-horizon-churn's: the key's folds differ), the per-definition one where the key is overloaded
     bool rewroteThisDiff( NodeId n )
@@ -15633,10 +15667,10 @@ struct CloneBodyOracle
         }
         if( perDefinition( key, n ) )
         {
-            return !baselineHolds( key, bb->second, nowBody_.hash[n] );
+            return !baselineHolds( key, bb->second, nowBody_->hash[n] );
         }
-        const auto nb = nowFold_.find( key );
-        return nb != nowFold_.end() && nb->second != bb->second;
+        const auto nb = nowFold_->find( key );
+        return nb != nowFold_->end() && nb->second != bb->second;
     }
     // a member whose key existed at the baseline is still a NEW definition: an overload added beside the ones the baseline had, all kept
     bool addedBesideOverloads( NodeId n )
@@ -15652,28 +15686,27 @@ struct CloneBodyOracle
             return false;   // no body record, or one definition on each side: the key's existence answers, as before
         }
         ensureNow();
-        if( !perDefinition( key, n ) || baselineHolds( key, bb->second, nowBody_.hash[n] ) )
+        if( !perDefinition( key, n ) || baselineHolds( key, bb->second, nowBody_->hash[n] ) )
         {
             return false;
         }
-        const auto now = nowSets_.find( key );
-        return now != nowSets_.end() && baselineKept( key, bb->second, now->second );
+        const auto now = nowSets_->find( key );
+        return now != nowSets_->end() && baselineKept( key, bb->second, now->second );
     }
 
-    // the now side, built once by ensureNow (aggregate-initialized from the four references above)
-    bool                                                        built_ = false;
-    NodeBodyHashes                                              nowBody_;
-    gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>> nowSets_;
-    gtl::btree_map<std::uint64_t, std::uint64_t>               nowFold_;
-    std::vector<std::uint64_t>                                  keysSorted_;
+    // the now side, read by ensureNow from the facts (aggregate-initialized from the five references above)
+    const NodeBodyHashes*                                              nowBody_ = nullptr;
+    const gtl::btree_map<std::uint64_t, std::vector<std::uint64_t>>* nowSets_ = nullptr;   // keys with two or more definitions
+    const gtl::btree_map<std::uint64_t, std::uint64_t>*               nowFold_ = nullptr;
+    std::vector<std::uint64_t>                                         keysSorted_;
 
     void ensureNow()
     {
-        if( !built_ )
+        if( nowBody_ == nullptr )
         {
-            nowSets_ = bodyHashSetsBySym( ing, root, &nowBody_ );
-            nowFold_ = foldBodyHashSets( nowSets_ );
-            built_   = true;
+            nowFold_ = &facts.bodyHash( ing );
+            nowSets_ = &facts.bodySets( ing );
+            nowBody_ = &facts.bodyByNode( ing );
         }
     }
     std::size_t nodesUnder( std::uint64_t key )   // how many symbols carry `key` now (a cheap pre-filter before the body pass)
@@ -15689,12 +15722,11 @@ struct CloneBodyOracle
     // the per-definition rule applies: the sets were recorded, this definition has a body, and the key has two definitions on a side
     bool perDefinition( std::uint64_t key, NodeId n ) const
     {
-        if( !base.bodySetKnown || n >= nowBody_.hasBody.size() || nowBody_.hasBody[n] == 0 )
+        if( !base.bodySetKnown || n >= nowBody_->hasBody.size() || nowBody_->hasBody[n] == 0 )
         {
             return false;
         }
-        const auto now = nowSets_.find( key );
-        return base.bodySetBySym.contains( key ) || ( now != nowSets_.end() && now->second.size() >= 2 );
+        return base.bodySetBySym.contains( key ) || nowSets_->contains( key );
     }
     // the baseline's definitions under `key` held a body hashing to `h` (a one-definition key: its fold is foldBodyHashes({h}))
     bool baselineHolds( std::uint64_t key, std::uint64_t fold, std::uint64_t h ) const
@@ -15893,7 +15925,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     // fail-closed rule exists to prevent. Answer the oracle question FIRST, once, for the whole group.
     // v47: a member under an overloaded key that existed is new all the same when it is a definition added beside the baseline's
     // (CloneBodyOracle::addedBesideOverloads) — f(int, int) next to an unchanged f(int) is new code, not a symbol that existed.
-    CloneBodyOracle cloneBodies{ ing, root, base, keyByNode };
+    CloneBodyOracle cloneBodies{ ing, root, base, keyByNode, facts };
     const auto cloneGroupIsNew = [ & ]( const CloneGroup& cg )
     {
         if( !originOracleOk )
@@ -16208,7 +16240,8 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     {
         const std::size_t deadFrom = regs.size();
         appendDeadCodeRows( regs, ing, g, base, root, keyByNode, existedAtBaseline, stampLoc,
-                            DeadExclusionCounts{ registerMacroExcludedOut, declinedCallExcludedOut, valueRefExcludedOut }, facts.macroIds( ing ) );
+                            DeadExclusionCounts{ registerMacroExcludedOut, declinedCallExcludedOut, valueRefExcludedOut }, facts.macroIds( ing ),
+                            facts.deadEvidence( ing ) );
         contentMoves.markMovedDeadRows( regs, deadFrom );   // QD-RENAME-IDENTITY
         markRenamedDeadRows( regs, deadFrom, base.renamedKeys );   // QD-GIT-RENAME-HEAL: the same reading for a file rename git recorded
     }
@@ -16446,7 +16479,7 @@ inline std::vector<Regression> computeDelta( const IngestResult& ing, const Grap
     }
     if( kindSelected( scope.kinds, "perf-shape" ) )
     {
-        appendPerfShapeRows( regs, ing, g, base, root, keyByNode, facts.perfShape( ing, root ), existedAtBaseline, stampLoc );   // the sixteenth kind (see its doc)
+        appendPerfShapeRows( regs, ing, g, base, root, keyByNode, facts.perfShape( ing, root ), existedAtBaseline, stampLoc, facts );   // the sixteenth kind (see its doc)
     }
     if( kindSelected( scope.kinds, "params" ) )   // QD-SWAP-1117 similar=: on by default, report-only (never gating)
     {

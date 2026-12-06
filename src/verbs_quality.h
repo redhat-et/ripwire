@@ -3453,10 +3453,10 @@ void emitQdStderrLines( const QdReport& rep )
         rw::emitTo( stderr, "ripwire: quality-passes type3_runs={} type3_pairs={}\n", gType3PassRuns.load( std::memory_order_relaxed ),
                     gType3PassPairs.load( std::memory_order_relaxed ) );
         const quality::QdPassRunCounts& runs = quality::qdPassRuns();   // QD-PASS-ONCE cost bound (test/qdpassoncecheck.sh): whole-tree passes this process ran
-        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={} macro_ids={}\n",
+        rw::emitTo( stderr, "ripwire: quality-pass-runs keys={} code_loc={} public_api={} body_hash={} defect_sites={} coupling={} macro_ids={} dead_evidence={}\n",
                     runs.keys.load( std::memory_order_relaxed ), runs.codeLoc.load( std::memory_order_relaxed ), runs.publicApi.load( std::memory_order_relaxed ),
                     runs.bodyHash.load( std::memory_order_relaxed ), runs.defectSites.load( std::memory_order_relaxed ), runs.coupling.load( std::memory_order_relaxed ),
-                    runs.macroIds.load( std::memory_order_relaxed ) );
+                    runs.macroIds.load( std::memory_order_relaxed ), runs.deadEvidence.load( std::memory_order_relaxed ) );
         const quality::FileWalkCounts& walk = quality::fileWalkCounts();   // QD-SPEED-2 (test/qdfilewalkcheck.sh): the per-file walks this process ran
         rw::emitTo( stderr, "ripwire: quality-file-walk walks={} files_read={} workers={}\n", walk.walks.load( std::memory_order_relaxed ), walk.filesRead.load( std::memory_order_relaxed ),
                     walk.workers.load( std::memory_order_relaxed ) );
