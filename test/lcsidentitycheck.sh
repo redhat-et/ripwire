@@ -106,7 +106,10 @@ if [ "$prc" = 0 ] && cmp -s "$WORK/B.p.out" "$WORK/B.v.out" && cmp -s "$WORK/B.p
 else
     no "(B) RIPWIRE_LCS_VERIFY changed the answer (rc=$prc)"
 fi
-if grep -q '<group type="3"[^>]*><f n="alpha"[^>]*/><f n="gamma"' "$WORK/B.p.out" && ! grep -q '<f n="beta"' "$WORK/B.p.out"; then
+# Only the Type-3 groups are this arm's question: NEARCLONE-BLOCK's type="block" rows (the shared 10-statement head, as a
+# contiguous run) may name beta, and are gated by cloneblockcheck.sh, not here.
+t3groups="$( grep -oE '<group type="3"[^>]*>(<f [^>]*/>)+</group>' "$WORK/B.p.out" )"
+if printf '%s' "$t3groups" | grep -q '<group type="3"[^>]*><f n="alpha"[^>]*/><f n="gamma"' && ! printf '%s' "$t3groups" | grep -q '<f n="beta"'; then
     ok "(B) the near-clone alpha/gamma is kept and the pairs with beta are dropped"
 else
     no "(B) expected the one Type-3 pair alpha/gamma"; sed 's/^/    /' "$WORK/B.p.out" | tail -c 600
