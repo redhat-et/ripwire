@@ -6,6 +6,7 @@
 // Catches Type-1 (exact) and Type-2 (renamed-variable) clones. Agent value: "this already exists — reuse
 // it, don't reimplement" (and "if you fix this, fix its twins"). Type-3 (gapped) clones are a later upgrade.
 
+#include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "model.h"
 #include "infra/sortutil.h"   // sortUnique
 #include "infra/Diagnostics.h"  // DISCLOSE — graceful-degrade on the Type-3 pair-cap guard (never throw)
@@ -729,6 +730,7 @@ inline std::vector<CloneGroup> findClones( const IngestResult& ing, int minToken
 // The exact pass itself: key, verify, group, order.
 inline std::vector<CloneGroup> findClonesComputed( const IngestResult& ing, int minTokens )
 {
+    PROFILE_SCOPE_DESCRIBE( "clones: findClonesComputed (exact/type-2 groups, whole corpus)" );
     std::vector<clonepass::VerifyRow> shared = clonepass::sharedKeyRows( clonepass::keyBodies( ing, minTokens ) );
     clonepass::normalizeShared( ing, minTokens, shared );
     std::sort( shared.begin(), shared.end(), []( const clonepass::VerifyRow& x, const clonepass::VerifyRow& y ) { return x.run != y.run ? x.run < y.run : x.seq < y.seq; } );
@@ -1432,8 +1434,48 @@ private:
 inline std::atomic<std::uint32_t> gType3PassRuns{ 0 };
 inline std::atomic<std::uint64_t> gType3PassPairs{ 0 };
 
+inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut );
+
+// QD-TYPE3-RECORD (perf/VERB_PERF_AUDIT_1204 L1: the near-miss pass was 42 % of an unchanged-tree --quality-delta on envoy after
+// QD-PASS-ONCE). The near-miss pairs are a function of the same inputs the exact pass's VERB-FS record already keys (src/verbfs.h part 2):
+// the candidate bodies cloneInputDigest covers (the same predicate, cloneCandidates), the threshold, and the bytes of every file the
+// pass reads, each through readCloneSourceFile, which the read log lists. So the pairs ride that record under their own digest (the
+// exact pass's, mixed with a salt: an entry of one pass is never the other's), served only while every read file still carries its
+// stored signature; anything else computes exactly as before and offers its result. A caller that asks for the pass's statistics
+// (--clones) or its self-check (RIPWIRE_LCS_VERIFY) always computes. RIPWIRE_NO_VERBFS=1 is the kill switch (no record armed).
+// type3_runs / type3_pairs (the quality-passes stats line) count the value a call OBTAINED, computed or served; the `[verbfs] clones`
+// line beside it says which.
+inline constexpr std::uint64_t kType3DigestSalt = 0x5433'5f50'4149'5253ull;   // "SRIAP_3T"
+
 inline std::vector<CloneGroup> findClonesType3( const IngestResult& ing, int minTokens, Type3Stats* statsOut = nullptr )
 {
+    const verbfs::Seams& seam = verbfs::seams();
+    if( statsOut != nullptr || seam.cloneServe == nullptr || seam.cloneKeep == nullptr || std::getenv( "RIPWIRE_LCS_VERIFY" ) != nullptr )
+    {
+        return findClonesType3Computed( ing, minTokens, statsOut );
+    }
+    const std::uint64_t      digest = hashutil::hashMix( clonepass::cloneInputDigest( ing, minTokens ) ^ kType3DigestSalt );
+    std::vector<CloneGroup>  out;
+    const verbfs::CloneServe served = seam.cloneServe( ing, minTokens, digest, out );
+    if( served.served )
+    {
+        gType3PassRuns.fetch_add( 1, std::memory_order_relaxed );
+        gType3PassPairs.fetch_add( out.size(), std::memory_order_relaxed );
+        return out;
+    }
+    std::vector<std::uint32_t> reads;
+    {
+        const clonepass::CloneReadLog log( reads );
+        out = findClonesType3Computed( ing, minTokens, nullptr );
+    }
+    sortutil::sortUnique( reads );
+    seam.cloneKeep( ing, minTokens, digest, out, reads, served.startNs );
+    return out;
+}
+
+inline std::vector<CloneGroup> findClonesType3Computed( const IngestResult& ing, int minTokens, Type3Stats* statsOut )
+{
+    PROFILE_SCOPE_DESCRIBE( "clones: findClonesType3 (near-miss groups, whole corpus)" );
     Type3Stats st;
 
     // per-file candidate ids: same body-region gate as findClones (real body, function/method).
