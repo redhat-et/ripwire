@@ -644,17 +644,9 @@ inline const char* refRoleTag( RefRole r ) noexcept
 // RefRole::Subscript carries the IMPLICIT member calls a receiver proof must take up: an element access names its receiver
 // class's subscript operator (Python `__getitem__` / `__setitem__`: ingest_binds.h kSubscriptOperatorMethods), and a Python
 // attribute read names the property getter it may run (PY-PROPERTY-READ, ingest_binds.h propertyReadRef). The operator names
-// tell the two apart exactly: propertyReadRef never records one.
+// tell the two apart exactly: propertyReadRef never records one (langfacts.h isPropertyReadSite).
 inline constexpr std::string_view kPySubscriptRead  = "__getitem__";
 inline constexpr std::string_view kPySubscriptWrite = "__setitem__";
-inline bool isPropertyReadSite( Lang lang, RefRole role, std::string_view name ) noexcept
-{
-    return role == RefRole::Subscript && lang == Lang::Python && name != kPySubscriptRead && name != kPySubscriptWrite;
-}
-// The decorators that make a Python def a property GETTER, as a decorator value reference (role Value) spells its `into=`
-// (ingest_valuerefs.h emitDecorators: "@" + the decorator expression); the reference carries the def's name and the
-// decorator's line. `@x.setter` / `@x.deleter` are not getters.
-inline constexpr std::string_view kPyPropertyGetterDecorators[] = { "@property", "@cached_property", "@functools.cached_property" };
 
 // Reference-as-value round: the grammar family whose value positions src/ingest_valuerefs.h reads, and whose
 // visibility rule src/valuerefs.h resolves under — ONE table both sides index, so the capture and the resolver
@@ -3214,33 +3206,6 @@ inline void suppressShadowedReferences( IngestResult& ing )
         PROFILE_SCOPE_DESCRIBE( "model/shadow: erase_if over references" );
         std::erase_if( ing.references, [ & ]( const Reference& r ) { return shadowSuppressedSite( r, ev, key ); } );
     }
-}
-
-// PY-PROPERTY-READ (ingest_binds.h propertyReadRef): a Python attribute read can run only a property getter, so a read whose
-// name no `@property` / `@cached_property` def in the tree carries can never become an edge — erase it here, before the graph
-// holds it. The getter names come from the decorator value references (lean and rich both capture them). A corpus-wide
-// judgment, so it runs after saveCache, like the two post-passes above: the cache keeps each file's reads.
-inline void dropReadsOfNoProperty( IngestResult& ing )
-{
-    PROFILE_SCOPE_DESCRIBE( "model/property-reads: keep reads of a property getter's name" );
-    HashSet<std::string> getterNames;
-    bool                 anyRead = false;
-    for( const Reference& r : ing.references )
-    {
-        if( r.role == RefRole::Value && r.lang == Lang::Python && isOneOf( r.fieldName(), kPyPropertyGetterDecorators ) )
-        {
-            getterNames.insert( r.calleeName.str() );
-        }
-        anyRead = anyRead || isPropertyReadSite( r.lang, r.role, r.calleeName.str() );
-    }
-    if( !anyRead )
-    {
-        return;
-    }
-    std::erase_if( ing.references, [ & ]( const Reference& r )
-    {
-        return isPropertyReadSite( r.lang, r.role, r.calleeName.str() ) && !getterNames.contains( r.calleeName.str() );
-    } );
 }
 
 // ONE file's symbol-id bucket, and the whole index. Named so the ten independent reimplementations of this
