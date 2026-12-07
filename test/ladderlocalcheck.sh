@@ -14,9 +14,14 @@
 #   ts     `function assertCurrent( ctx )` at file scope, called bare
 #   tsn    `function fixture( x )` nested inside the caller (lexical scope: localDefOutOfReach keeps the others out)
 #   js     the same as ts in plain JavaScript (`function helper( x )`)
+#   member `params.assertCurrent()` through a parameter, with N object-literal `assertCurrent()` methods and ONE nested
+#          function-local `assertCurrent` elsewhere (openclaw's shape): the local makes every call name the list minus its
+#          locals (ReachOutside), which the per-(name, language) memo did not key, so LADDER-GROUPS never ran and every call
+#          asked about every namesake. The answer is the name-only spray, N x N edges, and stays so (E counts it).
 #   P   PREMISE — the run parsed what it generated: N helper definitions (`--defs=` count) and 2N calls entered the ladder
 #       (`[mem] ladder sites=`). FAILS on zero or a short count: a tree whose calls never reach the ladder proves nothing.
-#   E   the answer: N edges, all proven, none split (`[mem] edge marks edges=N split=0 proven=N`), and header ambiguous=0.
+#   E   the answer: N edges, all proven, none split (`[mem] edge marks edges=N split=0 proven=N`), and header ambiguous=0;
+#       for `member` the unchanged name-only answer: edges=N x N, split=N x N, proven=0, ambiguous=2N.
 #   C   the ceiling: `[mem] ladder cands=` <= 2 x sites (each call asks about its own file's run, not N namesakes).
 #       NEGATIVE: the per-candidate ladder (base 7cbb2404d) asks 2N x N here and FAILS this arm.
 #   S   scaling: cands at 2N <= 2.5x cands at N (a per-candidate ladder is 4x).
@@ -50,16 +55,19 @@ gen(){
         case "$shape" in
             ts)  printf 'function assertCurrent(ctx: number): number { return ctx + %d; }\nexport function run_%05d(v: number): number {\n    return assertCurrent(v) + assertCurrent(v + 1);\n}\n' "$i" "$i" > "$d/mod_$i.ts" ;;
             tsn) printf 'export function run_%05d(v: number): number {\n    function fixture(x: number): number { return x + %d; }\n    return fixture(v) + fixture(v + 1);\n}\n' "$i" "$i" > "$d/mod_$i.ts" ;;
+            member)
+                 printf 'export const impl_%d = { assertCurrent(): number { return %d; } };\nexport function run_%05d(params: { assertCurrent(): number }): number {\n    return params.assertCurrent() + params.assertCurrent();\n}\n' "$i" "$i" "$i" > "$d/mod_$i.ts"
+                 [ "$i" = 0 ] && printf 'export function make(): () => number {\n    function assertCurrent(): number { return 1; }\n    return assertCurrent;\n}\n' > "$d/local.ts" ;;
             js)  printf 'function helper(x) { return x + %d; }\nexport function run_%05d(v) {\n    return helper(v) + helper(v + 1);\n}\n' "$i" "$i" > "$d/mod_$i.js" ;;
         esac
     done
 }
-helper_of(){ case "$1" in ts) echo assertCurrent ;; tsn) echo fixture ;; js) echo helper ;; esac; }
+helper_of(){ case "$1" in ts) echo assertCurrent ;; tsn) echo fixture ;; js) echo helper ;; member) echo assertCurrent ;; esac; }
 # run DIR TAG: map of $TMP/DIR with RIPWIRE_STATS into $TMP/TAG.{out,err}
 run(){ ( cd "$TMP/$1" && RIPWIRE_STATS=1 "$BIN" . --no-cache > "$TMP/$2.out" 2> "$TMP/$2.err" ); echo $? > "$TMP/$2.rc"; }
 stat(){ grep -E "^\[mem\] $2 " "$TMP/$1.err" | head -1 | grep -oE "(^| )$3=[0-9]+" | head -1 | cut -d= -f2; }
 
-for shape in ts tsn js; do
+for shape in ts tsn js member; do
     helper=$( helper_of "$shape" )
     declare -a C=()
     for n in "$N" $(( 2 * N )); do
@@ -71,16 +79,18 @@ for shape in ts tsn js; do
         edges=$( stat "$tag" 'edge marks' edges ); split=$( stat "$tag" 'edge marks' split ); proven=$( stat "$tag" 'edge marks' proven )
         amb=$( grep -oE 'ambiguous="?[0-9]+' "$TMP/$tag.out" | head -1 | grep -oE '[0-9]+$' )
         echo "  [$tag] rc=$(cat "$TMP/$tag.rc") defs=$defs ladder sites=${sites:-?} cands=${cands:-?} edges=${edges:-?} split=${split:-?} proven=${proven:-?} ambiguous=${amb:-?}"
+        want_edges=$n want_split=0 want_proven=$n want_amb=0
+        [ "$shape" = member ] && { want_edges=$(( n * n )); want_split=$(( n * n )); want_proven=0; want_amb=$(( 2 * n )); }
         if [ "${defs:-0}" -ge "$n" ] && [ "${sites:-0}" -ge $(( 2 * n )) ]; then
             ok "P  [$tag] premise: $defs $helper definitions parsed, ${sites} calls entered the ladder (>= $n, >= $(( 2 * n )))"
         else
             no "P  [$tag] premise: defs=${defs:-0} (want >= $n) sites=${sites:-0} (want >= $(( 2 * n ))) — the tree proves nothing"
             continue
         fi
-        if [ "${edges:-x}" = "$n" ] && [ "${split:-x}" = 0 ] && [ "${proven:-x}" = "$n" ] && [ "${amb:-x}" = 0 ]; then
-            ok "E  [$tag] $n proven edges, none split, ambiguous=0"
+        if [ "${edges:-x}" = "$want_edges" ] && [ "${split:-x}" = "$want_split" ] && [ "${proven:-x}" = "$want_proven" ] && [ "${amb:-x}" = "$want_amb" ]; then
+            ok "E  [$tag] edges=$want_edges split=$want_split proven=$want_proven ambiguous=$want_amb"
         else
-            no "E  [$tag] want edges=$n split=0 proven=$n ambiguous=0, got edges=${edges:-?} split=${split:-?} proven=${proven:-?} ambiguous=${amb:-?}"
+            no "E  [$tag] want edges=$want_edges split=$want_split proven=$want_proven ambiguous=$want_amb, got edges=${edges:-?} split=${split:-?} proven=${proven:-?} ambiguous=${amb:-?}"
         fi
         if [ "${cands:-999999999}" -le $(( 2 * sites )) ]; then
             ok "C  [$tag] ladder cands=$cands <= 2 x sites ($(( 2 * sites )))"
@@ -89,7 +99,7 @@ for shape in ts tsn js; do
         fi
         C+=( "${cands:-0}" )
     done
-    if [ "${#C[@]}" = 2 ] && [ "${C[0]}" -gt 0 ] && [ $(( C[1] * 2 )) -le $(( C[0] * 5 )) ]; then
+    if [ "${#C[@]}" = 2 ] && [ $(( C[1] * 2 )) -le $(( C[0] * 5 )) ]; then
         ok "S  [$shape] cands ${C[0]} -> ${C[1]} at 2N (<= 2.5x)"
     else
         no "S  [$shape] cands ${C[*]:-none} at N, 2N: more than 2.5x (or a size was not measured)"

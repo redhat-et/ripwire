@@ -929,7 +929,7 @@ struct ResolveWorker : ResolveRefs
             }
             if( f.root == Root::Named )
             {
-                return false;
+                return ladderNamedOpen( f, memo, open );
             }
             if( f.root == Root::This || f.root == Root::Super )
             {
@@ -957,26 +957,67 @@ struct ResolveWorker : ResolveRefs
         {
             open.assign( groups.freeAt.begin(), groups.freeAt.end() );
         }
-        if( coneOpen && !groups.ownedAt.empty() )
+        if( coneOpen )
         {
-            const auto ownerAt   = [ & ]( std::uint32_t at ) { return std::string_view( recvEv.ownerClass[ memo.ids[ at ] ] ); };
-            const auto openOwner = [ & ]( std::string_view owner )
+            openConeGroups( memo, f.callerCls, open );
+        }
+        return true;
+    }
+    // LADDER-GROUPS: append the positions of `memo`'s candidates owned by `cls` or a class in its by-name cone (coneAbove) to
+    // `open`, keeping it ascending — the candidates a cone question (ReceiverEvidence::inCone) can answer true for
+    void openConeGroups( LangCandidates& memo, std::string_view cls, std::vector<std::uint32_t>& open )
+    {
+        const LadderGroups& groups = ladderGroupsOf( memo );
+        if( groups.ownedAt.empty() )
+        {
+            return;
+        }
+        const auto ownerAt   = [ & ]( std::uint32_t at ) { return std::string_view( recvEv.ownerClass[ memo.ids[ at ] ] ); };
+        const auto openOwner = [ & ]( std::string_view owner )
+        {
+            for( const std::uint32_t at : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, ownerAt ) )
             {
-                for( const std::uint32_t at : rw::sortutil::equalRange( groups.ownedAt, owner, std::less<>{}, ownerAt ) )
-                {
-                    open.push_back( at );
-                }
-            };
-            const std::size_t freeCount = open.size();
-            openOwner( f.callerCls );
-            for( const std::string_view base : recvEv.coneAbove( f.callerCls ) )
-            {
-                openOwner( base );
+                open.push_back( at );
             }
-            if( open.size() > freeCount )
-            {
-                std::sort( open.begin(), open.end() );
-            }
+        };
+        const std::size_t before = open.size();
+        openOwner( cls );
+        for( const std::string_view base : recvEv.coneAbove( cls ) )
+        {
+            openOwner( base );
+        }
+        if( open.size() > before )
+        {
+            std::sort( open.begin(), open.end() );
+        }
+    }
+    // RESOLVER-LADDER (test/ladderlocalcheck.sh, arm C on the `member` shape): a member call through a root that may be a module
+    // alias or a class name (Root::Named — openclaw's `params.assertCurrent()`, the receiver read as no local). ladderNamedProves
+    // can return true for a candidate the module root names, the file a Python import binding of the receiver names, or, when the
+    // root names a class, a candidate owned by that class or one in its cone. With no module root and no Python binding to read,
+    // only that cone's groups are open — none when the root names no class. A module root or a Python NamedVar receiver leaves
+    // every candidate open (false: asked one by one, as before). The module root and the class are read once, as
+    // ladderNamedProves itself caches them in `f`.
+    auto ladderNamedOpen( LadderRefFacts& f, LangCandidates& memo, std::vector<std::uint32_t>& open ) -> bool
+    {
+        const Reference& ref = f.ref;
+        if( !f.moduleRead )
+        {
+            f.module     = recvEv.moduleRootOf( ref, f.chain.root );
+            f.moduleRead = true;
+        }
+        if( f.module.has_value() || ( ref.lang == Lang::Python && ref.recv == RecvKind::NamedVar ) )
+        {
+            return false;
+        }
+        if( f.namesCls < 0 )
+        {
+            f.cls      = recvEv.unalias( ref.fileId, f.chain.root );
+            f.namesCls = recvEv.namesClass( ref, f.chain.root, f.cls ) ? 1 : 0;
+        }
+        if( f.namesCls != 0 )
+        {
+            openConeGroups( memo, f.cls, open );
         }
         return true;
     }
@@ -2645,10 +2686,15 @@ struct ResolveWorker : ResolveRefs
                         continue;
                     }
                 }
-                else if( !multiRoot && nameIds == baseIds && baseIds == &it->second && cand.empty() && nameIds->size() >= kLangCandMemoMin )
+                else if( !multiRoot && baseIds == &it->second && ( nameIds == baseIds || ( localsYield && nameIds != &reachOutside.scratch ) ) && cand.empty()
+                         && nameIds->size() >= kLangCandMemoMin )
                 {
                     // the whole-name path for a name with many definitions: the language filter's survivors, memoized
-                    // per (name, language) — sameRoot is constant-true on a single root, so they are this loop's own
+                    // per (name, language) — sameRoot is constant-true on a single root, so they are this loop's own.
+                    // RESOLVER-LADDER: also the name's list minus its function-local definitions (ReachOutside's `outside`, one
+                    // list per name for the worker's life), which a call no local holds names instead — openclaw's object-literal
+                    // `assertCurrent()` methods made that the path of most member calls, every one asked per candidate. Only the
+                    // per-call answer (reachOutside.scratch) is not a list a memo can key.
                     NameLangCandidates& memo    = langCandMemo[ nameIds ];
                     const std::size_t   langIdx = static_cast<std::size_t>( r.lang );
                     ASSUME( langIdx < kLangCount, "a reference's language is a Lang enumerator" );
@@ -2659,6 +2705,18 @@ struct ResolveWorker : ResolveRefs
                     }
                     candMemo = &memo.byLang[ langIdx ];
                     cand.assign( candMemo->ids.begin(), candMemo->ids.end() );
+                    if( cand.empty() && nameIds != baseIds )
+                    {
+                        // nothing reachable survived: the whole list, as the per-call path below falls back to it
+                        candMemo = nullptr;
+                        for( NodeId c : *baseIds )
+                        {
+                            if( langCompatible( symLang[ c ], r.lang ) )
+                            {
+                                cand.push_back( c );   // sameRoot is constant-true on a single root
+                            }
+                        }
+                    }
                 }
                 else
                 {
