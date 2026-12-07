@@ -1374,6 +1374,11 @@ struct TangleDetailFacts
 // An unresolved reference (call/usage). Resolved into an edge in the graph stage.
 // The prefix of a C++ call's memberPath that marks an ELEMENT-ACCESS receiver (Reference::memberPath, its C++ reading).
 inline constexpr std::string_view kCppElementMark = "[]";
+// TORCH-OP-BRIDGE: a Python call through a PyTorch custom op — `torch.ops.<ns>.<op>( … )`, or `torch.ops.<ns>.<op>.default( … )`
+// — carries this mark + "<ns>.<op>" as its memberPath (recv FieldOfVar, recvVar "", memberCall false; the chain readers gate on
+// memberCall, the element readers on C/C++). resolveworker.h binds it to the BindKind::TorchOp alias "<ns>::<op>"
+// (ingest_binds.h pythonTorchOpPath writes it).
+inline constexpr std::string_view kTorchOpPathMark = "torch.ops.";
 
 // A Python queue call's KEYWORD arguments (isQueueCallName), carried on its call reference's composeRel (a call is no compose record and no value-ref slot, so the
 // field is free there): "" none, else "k<count>" and a trailing "o" when any keyword is spelled other than `timeout` / `block` (the two
@@ -2234,9 +2239,13 @@ static_assert( sizeof( Binding ) == 9 * sizeof( std::uint32_t ), "Binding grew: 
 //                  a bare `x.foo()` never manufactures an FFI edge. (Not itself an alias edge.)
 //   Jni          — decoded in buildGraph from a `Java_pkg_Cls_method` def name (no ingest capture); not
 //                  stored here.
-enum class BindKind : std::uint8_t { Pybind, ExternC, CtypesHandle };
+//   TorchOp      — a PyTorch custom-op registration inside a `TORCH_LIBRARY*( ns, m ) { … }` block:
+//                  `m.def( "op(…) -> …", &target )` / `m.impl( "op", [key,] TORCH_BOX( &target ) )`. aliasName
+//                  is "ns::op" (the library namespace, TORCH_EXTENSION_NAME read as `_C`, then the op name);
+//                  a Python `torch.ops.<ns>.<op>( … )` call names exactly that key. Sound (explicit).
+enum class BindKind : std::uint8_t { Pybind, ExternC, CtypesHandle, TorchOp };
 // The number of BindKind enumerators — the bound readFfi validates a cached kind byte against (see kSymKindCount).
-inline constexpr std::size_t kBindKindCount = static_cast<std::size_t>( BindKind::CtypesHandle ) + 1;
+inline constexpr std::size_t kBindKindCount = static_cast<std::size_t>( BindKind::TorchOp ) + 1;
 static_assert( enumCountIsExact<BindKind, kBindKindCount>(), "kBindKindCount must name the LAST BindKind enumerator — move it with the append" );
 
 struct BindingAlias
@@ -2244,7 +2253,7 @@ struct BindingAlias
     std::uint32_t fileId  = 0;                  // the file the binding declaration lives in (restamped on cache load)
     BindKind      kind    = BindKind::Pybind;
     bool          lowConf = false;              // a name-pattern guess (ExternC/ctypes) → honesty flag on the edge
-    std::string   aliasName;                    // foreign-visible name (pybind "name"); or the ctypes handle var
+    std::string   aliasName;                    // foreign-visible name (pybind "name"; TorchOp "ns::op"); or the ctypes handle var
     std::string   targetName;                   // C/C++ symbol final-segment name (`cpp_fn`, `method`); "" for CtypesHandle
     std::string   targetScope;                  // C/C++ symbol scope (`T` for `&T::method`); "" if none
 };

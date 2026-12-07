@@ -260,6 +260,7 @@ struct ResolveRefs
     bool                                                 fnBindActive;
     const HashMap<std::string, rw::SmallVec<NodeId, 2>>& pybindAlias;
     const HashMap<std::string, rw::SmallVec<NodeId, 2>>& externCAlias;
+    const HashMap<std::string, rw::SmallVec<NodeId, 2>>& torchOpAlias;   // TORCH-OP-BRIDGE "ns::op" → its registered C/C++ defs
     const HashMap<std::string, char>&                    ctypesHandle;
     bool                                                 ffiActive;
 
@@ -312,6 +313,29 @@ inline CallDisposition javaCandidateRefused( SymSpanCounts& unresolvedOut, const
 //
 // The hash is the flat containers' own byte hash and a bucket hit is CONFIRMED with memcmp, so two unequal lists
 // never share an index.
+// TORCH-OP-BRIDGE: the BindKind::TorchOp alias key "ns::op" a Python `torch.ops.<ns>.<op>( … )` call names (model.h kTorchOpPathMark,
+// its memberPath "torch.ops.<ns>.<op>"), built in `key`; false for every other reference.
+inline bool torchOpKeyOf( const Reference& r, std::string& key )
+{
+    if( r.lang != Lang::Python || r.memberCall )
+    {
+        return false;
+    }
+    std::string_view path = r.memberPath();
+    if( !path.starts_with( kTorchOpPathMark ) )
+    {
+        return false;
+    }
+    path.remove_prefix( kTorchOpPathMark.size() );
+    const std::size_t dot = path.find( '.' );
+    if( dot == std::string_view::npos )
+    {
+        return false;
+    }
+    key.assign( path.substr( 0, dot ) ).append( "::" ).append( path.substr( dot + 1 ) );
+    return true;
+}
+
 inline constexpr std::uint32_t kNoCandidateList = 0xFFFFFFFFu;
 inline std::uint64_t candidateListHash( std::span<const NodeId> cand ) noexcept
 {
@@ -448,7 +472,7 @@ struct ResolveWorker : ResolveRefs
         out.declines.push_back( { list, r.fromSymbol, std::uint32_t( siteIndex ), kind } );
     }
     std::vector<NodeId>      bindingTier;   // A4-R5 reused FFI-alias fallback candidate buffer
-    std::string              bindKey;       // A4-R5 reused "<fileId>#var" key buffer for the ctypes-handle gate
+    std::string              bindKey;       // A4-R5 reused "<fileId>#var" key buffer for the ctypes-handle gate (and TORCH-OP-BRIDGE's "ns::op")
     std::vector<NodeId>      rule3Out;   // reused Rule-3 output buffer (candidates from the single included file)
     Rule3FileMemo            rule3Memo;  // Rule 3's answer per (caller file, byName entry): one walk per name per file, not per call
     Rule3FileMemo            rule3MemoMember;   // the same for a member call, which reads the includer-directory closure (EXTQUAL-FIX1)
@@ -1599,6 +1623,32 @@ struct ResolveWorker : ResolveRefs
                             }
                             bindingLowConf = !bindingTier.empty();
                         }
+                    }
+                }
+            }
+
+            // ---- TORCH-OP-BRIDGE: `torch.ops.<ns>.<op>( … )` dispatches to the op registered as (ns, op) — never to a same-named
+            // Python def, which the name ladder would pick — so the registration's C/C++ targets PIN the site, as a SCIP site is
+            // pinned, and carry the FFI provenance (bindingPinned). An (ns, op) no in-tree TORCH_LIBRARY block registers
+            // (`torch.ops.aten.add`, another namespace) pins nothing and takes the ladder as before.
+            bool torchOpPinned = false;
+            if( ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey ) )
+            {
+                if( const auto tit = torchOpAlias.find( bindKey ); tit != torchOpAlias.end() )
+                {
+                    for( NodeId c : tit->second )
+                    {
+                        if( c != r.fromSymbol && c < N )
+                        {
+                            tier.push_back( c );
+                        }
+                    }
+                    if( !tier.empty() )
+                    {
+                        torchOpPinned = true;
+                        scipPinned    = true;    // skips the ladder exactly as a pinned SCIP or markdown-link site does
+                        bindingPinned = true;    // amb= honesty mark + prov="binding", like every FFI edge
+                        tierConf      = 0.2f;    // the pybind fallback's confidence
                     }
                 }
             }
@@ -3278,7 +3328,7 @@ struct ResolveWorker : ResolveRefs
                 // rules below cannot append more candidates, and on the ES-import path it says nothing about
                 // which stage decided. Reporting `receiver-rule` for a module binding — no receiver, no type,
                 // no include graph — is exactly the mislabel this census exists to prevent.
-                const PinDecision d = classifyPin( scipPinned, bindingPinned, importPinned, nReal, canonical,
+                const PinDecision d = classifyPin( scipPinned && !torchOpPinned, bindingPinned, importPinned, nReal, canonical,
                                                    narrowed && !importPinned, censusCone, censusArity, censusLocality );
                 out.census.addRow( r.fromSymbol, r.calleeName, d.mech, d.flags, censusPreS6c, nReal, r.line );
                 for( NodeId to : tier )

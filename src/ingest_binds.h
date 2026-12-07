@@ -1892,6 +1892,40 @@ inline TSNode calleeAccessParent( TSNode nameNode ) noexcept
     return parent;
 }
 
+// TORCH-OP-BRIDGE (model.h kTorchOpPathMark): a Python call written `torch.ops.<ns>.<op>( … )` or through one overload,
+// `torch.ops.<ns>.<op>.<overload>( … )` (`.default`), answers "torch.ops.<ns>.<op>" — the custom op it dispatches to, which
+// graph.h binds to the C++ `TORCH_LIBRARY` registration of the same (ns, op). `access` is the call's own member access (the
+// callee's `attribute` node). Every other chain answers "": a shorter or longer one, a root that is not the identifier `torch`,
+// a link that is not a plain name (`torch.ops[ ns ]`, `getattr( torch.ops, ns )`).
+inline std::string pythonTorchOpPath( TSNode access, std::string_view src )
+{
+    constexpr std::size_t kMaxLinks = 5;   // torch . ops . ns . op . overload
+    std::array<std::string_view, kMaxLinks> links {};
+    std::size_t count = 0;
+    TSNode node = access;
+    while( kindIs( ts_node_type( node ), "attribute" ) )
+    {
+        const TSNode name = fieldChild( node, NodeField::Attribute );
+        if( count == kMaxLinks || ts_node_is_null( name ) || !kindIs( ts_node_type( name ), "identifier" ) )
+        {
+            return {};
+        }
+        links[ count++ ] = pattern::nodeText( name, src );
+        node = fieldChild( node, NodeField::Object );
+    }
+    if( count == kMaxLinks || ts_node_is_null( node ) || !kindIs( ts_node_type( node ), "identifier" ) || pattern::nodeText( node, src ) != "torch" )
+    {
+        return {};
+    }
+    links[ count++ ] = "torch";
+    // links runs callee-first: [ op, ns, ops, torch ] or [ overload, op, ns, ops, torch ]
+    if( ( count != 4 && count != 5 ) || links[ count - 2 ] != "ops" )
+    {
+        return {};
+    }
+    return std::format( "{}{}.{}", kTorchOpPathMark, links[ count - 3 ], links[ count - 4 ] );
+}
+
 // P2-D RECEIVER capture: classify the call-site receiver of `recv.method()` / `recv->method()` so
 // resolve.h can narrow before the ambiguous §2a name spray. `nameNode` is the @name capture (the called
 // identifier). When it is the `.field`/`.attribute` of a member-access node, inspect that node's
@@ -1978,6 +2012,10 @@ inline RecvShape receiverOf( TSNode nameNode, Lang lang, std::string_view src )
         if( lang == Lang::Cpp )
         {
             rs.path = cppElementContainer( recvNode, src );   // `m[ k ].empty()`: the container's shape (parser version 165)
+        }
+        else if( lang == Lang::Python )
+        {
+            rs.path = pythonTorchOpPath( parent, src );       // `torch.ops._C.rms_norm()`: the custom op (TORCH-OP-BRIDGE)
         }
     }
     return rs;
