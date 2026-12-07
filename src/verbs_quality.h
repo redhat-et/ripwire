@@ -1099,11 +1099,6 @@ struct DeltaBasis
     // after the delta is computed and the delta has already been taken against the stale identity.
     gtl::btree_map<std::string, rw::quality::AckRecord> acks;
     rw::quality::IdentityHealing                        healing;
-    std::size_t                                         registerMacroExcluded = 0;   // P2.2: disclosed dead-code exemption count
-    bool                                                rustTestExcluded      = false;   // issue #499: that count holds Rust test functions (legend only)
-    std::size_t                                         declinedCallExcluded  = 0;   // dead-code exemption by a declined call (quality.h isDeadCandidate)
-    std::size_t                                         valueRefExcluded      = 0;   // dead-code exemption: held as a VALUE (valuerefindex.h)
-    std::size_t                                         apiNewSurface         = 0;   // Q-DIAL-4: new PUBLIC symbols this change added — the count that replaced one never-gating row each
     std::size_t acksBadLines = 0;   // 2026-09-06: .ripwire_quality_acks lines skipped as unparseable (disclosed on the root)
     bool        ackHealingSkipped = false;   // qd-memory-degrade: a changed-files answer with a non-empty ledger (also_skipped ack-healing)
     // #228: WHICH basis produced baseSel.snapshot when the marker is one of the git-HEAD family, and WHY when
@@ -1111,18 +1106,15 @@ struct DeltaBasis
     // the ordinary archived comparison every git-HEAD marker has always meant. See quality::HeadBasis.
     const char* headBasis = nullptr;
     bool        treeIsHead = false;   // CHECK-DEFAULTS: the identity basis with no file HEAD lacks, so nothing changed (worktreeUnscannedLangs)
-    // Every CURRENT-tree clone group's (member-set hash, idiom verdict) — computeDelta already had both in
-    // hand, so this is a copy rather than a second clone pass. Consumed ONLY by the legacy-ack backfill
-    // (quality::backfillCloneAckProvenance) on the --quality-ack path; a read-only --quality-delta fills it
-    // and never looks at it, which keeps the two runs' reported findings identical.
-    std::vector<rw::quality::CloneIdiomFact> cloneIdioms;
-    rw::quality::HistoryUnread               historyUnread;   // hwh-fix4 (N1): history a gating kind could not read (unread_history=, exit 6)
     // QD-IDENTITY-ONCE: the facts of the judged ingest (d.ing or tree B), gathered once for the delta and overlap display.
     // In the working-tree form the identity-basis and --show-stale snapshots share them too.
     rw::quality::Facts                       facts;
-    // D4 best-since source (working-tree form only: the ref-pair form judges two committed trees and reads no ratchet) and what
-    // computeDelta hands back beside the rows: the QD-CREDIT-ROW improvements and the ratchet's disclosure.
-    rw::quality::DeltaExtras                 extras;
+    // What computeDelta hands back beside the rows, one part per kind (QD-KINDS step 3): the dead-code exemption counts, api-new-surface=,
+    // the QD-CREDIT-ROW improvements, the ratchet's and coupling's disclosures, unread_history= (exit 6), and every CURRENT-tree clone
+    // group's (member-set hash, idiom verdict). The idioms are a copy of what computeDelta already had, consumed ONLY by the legacy-ack
+    // backfill (quality::backfillCloneAckProvenance) on the --quality-ack path; a read-only --quality-delta fills them and never looks,
+    // which keeps the two runs' reported findings identical.
+    rw::quality::DeltaNotes                  notes;
     // DEP-DELTA: the dependency facts of the comparison (qddepdelta.h) — a section beside the rows, never a row, never gating
     rw::quality::DepFacts                    deps;
     // the comparison's changed paths, asked of git ONCE: <deps> and unscanned_langs= both read it (worktreeChangedListing /
@@ -1152,12 +1144,12 @@ void refPairBasis( const rw::Config& cfg, const std::string& root, RefPairDelta&
     out.healing = quality::healIdentity( out.baseSel.snapshot, out.acks, refs.target().ing, refs.target().g,
                                          out.deltaRoot, root, cfg.qualityAck, refs.rangeSpan, /*treeWideRescues=*/!refs.degraded );
     // QD-SHRINK-PAIR: the base commit's bodies, read from the REAL repo (both trees here are temp dirs) for the clone rows that need them
-    out.extras.baseBodies = [ root, baseSha = refs.baseSha ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( root, baseSha, relPaths ); };
-    out.regs    = quality::computeDelta( refs.target().ing, refs.target().g, out.baseSel.snapshot,
-                                         out.deltaRoot, cfg.excludes, cfg.maxFileBytes, &out.registerMacroExcluded, &out.apiNewSurface,
-                                         cfg.qualityAck ? &out.cloneIdioms : nullptr, &out.declinedCallExcluded, &out.valueRefExcluded,
-                                         quality::KindScope{ refs.kinds, refs.macroOverride() }, &out.historyUnread, &out.facts, &out.extras );
-    out.rustTestExcluded = out.registerMacroExcluded > 0 && quality::anyRustTestScopeDef( refs.target().ing );
+    quality::DeltaSources sources;
+    sources.baseBodies = [ root, baseSha = refs.baseSha ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( root, baseSha, relPaths ); };
+    auto [ regs, notes ] = quality::computeDelta( refs.target().ing, refs.target().g, out.baseSel.snapshot, out.deltaRoot, cfg.excludes, cfg.maxFileBytes,
+                                                  quality::KindScope{ refs.kinds, refs.macroOverride(), /*cloneIdioms=*/cfg.qualityAck }, sources, &out.facts );
+    out.regs  = std::move( regs );
+    out.notes = std::move( notes );
 }
 
 // Returns an EXIT CODE when there is nothing to compare against (already reported), nullopt when `out` holds
@@ -1264,14 +1256,16 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
     out.acks    = quality::readAckRecords( quality::acksPath( root ), out.acksBadLines );
     out.healing = quality::healIdentity( out.baseSel.snapshot, out.acks, d.ing, d.g,
                                          std::string( cfg.rootPath ), root, cfg.qualityAck );
-    const std::string ratchetRoot( cfg.rootPath );
-    out.extras.bestSince = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
-    out.extras.baseBodies = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, "HEAD", relPaths ); };   // QD-SHRINK-PAIR
-    out.regs = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, &out.registerMacroExcluded, &out.apiNewSurface,
-                                      &out.cloneIdioms, &out.declinedCallExcluded, &out.valueRefExcluded, quality::KindScope{ refs.kinds }, &out.historyUnread, &out.facts, &out.extras );
-    out.rustTestExcluded = out.registerMacroExcluded > 0 && quality::anyRustTestScopeDef( d.ing );
+    const std::string     ratchetRoot( cfg.rootPath );
+    quality::DeltaSources sources;
+    sources.bestSince  = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::tangleBestSince( ratchetRoot, "HEAD", relPaths ); };
+    sources.baseBodies = [ ratchetRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( ratchetRoot, "HEAD", relPaths ); };   // QD-SHRINK-PAIR
+    auto [ regs, notes ] = quality::computeDelta( d.ing, d.g, out.baseSel.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes,
+                                                  quality::KindScope{ refs.kinds, nullptr, /*cloneIdioms=*/true }, sources, &out.facts );
+    out.regs  = std::move( regs );
+    out.notes = std::move( notes );
     // hwh-fix4 (N1): against a pinned sidecar the rename record re-files baseline rows; refused on a partial clone, it is unread history
-    out.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
+    out.notes.historyUnread.renames = out.healing.renames.refusedPartial && out.baseSel.marker == std::string_view( "sidecar" );
     return std::nullopt;
 }
 
@@ -2591,12 +2585,11 @@ DirtyPinVerdict inspectDirtyBaselinePin( const MainDispatch& d, const std::strin
     }
     gtl::btree_map<std::string, quality::AckRecord> acks = quality::readAckRecords( acksFile );
     quality::healIdentity( basis.snapshot, acks, d.ing, d.g, std::string( cfg.rootPath ), root, /*wantContentIds=*/false );
-    quality::DeltaExtras pinExtras;   // QD-SHRINK-PAIR: the delta arm's base-body reading, so a pin refuses over exactly the rows the delta gates
-    const std::string    pinRoot( cfg.rootPath );
-    pinExtras.baseBodies = [ pinRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( pinRoot, "HEAD", relPaths ); };
-    std::vector<quality::Regression> regs =
-        quality::computeDelta( d.ing, d.g, basis.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, nullptr, nullptr, nullptr, nullptr, nullptr,
-                               quality::KindScope{}, &verdict.historyUnread, &facts, &pinExtras );
+    quality::DeltaSources pinSources;   // QD-SHRINK-PAIR: the delta arm's base-body reading, so a pin refuses over exactly the rows the delta gates
+    const std::string     pinRoot( cfg.rootPath );
+    pinSources.baseBodies = [ pinRoot ]( const std::vector<std::string>& relPaths ) { return quality::cloneBodiesAt( pinRoot, "HEAD", relPaths ); };
+    auto [ regs, notes ] = quality::computeDelta( d.ing, d.g, basis.snapshot, cfg.rootPath, cfg.excludes, cfg.maxFileBytes, quality::KindScope{}, pinSources, &facts );
+    verdict.historyUnread = notes.historyUnread;
     quality::applyAckRatchet( regs, acks );
     quality::mergeOverlappingCloneRows( regs, facts, d.g, d.ing, cfg.rootPath );
 
@@ -2849,7 +2842,7 @@ void emitMemoryLines( const KindsDisclosure& kd, const RefPairDelta& refs )
 // The exit code every --quality-delta emitter returns: 2 when a row gates; a changed-files answer with no gating row is 6
 // (a partial answer, never a clean pass — the kinds it skipped could still gate), and so is an answer whose gating history
 // could not be read (hwh-fix4, N1: unread_history= — a refused tree or blame is not "nothing got worse"); otherwise 0.
-// `partial` = refs.degraded || basis.historyUnread.any(): the two ways an answer is short of the whole question.
+// `partial` = refs.degraded || basis.notes.historyUnread.any(): the two ways an answer is short of the whole question.
 int qualityDeltaExit( std::size_t gatingCount, bool partial ) noexcept
 {
     return gatingCount > 0 ? 2 : partial ? 6 : 0;
@@ -3202,7 +3195,7 @@ int runQualityAckWrite( const rw::Config& cfg, const rw::quality::Scope& scope, 
     // NOTHING: healing the ledger's provenance is the same class of forward repair the identity
     // remap already performs on every ack, and H10's ackNothingToAccept re-renders and notices.
     // quality::backfillCloneAckProvenance owns the rule, what it refuses to touch, and why.
-    discloseAckBackfill( quality::backfillCloneAckProvenance( basis.acks, basis.cloneIdioms ) );
+    discloseAckBackfill( quality::backfillCloneAckProvenance( basis.acks, basis.notes.cloneIdioms ) );
 
     const std::string* const scopeSpec = scope.active() ? &scope.spec : nullptr;
     QdAckTally               tally{ .findings = basis.regs.size(), .alreadyAcked = part.ackedCount, .narrowed = !ackOnly.empty() };
@@ -3350,7 +3343,7 @@ struct QdReport
 
     // The exit code every rendering returns (qualityDeltaExit): r26 — only a PREEXISTING-worse AND major regression gates
     // (== gating=); a changed-files answer, or one whose gating history could not be read, is partial.
-    int exitCode() const noexcept { return qualityDeltaExit( counts.gating, c.refs.degraded || c.basis.historyUnread.any() ); }
+    int exitCode() const noexcept { return qualityDeltaExit( counts.gating, c.refs.degraded || c.basis.notes.historyUnread.any() ); }
 };
 
 // Every root disclosure of `rep`, each decided here once for both formats.
@@ -3364,7 +3357,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     std::vector<char>   esc;
     QdRootFields        f;
     f.stale                 = qdCountField( "stale", rep.staleAcks.size(), !c.refs.degraded );
-    f.registerMacroExcluded = qdCountField( "register-macro-excluded", basis.registerMacroExcluded, deadRan );
+    f.registerMacroExcluded = qdCountField( "register-macro-excluded", basis.notes.dead.registerMacroExcluded, deadRan );
     // R-I: the range form's list was not computed "at" any working-tree state — base_ref= and target_ref= are its anchor, so
     // XML omits at= and JSON says null (never a fake sha); a non-git root is null too.
     const std::string atValue = c.refPair ? std::string() : gitstamp::stampAt( c.root );
@@ -3381,13 +3374,13 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     {
         f.headBasis = { std::string( " head_basis=\"" ) + basis.headBasis + "\"", std::string( ",\"head_basis\":\"" ) + basis.headBasis + "\"" };
     }
-    f.declinedCallExcluded  = qdCountField( "declined-call-excluded", basis.declinedCallExcluded, basis.declinedCallExcluded != 0 );
-    f.valueRefExcluded      = qdCountField( "value-ref-excluded", basis.valueRefExcluded, basis.valueRefExcluded != 0 );
+    f.declinedCallExcluded  = qdCountField( "declined-call-excluded", basis.notes.dead.declinedCallExcluded, basis.notes.dead.declinedCallExcluded != 0 );
+    f.valueRefExcluded      = qdCountField( "value-ref-excluded", basis.notes.dead.valueRefExcluded, basis.notes.dead.valueRefExcluded != 0 );
     f.kinds                 = { rep.kd.xml, rep.kd.json };
-    f.history               = fromPair( quality::historyUnreadDisclosure( basis.historyUnread ) );
-    f.ratchet               = { quality::ratchetAttrsXml( basis.extras, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ),
-                                quality::ratchetAttrsJson( basis.extras ) };
-    f.shellCut              = qdCountField( "shell_cut", basis.extras.shellCut, basis.extras.shellCut != 0 );
+    f.history               = fromPair( quality::historyUnreadDisclosure( basis.notes.historyUnread ) );
+    f.ratchet               = { quality::ratchetAttrsXml( basis.notes.ratchet, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ),
+                                quality::ratchetAttrsJson( basis.notes.ratchet ) };
+    f.shellCut              = qdCountField( "shell_cut", basis.notes.shellCut, basis.notes.shellCut != 0 );
     // CHECK-DEFAULTS (audit U1): read only when defect-shape ran — a selection without it already names it in kinds_skipped=
     if( quality::kindSelected( c.refs.kinds, "defect-shape" ) )
     {
@@ -3398,12 +3391,12 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
             f.unscannedLangs = { " unscanned_langs=\"" + langs + "\"", ",\"unscanned_langs\":\"" + langs + "\"" };
         }
     }
-    if( basis.extras.apiUnread != 0 )
+    if( basis.notes.api.unread != 0 )
     {
-        const std::string langs = publicapi::unreadLangList( basis.extras.apiUnread );
+        const std::string langs = publicapi::unreadLangList( basis.notes.api.unread );
         f.apiUnread = { " api-unread=\"" + langs + "\"", ",\"api-unread\":\"" + langs + "\"" };
     }
-    f.coupling              = fromPair( quality::couplingRootAttrs( basis.extras, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ) );
+    f.coupling              = fromPair( quality::couplingRootAttrs( basis.notes.coupling, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ) );
     return f;
 }
 
@@ -3461,7 +3454,7 @@ void emitQdStderrLines( const QdReport& rep )
         rw::emitTo( stderr, "ripwire: quality-file-walk walks={} files_read={} workers={}\n", walk.walks.load( std::memory_order_relaxed ), walk.filesRead.load( std::memory_order_relaxed ),
                     walk.workers.load( std::memory_order_relaxed ) );
     }
-    if( rep.counts.gating == 0 && c.basis.historyUnread.any() )
+    if( rep.counts.gating == 0 && c.basis.notes.historyUnread.any() )
     {
         rw::emitTo( stderr, "ripwire: --quality-delta: not a clean pass - git history a gating kind needs could not be read ({}; a partial clone "
                             "does not download it), so a gating row may be missing: exit 6\n", rep.root.history.xml.substr( 1 ).c_str() );
@@ -3644,7 +3637,7 @@ void emitQdJsonDocumentHead( std::FILE* out, const QdReport& rep )
     rw::emitTo( out, "{{\"baseline\":\"{}\",\"regressions\":{},\"minor\":{},\"acked\":{}{},"
                  "\"preexisting-worse\":{},\"new-symbol\":{},\"gating\":{}{},\"api-new-surface\":{}{},\"r\":[",
                  jsonStr( basis.baseSel.marker ), basis.regs.size(), rep.counts.minor, c.part.ackedCount, rep.root.stale.json,
-                 rep.counts.preexisting, rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.json, basis.apiNewSurface,
+                 rep.counts.preexisting, rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.json, basis.notes.api.newSurface,
                  qdRootTail( rep.root, QdFormat::Json, {} ) );
     emitQdJsonRows( out, basis.regs, /*gatingAllowed=*/true, basis.deltaRoot );
     rw::emitRaw( out, "]," );
@@ -3686,8 +3679,8 @@ bool qdNothingElseToDisclose( const QdReport& rep )
     const DeltaBasis&   basis = c.basis;
     return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity" && basis.regs.empty()
         && !c.scope.active() && c.part.foreignAcks.empty() && c.part.ackedCount == 0 && rep.configDiag.total() == 0 && rep.baselineAbsorbed == 0
-        && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0
-        && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.extras.apiUnread == 0
+        && basis.notes.api.newSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.notes.shellCut == 0
+        && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.notes.api.unread == 0
         && basis.deps.rows.empty() && basis.deps.unread == 0;
 }
 
@@ -3758,7 +3751,7 @@ void emitQdJsonDocument( std::FILE* out, const QdReport& rep, const QdStaleFold*
         rw::emitRaw( out, fold != nullptr ? "," : "" );
     }
     std::fputs( fold != nullptr ? fold->json.c_str() : "", out );
-    std::fputs( quality::improvedJson( rep.c.basis.extras.improved, rep.c.basis.deltaRoot ).c_str(), out );   // QD-CREDIT-ROW (absent when none)
+    std::fputs( quality::improvedJson( rep.c.basis.notes.improved, rep.c.basis.deltaRoot ).c_str(), out );   // QD-CREDIT-ROW (absent when none)
     std::fputs( quality::depsJson( rep.c.basis.deps ).c_str(), out );   // DEP-DELTA (absent when no manifest dependency changed)
     rw::emitRaw( out, "}" );
 }
@@ -3929,25 +3922,25 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
     // read off one set of values rather than restated as a second condition that could drift from it
     emitQualityDeltaLegend( { .marker = basis.baseSel.marker, .refPair = c.refPair, .identityAttrs = rep.root.identity.xml,
                               .anySaRow = !served.empty(), .anyAcked = c.part.ackedCount > 0,
-                              .anyRegisterMacro = basis.registerMacroExcluded > 0, .anyRegisterMacroWarning = rep.configDiag.total() > 0,
+                              .anyRegisterMacro = basis.notes.dead.registerMacroExcluded > 0, .anyRegisterMacroWarning = rep.configDiag.total() > 0,
                               .rows = basis.regs, .disclosedRows = c.part.outOfScope,
                               .scoped = c.scope.active() || !c.part.foreignAcks.empty(), .anyForeignAck = !c.part.foreignAcks.empty(),
                               .baselineAbsorbed = rep.baselineAbsorbed, .headBasis = basis.headBasis,
-                              .anyDeclinedCallExcluded = basis.declinedCallExcluded > 0, .anyValueRefExcluded = basis.valueRefExcluded > 0,
+                              .anyDeclinedCallExcluded = basis.notes.dead.declinedCallExcluded > 0, .anyValueRefExcluded = basis.notes.dead.valueRefExcluded > 0,
                               .staleCollapsed = fold != nullptr, .kindsSkipped = refs.kinds != quality::kAllKinds, .degraded = refs.degraded,
                               .memoryStopped = !refs.memoryStop.empty(), .memoryPeak = rep.kd.peakOver != 0,
                               .memorySkippedShare = rep.kd.memorySkipped != 0 && refs.selected != quality::kAllKinds,
-                              .historyUnread = basis.historyUnread.any(), .anyRustTestExcluded = basis.rustTestExcluded,
-                              .staleTree = refs.staleTree, .ratchetRead = !basis.extras.ratchetRef.empty(),
-                              .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0,
-                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.extras.apiUnread != 0, .apiReportOnly = basis.extras.apiReportOnly, .couplingRoot = !rw::quality::couplingRootAttrs( basis.extras, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
+                              .historyUnread = basis.notes.historyUnread.any(), .anyRustTestExcluded = basis.notes.dead.rustTestExcluded,
+                              .staleTree = refs.staleTree, .ratchetRead = !basis.notes.ratchet.ref.empty(),
+                              .anyImproved = !basis.notes.improved.empty(), .shellCut = basis.notes.shellCut > 0,
+                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.notes.api.unread != 0, .apiReportOnly = basis.notes.api.reportOnly, .couplingRoot = !rw::quality::couplingRootAttrs( basis.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
                               .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0, .verdict = verdict != nullptr }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
     // prefix is one collision from unverifiable.
     rw::emitTo( out, "<quality-delta baseline=\"{}\" regressions=\"{}\" minor=\"{}\" acked=\"{}\"{} preexisting-worse=\"{}\" new-symbol=\"{}\" gating=\"{}\"{} api-new-surface=\"{}\"{}>",
                  basis.baseSel.marker, basis.regs.size(), rep.counts.minor, c.part.ackedCount, rep.root.stale.xml, rep.counts.preexisting,
-                 rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.xml, basis.apiNewSurface,
+                 rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.xml, basis.notes.api.newSurface,
                  qdRootTail( rep.root, QdFormat::Xml, fold != nullptr ? std::string_view( fold->attrs ) : std::string_view() ) );
     if( verdict != nullptr )
     {
@@ -3957,7 +3950,7 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
     {
         emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/true, basis.deltaRoot ), ex );
     }
-    std::fputs( quality::improvedXml( basis.extras.improved, basis.deltaRoot, ex ).c_str(), out );   // QD-CREDIT-ROW: never a row, never gating
+    std::fputs( quality::improvedXml( basis.notes.improved, basis.deltaRoot, ex ).c_str(), out );   // QD-CREDIT-ROW: never a row, never gating
     std::fputs( quality::depsXml( basis.deps, ex ).c_str(), out );   // DEP-DELTA: never a row, never gating
     if( c.scope.active() )
     {
