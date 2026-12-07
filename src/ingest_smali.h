@@ -51,24 +51,26 @@ std::string smaliCallKey( TSNode fullSignature, std::string_view src )
 }
 
 // method_definition is `.method`, modifiers, method_signature, statements, `.end method`, and the
-// statements are not a `body` field. The first named node after the signature is the body start; a
-// method with none (signature then `.end method`) returns null and stays bodyless.
+// statements are not a `body` field. The first named node after the signature that is not method
+// metadata (an `.annotation`, `.param` or `.parameter` block) is the body start; a method with none
+// (an abstract or native one: signature, perhaps metadata, then `.end method`) returns null and stays bodyless.
 TSNode smaliFirstStatement( TSNode methodDef )
 {
     bool seenSignature = false;
     const std::uint32_t childCount = ts_node_named_child_count( methodDef );
     for( std::uint32_t childIndex = 0; childIndex < childCount; ++childIndex )
     {
-        const TSNode child = ts_node_named_child( methodDef, childIndex );
+        const TSNode     child = ts_node_named_child( methodDef, childIndex );
+        const char*const kind  = ts_node_type( child );
         if( !seenSignature )
         {
-            if( kindIs( ts_node_type( child ), "method_signature" ) )
-            {
-                seenSignature = true;
-            }
+            seenSignature = kindIs( kind, "method_signature" );
             continue;
         }
-        return child;
+        if( !kindIs( kind, "annotation_directive" ) && !kindIs( kind, "param_directive" ) && !kindIs( kind, "parameter_directive" ) )
+        {
+            return child;
+        }
     }
     return {};
 }
