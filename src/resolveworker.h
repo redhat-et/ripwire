@@ -116,6 +116,28 @@ struct SymSpanCounts
     }
 };
 
+// RESOLVER-LADDER stage 0: what one callee spelling's calls had in common, under RIPWIRE_STATS only (reportNameHist prints
+// `[resolve] amb_top` / `amb_total` / `unres_top` / `cands_top`). Every field is a count or a language bit set, so the
+// merge is a plain sum / OR and the report is the same at any worker count.
+struct NameResolveHist
+{
+    // split calls (the ambOut sites): how many had a target in the caller's own file, in a file it includes, in its
+    // directory; were member calls; were member calls the ladder PROVED (a receiver it could read); bound by name only
+    std::uint32_t amb = 0, ambSameFile = 0, ambImported = 0, ambSameDir = 0, ambMember = 0, ambRecvKnown = 0, ambNameOnly = 0;
+    std::uint64_t ambTargets = 0;                        // the split's non-self targets, summed
+    std::uint32_t unres = 0, unresFromLangs = 0, unresDefLangs = 0;   // unresolved sites; bit per Lang of the callers / of the defs
+    std::uint32_t ladderSites = 0;
+    std::uint64_t ladderCands = 0;                       // ladderProves asks those sites cost
+
+    void add( const NameResolveHist& o ) noexcept
+    {
+        amb += o.amb;                 ambSameFile += o.ambSameFile;   ambImported += o.ambImported;   ambSameDir += o.ambSameDir;
+        ambMember += o.ambMember;     ambRecvKnown += o.ambRecvKnown; ambNameOnly += o.ambNameOnly;   ambTargets += o.ambTargets;
+        unres += o.unres;             unresFromLangs |= o.unresFromLangs;                            unresDefLangs |= o.unresDefLangs;
+        ladderSites += o.ladderSites; ladderCands += o.ladderCands;
+    }
+};
+
 struct ResolveOut
 {
     // ── per-symbol counters over this worker's symbol span; integer, so the sum is order-independent ────────
@@ -159,6 +181,7 @@ struct ResolveOut
     bool                      anyImplSite = false;   // lane L6: some site committed an edge by one-implementor dispatch
     HashMap<std::uint64_t, EdgeAcc> acc;             // this range's edges; keys are disjoint across workers (see above)
     ResolveStats              stats;                 // RIPWIRE_STATS, copied off the worker's objects when its range ends
+    HashMap<std::string_view, NameResolveHist> nameHist;   // RIPWIRE_STATS only (empty otherwise): keyed by the call's spelling
 
     // the symbol-id span the references [first, last) name, so the four counter arrays cover exactly it
     void coverSymbols( const IngestResult& ing, std::size_t first, std::size_t last )
@@ -799,6 +822,39 @@ struct ResolveWorker : ResolveRefs
     // the hedge ladder, the candidates ladderProves was asked about, the calls answered through their list's groups
     // (ladderOpenPositions), and scopeIsClass's asks and the scope lookups they cost
     std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
+    // RESOLVER-LADDER stage 0: the per-name histogram is kept only under RIPWIRE_STATS (out.nameHist; reportNameHist)
+    const bool nameHistOn = memstats::enabled();
+    void noteLadderCost( const Reference& r, std::size_t cands )
+    {
+        NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
+        ++h.ladderSites;
+        h.ladderCands += cands;
+    }
+    void noteSplit( const Reference& r, std::span<const NodeId> tier, bool nameOnly, std::uint32_t targets )
+    {
+        NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
+        bool same = false, imported = false, dir = false;
+        for( const NodeId c : tier )
+        {
+            if( c == r.fromSymbol )
+            {
+                continue;
+            }
+            const std::uint32_t f = symFileId[ c ];
+            same     = same || f == r.fileId;
+            imported = imported || fileIncludes.contains( r.fileId, f );
+            dir      = dir || ( f != r.fileId && fileDir[ f ] == fileDir[ r.fileId ] );
+        }
+        const bool member = isMemberCallRef( r );
+        ++h.amb;
+        h.ambSameFile += same ? 1u : 0u;
+        h.ambImported += imported ? 1u : 0u;
+        h.ambSameDir += dir ? 1u : 0u;
+        h.ambMember += member ? 1u : 0u;
+        h.ambRecvKnown += member && !nameOnly ? 1u : 0u;
+        h.ambNameOnly += nameOnly ? 1u : 0u;
+        h.ambTargets += targets;
+    }
     // LADDER-GROUPS (test/laddergroupscheck.sh): a memoized list's candidates by what the hedge ladder asks of them — the ones no
     // class owns, and the class-owned ones by owner name — as positions in `ids`. Built on the first call that reaches the
     // ladder with the list whole; every later call of the name reads it (ladderOpenPositions).
@@ -2679,6 +2735,7 @@ struct ResolveWorker : ResolveRefs
                 provedScratch.clear();
                 LadderRefFacts ladderFacts( r );   // the call's own facts, read once for all its candidates
                 ++ladderSites;
+                const std::size_t ladderCandsBefore = ladderCands;
                 if( !memberRule3.empty() && !isMemberCallRef( r ) )
                 {
                     // an implicit receiver's Rule 3 answer, kept where the lookup proves it — Rule 3's own decision, as before
@@ -2715,6 +2772,10 @@ struct ResolveWorker : ResolveRefs
                     // CPP-FREE-VS-MEMBER: of several free functions, the ones the caller's translation unit declares. provedScratch holds
                     // the whole proven list here, swapped or not; empty (a name-only call: nameOnly enters this block false) it cuts nothing
                     freeDeclReach.keepDeclared( freeDeclLookup, r, provedScratch, cand, ownerIsClassFn, declaredScratch );
+                }
+                if( nameHistOn )
+                {
+                    noteLadderCost( r, ladderCands - ladderCandsBefore );
                 }
                 // a name-only MEMBER call never reaches a free function where the language has no way to (Python, Go, C++,
                 // Rust, Ruby, Java, C#, Swift: a function is reached through a member only as a method, or through a module
@@ -3287,6 +3348,10 @@ struct ResolveWorker : ResolveRefs
                 {
                     ++out.ambOut[r.fromSymbol];
                     splitPick = true;
+                    if( nameHistOn )
+                    {
+                        noteSplit( r, tier, nameOnly, pickTargets );
+                    }
                 }
             }
             // A4-R5 provenance (visible today, no serialize change): a cross-language binding edge is resolved via a
@@ -3434,6 +3499,23 @@ struct ResolveWorker : ResolveRefs
     // them after the workers are gone. Called once, when the range ends.
     void collectStats()
     {
+        if( nameHistOn )
+        {
+            for( const auto& [ caller, site ] : out.unresolvedSites )
+            {
+                const Reference& r = ing.references[ site ];
+                NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
+                ++h.unres;
+                h.unresFromLangs |= 1u << static_cast<std::uint32_t>( r.lang );
+                if( const auto it = byName.find( r.calleeName.str() ); it != byName.end() )
+                {
+                    for( const NodeId c : it->second )
+                    {
+                        h.unresDefLangs |= 1u << static_cast<std::uint32_t>( symLang[ c ] );
+                    }
+                }
+            }
+        }
         ResolveStats& t = out.stats;
         t.elementCalls = aliasWalk.elementCalls;  t.elementPushes = aliasWalk.elementPushes;
         t.elements     = aliasWalk.elements;      t.depthCut      = aliasWalk.depthCut.walks;
@@ -3813,6 +3895,70 @@ struct ResolveMemoBuilds   // `[mem] memo_builds`: times each shared whole-table
 {
     std::size_t canonSplit = 0, javaCanonSplit = 0, baseEdges = 0, javaMembers = 0, ownerClassBit = 0;
 };
+// RESOLVER-LADDER stage 0: the per-name histogram, top kNameHistTop names by split calls, by unresolved calls and by ladder
+// asks, plus the split totals. Ties break by name, so the lines are the same at any worker count.
+inline void reportNameHist( std::span<const ResolveOut> outs )
+{
+    constexpr std::size_t kNameHistTop = 15;
+    HashMap<std::string_view, NameResolveHist> all;
+    for( const ResolveOut& o : outs )
+    {
+        for( const auto& [ name, h ] : o.nameHist )
+        {
+            all[ name ].add( h );
+        }
+    }
+    std::vector<std::pair<std::string_view, const NameResolveHist*>> rows;
+    rows.reserve( all.size() );
+    NameResolveHist total;
+    for( const auto& [ name, h ] : all )
+    {
+        rows.emplace_back( name, &h );
+        total.add( h );
+    }
+    const auto langList = []( std::uint32_t bits )
+    {
+        std::string s;
+        for( std::uint32_t k = 0; k < 32; ++k )
+        {
+            if( ( bits >> k & 1u ) != 0 )
+            {
+                s.append( s.empty() ? "" : "," ).append( langTag( Lang( k ) ) );
+            }
+        }
+        return s.empty() ? std::string( "-" ) : s;
+    };
+    const auto top = [ & ]( auto key, auto print )
+    {
+        std::sort( rows.begin(), rows.end(), [ & ]( const auto& a, const auto& b )
+        {
+            const auto ka = key( *a.second ), kb = key( *b.second );
+            return ka != kb ? ka > kb : a.first < b.first;
+        } );
+        for( std::size_t i = 0; i < rows.size() && i < kNameHistTop && key( *rows[ i ].second ) > 0; ++i )
+        {
+            print( i + 1, rows[ i ].first, *rows[ i ].second );
+        }
+    };
+    rw::emitTo( stderr, "[resolve] amb_total sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={} names={}\n", total.amb,
+                total.ambSameFile, total.ambImported, total.ambSameDir, total.ambMember, total.ambRecvKnown, total.ambNameOnly, total.ambTargets,
+                std::ranges::count_if( rows, []( const auto& r ) { return r.second->amb > 0; } ) );
+    top( []( const NameResolveHist& h ) { return std::uint64_t( h.amb ); }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
+    {
+        rw::emitTo( stderr, "[resolve] amb_top rank={} name={} sites={} same_file={} imported={} same_dir={} member={} receiver_known={} name_only={} targets={}\n", k, n, h.amb,
+                    h.ambSameFile, h.ambImported, h.ambSameDir, h.ambMember, h.ambRecvKnown, h.ambNameOnly, h.ambTargets );
+    } );
+    rw::emitTo( stderr, "[resolve] unres_total sites={}\n", total.unres );
+    top( []( const NameResolveHist& h ) { return std::uint64_t( h.unres ); }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
+    {
+        rw::emitTo( stderr, "[resolve] unres_top rank={} name={} sites={} from={} defs_in={}\n", k, n, h.unres, langList( h.unresFromLangs ), langList( h.unresDefLangs ) );
+    } );
+    top( []( const NameResolveHist& h ) { return h.ladderCands; }, [ & ]( std::size_t k, std::string_view n, const NameResolveHist& h )
+    {
+        rw::emitTo( stderr, "[resolve] cands_top rank={} name={} sites={} cands={}\n", k, n, h.ladderSites, h.ladderCands );
+    } );
+}
+
 inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveMemoBuilds& memo )
 {
     if( !memstats::enabled() )
@@ -3844,6 +3990,7 @@ inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveM
                 memo.javaCanonSplit, memo.baseEdges, memo.javaMembers, memo.ownerClassBit );
     rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped, t.ladderScopeAsks,
                 t.ladderScopeReads );
+    reportNameHist( outs );
 }
 
 // RESOLVE-SHARED-MEMOS (r1204 finding M-1): the whole-table memos every resolve worker reads, owned by buildGraph so they
