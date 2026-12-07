@@ -1,0 +1,2 @@
+order	class	note
+-	csr-derived	blind read row 21 (src/forrowfeatures.h:286): CSR offsets subscripted by a local read from the outer item

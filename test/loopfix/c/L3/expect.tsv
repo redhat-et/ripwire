@@ -1,0 +1,2 @@
+order	class	note
+-	constant	synthetic C: strlen of a fixed 256-byte buffer in the loop condition

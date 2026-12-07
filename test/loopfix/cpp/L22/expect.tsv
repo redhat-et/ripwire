@@ -1,0 +1,2 @@
+order	class	note
+-	amortized-drain	blind read row 4 (src/argtypepick.h:496 buildTypeTables): an inner loop pops a stack the outer loop pushes

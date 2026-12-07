@@ -1456,7 +1456,7 @@ std::optional<int> refuseForeignAckSelection( const rw::Config& cfg, const rw::q
 // this prose either: several gates grep the header counters (regressions=, gating=, stale=) and a
 // quoted example here would be matched ahead of the real one.
 
-// Always. The verb, the fourteen kinds, the three axes, the exit predicate, and the two counters that are
+// Always. The verb, the fifteen kinds, the three axes, the exit predicate, and the two counters that are
 // printed even at zero. Every row in the document — finding rows and stale-ack rows alike — carries
 // kind=, so it is defined here rather than in either conditional row dictionary.
 // P8 (L7): the bar= literals in emitRow mirror quality.h's constants — pinned here so a moved bar cannot drift the row
@@ -1476,11 +1476,11 @@ inline const char* qdBarAttrOf( std::string_view kind ) noexcept
 inline constexpr const char* kQdLegendCore =
     "<!-- ripwire quality-delta: only what a change made WORSE against the floor baseline= names below. "
     "Descriptive: weigh and fix the real ones, do not game the number (a wrong abstraction beats a low "
-    "score). FOURTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
+    "score). FIFTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity "
     "(LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), "
     "error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), "
     "defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), "
-    "coupling. "
+    "coupling, super-linear (report-only). "
     "THREE independent axes, in this "
     "order: (1) acked findings are suppressed entirely (acked= counts them); (2) ORIGIN — a finding on a "
     "symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only "
@@ -1795,6 +1795,39 @@ inline constexpr const char* kQdZeroEvidenceLegend =
     "reached only through a helper's parameterized path ($TMP/$1.out), a verdict echoed by a helper (say $(hasnt ...)), and a "
     "file two runs write in turn (a twin on the first write counts for the second): no row there is no verdict. One line, "
     "one row: when the arm also chains `&& ok ... || no ...`, this row stands for the line and no borrowed-verdict row is added. ";
+
+// Emitted only when a super-linear row is in the document (the fifteenth kind, report-only in stage 1): what multiplies,
+// the order alphabet, call=, and what stage 1 does not read. docs/SUPERLINEAR_IDIOMS.md holds the per-language idioms.
+inline constexpr const char* kQdSuperLinearLegend =
+    "super-linear (report-only, never gates): work inside a loop that grows faster than linearly in a container the code "
+    "can grow - a scan (find, count, erase, contains, an insert at the front, a copy or a substring of the whole) or an inner "
+    "loop, repeated on each trip of an enclosing loop over the same or a growing container. The order is N^k: k is the "
+    "operation's own cost plus each enclosing loop whose trip does not hand it a fresh piece; one sort (N log N) is never a "
+    "row. why= is the order token (N^2, N^2 log N, N^3, N^3 log N, N^4+), the containers outer to inner (\"grows in the "
+    "loop\" when the loop appends to it), then what repeats; call= the repeated operation (loop: an inner loop, or the "
+    "callback algorithm it names). A row names a shape, not a measured cost: a container that stays small keeps it cheap. "
+    "Fix: hoist the invariant work out of the loop, index the container once before it (a hash set or map), or walk the "
+    "smaller side; or ack the row with why the input stays small. Stage 1 reads one function's own loops in C and C++: a "
+    "loop in a caller, a callee's own cost, and a site whose every container is a parameter (its size is the caller's) "
+    "are not rows. ";
+
+// Emitted only when a defect-shape silent-cap row is in the document (beside kQdDefectShapeLegend): the stop shapes, what
+// counts as a trace, and the floors. The measured precision is stated: 12 of 17 rows on this project's own tree are real
+// (docs/EVALS.md, SILENT-CAP-2), so the row is a question to answer, not a verdict.
+inline constexpr const char* kQdSilentCapLegend =
+    "silent-cap: a C++ loop or walk that STOPS at a constant limit and leaves no trace. The site: a counter the function "
+    "grows (++n, n + 1 passed on, C.size() of a list it appends to) against a constant or a fixed array's size, as a loop "
+    "condition beside another one (more && n < kMax), a bare stop (if n >= kMax: break / continue / return), a keep with no "
+    "else (if n < kMax: append), or X.substr( a, kMax ). Silent: the limit is named nowhere else in the function or in "
+    "another function of the tree outside such a stop, no static_assert names it, nothing counts or flags beside the stop, "
+    "the counter and the walked list's size are not read after it, and a returned value is one the function returns "
+    "elsewhere too. Also not a row: a loop that appends nothing and calls nothing, a list that grows again after the "
+    "loop, a keep whose caller counts beside the call, a name with total in it beside the list. why= names the limit. Fix: record the stop where a reader sees it (a capped / floor attribute, a "
+    "DISCLOSE), or say why it cannot change an answer and ack the row. About six rows in ten are real on the measured trees; "
+    "the others are work bounds that cut no answer and stops disclosed in a way this check does not read. Not checked: a "
+    "number as the limit (a runaway guard), a limit that is a parameter or a member (the caller's requested size), a "
+    "search that leaves on a find, a size filter on one input (if x.size() > kMax: skip), a std::min clamp, a fixed "
+    "format buffer, a flag the stop sets that no reader emits, C and the other languages: no row there is no verdict. ";
 
 // Emitted only when a defect-shape count-drift row is in the document (beside kQdDefectShapeLegend): the two checks and
 // the floors.
@@ -2129,7 +2162,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "placeholder"; },                       kQdPlaceholderLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "new-clone-of-reused-helper"; },        kQdReusedCloneLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "defect-shape"; },                      kQdDefectShapeLegend },
-    { []( const rw::quality::Regression& r ) { return !r.call.empty(); },                               kQdUncheckedStatusLegend },
+    { []( const rw::quality::Regression& r ) { return !r.call.empty() && r.kind != "super-linear"; },  kQdUncheckedStatusLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::UnhandledArm ); }, kQdUnhandledArmLegend },
     { []( const rw::quality::Regression& r )
@@ -2138,8 +2171,11 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::CountDrift ); }, kQdCountDriftLegend },
     { []( const rw::quality::Regression& r )
       { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::BorrowedVerdict ); }, kQdBorrowedVerdictLegend },
+    { []( const rw::quality::Regression& r )
+      { return r.kind == "defect-shape" && r.facet == rw::defectshape::facetName( rw::defectshape::Facet::SilentCap ); }, kQdSilentCapLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "complexity" && !r.facet.empty(); },    kQdMonsterLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "coupling"; },                          kQdCouplingLegend },
 };
@@ -2838,10 +2874,17 @@ QdPartition applyScopeAndAcks( const rw::quality::Scope& scope, DeltaBasis& basi
     return out;
 }
 
+// A FACET NAME selects that facet alone: --ack-only=silent-cap must not also ack a format-arity row in src/silent-cap.cpp
+// because its canonical id holds the word (CR758). The api-surface facets and every defect-shape facet are names.
+inline bool isAckFacetName( std::string_view pat )
+{
+    return pat == "contract-change" || pat == "new-symbol" || std::ranges::find( rw::defectshape::kFacetNames, pat ) != rw::defectshape::kFacetNames.end();
+}
+
 // --ack-only=SUBSTR[,SUBSTR]: ack a SUBSET instead of everything on screen. Without it, the only way to accept one
 // deliberate contract change was to accept the whole report — which is how a ratchet quietly becomes a rubber stamp. A
 // finding matches if a pattern occurs in its kind, its canonical id or its FACET (so "api-surface", "src/quality.h", one
-// exact id, or "format-arity" all work). The facet is what makes this precise enough to be honest: "api-surface" also
+// exact id, or "format-arity" all work); a pattern that IS a facet name matches that facet exactly, never an id holding it. The facet is what makes this precise enough to be honest: "api-surface" also
 // covers the never-gating new-symbol rows, so acking by kind would sweep in 59 findings to accept 8;
 // --ack-only=contract-change accepts exactly the deliberate ones. The pseudo-token "gating" selects whatever would
 // actually exit 2.
@@ -2863,6 +2906,10 @@ bool ackOnlySelects( std::string_view ackOnly, const rw::quality::Regression& r,
         if( pat == "gating" )
         {
             return gates;
+        }
+        if( isAckFacetName( pat ) )
+        {
+            return r.facet == pat;
         }
         return !pat.empty() && ( r.kind.find( pat ) != std::string::npos || sym.find( pat ) != std::string_view::npos
                                  || ( !r.facet.empty() && r.facet.find( pat ) != std::string::npos ) );
@@ -3694,6 +3741,7 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     {
         return std::nullopt;
     }
+    quality::setQualityOff( cfg.qualityOff );   // the super-linear kill switch, read by the site pass on both sides
     // D1 fix (HIGH): resolve BOTH sidecars against the analyzed ROOT, not the process CWD —
     // see quality::rootQualifiedSidecar's comment for why a bare relative filename is unsafe here
     // (a foreign cwd's sidecar could be silently rewritten, or even deleted by the stale-baseline

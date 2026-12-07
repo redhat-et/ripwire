@@ -803,6 +803,7 @@ for _g in \
     locatoragentcheck \
     lookupstopcheck \
     lookupwidencheck \
+    loopcheck \
     loopconservationcheck \
     lpincheck \
     lstiercapcheck \
@@ -1205,6 +1206,7 @@ for _g in \
     slotbasecheck \
     slotjoincheck \
     slotregcheck \
+    slrankcheck \
     snapdeterminismcheck \
     spectimingcheck \
     staleackcheck \

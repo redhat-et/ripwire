@@ -1,0 +1,2 @@
+order	class	note
+N^2	loops-as-ops	src/fordispatchhop.h:227-264 a loop over every symbol per candidate, reduced

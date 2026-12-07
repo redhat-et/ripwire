@@ -15,7 +15,7 @@
 <a href="https://glama.ai/mcp/servers/redhat-et/ripwire"><img src="https://glama.ai/mcp/servers/redhat-et/ripwire/badges/score.svg" alt="redhat-et/ripwire MCP server"></a></p>
 
 Ranked, deterministic call graph: what to touch, what it breaks, which tests to run. On the edit: blast
-radius, tests that reach it, fourteen quality kinds reporting only what got worse, forgotten co-changes, fields
+radius, tests that reach it, fifteen quality kinds reporting only what got worse, forgotten co-changes, fields
 read and written, names that resolve more than one way.
 
 **Just want to use it?** Install it with the one line below, then start each coding session by giving your agent this
@@ -1013,7 +1013,7 @@ firing on the same function is corroboration rather than one metric counted twic
 That matters most for code an agent wrote. Empty-catch error masking is **+47%** more common in
 AI-authored commits, a function rewritten again inside two weeks **+15%** more likely, and reuse is
 *declining* as AI's share of commits grows (GitClear, *AI Copilot Code Quality*, 2026). Ten of
-`--quality-delta`'s 14 kinds each target one measured mode like those (the eleventh, `placeholder`,
+`--quality-delta`'s 15 kinds each target one measured mode like those (the eleventh, `placeholder`,
 lists the stubs and TODOs a change adds, and never gates; the twelfth, `defect-shape`, catches four
 defect shapes review kept finding by hand —
 new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled new function,
@@ -1023,7 +1023,8 @@ steering locals, with length only amplifying them, so a long orchestrator of nam
 unacknowledged, non-test function that is new at tangle 6 or more, crossed 6, or grew while over it; a moved body that keeps
 70% clone-sketch similarity to the body it vacated, as each other's unique best match, never gates; one rewritten below that, or
 tied with another candidate, gates as a new function does; the fourteenth, `coupling`, reports a class, file or directory
-that gained couplings, and gates a new import cycle), and it reports **only what your
+that gained couplings, and gates a new import cycle; the fifteenth, `super-linear`, names work a loop repeats
+over a container that can grow — a scan inside a loop over the same list, N^2 or worse — and never gates), and it reports **only what your
 change made worse** — then `--exemplar` shows the pattern in your own repo to copy, and `--test-gate`
 names the tests that must run before "done."
 
@@ -1122,9 +1123,9 @@ Full retrieval tables — including the MRR figures behind the router numbers ab
 ## What it answers
 
 <details>
-<summary><b>210 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
+<summary><b>211 long flags</b> across seven families, plus the MCP server — and <code>--help-task</code> names the ONE command a task wants, or abstains honestly when the evidence is too thin</summary>
 
-Around the core sit 210 long flags advertised in `--help`, across seven families — plus an MCP
+Around the core sit 211 long flags advertised in `--help`, across seven families — plus an MCP
 server, so a coding agent can call any of them mid-task instead of grepping and reading whole files.
 `--help` prints one line per flag (~4.5K tokens); `--help=--FLAG` prints that flag's full entry with
 every caveat, `--help=SECTION` one family, and `--help=all` the whole catalog.
