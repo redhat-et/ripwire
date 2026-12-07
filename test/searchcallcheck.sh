@@ -29,6 +29,7 @@ root = sys.argv[1]
 bad = re.compile(r'\bstd::(?:ranges::)?(?:binary_search|lower_bound|upper_bound|equal_range)\b')
 house = re.compile(r'\b(?:lowerBound|upperBound|equalRange|binarySearch)\s*\(')
 strlit = re.compile(r'"(?:[^"\\\n]|\\.)*"')
+chrlit = re.compile(r"\x27(?:[^\x27\\\n]|\\.)\x27")   # one character or one escape, so a double quote in a character literal opens no string (CodeRabbit #1013)
 scanned = 0
 uses = 0
 for d, dirs, files in os.walk(root):
@@ -42,7 +43,7 @@ for d, dirs, files in os.walk(root):
         for n, line in enumerate(open(p, encoding='utf-8', errors='replace'), 1):
             # a string literal names a function, it does not call one (a loop-reader table spelling "std::lower_bound"):
             # its contents are blanked BEFORE the comment cut, so a "//" inside a literal cannot hide the code after it
-            code = strlit.sub('""', line).split('//', 1)[0]
+            code = strlit.sub('""', chrlit.sub('0', line)).split('//', 1)[0]
             if rel.replace(os.sep, '/').endswith(('infra/sortutil.h', 'infra/timsort.hpp')):
                 continue
             uses += len(house.findall(code))   # adopters only: the family's own definitions are no use of it (CodeRabbit #984)
@@ -63,18 +64,20 @@ auto c = std::ranges::equal_range;
 static const char* kTable[] = { "std::lower_bound", "std::equal_range" };   // names in a table, not calls
 auto d = rw::sortutil::lowerBound( v, k );
 EOF
+# line 8: a call after a character literal that holds a double quote (written with printf: the quote pair stays balanced here)
+printf "if( ch == '\"' ) { auto e = std::lower_bound( v.begin(), v.end(), k ); log( \"x\" ); }\n" >> "$WORK/ctl/a.h"
 cat > "$WORK/ctl/infra/sortutil.h" <<'EOF'
 auto e = std::lower_bound( v.begin(), v.end(), k );
 EOF
 CTL="$( scan "$WORK/ctl" )"
 CTL_HITS="$( printf '%s\n' "$CTL" | grep -c '^a\.h:' )"
 CTL_LINES="$( printf '%s\n' "$CTL" | grep '^a\.h:' | cut -d: -f2 | tr '\n' ' ' )"
-if [ "$CTL_HITS" -ne 4 ] || [ "$CTL_LINES" != "1 2 3 4 " ] || printf '%s\n' "$CTL" | grep -q 'sortutil'; then
-    echo "searchcallcheck: FAIL — planted controls: expected a.h lines 1-4 flagged and sortutil.h/comment exempt, got:"
+if [ "$CTL_HITS" -ne 5 ] || [ "$CTL_LINES" != "1 2 3 4 8 " ] || printf '%s\n' "$CTL" | grep -q 'sortutil'; then
+    echo "searchcallcheck: FAIL — planted controls: expected a.h lines 1-4 and 8 flagged and sortutil.h/comment exempt, got:"
     printf '%s\n' "$CTL" | sed 's/^/    /'
     exit 1
 fi
-echo "  PASS  planted controls: 4/4 spellings flagged (call, ranges call, using-declaration, function object); comment, string-literal table + sortutil.h exempt"
+echo "  PASS  planted controls: 5/5 spellings flagged (call, ranges call, using-declaration, function object, a call after a character literal holding a double quote); comment, string-literal table + sortutil.h exempt"
 # non-vacuity control: a tree holding only the implementation header (its definitions and forwarding calls) has NO adopter
 mkdir -p "$WORK/ctl-impl/infra"
 cat > "$WORK/ctl-impl/infra/sortutil.h" <<'IMPL'
