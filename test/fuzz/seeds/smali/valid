@@ -1,0 +1,43 @@
+.class public final Lcom/seed/Seed;
+.super Ljava/lang/Object;
+.implements Ljava/lang/Runnable;
+.source "Seed.java"
+
+.field private static final MAX:I = 0x3
+.field private hp:I
+
+.method public constructor <init>()V
+    .registers 2
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+    const/4 v0, 0x1
+    iput v0, p0, Lcom/seed/Seed;->hp:I
+    return-void
+.end method
+
+.method public run()V
+    .registers 3
+    const/4 v0, 0x0
+    :loop
+    const/4 v1, 0x3
+    if-ge v0, v1, :done
+    invoke-virtual {p0, v0}, Lcom/seed/Seed;->take(I)V
+    add-int/lit8 v0, v0, 0x1
+    goto :loop
+    :done
+    return-void
+.end method
+
+.method public take(I)V
+    .registers 4
+    iget v0, p0, Lcom/seed/Seed;->hp:I
+    sub-int v0, v0, p1
+    iput v0, p0, Lcom/seed/Seed;->hp:I
+    const-string v1, "hit"
+    invoke-static {v1}, Lcom/seed/Seed;->log(Ljava/lang/String;)V
+    return-void
+.end method
+
+.method private static log(Ljava/lang/String;)V
+    .registers 1
+    return-void
+.end method
