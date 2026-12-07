@@ -166,7 +166,7 @@ for labels,dialect in re.findall(r'((?:case Lang::\w+:\s*)+)return DepDialect::(
     if dialect!='None': capable|=set(re.findall(r'Lang::(\w+)',labels))
 table=facts[facts.index('kLangFacts = { {'):]
 rows=re.findall(r'\{ \.lang = Lang::(\w+)(.*?) \},\n',table,re.S)
-assert len(rows)==25 and len(capable)==17,(len(rows),len(capable))
+assert len(rows)==26 and len(capable)==17,(len(rows),len(capable))
 for lang,rest in rows:
     m=re.search(r'\.fileEdges = FileEdges::(\w+)',rest); v=m[1] if m else 'Unmeasured'
     assert not (lang in capable and v=='NotApplicable'),lang
