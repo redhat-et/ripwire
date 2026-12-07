@@ -85,6 +85,12 @@
 (attribute
   object: (_) @name) @reference.property
 
+; PY-RAISE-CTOR: a bare `raise X` / `raise m.X` constructs X exactly as `raise X()` does, so it is recorded as that call
+; (role Call, like the call pattern above). ingest_binds.h pyRaiseNamesModuleBinding keeps it only where the file binds the
+; raised name at module scope (a class or an import; m by an import), never a raised instance (test/raisectorcheck.sh).
+(raise_statement . (identifier) @name) @reference.raise
+(raise_statement . (attribute object: (identifier) attribute: (identifier) @name)) @reference.raise
+
 ; Shared import vocabulary (#358). The dependency target is still ONE per statement: the first
 ; name of a plain import, or the module_name of a from-import. An aliased first name captures the
 ; whole aliased_import; normalisePythonImport keeps only its module (#478 gap 2).

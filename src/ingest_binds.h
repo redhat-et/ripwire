@@ -2143,6 +2143,122 @@ inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::u
     return r;
 }
 
+// ── Bare raise = construction (PY-RAISE-CTOR; queries/python/tags.scm @reference.raise) ─────────────────────────────────────
+// `raise X` constructs X exactly as `raise X()` does, so the capture is recorded as that call (an ordinary role-Call reference,
+// read by readReceiverFacts like `X()`). Unlike the call form, the bare form also raises an exception INSTANCE (`raise err`), so
+// the site is kept only where the file binds the raised name at module scope: X by a class definition or an import, the `m` of
+// `raise m.X` by an import (test/raisectorcheck.sh), and no enclosing function rebinds it (a parameter, an assignment, `except E
+// as X`). A builtin (`raise ValueError`) or a name only a function binds records nothing, so no same-named class is guessed.
+
+// Does import statement `stmt` bind `head`: `import a.b` binds `a`, `import a as h` / `from p import a as h` bind `h`,
+// `from p import a` binds `a`. A from-import's module_name binds nothing.
+inline bool pyImportBindsName( TSNode stmt, std::string_view head, std::string_view src )
+{
+    const bool  fromImport = kindIs( ts_node_type( stmt ), "import_from_statement" );
+    bool        bound      = false;
+    ChildCursor cursor( stmt );
+    forEachChild( stmt, cursor.cur, [ & ]( TSNode c )
+    {
+        const char* field = ts_tree_cursor_current_field_name( &cursor.cur );
+        if( field == nullptr || !kindIs( field, "name" ) )
+        {
+            return true;
+        }
+        const bool       aliased = kindIs( ts_node_type( c ), "aliased_import" );
+        std::string_view name    = nodeTextOf( aliased ? fieldChild( c, NodeField::Alias ) : c, src );
+        if( !aliased && !fromImport )
+        {
+            name = name.substr( 0, name.find( '.' ) );
+        }
+        bound = name == head;
+        return !bound;
+    } );
+    return bound;
+}
+
+// Does module-scope statement `stmt` bind `head`: a class definition (decorated or not; only when `classes`), or an import.
+inline bool pyStatementBinds( TSNode stmt, std::string_view head, bool classes, std::string_view src )
+{
+    if( kindIs( ts_node_type( stmt ), "decorated_definition" ) )
+    {
+        stmt = fieldChild( stmt, NodeField::Definition );
+    }
+    if( ts_node_is_null( stmt ) )
+    {
+        return false;
+    }
+    const char* t = ts_node_type( stmt );
+    if( kindIs( t, "class_definition" ) )
+    {
+        return classes && nodeTextOf( fieldChild( stmt, NodeField::Name ), src ) == head;
+    }
+    return ( kindIs( t, "import_statement" ) || kindIs( t, "import_from_statement" ) ) && pyImportBindsName( stmt, head, src );
+}
+
+// The guard containers a module-scope binding may sit in (`try: from a import X`, `if TYPE_CHECKING: ...`): the walk below
+// enters them, never a function or class body.
+inline constexpr std::string_view kPyModuleGuardNodes[] = { "if_statement", "try_statement", "block",         "elif_clause",
+                                                            "else_clause",  "except_clause", "finally_clause" };
+
+// Does `scope` (the module, or a guard container at most three levels down) bind `head` among its statements?
+inline bool pyModuleScopeBinds( TSNode scope, std::string_view head, bool classes, std::string_view src, int guardDepth )
+{
+    bool        bound = false;
+    ChildCursor cursor( scope );
+    forEachChild( scope, cursor.cur, [ & ]( TSNode c )
+    {
+        bound = isOneOf( ts_node_type( c ), kPyModuleGuardNodes ) ? guardDepth < 3 && pyModuleScopeBinds( c, head, classes, src, guardDepth + 1 )
+                                                                  : pyStatementBinds( c, head, classes, src );
+        return !bound;
+    } );
+    return bound;
+}
+
+// The parents that make an identifier a NAME BINDING of its function (a parameter, a `with` / `except` target, a tuple target),
+// and those where only one field binds (an assignment's or a loop's target, a default parameter's or a walrus's name).
+inline constexpr std::string_view kPyBindingParents[]      = { "parameters",         "typed_parameter",          "list_splat_pattern",
+                                                               "dictionary_splat_pattern", "as_pattern_target", "pattern_list",
+                                                               "tuple_pattern",      "list_pattern" };
+inline constexpr std::string_view kPyLeftBindingParents[]  = { "assignment", "augmented_assignment", "for_statement", "for_in_clause" };
+inline constexpr std::string_view kPyNameBindingParents[]  = { "default_parameter", "typed_default_parameter", "named_expression" };
+
+// Is `id` an identifier spelling `head` that binds it in its function?
+inline bool pyBindsNameAt( TSNode id, std::string_view head, std::string_view src ) noexcept
+{
+    const TSNode parent = parentOf( id );
+    if( ts_node_is_null( parent ) || !kindIs( ts_node_type( id ), "identifier" ) || nodeTextOf( id, src ) != head )
+    {
+        return false;
+    }
+    const char* pt = ts_node_type( parent );
+    return isOneOf( pt, kPyBindingParents ) || ( isOneOf( pt, kPyLeftBindingParents ) && ts_node_eq( fieldChild( parent, NodeField::Left ), id ) )
+        || ( isOneOf( pt, kPyNameBindingParents ) && ts_node_eq( fieldChild( parent, NodeField::Name ), id ) );
+}
+
+// Does a function enclosing `node` bind `head` itself (a parameter, an assignment, `except E as head`, a loop target)? Then a
+// `raise head` there raises that local value, whatever the module binds.
+inline bool pyEnclosingFunctionBinds( TSNode node, std::string_view head, std::string_view src )
+{
+    for( TSNode up = parentOf( node ); !ts_node_is_null( up ); up = parentOf( up ) )
+    {
+        if( kindIs( ts_node_type( up ), "function_definition" )
+            && anyChildBelow( up, /*maxDepth=*/ -1, /*namedOnly=*/ true, [ & ]( TSNode c ) { return pyBindsNameAt( c, head, src ); } ) )
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Keep the `raise X` / `raise m.X` capture whose @name is `name` as the call `X()`?
+inline bool pyRaiseNamesModuleBinding( TSNode root, TSNode name, std::string_view src )
+{
+    const TSNode           access = parentOf( name );
+    const bool             dotted = !ts_node_is_null( access ) && kindIs( ts_node_type( access ), "attribute" );
+    const std::string_view head   = nodeTextOf( dotted ? fieldChild( access, NodeField::Object ) : name, src );
+    return !head.empty() && !pyEnclosingFunctionBinds( name, head, src ) && pyModuleScopeBinds( root, head, /*classes=*/ !dotted, src, 0 );
+}
+
 
 // Java method references are not ordinary member-access nodes. The pinned grammar's first named
 // child is the receiver and deliberately uses the SAME `identifier` node for a simple type and a

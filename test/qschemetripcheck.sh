@@ -44,6 +44,9 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   as test/lib/qsnapblob.py walks them) -> 52 (QD-PRECISION: locBySym values leave documentation blocks out); kCacheVersion and
 #   kIngestCacheVersionMirror 59 -> 60 (debug-leftover); kQualityKindNames 16. The members' own pins (older bases) are not taken.
 #   Hash 01dcce221b…dc480bbc36a.
+# 2026-12-06, lane resolver-gaps R2 (PY-RAISE-CTOR): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 374 -> 376 (rich 377): a bare `raise X` / `raise m.X` records the call X() when the file binds X
+#   at module scope. kCacheVersion (59) and kQSnapCacheScheme (47) unchanged. Hash 01391967e2…770ce73.
 # 2026-12-06, lane resolver-gaps R1 (PY-PROPERTY-READ): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 372 -> 374 (rich 375): Python attribute reads record RefRole::Subscript sites named after the attribute.
 #   kCacheVersion (59) and kQSnapCacheScheme (47) unchanged. Hash 56a0829085…c3c3fcc.

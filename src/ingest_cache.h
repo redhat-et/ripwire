@@ -429,6 +429,9 @@ constexpr std::uint32_t kParserVer    = 378;          // bump on any grammar/.sc
                                                       //   inside a TORCH_LIBRARY* block records a BindKind::TorchOp alias, and a Python `torch.ops.<ns>.<op>()`
                                                       //   call records the op in memberPath (model.h kTorchOpPathMark). kCacheVersion unchanged (59).
                                                       // --- history: 372 ---
+                                                      // 376 = 2026-12-06, lane resolver-gaps R2 (rich file tag 377): PY-RAISE-CTOR — a bare `raise X` /
+                                                      //   `raise m.X` whose name the file binds at module scope records the call `X()` (tags.scm
+                                                      //   @reference.raise, ingest_binds.h pyRaiseNamesModuleBinding; test/raisectorcheck.sh)
                                                       // 374 = 2026-12-06, lane resolver-gaps R1 (rich file tag 375): PY-PROPERTY-READ — Python attribute
                                                       //   reads `recv.p` record RefRole::Subscript sites named `p` (tags.scm @reference.property, ingest_binds.h
                                                       //   propertyReadRef); graph.h binds them to a proven class's property getter (test/propertyreadcheck.sh)
