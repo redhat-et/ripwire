@@ -181,7 +181,7 @@ and [`docs/EVALS.md`](docs/EVALS.md).
 </details>
 
 <details>
-<summary>One binary, offline — and the same line <b>activates the skills</b> for every agent it finds: Claude Code · Codex · Cursor · Windsurf · Gemini · opencode · aider</summary>
+<summary>One binary, offline — and the same line <b>activates the skills</b> for Claude Code, Codex and Hermes</summary>
 
 One self-contained binary on your own machine, offline, installed in one line — and the same line
 installs *and activates* the task-shaped skills that teach your agent *when* to reach for it, not
@@ -292,15 +292,16 @@ agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own 
 
 ### Why agents reach for it
 
-- **One install, nothing to run beside it.** One line installs the binary and the skills for every agent on the machine
-  (Claude Code, Codex, Cursor, Windsurf, Gemini, opencode, aider). No API key, no embeddings, no server.
+- **One install, nothing to run beside it.** One line installs the binary, and the skills for Claude Code, Codex and
+  Hermes when they are on the machine; any agent that runs shell commands can use it. No API key, no embeddings, no
+  server.
 - **The best column in every table above.** Complete answers on 126 of 213 held-out tasks against 68 for the next
   tool, and on 57 of the 135 multi-file tasks against 16. vscode indexes cold in 4.7 s at a 1.2 GB peak.
 - **It checks the code your agent just wrote.** `--quality-delta` lists what a change made worse before it lands: a
-  duplicated function, a function past the complexity ceiling, new tangle. It exits 2 when existing code got worse,
+  duplicated function, a function past the complexity ceiling, new tangle. It exits 2 on a gating finding,
   so an agent or CI can gate on it.
 - **Fast enough for agent hooks.** A hook gets a few seconds before the agent moves on. From nothing, ripwire answers
-  in 2.7 s on envoy and 5.3 s on vscode; once indexed it is faster still.
+  in about 4 s on envoy and 7 s on vscode; once indexed it is faster still.
 - **Measured the hard way.** Held-out tasks no tool was tuned on, one grader with its rules fixed before any tool ran,
   and every loss printed beside the wins.
 - **Built in the open.** 50 people have contributed; [the changelog](CHANGELOG.md) names each one.
@@ -311,7 +312,7 @@ agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own 
 | What breaks if I change X? | `--impact=X` | follows callers by hand, one grep per hop |
 | Where is X defined, and as what? | `--defs=X` | greps, then opens whole files |
 | How does this feature work? | `--for="how does … work"` | greps keywords and reads files until the picture forms |
-| Did my edit break a caller? | `--edit-check=X` | rereads every caller |
+| Did my edit change X's contract, and which callers no longer fit? | `--edit-check=X` | rereads every caller |
 | What did my change make worse? | `--quality-delta` | nothing; a reviewer catches it later, or nobody does |
 
 ### The goal: one question, one complete answer.
