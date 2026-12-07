@@ -71,7 +71,7 @@ struct ResolveStats
     std::size_t globAsks = 0, globAnswers = 0, globReads = 0, globVerdicts = 0;
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
-    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
+    std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0, ladderByFile = 0;
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -89,6 +89,7 @@ struct ResolveStats
         reachAsks += o.reachAsks;       reachKept += o.reachKept;
         ladderSites += o.ladderSites;   ladderCands += o.ladderCands;   ladderGrouped += o.ladderGrouped;
         ladderScopeAsks += o.ladderScopeAsks;                           ladderScopeReads += o.ladderScopeReads;
+        ladderByFile += o.ladderByFile;
     }
 };
 
@@ -822,6 +823,7 @@ struct ResolveWorker : ResolveRefs
     // the hedge ladder, the candidates ladderProves was asked about, the calls answered through their list's groups
     // (ladderOpenPositions), and scopeIsClass's asks and the scope lookups they cost
     std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0;
+    std::size_t ladderByFile = 0;   // RESOLVER-LADDER: the calls answered by file run (ladderProvedByFile), `[mem] ladder by_file=`
     // RESOLVER-LADDER stage 0: the per-name histogram is kept only under RIPWIRE_STATS (out.nameHist; reportNameHist)
     const bool nameHistOn = memstats::enabled();
     void noteLadderCost( const Reference& r, std::size_t cands )
@@ -865,6 +867,15 @@ struct ResolveWorker : ResolveRefs
     {
         std::vector<std::uint32_t> freeAt;    // ascending
         std::vector<std::uint32_t> ownedAt;   // by ( owner class name, position ): one owner's candidates are one run, ascending
+    };
+    // RESOLVER-LADDER (test/ladderlocalcheck.sh): a memoized file-sorted list's runs, one per file — the file, where its run starts
+    // (start has one more entry: the end), and whether the file is a .d.ts declaration. Built on the first file-decided bare call
+    // that reaches the ladder with the list whole (ladderProvedByFile); 9 bytes per FILE of such a list, in this worker.
+    struct FileRuns
+    {
+        std::vector<std::uint32_t> files;   // ascending
+        std::vector<std::uint32_t> start;
+        std::vector<std::uint8_t>  dts;
     };
     struct LangCandidates;   // defined with langCandMemo, below
     auto ladderGroupsOf( LangCandidates& memo ) -> const LadderGroups&
@@ -969,6 +980,15 @@ struct ResolveWorker : ResolveRefs
         }
         return true;
     }
+    // RESOLVER-LADDER (test/ladderlocalcheck.sh): ladderProves' last arm. A receiverless call in a language with no implicit
+    // receiver and no scope rule of its own (JS, TS, Python, Lua, ...; Go keeps its directory rule per candidate) is proven by
+    // facts about each candidate's FILE: the caller's own file (each candidate there still asked localDefOutOfReach), a file the
+    // caller includes, a .d.ts declaration (JS / TS). A file-local helper re-declared in N files made each call ask N times.
+    auto fileDecidesBareCall( const Reference& ref ) const -> bool
+    {
+        return !isMemberCallRef( ref ) && !langFacts( ref.lang ).implicitReceiver && !langFacts( ref.lang ).scopeDecidesBareCalls && ref.lang != Lang::Go;
+    }
+    // ladderProvedByFile (with langCandMemo, below) reads such a call's whole memoized list by file run.
     auto ladderProves( LadderRefFacts& f, NodeId c ) -> bool
     {
         using Root = LadderRefFacts::Root;
@@ -1322,6 +1342,7 @@ struct ResolveWorker : ResolveRefs
         std::uint32_t       nsPassRoles  = 0;     // bit k: every one passes namespaceCompatible( RefRole( k ), … )
         bool                sortedByFile = false; // ids is non-decreasing in symFileId, so one file's ids are one run
         std::unique_ptr<LadderGroups> ladder;     // null until a call reaches the ladder with this list
+        std::unique_ptr<FileRuns>     runs;       // null until a file-decided bare call reaches the ladder with this list whole
     };
     struct NameLangCandidates
     {
@@ -1336,6 +1357,13 @@ struct ResolveWorker : ResolveRefs
     // same size is the same list); any other list candidate by candidate, as before
     void ladderProvedOf( LadderRefFacts& f, const std::vector<NodeId>& cand, LangCandidates* candMemo, std::vector<NodeId>& proved )
     {
+        if( candMemo != nullptr && cand.size() == candMemo->ids.size() && cand.size() >= kLadderGroupMin && candMemo->sortedByFile && fileDecidesBareCall( f.ref ) )
+        {
+            DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
+            ++ladderByFile;
+            ladderProvedByFile( f, *candMemo, proved );
+            return;
+        }
         if( candMemo != nullptr && cand.size() == candMemo->ids.size() && cand.size() >= kLadderGroupMin && ladderOpenPositions( f, *candMemo, ladderOpenScratch ) )
         {
             DASSERT( std::ranges::equal( cand, candMemo->ids ), "the memoized list is cand, position for position" );
@@ -1354,6 +1382,96 @@ struct ResolveWorker : ResolveRefs
             if( ladderProves( f, c ) )
             {
                 proved.push_back( c );
+            }
+        }
+    }
+    auto fileRunsOf( LangCandidates& memo ) -> const FileRuns&
+    {
+        if( memo.runs == nullptr )
+        {
+            memo.runs = std::make_unique<FileRuns>();
+            FileRuns& runs = *memo.runs;
+            for( std::uint32_t at = 0; at < memo.ids.size(); ++at )
+            {
+                const std::uint32_t file = symFileId[ memo.ids[ at ] ];
+                if( runs.files.empty() || runs.files.back() != file )
+                {
+                    runs.files.push_back( file );
+                    runs.start.push_back( at );
+                    runs.dts.push_back( rootRelPath( ing, file ).ends_with( ".d.ts" ) ? 1u : 0u );
+                }
+            }
+            runs.start.push_back( std::uint32_t( memo.ids.size() ) );
+        }
+        return *memo.runs;
+    }
+    // RESOLVER-LADDER: on a whole memoized list sorted by file, a file-decided bare call (fileDecidesBareCall) reads RUNS: the
+    // included files' (walking whichever is smaller, the caller's include set or the list's files), the .d.ts ones and its own,
+    // ascending — the candidates ladderProves would prove, in cand's order, appended to `proved`. ladderCands counts the
+    // candidates read, not the namesakes skipped.
+    void ladderProvedByFile( LadderRefFacts& f, LangCandidates& memo, std::vector<NodeId>& proved )
+    {
+        const Reference& ref = f.ref;
+        if( falseEdges.isLocalOfCaller( ref ) )
+        {
+            return;   // a local or parameter of the caller spelled like the callee proves no candidate (ladderProves)
+        }
+        const FileRuns&      runs = fileRunsOf( memo );
+        const std::uint32_t  kNoRun = 0xFFFFFFFFu;
+        const auto runOf = [ & ]( std::uint32_t file )
+        {
+            const auto at = std::lower_bound( runs.files.begin(), runs.files.end(), file );
+            return at != runs.files.end() && *at == file ? std::uint32_t( at - runs.files.begin() ) : kNoRun;
+        };
+        std::vector<std::uint32_t>& hit = ladderOpenScratch;   // the runs read, by index
+        hit.clear();
+        if( fileIncludes.setSize( ref.fileId ) < runs.files.size() )
+        {
+            fileIncludes.forEach( ref.fileId, [ & ]( std::uint32_t file )
+            {
+                if( const std::uint32_t k = runOf( file ); k != kNoRun )
+                {
+                    hit.push_back( k );
+                }
+            } );
+        }
+        else
+        {
+            for( std::uint32_t k = 0; k < runs.files.size(); ++k )
+            {
+                if( fileIncludes.contains( ref.fileId, runs.files[ k ] ) )
+                {
+                    hit.push_back( k );
+                }
+            }
+        }
+        if( ref.lang == Lang::TypeScript || ref.lang == Lang::JavaScript )
+        {
+            for( std::uint32_t k = 0; k < runs.files.size(); ++k )
+            {
+                if( runs.dts[ k ] != 0 )
+                {
+                    hit.push_back( k );
+                }
+            }
+        }
+        const std::uint32_t own = runOf( ref.fileId );
+        if( own != kNoRun )
+        {
+            hit.push_back( own );
+        }
+        std::sort( hit.begin(), hit.end() );
+        hit.erase( std::unique( hit.begin(), hit.end() ), hit.end() );
+        for( const std::uint32_t k : hit )
+        {
+            for( std::uint32_t at = runs.start[ k ]; at < runs.start[ k + 1 ]; ++at )
+            {
+                const NodeId c = memo.ids[ at ];
+                ++ladderCands;
+                if( k != own || !localDefOutOfReach( ing, c, ref ) )   // the caller's own file first, as ladderProves asks it
+                {
+                    proved.push_back( c );
+                }
             }
         }
     }
@@ -3538,6 +3656,7 @@ struct ResolveWorker : ResolveRefs
         t.reachAsks      = reachOutside.asks;       t.reachKept = reachOutside.kept;
         t.ladderSites    = ladderSites;             t.ladderCands = ladderCands;         t.ladderGrouped = ladderGrouped;
         t.ladderScopeAsks = ladderScopeAsks;        t.ladderScopeReads = ladderScopeReads;
+        t.ladderByFile    = ladderByFile;
     }
 };
 
@@ -3988,8 +4107,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveM
     rw::emitTo( stderr, "[mem] subclass_walk clause_asks={} clause_reads={} levels={}\n", t.clauseAsks, t.clauseReads, t.levelsQueued );
     rw::emitTo( stderr, "[mem] memo_builds canon_split={} java_canon_split={} base_edges={} java_members={} owner_class_bit={}\n", memo.canonSplit,
                 memo.javaCanonSplit, memo.baseEdges, memo.javaMembers, memo.ownerClassBit );
-    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped, t.ladderScopeAsks,
-                t.ladderScopeReads );
+    rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={} by_file={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped,
+                t.ladderScopeAsks, t.ladderScopeReads, t.ladderByFile );
     reportNameHist( outs );
 }
 

@@ -758,6 +758,7 @@ for _g in \
     knownitemcheck \
     kotlincheck \
     laddergroupscheck \
+    ladderlocalcheck \
     landingcheck \
     langcensuscheck \
     langcheck \
