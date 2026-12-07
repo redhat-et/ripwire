@@ -1691,6 +1691,7 @@ Discloses: **none**
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kMaxResolveWorkers` | `256` | — | — |
+| `kNameHistTop` | `15` | — | — |
 
 ### `src/search.h`
 
