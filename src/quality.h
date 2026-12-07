@@ -1739,7 +1739,7 @@ public:
     // NEARCLONE-BLOCK: the block pairs (cloneblock.h), which leave out the near pass's pairs, so they read it first.
     const std::vector<CloneGroup>& blockClones( const IngestResult& ing )
     {
-        bind( ing );
+        bindIngest( ing );
         return sharedOnce( block_, [ & ] { return findClonesBlock( ing, type3Clones( ing ) ); } );
     }
     // The keys are root-relative, so a second root is a second value: recomputed, never served from the first.
