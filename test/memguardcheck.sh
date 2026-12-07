@@ -13,6 +13,7 @@
 #       disclosure refuses rather than answering from a partial index.
 #   (C) a default run is byte-identical to the same run with the guard's limit made huge (flag and env).
 #   (D) bad --max-memory / RIPWIRE_MAX_MEMORY values are refused with a message.
+#   (S) the readable size spelling (the narrowed line's default) on both sides of 1024 MiB: test/sizespelling_unit.cpp.
 #
 # Real footprints are machine-dependent, so the partial arms inject the trip instead: RIPWIRE_TEST_MEMGUARD=
 # crawl:N makes the crawl's Nth guarded entry read as over its line, parse:N the Nth parsed file, request:N the
@@ -1236,11 +1237,25 @@ else
     no "(B12) rc=$rc header: $hdr stderr: $( grep '^ripwire:' "$TMP/b12.err" | head -c 200 ) rungs:$b12trail$b12diag"
 fi
 if [ "$b12" = pass ] && [ "$( grep -c '^ripwire: passed half the ' "$TMP/b12.err" )" = 1 ] \
-   && grep -q "^ripwire: passed half the $B12LIM limit at [0-9]*M; going on with one worker, answer complete (the [0-9]*M default still stops a runaway)$" "$TMP/b12.err" \
+   && grep -qE "^ripwire: passed half the $B12LIM limit at [0-9]+M; going on with one worker, answer complete \(the ([0-9]+\.[0-9]G|[0-9]+M) default still stops a runaway\)$" "$TMP/b12.err" \
    && ! grep -q '^ripwire: the memory guard stopped' "$TMP/b12.err"; then
     ok "(B12b) one stderr line names the limit, the footprint that passed half of it, that the parse went on with one worker, and the default that still stops a runaway; no stop line"
 else
     no "(B12b) stderr: $( grep '^ripwire:' "$TMP/b12.err" | head -c 250 )"
+fi
+# (B12c) owner 12-07: the default that still stops a runaway is spelled for reading — from 1024 MiB on in GiB with one
+#        decimal ("10.4G" on a 16 GiB machine), below that in whole MiB. The default is machine-derived, so this host shows
+#        one side of the switch; test/sizespelling_unit.cpp (arm S) pins both. RED on the build that printed "10650M".
+b12def="$( sed -nE 's/^ripwire: passed half the .* \(the ([^ ]+) default still stops a runaway\)$/\1/p' "$TMP/b12.err" | head -1 )"
+case "$b12def" in
+    [1-9]*.[0-9]G) case "${b12def%G}" in *[!0-9.]*|*.*.*) b12ok=0;; *) b12ok=1;; esac;;
+    [1-9]*M)       case "${b12def%M}" in *[!0-9]*) b12ok=0;; *) [ "${b12def%M}" -lt 1024 ] && b12ok=1 || b12ok=0;; esac;;
+    *)             b12ok=0;;
+esac
+if [ "$b12ok" = 1 ]; then
+    ok "(B12c) the default is spelled for reading: '$b12def' (1024 MiB and up as G with one decimal, below that whole MiB)"
+else
+    no "(B12c) the default read '${b12def:-<no narrowed line seen>}': want N.NG from 1024 MiB on, NNNM below it"
 fi
 
 # (B24) #387: in a cgroup v2 leaf with a finite memory.max, the guard reads the leaf's unreclaimable charge as well as this
@@ -1384,6 +1399,17 @@ if ! grep -q '^ripwire: one parse worker' "$TMP/p3c.err"; then
 else
     no "(P3c) --max-memory=1G printed the projection line: $( grep '^ripwire:' "$TMP/p3c.err" | head -c 200 )"
 fi
+# (P3d) the --max-memory the projection line offers is pasted back by agents, so it must be a value the flag ACCEPTS:
+#       whole MiB (a decimal G like the narrowed line's "10.4G" default is refused, arm D). Seen once, then run as given.
+p3fit="$( sed -nE 's/^ripwire: one parse worker needs .*--max-memory=([^ ]+) fits — .*$/\1/p' "$TMP/p3.err" | head -1 )"
+if [ -n "$p3fit" ]; then
+    "$BIN" "$PX" --no-cache --max-memory="$p3fit" >/dev/null 2>"$TMP/p3d.err"; rc=$?
+fi
+if [ -n "$p3fit" ] && [ "$rc" = 0 ] && ! grep -q -- "--max-memory" "$TMP/p3d.err"; then
+    ok "(P3d) the projection's --max-memory=$p3fit, pasted back, is accepted (exit 0)"
+else
+    no "(P3d) paste-back value '${p3fit:-<none seen>}' rc=${rc:-} stderr: $( head -c 200 "$TMP/p3d.err" 2>/dev/null )"
+fi
 # (P4) the backstop: the machine's own limit still STOPS a parse. With no --max-memory the limit is the machine's, and the
 #      parse seam (parse:N, the trip that stands for its parse line) cuts the parse exactly as before (memory_parsed=N).
 RIPWIRE_TEST_MEMGUARD=parse:10 "$BIN" "$FX" --no-cache >"$TMP/p4.out" 2>"$TMP/p4.err"; rc=$?
@@ -1413,7 +1439,7 @@ for tree in "$FX" "$ROOT/test/fixture"; do
 done
 
 echo "=== (D) bad values are refused with a message ==="
-for v in "" abc 0 10 64K -5 5X 1.5G 99999999999999999999G; do
+for v in "" abc 0 10 64K -5 5X 1.5G 10.4G 99999999999999999999G; do
     "$BIN" "$FX" --max-memory="$v" >/dev/null 2>"$TMP/d.err"; rc=$?
     if [ "$rc" = 1 ] && grep -q -- '--max-memory' "$TMP/d.err"; then
         ok "(D) --max-memory='$v' refused (exit 1, names the flag)"
@@ -1432,6 +1458,24 @@ if [ "$rc" = 0 ]; then
     ok "(D) the floor itself (64M) is accepted"
 else
     no "(D) --max-memory=64M rc=$rc"
+fi
+
+echo "=== (S) the readable size spelling on both sides of 1024 MiB (test/sizespelling_unit.cpp) ==="
+# The narrowed line's default is machine-derived, so no single host reaches both sides of the G switch; the unit pins each
+# side, the half-up tie and the carry. SIZESPELLING_UNIT_INCLUDE points at a mutant copy of src/infra/ to prove it goes red.
+. "$ROOT/scripts/cxxstd.sh"
+SCXX="${CXX:-$( command -v c++ || command -v clang++ )}"
+SINC="${SIZESPELLING_UNIT_INCLUDE:-$ROOT/src}"
+if "$SCXX" "$( ripwire_cxx_std_flag "$SCXX" )" -O1 -I"$SINC" -I"$ROOT/src" "$ROOT/test/sizespelling_unit.cpp" -o "$TMP/sizespelling_unit" 2>"$TMP/s_build.log"; then
+    "$TMP/sizespelling_unit" >"$TMP/s_run.log" 2>&1; rc=$?
+    sn="$( grep -c '^  PASS  ' "$TMP/s_run.log" )"
+    if [ "$rc" = 0 ] && [ "$sn" -ge 11 ]; then
+        ok "(S) sizespelling_unit: $sn case(s) hold (1023M / 1.0G / 10.4G / the 1.25G tie rounds up / 10.0G carry)"
+    else
+        no "(S) sizespelling_unit rc=$rc, $sn case(s) passed: $( grep -m3 'FAIL' "$TMP/s_run.log" | tr '\n' ';' )"
+    fi
+else
+    no "(S) sizespelling_unit does not compile: $( grep -m3 'error' "$TMP/s_build.log" | tr '\n' ';' )"
 fi
 
 echo
