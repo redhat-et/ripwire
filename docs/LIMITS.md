@@ -1503,6 +1503,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kBestSinceMaxBlobs` | `512` | — | history versions measured per call, newest first; more = cut |
 
+### `src/qddepdelta.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kDepShown` | `20` | — | <deps> lists at most this many (path and line order), the rest counted in more= |
+
 ### `src/quality.h`
 
 Discloses: **none**
