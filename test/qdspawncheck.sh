@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# qdspawncheck.sh — QD-SPAWN-DIET: the bare --quality-delta starts at most 12 git children warm, and the diet moves no byte.
+# qdspawncheck.sh — QD-SPAWN-DIET: the bare --quality-delta starts at most 13 git children warm, and the diet moves no byte.
 #
 # WHY THIS FILE EXISTS. L4 wave 2b (2026-12-02) saw four --quality-delta calls pass an agent's 120 s Bash limit on restic
 # and jq. The machine was oversubscribed and every command ran 5-35x slower, but qd was the verb that crossed the limit,
@@ -15,10 +15,12 @@
 # ARMS
 #   (P) PRECONDITION. A PATH shim in front of git must see the run's children (>= 1) and the stats line must be there
 #       with N >= 1 — a shim the children never reach, or a counter that never moves, makes every bound vacuous.
-#   (A) THE BOUND, a dirty fixture (one tracked edit, one untracked file): cold (fresh cache) <= 14, warm <= 12, for both
-#       N and the shim's git runs. Red on main d46e04e80: no stats line; the shim logged 17 cold, 14 warm.
+#   (A) THE BOUND, a dirty fixture (one tracked edit, one untracked file): cold (fresh cache) <= 15, warm <= 13, for both
+#       N and the shim's git runs. Red on main d46e04e80: no stats line; the shim logged 17 cold, 14 warm. The diet
+#       left 14 / 12; DONE-VERDICT spends one more: the dirty-tree verdict row's `diff --unified=0 HEAD`, run once and
+#       shared by its changed-file mask and its test-gate fold.
 #   (B) THE CONTROL. RIPWIRE_NO_QD_GIT_MEMO=1 runs the old serial path (no memo, no fold, no early archive): its warm N
-#       must exceed 12 (the bound can fail), and its stdout and exit code must be BYTE-IDENTICAL to the diet's, cold
+#       must exceed the warm bound (the bound can fail), and its stdout and exit code must be BYTE-IDENTICAL to the diet's, cold
 #       and warm.
 #   (C) THE DIRTY BIT. The at= stamp's +dirty is taken from the tracked diff when that diff already said "differs", and
 #       from `status --porcelain` otherwise. Clean tree: no +dirty. Untracked file only: +dirty. Tracked edit: +dirty.
@@ -44,6 +46,7 @@ command -v python3 >/dev/null 2>&1 || { echo "qdspawncheck: python3 missing (gat
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 REALGIT="$( command -v git )"
 fail=0
+COLD_MAX=15; WARM_MAX=13   # the diet's 14 / 12, plus DONE-VERDICT's one hunk diff
 ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
@@ -93,17 +96,17 @@ for t in a-cold a-warm; do
     [ "$( n $t )" -le "$( shimn $t )" ] && ok "A: ${t#a-} git_spawns=$( n $t ) <= the $( shimn $t ) git runs the shim logged" \
                                         || no "A: ${t#a-} git_spawns=$( n $t ) counts more children than the shim saw git runs ($( shimn $t ))"
 done
-[ "$c" -le 14 ] && [ "$( shimn a-cold )" -le 14 ] && ok "A: cold git_spawns=$c, git runs $( shimn a-cold ), both <= 14" \
-                || { no "A: cold git_spawns=$c / git runs $( shimn a-cold ) > 14"; cat "$TMP/a-cold.log"; }
-[ "$w" -le 12 ] && [ "$( shimn a-warm )" -le 12 ] && ok "A: warm git_spawns=$w, git runs $( shimn a-warm ), both <= 12" \
-                || { no "A: warm git_spawns=$w / git runs $( shimn a-warm ) > 12"; cat "$TMP/a-warm.log"; }
+[ "$c" -le $COLD_MAX ] && [ "$( shimn a-cold )" -le $COLD_MAX ] && ok "A: cold git_spawns=$c, git runs $( shimn a-cold ), both <= $COLD_MAX" \
+                || { no "A: cold git_spawns=$c / git runs $( shimn a-cold ) > $COLD_MAX"; cat "$TMP/a-cold.log"; }
+[ "$w" -le $WARM_MAX ] && [ "$( shimn a-warm )" -le $WARM_MAX ] && ok "A: warm git_spawns=$w, git runs $( shimn a-warm ), both <= $WARM_MAX" \
+                || { no "A: warm git_spawns=$w / git runs $( shimn a-warm ) > $WARM_MAX"; cat "$TMP/a-warm.log"; }
 
 # ─── (B) the control ─────────────────────────────────────────────────────────────────────────────────────────────────
 run b-cold "$TMP/a" "$TMP/hb" RIPWIRE_NO_QD_GIT_MEMO=1
 run b-warm "$TMP/a" "$TMP/hb" RIPWIRE_NO_QD_GIT_MEMO=1
 bw=$( n b-warm )
-[ -n "$bw" ] && [ "$bw" -gt 12 ] && ok "B: the control's warm git_spawns=$bw > 12 (the bound can fail)" \
-                                 || no "B: the control's warm git_spawns='$bw' is not > 12 — the bound proves nothing"
+[ -n "$bw" ] && [ "$bw" -gt $WARM_MAX ] && ok "B: the control's warm git_spawns=$bw > $WARM_MAX (the bound can fail)" \
+                                 || no "B: the control's warm git_spawns='$bw' is not > $WARM_MAX — the bound proves nothing"
 same a-cold b-cold "B: cold"
 same a-warm b-warm "B: warm"
 

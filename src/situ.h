@@ -1051,7 +1051,8 @@ inline FileHunkLocation locateHunksInFile( const IngestResult& ing, std::uint32_
 inline SymbolChangeSet computeSymbolChangeSet( const std::string& root, const IngestResult& ing,
                                                const std::vector<char>& changedFile,
                                                std::uint32_t onlyRoot = UINT32_MAX,   // multi-root §5: bind this root's diff paths only
-                                               bool narrow = true )   // false for an EXPLICIT file list: no spawn, every changed file stays whole
+                                               bool narrow = true,    // false for an EXPLICIT file list: no spawn, every changed file stays whole
+                                               const HunkDiffAll* readHunks = nullptr )   // the caller already ran the one diff (DONE-VERDICT): no spawn
 {
     SymbolChangeSet     out;
     const std::uint32_t N = std::uint32_t( ing.symbols.size() );
@@ -1084,7 +1085,8 @@ inline SymbolChangeSet computeSymbolChangeSet( const std::string& root, const In
 
     // ONE spawn for the whole working tree, bound to fileIds through the mask builder's own join. An explicit
     // file list skips it (`narrow` false): `all` stays empty and `evidence` false, so every file is kept whole.
-    const HunkDiffAll all = narrow ? gitDiffHunksAllVsHead( root ) : HunkDiffAll{};
+    const HunkDiffAll  spawned = narrow && readHunks == nullptr ? gitDiffHunksAllVsHead( root ) : HunkDiffAll{};
+    const HunkDiffAll& all     = narrow && readHunks != nullptr ? *readHunks : spawned;
     out.evidence          = all.ok;
     HashMap<std::uint32_t, const std::vector<DiffHunk>*> hunksByFile;
     if( all.ok && !all.byPath.empty() )
@@ -2099,7 +2101,8 @@ inline TestGateResult computeTestGateFor( const IngestResult& ing, const Graph& 
 // byte-identical to the pre-narrowing file-granular set; the disclosure attributes ride only when evidence
 // shaped the answer (testGateHunkShaped).
 inline TestGateResult computeTestGate( const std::string& root, const IngestResult& ing, const Graph& g, const std::vector<char>& changedFile,
-                                       bool narrowByDiff = true )   // false: `changedFile` is an explicit --test-gate=FILES list, kept whole
+                                       bool narrowByDiff = true,    // false: `changedFile` is an explicit --test-gate=FILES list, kept whole
+                                       const HunkDiffAll* readHunks = nullptr )   // the working-tree hunks, when the caller already read them
 {
     const std::uint32_t F = std::uint32_t( ing.files.size() );
 
@@ -2112,7 +2115,7 @@ inline TestGateResult computeTestGate( const std::string& root, const IngestResu
         }
     }
 
-    const SymbolChangeSet scs = computeSymbolChangeSet( root, ing, changedFile, UINT32_MAX, narrowByDiff );
+    const SymbolChangeSet scs = computeSymbolChangeSet( root, ing, changedFile, UINT32_MAX, narrowByDiff, readHunks );
 
     TestGateResult result = computeTestGateFor( ing, g, scs.changedSyms, scs.symMask, changedFileCount, nullptr );
     result.changeSet  = scs;

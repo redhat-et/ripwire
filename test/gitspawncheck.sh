@@ -96,6 +96,8 @@ sleep 3
 # qd 16/10 -> 18/12 (train-072, #988 x #989): CHECK-DEFAULTS' unscanned_langs= on the working-tree form asks git which files
 # differ from HEAD (diff --name-only HEAD) and which are untracked (ls-files --others --exclude-standard) — two NEW questions,
 # each asked once, and only when the tree is not HEAD's (this fixture is dirty). Nothing the diet removed came back.
+# qd 18/12 -> 19/13 (DONE-VERDICT): the dirty tree's <verdict> row reads the working tree's hunks vs HEAD once
+# (diff --unified=0 HEAD), shared by its changed-file mask and its test-gate fold; a clean tree and a gating answer skip it.
 #   verb       stats-name     argument                       cold warm rep
 VERBS='map        map            -                              3    1    -
 for        for            --for=add_a_parameter_to_alpha 8    1    rep
@@ -109,7 +111,7 @@ editcheck  edit-check     --edit-check=alpha             7    2    rep
 prcontext  pr-context     --pr-context                   10   8    rep
 mergescout merge-scout    --merge-scout=feat             13   11   rep
 handoff    handoff        --handoff                      12   10   rep
-qd         quality-delta  --quality-delta                18   12   rep'
+qd         quality-delta  --quality-delta                19   13   rep'
 
 # run TAG HOME ARG [env...] — one CLI run on the fixture with the shim in front; leaves TAG.{out,err,rc,log}
 run(){
