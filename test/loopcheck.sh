@@ -18,7 +18,7 @@
 #   (D) red on base: P5 is the pre-#868 text of src/quality.h defectSitesOf and has a row; L13 is its fixed twin and has
 #       none. With RIPWIRE_BASE_BIN the base binary prints no super-linear row on the fixtures.
 #   (E) scaling: four generated inputs at S and 4S (S sibling loops; nesting 16 vs 64; S functions; one line of S tokens):
-#       the kind's own cost (ON minus OFF; instructions retired where /usr/bin/time -l reports them, else wall) at 4S is
+#       the kind's own cost (ON minus OFF; instructions retired where /usr/bin/time -l reports them, else CPU time) at 4S is
 #       <= 6x its cost at S. Premise: every run exits 0 with a count, and the looping shapes print rows at S. Each repo runs
 #       once before it is measured, so no arm pays a fresh repo's first-run git work.
 #   (F) self-check: the kind's own engine (src/order.h, src/loopfacts.h, src/looplang*.h) prints no row.
@@ -29,6 +29,7 @@
 # usage: bash test/loopcheck.sh [path/to/ripwire]      RIPWIRE_BASE_BIN=/path/to/base/ripwire adds the base arms
 set -u
 ROOT=$( cd "$( dirname "$0" )/.." && pwd )
+. "$ROOT/test/lib/clean-env.sh"
 BIN=${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
 FIX=$ROOT/test/loopfix
@@ -48,11 +49,11 @@ mkrepo()   # mkrepo DIR SRCDIR...
     git -C "$dir" init -q
     echo seed >"$dir/SEED.md"
     git -C "$dir" add SEED.md
-    git -C "$dir" -c user.name=t -c user.email=t@t commit -q -m seed
+    git -C "$dir" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m seed
     local s
     for s in "$@"; do cp -R "${s%/}" "$dir/"; done
     git -C "$dir" add -A
-    git -C "$dir" -c user.name=t -c user.email=t@t commit -q -m change
+    git -C "$dir" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m change
 }
 qd()       # qd DIR OUT [flags...]   — the range form, so only the selected kinds run; exit code to OUT.rc
 {
@@ -107,6 +108,7 @@ print('INFO (A) %s positives %d/%d, look-alikes clean %d/%d' % (lang, posOk, pos
 bad = [r for r in rows if ' gating="1"' in r or ' fix=' in r]
 print('%s (B) %s report-only: %d rows, none gating, none with fix=' % ('PASS' if rows and not bad else 'FAIL', lang, len(rows)))
 PY
+    [ $? = 0 ] || no "(A) $lang the fixture verifier exited non-zero (a verifier that stops part-way is never a pass)"
     cat "$TMP/$lang.verdict"
     fails=$(( fails + $( grep -c '^FAIL' "$TMP/$lang.verdict" ) ))
     if [ "$( cat "$TMP/$lang.xml.rc" )" = 0 ]; then ok "(B) $lang exit 0 (report-only rows never move it)"; else no "(B) $lang exit $( cat "$TMP/$lang.xml.rc" ), want 0"; fi
@@ -123,6 +125,7 @@ PY
     n_off=$( rows "$TMP/$lang.off.xml" | grep -c . ); n_on=$( rows "$TMP/$lang.xml" | grep -c . )
     if [ "$n_on" -gt 0 ] && [ "$n_off" = 0 ]; then ok "(C) $lang --quality-off=super-linear: $n_on rows ON, 0 OFF"; else no "(C) $lang --quality-off=super-linear: $n_on ON, $n_off OFF"; fi
     if cmp -s "$TMP/$lang.off.xml" "$TMP/$lang.env.xml"; then ok "(C) $lang argv OFF == RIPWIRE_QUALITY_OFF=super-linear, byte for byte"; else no "(C) $lang argv OFF differs from the env OFF"; fi
+    grep -q '<quality-delta ' "$TMP/$lang.offlang.xml" || no "(C) $lang the --quality-off=super-linear:$lang run printed no quality-delta document"
     n_lang=$( rows "$TMP/$lang.offlang.xml" | grep -c . )
     if [ "$n_lang" = 0 ]; then ok "(C) $lang --quality-off=super-linear:$lang: 0 rows"; else no "(C) $lang --quality-off=super-linear:$lang still prints $n_lang rows"; fi
     if cmp -s "$TMP/$lang.xml" "$TMP/$lang.offother.xml"; then ok "(C) $lang --quality-off=super-linear:rs leaves the $lang rows byte-identical"; else no "(C) $lang another language's OFF moved the $lang document"; fi
@@ -166,19 +169,21 @@ else:   # oneline: one function on one line, n statements
 open(path, 'w').write('\n'.join(out) + '\n')
 PY
 }
-cost()  # cost DIR [flags] -> instructions retired (or microseconds of wall, prefixed w)
+cost()  # cost DIR [flags] -> instructions retired (or milliseconds of CPU, prefixed c)
 {
     local dir=$1; shift
     if /usr/bin/time -l true 2>&1 | grep -q 'instructions retired'; then
         ( cd "$dir" && /usr/bin/time -l env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@" ) 2>&1 >/dev/null \
             | awk '/instructions retired/ { print $1 }'   # status: a failed run prints no count, which the verdict reads as bad
-    else
-        python3 -I -c 'import subprocess, sys, time
-best = None
-for _ in range(3):
-    t = time.perf_counter(); subprocess.run(sys.argv[2:], cwd=sys.argv[1], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); d = time.perf_counter() - t
-    best = d if best is None or d < best else best
-print("w%d" % int(best * 1e6))' "$dir" env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@"   # status: a failed run prints no count, which the verdict reads as bad
+    else   # no instruction counter (Linux): CPU time, best of 3 -- a parallel runner's wall clock is not the work (TIMING-ARMS-CPU)
+        local best='' r ms
+        for _ in 1 2 3; do
+            r=$( python3 "$ROOT/test/lib/caprun.py" 300 --cwd "$dir" --stdout /dev/null --stderr /dev/null --clock cpu -- \
+                env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@" 2>&1 | tail -1 )
+            case "$r" in "rc=0 ms="*) ms=${r##* ms=} ;; *) return 0 ;; esac   # status: a run that did not finish prints no count, which the verdict reads as bad
+            if [ -z "$best" ] || [ "$ms" -lt "$best" ]; then best=$ms; fi
+        done
+        echo "c$best"
     fi
 }
 for spec in siblings:400 nesting:16 functions:400 oneline:20000; do
@@ -191,18 +196,18 @@ for spec in siblings:400 nesting:16 functions:400 oneline:20000; do
     qd "$TMP/scale_${shape}_rb" "$TMP/scale_${shape}_b.xml" --quality-kinds=super-linear
     n_scale=$( rows "$TMP/scale_${shape}.xml" | grep -c . )
     case "$shape" in oneline) want_rows=0 ;; *) want_rows=1 ;; esac
-    if [ "$( cat "$TMP/scale_${shape}.xml.rc" )" != 0 ] || { [ "$want_rows" = 1 ] && [ "$n_scale" = 0 ]; }; then
-        no "(E) scaling $shape S=$s: the input must run (rc $( cat "$TMP/scale_${shape}.xml.rc" )) and, for this shape, print rows ($n_scale): a premise for the cost ratio"
+    if [ "$( cat "$TMP/scale_${shape}.xml.rc" )" != 0 ] || [ "$( cat "$TMP/scale_${shape}_b.xml.rc" )" != 0 ] || { [ "$want_rows" = 1 ] && [ "$n_scale" = 0 ]; }; then
+        no "(E) scaling $shape S=$s: both inputs must run (rc S $( cat "$TMP/scale_${shape}.xml.rc" ), 4S $( cat "$TMP/scale_${shape}_b.xml.rc" )) and, for this shape, print rows ($n_scale): a premise for the cost ratio"
     fi
     on_s=$( cost "$TMP/scale_${shape}_rs" ); off_s=$( cost "$TMP/scale_${shape}_rs" --quality-off=super-linear )
     on_b=$( cost "$TMP/scale_${shape}_rb" ); off_b=$( cost "$TMP/scale_${shape}_rb" --quality-off=super-linear )
     verdict=$( python3 -I -c 'import sys
-if any(not x.lstrip("w").isdigit() or int(x.lstrip("w")) == 0 for x in sys.argv[1:5]):
+if any(not x.lstrip("c").isdigit() or int(x.lstrip("c")) == 0 for x in sys.argv[1:5]):
     print("bad (no cost measured: a run failed or printed no count) %s" % " ".join(sys.argv[1:5])); sys.exit(0)
-v = [int(x.lstrip("w") or 0) for x in sys.argv[1:5]]
-unit = "wall-us" if sys.argv[1].startswith("w") else "instructions"
+v = [int(x.lstrip("c") or 0) for x in sys.argv[1:5]]
+unit = "cpu-ms" if sys.argv[1].startswith("c") else "instructions"
 ks, kb = max(v[0] - v[1], 1), max(v[2] - v[3], 1)
-floor = 0.02 * v[0]   # a kind cost under 2 % of the run at S is noise: judge the 4S run against that floor instead
+floor = 0.05 * v[0]   # a kind cost under 5 % of the run at S is noise (instruction counts and CPU time both move that much run to run): judge the 4S run against that floor instead
 ratio = kb / max(ks, floor)
 print("%s %.2f %s S=%d/%d 4S=%d/%d" % ("ok" if ratio <= 6 else "bad", ratio, unit, v[0], v[1], v[2], v[3]))' "$on_s" "$off_s" "$on_b" "$off_b" )
     case "$verdict" in

@@ -7862,7 +7862,7 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
         }
         loopfacts::ScanStats              stats;
         const std::vector<loopfacts::LoopSite> sites = loopfacts::scanFile( *table, src, fnSpans, stats );
-        std::vector<std::uint32_t>        lineStarts;   // one table per file: a site's line is a binary search, not a count from byte 0
+        std::vector<std::uint32_t>        lineHeads;   // one table per file: a site's line is a binary search, not a count from byte 0
         for( const loopfacts::LoopSite& st : sites )
         {
             const NodeId owner = enclosingDefOf( spans, f, st.startByte );
@@ -7870,19 +7870,19 @@ inline std::vector<SuperLinearSiteAt> superLinearSitesOf( const IngestResult& in
             {
                 continue;   // a loop at file scope: no definition to anchor it on (stated miss)
             }
-            if( lineStarts.empty() )
+            if( lineHeads.empty() )
             {
-                lineStarts.push_back( 0 );
+                lineHeads.push_back( 0 );
                 for( std::uint32_t b = 0; b < src.size(); ++b )
                 {
                     if( src[b] == '\n' )
                     {
-                        lineStarts.push_back( b + 1 );
+                        lineHeads.push_back( b + 1 );
                     }
                 }
             }
-            const auto          lineIt = rw::sortutil::upperBound( lineStarts, st.startByte );
-            const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineStarts.begin() );
+            const auto          lineIt = rw::sortutil::upperBound( lineHeads, st.startByte );
+            const std::uint32_t line   = static_cast<std::uint32_t>( lineIt - lineHeads.begin() );
             SuperLinearSiteAt   rec;
             rec.at      = { { qualityKey( ing, owner, root ), superLinearSiteValue( st.text ) }, owner, f, line, st.call, st.why, 0 };
             rec.listKey = st.rank;
