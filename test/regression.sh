@@ -986,6 +986,7 @@ for _g in \
     prnestedcapcheck \
     probecheck \
     propcostcheck \
+    propertyreadcheck \
     protoindexcheck \
     prrefsafecheck \
     prrenamecheck \

@@ -78,6 +78,13 @@
 (subscript
   value: (_) @name) @reference.subscript
 
+; PY-PROPERTY-READ: reading `obj.p` runs the getter when obj's class defines `@property def p` — the same rule as the
+; element access above: @name is the RECEIVER, ingest_binds.h propertyReadRef keeps only a read of the value (not a method
+; call's callee, an assignment target or a `del`) as a RefRole::Subscript site named `p`, and graph.h takes it up as the
+; call `obj.p()` only where a receiver rule proves the class and the target is a property getter (test/propertyreadcheck.sh).
+(attribute
+  object: (_) @name) @reference.property
+
 ; Shared import vocabulary (#358). The dependency target is still ONE per statement: the first
 ; name of a plain import, or the module_name of a from-import. An aliased first name captures the
 ; whole aliased_import; normalisePythonImport keeps only its module (#478 gap 2).
