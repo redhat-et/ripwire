@@ -531,6 +531,7 @@ inline bool leadsWith( std::string_view line, std::string_view kw )
 // `enum [class|struct] NAME [: UNDERLYING] {` — the fixed underlying type IS the size, and a SCOPED enum
 // without one is `int` by the standard. An UNSCOPED enum without one is implementation-defined, so it is
 // deliberately NOT recorded (resolveFieldType's enum-assumed-4 lane names that guess out loud instead).
+// `line` is the whole head through its `{` or `;` (harvestTypeAlias joins a head that spans lines).
 inline void harvestEnumUnderlying( ConstTable& table, std::string_view line )
 {
     std::size_t      k      = 4;
@@ -549,7 +550,9 @@ inline void harvestEnumUnderlying( ConstTable& table, std::string_view line )
     const std::size_t brace = line.find( '{', k );
     if( colon == std::string_view::npos || ( brace != std::string_view::npos && brace < colon ) )
     {
-        if( scoped )
+        // `int` only for a complete head (through its `{` or a declaration's `;`): one that never closes may still name
+        // its type past what was read, so it stays unrecorded
+        if( scoped && ( brace != std::string_view::npos || line.find( ';', k ) != std::string_view::npos ) )
         {
             addConst( table, word, "int" );
         }
@@ -631,10 +634,16 @@ inline void harvestTypedefAlias( ConstTable& table, std::string_view line )
 }
 
 // The three TYPE-alias lanes, dispatched by leading keyword so harvestConstants stays one readable loop.
-// Returns true when the line was an alias declaration, so the caller stops looking at it.
-inline bool harvestTypeAlias( ConstTable& table, std::string_view line )
+// Returns true when the line was an alias declaration, so the caller stops looking at it. `fromLine`: the (comment-stripped)
+// source from this line on — an enum's head is read through its `{` or `;` even when it spans lines (`enum class E` / `: T {`).
+inline bool harvestTypeAlias( ConstTable& table, std::string_view line, std::string_view fromLine )
 {
-    if( leadsWith( line, "enum" ) )    { harvestEnumUnderlying( table, line ); return true; }
+    if( leadsWith( line, "enum" ) )
+    {
+        const std::size_t headEnd = fromLine.find_first_of( "{;" );
+        harvestEnumUnderlying( table, headEnd == std::string_view::npos ? line : fromLine.substr( 0, headEnd + 1 ) );
+        return true;
+    }
     if( leadsWith( line, "using" ) )   { harvestUsingAlias( table, line );     return true; }
     if( leadsWith( line, "typedef" ) ) { harvestTypedefAlias( table, line );   return true; }
     return false;
@@ -666,7 +675,7 @@ inline ConstTable harvestConstants( std::string_view src )
         {
             harvestObjectMacro( table, line );
         }
-        else if( !harvestTypeAlias( table, line ) )
+        else if( !harvestTypeAlias( table, line, src.substr( std::size_t( line.data() - src.data() ) ) ) )
         {
             harvestValueConstant( table, line );
         }
@@ -2254,13 +2263,17 @@ inline const std::vector<std::uint32_t>* aliasFilesFor( ModelCtx& ctx, std::stri
 // only when every file defining the name agrees on the size — the same rule the same-file alias lane applies. With no alias
 // of the name anywhere, the typedef/alias/enum bucket's files are read the same way: there the enum harvest (a fixed
 // underlying type, or a scoped enum's `int`) is the entry, and a file whose table has none (a struct the nested lane could
-// not size, an unscoped enum with no fixed type) refuses the whole name rather than letting another file's answer stand.
+// not size, an unscoped enum with no fixed type) refuses the whole name rather than letting another file's answer stand —
+// the field's OWN file included (its lanes already failed to size it, so a same-named type elsewhere must not).
+// The answer never depends on the order the files are read in: every candidate is read, a refusal outranks a disagreement
+// (several refusal notes: the least), and the agreed spelling (as=) is the least of the agreeing candidates'.
 inline bool resolveCrossFileAlias( const TypeScope& scope, std::string_view single, std::size_t depth, ResolvedType& out )
 {
     for( std::string_view probe : { single, lastSegment( single ) } )
     {
-        const std::vector<std::uint32_t>* files = aliasFilesFor( scope.ctx, probe );
-        if( files == nullptr )
+        const std::vector<std::uint32_t>* files      = aliasFilesFor( scope.ctx, probe );
+        const bool                        typeBucket = files == nullptr;
+        if( typeBucket )
         {
             files = aliasFilesFor( scope.ctx, probe, true );
         }
@@ -2268,11 +2281,13 @@ inline bool resolveCrossFileAlias( const TypeScope& scope, std::string_view sing
         {
             continue;
         }
-        bool         first = true;
+        bool         first = true, disagree = false;
+        std::string  refusal;           // the least refusal note seen; refused tells an empty note from none
+        bool         refused = false;
         ResolvedType agreed;
         for( std::uint32_t fileId : *files )
         {
-            if( fileId == scope.fileId )
+            if( fileId == scope.fileId && !typeBucket )
             {
                 continue;                // the same-file alias lane already had its chance
             }
@@ -2280,15 +2295,23 @@ inline bool resolveCrossFileAlias( const TypeScope& scope, std::string_view sing
             ResolvedType    here;
             if( !resolveThroughAlias( there, probe, depth, here ) )
             {
-                if( !here.note.empty() ) { out.note = here.note; }
-                return false;
+                refusal = !refused || here.note < refusal ? here.note : refusal;
+                refused = true;
+                continue;
             }
             if( first ) { agreed = here; first = false; }
-            else if( here.size.size != agreed.size.size || here.size.align != agreed.size.align )
-            {
-                out.note = "macro-type-ambiguous";
-                return false;
-            }
+            else if( here.size.size != agreed.size.size || here.size.align != agreed.size.align ) { disagree = true; }
+            else if( here.resolved < agreed.resolved ) { agreed.resolved = here.resolved; }
+        }
+        if( refused )
+        {
+            if( !refusal.empty() ) { out.note = refusal; }
+            return false;
+        }
+        if( disagree )
+        {
+            out.note = "macro-type-ambiguous";
+            return false;
         }
         if( !first )
         {

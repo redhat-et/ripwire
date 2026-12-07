@@ -506,6 +506,14 @@ run CrossEnumCase
 { [ "$( field lang sz )" = "1" ] && [ "$( field lang as )" = "std::uint8_t" ] && [ "$( field kind sz )" = "4" ] && [ "$( field flag off )" = "12" ]; } \
     && ok "CrossEnumCase: fixlang.h's FixLang sized 1 B as std::uint8_t, FixScoped 4 B (scoped: int), flag at 12" \
     || no "CrossEnumCase: lang.sz='$( field lang sz )' lang.as='$( field lang as )' lang.why='$( field lang why )' kind.sz='$( field kind sz )' flag.off='$( field flag off )' (want 1 / std::uint8_t / 4 / 12)"
+# CodeRabbit #1014: an enum head read through its `{` / `;` across lines — the fixed type on the second line, and Allman's `{`
+{ [ "$( field split sz )" = "1" ] && [ "$( field split as )" = "std::uint8_t" ] && [ "$( field allman sz )" = "4" ]; } \
+    && ok "CrossEnumCase: FixSplit's two-line head sized 1 B as std::uint8_t (not the scoped 4), Allman FixAllman 4 B" \
+    || no "CrossEnumCase: split.sz='$( field split sz )' split.as='$( field split as )' split.why='$( field split why )' allman.sz='$( field allman sz )' allman.why='$( field allman why )' (want 1 / std::uint8_t / 4)"
+run CrossEnumLocalCase
+{ has 'f n="shade"' && [ "$( field shade sized )" = "0" ] && [ -z "$( field shade sz )" ]; } \
+    && ok "CrossEnumLocalCase: the own file's unscoped Shade stays unsized (why=$( field shade why )); fixlang.h's other::Shade does not size it" \
+    || no "CrossEnumLocalCase: shade.sized='$( field shade sized )' shade.sz='$( field shade sz )' shade.why='$( field shade why )' (want an unsized member)"
 run CrossEnumPlainCase
 { [ "$( field color sized )" = "0" ] && [ -z "$( field color sz )" ] && [ "$( attr 'def ' modeled )" = "0" ]; } \
     && ok "CrossEnumPlainCase: fixlang.h's unscoped PlainColor stays unsized (why=$( field color why )), modeled=\"0\"" \

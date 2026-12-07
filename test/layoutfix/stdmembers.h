@@ -69,12 +69,23 @@ struct CrossEnumCase
     FixLang       lang = FixLang::A;
     FixScoped     kind = FixScoped::X;
     bool          flag = false;
+    FixSplit      split  = FixSplit::P;
+    FixAllman     allman = FixAllman::M;
 };
 
 // An unscoped enum with no fixed type in another file: its size is the compiler's choice, so the member stays unsized.
 struct CrossEnumPlainCase
 {
     PlainColor    color = Red;
+    std::uint8_t  tag   = 0;
+};
+
+// An unscoped enum with no fixed type in the struct's OWN file, and an enum of the same name with a fixed type in another
+// file (fixlang.h's other::Shade): the member stays unsized, the other file's answer does not stand in for this one.
+enum Shade { Dark };
+struct CrossEnumLocalCase
+{
+    Shade         shade = Dark;
     std::uint8_t  tag   = 0;
 };
 
