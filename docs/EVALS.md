@@ -898,11 +898,32 @@ agents did not use, so its floors move to ~10pp under the new measured values in
 
 | Instrument | Metric | Measured | Old floor | New floor | New margin |
 | --- | --- | --- | --- | --- | --- |
-| `skillevalcheck.sh` split=test | bm25-desc hit@1 | 40.0% | 52.0% | 30.0% | 10.0pp |
-| `skillevalcheck.sh` split=dev | bm25-desc hit@1 | 46.4% | 59.0% | 36.0% | 10.4pp |
+| `skillevalcheck.sh` split=test | bm25-desc hit@1 | 48.5% | 52.0% | 30.0% | 18.5pp |
+| `skillevalcheck.sh` split=dev | bm25-desc hit@1 | 54.8% | 59.0% | 36.0% | 18.8pp |
 
 The arm that required stop-rule sentences in four descriptions is retired; the sep-auc floor is unmoved
 (0.843 measured vs 0.83).
+
+**Union is primary (same day, owner decision).** The two lexical arms were tuned to complement each
+other: one shape of prompt routes by the description (`bm25-desc`), another by the body
+(`for-routed`; see "Length-aware desc+body mix" above), and the high judged number was their union.
+The first short descriptions cut that union from 120/160 on main to 111/160. Five of the eight
+listed descriptions (orient, write-tests, find-bug, fresh-eyes, navigate) then got back the trigger
+words that carried the lost rows: +269 chars, a 1,306 B listing, inside the 1,311 B the L4 slice
+measured for the shipped arm. That restored the union to 122/160. `skillroutingjudgedcheck.sh` now
+floors the union and reports each arm under its own lower floor:
+
+| Instrument | Metric | main | Measured | Old floor | New floor | New margin |
+| --- | --- | --- | --- | --- | --- | --- |
+| `skillroutingjudgedcheck.sh` (n=160) | union hit@1 (either arm right) | 120 (75.0%) | 122 (76.3%) | — | 65.0% | 11.3pp |
+| `skillroutingjudgedcheck.sh` (n=160) | bm25-desc judged hit@1 | 92 (57.5%) | 79 (49.4%) | 55.0% | 40.0% | 9.4pp |
+| `skillroutingjudgedcheck.sh` (n=160) | for-routed judged hit@1 | 96 (60.0%) | 95 (59.4%) | 55.0% | 50.0% | 9.4pp |
+
+The cold-start orientation row passes when either arm routes it (both do). A control relabels every
+judged row to the wrong skill and must drop the union below the floor (measured 18/160). With the
+same descriptions, `skillevalcheck.sh` measures split=test 48.5% and dev 54.8% against the floors above.
+The bm25 arms still index the 8 skills hidden from the listing: 12 of the 21 judged rows `bm25-desc`
+still loses against main go to one of them, and 64 of the 160 judged rows are labelled with one.
 
 ### Skill-routing consensus content gaps — PRE-REGISTERED 2026-08-11 (before any skill edit)
 
