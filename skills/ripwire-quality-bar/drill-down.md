@@ -22,12 +22,12 @@ Thresholds/definitions are the catalog in [`quality-metrics.md`](quality-metrics
 | `super-linear` (report-only, never gates: work a loop repeats over a container that can grow — a scan, an erase or an inner loop on each trip; `why=` names the order `N^2`…`N^4+` and the containers, `call=` the repeated operation) | `--expand=SYM` | hoist the invariant work out of the loop, index the container once before it (a hash set), or walk the smaller side — or ack it with why the input stays small |
 | `perf-shape` (a hint; `rule="deprecated-call"`: the symbol now calls more in-repo names marked deprecated — `[[deprecated]]`, `@Deprecated`, `@deprecated`, `#[deprecated]`, `[Obsolete]`, Go `// Deprecated:` — than at the baseline; `why=` lists them) | `--expand=SYM`, then `--expand=` the deprecated callee to read what its marker says to use | call the replacement the marker names — never gates, and no row is not no call (matched by name, a floor) |
 
-These 15 kinds aren't a generic lint list. Ten target an agent-code degradation mode validated at large N
+These 16 kinds aren't a generic lint list. Ten target an agent-code degradation mode validated at large N
 (verbosity, structural erosion, smell rate, contract drift; passing tests ≠ clean design); `placeholder` is an
 honesty check on your own "done"; `defect-shape` is ten defect shapes code review kept finding by hand. Numbers + why the
 loop must be continuous, not a one-time prompt → [`quality-metrics.md`](quality-metrics.md).
 
-**Read the Fix column as DIRECTION, not a computed answer.** None of these 15 kinds has a corpus-derivable
+**Read the Fix column as DIRECTION, not a computed answer.** None of these 16 kinds has a corpus-derivable
 correct replacement — "split the fn" names a move, not a target function shape, and you still judge it. That
 is deliberate: complexity, coupling, and colocation don't have a computable right answer the way a naming
 CONVENTION does. The one exception in this whole tool is `--naming-consistency` (→ **ripwire-fresh-eyes**),

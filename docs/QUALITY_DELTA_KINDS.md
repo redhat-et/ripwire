@@ -1,10 +1,10 @@
 # The `--quality-delta` kinds
 
-`--quality-delta` reports only what a change made worse, in fifteen kinds. `--help` and the answer's own legend define
+`--quality-delta` reports only what a change made worse, in sixteen kinds. `--help` and the answer's own legend define
 every kind and attribute in full; this page is the index, one line per kind, plus a section for a kind whose rules need
 more room than a legend sentence. A row gates (exit 2) only when it is unacked, in scope, major and on a symbol that existed
 at the baseline; new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled
-new function. `placeholder` and `super-linear` rows never gate.
+new function. `placeholder`, `super-linear` and `perf-shape` rows never gate.
 
 | Kind | What a row says |
 | --- | --- |
@@ -23,6 +23,7 @@ new function. `placeholder` and `super-linear` rows never gate.
 | `tangle` | a long function's nesting, deep share and steering locals |
 | `coupling` | a class, file or directory that gained couplings, or a new import cycle |
 | `super-linear` | work a loop repeats over a container that can grow |
+| `perf-shape` | a hint: the change added a shape inside a symbol it wrote (`rule=` names it: `deprecated-call`) |
 
 ## `super-linear`
 
