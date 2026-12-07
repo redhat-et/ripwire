@@ -62,7 +62,7 @@ gen(){
         esac
     done
 }
-helper_of(){ case "$1" in ts) echo assertCurrent ;; tsn) echo fixture ;; js) echo helper ;; member) echo assertCurrent ;; esac; }
+helper_of(){ case "$1" in ts) echo assertCurrent ;; tsn) echo fixture ;; js) echo helper ;; member) echo assertCurrent ;; *) echo "ladderlocalcheck: no shape $1" >&2; exit 2 ;; esac; }
 # run DIR TAG: map of $TMP/DIR with RIPWIRE_STATS into $TMP/TAG.{out,err}
 run(){ ( cd "$TMP/$1" && RIPWIRE_STATS=1 "$BIN" . --no-cache > "$TMP/$2.out" 2> "$TMP/$2.err" ); echo $? > "$TMP/$2.rc"; }
 stat(){ grep -E "^\[mem\] $2 " "$TMP/$1.err" | head -1 | grep -oE "(^| )$3=[0-9]+" | head -1 | cut -d= -f2; }
