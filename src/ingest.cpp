@@ -364,7 +364,26 @@ static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
     // there is nothing here to serve. That used to be a stat signature of the blob stored in the section and compared
     // here — a field that could be wrong about the binding, where the name cannot be.
     warmsnap::BlobFacts blob;
-    if( !warmsnap::readModel( snap.modelSection, result, blob ) )
+    // A rich run needs MODEL-RICH beside it (the value-use references and the lexical statistics): without an intact one
+    // for this tree the run builds its model from the blob, as before, and records the section (OPENCLAW-SNAP).
+    const auto richRefused = [ & ]() noexcept -> warmsnap::Why
+    {
+        if( !snap.richView )
+        {
+            return warmsnap::Why::Ok;
+        }
+        if( snap.richSection.empty() )
+        {
+            return warmsnap::Why::NoSection;
+        }
+        return warmsnap::sectionIntact( snap, warmsnap::Sec::Rich ) ? warmsnap::Why::Ok : warmsnap::Why::Checksum;
+    }();
+    if( richRefused != warmsnap::Why::Ok )
+    {
+        snap.richWhy = richRefused;
+        return refuse( richRefused );
+    }
+    if( !warmsnap::readModel( snap.modelSection, result, blob ) || ( snap.richView && !warmsnap::readRich( snap.richSection, result ) ) )
     {
         IngestResult crawl;   // a section that does not parse leaves nothing of itself behind
         crawl.files             = std::move( result.files );
@@ -377,6 +396,8 @@ static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
     }
     snap.modelLoaded  = true;
     snap.modelWhy     = warmsnap::Why::Ok;
+    snap.richLoaded   = snap.richView;
+    snap.richWhy      = snap.richView ? warmsnap::Why::Ok : snap.richWhy;
     snap.treeKey      = snap.fileTreeKey;   // the tree the file was keyed on is the tree replayTree found
     snap.treeKeyValid = true;
     if( std::getenv( "RIPWIRE_CACHE_STATS" ) != nullptr )   // the parse pool's line, for the run it did not have to make
@@ -385,6 +406,21 @@ static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
                     blob.cachedRecords, blob.blobEntries );
     }
     return true;
+}
+
+// OPENCLAW-SNAP: a rich run's own rows (the value-use references, the lexical statistics), beside the MODEL it stored or
+// carries. A lean run has none to store, and one already on disk for this tree is carried as it is.
+static bool richStoredFor( warmsnap::Session& snap )
+{
+    return !snap.richView || ( snap.fileOk && snap.fileTreeKey == snap.treeKey && !snap.richSection.empty() && warmsnap::sectionIntact( snap, warmsnap::Sec::Rich ) );
+}
+static void recordWarmRich( warmsnap::Session& snap, const IngestResult& result )
+{
+    if( richStoredFor( snap ) )
+    {
+        return;
+    }
+    warmsnap::recordSection( snap, warmsnap::Sec::Rich, [ & ]( warmsnap::Out& o ) { warmsnap::writeRich( o, result ); } );
 }
 
 // Store the model this run assembled. Not for a tree with a bridge-extracted document.
@@ -400,8 +436,13 @@ static void recordWarmModel( warmsnap::Session& snap, const IngestResult& result
                         warmsnap::sectionIntact( snap, warmsnap::Sec::Model );
     const bool parsed = result.reparsedFiles != 0;
     snap.blobUnpublished = parsed && !saved.written;   // buildGraphRecorded reads it: neither MODEL nor GRAPH is filed under a blob this run did not write
-    if( stored || !warmsnap::mayStoreBuilt( snap, result.reparsedFiles, result.memoryStop.isSet() ) || snap.blobUnpublished )   // the edit rule: warmsnap.h recordsWhatItBuilt
+    if( ( stored && richStoredFor( snap ) ) || !warmsnap::mayStoreBuilt( snap, result.reparsedFiles, result.memoryStop.isSet() ) || snap.blobUnpublished )   // the edit rule: warmsnap.h recordsWhatItBuilt
     {
+        return;
+    }
+    if( stored )
+    {
+        recordWarmRich( snap, result );   // the lean MODEL is on disk; a rich run that had none of its own rows adds them
         return;
     }
     // a run that parsed replays the blob it published (every record of this crawl); one that parsed nothing, the blob it read
@@ -426,6 +467,7 @@ static void recordWarmModel( warmsnap::Session& snap, const IngestResult& result
         return;
     }
     warmsnap::recordSection( snap, warmsnap::Sec::Model, [ & ]( warmsnap::Out& o ) { warmsnap::writeModel( o, result, facts ); } );
+    recordWarmRich( snap, result );
 }
 
 IngestResult ingest( const char* rootDir, const std::vector<std::string>& excludeSubstr, std::string_view cacheFile,
@@ -477,7 +519,8 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         snap->optionsKey = warmsnap::viewKeyOf( warmsnap::optionsKeyOf( rootDir, excludeSubstr, maxFileBytes, excludeLabel, respectGitignore,
                                                                         kCacheVersion * 100000u + kParserVer, tlIngestWantsConstructHits,
                                                                         tlCrawlTreeAllTracked ),
-                                                snap->ignoreTests, captureValueUses );
+                                                snap->ignoreTests );
+        snap->richView   = captureValueUses;   // OPENCLAW-SNAP: one snapshot for both classes; a rich run also reads and writes MODEL-RICH
         if( const std::optional<std::uint64_t> blobId = cacheBlobIdentity( snap->blobPath ) )
         {
             snap->path = warmsnap::snapshotPath( snap->rootKey, snap->optionsKey, *blobId );
@@ -534,6 +577,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
     {
         memstats::mark( "model" );   // the model at rest, as the build path marks it
         verbfs::slotreg::noteModel( result, *snap );   // the model the snapshot served
+        warmsnap::modelProbe( result );                // test seam: the served model's reference order
         return result;
     }
 
@@ -729,6 +773,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         snap->path = blobId ? warmsnap::snapshotPath( snap->rootKey, snap->optionsKey, *blobId ) : std::string{};
         recordWarmModel( *snap, result, cacheStats, saved );
         verbfs::slotreg::noteModel( result, *snap );   // the model this run recorded, when it recorded one
+        warmsnap::modelProbe( result );                // test seam: the built model's reference order
     }
     memstats::mark( "model" );   // M0 MEM-STATS: the model at rest, what buildGraph's side tables stack on (src/memstats.h)
     if( result.memoryStop.isSet() )

@@ -608,6 +608,19 @@ else
     done
 fi
 
+# OPENCLAW-SNAP (warmsnap kVersion 19): the verb class is not part of the snapshot's name, so the lean map and --for share ONE
+# warm snapshot per root — one eviction-group member, pinned by the same root key. Until 18 there were two, one per class.
+CB6S="$TMP6/cachebase-share"; mkdir -p "$CB6S/ripwire"
+env -u XDG_CACHE_HOME TMPDIR="$CB6S" "$BIN" "$R6"                            >/dev/null 2>&1   # status: the file census below is the verdict
+env -u XDG_CACHE_HOME TMPDIR="$CB6S" "$BIN" "$R6" --for="how does pinme work" >/dev/null 2>&1   # status: as above
+snaps6="$( find "$CB6S" -type f -name 'ripwire-warmsnap-*' ! -name '*.tmp.*' 2>/dev/null )"
+nsnaps6="$( printf '%s\n' "$snaps6" | grep -c . )"
+if [ "$nsnaps6" -eq 1 ] && [ "$( blobrootkey "$snaps6" )" = "$( allrootkeys "$CB6S/ripwire" )" ]; then
+    ok "(k) the map and --for share ONE warm snapshot, under the root's key ($( basename "$snaps6" ))"
+else
+    no "(k) $nsnaps6 warm snapshot file(s) after the map and --for (expected one, under the root's key): $( printf '%s\n' "$snaps6" | xargs -n1 basename 2>/dev/null | tr '\n' ' ' )"
+fi
+
 # the qchurn blob must carry the SAME key as the main parse cache, by name — the specific gap P1-1 stated.
 lean6="$( find "$CD6" -mindepth 1 -maxdepth 2 -type f -name 'ripwire-????????????????-c*p*.bin' 2>/dev/null | head -1 )"
 churn6="$( find "$CD6" -mindepth 1 -maxdepth 2 -type f -name 'ripwire-qchurn-*' 2>/dev/null | head -1 )"

@@ -345,6 +345,16 @@ for k in rich lean; do
         && ok "(D3) a $k run over the other class's --cache file is a full hit, no refusal ($st)" \
         || no "(D3) a $k run over the other class's --cache file did not share it: ${st:-no cache-stats line} $( grep -m1 'not used' "$TMP/m1_$k.err" )"
 done
+# (D3) OPENCLAW-SNAP (warm snapshot v19) — the one --cache file names ONE warm snapshot for both classes too: the snapshot is
+#      named after the blob's identity and the configuration, no longer the verb class. Red before v19: two files, one per
+#      class. Its own TMPDIR, so the census counts this arm's snapshots alone; the racy rule (warmsnap.h kRacySlackNs)
+#      records nothing keyed on a file younger than two seconds, hence the wait.
+TS="$TMP/snapshare"; mkdir -p "$TS/tmp"; cp "$FIXTURE"/*.c "$TS/"; sleep 3
+TMPDIR="$TS/tmp/" "$BIN" "$TS" --cache="$TMP/snapshare.ripwirecache" >/dev/null 2>&1               # status: the file census below is the verdict
+TMPDIR="$TS/tmp/" "$BIN" "$TS" --cache="$TMP/snapshare.ripwirecache" --for=alphaaa >/dev/null 2>&1   # status: as above
+nsnap="$( find "$TS/tmp" -type f -name 'ripwire-warmsnap-*' ! -name '*.tmp.*' 2>/dev/null | wc -l | tr -d ' ' )"
+[ "$nsnap" = 1 ] && ok "(D3) a lean and a rich run over one --cache file share ONE warm snapshot" \
+    || no "(D3) a lean and a rich run over one --cache file left $nsnap warm snapshot file(s), expected one"
 
 # (D3) the #334 review, N1 — the advice follows WHO named the file. An AUTOMATIC blob carries this build's own name, so
 #      another parser stamp there means a hand-copied file; "two builds alternating on one cache file" would be advice

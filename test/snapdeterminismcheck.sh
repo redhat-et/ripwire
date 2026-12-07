@@ -15,7 +15,8 @@
 # Each configuration records in a FRESH cache directory at ONE path (the path is part of the options key, so two
 # directories could never compare equal): run 1 parses and records (RECORD-FIRST, warm snapshot v12: the model and the
 # graph, and the tree when its signatures are past the racy window), run 2 adds what the racy window held back. The 8-byte write stamp (header offset 40) and the header digest that covers it
-# (offset 128, warm snapshot v12) are masked; nothing else is — the section digests are a function of the bytes alone.
+# (offset 56 + 24 x the section count: 152 since v19's four sections) are masked; nothing else is — the section digests are a
+# function of the bytes alone.
 #
 # ARMS
 #   P   premise: the recording runs reported parse_threads=1 and parse_threads=8 (a binary without the knob runs every
@@ -26,6 +27,10 @@
 #   D3  RIPWIRE_PARSE_THREADS=1 vs default: the WHOLE snapshot files are cmp-equal (header, tree, model, graph).
 #   F   the decoded side families (includes, constant opens, construct hits) are in fileId order, with a count of the
 #       rows read: zero include rows is a FAIL (a corpus that records no include proves nothing about their order).
+#   S   OPENCLAW-SNAP (v19: one snapshot for both verb classes): a --for recording, RIPWIRE_PARSE_THREADS=1 vs =8, has
+#       cmp-equal MODEL-RICH sections (empty is a FAIL); and its MODEL and GRAPH sections are cmp-equal to the ones the
+#       flagless map recorded (defA) — the lean projection of the rich model and the graph in lean reference numbering are
+#       the very bytes a lean run writes, which is what lets either class serve the other.
 #   Q   construct hits are recorded only by a --quality-delta ingest (ingest.h WantConstructHits), so the corpus is
 #       committed to a git repo and recorded under --quality-delta with RIPWIRE_PARSE_THREADS=1 and =8: the MODEL
 #       sections are cmp-equal, and zero decoded construct hits is a FAIL.
@@ -75,18 +80,18 @@ record()
             && [ -s "$( section "$s" 1 >"$TMP/$tag.probe"; echo "$TMP/$tag.probe" )" ] && break   # the tree AND the model: D3 compares whole files
     done
     if [ -n "$s" ]; then
-        python3 -I -c 'import sys; b = bytearray( open( sys.argv[ 1 ], "rb" ).read() ); b[ 40:48 ] = bytes( 8 ); b[ 128:136 ] = bytes( 8 ); sys.stdout.buffer.write( b )' "$s" >"$TMP/$tag.snap"
+        python3 -I -c 'import struct, sys; b = bytearray( open( sys.argv[ 1 ], "rb" ).read() ); h = 56 + 24 * struct.unpack_from( "<I", b, 12 )[ 0 ]; b[ 40:48 ] = bytes( 8 ); b[ h:h + 8 ] = bytes( 8 ); sys.stdout.buffer.write( b )' "$s" >"$TMP/$tag.snap"
     else
         : >"$TMP/$tag.snap"
     fi
     rm -rf "$H"
 }
-# section SNAP INDEX — the bytes of section INDEX (0 tree, 1 model, 2 graph) of a snapshot, from the header's spans
+# section SNAP INDEX — the bytes of section INDEX (0 tree, 1 model, 2 model-rich, 3 graph) of a snapshot, from the header's spans
 section()
 {
     python3 -I -c 'import struct, sys
 b = open( sys.argv[ 1 ], "rb" ).read()
-if len( b ) < 136: raise SystemExit( 0 )
+if len( b ) < 56 + 24 * int( sys.argv[ 2 ] ) + 16: raise SystemExit( 0 )
 o, n = struct.unpack_from( "<QQ", b, 56 + 24 * int( sys.argv[ 2 ] ) ); sys.stdout.buffer.write( b[ o:o + n ] )' "$1" "$2"
 }
 # the worker counts of the runs that PARSED (reparsed>0); a served run replays its facts and reports parse_threads=0
@@ -190,6 +195,19 @@ same_model "D1 RIPWIRE_PARSE_THREADS=1 vs =8" one many
 same_model "D2 two every-core runs" defA defB
 if [ -s "$TMP/one.snap" ] && cmp -s "$TMP/one.snap" "$TMP/defA.snap"; then ok "D3 RIPWIRE_PARSE_THREADS=1 vs every core — the WHOLE snapshot files are cmp-equal ($( wc -c <"$TMP/one.snap" | tr -d ' ' ) B, stamp and header digest masked)"
 else no "D3 RIPWIRE_PARSE_THREADS=1 vs every core — the snapshot files differ ($( cmp "$TMP/one.snap" "$TMP/defA.snap" 2>&1 | head -1 | sed 's/.* differ: //' ))"; fi
+
+# ── S: one snapshot for both verb classes ─────────────────────────────────────────────────────────
+VERB=( --for='distance between two points' )
+record rone  RIPWIRE_PARSE_THREADS=1
+record rmany RIPWIRE_PARSE_THREADS=8
+section "$TMP/rone.snap" 2 >"$TMP/rone.rich"; section "$TMP/rmany.snap" 2 >"$TMP/rmany.rich"
+if [ -s "$TMP/rone.rich" ] && cmp -s "$TMP/rone.rich" "$TMP/rmany.rich"; then ok "S  --for, RIPWIRE_PARSE_THREADS=1 vs =8 — MODEL-RICH sections cmp-equal ($( wc -c <"$TMP/rone.rich" | tr -d ' ' ) B)"
+else no "S  --for, RIPWIRE_PARSE_THREADS=1 vs =8 — MODEL-RICH sections differ or are empty ($( wc -c <"$TMP/rone.rich" | tr -d ' ' ) / $( wc -c <"$TMP/rmany.rich" | tr -d ' ' ) B)"; fi
+for k in 1:MODEL 3:GRAPH; do
+    section "$TMP/rone.snap" "${k%%:*}" >"$TMP/rone.sec"; section "$TMP/defA.snap" "${k%%:*}" >"$TMP/defA.sec"
+    if [ -s "$TMP/rone.sec" ] && cmp -s "$TMP/rone.sec" "$TMP/defA.sec"; then ok "S  the ${k#*:} section a --for run recorded is the one the map recorded ($( wc -c <"$TMP/rone.sec" | tr -d ' ' ) B)"
+    else no "S  the ${k#*:} section a --for run recorded differs from the map's ($( wc -c <"$TMP/rone.sec" | tr -d ' ' ) / $( wc -c <"$TMP/defA.sec" | tr -d ' ' ) B, $( cmp "$TMP/rone.sec" "$TMP/defA.sec" 2>&1 | head -1 | sed 's/.* differ: //' ))"; fi
+done
 
 # ── F: the families the merge orders, decoded ─────────────────────────────────────────────────────
 python3 -I "$TMP/fam.py" "$TMP/defA.snap" >"$TMP/fam.txt"
