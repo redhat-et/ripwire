@@ -902,7 +902,7 @@ agents did not use, so its floors move to ~10pp under the new measured values in
 | `skillevalcheck.sh` split=dev | bm25-desc hit@1 | 54.8% | 59.0% | 36.0% | 18.8pp |
 
 The arm that required stop-rule sentences in four descriptions is retired; the sep-auc floor is unmoved
-(0.843 measured vs 0.83).
+(0.875 measured vs 0.83).
 
 **Union is primary (same day, owner decision).** The two lexical arms were tuned to complement each
 other: one shape of prompt routes by the description (`bm25-desc`), another by the body
