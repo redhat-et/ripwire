@@ -889,14 +889,23 @@ struct ResolveWorker : ResolveRefs
     std::size_t ladderByFile = 0;   // RESOLVER-LADDER: the calls answered by file run (ladderProvedByFile), `[mem] ladder by_file=`
     // RESOLVER-LADDER stage 0: the per-name histogram is kept only under RIPWIRE_STATS (out.nameHist; reportNameHist)
     const bool nameHistOn = memstats::enabled();
-    void noteLadderCost( const Reference& r, std::size_t cands )
+    // the ladder asks since `candsBefore` (a ladderCands reading taken when this call reached the ladder)
+    void noteLadderCost( const Reference& r, std::size_t candsBefore )
     {
+        if( !nameHistOn )
+        {
+            return;
+        }
         NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
         ++h.ladderSites;
-        h.ladderCands += cands;
+        h.ladderCands += ladderCands - candsBefore;
     }
     void noteSplit( const Reference& r, std::span<const NodeId> tier, bool nameOnly, std::uint32_t targets )
     {
+        if( !nameHistOn )
+        {
+            return;
+        }
         NameResolveHist& h = out.nameHist[ std::string_view( r.calleeName ) ];
         bool same = false, imported = false, dir = false;
         for( const NodeId c : tier )
@@ -1456,6 +1465,45 @@ struct ResolveWorker : ResolveRefs
     static_assert( kLangCount <= 32 && kRefRoleCount <= 32, "the memo's language and role sets are 32-bit masks" );
     static constexpr std::size_t kLangCandMemoMin = 16;   // below this the walks are cheaper than the memo lookup
     HashMap<const rw::SmallVec<NodeId, 2>*, NameLangCandidates> langCandMemo;
+    // the whole-name path for a name with many definitions: the language filter's survivors, memoized per (name,
+    // language) — on a single root only (sameRoot is then constant-true), for the name's whole list. RESOLVER-LADDER: also
+    // the name's list minus its function-local definitions (ReachOutside's `outside`, one list per name for the worker's
+    // life), which a call no local holds names instead — openclaw's object-literal `assertCurrent()` methods made that the
+    // path of most member calls, every one asked per candidate. The per-call answer (reachOutside.scratch) is not a list a
+    // memo can key.
+    auto langCandMemoKeys( bool multiRoot, bool localsYield, const rw::SmallVec<NodeId, 2>& nameIds, const rw::SmallVec<NodeId, 2>& baseIds,
+                           const rw::SmallVec<NodeId, 2>& wholeName ) const -> bool
+    {
+        const bool keyable = &nameIds == &baseIds || ( localsYield && &nameIds != &reachOutside.scratch );
+        return !multiRoot && &baseIds == &wholeName && keyable && nameIds.size() >= kLangCandMemoMin;
+    }
+    // fills the empty `cand` from the memo of (nameIds, r.lang) and returns that memo; when the list minus the locals
+    // left no candidate, the per-call path admits from the whole list, and its loop stops at the FIRST compatible
+    // candidate (its condition re-reads cand.empty()): the same here, returning nullptr (cand is then no memoized list)
+    auto memoizedCandidates( const Reference& r, const rw::SmallVec<NodeId, 2>& nameIds, const rw::SmallVec<NodeId, 2>& baseIds,
+                             std::vector<NodeId>& cand ) -> LangCandidates*
+    {
+        NameLangCandidates& memo    = langCandMemo[ &nameIds ];
+        const std::size_t   langIdx = static_cast<std::size_t>( r.lang );
+        ASSUME( langIdx < kLangCount, "a reference's language is a Lang enumerator" );
+        if( ( memo.filledLangs >> langIdx & 1u ) == 0 )
+        {
+            fillLangCandidates( nameIds, r.lang, memo.byLang[ langIdx ] );
+            memo.filledLangs |= 1u << langIdx;
+        }
+        LangCandidates& lists = memo.byLang[ langIdx ];
+        cand.assign( lists.ids.begin(), lists.ids.end() );
+        if( !cand.empty() || &nameIds == &baseIds )
+        {
+            return &lists;
+        }
+        const auto first = std::ranges::find_if( baseIds, [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ); } );
+        if( first != baseIds.end() )
+        {
+            cand.push_back( *first );   // sameRoot is constant-true on a single root
+        }
+        return nullptr;
+    }
     // the candidates of `cand` the ladder proves, in cand's order, appended to `proved`.
     // LADDER-GROUPS: a whole memoized list is asked by group (cand only ever loses candidates while candMemo is set, so the
     // same size is the same list); any other list candidate by candidate, as before
@@ -1520,20 +1568,39 @@ struct ResolveWorker : ResolveRefs
         {
             return;   // a local or parameter of the caller spelled like the callee proves no candidate (ladderProves)
         }
-        const FileRuns&      runs = fileRunsOf( memo );
-        const std::uint32_t  kNoRun = 0xFFFFFFFFu;
-        const auto runOf = [ & ]( std::uint32_t file )
+        const FileRuns&                   runs = fileRunsOf( memo );
+        const std::vector<std::uint32_t>& hit  = fileRunsRead( ref, runs );
+        const std::uint32_t               own  = fileRunOf( runs, ref.fileId );
+        for( const std::uint32_t k : hit )
         {
-            const auto at = std::lower_bound( runs.files.begin(), runs.files.end(), file );
-            return at != runs.files.end() && *at == file ? std::uint32_t( at - runs.files.begin() ) : kNoRun;
-        };
+            for( std::uint32_t at = runs.start[ k ]; at < runs.start[ k + 1 ]; ++at )
+            {
+                const NodeId c = memo.ids[ at ];
+                ++ladderCands;
+                if( k != own || !localDefOutOfReach( ing, c, ref ) )   // the caller's own file first, as ladderProves asks it
+                {
+                    proved.push_back( c );
+                }
+            }
+        }
+    }
+    static constexpr std::uint32_t kNoFileRun = 0xFFFFFFFFu;
+    static auto fileRunOf( const FileRuns& runs, std::uint32_t file ) -> std::uint32_t
+    {
+        const auto at = std::lower_bound( runs.files.begin(), runs.files.end(), file );
+        return at != runs.files.end() && *at == file ? std::uint32_t( at - runs.files.begin() ) : kNoFileRun;
+    }
+    // the runs a file-decided bare call reads, ascending and unique: the included files' (walking whichever is smaller,
+    // the caller's include set or the list's files), the .d.ts ones (JS / TS) and its own
+    auto fileRunsRead( const Reference& ref, const FileRuns& runs ) -> const std::vector<std::uint32_t>&
+    {
         std::vector<std::uint32_t>& hit = ladderOpenScratch;   // the runs read, by index
         hit.clear();
         if( fileIncludes.setSize( ref.fileId ) < runs.files.size() )
         {
             fileIncludes.forEach( ref.fileId, [ & ]( std::uint32_t file )
             {
-                if( const std::uint32_t k = runOf( file ); k != kNoRun )
+                if( const std::uint32_t k = fileRunOf( runs, file ); k != kNoFileRun )
                 {
                     hit.push_back( k );
                 }
@@ -1559,27 +1626,16 @@ struct ResolveWorker : ResolveRefs
                 }
             }
         }
-        const std::uint32_t own = runOf( ref.fileId );
-        if( own != kNoRun )
+        const std::uint32_t own = fileRunOf( runs, ref.fileId );
+        if( own != kNoFileRun )
         {
             hit.push_back( own );
         }
         std::sort( hit.begin(), hit.end() );
         hit.erase( std::unique( hit.begin(), hit.end() ), hit.end() );
-        for( const std::uint32_t k : hit )
-        {
-            for( std::uint32_t at = runs.start[ k ]; at < runs.start[ k + 1 ]; ++at )
-            {
-                const NodeId c = memo.ids[ at ];
-                ++ladderCands;
-                if( k != own || !localDefOutOfReach( ing, c, ref ) )   // the caller's own file first, as ladderProves asks it
-                {
-                    proved.push_back( c );
-                }
-            }
-        }
+        return hit;
     }
-    auto fillLangCandidates( const rw::SmallVec<NodeId, 2>& ids, Lang lang, LangCandidates& out )
+    void fillLangCandidates( const rw::SmallVec<NodeId, 2>& ids, Lang lang, LangCandidates& out )
     {
         for( NodeId c : ids )
         {
@@ -2742,36 +2798,9 @@ struct ResolveWorker : ResolveRefs
                         continue;
                     }
                 }
-                else if( !multiRoot && baseIds == &it->second && ( nameIds == baseIds || ( localsYield && nameIds != &reachOutside.scratch ) ) && cand.empty()
-                         && nameIds->size() >= kLangCandMemoMin )
+                else if( cand.empty() && langCandMemoKeys( multiRoot, localsYield, *nameIds, *baseIds, it->second ) )
                 {
-                    // the whole-name path for a name with many definitions: the language filter's survivors, memoized
-                    // per (name, language) — sameRoot is constant-true on a single root, so they are this loop's own.
-                    // RESOLVER-LADDER: also the name's list minus its function-local definitions (ReachOutside's `outside`, one
-                    // list per name for the worker's life), which a call no local holds names instead — openclaw's object-literal
-                    // `assertCurrent()` methods made that the path of most member calls, every one asked per candidate. Only the
-                    // per-call answer (reachOutside.scratch) is not a list a memo can key.
-                    NameLangCandidates& memo    = langCandMemo[ nameIds ];
-                    const std::size_t   langIdx = static_cast<std::size_t>( r.lang );
-                    ASSUME( langIdx < kLangCount, "a reference's language is a Lang enumerator" );
-                    if( ( memo.filledLangs >> langIdx & 1u ) == 0 )
-                    {
-                        fillLangCandidates( *nameIds, r.lang, memo.byLang[ langIdx ] );
-                        memo.filledLangs |= 1u << langIdx;
-                    }
-                    candMemo = &memo.byLang[ langIdx ];
-                    cand.assign( candMemo->ids.begin(), candMemo->ids.end() );
-                    if( cand.empty() && nameIds != baseIds )
-                    {
-                        // nothing reachable survived: the per-call path below then admits from the whole list, and its loop
-                        // stops at the FIRST compatible candidate (its condition re-reads cand.empty()); the same here
-                        candMemo = nullptr;
-                        const auto first = std::ranges::find_if( *baseIds, [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ); } );
-                        if( first != baseIds->end() )
-                        {
-                            cand.push_back( *first );   // sameRoot is constant-true on a single root
-                        }
-                    }
+                    candMemo = memoizedCandidates( r, *nameIds, *baseIds, cand );
                 }
                 else
                 {
@@ -3004,10 +3033,7 @@ struct ResolveWorker : ResolveRefs
                     // the whole proven list here, swapped or not; empty (a name-only call: nameOnly enters this block false) it cuts nothing
                     freeDeclReach.keepDeclared( freeDeclLookup, r, provedScratch, cand, ownerIsClassFn, declaredScratch );
                 }
-                if( nameHistOn )
-                {
-                    noteLadderCost( r, ladderCands - ladderCandsBefore );
-                }
+                noteLadderCost( r, ladderCandsBefore );
                 // a name-only MEMBER call never reaches a free function where the language has no way to (Python, Go, C++,
                 // Rust, Ruby, Java, C#, Swift: a function is reached through a member only as a method, or through a module
                 // alias, which proves itself above) — JS/TS object properties, Kotlin extensions and C function-pointer fields
@@ -3579,10 +3605,7 @@ struct ResolveWorker : ResolveRefs
                 {
                     ++out.ambOut[r.fromSymbol];
                     splitPick = true;
-                    if( nameHistOn )
-                    {
-                        noteSplit( r, tier, nameOnly, pickTargets );
-                    }
+                    noteSplit( r, tier, nameOnly, pickTargets );
                 }
             }
             // A4-R5 provenance (visible today, no serialize change): a cross-language binding edge is resolved via a
