@@ -31,21 +31,6 @@ namespace
 // fallback for any caller that somehow crawls with a zero ceiling.
 // (kBinarySniffCap moved to ingest.h — see rw::looksBinary there, now shared with grep's aux-file scan.)
 
-// saveCache's balanced lexical-index merge carries odd runs with memcpy. Keep the
-// payload's byte-copy contract explicit while preserving the former pair ordering.
-struct LexPair
-{
-    std::uint64_t hash;
-    std::uint32_t slot;
-
-    friend constexpr bool operator<( const LexPair& lhs, const LexPair& rhs )
-    {
-        return lhs.hash < rhs.hash || ( lhs.hash == rhs.hash && lhs.slot < rhs.slot );
-    }
-};
-
-static_assert( std::is_trivially_copyable_v<LexPair> );
-
 // ---- the extension -> {lang, grammar fn, query file} table (DOD, no per-file switch) ----
 using LangFn = const TSLanguage* (*)( void );
 
@@ -630,6 +615,7 @@ FileHealth measureFileHealth( TSNode root, std::string_view bytes )
     // lets the ERROR walk below dedup against them with std::lower_bound instead of a per-span scan.
     const std::size_t         sample = bytes.size() < kHealthWsSampleBytes ? bytes.size() : kHealthWsSampleBytes;
     std::uint32_t              ws    = 0;
+    std::uint32_t              nl    = 0;
     std::vector<std::uint32_t> badUtf8Positions;
     for( std::size_t i = 0; i < sample; )
     {
@@ -647,10 +633,12 @@ FileHealth measureFileHealth( TSNode root, std::string_view bytes )
             {
                 ++ws;
             }
+            nl += ( c == '\n' ) ? 1u : 0u;
         }
         i += std::size_t( seqLen );
     }
     h.wsBytes = ws;
+    h.nlBytes = nl;
 
     // Invalid UTF-8 in the leading sample is unparseable content by construction, but tree-sitter's own
     // error recovery does not reliably surface it as an ERROR/MISSING node (a garbage byte run can be

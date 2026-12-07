@@ -172,7 +172,9 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 60;           // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
+constexpr std::uint32_t kCacheVersion = 61;           // 61: lane minified-lex — the FILE record gains a seventh FileHealth u32, nlBytes (the
+                                                      //     leading sample's newlines: isMinifiedHealth's long-line condition), after useBoundsBlanked.
+                                                      // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
                                                       //     (lintrules.h kConstructShapeTags, appended); an older record lacks those hits.
                                                       // 59: #995 CYCLE-TYPECHECK-EXCLUDE — an include record gains the isDeferred u8 (Include::isDeferred,
                                                       //     after the target): a Python import under `if TYPE_CHECKING:` or in a function body.
@@ -413,7 +415,12 @@ constexpr std::uint32_t kCacheVersion = 60;           // 60: lane qd-debug-lefto
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 372;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 374;          // bump on any grammar/.scm/extraction change
+                                                      // 374 = 2026-12-07, lane minified-lex (rich file tag 375): a minified-suspect file (ingest.h isMinifiedHealth,
+                                                      //   now with its long-line condition) keeps only its top-level defs; its nested defs, the bindings and route
+                                                      //   uses inside them and every reference from the file are dropped at extraction (ingest_parsepool.h
+                                                      //   keepTopLevelFactsOnly; owner 12-07). kCacheVersion 61 (FileHealth::nlBytes).
+                                                      // --- history: 372 ---
                                                       // 372 = 2026-12-04, int-071 round 2: ONE bump (rich file tag 373) for the CX-PARITY review fixes (Elixir default
                                                       //   arms and rescue/catch handlers, Elixir fn lambdas, with/else default, Java `case null, default`): cx/ccx/nest
                                                       //   move at ingest. kCacheVersion unchanged (59). Caches written by 370-371 hold the round-1 numbers.
@@ -2774,8 +2781,8 @@ inline void writeDef( ByteW& w, const RawDef& d, bool withLex, std::size_t fileD
         const unsigned tfWidth  = maxTf <= 0xFFu ? 1u : maxTf <= 0xFFFFu ? 2u : 4u;   // exact-preserving by construction
         const unsigned idxWidth = lexDictIndexWidth( fileDictCount );
         w.u8( std::uint8_t( tfWidth ) );
-        // rowDictIndex: this def's precomputed dict indices (saveCache assigns them during the k-way
-        // dict merge — no per-hash search here), ascending because the row is sorted. One bulk extend +
+        // rowDictIndex: this def's dict indices (saveCache's lexRowDictIndices, just before this call),
+        // ascending because the row is sorted. One bulk extend +
         // specialized fill loops per width — no per-byte push_back on this multi-million-pair seam.
         const std::size_t count = d.lex.tokenTfs.size();
         char*             p     = w.extend( count * ( idxWidth + tfWidth ) );
@@ -3076,6 +3083,7 @@ inline bool readRecordHead( ByteR& r, std::string_view& relOut, CachedRecordHead
     head.health.wsBytes   = r.u32();
     head.health.macroBlanked     = r.u32();  // v20: member-macro re-parse — rides the record so the disclosure survives a warm run
     head.health.useBoundsBlanked = r.u32();  // v44: its Rust layer (use<..> bounds blanked) — same reason
+    head.health.nlBytes          = r.u32();  // v61: newlines in the leading sample (ingest.h isMinifiedHealth's line condition)
     FileFactCounts& c = head.counts;         // v49: the eight family counts, in the body's family order
     c.defs       = r.u32();
     c.refs       = r.u32();
@@ -3783,6 +3791,85 @@ inline void finishCacheBlob( ByteW& w, CacheBlobIndex& index )
     ASSUME( w.offset() == tableOffset + std::uint64_t( entryCount ) * kCacheEntryBytes + kCacheTrailerBytes );
 }
 
+// H3 (v10): one file's subtoken DICTIONARY — the sorted, distinct union of its def rows (each row is already sorted and
+// distinct, lexindex.h buildDefLexStats). Rows are folded in as a binary counter of pairwise std::set_union steps:
+// level k holds the union of 2^k rows, so at most log2(rows) runs are alive and every run is a set of distinct hashes,
+// never longer than the dictionary itself. MINIFIED-LEX: the earlier form concatenated every (hash, row slot) pair of the
+// file into one buffer and merge-sorted it through a second, 36 B per pair live at once. Nested spans re-tokenize the same
+// text, so a minified bundle's pairs grow with depth x size while its distinct subtokens do not: vllm's 1.5 MB
+// swagger-ui-bundle.js (6.8 K defs) took its cold peak from ~770 MiB to 2.1 GiB in that buffer alone. The union is the
+// same sorted distinct set either way, so the record bytes are unchanged (test/minifiedlexpeakcheck.sh).
+class LexDictUnion
+{
+public:
+    void add( std::span<const std::uint64_t> row )
+    {
+        if( row.empty() )
+        {
+            return;
+        }
+        carry_.assign( row.begin(), row.end() );
+        std::size_t level = 0;
+        for( ; level < levels_.size() && !levels_[level].empty(); ++level )
+        {
+            unite( levels_[level], carry_ );
+            levels_[level].clear();
+        }
+        if( level == levels_.size() )
+        {
+            levels_.emplace_back();
+        }
+        levels_[level].swap( carry_ );   // the level takes the run; carry_ keeps the old level's capacity for the next row
+    }
+
+    // the dictionary, ascending and distinct; the counter is empty again for the next file
+    void finish( std::vector<std::uint64_t>& dict )
+    {
+        dict.clear();
+        for( std::vector<std::uint64_t>& run : levels_ )
+        {
+            if( !run.empty() )
+            {
+                unite( run, dict );
+                run.clear();
+            }
+        }
+    }
+
+    // The widest run the counter held, in hashes: what its memory grows with (RIPWIRE_STATS `[mem] save_cache_lex`).
+    std::size_t widestRun() const noexcept { return widest_; }
+
+private:
+    // into := run ∪ into (both sorted and distinct)
+    void unite( const std::vector<std::uint64_t>& run, std::vector<std::uint64_t>& into )
+    {
+        scratch_.resize( run.size() + into.size() );
+        const auto end = std::set_union( run.begin(), run.end(), into.begin(), into.end(), scratch_.begin() );
+        scratch_.resize( std::size_t( end - scratch_.begin() ) );
+        widest_ = std::max( widest_, scratch_.size() );
+        into.swap( scratch_ );
+    }
+
+    std::vector<std::vector<std::uint64_t>> levels_;
+    std::vector<std::uint64_t>              carry_, scratch_;
+    std::size_t                             widest_ = 0;
+};
+
+// One def row's dict indices, in row order: the row is sorted and every hash is in `dict`, so each lookup starts where the
+// last one ended.
+inline void lexRowDictIndices( std::span<const std::uint64_t> dict, std::span<const std::uint64_t> row, std::vector<std::uint32_t>& out )
+{
+    out.resize( row.size() );
+    const std::uint64_t* cursor = dict.data();
+    const std::uint64_t* const dictEnd = dict.data() + dict.size();
+    for( std::size_t k = 0; k < row.size(); ++k )
+    {
+        cursor = std::lower_bound( cursor, dictEnd, row[k] );
+        ASSUME( cursor != dictEnd && *cursor == row[k] );
+        out[k] = std::uint32_t( cursor - dict.data() );
+    }
+}
+
 // write the cache atomically (path.tmp → rename); groups the merged raw facts back by file.
 // T5: `rootDir` is the CURRENT invocation's ingest root — every file key is stored root-relative
 // (relForHash) rather than verbatim, so the cache blob is committable/portable (see kCacheVersion=3).
@@ -3932,10 +4019,10 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
     {
         PROFILE_SCOPE_DESCRIBE( "ingest/saveCache: serialize records" );
         std::vector<std::uint64_t> fileDict;                                   // per-file subtoken dictionary, reused across files
-        std::vector<LexPair>       mergeA, mergeB;                             // ping-pong buffers of the balanced run-merge, reused
-        std::vector<std::size_t>   runOffsets, nextRunOffsets;                 // sorted-run bounds inside the ping-pong buffer
-        std::vector<std::uint32_t> pairDictIndex;                              // pair slot → dict index, in def-row order
-        std::string                carryBuf;                                   // one carry-over record, verified before it is appended
+        LexDictUnion               dictUnion;                                  // builds it from the file's rows, reused
+        std::vector<std::uint32_t> rowDictIndex;                               // one def row's dict indices, reused
+        std::size_t                lexPairs = 0, widestFilePairs = 0, widestFileDict = 0;   // RIPWIRE_STATS `[mem] save_cache_lex`
+        std::string                carryBuf;                                  // one carry-over record, verified before it is appended
         for( const CacheWriteRow& row : plan )
         {
             if( w.b.size() >= kSaveWindowBytes )   // a record boundary: no record straddles a window, so its bytes are whole in `w`
@@ -3973,6 +4060,7 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 w.u32( fh.errNodes );  w.u32( fh.errBytes );  w.u32( fh.fileBytes );  w.u32( fh.wsBytes );
                 w.u32( fh.macroBlanked );   // v20: the member-macro re-parse's per-file count (0 ⇒ the first parse was kept)
                 w.u32( fh.useBoundsBlanked );   // v44: the Rust precise-capture re-parse's per-file count (0 ⇒ first parse kept)
+                w.u32( fh.nlBytes );            // v61: newlines in the leading sample (MINIFIED-LEX)
             }
             // v49: the head copy of the eight family counts (readRecordHead), in the body's family order
             for( const std::size_t familyCount : { std::size_t( ix.defIndex[f].size() ), ix.refIndex[f].size(), std::size_t( ix.incIndex[f].size() ),
@@ -3987,76 +4075,27 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                 // H3 (v10): the sorted union of this file's def rows — subtokens repeat heavily across a
                 // file's defs (nested spans re-tokenize the same text), so hoisting each distinct hash into
                 // ONE per-file dictionary and storing narrow indices per row shrinks the rich blob's
-                // postings from 12 B/pair to ~dictShare×8 + idxWidth + tfWidth bytes. Every row is ALREADY
-                // sorted (lexindex.h buildDefLexStats), so the dict is a BALANCED PAIRWISE MERGE over the
-                // rows (P·log2(rows) sequential std::merge steps — measured cheaper than both a flat
-                // O(P log P) sort and a per-element k-way heap), and the final merged (hash, slot) order
-                // assigns every row position's dict index in one walk. Deterministic: equal hashes all land
-                // on the same dict entry regardless of slot order. This is the --index-out / prime hot path.
-                fileDict.clear();
-                mergeA.clear();
-                runOffsets.clear();
-                runOffsets.push_back( 0 );
-                std::uint32_t slotCount = 0;
+                // postings from 12 B/pair to ~dictShare×8 + idxWidth + tfWidth bytes. LexDictUnion builds it in
+                // memory bounded by the dictionary, not the file's pair count (MINIFIED-LEX); each row's indices are
+                // looked up as the row is written. Deterministic: the dict is the sorted distinct set of hashes.
+                std::size_t filePairs = 0;
                 for( const std::uint32_t i : ix.defIndex[f] )
                 {
-                    const std::vector<std::uint64_t>& row = defs[i].lex.tokenHashes;
-                    for( const std::uint64_t hash : row )
-                    {
-                        mergeA.push_back( LexPair{ hash, slotCount++ } );   // braced, not emplace_back( a, b ): aggregate emplace needs P0960, absent in Clang < 20 (CI's Xcode 15.4)
-                    }
-                    if( !row.empty() )
-                    {
-                        runOffsets.push_back( mergeA.size() );
-                    }
+                    dictUnion.add( defs[i].lex.tokenHashes );
+                    filePairs += defs[i].lex.tokenHashes.size();
                 }
-                std::vector<LexPair>* src = &mergeA;
-                std::vector<LexPair>* dst = &mergeB;
-                while( runOffsets.size() > 2 ) // > 1 run left → one merge pass
-                {
-                    dst->resize( src->size() ); // exact pass size — merges write via raw pointers,
-                    nextRunOffsets.clear(); //   no per-element back_inserter capacity branch
-                    nextRunOffsets.push_back( 0 );
-                    LexPair* writeCursor = dst->data();
-                    for( std::size_t runIndex = 0; runIndex + 1 < runOffsets.size(); runIndex += 2 )
-                    {
-                        const std::size_t lo = runOffsets[runIndex];
-                        const std::size_t mid = runOffsets[runIndex + 1];
-                        if( runIndex + 2 < runOffsets.size() ) // a full pair of runs → merge them
-                        {
-                            const std::size_t hi = runOffsets[runIndex + 2];
-                            writeCursor = std::merge( src->data() + lo, src->data() + mid, src->data() + mid, src->data() + hi, writeCursor );
-                        }
-                        else // odd tail run: carry over
-                        {
-                            std::memcpy( writeCursor, src->data() + lo, ( mid - lo ) * sizeof( LexPair ) );
-                            writeCursor += mid - lo;
-                        }
-                        nextRunOffsets.push_back( std::size_t( writeCursor - dst->data() ) );
-                    }
-                    runOffsets.swap( nextRunOffsets );
-                    std::swap( src, dst );
-                }
-                pairDictIndex.resize( slotCount );
-                for( const auto& [hash, slot] : *src )
-                {
-                    if( fileDict.empty() || fileDict.back() != hash )
-                    {
-                        fileDict.push_back( hash );
-                    }
-                    pairDictIndex[slot] = std::uint32_t( fileDict.size() - 1 );
-                }
+                dictUnion.finish( fileDict );
+                lexPairs += filePairs;
+                widestFilePairs = std::max( widestFilePairs, filePairs );
+                widestFileDict  = std::max( widestFileDict, fileDict.size() );
                 w.u32( std::uint32_t( fileDict.size() ) );
                 w.raw( fileDict.data(), fileDict.size() * sizeof( std::uint64_t ) );
             }
             w.u32( std::uint32_t( ix.defIndex[f].size() ) );
+            for( const std::uint32_t i : ix.defIndex[f] )
             {
-                std::size_t rowOffset = 0; // running slot offset into pairDictIndex
-                for( std::uint32_t i : ix.defIndex[f] )
-                {
-                    writeDef( w, defs[i], /*withLex=*/true, fileDict.size(), pairDictIndex.data() + rowOffset );
-                    rowOffset += defs[i].lex.tokenHashes.size();
-                }
+                lexRowDictIndices( fileDict, defs[i].lex.tokenHashes, rowDictIndex );
+                writeDef( w, defs[i], /*withLex=*/true, fileDict.size(), rowDictIndex.data() );
             }
             w.u32( std::uint32_t( ix.refIndex[f].size() ) );
             for( std::uint32_t i : ix.refIndex[f] )
@@ -4113,6 +4152,11 @@ inline CacheSaveFacts saveCache( const std::string& path, std::string_view rootD
                                          f < fileHash.size() ? fileHash[f] : 0,
                                          std::uint32_t( w.b.size() - recStart ),
                                          recordSum32( std::string_view( w.b.data() + recStart, w.b.size() - recStart ) ) } );
+        }
+        if( memstats::enabled() )   // what the dictionary build held: its widest run, against the pairs the old pair buffer held at once
+        {
+            rw::emitTo( stderr, "[mem] save_cache_lex pairs={} widest_file_pairs={} widest_file_dict={} widest_union_run={}\n",
+                        lexPairs, widestFilePairs, widestFileDict, dictUnion.widestRun() );
         }
     }   // symmetric bare scope: serialize-records profiling span
 

@@ -2539,6 +2539,8 @@ struct FileHealth
                                       // errBytes above always describe the parse extraction actually read.
     std::uint32_t useBoundsBlanked = 0;   // its Rust layer (src/rustusebounds.h): precise-capturing use<..> bounds
                                           // blanked for the ADOPTED parse; 0 ⇒ the first parse was kept
+    std::uint32_t nlBytes   = 0;   // MINIFIED-LEX: '\n' bytes in the same leading sample as wsBytes (ingest.h isMinifiedHealth's
+                                   // long-line condition: a file of short import lines is not a bundle however few spaces it has)
 
     bool operator==( const FileHealth& ) const noexcept = default;   // the parse pool's "blob already holds this record" test
 };
@@ -3182,8 +3184,7 @@ inline void suppressShadowedReferences( IngestResult& ing )
         if( isVar )
         {
             // braced push_back, NOT emplace_back( a, b ): a PARENTHESIZED aggregate initialization needs
-            // P0960, which Clang gained in 20 — CI's Xcode 15.4 toolchain would reject it. Same reason
-            // ingest.cpp's LexPair rows are braced; see the note beside that push_back.
+            // P0960, which Clang gained in 20 — CI's Xcode 15.4 toolchain would reject it.
             ev.varSpans[ key ].push_back( VarSpan{ b.spanStart, b.spanEnd } );
         }
         else
