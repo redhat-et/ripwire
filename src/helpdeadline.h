@@ -585,9 +585,9 @@ template<class PrepareAbstain>
     {
         fd->reset( -1 );
     }
-    if( const int devNull = os::open( "/dev/null", O_WRONLY | O_CLOEXEC ); devNull >= 0 )
+    if( const pathguard::OwnedFd devNull( os::open( "/dev/null", O_WRONLY | O_CLOEXEC ) ); devNull.valid() )
     {
-        os::dup2( devNull, STDOUT_FILENO );
+        os::dup2( devNull.get(), STDOUT_FILENO );   // the copy on STDOUT_FILENO stays; the owner closes the original
     }
     if( const auto wait = std::chrono::ceil<std::chrono::milliseconds>( halfway - Clock::now() ).count(); wait > 0 )
     {
