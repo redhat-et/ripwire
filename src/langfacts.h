@@ -278,6 +278,15 @@ struct LangFacts
     /// the --for not-found ladder links a generated name to these definitions by name only (forreexport.h gen rung).
     bool generatedSchema = false;
 
+    /// Smali: a method is keyed by its whole `Lclass;->name(args)ret` spelling (the enclosing class token, `->`, the signature),
+    /// and an invoke by the same three tokens, so a definition and a call meet on one name that no other class's method of the
+    /// same short name shares (ingest_smali.h smaliQualifiedMethodName / smaliCallKey; a method outside a class is not indexed).
+    bool classArrowSignatureKeys = false;
+
+    /// Smali: a method_definition names no `body:` field; its statements are the named children after its method_signature,
+    /// and the first one is the body start (ingest_smali.h smaliFirstStatement). A method with none stays bodyless.
+    bool statementsAfterSignature = false;
+
     /// C++: defect-shape's whole-tree input is the macro-name set, and a changed C++ file (a .h reads as C++) can only be
     /// judged against the base's whole set. A changed C or Objective-C file does not need it, by today's behaviour
     /// (verbs_quality.h; pinned by test/qddegradecheck.sh (E3)).
@@ -842,7 +851,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
     { .lang = Lang::GDScript, .hashComment = true, .singleQuoteStrings = true, .assertionCalls = kGdAssertionCalls, .subjectDeclKeywords = kGdSubjectKeywords, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_" } },
     { .lang = Lang::Clojure, .assertionCalls = kClojureAssertionCalls, .api = { .mark = ApiMark::Default, .privateWords = kApiClojurePrivate } },
     { .lang = Lang::Proto, .generatedSchema = true, .fileEdges = FileEdges::NotApplicable },   // a schema: `import "x.proto"` is not read as a file edge yet
-    { .lang = Lang::Smali, .hashComment = true },
+    { .lang = Lang::Smali, .classArrowSignatureKeys = true, .statementsAfterSignature = true, .hashComment = true },
 } };
 
 /// The index of the first row that is not at its own Lang index, or the table size when every row is.
