@@ -1004,6 +1004,7 @@ for _g in \
     qdcouplingcheck \
     qdcycletypecheck \
     qddegradecheck \
+    qddepdeltacheck \
     qddialscheck \
     qdentryceilingcheck \
     qdfilescopecheck \
