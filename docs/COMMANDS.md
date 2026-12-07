@@ -3115,7 +3115,7 @@ $ ./build/ripwire . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity,dead
 
 ### `--quality-off=K[,K...]`
 
-**Answers:** (with --quality-delta) the super-linear kind's kill switch: super-linear turns the kind off, super-linear:<lang> one language's table (lang as the map spells it: cpp, c, py, ts, js, rs).
+**Answers:** (with --quality-delta) the super-linear kind's kill switch: super-linear, or super-linear:<lang> for one language's table (lang as the map spells it: cpp, c, py, ts, js, rs).
 
 Off, the kind computes no site on either side and prints no super-linear row; its acks are not judged stale. Any other name is refused (exit 1). RIPWIRE_QUALITY_OFF takes the same list (the MCP quality_delta tool; there an unknown name is ignored).
 
