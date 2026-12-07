@@ -34,6 +34,9 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-06, lane resolver-gaps R2 (PY-RAISE-CTOR): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 374 -> 376 (rich 377): a bare `raise X` / `raise m.X` records the call X() when the file binds X
+#   at module scope. kCacheVersion (59) and kQSnapCacheScheme (47) unchanged. Hash 01391967e2…770ce73.
 # 2026-12-06, lane resolver-gaps R1 (PY-PROPERTY-READ): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
 #   kIngestParserVerMirror 372 -> 374 (rich 375): Python attribute reads record RefRole::Subscript sites named after the attribute.
 #   kCacheVersion (59) and kQSnapCacheScheme (47) unchanged. Hash 56a0829085…c3c3fcc.

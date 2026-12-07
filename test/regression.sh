@@ -1053,6 +1053,7 @@ for _g in \
     queuehopcheck \
     racymtimecheck \
     radixsimdcheck \
+    raisectorcheck \
     rangecomposecheck \
     rankbycheck \
     reachcheck \

@@ -3043,6 +3043,13 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
     }
 }
 
+// A @reference.raise capture (`raise X`, `raise m.X`) whose raised name the file does not bind at module scope by a class or an
+// import (ingest_binds.h pyRaiseNamesModuleBinding): it may raise an instance, so it is no construction call.
+inline bool isUnboundRaiseCapture( const TagsFile& file, const TagsMatch& m )
+{
+    return m.refCap == "reference.raise" && !pyRaiseNamesModuleBinding( file.root, m.name.node, file.src );
+}
+
 // The reference captures that are not a plain use-site, each ending the match: an element access names its receiver class's
 // subscript operator, a Ruby mixin and a base-clause type are base edges (Emitted); a C++ cast keyword, an intrinsic JSX tag and a
 // using-DIRECTIVE are no reference at all (Drop). Keep: a plain use-site.
@@ -3073,9 +3080,11 @@ inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks,
     // (never a call edge — graph.h admits Call+Macro only), and the grammar KEYWORD forms
     // (`using namespace ns;` / `using enum E;`) are dropped here at capture time, where the
     // query predicate a tags pattern cannot express IS enforceable (see the helper's note).
+    // PY-RAISE-CTOR: a bare `raise X` whose X the file does not bind at module scope (isUnboundRaiseCapture) may raise an
+    // instance; the rest go on to the plain reference arm below as the call `X()`.
     if( ( lang == Lang::Cpp && isCppCastKeyword( m.name.text ) )
         || ( ( lang == Lang::TypeScript || lang == Lang::JavaScript ) && isJsxIntrinsicTagIdentifier( m.roleNode, m.name.node, m.name.text ) )
-        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) )
+        || ( m.refCap == "reference.import" && usingDeclarationIsDirective( m.roleNode ) ) || isUnboundRaiseCapture( file, m ) )
     {
         return CaptureFate::Drop;
     }
