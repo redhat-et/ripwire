@@ -326,15 +326,18 @@ inline std::string_view path_prepend_scope() { return "for this shell; put the s
 
 // ── process start and path intake ──────────────────────────────────────────────────────────────────────────
 // Inside the program a path is UTF-8 with '/' separators on every platform, so the spelling is fixed where a path
-// ENTERS — argv, the environment, an MCP argument — and nowhere else. Neither call has a POSIX name because POSIX
-// needs neither: argv is already the caller's bytes, stdio does no newline translation, and a path has one
-// separator. Both POSIX bodies are empty; a call compiles to nothing.
+// ENTERS — argv, the environment, an MCP argument — and nowhere else. No call here has a POSIX name because POSIX
+// needs none: argv is already the caller's bytes, stdio does no newline translation, and a path has one
+// separator. Every POSIX body is empty; a call compiles to nothing.
 // init_process: the first statement of main. (Windows: UTF-8 argv from the UTF-16 command line, binary
 //   stdin/stdout/stderr, and HOME/TMPDIR/XDG_CACHE_HOME/CODEX_HOME/CLAUDE_CONFIG_DIR in the program's spelling.)
+// normalize_path_env: one more path-valued environment variable the HOST reads, in the program's spelling; called
+//   right after init_process. (Windows: the same rewrite init_process gives its own list.)
 // normalize_path_arg: one argument the CALLER knows is a path — a positional root, a --cache= value, an MCP `path` —
 //   rewritten in place, never longer. (Windows: '\' becomes '/', Git Bash's "/c/..." becomes "C:/...".) A value that
 //   is not a path (a --grep pattern) must never reach it.
 [[gnu::always_inline]] inline void init_process( int&, char**& ) {}
+[[gnu::always_inline]] inline void normalize_path_env( const char* ) {}
 [[gnu::always_inline]] inline void normalize_path_arg( char* ) {}
 
 // path grammar: the three questions about a PROGRAM path (UTF-8, '/'-separated) whose answer is spelled differently
@@ -1278,6 +1281,7 @@ std::string which( std::string_view command );   // PATH is ';'-separated; PATHE
 inline std::string path_prepend_hint( std::string_view dir ) { return oswin::powerShellPathPrependHint( dir ); }
 inline std::string_view path_prepend_scope() { return oswin::kPowerShellPathPrependScope; }
 void init_process( int& argc, char**& argv );
+void normalize_path_env( const char* name );
 void normalize_path_arg( char* text );
 
 // path grammar (see the POSIX branch): pure logic over the program's spelling, inline on every platform

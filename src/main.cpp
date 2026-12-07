@@ -5028,6 +5028,7 @@ int main( int argc, char** argv )
     using namespace rw;
 
     rw::os::init_process( argc, argv );   // POSIX: nothing. Windows: UTF-8 argv, binary stdio, path-valued environment in the program's spelling
+    rw::os::normalize_path_env( "RIPWIRE_CACHE_DIR" );   // the host's own path-valued variable (#532), same spelling rule
 
     if( argc >= 2 && std::string_view( argv[1] ) == "wrap" )
     { // adoption recipe (subcommand, not a flag)
