@@ -760,6 +760,20 @@ grep -Fxq "ripwire: RIPWIRE_CACHE_DIR must be an absolute path — got 'relative
     && ok "(n) relative override is reported on a complete stderr line" \
     || no "(n) relative override did not produce the expected stderr line"
 
+# (n) the relative-override error prints ONCE per process: a --for asks the cache directory many times (15 on the
+# 12-02 measurement, each one printed the line), and the reader needs it once. RED on cab2d73d0 (#532's head).
+(
+    cd "$scratch" || exit 2
+    env -u XDG_CACHE_HOME RIPWIRE_CACHE_DIR='relative-cache' TMPDIR="$ignored" "$BIN" "$REPO" --for="where is main defined"
+) >"$scratch/relfor.out" 2>"$scratch/relfor.err"
+relfor_lines="$( grep -c 'RIPWIRE_CACHE_DIR must be an absolute path' "$scratch/relfor.err" )"
+relfor_bytes="$( wc -c <"$scratch/relfor.out" | tr -d ' ' )"
+if [ "$relfor_lines" -eq 1 ] && [ "$relfor_bytes" -gt 0 ]; then
+    ok "(n) a --for under a relative override prints the error once (1 line) and still answers ($relfor_bytes B)"
+else
+    no "(n) a --for under a relative override printed the error $relfor_lines time(s), answer $relfor_bytes B (want 1 and > 0)"
+fi
+
 # ── (s)/(t) CACHE-KEY: a root's served group (parse blobs + warm snapshots + VERB-FS records) is evicted and dated as one ──
 # Fake roots with sparse members, so the real 2 GiB budget is crossed without disk. Every date is inside the 30-day window:
 # only the byte-budget pass acts. Budget 2147483648, low water 7/8 of it = 1879048192. truncate's M is MiB (1048576).

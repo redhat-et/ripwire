@@ -7,19 +7,39 @@
 
 namespace rw
 {
-// parse a NUL-terminated "...=<u64>" value tail with the same reject rules as parsePosInt: empty /
-// non-numeric / signed / zero / overflow (so `--pack-budget-bytes=-1` no longer wraps to 2^64-1 and
-// `=abc` no longer silently becomes 0). First char must be a digit — strtoull would accept "-1" by wrapping.
-inline bool parsePosU64( const char* s, std::size_t& out ) noexcept
+// The leading-digit parse every "...=<n>" reader below shares: the first char must be a digit (strtoull would accept
+// "-1" by wrapping, and " 5" by skipping the space), and an overflow is a reject. `end` is where the digits stopped,
+// so each caller states its own rule for what may follow (nothing, or a K/M/G suffix) and its own range.
+struct LeadingDigits
+{
+    unsigned long long value = 0;
+    const char*        end   = nullptr;
+    bool               ok    = false;
+};
+
+inline LeadingDigits parseLeadingDigits( const char* s ) noexcept
 {
     if( s[0] < '0' || s[0] > '9' )
     {
-        return false;
+        return {};
     }
     char* end = nullptr;
     errno     = 0;
     const unsigned long long v = std::strtoull( s, &end, 10 );
-    if( end == s || *end != '\0' || v < 1 || errno == ERANGE || v > SIZE_MAX )
+    if( end == s || errno == ERANGE )
+    {
+        return {};
+    }
+    return { v, end, true };
+}
+
+// parse a NUL-terminated "...=<u64>" value tail with the same reject rules as parsePosInt: empty /
+// non-numeric / signed / zero / overflow (so `--pack-budget-bytes=-1` no longer wraps to 2^64-1 and
+// `=abc` no longer silently becomes 0).
+inline bool parsePosU64( const char* s, std::size_t& out ) noexcept
+{
+    const auto [v, end, ok] = parseLeadingDigits( s );
+    if( !ok || *end != '\0' || v < 1 || v > SIZE_MAX )
     {
         return false;
     }
@@ -31,13 +51,8 @@ inline bool parsePosU64( const char* s, std::size_t& out ) noexcept
 // negative / overflow. Kept separate so --limit / --top-k stay strictly positive (0 = "emit all" trap).
 inline bool parseNonNegInt( const char* s, int& out ) noexcept
 {
-    if( s[0] < '0' || s[0] > '9' )
-    {
-        return false; // reject "-1"/"" (strtol would wrap/accept)
-    }
-    char*      end = nullptr;
-    const long v   = std::strtol( s, &end, 10 );
-    if( end == s || *end != '\0' || v < 0 || v > 1000000000 )
+    const auto [v, end, ok] = parseLeadingDigits( s );
+    if( !ok || *end != '\0' || v > 1000000000 )
     {
         return false;
     }
@@ -50,17 +65,12 @@ inline bool parseNonNegInt( const char* s, int& out ) noexcept
 // rules as parsePosU64 (empty / signed / zero / bad-suffix / overflow). Used by --max-file-size.
 inline bool parseByteSize( const char* s, std::size_t& out ) noexcept
 {
-    if( s[0] < '0' || s[0] > '9' )
+    const auto [v, digitsEnd, ok] = parseLeadingDigits( s );
+    if( !ok || v < 1 )
     {
         return false;
     }
-    char* end = nullptr;
-    errno     = 0;
-    const unsigned long long v = std::strtoull( s, &end, 10 );
-    if( end == s || v < 1 || errno == ERANGE )
-    {
-        return false;
-    }
+    const char* end = digitsEnd;
 
     std::size_t mult = 1;
     if( *end != '\0' )                                        // an optional K/M/G scale suffix
