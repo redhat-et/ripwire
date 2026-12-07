@@ -918,7 +918,7 @@ inline std::pair<bool, gtl::btree_map<std::string, ManifestSide>> readGitSides( 
     gtl::btree_map<std::string, ManifestSide> sides;
     const bool batched = crossref::catFileBatch( root, names, [ & ]( const std::string& name, std::string_view type, std::string_view bytes )
     {
-        if( type == "missing" )
+        if( type == crossref::kCatFileMissing )
         {
             sides.emplace( name, ManifestSide{ true, std::nullopt } );
         }

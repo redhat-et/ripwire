@@ -2912,15 +2912,80 @@ inline CatFileHeader parseCatFileHeader( std::string_view header, std::string_vi
 
 // What one `git cat-file --batch` asks for: object ids (a header must name the id asked, and a missing object fails the batch),
 // or object names such as `<rev>:./<path>` (the header names the id git resolved, and "<name> missing" is an answer: the
-// callback sees type "missing" and no bytes).
+// callback sees type kCatFileMissing and no bytes).
 enum class CatFileAsk : std::uint8_t
 {
     Ids,
     Names
 };
+inline constexpr std::string_view kCatFileMissing = "missing";
 
-// One `git cat-file --batch` over `shas` (in order): onObject( sha, type, bytes ) per object. False when the batch did not
-// serve every object in full (a start failure, a missing object, a short read): the caller then cannot trust its walk.
+// The header of the object asked as `asked`: parseCatFileHeader's answer, or for a name git reports missing, type kCatFileMissing
+// with no payload.
+inline CatFileHeader catFileHeaderOf( std::string_view header, std::string_view asked, CatFileAsk ask ) noexcept
+{
+    if( ask == CatFileAsk::Ids )
+    {
+        return parseCatFileHeader( header, asked );
+    }
+    const bool missing = header.size() == asked.size() + 1 + kCatFileMissing.size() && header.starts_with( asked ) && header.ends_with( kCatFileMissing );
+    return missing ? CatFileHeader{ kCatFileMissing, 0 } : parseCatFileHeader( header, header.substr( 0, header.find( ' ' ) ) );
+}
+
+// One header line off the batch's output (empty when the pipe ended).
+inline std::string readCatFileHeaderLine( std::FILE* pipe )
+{
+    std::string header;
+    for( int c = std::fgetc( pipe ); c != EOF && c != '\n'; c = std::fgetc( pipe ) )
+    {
+        header.push_back( char( c ) );
+    }
+    return header;
+}
+
+// The payload `h` announced, then its framing LF (a name git reports missing has neither), into `body`: false on a short read.
+inline bool readCatFilePayload( std::FILE* pipe, const CatFileHeader& h, std::vector<char>& body )
+{
+    body.resize( h.type == kCatFileMissing ? 0 : std::size_t( h.size ) );
+    if( h.type == kCatFileMissing )
+    {
+        return true;
+    }
+    const std::size_t got = body.empty() ? 0 : std::fread( body.data(), 1, body.size(), pipe );
+    (void)std::fgetc( pipe );   // the framing LF after the payload
+    return got == body.size();
+}
+
+// The batch's input list written to a temp file and `git cat-file --batch` started over it: the pipe and the list's path, or a
+// null pipe (the list removed) when either could not be made.
+inline std::pair<std::FILE*, std::string> openCatFileBatch( const std::string& root, const std::vector<std::string>& asked )
+{
+    static std::atomic<std::uint64_t> listSeq{ 0 };
+    std::string listPath = quality::cacheDirLadder() + "/ripwire-crossref-trees-" + std::to_string( os::getpid() ) + "-"
+                         + std::to_string( listSeq.fetch_add( 1, std::memory_order_relaxed ) ) + ".shas";
+    std::FILE* lf = std::fopen( listPath.c_str(), "wb" );
+    if( !lf )
+    {
+        return { nullptr, {} };
+    }
+    for( const std::string& s : asked )
+    {
+        rw::emitTo( lf, "{}\n", s.c_str() );
+    }
+    std::fclose( lf );
+    const std::string cmd  = gitCmd( " -C " ) + shSingleQuote( root ) + " cat-file --batch < " + shSingleQuote( listPath ) + " 2>/dev/null";
+    std::FILE*        pipe = os::popen( cmd.c_str(), "r" );
+    if( !pipe )
+    {
+        os::unlink( listPath.c_str() );
+        return { nullptr, {} };
+    }
+    return { pipe, std::move( listPath ) };
+}
+
+// One `git cat-file --batch` over `shas` (in order; object names with CatFileAsk::Names): onObject( sha, type, bytes ) per object.
+// False when the batch did not serve every object in full (a start failure, a missing object id, a short read): the caller then
+// cannot trust its walk.
 template<class OnObject>
 inline bool catFileBatch( const std::string& root, const std::vector<std::string>& shas, OnObject onObject, CatFileAsk ask = CatFileAsk::Ids )
 {
@@ -2928,54 +2993,18 @@ inline bool catFileBatch( const std::string& root, const std::vector<std::string
     {
         return true;
     }
-    static std::atomic<std::uint64_t> listSeq{ 0 };
-    const std::string listPath = quality::cacheDirLadder() + "/ripwire-crossref-trees-" + std::to_string( os::getpid() ) + "-"
-                               + std::to_string( listSeq.fetch_add( 1, std::memory_order_relaxed ) ) + ".shas";
-    {
-        std::FILE* lf = std::fopen( listPath.c_str(), "wb" );
-        if( !lf )
-        {
-            return false;
-        }
-        for( const std::string& s : shas )
-        {
-            rw::emitTo( lf, "{}\n", s.c_str() );
-        }
-        std::fclose( lf );
-    }
-    const std::string cmd  = gitCmd( " -C " ) + shSingleQuote( root ) + " cat-file --batch < " + shSingleQuote( listPath ) + " 2>/dev/null";
-    std::FILE*        pipe = os::popen( cmd.c_str(), "r" );
+    const auto [ pipe, listPath ] = openCatFileBatch( root, shas );
     if( !pipe )
     {
-        os::unlink( listPath.c_str() );
         return false;
     }
     bool              ok = true;
-    std::string       header;
     std::vector<char> body;
     for( std::size_t served = 0; served < shas.size() && ok; ++served )
     {
-        header.clear();
-        for( int c = std::fgetc( pipe ); c != EOF && c != '\n'; c = std::fgetc( pipe ) )
-        {
-            header.push_back( char( c ) );
-        }
-        if( ask == CatFileAsk::Names && header.size() == shas[ served ].size() + 8 && header.starts_with( shas[ served ] ) && header.ends_with( " missing" ) )
-        {
-            ok = onObject( shas[ served ], std::string_view( "missing" ), std::string_view() );   // the name resolves to nothing: an answer
-            continue;
-        }
-        const std::string_view expected = ask == CatFileAsk::Names ? std::string_view( header ).substr( 0, header.find( ' ' ) ) : std::string_view( shas[ served ] );
-        const CatFileHeader    h        = parseCatFileHeader( header, expected );
-        if( h.size < 0 )
-        {
-            ok = false;   // "<sha> missing", an empty header (the pipe ended), or an answer for another object
-            break;
-        }
-        body.resize( std::size_t( h.size ) );
-        const std::size_t got = h.size > 0 ? std::fread( body.data(), 1, std::size_t( h.size ), pipe ) : 0;
-        (void)std::fgetc( pipe );   // the framing LF after the payload
-        ok = got == std::size_t( h.size ) && onObject( shas[ served ], h.type, std::string_view( body.data(), got ) );
+        const std::string   header = readCatFileHeaderLine( pipe );
+        const CatFileHeader h      = catFileHeaderOf( header, shas[ served ], ask );   // size -1: "<sha> missing", the pipe ended, another object
+        ok = h.size >= 0 && readCatFilePayload( pipe, h, body ) && onObject( shas[ served ], h.type, std::string_view( body.data(), body.size() ) );
     }
     os::pclose( pipe );
     os::unlink( listPath.c_str() );
