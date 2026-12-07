@@ -27,7 +27,7 @@ case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
 BASE_BIN="${BASE_BIN:-}"
 WORK="$( mktemp -d )"; trap 'rm -rf "$WORK"' EXIT
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 echo "qddepdeltacheck: BIN=$BIN"
 [ -x "$BIN" ] || { echo "  FAIL  no binary at $BIN"; exit 1; }
