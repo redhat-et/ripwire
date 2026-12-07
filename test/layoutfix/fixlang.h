@@ -10,4 +10,14 @@ namespace layoutfix
 enum class FixLang : std::uint8_t { A, B, C };   // a fixed underlying type: 1 B
 enum class FixScoped { X, Y };                    // scoped, no fixed type: int by the standard
 enum PlainColor { Red, Green };                   // unscoped, no fixed type: implementation-defined, never guessed
+enum class FixSplit                               // a head on two lines: the fixed type is on the second, 1 B (never the scoped 4)
+    : std::uint8_t { P, Q };
+enum class FixAllman                              // Allman: the scoped default `int` read through the `{` on the next line
+{
+    M,
+};
+namespace other
+{
+enum class Shade : unsigned char { Blue };        // 1 B here, but stdmembers.h's own unscoped Shade must not borrow it
+}   // namespace other
 }   // namespace layoutfix
