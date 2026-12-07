@@ -1519,6 +1519,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kBestSinceMaxBlobs` | `512` | — | history versions measured per call, newest first; more = cut |
 
+### `src/qdfilewalk.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxWorkers` | `8` | — | — |
+
 ### `src/quality.h`
 
 Discloses: **none**

@@ -504,6 +504,7 @@ gitoracle.h	loadOracleCache	Fate	1	range-checked against kFateTable in the same 
 REGA
 cat > "$TMP/reg_b1.tsv" <<'REGB1'
 infra/emit.h	emitTo	silent	1	not an answer path: std::print's failed write is made silent to keep fputs's contract, which the header documents
+infra/parallelfor.h	parallelFor	silent	1	not an answer path: a thread the platform refuses only makes the loop slower; the workers that started (always this thread) still claim every index, so every slot is written
 ingest_astquery.h	astQueryGrouped	silent	1	FINDING: a file whose query walk throws drops out of --match/--lint hits with no disclosure in any build; file held by the regexguard and crash-fixes lanes
 ingest_astquery.h	blobPoolWorker	alert-only	1	records in every build: the handler is the sink form DISCLOSE( ( BlobDefsSlot{ slot } ), WorkerThrew, … ), whose disclose() clears that blob's lines and marks it Failed, so the blob confirms no definition (its rows read kind="text"); the parenthesized sink is what the RECORDS pattern does not see
 ingest_astquery.h	spanTiersOfFiles	alert-only	1	FINDING (disclosure lane): a tier worker that throws leaves its files unclassified for --grep-in, silent in Release
