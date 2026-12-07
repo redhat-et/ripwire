@@ -74,8 +74,7 @@ for shape in ts tsn js member; do
         gen "$shape" "$n"
         run "${shape}_$n" "${shape}_$n"
         tag="${shape}_$n"
-        # status: a failed --defs run leaves defs empty, which FAILs the P arm below
-        defs=$( cd "$TMP/$tag" && "$BIN" . --defs="$helper" 2>/dev/null | grep -oE '<name q="'"$helper"'" defs="[0-9]+' | grep -oE '[0-9]+$' )
+        defs=$( cd "$TMP/$tag" && "$BIN" . --defs="$helper" 2>/dev/null | grep -oE '<name q="'"$helper"'" defs="[0-9]+' | grep -oE '[0-9]+$' )   # status: a failed --defs run leaves defs empty, which FAILs the P arm
         if [ "$(cat "$TMP/$tag.rc")" != 0 ]; then
             no "R  [$tag] the map run exited $(cat "$TMP/$tag.rc")"
         fi
