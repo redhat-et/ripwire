@@ -1230,7 +1230,7 @@ std::optional<int> resolveDeltaBasis( const MainDispatch& d, const std::string& 
         else if( !out.baseSel.isSidecarStale() && !out.baseSel.sidecarSymlinkRefused )
         { // the stale/healed case is silent by design — only the true "never baselined" case is informative. A refused
           // link (pathguard.h round 3) is not "never baselined" either, and pathguard has already said why on stderr.
-            rw::emitTo( stderr, "ripwire: no {} — auto-comparing the working tree vs git HEAD (commit the baseline with --quality-baseline to pin it)\n",
+            rw::emitTo( stderr, "ripwire: no {} — auto-comparing the working tree vs git HEAD; no pin needed (a --quality-baseline pin lapses at the next commit)\n",
                           baselineFile.c_str() );
         }
     }
