@@ -45,6 +45,13 @@
 #       name must carry the SAME 16-hex root field, qchurn included (P1-1's stated gap).
 #   (l) that key is a property of the ROOT, not its SPELLING: a trailing slash and a symlinked path add no
 #       new key.
+#   (s) CACHE-KEY: evicting a root's LAST parse blob takes its warm snapshots and VERB-FS records with it — a snapshot
+#       is named by its blob's identity, so without the blob nothing can ever serve it (budget.sh S5 left a 308 MB one).
+#  (s2) ...and inside one group a companion goes before the parse blob: one root over budget with three snapshot variants
+#       gives up its oldest variants, not its blob.
+#   (t) CACHE-KEY: least-recently-USED, per root. (t1) a run the snapshot serves refreshes the snapshot's mtime, not
+#       the blob's (the blob's is the stat gate's racy-rule reference); (t2) the sweep dates a root's parse blob by its
+#       group's newest member, so a root served today outlives a root merely written more recently.
 #
 # Sparse filler (truncate -s) keeps the ">2 GB" file logically oversized (what fs::file_size measures)
 # without touching real disk, so the gate stays fast — which is also why arms (h)-(j) can exercise the REAL
@@ -677,5 +684,88 @@ else
     fi
 fi
 
+
+# ── (s)/(t) CACHE-KEY: a root's served group (parse blobs + warm snapshots + VERB-FS records) is evicted and dated as one ──
+# Fake roots with sparse members, so the real 2 GiB budget is crossed without disk. Every date is inside the 30-day window:
+# only the byte-budget pass acts. Budget 2147483648, low water 7/8 of it = 1879048192. truncate's M is MiB (1048576).
+daysago(){ date -v-"$1"d +%Y%m%d%H%M 2>/dev/null || date -d "$1 days ago" +%Y%m%d%H%M; }
+sweeprun(){ env -u XDG_CACHE_HOME TMPDIR="$1" "$BIN" "$REPO" >"$1.out" 2>"$1.err"; }   # a cold run of the tiny root: its save sweeps
+gone(){ [ ! -e "$1" ]; }
+
+# (s) root A: its blob (6 days), its snapshot and grep record (4 days), against root B's blob (1 day). 2.32e9 is over
+#     budget and A's companions alone (15 MiB) do not reach low water, so A's blob must go; evicting it alone does, so the
+#     old sweep stopped there and left A's snapshot and grep record behind, reachable by nothing.
+CBN="$TMP/cachebase-orphan"; CDN="$CBN/ripwire"; mkdir -p "$CDN"
+AN=a7a7a7a7a7a7a7a7; BN=b8b8b8b8b8b8b8b8
+ABLOB="$CDN/ripwire-$AN-c60p372.bin"; ASNAP="$CDN/ripwire-warmsnap-$AN-0123456789abcdef-fedcba9876543210.bin"
+AGREP="$CDN/ripwire-verbfs-$AN-grep-00112233445566ff.bin"; BBLOB="$CDN/ripwire-$BN-c60p372.bin"
+truncate -s 1500M "$ABLOB"; truncate -s 10M "$ASNAP"; truncate -s 5M "$AGREP"; truncate -s 700M "$BBLOB"
+touch -t "$( daysago 6 )" "$ABLOB"; touch -t "$( daysago 4 )" "$ASNAP" "$AGREP"; touch -t "$( daysago 1 )" "$BBLOB"
+nseed=0; for f in "$ABLOB" "$ASNAP" "$AGREP" "$BBLOB"; do [ -e "$f" ] && nseed=$(( nseed + 1 )); done
+if [ "$nseed" -eq 4 ]; then ok "(s) seed: root A's blob, snapshot and grep record + root B's blob in place"; else no "(s) seed: $nseed of 4 files planted"; fi
+sweeprun "$CBN"
+if ! gone "$ABLOB"; then
+    no "(s) VACUOUS: the sweep did not evict root A's parse blob, so the arm saw no eviction to follow ($( grep -c . "$CBN.err" ) stderr line(s))"
+else
+    ok "(s) premise: the byte-budget sweep evicted root A's parse blob (the oldest group)"
+    left=""; for f in "$ASNAP" "$AGREP"; do gone "$f" || left="$left $( basename "$f" )"; done
+    [ -z "$left" ] && ok "(s) ...and took root A's warm snapshot and grep record with it: nothing left orphaned" \
+        || no "(s) evicting root A's last parse blob left$left behind, which no run can serve any more"
+fi
+[ -e "$BBLOB" ] && ok "(s) root B's newer blob survives: root A's group was enough" \
+    || no "(s) root B's blob was evicted too, though root A's group alone reached low water"
+
+# (s2) inside one group a companion goes before the parse blob: root C's blob (6 days) and three snapshot variants (5, 4
+#      and 3 days), 2.41e9 in all. One variant (0.31e9) does not reach low water and two (0.63e9) do, so the blob and the
+#      newest variant stay; the old sweep took the blob first and left all three variants unservable.
+CBV="$TMP/cachebase-variants"; CDV="$CBV/ripwire"; mkdir -p "$CDV"; CN=c9c9c9c9c9c9c9c9
+VBLOB="$CDV/ripwire-$CN-c60p372.bin"; truncate -s 1400M "$VBLOB"; touch -t "$( daysago 6 )" "$VBLOB"
+for v in 1 2 3; do truncate -s 300M "$CDV/ripwire-warmsnap-$CN-000000000000000$v-00000000000000aa.bin"; done
+touch -t "$( daysago 5 )" "$CDV/ripwire-warmsnap-$CN-0000000000000001-00000000000000aa.bin"
+touch -t "$( daysago 4 )" "$CDV/ripwire-warmsnap-$CN-0000000000000002-00000000000000aa.bin"
+touch -t "$( daysago 3 )" "$CDV/ripwire-warmsnap-$CN-0000000000000003-00000000000000aa.bin"
+sweeprun "$CBV"
+vleft="$( find "$CDV" -maxdepth 1 -name "ripwire-*$CN*" | sed "s#.*/ripwire-##; s/^$CN-c60p372.bin/blob/; s/-$CN//; s/-00000000000000aa.bin//; s/-00000000000000/-/" | sort | tr '\n' ' ' )"
+if [ "$vleft" = "blob warmsnap-03 " ]; then ok "(s2) one root over budget gave up its two oldest snapshot variants and kept its blob and newest variant"
+elif [ -e "$VBLOB" ] && [ "$( printf '%s' "$vleft" | wc -w | tr -d ' ' )" -eq 4 ]; then no "(s2) VACUOUS: the sweep evicted nothing of root C"
+else no "(s2) root C kept [$vleft], expected [blob warmsnap-03 ]: the sweep took the parse blob before its companions"; fi
+
+# (t1) a SERVED run refreshes its snapshot's mtime, and leaves the blob's alone.
+CBO="$TMP/cachebase-served"; mkdir -p "$CBO/ripwire"
+servedrun(){ env -u XDG_CACHE_HOME TMPDIR="$CBO" RIPWIRE_SNAPSHOT_STATS=1 "$BIN" "$REPO" >"$CBO.out" 2>"$CBO.err"; }
+servedrun; sleep 2; servedrun; servedrun                                 # record, leave the racy window, be served
+OSNAP="$( find "$CBO/ripwire" -mindepth 1 -maxdepth 2 -type f -name 'ripwire-warmsnap-*.bin' 2>/dev/null | head -1 )"
+OBLOB="$( find "$CBO/ripwire" -mindepth 1 -maxdepth 2 -type f -name 'ripwire-????????????????-c*p*.bin' 2>/dev/null | head -1 )"
+if [ -z "$OSNAP" ] || [ -z "$OBLOB" ]; then
+    no "(t1) VACUOUS: no warm snapshot ('$OSNAP') or parse blob ('$OBLOB') was recorded for the tiny root"
+else
+    touch -t "$( daysago 6 )" "$OSNAP"; snapwas="$( mtime_of "$OSNAP" )"; blobwas="$( mtime_of "$OBLOB" )"
+    servedrun
+    if ! grep -q 'model=loaded' "$CBO.err"; then
+        no "(t1) VACUOUS: the run was not served from the snapshot: $( grep -o 'snapshot-stats.*' "$CBO.err" )"
+    else
+        snapnow="$( mtime_of "$OSNAP" )"
+        [ "$snapnow" -gt "$snapwas" ] && ok "(t1) a served run refreshed its snapshot's mtime (6 days ago -> now)" \
+            || no "(t1) a served run left its snapshot's mtime at 6 days ago: the sweep dates a root in use by its last rewrite"
+        [ "$( mtime_of "$OBLOB" )" = "$blobwas" ] && ok "(t1) ...and left the parse blob's mtime alone (the stat gate's racy-rule reference)" \
+            || no "(t1) a served run moved the parse blob's mtime: the stat gate's racy reference moved with it"
+    fi
+fi
+
+# (t2) the sweep dates a root's blob by its group's newest member. Root A: blob written 6 days ago, snapshot served now.
+#      Root B: blob written 3 days ago, never served since. 2.41e9 is over budget and either blob alone reaches low water:
+#      least-recently-WRITTEN takes A's (the root in use), least-recently-USED takes B's.
+CBL="$TMP/cachebase-lru"; CDL="$CBL/ripwire"; mkdir -p "$CDL"
+LBLOB="$CDL/ripwire-$AN-c60p372.bin"; LSNAP="$CDL/ripwire-warmsnap-$AN-0123456789abcdef-fedcba9876543210.bin"; LB="$CDL/ripwire-$BN-c60p372.bin"
+truncate -s 1500M "$LBLOB"; printf 'served-snapshot' >"$LSNAP"; truncate -s 800M "$LB"
+touch -t "$( daysago 6 )" "$LBLOB"; touch -t "$( daysago 3 )" "$LB"
+sweeprun "$CBL"
+if [ -e "$LBLOB" ] && [ -e "$LB" ]; then
+    no "(t2) VACUOUS: the sweep evicted neither root's blob ($( grep -c . "$CBL.err" ) stderr line(s))"
+else
+    [ -e "$LBLOB" ] && [ -e "$LSNAP" ] && ok "(t2) the root served now keeps its blob and snapshot, though its blob was written first" \
+        || no "(t2) the sweep evicted the root served now (its blob written 6 days ago) and kept a root unused for 3 days"
+    if gone "$LB"; then ok "(t2) ...and evicted the root unused for 3 days instead"; else no "(t2) the root unused for 3 days kept its blob"; fi
+fi
 
 [ "$fail" -eq 0 ] && echo "evictioncheck: ALL PASS" || { echo "evictioncheck: SOME CHECKS FAILED"; exit 1; }
