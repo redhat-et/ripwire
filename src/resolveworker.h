@@ -72,6 +72,7 @@ struct ResolveStats
     std::size_t canonAsks = 0, canonKeyed = 0, inheritedAsks = 0, inheritedWalks = 0;
     std::size_t clauseAsks = 0, clauseReads = 0, levelsQueued = 0, reachAsks = 0, reachKept = 0;
     std::size_t ladderSites = 0, ladderCands = 0, ladderGrouped = 0, ladderScopeAsks = 0, ladderScopeReads = 0, ladderByFile = 0;
+    std::size_t memoNames = 0, memoLists = 0, memoBytes = 0, memoMaxBytes = 0;   // langCandMemo's size when a worker's range ends
 
     void add( const ResolveStats& o ) noexcept
     {
@@ -90,6 +91,8 @@ struct ResolveStats
         ladderSites += o.ladderSites;   ladderCands += o.ladderCands;   ladderGrouped += o.ladderGrouped;
         ladderScopeAsks += o.ladderScopeAsks;                           ladderScopeReads += o.ladderScopeReads;
         ladderByFile += o.ladderByFile;
+        memoNames += o.memoNames;       memoLists += o.memoLists;       memoBytes += o.memoBytes;
+        memoMaxBytes = std::max( memoMaxBytes, o.memoMaxBytes );
     }
 };
 
@@ -3714,6 +3717,37 @@ struct ResolveWorker : ResolveRefs
         t.ladderSites    = ladderSites;             t.ladderCands = ladderCands;         t.ladderGrouped = ladderGrouped;
         t.ladderScopeAsks = ladderScopeAsks;        t.ladderScopeReads = ladderScopeReads;
         t.ladderByFile    = ladderByFile;
+        if( nameHistOn )
+        {
+            langCandMemoSize( t );   // a walk over the memo: RIPWIRE_STATS only
+        }
+    }
+    // RESOLVER-LADDER: what langCandMemo holds when the range ends (its peak: it only grows) — entries, filled lists, and
+    // bytes: the entries plus each list's ids, groups and file runs, by capacity
+    void langCandMemoSize( ResolveStats& t ) const
+    {
+        std::size_t bytes = langCandMemo.size() * ( sizeof( const void* ) + sizeof( NameLangCandidates ) );
+        std::size_t lists = 0;
+        for( const auto& [ key, memo ] : langCandMemo )
+        {
+            for( const LangCandidates& c : memo.byLang )
+            {
+                lists += c.ids.capacity() > 0 ? 1u : 0u;
+                bytes += c.ids.capacity() * sizeof( NodeId );
+                if( c.ladder != nullptr )
+                {
+                    bytes += sizeof( LadderGroups ) + ( c.ladder->freeAt.capacity() + c.ladder->ownedAt.capacity() ) * sizeof( std::uint32_t );
+                }
+                if( c.runs != nullptr )
+                {
+                    bytes += sizeof( FileRuns ) + ( c.runs->files.capacity() + c.runs->start.capacity() ) * sizeof( std::uint32_t ) + c.runs->dts.capacity();
+                }
+            }
+        }
+        t.memoNames = langCandMemo.size();
+        t.memoLists = lists;
+        t.memoBytes = bytes;
+        t.memoMaxBytes = bytes;
     }
 };
 
@@ -4166,6 +4200,8 @@ inline void reportResolveStats( std::span<const ResolveOut> outs, const ResolveM
                 memo.javaCanonSplit, memo.baseEdges, memo.javaMembers, memo.ownerClassBit );
     rw::emitTo( stderr, "[mem] ladder sites={} cands={} grouped={} scope_asks={} scope_reads={} by_file={}\n", t.ladderSites, t.ladderCands, t.ladderGrouped,
                 t.ladderScopeAsks, t.ladderScopeReads, t.ladderByFile );
+    rw::emitTo( stderr, "[mem] lang_cand_memo names={} lists={} kib={} worker_max_kib={} workers={}\n", t.memoNames, t.memoLists, t.memoBytes / 1024,
+                t.memoMaxBytes / 1024, outs.size() );
     reportNameHist( outs );
 }
 
