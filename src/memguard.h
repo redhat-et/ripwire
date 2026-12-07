@@ -774,16 +774,27 @@ inline std::string stopCause( const MemoryStop& stop )
          : "at the parse line (half of the " + limitSpelling( stop.limitBytes ) + " limit)";
 }
 
+// The --max-memory the projection line offers, which agents paste back, so it must be a FIXED POINT: run at it, the
+// projection must not fire again. The need is not a constant across runs: its footprint term is a reading taken at run
+// time (resident pages move with lazily faulted binary pages, thread stacks and allocator arenas), and the pasted-back
+// run read it 1.5-3 MiB higher on Linux CI and ~0.5 MiB higher on macOS (memguardcheck P3d, TRAIN-072). Exactly
+// twice the need (the parse line is half the limit) left at most the whole-MiB round-up as slack, so any drift upward
+// fired the line again. Twice the need plus a quarter of headroom: the pasted-back run may need 25% more and still fit.
+inline std::uint64_t fittingLimitBytes( std::uint64_t needBytes ) noexcept
+{
+    const std::uint64_t withHeadroom = needBytes > UINT64_MAX - needBytes / 4 ? UINT64_MAX : needBytes + needBytes / 4;
+    return withHeadroom > UINT64_MAX / 2 ? UINT64_MAX : withHeadroom * 2;
+}
+
 // PARSE-POOL-MEM: the parse's one-worker projection, said BEFORE the parse when even one worker's need (`needBytes`: the
 // footprint now plus the parse tree of the largest file it will parse) passes the parse line, with the --max-memory that
-// fits (twice the need: the parse line is half the limit). Under an explicit target the run goes on with one worker; with
-// nothing behind the limit the parse line still stops it, and the line says which.
+// fits (fittingLimitBytes). Under an explicit target the run goes on with one worker; with nothing behind the limit the
+// parse line still stops it, and the line says which.
 inline std::string oneWorkerProjectionLine( std::uint64_t needBytes )
 {
     const Limits& l = limits();
     return std::format( "one parse worker needs ~{}, over half the {} limit; --max-memory={} fits — {}", limitSpelling( needBytes ), limitSpelling( l.hardBytes ),
-                        limitSpelling( needBytes > UINT64_MAX / 2 ? UINT64_MAX : needBytes * 2 ),
-                        l.backstopBytes != 0 ? "parsing on one worker anyway" : "the parse may stop there" );
+                        limitSpelling( fittingLimitBytes( needBytes ) ), l.backstopBytes != 0 ? "parsing on one worker anyway" : "the parse may stop there" );
 }
 
 // PARSE-POOL-MEM: the parse passed an explicit target's parse line and goes on with one worker (Watch::oneWorkerOnly), said
