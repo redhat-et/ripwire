@@ -531,7 +531,7 @@ inline bool leadsWith( std::string_view line, std::string_view kw )
 // `enum [class|struct] NAME [: UNDERLYING] {` — the fixed underlying type IS the size, and a SCOPED enum
 // without one is `int` by the standard. An UNSCOPED enum without one is implementation-defined, so it is
 // deliberately NOT recorded (resolveFieldType's enum-assumed-4 lane names that guess out loud instead).
-// `line` is the whole head through its `{` or `;` (harvestTypeAlias joins a head that spans lines).
+// `line` is the whole head through its `{` or `;` (declarationHead joins a head that spans lines).
 inline void harvestEnumUnderlying( ConstTable& table, std::string_view line )
 {
     std::size_t      k      = 4;
@@ -633,17 +633,24 @@ inline void harvestTypedefAlias( ConstTable& table, std::string_view line )
     }
 }
 
-// The three TYPE-alias lanes, dispatched by leading keyword so harvestConstants stays one readable loop.
-// Returns true when the line was an alias declaration, so the caller stops looking at it. `fromLine`: the (comment-stripped)
-// source from this line on — an enum's head is read through its `{` or `;` even when it spans lines (`enum class E` / `: T {`).
-inline bool harvestTypeAlias( ConstTable& table, std::string_view line, std::string_view fromLine )
+// `line` (a view into the comment-stripped `src`), or, when it opens an enum, that enum's whole head: through its `{` or `;`
+// even when the head spans lines (`enum class E` / `: std::uint8_t { … }`), so harvestEnumUnderlying never reads half a head.
+inline std::string_view declarationHead( std::string_view src, std::string_view line )
 {
-    if( leadsWith( line, "enum" ) )
+    if( !leadsWith( line, "enum" ) )
     {
-        const std::size_t headEnd = fromLine.find_first_of( "{;" );
-        harvestEnumUnderlying( table, headEnd == std::string_view::npos ? line : fromLine.substr( 0, headEnd + 1 ) );
-        return true;
+        return line;
     }
+    const std::string_view fromLine = src.substr( std::size_t( line.data() - src.data() ) );
+    const std::size_t      headEnd  = fromLine.find_first_of( "{;" );
+    return headEnd == std::string_view::npos ? line : fromLine.substr( 0, headEnd + 1 );
+}
+
+// The three TYPE-alias lanes, dispatched by leading keyword so harvestConstants stays one readable loop.
+// Returns true when the line was an alias declaration, so the caller stops looking at it.
+inline bool harvestTypeAlias( ConstTable& table, std::string_view line )
+{
+    if( leadsWith( line, "enum" ) )    { harvestEnumUnderlying( table, line ); return true; }
     if( leadsWith( line, "using" ) )   { harvestUsingAlias( table, line );     return true; }
     if( leadsWith( line, "typedef" ) ) { harvestTypedefAlias( table, line );   return true; }
     return false;
@@ -675,7 +682,7 @@ inline ConstTable harvestConstants( std::string_view src )
         {
             harvestObjectMacro( table, line );
         }
-        else if( !harvestTypeAlias( table, line, src.substr( std::size_t( line.data() - src.data() ) ) ) )
+        else if( !harvestTypeAlias( table, declarationHead( src, line ) ) )
         {
             harvestValueConstant( table, line );
         }
@@ -2259,14 +2266,57 @@ inline const std::vector<std::uint32_t>* aliasFilesFor( ModelCtx& ctx, std::stri
     return ( it == byName.end() ) ? nullptr : &it->second;
 }
 
+// Every candidate file of one probed name, read in full so the verdict never depends on the order the files come in: whether
+// any agreed, whether one refused (the least refusal note when several did), whether the agreeing sizes differ, and the agreed
+// size with the least spelling (as=). `skipOwnFile`: the alias bucket skips the field's own file, whose alias lane already ran.
+struct CrossFileVerdict
+{
+    bool         agreedAny = false, refused = false, disagree = false;
+    std::string  refusal;
+    ResolvedType agreed;
+};
+
+inline CrossFileVerdict readCrossFileCandidates( const TypeScope& scope, std::string_view probe, std::size_t depth,
+                                                 const std::vector<std::uint32_t>& files, bool skipOwnFile )
+{
+    CrossFileVerdict verdict;
+    for( std::uint32_t fileId : files )
+    {
+        if( skipOwnFile && fileId == scope.fileId )
+        {
+            continue;
+        }
+        const TypeScope there{ scope.ctx, fileConsts( scope.ctx, fileId ), fileId };
+        ResolvedType    here;
+        if( !resolveThroughAlias( there, probe, depth, here ) )
+        {
+            verdict.refusal = verdict.refused ? std::min( verdict.refusal, here.note ) : here.note;
+            verdict.refused = true;
+        }
+        else if( !verdict.agreedAny )
+        {
+            verdict.agreed    = here;
+            verdict.agreedAny = true;
+        }
+        else if( here.size.size != verdict.agreed.size.size || here.size.align != verdict.agreed.size.align )
+        {
+            verdict.disagree = true;
+        }
+        else
+        {
+            verdict.agreed.resolved = std::min( verdict.agreed.resolved, here.resolved );
+        }
+    }
+    return verdict;
+}
+
 // An alias defined in ANOTHER indexed file: resolved in THAT file's scope (its own constants and aliases), and accepted
 // only when every file defining the name agrees on the size — the same rule the same-file alias lane applies. With no alias
 // of the name anywhere, the typedef/alias/enum bucket's files are read the same way: there the enum harvest (a fixed
 // underlying type, or a scoped enum's `int`) is the entry, and a file whose table has none (a struct the nested lane could
 // not size, an unscoped enum with no fixed type) refuses the whole name rather than letting another file's answer stand —
-// the field's OWN file included (its lanes already failed to size it, so a same-named type elsewhere must not).
-// The answer never depends on the order the files are read in: every candidate is read, a refusal outranks a disagreement
-// (several refusal notes: the least), and the agreed spelling (as=) is the least of the agreeing candidates'.
+// the field's OWN file included (its lanes already failed to size it, so a same-named type elsewhere must not). A refusal
+// outranks a disagreement, and neither depends on file order (readCrossFileCandidates).
 inline bool resolveCrossFileAlias( const TypeScope& scope, std::string_view single, std::size_t depth, ResolvedType& out )
 {
     for( std::string_view probe : { single, lastSegment( single ) } )
@@ -2281,41 +2331,16 @@ inline bool resolveCrossFileAlias( const TypeScope& scope, std::string_view sing
         {
             continue;
         }
-        bool         first = true, disagree = false;
-        std::string  refusal;           // the least refusal note seen; refused tells an empty note from none
-        bool         refused = false;
-        ResolvedType agreed;
-        for( std::uint32_t fileId : *files )
+        const CrossFileVerdict verdict = readCrossFileCandidates( scope, probe, depth, *files, !typeBucket );
+        if( verdict.refused || verdict.disagree )
         {
-            if( fileId == scope.fileId && !typeBucket )
-            {
-                continue;                // the same-file alias lane already had its chance
-            }
-            const TypeScope there{ scope.ctx, fileConsts( scope.ctx, fileId ), fileId };
-            ResolvedType    here;
-            if( !resolveThroughAlias( there, probe, depth, here ) )
-            {
-                refusal = !refused || here.note < refusal ? here.note : refusal;
-                refused = true;
-                continue;
-            }
-            if( first ) { agreed = here; first = false; }
-            else if( here.size.size != agreed.size.size || here.size.align != agreed.size.align ) { disagree = true; }
-            else if( here.resolved < agreed.resolved ) { agreed.resolved = here.resolved; }
-        }
-        if( refused )
-        {
-            if( !refusal.empty() ) { out.note = refusal; }
+            const std::string note = verdict.refused ? verdict.refusal : std::string( "macro-type-ambiguous" );
+            if( !note.empty() ) { out.note = note; }
             return false;
         }
-        if( disagree )
+        if( verdict.agreedAny )
         {
-            out.note = "macro-type-ambiguous";
-            return false;
-        }
-        if( !first )
-        {
-            out = agreed;
+            out = verdict.agreed;
             return true;
         }
     }
