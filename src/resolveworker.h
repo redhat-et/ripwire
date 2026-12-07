@@ -854,7 +854,7 @@ struct ResolveWorker : ResolveRefs
         {
             return !( langFacts( ref.lang ).moduleCallReachesFunctionsOnly && cs.kind == SymKind::Method );   // Go `pkg.F()`: never a method
         }
-        if( ref.lang == Lang::Python && ref.recv == RecvKind::NamedVar )
+        if( pyNamedVarRecv( ref ) )
         {
             if( !f.pyBindRead )
             {
@@ -1078,7 +1078,7 @@ struct ResolveWorker : ResolveRefs
             f.module     = recvEv.moduleRootOf( ref, f.chain.root );
             f.moduleRead = true;
         }
-        if( f.module.has_value() || ( ref.lang == Lang::Python && ref.recv == RecvKind::NamedVar ) )
+        if( f.module.has_value() || pyNamedVarRecv( ref ) )
         {
             return false;
         }
@@ -1093,13 +1093,19 @@ struct ResolveWorker : ResolveRefs
         }
         return true;
     }
+    // the ladder's three language tests, each named once (ladderProves, ladderNamedProves and the by-group / by-file reads
+    // ask them): Go's package is its directory; a JS / TS call is also proven by a .d.ts declaration; a Python call on a
+    // plain variable reads that variable's binding, candidate by candidate
+    static auto packageIsDirectory( Lang lang ) -> bool { return lang == Lang::Go; }
+    static auto readsDtsDeclarations( Lang lang ) -> bool { return lang == Lang::TypeScript || lang == Lang::JavaScript; }
+    static auto pyNamedVarRecv( const Reference& ref ) -> bool { return ref.lang == Lang::Python && ref.recv == RecvKind::NamedVar; }
     // RESOLVER-LADDER (test/ladderlocalcheck.sh): ladderProves' last arm. A receiverless call in a language with no implicit
     // receiver and no scope rule of its own (JS, TS, Python, Lua, ...; Go keeps its directory rule per candidate) is proven by
     // facts about each candidate's FILE: the caller's own file (each candidate there still asked localDefOutOfReach), a file the
     // caller includes, a .d.ts declaration (JS / TS). A file-local helper re-declared in N files made each call ask N times.
     auto fileDecidesBareCall( const Reference& ref ) const -> bool
     {
-        return !isMemberCallRef( ref ) && !langFacts( ref.lang ).implicitReceiver && !langFacts( ref.lang ).scopeDecidesBareCalls && ref.lang != Lang::Go;
+        return !isMemberCallRef( ref ) && !langFacts( ref.lang ).implicitReceiver && !langFacts( ref.lang ).scopeDecidesBareCalls && !packageIsDirectory( ref.lang );
     }
     // ladderProvedByFile (with langCandMemo, below) reads such a call's whole memoized list by file run.
     auto ladderProves( LadderRefFacts& f, NodeId c ) -> bool
@@ -1171,11 +1177,11 @@ struct ResolveWorker : ResolveRefs
         {
             return true;
         }
-        if( ref.lang == Lang::Go )
+        if( packageIsDirectory( ref.lang ) )
         {
             return fileDir[ cs.fileId ] == fileDir[ ref.fileId ];   // one package is one directory
         }
-        return ( ref.lang == Lang::TypeScript || ref.lang == Lang::JavaScript ) && rootRelPath( ing, cs.fileId ).ends_with( ".d.ts" );
+        return readsDtsDeclarations( ref.lang ) && rootRelPath( ing, cs.fileId ).ends_with( ".d.ts" );
     }
     // StdMemberGate's receiver exception. A C++ receiver may carry a WRITTEN type the rules above could not map to a class — a
     // local or parameter declared `SmallVec<NodeId, 2>` (an alias), a member field Rule 2b has a type for (`items_`,
@@ -1616,7 +1622,7 @@ struct ResolveWorker : ResolveRefs
                 }
             }
         }
-        if( ref.lang == Lang::TypeScript || ref.lang == Lang::JavaScript )
+        if( readsDtsDeclarations( ref.lang ) )
         {
             for( std::uint32_t k = 0; k < runs.files.size(); ++k )
             {

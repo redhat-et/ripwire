@@ -74,7 +74,11 @@ for shape in ts tsn js member; do
         gen "$shape" "$n"
         run "${shape}_$n" "${shape}_$n"
         tag="${shape}_$n"
+        # status: a failed --defs run leaves defs empty, which FAILs the P arm below
         defs=$( cd "$TMP/$tag" && "$BIN" . --defs="$helper" 2>/dev/null | grep -oE '<name q="'"$helper"'" defs="[0-9]+' | grep -oE '[0-9]+$' )
+        if [ "$(cat "$TMP/$tag.rc")" != 0 ]; then
+            no "R  [$tag] the map run exited $(cat "$TMP/$tag.rc")"
+        fi
         sites=$( stat "$tag" ladder sites ); cands=$( stat "$tag" ladder cands )
         edges=$( stat "$tag" 'edge marks' edges ); split=$( stat "$tag" 'edge marks' split ); proven=$( stat "$tag" 'edge marks' proven )
         amb=$( grep -oE 'ambiguous="?[0-9]+' "$TMP/$tag.out" | head -1 | grep -oE '[0-9]+$' )
@@ -105,7 +109,7 @@ for shape in ts tsn js member; do
         no "S  [$shape] cands ${C[*]:-none} at N, 2N: more than 2.5x (or a size was not measured)"
     fi
     run "${shape}_$(( 2 * N ))" "${shape}_again"
-    if cmp -s "$TMP/${shape}_$(( 2 * N )).out" "$TMP/${shape}_again.out"; then
+    if [ "$(cat "$TMP/${shape}_again.rc")" = 0 ] && cmp -s "$TMP/${shape}_$(( 2 * N )).out" "$TMP/${shape}_again.out"; then
         ok "D  [$shape] two runs of the widest tree are byte-identical"
     else
         no "D  [$shape] two runs of the widest tree differ"
