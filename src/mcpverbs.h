@@ -5261,7 +5261,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                     + countFieldOrEmpty( "shell_cut", oc.notes.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
                     + ( oc.unscannedLangs.empty() ? std::string() : ",\"unscanned_langs\":\"" + oc.unscannedLangs + "\"" )   // CHECK-DEFAULTS (QdRootFields::unscannedLangs)
                     + ( oc.notes.api.unread == 0 ? std::string() : ",\"api-unread\":\"" + rw::publicapi::unreadLangList( oc.notes.api.unread ) + "\"" )   // API-SURFACE-LANGS (QdRootFields::apiUnread)
-                    + rw::quality::couplingRootAttrs( oc.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).second                     // QD-COUPLING (QdRootFields::coupling)
+                    + rw::quality::coupling_kind::rootAttrs( oc.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).second                     // QD-COUPLING (QdRootFields::coupling)
                     + ",\"at\":" + atJson + ",\"r\":[";
     bool first = true;
     for( const rw::quality::Regression& r : oc.regs )

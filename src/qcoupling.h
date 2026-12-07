@@ -26,8 +26,8 @@
 //
 // The baseline half (CouplingSnap) is computed from the base tree qd already ingests, in computeSnapshot, and is
 // stored in the qsnap/qbase blob beside the per-symbol records: no git walk of its own. The target half is the same
-// function over the target index, so both sides are one rule. The class facts need the call graph, so computeSnapshot
-// and appendCouplingRows add them with couplingClassesOf beside it.
+// function over the target index, so both sides are one rule. The class facts need the call graph, so Facts::coupling (read
+// by coupling_kind::record and ::judge, qdkind_coupling.h) adds them with couplingClassesOf beside it.
 //
 // SEAM: a further granularity is another CouplingAt value with its own facts in CouplingSnap and its own pass in
 // couplingFindings, as at="class" was added; the finding record, the row adapter and the legend carry any at=.

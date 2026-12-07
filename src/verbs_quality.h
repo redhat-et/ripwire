@@ -1919,29 +1919,6 @@ inline constexpr const char* kQdFailureDefaultLegend =
     "every language: a caller reads the failure as \"none\". A comment on the handler or the value_or line, a log call, or an "
     "if that tests the read first refuses it. ";
 
-// QD-COUPLING (#845) — emitted only when a coupling row is in the document. Class first: the owner's primary level.
-inline constexpr const char* kQdCouplingLegend =
-    "a coupling row is a change the diff made to the dependency structure. facet=\"coupling-change\": Ca (what depends on it) or "
-    "Ce (what it depends on) rose, or (at=\"class\" only) cbo= or rfc= rose with Ca and Ce unchanged; at= says over what: class (the primary level: distinct other types whose methods call this "
-    "type, or that its methods call, from proven call edges only, for a type that existed at the baseline; cbo= the coupled "
-    "types as one set, rfc= its methods plus the distinct methods they call), file (distinct in-repo files, the deps verb graph), "
-    "dir (distinct directories, the arch verb's numbers, with a= abstractness and d= distance). ca= ce= i= (instability) cbo= rfc= a= d= read baseline..now, was=/now= are Ca+Ce. Report-only (sev=\"minor\"): "
-    "cand=\"1\" marks a move of 3 or more in Ca or Ce, the first gating candidate. facet=\"new-cycle\": an import cycle new at the "
-    "target over imports that run at module load, a file that joined an existing one (joined=), or existing cycles merged into one (merged=N); cycle= lists its files "
-    "(the first 4, comma-separated, then +N), sym= is the first file the change put in it, was= is the largest baseline cycle it grew from and now= its size. "
-    "It GATES unless every file the change put in a cycle is test code (sev=\"minor\" scope=\"test\"). ";
-
-// QD-COUPLING — present-only: rides with the coupling_* attributes on the root.
-inline constexpr const char* kQdCouplingRootLegend =
-    "coupling_base=unread: the baseline carries no coupling record (a quality-baseline sidecar), so no coupling row was judged. "
-    "coupling_deferred_edges=N: N import edges that would close a cycle the baseline did not have were set aside, because each "
-    "is a Python import that does not run at module load (under if TYPE_CHECKING: or in a function body); the deps verb still lists them. "
-    "Beside a coupling row only: coupling_unread_for_lang=: languages of non-test files whose imports this build does not read; "
-    "their files get no coupling row, which means unknown, not unchanged (with no row, it is there when the change touched one "
-    "of those files); coupling_class_unread_for_lang=: languages whose types have no method this build maps to them, "
-    "so at=\"class\" is unknown there; coupling_class_unproven_edges=N: cross-type calls at=\"class\" left out because the "
-    "resolver did not prove the target (by name alone, a split, an inferred implementor). ";
-
 // QD-TANGLE — emitted only when a tangle row is in the document.
 inline constexpr const char* kQdTangleLegend =
     "a tangle row GATES when the function is new, crossed the bar or its score grew while over it (not a moved body, not test "
@@ -2253,7 +2230,7 @@ inline constexpr QdRowReadingLegend kQdRowReadings[] = {
     { []( const rw::quality::Regression& r ) { return r.kind == "params" && !r.facet.empty(); },        kQdSimilarArgsLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "super-linear"; },                      kQdSuperLinearLegend },
     { []( const rw::quality::Regression& r ) { return r.kind == "tangle"; },                            kQdTangleLegend },
-    { []( const rw::quality::Regression& r ) { return r.kind == "coupling"; },                          kQdCouplingLegend },
+    { []( const rw::quality::Regression& r ) { return r.kind == rw::quality::coupling_kind::kName; },    rw::quality::coupling_kind::kLegend },
 };
 
 // Section (5) of emitQualityDeltaLegend: the row dictionary, and its clone-family half. Called only when the document has a row.
@@ -2422,7 +2399,7 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     }
     if( p.couplingRoot )
     {
-        rw::emitRaw( out, kQdCouplingRootLegend );   // QD-COUPLING
+        rw::emitRaw( out, rw::quality::coupling_kind::kRootLegend );   // QD-COUPLING (qdkind_coupling.h)
     }
 
     if( p.scoped )
@@ -3307,7 +3284,7 @@ struct QdRootFields
     QdRootField shellCut;                // CR712-SHSTATUS-DEPTH: shell files whose defect-shape scan the nesting budget cut
     QdRootField unscannedLangs;          // CHECK-DEFAULTS: changed code files' languages defect-shape has no scanner for
     QdRootField apiUnread;               // API-SURFACE-LANGS: languages of changed definitions whose public surface api-surface does not read
-    QdRootField coupling;                // QD-COUPLING: coupling_unread_for_lang= coupling_base= coupling_class_* (quality::couplingRootAttrs)
+    QdRootField coupling;                // QD-COUPLING: coupling_unread_for_lang= coupling_base= coupling_class_* (quality::coupling_kind::rootAttrs)
 };
 
 // The root's tail in one order for both formats. `foldAttrs` (XML only) is the stale fold's stale_by_kind=/stale_next=,
@@ -3396,7 +3373,7 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
         const std::string langs = publicapi::unreadLangList( basis.notes.api.unread );
         f.apiUnread = { " api-unread=\"" + langs + "\"", ",\"api-unread\":\"" + langs + "\"" };
     }
-    f.coupling              = fromPair( quality::couplingRootAttrs( basis.notes.coupling, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ) );
+    f.coupling              = fromPair( quality::coupling_kind::rootAttrs( basis.notes.coupling, [ & ]( std::string_view s ) { return std::string( escapeXml( s, esc ) ); } ) );
     return f;
 }
 
@@ -3933,7 +3910,7 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                               .historyUnread = basis.notes.historyUnread.any(), .anyRustTestExcluded = basis.notes.dead.rustTestExcluded,
                               .staleTree = refs.staleTree, .ratchetRead = !basis.notes.ratchet.ref.empty(),
                               .anyImproved = !basis.notes.improved.empty(), .shellCut = basis.notes.shellCut > 0,
-                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.notes.api.unread != 0, .apiReportOnly = basis.notes.api.reportOnly, .couplingRoot = !rw::quality::couplingRootAttrs( basis.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
+                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.notes.api.unread != 0, .apiReportOnly = basis.notes.api.reportOnly, .couplingRoot = !rw::quality::coupling_kind::rootAttrs( basis.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
                               .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0, .verdict = verdict != nullptr }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
