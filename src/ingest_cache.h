@@ -413,7 +413,10 @@ constexpr std::uint32_t kCacheVersion = 60;           // 60: lane qd-debug-lefto
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 374;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 376;          // bump on any grammar/.scm/extraction change
+                                                      // 376 = 2026-12-06, lane resolver-gaps R2 (rich file tag 377): PY-RAISE-CTOR — a bare `raise X` /
+                                                      //   `raise m.X` whose name the file binds at module scope records the call `X()` (tags.scm
+                                                      //   @reference.raise, ingest_binds.h pyRaiseNamesModuleBinding; test/raisectorcheck.sh)
                                                       // 374 = 2026-12-06, lane resolver-gaps R1 (rich file tag 375): PY-PROPERTY-READ — Python attribute
                                                       //   reads `recv.p` record RefRole::Subscript sites named `p` (tags.scm @reference.property, ingest_binds.h
                                                       //   propertyReadRef); graph.h binds them to a proven class's property getter (test/propertyreadcheck.sh)
