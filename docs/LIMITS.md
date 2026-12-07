@@ -1527,6 +1527,14 @@ Discloses: **none**
 | --- | --- | --- | --- |
 | `kDepShown` | `20` | — | <deps> lists at most this many (path and line order), the rest counted in more= |
 
+### `src/qdfilewalk.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kMaxWorkers` | `8` | — | — |
+
 ### `src/quality.h`
 
 Discloses: **none**
