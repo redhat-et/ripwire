@@ -5,7 +5,7 @@
 # Before this rule a property read was no call at all: beets' `fix_art` reads `album.artpath` / `item.path` — getters that
 # run code — and --callees / --callers / --impact never listed them (4 of the xf-wiring census items).
 #
-# THE RULE (queries/python/tags.scm @reference.property; ingest_binds.h propertyReadRef; model.h dropReadsOfNoProperty;
+# THE RULE (queries/python/tags.scm @reference.property; ingest_binds.h propertyReadRef; ingest_binds.h dropReadsOfNoProperty;
 # resolveworker.h pyPropertyGetterBits and the resolve loop's PY-PROPERTY-READ filter; parser version 374):
 #   * the read is recorded as a RefRole::Subscript site named `p` (the same "implicit member call" role an element access
 #     uses), so it is a call ONLY where a receiver rule PROVES the class: `self` in the class or a subclass, a typed

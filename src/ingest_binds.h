@@ -1032,7 +1032,7 @@ struct SubscriptOperatorNames
     std::string_view write;   // `recv[ k ] = v`
 };
 inline constexpr SubscriptOperatorNames kSubscriptOperatorMethods[] = {
-    { Lang::Python, kPySubscriptRead, kPySubscriptWrite },   // model.h: isPropertyReadSite reads the same two names
+    { Lang::Python, kPySubscriptRead, kPySubscriptWrite },   // langfacts.h: isPropertyReadSite reads the same two names
     { Lang::Ruby,   "[]",          "[]=" },
 };
 
@@ -2104,7 +2104,7 @@ inline std::optional<RawRef> subscriptOperatorRef( TSNode access, TSNode recv, s
 inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::uint32_t fileId, Lang lang, std::string_view src )
 {
     const SubscriptOperatorNames* ops = subscriptOperatorNamesOf( lang );
-    if( lang != Lang::Python || ops == nullptr || ts_node_is_null( access ) || ts_node_is_null( recv ) )
+    if( langFacts( lang ).propertyGetterDecorators.empty() || ops == nullptr || ts_node_is_null( access ) || ts_node_is_null( recv ) )
     {
         return std::nullopt;
     }
@@ -2141,6 +2141,33 @@ inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::u
     r.recvVar   = rs.var;
     r.setFieldName( std::move( rs.field ) );
     return r;
+}
+
+// PY-PROPERTY-READ (propertyReadRef above): a Python attribute read can run only a property getter, so a read whose
+// name no `@property` / `@cached_property` def in the tree carries can never become an edge — erase it here, before the graph
+// holds it. The getter names come from the decorator value references (lean and rich both capture them). A corpus-wide
+// judgment, so ingest() runs it after saveCache, beside model.h's two shadow post-passes: the cache keeps each file's reads.
+inline void dropReadsOfNoProperty( IngestResult& ing )
+{
+    PROFILE_SCOPE_DESCRIBE( "model/property-reads: keep reads of a property getter's name" );
+    HashSet<std::string> getterNames;
+    bool                 anyRead = false;
+    for( const Reference& r : ing.references )
+    {
+        if( r.role == RefRole::Value && langFacts( r.lang ).isPropertyGetterDecorator( r.fieldName() ) )
+        {
+            getterNames.insert( r.calleeName.str() );
+        }
+        anyRead = anyRead || isPropertyReadSite( r.lang, r.role, r.calleeName.str() );
+    }
+    if( !anyRead )
+    {
+        return;
+    }
+    std::erase_if( ing.references, [ & ]( const Reference& r )
+    {
+        return isPropertyReadSite( r.lang, r.role, r.calleeName.str() ) && !getterNames.contains( r.calleeName.str() );
+    } );
 }
 
 // ── Bare raise = construction (PY-RAISE-CTOR; queries/python/tags.scm @reference.raise) ─────────────────────────────────────
