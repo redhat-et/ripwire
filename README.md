@@ -1298,6 +1298,15 @@ ripwire . --test-gate                              # before you commit: which te
 > **Written for your agent.** By default, every command prints compact XML sized for an AI agent to read, not for a person
 > scanning a terminal. Human-readable output is on the roadmap.
 
+### Cache
+
+ripwire keeps its index on disk: a parse cache and a warm snapshot per repository, in `$TMPDIR/ripwire`
+(else `$XDG_CACHE_HOME/ripwire`, else `/tmp/ripwire-<uid>`). A second run in the same place reuses both; on a 66k-file
+repository that's ~10 s instead of ~1.5-3 minutes. Run it on the same root spelling (`ripwire .` from the repository,
+or always the same absolute path) to keep hitting one snapshot. In a container, the cache lasts as long as that
+directory: point `XDG_CACHE_HOME` (with `TMPDIR` unset) or `TMPDIR` at a persistent volume to keep it across pods.
+`ripwire . --doctor` shows the directory and its size; `RIPWIRE_CACHE_STATS=1` shows reuse (`reparsed=0`).
+
 <details>
 <summary>CLI or MCP, the <code>-DCMAKE_BUILD_TYPE=Release</code> trap, and the honesty contract in one line</summary>
 
