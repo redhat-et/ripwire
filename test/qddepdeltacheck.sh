@@ -304,10 +304,11 @@ for t in package.json Cargo.toml pyproject.toml requirements.txt go.mod CMakeLis
 done
 for k in add remove downgrade loosen; do c=$( grep -c "^$k " "$WORK/got.sorted" ); if [ "$c" -gt 0 ]; then ok "(P) change=$k: $c"; else no "(P) change=$k: none"; fi; done
 # (U) what must not print
+uquiet=0
 for pkg in react chalk serde regex tokio helper thiserror version features local-ui local-two click rich pytest setuptools flask gunicorn golang.org/x/text github.com/stretchr/testify example.com/fx/lib Threads jest eslint; do
-    if grep -q " $pkg " "$WORK/got.sorted"; then no "(U) $pkg printed a fact (an upgrade, tightening, unchanged, in-tree or go indirect dependency)"; else uquiet=$(( ${uquiet:-0} + 1 )); fi
+    if grep -q " $pkg " "$WORK/got.sorted"; then no "(U) $pkg printed a fact (an upgrade, tightening, unchanged, in-tree or go indirect dependency)"; else uquiet=$(( uquiet + 1 )); fi
 done
-if [ "$ngot" -gt 0 ] && [ "${uquiet:-0}" -eq 23 ]; then ok "(U) no fact for the 23 upgrade / tightening / unchanged / in-tree / indirect / local-replace dependencies"; else no "(U) ${uquiet:-0} of 23 quiet beside $ngot facts"; fi
+if [ "$ngot" -gt 0 ] && [ "$uquiet" -eq 23 ]; then ok "(U) no fact for the 23 upgrade / tightening / unchanged / in-tree / indirect / local-replace dependencies"; else no "(U) $uquiet of 23 quiet beside $ngot facts"; fi
 # (I) the pointers
 if grep -q '<dep change="add" pkg="axios"[^>]* declared_in="other/package.json:4"' "$WORK/c.out"; then ok "(I) axios declared_in=other/package.json:4"; else no "(I) axios carries no declared_in=other/package.json:4"; fi
 if grep -q '<dep change="add" pkg="other"[^>]* in_tree="other/package.json:2"' "$WORK/c.out"; then ok "(I) other in_tree=other/package.json:2"; else no "(I) other carries no in_tree=other/package.json:2"; fi
@@ -330,7 +331,11 @@ if [ "$jn" = "$ngot" ] && [ "$jrc" -eq 0 ]; then ok "(J) --json carries $jn deps
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"quality_delta","arguments":{"path":"'"$FX"'"}}}' \
     | "$BIN" --mcp > "$WORK/m.out" 2> /dev/null
 mn=$( grep -o '\\"change\\":\\"[a-z]*\\"' "$WORK/m.out" | wc -l | tr -d ' ' )
-if [ "$mn" = "$ngot" ] && [ "$mn" -gt 0 ]; then ok "(M) MCP quality_delta carries $mn deps"; else no "(M) MCP deps=$mn, CLI $ngot"; fi
+merr=$( python3 -c 'import json,sys
+seen = [ json.loads( l ) for l in open( sys.argv[1] ) if l.startswith( "{" ) ]
+ans = [ d for d in seen if d.get( "id" ) == 2 ]
+print( 1 if not ans or "error" in ans[0] or ans[0].get( "result", {} ).get( "isError" ) else 0 )' "$WORK/m.out" 2>/dev/null || echo ERR )
+if [ "$merr" = "0" ] && [ "$mn" = "$ngot" ] && [ "$mn" -gt 0 ]; then ok "(M) MCP quality_delta carries $mn deps (isError absent)"; else no "(M) MCP deps=$mn isError=$merr, CLI $ngot"; fi
 # (X)
 if ! command -v xmllint > /dev/null; then echo "  SKIP  (X) xmllint missing"
 elif xmllint --noout "$WORK/c.out" 2> /dev/null; then ok "(X) well-formed"; else no "(X) not well-formed"; fi
