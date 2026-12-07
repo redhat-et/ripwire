@@ -15,25 +15,7 @@ namespace
 // "<owner>-><signature>": the one spelling a Smali method definition and an invoke of it share.
 std::string smaliArrowKey( std::string_view owner, std::string_view signature )
 {
-    std::string key;
-    key.reserve( owner.size() + 2u + signature.size() );
-    key.append( owner ).append( "->" ).append( signature );
-    return key;
-}
-
-// The class_definition a method_definition sits in, a few levels up at most; null when there is none.
-TSNode smaliEnclosingClass( TSNode methodDef )
-{
-    TSNode parent = ts_node_parent( methodDef );
-    for( int guard = 0; guard < 8 && !ts_node_is_null( parent ); ++guard )
-    {
-        if( kindIs( ts_node_type( parent ), "class_definition" ) )
-        {
-            return parent;
-        }
-        parent = ts_node_parent( parent );
-    }
-    return {};
+    return std::string( owner ) + "->" + std::string( signature );
 }
 
 // A smali method_signature does not repeat its class. The indexed name is the enclosing class_identifier
@@ -43,10 +25,15 @@ TSNode smaliEnclosingClass( TSNode methodDef )
 // signature, which would collide with every other method of that short name.
 std::string smaliQualifiedMethodName( TSNode methodDef, std::string_view signature, std::string_view src )
 {
-    const TSNode classDef   = smaliEnclosingClass( methodDef );
-    const TSNode directive  = ts_node_is_null( classDef ) ? TSNode{} : firstChildOfKind( classDef, /*namedOnly=*/false, { "class_directive" } );
-    const TSNode identifier = ts_node_is_null( directive ) ? TSNode{} : firstChildOfKind( directive, /*namedOnly=*/false, { "class_identifier" } );
-    return ts_node_is_null( identifier ) ? std::string{} : smaliArrowKey( nodeTextOf( identifier, src ), signature );
+    const TSNode classDef = ancestorOfKind( methodDef, { "class_definition" } );
+    if( ts_node_is_null( classDef ) )
+    {
+        return {};
+    }
+    // the class's own name is the class_identifier in its `.class` directive
+    const TSNode directive = firstChildOfKind( classDef, /*namedOnly=*/false, { "class_directive" } );
+    const TSNode className = ts_node_is_null( directive ) ? TSNode{} : firstChildOfKind( directive, /*namedOnly=*/false, { "class_identifier" } );
+    return ts_node_is_null( className ) ? std::string{} : smaliArrowKey( nodeTextOf( className, src ), signature );
 }
 
 // The invoke key, built from the full_method_signature's class (or array) token and its method_signature
