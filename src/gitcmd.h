@@ -67,7 +67,7 @@
 // asserts every git child carries the prefix; a structural arm refuses an executed git command spelled
 // outside gitCmd(). test/gitchildoptscheck.sh gates the filter pins and the diff-program options.
 
-#include "infra/os.h"        // os::which — the git a shell would run, for the xcrun shim below
+#include "infra/os.h"        // os::which / os::developer_git — the git a shell would run, and the one behind the xcrun shim
 #include "infra/shquote.h"   // rw::shSingleQuote — a driver name is the repository's text, quoted for the shell
 
 #include <algorithm>
@@ -76,10 +76,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-#if defined( __APPLE__ )
-#include <unistd.h>   // readlink: where xcode-select points, read without starting xcrun
-#endif
 
 namespace rw
 {
@@ -163,46 +159,20 @@ inline DriverPinResult pinGitFilterDrivers( const std::vector<std::string>& name
 // which looks up the active developer directory and then execs <developer dir>/usr/bin/git, so every git child is two
 // execs plus the lookup. Measured 2026-12-06 (ROUTE-HOOK-DELIVER) on a machine whose endpoint agent checks each exec:
 // `sh -c '/usr/bin/git … 2>/dev/null'` 555-676 ms, the same git started directly ~100 ms — and a --help-task
-// prompt hook starts two to five. The lookup is reproduced here without an exec, in xcrun's own order: DEVELOPER_DIR when
-// set, else the /var/db/xcode_select_link symlink `xcode-select -s` writes. Only when the git a shell would run IS
-// /usr/bin/git and that developer directory holds an executable usr/bin/git; any other PATH (a test shim, a Homebrew
-// git first) and every other platform keep "git", spelled exactly as before. Resolved once per process.
-#if defined( __APPLE__ )
-// The active developer directory, as xcrun finds it: DEVELOPER_DIR when set, else the /var/db/xcode_select_link symlink
-// `xcode-select -s` writes. Empty when neither names one.
-inline std::string xcodeDeveloperDir()
-{
-    if( const char* env = std::getenv( "DEVELOPER_DIR" ); env != nullptr && *env != '\0' )
-    {
-        return env;
-    }
-    char          link[ 4096 ];
-    const ssize_t n = ::readlink( "/var/db/xcode_select_link", link, sizeof( link ) - 1 );
-    return n > 0 ? std::string( link, std::size_t( n ) ) : std::string();
-}
-#endif
-
+// prompt hook starts two to five. The lookup is reproduced without an exec (os::developer_git, xcrun's own order). Only
+// when the git a shell would run IS /usr/bin/git and that developer directory holds an executable usr/bin/git; any
+// other PATH (a test shim, a Homebrew git first) and every other platform keep "git", spelled exactly as before.
+// Resolved once per process.
 inline const std::string& gitProgram()
 {
     static const std::string program = []() -> std::string
     {
-#if defined( __APPLE__ )
         if( os::which( "git" ) != "/usr/bin/git" )
         {
             return "git";
         }
-        const std::string developerDir = xcodeDeveloperDir();
-        if( developerDir.empty() || developerDir.front() != '/' )
-        {
-            return "git";
-        }
-        const std::string real = developerDir + "/usr/bin/git";
-        if( os::which( real ) == real )   // a regular file with execute permission, the test os::which makes
-        {
-            return shSingleQuote( real );
-        }
-#endif
-        return "git";
+        const std::string real = os::developer_git();
+        return real.empty() ? std::string( "git" ) : shSingleQuote( real );
     }();
     return program;
 }

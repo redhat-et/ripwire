@@ -309,6 +309,38 @@ inline int pipe_cloexec( int fds[ 2 ] )
     return {};
 }
 
+// developer_git: the git Apple's /usr/bin/git (the xcrun shim) would exec, found without an exec in xcrun's own order:
+// <DEVELOPER_DIR>/usr/bin/git when DEVELOPER_DIR is set, else <the /var/db/xcode_select_link target>/usr/bin/git (the
+// symlink `xcode-select -s` writes), when that is an executable file (which's test); "" when there is none and on every
+// platform but macOS. gitcmd.h gitProgram (ROUTE-HOOK-DELIVER) runs it instead of the shim.
+[[gnu::always_inline]] inline std::string developer_git()
+{
+#if defined( __APPLE__ )
+    std::string dir;
+    if( const char* env = std::getenv( "DEVELOPER_DIR" ); env != nullptr && *env != '\0' )
+    {
+        dir = env;
+    }
+    else
+    {
+        char          link[ PATH_MAX ];
+        const ssize_t n = ::readlink( "/var/db/xcode_select_link", link, sizeof( link ) - 1 );
+        if( n > 0 )
+        {
+            dir.assign( link, std::size_t( n ) );
+        }
+    }
+    if( dir.empty() || dir.front() != '/' )
+    {
+        return {};
+    }
+    const std::string git = dir + "/usr/bin/git";
+    return which( git ) == git ? git : std::string();
+#else
+    return {};
+#endif
+}
+
 // path_prepend_hint: the line a user pastes to put `dir` (a program path) first on PATH in the shell they use there, as
 // --doctor's NOT ON PATH hint prints it — the COMMAND ONLY, so pasting all of it runs (CodeRabbit 4109273959, second
 // comment: a trailing "(and put that line in your shell rc file)" made bash/sh refuse the whole line as a syntax error
@@ -1273,6 +1305,7 @@ int   setenv( const char* name, const char* value, int overwrite );
 std::string rebased_path( const char* path );
 
 // process start and path intake (see the POSIX branch)
+std::string developer_git();   // "": no xcrun shim on Windows (see the POSIX branch)
 std::string which( std::string_view command );   // PATH is ';'-separated; PATHEXT names; relative entries (the current directory) are never searched; oswin::searchProgramPath
 // path_prepend_hint (see the POSIX branch): PowerShell's spelling, native separators
 inline std::string path_prepend_hint( std::string_view dir ) { return oswin::powerShellPathPrependHint( dir ); }
