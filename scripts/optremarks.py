@@ -134,6 +134,8 @@ COLD_INGEST_FILES = (
       "enters it. Stated from the call sites, not from a profile: REVISIT with a measurement if a body-heavy verb's profile shows it." ),
     ( "src/ingest_inert.h",
       "The shared inert-boundary walk currently runs only for Elixir quote captures and context. Like ingest_elixir.h, its remarks cover one grammar, not the general corpus." ),
+    ( "src/ingest_smali.h",
+      "Smali's (#596) name and body readers for captureTagsFacts: per captured definition, but only for .smali files. Same corpus-share argument as ingest_elixir.h above." ),
     # ── per-DIRECTIVE, where every hot ingest section above is per-node or per-file ────────────────────
     ( "src/ingest_importcap.h",
       "the shared @import.path capture vocabulary (issue #358), carrying the C family for now. It is called from ONE place in ingest_sidecap.h and runs once per captured "
