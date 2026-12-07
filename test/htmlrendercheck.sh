@@ -1364,6 +1364,152 @@ case "$nohomeRoot" in
     *)      no "(Y4) a root with no home pair came back as '$nohomeRoot' — the strip lost the root's identity" ;;
 esac
 
+# ── (PT) POINTER COORDINATES: every canvas pointer handler reads the event through ONE helper ─────────
+#     The canvas sits below the fixed chrome (#bar + the #prov caption, ~109 px on a real map), but
+#     mousedown/mousemove/mouseup handed raw e.clientX/e.clientY to hitTest while only the wheel handler
+#     subtracted chromeTop(). Hit-testing was off by the chrome height: clicking a node did nothing and
+#     clicking ~109 px ABOVE it opened it; hover and drag were off the same way (since 8f77a0d81, 09-06).
+#     Four handlers, four hand-rolled conversions, one of them right — the fix is one helper, canvasPoint,
+#     measured from the canvas's own bounding rect, and every handler that takes the event goes through it.
+#     No JS engine is a build dependency (see the header), so this is static: it parses each
+#     canvas.addEventListener handler out of the emitted <script> by brace matching and judges its body.
+#       PT1  canvasPoint exists and measures from getBoundingClientRect (not a hand-kept offset)
+#       PT2  every canvas handler that takes the event calls canvasPoint on it and reads no raw
+#            clientX/clientY/offsetX/offsetY/pageX/pageY; raw clientX/clientY appear nowhere on the page
+#            outside canvasPoint. PREMISE: the arm counts the handlers it judged and FAILS on fewer than 4
+#            (mousedown, mousemove, mouseup, wheel) — a parser that found nothing must not pass.
+#       PT3  MUTANT per handler: each handler in turn is reverted to raw { x: e.clientX, y: e.clientY }
+#            and PT2 must go red on that copy.
+#       PT4  #prov is pinned under #bar (top:36px). With no top it sat at its static position, which the
+#            canvas's collapsed margin moved: under the toolbar in Modules, 73 px low in the node view.
+#       PT5  the chrome is re-measured whenever the caption is rewritten (its height changes per view).
+ptcheck()
+{
+    python3 - "$1" <<'PY'
+import re, sys
+src = open(sys.argv[1], encoding='utf-8').read()
+def body_from(i):
+    # i indexes the '{' that opens a block; return the text up to its matching '}'. The handlers'
+    # string literals carry no braces, so a plain depth count is exact on this page.
+    d = 0
+    for j in range(i, len(src)):
+        c = src[j]
+        if c == '{': d += 1
+        elif c == '}':
+            d -= 1
+            if d == 0: return src[i:j+1], j+1
+    return src[i:], len(src)
+bad = 0
+m = re.search(r'function canvasPoint\((\w+)\)\s*\{', src)
+helper, hspan = '', (0, 0)
+if not m:
+    print('  FAIL  (PT1) no canvasPoint(e) helper — the pointer handlers each convert coordinates on their own'); bad = 1
+else:
+    helper, end = body_from(m.end() - 1); hspan = (m.start(), end)
+    if 'getBoundingClientRect' in helper and 'clientX' in helper and 'clientY' in helper:
+        print('  PASS  (PT1) canvasPoint measures the event against the canvas\'s getBoundingClientRect')
+    else:
+        print('  FAIL  (PT1) canvasPoint does not measure against getBoundingClientRect: ' + ' '.join(helper.split())[:160]); bad = 1
+judged = 0
+for h in re.finditer(r"canvas\.addEventListener\('(\w+)',\s*function\((\w*)\)\s*\{", src):
+    typ, arg = h.group(1), h.group(2)
+    body, _ = body_from(h.end() - 1)
+    if not arg:
+        print('  PASS  (PT2) canvas %s handler takes no event, so it reads no coordinates' % typ); continue
+    judged += 1
+    raw = re.findall(r'\b%s\.(clientX|clientY|offsetX|offsetY|pageX|pageY|screenX|screenY)\b' % arg, body)
+    if raw:
+        print('  FAIL  (PT2) canvas %s handler reads raw %s instead of canvasPoint(%s)' % (typ, '/'.join(sorted(set(raw))), arg)); bad = 1
+    elif ('canvasPoint(%s)' % arg) not in body:
+        print('  FAIL  (PT2) canvas %s handler never calls canvasPoint(%s)' % (typ, arg)); bad = 1
+    else:
+        print('  PASS  (PT2) canvas %s handler reads the pointer only through canvasPoint(%s)' % (typ, arg))
+outside = src[:hspan[0]] + src[hspan[1]:]
+stray = len(re.findall(r'\.client[XY]\b', outside))
+if stray:
+    print('  FAIL  (PT2) %d raw .clientX/.clientY read(s) outside canvasPoint' % stray); bad = 1
+else:
+    print('  PASS  (PT2) no raw .clientX/.clientY anywhere on the page outside canvasPoint')
+if judged < 4:
+    print('  FAIL  (PT2) premise: judged %d event-taking canvas handlers, expected >= 4 (mousedown/mousemove/mouseup/wheel)' % judged); bad = 1
+else:
+    print('  PASS  (PT2) premise: %d event-taking canvas handlers judged' % judged)
+sys.exit(bad)
+PY
+}
+ptOut="$( ptcheck "$PAGE" )"; ptRc=$?
+printf '%s\n' "$ptOut"
+if [ "$ptRc" -ne 0 ]; then fail=1; fi
+# PT3: one mutant per event-taking handler — revert THAT handler's canvasPoint(e) to the raw clientX/clientY
+# pair and the checker must go red. A mutant that did not change the page is itself a FAIL (the arm would
+# be asserting nothing about that handler).
+ptTypes="$( grep -oE "canvas\.addEventListener\('[a-z]+', *function\([a-z]+\)" "$PAGE" | sed -E "s/.*\('([a-z]+)'.*/\1/" | sort -u )"
+[ -n "$ptTypes" ] || no "(PT3) found no event-taking canvas handler to mutate"
+for t in $ptTypes; do
+    perl -0pe "s/(canvas\\.addEventListener\\('$t', *function\\(e\\) *\\{.*?)canvasPoint\\(e\\)/\${1}{ x: e.clientX, y: e.clientY }/s" "$PAGE" > "$TMP/ptmut.html"
+    if cmp -s "$PAGE" "$TMP/ptmut.html"; then
+        no "(PT3) MUTANT for the $t handler changed nothing — that handler has no canvasPoint(e) to revert"
+    elif ptcheck "$TMP/ptmut.html" >/dev/null; then
+        no "(PT3) MUTANT CONTROL VACUOUS: the $t handler reverted to raw clientY and (PT2) still passed"
+    else
+        mutants=$(( mutants + 1 ))
+        ok "(PT3) the $t handler reverted to raw clientX/clientY goes red"
+    fi
+done
+pin '#prov \{ position:fixed; top:36px;' 'top:36px;' "(PT4) the caption is pinned directly under the 36 px #bar, not left at its static position"
+inbody renderProv 'relayoutChrome\(\)' 'relayoutChrome' "(PT5) rewriting the caption re-measures the chrome (crumb, cards, canvas follow its height)"
+
+# ── (LC) the C++ and TypeScript swatches are SEPARABLE, measured from the emitted LANG_COLORS ───────────
+#     C++ #4a90d9 and TS #2d79c7 were two mid-blues 29/255 apart in sRGB; on the canvas a C++ node and a TS
+#     node read as one colour, on exactly the mixed C++/TS corpora this tool is pointed at most. The arm
+#     measures the pair the way (Q) measures the ramp — sRGB distance ×255, plain and under the Viénot
+#     protan/deutan simulation — and requires >= 100 in every one, plus 3:1 for the C++ swatch on the #111
+#     ground. MUTANT CONTROL: the same derivation over a copy of the page carrying the old C++ blue must
+#     go red.
+langpair()   # langpair FILE → "normal protan deutan cppContrast" or NOLANG
+{
+    python3 - "$1" <<'PY2'
+import re, sys, math
+txt = open(sys.argv[1]).read()
+m = re.search(r'LANG_COLORS = \{([^}]*)\}', txt)
+c = dict(re.findall(r'"([^"]+)":"(#[0-9a-fA-F]{6})"', m.group(1))) if m else {}
+if 'cpp' not in c or 'ts' not in c: print("NOLANG"); raise SystemExit
+def rgb(h): h = h.lstrip('#'); return tuple(int(h[i:i+2], 16)/255 for i in (0, 2, 4))
+def lin(x): return x/12.92 if x <= 0.04045 else ((x+0.055)/1.055)**2.4
+def gam(x): x = max(0.0, min(1.0, x)); return x*12.92 if x <= 0.0031308 else 1.055*x**(1/2.4)-0.055
+def lum(h): r, g, b = [lin(x) for x in rgb(h)]; return 0.2126*r + 0.7152*g + 0.0722*b
+M  = [[0.31399022,0.63951294,0.04649755],[0.15537241,0.75789446,0.08670142],[0.01775239,0.10944209,0.87256922]]
+Mi = [[5.47221206,-4.6419601,0.16963708],[-1.1252419,2.29317094,-0.1678952],[0.02980165,-0.19318073,1.16364789]]
+S  = {'protan':[[0,1.05118294,-0.05116099],[0,1,0],[0,0,1]], 'deutan':[[1,0,0],[0.9513092,0,0.04866992],[0,0,1]]}
+def mv(A, v): return [sum(A[i][j]*v[j] for j in range(3)) for i in range(3)]
+def sim(h, k): return tuple(gam(x) for x in mv(Mi, mv(S[k], mv(M, [lin(x) for x in rgb(h)]))))
+def dist(a, b): return math.sqrt(sum((x-y)**2 for x, y in zip(a, b)))*255
+a, b = c['cpp'], c['ts']
+bg = lum('#111111'); l = lum(a)
+print("%.1f %.1f %.1f %.2f" % (dist(rgb(a), rgb(b)), dist(sim(a,'protan'), sim(b,'protan')), dist(sim(a,'deutan'), sim(b,'deutan')),
+                              (max(l, bg)+0.05)/(min(l, bg)+0.05)))
+PY2
+}
+lcpass(){ awk -v n="$1" -v p="$2" -v d="$3" -v k="$4" 'BEGIN{ exit !(n+0 >= 100 && p+0 >= 100 && d+0 >= 100 && k+0 >= 3) }'; }
+read -r lcN lcP lcD lcK <<<"$( langpair "$PAGE" )"
+if [ "$lcN" = "NOLANG" ] || [ -z "$lcN" ]; then
+    no "(LC1) could not read the cpp/ts swatches from LANG_COLORS — the arm cannot see what it checks"
+elif lcpass "$lcN" "$lcP" "$lcD" "$lcK"; then
+    ok "(LC1) cpp vs ts swatches are $lcN apart (protan $lcP, deutan $lcD; >= 100 each) and cpp is ${lcK}:1 on #111"
+else
+    no "(LC1) cpp vs ts swatches only $lcN apart (protan $lcP, deutan $lcD; need >= 100 each) or cpp ${lcK}:1 < 3:1"
+fi
+sed -E 's/("cpp":)"#[0-9a-fA-F]{6}"/\1"#4a90d9"/' "$PAGE" > "$TMP/lcold.html"
+read -r lmN lmP lmD lmK <<<"$( langpair "$TMP/lcold.html" )"
+if cmp -s "$PAGE" "$TMP/lcold.html" && [ "$( grep -o '"cpp":"#[0-9a-fA-F]*"' "$PAGE" )" != '"cpp":"#4a90d9"' ]; then
+    no "(LC2) MUTANT changed nothing — the cpp swatch was not found to revert"
+elif lcpass "$lmN" "$lmP" "$lmD" "$lmK"; then
+    no "(LC2) MUTANT CONTROL VACUOUS: the old #4a90d9 C++ blue passes (LC1) ($lmN / $lmP / $lmD)"
+else
+    mutants=$(( mutants + 1 ))
+    ok "(LC2) the old #4a90d9 C++ blue goes red ($lmN / $lmP / $lmD apart from TS)"
+fi
+
 # ── (N) the page names what it maps and when (2026-09-06 stranger audit). It was titled "ripwire wiki" whatever
 #     it mapped, captioned its root "~" for "." (a tilde reads as the home directory), and carried no commit or
 #     version — a page handed to a colleague was a map of unknown code as of who knows when. The name is the

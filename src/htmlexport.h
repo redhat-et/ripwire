@@ -1459,8 +1459,17 @@ static const char kScriptViews[] = R"JS(
     var p = document.getElementById('prov');
     return 36 + ((p && p.offsetHeight) ? p.offsetHeight : 0);
   }
+  // The caption's height differs per view (the node view adds lines the Modules view does not have), so
+  // the chrome laid out at boot goes stale on the first route change: the breadcrumb, the cards and the
+  // canvas would keep the OLD caption's bottom edge. renderProv calls this after every rewrite; it only
+  // re-lays-out when the measured edge actually moved, so the draw -> renderProv -> resize path settles.
+  var chromeTopAtResize = -1;
+  function relayoutChrome() {
+    if (chromeTop() !== chromeTopAtResize) { resize(); }
+  }
   function resize() {
     var top = chromeTop();
+    chromeTopAtResize = top;
     var cssW = Math.max(1, window.innerWidth), cssH = Math.max(1, window.innerHeight - top);
     DPR = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
     canvas.style.marginTop = top + 'px';
@@ -1478,24 +1487,36 @@ static const char kScriptViews[] = R"JS(
   }
   window.addEventListener('resize', resize);
 
+  // The ONE conversion from a pointer event to canvas coordinates (CSS pixels, origin at the canvas's
+  // top-left — the space hitTest/toWorldXY and the camera offsets work in). The canvas sits below the
+  // fixed chrome, so the viewport's clientY is NOT a canvas y: the handlers used to pass it raw, and every
+  // click, hover and drag landed one chrome-height (~109 px on a real map) below the pointer. Measured from
+  // the canvas's own rect rather than from chromeTop(), so a future band above the canvas cannot reopen it.
+  function canvasPoint(e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
   // mouse events. A click that HITS a node re-centres the ego graph on it (Sourcetrail-style) UNLESS
   // it is already the sole centre of a #node view (double-click-to-reselect toggles the 1-hop
   // highlight instead, same as the old single-view behaviour, so hovering/inspecting still works).
   canvas.addEventListener('mousedown', function(e) {
     autoFit = false;   // user takes control of the camera
-    var hit = hitTest(e.clientX, e.clientY);
+    var p = canvasPoint(e);
+    var hit = hitTest(p.x, p.y);
     if (hit >= 0) { dragging = hit; }
-    else { panStart = { x: e.clientX - ox, y: e.clientY - oy }; }
+    else { panStart = { x: p.x - ox, y: p.y - oy }; }
   });
   canvas.addEventListener('mousemove', function(e) {
+    var p = canvasPoint(e);
     if (dragging >= 0) {
-      var w = toWorldXY(e.clientX, e.clientY);
+      var w = toWorldXY(p.x, p.y);
       nodes[dragging].x = w.x; nodes[dragging].y = w.y;
       nodes[dragging].vx = 0; nodes[dragging].vy = 0;
       draw(); return;
     }
-    if (panStart) { ox = e.clientX - panStart.x; oy = e.clientY - panStart.y; draw(); return; }
-    var h = hitTest(e.clientX, e.clientY);
+    if (panStart) { ox = p.x - panStart.x; oy = p.y - panStart.y; draw(); return; }
+    var h = hitTest(p.x, p.y);
     if (h !== hovered) { hovered = h; draw(); }
   });
   var mouseMoved = false;
@@ -1504,7 +1525,8 @@ static const char kScriptViews[] = R"JS(
     var wasDragging = dragging >= 0 && mouseMoved;
     dragging = -1; panStart = null; mouseMoved = false;
     if (wasDragging) return;   // a drag-release is not a click-to-recenter
-    var hit = hitTest(e.clientX, e.clientY);
+    var p = canvasPoint(e);
+    var hit = hitTest(p.x, p.y);
     if (hit < 0) { selected = -1; info.textContent = ''; draw(); return; }
     var n = nodes[hit];
     if (n.gid === centreGid) {
@@ -1526,7 +1548,8 @@ static const char kScriptViews[] = R"JS(
     var next = Math.max(SCALE_MIN, Math.min(SCALE_MAX, want));
     var factor = next / scale;
     if (factor === 1) return;
-    var cx = e.clientX, cy = e.clientY - chromeTop();
+    var p = canvasPoint(e);
+    var cx = p.x, cy = p.y;
     ox = cx - (cx - ox)*factor; oy = cy - (cy - oy)*factor;
     scale = next;
     draw();
@@ -1745,6 +1768,7 @@ static const char kScriptRouter[] = R"JS(
     el.innerHTML = '<div id="provfacts">' + factLines.join('<br>') + '</div>' +
                    ( methodClauses.length ? '<div id="provmethod">' + k('how to read') +
                      '<span class="mc">' + methodClauses.join('</span> · <span class="mc">') + '</span></div>' : '' );
+    relayoutChrome();   // the caption's height just changed with its content; the chrome below follows it
   }
 
   // the shape key's text: one entry per shape present, naming every kind that shares it (class/struct/
@@ -2130,12 +2154,15 @@ static_assert( kRankByNameCount == std::size_t( RankBy::ChurnDecay ) + 1,
 // same static_assert kColorByNames uses, is the fix — and the page's swatches AND its legend are both
 // generated from this array, so no second list is left to drift.
 //
-// Hues: the nine that existed keep their exact values, so a cpp/py/ts/go/rs/swift/objc/md corpus emits the
-// same colours it always did; the eleven new ones are each language's conventional colour, picked to stay
-// separable on the page's #111 canvas. `?` (Lang::Unknown) keeps the neutral grey, which is honest — an
+// Hues: the nine that existed kept their exact values (Cpp since moved to aqua — see its row); the eleven
+// new ones are each language's conventional colour, picked to stay separable on the page's #111 canvas. `?` (Lang::Unknown) keeps the neutral grey, which is honest — an
 // unknown language IS the absence of a measurement — and the legend now labels that swatch as such.
 inline constexpr const char* kLangColors[] = {
-    "#4a90d9",   // Cpp
+    "#55f6e1",   // Cpp — an AQUA, moved off its old #4a90d9: that blue sat 9.7 CIELAB units from TypeScript's
+                 // #2d79c7 (and 12.8 from Lua's #4b8bbe), and on the canvas a C++ and a TS node read as one colour.
+                 // Measured against every other swatch: nearest is GDScript at 31 normal-vision; >= 26 against the
+                 // Py/TS/JS/Rust/Go/C/Java/Swift/Bash/Md swatches under a Vienot protan/deutan simulation;
+                 // 14:1 on the #111 canvas.
     "#f4c542",   // Python
     "#2d79c7",   // TypeScript
     "#00acd7",   // Go
@@ -2158,7 +2185,7 @@ inline constexpr const char* kLangColors[] = {
     "#b07ce8",   // Elixir — the language's conventional violet, lightened away from CSharp's #68217a and
                  // ObjC's #9b59b6 (the two nearest hues) so three purples stay separable on the #111 canvas.
     "#29b6f6",   // Dart — the language's conventional cyan-blue, pushed lighter/more saturated than Go's
-                 // #00acd7 and Cpp's #4a90d9 so the three blues stay separable on the #111 canvas.
+                 // #00acd7 and TypeScript's #2d79c7 so the blues stay separable on the #111 canvas.
     "#e0607e",   // Kotlin — deliberately NOT the language's own purple-toned brand mark: CSharp/ObjC/Elixir
                  // already occupy that hue and a fourth purple is exactly the separability collision the
                  // Elixir row above exists to avoid. A warm rose, closer to Ruby's #c9455f than to any
@@ -2415,7 +2442,10 @@ inline void writeDocumentShell( std::FILE* out, const std::string& pageTitle )
         // declaration — the property does not exist, so the whole rule was dropped by every parser that has
         // ever read this page. The ATTRIBUTE the overview router selects on is written by renderOverview
         // (data-module-card="1") and is unaffected; this was dead bytes shaped like a selector.
-        "#prov {{ position:fixed; left:0; right:0; z-index:8; background:rgba(0,0,0,.55); color:#8f96a0;\n"
+        // top:36px puts the caption directly under #bar. Without a top, a fixed box sits at its STATIC position,
+        // and the canvas's margin-top collapsed through <body> moved that: under the toolbar in the Modules view
+        // (canvas hidden, no margin), a caption-height low in the node view with a blank band above it.
+        "#prov {{ position:fixed; top:36px; left:0; right:0; z-index:8; background:rgba(0,0,0,.55); color:#8f96a0;\n"
         "        font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; padding:3px 12px;\n"
         "        white-space:nowrap; overflow-x:auto; border-bottom:1px solid #222; }}\n"
         "#prov b {{ color:#c8ccd2; font-weight:600; }}\n"
