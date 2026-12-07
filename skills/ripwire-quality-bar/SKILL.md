@@ -23,7 +23,7 @@ ripwire <dir> --quality-delta --legend=compact
 ```
 
 In a git repo it compares the working tree with `git HEAD` (`baseline="git-HEAD"`) and lists only what YOUR change made
-worse, across 15 kinds (complexity, verbosity, nesting, params, duplication, dead-code, api-surface, error-masking,
+worse, across 16 kinds (complexity, verbosity, nesting, params, duplication, dead-code, api-surface, error-masking,
 short-horizon-churn, new-clone-of-reused-helper, placeholder, defect-shape, tangle, coupling, super-linear, perf-shape). **Watch `verbosity` hardest** —
 LOC growth is the most-measured agent failure mode. A `ripwire <dir> --quality-baseline` pin (clean tree; `--allow-dirty`
 stamps `baseline_absorbed="N"`) holds the floor across uncommitted edits only: it lapses at the next commit, so judge a

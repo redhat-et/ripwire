@@ -15,7 +15,7 @@
 <a href="https://glama.ai/mcp/servers/redhat-et/ripwire"><img src="https://glama.ai/mcp/servers/redhat-et/ripwire/badges/score.svg" alt="redhat-et/ripwire MCP server"></a></p>
 
 Ranked, deterministic call graph: what to touch, what it breaks, which tests to run. On the edit: blast
-radius, tests that reach it, fifteen quality kinds reporting only what got worse, forgotten co-changes, fields
+radius, tests that reach it, sixteen quality kinds reporting only what got worse, forgotten co-changes, fields
 read and written, names that resolve more than one way.
 
 **Just want to use it?** Install it with the one line below, then start each coding session by giving your agent this

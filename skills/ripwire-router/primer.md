@@ -9,7 +9,7 @@ The always-loaded ripwire primer trains the READ verbs (`--for`/`--recall`/`--ca
   → the repo's best-in-class instance of that shape to imitate (by ROLE, not text similarity), plus
   `--for="<task>"` to reuse before reinventing. Duplicates are born on tasks that felt too small to tool up
   for. (→ **ripwire-reuse-first**.)
-- **Before you call it DONE:** `ripwire <dir> --quality-delta --legend=compact` → ONLY what your change made worse across 15
+- **Before you call it DONE:** `ripwire <dir> --quality-delta --legend=compact` → ONLY what your change made worse across 16
   kinds (complexity, verbosity, nesting, params, duplication, dead-code, api-surface, error-masking,
   short-horizon-churn, new-clone-of-reused-helper, placeholder, defect-shape, tangle, coupling, super-linear, perf-shape); exit 2 = code that already existed got worse, or a named exception (format-arity, a new function at the ceiling or tangle 6+, a new import cycle).
   In a git repo it **auto-compares vs `git HEAD`** (no start-of-task ritual — just run it before you push).
