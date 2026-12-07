@@ -67,23 +67,23 @@ Clean % is clean files / files that finished. ERROR % is top-most ERROR bytes / 
 in files that finished. `zero-width` is a finished file with an error flag and
 no ERROR bytes: a MISSING token, or a node whose error cost is neither.
 
-| corpus | pin | files | clean | clean % | ERROR bytes | file bytes | ERROR % | zero-width | timeout |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| zig-std-0.14.1 | `v1.1.2` | 570 | 543/570 | 95.26% | 0 | 14635297 | 0.000% | 27 | 0 |
-| zig-std-0.14.1 | `6479aa13` | 570 | 543/570 | 95.26% | 0 | 14635297 | 0.000% | 27 | 0 |
-| zig-std-0.15.1 | `v1.1.2` | 545 | 492/545 | 90.28% | 18187 | 15161816 | 0.120% | 25 | 0 |
-| zig-std-0.15.1 | `6479aa13` | 545 | 492/545 | 90.28% | 18187 | 15161816 | 0.120% | 25 | 0 |
-| ghostty-1.2.3 | `v1.1.2` | 540 | 523/540 | 96.85% | 30 | 6491318 | 0.000% | 16 | 0 |
-| ghostty-1.2.3 | `6479aa13` | 540 | 523/540 | 96.85% | 30 | 6491318 | 0.000% | 16 | 0 |
-| ghostty-1.3.1 | `v1.1.2` | 638 | 617/638 | 96.71% | 30 | 8391390 | 0.000% | 20 | 0 |
-| ghostty-1.3.1 | `6479aa13` | 638 | 617/638 | 96.71% | 30 | 8391390 | 0.000% | 20 | 0 |
+| corpus | pin | files | clean | clean % | ERROR bytes | file bytes | ERROR % | zero-width | timeout | unread | too big |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| zig-std-0.14.1 | `v1.1.2` | 570 | 543/570 | 95.26% | 0 | 14635297 | 0.000% | 27 | 0 | 0 | 0 |
+| zig-std-0.14.1 | `6479aa13` | 570 | 543/570 | 95.26% | 0 | 14635297 | 0.000% | 27 | 0 | 0 | 0 |
+| zig-std-0.15.1 | `v1.1.2` | 545 | 492/545 | 90.28% | 18187 | 15161816 | 0.120% | 25 | 0 | 0 | 0 |
+| zig-std-0.15.1 | `6479aa13` | 545 | 492/545 | 90.28% | 18187 | 15161816 | 0.120% | 25 | 0 | 0 | 0 |
+| ghostty-1.2.3 | `v1.1.2` | 540 | 523/540 | 96.85% | 30 | 6491318 | 0.000% | 16 | 0 | 0 | 0 |
+| ghostty-1.2.3 | `6479aa13` | 540 | 523/540 | 96.85% | 30 | 6491318 | 0.000% | 16 | 0 | 0 | 0 |
+| ghostty-1.3.1 | `v1.1.2` | 638 | 617/638 | 96.71% | 30 | 8391390 | 0.000% | 20 | 0 | 0 | 0 |
+| ghostty-1.3.1 | `6479aa13` | 638 | 617/638 | 96.71% | 30 | 8391390 | 0.000% | 20 | 0 | 0 | 0 |
 
 Pooled across the four corpora:
 
-| pin | clean | clean % | ERROR bytes | file bytes | ERROR % | timeout |
-| --- | --- | --- | --- | --- | --- | --- |
-| `v1.1.2` | 2175/2293 | 94.85% | 18247 | 44679821 | 0.041% | 0 |
-| `6479aa13` | 2175/2293 | 94.85% | 18247 | 44679821 | 0.041% | 0 |
+| pin | clean | clean % | ERROR bytes | file bytes | ERROR % | timeout | unread | too big |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `v1.1.2` | 2175/2293 | 94.85% | 18247 | 44679821 | 0.041% | 0 | 0 | 0 |
+| `6479aa13` | 2175/2293 | 94.85% | 18247 | 44679821 | 0.041% | 0 | 0 | 0 |
 
 ## Where the pins differ
 
@@ -173,9 +173,9 @@ Zero-width `cost identifier` rows: 20. Lines containing an empty container: `str
 
 ## Directories
 
-ERROR-byte share by the first path component, using `v1.1.2`. The other pin
-matches these totals. `pkg/` is Ghostty's in-tree Zig packages, not a second
-dialect hidden under `src/`.
+ERROR-byte share by the first path component, using `v1.1.2`.
+The other pin matches these totals.
+`pkg/` is Ghostty's in-tree Zig packages, not a second dialect hidden under `src/`.
 
 ### zig-std-0.14.1
 
@@ -232,7 +232,8 @@ bytes are how much of a file the recovery actually lost.
 `zig-std-0.15.1` is the cell under 95% clean. It is not a half-parsed library:
 its ERROR bytes are 0.120% of that corpus,
 and the other three corpora together hold 60 ERROR bytes. The shapes are
-in the failure section. Vendoring can use the tagged pin. This step does not vendor
+in the failure section.
+Vendoring can use the recommended pin, `v1.1.2`. This step does not vendor
 it and does not extract symbols; the issue asked for the table first.
 
 ## Not in this step
