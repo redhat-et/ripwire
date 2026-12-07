@@ -448,6 +448,66 @@ inline void writeModel( Out& o, const IngestResult& ing, const BlobFacts& blob )
     o.u64( 0x454e'444d'4f44'454cull );
 }
 
+// The subtoken CSR's entries as a row stream (OPENCLAW-SNAP: 8 B an entry stored raw, about a third of that here): one row per
+// symbol, each entry its dictionary id as the gap from the entry before it (rows ascend, so after the first every gap is >= 1)
+// and its tf, as varints; chunked like the reference rows so a reader decodes the chunks in parallel. The row offsets stay raw.
+inline void writeLexRows( Out& o, const IngestResult& ing )
+{
+    const std::size_t          symbolCount = ing.lexTokenRowOffsets.empty() ? 0 : ing.lexTokenRowOffsets.size() - 1;
+    VarOut                     rows;
+    std::vector<std::uint64_t> chunkAt;
+    for( std::size_t i = 0; i < symbolCount; ++i )
+    {
+        if( i % kRowsPerChunk == 0 )
+        {
+            chunkAt.push_back( rows.bytes.size() );
+        }
+        std::uint32_t prev = 0;
+        for( std::uint32_t e = ing.lexTokenRowOffsets[ i ]; e < ing.lexTokenRowOffsets[ i + 1 ]; ++e )
+        {
+            rows.v( ing.lexTokenIds[ e ] - prev );
+            rows.v( ing.lexTokenTfs[ e ] );
+            prev = ing.lexTokenIds[ e ];
+        }
+    }
+    chunkAt.push_back( rows.bytes.size() );
+    writeStream( o, symbolCount, chunkAt, rows.bytes );
+}
+
+// writeLexRows, read back into ing.lexTokenIds / lexTokenTfs at the row offsets already read (and held sorted, ending at the
+// entry count). False: a chunk does not decode to its rows, an id leaves the dictionary, or a row does not ascend.
+inline bool readLexRows( const Stream& st, IngestResult& ing )
+{
+    const std::vector<std::uint32_t>& offsets = ing.lexTokenRowOffsets;
+    const std::uint64_t               dictSize = ing.lexTokenDict.size();
+    ing.lexTokenIds.resize( offsets.back() );
+    ing.lexTokenTfs.resize( offsets.back() );
+    std::atomic<bool> bad{ false };
+    parallelFor( st.chunkAt.size() - 1, [ & ]( std::size_t c )
+    {
+        VarIn             in    = st.chunk( c );
+        const std::size_t first = c * kRowsPerChunk;
+        const std::size_t last  = std::min( first + kRowsPerChunk, st.rowCount );
+        for( std::size_t i = first; i < last && in.ok; ++i )
+        {
+            std::uint64_t id = 0;
+            for( std::uint32_t e = offsets[ i ]; e < offsets[ i + 1 ] && in.ok; ++e )
+            {
+                const std::uint64_t gap = in.v();
+                id += gap;
+                in.ok = in.ok && ( gap != 0 || e == offsets[ i ] ) && id < dictSize;
+                ing.lexTokenIds[ e ] = std::uint32_t( id );
+                ing.lexTokenTfs[ e ] = in.u32();
+            }
+        }
+        if( !in.ok || in.p != in.e )
+        {
+            bad.store( true, std::memory_order_relaxed );
+        }
+    } );
+    return !bad.load();
+}
+
 // The MODEL-RICH section (OPENCLAW-SNAP): what a rich ingest holds beyond the lean MODEL — the value-use references, each with
 // its index in the rich model's reference order, and the lexical statistics CSR. Written by a rich run only; a lean run never
 // reads it, so it is never paged in or verified there.
@@ -462,8 +522,7 @@ inline void writeRich( Out& o, const IngestResult& ing )
     o.u8( ing.hasLexStats ? 1 : 0 );
     o.vec( ing.lexTokenRowOffsets );
     o.vec( ing.lexTokenDict );
-    o.vec( ing.lexTokenIds );
-    o.vec( ing.lexTokenTfs );
+    writeLexRows( o, ing );
     o.vec( ing.lexDocBodyDl );
     o.vec( ing.lexFileSig );
     o.u64( 0x454e'4452'4943'4821ull );   // "!HCIRDNE": the end mark
@@ -845,18 +904,20 @@ inline bool readRich( std::string_view section, IngestResult& ing )
     ing.hasLexStats = in.u8() != 0;
     in.vec( ing.lexTokenRowOffsets );
     in.vec( ing.lexTokenDict );
-    in.vec( ing.lexTokenIds );
-    in.vec( ing.lexTokenTfs );
+    Stream lexStream;
+    readStream( in, lexStream );
     in.vec( ing.lexDocBodyDl );
     in.vec( ing.lexFileSig );
     const std::uint64_t endMark = in.u64();
     const bool shaped = in.ok && endMark == 0x454e'4452'4943'4821ull && in.p == in.e
                      && ( !ing.hasLexStats || ( ing.lexTokenRowOffsets.size() == symbolCount + 1 && ing.lexDocBodyDl.size() == symbolCount
-                                                && ing.lexTokenIds.size() == ing.lexTokenTfs.size() && ing.lexTokenRowOffsets.back() == ing.lexTokenIds.size()
+                                                && lexStream.rowCount == symbolCount && ing.lexTokenRowOffsets.front() == 0
                                                 && std::ranges::is_sorted( ing.lexTokenRowOffsets ) && ing.lexFileSig.size() == fileCount * kLexFileSigWords
-                                                && std::ranges::adjacent_find( ing.lexTokenDict, std::greater_equal<>{} ) == ing.lexTokenDict.end()
-                                                && std::ranges::all_of( ing.lexTokenIds, [ & ]( std::uint32_t id ) noexcept { return id < ing.lexTokenDict.size(); } ) ) );
-    if( !VALIDATE( shaped, "warmsnap: the model-rich section does not parse to this model's shape" ) )
+                                                && ing.lexTokenRowOffsets.back() <= lexStream.bytes.size() / 2   // two varints an entry: no claim past the bytes
+                                                && std::ranges::adjacent_find( ing.lexTokenDict, std::greater_equal<>{} ) == ing.lexTokenDict.end() ) )
+                     && ( ing.hasLexStats || lexStream.rowCount == 0 );
+    if( !VALIDATE( shaped, "warmsnap: the model-rich section does not parse to this model's shape" )
+        || !VALIDATE( !ing.hasLexStats || readLexRows( lexStream, ing ), "warmsnap: the model-rich subtoken rows do not decode to this model" ) )
     {
         return false;
     }
