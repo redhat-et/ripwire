@@ -109,6 +109,7 @@ inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x
 inline constexpr std::uint32_t kVersion = 20;                       // bump on ANY layout change in the header or the sections
                                                                     // 20: PY-SELFHOOK-VETO — GRAPH stores Graph::renamedImportBases (the self hook's
                                                                     //     renamed-import base edges); a v19 snapshot is refused and rebuilt
+                                                                    // 20: MINIFIED-LEX — FileHealth gains nlBytes (the files section's health rows).
                                                                     // 19: OPENCLAW-SNAP — one snapshot per (root, options, --ignore-tests): a MODEL-RICH
                                                                     //     section (value-use references + the lexical CSR) between MODEL and GRAPH, MODEL
                                                                     //     the lean projection, GRAPH in lean reference numbering, the class out of the name

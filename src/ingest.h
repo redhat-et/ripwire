@@ -153,16 +153,24 @@ constexpr std::uint32_t kMinifiedWsPerMille    = 70;    // ws_freq < 0.070 ⇒ m
 // frequency, and flagging it would bury the real bundles under noise. Files under this size are never
 // flagged, and the floor is disclosed in the verb's legend.
 constexpr std::size_t   kMinifiedMinBytes      = 256;
+// …and only when the sample's lines are LONG: at least this many bytes per line (sample / (newlines + 1)), i.e. at most 3 line
+// breaks in 4 KB. Whitespace share alone flags ordinary source whose first 4 KB is import lines (openclaw's 443 KB
+// ChatController.kt at 44 B/line, llm-d's runner.go at 49 B/line, doctest.cpp): across vllm, vllm-omni, the llm-d scheduler,
+// openclaw and ripwire it flagged 123 code files, and with this condition 11, every one a bundle or a one-line blob
+// (MINIFIED-LEX scan, 12-07). A minified-suspect file keeps only its top-level defs (ingest_parsepool.h keepTopLevelFactsOnly),
+// so a false positive costs real symbols: this condition is what makes the verdict safe to act on.
+constexpr std::size_t   kMinifiedMinLineBytes  = 1000;
 
 // THE minified-suspect verdict on one file's recorded health: the leading sample's whitespace share under kMinifiedWsPerMille,
-// once the file holds kMinifiedMinBytes. --skipped's why="minified-suspect" (verbs_report.h classifySkipHealth) and --lint's
+// in lines of at least kMinifiedMinLineBytes, once the file holds kMinifiedMinBytes. --skipped's why="minified-suspect" (verbs_report.h classifySkipHealth) and --lint's
 // order (verbs_lint.h lintShippedFiles) both read it here, so the two can never disagree about which file is minified.
 // fileBytes == 0 (not measured) is never minified: the size floor is false at 0.
 inline bool isMinifiedHealth( const FileHealth& h ) noexcept
 {
     const std::size_t   sample   = h.fileBytes < kHealthWsSampleBytes ? h.fileBytes : kHealthWsSampleBytes;
     const std::uint32_t wsPerMil = sample == 0 ? 1000u : std::uint32_t( ( std::uint64_t( h.wsBytes ) * 1000ull ) / sample );
-    return h.fileBytes >= kMinifiedMinBytes && wsPerMil < kMinifiedWsPerMille;
+    const std::size_t   lineBytes = sample / ( std::size_t( h.nlBytes ) + 1u );
+    return h.fileBytes >= kMinifiedMinBytes && wsPerMil < kMinifiedWsPerMille && lineBytes >= kMinifiedMinLineBytes;
 }
 
 // Extensions that are NOT source or text, so their absence from the index is not a disclosure the reader
