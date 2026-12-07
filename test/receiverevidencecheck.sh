@@ -666,8 +666,9 @@ echo "--- (P) near misses: self, constructor-assigned field, typed parameter, co
 proven    py callees src/tui/drivers/linux.py:process_events "fn feed src/tui/xterm_parser.py:7"
 exactproven py callees src/tui/css/stylesheet.py:own "fn update src/tui/css/stylesheet.py;fn get src/tui/css/styles.py"
 # repaint: self.refresh() (proven) and self.screen.refresh() (a property: name-only) reach the same App.refresh;
-# the merged row stays plain, and Screen.refresh may only ride along hedged
-exactproven py callees src/tui/app.py:repaint "fn refresh src/tui/app.py"
+# the merged row stays plain, and Screen.refresh may only ride along hedged. The read `self.screen` itself runs App's
+# @property getter `screen` on a proven `self` (PY-PROPERTY-READ, test/propertyreadcheck.sh), so it is a plain callee too.
+exactproven py callees src/tui/app.py:repaint "fn refresh src/tui/app.py;fn screen src/tui/app.py"
 exactproven py callees src/tui/uses.py:sync "fn update src/tui/css/stylesheet.py"
 exactproven py callees src/tui/uses.py:apply "fn animate src/tui/css/styles.py"
 exactproven py callees src/tui/uses.py:build "cls Stylesheet src/tui/css/stylesheet.py;fn update src/tui/css/stylesheet.py;fn read src/tui/css/stylesheet.py"
