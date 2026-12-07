@@ -191,7 +191,7 @@ inline std::vector<char> pyPropertyGetterBits( const IngestResult& ing, const Ha
     std::vector<char> getter;
     for( const Reference& r : ing.references )
     {
-        if( r.role != RefRole::Value || r.lang != Lang::Python || !isOneOf( r.fieldName(), kPyPropertyGetterDecorators ) )
+        if( r.role != RefRole::Value || !langFacts( r.lang ).isPropertyGetterDecorator( r.fieldName() ) )
         {
             continue;
         }

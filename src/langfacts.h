@@ -707,6 +707,13 @@ struct LangFacts
 
     /// WRAPPER-FAMILY: how a definition is marked for a registry (DecoratorForm above; cloneidiom.h's thin-forwarder family).
     DecoratorForm decoratorForm = DecoratorForm::None;
+
+    /// Python (PY-PROPERTY-READ): the decorators that make a def a property GETTER, as a decorator value reference (role Value)
+    /// spells its `into=` (ingest_valuerefs.h emitDecorators: "@" + the decorator expression); `@x.setter` / `@x.deleter` are
+    /// not getters. A language that has them records an attribute read `recv.p` as a RefRole::Subscript site naming the getter
+    /// it may run (ingest_binds.h propertyReadRef, isPropertyReadSite below). Empty: an attribute read runs no code.
+    std::span<const std::string_view> propertyGetterDecorators = {};
+    constexpr bool isPropertyGetterDecorator( std::string_view d ) const noexcept { return std::ranges::contains( propertyGetterDecorators, d ); }
     /// VERBOSITY-DOCSTRINGS: the documentation block form the verbosity kind's code-line count leaves out (DocBlockForm above).
     DocBlockForm docBlocks = DocBlockForm::None;
     /// Clojure: `;` opens a line comment (elsewhere it ends a statement). quality.h codeLinesInBody reads it.
@@ -717,6 +724,9 @@ struct LangFacts
 /// std::mem::drop. `None` is never called; types (`Box`, `Vec`, `String`) are reached through a path (`Box::new`), and macros
 /// (`assert!`, `vec!`) are role Macro (queries/rust/tags.scm). LangFacts::preludeCalls.
 inline constexpr std::array<std::string_view, 4> kRustPreludeCalls = { "Err", "Ok", "Some", "drop" };
+
+/// Python: `@property` and the functools cache that is one (LangFacts::propertyGetterDecorators).
+inline constexpr std::array<std::string_view, 3> kPythonPropertyGetterDecorators = { "@property", "@cached_property", "@functools.cached_property" };
 
 /// java.lang.Object's public methods an interface may redeclare abstract (LangFacts::samIgnoredMembers).
 inline constexpr std::array<std::string_view, 3> kJavaObjectMethods = { "equals", "hashCode", "toString" };
@@ -817,7 +827,7 @@ inline constexpr std::array<LangFacts, kLangCount> kLangFacts = { {
       .templateArgumentLists = true, .arityReader = ArityReader::Cpp, .localsCounted = true, .evCounted = true, .macroReparse = true, .valueUsesArmed = true, .constNeedsScreamingGate = true, .legoContract = LegoContract::EveryType, .subjectDeclKeywords = kCppSubjectKeywords, .api = { .mark = ApiMark::HeaderFile, .words = kApiMetalEntryWords, .headers = kApiHeaderExts, .wordFiles = kApiMetalFiles, .rowsGate = true }, .debugPrintNeedsDebugWord = true, .decoratorForm = DecoratorForm::CapsMacro },
     { .lang = Lang::Python, .frameworkEntryHooks = true, .closureReceiverDispatch = true, .externalVetoBeforeRule3 = true, .rule3NameProof = Rule3NameProof::PythonImport, .baseImportEvidence = BaseImportEvidence::PythonImport,
       .instanceReceiver = "self", .underscorePrivacy = true, .leadingDocstring = true,
-      .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true, .subjectDeclKeywords = kPythonSubjectKeywords, .subjectImportForm = SubjectImportForm::PythonFrom, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::PythonAnnotation, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_", .nameList = "__all__" }, .deprecationWarnInBody = true, .decoratorForm = DecoratorForm::AtSigil },
+      .memberNeverReachesFreeFunction = true, .classNameReceiver = true, .hashComment = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .tupleParens = true, .armOpeners = ArmOpeners::PythonElif, .singleQuoteStrings = true, .steerDecl = SteerDecl::Python, .defectScan = DefectScan::Python, .assertionCalls = kPythonAssertionCalls, .evCounted = true, .valueUsesArmed = true, .subjectDeclKeywords = kPythonSubjectKeywords, .subjectImportForm = SubjectImportForm::PythonFrom, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::PythonAnnotation, .api = { .mark = ApiMark::Default, .privateNamePrefix = "_", .nameList = "__all__" }, .deprecationWarnInBody = true, .decoratorForm = DecoratorForm::AtSigil, .propertyGetterDecorators = kPythonPropertyGetterDecorators },
     { .lang = Lang::TypeScript, .overloadSignatures = true, .structuralTyping = true, .importBoundConstruction = true, .baseImportEvidence = BaseImportEvidence::JsImport,
       .writtenBindingUndecided = true, .namespaceBodies = true, .objectLiteralMembers = true, .containmentOwners = true,
       .classNameReceiver = true, .fileEdges = FileEdges::Resolved, .implementorEdges = ImplementorEdges::Read, .localBraceNotData = true, .bracedPropertyRows = true, .singleQuoteStrings = true, .steerDecl = SteerDecl::JsLexical, .assertionCalls = kJsAssertionCalls, .evCounted = true, .constNeedsScreamingGate = true, .subjectDeclKeywords = kTsSubjectKeywords, .subjectImportForm = SubjectImportForm::EsNamed, .subjectAttributeForm = SubjectAttributeForm::AtSigil, .declTypeSpelling = DeclTypeSpelling::NameColonType, .api = { .mark = ApiMark::Keyword, .words = kApiExportWords, .privateWords = kApiPrivateWords, .privateNamePrefix = "#", .membersByOwner = true, .declarationFiles = ".d.ts", .rowsGate = true }, .decoratorForm = DecoratorForm::AtSigil },
@@ -978,6 +988,16 @@ inline constexpr std::array<Lang, 1> kCallNeverNamesTrait = { Lang::Rust };
 inline constexpr std::array<Lang, 1> kSelectorTypeOnlyByModule = { Lang::Go };
 static_assert( langFacts( Lang::Go ).memberNeverReachesFreeFunction && langFacts( Lang::Go ).moduleCallReachesFunctionsOnly,
                "GO-KIND-VETO is read inside the memberNeverReachesFreeFunction erase, on a call no module alias proved" );
+
+// RefRole::Subscript is shared: an element access names its class's subscript operator (Python `__getitem__`, Ruby `[]`), and in
+// a language with property getters an attribute read names the getter it may run (PY-PROPERTY-READ). The operator names tell
+// the two apart exactly, since propertyReadRef never records one.
+inline bool isPropertyReadSite( Lang lang, RefRole role, std::string_view name ) noexcept
+{
+    return role == RefRole::Subscript && !langFacts( lang ).propertyGetterDecorators.empty() && name != kPySubscriptRead && name != kPySubscriptWrite;
+}
+static_assert( !langFacts( Lang::Python ).propertyGetterDecorators.empty() && langFacts( Lang::Ruby ).propertyGetterDecorators.empty(),
+               "isPropertyReadSite: a Ruby subscript site (`[]`) must never read as a property read" );
 
 // LangFacts::leadingDocstring's line form (hopbody.h bodyStatementLines, quality.h codeLinesInBody, forliteral.h): the triple quote
 // that opens a Python docstring on this trimmed line (after an optional r/u/b/f prefix), a single quote for a
