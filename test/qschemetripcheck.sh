@@ -38,6 +38,10 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   kIngestParserVerMirror 372 -> 378 (rich 379; TorchOp aliases + the Python torch.ops chain are an extraction change).
 #   Nothing else moved: the same tree with kParserVer set back to 372 matches the train-072 pin 01dcce221b… exactly.
 #   kQSnapCacheScheme and kCacheVersion unchanged.
+# 2026-12-07, lane resolver-gaps-r (lane/resolver-gaps rebased onto integration/train-072 7828c4fa4): RE-PINNED with
+#   UPDATE_GOLDEN=1 on the rebased sources. The rebase kept the train's pin (01dcce221b…), which describes the train's kParserVer
+#   372; this branch carries the two resolver-gaps bumps below (kParserVer and kIngestParserVerMirror 372 -> 376, rich 377).
+#   kCacheVersion (60) and kQSnapCacheScheme (52) are the train's, unchanged. Hash 0bc3019b7d…9401374af.
 # 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
 #   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
 #   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
