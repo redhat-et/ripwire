@@ -9,7 +9,7 @@ python3 docs/docs_commands_build.py --bin build/ripwire
 The flag surface below is read from `ripwire --help`, so it cannot disagree with the shipped
 binary. `test/docscommandscheck.sh` fails if it ever does — in either direction.
 
-Sample output is lifted from a real recorded run (`docs/captures/COMMANDS_showcase_2026-12-04.md`), trimmed to the first few lines and
+Sample output is lifted from a real recorded run (`docs/captures/COMMANDS_showcase_2026-12-07.md`), trimmed to the first few lines and
 scrubbed of local paths. It is illustrative, not a golden: run the command yourself for the
 current shape.
 
@@ -69,14 +69,14 @@ _Same map, capped to the 5 highest-ranked symbols._
 ```
 $ ./build/ripwire . --top-k=5
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=5 est_tokens=4516 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="4516" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=4520 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="4520" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -105,14 +105,14 @@ _The same capped map without its inventory tier: --top-k=5 leaves files out, so 
 ```
 $ ./build/ripwire . --top-k=5 --no-inventory
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=5 est_tokens=1005 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
+<!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=1005 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="1005" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -139,7 +139,7 @@ _SHAPE the map to fit ~1500 tokens (binary-search top-K)._
 ```
 $ ./build/ripwire . --max-tokens=1500
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). over_ceiling=1: budget not met. root=: p= relative to it. pr_iters=N: PageRank iterations. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. max_tokens=/fit_bytes=: tokens asked/the byte cap applied. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=1 est_tokens=806 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 max_tokens=1500 fit_bytes=3186 over_ceiling=1 order=important-first -->
+<!-- files=5212 symbols=52394 edges=53858 shown=1 est_tokens=806 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 max_tokens=1500 fit_bytes=3186 over_ceiling=1 order=important-first -->
 <r schema="ripwire.map/v1" root="." est_tokens="806" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
@@ -169,7 +169,7 @@ _GATE form: exit 3 if the map's own est_tokens exceeds the budget (over-budget f
 ```
 $ ./build/ripwire . --token-budget=100
 <!-- ripwire map schema=ripwire.map/v1: the ranked map WITHHELD whole, no rows: withheld=1 marks this record, withheld_est_tokens= the map's price, over budget= (the token budget asked); rerun with a larger token budget, or max-tokens to shape a map that fits. -->
-<r schema="ripwire.map/v1" withheld_est_tokens="10848" budget="100" withheld="1"/>
+<r schema="ripwire.map/v1" withheld_est_tokens="10854" budget="100" withheld="1"/>
 ```
 
 **Shaped by:** `--top-k`, `--max-tokens`, `--for`, `--sections`, `--recall`, `--handoff`, `--pr-context`, `--from-trace`
@@ -222,12 +222,12 @@ _Name-shaped query: the router picks name-exact BM25 (header says which/why)._
 
 ```
 $ ./build/ripwire . --for="rankGraphTeleport"
-<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="528b330ca+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="auto" bodies="1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="2 … [line truncated: 33 more bytes on this line]
+<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="268bbb9d3+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="auto" bodies="1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="2 … [line truncated: 33 more bytes on this line]
 <sigs rseq="1" set="exact">
-<![CDATA[<d l="12466" e="12494" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="780" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
+<![CDATA[<d l="12538" e="12566" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="783" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
 <doc>PageRank with an explicit teleport / personalization vector p (Σp = 1). The prior is name-quality-biased through biasPrior() so all rank modes share one weighting seam; the transition matrix (edges</doc>inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&am … [line truncated: 31 more bytes on this line]
 <d l="501" n="The convergence disclosure contract" sc="rank — Personalized PageRank" p="docs/ARCHITECTURE.md" churn="83" amp="227">#### The convergence disclosure contract</d>
-<d l="6543" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1253" amp="1427">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>]]>
+<d l="6621" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1255" amp="1422">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>]]>
 </sigs>
 <tail total="3" shown="3" capped="0">
 <![CDATA[src/graph.h
@@ -257,13 +257,13 @@ _Restore the <lego>/<compose> sections the --for bundle collapses to a counted s
 
 ```
 $ ./build/ripwire . --for="tree-sitter parse of a source file" --sections=lego,compose
-<ctx task="tree-sitter parse of a source file" route="subtoken+body" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="1" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" est_tokens="4549" page="1" pages="3" withheld_bytes="122 … [line truncated: 162 more bytes on this line]
-<sigs shown="40" total="40" capped="1" past_target="7" docs_dropped="25" files_first="6" next="--for='tree-sitter parse of a source file' --signatures-only --token-budget=5400" rseq="1">
+<ctx task="tree-sitter parse of a source file" route="subtoken+body" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="1" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" est_tokens="4544" page="1" pages="3" withheld_bytes="121 … [line truncated: 162 more bytes on this line]
+<sigs shown="40" total="40" capped="1" past_target="7" docs_dropped="25" files_first="6" next="--for='tree-sitter parse of a source file' --signatures-only --token-budget=5500" rseq="1">
 <![CDATA[src/pythonrunner.h:28-63 topLevelEvidence sc=rw::pythonrunner cx=4 ccx=3 in=2 churn=5 amp=15 r=1 next=--expand=src/pythonrunner.h:topLevelEvidence | inline bool topLevelEvidence( std::string_view source, const TSLanguage* language, const Predicate& predicate )
-<d l="46" e="46" n="kDefaultMaxFileBytes" sc="rw" p="src/ingest.h" churn="80" amp="217" pure="1"><doc>The crawl&apos;s per-file byte ceiling. A text file larger than this is skipped: at this size it is o…</doc>constexpr std::size_t kDefaultMaxFileBytes = 4u * 1024u * 1024u</d>
-src/ingest_sidecap.h:1427-1435 parseTree cx=1 in=5 churn=207 amp=402 tested=1 | TSTree* parseTree( TSParser* parser, std::string_view src )
+<d l="46" e="46" n="kDefaultMaxFileBytes" sc="rw" p="src/ingest.h" churn="80" amp="216" pure="1"><doc>The crawl&apos;s per-file byte ceiling. A text file larger than this is skipped: at this size it is o…</doc>constexpr std::size_t kDefaultMaxFileBytes = 4u * 1024u * 1024u</d>
+src/ingest_sidecap.h:1427-1435 parseTree cx=1 in=5 churn=207 amp=401 tested=1 | TSTree* parseTree( TSParser* parser, std::string_view src )
 <d l="593" e="668" n="doctorProbeGrammars" p="src/verbs_doctor.h" cx="7" ccx="17" in="1" churn="52" amp="156"><doc>Exercise every registered grammar and its embedded query, reporting loaded and expected totals</doc>inline DoctorGrammarProbe doctorProbeGrammars()</d>
-src/forselfhook.h:528-566 SourceReader sc=SourceReader churn=13 amp=18 r=5 mem=parsed | class SourceReader
+src/forselfhook.h:528-566 SourceReader sc=SourceReader churn=14 amp=20 r=5 mem=parsed | class SourceReader
 ... [30 more line(s); run it to see the whole thing]
 ```
 
@@ -281,12 +281,12 @@ _T3 opt-out: the signatures-only lens (no auto bodies, no bundle="auto" attribut
 
 ```
 $ ./build/ripwire . --for="rankGraphTeleport" --signatures-only
-<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="528b330ca+dirty" doc_mentions="2" schema="ripwire.for/v1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="1118" subject="rankGraphTe … [line truncated: 8 more bytes on this line]
+<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="268bbb9d3+dirty" doc_mentions="2" schema="ripwire.for/v1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="1118" subject="rankGraphTe … [line truncated: 8 more bytes on this line]
 <sigs rseq="1" set="exact">
-<![CDATA[<d l="12466" e="12494" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="780" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
+<![CDATA[<d l="12538" e="12566" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="783" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
 <doc>PageRank with an explicit teleport / personalization vector p (Σp = 1). The prior is name-quality-biased through biasPrior() so all rank modes share one weighting seam; the transition matrix (edges</doc>inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&am … [line truncated: 31 more bytes on this line]
 <d l="501" n="The convergence disclosure contract" sc="rank — Personalized PageRank" p="docs/ARCHITECTURE.md" churn="83" amp="227">#### The convergence disclosure contract</d>
-<d l="6543" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1253" amp="1427">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>]]>
+<d l="6621" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1255" amp="1422">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>]]>
 </sigs>
 <tail total="3" shown="3" capped="0">
 <![CDATA[src/graph.h
@@ -316,13 +316,13 @@ _Opt OUT of compact conceptual serving: restore the rank-first auto <bodies> wal
 
 ```
 $ ./build/ripwire . --for="tree-sitter parse of a source file" --auto-bodies
-<ctx task="tree-sitter parse of a source file" route="subtoken+body" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="1" schema="ripwire.for/v1" bundle="auto" bodies="5" budget_bytes="10000" est_tokens="4743" page="1" pages="3" withheld_bytes="14757" continued="tail" defer … [line truncated: 121 more bytes on this line]
-<sigs shown="40" total="40" capped="1" past_target="7" docs_dropped="25" files_first="6" next="--for='tree-sitter parse of a source file' --signatures-only --token-budget=5400" rseq="1">
+<ctx task="tree-sitter parse of a source file" route="subtoken+body" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="1" schema="ripwire.for/v1" bundle="auto" bodies="5" budget_bytes="10000" est_tokens="4730" page="1" pages="3" withheld_bytes="14787" continued="tail" defer … [line truncated: 121 more bytes on this line]
+<sigs shown="40" total="40" capped="1" past_target="7" docs_dropped="25" files_first="6" next="--for='tree-sitter parse of a source file' --signatures-only --token-budget=5500" rseq="1">
 <![CDATA[src/pythonrunner.h:28-63 topLevelEvidence sc=rw::pythonrunner cx=4 ccx=3 in=2 churn=5 amp=15 r=1 next=--expand=src/pythonrunner.h:topLevelEvidence | inline bool topLevelEvidence( std::string_view source, const TSLanguage* language, const Predicate& predicate )
-<d l="46" e="46" n="kDefaultMaxFileBytes" sc="rw" p="src/ingest.h" churn="80" amp="217" pure="1"><doc>The crawl&apos;s per-file byte ceiling. A text file larger than this is skipped: at this size it is o…</doc>constexpr std::size_t kDefaultMaxFileBytes = 4u * 1024u * 1024u</d>
-src/ingest_sidecap.h:1427-1435 parseTree cx=1 in=5 churn=207 amp=402 tested=1 | TSTree* parseTree( TSParser* parser, std::string_view src )
+<d l="46" e="46" n="kDefaultMaxFileBytes" sc="rw" p="src/ingest.h" churn="80" amp="216" pure="1"><doc>The crawl&apos;s per-file byte ceiling. A text file larger than this is skipped: at this size it is o…</doc>constexpr std::size_t kDefaultMaxFileBytes = 4u * 1024u * 1024u</d>
+src/ingest_sidecap.h:1427-1435 parseTree cx=1 in=5 churn=207 amp=401 tested=1 | TSTree* parseTree( TSParser* parser, std::string_view src )
 <d l="593" e="668" n="doctorProbeGrammars" p="src/verbs_doctor.h" cx="7" ccx="17" in="1" churn="52" amp="156"><doc>Exercise every registered grammar and its embedded query, reporting loaded and expected totals</doc>inline DoctorGrammarProbe doctorProbeGrammars()</d>
-src/forselfhook.h:528-566 SourceReader sc=SourceReader churn=13 amp=18 | class SourceReader
+src/forselfhook.h:528-566 SourceReader sc=SourceReader churn=14 amp=20 | class SourceReader
 ... [29 more line(s); run it to see the whole thing]
 ```
 
@@ -345,11 +345,11 @@ _Same query with routing forced OFF (plain subtoken+body BM25) — contrast with
 
 ```
 $ ./build/ripwire . --for="rankGraphTeleport" --no-route
-<ctx task="rankGraphTeleport" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="auto" bodies="4" budget_bytes="7000" doc_mentions_capped="1" doc_mentions_total="22" est_tokens="3143" page="1" pages="3" withheld_bytes="21638" continued="tai … [line truncated: 122 more bytes on this line]
+<ctx task="rankGraphTeleport" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="auto" bodies="4" budget_bytes="7000" doc_mentions_capped="1" doc_mentions_total="22" est_tokens="3143" page="1" pages="3" withheld_bytes="21648" continued="tai … [line truncated: 122 more bytes on this line]
 <sigs shown="40" total="40" capped="1" past_target="14" docs_dropped="25" next="--for=rankGraphTeleport --signatures-only --no-route --token-budget=6700" rseq="1">
-<![CDATA[<d l="12466" e="12494" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="780" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
+<![CDATA[<d l="12538" e="12566" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="783" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
 <doc>PageRank with an explicit teleport / personalization vector p (Σp = 1). The prior is name-quali…</doc>inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )</d>
-<d l="12509" e="12514" n="rankGraph" sc="rw" p="src/graph.h" cx="2" ccx="1" in="14" churn="780" amp="1032"><doc>uniform-teleport PageRank (the default). A kRankFlagNotNamed unit (model.h) has no edge and a 0 …</doc>inline RankedGraph rankGraph( const Graph&amp; g, float alpha = 0.85f )</d>
+<d l="12581" e="12586" n="rankGraph" sc="rw" p="src/graph.h" cx="2" ccx="1" in="14" churn="783" amp="1032"><doc>uniform-teleport PageRank (the default). A kRankFlagNotNamed unit (model.h) has no edge and a 0 …</doc>inline RankedGraph rankGraph( const Graph&amp; g, float alpha = 0.85f )</d>
 <d l="108" e="112" n="storedDefaultRank" sc="rw::warmsnap" p="src/warmsnap_graph.h" cx="1" in="4" churn="9" amp="48">
 <doc>The default map&apos;s PageRank — uniform teleport, the one rank that is a function of the Graph al…</doc>inline std::optional&lt;RankedGraph&gt;&amp; storedDefaultRank() noexcept</d>
 ... [29 more line(s); run it to see the whole thing]
@@ -373,11 +373,11 @@ _Cut the result at the relevance cliff (Adaptive-k) — on this flat ranking not
 
 ```
 $ ./build/ripwire . --for="tree-sitter parse of a source file" --adaptive
-<ctx task="tree-sitter parse of a source file" route="subtoken+body" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="1" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" est_tokens="4655" page="1" pages="2" withheld_bytes="109 … [line truncated: 162 more bytes on this line]
-<sigs shown="40" total="40" capped="1" past_target="7" docs_dropped="25" files_first="6" next="--for='tree-sitter parse of a source file' --signatures-only --adaptive --token-budget=5400" rseq="1">
+<ctx task="tree-sitter parse of a source file" route="subtoken+body" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="1" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" est_tokens="4651" page="1" pages="2" withheld_bytes="108 … [line truncated: 162 more bytes on this line]
+<sigs shown="40" total="40" capped="1" past_target="7" docs_dropped="25" files_first="6" next="--for='tree-sitter parse of a source file' --signatures-only --adaptive --token-budget=5500" rseq="1">
 <![CDATA[src/pythonrunner.h:28-63 topLevelEvidence sc=rw::pythonrunner cx=4 ccx=3 in=2 churn=5 amp=15 r=1 next=--expand=src/pythonrunner.h:topLevelEvidence | inline bool topLevelEvidence( std::string_view source, const TSLanguage* language, const Predicate& predicate )
-<d l="46" e="46" n="kDefaultMaxFileBytes" sc="rw" p="src/ingest.h" churn="80" amp="217" pure="1"><doc>The crawl&apos;s per-file byte ceiling. A text file larger than this is skipped: at this size it is o…</doc>constexpr std::size_t kDefaultMaxFileBytes = 4u * 1024u * 1024u</d>
-src/ingest_sidecap.h:1427-1435 parseTree cx=1 in=5 churn=207 amp=402 tested=1 | TSTree* parseTree( TSParser* parser, std::string_view src )
+<d l="46" e="46" n="kDefaultMaxFileBytes" sc="rw" p="src/ingest.h" churn="80" amp="216" pure="1"><doc>The crawl&apos;s per-file byte ceiling. A text file larger than this is skipped: at this size it is o…</doc>constexpr std::size_t kDefaultMaxFileBytes = 4u * 1024u * 1024u</d>
+src/ingest_sidecap.h:1427-1435 parseTree cx=1 in=5 churn=207 amp=401 tested=1 | TSTree* parseTree( TSParser* parser, std::string_view src )
 <d l="593" e="668" n="doctorProbeGrammars" p="src/verbs_doctor.h" cx="7" ccx="17" in="1" churn="52" amp="156"><doc>Exercise every registered grammar and its embedded query, reporting loaded and expected totals</doc>inline DoctorGrammarProbe doctorProbeGrammars()</d>
 ... [31 more line(s); run it to see the whole thing]
 ```
@@ -400,7 +400,7 @@ _Same task with the anchor disabled — the contrast the flag exists for._
 
 ```
 $ ./build/ripwire . --for="why does src/lexical.h chooseForRanker pick name-exact BM25" --no-mention-boost
-<ctx task="why does src/lexical.h chooseForRanker pick name-exact BM25" route="subtoken+body" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" doc_mentions_capped="1" doc_men … [line truncated: 288 more bytes on this line]
+<ctx task="why does src/lexical.h chooseForRanker pick name-exact BM25" route="subtoken+body" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" doc_mentions_capped="1" doc_men … [line truncated: 288 more bytes on this line]
 <sigs shown="40" total="40" capped="1" past_target="12" docs_dropped="29" sigs_next="--for='why does src/lexical.h chooseForRanker pick name-exact BM25' --signatures-only --no-mention-boost --token-budget=6100" next="--expand=src/eval.h:716:runEvalRetrieval" rseq="1">
 <![CDATA[<d l="2071" e="2077" n="lexicalScoresNameExactRanked" sc="rw" p="src/lexical.h" cx="1" in="4" churn="106" amp="184" r="1" next="--expand=src/lexical.h:lexicalScoresNameExactRanked">
 <doc>The name-exact ranker AS THE RETRIEVAL LENS SERVES IT: whole-name BM25 plus the definition-over-…</doc>inline std::vector&lt;float&gt; lexicalScoresNameExactRanked( const IngestResult&amp; ing, std::string_view query, const std::vector&lt;float&gt;* symbolScoreMul )</d>
@@ -427,12 +427,12 @@ _The same task with doc-mention surfacing OFF — the contrast the flag exists f
 
 ```
 $ ./build/ripwire . --for="quality delta acks ledger rubber stamp" --no-doc-mention
-<ctx task="quality delta acks ledger rubber stamp" route="subtoken+body" root="." confidence="high" margin_pct="0" file_gap_pct="23" at="528b330ca+dirty" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" est_tokens="4667" page="1" pages="4" withheld_byte … [line truncated: 167 more bytes on this line]
-<sigs shown="40" total="40" capped="1" past_target="13" docs_dropped="25" files_first="35" sigs_next="--for='quality delta acks ledger rubber stamp' --signatures-only --no-doc-mention --token-budget=6300" next="--expand=src/verbs_quality.h:2962:refuseUnmatchedAckOnly" rseq="1">
-<![CDATA[<d l="3047" e="3092" n="runQualityAckWrite" p="src/verbs_quality.h" cx="10" ccx="10" in="1" churn="245" amp="342" r="1" next="--expand=src/verbs_quality.h:runQualityAckWrite">
+<ctx task="quality delta acks ledger rubber stamp" route="subtoken+body" root="." confidence="high" margin_pct="0" file_gap_pct="24" at="268bbb9d3+dirty" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" est_tokens="4658" page="1" pages="4" withheld_byte … [line truncated: 167 more bytes on this line]
+<sigs shown="40" total="40" capped="1" past_target="13" docs_dropped="25" files_first="35" sigs_next="--for='quality delta acks ledger rubber stamp' --signatures-only --no-doc-mention --token-budget=6300" next="--expand=src/verbs_quality.h:2972:refuseUnmatchedAckOnly" rseq="1">
+<![CDATA[<d l="3057" e="3102" n="runQualityAckWrite" p="src/verbs_quality.h" cx="10" ccx="10" in="1" churn="247" amp="344" r="1" next="--expand=src/verbs_quality.h:runQualityAckWrite">
 <doc>WRITE ACKS — the --quality-ack arm: fold the VISIBLE findings --ack-only selects into the ledg…</doc>int runQualityAckWrite( const rw::Config&amp; cfg, const rw::quality::Scope&amp; scope, const QdPartition&amp; part, DeltaBasis&amp; basis, const std::string&amp; acksFile )</d>
-src/mcpverbs.h:5108-5191 computeQualityDelta sc=rw cx=5 ccx=5 in=1 churn=736 amp=772 | inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
-src/quality.h:11869-11884 staleByKindValue sc=quality cx=5 ccx=7 in=2 churn=796 amp=941 | inline std::string staleByKindValue( const std::vector<StaleAck>& staleAcks )
+src/mcpverbs.h:5110-5195 computeQualityDelta sc=rw cx=5 ccx=5 in=1 churn=738 amp=772 | inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
+src/quality.h:11869-11884 staleByKindValue sc=quality cx=5 ccx=7 in=2 churn=796 amp=937 | inline std::string staleByKindValue( const std::vector<StaleAck>& staleAcks )
 ... [30 more line(s); run it to see the whole thing]
 ```
 
@@ -454,7 +454,7 @@ _Interface -> implementors view: every existing impl of the named interface; the
 $ ./build/ripwire . --lego=Vehicle
 <ctx schema="ripwire.lego/v1" root=".">
 <!-- ripwire lego schema=ripwire.lego/v1: ONE interface/base type: <iface n= p= defs= implementors=>, its <m> method contract, every implementor. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. methods=0 caveat=not-extracted-for-lang: no <m> contract read for this language. -->
-<lego graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1">
+<lego graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1">
 <iface n="Vehicle" p="test/legofix/vehicle.rs" methods="0" caveat="not-extracted-for-lang" defs="1" implementors="2">
 <impl n="Car" p="test/legofix/vehicle.rs:12"/>
 <impl n="Bike" p="test/legofix/vehicle.rs:13"/>
@@ -485,7 +485,7 @@ _The repo's best-in-class instance to imitate before writing new code (picked by
 $ ./build/ripwire . --exemplar="format byte sizes for humans"
 <!-- ripwire exemplar schema=ripwire.exemplar/v1: the best-in-class instance of kind= for the task, chosen by role: n= p= in= ccx= tested=, <bodies>
 <b> to imitate. window: shown= total= capped= (capped=1 cut). root=: p= relative to it. candidates=N: instances of kind= under the ccx ceiling the pick was ranked from. low_confidence=1: weak task-to-kind match, fell back to fn unless off_task=1; pass a kind (fn|method|class...). b t= l=: the body's … [line truncated: 25 more bytes on this line]
-<exemplar schema="ripwire.exemplar/v1" kind="fn" candidates="24695" n="kindIs" p="src/infra/nodekind.h:46" in="490" ccx="3" root="." tested="1" low_confidence="1">
+<exemplar schema="ripwire.exemplar/v1" kind="fn" candidates="24836" n="kindIs" p="src/infra/nodekind.h:46" in="490" ccx="3" root="." tested="1" low_confidence="1">
 <bodies shown="1" total="1" capped="0">
 <b t="fn" l="46" p="src/infra/nodekind.h" n="kindIs">
 <![CDATA[template< std::size_t N >
@@ -514,9 +514,9 @@ _Most relevant DOCS' full bodies (markdown only) — recall what is already writ
 
 ```
 $ ./build/ripwire . --recall="quality delta gating exit codes"
-ripwire recall — "quality delta gating exit codes" — 163 relevant of 420 document files, best-first — total=163 shown=6 capped=1 truncated=6 generated_demoted=2 generated_demoted_paths="docs/TUNING.md,docs/LIMITS.md" max_tokens=8000 share_bytes=2628 est_tokens=4482
+ripwire recall — "quality delta gating exit codes" — 160 relevant of 401 document files, best-first — total=160 shown=6 capped=1 truncated=6 generated_demoted=2 generated_demoted_paths="docs/TUNING.md,docs/LIMITS.md" max_tokens=8000 share_bytes=2628 est_tokens=4482
 
-━━ docs/REFERENCE_GUIDE.md  (relevance 21.797) ━━  [sections: 2 of 12 selected (27 in doc), section-granular; whole doc 44566 B; lines="405-417,418-425"; dropped_by_budget=10]
+━━ docs/REFERENCE_GUIDE.md  (relevance 21.796) ━━  [sections: 2 of 12 selected (27 in doc), section-granular; whole doc 44566 B; lines="405-417,418-425"; dropped_by_budget=10]
 #### 6.2 Exit codes
 
 This is the part to wire into a script.
@@ -579,20 +579,25 @@ and both are yours, because the file you write is the only thing that sets them:
 
 **Try it**
 
-_The directory-as-knowledge-base pattern: --recall pointed at a 1543503-byte scratch dir of DUMPED TOOL OUTPUT (a git log, this repo's own generated command reference, --help text, an architecture doc, a fabricated JSON access log) instead of a source repo — no index to build, no daemon._
+_The directory-as-knowledge-base pattern: --recall pointed at a 1548192-byte scratch dir of DUMPED TOOL OUTPUT (a git log, this repo's own generated command reference, --help text, an architecture doc, a fabricated JSON access log) instead of a source repo — no index to build, no daemon._
 
 ```
 $ ./build/ripwire <scratch>/aux/kbcorpus --recall="field affinity cache line data layout which fields are read together" --top-k=3 --max-tokens=1200
-ripwire recall — "field affinity cache line data layout which fields are read together" — 2 relevant of 2 document files, best-first — total=2 shown=1 capped=1 truncated=1 max_tokens=1200 share_bytes=2040 est_tokens=957
+ripwire recall — "field affinity cache line data layout which fields are read together" — 2 relevant of 2 document files, best-first — total=2 shown=1 capped=1 truncated=1 max_tokens=1200 share_bytes=2040 est_tokens=952
 
-━━ commands.md  (relevance 34.080) ━━  [sections: 1 of 181 selected (208 in doc), section-granular; whole doc 661958 B; lines="3941-3945"; dropped_by_budget=180]  [truncated: 1865 of 7801 bytes]
-### `--field-affinity[=STRUCT]`
+━━ commands.md  (relevance 36.448) ━━  [sections: 1 of 181 selected (209 in doc), section-granular; whole doc 665588 B; lines="542-567"; dropped_by_budget=180]  [truncated: 1854 of 4284 bytes]
+#### Pattern: a directory of dumped tool output as a knowledge base
 
-**Answers:** find fields that are read together but declared far apart — the cache-locality lens the CACHE-LOCALITY lens: which fields are READ TOGETHER but declared FAR APART.
+**Answers:** can `--recall` serve as a zero-setup knowledge base over dumped tool output — a
+`git log`, an API response dump, a fetched doc, `<tool> --help` text — sitting in a scratch
+directory, instead of a source repo?
 
-Builds a static field CO-ACCESS affinity graph (one observation per indexed C-family function body) and diffs it against the DECLARED field order and 64-byte cache-line geometry, reusing --layout's LP64 offset model. Bare = every aggregate in the repo, ranked by separation cost; =STRUCT narrows the  … [line truncated: 1355 more bytes on this line]
+Yes, unmodified. `--recall` never distinguishes "a codebase" from any other directory it can
+walk: point it at the scratch dir and query it. No index to build, no daemon, no mutable store
+between runs — the whole cost is one cold parse. Two conditions decide whether it works at all,
+and both are yours, because the file you write is the only thing that sets them:
 
-(capped: 1 of 2 relevant document files omitted — raise --max-tokens/budget_tokens or narrow the query for 1 more (~2548-byte budget))
+... [17 more line(s); run it to see the whole thing]
 ```
 
 ### `--tree`
@@ -608,7 +613,7 @@ _File-by-file orientation map (top symbols per file)._
 ```
 $ ./build/ripwire . --tree
 <!-- ripwire tree schema=ripwire.tree/v1: each file with its top 3 symbols by rank, files by best symbol: <file p= symbols=> of <s t= n=>; of files= indexed, files_unlisted= have none. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). symbols_capped=: 1 = cut. root=: p= relative to it. pr_iters=N: PageRank iterations. shown_symbols=: <s> rows printed. next=: the one pasteable follow-up. -->
-<tree schema="ripwire.tree/v1" files="5222" files_unlisted="110" shown="80" capped="1" total="5112" has_more="1" next_offset="80" offset="0" limit="0" pr_iters="38" root="." shown_symbols="232" symbols_capped="1" next="--tree --offset=80">
+<tree schema="ripwire.tree/v1" files="5212" files_unlisted="110" shown="80" capped="1" total="5102" has_more="1" next_offset="80" offset="0" limit="0" pr_iters="38" root="." shown_symbols="232" symbols_capped="1" next="--tree --offset=80">
 <file p="src/infra/nodekind.h" symbols="1">
 <s t="fn" n="kindIs"/>
 </file>
@@ -711,14 +716,14 @@ _--no-stable outside --mcp: what the flag does (or says) when there is no stable
 ```
 $ ./build/ripwire . --no-stable --top-k=3
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=3 est_tokens=4477 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="4477" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -745,7 +750,7 @@ _Ego graph around one symbol — depth 1 BY DEFAULT now (the root's depth= says 
 $ ./build/ripwire . --around=rankGraphTeleport
 <!-- ripwire around schema=ripwire.around/v1: call neighbourhood of of=: depth= hops, fanout= kept per hop; absent rows lie outside that boundary. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. overloads=N: N same-name defs merged in this row; shown= counts each. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. <c x=N>: N same-named via=name rows merged; callees=FILE:SYM lists all. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. layer=: built-in arch layer (game|infra|render|math|audio|ai|test) from a dir name in p=; absent if none. f p=: a file; s t= n=: kind, name; c n=: a resolved callee. s k=: rank. -->
 <!-- a bound BIT this walk, so raising it would return more: depth_truncated=1 means at least one symbol one hop past depth= is absent; fanout_cut=N means N distinct symbols were dropped by the fanout= cap and appear NOWHERE here (exact, not a floor: a neighbour another hub re-admitted is not counted). Neither attribute is emitted when its bound cut nothing, so absent means that bound did not bind and raising it returns nothing new. The knobs are around-depth=N and around-fanout=K. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=12 est_tokens=3163 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
+<!-- files=5212 symbols=52394 edges=53858 shown=12 est_tokens=3163 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.around/v1" root="." of="rankGraphTeleport" depth="1" fanout="32" depth_truncated="1" est_tokens="3163">
 <f p="src/graph.h">
 <s t="fn" n="rankGraphTeleport" sc="rw" amb="1" k="1.0000">
@@ -781,7 +786,7 @@ $ ./build/ripwire . --callers=DoesNotExist
 <text p="test/didyoumeancheck.sh:182" n="8"/>
 <text p="test/graphqueryrefusecheck.sh:4" n="2"/>
 <text p="test/showcase_capture.py:461" n="4"/>
-<text p="docs/COMMANDS.md:781" n="5"/>
+<text p="docs/COMMANDS.md:776" n="5"/>
 </callers>
 ```
 
@@ -805,19 +810,19 @@ _What SYM calls (1-hop out-edges)._
 ```
 $ ./build/ripwire . --callees=rankGraphTeleport
 <!-- ripwire callees schema=ripwire.callees/v1: 1-hop CALLEES of of= (defs= matched, count= distinct symbols): <s t= n= p= role= tested=>. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. stdm n= calls=: of declined_calls=, calls named like a standard-type member of their language (C++ container/string/optional/smart pointer, Rust collection/string/Option/Result; n=) on a receiver no rule tied to an in-tree class (Rust: one of an in-tree type no rule typed too: a generic bound, dyn or impl Trait, a type alias, a glob of a glob, a tuple-struct field, a non-plain pattern, behind Option / Result / Rc / Arc / RefCell / Cell / Mutex / RwLock); no edge or row (may be the std member). unres n= calls= more=: called names defined in-tree, yet no edge, row or dc (every def ruled out: other language, the qualifier, a local/indirect call); calls= sites, more= names not shown; not a reach claim. root=: p= relative to it. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. <s tested=1>: a non-test row an indexed test transitively reaches over call edges; reached, not asserted (absent otherwise, never 0). <s asserted=1>: beside tested=1, an ASSERTING test reaches the row (an assertion call in its body or a test-scoped helper it calls; not counted for an anonymous test callback, whose calls belong to its file; not proof it checks this row); absent = none found, never none exists. declined_calls=K: K call sites left unbound, in no count; <dc n= l=|in= p= cands=K via=declined>: one such call SITE (callees: called name, line; callers: calling def, file:line); NOT an edge or a caller/callee claim; cands=K: K in-tree defs it could have meant (K may be 1), the resolver proved none; not a claim this call reaches any of them. dc gate=: builtin or std, a name gate declined it; side, a Ruby call whose in-reach defs answer on the other side of self. next=: the one pasteable follow-up. hop_tested=/hop_untested=: count= split by whether an indexed test reaches the row (in-process calls only). -->
-<callees schema="ripwire.callees/v1" of="rankGraphTeleport" defs="1" count="4" root="." hop_tested="3" hop_untested="1" declined_calls="6" graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1" next="--expand=rankGraphTeleport">
-<s t="fn" n="biasPrior" p="src/graph.h:12425"/>
+<callees schema="ripwire.callees/v1" of="rankGraphTeleport" defs="1" count="4" root="." hop_tested="3" hop_untested="1" declined_calls="6" graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1" next="--expand=rankGraphTeleport">
+<s t="fn" n="biasPrior" p="src/graph.h:12497"/>
 <s t="macro" n="PROFILE_SCOPE_DESCRIBE" p="src/infra/profileScope.h:1282" role="macro" tested="1" asserted="1" prov="split"/>
 <s t="macro" n="PROFILE_SCOPE_DESCRIBE" p="src/infra/profileScope.h:1296" role="macro" tested="1" asserted="1" prov="split"/>
 <s t="fn" n="pageRankDouble" p="src/pagerank.cpp:99" tested="1" asserted="1"/>
 <stdm n="begin,end,size" calls="6"/>
 <unres n="transform" calls="1"/>
-<dc n="size" l="12470" cands="3" via="declined" gate="std"/>
-<dc n="begin" l="12471" cands="7" via="declined"/>
-<dc n="end" l="12471" cands="7" via="declined"/>
-<dc n="begin" l="12492" cands="7" via="declined"/>
-<dc n="end" l="12492" cands="7" via="declined"/>
-<dc n="begin" l="12492" cands="7" via="declined"/>
+<dc n="size" l="12542" cands="3" via="declined" gate="std"/>
+<dc n="begin" l="12543" cands="7" via="declined"/>
+<dc n="end" l="12543" cands="7" via="declined"/>
+<dc n="begin" l="12564" cands="7" via="declined"/>
+<dc n="end" l="12564" cands="7" via="declined"/>
+<dc n="begin" l="12564" cands="7" via="declined"/>
 ... [1 more line(s); run it to see the whole thing]
 ```
 
@@ -841,17 +846,17 @@ _The resolvable use-sites (call/read/write/import/extends) with file:line; count
 ```
 $ ./build/ripwire . --uses=rankGraphTeleport
 <!-- ripwire uses schema=ripwire.uses/v1: resolvable use-sites of of=: <u role=call|macro|read|write|import|extends|type p=file:line in_id=>. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. <def ix= t= sc= p=>: defs= groups: definition, then tied declarations (same ix=). sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. defs=N: definitions the selector matched; qualify file:name to narrow the call sites. external=1: of= has no definition in the indexed tree under any spelling (stdlib/third-party). count=N: unhedged use-site rows (a floor). -->
-<uses schema="ripwire.uses/v1" of="rankGraphTeleport" defs="1" external="0" count="9" root="." graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1">
-<def ix="1" t="fn" sc="rw" p="src/graph.h:12466"/>
+<uses schema="ripwire.uses/v1" of="rankGraphTeleport" defs="1" external="0" count="9" root="." graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1">
+<def ix="1" t="fn" sc="rw" p="src/graph.h:12538"/>
 <u role="call" p="src/mcpindex.h:1403" in_id="src/mcpindex.h::rw::getIndex"/>
-<u role="call" p="src/graph.h:12513" in_id="src/graph.h::rw::rankGraph"/>
-<u role="call" p="src/graph.h:13229" in_id="src/graph.h::rw::anchoredLexicalRank"/>
-<u role="call" p="src/main.cpp:2057" in_id="runDefaultMap"/>
+<u role="call" p="src/graph.h:12585" in_id="src/graph.h::rw::rankGraph"/>
+<u role="call" p="src/graph.h:13301" in_id="src/graph.h::rw::anchoredLexicalRank"/>
+<u role="call" p="src/main.cpp:2058" in_id="runDefaultMap"/>
 <u role="call" p="src/eval.h:328" in_id="src/eval.h::rw::runEval"/>
-<u role="call" p="src/main.cpp:1476" in_id="churnDecayRanking"/>
-<u role="call" p="src/main.cpp:1515" in_id="churnRankedGraph"/>
+<u role="call" p="src/main.cpp:1477" in_id="churnDecayRanking"/>
 <u role="call" p="src/main.cpp:1516" in_id="churnRankedGraph"/>
-<u role="call" p="src/main.cpp:1530" in_id="churnRankedGraph"/>
+<u role="call" p="src/main.cpp:1517" in_id="churnRankedGraph"/>
+<u role="call" p="src/main.cpp:1531" in_id="churnRankedGraph"/>
 </uses>
 ```
 
@@ -876,19 +881,19 @@ _Composable node-set query: functions within 2 caller-hops of rankGraphTeleport.
 ```
 $ ./build/ripwire . --graph-query='and(callers(name("rankGraphTeleport"),2),kind(all,fn))'
 <!-- ripwire graph-query schema=ripwire.graph-query/v1: graph-query expression over the symbol graph: <s t= n= p=> matching rows. window: shown= capped= (capped=1 cut). counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. pr_iters=N: PageRank iterations. expr=: the expression as given; count=: symbols it matched (rows page by shown=/total=). -->
-<query schema="ripwire.graph-query/v1" expr="and(callers(name(&quot;rankGraphTeleport&quot;),2),kind(all,fn))" count="62" shown="62" capped="0" graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1" root="." pr_iters="38">
+<query schema="ripwire.graph-query/v1" expr="and(callers(name(&quot;rankGraphTeleport&quot;),2),kind(all,fn))" count="62" shown="62" capped="0" graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1" root="." pr_iters="38">
 <s t="fn" n="getIndex" p="src/mcpindex.h:1287"/>
-<s t="fn" n="anchoredLexicalRank" p="src/graph.h:13178"/>
-<s t="fn" n="rankGraph" p="src/graph.h:12509"/>
+<s t="fn" n="anchoredLexicalRank" p="src/graph.h:13250"/>
+<s t="fn" n="rankGraph" p="src/graph.h:12581"/>
 <s t="fn" n="emitCommunitiesReport" p="src/verbs_report.h:2896"/>
 <s t="fn" n="emitCommunityDrill" p="src/verbs_report.h:3057"/>
 <s t="fn" n="computeLensRanking" p="src/verbs_for.h:132"/>
-<s t="fn" n="dispatchMainBody" p="src/main.cpp:5423"/>
-<s t="fn" n="forTaskText" p="src/mcpverbs.h:2749"/>
+<s t="fn" n="dispatchMainBody" p="src/main.cpp:5442"/>
+<s t="fn" n="forTaskText" p="src/mcpverbs.h:2750"/>
 <s t="fn" n="plainGraphRank" p="src/rankcache.h:72"/>
 <s t="fn" n="buildGraphRecorded" p="src/warmsnap_graph.h:592"/>
 <s t="fn" n="postCheckJsonBuilt" p="src/mcpedit.h:1123"/>
-<s t="fn" n="fetchBody" p="src/mcpverbs.h:6119"/>
+<s t="fn" n="fetchBody" p="src/mcpverbs.h:6124"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -913,19 +918,19 @@ _Names referenced but never defined in-corpus (stdlib/third-party surface). The 
 ```
 $ ./build/ripwire . --external-surface
 <!-- ripwire external-surface schema=ripwire.external-surface/v1: names used but never defined in the index: <x n= lang= refs= calls=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). next=: the one pasteable follow-up. names=N: distinct external names (the x rows' total). builtins_excluded=N: sh BUILTIN rows (echo printf cd exit test ...) dropped from names=; the include-builtins flag keeps them. -->
-<external-surface schema="ripwire.external-surface/v1" names="3993" builtins_excluded="21" shown="100" capped="1" total="3993" has_more="1" next_offset="100" offset="0" limit="0" next="--external-surface --offset=100">
-<x n="grep" lang="sh" refs="19622" calls="19622"/>
-<x n="cat" lang="sh" refs="4084" calls="4084"/>
-<x n="tr" lang="sh" refs="3126" calls="3126"/>
-<x n="python3" lang="sh" refs="2835" calls="2835"/>
-<x n="sed" lang="sh" refs="2539" calls="2539"/>
-<x n="string_view" lang="cpp" refs="1806" calls="1806"/>
-<x n="to_string" lang="cpp" refs="1559" calls="1559"/>
-<x n="wc" lang="sh" refs="1409" calls="1409"/>
+<external-surface schema="ripwire.external-surface/v1" names="3998" builtins_excluded="21" shown="100" capped="1" total="3998" has_more="1" next_offset="100" offset="0" limit="0" next="--external-surface --offset=100">
+<x n="grep" lang="sh" refs="19679" calls="19679"/>
+<x n="cat" lang="sh" refs="4114" calls="4114"/>
+<x n="tr" lang="sh" refs="3142" calls="3142"/>
+<x n="python3" lang="sh" refs="2844" calls="2844"/>
+<x n="sed" lang="sh" refs="2552" calls="2552"/>
+<x n="string_view" lang="cpp" refs="1831" calls="1831"/>
+<x n="to_string" lang="cpp" refs="1568" calls="1568"/>
+<x n="wc" lang="sh" refs="1420" calls="1420"/>
 <x n="ts_node_is_null" lang="cpp" refs="1248" calls="1248"/>
-<x n="mktemp" lang="sh" refs="1190" calls="1190"/>
-<x n="dirname" lang="sh" refs="1185" calls="1185"/>
-<x n="print" lang="py" refs="1148" calls="1148"/>
+<x n="mktemp" lang="sh" refs="1197" calls="1197"/>
+<x n="dirname" lang="sh" refs="1192" calls="1192"/>
+<x n="print" lang="py" refs="1151" calls="1151"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -948,13 +953,13 @@ _Shortest directed call-path SRC -> DST. CHANGED: now reports from_p/to_p/from_d
 ```
 $ ./build/ripwire . --path=main,rankGraphTeleport
 <!-- ripwire path schema=ripwire.path/v1: one DIRECTED call path from= to to=, each <s t= n= p=> a hop; reachable=0 hops=0 when none shown. alts_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. next=: the one pasteable follow-up. s site=: a call of this row's name in the row above (arity fit, then owner, first); by name, not proof. s sites=N: N such lines. s call=: its text, <=3 lines/120 B, U+2026=cut; pair 1 only. s sig=: this row's signature, <=160 B; pair 1 only. alts side=from|to of=: further definitions that endpoint's name binds, not printed above (the pick is not provably unique): <d p= sel= class=>, sel= pastes as that endpoint. alts shown_alts=K defs=N: K of the other rows shown; alts_capped=1 they are cut; next= pages the rest. from_p=/to_p=: the definitions from= and to= were bound to. from_defs=/to_defs=: definitions of each name, all searched; above 1, qualify file:name. -->
-<path schema="ripwire.path/v1" from="main" to="rankGraphTeleport" from_p="src/main.cpp:5009" to_p="src/graph.h:12466" from_defs="204" to_defs="1" reachable="1" hops="6" next="--expand=src/main.cpp:5073:finishMainRun" root="." graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" coun … [line truncated: 13 more bytes on this line]
-<s t="fn" n="main" p="src/main.cpp:5009"/>
-<s t="fn" n="finishMainRun" p="src/main.cpp:5073" site="src/main.cpp:5067" call="const int rc = finishMainRun( cfg, argv );" sig="static int finishMainRun( const rw::Config&amp; cfg, char** argv )"/>
-<s t="fn" n="runWithCompactLegend" p="src/main.cpp:4820" site="src/main.cpp:5076" call="const int rc = runWithCompactLegend( cfg, argv );" sig="static int runWithCompactLegend( const rw::Config&amp; cfg, char** argv )"/>
-<s t="fn" n="dispatchMain" p="src/main.cpp:7089" site="src/main.cpp:4826" sites="4" call="return dispatchMain( cfg, argv );" sig="static int dispatchMain( const rw::Config&amp; cfg, char** argv )"/>
-<s t="fn" n="dispatchMainBody" p="src/main.cpp:5423" site="src/main.cpp:7093" call="return dispatchMainBody( cfg, argv );" sig="static int dispatchMainBody( const rw::Config&amp; cfg, char** argv )"/>
-<s t="fn" n="runDefaultMap" p="src/main.cpp:1937" site="src/main.cpp:6850" call="return runDefaultMap( dsp );" sig="int runDefaultMap( const MainDispatch&amp; d )"/>
+<path schema="ripwire.path/v1" from="main" to="rankGraphTeleport" from_p="src/main.cpp:5027" to_p="src/graph.h:12538" from_defs="205" to_defs="1" reachable="1" hops="6" next="--expand=src/main.cpp:5092:finishMainRun" root="." graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" coun … [line truncated: 13 more bytes on this line]
+<s t="fn" n="main" p="src/main.cpp:5027"/>
+<s t="fn" n="finishMainRun" p="src/main.cpp:5092" site="src/main.cpp:5086" call="const int rc = finishMainRun( cfg, argv );" sig="static int finishMainRun( const rw::Config&amp; cfg, char** argv )"/>
+<s t="fn" n="runWithCompactLegend" p="src/main.cpp:4821" site="src/main.cpp:5095" call="const int rc = runWithCompactLegend( cfg, argv );" sig="static int runWithCompactLegend( const rw::Config&amp; cfg, char** argv )"/>
+<s t="fn" n="dispatchMain" p="src/main.cpp:7108" site="src/main.cpp:4827" sites="4" call="return dispatchMain( cfg, argv );" sig="static int dispatchMain( const rw::Config&amp; cfg, char** argv )"/>
+<s t="fn" n="dispatchMainBody" p="src/main.cpp:5442" site="src/main.cpp:7112" call="return dispatchMainBody( cfg, argv );" sig="static int dispatchMainBody( const rw::Config&amp; cfg, char** argv )"/>
+<s t="fn" n="runDefaultMap" p="src/main.cpp:1938" site="src/main.cpp:6869" call="return runDefaultMap( dsp );" sig="int runDefaultMap( const MainDispatch&amp; d )"/>
 ... [20 more line(s); run it to see the whole thing]
 ```
 
@@ -974,7 +979,7 @@ _Which definitions each name binds, one row per definition group with sel= (the 
 $ ./build/ripwire . --defs=main,rankGraphTeleport
 <!-- ripwire defs schema=ripwire.defs/v1: per <name q= defs=> the parsed definitions the name binds (defs= groups; a prototype with its definition is one): <d n= t= p= sel= lang= class=source|test in=>, sel= binds that one alone in any SYM verb, in= distinct callers (a floor); source first, then in=, then path. window: shown= offset= (capped=1 cut). root=: p= relative to it. <d in=N>: N callers in the index (absent: not measured). next=: the one pasteable follow-up. name data_defs=K: data keys or doc headings of that name (JSON/YAML key, markdown heading), not code, not in defs=. name shown=K offset=M: rows M..M+K of defs=; next= pages the rest. name next=: the next page, or (defs=0) the single-name call whose refusal names near names. d e=: last line. d by=: its callers in other non-test files when 1-6, file:L name. name set=exact: every parsed definition the name binds is a row here. name set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=). d sig=: the signature up to the body, cut past 90 B with an ellipsis. -->
 <defs schema="ripwire.defs/v1" root=".">
-<name q="main" defs="198" data_defs="6" shown="16" offset="0" next="--defs=main --offset=16" set="floor" why="cut">
+<name q="main" defs="199" data_defs="6" shown="16" offset="0" next="--defs=main --offset=16" set="floor" why="cut">
 <d n="main" t="fn" p="docs/counts_snapshot.py:230" sel="docs/counts_snapshot.py:main" lang="py" class="source" in="1" e="265" sig="def main( argv ):"/>
 <d n="main" t="fn" p="docs/docs_commands_build.py:900" sel="docs/docs_commands_build.py:main" lang="py" class="source" in="1" e="980" sig="def main():"/>
 <d n="main" t="fn" p="scripts/changelog_assemble.py:170" sel="scripts/changelog_assemble.py:main" lang="py" class="source" in="1" e="204" sig="def main( argv ):"/>
@@ -982,7 +987,7 @@ $ ./build/ripwire . --defs=main,rankGraphTeleport
 <d n="main" t="fn" p="scripts/optremarks.py:300" sel="scripts/optremarks.py:main" lang="py" class="source" in="1" e="385" sig="def main():"/>
 <d n="main" t="fn" p="scripts/pgocorpus.py:565" sel="scripts/pgocorpus.py:main" lang="py" class="source" in="1" e="584" sig="def main():"/>
 <d n="main" t="fn" p="scripts/tidyadvisory_diff.py:313" sel="scripts/tidyadvisory_diff.py:main" lang="py" class="source" in="1" e="338" sig="def main():"/>
-<d n="main" t="fn" p="src/main.cpp:5009" sel="src/main.cpp:main" lang="cpp" class="source" in="0" e="5070" sig="int main( int argc, char** argv )"/>
+<d n="main" t="fn" p="src/main.cpp:5027" sel="src/main.cpp:main" lang="cpp" class="source" in="0" e="5089" sig="int main( int argc, char** argv )"/>
 <d n="main" t="fn" p="src/tsprobe.cpp:70" sel="src/tsprobe.cpp:main" lang="cpp" class="source" in="0" e="191" sig="int main( int argc, char** argv )"/>
 ... [12 more line(s); run it to see the whole thing]
 ```
@@ -1000,10 +1005,10 @@ _Minimal connecting subgraph over 3 symbols (finds shared-caller joins)._
 ```
 $ ./build/ripwire . --connect=rankGraphTeleport,runEval,getIndex
 <!-- ripwire connect schema=ripwire.connect/v1: minimal joining subgraph: <g> groups, <t> terminals, <s connects=> joins, <e f= t=> edges, <unconnected>. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. hub_floor=D: connects= >= D is hub=1, vacuous. nodes=N: symbols printed, terminals plus joins (a floor). radius=N: undirected hop bound searched (default 6, max 12); raise it with connect-radius=N. e site=: a call of t= in f= (arity fit, then owner, first); by name, not proof. e call=: its text, <=3 lines/120 B, U+2026=cut. e sig=: t='s signature, <=160 B, once per callee. terminals=/groups=/edges=: task symbols resolved, connected groups (g), e edges printed. t n= / s n=: a terminal's / a join's symbol name. -->
-<connect schema="ripwire.connect/v1" terminals="3" nodes="3" edges="2" radius="6" groups="1" est_tokens="754" hub_floor="328" root="." graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1">
+<connect schema="ripwire.connect/v1" terminals="3" nodes="3" edges="2" radius="6" groups="1" est_tokens="754" hub_floor="329" root="." graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1">
 <g terminals="3">
 <t n="runEval" t="fn" p="src/eval.h:171"/>
-<t n="rankGraphTeleport" t="fn" p="src/graph.h:12466"/>
+<t n="rankGraphTeleport" t="fn" p="src/graph.h:12538"/>
 <t n="getIndex" t="fn" p="src/mcpindex.h:1287"/>
 <e f="runEval" t="rankGraphTeleport" site="src/eval.h:328" call="const std::vector&lt;float&gt; r = rankGraphTeleport( g, diffTeleport( ing, seedMask ) ).rank;" sig="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
 <e f="getIndex" t="rankGraphTeleport" site="src/mcpindex.h:1403" call="const auto [ wsRank, wsIters, wsConverged ] = rankGraphTeleport( ix.g, diffTeleport( ix.ing, changed ) );"/>
@@ -1026,15 +1031,15 @@ _Transitive blast radius — everything that reaches SYM. NOW carries shown/capp
 ```
 $ ./build/ripwire . --impact=rankGraphTeleport
 <!-- ripwire impact schema=ripwire.impact/v1: transitive blast radius of of=: <s t= n= p=> reach set, <f p=> importers; defs= matched, reaches= their transitive callers, radius_tested= non-tests an indexed test reaches, radius_untested= the rest; importers= files that #include/import a def's file. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). importers_capped=/files_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. pr_iters=N: PageRank iterations. shown_importers=: <f> rows (limit= sizes them). importers_next=: the call listing every importer. importers_tests=/importers_dirs=: over EVERY importer of a cut tier: test/bench/fixture files / the 3 dirs (2 path segments) holding most, dir:count. files files=/shown_files=: files the WHOLE reach set touches (rides beside a cut symbol window) / listed; rf syms= reached symbols there, d= fewest hops; files_capped=1 + files_next= when cut. <f> with no lazy=: at least one of its edges into a def file is load-time. <def ix= t= sc= p=>: defs= groups: definition, then tied declarations (same ix=). declined_calls=K: K call sites left unbound, in no count; <dc n= l=|in= p= cands=K via=declined>: one such call SITE (callees: called name, line; callers: calling def, file:line); NOT an edge or a caller/callee claim; cands=K: K in-tree defs it could have meant (K may be 1), the resolver proved none; not a claim this call reaches any of them. all_next=: the ONE call listing every row of total= (same rows, columnar); next_offset= pages. <s d=N>: hops to of= (1 = direct caller), set where it changes. by_depth=k:n: n of reaches= at depth k, shallowest rows first. <t p= sym=>: the cut window's rows past the first 10, one per file: sym= names each function there as name:L, without its row attributes. rows_next=: the call serving the t rows as s rows. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. next=: the one pasteable follow-up. -->
-<impact schema="ripwire.impact/v1" of="rankGraphTeleport" defs="1" reaches="103" by_depth="1:7,2:55,3:15,4:13,5:11,6:2" importers="84" shown_importers="40" importers_capped="1" importers_next="--impact=rankGraphTeleport --limit=84" importers_tests="2" importers_dirs="src:82,test:2" radius_tested="0" … [line truncated: 406 more bytes on this line]
-<def ix="1" t="fn" sc="rw" p="src/graph.h:12466"/>
+<impact schema="ripwire.impact/v1" of="rankGraphTeleport" defs="1" reaches="104" by_depth="1:7,2:55,3:15,4:13,5:12,6:2" importers="84" shown_importers="40" importers_capped="1" importers_next="--impact=rankGraphTeleport --limit=84" importers_tests="2" importers_dirs="src:82,test:2" radius_tested="0" … [line truncated: 406 more bytes on this line]
+<def ix="1" t="fn" sc="rw" p="src/graph.h:12538"/>
 <files files="20" shown_files="20" files_capped="0">
 <rf p="src/main.cpp" syms="14" d="1"/>
 <rf p="src/eval.h" syms="4" d="1"/>
 <rf p="src/graph.h" syms="2" d="1"/>
 <rf p="src/mcpindex.h" syms="1" d="1"/>
 <rf p="src/mcpverbs.h" syms="30" d="2"/>
-<rf p="src/verbs_for.h" syms="11" d="2"/>
+<rf p="src/verbs_for.h" syms="12" d="2"/>
 <rf p="src/verbs_report.h" syms="6" d="2"/>
 <rf p="src/editplan.h" syms="4" d="2"/>
 <rf p="src/mcpedit.h" syms="3" d="2"/>
@@ -1112,7 +1117,7 @@ _Test files that transitively reach the changed file._
 ```
 $ ./build/ripwire . --affected=src/graph.h
 <!-- ripwire affected schema=ripwire.affected/v1: test files that transitively reach the changed files/symbols: <test p= partner= hops= run=> in evidence order (order= partners=); seeded_by= the reading taken. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. run_unknown=1: no runner derivable (a guess would be worse). root=: p= relative to it. seeds=N: symbols the argument matched; only those outside test files seed the caller walk. seed_test_files=N: matched files that are TESTS; listed to run (seed_kind=test), never walk seeds. tests=N: test files listed to run (the rows). reached=N: symbols the transitive caller walk reached from the seeds (seeds excluded). script_gates_unmodelled=N: test/*.sh runners; their subprocess reach is unmodelled, never in tests=/reached=. run_first=N: the first N test files have the most direct evidence (changed/partner/hops=1, else nearest hops=); not a skip list. changed=: the files/symbols argument as given. -->
-<affected schema="ripwire.affected/v1" changed="src/graph.h" seeded_by="file" seeds="882" seed_test_files="0" tests="13" reached="1192" script_gates_unmodelled="1099" run_first="5" order="evidence" partners="0" root="." graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_flo … [line truncated: 7 more bytes on this line]
+<affected schema="ripwire.affected/v1" changed="src/graph.h" seeded_by="file" seeds="884" seed_test_files="0" tests="13" reached="1199" script_gates_unmodelled="1106" run_first="5" order="evidence" partners="0" root="." graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_flo … [line truncated: 7 more bytes on this line]
 <test p="test/connectcore_harness.cpp" hops="1" run="bash test/connectcorecheck.sh"/>
 <test p="test/cppqualtmplfix/member.cpp" hops="1" run="bash test/cppqualcheck.sh"/>
 <test p="test/extentfix/control/leak.cpp" hops="1" run="bash test/compactlegendcheck.sh"/>
@@ -1174,9 +1179,9 @@ _Mid-task situational report for the current git diff — recorded against a DIR
 $ ./build/ripwire . --situ
 ripwire situational-awareness — 0 changed file(s), 0 symbols in them
 root: .
-at: 528b330ca+dirty
+at: 268bbb9d3+dirty
   (0 changed files — working tree is clean, nothing to analyze)
-  last commit: 528b330ca "int-071 round 2: CHANGELOG [0.7.1] states the shipped explor…" — 1 file(s): CHANGELOG.md; committed, so outside this diff (both: --pr-context=HEAD~1)
+  last commit: 268bbb9d3 "crossref: catFileBatch's open, header and payload steps are …" — 2 file(s): src/crossref.h, src/qddepdelta.h; committed, so outside this diff (both: --pr-context=HEAD~1)
 ```
 
 **Shaped by:** `--affected`, `--test-gate`, `--include-bots`, `--legend`, `--limit`
@@ -1198,18 +1203,18 @@ _The continuation packet for the NEXT session: <verified> disk truth (branch/sha
 ```
 $ ./build/ripwire . --handoff
 <!-- ripwire handoff schema=ripwire.handoff/v1: continuation packet for the NEXT session: <verified changed= blast_files=>, <tests n=>, <heuristic n= candidates=>, <note>, <doc p=>. window: capped= (capped=1 cut). est_tokens=: price as emitted (an upper bound under compact). at=: commit+dirty+shallow. root=: p= relative to it. branch=/subject=: the checked out branch and HEAD commit subject; gitok=0: the git diff probe failed, changed counts are floors. cochange_window=/cochange_commits=: the git window the cochange rows were mined in and the commits it held (0: could not look). doc s=: lexical score of that plan/design doc for the branch+subject query. note target=/txt=: a committed notes row on this work (symbol id or path) and its text; a suggestion. -->
-<handoff schema="ripwire.handoff/v1" at="528b330ca+dirty" root="." branch="integration/int-071" subject="int-071 round 2: CHANGELOG [0.7.1] states the shipped exploratory cap and the final cache keys" gitok="1" est_tokens="886">
+<handoff schema="ripwire.handoff/v1" at="268bbb9d3+dirty" root="." branch="lane/dep-delta" subject="crossref: catFileBatch&apos;s open, header and payload steps are helpers (qd complexity gate 19 -&gt; under the bar)" gitok="1" est_tokens="876">
 <verified changed="0" blast_files="0">
 <tests n="0">
 </tests>
 </verified>
-<heuristic n="6" candidates="310" capped="1" cochange_window="18mo@HEAD" cochange_commits="9238">
+<heuristic n="6" candidates="299" capped="1" cochange_window="18mo@HEAD" cochange_commits="9290">
 <note target="src/infra/Diagnostics.h" txt="ASSUME_NO_ALIAS is an optimizer fact in release (separate_storage) only where the compiler consumes it: clang 18+ by default, LLVM 17/AppleClang 16 via the CMake -mllvm flag (scalars only), GCC never (debug check only); never on two members of one object;  … [line truncated: 57 more bytes on this line]
 <note target="test/manifestcheck.sh" txt="README.md&apos;s single &apos;&lt;N&gt; gate scripts&apos; claim (~line 1305) is NOT enforced — the derived-vs-stated sibling loop here covers docs/EVALS.md only. It drifted 407→451 unnoticed (fixed 2026-08-23). To close: grep both files (&apos;file:line … [line truncated: 47 more bytes on this line]
-<doc p="test/quadratichoistfix/recall/budget.md" s="11.297"/>
-<doc p="changelog.d/explore-cap-12000.md" s="9.057"/>
-<doc p="docs/COMMANDS.md" s="8.709"/>
-<doc p="changelog.d/explore-cap-order.md" s="7.635"/>
+<doc p="docs/EVALS.md" s="11.594"/>
+<doc p="CHANGELOG.md" s="9.864"/>
+<doc p="docs/METHODOLOGY.md" s="9.426"/>
+<doc p="skills/ripwire-quality-bar/SKILL.md" s="8.636"/>
 </heuristic>
 ... [1 more line(s); run it to see the whole thing]
 ```
@@ -1233,7 +1238,7 @@ _Pre-PR gate recorded against a DIRTY tree, so the obligations below are the wor
 ```
 $ ./build/ripwire . --test-gate
 <!-- ripwire test-gate schema=ripwire.test-gate/v1: tests <t p= changed= partner= hops= run=> + untested blast radius <u sym= p= l= ccx=>; exit 4 while either exists. tests_capped=/untested_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. at=: commit+dirty+shallow. next=: the one pasteable follow-up. impacted=N: symbols that transitively call the change (changed symbols excluded). shown_tests=/shown_untested=: t rows and u rows printed, two independent counts. script_gates_unmodelled=N: test/*.sh runners in the corpus, a path count; not call-graph modelled. script_gates_registered=N: shell gates test/regression.sh registers as suite members. script_gates_mapped=N: registered gates with exact dependency evidence (literal paths or RIPWIRE_TEST_DEPS). script_gates_unresolved_dynamic=N: registered gates with no mappable deps; they may cover the change unlisted. ccx_bar=N: the cognitive-complexity bar a u row's ccx= is read against. untested_modscope=N: <file-scope> owners excluded from untested= (#324, uncallable); still in impacted=. tests=/untested=: tests to run (t total) / impacted symbols no test reaches (u total). -->
-<test-gate schema="ripwire.test-gate/v1" changed="0" impacted="0" tests="0" untested="0" untested_modscope="0" shown_tests="0" tests_capped="0" shown_untested="0" untested_capped="0" script_gates_unmodelled="1099" script_gates_registered="1030" script_gates_mapped="332" script_gates_unresolved_dynam … [line truncated: 144 more bytes on this line]
+<test-gate schema="ripwire.test-gate/v1" changed="0" impacted="0" tests="0" untested="0" untested_modscope="0" shown_tests="0" tests_capped="0" shown_untested="0" untested_capped="0" script_gates_unmodelled="1106" script_gates_registered="1037" script_gates_mapped="333" script_gates_unresolved_dynam … [line truncated: 144 more bytes on this line]
 </test-gate>
 ```
 
@@ -1259,7 +1264,7 @@ _Literal trigram-indexed search. Each hit carries its MATCHED line as the <hit> 
 $ ./build/ripwire . --grep=DISCLOSE
 <!-- ripwire grep schema=ripwire.grep/v1: literal/regex scan grouped by file: <f p=>
 <hit l= in=>CDATA text</hit> (<b>/<a> context around it); complete=1 only for an exhaustive literal scan (beside pattern_meta=, of the literal reading only); <unindexed> = off-index. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). c … [line truncated: 2178 more bytes on this line]
-<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="326" hits="1167" shown="84" capped="1" total="1167" has_more="1" next_offset="84" offset="0" limit="0" hits_capped="0" set="floor" why="cut,tier:82" unproven="82" suppressed_comment="80" suppressed_string="2" tier_parsed="85" tier_unc … [line truncated: 428 more bytes on this line]
+<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="327" hits="1172" shown="84" capped="1" total="1172" has_more="1" next_offset="84" offset="0" limit="0" hits_capped="0" set="floor" why="cut,tier:82" unproven="82" suppressed_comment="80" suppressed_string="2" tier_parsed="85" tier_unc … [line truncated: 428 more bytes on this line]
 <f p=".coderabbit.yaml">
 <hit l="33" in="path_instructions" occ="2">
 <![CDATA[        A degrade path uses DISCLOSE( sink, why ), never ASSUME(false): a one-argument DISCLOSE( msg ) is a debug trace]]>
@@ -1288,7 +1293,7 @@ _Same search with one line of source context either side._
 $ ./build/ripwire . --grep=DISCLOSE --grep-context=1
 <!-- ripwire grep schema=ripwire.grep/v1: literal/regex scan grouped by file: <f p=>
 <hit l= in=>CDATA text</hit> (<b>/<a> context around it); complete=1 only for an exhaustive literal scan (beside pattern_meta=, of the literal reading only); <unindexed> = off-index. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). c … [line truncated: 2071 more bytes on this line]
-<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="326" hits="1167" shown="49" capped="1" total="1167" has_more="1" next_offset="49" offset="0" limit="0" hits_capped="0" set="floor" why="cut,tier:82" unproven="82" suppressed_comment="80" suppressed_string="2" tier_parsed="85" tier_unc … [line truncated: 428 more bytes on this line]
+<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="327" hits="1172" shown="49" capped="1" total="1172" has_more="1" next_offset="49" offset="0" limit="0" hits_capped="0" set="floor" why="cut,tier:82" unproven="82" suppressed_comment="80" suppressed_string="2" tier_parsed="85" tier_unc … [line truncated: 428 more bytes on this line]
 <f p=".coderabbit.yaml">
 <hit l="33" in="path_instructions" occ="2">
 <b>
@@ -1317,7 +1322,7 @@ _Boolean grep: hits where BOTH literals share the matched line (--grep-scope=lin
 $ ./build/ripwire . --grep=DISCLOSE --and=cache
 <!-- ripwire grep schema=ripwire.grep/v1: literal/regex scan grouped by file: <f p=>
 <hit l= in=>CDATA text</hit> (<b>/<a> context around it); complete=1 only for an exhaustive literal scan (beside pattern_meta=, of the literal reading only); <unindexed> = off-index. window: shown= capped= (capped=1 cut). hits_capped=1: hits= is a floor. root=: p= relative to it. parse_degraded=1: E … [line truncated: 1929 more bytes on this line]
-<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." terms="DISCLOSE +cache" scope="line" terms_suppressed="1237" files="11" hits="32" shown="32" capped="0" hits_capped="0" set="floor" why="tier:9" unproven="9" suppressed_comment="1" suppressed_string="8" tier_parsed="14" tier_unclassified="5" … [line truncated: 309 more bytes on this line]
+<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." terms="DISCLOSE +cache" scope="line" terms_suppressed="1242" files="11" hits="32" shown="32" capped="0" hits_capped="0" set="floor" why="tier:9" unproven="9" suppressed_comment="1" suppressed_string="8" tier_parsed="14" tier_unclassified="5" … [line truncated: 309 more bytes on this line]
 <f p="src/ingest_cache.h">
 <hit l="2448" in="openCacheFrame" n="6">
 <![CDATA[            DISCLOSE( Diagnostics::answerUnchanged, "a rejected cache is rebuilt from source: this run parses and answers byte-identically",]]>
@@ -1346,7 +1351,7 @@ _Drop every hit in a file that ALSO contains the --not literal anywhere (file sc
 $ ./build/ripwire . --grep=DISCLOSE --not=test --grep-scope=file
 <!-- ripwire grep schema=ripwire.grep/v1: literal/regex scan grouped by file: <f p=>
 <hit l= in=>CDATA text</hit> (<b>/<a> context around it); complete=1 only for an exhaustive literal scan (beside pattern_meta=, of the literal reading only); <unindexed> = off-index. window: shown= capped= (capped=1 cut). hits_capped=1: hits= is a floor. root=: p= relative to it. parse_degraded=1: E … [line truncated: 1825 more bytes on this line]
-<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." terms="DISCLOSE -test" scope="file" terms_suppressed="1233" files="9" hits="22" shown="22" capped="0" hits_capped="0" set="floor" why="tier:24" unproven="24" suppressed_comment="21" suppressed_string="3" tier_parsed="25" tier_unclassified="7 … [line truncated: 339 more bytes on this line]
+<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." terms="DISCLOSE -test" scope="file" terms_suppressed="1238" files="9" hits="22" shown="22" capped="0" hits_capped="0" set="floor" why="tier:24" unproven="24" suppressed_comment="21" suppressed_string="3" tier_parsed="25" tier_unclassified="7 … [line truncated: 339 more bytes on this line]
 <f p="src/commentcoherence.h" parse_degraded="1">
 <hit l="64">
 <![CDATA[#include "infra/Diagnostics.h"  // DISCLOSE — an unreadable file degrades the scan, never aborts it]]>
@@ -1377,7 +1382,7 @@ _Drop every hit in a file that ALSO contains the --not literal anywhere (file sc
 $ ./build/ripwire . --grep=DISCLOSE --not=test --grep-scope=file
 <!-- ripwire grep schema=ripwire.grep/v1: literal/regex scan grouped by file: <f p=>
 <hit l= in=>CDATA text</hit> (<b>/<a> context around it); complete=1 only for an exhaustive literal scan (beside pattern_meta=, of the literal reading only); <unindexed> = off-index. window: shown= capped= (capped=1 cut). hits_capped=1: hits= is a floor. root=: p= relative to it. parse_degraded=1: E … [line truncated: 1825 more bytes on this line]
-<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." terms="DISCLOSE -test" scope="file" terms_suppressed="1233" files="9" hits="22" shown="22" capped="0" hits_capped="0" set="floor" why="tier:24" unproven="24" suppressed_comment="21" suppressed_string="3" tier_parsed="25" tier_unclassified="7 … [line truncated: 339 more bytes on this line]
+<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." terms="DISCLOSE -test" scope="file" terms_suppressed="1238" files="9" hits="22" shown="22" capped="0" hits_capped="0" set="floor" why="tier:24" unproven="24" suppressed_comment="21" suppressed_string="3" tier_parsed="25" tier_unclassified="7 … [line truncated: 339 more bytes on this line]
 <f p="src/commentcoherence.h" parse_degraded="1">
 <hit l="64">
 <![CDATA[#include "infra/Diagnostics.h"  // DISCLOSE — an unreadable file degrades the scan, never aborts it]]>
@@ -1410,7 +1415,7 @@ _Span tiers off: the exhaustive view — the comment and string hits the default
 $ ./build/ripwire . --grep=DISCLOSE --grep-in=any
 <!-- ripwire grep schema=ripwire.grep/v1: literal/regex scan grouped by file: <f p=>
 <hit l= in=>CDATA text</hit> (<b>/<a> context around it); complete=1 only for an exhaustive literal scan (beside pattern_meta=, of the literal reading only); <unindexed> = off-index. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). h … [line truncated: 1457 more bytes on this line]
-<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="342" hits="1248" shown="100" capped="1" total="1248" has_more="1" next_offset="100" offset="0" limit="0" hits_capped="0" set="floor" why="cut" corpus_oversize="15" corpus_pruned_dirs="7" unindexed_hits="15" unindexed_files_scanned="39 … [line truncated: 97 more bytes on this line]
+<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="343" hits="1253" shown="100" capped="1" total="1253" has_more="1" next_offset="100" offset="0" limit="0" hits_capped="0" set="floor" why="cut" corpus_oversize="15" corpus_pruned_dirs="6" unindexed_hits="15" unindexed_files_scanned="39 … [line truncated: 97 more bytes on this line]
 <f p=".coderabbit.yaml">
 <hit l="33" in="path_instructions" occ="2">
 <![CDATA[        A degrade path uses DISCLOSE( sink, why ), never ASSUME(false): a one-argument DISCLOSE( msg ) is a debug trace]]>
@@ -1446,7 +1451,7 @@ _h= on each editable enclosing-symbol row: a freshness-pinned identity an edit v
 $ ./build/ripwire . --grep=DISCLOSE --handles
 <!-- ripwire grep schema=ripwire.grep/v1: literal/regex scan grouped by file: <f p=>
 <hit l= in=>CDATA text</hit> (<b>/<a> context around it); complete=1 only for an exhaustive literal scan (beside pattern_meta=, of the literal reading only); <unindexed> = off-index. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). c … [line truncated: 2773 more bytes on this line]
-<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="326" hits="1167" shown="65" capped="1" total="1167" has_more="1" next_offset="65" offset="0" limit="0" hits_capped="0" set="floor" why="cut,tier:82" unproven="82" suppressed_comment="80" suppressed_string="2" tier_parsed="85" tier_unc … [line truncated: 415 more bytes on this line]
+<grep pattern="DISCLOSE" schema="ripwire.grep/v1" root="." files="327" hits="1172" shown="65" capped="1" total="1172" has_more="1" next_offset="65" offset="0" limit="0" hits_capped="0" set="floor" why="cut,tier:82" unproven="82" suppressed_comment="80" suppressed_string="2" tier_parsed="85" tier_unc … [line truncated: 415 more bytes on this line]
 <f p=".coderabbit.yaml">
 <hit l="33" in="path_instructions" occ="2">
 <![CDATA[        A degrade path uses DISCLOSE( sink, why ), never ASSUME(false): a one-argument DISCLOSE( msg ) is a debug trace]]>
@@ -1528,14 +1533,14 @@ _Raw BM25 ranking (debug lens; --for is the real verb)._
 $ ./build/ripwire . --query="teleport pagerank" --top-k=5
 <!-- routed: subtoken+body:broad -->
 <!-- ripwire query schema=ripwire.query/v1: lexical-rank map for the query term, the map's row vocabulary. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. f p=: a file; s t= n=: kind, name; c n=: a resolved callee. s k=: rank. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=5 est_tokens=1197 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
+<!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=1197 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r schema="ripwire.query/v1" root="." est_tokens="1197">
 <f p="src/serialize.h">
-<s t="var" n="kChurnRankLegend" sc="rw" k="20.0893">
+<s t="var" n="kChurnRankLegend" sc="rw" k="20.1086">
 </s>
 </f>
 <f p="src/mcpverbs.h">
-<s t="fn" n="rankByText" sc="rw" k="15.7016">
+<s t="fn" n="rankByText" sc="rw" k="15.7186">
 <c n="takeRank"/>
 <c n="rankGraph"/>
 <c n="hits"/>
@@ -1561,7 +1566,7 @@ _Importance-weighted detail: FULL bodies for top-2, signatures for the rest._
 
 ```
 $ ./build/ripwire . --for="pagerank power iteration" --detail=2
-<ctx task="pagerank power iteration" route="subtoken+body" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="6" schema="ripwire.for/v1" budget_bytes="10000" doc_mentions_capped="1" doc_mentions_total="19" est_tokens="4561" page="1" pages="3" withheld_bytes="12062" continued … [line truncated: 116 more bytes on this line]
+<ctx task="pagerank power iteration" route="subtoken+body" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="6" schema="ripwire.for/v1" budget_bytes="10000" doc_mentions_capped="1" doc_mentions_total="19" est_tokens="4561" page="1" pages="3" withheld_bytes="12062" continued … [line truncated: 116 more bytes on this line]
 <sigs shown="40" total="40" capped="1" past_target="13" docs_dropped="22" docs_after_code="7" files_first="6" next="--for='pagerank power iteration' --signatures-only --token-budget=6000" rseq="1">
 <![CDATA[<d l="422" e="422" n="kScoreTieAbsEps" sc="rw" p="src/eval.h" churn="18" amp="51" pure="1" r="1" next="--expand=src/eval.h:kScoreTieAbsEps">
 <doc>NodeId order. Renumbering an otherwise-identical graph (the exact &quot;same probe file, different so…</doc>inline constexpr float kScoreTieAbsEps = 1e-6f</d>
@@ -1592,14 +1597,14 @@ $ ./build/ripwire . --pack-signatures --top-k=10
 <ctx schema="ripwire.pack-signatures/v1">
 <!-- ripwire pack-signatures schema=ripwire.pack-signatures/v1: the ranked map plus <sigs>
 <d l= n= sc= pure=> signature rows. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven  … [line truncated: 1430 more bytes on this line]
-<!-- files=5222 symbols=52170 edges=53469 shown=10 est_tokens=5604 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
+<!-- files=5212 symbols=52394 edges=53858 shown=10 est_tokens=5604 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
 <r root="." est_tokens="6757" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -1624,7 +1629,7 @@ $ ./build/ripwire . --outline=rankGraphTeleport --top-k=0
 <d l= n= sc= pure=> signature rows. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. -->
 <ctx schema="ripwire.pack-signatures/v1" root="." est_tokens="327">
 <outline>
-<o t="fn" l="12466" p="src/graph.h" n="rankGraphTeleport">
+<o t="fn" l="12538" p="src/graph.h" n="rankGraphTeleport">
 <![CDATA[inline RankedGraph rankGraphTeleport( const Graph& g, const std::vector<float>& p, float alpha = 0.85f )
 {
     PROFILE_SCOPE_DESCRIBE( "rankGraph: PageRank (power iteration)" );
@@ -1655,7 +1660,7 @@ $ ./build/ripwire . --top-k=0 --expand=rankGraphTeleport
 <!-- ripwire expand schema=ripwire.expand/v1: full bodies: <bodies shown= total= capped=> of <b t= l= p= n= sibs= sibs_total= sibs_capped= inc=>; <calls>
 <c n= l= p=> resolved callees (p= when not the b's file). window: shown= total= capped= (capped=1 cut). sibs_capped=/inc_capped=: 1 = cut. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. inc_total=N: the file's true include/import count; inc= lists the first 2 … [line truncated: 303 more bytes on this line]
 <bodies shown="1" total="1" capped="0">
-<b t="fn" l="12466" p="src/graph.h" n="rankGraphTeleport" sibs="&lt;file-scope&gt;,DeclinedSiteKind,kNoDeclinedList,ProvenSite,operator&lt;=&gt;,provenSiteCountsFor,Graph,localityKeyAt,ImplementorRow,implementorClosure,LegoClosure,LegoClosureWalk,LegoClosureWalk,take,boundOf,add,expand,legoImplement … [line truncated: 1643 more bytes on this line]
+<b t="fn" l="12538" p="src/graph.h" n="rankGraphTeleport" sibs="&lt;file-scope&gt;,DeclinedSiteKind,kNoDeclinedList,ProvenSite,operator&lt;=&gt;,provenSiteCountsFor,Graph,localityKeyAt,ImplementorRow,implementorClosure,LegoClosure,LegoClosureWalk,LegoClosureWalk,take,boundOf,add,expand,legoImplement … [line truncated: 1643 more bytes on this line]
 <![CDATA[inline RankedGraph rankGraphTeleport( const Graph& g, const std::vector<float>& p, float alpha = 0.85f )
 {
     PROFILE_SCOPE_DESCRIBE( "rankGraph: PageRank (power iteration)" );
@@ -1721,10 +1726,10 @@ _Pack the top-3 ranked symbols' full bodies (deprecated verb; see stderr)._
 
 ```
 $ ./build/ripwire . --pack-top-n=3 --top-k=0
-<ctx schema="ripwire.pack-top-n/v1" root="." est_tokens="17444">
+<ctx schema="ripwire.pack-top-n/v1" root="." est_tokens="17448">
 <!-- ripwire pack-top-n schema=ripwire.pack-top-n/v1: the ranked map plus <src p=> bodies of the top-N symbols. window: shown= total= capped= (capped=1 cut). est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. <src truncated=1 lines=1-K/T>: cut at a line end at the byte budget; K of its T lines. <src_cut shown= total= capped=1 budget_bytes=>: files served of the top-N asked, the rest over the byte ceiling; unreadable=N not readable. -->
 <src_cut shown="1" total="3" capped="1" budget_bytes="65536"/>
-<src p="./src/graph.h" truncated="1" lines="1-982/19197">
+<src p="./src/graph.h" truncated="1" lines="1-981/19269">
 <![CDATA[#pragma once
 
 // graph.h — resolve references → graph, build the in-edge CSR for PageRank, and the
@@ -1792,14 +1797,14 @@ _Fan-in/out + complexity annotations on the map._
 ```
 $ ./build/ripwire . --metrics --top-k=10
 <!-- ripwire metrics schema=ripwire.metrics/v1: the ranked map with per-symbol metrics. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <s tested=1>: a non-test row an indexed test transitively reaches over call edges; reached, not asserted (absent otherwise, never 0). <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. locals_floor=1: locals= is a floor. role=hub: in= is 8 or more. s in= out= cx= ccx= loc= params= nest= cbo= lcom4= amp=: callers, callees, cyclomatic/cognitive complexity, lines, parameters, nesting depth, out-coupling (distinct in-repo targets; never summed with in=), class cohesion, callers + co-changed files. ev=/ev_why=: essential complexity (2+: jumps block extract-method; absent: 1) / the jumps behind it, tag:count. ev_floor=1: ev= is a FLOOR; noreturn calls, macro-hidden exits and unresolved gotos are unseen. layer=: built-in arch layer (game|infra|render|math|audio|ai|test) from a dir name in p=; absent if none. l=N: start line; only on a same-name overload's row, one row per body (bodyless decls fold into overloads=). f p=: a file; s t= n=: kind, name; c n=: a resolved callee. s k=: rank. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=10 est_tokens=5594 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.metrics/v1" root="." est_tokens="5594" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=10 est_tokens=5599 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.metrics/v1" root="." est_tokens="5599" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" in="490" out="0" cx="3" ccx="3" role="hub" loc="11" params="2" nest="2" locals="0" locals_floor="1" cbo="0" amp="503" tested="1" k="0.0029" ev="3" ev_floor="1" ev_why="guard-return:1">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" in="132" out="0" cx="7" ccx="4" role="hub" loc="4" params="1" nest="0" locals="0" locals_floor="1" cbo="0" amp="211" tested="1" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" in="132" out="0" cx="7" ccx="4" role="hub" loc="4" params="1" nest="0" locals="0" locals_floor="1" cbo="0" amp="211" tested="1" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -1829,10 +1834,10 @@ _File->file dependency graph (god-files, cycles)._
 ```
 $ ./build/ripwire . --deps
 <!-- ripwire deps schema=ripwire.deps/v1: file-to-file include/import view, heaviest cone first: <f p= afferent= includes= instab= transitive=>, <health>, <godfiles>, <cycles>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). graph_partial=1: measured over resolved edges; unresolved imports could add, merge or remove cycles and change ratios. no_file_edges=LANGS: this build resolves almost none of these languages' imports to files (Go only across go.mod replace); counts over them (ca/ce and violations= of the arch verb) are floors over the resolved edges only, and a coupling number absent beside it is unknown, not zero. unmeasured_files=N: files in the no_file_edges= languages; an edge to or from them is in a count only where this build resolved it. masked_files=N: no_file_edges= files, left out of dep_files=/ccd/nccd/shape and propagation_cost (an edgeless one would count as a cone of one; one with an edge has only a floor). health cyclic_files=N: dep_files= files inside an include cycle (all cycles, not only the listed ones); absent at 0. health containment_edges=N: Rust mod x; pairs whose only directive is the declaration, out of transitive=/cycles/ccd/shape, in Ca/Ce. root=: p= relative to it. files=N: files with at least one include/import directive; this listing's denominator (health files= = corpus). violations=N: edges into a file more unstable by over 0.05 (Martin I); only the worst 12 are listed. from=: the including file of a stable-deps violation; it depends on the more unstable to=. gap=: instab of to= minus instab of from=, project includes only; worst first. godfiles f layer=: built-in arch layer (game|infra|render|math|audio|ai|test) from a dir name in p=; absent if none. layer=test only for a file under a test directory whose dependents are all test paths, by path. health dep_files=N: dependency-capable files (dep_langs=), the ccd/acd/nccd denominator. health dep_langs=: the languages dep_files= counts; compare its numbers across builds only when equal. ccd=/acd=/nccd=: Lakos: sum of per-file transitive cones (self incl) / per file / over a balanced tree's. health shape=: tangled when cyclic_files= is 1 in 20 of dep_files= or more, else nccd= below 1 horizontal, from 1 vertical (a heuristic). health lazy_edges=N: in-closure (lazy) include pairs kept OUT of cones, cycles and ccd; absent at 0. cycle size=/cost=: files in that include cycle / size squared, the cycle's share of ccd=. cycle cut=/cutrefs=: SUGGESTED edge to break it (fewest directives) / that edge's directive count; nothing cut. inc t=: one include/import target as written; one with no edge did not resolve to an indexed file. -->
-<deps schema="ripwire.deps/v1" files="2063" shown="40" capped="1" total="2063" has_more="1" next_offset="40" offset="0" limit="0" root="." no_file_edges="go,swift,java,cs,php,dart,kt,gd,clj" unmeasured_files="415" graph_partial="1">
-<health files="5222" dep_files="4096" ccd="32884" acd="8.0" nccd="0.73" shape="horizontal" cyclic_files="15" masked_files="400" lazy_edges="82" containment_edges="147" dep_langs="cpp,py,ts,go,rs,swift,objc,js,sh,java,rb,cs,c,php,lua,ex,kt"/>
-<godfiles total="1038" shown="12" capped="1">
-<f p="test/lib/clean-env.sh" afferent="368" layer="test"/>
+<deps schema="ripwire.deps/v1" files="2071" shown="40" capped="1" total="2071" has_more="1" next_offset="40" offset="0" limit="0" root="." no_file_edges="go,swift,java,cs,php,dart,kt,gd,clj" unmeasured_files="415" graph_partial="1">
+<health files="5212" dep_files="4105" ccd="33048" acd="8.1" nccd="0.73" shape="horizontal" cyclic_files="15" masked_files="400" lazy_edges="82" containment_edges="147" dep_langs="cpp,py,ts,go,rs,swift,objc,js,sh,java,rb,cs,c,php,lua,ex,kt"/>
+<godfiles total="1039" shown="12" capped="1">
+<f p="test/lib/clean-env.sh" afferent="374" layer="test"/>
 <f p="src/model.h" afferent="159"/>
 <f p="src/infra/sortutil.h" afferent="128" layer="infra"/>
 <f p="src/infra/emit.h" afferent="112" layer="infra"/>
@@ -1889,18 +1894,18 @@ _Complexity x recent git churn (maintenance pain)._
 $ ./build/ripwire . --hotspots
 <!-- ripwire hotspots schema=ripwire.hotspots/v1: maintenance pain = churn x ccx over window=: <f p= churn= ccx= score= top= top_ccx= top_l=>; unranked_*= no churn/complexity. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. root=: p= relative to it. files=/ranked=: files in the window / those with both churn and complexity; ranked + unranked_no_churn + unranked_no_complexity = files. unranked_no_churn=/unranked_no_complexity=: files left out for no commit in window= / no measured complexity. -->
 <!-- extent_suspect_syms=K on a row = K of the file's functions failed an extent/scope containment check (the map, the bundles and the skipped verb mark each one, reasons and all) and are LEFT OUT of that row's ccx=, score= and top=, so its ccx= is a FLOOR of the file's true sum rather than a total. unranked_extent_suspect= counts files with commits whose every scorable function was left out that way (or whose trusted remainder scores 0), so ranked= + unranked_no_churn= + unranked_no_complexity= + unranked_extent_suspect= = files= exactly. Absent = nothing excluded. -->
-<hotspots schema="ripwire.hotspots/v1" window="12mo@HEAD" files="5222" ranked="1326" unranked_no_churn="0" unranked_no_complexity="3894" unranked_extent_suspect="2" shown="40" capped="1" total="1326" has_more="1" next_offset="40" offset="0" limit="0" root="." at="528b330ca+dirty">
-<f p="src/graph.h" churn="780" ccx="5214" score="4066920" top="buildGraph" top_ccx="382" top_l="11129"/>
+<hotspots schema="ripwire.hotspots/v1" window="12mo@HEAD" files="5212" ranked="1332" unranked_no_churn="0" unranked_no_complexity="3878" unranked_extent_suspect="2" shown="40" capped="1" total="1332" has_more="1" next_offset="40" offset="0" limit="0" root="." at="268bbb9d3+dirty">
+<f p="src/graph.h" churn="783" ccx="5225" score="4091175" top="buildGraph" top_ccx="382" top_l="11188"/>
 <f p="src/quality.h" churn="796" ccx="2954" score="2351384" top="computeDelta" top_ccx="285" top_l="13778"/>
-<f p="src/serialize.h" churn="553" ccx="2558" score="1414574" top="packSignatures" top_ccx="235" top_l="6678"/>
-<f p="src/mcpverbs.h" churn="736" ccx="1414" score="1040704" top="runBatchSub" top_ccx="146" top_l="6553"/>
-<f p="src/main.cpp" churn="574" ccx="1517" score="870758" top="dispatchMainBody" top_ccx="526" top_l="5423"/>
-<f p="src/verbs_for.h" churn="523" ccx="1601" score="837323" top="runForLensPass" top_ccx="722" top_l="3913"/>
-<f p="src/resolve.h" churn="253" ccx="2665" score="674245" top="buildPreciseIncludeAdjWithContext" top_ccx="106" top_l="5629"/>
-<f p="src/cli.h" churn="773" ccx="777" score="600621" top="parseArgs" top_ccx="215" top_l="6393"/>
+<f p="src/serialize.h" churn="554" ccx="2563" score="1419902" top="packSignatures" top_ccx="235" top_l="6678"/>
+<f p="src/mcpverbs.h" churn="738" ccx="1414" score="1043532" top="runBatchSub" top_ccx="146" top_l="6558"/>
+<f p="src/main.cpp" churn="576" ccx="1517" score="873792" top="dispatchMainBody" top_ccx="526" top_l="5442"/>
+<f p="src/verbs_for.h" churn="526" ccx="1615" score="849490" top="runForLensPass" top_ccx="722" top_l="3913"/>
+<f p="src/resolve.h" churn="257" ccx="2696" score="692872" top="buildPreciseIncludeAdjWithContext" top_ccx="106" top_l="5652"/>
+<f p="src/cli.h" churn="774" ccx="777" score="601398" top="parseArgs" top_ccx="215" top_l="6395"/>
 <f p="src/verbs_navigate.h" churn="381" ccx="1144" score="435864" top="runVerify" top_ccx="144" top_l="2487"/>
 <f p="src/ingest_binds.h" churn="156" ccx="2605" score="406380" top="bindsVisitNode" top_ccx="103" top_l="7864"/>
-<f p="src/compactlegend.h" churn="656" ccx="345" score="226320" top="applyCompactDialectOnce" top_ccx="49" top_l="2950"/>
+<f p="src/compactlegend.h" churn="657" ccx="345" score="226665" top="applyCompactDialectOnce" top_ccx="49" top_l="2952"/>
 ... [19 more line(s); run it to see the whole thing]
 ```
 
@@ -1919,7 +1924,7 @@ _Token-normalized duplicate bodies._
 ```
 $ ./build/ripwire . --clones
 <!-- ripwire clones schema=ripwire.clones/v1: similar normalized-token bodies: <group type=2|3 gid= tokens= n= similarity=> of <f n= p=>; dup_loc=/dup_pct=; a group can span LANGUAGES and prints none, read p=. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). root=: p= relative to it. next=: the one pasteable follow-up. groups=/type3=: Type-2 and Type-3 group totals over all groups; total= is their sum. exempt_groups=N: groups whose members all sit on fixture/shell-runner paths quality-delta duplication ignores. idiom_groups=/demoted_groups=: groups of one recognized idiom / those quality-delta demotes to minor; floors. clone_groups=N: clusters after merging pairs (rows sharing gid=); a floor under type3_capped=1. total_loc=N: lines of every function body the detector considered; dup_pct= is dup_loc= over it. group exempt=fixture|shell-runner: every member is on such a path; quality-delta duplication ignores it. group idiom=: the recognized shape every member spells: threshold-ladder, switch-name-table, builder-chain, one-statement, call-sequence. -->
-<clones schema="ripwire.clones/v1" groups="213" type3="1153" exempt_groups="969" idiom_groups="72" demoted_groups="40" clone_groups="536" dup_loc="12420" total_loc="377633" dup_pct="3.3" shown="80" capped="1" total="1366" has_more="1" next_offset="80" offset="0" limit="0" root="." next="--clones --o … [line truncated: 10 more bytes on this line]
+<clones schema="ripwire.clones/v1" groups="213" type3="1157" exempt_groups="973" idiom_groups="72" demoted_groups="40" clone_groups="536" dup_loc="12429" total_loc="379536" dup_pct="3.3" shown="80" capped="1" total="1370" has_more="1" next_offset="80" offset="0" limit="0" root="." next="--clones --o … [line truncated: 10 more bytes on this line]
 <group type="2" gid="361" tokens="605" n="2" exempt="fixture">
 <f n="deskFiller" p="test/expandwindowfix/desk.ts:123"/>
 <f n="gadgetFiller" p="test/expandwindowfix/gadget.h:131"/>
@@ -1954,14 +1959,14 @@ _Per-function size ranking, largest Halstead volume/token entropy/lines first �
 ```
 $ ./build/ripwire . --biggest-first --limit=8
 <!-- ripwire readability schema=ripwire.readability/v1: Posnett/Hindle/Devanbu lens, largest Halstead volume first (a size proxy): <fn p= n= lines= toks= ops= vocab= vol= ent= posnett=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). root=: p= relative to it. functions=N: functions and methods measured (bodyless declarations are not). -->
-<readability schema="ripwire.readability/v1" functions="29037" shown="8" capped="1" total="29037" has_more="1" next_offset="8" offset="0" limit="8" root=".">
+<readability schema="ripwire.readability/v1" functions="29199" shown="8" capped="1" total="29199" has_more="1" next_offset="8" offset="0" limit="8" root=".">
 <fn p="src/verbs_for.h:3913" n="runForLensPass" lines="2027" toks="12775" ops="7807" vocab="957" vol="126502.8" ent="6.62" posnett="0.000"/>
-<fn p="src/resolveworker.h:1208" n="resolveRange" lines="1999" toks="11341" ops="7286" vocab="732" vol="107917.6" ent="6.50" posnett="0.000"/>
+<fn p="src/resolveworker.h:1379" n="resolveRange" lines="1994" toks="11329" ops="7276" vocab="734" vol="107848.0" ent="6.50" posnett="0.000"/>
 <fn p="src/mcp.h:1157" n="dispatchMcpLine" lines="1904" toks="9652" ops="6131" vocab="854" vol="93992.1" ent="6.59" posnett="0.000"/>
-<fn p="src/main.cpp:5423" n="dispatchMainBody" lines="1662" toks="8602" ops="5493" vocab="799" vol="82940.9" ent="6.45" posnett="0.000"/>
-<fn p="src/graph.h:11129" n="buildGraph" lines="1288" toks="8568" ops="5322" vocab="684" vol="80692.2" ent="6.63" posnett="0.000"/>
+<fn p="src/main.cpp:5442" n="dispatchMainBody" lines="1662" toks="8602" ops="5493" vocab="799" vol="82940.9" ent="6.45" posnett="0.000"/>
+<fn p="src/graph.h:11188" n="buildGraph" lines="1301" toks="8643" ops="5364" vocab="697" vol="81633.3" ent="6.64" posnett="0.000"/>
 <fn p="test/forbodyslotfix/src/c/render.c:7" n="render_screen" lines="176" toks="9485" ops="6322" vocab="181" vol="71136.0" ent="4.54" posnett="0.000"/>
-<fn p="src/main.cpp:1937" n="runDefaultMap" lines="1205" toks="6650" ops="4083" vocab="547" vol="60484.4" ent="6.49" posnett="0.000"/>
+<fn p="src/main.cpp:1938" n="runDefaultMap" lines="1205" toks="6650" ops="4083" vocab="547" vol="60484.4" ent="6.49" posnett="0.000"/>
 <fn p="src/quality.h:13778" n="computeDelta" lines="919" toks="5247" ops="3322" vocab="420" vol="45723.6" ent="6.38" posnett="0.000"/>
 </readability>
 ```
@@ -1987,7 +1992,7 @@ _Per function, the non-local MUTABLE state it can reach (transitively), most wri
 ```
 $ ./build/ripwire . --nonlocal-state --limit=8
 <!-- ripwire nonlocal-state schema=ripwire.nonlocal-state/v1: per function, the non-local MUTABLE state it reaches: <fn p= n= writes= reads=> over <cell n= p= dir= via=> rows. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). cells_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. cells=N: mutable non-local cells found in the corpus (globals, statics, Python module globals; FLOOR). functions=N: functions reaching at least one cell, directly or via callees (all rows, before paging). direct_writes=/direct_reads=: the writes=/reads= cells this function's OWN body writes/reads. cells_total=N: distinct cells reached (read and written counts once); at most 12 cell rows print. at=/at_dir=: one own-body use site (may be more) and what own-body sites do (can be narrower than dir=). shown_cells=N: cell rows printed of cells_total= (cap 12); cells_capped=1 on the row is the cut. unanalyzed_langs=/unanalyzed_files=: indexed languages (and their files) this lens skips; NOT zero cells. -->
-<nonlocal_state schema="ripwire.nonlocal-state/v1" cells="1276" functions="1880" shown="8" capped="1" total="1880" has_more="1" next_offset="8" offset="0" limit="8" graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1" unanalyzed_langs="c,go,rust,javascript,typescrip … [line truncated: 108 more bytes on this line]
+<nonlocal_state schema="ripwire.nonlocal-state/v1" cells="1284" functions="1952" shown="8" capped="1" total="1952" has_more="1" next_offset="8" offset="0" limit="8" graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1" unanalyzed_langs="c,go,rust,javascript,typescrip … [line truncated: 108 more bytes on this line]
 <fn p="bench/bench_svector_wave.cpp:346" n="main" writes="8" reads="14" direct_writes="0" direct_reads="4" cells_total="14" shown_cells="12" cells_capped="1">
 <cell n="kNames" p="bench/bench_svector_wave.cpp:98" dir="rw" at="bench/bench_svector_wave.cpp:358" at_dir="r"/>
 <cell n="kPush" p="bench/bench_svector_wave.cpp:99" dir="rw" at="bench/bench_svector_wave.cpp:358" at_dir="r"/>
@@ -2022,7 +2027,7 @@ _The family join: per function, which of four orthogonal evidence families fire,
 ```
 $ ./build/ripwire . --ensemble --limit=8
 <!-- ripwire ensemble schema=ripwire.ensemble/v1: four orthogonal evidence families joined, ranked by DISTINCT families fired (no composite score): <s p= n= fam= of= fired=>. window: total= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). syms_capped=/files_capped=: 1 = cut. at=: commit+dirty+shallow. root=: p= relative to it. eligible=N: functions and methods with a body, the denominator; ranked + no_family = eligible. no_family=N: eligible symbols where no family fired. bar_ccx=/bar_loc=/bar_nest=/bar_params=: absolute structural bars: cognitive cx, lines, nesting, params. rcut=N: ranks the worst readability decile covers (1 to 40); rrank= inside it fires structural. rmeasured=N: functions the readability lens measured. hcut=N: file ranks the worst churn decile covers (1 to 40); hrank= inside it fires historical. hranked=N: files with any in-window commit; 0 = historical family unavailable. cfiles=N: indexed files the confusion (atom) pack can read: C/C++/ObjC/CUDA. cscope=N: eligible symbols in those files; 0 = confusion family unavailable. lscope=N: eligible symbols in a language the naming pack reads; 0 = lexical family unavailable. shown_syms=N: symbol rows printed; the rest page with offset=next_offset. shown_files=N: file rows printed (fixed cap 20, not paged); files_capped=1 = rows dropped. e f=: the fired family: structural, lexical, confusion or historical. why=: the measurements that crossed, space separated; rule*N = that rule fired N times. top=: the file's most corroborated symbol (most families on one symbol). top_l=: that symbol's line. top_fam=N: families fired on top=, the stronger claim; file rows rank by it. union_fam=N: distinct families firing anywhere in the file (weaker: may be different symbols). union=: the names of those families. syms=N: symbols in the file where at least one family fired. families=N: evidence families joined; ranked=N: symbols at least one fired on; window=: the git span the historical family read. -->
-<ensemble schema="ripwire.ensemble/v1" families="4" eligible="29037" ranked="10704" no_family="18333" bar_ccx="15" bar_loc="60" bar_nest="4" bar_params="5" rcut="40" rmeasured="29037" hcut="40" hranked="5222" window="12mo" cfiles="1225" cscope="16261" lscope="29037" shown_syms="8" syms_capped="1" sh … [line truncated: 126 more bytes on this line]
+<ensemble schema="ripwire.ensemble/v1" families="4" eligible="29199" ranked="10756" no_family="18443" bar_ccx="15" bar_loc="60" bar_nest="4" bar_params="5" rcut="40" rmeasured="29199" hcut="40" hranked="5212" window="12mo" cfiles="1226" cscope="16380" lscope="29199" shown_syms="8" syms_capped="1" sh … [line truncated: 126 more bytes on this line]
 <s p="src/gitmine.h:2361" n="addRootFilesToGitPathIndex" fam="4" of="4" fired="structural,lexical,confusion,historical">
 <e f="structural" why="ccx=25 ev=6"/>
 <e f="lexical" why="naming-wordy"/>
@@ -2053,17 +2058,17 @@ _THE single wide-angle quality read: six families in one pass, an eligible/ranke
 ```
 $ ./build/ripwire . --quality-panel
 <!-- ripwire quality-panel schema=ripwire.quality-panel/v1: every quality family in ONE report, ranked by distinct families fired: <s p= n= fam= of= fired= join=>; bar_*= thresholds. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. root=: p= relative to it. preset=: strict (5 stable families, cut 2), default (6, cut 2), lenient (6, cut 1); selects, never weights. families=6: evidence families: structural lexical confusion historical colocation state. enabled=/enabled_n=: the families this preset COUNTS, and how many. cut=N: distinct enabled families that must fire for a row to rank. cut_reachable=0: cut= exceeds the evaluable families (of=); a corpus fact, never a clean bill of health. eligible=N: functions/methods with a body; ranked= + below_cut= + no_family= = eligible=, always. ranked=N: rows that met the cut (total=); only shown= print, page with offset=. below_cut=N: fired at least one enabled family, but fewer than cut=. no_family=N: no enabled family fired; unavailable= families were never measured. bar_ccx=/bar_loc=/bar_nest=/bar_params=: absolute bars: cognitive complexity, lines, nesting, params. rcut=/rmeasured=: readability decile width (rrank= under it fires) / functions measured. hcut=/hranked=: file churn decile width / files with an in-window commit (hranked=0 voids historical). window=: the git churn window hrank= and churn= are counted over (RELATIVE to this corpus). ccut=/cranked=: colocation decile width / functions reading any outside definition (0 voids it). cfiles=/cscope=: files the confusion atom rules read / eligible symbols in them. lscope=N: symbols the lexical naming rules read. sfiles=/sscope=: files the state lens reads / symbols in them. cells=N: non-local mutable cells the state lens found. tested_scope=N: symbols an indexed test reaches; at 0 no row can carry join=deep+untested. deep_untested=N: rows carrying join=deep+untested across the WHOLE set, not just this page. e f=: the fired family this evidence row belongs to. counted=1: this preset counts the family toward fam=; 0 = fired, not counted. why=: the measurements that crossed (rule*N fired N times; hrank=/churn= are the file's, inherited). -->
-<quality_panel schema="ripwire.quality-panel/v1" preset="default" families="6" enabled="structural,lexical,confusion,historical,colocation,state" enabled_n="6" cut="2" cut_reachable="1" eligible="29037" ranked="1575" below_cut="9632" no_family="17830" bar_ccx="15" bar_loc="60" bar_nest="4" bar_param … [line truncated: 341 more bytes on this line]
+<quality_panel schema="ripwire.quality-panel/v1" preset="default" families="6" enabled="structural,lexical,confusion,historical,colocation,state" enabled_n="6" cut="2" cut_reachable="1" eligible="29199" ranked="1583" below_cut="9681" no_family="17935" bar_ccx="15" bar_loc="60" bar_nest="4" bar_param … [line truncated: 341 more bytes on this line]
 <s p="src/gitmine.h:2361" n="addRootFilesToGitPathIndex" fam="4" of="6" fired="structural,lexical,confusion,historical">
 <e f="structural" counted="1" why="ccx=25 ev=6"/>
 <e f="lexical" counted="1" why="naming-wordy"/>
 <e f="confusion" counted="1" why="atom-embedded-crement*2"/>
 <e f="historical" counted="1" why="hrank=33 churn=129"/>
 </s>
-<s p="src/graph.h:11129" n="buildGraph" fam="4" of="6" fired="structural,confusion,historical,colocation">
-<e f="structural" counted="1" why="ccx=382 loc=1288 nest=5 humps=7 deep=21 ev=72 rrank=4"/>
+<s p="src/graph.h:11188" n="buildGraph" fam="4" of="6" fired="structural,confusion,historical,colocation">
+<e f="structural" counted="1" why="ccx=382 loc=1301 nest=5 humps=7 deep=21 ev=72 rrank=4"/>
 <e f="confusion" counted="1" why="atom-embedded-crement*2"/>
-<e f="historical" counted="1" why="hrank=6 churn=780"/>
+<e f="historical" counted="1" why="hrank=6 churn=783"/>
 <e f="colocation" counted="1" why="crank=4"/>
 </s>
 ... [17 more line(s); run it to see the whole thing]
@@ -2090,12 +2095,12 @@ _The local-reasoning lens: to understand this symbol, how much must you know tha
 ```
 $ ./build/ripwire . --context-ratio --limit=8
 <!-- ripwire context-ratio schema=ripwire.context-ratio/v1: LOCAL-REASONING lens: the share of a unit's context outside its file: <s p= n= sites= ents_out= ent_ratio= read_ratio=>. window: total= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). syms_capped=/files_capped=/defs_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. root=: p= relative to it. units=N: symbols measured (the s row population). file_units=N: files measured (the f row population). defs_per_name_cap=N: most defs one name adds (lowest ids); defs_capped=1 = cut, ents=/rtok= floors. body_bytes_per_token=: the bytes-per-token rate rtok= is estimated at. shown_syms=N: symbol rows printed; the rest page with offset=next_offset. shown_files=N: file rows printed (fixed cap 40, not paged); files_capped=1 = rows dropped. ents=N: distinct in-corpus defs its reference sites resolve to, by name (a FLOOR). files=N: distinct files holding those defs (a FLOOR). files_out=N: of files=, those other than the unit's own file. rtok=N: est. tokens of every resolved def, what a reader must read. rtok_out=N: the part of rtok= defined outside the unit's own file. ext=N: referenced names with no in-corpus def; mostly locals/params, NOT external deps; in neither ratio. amb_names=N: referenced names with 2+ defs, each counted (per name; not the map's per-call amb=). ents=N: distinct in-corpus defs the file's sites resolve to (a FLOOR; a union, not the sum of s rows). files=N: distinct files holding those defs (a FLOOR). files_out=N: of files=, those other than this file. rtok=N: est. tokens of every resolved def, what a reader must read. rtok_out=N: the part of rtok= defined outside this file. ext=N: referenced names with no in-corpus def; mostly locals/params, NOT external deps; in neither ratio. amb_names=N: referenced names with 2+ defs, each counted (per name; not the map's per-call amb=). s t=: the unit's kind (fn|cls|...). -->
-<contextratio schema="ripwire.context-ratio/v1" units="42765" file_units="4413" defs_per_name_cap="8" body_bytes_per_token="3.80" shown_syms="8" syms_capped="1" shown_files="40" files_capped="1" total="42765" has_more="1" next_offset="8" offset="0" limit="8" defs_capped="1" counts_floor="1" root="." … [line truncated: 1 more bytes on this line]
-<s p="src/main.cpp:5423" n="dispatchMainBody" t="fn" sites="1274" ents="297" ents_out="265" ent_ratio="0.892" files="92" files_out="91" rtok="205623" rtok_out="166193" read_ratio="0.808" ext="139" amb_names="35"/>
-<s p="src/resolveworker.h:188" n="ResolveRefs" t="cls" sites="47" ents="33" ents_out="32" ent_ratio="0.970" files="8" files_out="7" rtok="102687" rtok_out="101520" read_ratio="0.989" ext="1" amb_names="5"/>
-<s p="src/mcp.h:1157" n="dispatchMcpLine" t="fn" sites="1378" ents="262" ents_out="237" ent_ratio="0.905" files="62" files_out="61" rtok="100617" rtok_out="95560" read_ratio="0.950" ext="174" amb_names="24"/>
-<s p="src/legenddict.h:321" n="unqualifiedReadingId" t="fn" sites="17" ents="24" ents_out="22" ent_ratio="0.917" files="15" files_out="14" rtok="75304" rtok_out="75265" read_ratio="0.999" ext="0" amb_names="3"/>
-<s p="src/verbs_for.h:3913" n="runForLensPass" t="fn" sites="2434" ents="351" ents_out="294" ent_ratio="0.838" files="104" files_out="103" rtok="89528" rtok_out="74960" read_ratio="0.837" ext="275" amb_names="28"/>
+<contextratio schema="ripwire.context-ratio/v1" units="42999" file_units="4422" defs_per_name_cap="8" body_bytes_per_token="3.80" shown_syms="8" syms_capped="1" shown_files="40" files_capped="1" total="42999" has_more="1" next_offset="8" offset="0" limit="8" defs_capped="1" counts_floor="1" root="." … [line truncated: 1 more bytes on this line]
+<s p="src/main.cpp:5442" n="dispatchMainBody" t="fn" sites="1274" ents="299" ents_out="267" ent_ratio="0.893" files="93" files_out="92" rtok="206207" rtok_out="166777" read_ratio="0.809" ext="139" amb_names="37"/>
+<s p="src/resolveworker.h:191" n="ResolveRefs" t="cls" sites="49" ents="34" ents_out="33" ent_ratio="0.971" files="8" files_out="7" rtok="103592" rtok_out="102425" read_ratio="0.989" ext="1" amb_names="5"/>
+<s p="src/mcp.h:1157" n="dispatchMcpLine" t="fn" sites="1378" ents="262" ents_out="237" ent_ratio="0.905" files="63" files_out="62" rtok="100663" rtok_out="95606" read_ratio="0.950" ext="174" amb_names="24"/>
+<s p="src/legenddict.h:321" n="unqualifiedReadingId" t="fn" sites="17" ents="24" ents_out="22" ent_ratio="0.917" files="15" files_out="14" rtok="75452" rtok_out="75413" read_ratio="0.999" ext="0" amb_names="3"/>
+<s p="src/verbs_for.h:3913" n="runForLensPass" t="fn" sites="2434" ents="351" ents_out="294" ent_ratio="0.838" files="105" files_out="104" rtok="89869" rtok_out="75301" read_ratio="0.838" ext="275" amb_names="28"/>
 ... [24 more line(s); run it to see the whole thing]
 ```
 
@@ -2120,7 +2125,7 @@ _Score the naming-* rules against this repo's own rename history: proxy=old/(old
 ```
 $ ./build/ripwire . --naming-calibration
 <!-- ripwire naming-calibration schema=ripwire.naming-calibration/v1: naming lint rules scored against this repo's OWN rename history (a noisy proxy): <r n= old= new= fired= proxy=>. at=: commit+dirty+shallow. probed=0: no history to mine, nothing scored (r= says why); 1 = the git walk ran. pairs=N: labelled rename pairs that survived the join, the SAMPLE SIZE; a small one means nothing. candidates=N: raw substitutions mined from the patch stream before the join; FLOOR when truncated=1. commits=N: non-merge commits walked (the walk stops at 40000). hunks=N: diff hunks with content on both sides. wide_hunks=N: hunks DROPPED for exceeding the 24-line per-side pairing cap; never mined. drop_old_alive=N: candidates dropped: the old spelling is still an indexed name. drop_new_absent=N: candidates dropped: the new spelling is no eligible indexed symbol at HEAD. drop_ambiguous=N: candidates dropped: a name on both sides of several (split, rework, revert). drop_old_skipped=N: candidates dropped: the lens skips the old spelling, no rule could fire. scope=group-rule: the rule judges co-visible names, which one pair cannot evidence; unscored, not 0/0. o=/n=: one labelled pair's old (abandoned) and new (chosen) spelling. sup=N: distinct hunks that showed this substitution. p at=: path:line of the symbol the pair joined to, not a commit (the root at= is). old_fires=: rules that fired on the old spelling; absent when none. new_fires=: rules that fired on the new spelling; absent when none. -->
-<naming-calibration schema="ripwire.naming-calibration/v1" probed="1" pairs="236" candidates="3822" commits="8649" hunks="180074" wide_hunks="1824" drop_old_alive="1127" drop_new_absent="2213" drop_ambiguous="246" drop_old_skipped="0" at="528b330ca+dirty">
+<naming-calibration schema="ripwire.naming-calibration/v1" probed="1" pairs="238" candidates="3844" commits="8704" hunks="181485" wide_hunks="1829" drop_old_alive="1139" drop_new_absent="2219" drop_ambiguous="248" drop_old_skipped="0" at="268bbb9d3+dirty">
 <r n="naming-short" old="2" new="4" fired="6" proxy="0.333"/>
 <r n="naming-wordy" old="1" new="1" fired="2" proxy="0.500"/>
 <r n="naming-series" scope="group-rule"/>
@@ -2131,7 +2136,7 @@ $ ./build/ripwire . --naming-calibration
 <r n="naming-confusable" scope="group-rule"/>
 <!-- 4 rename rows withheld: the project's own rebrand, which names a private pre-release identifier -->
 <p o="DEGRADED_PATH_ALERT" n="DISCLOSE" sup="330" at="./test/showcase_coverage_check.py:154"/>
-<p o="InRepoImportCounter" n="ImportResolver" sup="1" at="./src/resolve.h:4839"/>
+<p o="InRepoImportCounter" n="ImportResolver" sup="1" at="./src/resolve.h:4843"/>
 <p o="LexTfTable" n="LexMatchTfTable" sup="3" at="./src/lexical.h:792"/>
 ... [14 more line(s); run it to see the whole thing]
 ```
@@ -2155,10 +2160,10 @@ _The corpus's OWN case-convention vote per (language, kind) group; off-conventio
 ```
 $ ./build/ripwire . --naming-consistency --limit=8
 <!-- ripwire naming-consistency schema=ripwire.naming-consistency/v1: the corpus's case-convention vote per (language, kind): <g lang= kind= style= agree= total=>, <f p= n= propose=> outliers. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). root=: p= relative to it. component_exempt=N: PascalCase .tsx/.jsx functions (read as JSX components by extension alone), kept out of voting and flagging. groups=N: (language, kind) groups with at least one styled name. candidates=N: multi-token styled names scanned. decided=N: groups whose leading style cleared both the sample and agreement floors. flagged=N: off-convention names in decided groups (the f rows). g why=insufficient-sample|no-clear-convention: which bar a style=UNAVAILABLE group missed. -->
-<naming-consistency schema="ripwire.naming-consistency/v1" groups="32" candidates="22545" decided="10" flagged="869" component_exempt="8" shown="8" capped="1" total="869" has_more="1" next_offset="8" offset="0" limit="8" root=".">
-<g lang="cpp" kind="fn" style="camel" agree="12650" total="13300"/>
-<g lang="cpp" kind="var" style="camel" agree="2905" total="2926"/>
-<g lang="py" kind="fn" style="snake" agree="1594" total="1657"/>
+<naming-consistency schema="ripwire.naming-consistency/v1" groups="32" candidates="22666" decided="10" flagged="870" component_exempt="8" shown="8" capped="1" total="870" has_more="1" next_offset="8" offset="0" limit="8" root=".">
+<g lang="cpp" kind="fn" style="camel" agree="12747" total="13398"/>
+<g lang="cpp" kind="var" style="camel" agree="2923" total="2944"/>
+<g lang="py" kind="fn" style="snake" agree="1596" total="1659"/>
 <g lang="py" kind="var" style="UNAVAILABLE" why="no-clear-convention" total="604"/>
 <g lang="ts" kind="fn" style="UNAVAILABLE" why="no-clear-convention" total="406"/>
 <g lang="ts" kind="var" style="UNAVAILABLE" why="insufficient-sample" total="5"/>
@@ -2192,19 +2197,19 @@ _The opt-in --lint modifier: naming predicates over LOCAL variable names too, C/
 ```
 $ ./build/ripwire . --lint --naming-locals
 <!-- ripwire lint schema=ripwire.lint/v1: AST-only checks, facts not gates: <rule name= count= shown_rows= rows_capped= count_capped=> of <f rule= p= in=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). findings_capped=/rows_capped=/count_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. root=: p= relative to it. next=: the one pasteable follow-up. findings=N: findings over the printed rules; a floor when findings_capped=1. findings_next=: the call counting the floored rules' rest (count_capped=1 rules only, 10x per-rule budget). zero_rules n= ran= inert=: the n rules that found nothing; ran= matched none here, inert= no language here. f rows run most important first: authored, then tool/vendored/generated/minified files; error, warn, info; source, then tests; PageRank place; path:line. -->
-<lint schema="ripwire.lint/v1" findings="11631" shown="145" capped="1" total="11631" has_more="1" next_offset="145" offset="0" limit="0" counts_floor="1" findings_capped="1" findings_next="--lint --naming-locals --lint-select=magic-number --lint-max-per-rule=50000" naming_locals="1" root="." next="- … [line truncated: 36 more bytes on this line]
-<rule name="c-style-cast" count="820" shown_rows="144" rows_capped="1"/>
+<lint schema="ripwire.lint/v1" findings="11657" shown="145" capped="1" total="11657" has_more="1" next_offset="145" offset="0" limit="0" counts_floor="1" findings_capped="1" findings_next="--lint --naming-locals --lint-select=magic-number --lint-max-per-rule=50000" naming_locals="1" root="." next="- … [line truncated: 36 more bytes on this line]
+<rule name="c-style-cast" count="821" shown_rows="144" rows_capped="1"/>
 <rule name="goto" count="17" shown_rows="0" rows_capped="1"/>
 <rule name="do-while" count="23" shown_rows="0" rows_capped="1"/>
 <rule name="typedef-over-using" count="50" shown_rows="0" rows_capped="1"/>
 <rule name="magic-number" count="375" shown_rows="0" rows_capped="1" count_capped="1"/>
 <rule name="empty-catch" count="1" shown_rows="0" rows_capped="1"/>
 <rule name="self-assign" count="3" shown_rows="1" rows_capped="1"/>
-<rule name="large-function" count="400" shown_rows="0" rows_capped="1"/>
+<rule name="large-function" count="401" shown_rows="0" rows_capped="1"/>
 <rule name="deep-nesting" count="588" shown_rows="0" rows_capped="1"/>
 <rule name="inconsistent-return" count="3" shown_rows="0" rows_capped="1"/>
 <rule name="unreachable-code" count="5" shown_rows="0" rows_capped="1"/>
-<rule name="naming-short" count="4524" shown_rows="0" rows_capped="1"/>
+<rule name="naming-short" count="4539" shown_rows="0" rows_capped="1"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -2227,13 +2232,13 @@ _Functions WITH a doc comment, most name-restating first: c_coeff (high = the co
 ```
 $ ./build/ripwire . --comment-coherence --limit=8
 <!-- ripwire comment-coherence schema=ripwire.comment-coherence/v1: two comment/name content measures per documented function, most name-restating first: <fn p= n= c_coeff= cic=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). root=: p= relative to it. documented=N: functions with a doc comment, measured (the rows); a FLOOR when unreadable_files= shows. no_comment=N: eligible symbols with no measurable comment; UNAVAILABLE, never scored as zero. words=/restate=: comment word count (c_coeff= denominator, stopwords kept) / words matching a name word. c_terms=/i_terms=/shared=: comment term set / identifiers the body uses / overlap; cic= shared over union. -->
-<comment_coherence schema="ripwire.comment-coherence/v1" documented="9078" no_comment="19959" shown="8" capped="1" total="9078" has_more="1" next_offset="8" offset="0" limit="8" root=".">
+<comment_coherence schema="ripwire.comment-coherence/v1" documented="9151" no_comment="20048" shown="8" capped="1" total="9151" has_more="1" next_offset="8" offset="0" limit="8" root=".">
 <fn p="src/infra/os.h:647" n="socket" c_coeff="1.000" words="1" restate="1" cic="0.000" c_terms="1" i_terms="5" shared="0"/>
 <fn p="src/lsp.h:541" n="lspLocationJson" c_coeff="1.000" words="1" restate="1" cic="0.000" c_terms="1" i_terms="26" shared="0"/>
 <fn p="src/query.h:303" n="sourceAll" c_coeff="1.000" words="1" restate="1" cic="0.000" c_terms="1" i_terms="12" shared="0"/>
-<fn p="src/warmsnap.h:1168" n="recordTree" c_coeff="1.000" words="2" restate="2" cic="0.022" c_terms="2" i_terms="90" shared="2"/>
-<fn p="src/warmsnap.h:1226" n="replayTree" c_coeff="1.000" words="2" restate="2" cic="0.027" c_terms="2" i_terms="73" shared="2"/>
-<fn p="src/verbs_quality.h:3849" n="runDmm" c_coeff="1.000" words="1" restate="1" cic="0.029" c_terms="1" i_terms="35" shared="1"/>
+<fn p="src/warmsnap.h:1169" n="recordTree" c_coeff="1.000" words="2" restate="2" cic="0.022" c_terms="2" i_terms="90" shared="2"/>
+<fn p="src/warmsnap.h:1227" n="replayTree" c_coeff="1.000" words="2" restate="2" cic="0.027" c_terms="2" i_terms="73" shared="2"/>
+<fn p="src/verbs_quality.h:3868" n="runDmm" c_coeff="1.000" words="1" restate="1" cic="0.029" c_terms="1" i_terms="35" shared="1"/>
 <fn p="src/infra/dynamic_map.hpp:1955" n="erase_rec" c_coeff="1.000" words="1" restate="1" cic="0.048" c_terms="1" i_terms="21" shared="1"/>
 <fn p="test/verify_os_win32_logic.cpp:249" n="WidePath: separators, the Git Bash drive spelling, and nothing else rewritten" c_coeff="1.000" words="2" restate="2" cic="0.133" c_terms="2" i_terms="15" shared="2"/>
 </comment_coherence>
@@ -2260,16 +2265,16 @@ _Files that change together in git (hidden coupling)._
 ```
 $ ./build/ripwire . --cochange
 <!-- ripwire cochange schema=ripwire.cochange/v1: files that change together in git: <pair a= b= together= deg= conf_ab= conf_ba= surprising=>, or for of= <f p= together= conf_rev=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. root=: p= relative to it. pairs=N: file pairs with 3+ shared commits in window= (after min_recur), surprising or not. sub_windows=N: equal-commit-count slices of window=; the denominator of recur=. driver=a|b: the side whose changes best imply the other's, look there first; absent on a tie. recur=K: slices of sub_windows= the pair co-changed in; 1 = one burst, not a standing coupling. -->
-<cochange schema="ripwire.cochange/v1" pairs="6510" window="18mo@HEAD" sub_windows="3" shown="30" capped="1" total="6510" has_more="1" next_offset="30" offset="0" limit="0" root="." at="528b330ca+dirty">
-<pair a="test/headsnapcachecheck.sh" b="test/qsnapcachecheck.sh" together="5" deg="1.00" conf_ab="1.00" conf_ba="0.83" driver="a" recur="3" surprising="1"/>
+<cochange schema="ripwire.cochange/v1" pairs="6513" window="18mo@HEAD" sub_windows="3" shown="30" capped="1" total="6513" has_more="1" next_offset="30" offset="0" limit="0" root="." at="268bbb9d3+dirty">
 <pair a="src/aliasdef.h" b="src/ingest_sidecap.h" together="5" deg="1.00" conf_ab="1.00" conf_ba="0.03" driver="a" recur="1" surprising="1"/>
-<pair a="test/mcplisttrimcheck.sh" b="test/mcpmanifestcheck.sh" together="4" deg="1.00" conf_ab="1.00" conf_ba="0.09" driver="a" recur="1" surprising="1"/>
-<pair a="test/luacheck.sh" b="test/phpcheck.sh" together="4" deg="1.00" conf_ab="0.67" conf_ba="1.00" driver="b" recur="3" surprising="1"/>
+<pair a="test/headsnapcachecheck.sh" b="test/qsnapcachecheck.sh" together="5" deg="1.00" conf_ab="1.00" conf_ba="0.83" driver="a" recur="3" surprising="1"/>
 <pair a="bench/scip_match_diag.py" b="bench/scip_pin_precision.py" together="4" deg="1.00" conf_ab="1.00" conf_ba="0.67" driver="a" recur="2" surprising="1"/>
+<pair a="hooks/ripwire-workflow.sh" b="test/workflowhookcheck.sh" together="4" deg="1.00" conf_ab="1.00" conf_ba="0.17" driver="a" recur="1" surprising="1"/>
+<pair a="test/luacheck.sh" b="test/phpcheck.sh" together="4" deg="1.00" conf_ab="0.67" conf_ba="1.00" driver="b" recur="3" surprising="1"/>
+<pair a="test/mcplisttrimcheck.sh" b="test/mcpmanifestcheck.sh" together="4" deg="1.00" conf_ab="1.00" conf_ba="0.09" driver="a" recur="1" surprising="1"/>
 <pair a="src/layout.h" b="test/layoutfix/attrfields.h" together="4" deg="1.00" conf_ab="0.11" conf_ba="1.00" driver="b" recur="1" surprising="1"/>
 <pair a="src/compactlegend.h" b="src/partialwarn.h" together="4" deg="1.00" conf_ab="0.01" conf_ba="1.00" driver="b" recur="1" surprising="1"/>
-<pair a="hooks/ripwire-workflow.sh" b="test/workflowhookcheck.sh" together="4" deg="1.00" conf_ab="1.00" conf_ba="0.17" driver="a" recur="1" surprising="1"/>
-<pair a="src/compactlegend.h" b="src/similarargs.h" together="3" deg="1.00" conf_ab="0.00" conf_ba="1.00" driver="b" recur="1" surprising="1"/>
+<pair a="src/binstale.h" b="src/crossref.h" together="3" deg="1.00" conf_ab="1.00" conf_ba="0.03" driver="a" recur="2" surprising="1"/>
 ... [23 more line(s); run it to see the whole thing]
 ```
 
@@ -2292,15 +2297,15 @@ _Only pairs whose co-change RECURS in 2+ sub-windows of the mined window (sub_wi
 ```
 $ ./build/ripwire . --cochange --cochange-recur=2
 <!-- ripwire cochange schema=ripwire.cochange/v1: files that change together in git: <pair a= b= together= deg= conf_ab= conf_ba= surprising=>, or for of= <f p= together= conf_rev=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. root=: p= relative to it. pairs=N: file pairs with 3+ shared commits in window= (after min_recur), surprising or not. sub_windows=N: equal-commit-count slices of window=; the denominator of recur=. driver=a|b: the side whose changes best imply the other's, look there first; absent on a tie. recur=K: slices of sub_windows= the pair co-changed in; 1 = one burst, not a standing coupling. -->
-<cochange schema="ripwire.cochange/v1" pairs="4112" window="18mo@HEAD" sub_windows="3" min_recur="2" shown="30" capped="1" total="4112" has_more="1" next_offset="30" offset="0" limit="0" root="." at="528b330ca+dirty">
+<cochange schema="ripwire.cochange/v1" pairs="4096" window="18mo@HEAD" sub_windows="3" min_recur="2" shown="30" capped="1" total="4096" has_more="1" next_offset="30" offset="0" limit="0" root="." at="268bbb9d3+dirty">
 <pair a="test/headsnapcachecheck.sh" b="test/qsnapcachecheck.sh" together="5" deg="1.00" conf_ab="1.00" conf_ba="0.83" driver="a" recur="3" surprising="1"/>
-<pair a="test/luacheck.sh" b="test/phpcheck.sh" together="4" deg="1.00" conf_ab="0.67" conf_ba="1.00" driver="b" recur="3" surprising="1"/>
 <pair a="bench/scip_match_diag.py" b="bench/scip_pin_precision.py" together="4" deg="1.00" conf_ab="1.00" conf_ba="0.67" driver="a" recur="2" surprising="1"/>
-<pair a="test/cachesplitcheck.sh" b="test/portablecachecheck.sh" together="3" deg="1.00" conf_ab="0.50" conf_ba="1.00" driver="b" recur="3" surprising="1"/>
-<pair a="test/elixircheck.sh" b="test/elixirsemanticcheck.sh" together="3" deg="1.00" conf_ab="0.12" conf_ba="1.00" driver="b" recur="2" surprising="1"/>
+<pair a="test/luacheck.sh" b="test/phpcheck.sh" together="4" deg="1.00" conf_ab="0.67" conf_ba="1.00" driver="b" recur="3" surprising="1"/>
 <pair a="test/gatecountcheck.sh" b="test/manifestcheck.sh" together="3" deg="1.00" conf_ab="1.00" conf_ba="0.23" driver="a" recur="2" surprising="1"/>
-<pair a="test/gatecountcheck.sh" b="test/regression.sh" together="3" deg="1.00" conf_ab="1.00" conf_ba="0.00" driver="a" recur="2" surprising="1"/>
 <pair a="test/lintcatalogcheck.sh" b="test/regression.sh" together="3" deg="1.00" conf_ab="1.00" conf_ba="0.00" driver="a" recur="2" surprising="1"/>
+<pair a="test/mcpslicecheck.sh" b="test/mcpverbscheck.sh" together="3" deg="1.00" conf_ab="1.00" conf_ba="0.19" driver="a" recur="2" surprising="1"/>
+<pair a="test/gatecountcheck.sh" b="test/regression.sh" together="3" deg="1.00" conf_ab="1.00" conf_ba="0.00" driver="a" recur="2" surprising="1"/>
+<pair a="test/pincensuscheck.sh" b="test/scipjoincheck.sh" together="3" deg="1.00" conf_ab="0.38" conf_ba="1.00" driver="b" recur="2" surprising="1"/>
 <pair a="src/binstale.h" b="src/crossref.h" together="3" deg="1.00" conf_ab="1.00" conf_ba="0.03" driver="a" recur="2" surprising="1"/>
 ... [23 more line(s); run it to see the whole thing]
 ```
@@ -2318,11 +2323,11 @@ _Modularity-violation GROUPS instead of pairs: "X co-changes with {A,B,C}, none 
 ```
 $ ./build/ripwire . --cochange --cochange-groups
 <!-- ripwire cochange schema=ripwire.cochange/v1: files that change together in git: <pair a= b= together= deg= conf_ab= conf_ba= surprising=>, or for of= <f p= together= conf_rev=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). no_file_edges=LANGS: this build resolves almost none of these languages' imports to files (Go only across go.mod replace); counts over them (ca/ce and violations= of the arch verb) are floors over the resolved edges only, and a coupling number absent beside it is unknown, not zero. unknown_pairs=N: pairs left out of groups= because surprising= is unknown for them, not 0; drop the cochange-groups flag to list them. at=: commit+dirty+shallow. root=: p= relative to it. sub_windows=N: equal-commit-count slices of window=; the denominator of recur=. recur=K: slices of sub_windows= the pair co-changed in; 1 = one burst, not a standing coupling. no_file_edges=LANGS: with unknown_pairs=N, pairs whose side imports are almost never resolved to files and none links them are in no group; groups= may be low. -->
-<cochange schema="ripwire.cochange/v1" groups="192" pairs_covered="1484" cover="greedy" window="18mo@HEAD" sub_windows="3" no_file_edges="java" unknown_pairs="1" shown="30" capped="1" total="192" has_more="1" next_offset="30" offset="0" limit="0" root="." at="528b330ca+dirty">
+<cochange schema="ripwire.cochange/v1" groups="193" pairs_covered="1485" cover="greedy" window="18mo@HEAD" sub_windows="3" no_file_edges="java" unknown_pairs="1" shown="30" capped="1" total="193" has_more="1" next_offset="30" offset="0" limit="0" root="." at="268bbb9d3+dirty">
 <group core="test/regression.sh" partners="112">
 <f p="hooks/ripwire-codex-route.sh" together="3" recur="2" conf_core="0.00"/>
 <f p="hooks/ripwire-nudge.sh" together="4" recur="2" conf_core="0.00"/>
-<f p="scripts/merge_main.sh" together="3" recur="2" conf_core="0.00"/>
+<f p="scripts/merge_main.sh" together="3" recur="1" conf_core="0.00"/>
 <f p="skills/install.sh" together="13" recur="2" conf_core="0.01"/>
 <f p="test/anchorcheck.sh" together="5" recur="2" conf_core="0.00"/>
 <f p="test/answergradecheck.sh" together="4" recur="1" conf_core="0.00"/>
@@ -2347,19 +2352,19 @@ _Hotspots scoped to RECENT churn (the regression lens)._
 ```
 $ ./build/ripwire . --hotspots --since="2 weeks ago"
 <!-- ripwire hotspots schema=ripwire.hotspots/v1: maintenance pain = churn x ccx over window=: <f p= churn= ccx= score= top= top_ccx= top_l=>; unranked_*= no churn/complexity. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. root=: p= relative to it. files=/ranked=: files in the window / those with both churn and complexity; ranked + unranked_no_churn + unranked_no_complexity = files. unranked_no_churn=/unranked_no_complexity=: files left out for no commit in window= / no measured complexity. -->
-<hotspots schema="ripwire.hotspots/v1" window="2 weeks ago" files="5222" ranked="530" unranked_no_churn="4205" unranked_no_complexity="487" shown="40" capped="1" total="530" has_more="1" next_offset="40" offset="0" limit="0" root="." at="528b330ca+dirty">
-<f p="src/quality.h" churn="106" ccx="2954" score="313124" top="computeDelta" top_ccx="285" top_l="13778"/>
-<f p="src/graph.h" churn="46" ccx="5214" score="239844" top="buildGraph" top_ccx="382" top_l="11129"/>
-<f p="src/verbs_for.h" churn="87" ccx="1601" score="139287" top="runForLensPass" top_ccx="722" top_l="3913"/>
-<f p="src/serialize.h" churn="34" ccx="2558" score="86972" top="packSignatures" top_ccx="235" top_l="6678"/>
-<f p="src/cli.h" churn="110" ccx="777" score="85470" top="parseArgs" top_ccx="215" top_l="6393"/>
-<f p="src/main.cpp" churn="53" ccx="1517" score="80401" top="dispatchMainBody" top_ccx="526" top_l="5423"/>
-<f p="src/resolve.h" churn="28" ccx="2665" score="74620" top="buildPreciseIncludeAdjWithContext" top_ccx="106" top_l="5629"/>
-<f p="src/mcpverbs.h" churn="51" ccx="1414" score="72114" top="runBatchSub" top_ccx="146" top_l="6553"/>
-<f p="src/verbs_quality.h" churn="46" ccx="785" score="36110" top="runQualityViews" top_ccx="122" top_l="4271"/>
-<f p="src/defectshape.h" churn="13" ccx="2604" score="33852" top="lexCpp" top_ccx="107" top_l="335"/>
-<f p="src/compactlegend.h" churn="82" ccx="345" score="28290" top="applyCompactDialectOnce" top_ccx="49" top_l="2950"/>
-<f p="src/verbs_navigate.h" churn="24" ccx="1144" score="27456" top="runVerify" top_ccx="144" top_l="2487"/>
+<hotspots schema="ripwire.hotspots/v1" window="2 weeks ago" files="5212" ranked="493" unranked_no_churn="4288" unranked_no_complexity="431" shown="40" capped="1" total="493" has_more="1" next_offset="40" offset="0" limit="0" root="." at="268bbb9d3+dirty">
+<f p="src/quality.h" churn="99" ccx="2954" score="292446" top="computeDelta" top_ccx="285" top_l="13778"/>
+<f p="src/graph.h" churn="29" ccx="5225" score="151525" top="buildGraph" top_ccx="382" top_l="11188"/>
+<f p="src/verbs_for.h" churn="67" ccx="1615" score="108205" top="runForLensPass" top_ccx="722" top_l="3913"/>
+<f p="src/main.cpp" churn="48" ccx="1517" score="72816" top="dispatchMainBody" top_ccx="526" top_l="5442"/>
+<f p="src/serialize.h" churn="28" ccx="2563" score="71764" top="packSignatures" top_ccx="235" top_l="6678"/>
+<f p="src/cli.h" churn="91" ccx="777" score="70707" top="parseArgs" top_ccx="215" top_l="6395"/>
+<f p="src/mcpverbs.h" churn="40" ccx="1414" score="56560" top="runBatchSub" top_ccx="146" top_l="6558"/>
+<f p="src/resolve.h" churn="16" ccx="2696" score="43136" top="buildPreciseIncludeAdjWithContext" top_ccx="106" top_l="5652"/>
+<f p="src/verbs_quality.h" churn="47" ccx="789" score="37083" top="runQualityViews" top_ccx="122" top_l="4290"/>
+<f p="src/defectshape.h" churn="12" ccx="2604" score="31248" top="lexCpp" top_ccx="107" top_l="335"/>
+<f p="src/verbs_navigate.h" churn="23" ccx="1144" score="26312" top="runVerify" top_ccx="144" top_l="2487"/>
+<f p="src/compactlegend.h" churn="75" ccx="345" score="25875" top="applyCompactDialectOnce" top_ccx="49" top_l="2952"/>
 ... [19 more line(s); run it to see the whole thing]
 ```
 
@@ -2384,19 +2389,19 @@ _The same churn prior with bot-authored commits KEPT — they are left out by de
 ```
 $ ./build/ripwire . --rank-by=churn --include-bots --top-k=5
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). at=: commit+dirty+shallow. root=: p= relative to it. pr_iters=N: PageRank iterations. rank_by=: the ranker behind k=. window=: the git span mined. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=5 est_tokens=965 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" at="528b330ca+dirty" root="." rank_by="churn" window="18mo@HEAD" est_tokens="965" pr_iters="22">
+<!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=958 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" at="268bbb9d3+dirty" root="." rank_by="churn" window="18mo@HEAD" est_tokens="958" pr_iters="22">
 <f p="src/infra/enumcount.h" layer="infra">
 <s t="fn" n="enumTableAt" sc="rw" k="0.0033">
+</s>
+</f>
+<f p="src/resolve.h">
+<s t="method" n="appendUint" sc="Narrower" k="0.0032">
 </s>
 </f>
 <f p="src/langfacts.h">
 <s t="fn" n="langFacts" sc="rw" k="0.0032">
 <c n="enumTableAt"/>
-</s>
-</f>
-<f p="src/resolve.h">
-<s t="method" n="appendUint" sc="Narrower" k="0.0032">
 ... [13 more line(s); run it to see the whole thing]
 ```
 
@@ -2501,19 +2506,19 @@ _Built-in AST checks (c-style-cast, goto, unsafe-c-fn, ...)._
 ```
 $ ./build/ripwire . --lint
 <!-- ripwire lint schema=ripwire.lint/v1: AST-only checks, facts not gates: <rule name= count= shown_rows= rows_capped= count_capped=> of <f rule= p= in=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). findings_capped=/rows_capped=/count_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. root=: p= relative to it. next=: the one pasteable follow-up. findings=N: findings over the printed rules; a floor when findings_capped=1. findings_next=: the call counting the floored rules' rest (count_capped=1 rules only, 10x per-rule budget). zero_rules n= ran= inert=: the n rules that found nothing; ran= matched none here, inert= no language here. f rows run most important first: authored, then tool/vendored/generated/minified files; error, warn, info; source, then tests; PageRank place; path:line. -->
-<lint schema="ripwire.lint/v1" findings="9708" shown="145" capped="1" total="9708" has_more="1" next_offset="145" offset="0" limit="0" counts_floor="1" findings_capped="1" findings_next="--lint --lint-select=magic-number --lint-max-per-rule=50000" root="." next="--lint --offset=145">
-<rule name="c-style-cast" count="820" shown_rows="144" rows_capped="1"/>
+<lint schema="ripwire.lint/v1" findings="9734" shown="145" capped="1" total="9734" has_more="1" next_offset="145" offset="0" limit="0" counts_floor="1" findings_capped="1" findings_next="--lint --lint-select=magic-number --lint-max-per-rule=50000" root="." next="--lint --offset=145">
+<rule name="c-style-cast" count="821" shown_rows="144" rows_capped="1"/>
 <rule name="goto" count="17" shown_rows="0" rows_capped="1"/>
 <rule name="do-while" count="23" shown_rows="0" rows_capped="1"/>
 <rule name="typedef-over-using" count="50" shown_rows="0" rows_capped="1"/>
 <rule name="magic-number" count="375" shown_rows="0" rows_capped="1" count_capped="1"/>
 <rule name="empty-catch" count="1" shown_rows="0" rows_capped="1"/>
 <rule name="self-assign" count="3" shown_rows="1" rows_capped="1"/>
-<rule name="large-function" count="400" shown_rows="0" rows_capped="1"/>
+<rule name="large-function" count="401" shown_rows="0" rows_capped="1"/>
 <rule name="deep-nesting" count="588" shown_rows="0" rows_capped="1"/>
 <rule name="inconsistent-return" count="3" shown_rows="0" rows_capped="1"/>
 <rule name="unreachable-code" count="5" shown_rows="0" rows_capped="1"/>
-<rule name="naming-short" count="2606" shown_rows="0" rows_capped="1"/>
+<rule name="naming-short" count="2621" shown_rows="0" rows_capped="1"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -2610,15 +2615,15 @@ _DROP two families, applied after selection; the raw select=/ignore= you passed 
 ```
 $ ./build/ripwire . --lint --lint-ignore=naming-,cache-
 <!-- ripwire lint schema=ripwire.lint/v1: AST-only checks, facts not gates: <rule name= count= shown_rows= rows_capped= count_capped=> of <f rule= p= in=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). findings_capped=/rows_capped=/count_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. root=: p= relative to it. next=: the one pasteable follow-up. findings=N: findings over the printed rules; a floor when findings_capped=1. findings_next=: the call counting the floored rules' rest (count_capped=1 rules only, 10x per-rule budget). zero_rules n= ran= inert=: the n rules that found nothing; ran= matched none here, inert= no language here. f rows run most important first: authored, then tool/vendored/generated/minified files; error, warn, info; source, then tests; PageRank place; path:line. -->
-<lint schema="ripwire.lint/v1" findings="3167" shown="145" capped="1" total="3167" has_more="1" next_offset="145" offset="0" limit="0" counts_floor="1" findings_capped="1" findings_next="--lint --lint-select=magic-number --lint-max-per-rule=50000" selected="22 of 39" ignore="naming-,cache-" root="." … [line truncated: 57 more bytes on this line]
-<rule name="c-style-cast" count="820" shown_rows="144" rows_capped="1"/>
+<lint schema="ripwire.lint/v1" findings="3172" shown="145" capped="1" total="3172" has_more="1" next_offset="145" offset="0" limit="0" counts_floor="1" findings_capped="1" findings_next="--lint --lint-select=magic-number --lint-max-per-rule=50000" selected="22 of 39" ignore="naming-,cache-" root="." … [line truncated: 57 more bytes on this line]
+<rule name="c-style-cast" count="821" shown_rows="144" rows_capped="1"/>
 <rule name="goto" count="17" shown_rows="0" rows_capped="1"/>
 <rule name="do-while" count="23" shown_rows="0" rows_capped="1"/>
 <rule name="typedef-over-using" count="50" shown_rows="0" rows_capped="1"/>
 <rule name="magic-number" count="375" shown_rows="0" rows_capped="1" count_capped="1"/>
 <rule name="empty-catch" count="1" shown_rows="0" rows_capped="1"/>
 <rule name="self-assign" count="3" shown_rows="1" rows_capped="1"/>
-<rule name="large-function" count="400" shown_rows="0" rows_capped="1"/>
+<rule name="large-function" count="401" shown_rows="0" rows_capped="1"/>
 <rule name="deep-nesting" count="588" shown_rows="0" rows_capped="1"/>
 <rule name="inconsistent-return" count="3" shown_rows="0" rows_capped="1"/>
 <rule name="unreachable-code" count="5" shown_rows="0" rows_capped="1"/>
@@ -2724,19 +2729,19 @@ _Cluster the call graph into cohesive modules._
 ```
 $ ./build/ripwire . --communities
 <!-- ripwire communities schema=ripwire.communities/v1: call-graph modules (Louvain): <community id= size= dir= label=> of <member t= n= p=>; drill= the verb taking a row's id=; shown_modules=/shown_bridges= <community>/<bridge> rows listed; bridges= community pairs joined by a call edge; isolated= symbols with no call edge: isolated_doc= doc sections, isolated_decl= other bodyless, isolated_header= other header defs, isolated_source= the rest; modules= modules of 2+ symbols; connected_singletons= 1-symbol modules with a call edge; symbols= indexed symbols. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). modules_capped=/bridges_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. pr_iters=N: PageRank iterations. <bridge a= b=>: two module ids joined by call edges. from_label=/to_label=: the label= of a=/b=. <bridge edges=>: call edges between the two, either direction. -->
-<communities schema="ripwire.communities/v1" drill="--community=ID" modules="5933" shown_modules="30" modules_capped="1" bridges="10654" shown_bridges="12" bridges_capped="1" isolated="24656" isolated_decl="6597" isolated_header="4053" isolated_source="5001" isolated_doc="9005" connected_singletons= … [line truncated: 194 more bytes on this line]
-<community id="8232" size="2010" dir="src" label="src::emitTo@infra/emit.h:53:2760 [write,run,emit]" shown="5" capped="1">
+<communities schema="ripwire.communities/v1" drill="--community=ID" modules="6003" shown_modules="30" modules_capped="1" bridges="10966" shown_bridges="12" bridges_capped="1" isolated="24708" isolated_decl="6627" isolated_header="4089" isolated_source="5001" isolated_doc="8991" connected_singletons= … [line truncated: 194 more bytes on this line]
+<community id="8220" size="2021" dir="src" label="src::emitTo@infra/emit.h:53:2760 [write,run,emit]" shown="5" capped="1">
 <member t="macro" n="EXPECTS" p="src/infra/Diagnostics.h:393"/>
-<member t="fn" n="relForHash" p="src/model.h:2774"/>
+<member t="fn" n="relForHash" p="src/model.h:2780"/>
 <member t="macro" n="RW_ASSUME_" p="src/infra/Diagnostics.h:328"/>
 <member t="macro" n="ASSUME" p="src/infra/Diagnostics.h:392"/>
 <member t="fn" n="escapeXml" p="src/serialize.h:188"/>
 </community>
-<community id="8277" size="695" dir="src" label="src::kindIs@infra/nodekind.h:46:3271 [push,emit,collect]" shown="5" capped="1">
+<community id="8265" size="736" dir="src" label="src::kindIs@infra/nodekind.h:46:3271 [push,emit,collect]" shown="5" capped="1">
 <member t="fn" n="kindIs" p="src/infra/nodekind.h:46"/>
 <member t="fn" n="nodeTextOf" p="src/ingest_metrics.h:217"/>
 <member t="fn" n="enumTableAt" p="src/infra/enumcount.h:106"/>
-<member t="fn" n="langFacts" p="src/langfacts.h:847"/>
+<member t="fn" n="langFacts" p="src/langfacts.h:852"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -2755,7 +2760,7 @@ _Drill into ONE call-graph community by id — the drill= the --communities outp
 ```
 $ ./build/ripwire . --community=0
 <!-- ripwire community schema=ripwire.community/v1: ONE module id=: <member t= n= p=> ranked members, its <bridge> edges; size= the TRUE count; dir= its members' most common directory (a top-level file's own path); label= dir::name@file:line:byte of its top fan-in member (non-accessors first) [up to 3 top name verbs]; bridges= modules a call edge joins to it; partition= module count incl. singletons (ids 0..partition-1); modules= those of 2+ symbols; shown_bridges= <bridge> rows listed. window: shown= capped= (capped=1 cut). bridges_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. pr_iters=N: PageRank iterations. -->
-<community schema="ripwire.community/v1" id="0" size="1" dir=".coderabbit.yaml" label=".coderabbit.yaml::reviews@.coderabbit.yaml:12:928" bridges="0" shown_bridges="0" bridges_capped="0" partition="30589" modules="5933" shown="1" capped="0" pr_iters="38" root="." graph_ambiguous="4635" graph_unresol … [line truncated: 51 more bytes on this line]
+<community schema="ripwire.community/v1" id="0" size="1" dir=".coderabbit.yaml" label=".coderabbit.yaml::reviews@.coderabbit.yaml:12:928" bridges="0" shown_bridges="0" bridges_capped="0" partition="30711" modules="6003" shown="1" capped="0" pr_iters="38" root="." graph_ambiguous="4651" graph_unresol … [line truncated: 51 more bytes on this line]
 <member t="sec" n="reviews" p=".coderabbit.yaml:12"/>
 </community>
 ```
@@ -2780,17 +2785,17 @@ _Nested module hierarchy (multi-level Louvain) + cross-module bridges — shown_
 ```
 $ ./build/ripwire . --zoom
 <!-- ripwire zoom schema=ripwire.zoom/v1: nested module hierarchy: <module level= id= size= dir= shown= capped=> of <member t= n= p=>; symbols= = isolated= + size= of all top_modules=. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). levels_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. pr_iters=N: PageRank iterations. shown_levels=N: of levels= printed; levels_capped=1 deeper ones unprinted. children=K: K child modules below the shown_levels= cut, unprinted. next=: the one pasteable follow-up. -->
-<zoom schema="ripwire.zoom/v1" levels="5" shown_levels="2" levels_capped="1" top_modules="1779" symbols="52171" isolated="24656" shown="40" capped="1" total="1779" has_more="1" next_offset="40" offset="0" limit="0" pr_iters="38" graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" c … [line truncated: 42 more bytes on this line]
-<module level="4" id="3022" size="13604" dir="./src">
-<module level="3" id="3023" size="13161" dir="./src" children="35">
+<zoom schema="ripwire.zoom/v1" levels="5" shown_levels="2" levels_capped="1" top_modules="1780" symbols="52395" isolated="24708" shown="40" capped="1" total="1780" has_more="1" next_offset="40" offset="0" limit="0" pr_iters="38" graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" c … [line truncated: 42 more bytes on this line]
+<module level="4" id="3043" size="13722" dir="./src">
+<module level="3" id="3044" size="13295" dir="./src" children="30">
 </module>
-<module level="3" id="8166" size="353" dir="./src" children="4">
+<module level="3" id="8151" size="354" dir="./src" children="4">
 </module>
-<module level="3" id="8567" size="90" dir="./src" children="3">
+<module level="3" id="8556" size="73" dir="./src" children="3">
 </module>
 </module>
-<module level="4" id="6971" size="3611" dir="./test">
-<module level="3" id="6972" size="3611" dir="./test" children="16">
+<module level="4" id="6956" size="3648" dir="./test">
+<module level="3" id="6957" size="3648" dir="./test" children="16">
 </module>
 </module>
 ... [17 more line(s); run it to see the whole thing]
@@ -2817,16 +2822,16 @@ $ ./build/ripwire . --report
 
 # ripwire architecture report
 
-5222 files · 52171 symbols · 53469 edges · 5933 modules (24656 call-graph isolated)
+5212 files · 52395 symbols · 53858 edges · 6003 modules (24708 call-graph isolated)
 
 Root: `.`
 
-Call-graph isolate provenance: 6597 declaration, 4053 header, 5001 source, 9005 document; 0 connected Louvain singletons
+Call-graph isolate provenance: 6627 declaration, 4089 header, 5001 source, 8991 document; 0 connected Louvain singletons
 
-## Modules (call-graph clusters; showing 12 of 5933)
-- **src::emitTo@infra/emit.h:53:2760 [write,run,emit]** — 2010 symbols
-- **src::kindIs@infra/nodekind.h:46:3271 [push,emit,collect]** — 695 symbols
-- **src::DISCLOSE@infra/Diagnostics.h:622:43913 [write,scan,run]** — 383 symbols
+## Modules (call-graph clusters; showing 12 of 6003)
+- **src::emitTo@infra/emit.h:53:2760 [write,run,emit]** — 2021 symbols
+- **src::kindIs@infra/nodekind.h:46:3271 [push,emit,collect]** — 736 symbols
+- **src::DISCLOSE@infra/Diagnostics.h:622:43913 [scan,run,collect]** — 325 symbols
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -2843,10 +2848,10 @@ _Cross-module call seams no test reaches. NOW carries seam_pairs/shown/capped._
 ```
 $ ./build/ripwire . --seams
 <!-- ripwire seams schema=ripwire.seams/v1: cross-directory call edges NO test reaches: <seam from= to= untested= shown= capped=> of <edge caller= p= callee= cp=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. pr_iters=N: PageRank iterations. modules=N: directories holding indexed symbols (a module = parent dir). bridges=N: cross-directory call edges, tested or not; untested= is those no test reaches. test_files=N: test files whose calls seed the reach; 0 means every seam reads untested. seam_pairs=N: directed dir pairs with an untested edge (the seam rows' total). doc_links=N: cross-directory links between two document sections, not in bridges= or untested= (no test exercises a document link); absent at 0. <file-scope> (t=modscope): a file's MODULE SCOPE — where a top-level call and an anonymous callback body's calls live; a CALLER, never a callee, with no body to expand. -->
-<seams schema="ripwire.seams/v1" modules="1434" bridges="7704" untested="4236" doc_links="92" test_files="4256" seam_pairs="48" shown="20" capped="1" total="48" has_more="1" next_offset="20" offset="0" limit="0" pr_iters="38" root="." graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed=" … [line truncated: 22 more bytes on this line]
-<seam from="src" to="src/infra" untested="4037" shown="5" capped="1">
+<seams schema="ripwire.seams/v1" modules="1434" bridges="7730" untested="4248" doc_links="95" test_files="4264" seam_pairs="48" shown="20" capped="1" total="48" has_more="1" next_offset="20" offset="0" limit="0" pr_iters="38" root="." graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed=" … [line truncated: 22 more bytes on this line]
+<seam from="src" to="src/infra" untested="4049" shown="5" capped="1">
 <edge caller="isWordAt" p="src/forroute.h:95" callee="isIdentChar" cp="src/infra/namesplit.h:35"/>
-<edge caller="jsonStr" p="src/serialize.h:11917" callee="escapeMcp" cp="src/infra/jsonesc.h:247"/>
+<edge caller="jsonStr" p="src/serialize.h:11932" callee="escapeMcp" cp="src/infra/jsonesc.h:247"/>
 <edge caller="baseNameOf" p="src/mention.h:338" callee="afterLast" cp="src/infra/namesplit.h:193"/>
 <edge caller="appendNextValueXml" p="src/nextverb.h:50" callee="utf8SeqLen" cp="src/infra/jsonesc.h:59"/>
 <edge caller="tokensForEmittedBytes" p="src/serialize.h:1332" callee="ASSUME" cp="src/infra/Diagnostics.h:392"/>
@@ -2874,14 +2879,14 @@ $ ./build/ripwire . --mermaid
 %% ripwire --mermaid: module (directory) dependency graph — node = dir (symbol count), edge = inter-module calls (>= 3). Render at mermaid.live.
 flowchart LR
   subgraph sg0 ["src"]
-    n111["src<br/>18130"]
+    n111["src<br/>18313"]
     n112["src/infra<br/>1758"]
   end
   subgraph sg1 ["test"]
-    n113["test<br/>8274"]
+    n113["test<br/>8319"]
     n760["test/legochargefix<br/>546"]
     n1061["test/quadratichoistfix/recall<br/>402"]
-    n924["test/lib<br/>363"]
+    n924["test/lib<br/>369"]
     n482["test/fixtures/recallpassage<br/>314"]
     n501["test/fnslotcpp2<br/>285"]
     n722["test/ifacepeelfix/cpp<br/>206"]
@@ -2903,9 +2908,10 @@ _Bus-factor: recency-weighted author ownership per file._
 ```
 $ ./build/ripwire . --owners
 <!-- ripwire owners schema=ripwire.owners/v1: recency-weighted author ownership (half-life 6mo): <f p= authors= bf= top= share=>; bf=1 = one person holds it. at=: commit+dirty+shallow. root=: p= relative to it. files=N: files analysed. files=N: single-author files folded into this one row; detail=1 lists each. -->
-<owners schema="ripwire.owners/v1" files="5222" root="." at="528b330ca+dirty">
-<uniform authors="1" bf="1" share="1.00" files="3952"/>
+<owners schema="ripwire.owners/v1" files="5212" root="." at="268bbb9d3+dirty">
+<uniform authors="1" bf="1" share="1.00" files="3930"/>
 <f p=".coderabbit.yaml" authors="2" bf="0" top="<author>" share="0.59"/>
+<f p=".github/binoverride-weights.json" authors="2" bf="0" top="<author>" share="0.51"/>
 <f p=".github/pargates-shard-weights.json" authors="3" bf="0" top="<author>" share="0.55"/>
 <f p=".github/workflows/ci.yml" authors="6" bf="0" top="<author>" share="0.42"/>
 <f p=".github/workflows/nightly.yml" authors="3" bf="0" top="<author>" share="0.73"/>
@@ -2915,7 +2921,6 @@ $ ./build/ripwire . --owners
 <f p="CHANGELOG.md" authors="18" bf="0" top="<author>" share="0.50"/>
 <f p="CLAUDE.md" authors="5" bf="0" top="<author>" share="0.45"/>
 <f p="CONTRIBUTING.md" authors="9" bf="0" top="<author>" share="0.35"/>
-<f p="INSTALL.md" authors="3" bf="0" top="<author>" share="0.67"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -2934,7 +2939,7 @@ _Internal functions with no caller found in the index — a name-based graph rea
 ```
 $ ./build/ripwire . --dead-code=src
 <!-- ripwire dead-code schema=ripwire.dead-code/v1: internal-linkage functions with no caller found in the index (not a confidence score): <d n= t= p= l=>; filter= path component. window: shown= total= (capped=1 cut). counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. value-ref-excluded=N: internal functions kept off because a table, field or argument in another function or at file scope holds them (matched by name, not a proven call); a floor. root=: p= relative to it. evidence=: the rule every row met, internal linkage and no caller in the index; verify before deleting. register-macro-excluded=N: symbols skipped as self-registering test/bench macros (TEST, BENCHMARK...) or Rust #[test]; a floor. exported linkage=exported evidence=no-non-test-caller: PUBLIC free functions of the filtered files with no non-test caller in the graph, <e> rows after d/to; not dead, not in count=, code outside the tree may call them (zero means none found here); total= found, shown= printed (capped=1 rows cut), files= read of files_total= filtered files holding a non-internal free function with no non-test caller (first by path; total=0 can follow), unseen=N a floor on text files unread, unseen_by= the cap or failure behind each, extra=skipped verdicts fixed by indexed files so unindexed ones unread (counts, at= are floors). e n= t= p= l= v=unused no mention in any text file under the root outside its def (prose docs not read)|test-only only tests|file-only same-file words only|unknown why= names what may reach it: string (__all__, getattr, a registry key)|value|framework (decorator, hook)|import (re-export)|barrel|api|name|by-name|declined|built-name|dispatch|members|manifest|in-file|unimported|unseen; tests= text= str= imp= same= word counts, defs= overloads, at= sites to read. count=N: candidates meeting evidence= (a floor). -->
-<dead-code schema="ripwire.dead-code/v1" count="1" evidence="internal-linkage+zero-callers" register-macro-excluded="0" value-ref-excluded="10" filter="src" root="." graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1">
+<dead-code schema="ripwire.dead-code/v1" count="1" evidence="internal-linkage+zero-callers" register-macro-excluded="0" value-ref-excluded="10" filter="src" root="." graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1">
 <d n="unused_helper" t="fn" p="test/archmetricsfix/src/orphan/util.cpp" l="1"/>
 <exported linkage="exported" evidence="no-non-test-caller" total="9" shown="9" files="1" files_total="1" unseen="1" unseen_by="size=1,total=0,files=0,read=0,walk=0">
 <e n="Unique" t="cls" p="src/infra/os_win32.cpp" l="85" v="unknown" defs="3" why="name,members,unseen" text="7" same="13" at="src/pincensus.h:57,src/pincensus.h:83"/>
@@ -3010,7 +3015,7 @@ _The same run, the same clone, the folded rows printed back: each stale acknowle
 ```
 $ ./build/ripwire . --quality-delta --show-stale
 <!-- ripwire quality-delta schema=ripwire.quality-delta/v1: only what the change made WORSE vs baseline=: regressions= minor= gating=; <r kind= sym= p= was= now= gating= bar=>, <sa> acked. value-ref-excluded=N: internal functions kept off because a table, field or argument in another function or at file scope holds them (matched by name, not a proven call); a floor. at=: commit+dirty+shallow. stale=N: ack ledger rows whose target no longer applies (sa rows); never gating. preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major. new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle. register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor. declined-call-excluded=N: symbols kept out of dead-code only because a declined call may mean them; a floor. api-new-surface=N: new PUBLIC symbols; a count, never gates, not in regressions=. renames=/rename_window_commits=: git rename pairs read over that many commits, to re-file baseline and acks. acked_by_rename=/acked_by_content=: acked= suppressions matched via git renames / an equal body hash. renames_window_truncated=1: history is deeper than the rename window, older renames unread. acked=N: findings suppressed by the ack ledger, listed as sa rows; never gating. sa key=/why=: the stale ack's ledger hash / target-gone (names nothing now) or finding-gone (no longer fires). -->
-<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="235" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="0" at="528b330ca+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 99 more bytes on this line]
+<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="235" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="0" at="268bbb9d3+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 99 more bytes on this line]
 <sa kind="api-surface" key="0123456789abcdef" why="target-gone"/>
 <sa kind="api-surface" key="085e3d408c2c4a35" why="target-gone"/>
 <sa kind="api-surface" key="0d6e1106ea5949d5" why="target-gone"/>
@@ -3039,9 +3044,9 @@ _The regression-free answer on a clone whose ledger holds stale acknowledgements
 ```
 $ ./build/ripwire . --quality-delta
 <!-- ripwire quality-delta schema=ripwire.quality-delta/v1: only what the change made WORSE vs baseline=: regressions= minor= gating=; <r kind= sym= p= was= now= gating= bar=>, <sa> acked. value-ref-excluded=N: internal functions kept off because a table, field or argument in another function or at file scope holds them (matched by name, not a proven call); a floor. at=: commit+dirty+shallow. stale=N: ack ledger rows whose target no longer applies (sa rows); never gating. stale_by_kind=: stale= split by ack kind (kind:N,...); the sa rows are collapsed. stale_next=: the call printing the sa rows and the full header. preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major. new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle. register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor. declined-call-excluded=N: symbols kept out of dead-code only because a declined call may mean them; a floor. api-new-surface=N: new PUBLIC symbols; a count, never gates, not in regressions=. renames=/rename_window_commits=: git rename pairs read over that many commits, to re-file baseline and acks. acked_by_rename=/acked_by_content=: acked= suppressions matched via git renames / an equal body hash. renames_window_truncated=1: history is deeper than the rename window, older renames unread. acked=N: findings suppressed by the ack ledger, listed as sa rows; never gating. -->
-<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="235" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="0" at="528b330ca+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 307 more bytes on this line]
+<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="235" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="0" at="268bbb9d3+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 307 more bytes on this line]
 </quality-delta>
-<!--history_policy bots_skipped=23: bot-authored commits (a [bot] name or email, or a listed automation account) were left out of churn and co-change; the include-bots flag keeps them. agent_commits=8534: kept commits whose Co-Authored-By trailer names a coding agent. renames=34: exact file moves, which add no churn or co-change, and each moved file's older history is followed to its current path; a block of lines moved inside or between files is one edit of each file it touches. Each count is the most any one history walk behind this answer read, and bots_* is a floor (a bot committing as a person is counted as one).-->
+<!--history_policy bots_skipped=23: bot-authored commits (a [bot] name or email, or a listed automation account) were left out of churn and co-change; the include-bots flag keeps them. agent_commits=8589: kept commits whose Co-Authored-By trailer names a coding agent. renames=34: exact file moves, which add no churn or co-change, and each moved file's older history is followed to its current path; a block of lines moved inside or between files is one edit of each file it touches. Each count is the most any one history walk behind this answer read, and bots_* is a floor (a bot committing as a person is counted as one).-->
 ```
 
 **Shaped by:** `--affected`, `--test-gate`, `--include-bots`, `--allow-dirty`, `--show-stale`, `--quality-kinds`, `--dmm`, `--quality-ack`
@@ -3065,9 +3070,9 @@ _The regression-free answer on a clone whose ledger holds stale acknowledgements
 ```
 $ ./build/ripwire . --quality-delta
 <!-- ripwire quality-delta schema=ripwire.quality-delta/v1: only what the change made WORSE vs baseline=: regressions= minor= gating=; <r kind= sym= p= was= now= gating= bar=>, <sa> acked. value-ref-excluded=N: internal functions kept off because a table, field or argument in another function or at file scope holds them (matched by name, not a proven call); a floor. at=: commit+dirty+shallow. stale=N: ack ledger rows whose target no longer applies (sa rows); never gating. stale_by_kind=: stale= split by ack kind (kind:N,...); the sa rows are collapsed. stale_next=: the call printing the sa rows and the full header. preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major. new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle. register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor. declined-call-excluded=N: symbols kept out of dead-code only because a declined call may mean them; a floor. api-new-surface=N: new PUBLIC symbols; a count, never gates, not in regressions=. renames=/rename_window_commits=: git rename pairs read over that many commits, to re-file baseline and acks. acked_by_rename=/acked_by_content=: acked= suppressions matched via git renames / an equal body hash. renames_window_truncated=1: history is deeper than the rename window, older renames unread. acked=N: findings suppressed by the ack ledger, listed as sa rows; never gating. -->
-<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="235" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="0" at="528b330ca+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 307 more bytes on this line]
+<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="235" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="0" at="268bbb9d3+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 307 more bytes on this line]
 </quality-delta>
-<!--history_policy bots_skipped=23: bot-authored commits (a [bot] name or email, or a listed automation account) were left out of churn and co-change; the include-bots flag keeps them. agent_commits=8534: kept commits whose Co-Authored-By trailer names a coding agent. renames=34: exact file moves, which add no churn or co-change, and each moved file's older history is followed to its current path; a block of lines moved inside or between files is one edit of each file it touches. Each count is the most any one history walk behind this answer read, and bots_* is a floor (a bot committing as a person is counted as one).-->
+<!--history_policy bots_skipped=23: bot-authored commits (a [bot] name or email, or a listed automation account) were left out of churn and co-change; the include-bots flag keeps them. agent_commits=8589: kept commits whose Co-Authored-By trailer names a coding agent. renames=34: exact file moves, which add no churn or co-change, and each moved file's older history is followed to its current path; a block of lines moved inside or between files is one edit of each file it touches. Each count is the most any one history walk behind this answer read, and bots_* is a floor (a bot committing as a person is counted as one).-->
 ```
 
 **Shaped by:** `--affected`, `--test-gate`, `--include-bots`, `--allow-dirty`, `--show-stale`, `--quality-kinds`, `--dmm`, `--quality-ack`
@@ -3090,8 +3095,11 @@ _A ref range run for two of the fourteen kinds only: the named kinds' rows are e
 
 ```
 $ ./build/ripwire . --quality-delta=HEAD~1..HEAD --quality-kinds=complexity,dead-code
-<!-- ripwire quality-delta schema=ripwire.quality-delta/v1: only what the change made WORSE vs baseline=: regressions= minor= gating=; <r kind= sym= p= was= now= gating= bar=>, <sa> acked. value-ref-excluded=N: internal functions kept off because a table, field or argument in another function or at file scope holds them (matched by name, not a proven call); a floor. stale=N: ack ledger rows whose target no longer applies (sa rows); never gating. stale_by_kind=: stale= split by ack kind (kind:N,...); the sa rows are collapsed. stale_next=: the call printing the sa rows and the full header. preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major. new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle. register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor. declined-call-excluded=N: symbols kept out of dead-code only because a declined call may mean them; a floor. api-new-surface=N: new PUBLIC symbols; a count, never gates, not in regressions=. renames=/rename_window_commits=: git rename pairs read over that many commits, to re-file baseline and acks. acked_by_rename=/acked_by_content=: acked= suppressions matched via git renames / an equal body hash. kinds_skipped=: kinds NOT run, so none of their rows is here and every count covers the rest; a count only they feed is absent. skipped_why=selector (the caller chose; stale acks judged for those kinds only) | memory (see ingest_scope=) | selector,memory (both). acked=N: findings suppressed by the ack ledger, listed as sa rows; never gating. base_ref=/target_ref=: the two resolved full shas a range compared (committed trees; at= omitted). churn=unavailable: range form; short-horizon-churn cannot be measured, so its silence is not no churn. stale_tree=1: the working tree is not target_ref's tree (uncommitted edits or HEAD elsewhere): this answers for target_ref, not the files on disk; never gating. -->
-<quality-delta schema="ripwire.quality-delta/v1" baseline="ref-pair" regressions="0" minor="0" acked="0" stale="29" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="0" base_ref="647286967a6cbbb74a1923104205ab8e3ed4b5a5" target_ref="528b330ca5ebca0165aee04 … [line truncated: 580 more bytes on this line]
+<!-- ripwire quality-delta schema=ripwire.quality-delta/v1: only what the change made WORSE vs baseline=: regressions= minor= gating=; <r kind= sym= p= was= now= gating= bar=>, <sa> acked. value-ref-excluded=N: internal functions kept off because a table, field or argument in another function or at file scope holds them (matched by name, not a proven call); a floor. stale=N: ack ledger rows whose target no longer applies (sa rows); never gating. stale_by_kind=: stale= split by ack kind (kind:N,...); the sa rows are collapsed. stale_next=: the call printing the sa rows and the full header. preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major. new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle. register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor. declined-call-excluded=N: symbols kept out of dead-code only because a declined call may mean them; a floor. api-new-surface=N: new PUBLIC symbols; a count, never gates, not in regressions=. renames=/rename_window_commits=: git rename pairs read over that many commits, to re-file baseline and acks. acked_by_rename=/acked_by_content=: acked= suppressions matched via git renames / an equal body hash. kinds_skipped=: kinds NOT run, so none of their rows is here and every count covers the rest; a count only they feed is absent. skipped_why=selector (the caller chose; stale acks judged for those kinds only) | memory (see ingest_scope=) | selector,memory (both). acked=N: findings suppressed by the ack ledger, listed as sa rows; never gating. improved n= more=: what this change made better, never a row or gating; i kind= sym= was= now= p=: over the kind's bar at baseline, lower now. base_ref=/target_ref=: the two resolved full shas a range compared (committed trees; at= omitted). churn=unavailable: range form; short-horizon-churn cannot be measured, so its silence is not no churn. stale_tree=1: the working tree is not target_ref's tree (uncommitted edits or HEAD elsewhere): this answers for target_ref, not the files on disk; never gating. -->
+<quality-delta schema="ripwire.quality-delta/v1" baseline="ref-pair" regressions="0" minor="0" acked="0" stale="29" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="5" base_ref="dbad6333ae708fafa889afe02914c770e4dea0be" target_ref="268bbb9d33cd44b1d80e671 … [line truncated: 580 more bytes on this line]
+<improved n="1">
+<i kind="complexity" sym="src/crossref.h::crossref::catFileBatch" was="19" now="5" p="src/crossref.h:2990"/>
+</improved>
 </quality-delta>
 ```
 
@@ -3114,7 +3122,7 @@ _The Delta Maintainability Model scalar for the WORKING TREE vs HEAD — recorde
 ```
 $ ./build/ripwire . --dmm
 <!-- ripwire dmm schema=ripwire.dmm/v1: Delta Maintainability Model base=→target=: dmm= good/(good+bad) units by size_metric=; <p k= dmm= good= bad= d_low= d_high=>. at=: commit+dirty+shallow. available=0: no score at all (dmm=UNAVAILABLE, reason= says why); never read as 1.000 or 0.000. combine=pooled: root dmm= is summed good over summed good+bad of the 3 properties (ripwire's own). low_loc=/low_cx=/low_params=: a unit is LOW risk at or under these lines / cyclomatic / params. base_units=/base_volume=/target_units=/target_volume=: units with a body and their line span per side. reason=: why no score (no unit's size, complexity or params moved; a tree failed to parse ...). -->
-<dmm schema="ripwire.dmm/v1" base="528b330ca5ebca0165aee0456f56ee89eea82e1b" target="working-tree" at="528b330ca+dirty" available="0" combine="pooled" size_metric="physical-loc" low_loc="15" low_cx="5" low_params="2" dmm="UNAVAILABLE" good="0" bad="0" base_units="29037" base_volume="377633" target_u … [line truncated: 153 more bytes on this line]
+<dmm schema="ripwire.dmm/v1" base="268bbb9d33cd44b1d80e671ef474f4028a30891c" target="working-tree" at="268bbb9d3+dirty" available="0" combine="pooled" size_metric="physical-loc" low_loc="15" low_cx="5" low_params="2" dmm="UNAVAILABLE" good="0" bad="0" base_units="29199" base_volume="379536" target_u … [line truncated: 153 more bytes on this line]
 <p k="size" dmm="UNAVAILABLE" good="0" bad="0" d_low="0" d_high="0"/>
 <p k="complexity" dmm="UNAVAILABLE" good="0" bad="0" d_low="0" d_high="0"/>
 <p k="interfacing" dmm="UNAVAILABLE" good="0" bad="0" d_low="0" d_high="0"/>
@@ -3140,7 +3148,7 @@ _NEW FLAG: --ack-only matching nothing REFUSES rather than falling back to ackin
 
 ```
 $ ./build/ripwire . --quality-delta --quality-ack --ack-only=zzznope
-<!--history_policy bots_skipped=23: bot-authored commits (a [bot] name or email, or a listed automation account) were left out of churn and co-change; the include-bots flag keeps them. agent_commits=8534: kept commits whose Co-Authored-By trailer names a coding agent. renames=34: exact file moves, which add no churn or co-change, and each moved file's older history is followed to its current path; a block of lines moved inside or between files is one edit of each file it touches. Each count is the most any one history walk behind this answer read, and bots_* is a floor (a bot committing as a person is counted as one).-->
+<!--history_policy bots_skipped=23: bot-authored commits (a [bot] name or email, or a listed automation account) were left out of churn and co-change; the include-bots flag keeps them. agent_commits=8589: kept commits whose Co-Authored-By trailer names a coding agent. renames=34: exact file moves, which add no churn or co-change, and each moved file's older history is followed to its current path; a block of lines moved inside or between files is one edit of each file it touches. Each count is the most any one history walk behind this answer read, and bots_* is a floor (a bot committing as a person is counted as one).-->
 ```
 
 **Shaped by:** `--quality-delta`, `--quality-kinds`, `--ack-only`, `--scope`, `--legend`
@@ -3184,7 +3192,7 @@ _OWNERSHIP partition for a shared tree: every regression here lives in src/infra
 ```
 $ ./build/ripwire . --quality-delta --scope=src/graph.h
 <!-- ripwire quality-delta schema=ripwire.quality-delta/v1: only what the change made WORSE vs baseline=: regressions= minor= gating=; <r kind= sym= p= was= now= gating= bar=>, <sa> acked. value-ref-excluded=N: internal functions kept off because a table, field or argument in another function or at file scope holds them (matched by name, not a proven call); a floor. at=: commit+dirty+shallow. stale=N: ack ledger rows whose target no longer applies (sa rows); never gating. preexisting-worse=N: regressions on symbols that existed at baseline; they gate when major. new-symbol=N: NEW code; new-symbol rows never gate, except defect-shape format-arity, ceiling=, tangle. register-macro-excluded=N: symbols skipped: self-registering test/bench macros or Rust #[test]; a floor. declined-call-excluded=N: symbols kept out of dead-code only because a declined call may mean them; a floor. api-new-surface=N: new PUBLIC symbols; a count, never gates, not in regressions=. renames=/rename_window_commits=: git rename pairs read over that many commits, to re-file baseline and acks. acked_by_rename=/acked_by_content=: acked= suppressions matched via git renames / an equal body hash. renames_window_truncated=1: history is deeper than the rename window, older renames unread. r surface=: the api-surface tier, new-symbol or contract-change. acked=N: findings suppressed by the ack ledger, listed as sa rows; never gating. r sev=minor: a small numeric delta, counted in minor=, never gating (absent: major). r origin=new-symbol: a finding on NEW code; moved: its body left another name or file, never gating (absent: preexisting-worse). r at=class|file|dir: what a coupling-change row counts over: types (proven calls), files, or directories (the arch verb); on a clone row, each member's file:line in members=/sym= order. sa key=/why=: the stale ack's ledger hash / target-gone (names nothing now) or finding-gone (no longer fires). r members=: a duplication row's clone member ids (a merged overlap: the union). r tokens=: clone group size in normalized tokens (near pair: larger member; merged row: largest), on its duplication row or on the new-clone-of-reused-helper row that replaces it. r helper=: on new-clone-of-reused-helper, the reused helper (now= is its fan-in). r sim=/cover=: clone % alike (exact 100; near 2*LCS/(|a|+|b|), 80-99) / % of a member's body shared (LCS/|body|); floored, least. -->
-<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="234" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="2" at="528b330ca+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 156 more bytes on this line]
+<quality-delta schema="ripwire.quality-delta/v1" baseline="git-HEAD" regressions="0" minor="0" acked="0" stale="234" preexisting-worse="0" new-symbol="0" gating="0" register-macro-excluded="65" api-new-surface="2" at="268bbb9d3+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acke … [line truncated: 156 more bytes on this line]
 <out-of-scope n="9" would-gate="4" note="not yours - do not ack: these rows lie outside the scope this run named. They are disclosed rather than hidden, they never gate this exit code, and the ack refuses to write them.">
 <r kind="api-surface" sym="src/infra/sortutil.h::rw::sortutil::nonNegativeFloatDescKey" was="1" now="2" surface="contract-change" p="src/infra/sortutil.h:373"/>
 <r kind="complexity" sym="src/infra/sortutil.h::rw::sortutil::lessByScoreDescId" was="1" now="67" bar="15" p="src/infra/sortutil.h:313"/>
@@ -3214,13 +3222,13 @@ _Fast per-symbol post-edit contract check vs git HEAD — recorded against a DIR
 ```
 $ ./build/ripwire . --edit-check=rankGraphTeleport
 <!-- ripwire edit-check schema=ripwire.edit-check/v1: sym='s contract NOW vs HEAD: status=unchanged|new-symbol|contract-change; <c n= p= incompatible=1 sites_l=> callers. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. est_tokens=: price as emitted (an upper bound under compact). at=: commit+dirty+shallow. root=: p= relative to it. next=: the one pasteable follow-up. defs=N: overloads at this site (same file, scope, name) folded into one contract; params compared by MAX. callers=N: callers of sym= (the c rows' total; a floor). t=: sym='s kind (fn|cls|...). -->
-<edit-check schema="ripwire.edit-check/v1" sym="rankGraphTeleport" t="fn" p="src/graph.h:12466" status="unchanged" defs="1" callers="7" incompatible="0" at="528b330ca+dirty" graph_ambiguous="4635" graph_unresolved="22563" graph_unindexed="383" counts_floor="1" root="." next="--test-gate=src/graph.h" … [line truncated: 18 more bytes on this line]
+<edit-check schema="ripwire.edit-check/v1" sym="rankGraphTeleport" t="fn" p="src/graph.h:12538" status="unchanged" defs="1" callers="7" incompatible="0" at="268bbb9d3+dirty" graph_ambiguous="4651" graph_unresolved="22640" graph_unindexed="381" counts_floor="1" root="." next="--test-gate=src/graph.h" … [line truncated: 18 more bytes on this line]
 <c n="runEval" p="src/eval.h:171"/>
-<c n="rankGraph" p="src/graph.h:12509"/>
-<c n="anchoredLexicalRank" p="src/graph.h:13178"/>
-<c n="churnDecayRanking" p="src/main.cpp:1462"/>
-<c n="churnRankedGraph" p="src/main.cpp:1501"/>
-<c n="runDefaultMap" p="src/main.cpp:1937"/>
+<c n="rankGraph" p="src/graph.h:12581"/>
+<c n="anchoredLexicalRank" p="src/graph.h:13250"/>
+<c n="churnDecayRanking" p="src/main.cpp:1463"/>
+<c n="churnRankedGraph" p="src/main.cpp:1502"/>
+<c n="runDefaultMap" p="src/main.cpp:1938"/>
 <c n="getIndex" p="src/mcpindex.h:1287"/>
 </edit-check>
 ```
@@ -3268,7 +3276,7 @@ $ ./build/ripwire . --insert-before-symbol=nonNegativeFloatDescKey --edit-payloa
 {"n":"benchAdaptive","p":"bench/bench_radix_ab.cpp:157","l":[162]},
 {"n":"radixSortNonNegativeFloatsDesc","p":"src/infra/sortutil.h:369","l":[378]},
 {"n":"radixSortByScoreDescId","p":"src/infra/sortutil.h:384","l":[444]}],
-"graph_ambiguous":4635,"graph_unresolved":22563,"graph_unindexed":381,"counts_floor":true},"tests_to_run":[{"p":"test/searchkernel_harness.cpp","hops":1,"run":"bash test/binoverridecheck.sh"},
+"graph_ambiguous":4651,"graph_unresolved":22640,"graph_unindexed":381,"counts_floor":true},"tests_to_run":[{"p":"test/searchkernel_harness.cpp","hops":1,"run":"bash test/binoverridecheck.sh"},
 {"p":"test/verify_radix.cpp","hops":1,"run":"bash test/greptiercheck.sh"},
 {"p":"test/adaptivecutshapefix/adaptive_cut_shape_test.cpp","hops":2,"run":"bash test/adaptivecutshapecheck.sh"},
 {"p":"test/clonepersist_harness.cpp","hops":2,"run":"bash test/clonepersistcheck.sh"},
@@ -3294,7 +3302,7 @@ _Insert immediately AFTER one uniquely-resolved definition; replaced_bytes=0 bec
 ```
 $ ./build/ripwire . --insert-after-symbol=lessByScoreDescId --edit-payload=<scratch>/aux/payload_note.h
 {"applied":"insert_after_symbol","symbol":"lessByScoreDescId","file":"src/infra/sortutil.h","span":{"start":15473,"end":15561},"lines":{"start":320,"end":322},"replaced_bytes":0,"old_file_bytes":21511,"new_file_bytes":21599,"file_eol":"lf","eol_normalized":false,"trailing_newline_folded":true,"separ … [line truncated: 658 more bytes on this line]
-"graph_ambiguous":4635,"graph_unresolved":22563,"graph_unindexed":381,"counts_floor":true},"tests_to_run":[{"p":"test/searchkernel_harness.cpp","hops":1,"run":"bash test/binoverridecheck.sh"},
+"graph_ambiguous":4651,"graph_unresolved":22640,"graph_unindexed":381,"counts_floor":true},"tests_to_run":[{"p":"test/searchkernel_harness.cpp","hops":1,"run":"bash test/binoverridecheck.sh"},
 {"p":"test/verify_radix.cpp","hops":1,"run":"bash test/greptiercheck.sh"},
 {"p":"test/adaptivecutshapefix/adaptive_cut_shape_test.cpp","hops":2,"run":"bash test/adaptivecutshapecheck.sh"},
 {"p":"test/clonepersist_harness.cpp","hops":2,"run":"bash test/clonepersistcheck.sh"},
@@ -3353,7 +3361,7 @@ $ ./build/ripwire . --insert-before-symbol=nonNegativeFloatDescKey --edit-payloa
 {"n":"benchAdaptive","p":"bench/bench_radix_ab.cpp:157","l":[162]},
 {"n":"radixSortNonNegativeFloatsDesc","p":"src/infra/sortutil.h:369","l":[378]},
 {"n":"radixSortByScoreDescId","p":"src/infra/sortutil.h:384","l":[444]}],
-"graph_ambiguous":4635,"graph_unresolved":22563,"graph_unindexed":381,"counts_floor":true},"tests_to_run":[{"p":"test/searchkernel_harness.cpp","hops":1,"run":"bash test/binoverridecheck.sh"},
+"graph_ambiguous":4651,"graph_unresolved":22640,"graph_unindexed":381,"counts_floor":true},"tests_to_run":[{"p":"test/searchkernel_harness.cpp","hops":1,"run":"bash test/binoverridecheck.sh"},
 {"p":"test/verify_radix.cpp","hops":1,"run":"bash test/greptiercheck.sh"},
 {"p":"test/adaptivecutshapefix/adaptive_cut_shape_test.cpp","hops":2,"run":"bash test/adaptivecutshapecheck.sh"},
 {"p":"test/clonepersist_harness.cpp","hops":2,"run":"bash test/clonepersistcheck.sh"},
@@ -3422,11 +3430,11 @@ _The same plan committed: per-file locks, re-verify-before-write, atomic rename,
 
 ```
 $ ./build/ripwire . --edit-plan=<scratch>/aux/edit_plan.json --apply
-{"schema":"ripwire.edit-plan/v1","mode":"apply","edits":1,"files":1,"callers_union":4,"graph_ambiguous":4635,"graph_unresolved":22563,"graph_unindexed":381,"counts_floor":true,"applied":1,"atomic_files":1,"atomic_scope":"per-file","rollback_on_write_error":true,"recheck_before_each_write":true,"mult … [line truncated: 580 more bytes on this line]
+{"schema":"ripwire.edit-plan/v1","mode":"apply","edits":1,"files":1,"callers_union":4,"graph_ambiguous":4651,"graph_unresolved":22640,"graph_unindexed":381,"counts_floor":true,"applied":1,"atomic_files":1,"atomic_scope":"per-file","rollback_on_write_error":true,"recheck_before_each_write":true,"mult … [line truncated: 580 more bytes on this line]
 {"n":"benchAdaptive","p":"bench/bench_radix_ab.cpp:157","l":[162]},
 {"n":"radixSortNonNegativeFloatsDesc","p":"src/infra/sortutil.h:371","l":[380]},
 {"n":"radixSortByScoreDescId","p":"src/infra/sortutil.h:386","l":[446]}],
-"graph_ambiguous":4635,"graph_unresolved":22563,"graph_unindexed":381,"counts_floor":true},"memory_ceiling":"suspended for this check (the write is committed, so a refusal here could not be reported and a retry could insert twice); the 10649 MiB limit was not reached"}]}
+"graph_ambiguous":4651,"graph_unresolved":22640,"graph_unindexed":381,"counts_floor":true},"memory_ceiling":"suspended for this check (the write is committed, so a refusal here could not be reported and a retry could insert twice); the 10649 MiB limit was not reached"}]}
 ```
 
 **Shaped by:** `--edit-check`
@@ -3472,19 +3480,19 @@ _Bare --slice=SYM: the INVENTORY of sliceable locals (<v n= l= t=/>), so a calle
 ```
 $ ./build/ripwire . --slice=rankGraphTeleport
 <!-- ripwire slice schema=ripwire.slice/v1: name-based def-use rows of one variable in one definition: <s l= k=def|use|both|scope t= [b= pp= rd=]> (rd= reaching-def lines per reach=cfg|linear), <v n= l= t=> inventory; steps=/depth= flow. at=: commit+dirty+shallow. root=: p= relative to it. sym=/lang=: the sliced definition's name and language; p= is its file:line. vars=N: sliceable local bindings in the definition, one v row each; name one to slice it. counts=as-classified: defs=/uses=/vars=/steps= count what the name classifier rowed; neither floors nor totals. -->
-<slice sym="rankGraphTeleport" p="src/graph.h:12466" t="fn" lang="cpp" schema="ripwire.slice/v1" vars="14" at="528b330ca+dirty" root="." counts="as-classified">
-<v n="alpha" l="12466" t="param"/>
-<v n="g" l="12466" t="param"/>
-<v n="p" l="12466" t="param"/>
-<v n="pw" l="12469" t="decl"/>
-<v n="N" l="12470" t="decl"/>
-<v n="teleport" l="12471" t="decl"/>
-<v n="rankDouble" l="12472" t="decl"/>
-<v n="run" l="12473" t="decl"/>
-<v n="teleportMass" l="12476" t="decl"/>
-<v n="value" l="12477" t="decl"/>
-<v n="inverseMass" l="12483" t="decl"/>
-<v n="value" l="12484" t="decl"/>
+<slice sym="rankGraphTeleport" p="src/graph.h:12538" t="fn" lang="cpp" schema="ripwire.slice/v1" vars="14" at="268bbb9d3+dirty" root="." counts="as-classified">
+<v n="alpha" l="12538" t="param"/>
+<v n="g" l="12538" t="param"/>
+<v n="p" l="12538" t="param"/>
+<v n="pw" l="12541" t="decl"/>
+<v n="N" l="12542" t="decl"/>
+<v n="teleport" l="12543" t="decl"/>
+<v n="rankDouble" l="12544" t="decl"/>
+<v n="run" l="12545" t="decl"/>
+<v n="teleportMass" l="12548" t="decl"/>
+<v n="value" l="12549" t="decl"/>
+<v n="inverseMass" l="12555" t="decl"/>
+<v n="value" l="12556" t="decl"/>
 ... [3 more line(s); run it to see the whole thing]
 ```
 
@@ -3509,17 +3517,17 @@ _Forward flow: which statements the seed's value reaches, at the default depth b
 ```
 $ ./build/ripwire . --slice=rankGraphTeleport:teleport --slice-flow=fwd
 <!-- ripwire slice schema=ripwire.slice/v1: name-based def-use rows of one variable in one definition: <s l= k=def|use|both|scope t= [b= pp= rd=]> (rd= reaching-def lines per reach=cfg|linear), <v n= l= t=> inventory; steps=/depth= flow. at=: commit+dirty+shallow. root=: p= relative to it. sym=/lang=: the sliced definition's name and language; p= is its file:line. order=defuse: seed s rows (no v=) ranked among these rows by def-use coverage (distinct local names on the line) desc, then line; not source order, not a whole-function ranking (measured at chance — docs/EVALS.md) — flow s rows (v=) keep their (d=,l=,v=) order. counts=as-classified: defs=/uses=/vars=/steps= count what the name classifier rowed; neither floors nor totals. -->
-<slice sym="rankGraphTeleport" p="src/graph.h:12466" t="fn" lang="cpp" schema="ripwire.slice/v1" var="teleport" defs="1" uses="3" reach="cfg" flow="fwd" depth="8" steps="7" order="defuse" at="528b330ca+dirty" root="." counts="as-classified">
-<s l="12489" k="use" t="call-arg" rd="12471">
+<slice sym="rankGraphTeleport" p="src/graph.h:12538" t="fn" lang="cpp" schema="ripwire.slice/v1" var="teleport" defs="1" uses="3" reach="cfg" flow="fwd" depth="8" steps="7" order="defuse" at="268bbb9d3+dirty" root="." counts="as-classified">
+<s l="12561" k="use" t="call-arg" rd="12543">
 <![CDATA[run = pageRankDouble( g.inEdges, g.wOutDeg, teleport, rankDouble, PageRankConfig{ .alpha = double( alpha ) } );]]>
 </s>
-<s l="12471" k="def" t="decl">
+<s l="12543" k="def" t="decl">
 <![CDATA[std::vector<double> teleport( pw.begin(), pw.end() );]]>
 </s>
-<s l="12477" k="use" t="read" rd="12471">
+<s l="12549" k="use" t="read" rd="12543">
 <![CDATA[for( const double value : teleport )]]>
 </s>
-<s l="12484" k="use" t="read" rd="12471">
+<s l="12556" k="use" t="read" rd="12543">
 <![CDATA[for( double& value : teleport )]]>
 </s>
 ... [22 more line(s); run it to see the whole thing]
@@ -3590,7 +3598,7 @@ _No-LLM review-evidence bundle for the working-tree diff — recorded against a 
 ```
 $ ./build/ripwire . --pr-context
 <!-- ripwire pr-context schema=ripwire.pr-context/v1: review bundle per changed file vs base=: symbols, callers, blast radius, tests, owners. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. est_tokens=: price as emitted (an upper bound under compact). at=: commit+dirty+shallow. root=: p= relative to it. truncated=: what the trim ladder dropped to fit budget_tokens= (budget-floor-exceeded: still over). direction=: side reviewed: worktree-since-head, head-since-fork or head-since-ref-tip. skipped_mode_only=N: mode-only (chmod) diffs left out of the changed files; renames stay in. trim_level=0-4: trim ladder step taken to fit budget_tokens= (0 none, 4 counts only); raise token-budget. budget_default=1: the default 8000-token budget applied (no token-budget or max-tokens given). files=N: changed files in the diff (shown= of them listed). -->
-<pr-context schema="ripwire.pr-context/v1" base="working-tree" root="." direction="worktree-since-head" files="0" skipped_mode_only="0" budget_tokens="8000" est_tokens="586" trim_level="0" truncated="none" budget_default="1" at="528b330ca+dirty" graph_ambiguous="4635" graph_unresolved="22563" graph_ … [line truncated: 33 more bytes on this line]
+<pr-context schema="ripwire.pr-context/v1" base="working-tree" root="." direction="worktree-since-head" files="0" skipped_mode_only="0" budget_tokens="8000" est_tokens="586" trim_level="0" truncated="none" budget_default="1" at="268bbb9d3+dirty" graph_ambiguous="4651" graph_unresolved="22640" graph_ … [line truncated: 33 more bytes on this line]
 <!-- no changed files in the index (clean tree, or the diff touched only non-indexed files) -->
 </pr-context>
 ```
@@ -3616,14 +3624,14 @@ _Pairwise cross-arm conflict sites + suggested landing order (any committish sha
 ```
 $ ./build/ripwire . --merge-scout=HEAD~2,HEAD~1
 <!-- ripwire merge-scout schema=ripwire.merge-scout/v1: cross-branch overlap of arms= refs: <arm ref= base= changed= head_conflicts=>, <pair a= b= conflicts= risks=>, <landing order=>. at=: commit+dirty+shallow. head=: the HEAD commit, bare 9-hex sha (at= adds +dirty). ok=1 on an arm row means the comparison RAN, so changed=/head_conflicts= are real and may legitimately be 0 (an empty but materialized tree is a real index); ok=0 means it did not run at all. no-work note=: arm compared and has no divergent work vs its merge base, so no landing slot. -->
-<merge-scout schema="ripwire.merge-scout/v1" arms="3" head="528b330ca" at="528b330ca+dirty">
-<arm ref="HEAD~2" base="c8ddcad51" ok="1" changed="0" head_conflicts="0">
+<merge-scout schema="ripwire.merge-scout/v1" arms="3" head="268bbb9d3" at="268bbb9d3+dirty">
+<arm ref="HEAD~2" base="db607e8ff" ok="1" changed="0" head_conflicts="0">
 <no-work note="no divergent work vs merge-base — see --stray-content"/>
 </arm>
-<arm ref="HEAD~1" base="647286967" ok="1" changed="0" head_conflicts="0">
+<arm ref="HEAD~1" base="dbad6333a" ok="1" changed="0" head_conflicts="0">
 <no-work note="no divergent work vs merge-base — see --stray-content"/>
 </arm>
-<arm ref="working-tree" base="528b330ca" ok="1" changed="0" head_conflicts="0">
+<arm ref="working-tree" base="268bbb9d3" ok="1" changed="0" head_conflicts="0">
 <no-work note="no divergent work vs merge-base — see --stray-content"/>
 </arm>
 <pair a="HEAD~2" b="HEAD~1" conflicts="0" risks="0"/>
@@ -3699,11 +3707,11 @@ _A second selection, the `fix/` ref family, picked at capture time from the refs
 ```
 $ ./build/ripwire . --stray-content=fix/
 <!-- ripwire stray-content schema=ripwire.stray-content/v1: per local ref, lines/symbols NOT in HEAD: <ref ok= v= base= stray=>; v=unknown = no merge base. at=: commit+dirty+shallow. head=: the HEAD commit, bare 9-hex sha (at= adds +dirty). head_ref=: HEAD's branch (HEAD when detached); that branch itself is not scanned. refs=N: local branches scanned (refs/heads only); unmerged + superseded + merged + unknown = refs. blobs=N: distinct git blobs read for the sweep. unmerged=N: refs whose authored work the live line genuinely lacks. superseded=N: refs whose work the live line re-implemented (removed the same base code). merged=N: refs whose work HEAD already has; omitted from the rows. name=: the local branch. tip=: the branch tip commit (9 hex). date=: the tip's committer date, YYYY-MM-DD. files=N: files with stray lines; rows capped at 12, a more element counts the rest (detail=1 lists all). ref superseded=N>: of this ref's stray= lines, those in files the live line re-implemented. authored=N: lines this ref authored in the file vs its merge base. del=N: base lines this ref removed (0 = pure addition). redone=N: of del=, the base lines HEAD removed too (the supersession evidence). sim=: minhash containment, 0 to 1, of the ref's blob in HEAD's (pure-addition evidence). head-touched=1: the live line changed this path since the merge base. unknown=N: refs that could not be analysed (v=unknown, e.g. no merge base); never counted merged. file p=: the stray file, repo-relative. -->
-<stray-content schema="ripwire.stray-content/v1" head="528b330ca" head_ref="integration/int-071" refs="2" blobs="46" unmerged="0" superseded="1" merged="1" unknown="0" filter="fix/" at="528b330ca+dirty">
+<stray-content schema="ripwire.stray-content/v1" head="268bbb9d3" head_ref="lane/dep-delta" refs="2" blobs="47" unmerged="0" superseded="1" merged="1" unknown="0" filter="fix/" at="268bbb9d3+dirty">
 <ref name="fix/cr984-r4" tip="1a9e927bc" date="2026-12-03" base="49b3af707" ok="1" v="superseded" stray="4" files="4" superseded="4">
 <file p="src/answergrade.h" v="superseded" stray="1" authored="20" del="13" redone="11" sim="0.98" head-touched="1"/>
 <file p="src/forpages.h" v="superseded" stray="1" authored="16" del="5" redone="5" sim="0.95" head-touched="1"/>
-<file p="src/verbs_for.h" v="superseded" stray="1" authored="8" del="4" redone="4" sim="1.00" head-touched="1"/>
+<file p="src/verbs_for.h" v="superseded" stray="1" authored="8" del="4" redone="4" sim="0.96" head-touched="1"/>
 <file p="src/verbs_forroute.h" v="superseded" stray="1" authored="4" del="3" redone="3" sim="0.98" head-touched="1"/>
 </ref>
 </stray-content>
@@ -3730,19 +3738,19 @@ _Select the genuinely-unmerged refs of the `lane/` ref family and feed them to m
 ```
 $ ./build/ripwire . --stray-content=lane/ --plan
 <!-- ripwire landing-plan schema=ripwire.landing-plan/v1: stranded-work landing order across refs, fewest conflicts first. at=: commit+dirty+shallow. refs_omitted=K: past the ref window (512 refs; whereis: 2097152 tree entries) the newest refs by committer date were read; K older local branches were not, in no count or row (a ref-name SUBSTR filter picks which; detail=1 reads all). -->
-<landing-plan schema="ripwire.landing-plan/v1" head="528b330ca" refs="512" unmerged="128" superseded="57" merged="327" undetermined="0" scouted="1" bounded="127" scout-ok="1" at="528b330ca+dirty" refs_omitted="161">
-<ref name="lane/cap-decay-1a" v="unmerged" stray="14800" files="58" scouted="1"/>
-<ref name="lane/silent-cap2" v="unmerged" stray="10329" files="19" scouted="0"/>
-<ref name="lane/qd-superlinear-s1" v="unmerged" stray="10211" files="169" scouted="0"/>
-<ref name="lane/recv-xfile" v="unmerged" stray="9277" files="34" scouted="0"/>
-<ref name="lane/stop-page" v="unmerged" stray="8382" files="40" scouted="0"/>
-<ref name="lane/grep-zero-fallback" v="unmerged" stray="8308" files="20" scouted="0"/>
-<ref name="lane/exploratory-stop" v="unmerged" stray="8284" files="44" scouted="0"/>
-<ref name="lane/s3s6" v="unmerged" stray="8129" files="28" scouted="0"/>
-<ref name="lane/answer-grade" v="unmerged" stray="8008" files="16" scouted="0"/>
-<ref name="lane/answer-grade-r" v="unmerged" stray="7977" files="17" scouted="0"/>
-<ref name="lane/py-local-bind" v="unmerged" stray="7117" files="10" scouted="0"/>
-<ref name="lane/train-b-pre-8797" v="unmerged" stray="6362" files="52" scouted="0"/>
+<landing-plan schema="ripwire.landing-plan/v1" head="268bbb9d3" refs="512" unmerged="170" superseded="54" merged="288" undetermined="0" scouted="1" bounded="169" scout-ok="1" at="268bbb9d3+dirty" refs_omitted="206">
+<ref name="lane/resolver-ladder" v="unmerged" stray="34166" files="312" scouted="1"/>
+<ref name="lane/qd-kinds-land" v="unmerged" stray="33986" files="308" scouted="0"/>
+<ref name="lane/openclaw-snap-mem" v="unmerged" stray="33983" files="321" scouted="0"/>
+<ref name="lane/resolver-gaps-r" v="unmerged" stray="33937" files="315" scouted="0"/>
+<ref name="lane/openclaw-snap" v="unmerged" stray="33902" files="316" scouted="0"/>
+<ref name="lane/done-verdict-r" v="unmerged" stray="33648" files="311" scouted="0"/>
+<ref name="lane/answergrade-batch" v="unmerged" stray="33580" files="308" scouted="0"/>
+<ref name="lane/graph-fix" v="unmerged" stray="33556" files="308" scouted="0"/>
+<ref name="lane/workflow-hook-timeout" v="unmerged" stray="33491" files="306" scouted="0"/>
+<ref name="lane/memguard-p3d" v="unmerged" stray="33426" files="306" scouted="0"/>
+<ref name="lane/done-verdict" v="unmerged" stray="17398" files="184" scouted="0"/>
+<ref name="lane/cap-decay-1a" v="unmerged" stray="14800" files="58" scouted="0"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -3765,20 +3773,20 @@ _Cross-branch ABI-break gate over the `lane/` ref family: struct byte-contract d
 
 ```
 $ ./build/ripwire . --stray-content=lane/ --abi
-<!-- ripwire abi schema=ripwire.abi/v1: cross-branch ABI-break gate: each local branch's structs on paths it authored (its diff from its merge base with HEAD), laid out lexically, compared with HEAD's; a match is omitted; exit 2 on a drift. head_ref= HEAD's branch, refs= branches read, candidates= structs HEAD declares and locates, compared= sites modelled on both sides, blobs= git blobs read; dropped= listed rows past the 12-per-ref cap; head_only= sites on paths only HEAD changed (out of scope); unmodelable= sites skipped: HEAD's copy has no model; unrelated= refs with no merge base, never compared, also in quiet=; broken_refs= refs with a drift; quiet= refs with no row (none differed or none compared); excluded_refs= refs with unlisted kinds only. window: shown= total= capped= (capped=1 cut). at=: commit+dirty+shallow. root=: p= relative to it. refs_omitted=K: past the ref window (512 refs; whereis: 2097152 tree entries) the newest refs by committer date were read; K older local branches were not, in no count or row (a ref-name SUBSTR filter picks which; detail=1 reads all). ref name= tip= date=: a branch with rows, its tip commit and date; the window and kind counts are its own. struct n= p= l= kind= head_size=: a struct, its file and line at HEAD, sizeof there. kind=drift: the byte contract differs (the kind that exits 2); unknown: the ref's copy could not be modelled, never read as same; absent: the ref does not define it at that path. drift= unknown= absent= count them on abi and ref; each row is on one kind count (absent at 0): their sum is every row, total= the listed ones. ref_size= size_delta=: sizeof on the ref and its distance from head_size=, only where the ref's copy was sized; size_delta=0 is the same size, not the same layout. d n= a= b=: a differing field as type@offset at HEAD (a=) and on the ref (b=), or absent. ref_caveat k= d=: why the ref's copy is unmodelled: kind, detail. head_caveat k= d=: a limit of HEAD's own model of the struct: kind, detail. stub=N: one side is an empty placeholder aggregate; counted, listed under detail=1. head-moved=N: the ref's copy equals its merge base's, so HEAD changed; counted, listed under detail=1. -->
-<abi schema="ripwire.abi/v1" head_ref="integration/int-071" refs="512" candidates="3478" compared="26353" blobs="1845" total="163" shown="163" capped="0" dropped="0" head_only="1156963" unmodelable="9678" unrelated="0" broken_refs="65" quiet="335" excluded_refs="99" refs_omitted="161" at="528b330ca+ … [line truncated: 79 more bytes on this line]
-<ref name="lane/ge721-1123" tip="c415fc3a7" date="2026-11-25" total="9" shown="9" capped="0" head_only="1821" drift="7" unknown="2" head-moved="46">
-<struct n="QdReport" p="src/verbs_quality.h" l="3202" kind="drift" head_size="1192" ref_size="64" size_delta="1128">
-<d n="c" a="const QdComparison&amp;@0" b="absent"/>
-<d n="staleAcks" a="std::vector&lt;rw::quality::StaleAck&gt;@8" b="absent"/>
-<d n="saRows" a="std::vector&lt;rw::quality::StaleAck&gt;@32" b="absent"/>
-<d n="counts" a="QdCounts@56" b="absent"/>
-<d n="baselineAbsorbed" a="std::size_t@88" b="absent"/>
-<d n="configDiag" a="rw::quality::RegisterMacroConfigDiagnostics@96" b="absent"/>
-<d n="kd" a="KindsDisclosure@144" b="absent"/>
-<d n="root" a="QdRootFields@232" b="absent"/>
-<d n="outOfScope" a="absent" b="std::vector&lt;rw::quality::Regression&gt;@0"/>
-<d n="foreignAcks" a="absent" b="std::vector&lt;rw::quality::StaleAck&gt;@24"/>
+<!-- ripwire abi schema=ripwire.abi/v1: cross-branch ABI-break gate: each local branch's structs on paths it authored (its diff from its merge base with HEAD), laid out lexically, compared with HEAD's; a match is omitted; exit 2 on a drift. head_ref= HEAD's branch, refs= branches read, candidates= structs HEAD declares and locates, compared= sites modelled on both sides, blobs= git blobs read; dropped= listed rows past the 12-per-ref cap; head_only= sites on paths only HEAD changed (out of scope); unmodelable= sites skipped: HEAD's copy has no model; unrelated= refs with no merge base, never compared, also in quiet=; broken_refs= refs with a drift; quiet= refs with no row (none differed or none compared); excluded_refs= refs with unlisted kinds only. window: shown= total= capped= (capped=1 cut). at=: commit+dirty+shallow. root=: p= relative to it. refs_omitted=K: past the ref window (512 refs; whereis: 2097152 tree entries) the newest refs by committer date were read; K older local branches were not, in no count or row (a ref-name SUBSTR filter picks which; detail=1 reads all). ref name= tip= date=: a branch with rows, its tip commit and date; the window and kind counts are its own. struct n= p= l= kind= head_size=: a struct, its file and line at HEAD, sizeof there. kind=drift: the byte contract differs (the kind that exits 2); unknown: the ref's copy could not be modelled, never read as same; absent: the ref does not define it at that path. drift= unknown= absent= count them on abi and ref; each row is on one kind count (absent at 0): their sum is every row, total= the listed ones. ref_size= size_delta=: sizeof on the ref and its distance from head_size=, only where the ref's copy was sized; size_delta=0 is the same size, not the same layout. d n= a= b=: a differing field as type@offset at HEAD (a=) and on the ref (b=), or absent. ref_caveat k= d=: why the ref's copy is unmodelled: kind, detail. head_caveat k= d=: a limit of HEAD's own model of the struct: kind, detail. more structs=N: N more listed structs on this ref (in dropped=); detail=1 lists all. rename=N: same slots and field types, other field names (or a same-type reorder): no byte moved; counted, listed under detail=1. stub=N: one side is an empty placeholder aggregate; counted, listed under detail=1. head-moved=N: the ref's copy equals its merge base's, so HEAD changed; counted, listed under detail=1. -->
+<abi schema="ripwire.abi/v1" head_ref="lane/dep-delta" refs="512" candidates="3507" compared="35708" blobs="2042" total="382" shown="339" capped="1" dropped="43" head_only="1059420" unmodelable="12936" unrelated="0" broken_refs="87" quiet="307" excluded_refs="103" refs_omitted="206" at="268bbb9d3+di … [line truncated: 89 more bytes on this line]
+<ref name="lane/openclaw-snap" tip="141dc9b4e" date="2026-12-07" total="18" shown="12" capped="1" head_only="64" drift="14" unknown="2" absent="2" head-moved="88">
+<struct n="Session" p="src/warmsnap.h" l="788" kind="drift" head_size="360" ref_size="48" size_delta="312">
+<d n="blobPath" a="std::string@0" b="absent"/>
+<d n="path" a="std::string@24" b="absent"/>
+<d n="rootKey" a="std::string@48" b="absent"/>
+<d n="optionsKey" a="std::uint64_t@72" b="absent"/>
+<d n="startNs" a="long long@80" b="absent"/>
+<d n="ignoreTests" a="bool@88" b="absent"/>
+<d n="fileMap" a="const char*@96" b="absent"/>
+<d n="fileBytes" a="std::size_t@104" b="absent"/>
+<d n="fileCopy" a="std::string@112" b="absent"/>
+<d n="fileOk" a="bool@136" b="absent"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -3801,13 +3809,13 @@ _Which ref's tree defines or mentions SYM — HEAD first, then every local branc
 ```
 $ ./build/ripwire . --whereis=rankGraphTeleport
 <!-- ripwire whereis schema=ripwire.whereis/v1: every LOCAL ref whose tree holds sym= (refs_scanned=, blobs=), HEAD first: <hit ref= tip= date= p= l= kind= t=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. next=: the one pasteable follow-up. refs_omitted=K: past the ref window (512 refs; whereis: 2097152 tree entries) the newest refs by committer date were read; K older local branches were not, in no count or row (a ref-name SUBSTR filter picks which; detail=1 reads all). hits=N: occurrences in HEAD plus every scanned local ref's full tree (the total rows). on-head=1|0: whether HEAD's tree holds it; 0 beside hits = it lives only on a branch. head_labels=index: HEAD kind= from the parsed index; lexical: text heuristic. ref_labels=parsed: another ref's kind= from the index's own tags parse of its blob (one per blob and path; HEAD's own blob takes HEAD's labels); a blob with no line a loose lexical test calls worth parsing is not parsed and its rows read ref; kind=text: such a line no parse read, never a def. unparsed blobs=N: other refs' blobs holding a line worth parsing that no parse read (past the runaway guard, or the parser could not finish); those lines read kind=text; next= lifts the guard. unparsed rows=N: the kind=text rows those blobs gave. hit refs=N: N scanned refs hold this same definition (or kind=text) line (path + text); printed once for the first by name, whose ref= tip= date= l= it carries; defs page only, absent = one ref; hits= counts every copy, listing=all prints each. folded=N: def (or text) rows of other refs a listed row's refs= stands for; shown + more + folded + refs count = hits on the first page. worktree=read|partial|unlisted: the checkout differs from HEAD (at= +dirty); each changed path is read from disk as ref="worktree" rows replacing HEAD's, and on-head=/hits=/head_labels= count them; on-head= then reads the checkout, not HEAD's commit; partial = some changed path unreadable or a directory (nested repo, submodule), its HEAD rows may be stale; unlisted = git could not list the changes; either withholds complete=. more hits=N: rows after this page; page on with offset=next_offset. listing=defs|refs: only those kind= rows listed (defs: def and text); under defs <refs count=N next=> counts the kind=ref rows and next= lists them; the window counts listed rows; default: defs if it lists more defs than all, else if shorter; a def the parser does not model (define_method, setattr, assignment) is a counted ref. head_date=: a hit without tip= date= has tip= at=, date= this. -->
-<whereis schema="ripwire.whereis/v1" sym="rankGraphTeleport" on-head="1" refs_scanned="346" blobs="11291" hits="3397758" head_labels="index" refs_omitted="575" shown="60" capped="1" total="116" has_more="1" next_offset="60" offset="0" limit="0" listing="defs" folded="2402" ref_labels="parsed" head_d … [line truncated: 54 more bytes on this line]
-<unparsed blobs="345" rows="2496" next="--whereis=rankGraphTeleport --detail=1"/>
-<hit ref="HEAD" p="src/graph.h" l="12466" kind="def" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
-<hit ref="b2-bisect-1123" tip="8cd03e9c0" date="2026-11-21" p="src/graph.h" l="14921" kind="text" refs="325" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
+<whereis schema="ripwire.whereis/v1" sym="rankGraphTeleport" on-head="1" refs_scanned="346" blobs="11280" hits="3526139" head_labels="index" refs_omitted="639" shown="60" capped="1" total="117" has_more="1" next_offset="60" offset="0" limit="0" listing="defs" folded="2203" ref_labels="parsed" head_d … [line truncated: 54 more bytes on this line]
+<unparsed blobs="316" rows="2238" next="--whereis=rankGraphTeleport --detail=1"/>
+<hit ref="HEAD" p="src/graph.h" l="12538" kind="def" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
+<hit ref="b2-bisect-1123" tip="8cd03e9c0" date="2026-11-21" p="src/graph.h" l="14921" kind="text" refs="265" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
 <hit ref="b2-bisect-1123" tip="8cd03e9c0" date="2026-11-21" p="src/main.cpp" l="1489" kind="text" refs="271" t="rw::RankedGraph    ranked = isDecay ? rankGraphTeleport( d.g, churnDecayTeleportWorkspace( rootDirs, d.ing, &amp;hasChurnEvidence ) )"/>
-<hit ref="b2-bisect-1123" tip="8cd03e9c0" date="2026-11-21" p="test/grepbytescheck.sh" l="129" kind="text" refs="180" t="# rankGraphTeleport (24 hits: one function and its doc mentions)."/>
-<hit ref="b2-bisect-1123" tip="8cd03e9c0" date="2026-11-21" p="test/showcase_capture.py" l="230" kind="text" refs="20" t="#0 0x102f4a1c8 in rw::rankGraphTeleport(Graph const&amp;, std::vector&lt;float&gt; const&amp;, float) src/graph.h:{TELEPORT_LN}"/>
+<hit ref="b2-bisect-1123" tip="8cd03e9c0" date="2026-11-21" p="test/grepbytescheck.sh" l="129" kind="text" refs="121" t="# rankGraphTeleport (24 hits: one function and its doc mentions)."/>
+<hit ref="b2-bisect-1123" tip="8cd03e9c0" date="2026-11-21" p="test/showcase_capture.py" l="230" kind="text" refs="6" t="#0 0x102f4a1c8 in rw::rankGraphTeleport(Graph const&amp;, std::vector&lt;float&gt; const&amp;, float) src/graph.h:{TELEPORT_LN}"/>
 ... [23 more line(s); run it to see the whole thing]
 ```
 
@@ -3832,9 +3840,9 @@ _The --whereis-listing=all page with every t= line whole: that page previews eac
 ```
 $ ./build/ripwire . --whereis=rankGraphTeleport --whereis-listing=all --whereis-full-text
 <!-- ripwire whereis schema=ripwire.whereis/v1: every LOCAL ref whose tree holds sym= (refs_scanned=, blobs=), HEAD first: <hit ref= tip= date= p= l= kind= t=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. next=: the one pasteable follow-up. refs_omitted=K: past the ref window (512 refs; whereis: 2097152 tree entries) the newest refs by committer date were read; K older local branches were not, in no count or row (a ref-name SUBSTR filter picks which; detail=1 reads all). hits=N: occurrences in HEAD plus every scanned local ref's full tree (the total rows). on-head=1|0: whether HEAD's tree holds it; 0 beside hits = it lives only on a branch. head_labels=index: HEAD kind= from the parsed index; lexical: text heuristic. ref_labels=parsed: another ref's kind= from the index's own tags parse of its blob (one per blob and path; HEAD's own blob takes HEAD's labels); a blob with no line a loose lexical test calls worth parsing is not parsed and its rows read ref; kind=text: such a line no parse read, never a def. unparsed blobs=N: other refs' blobs holding a line worth parsing that no parse read (past the runaway guard, or the parser could not finish); those lines read kind=text; next= lifts the guard. unparsed rows=N: the kind=text rows those blobs gave. worktree=read|partial|unlisted: the checkout differs from HEAD (at= +dirty); each changed path is read from disk as ref="worktree" rows replacing HEAD's, and on-head=/hits=/head_labels= count them; on-head= then reads the checkout, not HEAD's commit; partial = some changed path unreadable or a directory (nested repo, submodule), its HEAD rows may be stale; unlisted = git could not list the changes; either withholds complete=. more hits=N: rows after this page; page on with offset=next_offset. head_date=: a hit without tip= date= has tip= at=, date= this. -->
-<whereis schema="ripwire.whereis/v1" sym="rankGraphTeleport" on-head="1" refs_scanned="346" blobs="11291" hits="3397758" head_labels="index" refs_omitted="575" shown="60" capped="1" total="3397758" has_more="1" next_offset="60" offset="0" limit="0" ref_labels="parsed" head_date="2026-12-04" at="528b … [line truncated: 29 more bytes on this line]
-<unparsed blobs="345" rows="2496" next="--whereis=rankGraphTeleport --whereis-listing=all --detail=1"/>
-<hit ref="HEAD" p="src/graph.h" l="12466" kind="def" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
+<whereis schema="ripwire.whereis/v1" sym="rankGraphTeleport" on-head="1" refs_scanned="346" blobs="11280" hits="3526139" head_labels="index" refs_omitted="639" shown="60" capped="1" total="3526139" has_more="1" next_offset="60" offset="0" limit="0" ref_labels="parsed" head_date="2026-12-07" at="268b … [line truncated: 29 more bytes on this line]
+<unparsed blobs="316" rows="2238" next="--whereis=rankGraphTeleport --whereis-listing=all --detail=1"/>
+<hit ref="HEAD" p="src/graph.h" l="12538" kind="def" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
 <hit ref="HEAD" p="present/deck5_ripwire_build.js" l="1269" kind="ref" t="s.addText(&quot;$ ripwire . --callers=rankGraphTeleport&quot;, { x: 8.68, y: 2.1, w: 3.8, h: 0.3, fontFace: MONO, fontSize: 10, color: MUTED, margin: 0 });"/>
 <hit ref="HEAD" p="present/deck5_ripwire_build.js" l="1271" kind="ref" t="{ text: &quot;&lt;callers of=\&quot;rankGraphTeleport\&quot;\n  defs=\&quot;1\&quot; count=\&quot;7\&quot; &quot;, options: { color: TEXT } },"/>
 <hit ref="HEAD" p="present/deck5_ripwire_build.js" l="1285" kind="ref" t="&quot;- The --callers example: `ripwire . --callers=rankGraphTeleport` answered defs=\&quot;1\&quot; count=\&quot;6\&quot; counts_floor=\&quot;1\&quot;, with runEval and rankGraph as its first two rows, on main 40a1895b. On ma … [line truncated: 355 more bytes on this line]
@@ -3861,10 +3869,10 @@ _The whole hit list asked for by name: under the same 60-row cap HEAD's referenc
 ```
 $ ./build/ripwire . --whereis=rankGraphTeleport --whereis-listing=all
 <!-- ripwire whereis schema=ripwire.whereis/v1: every LOCAL ref whose tree holds sym= (refs_scanned=, blobs=), HEAD first: <hit ref= tip= date= p= l= kind= t=>. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). at=: commit+dirty+shallow. next=: the one pasteable follow-up. refs_omitted=K: past the ref window (512 refs; whereis: 2097152 tree entries) the newest refs by committer date were read; K older local branches were not, in no count or row (a ref-name SUBSTR filter picks which; detail=1 reads all). hits=N: occurrences in HEAD plus every scanned local ref's full tree (the total rows). on-head=1|0: whether HEAD's tree holds it; 0 beside hits = it lives only on a branch. head_labels=index: HEAD kind= from the parsed index; lexical: text heuristic. ref_labels=parsed: another ref's kind= from the index's own tags parse of its blob (one per blob and path; HEAD's own blob takes HEAD's labels); a blob with no line a loose lexical test calls worth parsing is not parsed and its rows read ref; kind=text: such a line no parse read, never a def. unparsed blobs=N: other refs' blobs holding a line worth parsing that no parse read (past the runaway guard, or the parser could not finish); those lines read kind=text; next= lifts the guard. unparsed rows=N: the kind=text rows those blobs gave. hit t_bytes=N: t= previews an N-byte line (over 300 B): 200 B at most, its first bytes cut on a UTF-8 boundary plus an ellipsis. t_cut rows=N: rows of this page whose t= is a preview (each carries t_bytes=); next= replays this page (same listing, window, rows) with every line whole. worktree=read|partial|unlisted: the checkout differs from HEAD (at= +dirty); each changed path is read from disk as ref="worktree" rows replacing HEAD's, and on-head=/hits=/head_labels= count them; on-head= then reads the checkout, not HEAD's commit; partial = some changed path unreadable or a directory (nested repo, submodule), its HEAD rows may be stale; unlisted = git could not list the changes; either withholds complete=. more hits=N: rows after this page; page on with offset=next_offset. head_date=: a hit without tip= date= has tip= at=, date= this. -->
-<whereis schema="ripwire.whereis/v1" sym="rankGraphTeleport" on-head="1" refs_scanned="346" blobs="11291" hits="3397758" head_labels="index" refs_omitted="575" shown="60" capped="1" total="3397758" has_more="1" next_offset="60" offset="0" limit="0" ref_labels="parsed" head_date="2026-12-04" at="528b … [line truncated: 29 more bytes on this line]
-<unparsed blobs="345" rows="2496" next="--whereis=rankGraphTeleport --whereis-listing=all --detail=1"/>
+<whereis schema="ripwire.whereis/v1" sym="rankGraphTeleport" on-head="1" refs_scanned="346" blobs="11280" hits="3526139" head_labels="index" refs_omitted="639" shown="60" capped="1" total="3526139" has_more="1" next_offset="60" offset="0" limit="0" ref_labels="parsed" head_date="2026-12-07" at="268b … [line truncated: 29 more bytes on this line]
+<unparsed blobs="316" rows="2238" next="--whereis=rankGraphTeleport --whereis-listing=all --detail=1"/>
 <t_cut rows="4" next="--whereis=rankGraphTeleport --whereis-listing=all --whereis-full-text"/>
-<hit ref="HEAD" p="src/graph.h" l="12466" kind="def" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
+<hit ref="HEAD" p="src/graph.h" l="12538" kind="def" t="inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&amp; p, float alpha = 0.85f )"/>
 <hit ref="HEAD" p="present/deck5_ripwire_build.js" l="1269" kind="ref" t="s.addText(&quot;$ ripwire . --callers=rankGraphTeleport&quot;, { x: 8.68, y: 2.1, w: 3.8, h: 0.3, fontFace: MONO, fontSize: 10, color: MUTED, margin: 0 });"/>
 <hit ref="HEAD" p="present/deck5_ripwire_build.js" l="1271" kind="ref" t="{ text: &quot;&lt;callers of=\&quot;rankGraphTeleport\&quot;\n  defs=\&quot;1\&quot; count=\&quot;7\&quot; &quot;, options: { color: TEXT } },"/>
 <hit ref="HEAD" p="present/deck5_ripwire_build.js" l="1285" kind="ref" t_bytes="478" t="&quot;- The --callers example: `ripwire . --callers=rankGraphTeleport` answered defs=\&quot;1\&quot; count=\&quot;6\&quot; counts_floor=\&quot;1\&quot;, with runEval and rankGraph as its first two rows, on main 4 … [line truncated: 26 more bytes on this line]
@@ -3894,7 +3902,7 @@ $ ./build/ripwire . --flags
 <!-- ripwire flags schema=ripwire.flags/v1: BUILT but DARK: <gate name= kind=compile|cmake|env default= dark= regions=/loc=(#if only) reads= p= l=> with <read p= l=> sites. writes_capped=/reads_capped=: 1 = cut. next=: the one pasteable follow-up. gates=/dark_gates=: gate rows (never cut) / those whose default keeps the guarded code out of the build. compile=/cmake=/env=: gates by kind: ifndef/define header gate, CMake option(), getenv read. files=N: files this verb scanned for gates (source + CMakeLists), wider than the map's corpus. -->
 <!-- BASH: a parameter expansion in a .sh/.bash/.zsh file is an env read (kind="env") unless the same file assigned that name before it (lexical order in one file: no flow, no source following). An assignment takes effect where its command ends, so X="${X:-d}" or a quoted value spanning lines still reads the caller's X. Each Bash read row carries form= (required for :? and ?, default for :-, unset-default for -, settest for + and :+ and a -n/-z operand of [, [[ or test, assign for := and =, plain for $X and ${X}); colon="1" when the colon spelling makes an EMPTY value count as unset (colon="0" when not, absent when the expansion has no operator); default= the literal default word, possibly empty; test="n" or "z" when the read is the operand of that test. writes= on a gate counts, and write rows list, every Bash assignment of the name anywhere in the repo (X=, export X=, local, declare, readonly, read, for, mapfile, getopts, printf -v, := expansions, and the REPLY, OPTARG or MAPFILE that read, select, getopts and mapfile set themselves; not a prefix X=v cmd, which reaches only that command). A local, or a declare inside a function, hides reads only to the end of that function; a write inside $( ) or ( ) only to that subshell's end; an element write X[i]= hides only subscripted ${X[i]} reads, never the scalar $X. Write rows are paged like the reads (shown_writes= writes_capped= and more writes= as for reads). ambient="1": a name Bash or the login always sets (BASH_*, PWD, HOME, PATH, RANDOM and the like), never unsupplied. generated_skipped=N on the root: shell files this verb read but did not harvest because a GENERATED and DO NOT EDIT banner opens them. nesting_cut=N on the root: shell files where an expansion nested more than 32 deep inside another's word (${A:-${B:-…}}) was not read past that depth, so a read there may be missing. -->
 <!-- ROWS AND WHAT IS NEVER CUT: the gate rows ARE the answer this verb was asked for and are never windowed, capped or paged, and gates/dark_gates/compile/cmake/env/files on the root plus regions/loc/reads/dark on every gate are counted over the FULL set before any cap exists. What pages is the read SITES under one gate, at 8 a gate by default: a gate whose sites were cut says shown_reads= (the rows this run printed) with reads_capped="1", against the reads= total already on the same element, and the more reads= child keeps naming the remainder. The pair is emitted ONLY on a gate that was cut, never as a capped="0" on the gates that fit. limit=N raises the per gate cap (offset=M skips that many sites in every gate), detail lifts it entirely, and next= on the root is the exact pasteable invocation that shows every site this run dropped. -->
-<flags schema="ripwire.flags/v1" gates="585" dark_gates="574" compile="15" cmake="13" env="557" files="5231" generated_skipped="1" next="--flags --limit=1022">
+<flags schema="ripwire.flags/v1" gates="586" dark_gates="575" compile="15" cmake="13" env="558" files="5221" generated_skipped="1" next="--flags --limit=1029">
 <gate name="ARM" kind="env" default="unset" dark="1" regions="1" loc="816" reads="4" p="test/langcensuscheck.sh" l="93" writes="1">
 <read p="src/infra/profilePmc.h" l="89"/>
 <read p="test/langcensuscheck.sh" l="93" form="default" colon="1" default="arm1"/>
@@ -3975,8 +3983,8 @@ _The cache-locality lens over every aggregate: fields READ TOGETHER but declared
 ```
 $ ./build/ripwire . --field-affinity
 <!-- ripwire field-affinity schema=ripwire.field-affinity/v1: fields read together but declared far apart vs 64-byte lines: <s n= p=> structs, <pair a= b= fns= dist=>, <finding k= f= g=>. window: shown= capped= (capped=1 cut). counts_floor=1: every count is a FLOOR, never a total. root=: p= relative to it. block=64: ASSUMED cache-line bytes; all geometry (dist= wt= ln= lines= findings) is against it. model=lp64-approx: sizes/offsets are the layout verb's LP64 standard-layout MODEL, not the real ABI. weighting=fanin-floor: w= sums 1 + fan-in per co-accessing fn; a reachability proxy, not a frequency. aggregates=N: C-family structs/classes the layout model located a body for (the scanned universe). files=N: C-family files declaring at least one struct/class the modelling pass visited. fns_scanned=N: C-family functions/methods with a readable body scanned for dot/arrow member accesses. accesses=N: member-access sites tied to one aggregate field (FLOOR: bare in-method names uncounted). amb_skipped=N: access sites REFUSED, not guessed: 2+ aggregates declare that field name; in no count here. structs=N: aggregates with 1+ attributed access; the top 20 by sepcost= print (shown=/capped=). findings=N: split-line + straddle findings over ALL structs=, not just the printed rows. min_fns=2: a pair fires split-line only when co-accessed by this many distinct functions. as_loops=N: for-loops the static advance-shape pass classified corpus-wide; report-only, never ranks. as_index=/as_chase=/as_mixed=/as_unknown=: as_loops= by advance shape (chase = pointer chase). agg=: the aggregate keyword (struct, class ...). modeled=1: layout model placed the fields; 0 = affinity only, no geometry, no finding (why= says why). fields=N: fields declared (before the touched-only filter). touched=N: fields with 1+ attributed access; at most 32 f rows print. pairs=N: co-accessed field pairs in all; at most 12 pair rows print (most fns= first). sepcost=: sum over measured pairs of fns x (1 - wt); the struct ranking key. findings=N: this struct's findings, every one printed. size=/align=/lines=: modeled sizeof, alignment, cache lines spanned (modeled=1 only). acc=N: member-access sites attributed to this field (FLOOR). sz=B: the field's modeled size in bytes (absent when the model could not size it). off=/ln=: modeled byte offset and its cache line (off/64); placed=0 instead when the model refused. w=: sum of 1 + fan-in over the co-accessing functions; a static reachability proxy, never a frequency. wt=: separation weight (64 - dist)/64, 0.00 = the two can never share a line; measured=0 instead when unplaced. wt=0.00: split-line fires only when the pair can never share a 64-byte line. w=: the split-line pair's 1 + fan-in weight sum (proxy); straddle rows carry none. off=/sz=/crosses=: straddle field offset, size, and the line its last byte lands on (lines start at off/64). fanin=N: this function's caller count (the w= proxy input). touched=N: distinct fields of this struct the function touches (named in f=); at most 8 fn rows of fns= print. scope=: the function's PROFILE_SCOPE description (first 120 chars), a counter to confirm with. scopes=N: distinct PROFILE_SCOPEs among the co-accessing functions (the scope children). status=: instrumented (a scope exists to measure) or uninstrumented (no witness yet). counter=: the hardware counter to compare across the two layouts. hint=: how to add the missing instrumentation (uninstrumented only). as_stem_ambiguous=/as_stem_unowned=/as_stem_nonptr=: chase names REFUSED - 2+ owners / no owner / owner type has no pointer marker. -->
-<fieldaffinity schema="ripwire.field-affinity/v1" block="64" model="lp64-approx" counts_floor="1" weighting="fanin-floor" aggregates="3478" files="672" fns_scanned="17408" accesses="17487" amb_skipped="60682" structs="1291" shown="20" capped="1" findings="883" min_fns="2" as_loops="5078" as_index="1 … [line truncated: 78 more bytes on this line]
-<s n="Graph" p="src/graph.h" l="106" agg="struct" modeled="1" fields="49" touched="26" fns="167" pairs="321" sepcost="833.38" findings="249" size="1560" align="8" lines="25">
+<fieldaffinity schema="ripwire.field-affinity/v1" block="64" model="lp64-approx" counts_floor="1" weighting="fanin-floor" aggregates="3507" files="674" fns_scanned="17534" accesses="17614" amb_skipped="61123" structs="1303" shown="20" capped="1" findings="889" min_fns="2" as_loops="5098" as_index="1 … [line truncated: 78 more bytes on this line]
+<s n="Graph" p="src/graph.h" l="107" agg="struct" modeled="1" fields="49" touched="26" fns="167" pairs="321" sepcost="833.38" findings="249" size="1560" align="8" lines="25">
 <f n="inEdges" acc="158" fns="71" sz="48" off="0" ln="0"/>
 <f n="wOutDeg" acc="43" fns="36" sz="24" off="48" ln="0"/>
 <f n="outVals" acc="9" fns="6" sz="24" off="120" ln="1"/>
@@ -4010,19 +4018,19 @@ _Which of this repo's doc claims are now false. CHANGED: row attribute at= renam
 ```
 $ ./build/ripwire . --doc-drift
 <!-- ripwire doc-drift schema=ripwire.doc-drift/v1: markdown anchors that no longer hold: <doc p=> of <a k= l= c= why= ref= want= got= tgt=>; unchecked/dated rows disclose the rest. failed_capped=/weak_capped=: 1 = cut. at=: commit+dirty+shallow. next=: the one pasteable follow-up. docs=N: markdown docs scanned for anchors; docs minus clean = the doc rows. clean=N: docs with no failed anchor (drift and dated 0); not proof every anchor was checked. checked=N: anchors verified against the index; checked + unchecked = anchors. prose=N: value anchors dropped as prose (name not in code); subtracted from anchors=, never checked. corpus=N: files the anchors were checked against (index + config/build exts); 0 = no anchor shape, no scan. drift=/dated=: anchors that no longer hold / anchors skipped as dated (unverifiable by date). unchecked=N: anchors not proved (the unchecked rows give each reason); checked + unchecked = anchors. doc shown_failed=/failed_total=: a rows printed / all failed anchors (drift+dated); cut at 12, detail=1 lifts. a kind=/rec=: dated-record, an author-dated failed anchor in dated= / its evidence: line|block|title|stamp. a sym=: the symbol the doc names on that file:line; line-moved = that symbol no longer spans the line. more weak=N: w rows of this group withheld; shown_weak + N = its n=; detail=1 lists all. shown_weak=N: w rows printed of n= (cut at 12 a doc, weak_capped=1); detail=1 lists all. w resolves-to=: the indexed symbol spanning that line; not proof it is the one the doc meant. unchecked r=/note=: why n= anchors were not proved, and what was still checked for them. dated r=/note=: the dating mark that moved n= failed anchors into dated= instead of drift=. -->
-<doc-drift schema="ripwire.doc-drift/v1" docs="417" clean="386" anchors="8986" checked="4256" unchecked="4730" drift="108" dated="142" prose="26" corpus="5389" at="528b330ca+dirty" next="--doc-drift --detail=1">
-<doc p="CHANGELOG.md" anchors="2627" checked="1043" drift="26" dated="21" shown_failed="12" failed_capped="1" failed_total="47">
-<a k="symbol" l="260" c="142" why="undefined" kind="dated-record" rec="block" ref="std::ranges::find_last_if"/>
-<a k="file-line" l="967" c="84" why="line-moved" ref="src/backhops.h:841" sym="putsIn" got="forwardHops" tgt="src/backhops.h:444"/>
-<a k="file-line" l="1138" c="24" why="missing-file" kind="dated-record" rec="block" ref="spec.md:59"/>
-<a k="symbol" l="1220" c="554" why="undefined" ref="findNoCase"/>
-<a k="symbol" l="1220" c="786" why="undefined" ref="findNoCase"/>
-<a k="symbol" l="1351" c="166" why="undefined" ref="SelectionDAG"/>
-<a k="const" l="1395" c="348" why="const-value" ref="kGitWalkMaxSeconds = 20" want="20" got="90" tgt="src/gitmine.h:1014"/>
-<a k="symbol" l="1395" c="626" why="undefined" ref="gitWalkBudgetValue"/>
-<a k="file-line" l="1688" c="569" why="missing-file" kind="dated-record" rec="block" ref="proc.c:129" sym="kParserVer"/>
-<a k="file-line" l="1692" c="286" why="missing-file" kind="dated-record" rec="block" ref="html.ts:3"/>
-<a k="file-line" l="1692" c="318" why="missing-file" kind="dated-record" rec="block" ref="text.ts:9"/>
+<doc-drift schema="ripwire.doc-drift/v1" docs="398" clean="368" anchors="9013" checked="4272" unchecked="4741" drift="107" dated="144" prose="26" corpus="5379" at="268bbb9d3+dirty" next="--doc-drift --detail=1">
+<doc p="CHANGELOG.md" anchors="2671" checked="1067" drift="28" dated="22" shown_failed="12" failed_capped="1" failed_total="50">
+<a k="const" l="33" c="1016" why="const-value" kind="dated-record" rec="block" ref="RIPWIRE_EXPLORATORY_CAP=12000" want="12000" got="0" tgt="test/readhintcheck.sh:216"/>
+<a k="symbol" l="281" c="142" why="undefined" kind="dated-record" rec="block" ref="std::ranges::find_last_if"/>
+<a k="file-line" l="988" c="84" why="line-moved" ref="src/backhops.h:841" sym="putsIn" got="forwardHops" tgt="src/backhops.h:444"/>
+<a k="file-line" l="1159" c="24" why="missing-file" kind="dated-record" rec="block" ref="spec.md:59"/>
+<a k="symbol" l="1241" c="554" why="undefined" ref="findNoCase"/>
+<a k="symbol" l="1241" c="786" why="undefined" ref="findNoCase"/>
+<a k="symbol" l="1372" c="166" why="undefined" ref="SelectionDAG"/>
+<a k="const" l="1416" c="348" why="const-value" ref="kGitWalkMaxSeconds = 20" want="20" got="90" tgt="src/gitmine.h:1014"/>
+<a k="symbol" l="1416" c="626" why="undefined" ref="gitWalkBudgetValue"/>
+<a k="file-line" l="1476" c="98" why="missing-file" ref="copy.cpp:2"/>
+<a k="const" l="1542" c="617" why="const-value" ref="RIPWIRE_EXPLORATORY_CAP=12000" want="12000" got="0" tgt="test/readhintcheck.sh:216"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -4047,19 +4055,19 @@ _Which of this repo's doc claims are now false. CHANGED: row attribute at= renam
 ```
 $ ./build/ripwire . --doc-drift
 <!-- ripwire doc-drift schema=ripwire.doc-drift/v1: markdown anchors that no longer hold: <doc p=> of <a k= l= c= why= ref= want= got= tgt=>; unchecked/dated rows disclose the rest. failed_capped=/weak_capped=: 1 = cut. at=: commit+dirty+shallow. next=: the one pasteable follow-up. docs=N: markdown docs scanned for anchors; docs minus clean = the doc rows. clean=N: docs with no failed anchor (drift and dated 0); not proof every anchor was checked. checked=N: anchors verified against the index; checked + unchecked = anchors. prose=N: value anchors dropped as prose (name not in code); subtracted from anchors=, never checked. corpus=N: files the anchors were checked against (index + config/build exts); 0 = no anchor shape, no scan. drift=/dated=: anchors that no longer hold / anchors skipped as dated (unverifiable by date). unchecked=N: anchors not proved (the unchecked rows give each reason); checked + unchecked = anchors. doc shown_failed=/failed_total=: a rows printed / all failed anchors (drift+dated); cut at 12, detail=1 lifts. a kind=/rec=: dated-record, an author-dated failed anchor in dated= / its evidence: line|block|title|stamp. a sym=: the symbol the doc names on that file:line; line-moved = that symbol no longer spans the line. more weak=N: w rows of this group withheld; shown_weak + N = its n=; detail=1 lists all. shown_weak=N: w rows printed of n= (cut at 12 a doc, weak_capped=1); detail=1 lists all. w resolves-to=: the indexed symbol spanning that line; not proof it is the one the doc meant. unchecked r=/note=: why n= anchors were not proved, and what was still checked for them. dated r=/note=: the dating mark that moved n= failed anchors into dated= instead of drift=. -->
-<doc-drift schema="ripwire.doc-drift/v1" docs="417" clean="386" anchors="8986" checked="4256" unchecked="4730" drift="108" dated="142" prose="26" corpus="5389" at="528b330ca+dirty" next="--doc-drift --detail=1">
-<doc p="CHANGELOG.md" anchors="2627" checked="1043" drift="26" dated="21" shown_failed="12" failed_capped="1" failed_total="47">
-<a k="symbol" l="260" c="142" why="undefined" kind="dated-record" rec="block" ref="std::ranges::find_last_if"/>
-<a k="file-line" l="967" c="84" why="line-moved" ref="src/backhops.h:841" sym="putsIn" got="forwardHops" tgt="src/backhops.h:444"/>
-<a k="file-line" l="1138" c="24" why="missing-file" kind="dated-record" rec="block" ref="spec.md:59"/>
-<a k="symbol" l="1220" c="554" why="undefined" ref="findNoCase"/>
-<a k="symbol" l="1220" c="786" why="undefined" ref="findNoCase"/>
-<a k="symbol" l="1351" c="166" why="undefined" ref="SelectionDAG"/>
-<a k="const" l="1395" c="348" why="const-value" ref="kGitWalkMaxSeconds = 20" want="20" got="90" tgt="src/gitmine.h:1014"/>
-<a k="symbol" l="1395" c="626" why="undefined" ref="gitWalkBudgetValue"/>
-<a k="file-line" l="1688" c="569" why="missing-file" kind="dated-record" rec="block" ref="proc.c:129" sym="kParserVer"/>
-<a k="file-line" l="1692" c="286" why="missing-file" kind="dated-record" rec="block" ref="html.ts:3"/>
-<a k="file-line" l="1692" c="318" why="missing-file" kind="dated-record" rec="block" ref="text.ts:9"/>
+<doc-drift schema="ripwire.doc-drift/v1" docs="398" clean="368" anchors="9013" checked="4272" unchecked="4741" drift="107" dated="144" prose="26" corpus="5379" at="268bbb9d3+dirty" next="--doc-drift --detail=1">
+<doc p="CHANGELOG.md" anchors="2671" checked="1067" drift="28" dated="22" shown_failed="12" failed_capped="1" failed_total="50">
+<a k="const" l="33" c="1016" why="const-value" kind="dated-record" rec="block" ref="RIPWIRE_EXPLORATORY_CAP=12000" want="12000" got="0" tgt="test/readhintcheck.sh:216"/>
+<a k="symbol" l="281" c="142" why="undefined" kind="dated-record" rec="block" ref="std::ranges::find_last_if"/>
+<a k="file-line" l="988" c="84" why="line-moved" ref="src/backhops.h:841" sym="putsIn" got="forwardHops" tgt="src/backhops.h:444"/>
+<a k="file-line" l="1159" c="24" why="missing-file" kind="dated-record" rec="block" ref="spec.md:59"/>
+<a k="symbol" l="1241" c="554" why="undefined" ref="findNoCase"/>
+<a k="symbol" l="1241" c="786" why="undefined" ref="findNoCase"/>
+<a k="symbol" l="1372" c="166" why="undefined" ref="SelectionDAG"/>
+<a k="const" l="1416" c="348" why="const-value" ref="kGitWalkMaxSeconds = 20" want="20" got="90" tgt="src/gitmine.h:1014"/>
+<a k="symbol" l="1416" c="626" why="undefined" ref="gitWalkBudgetValue"/>
+<a k="file-line" l="1476" c="98" why="missing-file" ref="copy.cpp:2"/>
+<a k="const" l="1542" c="617" why="const-value" ref="RIPWIRE_EXPLORATORY_CAP=12000" want="12000" got="0" tgt="test/readhintcheck.sh:216"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -4083,19 +4091,18 @@ _Same report, with git history splitting stale mentions into deleted-by-commit v
 ```
 $ ./build/ripwire . --doc-drift --with-history
 <!-- ripwire doc-drift schema=ripwire.doc-drift/v1: markdown anchors that no longer hold: <doc p=> of <a k= l= c= why= ref= want= got= tgt=>; unchecked/dated rows disclose the rest. failed_capped=/weak_capped=: 1 = cut. at=: commit+dirty+shallow. next=: the one pasteable follow-up. docs=N: markdown docs scanned for anchors; docs minus clean = the doc rows. clean=N: docs with no failed anchor (drift and dated 0); not proof every anchor was checked. checked=N: anchors verified against the index; checked + unchecked = anchors. prose=N: value anchors dropped as prose (name not in code); subtracted from anchors=, never checked. corpus=N: files the anchors were checked against (index + config/build exts); 0 = no anchor shape, no scan. drift=/dated=: anchors that no longer hold / anchors skipped as dated (unverifiable by date). unchecked=N: anchors not proved (the unchecked rows give each reason); checked + unchecked = anchors. doc shown_failed=/failed_total=: a rows printed / all failed anchors (drift+dated); cut at 12, detail=1 lifts. a kind=/rec=: dated-record, an author-dated failed anchor in dated= / its evidence: line|block|title|stamp. a sym=: the symbol the doc names on that file:line; line-moved = that symbol no longer spans the line. more weak=N: w rows of this group withheld; shown_weak + N = its n=; detail=1 lists all. shown_weak=N: w rows printed of n= (cut at 12 a doc, weak_capped=1); detail=1 lists all. w resolves-to=: the indexed symbol spanning that line; not proof it is the one the doc meant. unchecked r=/note=: why n= anchors were not proved, and what was still checked for them. dated r=/note=: the dating mark that moved n= failed anchors into dated= instead of drift=. -->
-<doc-drift schema="ripwire.doc-drift/v1" docs="417" clean="391" anchors="8986" checked="4236" unchecked="4750" drift="97" dated="133" prose="26" corpus="5389" at="528b330ca+dirty" next="--doc-drift --detail=1">
-<history probed="1" head="528b330ca" commits="8649" removed-names="65917"/>
-<doc p="CHANGELOG.md" anchors="2627" checked="1041" drift="25" dated="20" shown_failed="12" failed_capped="1" failed_total="45">
-<a k="symbol" l="260" c="142" why="deleted" kind="dated-record" rec="block" ref="std::ranges::find_last_if" got="removed in a1e62109c (2026-11-29)" tgt="src/forfilesyms.h"/>
-<a k="file-line" l="967" c="84" why="line-moved" ref="src/backhops.h:841" sym="putsIn" got="forwardHops" tgt="src/backhops.h:444"/>
-<a k="file-line" l="1138" c="24" why="missing-file" kind="dated-record" rec="block" ref="spec.md:59"/>
-<a k="symbol" l="1220" c="554" why="deleted" ref="findNoCase" got="removed in ec4c5911e (2026-11-27)" tgt="src/docdrift.h"/>
-<a k="symbol" l="1220" c="786" why="deleted" ref="findNoCase" got="removed in ec4c5911e (2026-11-27)" tgt="src/docdrift.h"/>
-<a k="symbol" l="1351" c="166" why="deleted" ref="SelectionDAG" got="removed in c7056abcd (2026-12-04)" tgt="docs/COMMANDS.md"/>
-<a k="const" l="1395" c="348" why="const-value" ref="kGitWalkMaxSeconds = 20" want="20" got="90" tgt="src/gitmine.h:1014"/>
-<a k="symbol" l="1395" c="626" why="deleted" ref="gitWalkBudgetValue" got="removed in f35000688 (2026-11-30)" tgt="scripts/ci-xplat-outputs.sh"/>
-<a k="file-line" l="1688" c="569" why="missing-file" kind="dated-record" rec="block" ref="proc.c:129" sym="kParserVer"/>
-... [18 more line(s); run it to see the whole thing]
+<doc-drift schema="ripwire.doc-drift/v1" docs="398" clean="373" anchors="9013" checked="4252" unchecked="4761" drift="96" dated="135" prose="26" corpus="5379" at="268bbb9d3+dirty" next="--doc-drift --detail=1">
+<history probed="1" head="268bbb9d3" commits="8704" removed-names="66106"/>
+<doc p="CHANGELOG.md" anchors="2671" checked="1065" drift="27" dated="21" shown_failed="12" failed_capped="1" failed_total="48">
+<a k="const" l="33" c="1016" why="const-value" kind="dated-record" rec="block" ref="RIPWIRE_EXPLORATORY_CAP=12000" want="12000" got="0" tgt="test/readhintcheck.sh:216"/>
+<a k="symbol" l="281" c="142" why="deleted" kind="dated-record" rec="block" ref="std::ranges::find_last_if" got="removed in a1e62109c (2026-11-29)" tgt="src/forfilesyms.h"/>
+<a k="file-line" l="988" c="84" why="line-moved" ref="src/backhops.h:841" sym="putsIn" got="forwardHops" tgt="src/backhops.h:444"/>
+<a k="file-line" l="1159" c="24" why="missing-file" kind="dated-record" rec="block" ref="spec.md:59"/>
+<a k="symbol" l="1241" c="554" why="deleted" ref="findNoCase" got="removed in ec4c5911e (2026-11-27)" tgt="src/docdrift.h"/>
+<a k="symbol" l="1241" c="786" why="deleted" ref="findNoCase" got="removed in ec4c5911e (2026-11-27)" tgt="src/docdrift.h"/>
+<a k="symbol" l="1372" c="166" why="deleted" ref="SelectionDAG" got="removed in 70bcfa81c (2026-12-04)" tgt="docs/COMMANDS.md"/>
+<a k="const" l="1416" c="348" why="const-value" ref="kGitWalkMaxSeconds = 20" want="20" got="90" tgt="src/gitmine.h:1014"/>
+... [19 more line(s); run it to see the whole thing]
 ```
 
 **Shaped by:** `--whereis`, `--doc-drift`
@@ -4119,7 +4126,7 @@ _The house PLAN/DESIGN format's STRUCTURE check — never semantics; exit 2 when
 ```
 $ ./build/ripwire . --plan-lint=test/planlintfix/wave.md
 <!-- ripwire plan-lint schema=ripwire.plan-lint/v1: structural lint of a plan document: each finding names the section and the rule. at=: commit+dirty+shallow. file=/dialect=: the plan read and whether the PLAN dialect was detected (dialect=0: nothing to lint). cards=/ledger=: card rows found / whether the doc carries a ledger (ledger_line= names its line). git=1: git was available, so the staleness read ran; stale_commits=N: a waiting card N commits behind HEAD is stale. gating=N: findings that fail the plan (exit 2); the rest are advisory. -->
-<plan-lint schema="ripwire.plan-lint/v1" file="test/planlintfix/wave.md" dialect="1" cards="3" ledger="1" ledger_line="21" at="528b330ca+dirty" git="1" stale_commits="20" gating="3">
+<plan-lint schema="ripwire.plan-lint/v1" file="test/planlintfix/wave.md" dialect="1" cards="3" ledger="1" ledger_line="21" at="268bbb9d3+dirty" git="1" stale_commits="20" gating="3">
 <card id="T1" line="10" status="check" tline="12"/>
 <card id="T2" line="14" status="cross" tline="16"/>
 <card id="T5" line="18" status="missing" tline="19" why="unlaunched" gating="1"/>
@@ -4158,8 +4165,8 @@ AddressSanitizer:DEADLYSIGNAL
 ==41337==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000018 (pc 0x000102f4a1c8 bp 0x00016d2f1a40 sp 0x00016d2f19e0 T0)
     #0 0x102f4a1c8 in rw::(anonymous namespace)::probabilityMass(std::span<double const, 18446744073709551615ul>) src/pagerank.cpp:79
     #1 0x102f3e884 in rw::pageRankDouble(rw::sparseCsr<float> const&, std::span<double const, 18446744073709551615ul>, std::span<double const, 18446744073709551615ul>, std::span<double, 18446744073709551615ul>, rw::PageRankConfig) src/pagerank.cpp:102
-    #2 0x102e11f30 in runDefaultMap(MainDispatch const&) src/main.cpp:1939
-    #3 0x102e01a44 in main src/main.cpp:5011
+    #2 0x102e11f30 in runDefaultMap(MainDispatch const&) src/main.cpp:1940
+    #3 0x102e01a44 in main src/main.cpp:5029
     #4 0x1a2b3c0dc in start+0x9dc (dyld:arm64e+0x60dc)
 ==41337==ABORTING
 ```
@@ -4186,7 +4193,7 @@ _A command that exits 0: a minimal success record (exit, measured duration, disc
 $ ./build/ripwire . --run-trace="true"
 <ctx schema="ripwire.from-trace/v1" task="run-trace: true">
 <!-- ripwire from-trace schema=ripwire.from-trace/v1: trace frames mapped to indexed symbols, innermost first; the innermost in-corpus body included. task=: the trace source this bundle maps, verbatim (a file path, stdin, or an MCP label). run exit=: the command's OWN exit code; signal=: the signal that killed it; timed_out=1: the timeout_s= cap did. run duration_ms=: wall clock, MEASURED, not deterministic; timeout_s=: the cap it ran under. run lines=: non-empty captured lines; bytes=: the whole capture; dropped_bytes=: middle bytes the cap dropped. -->
-<run exit="0" duration_ms="40" timeout_s="600" lines="0" bytes="0"/>
+<run exit="0" duration_ms="592" timeout_s="600" lines="0" bytes="0"/>
 </ctx>
 ```
 
@@ -4276,7 +4283,7 @@ _ONE budget-shared bundle: ranking + top bodies + caller sigs + notes + tests_to
 
 ```
 $ ./build/ripwire . --pack-task="add a new output format flag to the CLI"
-<ctx schema="ripwire.pack-task/v1" task="add a new output format flag to the CLI" route="subtoken+body:declined(add;245-carriers,73-defs)" root="." dropped_positive="6" est_tokens="5211" budget_tokens="6000">
+<ctx schema="ripwire.pack-task/v1" task="add a new output format flag to the CLI" route="subtoken+body:declined(add;250-carriers,74-defs)" root="." dropped_positive="6" est_tokens="5201" budget_tokens="6000">
 <!-- ripwire pack-task schema=ripwire.pack-task/v1: one-call task bundle for task= under budget_tokens=: <sigs>
 <d n= sc= l= e= p=> ranking (the for head) > <bodies>
 <b t= n= p= l=> the ONE key body, with <calls>
@@ -4284,9 +4291,9 @@ $ ./build/ripwire . --pack-task="add a new output format flag to the CLI"
 <s rel=caller> its 1-hop callers (of_top=1) > notes > <tests>
 <test p= run=> (run= when derivable) > <tail>
 <t p= sym=> file-grain rows, weaker than ranked: total= positive-score files, next= the file page from the first row unprinted. window: shown= total= capped= (capped=1 cut). est_tokens=: price as emitted (an upper bound under compact). dropped_positive=N: N ranked candidates cut by the ceiling. root … [line truncated: 1161 more bytes on this line]
-<!-- ledger: budget=12744 bytes (6000-token target, ceiling 14160) | ranking: capped | bodies: kept 1 of 1, 5 as next= | callers: 1 of 1 | notes: none | tests: none | tail: kept 61 of 706 (capped; next= on the tail) [docs_dropped=N: N shown rows have a doc comment not printed (r>24 always, r5..24 if capped)] [files_first=N: N rows moved so r=1..8 are distinct files' best rows, score order, a repeated name once; same rows; fold, hops keep score order] | partners: kept 4 of 42 -->
+<!-- ledger: budget=12744 bytes (6000-token target, ceiling 14160) | ranking: capped | bodies: kept 1 of 1, 5 as next= | callers: 1 of 1 | notes: none | tests: none | tail: kept 61 of 692 (capped; next= on the tail) [docs_dropped=N: N shown rows have a doc comment not printed (r>24 always, r5..24 if capped)] [files_first=N: N rows moved so r=1..8 are distinct files' best rows, score order, a repeated name once; same rows; fold, hops keep score order] | partners: kept 4 of 41 -->
 <sigs shown="22" total="40" capped="1" docs_dropped="24" files_first="10" fold="22" next="--for='add a new output format flag to the CLI'">
-<d l="3559" e="3559" n="printUsage" sc="rw" p="src/cli.h" cx="1" ccx="0" in="1" r="1" next="--expand=src/cli.h:printUsage">
+<d l="3561" e="3561" n="printUsage" sc="rw" p="src/cli.h" cx="1" ccx="0" in="1" r="1" next="--expand=src/cli.h:printUsage">
 <doc>Print the authoritative CLI usage and flag catalog to the caller-provided output stream</doc>inline void printUsage( std::FILE* out ) noexcept</d>
 <d l="698" e="706" n="wrapCliAddPost" sc="rw" p="src/wrap.h" cx="4" ccx="2" in="1" r="2">
 ... [18 more line(s); run it to see the whole thing]
@@ -4312,13 +4319,13 @@ _Fan-out form: one shared core + 3 per-agent slices carved along call-graph comm
 
 ```
 $ ./build/ripwire . --pack-task="add a new output format flag to the CLI" --partition=3
-<ctx-partitions schema="ripwire.pack-task/v1" partitions="3" requested="3" core_symbols="6" surface="42" modules="15" split="0" budget_per_agent_tokens="6000" core_budget_tokens="2040" partition_budget_tokens="3960" total_bytes="20482" overlap_mean="0.000" overlap_max="0.000" shared_symbols="0" unio … [line truncated: 36 more bytes on this line]
-<!-- ripwire pack-task schema=ripwire.pack-task/v1: N minimally overlapping agent bundles carved along call-graph communities plus one shared core; each <bundle> wraps a <ctx>; bundle role=core|partition i= symbols= modules= bytes= tokens=: one agent's ctx, symbols= ids assigned, bytes= its size; tokens= = est_tokens= = bytes/2.36 (flat, the densest rate, the inner ctx est_tokens= too). Inner ctx task= root= budget_tokens= dropped_positive=: the task, p= base, the slice's token target, ranked candidates its budget cut. of_top=: the key body (callers); s rel=caller: its 1-hop callers; d e=: the definition's end line; sigs files_first=: the head's round robin by file; sigs docs_dropped=: shown rows whose doc comment the ladder shed; bn t= n=: a body candidate not served, next= the expand call that serves it. window: shown= total= capped= (capped=1 cut). run_unknown=1: no runner derivable (a guess would be worse). est_tokens=: price as emitted (an upper bound under compact). <d r=N>: rank N in this ranking, rows in r= order. <d cx= ccx=>: cyclomatic/cognitive complexity. <d in=N>: N callers in the index (absent: not measured). route=: the ranker: name-exact(X) = the task names symbol X (anchors: its evidence), subtoken+body = conceptual BM25 (:broad = 1-2 plain words, plain rg may also win; :declined(...) = a name hit refused as a common name). sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. next=: the one pasteable follow-up. pure=1: const/constexpr signature (Swift: non-mutating) and no transitive side effect found; a hint. partitions=/requested=: partitions carved / asked for. modules=/split=: call-graph groups found / cuts forced to split one. core_symbols=/surface=: ids in the shared core / core plus the assignable remainder. budget_per_agent_tokens=: one agent's budget, core_budget_tokens= plus partition_budget_tokens=. total_bytes=N: bytes of all bundles together. overlap_mean=/overlap_max=: pairwise Jaccard over the ids partitions name, before trimming. shared_symbols=/union_symbols=: ids two or more partitions name / ids any partition names. core_overlap=: share of the core surface a partition reaches anyway. c p=: the file a body callee's l= is in, printed when it is not the b row's own (no p=: the b's file). -->
-<bundle role="core" symbols="6" bytes="3003" tokens="1272" est_tokens="1272">
-<ctx task="add a new output format flag to the CLI" route="subtoken+body:declined(add;245-carriers,73-defs)" root="." est_tokens="1264" budget_tokens="2040">
-<!-- slice budget=4332 bytes (2040-token target, ceiling 4814) | ranking: capped | bodies: kept 1 of 1, 5 as next= | callers: 1 of 1 | notes: none | tests: none [sigs capped=1 with shown=total: rows shrunk, none dropped] [docs_dropped=N: N shown rows have a doc comment not printed (r>24 always, r5..24 if capped)] [files_first=N: N rows moved so r=1..8 are distinct files' best rows, score order, a repeated name once; same rows; fold, hops keep score order] -->
-<sigs shown="6" total="6" capped="1" docs_dropped="1" files_first="2">
-<d l="3559" e="3559" n="printUsage" sc="rw" p="src/cli.h" cx="1" ccx="0" in="1" r="1" next="--expand=src/cli.h:printUsage">
+<ctx-partitions schema="ripwire.pack-task/v1" partitions="3" requested="3" core_symbols="6" surface="42" modules="14" split="0" budget_per_agent_tokens="6000" core_budget_tokens="2040" partition_budget_tokens="3960" total_bytes="19859" overlap_mean="0.000" overlap_max="0.000" shared_symbols="0" unio … [line truncated: 36 more bytes on this line]
+<!-- ripwire pack-task schema=ripwire.pack-task/v1: N minimally overlapping agent bundles carved along call-graph communities plus one shared core; each <bundle> wraps a <ctx>; bundle role=core|partition i= symbols= modules= bytes= tokens=: one agent's ctx, symbols= ids assigned, bytes= its size; tokens= = est_tokens= = bytes/2.36 (flat, the densest rate, the inner ctx est_tokens= too). Inner ctx task= root= budget_tokens= dropped_positive=: the task, p= base, the slice's token target, ranked candidates its budget cut. of_top=: the key body (callers); s rel=caller: its 1-hop callers; d e=: the definition's end line; sigs files_first=: the head's round robin by file; sigs docs_dropped=: shown rows whose doc comment the ladder shed; bn t= n=: a body candidate not served, next= the expand call that serves it. window: shown= total= capped= (capped=1 cut). run_unknown=1: no runner derivable (a guess would be worse). est_tokens=: price as emitted (an upper bound under compact). <d r=N>: rank N in this ranking, rows in r= order. <d cx= ccx=>: cyclomatic/cognitive complexity. <d in=N>: N callers in the index (absent: not measured). route=: the ranker: name-exact(X) = the task names symbol X (anchors: its evidence), subtoken+body = conceptual BM25 (:broad = 1-2 plain words, plain rg may also win; :declined(...) = a name hit refused as a common name). sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. next=: the one pasteable follow-up. <b truncated=1 lines=lo-hi/T>: cut at the byte budget, or at cap_lines= when that is present; lines= shown of its T. pure=1: const/constexpr signature (Swift: non-mutating) and no transitive side effect found; a hint. partitions=/requested=: partitions carved / asked for. modules=/split=: call-graph groups found / cuts forced to split one. core_symbols=/surface=: ids in the shared core / core plus the assignable remainder. budget_per_agent_tokens=: one agent's budget, core_budget_tokens= plus partition_budget_tokens=. total_bytes=N: bytes of all bundles together. overlap_mean=/overlap_max=: pairwise Jaccard over the ids partitions name, before trimming. shared_symbols=/union_symbols=: ids two or more partitions name / ids any partition names. core_overlap=: share of the core surface a partition reaches anyway. c p=: the file a body callee's l= is in, printed when it is not the b row's own (no p=: the b's file). -->
+<bundle role="core" symbols="6" bytes="2886" tokens="1223" est_tokens="1223">
+<ctx task="add a new output format flag to the CLI" route="subtoken+body:declined(add;250-carriers,74-defs)" root="." est_tokens="1214" budget_tokens="2040">
+<!-- slice budget=4332 bytes (2040-token target, ceiling 4814) | ranking: capped | bodies: kept 1 of 1, 5 as next= | callers: 1 of 1 | notes: none | tests: none [sigs capped=1 with shown=total: rows shrunk, none dropped] [files_first=N: N rows moved so r=1..8 are distinct files' best rows, score order, a repeated name once; same rows; fold, hops keep score order] -->
+<sigs shown="6" total="6" capped="1" files_first="2">
+<d l="3561" e="3561" n="printUsage" sc="rw" p="src/cli.h" cx="1" ccx="0" in="1" r="1" next="--expand=src/cli.h:printUsage">
 <doc>Print the authoritative CLI usage and flag catalog to the caller-provided output stream</doc>inline void printUsage( std::FILE* out ) noexcept</d>
 <d l="698" e="706" n="wrapCliAddPost" sc="rw" p="src/wrap.h" cx="4" ccx="2" in="1" r="2">
 <doc>claude&apos;s `mcp add … -- ripwire --mcp`: the flag goes on the end of that command line, ahead of…</doc>inline std::string wrapCliAddPost( const AgentTarget&amp; row, std::string_view toolsArg )</d>
@@ -4345,7 +4352,7 @@ _Task lens + a compact Mermaid flowchart of the top anchors' 1-hop edges._
 
 ```
 $ ./build/ripwire . --for="pagerank power iteration" --with-graph
-<ctx task="pagerank power iteration" route="subtoken+body" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" doc_mentions_capped="1" doc_mentions_total="19" est_tokens="4516"  … [line truncated: 192 more bytes on this line]
+<ctx task="pagerank power iteration" route="subtoken+body" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="10000" doc_mentions_capped="1" doc_mentions_total="19" est_tokens="4516"  … [line truncated: 192 more bytes on this line]
 <sigs shown="40" total="40" capped="1" past_target="13" docs_dropped="22" docs_after_code="7" files_first="6" sigs_next="--for='pagerank power iteration' --signatures-only --token-budget=6000" next="--expand=src/pagerank.cpp:99:pageRankDouble" rseq="1">
 <![CDATA[<d l="422" e="422" n="kScoreTieAbsEps" sc="rw" p="src/eval.h" churn="18" amp="51" pure="1" r="1" next="--expand=src/eval.h:kScoreTieAbsEps">
 <doc>NodeId order. Renumbering an otherwise-identical graph (the exact &quot;same probe file, different so…</doc>inline constexpr float kScoreTieAbsEps = 1e-6f</d>
@@ -4420,13 +4427,13 @@ _Environment self-check: binary staleness, grammars, cache dir, git, tracked-bin
 ```
 $ ./build/ripwire . --doctor
 <!-- ripwire doctor schema=ripwire.doctor/v1: setup health: <c n= ok=> checks; exit 1 when one fails. at=: commit+dirty+shallow. n=: the check's name (binary-path, grammars, cache-dir, git, tree-sitter, index-cache, layout ...). loaded=/expected=: grammars whose tags query compiled / grammars compiled in; a shortfall fails the row. dir=: the per-user cache directory scanned (TMPDIR/XDG_CACHE_HOME ladder); unwritable fails the row. blobs=N: ripwire cache blobs in dir=; the scan stops at 4096 (blobs_floor=1 then). bytes=N: total size in bytes of the blobs counted (short when truncated=1). many=1: more than 50 blobs; an eviction-sanity flag, informational, never fails the row. truncated=1: cache-dir, blob scan cut (cap or I/O error); tracked-binaries, scan SKIPPED, stale=0 unmeasured. locks=N: advisory edit-lock files under locks/; unheld ones over a day old are swept on a cache write. volatile=: this row's attributes that read LIVE machine state; a determinism diff strips them, never the row. git=0|1: git runs from PATH; 0 fails the row (churn verbs need it). repo=0|1: the root is inside a git work tree; 0 is a diagnosis, not a failure. history=0|1: the repo has at least one commit; head= prints only when it does. head=: HEAD's short sha (9 hex, the at= width). core_abi=/cpp_grammar_abi=: tree-sitter core language ABI / the C++ grammar's ABI; informational. languages=N: distinct compiled-in grammars (the grammars row's expected=). tracked=N: git ls-files count, printed even when truncated=1 (over 20000 files skips the scan). binaries=N: tracked paths that sniff as binary content. non_git=1: no git history to compare; the row passes unscanned. stale=N: tracked binaries committed before a same-dir same-stem source changed; any fails the row. cache_version=/parser_ver_lean=/parser_ver_rich=/artifact_arch=: index identity; reuse needs all four. rich_verbs=: the verbs that consume the rich artifact (rich=); every other verb reads the lean one. source=: auto (per-root blob), cache-flag (named by the cache flag) or disabled (no-cache: nothing read). lean_path=/rich_path=: the artifact files checked; one path when the cache flag named it. lean=/rich=: can THIS binary open that artifact (ok, absent, parser-version ...); format, never freshness. fsmonitor=: the checkout's core.fsmonitor at startup: unset, builtin, off, or hook (a command git runs). neutralised=1: a hook fsmonitor was overridden to false for this run; 0 when none was needed. filter_drivers=N: filter drivers the repository's own config defines; filter_scope= local|all, filter_pinned= 1 (run with an empty command) or refused. state=: layout records agree, disagree (mixed binary: rebuild clean-first), not-checked or no-records. checked=1: the cross-unit layout comparison ran; 0 = under two comparable records. units=N: translation units that registered a layout record. types=N: layout types recorded (only those registered in src/model.h); omitted on state=disagree. checks=/passed=: checks run / how many passed; exit 1 when passed= is below checks=. built_from=: the commit this binary was built from; at= is the tree HEAD now, a mismatch is normal. self=/which=: this binary's path and the one which ripwire finds on PATH; which_version= is the version line that one prints when they differ. on_path=0|1: whether a ripwire is on PATH; 0 fails the row and hint= carries the export line. same_file=1: the PATH copy is this very file (same device and inode). same_bytes=1: a different file with identical content, a copied install (ok); 0 fails the row; unknown: a file was unreadable; the row fails unverified (hint= names it). self_mtime=/self_size=/which_mtime=/which_size=: epoch mtime and byte size of each binary. hint=: the row's verdict and fix in plain text (which binary is stale, what to run). -->
-<doctor schema="ripwire.doctor/v1" checks="9" passed="8" at="528b330ca+dirty" built_from="528b330ca">
-<c n="binary-path" ok="0" self="./build/ripwire" which="<path>" on_path="1" same_file="0" same_bytes="0" self_mtime="1796438218" self_size="68804808" which_mtime="1796154264" which_size="64500280" which_version="ripwir … [line truncated: 660 more bytes on this line]
+<doctor schema="ripwire.doctor/v1" checks="9" passed="8" at="268bbb9d3+dirty" built_from="dbad6333a+dirty">
+<c n="binary-path" ok="0" self="<path>" which="<path>" on_path="1" same_file="0" same_bytes="0" self_mtime="1796654918" self_size="69013496" which_mtime="1796154264" which_size="64500280" which_ve … [line truncated: 707 more bytes on this line]
 <c n="grammars" ok="1" loaded="27" expected="27"/>
-<c n="cache-dir" ok="1" dir="<tmp>" blobs="885" bytes="2076761594" many="1" truncated="0" locks="738" volatile="blobs,blobs_floor,bytes,many,truncated,locks"/>
-<c n="git" ok="1" git="1" repo="1" history="1" head="528b330ca"/>
+<c n="cache-dir" ok="1" dir="<tmp>" blobs="440" bytes="2013574475" many="1" truncated="0" locks="21" volatile="blobs,blobs_floor,bytes,many,truncated,locks"/>
+<c n="git" ok="1" git="1" repo="1" history="1" head="268bbb9d3"/>
 <c n="tree-sitter" ok="1" core_abi="15" cpp_grammar_abi="14" languages="27"/>
-<c n="tracked-binaries" ok="1" tracked="6040" binaries="34" non_git="0" truncated="0" stale="0"/>
+<c n="tracked-binaries" ok="1" tracked="6030" binaries="34" non_git="0" truncated="0" stale="0"/>
 <c n="index-cache" ok="1" cache_version="59" parser_ver_lean="372" parser_ver_rich="372" artifact_arch="16" rich_verbs="for,uses,metrics,exemplar,context-ratio,nonlocal-state,quality-panel,verify,eval-retrieval,eval-mined,eval-skills" source="auto" lean_path="<tmp> … [line truncated: 209 more bytes on this line]
 <c n="git-config-trust" ok="1" fsmonitor="unset" neutralised="0" filter_drivers="0"/>
 <c n="layout" ok="1" state="agree" checked="1" units="2" types="12"/>
@@ -4454,13 +4461,13 @@ _--doctor plus a LIVE integration inspection for one agent: PATH binary, install
 ```
 $ ./build/ripwire . --doctor --agent=claude
 <!-- ripwire doctor schema=ripwire.doctor/v1: setup health: <c n= ok=> checks; exit 1 when one fails. at=: commit+dirty+shallow. n=: the check's name (binary-path, grammars, cache-dir, git, tree-sitter, index-cache, layout ...). agent=: the agent named by the agent flag; its live-integration c rows follow the built-in checks. loaded=/expected=: grammars whose tags query compiled / grammars compiled in; a shortfall fails the row. dir=: the per-user cache directory scanned (TMPDIR/XDG_CACHE_HOME ladder); unwritable fails the row. blobs=N: ripwire cache blobs in dir=; the scan stops at 4096 (blobs_floor=1 then). bytes=N: total size in bytes of the blobs counted (short when truncated=1). many=1: more than 50 blobs; an eviction-sanity flag, informational, never fails the row. truncated=1: cache-dir, blob scan cut (cap or I/O error); tracked-binaries, scan SKIPPED, stale=0 unmeasured. locks=N: advisory edit-lock files under locks/; unheld ones over a day old are swept on a cache write. volatile=: this row's attributes that read LIVE machine state; a determinism diff strips them, never the row. git=0|1: git runs from PATH; 0 fails the row (churn verbs need it). repo=0|1: the root is inside a git work tree; 0 is a diagnosis, not a failure. history=0|1: the repo has at least one commit; head= prints only when it does. head=: HEAD's short sha (9 hex, the at= width). core_abi=/cpp_grammar_abi=: tree-sitter core language ABI / the C++ grammar's ABI; informational. languages=N: distinct compiled-in grammars (the grammars row's expected=). tracked=N: git ls-files count, printed even when truncated=1 (over 20000 files skips the scan). binaries=N: tracked paths that sniff as binary content. non_git=1: no git history to compare; the row passes unscanned. stale=N: tracked binaries committed before a same-dir same-stem source changed; any fails the row. cache_version=/parser_ver_lean=/parser_ver_rich=/artifact_arch=: index identity; reuse needs all four. rich_verbs=: the verbs that consume the rich artifact (rich=); every other verb reads the lean one. source=: auto (per-root blob), cache-flag (named by the cache flag) or disabled (no-cache: nothing read). lean_path=/rich_path=: the artifact files checked; one path when the cache flag named it. lean=/rich=: can THIS binary open that artifact (ok, absent, parser-version ...); format, never freshness. fsmonitor=: the checkout's core.fsmonitor at startup: unset, builtin, off, or hook (a command git runs). neutralised=1: a hook fsmonitor was overridden to false for this run; 0 when none was needed. filter_drivers=N: filter drivers the repository's own config defines; filter_scope= local|all, filter_pinned= 1 (run with an empty command) or refused. state=: layout records agree, disagree (mixed binary: rebuild clean-first), not-checked or no-records. checked=1: the cross-unit layout comparison ran; 0 = under two comparable records. units=N: translation units that registered a layout record. types=N: layout types recorded (only those registered in src/model.h); omitted on state=disagree. checks=/passed=: checks run / how many passed; exit 1 when passed= is below checks=. built_from=: the commit this binary was built from; at= is the tree HEAD now, a mismatch is normal. self=/which=: this binary's path and the one which ripwire finds on PATH; which_version= is the version line that one prints when they differ. on_path=0|1: whether a ripwire is on PATH; 0 fails the row and hint= carries the export line. same_file=1: the PATH copy is this very file (same device and inode). same_bytes=1: a different file with identical content, a copied install (ok); 0 fails the row; unknown: a file was unreadable; the row fails unverified (hint= names it). self_mtime=/self_size=/which_mtime=/which_size=: epoch mtime and byte size of each binary. hint=: the row's verdict and fix in plain text (which binary is stale, what to run). -->
-<doctor schema="ripwire.doctor/v1" checks="14" passed="12" agent="claude" at="528b330ca+dirty" built_from="528b330ca">
-<c n="binary-path" ok="0" self="./build/ripwire" which="<path>" on_path="1" same_file="0" same_bytes="0" self_mtime="1796438218" self_size="68804808" which_mtime="1796154264" which_size="64500280" which_version="ripwir … [line truncated: 660 more bytes on this line]
+<doctor schema="ripwire.doctor/v1" checks="14" passed="12" agent="claude" at="268bbb9d3+dirty" built_from="dbad6333a+dirty">
+<c n="binary-path" ok="0" self="<path>" which="<path>" on_path="1" same_file="0" same_bytes="0" self_mtime="1796654918" self_size="69013496" which_mtime="1796154264" which_size="64500280" which_ve … [line truncated: 707 more bytes on this line]
 <c n="grammars" ok="1" loaded="27" expected="27"/>
-<c n="cache-dir" ok="1" dir="<tmp>" blobs="794" bytes="2150810233" many="1" truncated="0" locks="738" volatile="blobs,blobs_floor,bytes,many,truncated,locks"/>
-<c n="git" ok="1" git="1" repo="1" history="1" head="528b330ca"/>
+<c n="cache-dir" ok="1" dir="<tmp>" blobs="473" bytes="2119654512" many="1" truncated="0" locks="24" volatile="blobs,blobs_floor,bytes,many,truncated,locks"/>
+<c n="git" ok="1" git="1" repo="1" history="1" head="268bbb9d3"/>
 <c n="tree-sitter" ok="1" core_abi="15" cpp_grammar_abi="14" languages="27"/>
-<c n="tracked-binaries" ok="1" tracked="6040" binaries="34" non_git="0" truncated="0" stale="0"/>
+<c n="tracked-binaries" ok="1" tracked="6030" binaries="34" non_git="0" truncated="0" stale="0"/>
 <c n="index-cache" ok="1" cache_version="59" parser_ver_lean="372" parser_ver_rich="372" artifact_arch="16" rich_verbs="for,uses,metrics,exemplar,context-ratio,nonlocal-state,quality-panel,verify,eval-retrieval,eval-mined,eval-skills" source="auto" lean_path="<tmp> … [line truncated: 209 more bytes on this line]
 <c n="git-config-trust" ok="1" fsmonitor="unset" neutralised="0" filter_drivers="0"/>
 <c n="layout" ok="1" state="agree" checked="1" units="2" types="12"/>
@@ -4490,7 +4497,7 @@ $ ./build/ripwire . --skipped
 <!-- why=extent-suspect on an <h> row = the file holds extent_suspect_syms= definitions whose extent, scope or kind FAILED a containment check (the map and bundle rows carry the reasons as extent_suspect=: name, head, scope, error); joined to the parse-health reasons comma-separated, and rowed even when the parse itself is clean. extent_suspect_files= on the root counts such rows. Nothing is dropped. -->
 <!-- why=macro-blanked on an <h> row = this file's symbols come from a SECOND parse. Its first parse held error bytes, so macro_blanked= semicolon-less ALL-CAPS function-like macro invocations, each alone on its line directly inside a class/struct/union body (a shape the C-family grammars misread as a field missing its semicolon, letting one body swallow what follows it), were replaced by spaces with every offset and line unchanged, and that re-parse was adopted because it held STRICTLY FEWER error bytes; names, spans and bodies still read the original bytes. err=, err_ratio= and degraded-parse on such a row describe the ADOPTED parse: a row without degraded-parse parsed clean once blanked. A blanked invocation stays a use of the macro name for the uses verb (role=type, as the unrepaired parse recorded it) but is no call edge, and identifiers inside its parentheses are not recorded. macro_blanked_files= on the root counts such rows. Nothing is dropped. -->
 <!-- why=use-bounds-blanked on an <h> row = this Rust file's symbols come from a SECOND parse. Its first parse held error bytes, so use_bounds_blanked= precise-capturing bounds (a use<..> list on an impl Trait, which this build's Rust grammar predates) were replaced by spaces with every offset and line unchanged, and that re-parse was adopted because it held STRICTLY FEWER error bytes; names, spans and bodies still read the original bytes. A use<..> list names only generic parameters and lifetimes already in scope, so no definition, call or type use is lost. err=, err_ratio= and degraded-parse on such a row describe the ADOPTED parse. use_bounds_blanked_files= on the root counts such rows. Nothing is dropped. -->
-<skipped indexed="5222" oversize="15" excluded="0" unsupported_ext="383" excluded_dirs="0" pruned_dirs="7" ignored="0" ignored_dirs="0" ignore_mode="git" degraded_parse="228" minified_suspect="10" extent_suspect_files="4" macro_blanked_files="7" use_bounds_blanked_files="2" unmeasured="42" max_file_ … [line truncated: 68 more bytes on this line]
+<skipped indexed="5212" oversize="15" excluded="0" unsupported_ext="381" excluded_dirs="0" pruned_dirs="6" ignored="0" ignored_dirs="0" ignore_mode="git" degraded_parse="228" minified_suspect="10" extent_suspect_files="4" macro_blanked_files="7" use_bounds_blanked_files="2" unmeasured="42" max_file_ … [line truncated: 68 more bytes on this line]
 <f p="bench/locbench/full560.json" why="oversize" bytes="679702" limit="262144"/>
 <f p="bench/locbench/results/r1_anchorhop/heldout_baseline_release.json" why="oversize" bytes="365776" limit="262144"/>
 <f p="bench/locbench/results/r1_anchorhop/heldout_candidate_release.json" why="oversize" bytes="365761" limit="262144"/>
@@ -4580,19 +4587,19 @@ _Rank by git change-frequency prior instead of PageRank._
 ```
 $ ./build/ripwire . --rank-by=churn --top-k=5
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). at=: commit+dirty+shallow. root=: p= relative to it. pr_iters=N: PageRank iterations. rank_by=: the ranker behind k=. window=: the git span mined. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=5 est_tokens=965 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" at="528b330ca+dirty" root="." rank_by="churn" window="18mo@HEAD" est_tokens="965" pr_iters="22">
+<!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=958 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" at="268bbb9d3+dirty" root="." rank_by="churn" window="18mo@HEAD" est_tokens="958" pr_iters="22">
 <f p="src/infra/enumcount.h" layer="infra">
-<s t="fn" n="enumTableAt" sc="rw" k="0.0034">
+<s t="fn" n="enumTableAt" sc="rw" k="0.0033">
+</s>
+</f>
+<f p="src/resolve.h">
+<s t="method" n="appendUint" sc="Narrower" k="0.0032">
 </s>
 </f>
 <f p="src/langfacts.h">
 <s t="fn" n="langFacts" sc="rw" k="0.0032">
 <c n="enumTableAt"/>
-</s>
-</f>
-<f p="src/resolve.h">
-<s t="method" n="appendUint" sc="Narrower" k="0.0032">
 ... [13 more line(s); run it to see the whole thing]
 ```
 
@@ -4614,22 +4621,22 @@ a trailing slash is ignored; absolute paths and '..' are refused). The global <r
 _Scope the recent-changes answer to ONE directory. The global <recent> block stays byte-identical, a second <recent scope="src"> page follows it — n=/of= are its counts (of= IS the total, so the paging half carries no total=), capped="1" has_more="1" next_offset= offset= limit= page it, and next= replays THIS run's own corpus flags (--since/--exclude) so the page it names is a page of the same answer. The symbol map collapses to a disclosed <symbols stubbed="1" would_show= next=/> stub — the map was not asked for and was not ranked at all, which is why the header carries no pr_iters=. merge_bombs_skipped= stays on the global block: it counts the window's skipped commits, not the directory's._
 
 ```
-$ ./build/ripwire . --rank-by=churn-decay --since=HEAD~3 --exclude=test --exclude=docs --exclude=skills --exclude=changelog.d --in=src --limit=3
+$ ./build/ripwire . --rank-by=churn-decay --since=HEAD~4 --exclude=test --exclude=docs --exclude=skills --exclude=changelog.d --in=src --limit=3
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. window: capped= has_more= next_offset= (capped=1 cut; next_offset= pastes as offset=). est_tokens=: price as emitted (an upper bound under compact). at=: commit+dirty+shallow. root=: p= relative to it. rank_by=: the ranker behind k=. window=: the git span mined. declined=K: K calls left unbound (no evidence chose one def). external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). <recent n= of=>: the n= newest-touched of of= touched files; <rc age_d=> days since its last commit, w= decayed weight. merge_bombs_skipped=N: N commits touching more than 100 INDEXED files skipped, uncounted; a file only they touched is absent; the window's count, so the global block only. <recent scope=DIR>: a second block riding when the global one does, DIR's files only (p= root-relative); of= is its total; capped=/has_more=/next_offset=/offset=/limit= page it, next= is that page. <symbols stubbed=1 would_show=N next=>: the symbol map in= did not ask for was not rendered; N is that run's own shown= — definitions counted individually as shown= counts them, so its rows follow from rows+sum(overloads-1)=shown (not the header's symbols= corpus count); next= fetches it. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. next=: the one pasteable follow-up. -->
-<!-- files=745 symbols=27326 edges=36880 shown=0 est_tokens=1364 ambiguous=3361 unresolved=5760 locality_pinned=10 external=9183 declined=45852 skipped_oversize=15 unindexed="tsv:60,jsonl:30,txt:30,scm:25,expected:15,lock:7" unindexed_exts=14 order=important-first -->
-<r schema="ripwire.map/v1" at="528b330ca+dirty" root="." rank_by="churn-decay" window="HEAD~3 half-life=90d" est_tokens="1364">
-<recent n="9" of="9" merge_bombs_skipped="0">
-<rc p="src/cli.h" age_d="0" w="2"/>
-<rc p="src/impactptrswitch.h" age_d="0" w="2"/>
-<rc p="src/mcpverbs.h" age_d="0" w="2"/>
-<rc p="src/verbs_navigate.h" age_d="0" w="2"/>
-<rc p="CHANGELOG.md" age_d="0" w="1"/>
-<rc p="src/compactlegend.h" age_d="0" w="1"/>
-<rc p="src/fielduses.h" age_d="0" w="1"/>
-<rc p="src/impactptrrows.h" age_d="0" w="1"/>
-<rc p="src/query.h" age_d="0" w="1"/>
+<!-- files=746 symbols=27533 edges=37192 shown=0 est_tokens=1299 ambiguous=3377 unresolved=5787 locality_pinned=10 external=9255 declined=46159 skipped_oversize=15 unindexed="tsv:60,jsonl:30,txt:30,scm:25,expected:15,lock:7" unindexed_exts=13 order=important-first -->
+<r schema="ripwire.map/v1" at="268bbb9d3+dirty" root="." rank_by="churn-decay" window="HEAD~4 half-life=90d" est_tokens="1299">
+<recent n="5" of="5" merge_bombs_skipped="0">
+<rc p="src/crossref.h" age_d="0" w="2"/>
+<rc p="src/qddepdelta.h" age_d="0" w="2"/>
+<rc p="src/mcpverbs.h" age_d="0" w="1"/>
+<rc p="src/qdunscanned.h" age_d="0" w="1"/>
+<rc p="src/verbs_quality.h" age_d="0" w="1"/>
 </recent>
-... [8 more line(s); run it to see the whole thing]
+<recent scope="src" n="3" of="5" capped="1" has_more="1" next_offset="3" offset="0" limit="3" next="--rank-by=churn-decay --since=HEAD~4 --exclude=test --exclude=docs --exclude=skills --exclude=changelog.d --in=src --offset=3 --limit=3">
+<rc p="src/crossref.h" age_d="0" w="2"/>
+<rc p="src/qddepdelta.h" age_d="0" w="2"/>
+<rc p="src/mcpverbs.h" age_d="0" w="1"/>
+... [4 more line(s); run it to see the whole thing]
 ```
 
 **Shaped by:** `--external-surface`, `--doctor`, `--legend`, `--max-memory`
@@ -4691,7 +4698,7 @@ _The same gating report under --legend=full — same rows, same exit 2; the defa
 ```
 $ ./build/ripwire . --quality-delta --legend=full
 <!-- ripwire quality-delta: only what a change made WORSE against the floor baseline= names below. Descriptive: weigh and fix the real ones, do not game the number (a wrong abstraction beats a low score). FOURTEEN KINDS; kind= on every row names which one: complexity over the ccx bar, verbosity (LOC), nesting, params, duplication, dead-code, api-surface (new public contract drift), error-masking, short-horizon-churn, new-clone-of-reused-helper, placeholder (added stub/TODO), defect-shape (defect= names it), tangle (a long function's nesting, deep share and steering locals), coupling. THREE independent axes, in this order: (1) acked findings are suppressed entirely (acked= counts them); (2) ORIGIN — a finding on a symbol that EXISTED at the baseline is preexisting-worse (no origin attribute), one that exists only because the code is NEW carries origin="new-symbol"; (3) MATERIALITY — a small numeric delta is sev="minor", and minor= counts them. EXIT 2 fires only on a gating row (gating=): unacked, in-scope, major, and preexisting-worse or a new-symbol exception — new-symbol rows never gate, except defect-shape format-arity, a new function at the ceiling and a tangled new function. Exit 0 is no verdict on new or minor rows: read them. Clone kinds are new-symbol only when EVERY member is new; short-horizon-churn is preexisting by construction. preexisting-worse= and new-symbol= partition regressions=. stale= is a FOURTH axis, never gating and never counted in regressions=: rows in the .ripwire_quality_acks ledger whose target no longer applies. api-new-surface= COUNTS the new PUBLIC symbols (never gates, not in regressions=, printed even at zero). register-macro-excluded= is a FLOOR, not a finding: symbols this run excluded from the dead-code kind because their own definition is a registered self-registering test/benchmark macro call. Never gates, never counted in regressions=, printed even at zero (zero: none excluded, not a skipped check). A gating row's next= is the one pasteable follow-up: expand on FILE:NAME, the body to fix (a duplication row names a SET and carries none). bar= on a complexity/verbosity/nesting/params row is the threshold now= is judged against (ccx 15, loc 60, nest 4, params 5). baseline="git-HEAD" means no sidecar existed, so the working tree was auto-compared against the HEAD tree — anything already committed cannot appear. at= is the git commit (plus a dirty marker when the working tree differs) this list was computed at. The registered families are doctest/Catch2 TEST_CASE, GoogleTest TEST/TEST_F/TEST_P, Google Benchmark BENCHMARK, plus any name a .ripwire_config register_macros= line adds; each registers itself through a static initializer the call graph cannot see, so zero in-edges on one is not evidence of anything. Rust #[test] and #[tokio::test] functions count too: the test harness calls them, and no call in the tree names them. declined-call-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a call the resolver declined to bind (the map's declined=) could have meant them. Never gates; absent at zero. value-ref-excluded= is a FLOOR, not a finding: symbols this run kept out of the dead-code kind only because a table, field, argument or registering decorator holds them as a VALUE (matched by name; it is not a proven call; the callers verb lists the sites; @classmethod-style wrappers do not count), the --dead-code verb's own rule. Never gates; absent at zero. IDENTITY across a rename or a move: a finding is keyed path::scope::name, which a rename would destroy, so the baseline and the .ripwire_quality_acks ledger are both re-filed into the CURRENT tree's identity before either is read, by two EXACT mechanisms — git's own rename record, and equality of a whitespace-and-name-scrubbed body hash — never a similarity heuristic. renames= is how many rename pairs were read (with no ledger, only the uncommitted renames or the A..B range, and the family appears only when one was read), rename_window_commits= how deep the commit window went, acked_by_rename= and acked_by_content= how many of the acked= suppressions each mechanism is responsible for. Three appear ONLY when true, so an absent one is not a silent no: renames_window_truncated= (history is deeper than the window), renames_truncated= (the pair cap was hit), renames_ambiguous= (an ancestor two current symbols both claim — refused rather than guessed). ORIGIN reads the re-filed baseline too, so a regression carried in with a rename is judged preexisting-worse and GATES instead of slipping through as new-symbol. FLOORS, stated because silence here would read as a guarantee: the two clone kinds key on a member-SET hash and are NOT re-filed, so a clone ack still dies on a rename (a clone group itself is held across a file rename git recorded); ORIGIN follows the rename record and an unchanged body (whitespace and its own name aside): a function keeps its identity across a rename or move git recorded no rename for when its body did not change; one whose body also changed reads as new-symbol, or as moved (never gating) when it is over a bar and nearly unchanged. Each sa row carries key= (the ack identity as stored) and why=, which is target-gone (the key names no symbol or group any more) or finding-gone (the target survived, this kind just does not fire on it). sym= and p=path:line name WHICH ack it is, and are present exactly when the key still names a live symbol: on every finding-gone row, on none of the target-gone rows (there is nothing left to name), and on neither clone kind — a clone key hashes a member SET that no single symbol carries, so those rows are unnameable by construction rather than guessed at. Hygiene disclosure only — the ledger file is never auto-edited. ROWS: sym= is the canonical id the finding regressed on; was= and now= carry the before/after value for the numeric kinds; p="path:line" is the locator (root-relative; the first-sorting member for the clone kinds; omitted, never faked, when none resolves). churn= and surface= are per-kind classification facets (short-horizon-churn's self/ambient split; api-surface's new-symbol/contract-change tier). churn= facets never gate alone: the kind gates only on 2+ COMMITTED in-window rewrites of the edited lines. Every row the header's gating= counter counts also carries a gating attribute set to 1 — marked positively, never by the ABSENCE of sev or origin. CLONE ROWS name the whole group: members= its ids (sym= on new-clone-of-reused-helper, whose now= is the helper's fan-in), tokens= its size in normalized tokens (a near pair's larger member), at= each member's file:line, in members=/sym= order. idiom= is a RECOGNIZED BODY SHAPE all members spell, from a closed set of five (threshold-ladder, switch-name-table, builder-chain, one-statement, call-sequence). idiom= alone changes nothing; a group that ALSO shares no non-keyword identifier between any two members, sits in pairwise-distinct enclosing contexts, and stays under 80 normalized tokens is an idiom COLLISION rather than a copy, and is reported minor instead of gating. Break any one of those and it gates as before, idiom= and all: two bucketing ladders over the SAME enum are a copy. The shape is read off the body's token stream and not a parse tree, so a macro-assembled body classifies as whatever its raw tokens spell — the name is printed so a reader can overrule it. sim= % alike, floored: 100 exact, else 2*LCS/(|a|+|b|) over the whole normalized bodies (the near matcher's ratio, 80-99); cover= % of a member's own body the copy shares, LCS/|body|, least over members (200 tokens sharing 40 reads 20); both absent if a body was unreadable, changed since the scan, or past 4096 tokens. new-clone-of-reused-helper is the one row for its clone group: duplication finds the same group, so no duplication row is printed beside it. sym= is the member list, helper= the reused helper, now= its fan-in (tokens= and at= read as on every clone row). -->
-<quality-delta baseline="git-HEAD" regressions="8" minor="1" acked="0" stale="234" preexisting-worse="5" new-symbol="3" gating="4" register-macro-excluded="65" api-new-surface="2" at="528b330ca+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acked_by_content="0" renames_window_tr … [line truncated: 65 more bytes on this line]
+<quality-delta baseline="git-HEAD" regressions="8" minor="1" acked="0" stale="234" preexisting-worse="5" new-symbol="3" gating="4" register-macro-excluded="65" api-new-surface="2" at="268bbb9d3+dirty" renames="89" rename_window_commits="400" acked_by_rename="0" acked_by_content="0" renames_window_tr … [line truncated: 65 more bytes on this line]
 <r kind="api-surface" sym="src/infra/sortutil.h::rw::sortutil::nonNegativeFloatDescKey" was="1" now="2" surface="contract-change" p="src/infra/sortutil.h:373" gating="1" next="--expand=src/infra/sortutil.h:nonNegativeFloatDescKey"/>
 <r kind="complexity" sym="src/infra/sortutil.h::rw::sortutil::lessByScoreDescId" was="1" now="67" bar="15" p="src/infra/sortutil.h:313" gating="1" next="--expand=src/infra/sortutil.h:lessByScoreDescId"/>
 <r kind="dead-code" sym="src/infra/sortutil.h::rw::sortutil::nonNegativeFloatAscKeyCopy" origin="new-symbol" p="src/infra/sortutil.h:383"/>
@@ -4720,9 +4727,9 @@ _Page 2 of the answer-first --for answer cut at 4,000-byte pages: page=/pages= o
 
 ```
 $ ./build/ripwire . --for="rankGraphTeleport" --page-bytes=4000:2
-<ctx task="rankGraphTeleport" at="528b330ca+dirty" schema="ripwire.for/v1" est_tokens="878" page="2" pages="2" withheld_bytes="0">
+<ctx task="rankGraphTeleport" at="268bbb9d3+dirty" schema="ripwire.for/v1" est_tokens="878" page="2" pages="2" withheld_bytes="0">
 <bodies shown="1" total="1" capped="0">
-<b t="fn" l="12466" p="src/graph.h" n="rankGraphTeleport">
+<b t="fn" l="12538" p="src/graph.h" n="rankGraphTeleport">
 <![CDATA[inline RankedGraph rankGraphTeleport( const Graph& g, const std::vector<float>& p, float alpha = 0.85f )
 {
     PROFILE_SCOPE_DESCRIBE( "rankGraph: PageRank (power iteration)" );
@@ -4757,12 +4764,12 @@ _The same --for answer with its <sigs> and <tail> rows as XML elements, one per 
 
 ```
 $ ./build/ripwire . --for="rankGraphTeleport" --rows=elements
-<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="528b330ca+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="auto" bodies="1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="2 … [line truncated: 33 more bytes on this line]
+<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="268bbb9d3+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="auto" bodies="1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="2 … [line truncated: 33 more bytes on this line]
 <sigs set="exact">
-<d l="12466" e="12494" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="780" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
+<d l="12538" e="12566" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="783" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
 <doc>PageRank with an explicit teleport / personalization vector p (Σp = 1). The prior is name-quality-biased through biasPrior() so all rank modes share one weighting seam; the transition matrix (edges</doc>inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&am … [line truncated: 31 more bytes on this line]
 <d l="501" n="The convergence disclosure contract" sc="rank — Personalized PageRank" p="docs/ARCHITECTURE.md" churn="83" amp="227" r="2">#### The convergence disclosure contract</d>
-<d l="6543" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1253" amp="1427" r="3">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>
+<d l="6621" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1255" amp="1422" r="3">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>
 </sigs>
 <tail total="3" shown="3" capped="0">
 <t p="src/graph.h"/>
@@ -4788,12 +4795,12 @@ _The same --for answer with every body its first page would carry served as the 
 
 ```
 $ ./build/ripwire . --for="rankGraphTeleport" --bodies=pointer
-<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="528b330ca+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="auto" bodies="1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="1 … [line truncated: 53 more bytes on this line]
+<ctx task="rankGraphTeleport" route="name-exact(rankGraphTeleport); anchors: rankGraphTeleport(src/graph.h)" root="." confidence="high" margin_pct="45" at="268bbb9d3+dirty" doc_mentions="2" schema="ripwire.for/v1" bundle="auto" bodies="1" doc_mentions_capped="1" doc_mentions_total="14" est_tokens="1 … [line truncated: 53 more bytes on this line]
 <sigs rseq="1" set="exact">
-<![CDATA[<d l="12466" e="12494" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="780" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
+<![CDATA[<d l="12538" e="12566" n="rankGraphTeleport" sc="rw" p="src/graph.h" cx="5" ccx="8" in="7" churn="783" amp="1025" r="1" next="--expand=src/graph.h:rankGraphTeleport">
 <doc>PageRank with an explicit teleport / personalization vector p (Σp = 1). The prior is name-quality-biased through biasPrior() so all rank modes share one weighting seam; the transition matrix (edges</doc>inline RankedGraph rankGraphTeleport( const Graph&amp; g, const std::vector&lt;float&gt;&am … [line truncated: 31 more bytes on this line]
 <d l="501" n="The convergence disclosure contract" sc="rank — Personalized PageRank" p="docs/ARCHITECTURE.md" churn="83" amp="227">#### The convergence disclosure contract</d>
-<d l="6543" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1253" amp="1427">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>]]>
+<d l="6621" n="Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`" sc="6. Correctness and quality instruments" p="docs/EVALS.md" churn="1255" amp="1422">### Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`</d>]]>
 </sigs>
 <tail total="3" shown="3" capped="0">
 <![CDATA[src/graph.h
@@ -4820,19 +4827,19 @@ _The same who-calls --for answer without the report-only grade: by default its c
 
 ```
 $ ./build/ripwire . --for="who calls rankGraphTeleport" --answer-grade=off
-<ctx task="who calls rankGraphTeleport" route="subtoken+body:declined(calls;149-carriers,4-defs)" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="7000" doc_mentions_capped="1" doc_ … [line truncated: 239 more bytes on this line]
-<callers by="subject" of="rw::rankGraphTeleport" shown="7" total="7" capped="1" d2="55" shown_d2="4" d2_capped="1" windows="1" next_total="103" next="--impact=rw::rankGraphTeleport --format=columnar --limit=103">
+<ctx task="who calls rankGraphTeleport" route="subtoken+body:declined(calls;149-carriers,4-defs)" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="7000" doc_mentions_capped="1" doc_ … [line truncated: 239 more bytes on this line]
+<callers by="subject" of="rw::rankGraphTeleport" shown="7" total="7" capped="1" d2="55" shown_d2="4" d2_capped="1" windows="1" next_total="104" next="--impact=rw::rankGraphTeleport --format=columnar --limit=104">
 <s t="fn" n="getIndex" sc="rw" p="src/mcpindex.h:1287" sites_at="1403"/>
-<s t="fn" n="rankGraph" sc="rw" p="src/graph.h:12509" sites_at="12513"/>
-<s t="fn" n="anchoredLexicalRank" sc="rw" p="src/graph.h:13178" sites_at="13229"/>
-<s t="fn" n="runDefaultMap" p="src/main.cpp:1937" sites_at="2057"/>
+<s t="fn" n="rankGraph" sc="rw" p="src/graph.h:12581" sites_at="12585"/>
+<s t="fn" n="anchoredLexicalRank" sc="rw" p="src/graph.h:13250" sites_at="13301"/>
+<s t="fn" n="runDefaultMap" p="src/main.cpp:1938" sites_at="2058"/>
 <s t="fn" n="runEval" sc="rw" p="src/eval.h:171" sites_at="328"/>
-<s t="fn" n="churnDecayRanking" p="src/main.cpp:1462" sites_at="1476"/>
-<s t="fn" n="churnRankedGraph" p="src/main.cpp:1501" sites_at="1515 1516 1530"/>
-<s t="fn" n="symbolQueryJson" sc="rw" p="src/mcpverbs.h:809" d="2"/>
-<s t="fn" n="forTaskText" sc="rw" p="src/mcpverbs.h:2749" d="2"/>
-<s t="fn" n="pathText" sc="rw" p="src/mcpverbs.h:4242" d="2"/>
-<s t="fn" n="fetchBody" sc="rw" p="src/mcpverbs.h:6119" d="2"/>
+<s t="fn" n="churnDecayRanking" p="src/main.cpp:1463" sites_at="1477"/>
+<s t="fn" n="churnRankedGraph" p="src/main.cpp:1502" sites_at="1516 1517 1531"/>
+<s t="fn" n="symbolQueryJson" sc="rw" p="src/mcpverbs.h:810" d="2"/>
+<s t="fn" n="forTaskText" sc="rw" p="src/mcpverbs.h:2750" d="2"/>
+<s t="fn" n="pathText" sc="rw" p="src/mcpverbs.h:4243" d="2"/>
+<s t="fn" n="fetchBody" sc="rw" p="src/mcpverbs.h:6124" d="2"/>
 </callers>
 ... [22 more line(s); run it to see the whole thing]
 ```
@@ -4857,7 +4864,7 @@ _The same --defs answer without the signature line: by default each row carries 
 $ ./build/ripwire . --defs=main,rankGraphTeleport --def-sigs=off
 <!-- ripwire defs schema=ripwire.defs/v1: per <name q= defs=> the parsed definitions the name binds (defs= groups; a prototype with its definition is one): <d n= t= p= sel= lang= class=source|test in=>, sel= binds that one alone in any SYM verb, in= distinct callers (a floor); source first, then in=, then path. window: shown= offset= (capped=1 cut). root=: p= relative to it. <d in=N>: N callers in the index (absent: not measured). next=: the one pasteable follow-up. name data_defs=K: data keys or doc headings of that name (JSON/YAML key, markdown heading), not code, not in defs=. name shown=K offset=M: rows M..M+K of defs=; next= pages the rest. name next=: the next page, or (defs=0) the single-name call whose refusal names near names. d e=: last line. d by=: its callers in other non-test files when 1-6, file:L name. name set=exact: every parsed definition the name binds is a row here. name set=floor why=: at least these, cut (a window of defs=), defs:K (K untied, unproven_defs=). -->
 <defs schema="ripwire.defs/v1" root=".">
-<name q="main" defs="198" data_defs="6" shown="16" offset="0" next="--defs=main --offset=16 --def-sigs=off" set="floor" why="cut">
+<name q="main" defs="199" data_defs="6" shown="16" offset="0" next="--defs=main --offset=16 --def-sigs=off" set="floor" why="cut">
 <d n="main" t="fn" p="docs/counts_snapshot.py:230" sel="docs/counts_snapshot.py:main" lang="py" class="source" in="1" e="265"/>
 <d n="main" t="fn" p="docs/docs_commands_build.py:900" sel="docs/docs_commands_build.py:main" lang="py" class="source" in="1" e="980"/>
 <d n="main" t="fn" p="scripts/changelog_assemble.py:170" sel="scripts/changelog_assemble.py:main" lang="py" class="source" in="1" e="204"/>
@@ -4865,7 +4872,7 @@ $ ./build/ripwire . --defs=main,rankGraphTeleport --def-sigs=off
 <d n="main" t="fn" p="scripts/optremarks.py:300" sel="scripts/optremarks.py:main" lang="py" class="source" in="1" e="385"/>
 <d n="main" t="fn" p="scripts/pgocorpus.py:565" sel="scripts/pgocorpus.py:main" lang="py" class="source" in="1" e="584"/>
 <d n="main" t="fn" p="scripts/tidyadvisory_diff.py:313" sel="scripts/tidyadvisory_diff.py:main" lang="py" class="source" in="1" e="338"/>
-<d n="main" t="fn" p="src/main.cpp:5009" sel="src/main.cpp:main" lang="cpp" class="source" in="0" e="5070"/>
+<d n="main" t="fn" p="src/main.cpp:5027" sel="src/main.cpp:main" lang="cpp" class="source" in="0" e="5089"/>
 <d n="main" t="fn" p="src/tsprobe.cpp:70" sel="src/tsprobe.cpp:main" lang="cpp" class="source" in="0" e="191"/>
 <d n="main" t="fn" p="bench/agentloop/analyze.py:512" sel="bench/agentloop/analyze.py:main" lang="py" class="test" in="1" e="527"/>
 ... [11 more line(s); run it to see the whole thing]
@@ -4883,13 +4890,13 @@ _The same where-defined question with the subject reading off: by default the qu
 
 ```
 $ ./build/ripwire . --for='Where is `rankGraphTeleport` defined?' --qsubject=off
-<ctx task="Where is `rankGraphTeleport` defined?" route="name-exact(`rankGraphTeleport`); anchors: `rankGraphTeleport`(syntax)" root="." at="528b330ca+dirty" schema="ripwire.for/v1" shape="tiny" stop="exact: every definition of rankGraphTeleport in the indexed tree, with its lines. Nothing more to f … [line truncated: 73 more bytes on this line]
+<ctx task="Where is `rankGraphTeleport` defined?" route="name-exact(`rankGraphTeleport`); anchors: `rankGraphTeleport`(syntax)" root="." at="268bbb9d3+dirty" schema="ripwire.for/v1" shape="tiny" stop="exact: every definition of rankGraphTeleport in the indexed tree, with its lines. Nothing more to f … [line truncated: 73 more bytes on this line]
 <!-- root= is the crawl root; p= below is RELATIVE to it (single-root only; absent => p= is ingest's own path, unchanged); at=this commit(+dirty). weak="1" [cut: doc_mentions_capped="1" doc_mentions_total="14" — an indexing cap dropped content not shown here] est_tokens= prices this bundle in tokens -->
 <!-- lookup page (a named location): each sigs line is P:L-E N, a definition (path:first-last line, name), best first; a definition of the named symbol adds | SIG, its signature up to the body (cut with an ellipsis past 90 B); stop= says every definition of the named symbol is a line here -->
 <sigs shown="3" total="3" set="exact">
-<![CDATA[src/graph.h:12466-12494 rankGraphTeleport | <doc>PageRank with an explicit teleport / personalization vector p (Σp = 1). The prior is…
+<![CDATA[src/graph.h:12538-12566 rankGraphTeleport | <doc>PageRank with an explicit teleport / personalization vector p (Σp = 1). The prior is…
 docs/ARCHITECTURE.md:501 The convergence disclosure contract
-docs/EVALS.md:6543 Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`]]>
+docs/EVALS.md:6621 Wave-2 adversarial verification (2026-08-19) — six probes against `aa97c9e`]]>
 </sigs>
 <edges shown="3" total="3">
 <![CDATA[calls src/infra/profileScope.h:1282 PROFILE_SCOPE_DESCRIBE, src/pagerank.cpp:99 pageRankDouble, src/infra/profileScope.h:1296 PROFILE_SCOPE_DESCRIBE]]>
@@ -4926,7 +4933,7 @@ $ ./build/ripwire . --defs=rankGraphTeleport --lookup-stop=off
 <!-- ripwire defs schema=ripwire.defs/v1: per <name q= defs=> the parsed definitions the name binds (defs= groups; a prototype with its definition is one): <d n= t= p= sel= lang= class=source|test in=>, sel= binds that one alone in any SYM verb, in= distinct callers (a floor); source first, then in=, then path. root=: p= relative to it. <d in=N>: N callers in the index (absent: not measured). d e=: last line. d by=: its callers in other non-test files when 1-6, file:L name. name set=exact: every parsed definition the name binds is a row here. d sig=: the signature up to the body, cut past 90 B with an ellipsis. -->
 <defs schema="ripwire.defs/v1" root=".">
 <name q="rankGraphTeleport" defs="1" set="exact">
-<d n="rankGraphTeleport" t="fn" p="src/graph.h:12466" sel="rankGraphTeleport" lang="cpp" class="source" in="7" e="12494" by="src/eval.h:171 runEval, src/main.cpp:1462 churnDecayRanking, src/mcpindex.h:1287 getIndex, src/main.cpp:1501 churnRankedGraph, src/main.cpp:1937 runDefaultMap" sig="inline Ran … [line truncated: 100 more bytes on this line]
+<d n="rankGraphTeleport" t="fn" p="src/graph.h:12538" sel="rankGraphTeleport" lang="cpp" class="source" in="7" e="12566" by="src/eval.h:171 runEval, src/main.cpp:1463 churnDecayRanking, src/mcpindex.h:1287 getIndex, src/main.cpp:1502 churnRankedGraph, src/main.cpp:1938 runDefaultMap" sig="inline Ran … [line truncated: 100 more bytes on this line]
 </name>
 </defs>
 ```
@@ -4950,8 +4957,8 @@ _The coverage page's kill switch. By default this answer's root says stop="cover
 ```
 $ ./build/ripwire . --impact=rankGraph --exploratory-stop=off
 <!-- ripwire impact schema=ripwire.impact/v1: transitive blast radius of of=: <s t= n= p=> reach set, <f p=> importers; defs= matched, reaches= their transitive callers, radius_tested= non-tests an indexed test reaches, radius_untested= the rest; importers= files that #include/import a def's file. window: shown= total= capped= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). importers_capped=/files_capped=: 1 = cut. counts_floor=1: every count is a FLOOR, never a total. graph_ambiguous=/graph_unresolved=: resolver gauge. graph_unindexed=N: N files no grammar could read (the map header's unindexed=); their calls raise neither gauge. root=: p= relative to it. pr_iters=N: PageRank iterations. shown_importers=: <f> rows (limit= sizes them). importers_next=: the call listing every importer. importers_tests=/importers_dirs=: over EVERY importer of a cut tier: test/bench/fixture files / the 3 dirs (2 path segments) holding most, dir:count. files files=/shown_files=: files the WHOLE reach set touches (rides beside a cut symbol window) / listed; rf syms= reached symbols there, d= fewest hops; files_capped=1 + files_next= when cut. <f> with no lazy=: at least one of its edges into a def file is load-time. <def ix= t= sc= p=>: defs= groups: definition, then tied declarations (same ix=). all_next=: the ONE call listing every row of total= (same rows, columnar); next_offset= pages. <s d=N>: hops to of= (1 = direct caller), set where it changes. by_depth=k:n: n of reaches= at depth k, shallowest rows first. <t p= sym=>: the cut window's rows past the first 10, one per file: sym= names each function there as name:L, without its row attributes. rows_next=: the call serving the t rows as s rows. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. next=: the one pasteable follow-up. -->
-<impact schema="ripwire.impact/v1" of="rankGraph" defs="1" reaches="55" by_depth="1:14,2:11,3:11,4:11,5:6,6:2" importers="84" shown_importers="40" importers_capped="1" importers_next="--impact=rankGraph --limit=84 --exploratory-stop=off" importers_tests="2" importers_dirs="src:82,test:2" radius_test … [line truncated: 412 more bytes on this line]
-<def ix="1" t="fn" sc="rw" p="src/graph.h:12509"/>
+<impact schema="ripwire.impact/v1" of="rankGraph" defs="1" reaches="56" by_depth="1:14,2:11,3:11,4:12,5:6,6:2" importers="84" shown_importers="40" importers_capped="1" importers_next="--impact=rankGraph --limit=84 --exploratory-stop=off" importers_tests="2" importers_dirs="src:82,test:2" radius_test … [line truncated: 412 more bytes on this line]
+<def ix="1" t="fn" sc="rw" p="src/graph.h:12581"/>
 <files files="14" shown_files="14" files_capped="0">
 <rf p="src/main.cpp" syms="9" d="1"/>
 <rf p="src/mcpverbs.h" syms="6" d="1"/>
@@ -4962,7 +4969,7 @@ $ ./build/ripwire . --impact=rankGraph --exploratory-stop=off
 <rf p="src/rankcache.h" syms="1" d="1"/>
 <rf p="src/verbs_change.h" syms="1" d="1"/>
 <rf p="src/verbs_forroute.h" syms="11" d="2"/>
-<rf p="src/verbs_for.h" syms="9" d="2"/>
+<rf p="src/verbs_for.h" syms="10" d="2"/>
 ... [17 more line(s); run it to see the whole thing]
 ```
 
@@ -4984,19 +4991,19 @@ _Same question, never routed: the --for answer itself, answer-first and paged �
 
 ```
 $ ./build/ripwire . --for='who calls `rankGraphTeleport`' --no-verb-route
-<ctx task="who calls `rankGraphTeleport`" route="subtoken+body:declined(calls;149-carriers,4-defs)" root="." confidence="low" margin_pct="0" at="528b330ca+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="7000" doc_mentions_capped="1" do … [line truncated: 281 more bytes on this line]
-<callers by="subject" of="rw::rankGraphTeleport" shown="7" total="7" capped="1" d2="55" shown_d2="4" d2_capped="1" windows="1" next_total="103" next="--impact=rw::rankGraphTeleport --format=columnar --limit=103" set="floor" why="degraded">
+<ctx task="who calls `rankGraphTeleport`" route="subtoken+body:declined(calls;149-carriers,4-defs)" root="." confidence="low" margin_pct="0" at="268bbb9d3+dirty" doc_mentions="6" schema="ripwire.for/v1" bundle="compact" bodies="0" reason="compact-route" budget_bytes="7000" doc_mentions_capped="1" do … [line truncated: 281 more bytes on this line]
+<callers by="subject" of="rw::rankGraphTeleport" shown="7" total="7" capped="1" d2="55" shown_d2="4" d2_capped="1" windows="1" next_total="104" next="--impact=rw::rankGraphTeleport --format=columnar --limit=104" set="floor" why="degraded">
 <s t="fn" n="getIndex" sc="rw" p="src/mcpindex.h:1287" sites_at="1403"/>
-<s t="fn" n="rankGraph" sc="rw" p="src/graph.h:12509" sites_at="12513"/>
-<s t="fn" n="anchoredLexicalRank" sc="rw" p="src/graph.h:13178" sites_at="13229"/>
-<s t="fn" n="runDefaultMap" p="src/main.cpp:1937" sites_at="2057"/>
+<s t="fn" n="rankGraph" sc="rw" p="src/graph.h:12581" sites_at="12585"/>
+<s t="fn" n="anchoredLexicalRank" sc="rw" p="src/graph.h:13250" sites_at="13301"/>
+<s t="fn" n="runDefaultMap" p="src/main.cpp:1938" sites_at="2058"/>
 <s t="fn" n="runEval" sc="rw" p="src/eval.h:171" sites_at="328"/>
-<s t="fn" n="churnDecayRanking" p="src/main.cpp:1462" sites_at="1476"/>
-<s t="fn" n="churnRankedGraph" p="src/main.cpp:1501" sites_at="1515 1516 1530"/>
-<s t="fn" n="symbolQueryJson" sc="rw" p="src/mcpverbs.h:809" d="2"/>
-<s t="fn" n="forTaskText" sc="rw" p="src/mcpverbs.h:2749" d="2"/>
-<s t="fn" n="pathText" sc="rw" p="src/mcpverbs.h:4242" d="2"/>
-<s t="fn" n="fetchBody" sc="rw" p="src/mcpverbs.h:6119" d="2"/>
+<s t="fn" n="churnDecayRanking" p="src/main.cpp:1463" sites_at="1477"/>
+<s t="fn" n="churnRankedGraph" p="src/main.cpp:1502" sites_at="1516 1517 1531"/>
+<s t="fn" n="symbolQueryJson" sc="rw" p="src/mcpverbs.h:810" d="2"/>
+<s t="fn" n="forTaskText" sc="rw" p="src/mcpverbs.h:2750" d="2"/>
+<s t="fn" n="pathText" sc="rw" p="src/mcpverbs.h:4243" d="2"/>
+<s t="fn" n="fetchBody" sc="rw" p="src/mcpverbs.h:6124" d="2"/>
 </callers>
 ... [23 more line(s); run it to see the whole thing]
 ```
@@ -5017,7 +5024,7 @@ _The session legend dictionary the MCP server serves as ripwire://legend-dict/fu
 
 ```
 $ ./build/ripwire . --legend-dict
-ripwire legend dictionary ripwire.dict/v1 dictv=4194771ee49870b9 entries=1400
+ripwire legend dictionary ripwire.dict/v1 dictv=9bd7cceed70cbde3 entries=1401
 <about legend="ref" dict= dictv=>: this LAST child is only the legend pointer; the root keeps every attribute it carries inline, unchanged (schema=, each count, cut and floor); rows follow it; legend="ref": a definition is sent once per session (this dictionary's core, or the first answer that needs … [line truncated: 80 more bytes on this line]
 schema=ripwire.KEY/v1: the line ripwire.KEY/v1 below reads the answer's rows
 window: shown= total= capped= has_more= next_offset= offset= limit= page a list (capped=1 cut; next_offset= pastes as offset=)
@@ -5040,7 +5047,7 @@ ripwire.pack-top-n/v1 <ctx>: the ranked map plus <src p=> bodies of the top-N sy
 
 **Answers:** say which legend tiers you HOLD;
 
-their definitions are left out of the answer you HOLD those legend tiers: every line `ripwire --legend-dict=core` (or =KEY) printed, read by you. HAVE is the have= on that text's line 1; several join with commas. The answer takes the ref posture: rows first, the root unchanged, a closing <about legend="ref" have="core" …/> naming what was assumed. A definition you hold is left out; one you do NOT hold stays in THIS answer, in a comment after its rows — nothing is ever left to a dictionary you were only pointed at. The flag is an ASSERTION the binary cannot check: have= echoes argv, not receipt. Measured on 453 answers of 12 verbs, five corpora: the core repays in 11 calls (9 over the 388 that are not --for); a pack within 3 calls of its verb; core + the verb's pack keeps 86 % of what holding everything saves. --for answers are not reduced (0 of 65), and say so on stderr. Under about 10 calls pass nothing. REFUSED: an empty value; any value that is no tier of this binary, even beside a valid one; --mcp/--listen/--lsp; --legend=full. The whole dictionary's dictv= is a valid HAVE too (have="full"), about 160 KB (about 130 calls to repay, measured at 131 KB).
+their definitions are left out of the answer you HOLD those legend tiers: every line `ripwire --legend-dict=core` (or =KEY) printed, read by you. HAVE is the have= on that text's line 1; several join with commas. The answer takes the ref posture: rows first, the root unchanged, a closing <about legend="ref" have="core" …/> naming what was assumed. A definition you hold is left out; one you do NOT hold stays in THIS answer, in a comment after its rows — nothing is ever left to a dictionary you were only pointed at. The flag is an ASSERTION the binary cannot check: have= echoes argv, not receipt. Measured on 453 answers of 12 verbs, five corpora: the core repays in 11 calls (9 over the 388 that are not --for); a pack within 3 calls of its verb; core + the verb's pack keeps 86 % of what holding everything saves. --for answers are not reduced (0 of 65), and say so on stderr. Under about 10 calls pass nothing. REFUSED: an empty value; any value that is no tier of this binary, even beside a valid one; --mcp/--listen/--lsp; --legend=full. The whole dictionary's dictv= is a valid HAVE too (have="full"), about 180 KB (about 130 calls to repay, measured at 131 KB).
 
 **Shaped by:** `--legend`, `--legend-dict`, `--legend-seen`
 
@@ -5116,7 +5123,7 @@ _The family join: per function, which of four orthogonal evidence families fire,
 ```
 $ ./build/ripwire . --ensemble --limit=8
 <!-- ripwire ensemble schema=ripwire.ensemble/v1: four orthogonal evidence families joined, ranked by DISTINCT families fired (no composite score): <s p= n= fam= of= fired=>. window: total= has_more= next_offset= offset= limit= (capped=1 cut; next_offset= pastes as offset=). syms_capped=/files_capped=: 1 = cut. at=: commit+dirty+shallow. root=: p= relative to it. eligible=N: functions and methods with a body, the denominator; ranked + no_family = eligible. no_family=N: eligible symbols where no family fired. bar_ccx=/bar_loc=/bar_nest=/bar_params=: absolute structural bars: cognitive cx, lines, nesting, params. rcut=N: ranks the worst readability decile covers (1 to 40); rrank= inside it fires structural. rmeasured=N: functions the readability lens measured. hcut=N: file ranks the worst churn decile covers (1 to 40); hrank= inside it fires historical. hranked=N: files with any in-window commit; 0 = historical family unavailable. cfiles=N: indexed files the confusion (atom) pack can read: C/C++/ObjC/CUDA. cscope=N: eligible symbols in those files; 0 = confusion family unavailable. lscope=N: eligible symbols in a language the naming pack reads; 0 = lexical family unavailable. shown_syms=N: symbol rows printed; the rest page with offset=next_offset. shown_files=N: file rows printed (fixed cap 20, not paged); files_capped=1 = rows dropped. e f=: the fired family: structural, lexical, confusion or historical. why=: the measurements that crossed, space separated; rule*N = that rule fired N times. top=: the file's most corroborated symbol (most families on one symbol). top_l=: that symbol's line. top_fam=N: families fired on top=, the stronger claim; file rows rank by it. union_fam=N: distinct families firing anywhere in the file (weaker: may be different symbols). union=: the names of those families. syms=N: symbols in the file where at least one family fired. families=N: evidence families joined; ranked=N: symbols at least one fired on; window=: the git span the historical family read. -->
-<ensemble schema="ripwire.ensemble/v1" families="4" eligible="29037" ranked="10704" no_family="18333" bar_ccx="15" bar_loc="60" bar_nest="4" bar_params="5" rcut="40" rmeasured="29037" hcut="40" hranked="5222" window="12mo" cfiles="1225" cscope="16261" lscope="29037" shown_syms="8" syms_capped="1" sh … [line truncated: 126 more bytes on this line]
+<ensemble schema="ripwire.ensemble/v1" families="4" eligible="29199" ranked="10756" no_family="18443" bar_ccx="15" bar_loc="60" bar_nest="4" bar_params="5" rcut="40" rmeasured="29199" hcut="40" hranked="5212" window="12mo" cfiles="1226" cscope="16380" lscope="29199" shown_syms="8" syms_capped="1" sh … [line truncated: 126 more bytes on this line]
 <s p="src/gitmine.h:2361" n="addRootFilesToGitPathIndex" fam="4" of="4" fired="structural,lexical,confusion,historical">
 <e f="structural" why="ccx=25 ev=6"/>
 <e f="lexical" why="naming-wordy"/>
@@ -5151,10 +5158,10 @@ _Drop matching paths (repeatable) before ranking._
 ```
 $ ./build/ripwire . --exclude=present --exclude=bench --top-k=5
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=4938 symbols=47651 edges=51790 shown=5 est_tokens=4454 ambiguous=4580 unresolved=21554 locality_pinned=15 external=11066 declined=49289 extent_suspect_syms=12 macro_blanked_files=7 unindexed="txt:69,xml:62,mod:33,scm:25,tsv:12,golden:7" unindexed_exts=19 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="4454" pr_iters="39">
+<!-- files=4929 symbols=47877 edges=52179 shown=5 est_tokens=4459 ambiguous=4596 unresolved=21631 locality_pinned=15 external=11161 declined=49599 extent_suspect_syms=12 macro_blanked_files=7 unindexed="txt:69,xml:62,mod:33,scm:25,tsv:12,golden:7" unindexed_exts=18 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="4459" pr_iters="39">
 <f p="src/infra/nodekind.h" layer="infra">
-<s t="fn" n="kindIs" sc="rw" k="0.0031">
+<s t="fn" n="kindIs" sc="rw" k="0.0030">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
@@ -5182,14 +5189,14 @@ _Full map re-ranked with teleport toward git-changed files — recorded against 
 ```
 $ ./build/ripwire . --map-diff --top-k=5
 <!-- ripwire map-diff schema=ripwire.map-diff/v1: the ranked map anchored at at=: what the diff touched, the map's row vocabulary. est_tokens=: price as emitted (an upper bound under compact). at=: commit+dirty+shallow. root=: p= relative to it. pr_iters=N: PageRank iterations. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). changed=K: K indexed git-changed files seed the PageRank teleport (0: uniform, incl. no git). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. layer=: built-in arch layer (game|infra|render|math|audio|ai|test) from a dir name in p=; absent if none. f p=: a file; s t= n=: kind, name; c n=: a resolved callee. s k=: rank. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=5 est_tokens=1123 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 changed=0 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map-diff/v1" at="528b330ca+dirty" root="." est_tokens="1123" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=5 est_tokens=1123 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 changed=0 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map-diff/v1" at="268bbb9d3+dirty" root="." est_tokens="1123" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -5216,14 +5223,14 @@ _Explicit incremental cache at a path OUTSIDE the repo (first call writes it)._
 ```
 $ ./build/ripwire . --cache=<scratch>/aux/warm2.ripwirecache --top-k=3
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=3 est_tokens=4477 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="4477" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -5266,14 +5273,14 @@ _Force a cold parse (bypass the warm TMPDIR cache) — shows the cold-vs-warm co
 ```
 $ ./build/ripwire . --no-cache --top-k=3
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=3 est_tokens=4477 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="4477" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -5297,14 +5304,14 @@ _Crawl paths the repo's own .gitignore covers (default honours it and discloses 
 ```
 $ ./build/ripwire . --no-ignore --top-k=3
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=3 est_tokens=4477 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="4477" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -5333,8 +5340,8 @@ _Skip files above a size bound before parsing (note the corpus shrink in the hea
 ```
 $ ./build/ripwire . --max-file-size=8K --top-k=3
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. -->
-<!-- files=3756 symbols=15044 edges=4913 shown=3 est_tokens=2098 ambiguous=388 unresolved=1320 locality_pinned=5 external=1397 declined=1716 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=1481 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="2098" pr_iters="37">
+<!-- files=3741 symbols=15031 edges=4949 shown=3 est_tokens=2090 ambiguous=388 unresolved=1329 locality_pinned=5 external=1400 declined=1712 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=1486 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="2090" pr_iters="37">
 <f p="test/forcallerhopfix/d2inherit/pycap/m.py" layer="test">
 <s t="fn" n="post_entry" sc="Ledger" k="0.0016">
 </s>
@@ -5413,14 +5420,14 @@ _Eval-only: a per-call-site census of WHICH mechanism resolved each call, and th
 ```
 $ ./build/ripwire . --pin-census=<scratch>/aux/pin_census.tsv --top-k=3
 <!-- ripwire map schema=ripwire.map/v1: ranked symbol map: <f p= layer=> groups <s t= n= sc= k= amb=> rows (k= rank), <c n=> resolved callees; the header comment is data. est_tokens=: price as emitted (an upper bound under compact). root=: p= relative to it. pr_iters=N: PageRank iterations. <inv listed= unlisted=>: files the ranked rows show / do not (sum = files=), each named or counted below. <entry p= n=>: a program entry by its language's convention (C/Go/Rust main, Java/C# static main, a script main its module scope calls, __main__.py), callees as c rows; manifest entries not read. <ls p= n= f=>: n= unshown files under dir p=; f= names its code files, the rest (tests, docs, config, test/doc/example dirs) counted. declined=K: K call sites without edges, including inert Elixir quote sites after unquote/unquote_splicing re-entry. external=K: K calls proven outside the tree, no edge. locality_pinned=K: K calls pinned by locality alone (a guess). extent_suspect_syms=K: K defs failed containment, corpus-wide. macro_blanked_files=K: K files indexed from a macro-blanked re-parse. prov=scip|binding|import|split|final-segment: how that <c> edge bound (absent: one unique name); split = one arm of an amb= pick; final-segment = a qualified type matched by last name only. files=/symbols=: files and symbols indexed; edges= distinct call edges; shown= symbols printed, a merged row counting each def; ambiguous= calls split over several defs, corpus-wide; unresolved= calls with in-tree evidence and no edge (every def language-filtered or unreachable, or binding refused); order= rows by rank (important-first, important-last; (auto:fill) = flipped past a size threshold) or by path (stable). skipped_oversize=K: K files over a size ceiling, not indexed. unindexed=ext:N: N text files of that extension no grammar reads (6 extensions at most). unindexed_exts=E: E such extensions in all, the list cut. <c via="name">: that callee matched by name alone (receiver unproven); it does NOT mean the edge is false. sc=: enclosing scope; the full id is p::sc::n (p= of the row or its <f>) and selectors take it. amb=K: K calls split over several defs. -->
-<!-- files=5222 symbols=52170 edges=53469 shown=3 est_tokens=4477 ambiguous=4635 unresolved=22563 locality_pinned=15 external=13874 declined=51919 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=25 order=important-first -->
-<r schema="ripwire.map/v1" root="." est_tokens="4477" pr_iters="38">
+<!-- files=5212 symbols=52394 edges=53858 shown=3 est_tokens=4482 ambiguous=4651 unresolved=22640 locality_pinned=15 external=13969 declined=52229 extent_suspect_syms=12 macro_blanked_files=7 skipped_oversize=15 unindexed="txt:95,tsv:72,xml:62,jsonl:33,mod:33,scm:25" unindexed_exts=24 order=important-first -->
+<r schema="ripwire.map/v1" root="." est_tokens="4482" pr_iters="38">
 <f p="src/infra/nodekind.h" layer="infra">
 <s t="fn" n="kindIs" sc="rw" k="0.0029">
 </s>
 </f>
 <f p="src/infra/namesplit.h" layer="infra">
-<s t="fn" n="isIdentChar" sc="namesplit" k="0.0029">
+<s t="fn" n="isIdentChar" sc="namesplit" k="0.0028">
 </s>
 </f>
 <f p="src/infra/Diagnostics.h" layer="infra">
@@ -5441,7 +5448,7 @@ _initialize + tools/list: the manifest an agent host loads at session start — 
 
 ```
 $ ./build/ripwire '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | ./build/ripwire --mcp
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ripwire","version":"0.7.1-dev+g528b330ca"},"capabilities":{"tools":{},"resources":{}},"instructions":"Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus uses befo … [line truncated: 755 more bytes on this line]
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ripwire","version":"0.7.1-dev.8+gdbad6333a.dirty"},"capabilities":{"tools":{},"resources":{}},"instructions":"Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus u … [line truncated: 763 more bytes on this line]
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"analyze","description":"Architecture map for a directory: signatures and the call graph for the top symbols. Use when landing cold, before reading files ('for' for a task, find_symbol for one symbol). MEMBERSHIP is the PageRank top-K; rows come in  … [line truncated: 539 more bytes on this line]
 {"name":"rank_by","description":"The SAME architecture map 'analyze' serves, ranked by a different signal instead of plain PageRank. rank_by = pagerank (default; unbiased, so it can differ from 'analyze' on a tree with uncommitted changes), authority (core APIs), hub (entrypoints) or rrf (all three  … [line truncated: 805 more bytes on this line]
 {"name":"find_symbol","description":"A symbol's 1-hop neighborhood: the symbol (with a fetch_body handle) plus direct callers (calledBy) and callees (calls). Transitive reach: 'impact'; read/write/import sites: 'uses'. JSON; both arrays are FLOORS and the payload says why. valueRefs/valueCallees: va … [line truncated: 967 more bytes on this line]
@@ -5467,11 +5474,11 @@ _--mcp-legend=inline: every answer of the stdio session carries its own legend (
 
 ```
 $ ./build/ripwire '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whereis","arguments":{"path":".","symbol":"rankGraphTeleport"}}}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"whereis","arguments":{"path":".","symbol":"computeOnePairOverlap"}}}' | ./build/ripwire --mcp --mcp-legend=inline
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ripwire","version":"0.7.1-dev+g528b330ca"},"capabilities":{"tools":{},"resources":{}},"instructions":"Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus uses befo … [line truncated: 752 more bytes on this line]
-{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"<!-- ripwire whereis schema=ripwire.whereis/v1: every LOCAL ref whose tree holds sym= (refs_scanned=, blobs=), HEAD first: <hit ref= tip= date= p= l= kind= t=>. window: shown= total= capped= has_more= next_offset= offset= limit= (ca … [line truncated: 20872 more bytes on this line]
-"_index":"[index: files=5222 symbols=52171 hash=1a2da82e]","_fresh":"ok"}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ripwire","version":"0.7.1-dev.8+gdbad6333a.dirty"},"capabilities":{"tools":{},"resources":{}},"instructions":"Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus u … [line truncated: 760 more bytes on this line]
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"<!-- ripwire whereis schema=ripwire.whereis/v1: every LOCAL ref whose tree holds sym= (refs_scanned=, blobs=), HEAD first: <hit ref= tip= date= p= l= kind= t=>. window: shown= total= capped= has_more= next_offset= offset= limit= (ca … [line truncated: 21018 more bytes on this line]
+"_index":"[index: files=5212 symbols=52395 hash=3059b830]","_fresh":"ok"}}
 {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"<!-- ripwire whereis schema=ripwire.whereis/v1: every LOCAL ref whose tree holds sym= (refs_scanned=, blobs=), HEAD first: <hit ref= tip= date= p= l= kind= t=>. window: shown= capped= (capped=1 cut). at=: commit+dirty+shallow. next= … [line truncated: 2880 more bytes on this line]
-"_index":"[index: files=5222 symbols=52171 hash=1a2da82e]","_fresh":"ok"}}
+"_index":"[index: files=5212 symbols=52395 hash=3059b830]","_fresh":"ok"}}
 ```
 
 ### `--mcp-tools=LIST`
@@ -5486,7 +5493,7 @@ _--mcp-tools=core: the server lists only the core profile's tools (explore, batc
 
 ```
 $ ./build/ripwire '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | ./build/ripwire --mcp --mcp-tools=core
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ripwire","version":"0.7.1-dev+g528b330ca"},"capabilities":{"tools":{},"resources":{}},"instructions":"Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus uses befo … [line truncated: 972 more bytes on this line]
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ripwire","version":"0.7.1-dev.8+gdbad6333a.dirty"},"capabilities":{"tools":{},"resources":{}},"instructions":"Map before reading files. Start a new task with explore; use from_trace for an error; use impact plus u … [line truncated: 980 more bytes on this line]
 {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"fetch_body","description":"Full (or partial-range) source of a symbol's definition, addressed by the stable `handle` a read verb attached to it (bodies on request, not by default). start_line/end_line: optional, 1-based, INCLUSIVE, BODY-RELATIVE (l … [line truncated: 911 more bytes on this line]
 {"name":"quality_delta","description":"Your PR self-check, run every time you think a change is DONE — pairs with the CLI-only --test-gate (names the tests to run + the untested blast radius; not MCP-exposed) to form the pre-PR gate. Reports ONLY what your tree made WORSE vs baseline, in 14 kinds  … [line truncated: 841 more bytes on this line]
 {"name":"impact","description":"IS IT SAFE TO CHANGE X? — the TRANSITIVE blast radius of a symbol via calls, nearest first (d= hop depth), then PageRank. Use before modifying or deleting a symbol; find_referencing_symbols is direct callers only, 'uses' adds read/write/import sites. Call edges are  … [line truncated: 877 more bytes on this line]
@@ -5575,14 +5582,14 @@ _Self-eval: co-change recall vs BM25._
 $ ./build/ripwire . --eval
 ripwire --eval  (co-change recovery, averaged over 80 historical commits)
   ranker     recall@5  recall@10  recall@20
-  ripwire        0.5%       1.4%       3.5%
-  BM25           4.6%      13.5%      15.4%
-  BM25sub        9.6%      13.7%      17.1%
-  BM25body      18.2%      21.0%      26.4%
-  fused          2.9%       7.6%      15.0%
-  anchored      18.2%      20.7%      26.2%
-  same-dir       0.0%       4.5%       6.8%
-  random         0.1%       0.2%       0.4%   <- floor (random ranking over F=5222 files)
+  ripwire        1.5%       3.0%       5.3%
+  BM25           8.1%      13.4%      15.9%
+  BM25sub       13.3%      16.7%      19.8%
+  BM25body      19.3%      23.9%      32.2%
+  fused          1.9%       9.2%      18.0%
+  anchored      19.3%      23.9%      31.9%
+  same-dir       0.0%       1.7%       3.9%
+  random         0.1%       0.2%       0.4%   <- floor (random ranking over F=5212 files)
   note: `ripwire` here is the DEFAULT MAP's structural-only PageRank (importance, not
         relatedness) — it is NOT what a --for/--query retrieval call ranks with. BM25 /
         BM25sub / BM25body are QUERY-TIME lexical rankers (whole-name / subtoken /
@@ -5605,19 +5612,19 @@ _Known-item retrieval eval: MRR + recall@k per ranker per query mode._
 ```
 $ ./build/ripwire . --eval-retrieval
 ripwire --eval-retrieval  (known-item, 4000 doc-commented symbols; gold is in-corpus by construction)
-  sample: population=14429 scored=4000 rule=smallest-key CAPPED — a SUBSET, not the population
+  sample: population=14540 scored=4000 rule=smallest-key CAPPED — a SUBSET, not the population
           (smallest fnv1a64(scope::name) over the population, cut on the key so an identity is never split;
            path- and order-independent, but a corpus this size is NOT graded exhaustively — say so when citing it)
   ingest: lex=rich (persisted subtoken stats; no per-query corpus re-tokenize)
   ranker    query-mode     MRR  recall@1  recall@5 recall@10
-  subtoken  name         0.656     52.3%     82.0%     87.7%
-  subtoken  doc-phrase   0.874     85.2%     89.4%     90.4%
-  name-exact name         0.882     80.4%     94.2%     96.4%
+  subtoken  name         0.657     52.2%     82.2%     87.8%
+  subtoken  doc-phrase   0.875     85.3%     89.6%     90.5%
+  name-exact name         0.882     80.5%     94.2%     96.4%
   name-exact doc-phrase   0.007      0.2%      1.0%      1.4%
-  anchored  name         0.668     54.6%     81.4%     86.6%
-  anchored  doc-phrase   0.866     84.1%     89.0%     89.7%
-  routed    name         0.883     80.5%     94.3%     96.5%
-  routed    doc-phrase   0.872     85.2%     89.2%     90.2%
+  anchored  name         0.669     54.7%     81.7%     86.7%
+  anchored  doc-phrase   0.867     84.2%     89.1%     89.9%
+  routed    name         0.884     80.6%     94.3%     96.5%
+  routed    doc-phrase   0.874     85.3%     89.4%     90.3%
 ... [6 more line(s); run it to see the whole thing]
 ```
 
@@ -5663,7 +5670,7 @@ _Version + short build info._
 
 ```
 $ ./build/ripwire --version
-ripwire 0.7.1-dev+g528b330ca (dev, AppleClang 21.0.0.21000101, emit=std::print, qsites=on, tiny=on, pagebudget=on, classbudget=on, act=on, rows=lines, built_from=528b330ca)
+ripwire 0.7.1-dev.8+gdbad6333a.dirty (dev, AppleClang 21.0.0.21000101, emit=std::print, qsites=on, tiny=on, pagebudget=on, classbudget=on, act=on, rows=lines, built_from=dbad6333a+dirty)
 ```
 
 **Shaped by:** `--verify`, `--no-redact`, `--metrics`, `--deps`, `--naming-locals`, `--arch`, `--quality-delta`, `--ack-only`
