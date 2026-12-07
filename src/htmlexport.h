@@ -2699,11 +2699,13 @@ inline void writeMapSection( std::FILE* out, const IngestResult& ing, const Grap
     const std::uint32_t focusSid = focused ? mi.sidOf[ order[0] ] : kNoNode;
     rw::emitTo( out, "const FOCUS = {};\nconst FOCUS_RANKED = {};\n", focusSid == kNoNode ? -1L : long( focusSid ), focused ? ranked : 0u );
     // What the rest of the page costs, so the map layers get the remainder of the budget: the script and
-    // shell are constants, and the top-k payload is bounded per node and per edge (measured ≤ 170 B a node
-    // record with its file and module entries, ≤ 24 B an edge record).
+    // shell are constants, and the top-k payload is bounded per node and per edge (measured upper bounds).
+    constexpr std::size_t kShellBytes      = 16384;   // the document shell, CSS and the small top-k constants
+    constexpr std::size_t kNodeRecordBytes = 170;     // a NODES record with its FILES and MODULES share
+    constexpr std::size_t kEdgeRecordBytes = 24;      // a LINKS record with its confidence entry
     const std::size_t rest = sizeof( kScriptColour ) + sizeof( kScriptSim ) + sizeof( kScriptMarks ) + sizeof( kScriptDraw )
                            + sizeof( kScriptViews ) + sizeof( htmlmap::kScriptMap ) + sizeof( htmlmap::kScriptMapViews ) + sizeof( kScriptRouter )
-                           + 16384 + cap * 170 + edgeCount * 24;
+                           + kShellBytes + cap * kNodeRecordBytes + edgeCount * kEdgeRecordBytes;
     const htmlmap::MapSymbolFacts facts{ &pick.rankPos, color.tested, color.fileChurn };
     htmlmap::writeMapPayload( out, ing, g, mi, facts, htmlmap::kHtmlPageBudgetBytes > rest ? htmlmap::kHtmlPageBudgetBytes - rest : 0 );
 }
