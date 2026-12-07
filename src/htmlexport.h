@@ -35,6 +35,7 @@
 #include "infra/jsonesc.h"     // A4-F27: canonical escape core; jsonEscape below is a thin wrapper
 #include "cli.h"         // for ColorBy — the --color-by=MODE enum baked into COLOR_MODE (no cycle: cli.h pulls ingest.h/version.h only)
 #include "infra/Diagnostics.h"  // ASSUME — writeEdgePayload asserts the emitted LINKS order, which the layout depends on
+#include "htmlmap.h"     // the MAP payload: every directory, file and symbol, packed (the hierarchy views)
 
 #include <algorithm>
 #include <cmath>
@@ -292,7 +293,8 @@ static const char kScriptColour[] = R"JS(
   function colorForNode(n) {
     if (mode === 'community') return n.comm < 0 ? '#666' : commColor[n.comm % 12];
     if (mode === 'cx') return rampColor[rampStep(n.cx, CX_STEPS)];
-    if (mode === 'churn') return CHURN_OK ? rampColor[rampStep(FCHURN[n.file] || 0, CHURN_STEPS)] : '#666';
+    // a map-view record carries its own file's (or directory's hottest file's) commits; a top-k node reads FCHURN
+    if (mode === 'churn') return CHURN_OK ? rampColor[rampStep(n.churn !== undefined ? n.churn : (FCHURN[n.file] || 0), CHURN_STEPS)] : '#666';
     if (mode === 'tested') return n.ts ? TESTED_FILL : UNTESTED_FILL;
     return langColor[n.lang] || langColor['?'];
   }
@@ -526,6 +528,11 @@ static const char kScriptSim[] = R"JS(
   var labelDegreeOrder = [];     // the same set as an ARRAY in descending importance, so the declutter in
                                  // draw() places the ones that matter first and drops the collisions
   var MAX_LABELS = 24;
+  // LABELS AS YOU ZOOM. The standing set above is what the FITTED frame can hold; zoomed in, the same
+  // occupancy grid has room for more, so draw() places further names from this order (every node, by
+  // in-view degree) up to MAX_LABELS x (zoom / fitted zoom)^2 — the area the zoom bought.
+  var labelZoomOrder = [];
+  var fitScale = 0;               // the scale fitView last chose; 0 until a fit has run
   var MIN_LABEL_DEGREE = 2;      // rule 3: a node with one in-view edge is fringe and its name buys nothing
   // A node's on-screen radius band (see nodeRadiusPx). The FLOOR moved 3.0 -> 4.0 when kind became a
   // shape: shape is only a channel above roughly 8 px across, and a floor of 3.0 drew every zero-degree
@@ -598,7 +605,9 @@ static const char kScriptSim[] = R"JS(
 
   // load a subset {ids: [NODES idx...], edges: [{s,t} in NODES idx space]} into the sim, remapped to a
   // local 0..n-1 index space. Resets camera/sim state — called on every view switch.
-  function loadSubset(ids, edges) {
+  // `recs` (optional): node records built by a map view instead of NODES indices — `ids` is then ignored
+  // and each record's own (negative) gid keys the edge list.
+  function loadSubset(ids, edges, recs) {
     seed = 42;
     var gidToLocal = new Map();
     nodes = [];
@@ -613,11 +622,13 @@ static const char kScriptSim[] = R"JS(
     // proportions costs nothing (the physics is untouched, and the seeded LCG is still the same seeded
     // LCG) and fills it.
     var SPREAD_X = Math.max(W*0.7, 300), SPREAD_Y = Math.max(H*0.7, 300);
-    for (var i = 0; i < ids.length; i++) {
-      var gid = ids[i], src = NODES[gid];
+    var count = recs ? recs.length : ids.length;
+    for (var i = 0; i < count; i++) {
+      var gid = recs ? recs[i].gid : ids[i], src = recs ? recs[i] : NODES[gid];
       gidToLocal.set(gid, i);
       nodes.push({ gid: gid, label: src.label, type: src.type, lang: src.lang, rank: src.rank,
                    comm: src.comm, cx: src.cx, ts: src.ts, file: src.file,
+                   href: src.href, path: src.path, churn: src.churn,
                    x: W/2 + (rng()-0.5)*SPREAD_X, y: H/2 + (rng()-0.5)*SPREAD_Y, vx: 0, vy: 0 });
     }
     N = nodes.length;
@@ -640,7 +651,7 @@ static const char kScriptSim[] = R"JS(
       // each of them handle the absent case separately.
       var amb = edges[k].a ? 1 : 0;
       if (amb) { ambEdges++; }
-      links.push({ s: s, t: t, a: amb });
+      links.push({ s: s, t: t, a: amb, w: edges[k].w || 1 });
     }
     L = links.length;
     nbr = [];
@@ -689,6 +700,9 @@ static const char kScriptSim[] = R"JS(
       labelDegreeOrder.push(li);
       labelSet.add(li);
     }
+    labelZoomOrder = [];
+    for (var i = 0; i < N; i++) { labelZoomOrder.push(i); }
+    labelZoomOrder.sort(function(a,b){ return nodes[b].deg - nodes[a].deg || nodes[b].rank - nodes[a].rank || a - b; });
 
     // ---- module HULLS: which groups get an outline.
     //
@@ -817,7 +831,7 @@ static const char kScriptSim[] = R"JS(
         if (n.x < minX) minX = n.x;  if (n.x > maxX) maxX = n.x;
         if (n.y < minY) minY = n.y;  if (n.y > maxY) maxY = n.y;
       }
-      scale = loS;
+      scale = loS; fitScale = scale;
       ox = (W - scale*(minX+maxX))/2;
       oy = (H - scale*(minY+maxY))/2;
       return;
@@ -830,7 +844,7 @@ static const char kScriptSim[] = R"JS(
     } else {
       loS = hiS;                                       // a tiny graph: the 2.0 ceiling is the binding limit
     }
-    scale = loS;
+    scale = loS; fitScale = scale;
     var rx = offsetRange(scale, pad, false, W), ry = offsetRange(scale, pad, true, H);
     ox = (rx[0] + rx[1])/2;                            // centre the DRAWN content, not the centres
     oy = (ry[0] + ry[1])/2;
@@ -1210,16 +1224,20 @@ static const char kScriptDraw[] = R"JS(
     // fixed, so the picture is stable.
     var ARROW_LEN_PX = 7.0, ARROW_HALF_PX = 3.2, MIN_ARROW_SHAFT_PX = 13.0;
     var DASH_ON_PX = 4.0, DASH_OFF_PX = 3.5;
+    // A map view's aggregated edge carries a weight `w` (calls between two directories or files); it is drawn
+    // in one of three widths, so the six passes are (width class) x (solid, dashed). A top-k edge has w = 1.
     ctx.strokeStyle = '#8a8f98';
-    ctx.lineWidth = 0.8/scale;
     ctx.globalAlpha = 0.26;
-    for (var pass = 0; pass < 2; pass++) {
-      ctx.setLineDash(pass ? [DASH_ON_PX/scale, DASH_OFF_PX/scale] : []);
+    function widthClass(lk) { return lk.w >= 20 ? 2 : lk.w >= 3 ? 1 : 0; }
+    for (var pass = 0; pass < 6; pass++) {
+      ctx.lineWidth = (0.8 + 1.6*(pass >> 1))/scale;
+      ctx.setLineDash((pass & 1) ? [DASH_ON_PX/scale, DASH_OFF_PX/scale] : []);
       ctx.beginPath();
       for (var k = 0; k < L; k++) {
         var s = links[k].s, t = links[k].t;
         if (hl && !hl.has(s) && !hl.has(t)) continue;
-        if ((links[k].a === 1) !== (pass === 1)) continue;
+        if (widthClass(links[k]) !== (pass >> 1)) continue;
+        if ((links[k].a === 1) !== ((pass & 1) === 1)) continue;
         ctx.moveTo(nodes[s].x, nodes[s].y);
         ctx.lineTo(nodes[t].x, nodes[t].y);
       }
@@ -1373,6 +1391,16 @@ static const char kScriptDraw[] = R"JS(
       for (var i = 0; i < N && shown < 80; i++) { if (searchSet.has(i) && placeLabel(i)) shown++; }
     } else {
       for (var li = 0; li < labelDegreeOrder.length; li++) placeLabel(labelDegreeOrder[li]);
+      // zoomed past the fit: more names, from nodes in frame, as many as the zoomed area buys
+      var zoomRatio = fitScale > 0 ? scale/fitScale : 1;
+      if (zoomRatio > 1.2) {
+        var zoomBudget = Math.round(MAX_LABELS*zoomRatio*zoomRatio);
+        for (var zi = 0; zi < labelZoomOrder.length && zoomBudget > 0; zi++) {
+          var zn = nodes[labelZoomOrder[zi]], zsx = zn.x*scale + ox, zsy = zn.y*scale + oy;
+          if (zsx < 0 || zsx > W || zsy < 0 || zsy > H || labelSet.has(labelZoomOrder[zi])) continue;
+          if (placeLabel(labelZoomOrder[zi])) { zoomBudget--; }
+        }
+      }
     }
     ctx.globalAlpha = 1.0;
 
@@ -1417,7 +1445,7 @@ static const char kScriptDraw[] = R"JS(
 
   // FILES[n.file] — the path, or an honest blank when the payload has no entry for it. FILES was emitted
   // and never read anywhere in this script (2241 bytes of dead payload on this repository's own map).
-  function fileOf(n) { return (FILES && n.file < FILES.length) ? FILES[n.file] : ''; }
+  function fileOf(n) { if (n.path !== undefined) { return n.path; } return (FILES && n.file >= 0 && n.file < FILES.length) ? FILES[n.file] : ''; }
 
   // canvas → world coords
   function toWorldXY(px, py) { return { x: (px-ox)/scale, y: (py-oy)/scale }; }
@@ -1467,10 +1495,19 @@ static const char kScriptViews[] = R"JS(
   function relayoutChrome() {
     if (chromeTop() !== chromeTopAtResize) { resize(); }
   }
+  // The click card (htmlmap.h) sits at the right edge; while it is open the canvas gives it that strip rather
+  // than drawing (and fitting) the graph underneath it. A phone-narrow window keeps the full width.
+  var CARD_PX = 340, cardReserveAtResize = 0;
+  function cardReservePx() {
+    var ce = document.getElementById('card');
+    return (ce && ce.style.display === 'block' && window.innerWidth >= 640) ? CARD_PX : 0;
+  }
+  function relayoutCard() { if (cardReservePx() !== cardReserveAtResize) { resize(); } }
   function resize() {
     var top = chromeTop();
     chromeTopAtResize = top;
-    var cssW = Math.max(1, window.innerWidth), cssH = Math.max(1, window.innerHeight - top);
+    cardReserveAtResize = cardReservePx();
+    var cssW = Math.max(1, window.innerWidth - cardReserveAtResize), cssH = Math.max(1, window.innerHeight - top);
     DPR = Math.max(1, Math.min(4, window.devicePixelRatio || 1));
     canvas.style.marginTop = top + 'px';
     canvas.style.width  = cssW + 'px';
@@ -1481,6 +1518,7 @@ static const char kScriptViews[] = R"JS(
     var el;
     if ((el = document.getElementById('crumb'))) el.style.top = top + 'px';
     if ((el = document.getElementById('hits')))  el.style.top = top + 'px';
+    if ((el = document.getElementById('card')))  el.style.top = top + 'px';
     stackCardsBelowHits();   // cards clear the results panel when it is open (see its comment)
     if (autoFit) fitView();
     draw();
@@ -1535,7 +1573,7 @@ static const char kScriptViews[] = R"JS(
       info.textContent = selected >= 0 ? (n.label + ' · ' + n.type + ' · rank=' + n.rank) : '';
       draw();
     } else {
-      location.hash = '#node/' + n.gid;
+      location.hash = n.href || ('#node/' + n.gid);   // a map record opens what it names; a top-k node, its neighbourhood
     }
   });
   // H12: the zoom is CLAMPED. `scale *= factor` compounded without bound, so a few wheel flicks reached
@@ -1563,6 +1601,7 @@ static const char kScriptViews[] = R"JS(
   search.addEventListener('input', function() {
     var q = search.value.trim().toLowerCase();
     if (currentView === 'overview') { overviewSearch(q); return; }
+    mapSearchSoon(q);   // every symbol, file and directory on the page — not only the ones drawn
     if (!q) { searchSet = null; draw(); return; }
     searchSet = new Set();
     for (var i = 0; i < N; i++)
@@ -1605,6 +1644,7 @@ static const char kScriptViews[] = R"JS(
     egoDepth = parseInt(depthSlider.value, 10) || 2;
     depthVal.textContent = String(egoDepth);
     if (currentView === 'node') renderNode(centreGid, false);
+    else if (currentView === 'sym') { symDepth = egoDepth; renderMapSym(mapAt.id); }
   });
 
   // -- end of section 4 --
@@ -1622,8 +1662,10 @@ static const char kScriptRouter[] = R"JS(
   function setChrome(showCards, showCanvas) {
     cardsEl.className = showCards ? 'show' : '';
     canvas.style.display = showCanvas ? 'block' : 'none';
-    depthSlider.parentElement.style.visibility = (currentView === 'node') ? 'visible' : 'hidden';
+    depthSlider.parentElement.style.visibility = (currentView === 'node' || currentView === 'sym') ? 'visible' : 'hidden';
     if (!showCards) { document.getElementById('hits').style.display = 'none'; }
+    cardEl.style.display = 'none';   // a view that has a card opens it again after this
+    relayoutCard();
   }
 
   // ---- the caption, in TWO HALVES, because they answer different questions and travel to different
@@ -1662,6 +1704,7 @@ static const char kScriptRouter[] = R"JS(
     var viewName = currentView === 'overview' ? MODULES.length + ' modules'
                  : currentView === 'graph'    ? 'whole map'
                  : currentView === 'module'   ? 'module subgraph'
+                 : isMapView()                ? mapViewName()
                  : 'depth-' + egoDepth + ' neighbourhood';
     var isGraph = ( currentView !== 'overview' && N > 0 );
     // Self-calls are counted in EDGE_TOTAL and cannot be drawn (loadSubset says why). This clause is
@@ -1706,7 +1749,9 @@ static const char kScriptRouter[] = R"JS(
       if (!parts.length) { return ROOT_NAME || '.'; }   // the name, never '~': a tilde reads as the home directory
       return (parts.length > 2 ? '…/' : '') + parts.slice(-2).join('/');
     };
-    factLines.push( k('root') + '<b>' + escHtml(rootShort(ROOT)) + '</b>  ' +
+    factLines.push( isMapView() ? k('root') + '<b>' + escHtml(rootShort(ROOT)) + '</b>  ' + k('ranker') + '<b>' + escHtml(RANKER) + '</b>  ' + mapFactLine(k) +
+                                  (AT ? '  ' + k('commit') + '<b>' + escHtml(AT) + '</b>' : '') + '  ' + k('ripwire') + '<b>' + escHtml(VERSION) + '</b>' :
+                    k('root') + '<b>' + escHtml(rootShort(ROOT)) + '</b>  ' +
                     k('ranker') + '<b>' + escHtml(RANKER) + '</b>  ' +
                     k('top-k') + '<b>' + TOPK + '</b> of ' + SYM_TOTAL + ' symbols (' + pct + '%)  ' +
                     k('map') + '<b>' + NODE_TOTAL + '</b> nodes / <b>' + EDGE_TOTAL + '</b> call edges' +
@@ -1747,6 +1792,7 @@ static const char kScriptRouter[] = R"JS(
                           + ' between same-name definitions and split the call over all of them' );
       // rule 2 of loadSubset deliberately shows one label per name; a reader must not infer that from the picture
       methodClauses.push( 'labels top ' + MAX_LABELS + ' by in-view degree, one per name' );
+      if (isMapView()) { methodClauses = methodClauses.concat(mapMethodClauses()); }
       // The shape key is built from SYM_SHAPES, the identical lookup draw() marks a node with, so it
       // cannot name a shape the picture does not draw; and it lists only the kinds actually IN THIS
       // VIEW, because a fixed roster would print marks a reader can hunt for and never find.
@@ -1952,6 +1998,9 @@ static const char kScriptRouter[] = R"JS(
       }
       var already = trail[trailPos] === gid;
       renderNode(gid, !already);
+      mapCardForNode(gid);   // the same symbol's card, from the map: file:line, callers, callees
+    } else if (parts[0] === 'dir' || parts[0] === 'file' || parts[0] === 'sym') {
+      routeMap(parts[0], h.slice(parts[0].length + 1));   // the map views (htmlmap.h)
     } else {
       renderGraph();   // '#graph', an empty hash, and any hash this router does not recognise
     }
@@ -2035,7 +2084,7 @@ static const char kScriptRouter[] = R"JS(
   // independently-built names are two names that drift, and a drifted one leaves a picture pointing at a
   // file that is not the one beside it — a disclosure that reads as precise and is wrong.
   function exportBase() {
-    var slug = (currentView === 'node' && centreGid >= 0) ? NODES[centreGid].label : (currentView || 'graph');
+    var slug = (currentView === 'node' && centreGid >= 0) ? NODES[centreGid].label : isMapView() ? currentView + '-' + mapSlug() : (currentView || 'graph');
     return 'ripwire-' + String(slug).replace(/[^A-Za-z0-9_.-]+/g, '_') + '-' + mode;
   }
   // The COMPANION FILE: the whole caption as plain text, provenance first and then the method half the
@@ -2072,7 +2121,9 @@ static const char kScriptRouter[] = R"JS(
   // boot
   if (GN === 0) { setChrome(false, true); resize(); paintBackdrop(); ctx.fillStyle='#888'; ctx.font='18px sans-serif'; ctx.fillText('No nodes', 40, 40); renderProv(); return; }
   resize();
-  if (!location.hash) location.hash = '#graph';   // the boot default: the map itself (see renderGraph)
+  // the boot default: the repository's top directory (or, on a focused run, the ranked symbol's calls). The
+  // top-k map stays one click away on the bar's Graph link.
+  if (!location.hash) location.hash = mapBootHash();
   route();
   resize();   // the caption's height is only knowable once it has content; re-measure so the canvas fits
 })();
@@ -2458,11 +2509,22 @@ inline void writeDocumentShell( std::FILE* out, const std::string& pageTitle )
         "#bar button {{ background:#222; border:1px solid #444; color:#eee; padding:3px 8px;\n"
         "              border-radius:4px; font-size:12px; cursor:pointer; }}\n"
         "#bar button:hover {{ border-color:#7fb2ff; }}\n"
-        "#hits {{ position:fixed; top:36px; left:0; right:0; z-index:9; background:rgba(20,20,20,.92);\n"
+        "#hits {{ position:fixed; top:36px; left:0; right:0; z-index:10; background:rgba(20,20,20,.92);\n"
         "        font-size:12px; padding:6px 12px; display:none; max-height:40%; overflow:auto; }}\n"
         "#hits a {{ color:#7fb2ff; text-decoration:none; margin-right:14px; display:inline-block; }}\n"
         "#hits a:hover {{ text-decoration:underline; }}\n"
         "#hits .n {{ color:#8f96a0; margin-right:10px; }}\n"
+        // the click CARD (htmlmap.h): what a click opened — name, kind, file:line, callers and callees as links
+        "#card {{ position:fixed; top:36px; right:0; bottom:0; width:340px; z-index:9; background:rgba(18,18,22,.95);\n"
+        "        border-left:1px solid #333; overflow:auto; padding:10px 12px; font-size:12px; display:none; }}\n"
+        "#card a {{ color:#7fb2ff; text-decoration:none; }}\n"
+        "#card a:hover {{ text-decoration:underline; }}\n"
+        "#card h3 {{ font-size:13px; margin:0 0 4px; word-break:break-all; }}\n"
+        "#card .k {{ color:#8f96a0; }}\n"
+        "#card .x {{ float:right; font-size:15px; margin-left:8px; }}\n"
+        "#card .sec {{ color:#c8ccd2; font-weight:600; margin:10px 0 3px; }}\n"
+        "#card ul {{ list-style:none; }}\n"
+        "#card li {{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}\n"
         "</style>\n"
         "</head>\n"
         "<body>\n"
@@ -2492,9 +2554,158 @@ inline void writeDocumentShell( std::FILE* out, const std::string& pageTitle )
         "<div id=\"hits\"></div>\n"
         "<div id=\"crumb\"></div>\n"
         "<div id=\"cards\"></div>\n"
+        "<div id=\"card\"></div>\n"
         "<canvas id=\"c\"></canvas>\n"
         "<script>\n"
         , pageTitle.c_str(), pageTitle.c_str() );
+}
+
+// B2's fill: grow `order` (the ranked symbols, rank order) to at most `cap` by a breadth-first walk over
+// calls in BOTH directions — callees then callers, ascending id within each list — so the page is the
+// ranked symbols' real call neighbourhood. Stops when the neighbourhood is exhausted: a symbol nothing
+// reaches is not added to pad the page.
+inline void neighbourhoodFill( const Graph& g, std::vector<NodeId>& order, std::size_t cap )
+{
+    const std::size_t S = g.outOff.empty() ? 0 : g.outOff.size() - 1;
+    std::vector<std::uint32_t> inOff( S + 1, 0 );
+    for( std::size_t e = 0; e < g.outTargets.size(); ++e )
+    {
+        if( g.outTargets[e] < S )
+        {
+            ++inOff[ g.outTargets[e] + 1 ];
+        }
+    }
+    for( std::size_t i = 0; i < S; ++i )
+    {
+        inOff[ i + 1 ] += inOff[ i ];
+    }
+    std::vector<NodeId>        inSrc( inOff[ S ] );
+    std::vector<std::uint32_t> fillAt( inOff.begin(), inOff.end() - 1 );
+    for( NodeId u = 0; u < S; ++u )
+    {
+        for( std::uint32_t e = g.outOff[u]; e < g.outOff[u + 1]; ++e )
+        {
+            if( g.outTargets[e] < S )
+            {
+                inSrc[ fillAt[ g.outTargets[e] ]++ ] = u;
+            }
+        }
+    }
+    std::vector<std::uint8_t> seen( S, 0 );
+    for( const NodeId id : order )
+    {
+        if( id < S )
+        {
+            seen[id] = 1;
+        }
+    }
+    const auto visit = [ & ]( NodeId v )
+    {
+        if( v < S && !seen[v] && order.size() < cap )
+        {
+            seen[v] = 1;
+            order.push_back( v );
+        }
+    };
+    for( std::size_t head = 0; head < order.size() && order.size() < cap; ++head )
+    {
+        const NodeId u = order[head];
+        if( u >= S )
+        {
+            continue;
+        }
+        for( std::uint32_t e = g.outOff[u]; e < g.outOff[u + 1]; ++e )
+        {
+            visit( g.outTargets[e] );
+        }
+        for( std::uint32_t e = inOff[u]; e < inOff[u + 1]; ++e )
+        {
+            visit( inSrc[e] );
+        }
+    }
+}
+
+// The page's node pick: top-min(topK, 5000) by (rank desc, id asc), or — on a focused run (B2) — the ranked symbols
+// plus their call neighbourhood. Also every symbol's rank POSITION, for the map payload's rank buckets and call-list budget.
+struct HtmlPagePick
+{
+    std::vector<NodeId>        order;     // the picked symbols, page order
+    std::vector<std::uint32_t> rankPos;   // symbol id -> position in the full rank order
+    std::size_t                ranked;    // symbols the ranker scored above zero
+    bool                       focused;   // a focused run: the page is the ranked symbols' neighbourhood
+};
+
+inline HtmlPagePick pickPageNodes( const IngestResult& ing, const std::vector<float>& rank, const Graph& g, int topK, bool codeFirstRows )
+{
+    const std::size_t S = ing.symbols.size();
+    // select top-min(topK, 5000) by (rank desc, id asc)
+    std::size_t cap = std::min<std::size_t>( topK > 0 ? std::size_t( topK ) : S, std::min( S, std::size_t( 5000 ) ) );
+
+    std::vector<NodeId> order( S );
+    for( NodeId i = 0; i < S; ++i )
+    {
+        order[i] = i;
+    }
+    std::sort( order.begin(), order.end(), [ & ]( NodeId a, NodeId b )
+               {
+        if( rank[a] != rank[b] ) { return rank[a] > rank[b];
+}
+        return a < b; } );
+    // Every symbol's rank POSITION, for the map payload's rank buckets and its call-list budget.
+    std::vector<std::uint32_t> rankPos( S );
+    for( std::uint32_t p = 0; p < S; ++p )
+    {
+        rankPos[ order[ p ] ] = p;
+    }
+    // B2: a run whose ranker scores only a few symbols above zero (--query=X ranks X and nothing else)
+    // used to fill the rest of the page with rank-0 symbols in id order — X plus 199 unrelated config
+    // nodes and no edges. The rest of the page is X's call neighbourhood instead.
+    const std::size_t ranked = std::size_t( std::count_if( rank.begin(), rank.begin() + std::ptrdiff_t( S ), []( float r ) { return r > 0.0f; } ) );
+    const bool        focused = ranked > 0 && ranked < cap;
+    if( focused )
+    {
+        order.resize( ranked );
+        neighbourhoodFill( g, order, cap );
+        cap = order.size();
+    }
+    else
+    {
+        if( codeFirstRows )
+        {
+            codeFirstKeep( ing, order, cap );   // the same pick the XML/JSON map makes over its kept rows (the page has no disclosure root)
+        }
+        order.resize( cap );
+    }
+    return { std::move( order ), std::move( rankPos ), ranked, focused };
+}
+
+// The MAP payload (htmlmap.h) and the two links from the top-k map into it: NODE_SID[k] is NODES[k]'s
+// symbol in the map, and FOCUS is the symbol a focused run (B2) opens on.
+inline void writeMapSection( std::FILE* out, const IngestResult& ing, const Graph& g, std::string_view rootArg, const HtmlPagePick& pick,
+                             const HtmlColorExtras& color, std::size_t edgeCount )
+{
+    const std::vector<NodeId>& order   = pick.order;
+    const std::size_t          cap     = order.size();
+    const bool                 focused = pick.focused;
+    const std::size_t          ranked  = pick.ranked;
+    const htmlmap::MapIndex mi = htmlmap::buildMapIndex( ing, rootArg );
+    rw::emitRaw( out, "const NODE_SID = [" );
+    for( NodeId k = 0; k < cap; ++k )
+    {
+        const std::uint32_t sid = mi.sidOf[ order[k] ];
+        rw::emitTo( out, "{}{}", k ? "," : "", sid == kNoNode ? -1L : long( sid ) );
+    }
+    rw::emitRaw( out, "];\n" );
+    const std::uint32_t focusSid = focused ? mi.sidOf[ order[0] ] : kNoNode;
+    rw::emitTo( out, "const FOCUS = {};\nconst FOCUS_RANKED = {};\n", focusSid == kNoNode ? -1L : long( focusSid ), focused ? ranked : 0u );
+    // What the rest of the page costs, so the map layers get the remainder of the budget: the script and
+    // shell are constants, and the top-k payload is bounded per node and per edge (measured ≤ 170 B a node
+    // record with its file and module entries, ≤ 24 B an edge record).
+    const std::size_t rest = sizeof( kScriptColour ) + sizeof( kScriptSim ) + sizeof( kScriptMarks ) + sizeof( kScriptDraw )
+                           + sizeof( kScriptViews ) + sizeof( htmlmap::kScriptMap ) + sizeof( htmlmap::kScriptMapViews ) + sizeof( kScriptRouter )
+                           + 16384 + cap * 170 + edgeCount * 24;
+    const htmlmap::MapSymbolFacts facts{ &pick.rankPos, color.tested, color.fileChurn };
+    htmlmap::writeMapPayload( out, ing, g, mi, facts, htmlmap::kHtmlPageBudgetBytes > rest ? htmlmap::kHtmlPageBudgetBytes - rest : 0 );
 }
 
 // writeHtml — emit a self-contained HTML wiki document to `out`.
@@ -2518,24 +2729,9 @@ inline void writeHtml( std::FILE* out, const IngestResult& ing, const std::vecto
         return;
     }
 
-    // select top-min(topK, 5000) by (rank desc, id asc)
-    const std::size_t cap = std::min<std::size_t>( topK > 0 ? std::size_t( topK ) : S, std::min( S, std::size_t( 5000 ) ) );
-
-    std::vector<NodeId> order( S );
-    for( NodeId i = 0; i < S; ++i )
-    {
-        order[i] = i;
-    }
-    std::sort( order.begin(), order.end(), [ & ]( NodeId a, NodeId b )
-               {
-        if( rank[a] != rank[b] ) { return rank[a] > rank[b];
-}
-        return a < b; } );
-    if( codeFirstRows )
-    {
-        codeFirstKeep( ing, order, cap );   // the same pick the XML/JSON map makes over its kept rows (the page has no disclosure root)
-    }
-    order.resize( cap );
+    HtmlPagePick              pick    = pickPageNodes( ing, rank, g, topK, codeFirstRows );
+    std::vector<NodeId>&      order   = pick.order;
+    const std::size_t         cap     = order.size();
 
     // map original symbol id → selected-array index (kNoNode if not selected)
     std::vector<NodeId> idxOf( S, kNoNode );
@@ -2803,6 +2999,8 @@ inline void writeHtml( std::FILE* out, const IngestResult& ing, const std::vecto
     rw::emitTo( out, "const TOPK = {};\nconst NODE_TOTAL = {};\nconst EDGE_TOTAL = {};\nconst SYM_TOTAL = {};\n",
                   cap, cap, edges.size(), S );
 
+    writeMapSection( out, ing, g, rootArg, pick, color, edges.size() );
+
     // emit MODULES array — the Overview cards, sorted (member count desc, commId asc). `members` and
     // `top` are selected-array (NODES) indices; `neigh` is the sorted, deduped list of OTHER display
     // module ids this module shares a selected LINKS edge with (Module view's "cross-links").
@@ -2876,7 +3074,7 @@ inline void writeHtml( std::FILE* out, const IngestResult& ing, const std::vecto
     rw::emitRaw( out, "];\n" );
 
     // inline the JS sim + wiki router
-    rw::emitTo( out, "{}{}{}{}{}{}", kScriptColour, kScriptSim, kScriptMarks, kScriptDraw, kScriptViews, kScriptRouter );
+    rw::emitTo( out, "{}{}{}{}{}{}{}{}", kScriptColour, kScriptSim, kScriptMarks, kScriptDraw, kScriptViews, htmlmap::kScriptMap, htmlmap::kScriptMapViews, kScriptRouter );
 
     rw::emitRaw( out,
         "</script>\n"
