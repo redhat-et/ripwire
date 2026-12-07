@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 
 namespace rw
 {
@@ -33,31 +34,40 @@ inline LeadingDigits parseLeadingDigits( const char* s ) noexcept
     return { v, end, true };
 }
 
+// A whole value (digits to the NUL, nothing after) inside [lo, hi], or nullopt: the one rule parsePosU64 and parseNonNegInt state.
+inline std::optional<unsigned long long> parseWholeInRange( const char* s, unsigned long long lo, unsigned long long hi ) noexcept
+{
+    const auto [v, end, ok] = parseLeadingDigits( s );
+    if( !ok || *end != '\0' || v < lo || v > hi )
+    {
+        return std::nullopt;
+    }
+    return v;
+}
+
 // parse a NUL-terminated "...=<u64>" value tail with the same reject rules as parsePosInt: empty /
 // non-numeric / signed / zero / overflow (so `--pack-budget-bytes=-1` no longer wraps to 2^64-1 and
 // `=abc` no longer silently becomes 0).
 inline bool parsePosU64( const char* s, std::size_t& out ) noexcept
 {
-    const auto [v, end, ok] = parseLeadingDigits( s );
-    if( !ok || *end != '\0' || v < 1 || v > SIZE_MAX )
+    const auto v = parseWholeInRange( s, 1, SIZE_MAX );
+    if( v )
     {
-        return false;
+        out = std::size_t( *v );
     }
-    out = std::size_t( v );
-    return true;
+    return v.has_value();
 }
 
 // like parsePosInt (cli.h) but 0 is VALID (for --offset=0 = "from the start"). Rejects empty / non-numeric /
 // negative / overflow. Kept separate so --limit / --top-k stay strictly positive (0 = "emit all" trap).
 inline bool parseNonNegInt( const char* s, int& out ) noexcept
 {
-    const auto [v, end, ok] = parseLeadingDigits( s );
-    if( !ok || *end != '\0' || v > 1000000000 )
+    const auto v = parseWholeInRange( s, 0, 1000000000 );
+    if( v )
     {
-        return false;
+        out = int( *v );
     }
-    out = int( v );
-    return true;
+    return v.has_value();
 }
 
 // parse a "...=<u64>[K|M|G]" BYTE-SIZE value: an optional single-char suffix (case-insensitive, powers of
