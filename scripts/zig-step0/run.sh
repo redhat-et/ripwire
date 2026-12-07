@@ -49,7 +49,8 @@ fetch_zig_std() {
     rm -rf "$dest"
     git clone --depth 1 --filter=blob:none --sparse --branch "$tag" \
         https://github.com/ziglang/zig.git "$dest"
-    git -C "$dest" sparse-checkout set lib/std lib/std.zig
+    # cone mode takes directories only; lib/std.zig sits directly in lib/, the parent of lib/std, so it is checked out too
+    git -C "$dest" sparse-checkout set lib/std
     local got
     got=$( git -C "$dest" rev-parse HEAD )
     if [[ $got != "$sha" ]]; then
@@ -159,14 +160,14 @@ smoke v1.1.2
 smoke 6479aa13
 
 : > "$CACHE/manifest.tsv"
-printf '%s\n' $'corpus_id\tzig\tcorpus_sha\troot\tpin_id\ttsv' >> "$CACHE/manifest.tsv"
+printf '%s\n' $'corpus_id\tzig\tcorpus_sha\troot\tpin_id\ttsv\ttimeout_ms' >> "$CACHE/manifest.tsv"
 
 run_cell() {
     local corpus=$1 zig=$2 sha=$3 root=$4 pin=$5
     local tsv=$CACHE/tsv/${corpus}__${pin}.tsv
     echo "measure $corpus $pin"
     "$BUILD/measure-$pin" "$root" "$tsv" "$TIMEOUT_MS"
-    printf '%s\n' "${corpus}"$'\t'"${zig}"$'\t'"${sha}"$'\t'"${root}"$'\t'"${pin}"$'\t'"${tsv}" >> "$CACHE/manifest.tsv"
+    printf '%s\n' "${corpus}"$'\t'"${zig}"$'\t'"${sha}"$'\t'"${root}"$'\t'"${pin}"$'\t'"${tsv}"$'\t'"${TIMEOUT_MS}" >> "$CACHE/manifest.tsv"
 }
 
 run_cell zig-std-0.14.1 0.14.1 d03a147ea0a590ca711b3db07106effc559b0fc6 \
