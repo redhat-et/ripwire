@@ -1,8 +1,8 @@
 ---
 name: ripwire-orient
 description: >
-  Landing COLD, 'how does X work / where is Y', or briefing someone else: map first, read only what ranks
-  top.
+  Landing COLD in an unfamiliar repo, 'how does X work / where is Y', about to open several files, or briefing
+  someone else or subagents: map first (subsystems, entry points), read only what ranks top.
 allowed-tools: Bash, Read
 ---
 

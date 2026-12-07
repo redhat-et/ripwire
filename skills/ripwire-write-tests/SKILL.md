@@ -1,7 +1,8 @@
 ---
 name: ripwire-write-tests
 description: >
-  Tests for EXISTING untested code, or check a new test reaches its target: --seams, --callers.
+  Tests for EXISTING untested code ('add coverage', 'a safety net first'), or check a new test reaches its
+  target: --seams ranks untested edges, --callers the outside contract.
 allowed-tools: Bash, Read
 ---
 

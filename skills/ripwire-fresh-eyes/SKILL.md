@@ -1,8 +1,8 @@
 ---
 name: ripwire-fresh-eyes
 description: >
-  Risk in code you did NOT write: hotspots, dead code, clones, cycles, layer rules. YOUR code →
-  quality-bar.
+  Risk in code you did NOT write (inheriting a module, where's the rot?): hotspots, dead code, clones, cycles,
+  layer rules. YOUR code → quality-bar.
 allowed-tools: Bash, Read
 ---
 

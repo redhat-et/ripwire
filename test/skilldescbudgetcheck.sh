@@ -31,7 +31,9 @@ count="$( printf '%s' "$summary" | sed -n 's/.*skills=\([0-9]*\).*/\1/p' )"
 # WORKFLOW-TEXT-DIET (2026-12-06): the 8 listed skills' descriptions went to <= 150 chars; the set measured 2,758 chars over 17
 # (the 8 hidden from Claude Code's listing count here: a client that ignores disable-model-invocation still lists them).
 # The ceiling sits about 2 % over it, as prefixbudgetcheck's do: room for a word, not a paragraph.
-SET_MAX=2810
+# Routing complement restore (owner 12-06, variant v2): 5 of the 8 got back the trigger words the routing union needs
+# (+269 chars); the set measured 3,027 chars over 17. The listed 8 stay inside what the L4 slice measured (1,311 B listing).
+SET_MAX=3080
 [ -n "$total" ] && [ "$total" -le "$SET_MAX" ] \
     && ok "set total ${total} chars over ${count} skills (ceiling ${SET_MAX})" \
     || no "set total ${total:-?} chars exceeds the ${SET_MAX} ceiling — the skills as a set crowd out every other skill the user installs"
