@@ -49,6 +49,7 @@
 
 #include "infra/Diagnostics.h"
 #include "regexguard.h"        // every pattern here is compiled and matched through the one regex boundary
+#include "infra/vecappend.h"   // rw::appendMoved — the code pass's rows moved after the markdown pass's
 #include "infra/sortutil.h"    // rw::sortutil::svLess — string_view order without libstdc++ _S_compare wrap
 #include "infra/namesplit.h"   // isIdentChar / isIdentStart — the ONE ASCII identifier byte class, which is \b's word class here
 #include "infra/stackthreads.h"   // rw::runOnStackThreads — the scan runs on a thread whose stack its subject bound is computed for
@@ -2675,7 +2676,7 @@ inline SkillFileKind skillFileKindOf( std::string_view path, std::string_view te
 // is the invariant, not a behaviour change, and the skillscan gate's merge arm holds it.
 inline void mergeScriptPasses( std::vector<SkillFinding>& findings, std::vector<SkillFinding> code )
 {
-    findings.insert( findings.end(), std::make_move_iterator( code.begin() ), std::make_move_iterator( code.end() ) );
+    rw::appendMoved( findings, code );
     dedupeFindingsKeepWorst( findings );
 }
 

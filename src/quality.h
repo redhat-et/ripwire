@@ -2,6 +2,7 @@
 #include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
 #include "infra/sortutil.h"   // sortUnique
+#include "infra/vecappend.h"  // rw::appendMoved — the per-file lists of the walk and the cap scan merged in file order
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "langfacts.h"
 #include <string_view>       // %.*s (precision, pointer) collapses to one view
@@ -1713,6 +1714,18 @@ inline PerfShapeCounts perfShapeCountsBySym( const IngestResult& ing, std::strin
 // A caller with nothing to share passes nullptr and each consumer computes its own, exactly as before.
 struct QdPassMemo;   // QD-PASS-ONCE: defined beside computeSnapshot
 
+// One root-keyed memo (TreePasses): the value is computed on first use and again whenever the root differs from the one it was computed for.
+template <class T, class Compute>
+inline const T& memoByRoot( std::optional<T>& slot, std::string& slotRoot, std::string_view root, Compute compute )
+{
+    if( !slot || slotRoot != root )
+    {
+        slot     = compute();
+        slotRoot = std::string( root );
+    }
+    return *slot;
+}
+
 class TreePasses
 {
 public:
@@ -1755,17 +1768,6 @@ public:
     }
 
 private:
-    // One root-keyed memo: the value is computed on first use and again whenever the root differs from the one it was computed for.
-    template <class T, class Compute>
-    static const T& memoByRoot( std::optional<T>& slot, std::string& slotRoot, std::string_view root, Compute compute )
-    {
-        if( !slot || slotRoot != root )
-        {
-            slot     = compute();
-            slotRoot = std::string( root );
-        }
-        return *slot;
-    }
     void bindIngest( const IngestResult& ing )
     {
         ASSUME( ing_ == nullptr || ing_ == &ing, "TreePasses: one instance serves one ingest" );
@@ -8140,12 +8142,11 @@ struct CapTreeScan
     // sorted at seal(), so only the pending order carries the file order.
     void absorb( CapTreeScan& other )
     {
-        pending.insert( pending.end(), std::make_move_iterator( other.pending.begin() ), std::make_move_iterator( other.pending.end() ) );
-        for( auto [ to, from ] : { std::pair{ &names.named, &other.names.named }, std::pair{ &names.asserted, &other.names.asserted },
-                                   std::pair{ &names.counted, &other.names.counted }, std::pair{ &names.defined, &other.names.defined } } )
-        {
-            to->insert( to->end(), std::make_move_iterator( from->begin() ), std::make_move_iterator( from->end() ) );
-        }
+        rw::appendMoved( pending, other.pending );
+        rw::appendMoved( names.named, other.names.named );
+        rw::appendMoved( names.asserted, other.names.asserted );
+        rw::appendMoved( names.counted, other.names.counted );
+        rw::appendMoved( names.defined, other.names.defined );
     }
 
     void resolveInto( std::vector<DefectSiteAt>& out )
@@ -8516,10 +8517,16 @@ inline FileWalkWants deltaWalkWants( const KindScope& scope )
 template <class T>
 inline std::vector<T> concatInFileOrder( std::vector<std::vector<T>>& perFile )
 {
+    std::size_t total = 0;
+    for( const std::vector<T>& one : perFile )
+    {
+        total += one.size();
+    }
     std::vector<T> all;
+    all.reserve( total );
     for( std::vector<T>& one : perFile )
     {
-        all.insert( all.end(), std::make_move_iterator( one.begin() ), std::make_move_iterator( one.end() ) );
+        rw::appendMoved( all, one );
     }
     return all;
 }
