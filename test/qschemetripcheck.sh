@@ -59,6 +59,10 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   moved: a zulip tracked-edit qsnap blob from the step-0 base and from this binary differ in 16 of 15 971 356 bytes, offsets
 #   17-24 (the header's producer identity) and the last 8 (the trailer checksum). kQSnapCacheScheme unchanged. Hash 9c5ed96649…e2a1a46c16.
 #   QD-KINDS-LAND: rebased onto integration/train-072 7828c4fa4 and re-pinned there; the proof above is the pre-rebase one.
+# 2026-12-07, lane minified-lex: RE-PINNED with UPDATE_GOLDEN=1. Watched text: kCacheVersion and kIngestCacheVersionMirror 60 -> 61
+#   (the FILE record gains FileHealth::nlBytes); kParserVer and kIngestParserVerMirror 372 -> 374 (rich 375: a minified-suspect file
+#   keeps its top-level defs only, ingest_parsepool.h keepTopLevelFactsOnly). kQSnapCacheScheme unchanged: the snapshot is already
+#   keyed on the parser version through the mirrors, and its blob shape did not move.
 # 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
 #   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
 #   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
