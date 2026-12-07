@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-07, lane resolver-gaps-r (lane/resolver-gaps rebased onto integration/train-072 7828c4fa4): RE-PINNED with
+#   UPDATE_GOLDEN=1 on the rebased sources. The rebase kept the train's pin (01dcce221b…), which describes the train's kParserVer
+#   372; this branch carries the two resolver-gaps bumps below (kParserVer and kIngestParserVerMirror 372 -> 376, rich 377).
+#   kCacheVersion (60) and kQSnapCacheScheme (52) are the train's, unchanged. Hash 0bc3019b7d…9401374af.
 # 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
 #   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
 #   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
