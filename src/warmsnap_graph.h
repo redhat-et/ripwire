@@ -225,12 +225,12 @@ struct RefNumbering
     // a rich index -> its lean index; nullopt for a value-use row, which the lean numbering does not have
     std::optional<std::uint32_t> toLean( std::uint32_t rich ) const noexcept
     {
-        const auto at = rw::sortutil::lowerBound( places.begin(), places.end(), rich );
-        if( at != places.end() && *at == rich )
+        const auto hit = rw::sortutil::equalRange( places, rich );   // empty: not a value-use row; its start counts those below it
+        if( !hit.empty() )
         {
             return std::nullopt;
         }
-        return rich - std::uint32_t( at - places.begin() );
+        return rich - std::uint32_t( hit.begin() - places.begin() );
     }
 };
 inline RefNumbering refNumberingOf( const IngestResult& ing )
@@ -264,8 +264,9 @@ struct GraphRefFields
     std::vector<std::uint32_t>                    declinedSiteRef, keptForwards, baseOutsideClauses;
     std::vector<ProvenSite>                       provenSites;
     std::vector<std::pair<NodeId, std::uint32_t>> unresolvedSites;
+    std::size_t symbolCount = 0, fileCount = 0, leanRefs = 0;   // the model the section is keyed to, its references counted the lean way
 };
-inline std::optional<GraphRefFields> leanRefFields( const Graph& g, const RefNumbering& n )
+inline std::optional<GraphRefFields> leanRefFields( const Graph& g, const IngestResult& ing, const RefNumbering& n )
 {
     Graph view;   // only the five fields are filled: mapGraphRefs reads nothing else
     view.declinedSiteRef    = g.declinedSiteRef;
@@ -278,18 +279,17 @@ inline std::optional<GraphRefFields> leanRefFields( const Graph& g, const RefNum
         return std::nullopt;
     }
     return GraphRefFields{ std::move( view.declinedSiteRef ), std::move( view.keptForwards ), std::move( view.baseOutsideClauses ), std::move( view.provenSites ),
-                           std::move( view.unresolvedSites ) };
+                           std::move( view.unresolvedSites ), ing.symbols.size(), ing.files.size(), n.leanCount() };
 }
 
 // The GRAPH section, into `o` (a streaming Out on a recording run: warmsnap.h recordSection). `refs`: the reference-indexed fields
-// in the lean numbering (leanRefFields), `leanRefs` the lean model's reference count.
-inline void writeGraph( Out& o, const Graph& g, const IngestResult& ing, const std::vector<RecordedDep>& deps, const RankedGraph& rank, const GraphRefFields& refs,
-                        std::size_t leanRefs )
+// in the lean numbering and the model shape they key to (leanRefFields).
+inline void writeGraph( Out& o, const Graph& g, const std::vector<RecordedDep>& deps, const RankedGraph& rank, const GraphRefFields& refs )
 {
     PROFILE_SCOPE_DESCRIBE( "warmsnap: serialize the graph section" );
-    o.u64( ing.symbols.size() );
-    o.u64( ing.files.size() );
-    o.u64( leanRefs );
+    o.u64( refs.symbolCount );
+    o.u64( refs.fileCount );
+    o.u64( refs.leanRefs );
     // the files the resolver read outside the parse cache, what each read answered, and the file's settled signature
     o.each( deps, [ & ]( const RecordedDep& d ) { o.str( d.dep.path ); o.u8( std::uint8_t( d.dep.seam ) ); o.u64( d.dep.answer ); o.pod( d.sig ); } );
 
@@ -687,11 +687,11 @@ inline void graphProbe( const Graph& g, const IngestResult& ing, const RefNumber
     lean.hasLexStats = false;
     lean.lexTokenRowOffsets.clear();  lean.lexTokenDict.clear();  lean.lexTokenIds.clear();  lean.lexTokenTfs.clear();  lean.lexDocBodyDl.clear();  lean.lexFileSig.clear();
     const Graph                         lg    = buildGraph( lean, nullptr, false );
-    const std::optional<GraphRefFields> lrefs = leanRefFields( lg, RefNumbering{ {}, lean.references.size() } );
+    const std::optional<GraphRefFields> lrefs = leanRefFields( lg, lean, RefNumbering{ {}, lean.references.size() } );
     Out a, b;
     const RankedGraph none;
-    writeGraph( a, g, ing, {}, none, *refs, numbering.leanCount() );
-    writeGraph( b, lg, lean, {}, none, *lrefs, lean.references.size() );
+    writeGraph( a, g, {}, none, *refs );
+    writeGraph( b, lg, {}, none, *lrefs );
     std::size_t first = 0;
     while( first < std::min( a.bytes.size(), b.bytes.size() ) && a.bytes[ first ] == b.bytes[ first ] ) { ++first; }
     rw::emitTo( stderr, "ripwire: graph-probe equal={} value_use_rows={} lean_refs={} bytes={}/{} first_diff={}\n", a.bytes == b.bytes ? 1 : 0, numbering.places.size(),
@@ -728,7 +728,7 @@ inline Graph buildGraphRecorded( Session& s, const IngestResult& ing )
     std::ranges::sort( deps, []( const depwatch::Dep& a, const depwatch::Dep& b ) { return std::tie( a.seam, a.path, a.answer ) < std::tie( b.seam, b.path, b.answer ); } );
     deps.erase( std::unique( deps.begin(), deps.end(), []( const depwatch::Dep& a, const depwatch::Dep& b ) { return a.seam == b.seam && a.path == b.path && a.answer == b.answer; } ), deps.end() );
     const RefNumbering                  numbering = refNumberingOf( ing );
-    const std::optional<GraphRefFields> refs      = leanRefFields( g, numbering );
+    const std::optional<GraphRefFields> refs      = leanRefFields( g, ing, numbering );
     graphProbe( g, ing, numbering, refs );
     if( !refs )
     {
@@ -738,7 +738,7 @@ inline Graph buildGraphRecorded( Session& s, const IngestResult& ing )
     }
     RankedGraph rank = rankGraph( g );   // once, on the run that records: this run's own map takes it from the slot too
     const std::vector<RecordedDep> rows = withSettledSigs( s, std::move( deps ) );   // stat'd now, after the build that read them
-    recordSection( s, Sec::Graph, [ & ]( Out& o ) { writeGraph( o, g, ing, rows, rank, *refs, numbering.leanCount() ); } );
+    recordSection( s, Sec::Graph, [ & ]( Out& o ) { writeGraph( o, g, rows, rank, *refs ); } );
     storedDefaultRank() = std::move( rank );
     return g;
 }

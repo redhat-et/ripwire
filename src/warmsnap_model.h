@@ -24,6 +24,7 @@
 #include "infra/emit.h"   // rw::emitTo — the RIPWIRE_SNAP_MODEL_PROBE line (modelProbe)
 
 #include <numeric>   // std::iota
+#include <ranges>    // std::views::iota + filter: refRowsOf
 #include "docparse.h"   // markitdownMayRun: a bridge document's text depends on it
 
 namespace rw::warmsnap
@@ -412,16 +413,9 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
 // — and MODEL-RICH the true ones, with these indices as their places in the rich model.
 inline std::vector<std::uint32_t> refRowsOf( const IngestResult& ing, bool valueUse )
 {
-    std::vector<std::uint32_t> rows;
-    rows.reserve( valueUse ? 0 : ing.references.size() );
-    for( std::uint32_t i = 0; i < ing.references.size(); ++i )
-    {
-        if( ing.references[ i ].valueUse == valueUse )
-        {
-            rows.push_back( i );
-        }
-    }
-    return rows;
+    auto rows = std::views::iota( std::uint32_t( 0 ), std::uint32_t( ing.references.size() ) )
+              | std::views::filter( [ & ]( std::uint32_t i ) noexcept { return ing.references[ i ].valueUse == valueUse; } );
+    return { rows.begin(), rows.end() };
 }
 
 // The MODEL section, into `o` (a streaming Out on a recording run: warmsnap.h recordSection).
@@ -522,6 +516,12 @@ struct RowTables
     std::vector<rw::InternedText>     names;
     std::size_t                       fileCount   = 0;
     std::size_t                       symbolCount = 0;
+    // the name table's texts are interned here, once per section read (TextPool::intern is sharded, so in parallel)
+    RowTables( const std::vector<std::uint32_t>& ends, std::string_view blob, std::size_t files, std::size_t syms )
+        : nameEnds( ends ), nameBlob( blob ), names( ends.size() ), fileCount( files ), symbolCount( syms )
+    {
+        parallelFor( names.size(), [ this ]( std::size_t i ) { names[ i ] = textAt( nameEnds, nameBlob, i ); } );
+    }
     bool symOk( NodeId id ) const noexcept { return id == kNoNode || id < symbolCount; }
 };
 
@@ -636,13 +636,6 @@ inline bool readBindRows( const Stream& bindStream, const std::vector<std::uint6
     return !bad.load();
 }
 
-// the name table's texts, interned (TextPool::intern is sharded, so in parallel)
-inline std::vector<rw::InternedText> internTexts( const std::vector<std::uint32_t>& nameEnds, std::string_view nameBlob )
-{
-    std::vector<rw::InternedText> names( nameEnds.size() );
-    parallelFor( names.size(), [ & ]( std::size_t i ) { names[ i ] = textAt( nameEnds, nameBlob, i ); } );
-    return names;
-}
 inline bool refShapesKnown( const std::vector<std::uint64_t>& refShapes )
 {
     return VALIDATE( std::ranges::all_of( refShapes, []( std::uint64_t shape ) noexcept
@@ -670,7 +663,7 @@ inline bool readRowStreams( In& in, IngestResult& ing, std::size_t fileCount )
     {
         return false;
     }
-    RowTables t{ nameEnds, nameBlob, internTexts( nameEnds, nameBlob ), fileCount, ing.symbols.size() };
+    RowTables t( nameEnds, nameBlob, fileCount, ing.symbols.size() );
     if( !refShapesKnown( refShapes ) )
     {
         return false;
@@ -843,7 +836,7 @@ inline bool readRich( std::string_view section, IngestResult& ing )
         return false;
     }
     const std::size_t symbolCount = ing.symbols.size(), fileCount = ing.files.size();
-    RowTables              t{ nameEnds, nameBlob, internTexts( nameEnds, nameBlob ), fileCount, symbolCount };
+    RowTables              t( nameEnds, nameBlob, fileCount, symbolCount );
     std::vector<Reference> rich;
     if( !VALIDATE( readRefRows( refStream, refShapes, t, rich ), "warmsnap: a model-rich reference row does not decode to this model" ) )
     {
