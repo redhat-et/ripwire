@@ -100,12 +100,12 @@ fam(){ grep -E '^\[mem\] (family|bindings by kind)' "$TMP/e" | sed -E 's/ cap=[0
 ( cd "$W" && env -u TMPDIR XDG_CACHE_HOME="$XA" RIPWIRE_STATS=1 RIPWIRE_NO_WARMSNAP=1 "$BIN" . >/dev/null 2>"$TMP/e" </dev/null ); fam >"$TMP/fam.a"   # status: the [mem] family lines are the verdict; a failed run prints none and the (c) premise FAILs
 ( cd "$W" && env -u TMPDIR XDG_CACHE_HOME="$XB" RIPWIRE_STATS=1 RIPWIRE_NO_WARMSNAP=1 "$BIN" . >/dev/null 2>"$TMP/e" </dev/null ); fam >"$TMP/fam.b"   # status: the [mem] family lines are the verdict; a failed run prints none and the (c) premise FAILs
 refs(){ grep -o 'family references size=[0-9]*' "$1" | grep -o '[0-9]*$'; }
-lex(){ grep -o 'family lexTokenHashes size=[0-9]*' "$1" | grep -o '[0-9]*$'; }
+lex(){ grep -o 'family lexTokenIds size=[0-9]*' "$1" | grep -o '[0-9]*$'; }
 NL="$( wc -l <"$TMP/fam.cold" | tr -d ' ' )"; RL="$( refs "$TMP/fam.cold" )"; RR="$( refs "$TMP/fam.rich" )"
 if [ "$NL" -ge 17 ] && [ -n "$RL" ] && [ -n "$RR" ] && [ "$RR" -gt "$RL" ] && [ "$( lex "$TMP/fam.cold" )" = 0 ] && [ "$( lex "$TMP/fam.rich" )" -gt 0 ]; then
     ok "(c) premise: $NL family lines; the rich model holds $RR references against the lean $RL, and subtoken stats the lean one does not"
 else
-    no "(c) premise: $NL family lines, references rich=${RR:-?} lean=${RL:-?}, lexTokenHashes rich=$( lex "$TMP/fam.rich" ) lean=$( lex "$TMP/fam.cold" ) — no rich-only row to drop, the projection arm is vacuous"
+    no "(c) premise: $NL family lines, references rich=${RR:-?} lean=${RL:-?}, lexTokenIds rich=$( lex "$TMP/fam.rich" ) lean=$( lex "$TMP/fam.cold" ) — no rich-only row to drop, the projection arm is vacuous"
 fi
 for k in a b; do
     if cmp -s "$TMP/fam.cold" "$TMP/fam.$k"; then

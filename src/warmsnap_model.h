@@ -33,7 +33,7 @@ namespace rw::warmsnap
 // Not stored: files / crawlRoot / crawlRootPrefixes / skippedOversize (the TREE section's), reparsedFiles (0: nothing was
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots and includeAdjMemo (derived on first use), and the five
 // multi-root vectors (a multi-root merge does not use the snapshot).
-static_assert( sizeof( IngestResult ) == 1272 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+static_assert( sizeof( IngestResult ) == 1296 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 
@@ -467,7 +467,8 @@ inline void writeRich( Out& o, const IngestResult& ing )
     writeRefRows( o, ing, richRows, names );
     o.u8( ing.hasLexStats ? 1 : 0 );
     o.vec( ing.lexTokenRowOffsets );
-    o.vec( ing.lexTokenHashes );
+    o.vec( ing.lexTokenDict );
+    o.vec( ing.lexTokenIds );
     o.vec( ing.lexTokenTfs );
     o.vec( ing.lexDocBodyDl );
     o.vec( ing.lexFileSig );
@@ -850,15 +851,18 @@ inline bool readRich( std::string_view section, IngestResult& ing )
     }
     ing.hasLexStats = in.u8() != 0;
     in.vec( ing.lexTokenRowOffsets );
-    in.vec( ing.lexTokenHashes );
+    in.vec( ing.lexTokenDict );
+    in.vec( ing.lexTokenIds );
     in.vec( ing.lexTokenTfs );
     in.vec( ing.lexDocBodyDl );
     in.vec( ing.lexFileSig );
     const std::uint64_t endMark = in.u64();
     const bool shaped = in.ok && endMark == 0x454e'4452'4943'4821ull && in.p == in.e
                      && ( !ing.hasLexStats || ( ing.lexTokenRowOffsets.size() == symbolCount + 1 && ing.lexDocBodyDl.size() == symbolCount
-                                                && ing.lexTokenHashes.size() == ing.lexTokenTfs.size() && ing.lexTokenRowOffsets.back() == ing.lexTokenHashes.size()
-                                                && std::ranges::is_sorted( ing.lexTokenRowOffsets ) && ing.lexFileSig.size() == fileCount * kLexFileSigWords ) );
+                                                && ing.lexTokenIds.size() == ing.lexTokenTfs.size() && ing.lexTokenRowOffsets.back() == ing.lexTokenIds.size()
+                                                && std::ranges::is_sorted( ing.lexTokenRowOffsets ) && ing.lexFileSig.size() == fileCount * kLexFileSigWords
+                                                && std::ranges::adjacent_find( ing.lexTokenDict, std::greater_equal<>{} ) == ing.lexTokenDict.end()
+                                                && std::ranges::all_of( ing.lexTokenIds, [ & ]( std::uint32_t id ) noexcept { return id < ing.lexTokenDict.size(); } ) ) );
     if( !VALIDATE( shaped, "warmsnap: the model-rich section does not parse to this model's shape" ) )
     {
         return false;

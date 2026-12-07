@@ -6608,7 +6608,8 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         family( "bindingAliases", ing.bindingAliases );
         family( "routeDefs", ing.routeDefs );
         family( "routeUses", ing.routeUses );
-        family( "lexTokenHashes", ing.lexTokenHashes );
+        family( "lexTokenDict", ing.lexTokenDict );
+        family( "lexTokenIds", ing.lexTokenIds );
         family( "lexTokenTfs", ing.lexTokenTfs );
         std::array<std::size_t, kLocalBindKindCount> kindAll {};
         std::array<std::size_t, kLocalBindKindCount> kindScoped {};

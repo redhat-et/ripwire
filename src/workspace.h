@@ -23,6 +23,7 @@
 #include "model.h"
 #include "arch.h"      // relForHash — the root-relative strip (same lexical discipline as the caches)
 #include "lexindex.h"  // B0.2: kLexFileSigWords — merging the per-part persisted subtoken stats
+#include "infra/sortutil.h"   // sortUnique — the merged subtoken dictionary
 
 #include <climits>     // PATH_MAX
 #include <cstdio>
@@ -368,20 +369,35 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
             std::size_t totPairs = 0;
             for( const IngestResult& p : parts )
             {
-                totPairs += p.lexTokenHashes.size();
+                totPairs += p.lexTokenIds.size();
             }
             m.hasLexStats = true;
-            m.lexTokenRowOffsets.reserve( totSyms + 1 );   m.lexTokenRowOffsets.push_back( 0 );
-            m.lexDocBodyDl.reserve( totSyms );             m.lexFileSig.reserve( totFiles * kLexFileSigWords );
-            m.lexTokenHashes.reserve( totPairs );          m.lexTokenTfs.reserve( totPairs );
+            // OPENCLAW-SNAP memory: each part's rows hold ids into ITS dictionary; the merged dictionary is their sorted union, and a
+            // part's ids map through it in order (both dictionaries ascend, so every row stays ascending)
             for( const IngestResult& p : parts )
             {
-                const std::uint32_t pairOff = std::uint32_t( m.lexTokenHashes.size() );
+                m.lexTokenDict.insert( m.lexTokenDict.end(), p.lexTokenDict.begin(), p.lexTokenDict.end() );
+            }
+            rw::sortutil::sortUnique( m.lexTokenDict );
+            m.lexTokenRowOffsets.reserve( totSyms + 1 );   m.lexTokenRowOffsets.push_back( 0 );
+            m.lexDocBodyDl.reserve( totSyms );             m.lexFileSig.reserve( totFiles * kLexFileSigWords );
+            m.lexTokenIds.reserve( totPairs );             m.lexTokenTfs.reserve( totPairs );
+            for( const IngestResult& p : parts )
+            {
+                const std::uint32_t pairOff = std::uint32_t( m.lexTokenIds.size() );
                 for( std::size_t rowIndex = 1; rowIndex < p.lexTokenRowOffsets.size(); ++rowIndex )
                 {
                     m.lexTokenRowOffsets.push_back( pairOff + p.lexTokenRowOffsets[ rowIndex ] );
                 }
-                m.lexTokenHashes.insert( m.lexTokenHashes.end(), p.lexTokenHashes.begin(), p.lexTokenHashes.end() );
+                std::vector<std::uint32_t> mergedIdOf( p.lexTokenDict.size() );
+                for( std::size_t k = 0; k < p.lexTokenDict.size(); ++k )
+                {
+                    mergedIdOf[ k ] = std::uint32_t( lexTokenIdOf( m.lexTokenDict, p.lexTokenDict[ k ] ) );   // present: the union holds it
+                }
+                for( const std::uint32_t partId : p.lexTokenIds )
+                {
+                    m.lexTokenIds.push_back( mergedIdOf[ partId ] );
+                }
                 m.lexTokenTfs.insert( m.lexTokenTfs.end(), p.lexTokenTfs.begin(), p.lexTokenTfs.end() );
                 m.lexDocBodyDl.insert( m.lexDocBodyDl.end(), p.lexDocBodyDl.begin(), p.lexDocBodyDl.end() );
                 m.lexFileSig.insert( m.lexFileSig.end(), p.lexFileSig.begin(), p.lexFileSig.end() );

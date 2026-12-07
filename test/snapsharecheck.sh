@@ -72,11 +72,11 @@ snaps(){ find "$1" -type f -name 'ripwire-warmsnap-*' ! -name '*.tmp.*' 2>/dev/n
 # ── (P) premise ──────────────────────────────────────────────────────────────────────────────────────────────────────
 fam(){ grep -o "family $1 size=[0-9]*" "$TMP/e" | grep -o '[0-9]*$'; }
 ( cd "$W" && RIPWIRE_STATS=1 "$BIN" . --no-cache >/dev/null 2>"$TMP/e" </dev/null ); RL="$( fam references )"   # status: the [mem] lines are the verdict
-( cd "$W" && RIPWIRE_STATS=1 "$BIN" . --no-cache --for="$FOR" >/dev/null 2>"$TMP/e" </dev/null ); RR="$( fam references )"; LX="$( fam lexTokenHashes )"   # status: as above
+( cd "$W" && RIPWIRE_STATS=1 "$BIN" . --no-cache --for="$FOR" >/dev/null 2>"$TMP/e" </dev/null ); RR="$( fam references )"; LX="$( fam lexTokenIds )"   # status: as above
 if [ -n "$RL" ] && [ -n "$RR" ] && [ "$RR" -gt "$RL" ] && [ "${LX:-0}" -gt 0 ]; then
     ok "(P) premise: the rich model holds $RR references against the lean $RL, and $LX subtoken rows"
 else
-    no "(P) premise: references rich=${RR:-?} lean=${RL:-?}, lexTokenHashes=${LX:-?} — no rich-only row, the split is vacuous"
+    no "(P) premise: references rich=${RR:-?} lean=${RL:-?}, lexTokenIds=${LX:-?} — no rich-only row, the split is vacuous"
 fi
 
 # a symbol with callers, from the --no-cache map

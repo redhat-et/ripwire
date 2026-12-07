@@ -1085,6 +1085,18 @@ inline void addDocBodyFieldsFromPersistedStats( LexMatchTfTable& table, const In
         matchHash[m] = lexSubtokenHash( table.matchToks[m].tok.data(), table.matchToks[m].tok.size() );
         rowIndexOfHash.try_emplace( matchHash[m], std::uint32_t( m ) );
     }
+    // OPENCLAW-SNAP memory: the stored rows hold dictionary ids (IngestResult::lexTokenDict), so each distinct match hash is looked up
+    // once; a hash no row holds can add nothing and is dropped. Ids and hashes are one-to-one and in the same order, so every probe
+    // below finds exactly the entries the hash probe found, and the sums are the ones it made.
+    HashMap<std::uint32_t, std::uint32_t> rowIndexOfId;
+    rowIndexOfId.reserve( rowIndexOfHash.size() );
+    for( const auto& [ hash, m ] : rowIndexOfHash )
+    {
+        if( const std::int64_t id = lexTokenIdOf( ing.lexTokenDict, hash ); id >= 0 )
+        {
+            rowIndexOfId.try_emplace( std::uint32_t( id ), m );
+        }
+    }
     const auto addStoredTerm = [ & ]( std::size_t i, std::uint32_t m, std::uint32_t storedTf )
     {
         table.addStoredTf( i, m, int( storedTf ) );
@@ -1105,11 +1117,14 @@ inline void addDocBodyFieldsFromPersistedStats( LexMatchTfTable& table, const In
     const bool                                   useFileSig = ing.lexFileSig.size() == ing.files.size() * kLexFileSigWords;
     std::array<std::uint64_t, kLexFileSigWords>  querySig {};
     std::array<std::uint64_t, 64>                matchFilter {};
-    const auto                                   filterBit = []( std::uint64_t h ) noexcept { return std::size_t( ( h >> 40 ) & 4095u ); };
+    const auto                                   filterBit = []( std::uint32_t id ) noexcept { return std::size_t( id & 4095u ); };
     for( const std::uint64_t h : matchHash )
     {
         querySig[ lexSigWord( h ) ] |= lexSigBit( h );
-        matchFilter[ filterBit( h ) >> 6 ] |= std::uint64_t( 1 ) << ( filterBit( h ) & 63u );
+    }
+    for( const auto& [ id, m ] : rowIndexOfId )
+    {
+        matchFilter[ filterBit( id ) >> 6 ] |= std::uint64_t( 1 ) << ( filterBit( id ) & 63u );
     }
     const auto fileMayHoldTerm = [ & ]( std::uint32_t f )
     {
@@ -1121,7 +1136,7 @@ inline void addDocBodyFieldsFromPersistedStats( LexMatchTfTable& table, const In
         }
         return any != 0;
     };
-    const auto mayMatch = [ & ]( std::uint64_t h ) noexcept { return ( ( matchFilter[ filterBit( h ) >> 6 ] >> ( filterBit( h ) & 63u ) ) & 1u ) != 0; };
+    const auto mayMatch = [ & ]( std::uint32_t id ) noexcept { return ( ( matchFilter[ filterBit( id ) >> 6 ] >> ( filterBit( id ) & 63u ) ) & 1u ) != 0; };
     std::uint32_t lastFileId       = kNoNode;
     bool          lastFileMayMatch = true;
     for( std::size_t i = 0; i < S; ++i )
@@ -1147,29 +1162,29 @@ inline void addDocBodyFieldsFromPersistedStats( LexMatchTfTable& table, const In
         // exact tf transfer — walk whichever side is smaller: probe the query map per stored token, or
         // binary-search each DISTINCT query hash in the symbol's sorted row. Identical sums either way
         // (the map dedupes hash-colliding query tokens for both strategies).
-        const std::uint64_t* rowHash = ing.lexTokenHashes.data();
+        const std::uint32_t* rowId = ing.lexTokenIds.data();
         if( std::size_t( rowEnd - rowBegin ) <= matchCount * 8 )       // ~log2(row) probes vs one map probe per entry
         {
             for( std::uint32_t e = rowBegin; e < rowEnd; ++e )
             {
-                if( !mayMatch( rowHash[e] ) )
+                if( !mayMatch( rowId[e] ) )
                 {
-                    continue;   // no match hash has this entry's filter bit: the probe could only miss
+                    continue;   // no match id has this entry's filter bit: the probe could only miss
                 }
-                if( const auto it = rowIndexOfHash.find( rowHash[e] ); it != rowIndexOfHash.end() )
+                if( const auto it = rowIndexOfId.find( rowId[e] ); it != rowIndexOfId.end() )
                 {
                     addStoredTerm( i, it->second, ing.lexTokenTfs[e] );
                 }
             }
             continue;
         }
-        for( const auto& [ hash, m ] : rowIndexOfHash )            // iteration order is score-irrelevant: rows are disjoint per HASH (+= commutes)
+        for( const auto& [ id, m ] : rowIndexOfId )                // iteration order is score-irrelevant: rows are disjoint per HASH (+= commutes)
         {
-            const std::uint64_t* lo = rowHash + rowBegin;
-            const std::uint64_t* hi = rowHash + rowEnd;
-            if( const std::uint64_t* it = rw::sortutil::lowerBound( lo, hi, hash ); it != hi && *it == hash )
+            const std::uint32_t* lo = rowId + rowBegin;
+            const std::uint32_t* hi = rowId + rowEnd;
+            if( const std::uint32_t* it = rw::sortutil::lowerBound( lo, hi, id ); it != hi && *it == id )
             {
-                addStoredTerm( i, m, ing.lexTokenTfs[ std::size_t( it - rowHash ) ] );
+                addStoredTerm( i, m, ing.lexTokenTfs[ std::size_t( it - rowId ) ] );
             }
         }
     }
