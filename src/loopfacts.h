@@ -313,6 +313,9 @@ private:
     std::vector<Loop>            loops_;
 
     static constexpr std::size_t npos = static_cast<std::size_t>( -1 );
+    // The token n places before k, or npos when k < n: the accessors below read npos as "no token", so a look-behind at the
+    // file's first token is a plain miss and never an unsigned wrap (the G1 `integer` sanitizer stops on 0 - 1).
+    static constexpr std::size_t before( std::size_t k, std::size_t n = 1 ) noexcept { return k >= n ? k - n : npos; }
 
     // ── tokens ──
     std::string_view text( std::size_t k ) const noexcept { return k < toks_.size() ? tokText( src_, toks_[k] ) : std::string_view{}; }
@@ -412,12 +415,13 @@ private:
         if( is( j, ">" ) || is( j, ">>" ) )
         {
             int depth = 0;
-            for( std::size_t i = j + 1; i-- > lo; )
+            for( std::size_t i = j + 1; i > lo; )
             {
+                --i;   // decrement before use: the walk stops at lo without stepping below it
                 depth += is( i, ">" ) ? 1 : is( i, ">>" ) ? 2 : is( i, "<" ) ? -1 : 0;
                 if( depth <= 0 && is( i, "<" ) )
                 {
-                    return i > lo && isIdent( i - 1 ) ? clsOfTypeName( text( i - 1 ) ) : Cls::Unknown;
+                    return i > lo && isIdent( before( i ) ) ? clsOfTypeName( text( before( i ) ) ) : Cls::Unknown;
                 }
                 if( is( i, ";" ) || is( i, "{" ) || is( i, "}" ) )
                 {
@@ -426,11 +430,11 @@ private:
             }
             return std::nullopt;
         }
-        if( !isIdent( j ) || detail::isStatementWord( text( j ) ) || is( j - 1, "." ) || is( j - 1, "->" ) )
+        if( !isIdent( j ) || detail::isStatementWord( text( j ) ) || is( before( j ), "." ) || is( before( j ), "->" ) )
         {
             return std::nullopt;
         }
-        if( nx == "(" && !( is( j - 1, "::" ) || clsOfTypeName( text( j ) ) != Cls::Unknown || is( j, "auto" ) ) )
+        if( nx == "(" && !( is( before( j ), "::" ) || clsOfTypeName( text( j ) ) != Cls::Unknown || is( j, "auto" ) ) )
         {
             return std::nullopt;   // `f( x )` reads as a call, not `T x( … )`, unless the type is one the table knows
         }
@@ -725,7 +729,7 @@ private:
             Loop L;
             if( ( is( k, "for" ) || is( k, "while" ) ) && is( k + 1, "(" ) && partner( k + 1 ) != npos )
             {
-                if( is( k, "while" ) && k > 0 && is( k - 1, "}" ) && partner( k - 1 ) != npos && is( partner( k - 1 ) - 1, "do" ) )
+                if( is( k, "while" ) && k > 0 && is( before( k ), "}" ) && partner( before( k ) ) != npos && is( before( partner( before( k ) ) ), "do" ) )
                 {
                     continue;   // the tail of a do-while, read at its `do`
                 }
@@ -818,7 +822,7 @@ private:
         {
             if( isOpen( i ) && partner( i ) != npos )
             {
-                if( is( i, "[" ) && ( is( i - 1, "(" ) || is( i - 1, "," ) ) && lambdaAt( i, L ) )
+                if( is( i, "[" ) && ( is( before( i ), "(" ) || is( before( i ), "," ) ) && lambdaAt( i, L ) )
                 {
                     L.head = k;
                     L.hOpen = k + 1;
@@ -874,10 +878,10 @@ private:
     std::string qualifiedAt( std::size_t k ) const
     {
         std::string s( text( k ) );
-        if( k >= 2 && is( k - 1, "::" ) && isIdent( k - 2 ) )
+        if( k >= 2 && is( before( k ), "::" ) && isIdent( before( k, 2 ) ) )
         {
-            s.insert( 0, std::string( text( k - 2 ) ) + "::" );
-            if( text( k - 2 ) == "ranges" && k >= 4 && is( k - 3, "::" ) && is( k - 4, "std" ) )
+            s.insert( 0, std::string( text( before( k, 2 ) ) ) + "::" );
+            if( text( before( k, 2 ) ) == "ranges" && k >= 4 && is( k - 3, "::" ) && is( k - 4, "std" ) )
             {
                 return s;   // std::ranges::x is spelled ranges::x
             }
@@ -911,9 +915,9 @@ private:
                 }
                 ++colon;
             }
-            if( colon > L.hOpen + 1 && isIdent( colon - 1 ) )
+            if( colon > L.hOpen + 1 && isIdent( before( colon ) ) )
             {
-                L.bound.push_back( text( colon - 1 ) );
+                L.bound.push_back( text( before( colon ) ) );
             }
             L.drv0 = colon + 1;
             L.drv1 = L.hClose;
@@ -949,7 +953,7 @@ private:
             }
             for( std::size_t i = s2 + 1; i < L.hClose; ++i )
             {
-                if( isIdent( i ) && ( is( i + 1, "++" ) || is( i - 1, "++" ) || is( i + 1, "--" ) || is( i - 1, "--" ) || is( i + 1, "+=" ) ) )
+                if( isIdent( i ) && ( is( i + 1, "++" ) || is( before( i ), "++" ) || is( i + 1, "--" ) || is( before( i ), "--" ) || is( i + 1, "+=" ) ) )
                 {
                     L.bound.push_back( text( i ) );
                 }
@@ -1041,7 +1045,7 @@ private:
         for( std::size_t i = a; i < b; ++i )
         {
             const bool below = is( i, "<" ) || is( i, "<=" ), above = is( i, ">" ) || is( i, ">=" );
-            if( ( below && capAt( i + 1 ) ) || ( above && i > a && capAt( i - 1 ) ) )
+            if( ( below && capAt( i + 1 ) ) || ( above && i > a && capAt( before( i ) ) ) )
             {
                 return true;   // capped: `i < kMax`, `i < 64`, `kMax > i`
             }
@@ -1049,7 +1053,7 @@ private:
             {
                 for( std::size_t j = i + 2; j < partner( i + 1 ); ++j )
                 {
-                    if( isLimitToken( j ) && ( is( j - 1, "," ) || is( j - 1, "(" ) ) )
+                    if( isLimitToken( j ) && ( is( before( j ), "," ) || is( before( j ), "(" ) ) )
                     {
                         return true;   // std::min( x.size(), kCap )
                     }
@@ -1083,18 +1087,18 @@ private:
                     return true;
                 }
             }
-            if( ( is( i, "size" ) || is( i, "length" ) || is( i, "end" ) ) && is( i + 1, "(" ) && i >= 2 && ( is( i - 1, "." ) || is( i - 1, "->" ) ) )
+            if( ( is( i, "size" ) || is( i, "length" ) || is( i, "end" ) ) && is( i + 1, "(" ) && i >= 2 && ( is( before( i ), "." ) || is( before( i ), "->" ) ) )
             {
                 std::size_t s = i - 2;
-                while( s > a && ( is( s - 1, "." ) || is( s - 1, "->" ) ) )
+                while( s > a && ( is( before( s ), "." ) || is( before( s ), "->" ) ) )
                 {
-                    if( isIdent( s - 2 ) )
+                    if( isIdent( before( s, 2 ) ) )
                     {
                         s -= 2;
                     }
-                    else if( is( s - 2, "]" ) && partner( s - 2 ) != npos && partner( s - 2 ) > a && isIdent( partner( s - 2 ) - 1 ) )
+                    else if( is( before( s, 2 ), "]" ) && partner( before( s, 2 ) ) != npos && partner( before( s, 2 ) ) > a && isIdent( before( partner( before( s, 2 ) ) ) ) )
                     {
-                        s = partner( s - 2 ) - 1;   // `defs_[d].all.size()`: the subscript stays in the driver, so its item is seen
+                        s = partner( before( s, 2 ) ) - 1;   // `defs_[d].all.size()`: the subscript stays in the driver, so its item is seen
                     }
                     else
                     {
@@ -1122,7 +1126,7 @@ private:
         // a bound: the identifier compared with the loop's counter (`i < n`)
         for( std::size_t i = a; i + 1 < b; ++i )
         {
-            if( ( is( i, "<" ) || is( i, "<=" ) ) && isIdent( i - 1 ) && rw::isOneOf( text( i - 1 ), L.bound ) && isIdent( i + 1 ) && !is( i + 2, "(" )
+            if( ( is( i, "<" ) || is( i, "<=" ) ) && isIdent( before( i ) ) && rw::isOneOf( text( before( i ) ), L.bound ) && isIdent( i + 1 ) && !is( i + 2, "(" )
                 && !is( i + 2, "." ) && !is( i + 2, "->" ) && !is( i + 2, "[" ) )
             {
                 const std::string_view n = text( i + 1 );
@@ -1169,7 +1173,7 @@ private:
         }
         for( std::size_t i = declAt + 2; i < fClose_ && !is( i, ";" ); ++i )
         {
-            if( ( is( i, "size" ) || is( i, "length" ) ) && is( i + 1, "(" ) && ( is( i - 1, "." ) || is( i - 1, "->" ) ) )
+            if( ( is( i, "size" ) || is( i, "length" ) ) && is( i + 1, "(" ) && ( is( before( i ), "." ) || is( before( i ), "->" ) ) )
             {
                 const std::string p = rootPath( declAt + 2, i - 1 );
                 if( !p.empty() )
@@ -1194,11 +1198,11 @@ private:
             {
                 continue;
             }
-            if( declAt( k, L.body0 ).has_value() && !is( k - 1, "." ) && !is( k - 1, "->" ) )
+            if( declAt( k, L.body0 ).has_value() && !is( before( k ), "." ) && !is( before( k ), "->" ) )
             {
                 L.locals.push_back( text( k ) );
             }
-            if( is( k - 1, "." ) || is( k - 1, "->" ) )
+            if( is( before( k ), "." ) || is( before( k ), "->" ) )
             {
                 if( is( k + 1, "(" ) )
                 {
@@ -1232,7 +1236,7 @@ private:
             {
                 L.appended.push_back( rootPath( k, k + 1 ) );
             }
-            else if( nx == "=" || nx == "-=" || nx == "++" || nx == "--" || is( k - 1, "++" ) || is( k - 1, "--" ) )
+            else if( nx == "=" || nx == "-=" || nx == "++" || nx == "--" || is( before( k ), "++" ) || is( before( k ), "--" ) )
             {
                 L.written.push_back( std::string( text( k ) ) );
             }
@@ -1244,7 +1248,7 @@ private:
             {
                 for( std::size_t i = k + 2; i < partner( k + 1 ); ++i )
                 {
-                    if( isIdent( i ) && ( is( i - 1, "(" ) || is( i - 1, "," ) ) )
+                    if( isIdent( i ) && ( is( before( i ), "(" ) || is( before( i ), "," ) ) )
                     {
                         L.written.push_back( std::string( text( i ) ) );
                     }
@@ -1275,7 +1279,7 @@ private:
             if( ( is( p, ")" ) || is( p, "]" ) ) && partner( p ) != npos )
             {
                 s = partner( p );
-                if( isIdent( s - 1 ) )
+                if( isIdent( before( s ) ) )
                 {
                     --s;
                 }
@@ -1288,7 +1292,7 @@ private:
             {
                 break;
             }
-            if( s > fOpen_ + 1 && ( is( s - 1, "." ) || is( s - 1, "->" ) || is( s - 1, "::" ) ) )
+            if( s > fOpen_ + 1 && ( is( before( s ), "." ) || is( before( s ), "->" ) || is( before( s ), "::" ) ) )
             {
                 --s;
                 continue;
@@ -1416,7 +1420,7 @@ private:
             }
             // the condition is exactly `X.empty()` (no `!`, nothing else)
             const std::size_t e = close - 3;
-            if( close < k + 6 || !is( e - 1, "." ) || !is( e, "empty" ) || !is( e + 1, "(" ) || !is( e + 2, ")" ) )
+            if( close < k + 6 || !is( before( e ), "." ) || !is( e, "empty" ) || !is( e + 1, "(" ) || !is( e + 2, ")" ) )
             {
                 return false;
             }
@@ -1455,7 +1459,7 @@ private:
         bool moved = false;
         for( std::size_t k = L.body0 + 1; k < L.body1 && !moved; ++k )
         {
-            moved = is( k, name ) && ( is( k - 1, "++" ) || is( k + 1, "++" ) || is( k + 1, "+=" ) );
+            moved = is( k, name ) && ( is( before( k ), "++" ) || is( k + 1, "++" ) || is( k + 1, "+=" ) );
         }
         for( int p = L.parent; p >= 0 && moved; p = loops_[ static_cast<std::size_t>( p ) ].parent )
         {
@@ -1466,7 +1470,7 @@ private:
             }
             for( std::size_t k = P.head; k < P.body1; ++k )
             {
-                if( is( k, name ) && ( is( k + 1, "=" ) || is( k - 1, "--" ) || is( k + 1, "--" ) || is( k + 1, "-=" ) ) )
+                if( is( k, name ) && ( is( k + 1, "=" ) || is( before( k ), "--" ) || is( k + 1, "--" ) || is( k + 1, "-=" ) ) )
                 {
                     return false;   // reset or moved back on an enclosing trip
                 }
@@ -1494,10 +1498,10 @@ private:
             for( std::size_t i = k + 2; i < close; ++i )
             {
                 limit   = limit || ( isIdent( i ) && isConstName( text( i ) ) && !is( i + 1, "(" ) )
-                       || ( isIdent( i ) && !is( i - 1, "." ) && !is( i - 1, "->" ) && !is( i + 1, "(" ) && !is( i + 1, "." ) && !is( i + 1, "->" )
-                            && ( is( i - 1, ">=" ) || is( i - 1, ">" ) || is( i - 1, "==" ) ) && rw::findByField( params_, &detail::Decl::name, text( i ) ) != nullptr )   // `out.size() >= cap`
-                       || ( toks_[i].kind == TokKind::Number && ( is( i - 1, ">=" ) || is( i - 1, ">" ) || is( i - 1, "==" ) || is( i + 1, "<=" ) || is( i + 1, "<" ) ) );
-                counted = counted || is( i, "size" ) || ( isIdent( i ) && ( is( i - 1, "++" ) || is( i + 1, "++" ) ) )
+                       || ( isIdent( i ) && !is( before( i ), "." ) && !is( before( i ), "->" ) && !is( i + 1, "(" ) && !is( i + 1, "." ) && !is( i + 1, "->" )
+                            && ( is( before( i ), ">=" ) || is( before( i ), ">" ) || is( before( i ), "==" ) ) && rw::findByField( params_, &detail::Decl::name, text( i ) ) != nullptr )   // `out.size() >= cap`
+                       || ( toks_[i].kind == TokKind::Number && ( is( before( i ), ">=" ) || is( before( i ), ">" ) || is( before( i ), "==" ) || is( i + 1, "<=" ) || is( i + 1, "<" ) ) );
+                counted = counted || is( i, "size" ) || ( isIdent( i ) && ( is( before( i ), "++" ) || is( i + 1, "++" ) ) )
                        || ( isIdent( i ) && holds( L.written, text( i ) ) );
             }
             std::size_t s = close + 1;
@@ -1548,7 +1552,7 @@ private:
     {
         for( std::size_t i = a; i < b; ++i )
         {
-            if( isIdent( i ) && !is( i - 1, "." ) && !is( i - 1, "->" ) && !is( i - 1, "::" )
+            if( isIdent( i ) && !is( before( i ), "." ) && !is( before( i ), "->" ) && !is( before( i ), "::" )
                 && ( holds( P.bound, text( i ) ) || ( holds( P.locals, text( i ) ) && i > P.body0 && i < P.body1 ) ) )
             {
                 return true;
@@ -1673,7 +1677,7 @@ private:
         {
             if( i < close && isOpen( i ) && partner( i ) != npos )
             {
-                lambda = lambda || ( is( i, "[" ) && ( is( i - 1, "(" ) || is( i - 1, "," ) ) );
+                lambda = lambda || ( is( i, "[" ) && ( is( before( i ), "(" ) || is( before( i ), "," ) ) );
                 i = partner( i );
                 continue;
             }
@@ -1686,7 +1690,7 @@ private:
                 s = i + 1;
             }
         }
-        const bool method = is( k - 1, "." ) || is( k - 1, "->" );
+        const bool method = is( before( k ), "." ) || is( before( k ), "->" );
         if( method )
         {
             return readMethodOp( k, args, op, stats );
@@ -1825,7 +1829,7 @@ private:
     // `s = s + x` / `s = x + s` on a string the function declares: the string is rebuilt each trip (SelfRebuild).
     bool selfRebuild( std::size_t k, Op& op ) const
     {
-        if( !isIdent( k ) || !is( k + 1, "=" ) || is( k - 1, "." ) || is( k - 1, "->" ) || loopAt( k ) < 0 )
+        if( !isIdent( k ) || !is( k + 1, "=" ) || is( before( k ), "." ) || is( before( k ), "->" ) || loopAt( k ) < 0 )
         {
             return false;
         }
@@ -1842,7 +1846,7 @@ private:
                 i = partner( i );
                 continue;
             }
-            self = self || ( is( i, name ) && !is( i - 1, "." ) && !is( i - 1, "->" ) );
+            self = self || ( is( i, name ) && !is( before( i ), "." ) && !is( before( i ), "->" ) );
             plus = plus || is( i, "+" );
         }
         if( !self || !plus )
@@ -1960,9 +1964,9 @@ private:
         {
             return;
         }
-        for( std::size_t c = counted.size(); c-- > 0; )
+        for( auto c = counted.rbegin(); c != counted.rend(); ++c )   // outermost first; a reverse iterator never steps below 0
         {
-            const Loop& L = loops_[ static_cast<std::size_t>( counted[c] ) ];
+            const Loop& L = loops_[ static_cast<std::size_t>( *c ) ];
             drivers.push_back( { L.driverLabel.empty() ? std::string( "?" ) : L.driverLabel, L.driverCls } );
         }
         const order::DriverClass operandCls = grows ? order::DriverClass::Grows : op.ownLoop >= 0 ? loops_[ static_cast<std::size_t>( op.ownLoop ) ].driverCls : driverClassOf( op.path, -1 );

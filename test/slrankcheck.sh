@@ -20,6 +20,7 @@
 # usage: bash test/slrankcheck.sh [path/to/ripwire]     needs the full history (66e3d5fe7; CI checks out with fetch-depth 0)
 set -u
 ROOT=$( cd "$( dirname "$0" )/.." && pwd )
+. "$ROOT/test/lib/clean-env.sh"
 BIN=${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}
 case "$BIN" in /*) ;; *) BIN=$PWD/$BIN ;; esac
 SHA=66e3d5fe7
@@ -44,10 +45,10 @@ rm -rf "$TMP/full/third_party"
 git -C "$TMP/repo" init -q
 echo seed >"$TMP/repo/SEED.md"
 git -C "$TMP/repo" add SEED.md
-git -C "$TMP/repo" -c user.name=t -c user.email=t@t commit -q -m seed
+git -C "$TMP/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m seed
 cp -R "$TMP/full/." "$TMP/repo/"
 git -C "$TMP/repo" add -A
-git -C "$TMP/repo" -c user.name=t -c user.email=t@t commit -q -m tree
+git -C "$TMP/repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m tree
 ( cd "$TMP/repo" && env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" TMPDIR="$TMP/home/tmp" "$BIN" . --quality-delta=HEAD~1..HEAD --quality-kinds=super-linear --no-cache --legend=compact ) >"$TMP/answer.xml" 2>"$TMP/answer.err"   # status: rc_answer, compared next
 rc_answer=$?
 if [ "$rc_answer" = 0 ] && [ -s "$TMP/answer.xml" ]; then
