@@ -582,6 +582,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
     }
     else if( loadWarmModel( *snap, result ) )
     {
+        warmsnap::refreshServedMtime( *snap );   // the sweep dates this root by its last served run (CACHE-KEY)
         memstats::mark( "model" );   // the model at rest, as the build path marks it
         verbfs::slotreg::noteModel( result, *snap );   // the model the snapshot served
         warmsnap::modelProbe( result );                // test seam: the served model's reference order

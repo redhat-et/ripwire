@@ -4815,10 +4815,52 @@ struct CacheBlobStat
     std::string                     path;
 };
 
+// CACHE-KEY (2026-12-07) — A ROOT'S SERVED GROUP lives and is dated as one. Root R's parse blobs (`ripwire-<R>-…`), its
+// warm snapshots (`ripwire-warmsnap-<R>-…`, warmsnap.h snapshotPath) and its VERB-FS records (`ripwire-verbfs-<R>-…`,
+// verbfs.h recordPath) are what one served run of R reads. Two consequences for the dir-wide sweep:
+//   * ORPHANS. A snapshot is named by its blob's identity, so once every parse blob of R is gone it can never be served
+//     again, and the VERB-FS records only ever answer for an index of R. The sweep took them one file at a time,
+//     oldest first: measured on openclaw (CACHE-KEY budget.sh S5/S6), the 974 MB blob and its 83 MB grep record went and
+//     the 308 MB snapshot stayed, unreachable, until the age pass 30 days later. Evicting R's LAST parse blob now
+//     takes R's companions with it, counted against the budget like any other blob.
+//   * RECENCY. A run the snapshot serves writes nothing (test/warmsnapcheck.sh S9), so the blob's mtime is its last
+//     REWRITE, not its last use, and oldest-first evicted the root in use. A served run refreshes its snapshot's mtime
+//     (warmsnap.h refreshServedMtime), and every member of the group is dated by the group's newest member, so the
+//     sweep is least-recently-used per root. The blob's own mtime is never moved: it is the stat gate's racy-rule
+//     reference (ingest_cache.h loadCache stats.blobWriteNs), and a later one would let a same-granule edit through.
+// Other root-keyed families (qheadsnap, qsnap, mcp, …) keep their own mtimes and their own keep-N caps.
+enum class ServedGroupRole : std::uint8_t
+{
+    None,        // not one of the three families, or no root key
+    ParseBlob,   // ripwire-<R>-…
+    Companion,   // ripwire-warmsnap-<R>-… / ripwire-verbfs-<R>-…
+};
+
+inline ServedGroupRole servedGroupRole( std::string_view name, std::string_view rootKey ) noexcept
+{
+    constexpr std::string_view kFamilyPrefix = "ripwire-";
+    if( rootKey.empty() || !name.starts_with( kFamilyPrefix ) )
+    {
+        return ServedGroupRole::None;
+    }
+    const std::string_view tail = name.substr( kFamilyPrefix.size() );
+    const auto keyedAfter = [ tail, rootKey ]( std::string_view family ) noexcept
+    {
+        return tail.starts_with( family ) && tail.substr( family.size() ).starts_with( rootKey )
+            && tail.substr( family.size() + rootKey.size() ).starts_with( '-' );
+    };
+    if( keyedAfter( "" ) )
+    {
+        return ServedGroupRole::ParseBlob;
+    }
+    return keyedAfter( "warmsnap-" ) || keyedAfter( "verbfs-" ) ? ServedGroupRole::Companion : ServedGroupRole::None;
+}
+
 // The byte-budget pass's eviction ORDER (evictBySizeBudget below): each blob's tier, read off its name ONCE — a
 // comparator that re-derived it would parse every name O(n log n) times — then sorted by tier, oldest first within a
-// tier. Tier 0: another root's blob, or one no root owns. Tier 1: another ripwire build's blob of the root being
-// written (isOtherBuildRootBlob). Tier 2 (kEvictTierPinned): this build's blobs of that root, and keepPath itself.
+// tier (ServedGroupEviction::evictionOrder: a root's served group shares its newest member's date). Tier 0: another
+// root's blob, or one no root owns. Tier 1: another ripwire build's blob of the root being written (isOtherBuildRootBlob).
+// Tier 2 (kEvictTierPinned): this build's blobs of that root, and keepPath itself.
 inline constexpr std::uint8_t kEvictTierPinned = 2;
 
 struct RankedBlob
@@ -4842,21 +4884,145 @@ inline std::uint8_t evictionTier( const std::string& blobPath, const std::string
     return isOtherBuildRootBlob( name, ownTails ) ? std::uint8_t( 1 ) : kEvictTierPinned;
 }
 
-inline std::vector<RankedBlob> rankBlobsForEviction( const std::vector<CacheBlobStat>& blobs, const std::string& keepPath )
+// The dir-wide sweep's view of `blobs`: each one's served-group role and root, how many parse blobs each root still
+// has, and which files this sweep already removed. evict() is the one way the age and size passes delete.
+class ServedGroupEviction
 {
-    const std::string       pinRootKey = cacheBlobRootKey( std::filesystem::path( keepPath ).filename().string() );
-    const OwnBuildBlobTails ownTails   = ownBuildBlobTails();
-    std::vector<RankedBlob> order;
-    order.reserve( blobs.size() );
-    for( std::size_t i = 0; i < blobs.size(); ++i )
+public:
+    ServedGroupEviction( const std::vector<CacheBlobStat>& blobs, const std::string& keepPath )
+        : blobs_( blobs ), keepPath_( keepPath ), role_( blobs.size() ), group_( blobs.size(), kNoGroup ), gone_( blobs.size(), false )
     {
-        order.push_back( RankedBlob{ evictionTier( blobs[ i ].path, keepPath, pinRootKey, ownTails ), i } );
+        // Each blob's root key and role, read off its name once; the groups are the distinct root keys, sorted, so a blob
+        // finds its group by binary search (a flat index, no node-based map).
+        std::vector<std::string> rootOf( blobs_.size() );
+        std::vector<std::string> roots;
+        date_.reserve( blobs_.size() );
+        for( std::size_t i = 0; i < blobs_.size(); ++i )
+        {
+            date_.push_back( blobs_[ i ].mtime );
+            const std::string name = std::filesystem::path( blobs_[ i ].path ).filename().string();
+            rootOf[ i ]            = cacheBlobRootKey( name );
+            role_[ i ]             = servedGroupRole( name, rootOf[ i ] );
+            if( role_[ i ] != ServedGroupRole::None )
+            {
+                roots.push_back( rootOf[ i ] );
+            }
+        }
+        rw::sortutil::sortUnique( roots );
+        parseLeft_.assign( roots.size(), 0 );
+        std::vector<std::filesystem::file_time_type> newest( roots.size(), std::filesystem::file_time_type::min() );
+        for( std::size_t i = 0; i < blobs_.size(); ++i )
+        {
+            if( role_[ i ] == ServedGroupRole::None )
+            {
+                continue;
+            }
+            group_[ i ] = static_cast<std::size_t>( std::lower_bound( roots.begin(), roots.end(), rootOf[ i ] ) - roots.begin() );
+            parseLeft_[ group_[ i ] ] += role_[ i ] == ServedGroupRole::ParseBlob ? 1u : 0u;
+            newest[ group_[ i ] ] = std::max( newest[ group_[ i ] ], blobs_[ i ].mtime );
+        }
+        for( std::size_t i = 0; i < blobs_.size(); ++i )   // RECENCY: the group is as recent as its newest member
+        {
+            if( group_[ i ] != kNoGroup )
+            {
+                date_[ i ] = newest[ group_[ i ] ];
+            }
+        }
     }
-    std::sort( order.begin(), order.end(), [ &blobs ]( const RankedBlob& a, const RankedBlob& b )
-               { return a.tier != b.tier ? a.tier < b.tier : blobs[ a.blobIndex ].mtime < blobs[ b.blobIndex ].mtime; } );
-    ENSURES( order.size() == blobs.size(), "every blob is ranked exactly once" );
-    return order;
-}
+
+    bool        gone( std::size_t i ) const { return gone_[ i ]; }
+    std::size_t evictedCount() const { return evictedCount_; }
+
+    // When blob i was last used: its group's newest member's mtime, or its own when it is in no group. The age and the
+    // size passes both read this, never CacheBlobStat::mtime.
+    std::filesystem::file_time_type date( std::size_t i ) const { return date_[ i ]; }
+
+    // The size pass's order: older date first; inside one group (they share its date) a companion before a parse blob,
+    // each oldest first by its OWN mtime. A stale snapshot variant or VERB-FS record costs one rebuild of itself; a parse
+    // blob costs a full re-parse and, as the root's last one, takes every companion with it — the old sweep's S3 (one
+    // root, three snapshot variants, over budget) evicted one variant, and so does this one.
+    bool goesBefore( std::size_t a, std::size_t b ) const
+    {
+        if( date_[ a ] != date_[ b ] )
+        {
+            return date_[ a ] < date_[ b ];
+        }
+        const bool aCompanion = role_[ a ] == ServedGroupRole::Companion;
+        const bool bCompanion = role_[ b ] == ServedGroupRole::Companion;
+        return aCompanion != bCompanion ? aCompanion : blobs_[ a ].mtime < blobs_[ b ].mtime;
+    }
+
+    // The size pass's ORDER: each blob's tier (evictionTier, read off its name ONCE — a comparator that re-derived it would
+    // parse every name O(n log n) times), then goesBefore within a tier.
+    std::vector<RankedBlob> evictionOrder() const
+    {
+        const std::string       pinRootKey = cacheBlobRootKey( std::filesystem::path( keepPath_ ).filename().string() );
+        const OwnBuildBlobTails ownTails   = ownBuildBlobTails();
+        std::vector<RankedBlob> order;
+        order.reserve( blobs_.size() );
+        for( std::size_t i = 0; i < blobs_.size(); ++i )
+        {
+            order.push_back( RankedBlob{ evictionTier( blobs_[ i ].path, keepPath_, pinRootKey, ownTails ), i } );
+        }
+        std::sort( order.begin(), order.end(), [ this ]( const RankedBlob& a, const RankedBlob& b )
+                   { return a.tier != b.tier ? a.tier < b.tier : goesBefore( a.blobIndex, b.blobIndex ); } );
+        ENSURES( order.size() == blobs_.size(), "every blob is ranked exactly once" );
+        return order;
+    }
+
+    // Remove blob i; when it was its root's last parse blob, the root's companions too (ORPHANS). The bytes freed.
+    std::uintmax_t evict( std::size_t i )
+    {
+        std::uintmax_t freed = removeOne( i );
+        if( role_[ i ] != ServedGroupRole::ParseBlob || --parseLeft_[ group_[ i ] ] != 0 )
+        {
+            return freed;
+        }
+        for( std::size_t j = 0; j < blobs_.size(); ++j )
+        {
+            if( !gone_[ j ] && role_[ j ] == ServedGroupRole::Companion && group_[ j ] == group_[ i ] && blobs_[ j ].path != keepPath_ )
+            {
+                freed += removeOne( j );
+            }
+        }
+        return freed;
+    }
+
+    std::vector<CacheBlobStat> survivors() const
+    {
+        std::vector<CacheBlobStat> kept;
+        kept.reserve( blobs_.size() - evictedCount_ );
+        for( std::size_t i = 0; i < blobs_.size(); ++i )
+        {
+            if( !gone_[ i ] )
+            {
+                kept.push_back( blobs_[ i ] );
+            }
+        }
+        return kept;
+    }
+
+private:
+    std::uintmax_t removeOne( std::size_t i )
+    {
+        std::error_code de;
+        std::filesystem::remove( std::filesystem::path( blobs_[ i ].path ), de );   // best-effort; a failed unlink just leaves an extra file
+        gone_[ i ] = true;
+        ++evictedCount_;
+        return blobs_[ i ].byteSize;
+    }
+
+    const std::vector<CacheBlobStat>&            blobs_;
+    const std::string&                           keepPath_;   // never removed, by either pass
+    static constexpr std::size_t kNoGroup = static_cast<std::size_t>( -1 );   // in no root's served group
+
+    std::vector<ServedGroupRole>                 role_;
+    std::vector<std::size_t>                     group_;       // index of the blob's root among the sorted group roots
+    std::vector<bool>                            gone_;
+    std::vector<std::filesystem::file_time_type> date_;
+    std::vector<std::size_t>                     parseLeft_;   // per group: parse blobs not yet evicted
+    std::size_t                                  evictedCount_ = 0;
+};
 
 // P1-1 (2026-09-10 full audit) — THE BYTE-BUDGET PASS: delete until the family is under a LOW-WATER mark of
 // 7/8 budget, in THREE TIERS, oldest-first within each: (0) other roots' blobs and unowned ones, (1) another
@@ -4910,7 +5076,6 @@ inline std::vector<RankedBlob> rankBlobsForEviction( const std::vector<CacheBlob
 inline std::vector<CacheBlobStat> evictBySizeBudget( std::vector<CacheBlobStat>& mine, const std::string& dir,
                                                      const std::string& keepPath, std::uintmax_t maxTotalBytes )
 {
-    namespace fs = std::filesystem;
     EXPECTS( maxTotalBytes > 0, "a zero budget means 'no size pass' and evictOldCacheFamily never calls this pass with it" );
 
     std::uintmax_t totalBytes = 0;
@@ -4924,30 +5089,27 @@ inline std::vector<CacheBlobStat> evictBySizeBudget( std::vector<CacheBlobStat>&
     }
 
     const std::uintmax_t          lowWaterBytes = maxTotalBytes - maxTotalBytes / 8;
-    const std::vector<RankedBlob> order         = rankBlobsForEviction( mine, keepPath );
+    ServedGroupEviction           evictions( mine, keepPath );   // each root's served group dated by its newest member
+    const std::vector<RankedBlob> order = evictions.evictionOrder();
 
-    std::vector<CacheBlobStat> kept;
-    kept.reserve( mine.size() );
-    std::size_t    evictedCount = 0;
-    std::uintmax_t pinnedBytes  = 0;
+    std::uintmax_t pinnedBytes = 0;
     for( const RankedBlob& r : order )
     {
-        ASSUME( r.blobIndex < mine.size(), "rankBlobsForEviction returns one entry per index of mine" );
-        const CacheBlobStat& b = mine[ r.blobIndex ];
+        ASSUME( r.blobIndex < mine.size(), "evictionOrder returns one entry per index of mine" );
+        if( evictions.gone( r.blobIndex ) )
+        {
+            continue;   // a companion its root's last parse blob already took
+        }
         if( r.tier == kEvictTierPinned )
         {
-            pinnedBytes += b.byteSize;
+            pinnedBytes += mine[ r.blobIndex ].byteSize;
         }
         else if( totalBytes > lowWaterBytes )
         {
-            std::error_code de;
-            fs::remove( fs::path( b.path ), de );
-            totalBytes -= b.byteSize;
-            ++evictedCount;
-            continue;
+            totalBytes -= evictions.evict( r.blobIndex );
         }
-        kept.push_back( b );
     }
+    const std::size_t evictedCount = evictions.evictedCount();
 
     constexpr std::uintmax_t kMiB = 1024ull * 1024;
     if( evictedCount > 0 )
@@ -4960,7 +5122,7 @@ inline std::vector<CacheBlobStat> evictBySizeBudget( std::vector<CacheBlobStat>&
         rw::emitTo( stderr, "ripwire: cache {}: this build's blobs for this root are {} MiB, past the {} MiB budget — kept anyway (evicting one costs a full re-parse)\n",
                       dir.c_str(), pinnedBytes / kMiB, maxTotalBytes / kMiB );
     }
-    return kept;
+    return evictions.survivors();
 }
 
 // Every ".bin"/".cache" file under `dir` whose name begins with `prefix`, in BOTH blob layouts — the legacy flat one
@@ -5102,19 +5264,15 @@ inline void evictOldCacheFamily( const std::string& dir, const std::string& pref
     {
         const auto ageBudget = std::chrono::duration_cast<fs::file_time_type::duration>( std::chrono::duration<double, std::ratio<86400>>( maxAgeDays ) );
         const auto cutoff = fs::file_time_type::clock::now() - ageBudget;
-        std::vector<CacheBlobStat> kept;
-        kept.reserve( mine.size() );
-        for( const CacheBlobStat& b : mine )
+        ServedGroupEviction evictions( mine, keepPath );   // a served root's blob is as old as its last served run (CACHE-KEY)
+        for( std::size_t i = 0; i < mine.size(); ++i )
         {
-            if( b.mtime < cutoff && b.path != keepPath )
+            if( !evictions.gone( i ) && evictions.date( i ) < cutoff && mine[ i ].path != keepPath )
             {
-                std::error_code de;
-                fs::remove( fs::path( b.path ), de );   // best-effort; a failed unlink just leaves an extra file
-                continue;
+                evictions.evict( i );
             }
-            kept.push_back( b );
         }
-        mine.swap( kept );
+        mine = evictions.survivors();
     }
 
     // size pass — the byte budget, its eviction order and its disclosure all live in evictBySizeBudget

@@ -90,6 +90,7 @@
 #include <cstdint>
 #include <cstdio>    // the streamed write: fwrite through the temp file's FILE*, then one seek for the header
 #include <cstring>
+#include <filesystem>   // refreshServedMtime: the served snapshot's mtime
 #include <memory>    // Session::writer: the temp file a recording run streams its sections to
 #include <format>      // the snapshot's name: its options key and the blob identity it is derived from
 #include <optional>    // readRegularFileNoFollow's answer: the file's bytes, or "there is none"
@@ -1038,6 +1039,21 @@ inline std::string snapshotPath( std::string_view rootKey, std::uint64_t options
 {
     return quality::resolveCacheBlobPath( quality::cacheDirLadder(),
                                           std::format( "{}{:016x}.bin", snapshotFamilyPrefix( rootKey, optionsKey ), blobIdentity ) );
+}
+
+// CACHE-KEY: a run this snapshot served refreshes the snapshot file's mtime, so the cache-dir sweep, which dates a root's
+// parse blob, snapshots and VERB-FS records by the newest of them (quality.h ServedGroupEviction), evicts the least
+// recently USED root first, where it used to evict the least recently written one. Only the mtime: the bytes stay as
+// read (test/warmsnapcheck.sh S9). Only the snapshot: the blob's mtime is the stat gate's racy-rule reference
+// (ingest_cache.h loadCache), and a later one would let a same-granule edit through. One syscall, best-effort.
+inline void refreshServedMtime( const Session& s ) noexcept
+{
+    if( s.path.empty() )
+    {
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::last_write_time( std::filesystem::path( s.path ), std::filesystem::file_time_type::clock::now(), ec );
 }
 
 // The header's own digest: every header byte before the digest field. The sections carry their own (sectionIntact).
