@@ -32,7 +32,8 @@ no() { echo "  FAIL $*"; fail=1; }
 
 # Ceilings. The pre-diet prefix (main 9c53d4283) was 5,442 B of ripwire listing lines + a 3,934 B block = 9,376 B (L4 trace
 # audit: 2.57 B per token, so 3,648 tokens). The ceilings sit about 2 % over the diet text: room for a word, not a paragraph.
-LISTING_MAX=1060   # WORKFLOW-TEXT-DIET (2026-12-06): 8 listed skills, 1,037 B (was 16 skills, 4,436 B, ceiling 4450)
+LISTING_MAX=1330   # WORKFLOW-TEXT-DIET (2026-12-06): 8 listed skills (was 16 skills, 4,436 B, ceiling 4450). Routing complement
+                   # restore (owner 12-06, v2): 1,306 B, inside the 1,311 B listing the L4 slice measured for the shipped arm
 BLOCK_MAX=2600
 FULL_BLOCK_SHA=d9e78a3b0e386d31845cf8297f683f654a732a1a083f572dabfbf7ac07864828
 FULL_BLOCK_BYTES=4050   # the pre-diet block with its Legend posture line as of LEGEND-FULL-LEAK (f3588be87); 3,934 B before it
