@@ -18687,101 +18687,153 @@ inline ConnectResult connectSourceJoint( const IngestResult& ing, const Graph& g
 
 // ---- community detection (--communities): one level of Louvain local-moving on the UNDIRECTED projection
 //      of the call graph (unit edge weights). Deterministic: nodes processed in id order; on a (near-)tie
-//      the move resolves to the LOWER community id; fixed pass cap; ankerl insertion-ordered maps. Returns
+//      the move resolves to the LOWER community id; fixed pass cap; candidates in first-touched order. Returns
 //      node→community with ids compacted to 0..count-1 in first-seen-by-node-id order. -------------------
 struct Communities { std::vector<std::uint32_t> comm; std::uint32_t count = 0; };
 
 // A weighted undirected neighbour: target node + edge weight. Self-loops are excluded by the builders.
 struct WEdge { NodeId to; double w; };
 
+// One node's links toward its neighbouring communities, for louvainLocalMoving (LOUVAIN-MEMSET, 12-07): weightTo[c] = the summed
+// edge weight from the node into community c, live while isLinked[c]; `linked` = those c in first-touch order. reset() writes only
+// the touched entries. It was a HashMap cleared per node, and ankerl's clear() zeroes the whole bucket array, which grows to the
+// largest neighbour set seen (a hub) and never shrinks: every later node paid that memset (openclaw --html: __bzero 86-91 % of the
+// page phase, 21-34 s). Candidates are scanned in the map's own order (its insertion order = first touch), so every module answer
+// is byte-identical. test/louvainscratchcheck.sh bounds the reset work through the counters.
+struct LouvainLinks
+{
+    std::vector<double>        weightTo;
+    std::vector<std::uint8_t>  isLinked;
+    std::vector<std::uint32_t> linked;
+    std::uint64_t              visits = 0, resetSlots = 0;   // RIPWIRE_STATS: edges gathered, scratch entries reset
+
+    explicit LouvainLinks( std::uint32_t communityCount ) : weightTo( communityCount, 0.0 ), isLinked( communityCount, 0 ) {}
+
+    void gather( const std::vector<WEdge>& edges, const std::vector<std::uint32_t>& comm )
+    {
+        for( const WEdge& e : edges )
+        {
+            const std::uint32_t c = comm[e.to];
+            if( isLinked[c] == 0 )
+            {
+                isLinked[c] = 1;
+                linked.push_back( c );
+            }
+            weightTo[c] += e.w;
+        }
+        visits += edges.size();
+    }
+
+    // The community with the largest Louvain gain for a node of degree `degree` pulled out of `home` (weighted, constants
+    // dropped: k_iin(C) − degree·Σtot(C)/m2). Staying home is the first candidate; a gain within 1e-9 of the best is a tie and
+    // goes to the LOWER community id.
+    std::uint32_t best( std::uint32_t home, double degree, const std::vector<double>& commTot, double m2 ) const
+    {
+        std::uint32_t bestComm = home;
+        double        bestGain = weightTo[home] - degree * commTot[home] / m2;   // weightTo is 0 when no edge reaches home
+        for( const std::uint32_t c : linked )
+        {
+            const double gain = weightTo[c] - degree * commTot[c] / m2;
+            if( gain > bestGain + 1e-9 )                     { bestGain = gain; bestComm = c; }   // strictly better
+            else if( gain > bestGain - 1e-9 && c < bestComm ) {                  bestComm = c; }   // tie → lower id
+        }
+        return bestComm;
+    }
+
+    void reset()
+    {
+        for( const std::uint32_t c : linked )
+        {
+            weightTo[c] = 0.0;
+            isLinked[c] = 0;
+        }
+        resetSlots += linked.size();
+        linked.clear();
+    }
+};
+
+// node→community ids compacted to 0..K-1 in first-seen (node-id) order, rewritten in place
+inline Communities compactCommunityIds( std::vector<std::uint32_t> comm )
+{
+    Communities                out;
+    std::vector<std::uint32_t> remap( comm.size(), kNoNode );
+    for( std::uint32_t& c : comm )
+    {
+        std::uint32_t& id = remap[c];
+        if( id == kNoNode )
+        {
+            id = out.count++;
+        }
+        c = id;
+    }
+    out.comm = std::move( comm );
+    return out;
+}
+
 // The deterministic Louvain local-moving core, shared by the symbol graph (unit weights, --communities) and
 // every CONTRACTED super-node level (summed weights, --zoom). `adj[i]` = i's weighted neighbours (no self-
 // loops; a neighbour may appear once, its w pre-summed). Returns node→community, ids compacted 0..K-1 in
 // first-seen-by-node-id order. Determinism is identical at every level: nodes visited in id order, a
-// (near-)tie resolves to the LOWER community id (so the result never depends on map iteration), the same
-// fixed 16-pass cap, ankerl insertion-ordered maps. This is the ONE place the algorithm lives, so the
-// single-level and multi-level paths cannot drift.
+// (near-)tie resolves to the LOWER community id, candidates in first-touch order (LouvainLinks), the same
+// fixed 16-pass cap. This is the ONE place the algorithm lives, so the single-level and multi-level paths cannot drift.
 // `selfLoop` (optional, one per node): the weight a node already holds inside itself — a contracted super-node's internal edges,
 // each counted from both ends — added to its degree (and to the total) the way a self-loop counts in modularity, and never to the
 // link toward a community (it moves with the node). Without it a contracted level sees its super-nodes as light as their cut
 // edges alone, and every level merges more until one group remains (ORIENT-SKELETON's file clusters, forskeleton.h). Null: unchanged.
+// MEMORY: a node's degree is summed again when it is visited (the same terms in the same order, so the same double) rather than
+// kept in an N-long array, and the scratch is gone before the ids are compacted, so the dense scratch costs no peak over the map
+// it replaced. RIPWIRE_STATS: one `[stats] louvain nodes= passes= visits= reset_slots=` line per call.
 inline Communities louvainLocalMoving( const std::vector<std::vector<WEdge>>& adj, const std::vector<double>* selfLoop = nullptr )
 {
     PROFILE_SCOPE_DESCRIBE( "louvainLocalMoving: modularity local-moving passes" );
-    const std::uint32_t N = std::uint32_t( adj.size() );
-    Communities out;
-    out.comm.assign( N, 0 );
-    if( N == 0 )
+    const std::uint32_t N        = std::uint32_t( adj.size() );
+    const auto          degreeOf = [&]( NodeId i )
     {
-        return out;
-    }
-
-    std::vector<std::uint32_t> comm( N );
-    std::vector<double>        deg( N ), commTot( N );
-    double m2 = 0.0;
-    for( NodeId i = 0; i < N; ++i )
-    {
-        comm[i] = i;
         double d = selfLoop != nullptr && i < selfLoop->size() ? ( *selfLoop )[i] : 0.0;
         for( const WEdge& e : adj[i] )
         {
             d += e.w;
         }
-        deg[i] = d;  commTot[i] = d;  m2 += d;
-    }
-
-    HashMap<std::uint32_t, double> linkTo;   // neighbour-community → summed edge weight from i (reused per node)
-    for( int pass = 0; pass < 16 && m2 > 0.0; ++pass )
+        return d;
+    };
+    std::vector<std::uint32_t> comm( N );
     {
-        bool improved = false;
+        std::vector<double> commTot( N );                             // Σ degree of each community's members
+        double              m2 = 0.0;
         for( NodeId i = 0; i < N; ++i )
         {
-            if( adj[i].empty() )
+            comm[i]    = i;
+            commTot[i] = degreeOf( i );
+            m2        += commTot[i];
+        }
+        LouvainLinks links( N );
+        int          passesRun = 0;
+        for( bool improved = true; improved && passesRun < 16 && m2 > 0.0; ++passesRun )
+        {
+            improved = false;
+            for( NodeId i = 0; i < N; ++i )
             {
-                continue;
-            }
-            const std::uint32_t ci = comm[i];
-            commTot[ ci ] -= deg[i];                                  // pull i out of its community
-            linkTo.clear();
-            for( const WEdge& e : adj[i] )
-            {
-                linkTo[comm[e.to]] += e.w;
-            }
-            // Louvain gain (weighted), constants dropped:  k_iin(C) − deg[i]·Σtot(C)/m2 ; maximize.
-            std::uint32_t best     = ci;
-            double        bestGain = ( linkTo.contains( ci ) ? linkTo[ci] : 0.0 ) - deg[i] * commTot[ci] / m2;
-            for( const auto& [ c, kin ] : linkTo )
-            {
-                const double gain = kin - deg[i] * commTot[c] / m2;
-                if( gain > bestGain + 1e-9 )               { bestGain = gain; best = c; }   // strictly better
-                else if( gain > bestGain - 1e-9 && c < best ) {              best = c; }     // tie → lower id
-            }
-            commTot[ best ] += deg[i];                                // place i in the chosen community
-            comm[i] = best;
-            if( best != ci )
-            {
-                improved = true;
+                if( adj[i].empty() )
+                {
+                    continue;
+                }
+                const std::uint32_t home   = comm[i];
+                const double        degree = degreeOf( i );
+                commTot[ home ] -= degree;                            // pull i out of its community
+                links.gather( adj[i], comm );
+                const std::uint32_t chosen = links.best( home, degree, commTot, m2 );
+                links.reset();
+                commTot[ chosen ] += degree;                          // place i in the chosen community
+                comm[i]   = chosen;
+                improved |= chosen != home;
             }
         }
-        if( !improved )
+        if( memstats::enabled() )
         {
-            break;
+            rw::emitTo( stderr, "[stats] louvain nodes={} passes={} visits={} reset_slots={}\n", N, passesRun, links.visits, links.resetSlots );
         }
     }
-
-    // compact community ids to 0..K-1 in first-seen (node-id) order
-    HashMap<std::uint32_t, std::uint32_t> remap;
-    for( NodeId i = 0; i < N; ++i )
-    {
-        const auto it = remap.find( comm[i] );
-        if( it == remap.end() ) { const std::uint32_t nid = std::uint32_t( remap.size() ); remap.emplace( comm[i], nid ); out.comm[i] = nid; }
-        else
-        {
-            out.comm[i] = it->second;
-        }
-    }
-    out.count = std::uint32_t( remap.size() );
-    return out;
+    return compactCommunityIds( std::move( comm ) );
 }
 
 // the UNDIRECTED unit-weight adjacency of the symbol call graph (in+out edges, deduped, self-loops dropped) —
