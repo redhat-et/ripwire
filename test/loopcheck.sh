@@ -18,9 +18,12 @@
 #   (D) red on base: P5 is the pre-#868 text of src/quality.h defectSitesOf and has a row; L13 is its fixed twin and has
 #       none. With RIPWIRE_BASE_BIN the base binary prints no super-linear row on the fixtures.
 #   (E) scaling: four generated inputs at S and 4S (S sibling loops; nesting 16 vs 64; S functions; one line of S tokens):
-#       the kind's own cost (ON minus OFF; instructions retired where /usr/bin/time -l reports them, else CPU time) at 4S is
-#       <= 6x its cost at S. Premise: every run exits 0 with a count, and the looping shapes print rows at S. Each repo runs
-#       once before it is measured, so no arm pays a fresh repo's first-run git work.
+#       the kind's own cost (ON minus OFF; instructions retired where /usr/bin/time -l reports a nonzero count, else CPU
+#       time; the minimum of interleaved rounds) at 4S is <= 6x its cost at S, a ratio over 6x re-measured before it fails.
+#       A cost at S under the noise floor re-measures one size up (S=4S, 4S=16S; not nesting) and is then judged against
+#       the floor. Premise: the warm runs exit 0 and the looping shapes print rows at S; a measured run that cannot finish
+#       after retries and a size up FAILs as no cost measured. Each repo runs once before it is measured, so no arm pays a
+#       fresh repo's first-run git work. LOOPCHECK_CLOCK=cpu forces CPU time.
 #   (F) self-check: the kind's own engine (src/order.h, src/loopfacts.h, src/looplang*.h) prints no row.
 #   (G) the cache and the sidecar: a run cached with the kind OFF, then ON, prints the uncached rows; a pinned sidecar records
 #       `superlinearon 1` and a new site against it prints; a sidecar without that line (written before the kind) prints none.
@@ -169,50 +172,126 @@ else:   # oneline: one function on one line, n statements
 open(path, 'w').write('\n'.join(out) + '\n')
 PY
 }
-cost()  # cost DIR [flags] -> instructions retired (or milliseconds of CPU, prefixed c)
+# The counter: instructions retired where /usr/bin/time -l reports a NONZERO count (a macOS VM prints the line with 0, which
+# read as "no cost measured" on the macOS CI legs), else CPU time. LOOPCHECK_CLOCK=cpu forces CPU time (to rehearse the
+# Linux path on a Mac).
+clock=cpu
+if [ "${LOOPCHECK_CLOCK:-}" != cpu ] && [ "$( /usr/bin/time -l true 2>&1 | awk '/instructions retired/ { print $1 }' )" -gt 0 ] 2>/dev/null; then clock=instructions; fi
+# scale CLOCK SMALLREPO BIGREPO LAST -> one verdict line: ok|bad|floor|nocost TEXT
+# The kind's cost at a size is ON minus OFF. Each of the four runs (S ON, S OFF, 4S ON, 4S OFF) is repeated in interleaved
+# rounds and the MINIMUM kept (noise only adds work: a contended core, a cold cache); a ratio over 6x is re-measured with as
+# many rounds again before it reads bad, so one slow round cannot fail the arm and a real quadratic (16x) still does.
+# A kind cost at S under the floor (CPU: 40 ms or 5 % of the run; instructions: 5 % of the run) is noise, so a ratio over
+# it means nothing (LOOPCHECK-E: CI read 16 -> 98 cpu-ms as 6.1x and 6 -> 57 as 9.5x): that reads `floor` and the caller
+# re-measures one size up; at the LAST size the 4S cost is judged against the floor and the line says so. A run that
+# measured nothing (a counter that reads 0) falls back to CPU time; a run that did not finish reads `nocost`.
+scale()
 {
-    local dir=$1; shift
-    if /usr/bin/time -l true 2>&1 | grep -q 'instructions retired'; then
-        ( cd "$dir" && /usr/bin/time -l env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@" ) 2>&1 >/dev/null \
-            | awk '/instructions retired/ { print $1 }'   # status: a failed run prints no count, which the verdict reads as bad
-    else   # no instruction counter (Linux): CPU time, best of 3 -- a parallel runner's wall clock is not the work (TIMING-ARMS-CPU)
-        local best='' r ms
-        for _ in 1 2 3; do
-            r=$( python3 "$ROOT/test/lib/caprun.py" 300 --cwd "$dir" --stdout /dev/null --stderr /dev/null --clock cpu -- \
-                env -u RIPWIRE_QUALITY_OFF HOME="$TMP/home" "$BIN" . --quality-delta=HEAD~1..HEAD --no-cache --legend=compact --quality-kinds=super-linear "$@" 2>&1 | tail -1 )
-            case "$r" in "rc=0 ms="*) ms=${r##* ms=} ;; *) return 0 ;; esac   # status: a run that did not finish prints no count, which the verdict reads as bad
-            if [ -z "$best" ] || [ "$ms" -lt "$best" ]; then best=$ms; fi
-        done
-        echo "c$best"
-    fi
+    python3 -I - "$1" "$BIN" "$TMP/home" "$2" "$3" "$4" <<'PY'
+import os, resource, subprocess, sys
+clock, binp, home, small, big, last = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6] == "1"
+env = dict(os.environ); env.pop("RIPWIRE_QUALITY_OFF", None); env["HOME"] = home
+args = [binp, ".", "--quality-delta=HEAD~1..HEAD", "--no-cache", "--legend=compact", "--quality-kinds=super-linear"]
+runs = ((small, False), (small, True), (big, False), (big, True))
+names = ("S ON", "S OFF", "4S ON", "4S OFF")
+
+transient = []   # runs that exited non-zero and then finished on a retry: named on the verdict line, never silent
+def run(d, off):   # -> (count, None) or (None, why); a run that exits non-zero is retried twice before it reads as no cost
+    for attempt in range(3):
+        v, why = run_once(d, off)
+        if why is None or why.startswith("TIMEOUT"):
+            break
+        if attempt < 2:
+            transient.append(why)
+    return v, why
+
+def run_once(d, off):
+    cmd = args + (["--quality-off=super-linear"] if off else [])
+    if clock == "instructions":
+        cmd = ["/usr/bin/time", "-l"] + cmd
+    r0 = resource.getrusage(resource.RUSAGE_CHILDREN)
+    try:
+        p = subprocess.run(cmd, cwd=d, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=300)
+    except subprocess.TimeoutExpired:
+        return None, "TIMEOUT after 300 s"
+    r1 = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if p.returncode != 0:
+        said = [l for l in p.stderr.decode(errors="replace").splitlines() if l.strip() and "instructions retired" not in l]
+        return None, "exit %d%s" % (p.returncode, ": " + said[-1][:300] if said else "")
+    if clock == "instructions":
+        for line in p.stderr.decode(errors="replace").splitlines():
+            if "instructions retired" in line:
+                return int(line.split()[0]), None
+        return 0, None
+    return round(((r1.ru_utime - r0.ru_utime) + (r1.ru_stime - r0.ru_stime)) * 1000), None
+
+best = [None] * 4
+def rounds(n):
+    global clock
+    for k in range(n):
+        order = range(4) if k % 2 == 0 else reversed(range(4))   # alternate the order: no run always goes first
+        for i in order:
+            v, why = run(*runs[i])
+            if why:
+                print("nocost (the %s run did not finish: %s, in %s)" % (names[i], why, runs[i][0])); sys.exit(0)
+            if v <= 0 and clock == "instructions":   # a counter that reads 0: fall back to CPU time and start over
+                clock = "cpu"; best[:] = [None] * 4; return rounds(5)
+            if v <= 0:
+                print("nocost (the %s run measured %d %s, in %s)" % (names[i], v, clock, runs[i][0])); sys.exit(0)
+            best[i] = v if best[i] is None else min(best[i], v)
+    return n
+
+reps = rounds(3 if clock == "instructions" else 5)
+def judge():
+    on_s, off_s, on_b, off_b = best
+    ks, kb = on_s - off_s, on_b - off_b
+    floor = max(0.05 * on_s, 40 if clock == "cpu" else 0)
+    unit = "cpu-ms" if clock == "cpu" else "instructions"
+    ratio = kb / max(ks, floor)
+    text = "%.2f %s S=%d/%d 4S=%d/%d (ON/OFF, min of %%d)" % (ratio, unit, on_s, off_s, on_b, off_b)
+    return ks < floor, ratio, text, floor
+under, ratio, text, floor = judge()
+if ratio > 6:   # confirm before failing: as many rounds again, minima pooled
+    reps += rounds(reps)
+    under, ratio, text, floor = judge()
+text = text % reps
+if transient:
+    text += ", %d run(s) exited non-zero and finished on a retry (last: %s)" % (len(transient), transient[-1])
+if under and not last:
+    print("floor " + text); sys.exit(0)
+if under:
+    text += ", the kind's cost at S under the %d floor: 4S judged against the floor" % floor
+print(("ok " if ratio <= 6 else "bad ") + text)
+PY
 }
-for spec in siblings:400 nesting:16 functions:400 oneline:20000; do
-    shape=${spec%%:*}; s=${spec##*:}; big=$(( s * 4 ))
-    gen "$shape" "$s" "$TMP/scale_${shape}_s/x"; gen "$shape" "$big" "$TMP/scale_${shape}_b/x"
-    mkrepo "$TMP/scale_${shape}_rs" "$TMP/scale_${shape}_s/x"; mkrepo "$TMP/scale_${shape}_rb" "$TMP/scale_${shape}_b/x"
-    qd "$TMP/scale_${shape}_rs" "$TMP/scale_${shape}.xml" --quality-kinds=super-linear
+# nesting does not go a size up: its cost is quadratic in the DEPTH by design (each loop reads its enclosing loops; 64 -> 256
+# measured 9.5x in instructions), and a 256-deep nest is no real input. At 16 vs 64 it is judged against the floor.
+for spec in siblings:400:1 nesting:16:0 functions:400:1 oneline:20000:1; do
+    shape=${spec%%:*}; s=${spec#*:}; s=${s%%:*}; up=${spec##*:}; big=$(( s * 4 ))
+    for n in "$s" "$big"; do
+        gen "$shape" "$n" "$TMP/scale_${shape}_$n/x"; mkrepo "$TMP/scale_${shape}_r$n" "$TMP/scale_${shape}_$n/x"
+    done
+    qd "$TMP/scale_${shape}_r$s" "$TMP/scale_${shape}.xml" --quality-kinds=super-linear
     # warm the 4S repo too: the first run in a fresh repo pays one-time git work (measured 4.9e9 vs 0.5e9 instructions on the
     # same 1600-loop input), which would be charged to whichever arm ran first
-    qd "$TMP/scale_${shape}_rb" "$TMP/scale_${shape}_b.xml" --quality-kinds=super-linear
+    qd "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_b.xml" --quality-kinds=super-linear
     n_scale=$( rows "$TMP/scale_${shape}.xml" | grep -c . )
     case "$shape" in oneline) want_rows=0 ;; *) want_rows=1 ;; esac
     if [ "$( cat "$TMP/scale_${shape}.xml.rc" )" != 0 ] || [ "$( cat "$TMP/scale_${shape}_b.xml.rc" )" != 0 ] || { [ "$want_rows" = 1 ] && [ "$n_scale" = 0 ]; }; then
         no "(E) scaling $shape S=$s: both inputs must run (rc S $( cat "$TMP/scale_${shape}.xml.rc" ), 4S $( cat "$TMP/scale_${shape}_b.xml.rc" )) and, for this shape, print rows ($n_scale): a premise for the cost ratio"
     fi
-    on_s=$( cost "$TMP/scale_${shape}_rs" ); off_s=$( cost "$TMP/scale_${shape}_rs" --quality-off=super-linear )
-    on_b=$( cost "$TMP/scale_${shape}_rb" ); off_b=$( cost "$TMP/scale_${shape}_rb" --quality-off=super-linear )
-    verdict=$( python3 -I -c 'import sys
-if any(not x.lstrip("c").isdigit() or int(x.lstrip("c")) == 0 for x in sys.argv[1:5]):
-    print("bad (no cost measured: a run failed or printed no count) %s" % " ".join(sys.argv[1:5])); sys.exit(0)
-v = [int(x.lstrip("c") or 0) for x in sys.argv[1:5]]
-unit = "cpu-ms" if sys.argv[1].startswith("c") else "instructions"
-ks, kb = max(v[0] - v[1], 1), max(v[2] - v[3], 1)
-floor = 0.05 * v[0]   # a kind cost under 5 % of the run at S is noise (instruction counts and CPU time both move that much run to run): judge the 4S run against that floor instead
-ratio = kb / max(ks, floor)
-print("%s %.2f %s S=%d/%d 4S=%d/%d" % ("ok" if ratio <= 6 else "bad", ratio, unit, v[0], v[1], v[2], v[3]))' "$on_s" "$off_s" "$on_b" "$off_b" )
+    verdict=$( scale "$clock" "$TMP/scale_${shape}_r$s" "$TMP/scale_${shape}_r$big" $(( 1 - up )) )
+    if [ "$up" = 1 ] && { [ "${verdict%% *}" = floor ] || [ "${verdict%% *}" = nocost ]; }; then   # one size up: S becomes the warmed 4S repo
+        echo "     (E) $shape S=$s: ${verdict}; re-measuring at S=$big vs 4S=$(( big * 4 ))"
+        s=$big; big=$(( s * 4 ))
+        gen "$shape" "$big" "$TMP/scale_${shape}_$big/x"; mkrepo "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_$big/x"
+        qd "$TMP/scale_${shape}_r$big" "$TMP/scale_${shape}_c.xml" --quality-kinds=super-linear
+        verdict=$( scale "$clock" "$TMP/scale_${shape}_r$s" "$TMP/scale_${shape}_r$big" 1 )
+    fi
     case "$verdict" in
-        ok*) ok "(E) scaling $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#ok } (ON/OFF), <= 6x" ;;
-        *)   no "(E) scaling $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#bad } (ON/OFF), > 6x" ;;
+        ok*)     ok "(E) scaling $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#ok }, <= 6x" ;;
+        nocost*) no "(E) scaling $shape S=$s vs 4S=$big: no cost measured ${verdict#nocost }: a premise for the cost ratio" ;;
+        *)       no "(E) scaling $shape S=$s vs 4S=$big: the kind's cost grows ${verdict#bad }, > 6x" ;;
     esac
 done
 
