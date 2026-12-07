@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# torchopbridgecheck.sh — TORCH-OP-BRIDGE: a Python call through a PyTorch custom op is a real call graph edge.
+#
+#   RIPWIRE_BIN=./build/ripwire bash test/torchopbridgecheck.sh
+#
+# vllm, SGLang, FlashInfer, xformers and torchao expose their CUDA kernels to Python this way:
+#   C++     TORCH_LIBRARY_EXPAND( TORCH_EXTENSION_NAME, ops ) { ops.impl( "my_norm", torch::kCUDA, TORCH_BOX( &my_norm ) ); }
+#   Python  def my_norm( out, x ): torch.ops._C.my_norm( out, x )
+# The registration (model.h BindKind::TorchOp, alias "ns::op") and the Python chain (model.h kTorchOpPathMark) meet in
+# resolveworker.h, which pins the call to the registered C++ def with the FFI provenance (prov="binding", amb=).
+#
+# Fixture test/torchopbridgefix/:
+#   csrc/bind.cpp      the TORCH_LIBRARY_EXPAND block: a schema-only def + an impl through TORCH_BOX (my_norm), and a def
+#                      with its target (my_scale)
+#   csrc/k.cu          my_norm -> my_norm_kernel, my_scale -> my_scale_kernel
+#   mypkg/_ops.py      my_norm  -> torch.ops._C.my_norm( … );  my_scale -> torch.ops._C.my_scale.default( … )
+#   mypkg/layer.py     NormLayer.forward -> _ops.my_norm, _ops.my_scale (the Python callers the bridge must reach)
+#   CONTROLS that bind nothing:
+#     mypkg/controls.py   torch.ops.aten.add( … ) (no in-tree registration) and torch.ops.other_ns.my_norm( … ) (another ns)
+#     other/registry.cpp  x.impl( "foo", &foo ) in a file with NO TORCH_LIBRARY signal; mypkg/foo_user.py calls torch.ops._C.foo()
+#
+# ARMS
+#   P1  --impact=my_norm_kernel reaches mypkg/_ops.py my_norm (d=2) and NormLayer.forward (d=3)
+#   P2  --callers=my_norm lists mypkg/_ops.py my_norm as a caller of the C++ def (of_def of csrc/k.cu)
+#   P3  the default map's callee row from the Python my_norm to the C++ my_norm carries prov="binding"
+#   P4  the overload form `torch.ops._C.my_scale.default( … )` binds too (--callers=my_scale_kernel reaches nothing new,
+#       --impact=my_scale_kernel reaches mypkg/_ops.py my_scale)
+#   C1  torch.ops.aten.add: add_control calls nothing in the tree
+#   C2  torch.ops.other_ns.my_norm: other_ns_control is no caller of the C++ my_norm
+#   C3  x.impl( "foo", &foo ) outside a TORCH_LIBRARY file: call_foo is no caller of foo
+#   W   cold (--no-cache) and warm (snapshot served: graph=loaded) print the same bytes for every verb above
+#   Z   the gate counts the bridged edges it saw (P1-P4) and FAILS on zero
+#
+# Exits non-zero on any failure. Prints ALL PASS on success.
+
+set -u
+ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"
+BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
+[ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
+TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
+fail=0; seen=0
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
+no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
+
+[ -x "$BIN" ] || { echo "no ripwire binary at $BIN — build first (cmake --build build -j)"; exit 2; }
+export XDG_CACHE_HOME="$TMP/xdg" TMPDIR="$TMP/tmpdir"; mkdir -p "$XDG_CACHE_HOME" "$TMPDIR"
+CORPUS="$TMP/torchopbridgefix"; cp -R "$ROOT/test/torchopbridgefix" "$CORPUS"
+echo "torchopbridgecheck: BIN=$BIN  CORPUS=$CORPUS"
+
+q(){ "$BIN" "$CORPUS" --no-cache "$@" 2>/dev/null; }
+
+# ── P1 --impact crosses from the CUDA kernel into Python ─────────────────────────────────────────────────────────
+IMP="$( q --impact=my_norm_kernel )"
+if printf '%s' "$IMP" | grep -q 'n="my_norm" p="mypkg/_ops.py:4" d="2"'; then ok "P1 --impact=my_norm_kernel reaches mypkg/_ops.py my_norm (d=2)"; seen=$(( seen + 1 ))
+else no "P1 --impact=my_norm_kernel misses mypkg/_ops.py my_norm"; printf '    %s\n' "$IMP" | tail -c 700; fi
+if printf '%s' "$IMP" | grep -q 'n="NormLayer.forward" p="mypkg/layer.py:7" d="3"'; then ok "P1 --impact=my_norm_kernel reaches its Python caller NormLayer.forward (d=3)"; seen=$(( seen + 1 ))
+else no "P1 --impact=my_norm_kernel misses NormLayer.forward"; fi
+
+# ── P2 --callers on the C++ def lists the Python wrapper ─────────────────────────────────────────────────────────
+CAL="$( q --callers=my_norm )"
+CPPIX="$( printf '%s' "$CAL" | grep -o '<def ix="[0-9]*" t="fn" p="csrc/k.cu:8"' | grep -o 'ix="[0-9]*"' | grep -o '[0-9]*' )"
+if [ -n "$CPPIX" ] && printf '%s' "$CAL" | grep -q "n=\"my_norm\" p=\"mypkg/_ops.py:4\" of_def=\"$CPPIX\""; then
+    ok "P2 --callers=my_norm lists mypkg/_ops.py:4 my_norm as a caller of the C++ def (of_def=$CPPIX, csrc/k.cu:8)"; seen=$(( seen + 1 ))
+else no "P2 --callers=my_norm: mypkg/_ops.py my_norm is no caller of csrc/k.cu:8"; printf '    %s\n' "$CAL" | tail -c 700; fi
+
+# ── P3 provenance: the edge is an FFI binding edge ───────────────────────────────────────────────────────────────
+MAP="$( q | grep -o '<f p="mypkg/_ops.py">.*' )"
+if printf '%s' "$MAP" | grep -q '<s t="fn" n="my_norm" amb="1"[^>]*><c n="my_norm" prov="binding"/>'; then
+    ok "P3 the default map's callee row Python my_norm -> my_norm carries prov=\"binding\" and the caller amb=\"1\""; seen=$(( seen + 1 ))
+else no "P3 no prov=\"binding\" on the Python my_norm -> C++ my_norm edge"; printf '    %s\n' "$MAP" | cut -c1-400; fi
+
+# ── P4 the overload form `.default` ──────────────────────────────────────────────────────────────────────────────
+IMP2="$( q --impact=my_scale_kernel )"
+if printf '%s' "$IMP2" | grep -q 'n="my_scale" p="mypkg/_ops.py:8"'; then ok "P4 torch.ops._C.my_scale.default( … ) binds: --impact=my_scale_kernel reaches mypkg/_ops.py my_scale"; seen=$(( seen + 1 ))
+else no "P4 --impact=my_scale_kernel misses mypkg/_ops.py my_scale (the .default overload form)"; printf '    %s\n' "$IMP2" | tail -c 500; fi
+
+# ── controls: nothing binds ──────────────────────────────────────────────────────────────────────────────────────
+callees_of(){ q --callees="$1" | grep -c '<s t=[^>]* p="csrc/'; }
+n="$( callees_of add_control )";      [ "$n" = "0" ] && ok "C1 torch.ops.aten.add: add_control has no C/C++ callee" || no "C1 add_control gained $n C/C++ callee(s)"
+n="$( callees_of other_ns_control )"; [ "$n" = "0" ] && ok "C2 torch.ops.other_ns.my_norm: other_ns_control has no C/C++ callee" || no "C2 other_ns_control gained $n C/C++ callee(s) (the namespace was not checked)"
+n="$( callees_of call_foo )";         [ "$n" = "0" ] && ok "C3 x.impl(\"foo\", &foo) in a file with no TORCH_LIBRARY: call_foo has no C/C++ callee" || no "C3 call_foo gained $n C/C++ callee(s) (the file gate leaked)"
+# the controls' premise: the three calls ARE in the index (an empty --callees could mean the caller is missing)
+present=0
+for f in add_control other_ns_control call_foo; do
+    if q --callees="$f" | grep -q "of=\"$f\" defs=\"1\""; then present=$(( present + 1 )); else no "C premise: $f is not a def in the index"; fi
+done
+[ "$present" = "3" ] && ok "C premise: the three control callers are defs in the index (3/3)"
+
+# ── W cold == warm (snapshot served) ─────────────────────────────────────────────────────────────────────────────
+C="$TMP/cache"; mkdir -p "$C"
+warm(){ RIPWIRE_SNAPSHOT_STATS=1 "$BIN" "$CORPUS" --cache="$C/ripwire.bin" "$@" 2>"$TMP/w.err"; }
+warm >/dev/null; sleep 2; warm >/dev/null; warm >/dev/null
+verbs=( "--impact=my_norm_kernel" "--callers=my_norm" "--impact=my_scale_kernel" "--callees=my_norm" "--callees=other_ns_control" "" )
+for v in "${verbs[@]}"; do
+    # shellcheck disable=SC2086
+    q $v >"$TMP/cold" ; warm $v >"$TMP/warm"
+    if ! grep -q 'graph=loaded' "$TMP/w.err"; then no "W [${v:-map}] the warm run was not served from the snapshot: $( grep snapshot-stats "$TMP/w.err" )"; continue; fi
+    if [ -s "$TMP/cold" ] && cmp -s "$TMP/cold" "$TMP/warm"; then ok "W [${v:-map}] cold == warm (graph=loaded), $( wc -c <"$TMP/cold" | tr -d ' ' ) B"
+    else no "W [${v:-map}] cold and warm differ: $( cmp "$TMP/cold" "$TMP/warm" 2>&1 | head -1 )"; fi
+done
+
+# ── Z the gate saw what it asserts ───────────────────────────────────────────────────────────────────────────────
+if [ "$seen" -ge 5 ]; then ok "Z saw $seen bridged rows (P1 x2, P2, P3, P4)"; else no "Z saw $seen bridged rows, want 5"; fi
+
+echo
+[ "$fail" = "0" ] && { echo "torchopbridgecheck: ALL PASS"; exit 0; } || { echo "torchopbridgecheck: FAILURES"; exit 1; }

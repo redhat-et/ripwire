@@ -11423,6 +11423,26 @@ inline std::string_view canonicalCallQualifier( const Reference& r, const CallSc
     return inCallerBody || !callerScopesMayDeclare( r, named, at ) ? named.scope : std::string_view( r.qualifier );
 }
 
+// TORCH-OP-BRIDGE: the defs a registration's UNQUALIFIED `&fn` (or `TORCH_BOX( &fn )`) can name, narrowed in place. Written
+// unqualified, it is a free function visible where the registration sits, never a class member — so methods go; then the registering
+// file's own definition wins (`&mm` inside `namespace vllm::cutlass_w4a8` in w4a8_mm_entry.cu); else a namespace-scope-free one wins
+// over namespaced namesakes (`&greedy_argmax` at file scope is not `cpu_sampling::neon::greedy_argmax`). Each step only narrows a
+// list it leaves non-empty, so a registration keeps every target it had when no step can tell them apart (a CPU and a CUDA build of
+// one op, registered under two dispatch keys, stay two targets — both are real).
+inline void narrowTorchOpTargets( const IngestResult& ing, std::uint32_t regFile, std::vector<NodeId>& tgt )
+{
+    const auto keepOnly = [ & ]( auto&& keep )
+    {
+        if( std::ranges::any_of( tgt, keep ) )
+        {
+            std::erase_if( tgt, [ & ]( NodeId c ) { return !keep( c ); } );
+        }
+    };
+    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].kind != SymKind::Method; } );
+    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == regFile; } );
+    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].scope.empty(); } );
+}
+
 }   // namespace rw - closed so the resolve-worker SECTION below can reopen it at global scope, the
     // same mechanism as the ingest_*.h and verbs_*.h splits. It has to sit HERE rather than with the
     // includes at the top: it names every type declared above it (StdWrittenReceiverRule, ChaConeMemo,
@@ -11687,6 +11707,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     HashMap<std::string, rw::SmallVec<NodeId, 2>> pybindAlias;    // Python-visible name → C/C++ def ids
     HashMap<std::string, rw::SmallVec<NodeId, 2>> externCAlias;   // extern-C symbol name  → C/C++ def ids
     HashMap<std::string, char>                    ctypesHandle;   // "<fileId>#<var>"      → a ctypes CDLL handle var
+    HashMap<std::string, rw::SmallVec<NodeId, 2>> torchOpAlias;   // TORCH-OP-BRIDGE "ns::op" → C/C++ def ids
     if( !ing.bindingAliases.empty() )
     {
         PROFILE_SCOPE_DESCRIBE( "buildGraph/2i: FFI binding alias tables" );
@@ -11732,8 +11753,13 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             {
                 continue; // target not an in-repo C/C++ def → no alias edge
             }
-            rw::SmallVec<NodeId, 2>& slot = ( ba.kind == BindKind::Pybind ) ? pybindAlias[ ba.aliasName ]
-                                                                            : externCAlias[ ba.aliasName ];
+            if( ba.kind == BindKind::TorchOp && ba.targetScope.empty() && tgt.size() > 1 )
+            {
+                narrowTorchOpTargets( ing, ba.fileId, tgt );
+            }
+            rw::SmallVec<NodeId, 2>& slot = ba.kind == BindKind::Pybind  ? pybindAlias[ ba.aliasName ]
+                                          : ba.kind == BindKind::TorchOp ? torchOpAlias[ ba.aliasName ]
+                                                                         : externCAlias[ ba.aliasName ];
             slot.insert( slot.end(), tgt.begin(), tgt.end() );
         }
         const auto dedup = [ & ]( HashMap<std::string, rw::SmallVec<NodeId, 2>>& m )
@@ -11742,8 +11768,9 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
         };
         dedup( pybindAlias );
         dedup( externCAlias );
+        dedup( torchOpAlias );
     }
-    const bool ffiActive = !pybindAlias.empty() || !externCAlias.empty();
+    const bool ffiActive = !pybindAlias.empty() || !externCAlias.empty() || !torchOpAlias.empty();
 
     // P2-D one-hop type narrowing over the canonical scope::name map above (no new pass): Rule 1 pins `this->m()` / `self.m()` to the caller's enclosing class; Rule 2
     // pins `x.m()` to the variable's type (a parameter's through the lexical table); Rule 3 pins a call to the ONE included file defining it — all BEFORE the spray. See resolve.h.
@@ -12311,7 +12338,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .implementorsOpen = implementorsOpen, .callResultAt = callResultAt, .returnTypesAt = returnTypesAt,
             .externalVeto = wExternalVeto, .extVeto = extVeto, .builtinGate = wBuiltinGate, .falseEdges = wFalseEdges,
             .jsImports = jsImports, .pyImportPins = pyImportPins, .pyScopes = pyScopes, .fnBinds = fnBinds,
-            .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias,
+            .fnBindActive = fnBindActive, .pybindAlias = pybindAlias, .externCAlias = externCAlias, .torchOpAlias = torchOpAlias,
             .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
             .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop,
