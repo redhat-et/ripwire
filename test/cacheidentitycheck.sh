@@ -479,6 +479,97 @@ else
     ok "(I) xmllint unavailable — well-formedness arm skipped"
 fi
 
+# ════════════════════════════════════════════════════════════════════════════════════════════════════
+# (K) THE WARM SNAPSHOT'S NAME KEYS WHAT DECIDES, NOT HOW IT WAS SPELLED (CACHE-KEY, src/warmsnap.h optionsKeyOf).
+#     Until CACHE-KEY the options key folded in the PATH string, the cwd and $PWD, so a venv `activate`, an agent
+#     harness's own PATH, or the same absolute root from another directory found no snapshot and rebuilt the model
+#     and the graph (openclaw: 24-27 s against a 5-8 s served run). The key now names the git and the markitdown
+#     PATH resolves to (path, realpath, stat signature), not PATH; and not the cwd: a replay recomputes the
+#     cwd-relative selector prefixes for the process that reads it.
+#     Every arm reads one stderr line, `ripwire: snapshot-stats ... graph=loaded|built ... why=...`; the arms
+#     COUNT those lines and FAIL on zero, so a build that prints none cannot pass as "served" or as "refused".
+#       (K0) premise: an unchanged tree's third run from the recording cwd is served (graph=loaded tree=replayed).
+#       (K1) PATH with a directory prepended that holds no git and no markitdown: served, stdout byte-identical.
+#       (K2) the same absolute root from ANOTHER cwd: served, stdout byte-identical to the first run AND to that
+#            cwd's own --no-cache run.
+#       (K3) a selector spelled from the reading cwd (`ktree/a.c:alphaaa`, which only that cwd's prefixes
+#            resolve): served, and byte-identical to that cwd's --no-cache run (the recording cwd cannot see it).
+#       (K4) variables no stage reads — RIPWIRE_DEV set EMPTY, GIT_EDITOR, GIT_AUTHOR_NAME, GIT_PAGER: served.
+#       (K5) what still decides is still keyed: a PATH whose git is ANOTHER file (a shim that execs the real
+#            one), and a stage variable (RIPWIRE_NO_PARENT_CACHE=1), each find no snapshot (why=absent) and
+#            print the --no-cache bytes.
+#       (K7) disk: after K0-K4 the cache dir holds ONE snapshot, not one per variant (each variant used to keep its
+#            own, evicted only by the byte budget).
+#       (K6) the root SPELLING is still keyed (the MODEL and the GRAPH carry root-spelled paths, and every verb
+#            prints root= as typed): the relative spelling of the same root misses, and prints its --no-cache bytes.
+# ════════════════════════════════════════════════════════════════════════════════════════════════════
+K="$TMP/k"; KT="$K/ktree"; KTMP="$K/tmpdir"
+mkdir -p "$KT" "$K/c1" "$K/c2" "$KTMP" "$K/emptybin" "$K/shimbin"
+printf 'int alphaaa( int x ) { return x + 1; }\nint caller( void ) { return alphaaa( 2 ); }\n' > "$KT/a.c"
+printf 'int alphaaa( int x ) { return x + 3; }\nint other( void ) { return alphaaa( 4 ); }\n' > "$KT/b.c"
+REALGIT="$( command -v git )"
+printf '#!/bin/sh\nexec %s "$@"\n' "$REALGIT" > "$K/shimbin/git"; chmod +x "$K/shimbin/git"
+KLINES=0
+# krun OUT CWD ROOT VERB [VAR=VALUE...] — one cached run in the K cache dir; stdout to OUT, the stats line to OUT.stats
+krun()
+{
+    local out="$1" cwd="$2" root="$3" verb="$4"; shift 4
+    ( cd "$cwd" && env "$@" TMPDIR="$KTMP" RIPWIRE_SNAPSHOT_STATS=1 "$BIN" "$root" "$verb" >"$out" 2>"$out.err" )
+    grep '^ripwire: snapshot-stats ' "$out.err" >"$out.stats" || : >"$out.stats"
+    KLINES=$(( KLINES + $( wc -l <"$out.stats" ) ))
+}
+kfull(){ ( cd "$2" && TMPDIR="$KTMP" "$BIN" "$3" --no-cache "$4" >"$1" 2>/dev/null ); }
+kstat(){ sed 's/^ripwire: snapshot-stats //' "$1.stats" | tr -d '\n'; }
+served(){ grep -q 'graph=loaded' "$1.stats" && grep -q 'tree=replayed' "$1.stats" && grep -q 'why=ok' "$1.stats"; }
+# kserved LABEL OUT REF — served AND byte-identical to REF (a non-empty reference)
+kserved()
+{
+    if [ ! -s "$2.stats" ]; then no "$1 — no snapshot-stats line"; return; fi
+    if ! served "$2"; then no "$1 — not served: $( kstat "$2" )"; return; fi
+    if [ ! -s "$3" ]; then no "$1 — the reference printed nothing"; return; fi
+    if cmp -s "$2" "$3"; then ok "$1 ($( kstat "$2" ))"; else no "$1 — served, but stdout differs from $( basename "$3" )"; fi
+}
+# kmissed LABEL OUT REF — no snapshot found for this key (why=absent), and the --no-cache bytes
+kmissed()
+{
+    if [ ! -s "$2.stats" ]; then no "$1 — no snapshot-stats line"; return; fi
+    if ! grep -q 'why=absent' "$2.stats"; then no "$1 — a snapshot of another key was found: $( kstat "$2" )"; return; fi
+    if [ -s "$3" ] && cmp -s "$2" "$3"; then ok "$1 ($( kstat "$2" ))"; else no "$1 — stdout differs from its --no-cache run"; fi
+}
+sleep 2   # the racy rule: a tree younger than two seconds records no TREE section
+krun "$K/r0" "$K/c1" "$KT" --callers=alphaaa
+sleep 2
+krun "$K/r1" "$K/c1" "$KT" --callers=alphaaa
+krun "$K/r2" "$K/c1" "$KT" --callers=alphaaa
+kfull "$K/f1" "$K/c1" "$KT" --callers=alphaaa
+kserved "(K0) premise: the third run from the recording cwd is served" "$K/r2" "$K/f1"
+krun "$K/rp" "$K/c1" "$KT" --callers=alphaaa PATH="$K/emptybin:$PATH"
+kserved "(K1) PATH with a git-less directory prepended is served, stdout byte-identical" "$K/rp" "$K/r2"
+krun "$K/rc" "$K/c2" "$KT" --callers=alphaaa
+kfull "$K/fc" "$K/c2" "$KT" --callers=alphaaa
+kserved "(K2) the same absolute root from another cwd is served, stdout byte-identical to the first run" "$K/rc" "$K/r2"
+kserved "(K2) ... and to that cwd's own --no-cache run" "$K/rc" "$K/fc"
+krun "$K/rs" "$K" "$KT" --callers=ktree/a.c:alphaaa
+kfull "$K/fs" "$K" "$KT" --callers=ktree/a.c:alphaaa
+kfull "$K/fs1" "$K/c1" "$KT" --callers=ktree/a.c:alphaaa
+if cmp -s "$K/fs" "$K/fs1"; then no "(K3) premise: the cwd-spelled selector reads the same from both cwds, so the arm proves nothing"
+else ok "(K3) premise: the cwd-spelled selector resolves from its own cwd and not from the recording one"; fi
+kserved "(K3) a selector spelled from the reading cwd is served with that cwd's --no-cache bytes" "$K/rs" "$K/fs"
+krun "$K/re" "$K/c1" "$KT" --callers=alphaaa RIPWIRE_DEV= GIT_EDITOR=vi GIT_AUTHOR_NAME=someone GIT_PAGER=cat
+kserved "(K4) RIPWIRE_DEV= (empty), GIT_EDITOR, GIT_AUTHOR_NAME, GIT_PAGER are served" "$K/re" "$K/r2"
+KSNAPS="$( find "$KTMP" -name 'ripwire-warmsnap-*.bin' 2>/dev/null | wc -l | tr -d ' ' )"
+if [ "$KSNAPS" = 1 ]; then ok "(K7) the five configurations above share ONE snapshot file (a variant no longer adds a 1x copy to the cache dir)"
+else no "(K7) the cache dir holds $KSNAPS snapshots after K0-K4, one configuration's worth expected"; fi
+krun "$K/rg" "$K/c1" "$KT" --callers=alphaaa PATH="$K/shimbin:$PATH"
+kmissed "(K5) a PATH whose git is another file finds no snapshot" "$K/rg" "$K/f1"
+krun "$K/rv" "$K/c1" "$KT" --callers=alphaaa RIPWIRE_NO_PARENT_CACHE=1
+kmissed "(K5) a stage variable (RIPWIRE_NO_PARENT_CACHE=1) finds no snapshot" "$K/rv" "$K/f1"
+krun "$K/rr" "$K" ktree --callers=alphaaa
+kfull "$K/fr" "$K" ktree --callers=alphaaa
+kmissed "(K6) the relative spelling of the same root is its own key" "$K/rr" "$K/fr"
+if [ "$KLINES" -gt 0 ]; then ok "(K) $KLINES snapshot-stats lines read across the K arms"
+else no "(K) VACUOUS: no K run printed a snapshot-stats line"; fi
+
 echo
 if [ "$fail" -eq 0 ]; then echo "cacheidentitycheck: ALL PASS"; else echo "cacheidentitycheck: FAILURES"; fi
 exit "$fail"
