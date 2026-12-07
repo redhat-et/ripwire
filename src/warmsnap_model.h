@@ -480,8 +480,13 @@ inline bool readLexRows( const Stream& st, IngestResult& ing )
 {
     const std::vector<std::uint32_t>& offsets = ing.lexTokenRowOffsets;
     const std::uint64_t               dictSize = ing.lexTokenDict.size();
-    ing.lexTokenIds.resize( offsets.back() );
-    ing.lexTokenTfs.resize( offsets.back() );
+    const std::size_t                 entryCount = offsets.empty() ? 0 : offsets.back();
+    if( offsets.size() != st.rowCount + 1 || entryCount > st.bytes.size() / 2 )   // two varints an entry: no claim past the bytes
+    {
+        return false;
+    }
+    ing.lexTokenIds.resize( entryCount );
+    ing.lexTokenTfs.resize( entryCount );
     std::atomic<bool> bad{ false };
     parallelFor( st.chunkAt.size() - 1, [ & ]( std::size_t c )
     {
