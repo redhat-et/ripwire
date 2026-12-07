@@ -570,6 +570,12 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
     // A snapshot whose every watched path still carries its recorded signature IS the crawl's answer: no directory is read
     // and no git child starts (the speculation below then has nothing pending, so it stands).
     const bool crawlReplayed = snap != nullptr && warmsnap::replayTree( *snap, result );
+    if( crawlReplayed )
+    {
+        // where THIS process stands (its cwd and $PWD), which the options key no longer names (warmsnap.h optionsKeyOf):
+        // the replayed tree's own prefixes were the recording process's, so a cwd-relative selector is resolved afresh
+        result.crawlRootPrefixes = selectorRootPrefixes( result.crawlRoot );
+    }
     if( !crawlReplayed )
     {
         crawlInto();
