@@ -811,6 +811,7 @@ for _g in \
     lookupwidencheck \
     loopcheck \
     loopconservationcheck \
+    louvainscratchcheck \
     lpincheck \
     lstiercapcheck \
     luacheck \
