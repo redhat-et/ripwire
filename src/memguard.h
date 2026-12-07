@@ -98,6 +98,7 @@
 #include "infra/fileGraphStop.h"  // FileGraphStopped: a stopped file-graph fold fails the build
 #include "infra/fileSetStore.h"   // guardedFileClosure: the fold asks this guard whether to go on
 #include "infra/os.h"            // rw::os::mem_footprint / mem_physical / mem_cgroup_max / mem_cgroup_unreclaimable / mem_pressure
+#include "infra/sizespelling.h"  // readableSizeSpelling: the default limit in narrowedLine
 #include "model.h"               // MemoryStop — the disclosure sink
 
 namespace rw::memguard
@@ -787,12 +788,13 @@ inline std::string oneWorkerProjectionLine( std::uint64_t needBytes )
 
 // PARSE-POOL-MEM: the parse passed an explicit target's parse line and goes on with one worker (Watch::oneWorkerOnly), said
 // the moment it happens. The answer is whole, so this is the only place it is said; a peak that went over the target itself
-// is ALSO said by the overshoot line (memory_peak=, `_memory_peak`).
+// is ALSO said by the overshoot line (memory_peak=, `_memory_peak`). The default is only weighed, never typed back, so it
+// takes the readable spelling ("10.4G", owner 12-07); the explicit limit keeps the --max-memory= spelling.
 inline std::string narrowedLine( std::uint64_t atBytes )
 {
     const Limits& l = limits();
     return std::format( "passed half the {} limit at {}; going on with one worker, answer complete (the {} default still stops a runaway)", limitSpelling( l.hardBytes ),
-                        limitSpelling( atBytes ), limitSpelling( l.backstopBytes ) );
+                        limitSpelling( atBytes ), readableSizeSpelling( l.backstopBytes ) );
 }
 
 // a soft stop that left nothing to answer from — named by its cause, never as the limit it did not reach
