@@ -36,6 +36,8 @@
 #       (P1, counting the copies inspected); the text is no larger than 1,881 B, PREFIX-NO-PROBE plus ZSH-LINE (P2)
 #   (Z) ZSH-LINE (2026-12-04): every copy carries the owner-approved zsh glob-quoting line verbatim, right after the
 #       search-on-your-own line (Z1, counting the copies inspected, FAIL on zero)
+#   (X) EXEC BUDGET (WORKFLOW-HOOK-TIMEOUT, 2026-12-07): a speaking SessionStart run starts jq, git and ripwire at most once
+#       each, wc at most once per memory file, and no other command (2 runs, each must speak; zero counted FAILS)
 #
 # Usage: test/workflowhookcheck.sh [PATH_TO_RIPWIRE]. Never touches the real ~/.claude or ~/.ripwire.
 set -u
@@ -736,6 +738,7 @@ for arm in "$HPATH" "$NOJQ"; do
         || { no "(D2) block present: not the shortened text"; diff "$TMP/short" "$TMP/ctx" | head -6; }
 done
 # (D3) an edited block is not this version's: the full text again. And the user-level CLAUDE.md counts as well.
+cp "$DREPO/CLAUDE.md" "$TMP/block.md"   # the unedited block, for (X)
 sed 's/Orient on a task/Orient on a TASK/' "$DREPO/CLAUDE.md" >"$DREPO/CLAUDE.md.e" && mv "$DREPO/CLAUDE.md.e" "$DREPO/CLAUDE.md"
 hook "$( payload "$DREPO" )" "$HPATH"; delivered
 if cmp -s "$TMP/ctx" "$TEXT"; then ok "(D3) an edited block: the full text"; else no "(D3) an edited block did not get the full text"; fi
@@ -745,6 +748,45 @@ hook "$( payload "$REPO" )" "$HPATH"; delivered
 cmp -s "$TMP/ctx" "$TMP/short" && ok "(D4) the block in the user-level CLAUDE.md: the shortened text" \
     || no "(D4) the block in the user-level CLAUDE.md did not shorten the text"
 rm -f "$FHOME/.claude/CLAUDE.md"
+
+echo "(X) exec budget: the commands one SessionStart run starts (WORKFLOW-HOOK-TIMEOUT, 2026-12-07)"
+# The hook has 5 s beside two other SessionStart hooks. On the L4 machine, whose endpoint agent checks every exec, each command
+# costs 0.1-0.6 s under load, and the 0.7.2 hook (eleven commands) timed out in 8 of 48 L4 sessions. So every command it
+# starts is counted here, on a PATH that holds only logging wrappers: jq, git and ripwire at most once each, wc at most once
+# per memory file that exists, nothing else. The hook before this lane started cat, jq three times and dirname too, and fails.
+# PREMISE: each arm must have spoken the expected text and logged at least the ripwire call; zero counted runs FAIL.
+XB="$TMP/xbin"; XLOG="$TMP/xlog"; mkdir -p "$XB"
+for tool in cat tr sed grep head tail dirname basename wc jq git mktemp date cksum cut awk sort env readlink stat; do
+    tp="$( command -v "$tool" )" || continue
+    printf '#!/bin/sh\necho %s >>"%s"\nexec "%s" "$@"\n' "$tool" "$XLOG" "$tp" >"$XB/$tool" && chmod +x "$XB/$tool"
+done
+printf '#!/bin/sh\necho ripwire >>"%s"\nexec "%s" "$@"\n' "$XLOG" "$BIN" >"$XB/ripwire" && chmod +x "$XB/ripwire"
+xruns=0
+# xarm WHAT CWD EXPECTED WC — one speaking run; WC = the most wc calls allowed (the memory files that exist).
+xarm()
+{
+    rm -f "$XLOG"
+    hook "$( payload "$2" )" "$XB"
+    delivered
+    if ! cmp -s "$TMP/ctx" "$3"; then no "(X) $1: premise: not the expected text, so the count proves nothing"; return 0; fi
+    [ -s "$XLOG" ] || { no "(X) $1: premise: no command logged (not even ripwire): the wrappers saw nothing"; return 0; }
+    xruns=$(( xruns + 1 ))
+    _xl="$( sort "$XLOG" | uniq -c | awk '{ printf "%s%s=%s", s, $2, $1; s = " " }' )"
+    _bad=""
+    while read -r _n _t; do
+        case "$_t" in
+            jq|git|ripwire) [ "$_n" -le 1 ] || _bad="$_bad $_t=$_n" ;;
+            wc) [ "$_n" -le "$4" ] || _bad="$_bad $_t=$_n" ;;
+            *) _bad="$_bad $_t=$_n" ;;
+        esac
+    done <<<"$( sort "$XLOG" | uniq -c )"
+    if [ -z "$_bad" ]; then ok "(X) $1: $( wc -l <"$XLOG" | tr -d ' ' ) commands ($_xl)"
+    else no "(X) $1: over the exec budget:$_bad (all: $_xl)"; fi
+}
+xarm "full text, no memory file" "$REPO" "$TEXT" 0
+cp "$TMP/block.md" "$DREPO/CLAUDE.md"   # (D3) edited the block: the unedited one again
+xarm "block in CLAUDE.md, shortened text" "$DREPO" "$TMP/short" 1
+if [ "$xruns" = 2 ]; then ok "(X) premise: 2 of 2 runs counted"; else no "(X) premise: $xruns of 2 runs counted"; fi
 
 [ "$fail" = 0 ] && echo "workflowhookcheck: ALL PASS" || echo "workflowhookcheck: FAIL"
 exit "$fail"
