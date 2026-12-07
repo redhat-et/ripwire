@@ -45,6 +45,15 @@ A `gating="0"` run on a leaf fix that keeps the signature and adds no branch, sy
 confirmation: stop. Drill-down, `--dmm`, acking and a second round are for a run that reported something. Otherwise fix
 the real rows, re-run, converge; two rounds without progress → report what remains.
 
+## The ratchet: adopt on a legacy repo, then pay the debt down
+
+Adopting needs no pin: old debt gates only once a change makes it worse (no git: `ripwire <dir> --quality-baseline`
+once). Worsening an old row on purpose: `ripwire <dir> --quality-ack="why" --ack-only=gating` accepts the gating rows
+at today's size, and one that grows past it gates again. Pay down one function per commit: row 1 of
+`ripwire <dir> --quality-panel=strict --legend=compact`, refactor, re-run `--quality-delta`; keep the step only if
+`<improved>` names it and `regressions="0"`, else revert. A committed series: `ripwire <dir> --quality-delta=A..B`.
+Steps, guardrails, CI → `debt-ci.md`.
+
 ## Reference files — read only the one the answer sends you to
 
 | You need | Read |
