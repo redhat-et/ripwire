@@ -3202,16 +3202,19 @@ inline void captureDefinition( const TagsFile& file, TagsSinks& sinks, const Tag
 inline CaptureFate specialReferenceFate( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
 {
     const Lang lang = file.le.lang;
-    // An element access: @name is its RECEIVER, and the site names the receiver class's subscript operator
-    // method (ingest_binds.h subscriptOperatorRef) — never a call by itself (RefRole::Subscript).
-    if( m.refCap == "reference.subscript" )
+    // An element access, or a Python attribute read: @name is its RECEIVER, and the site names the receiver class's subscript
+    // operator method (ingest_binds.h subscriptOperatorRef) or the property getter the read may run (propertyReadRef) — never
+    // a call by itself (RefRole::Subscript).
+    const bool subscript = m.refCap == "reference.subscript";
+    if( subscript || m.refCap == "reference.property" )
     {
-        std::optional<RawRef> sub = subscriptOperatorRef( m.roleNode, m.name.node, file.fileId, lang, file.src );
-        if( !sub )
+        std::optional<RawRef> site = subscript ? subscriptOperatorRef( m.roleNode, m.name.node, file.fileId, lang, file.src )
+                                               : propertyReadRef( m.roleNode, m.name.node, file.fileId, lang, file.src );
+        if( !site )
         {
             return CaptureFate::Drop;
         }
-        sinks.refs.push_back( std::move( *sub ) );
+        sinks.refs.push_back( std::move( *site ) );
         return CaptureFate::Emitted;
     }
     // H4: a C++ cast keyword is not a call — see isCppCastKeyword. Valid input, skipped, no alert.

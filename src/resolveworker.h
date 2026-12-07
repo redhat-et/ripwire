@@ -181,6 +181,43 @@ struct ResolveOut
     }
 };
 
+// PY-PROPERTY-READ: one byte per symbol, set on a Python def that a property-getter decorator (`@property`,
+// `@cached_property`) sits on — the only defs an attribute read can run. The decorator's value reference
+// (ingest_valuerefs.h) carries the def's name and the decorator's line; the def is that name's first definition
+// in the same file at or below that line, so the getter is marked and its `@x.setter` / `@x.deleter` twin is not.
+// Empty when the tree holds no getter: the loop then reads no byte (every read site was erased at ingest).
+inline std::vector<char> pyPropertyGetterBits( const IngestResult& ing, const HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName )
+{
+    std::vector<char> getter;
+    for( const Reference& r : ing.references )
+    {
+        if( r.role != RefRole::Value || r.lang != Lang::Python || !isOneOf( r.fieldName(), kPyPropertyGetterDecorators ) )
+        {
+            continue;
+        }
+        const auto it = byName.find( r.calleeName.str() );
+        if( it == byName.end() )
+        {
+            continue;
+        }
+        NodeId def = kNoNode;
+        for( const NodeId c : it->second )
+        {
+            const Symbol& s = ing.symbols[ c ];
+            if( s.fileId == r.fileId && s.line >= r.line && ( def == kNoNode || s.line < ing.symbols[ def ].line ) )
+            {
+                def = c;
+            }
+        }
+        if( def != kNoNode )
+        {
+            getter.resize( ing.symbols.size(), 0 );
+            getter[ def ] = 1;
+        }
+    }
+    return getter;
+}
+
 // ResolveRefs — the resolve loop's INPUTS, named. Every member is a buildGraph local that the loop, or
 // one of the rules below, reads. Before this struct they were implicit `[&]` captures spread over 33
 // lambdas, and nothing anywhere said which of buildGraph's ~160 locals the loop could reach.
@@ -285,6 +322,7 @@ struct ResolveRefs
     // LADDER-HOIST: "c's owner is a class" is read per candidate (84 M ladder asks on vscode); one byte per symbol replaces a
     // string-keyed probe per ask
     const std::vector<std::uint8_t>&  ownerClassBit;
+    const std::vector<char>&          pyPropertyGetter;   // PY-PROPERTY-READ: pyPropertyGetterBits, built once
 };
 
 // ── Issue #74: the one taxonomy both JavaTypeCandidate give-up exits use ────────────────────────────
@@ -1366,6 +1404,22 @@ struct ResolveWorker : ResolveRefs
         const ReceiverEvidence::Chain ch = ReceiverEvidence::chainOf( r );
         bool isStatic = false, superOnly = false;
         return ch.valid && ch.path.empty() && ch.ctor.empty() && ( ch.root == "cls" || ( !recvEv.rootClass( r, ch, isStatic, superOnly ).empty() && isStatic ) );
+    }
+    // PY-PROPERTY-READ (test/propertyreadcheck.sh): an attribute read runs a property GETTER of the proven class and nothing
+    // else — not a plain method of that name, not the property's setter, never a by-name guess. Narrows `tier` to the getters;
+    // false when none is left (the site makes no edge). Any other subscript site keeps its tier.
+    auto keepsPropertyGetter( const Reference& site, bool nameOnly ) -> bool
+    {
+        if( !isPropertyReadSite( site.lang, site.role, site.calleeName ) )
+        {
+            return true;
+        }
+        if( nameOnly || pyPropertyGetter.empty() )
+        {
+            tier.clear();
+        }
+        std::erase_if( tier, [ & ]( NodeId c ) { return pyPropertyGetter[ c ] == 0; } );
+        return !tier.empty();
     }
     auto subscriptOperatorProven( const Reference& r ) -> bool
     {
@@ -3265,6 +3319,12 @@ struct ResolveWorker : ResolveRefs
             // below to set the edge's kEdgeMarkSplit. One predicate, two granularities — the per-symbol count and the per-edge
             // marks are derived from one decision, so the biconditional the gate asserts (a symbol carries amb= iff
             // at least one of its edges carries prov="split") holds by construction rather than by agreement.
+            if( subscript && !keepsPropertyGetter( site, nameOnly ) )
+            {
+                disposition = CallDisposition::Undefined;
+                continue;
+            }
+
             bool splitPick = false;
             if( !scipPinned && !bindingPinned )   // a SCIP-pinned call is PRECISE — never an ambiguity clue (that is the whole point).
             {

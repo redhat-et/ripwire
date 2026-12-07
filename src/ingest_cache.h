@@ -429,6 +429,9 @@ constexpr std::uint32_t kParserVer    = 378;          // bump on any grammar/.sc
                                                       //   inside a TORCH_LIBRARY* block records a BindKind::TorchOp alias, and a Python `torch.ops.<ns>.<op>()`
                                                       //   call records the op in memberPath (model.h kTorchOpPathMark). kCacheVersion unchanged (59).
                                                       // --- history: 372 ---
+                                                      // 374 = 2026-12-06, lane resolver-gaps R1 (rich file tag 375): PY-PROPERTY-READ — Python attribute
+                                                      //   reads `recv.p` record RefRole::Subscript sites named `p` (tags.scm @reference.property, ingest_binds.h
+                                                      //   propertyReadRef); graph.h binds them to a proven class's property getter (test/propertyreadcheck.sh)
                                                       // 372 = 2026-12-04, int-071 round 2: ONE bump (rich file tag 373) for the CX-PARITY review fixes (Elixir default
                                                       //   arms and rescue/catch handlers, Elixir fn lambdas, with/else default, Java `case null, default`): cx/ccx/nest
                                                       //   move at ingest. kCacheVersion unchanged (59). Caches written by 370-371 hold the round-1 numbers.

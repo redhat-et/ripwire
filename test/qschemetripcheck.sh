@@ -44,6 +44,9 @@ PIN="$ROOT/test/qschemetrip.hash"
 #   as test/lib/qsnapblob.py walks them) -> 52 (QD-PRECISION: locBySym values leave documentation blocks out); kCacheVersion and
 #   kIngestCacheVersionMirror 59 -> 60 (debug-leftover); kQualityKindNames 16. The members' own pins (older bases) are not taken.
 #   Hash 01dcce221b…dc480bbc36a.
+# 2026-12-06, lane resolver-gaps R1 (PY-PROPERTY-READ): RE-PINNED with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 372 -> 374 (rich 375): Python attribute reads record RefRole::Subscript sites named after the attribute.
+#   kCacheVersion (59) and kQSnapCacheScheme (47) unchanged. Hash 56a0829085…c3c3fcc.
 # 2026-12-06, lane/qd-speed-2 (QD-SPEED round 2, serial one-read walk): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY:
 #   codeLocByNode's per-body loop moved into codeLocOfBody + codeLocSeed (the walk and the serial pass share them); computeSnapshot
 #   first asks QdPassMemo::walkFiles to fill its per-file values in one read per file, and addDeadSet takes the register-macro ids

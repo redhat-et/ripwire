@@ -780,6 +780,10 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         suppressShadowedReferences( result );
     }
 
+    // PY-PROPERTY-READ (model.h dropReadsOfNoProperty): an attribute read whose name no property getter in the corpus carries
+    // cannot be a getter call — erased at the same choke point and for the same reason as the two passes above.
+    dropReadsOfNoProperty( result );
+
     if( snap != nullptr && snap->workspacePart )
     {
         // one root of a multi-root run: what the workspace session needs to record the merged model (warmsnap_workspace.h)
