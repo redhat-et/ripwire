@@ -2707,14 +2707,13 @@ struct ResolveWorker : ResolveRefs
                     cand.assign( candMemo->ids.begin(), candMemo->ids.end() );
                     if( cand.empty() && nameIds != baseIds )
                     {
-                        // nothing reachable survived: the whole list, as the per-call path below falls back to it
+                        // nothing reachable survived: the per-call path below then admits from the whole list, and its loop
+                        // stops at the FIRST compatible candidate (its condition re-reads cand.empty()); the same here
                         candMemo = nullptr;
-                        for( NodeId c : *baseIds )
+                        const auto first = std::ranges::find_if( *baseIds, [ & ]( NodeId c ) { return langCompatible( symLang[ c ], r.lang ); } );
+                        if( first != baseIds->end() )
                         {
-                            if( langCompatible( symLang[ c ], r.lang ) )
-                            {
-                                cand.push_back( c );   // sameRoot is constant-true on a single root
-                            }
+                            cand.push_back( *first );   // sameRoot is constant-true on a single root
                         }
                     }
                 }
