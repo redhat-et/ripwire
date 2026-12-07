@@ -5012,10 +5012,6 @@ struct QualityDeltaOutcome
     std::string                       identityJson;   // ",\"renames\":39,\"rename_window_commits\":400,…" (empty when git was unreadable)
     std::size_t                       ackedByRename    = 0;
     std::size_t                       ackedByContent   = 0;
-    std::size_t                       registerMacroExcluded = 0;   // P2.2: the CLI's disclosed dead-code exemption count — see quality.h
-    std::size_t                       declinedCallExcluded  = 0;   // the CLI's declined-call-excluded= (absent at zero, as there)
-    std::size_t                       valueRefExcluded      = 0;   // the CLI's value-ref-excluded= (absent at zero, as there)
-    std::size_t                       apiNewSurface         = 0;   // Q-DIAL-4: the CLI's api-new-surface= count — see quality.h
     // #228: the CLI root's head_basis= twin — see quality::HeadBasis for the value vocabulary. Present-only in
     // the JSON, under the same absent-means-the-ordinary-archived-tree rule as the CLI, so mcpclidiffcheck's
     // key-set lens stays satisfied.
@@ -5023,7 +5019,10 @@ struct QualityDeltaOutcome
     // hwh-fix4 (N1): the CLI root's unread_history= twin (quality::historyUnreadDisclosure), present-only. An MCP client has no exit
     // code, so this field is the only way it learns that "gating":0 is a floor over history that could not be read.
     std::string                       historyJson;
-    rw::quality::DeltaExtras          extras;   // D4 ratchet source + disclosure, QD-CREDIT-ROW improvements (the CLI's DeltaBasis::extras)
+    // what computeDelta wrote beside the rows (the CLI's DeltaBasis::notes): the dead-code exemption counts (register-macro-excluded=,
+    // declined-call-excluded= and value-ref-excluded=, the last two absent at zero as there), Q-DIAL-4's api-new-surface=, the D4
+    // ratchet's disclosure, QD-CREDIT-ROW improvements
+    rw::quality::DeltaNotes           notes;
     std::string                       unscannedLangs;   // CHECK-DEFAULTS: the CLI root's unscanned_langs= twin (quality::worktreeUnscannedLangs), present-only
 };
 
@@ -5152,13 +5151,14 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
     auto       acks = rw::quality::readAckRecords( qualityAcksPath( root ) );
     const auto heal = rw::quality::healIdentity( baseSel.snapshot, acks, ing, g, root, root, /*wantContentIds=*/false );
 
-    rw::quality::HistoryUnread historyUnread;
-    oc.extras.bestSince = [ root ]( const std::vector<std::string>& relPaths ) { return rw::quality::tangleBestSince( root, "HEAD", relPaths ); };   // the CLI's source
-    oc.extras.baseBodies = [ root ]( const std::vector<std::string>& relPaths ) { return rw::quality::cloneBodiesAt( root, "HEAD", relPaths ); };   // QD-SHRINK-PAIR, the CLI's source
-    oc.regs       = rw::quality::computeDelta( ing, g, baseSel.snapshot, root, {}, rw::kDefaultMaxFileBytes, &oc.registerMacroExcluded, &oc.apiNewSurface,
-                                               nullptr, &oc.declinedCallExcluded, &oc.valueRefExcluded, rw::quality::KindScope{}, &historyUnread, &facts, &oc.extras );
-    historyUnread.renames = heal.renames.refusedPartial && baseSel.marker == std::string_view( "sidecar" );   // the CLI's own rule
-    oc.historyJson = rw::quality::historyUnreadDisclosure( historyUnread ).second;
+    rw::quality::DeltaSources sources;
+    sources.bestSince  = [ root ]( const std::vector<std::string>& relPaths ) { return rw::quality::tangleBestSince( root, "HEAD", relPaths ); };   // the CLI's source
+    sources.baseBodies = [ root ]( const std::vector<std::string>& relPaths ) { return rw::quality::cloneBodiesAt( root, "HEAD", relPaths ); };   // QD-SHRINK-PAIR, the CLI's source
+    auto [ regs, notes ] = rw::quality::computeDelta( ing, g, baseSel.snapshot, root, {}, rw::kDefaultMaxFileBytes, rw::quality::KindScope{}, sources, &facts );
+    oc.regs  = std::move( regs );
+    oc.notes = std::move( notes );
+    oc.notes.historyUnread.renames = heal.renames.refusedPartial && baseSel.marker == std::string_view( "sidecar" );   // the CLI's own rule
+    oc.historyJson = rw::quality::historyUnreadDisclosure( oc.notes.historyUnread ).second;
     oc.unscannedLangs = rw::quality::worktreeUnscannedLangs( root, ing, root, treeIsHead );   // every kind runs here, defect-shape included
 
     // signal-to-noise round: honor the per-finding ack ratchet exactly like the CLI — the acks sidecar is
@@ -5242,22 +5242,22 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
                     // P2.2 — the CLI's disclosed dead-code exemption count, ALWAYS present (never omitted at
                     // zero, unlike the identity fields just below): mcpclidiffcheck.sh's JSON-key-set lens
                     // diffs this verb against `--quality-delta --json`, and the CLI never omits it either.
-                    + ",\"register-macro-excluded\":" + std::to_string( oc.registerMacroExcluded )
+                    + ",\"register-macro-excluded\":" + std::to_string( oc.notes.dead.registerMacroExcluded )
                     // Q-DIAL-4 — same always-present rule, same mcpclidiffcheck key-set lens.
-                    + ",\"api-new-surface\":" + std::to_string( oc.apiNewSurface )
-                    + ( oc.declinedCallExcluded == 0 ? std::string() : ",\"declined-call-excluded\":" + std::to_string( oc.declinedCallExcluded ) )
-                    + countFieldOrEmpty( "value-ref-excluded", oc.valueRefExcluded, /*json=*/true )
+                    + ",\"api-new-surface\":" + std::to_string( oc.notes.api.newSurface )
+                    + ( oc.notes.dead.declinedCallExcluded == 0 ? std::string() : ",\"declined-call-excluded\":" + std::to_string( oc.notes.dead.declinedCallExcluded ) )
+                    + countFieldOrEmpty( "value-ref-excluded", oc.notes.dead.valueRefExcluded, /*json=*/true )
                     // R1 IDENTITY — the CLI root's identity disclosure, spelled in JSON. Present only when
                     // git could be read at all, exactly like the CLI arm (absent ≠ zero — see the legend).
                     + oc.identityJson
                     // #228 — the CLI root's head_basis= twin, present-only: absent means the archived HEAD tree.
                     + ( oc.headBasis == nullptr ? std::string() : std::string( ",\"head_basis\":\"" ) + mcpdetail::jsonEscape( oc.headBasis ) + "\"" )
                     + oc.historyJson
-                    + rw::quality::ratchetAttrsJson( oc.extras )
-                    + countFieldOrEmpty( "shell_cut", oc.extras.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
+                    + rw::quality::ratchetAttrsJson( oc.notes.ratchet )
+                    + countFieldOrEmpty( "shell_cut", oc.notes.shellCut, /*json=*/true )   // CR712-SHSTATUS-DEPTH (QdRootFields::shellCut)
                     + ( oc.unscannedLangs.empty() ? std::string() : ",\"unscanned_langs\":\"" + oc.unscannedLangs + "\"" )   // CHECK-DEFAULTS (QdRootFields::unscannedLangs)
-                    + ( oc.extras.apiUnread == 0 ? std::string() : ",\"api-unread\":\"" + rw::publicapi::unreadLangList( oc.extras.apiUnread ) + "\"" )   // API-SURFACE-LANGS (QdRootFields::apiUnread)
-                    + rw::quality::couplingRootAttrs( oc.extras, []( std::string_view s ) { return std::string( s ); } ).second                     // QD-COUPLING (QdRootFields::coupling)
+                    + ( oc.notes.api.unread == 0 ? std::string() : ",\"api-unread\":\"" + rw::publicapi::unreadLangList( oc.notes.api.unread ) + "\"" )   // API-SURFACE-LANGS (QdRootFields::apiUnread)
+                    + rw::quality::couplingRootAttrs( oc.notes.coupling, []( std::string_view s ) { return std::string( s ); } ).second                     // QD-COUPLING (QdRootFields::coupling)
                     + ",\"at\":" + atJson + ",\"r\":[";
     bool first = true;
     for( const rw::quality::Regression& r : oc.regs )
@@ -5341,7 +5341,7 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
     {
         out += rw::quality::staleAcksJsonArray( oc.staleAcks );   // L2 — "sa":[...], same taxonomy the CLI's <sa kind= key= why=/> rows carry
     }
-    out += rw::quality::improvedJson( oc.extras.improved, root );   // QD-CREDIT-ROW (the CLI's own renderer; absent when none)
+    out += rw::quality::improvedJson( oc.notes.improved, root );   // QD-CREDIT-ROW (the CLI's own renderer; absent when none)
     out += "}";
     return { std::move( out ), std::string() };
 }
