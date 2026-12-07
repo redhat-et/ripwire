@@ -513,7 +513,7 @@ if [ -x "$REALBIN" ]; then
     else no "SessionStart dedup: the Codex primer (block ${#SSD_CODEX} B) went silent or changed (out=${#ssd_out} B)"; fi
     rm -f "$SSDCWD/CLAUDE.md"
     # the recipe names the paste as the reliable path and says the hook skips the control arm, for Claude only; it never says
-    # the hook alone delivers the block (the control arm, half the sessions under the default arm=auto, gets no primer)
+    # the hook alone delivers the block (the control arm, under a meter.conf arm=auto or arm=control, gets no primer)
     ssd_wcl="$( PATH="$WITH_REAL" ripwire wrap claude 2>/dev/null )"; ssd_wxl="$( PATH="$WITH_REAL" ripwire wrap codex 2>/dev/null )"
     ssd_wc="$( printf '%s\n' "$ssd_wcl" | grep -c -e 'Pasting it is the reliable path' -e 'its control arm, which gets no primer' )"
     ssd_wx="$( printf '%s\n' "$ssd_wxl" | grep -c -e 'Pasting it is the reliable path' -e 'its control arm, which gets no primer' )"

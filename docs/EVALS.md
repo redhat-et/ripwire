@@ -1366,6 +1366,16 @@ hand-backs (`<agent-message …>`) like `<task-notification>` and `<system-remin
 not prompts. `bench/routing_ab_report.py` now prints per-arm counts, says `NO CONTROL ARM` when an arm has no
 prompts, and marks the 2026-09-02 registration window void (it had no control arm); the readout clock restarts at the release that ships `arm=auto`, and the report prints the new window's readout date once its start date is recorded in this section.
 
+**Amendment, 2026-12-07 — the shipped default is `treatment` again, and window 2 closes at that release.** An
+unconfigured install (no `RIPWIRE_METER_ARM`, no `arm=` line in `~/.ripwire/meter.conf`) now resolves every session
+to `treatment` in `hooks/ripwire-claude-route.sh`, `hooks/ripwire-claude-toolroute.sh` and `hooks/ripwire-nudge.sh`.
+The `auto` default withheld the route and the SessionStart primer from about half of all sessions, and the owner chose
+delivery over a control arm on every default install. `arm=auto` (or `RIPWIRE_METER_ARM=auto`) still selects the
+same session-hash split, and `arm=control` still forces control. Window 2's population is the rows written under the
+`auto` default, from its start (2026-10-11) to the release that ships this change. Rows an unconfigured hook writes
+after that release carry `arm="treatment"` with no control population and belong to no readout; a later readout
+needs machines that set `arm=auto` explicitly.
+
 **The readout instrument.** `python3 bench/routing_ab_report.py [--routing PATH] [--meter PATH]
 [--since AT] [--until AT]` (defaults: `$RIPWIRE_HOME/routing.jsonl` and
 `$RIPWIRE_HOME/substitution.jsonl`) computes exactly the metric above: per arm, recommended-prompt
