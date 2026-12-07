@@ -34,6 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-07, lane/qd-kinds-migrate step 4 (QD-KINDS: coupling kind module): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY:
+#   computeSnapshot's coupling record is written by coupling_kind::record (qdkind_coupling.h: the same Facts::coupling value into
+#   Snapshot::coupling). Proof no byte moved: a ripwire tracked-edit qsnap blob from the step-3 binary and from this one differ
+#   in 16 of 5 494 539 bytes, offsets 17-24 (the header's producer identity) and the last 8 (the trailer checksum).
+#   kQSnapCacheScheme unchanged. Hash 1f6141df24…7a240efec5.
+#   QD-KINDS-LAND: rebased onto integration/train-072 7828c4fa4 and re-pinned there; the proof above is the pre-rebase one.
 # 2026-12-06, lane/qd-kinds-migrate step 2 (QD-KINDS H7 + H8): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY: computeSnapshot
 #   hands addDeadSet the dead-kind evidence from Facts::deadEvidence (DeadEvidence: the same four builders in the same order, now
 #   built once for both sides). Proof no byte moved: this repo's HEAD qsnap blob from the step-1 binary and from this one differ
