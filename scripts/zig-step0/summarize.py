@@ -124,6 +124,15 @@ def md_cell(s):
     return s
 
 
+def timeout_phrase(runs):
+    # run.sh writes the deadline it measured with into every manifest row; one run uses one deadline.
+    values = {int(run.get("timeout_ms") or 10000) for run in runs}
+    if len(values) != 1:
+        raise SystemExit(f"manifest rows disagree on timeout_ms: {sorted(values)}")
+    ms = values.pop()
+    return f"{ms / 1000:g} second" + ("" if ms == 1000 else "s")
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: summarize.py <manifest.tsv> <RESULTS.md>")
@@ -171,7 +180,7 @@ def main():
     w("- the ERROR-byte share is the sum of the top-most ERROR spans. Nested recovery")
     w("  nodes are not added again. A MISSING node makes the file not clean and adds no bytes.")
     w("")
-    w("A file that does not finish within 10 seconds is a timeout. Timeouts are not clean")
+    w(f"A file that does not finish within {timeout_phrase(runs)} is a timeout. Timeouts are not clean")
     w("and are left out of the byte ratio. Files over 64 MiB would be `too_big` and were")
     w("not seen. `.zon` files are not part of this measurement.")
     w("")
