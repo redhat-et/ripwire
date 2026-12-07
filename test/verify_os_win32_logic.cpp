@@ -946,3 +946,17 @@ TEST_CASE( "shell: PATH entries split on ';', keep empties for the caller to ski
     std::size_t one = 0;
     CHECK( nextPathListEntry( "\"C:\\Program Files\\Git\\bin\"", one ) == "C:\\Program Files\\Git\\bin" );
 }
+
+TEST_CASE( "normalizedEnvPath: one path, never a list; a bare Git Bash drive is that drive's root" )
+{
+    CHECK( normalizedEnvPath( "C:\\cache,\\d\\data" ) == "C:/cache,/d/data" );   // a ',' in a directory name starts no second path
+    CHECK( normalizedEnvPath( "/c/cache" ) == "C:/cache" );
+    CHECK( normalizedEnvPath( "/c" ) == "C:/" );                                 // "C:" alone would be drive-relative
+    CHECK( normalizedEnvPath( "/c/" ) == "C:/" );
+    CHECK( normalizedEnvPath( "c:\\Repo\\x" ) == "C:/Repo/x" );
+    CHECK( normalizedEnvPath( "C:/a/b" ) == "C:/a/b" );
+    CHECK( normalizedEnvPath( "/cd/x" ) == "/cd/x" );
+    CHECK( normalizedEnvPath( "/tmp" ) == "/tmp" );
+    CHECK( normalizedEnvPath( "rel/c/x" ) == "rel/c/x" );
+    CHECK( normalizedEnvPath( "" ).empty() );
+}
