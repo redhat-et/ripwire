@@ -1032,7 +1032,7 @@ struct SubscriptOperatorNames
     std::string_view write;   // `recv[ k ] = v`
 };
 inline constexpr SubscriptOperatorNames kSubscriptOperatorMethods[] = {
-    { Lang::Python, "__getitem__", "__setitem__" },
+    { Lang::Python, kPySubscriptRead, kPySubscriptWrite },   // model.h: isPropertyReadSite reads the same two names
     { Lang::Ruby,   "[]",          "[]=" },
 };
 
@@ -2054,6 +2054,57 @@ inline std::optional<RawRef> subscriptOperatorRef( TSNode access, TSNode recv, s
     ENSURES( r.recv != RecvKind::None, "a subscript always has a receiver: graph.h's receiver rules read it as a member call" );
     return r;
 }
+
+// ── Property read = getter call (RefRole::Subscript; queries/python/tags.scm @reference.property) ─────────────────────────
+// PY-PROPERTY-READ: reading `recv.p` where recv's class defines `@property def p` (or `@cached_property`) RUNS that getter, so
+// the read is a call of it. The site rides the subscript role because its rule is the subscript's: graph.h takes it up as the
+// call `recv.p()` ONLY where a receiver rule proves the class (subscriptOperatorProven), and resolveworker.h then keeps only
+// the property GETTER among that call's targets (a read never runs the setter, a plain method or a field). Everything else is
+// dropped before any tally. Not a read of the value: a method call's callee (its own @reference.call), an assignment's whole
+// target (the setter runs), a `del` (the deleter), a target inside a multiple assignment, an annotation. A compound
+// assignment (`o.p += 1`) runs the getter first and is kept. The operator names keep their own subscript meaning.
+inline std::optional<RawRef> propertyReadRef( TSNode access, TSNode recv, std::uint32_t fileId, Lang lang, std::string_view src )
+{
+    const SubscriptOperatorNames* ops = subscriptOperatorNamesOf( lang );
+    if( lang != Lang::Python || ops == nullptr || ts_node_is_null( access ) || ts_node_is_null( recv ) )
+    {
+        return std::nullopt;
+    }
+    const std::string_view name = nodeTextOf( fieldChild( access, NodeField::Attribute ), src );
+    if( name.empty() || name == ops->read || name == ops->write )
+    {
+        return std::nullopt;
+    }
+    const TSNode parent = parentOf( access );
+    if( !ts_node_is_null( parent ) )
+    {
+        const char* pt         = ts_node_type( parent );
+        const bool  callee     = kindIs( pt, "call" ) && ts_node_eq( fieldChild( parent, NodeField::Function ), access );
+        const bool  storedInto = ( kindIs( pt, "assignment" ) || kindIs( pt, "for_statement" ) || kindIs( pt, "for_in_clause" ) )
+                              && ts_node_eq( fieldChild( parent, NodeField::Left ), access );
+        if( callee || storedInto || subscriptOperatorName( access, *ops ).empty() )
+        {
+            return std::nullopt;
+        }
+    }
+    RecvShape rs = classifyReceiver( recv, lang, src, /*allowChain=*/ true );
+    if( rs.kind == RecvKind::None )
+    {
+        return std::nullopt;   // no shape a receiver rule can type: the proof could never take it up
+    }
+    RawRef r;
+    r.fileId    = fileId;
+    r.startByte = ts_node_start_byte( access );
+    r.line      = ts_node_start_point( access ).row + 1;
+    r.lang      = lang;
+    r.role      = RefRole::Subscript;
+    r.name      = name;
+    r.recv      = rs.kind;
+    r.recvVar   = rs.var;
+    r.setFieldName( std::move( rs.field ) );
+    return r;
+}
+
 
 // Java method references are not ordinary member-access nodes. The pinned grammar's first named
 // child is the receiver and deliberately uses the SAME `identifier` node for a simple type and a

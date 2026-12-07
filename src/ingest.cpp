@@ -720,6 +720,10 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         suppressShadowedReferences( result );
     }
 
+    // PY-PROPERTY-READ (model.h dropReadsOfNoProperty): an attribute read whose name no property getter in the corpus carries
+    // cannot be a getter call — erased at the same choke point and for the same reason as the two passes above.
+    dropReadsOfNoProperty( result );
+
     if( snap != nullptr )
     {
         // The snapshot is named after the blob, and the parse pool above has published the blob this run leaves behind

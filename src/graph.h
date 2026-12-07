@@ -11995,6 +11995,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // of the same, and its own ResolveOut. mergeResolveOut folds the outputs in worker-index order, which is
     // reference order, so the answer is the serial answer for ANY worker count.
     const MdLinkPins mdLinks = bindMarkdownLinks( ing );   // a pure function of ing: built once, shared
+    const std::vector<char> pyPropertyGetter = pyPropertyGetterBits( ing, byName );   // PY-PROPERTY-READ: built once, shared
     const bool anyMarkdownLink = std::ranges::any_of( ing.references, []( const Reference& r )
                                                       { return langFacts( r.lang ).linkSections && !r.isDocLink; } );
     const ResolvePoolChoice        poolChoice  = resolvePoolChoice( ing );   // workers, and which term chose the number
@@ -12055,7 +12056,8 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
             .ctypesHandle = ctypesHandle, .ffiActive = ffiActive,
             .mdLinks = mdLinks, .anyMarkdownLink = anyMarkdownLink,
             .rubyUp = rubyUp, .rubyReach = wRubyReach, .rubyTypes = wRubyTypes, .rubyClasses = wRubyClasses, .rubyTop = wRubyTop,
-            .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit } );
+            .javaTypeMembers = sharedMemos.javaTypeMembers, .javaCanonSplit = sharedMemos.javaCanonSplit, .ownerClassBit = sharedMemos.ownerClassBit,
+            .pyPropertyGetter = pyPropertyGetter } );
         worker.resolveRange( refRanges[ w ], refRanges[ w + 1 ] );
         worker.collectStats();
     };
