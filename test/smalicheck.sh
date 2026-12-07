@@ -118,11 +118,18 @@ echo
 echo "=== determinism and warm == cold ==="
 $BIN "$FIX" --no-cache >"$TMP/det_a.xml" 2>/dev/null
 $BIN "$FIX" --no-cache >"$TMP/det_b.xml" 2>/dev/null
+grep -qF "addTwo(I)I" "$TMP/det_a.xml" \
+    && ok "determinism: premise — the first run's map names addTwo" \
+    || no "determinism: premise — the first run printed no map"
 cmp -s "$TMP/det_a.xml" "$TMP/det_b.xml" \
     && ok "determinism: two --no-cache runs byte-identical" \
     || no "determinism: runs differ"
 $BIN "$FIX" --cache="$TMP/c.bin" >"$TMP/cold" 2>/dev/null
 $BIN "$FIX" --cache="$TMP/c.bin" >"$TMP/warm" 2>/dev/null
+# premise: the cold run answered (an empty pair would compare equal and prove nothing)
+[ -s "$TMP/cold" ] && grep -qF "addTwo(I)I" "$TMP/cold" \
+    && ok "warm == cold: premise — the cold run's map names addTwo" \
+    || no "warm == cold: premise — the cold run printed no map"
 cmp -s "$TMP/cold" "$TMP/warm" \
     && ok "warm == cold" \
     || no "warm != cold"
