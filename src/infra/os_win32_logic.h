@@ -583,7 +583,7 @@ constexpr void normalizePathArgInPlace( char* text ) noexcept
     }
 }
 
-// The intake rewrite for ONE path-valued ENVIRONMENT variable (HOME, TMPDIR, RIPWIRE_CACHE_DIR, …): normalizePathArgInPlace's
+// The intake rewrite for ONE path-valued ENVIRONMENT variable (HOME, TMPDIR, the host's cache-dir override, …): normalizePathArgInPlace's
 // rules for a single path, never a list — a ',' inside a directory name is just a byte, so "C:\cache,\d\data" keeps its
 // "/d/" — and a bare Git Bash drive ("/c") becomes that drive's ROOT, "C:/": "C:" alone is drive-relative, which
 // path_is_absolute rightly refuses. Not length-preserving, so it returns the new spelling.
