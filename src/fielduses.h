@@ -228,12 +228,18 @@ inline bool lexRowMayHold( const IngestResult& ing, NodeId id, std::string_view 
     {
         return true;
     }
-    const auto rowBegin = ing.lexTokenHashes.begin() + std::ptrdiff_t( ing.lexTokenRowOffsets[ id ] );
-    const auto rowEnd   = ing.lexTokenHashes.begin() + std::ptrdiff_t( ing.lexTokenRowOffsets[ id + 1 ] );
+    const auto rowBegin = ing.lexTokenIds.begin() + std::ptrdiff_t( ing.lexTokenRowOffsets[ id ] );
+    const auto rowEnd   = ing.lexTokenIds.begin() + std::ptrdiff_t( ing.lexTokenRowOffsets[ id + 1 ] );
     bool       all      = true;
     forEachLexSubtoken( name, [ & ]( std::size_t b, std::size_t e )
     {
-        if( e - b >= 2 && !rw::sortutil::binarySearch( rowBegin, rowEnd, lexSubtokenHash( name.data() + b, e - b ) ) )
+        if( e - b < 2 )
+        {
+            return;
+        }
+        // a hash the dictionary lacks is in no row (OPENCLAW-SNAP: rows hold dictionary ids, lexindex.h lexTokenIdOf)
+        const std::int64_t tokenId = lexTokenIdOf( ing.lexTokenDict, lexSubtokenHash( name.data() + b, e - b ) );
+        if( tokenId < 0 || !rw::sortutil::binarySearch( rowBegin, rowEnd, std::uint32_t( tokenId ) ) )
         {
             all = false;
         }

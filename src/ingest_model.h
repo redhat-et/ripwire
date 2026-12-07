@@ -499,18 +499,33 @@ inline void assignSymbols( IngestResult& result, std::vector<RawDef>& rawDefs, b
         result.hasLexStats = true;
         result.lexDocBodyDl.resize( symbolCount );
         result.lexTokenRowOffsets.resize( symbolCount + 1 );
-        result.lexTokenHashes.reserve( pairCount );
+        result.lexTokenIds.resize( pairCount );
         result.lexTokenTfs.reserve( pairCount );
         result.lexFileSig.assign( result.files.size() * kLexFileSigWords, 0 );
+
+        // OPENCLAW-SNAP memory: the distinct hashes once, ascending (each row is sorted and duplicate-free, so a set of them is
+        // the dictionary); every entry then stores its 4 B index, and ascending ids stay ascending hashes
+        {
+            HashSet<std::uint64_t> distinct;
+            distinct.reserve( pairCount / 8 + 1024 );
+            for( const RawDef& d : rawDefs )
+            {
+                for( const std::uint64_t hash : d.lex.tokenHashes )
+                {
+                    distinct.insert( hash );
+                }
+            }
+            result.lexTokenDict.assign( distinct.begin(), distinct.end() );
+            std::ranges::sort( result.lexTokenDict );
+        }
 
         result.lexTokenRowOffsets[ 0 ] = 0;
         for( std::size_t i = 0; i < symbolCount; ++i )
         {
             const RawDefLex& lx = rawDefs[ i ].lex;
             result.lexDocBodyDl[ i ] = lx.dlWeighted;
-            result.lexTokenHashes.insert( result.lexTokenHashes.end(), lx.tokenHashes.begin(), lx.tokenHashes.end() );
             result.lexTokenTfs.insert( result.lexTokenTfs.end(), lx.tokenTfs.begin(), lx.tokenTfs.end() );
-            result.lexTokenRowOffsets[ i + 1 ] = std::uint32_t( result.lexTokenHashes.size() );
+            result.lexTokenRowOffsets[ i + 1 ] = std::uint32_t( result.lexTokenTfs.size() );
 
             const std::uint32_t fileId = rawDefs[ i ].fileId;
             if( fileId < result.files.size() )
@@ -522,6 +537,16 @@ inline void assignSymbols( IngestResult& result, std::vector<RawDef>& rawDefs, b
                 }
             }
         }
+        // each entry's index: one ordered search per entry, rows in parallel (each row writes only its own entries)
+        rw::parallelFor( symbolCount, std::max<unsigned>( std::thread::hardware_concurrency(), 1u ), 256, [ & ]( std::size_t i ) noexcept
+        {
+            const std::vector<std::uint64_t>& hashes = rawDefs[ i ].lex.tokenHashes;
+            std::uint32_t* const              out    = result.lexTokenIds.data() + result.lexTokenRowOffsets[ i ];
+            for( std::size_t k = 0; k < hashes.size(); ++k )
+            {
+                out[ k ] = std::uint32_t( rw::sortutil::lowerBound( result.lexTokenDict.begin(), result.lexTokenDict.end(), hashes[ k ] ) - result.lexTokenDict.begin() );
+            }
+        } );
     }
 }
 

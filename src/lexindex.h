@@ -14,10 +14,12 @@
 
 #include "model.h"
 #include "infra/hashutil.h"   // fnv1aMultiply — the same sanitizer-clean modulo-2^64 FNV family as the cache hashes
+#include "infra/sortutil.h"  // lowerBound — lexTokenIdOf, the house ordered search
 #include "infra/strkern.h"   // classMasks — THE byte-parallel character-class kernel the walk below is built on
 
 #include <algorithm>
 #include <bit>
+#include <span>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -244,6 +246,14 @@ inline std::uint64_t lexSubtokenHash( const char* tok, std::size_t tokLen ) noex
         h = hashutil::fnv1aAbsorb( h, char( lexLowerByte( static_cast<unsigned char>( tok[k] ) ) ) );
     }
     return h;
+}
+
+// OPENCLAW-SNAP: the dictionary index of subtoken hash `hash` (IngestResult::lexTokenDict, ascending), or -1 when no stored row
+// holds it — then no row can match it either.
+inline std::int64_t lexTokenIdOf( std::span<const std::uint64_t> dict, std::uint64_t hash ) noexcept
+{
+    const auto at = rw::sortutil::lowerBound( dict.begin(), dict.end(), hash );
+    return at != dict.end() && *at == hash ? std::int64_t( at - dict.begin() ) : -1;
 }
 
 // per-definition persisted lexical statistics (B0.2) — SoA pair arrays sorted by hash (deterministic

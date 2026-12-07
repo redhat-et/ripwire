@@ -2659,8 +2659,11 @@ struct IngestResult
     //    when hasLexStats is false (lean ingest, multi-root merge, stub) the scan path runs unchanged.
     bool                       hasLexStats = false;
     std::vector<std::uint32_t> lexTokenRowOffsets;   // size symbols.size()+1 — CSR row bounds (32-bit ids)
-    std::vector<std::uint64_t> lexTokenHashes;       // sorted ascending within each symbol's row
-    std::vector<std::uint32_t> lexTokenTfs;          // weighted tf, parallel to lexTokenHashes
+    // OPENCLAW-SNAP memory: a row entry is a 4 B index into ONE sorted dictionary of the distinct subtoken hashes, not the 8 B hash
+    // itself (22 M entries on a 66k-file tree: 88 MB less). The dictionary is ascending, so ascending ids are ascending hashes.
+    std::vector<std::uint64_t> lexTokenDict;         // every distinct subtoken hash the rows hold, ascending (lexindex.h lexTokenIdOf)
+    std::vector<std::uint32_t> lexTokenIds;          // per entry: its hash's index in lexTokenDict; ascending within each symbol's row
+    std::vector<std::uint32_t> lexTokenTfs;          // weighted tf, parallel to lexTokenIds
     std::vector<std::uint32_t> lexDocBodyDl;         // size symbols.size() — weighted doc+body token count
     std::vector<std::uint64_t> lexFileSig;           // size files.size()×kLexFileSigWords — B0.1 file Bloom
 

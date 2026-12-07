@@ -685,7 +685,7 @@ inline void graphProbe( const Graph& g, const IngestResult& ing, const RefNumber
     IngestResult lean = ing;
     std::erase_if( lean.references, []( const Reference& r ) noexcept { return r.valueUse; } );
     lean.hasLexStats = false;
-    lean.lexTokenRowOffsets.clear();  lean.lexTokenHashes.clear();  lean.lexTokenTfs.clear();  lean.lexDocBodyDl.clear();  lean.lexFileSig.clear();
+    lean.lexTokenRowOffsets.clear();  lean.lexTokenDict.clear();  lean.lexTokenIds.clear();  lean.lexTokenTfs.clear();  lean.lexDocBodyDl.clear();  lean.lexFileSig.clear();
     const Graph                         lg    = buildGraph( lean, nullptr, false );
     const std::optional<GraphRefFields> lrefs = leanRefFields( lg, RefNumbering{ {}, lean.references.size() } );
     Out a, b;
