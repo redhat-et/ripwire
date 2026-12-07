@@ -9069,6 +9069,11 @@ inline void addKindPasses( Snapshot& snap, const IngestResult& ing, std::string_
     }
 }
 
+namespace coupling_kind
+{
+inline void record( const IngestResult& ing, Facts& facts, Snapshot& part );   // defined in qdkind_coupling.h (a section below Regression)
+}
+
 // `scope` (qd-memory-degrade): the kinds this snapshot will be compared for. A pass that feeds only unselected kinds is
 // not run and its records stay empty — the dead set without dead-code, the clone groups without either clone kind, the
 // construct counts without error-masking or placeholder, the defect sites without defect-shape, the body hashes without
@@ -9133,7 +9138,7 @@ inline Snapshot computeSnapshot( const IngestResult& ing, const Graph& g, std::s
     addKindPasses( snap, ing, root, fileInBaseline, scope, facts );
     if( kindSelected( scope.kinds, "coupling" ) )
     {
-        snap.coupling = facts.coupling( ing );   // QD-COUPLING at="class": the type graph needs the call graph addKindPasses has not
+        coupling_kind::record( ing, facts, snap );   // QD-COUPLING at="class": the type graph needs the call graph addKindPasses has not
     }
 
     dropNonBaselineKeys( snap, ing, root, fileInBaseline );   // IDENTITY BASIS membership, on the two key-built maps
@@ -10673,50 +10678,6 @@ struct DeltaSources
     BaseBodySource  baseBodies;   // QD-SHRINK-PAIR (demoteShrinkOnlyClones): the base commit's bodies of the named files
 };
 
-// ... and what it writes beside its rows: one part per module, each written by that module only (the verb's root attributes).
-struct DeltaNotes
-{
-    struct Dead   // dead-code: the disclosed floors (would be dead-code but for an exemption)
-    {
-        std::size_t registerMacroExcluded = 0;   // P2.2: the register-macro exemption (isDeadCandidate)
-        std::size_t declinedCallExcluded  = 0;   // a declined call that may reach it (declinedCallMayReach)
-        std::size_t valueRefExcluded      = 0;   // a table/field/argument holds it as a value (valuerefindex.h)
-        bool        rustTestExcluded      = false;   // issue #499: the register-macro count holds Rust test functions (legend only)
-    };
-    struct Api   // api-surface
-    {
-        std::size_t   newSurface = 0;        // Q-DIAL-4: new PUBLIC symbols (api-new-surface=), the count that replaced one never-gating row each
-        std::uint32_t unread     = 0;        // api-unread=: one bit per Lang a changed definition is in whose public surface no row reads
-        bool          reportOnly = false;    // an api-surface row is sev="minor" only because its language does not gate (ApiSurface::rowsGate)
-    };
-    struct Coupling   // QD-COUPLING: the root disclosures (couplingRootAttrs)
-    {
-        std::uint32_t unreadLangs      = 0;       // languages whose file edges are not read (coupling_unread_for_lang=)
-        bool          rows             = false;   // a coupling row is in the answer (the row-borne disclosures below ride with one)
-        std::uint32_t unreadTouched    = 0;       // unread languages the change touched a non-test file of (couplingUnreadTouched)
-        std::uint32_t classUnreadLangs = 0;       // languages with types but no owner fact (coupling_class_unread_for_lang=)
-        std::uint32_t classNameEdges   = 0;       // cross-type edges left out of at="class" (coupling_class_unproven_edges=)
-        bool          baseUnread       = false;   // the baseline carries no coupling record (a sidecar): coupling_base="unread"
-        std::uint32_t deferredEdges    = 0;       // #995: cycle-closing edges new-cycle set aside as type-only or deferred (coupling_deferred_edges=)
-    };
-    struct Ratchet   // tangle, D4: the reference point the ratchet read ("" = not consulted: no candidate, or no source)
-    {
-        std::string   ref;
-        std::uint32_t judged = 0;       // symbols judged against their best
-        std::uint32_t unread = 0;       // history blobs that could not be measured
-        bool          cut    = false;
-    };
-
-    Dead                        dead;
-    Api                         api;
-    std::uint32_t               shellCut = 0;   // defect-shape: shell files whose scan the nesting budget cut (shell_cut=)
-    Coupling                    coupling;
-    Ratchet                     ratchet;
-    std::vector<Improvement>    improved;      // QD-CREDIT-ROW: the four numeric kinds' and tangle's credits
-    std::vector<CloneIdiomFact> cloneIdioms;   // the clone kinds: every CURRENT-tree group's (hash, idiom), only with KindScope::cloneIdioms
-    HistoryUnread               historyUnread; // short-horizon-churn: history it could not read (unread_history=, exit 6)
-};
-
 // QD-CREDIT-ROW for the four numeric kinds: over the bar at the baseline and lower now by at least the kind's minor delta (1 at
 // least) — listed, never a row. `credit` is null when nothing is collected or the kind is not selected; `entry` builds the record.
 template<class Entry>
@@ -10806,6 +10767,54 @@ struct Regression
     bool isZeroMagnitude() const noexcept { return was == 0 && now == 0; }
 };
 
+}   // namespace quality
+}   // namespace rw - closed so the kind SECTIONS below reopen it at global scope (graph.h's resolve-worker mechanism). They sit
+    // HERE, not with the includes at the top: each names Regression, Snapshot and Facts, declared above, and the engine below
+    // (rowGates, DeltaNotes, computeDelta) names them. QD-KINDS step 4, DESIGN §2.2: one header per module.
+
+#define RIPWIRE_QUALITY_TU 1
+#include "qdkind_coupling.h"   // the coupling kind (#845): record, judge, its notes and root attributes, its gate and legends
+
+namespace rw
+{
+namespace quality
+{
+
+// What computeDelta writes beside its rows (QD-KINDS step 3, H11/H12): one part per module, each written by that module only (the
+// verb's root attributes).
+struct DeltaNotes
+{
+    struct Dead   // dead-code: the disclosed floors (would be dead-code but for an exemption)
+    {
+        std::size_t registerMacroExcluded = 0;   // P2.2: the register-macro exemption (isDeadCandidate)
+        std::size_t declinedCallExcluded  = 0;   // a declined call that may reach it (declinedCallMayReach)
+        std::size_t valueRefExcluded      = 0;   // a table/field/argument holds it as a value (valuerefindex.h)
+        bool        rustTestExcluded      = false;   // issue #499: the register-macro count holds Rust test functions (legend only)
+    };
+    struct Api   // api-surface
+    {
+        std::size_t   newSurface = 0;        // Q-DIAL-4: new PUBLIC symbols (api-new-surface=), the count that replaced one never-gating row each
+        std::uint32_t unread     = 0;        // api-unread=: one bit per Lang a changed definition is in whose public surface no row reads
+        bool          reportOnly = false;    // an api-surface row is sev="minor" only because its language does not gate (ApiSurface::rowsGate)
+    };
+    struct Ratchet   // tangle, D4: the reference point the ratchet read ("" = not consulted: no candidate, or no source)
+    {
+        std::string   ref;
+        std::uint32_t judged = 0;       // symbols judged against their best
+        std::uint32_t unread = 0;       // history blobs that could not be measured
+        bool          cut    = false;
+    };
+
+    Dead                        dead;
+    Api                         api;
+    std::uint32_t               shellCut = 0;   // defect-shape: shell files whose scan the nesting budget cut (shell_cut=)
+    coupling_kind::Notes        coupling;
+    Ratchet                     ratchet;
+    std::vector<Improvement>    improved;      // QD-CREDIT-ROW: the four numeric kinds' and tangle's credits
+    std::vector<CloneIdiomFact> cloneIdioms;   // the clone kinds: every CURRENT-tree group's (hash, idiom), only with KindScope::cloneIdioms
+    HistoryUnread               historyUnread; // short-horizon-churn: history it could not read (unread_history=, exit 6)
+};
+
 // THE EXIT PREDICATE, in one place: every surface that says what gates — the XML gating= count and per-row
 // gating attribute, the --json / MCP "gating", the exit code, --ack-only=gating, the scoped-out would-gate
 // count, the allow-dirty absorbed count and the stderr naming line — asks this. A row gates when it is major
@@ -10860,9 +10869,9 @@ inline std::string rowValueText( const Regression& r, std::uint32_t v )
 // test code), so a major one gates like a ceiling row (QD-LESSONS-2, owner 11-21).
 inline bool rowGates( const Regression& r ) noexcept
 {
-    if( r.kind == "coupling" )
+    if( r.kind == coupling_kind::kName )
     {
-        return !r.isMinor && r.facet == kCouplingNewCycle;   // QD-COUPLING (#845 ruling): a new cycle gates outside test scope; coupling-change never
+        return coupling_kind::gates( r );
     }
     return !r.isMinor
         && ( !r.isNewSymbol || r.ceiling != 0 || r.kind == "tangle" || ( r.kind == "defect-shape" && r.facet == defectshape::facetName( defectshape::Facet::FormatArity ) ) );
@@ -13679,48 +13688,6 @@ inline std::string ratchetAttrsJson( const DeltaNotes::Ratchet& x )
     return out;
 }
 
-// QD-COUPLING — the coupling kind's root disclosures, present-only, as { XML, JSON }. Always: a baseline with no coupling record
-// (coupling_base="unread": a sidecar, so no coupling row was judged). Only beside a coupling row, so a clean answer pays nothing
-// (owner 12-03, #990): the languages whose file edges this build does not read (coupling_unread_for_lang=, never zero rows; also
-// with no row when the change touched a non-test file of one, else "unknown" would read as "unchanged"), the languages
-// whose types have no owner fact (coupling_class_unread_for_lang=), and the cross-type call edges at="class" left out because
-// the resolver did not prove them (coupling_class_unproven_edges=N: by name alone, a split arm, an inferred implementor).
-template <class Escape>
-inline std::pair<std::string, std::string> couplingRootAttrs( const DeltaNotes::Coupling& x, Escape&& esc )
-{
-    std::pair<std::string, std::string> out;
-    const auto add = [ & ]( std::string_view name, const std::string& value )
-    {
-        out.first += " " + std::string( name ) + "=\"" + std::string( esc( value ) ) + "\"";
-        out.second += ",\"" + std::string( name ) + "\":\"" + rw::jsonesc::escapeMcp( value ) + "\"";
-    };
-    if( const std::uint32_t langs = x.unreadLangs | x.unreadTouched; langs != 0 && ( x.rows || x.unreadTouched != 0 ) )
-    {
-        add( "coupling_unread_for_lang", noFileEdgeLangTags( langs ) );   // | touched: a language the change removed every file of
-    }
-    if( x.baseUnread )
-    {
-        add( "coupling_base", "unread" );
-    }
-    if( x.deferredEdges != 0 )   // #995: with or without a row — the row it would have been is the point
-    {
-        add( "coupling_deferred_edges", std::to_string( x.deferredEdges ) );
-    }
-    if( !x.rows )
-    {
-        return out;
-    }
-    if( x.classUnreadLangs != 0 )
-    {
-        add( "coupling_class_unread_for_lang", langTagsWhere( [ & ]( Lang l ) { return ( ( x.classUnreadLangs >> static_cast<std::uint32_t>( l ) ) & 1u ) != 0; } ) );
-    }
-    if( x.classNameEdges != 0 )
-    {
-        add( "coupling_class_unproven_edges", std::to_string( x.classNameEdges ) );
-    }
-    return out;
-}
-
 // P1 SCOPE — every member's root-relative path, for Regression::memberPaths. A clone row's `path` names only
 // the first-sorting member, and the ownership partition has to ask "does ANY member live in this scope"; the
 // members= TEXT cannot answer that, because a canonId degrades to a BARE NAME for a scope-less free function
@@ -14363,43 +14330,6 @@ inline void appendPerfShapeRows( std::vector<Regression>& regs, const IngestResu
             origin.stamp( regs, i );
         }
     }
-}
-
-// ── coupling (the fourteenth kind, #845; the facts and the rules are qcoupling.h's) ───────────────────────────────────
-// The target's coupling facts against the baseline's, as rows: sym= is the unit (type, file, directory, or for new-cycle the
-// first file the change put in the cycle), was=/now= are Ca+Ce (new-cycle: the cycle's size), the tail is the finding's attrs.
-// A test-scope new cycle is sev="minor"; rowGates says the rest. The disclosures land in `notes` (the verb's root attributes).
-inline void appendCouplingRows( std::vector<Regression>& regs, const IngestResult& ing, const Snapshot& base, Facts& facts, DeltaNotes::Coupling& notes )
-{
-    PROFILE_SCOPE_DESCRIBE( "qd delta: appendCouplingRows" );
-    const CouplingSnap& now = facts.coupling( ing );   // QD-PASS-ONCE
-    std::size_t   rowCount      = 0;
-    std::uint32_t deferredEdges = 0;
-    for( CouplingFinding& f : couplingFindings( base.coupling, now, base.renamedFrom, &deferredEdges ) )
-    {
-        Regression r;
-        r.kind        = "coupling";
-        r.sym         = std::move( f.unit );
-        r.path        = std::move( f.path );
-        r.line        = f.line;
-        r.was         = f.was;
-        r.now         = f.now;
-        r.key         = f.key;
-        r.isMinor     = f.reportOnly;
-        r.facet       = std::string( f.facet );
-        r.isNewSymbol = f.isNew;
-        r.unitRank    = f.rank;
-        r.attrs       = std::move( f.attrs );
-        regs.push_back( std::move( r ) );
-        ++rowCount;
-    }
-    notes.unreadLangs      = now.unreadLangs;
-    notes.baseUnread       = !base.coupling.known;
-    notes.rows             = rowCount > 0;
-    notes.unreadTouched    = base.coupling.known ? couplingUnreadTouched( base.coupling, now ) : 0u;
-    notes.classUnreadLangs = now.classUnreadLangs;
-    notes.classNameEdges   = now.classNameEdges;
-    notes.deferredEdges    = deferredEdges;
 }
 
 // ── defect-shape (the twelfth kind) ───────────────────────────────────────────────────────────────────
@@ -16220,9 +16150,9 @@ inline DeltaResult computeDelta( const IngestResult& ing, const Graph& g, const 
     {
         appendDefectShapeRows( regs, ing, g, origin, root, facts, scope.macroOverride, notes.shellCut );   // the twelfth kind (see its doc)
     }
-    if( kindSelected( scope.kinds, "coupling" ) )
+    if( kindSelected( scope.kinds, coupling_kind::kName ) )
     {
-        appendCouplingRows( regs, ing, base, facts, notes.coupling );   // the fourteenth kind (qcoupling.h)
+        coupling_kind::judge( ing, base, facts, regs, notes.coupling );   // the fourteenth kind (qdkind_coupling.h)
     }
     if( kindSelected( scope.kinds, "super-linear" ) )
     {
