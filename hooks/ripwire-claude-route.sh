@@ -18,7 +18,7 @@
 # The round cannot separate the three, and the registration says so.
 #
 # THE ARM IS THE METER'S ARM, NOT A SECOND COIN FLIP. It resolves `arm` exactly as meter_init() in
-# hooks/ripwire-nudge.sh does — env over `meter.conf` over the `auto` default (issue #381; it was `treatment`), with the literal
+# hooks/ripwire-nudge.sh does — env over `meter.conf` over the `treatment` default (`auto` 2026-10-07 to 2026-12-07, issue #381), with the literal
 # `auto` selecting the same stable session-id hash — so a session lands on the SAME side in both
 # instruments and the two logs join on session_hash. A control session runs the classifier, writes the
 # identical row and the identical pending file, and injects NOTHING; its adoption-within-two number is
@@ -89,10 +89,10 @@ resolve_arm()
             case "$_ra_k" in arm) _ra_conf="$_ra_v" ;; esac
         done < "$_ra_home/meter.conf"
     fi
-    # UNSET (no env, no `arm=` in meter.conf) is `auto`, not `treatment` (issue #381): the shipped default
-    # used to put every session on treatment, so the pre-registered treatment-minus-control difference could
-    # never be computed. An explicit `treatment` stays the opt-out; any OTHER value still reads as treatment.
-    case "${RIPWIRE_METER_ARM:-${_ra_conf:-auto}}" in
+    # UNSET (no env, no `arm=` in meter.conf) is `treatment` again (ROUTE-HOOK-DELIVER, owner 2026-12-07): the
+    # `auto` default of issue #381 withheld the route from about half of all sessions. An explicit `auto` (or
+    # `control`) keeps the experiment; any OTHER value still reads as treatment.
+    case "${RIPWIRE_METER_ARM:-${_ra_conf:-treatment}}" in
         control) route_arm="control" ;;
         auto)
             _ra_h="${2-}"

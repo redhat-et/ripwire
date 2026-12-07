@@ -108,6 +108,9 @@ set -u
 # computed. An explicit `arm=treatment` / RIPWIRE_METER_ARM=treatment is the opt-out, and any other value
 # still reads as treatment. The same default applies in hooks/ripwire-claude-route.sh and
 # hooks/ripwire-claude-toolroute.sh (their resolve_arm), so the three instruments still agree per session.
+# UNSET IS `treatment` AGAIN (ROUTE-HOOK-DELIVER, owner 2026-12-07): the `auto` default withheld the route and
+# the primer from about half of all sessions. The experiment stays one explicit `arm=auto` (or
+# RIPWIRE_METER_ARM=auto) away, and the three instruments still share the default.
 #
 # THIS FIX DOES NOT CHANGE TREATMENT SEMANTICS. A session that lands on the treatment arm behaves
 # bit-for-bit as before: same nudges, same dedup, same sweep. What changes is only that a control arm
@@ -532,8 +535,8 @@ meter_init()
     # split in `meter_auto_arm`. Until issue #381 it was opt-in at the CONFIG layer and an unconfigured
     # hook resolved `treatment`; an unconfigured hook (no env, no `arm=` line) now resolves `auto`, so
     # a machine nobody has touched gets a real control arm. The opt-out is an explicit `arm=treatment`.
-    # UNSET (no env, no `arm=` in meter.conf) is `auto` as of issue #381 — see the note above.
-    case "${RIPWIRE_METER_ARM:-${_conf_arm:-auto}}" in
+    # UNSET (no env, no `arm=` in meter.conf) is `treatment` (owner 2026-12-07; `auto` from issue #381 until then) — see the note above.
+    case "${RIPWIRE_METER_ARM:-${_conf_arm:-treatment}}" in
         control)    meter_arm="control" ;;
         auto)       meter_arm="$( meter_auto_arm "$session" )" ;;
         *)          meter_arm="treatment" ;;

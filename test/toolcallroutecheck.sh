@@ -156,10 +156,9 @@ tail -n1 "$LOG" | jq -e '.status == "recommend" and .arm == "control" and .recom
     || no "control arm: logged row wrong -- $( tail -n1 "$LOG" )"
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
-# Default arm (issue #381): no RIPWIRE_METER_ARM and no meter.conf resolves to `auto`, the meter's own
-# session-hash split. It used to be `treatment` for every session, so the registered treatment-minus-
-# control difference could never be computed. RED on a hook whose default is treatment. An explicit
-# `arm=treatment` in meter.conf is still honoured.
+# Default arm (owner 2026-12-07): no RIPWIRE_METER_ARM and no meter.conf resolves to `treatment` again; the
+# `auto` default of issue #381 withheld the route from about half of all sessions. RED on a hook whose default
+# is still auto. An explicit `arm=auto` in meter.conf keeps the meter's session-hash split.
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 DEFBAD=""; DEFCTL=0; DEFTRT=0; DEFCTLSID=""
 for sid in d1 d2 d3 d4 d5 d6 d7 d8; do
@@ -168,16 +167,16 @@ for sid in d1 d2 d3 d4 d5 d6 d7 d8; do
     : >"$LOG"
     ( unset RIPWIRE_METER_ARM; run_hook Bash "$( jq -cn --arg c "grep -rn defaultArm$sid src/" '{command:$c}' )" "$sid" >/dev/null )
     got="$( tail -n1 "$LOG" | jq -r '.arm // "<missing>"' 2>/dev/null )"
-    [ "$got" = "$want" ] || DEFBAD="$DEFBAD [$sid -> $got, auto says $want]"
+    [ "$got" = "treatment" ] || DEFBAD="$DEFBAD [$sid -> $got]"
 done
 [ -z "$DEFBAD" ] && [ "$DEFCTL" -gt 0 ] && [ "$DEFTRT" -gt 0 ] \
-    && ok "default arm: unconfigured toolroute follows the auto split (both arms populated: $DEFCTL control / $DEFTRT treatment of 8)" \
-    || no "default arm: unconfigured toolroute did not follow the auto split:$DEFBAD (control=$DEFCTL treatment=$DEFTRT)"
-: >"$LOG"; printf 'arm=treatment\n' >"$RIPWIRE_HOME/meter.conf"
-( unset RIPWIRE_METER_ARM; run_hook Bash "$( jq -cn '{command:"grep -rn confTreat src/"}' )" "$DEFCTLSID" >/dev/null )
-[ -n "$DEFCTLSID" ] && [ "$( tail -n1 "$LOG" | jq -r '.arm // "<missing>"' 2>/dev/null )" = "treatment" ] \
-    && ok "default arm: an explicit meter.conf arm=treatment is honoured over the auto default" \
-    || no "default arm: meter.conf arm=treatment gave $( tail -n1 "$LOG" | cut -c1-160 ) for control-side session [$DEFCTLSID]"
+    && ok "default arm: unconfigured toolroute resolves treatment for all 8 sessions ($DEFCTL of them control-side under auto)" \
+    || no "default arm: unconfigured toolroute did not resolve treatment:$DEFBAD (control-side=$DEFCTL treatment-side=$DEFTRT)"
+: >"$LOG"; printf 'arm=auto\n' >"$RIPWIRE_HOME/meter.conf"
+( unset RIPWIRE_METER_ARM; run_hook Bash "$( jq -cn '{command:"grep -rn confAuto src/"}' )" "$DEFCTLSID" >/dev/null )
+[ -n "$DEFCTLSID" ] && [ "$( tail -n1 "$LOG" | jq -r '.arm // "<missing>"' 2>/dev/null )" = "control" ] \
+    && ok "default arm: an explicit meter.conf arm=auto keeps the split over the treatment default" \
+    || no "default arm: meter.conf arm=auto gave $( tail -n1 "$LOG" | cut -c1-160 ) for control-side session [$DEFCTLSID]"
 rm -f "$RIPWIRE_HOME/meter.conf"
 
 # meter.conf PARSING (issue #381 fix round 1; same arms as A10-A18 in routehookcheck, for this copy of
@@ -196,7 +195,7 @@ conf_arm()   # conf_arm LABEL SESSION CONFBYTES(printf format) WANT
     [ -n "$2" ] && [ "$got" = "$4" ] && ok "$1: toolroute meter.conf [$3] -> $4" \
         || no "$1: toolroute meter.conf [$3] gave arm=[$got], want $4 (session [$2])"
 }
-conf_arm T10 "$DEFCTLSID" 'arm=treatment' treatment
+conf_arm T10 "$DEFCTLSID" 'arm=auto' control
 conf_arm T11 "$DEFTRTSID" 'arm=control' control
 conf_arm T12 "$DEFTRTSID" 'arm=control\r\n' control
 conf_arm T13 "$DEFCTLSID" 'arm=auto\r\n' control
@@ -204,7 +203,7 @@ conf_arm T14 "$DEFTRTSID" 'sweep=0\r\narm=control\r\nenabled=1\r\n' control
 conf_arm T15 "$DEFTRTSID" 'sweep=0\narm=control' control
 conf_arm T16 "$DEFCTLSID" 'arm=controlx\n' treatment
 conf_arm T17 "$DEFCTLSID" 'arm=control\rx\n' treatment
-conf_arm T18 "$DEFCTLSID" 'arm=treatment\r\n' treatment
+conf_arm T18 "$DEFCTLSID" 'arm=auto\n' control
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════
 # This hook's notification guard matches markers INSIDE a tool input; it deliberately does NOT carry the
