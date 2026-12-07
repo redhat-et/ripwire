@@ -34,6 +34,12 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
+#   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
+#   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
+#   as test/lib/qsnapblob.py walks them) -> 52 (QD-PRECISION: locBySym values leave documentation blocks out); kCacheVersion and
+#   kIngestCacheVersionMirror 59 -> 60 (debug-leftover); kQualityKindNames 16. The members' own pins (older bases) are not taken.
+#   Hash 01dcce221b…dc480bbc36a.
 # 2026-12-06, lane/qd-speed-2 (QD-SPEED round 2, serial one-read walk): RE-PINNED ONCE with UPDATE_GOLDEN=1. REFACTOR ONLY:
 #   codeLocByNode's per-body loop moved into codeLocOfBody + codeLocSeed (the walk and the serial pass share them); computeSnapshot
 #   first asks QdPassMemo::walkFiles to fill its per-file values in one read per file, and addDeadSet takes the register-macro ids
