@@ -30,7 +30,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
+#include <fts.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -331,39 +331,16 @@ static int account_tree( struct Walk *w, TSNode root )
     return 0;
 }
 
-static int collect( const char *fpath, const struct stat *sb, int typeflag, struct FTW *ftw )
+/* Record one .zig path. 0 on success, -1 when memory runs out. */
+static int add_path( const char *fpath )
 {
-    ( void ) sb;
-    ( void ) ftw;
-    const char *slash = strrchr( fpath, '/' );
-    const char *base = slash ? slash + 1 : fpath;
-    /* FTW_ACTIONRETVAL is set on the nftw call, so these return values
-     * steer the walk. A plain non-zero return would stop it. */
-    if( typeflag == FTW_D )
-    {
-        if( strcmp( base, ".git" ) == 0 )
-        {
-            return FTW_SKIP_SUBTREE;
-        }
-        return FTW_CONTINUE;
-    }
-    if( typeflag != FTW_F )
-    {
-        return FTW_CONTINUE;
-    }
-    size_t bl = strlen( base );
-    if( bl < 4 || strcmp( base + bl - 4, ".zig" ) != 0 )
-    {
-        return FTW_CONTINUE;
-    }
     if( g_path_n == g_path_cap )
     {
         size_t ncap = g_path_cap ? g_path_cap * 2 : 256;
         char **grown = realloc( g_paths, ncap * sizeof( *grown ) );
         if( grown == NULL )
         {
-            g_walk_error = 1;
-            return FTW_STOP;
+            return -1;
         }
         g_paths = grown;
         g_path_cap = ncap;
@@ -371,11 +348,70 @@ static int collect( const char *fpath, const struct stat *sb, int typeflag, stru
     g_paths[ g_path_n ] = strdup( fpath );
     if( g_paths[ g_path_n ] == NULL )
     {
-        g_walk_error = 1;
-        return FTW_STOP;
+        return -1;
     }
     g_path_n++;
-    return FTW_CONTINUE;
+    return 0;
+}
+
+/* Walk the corpus with fts(3), which macOS and glibc both ship (nftw's
+ * FTW_ACTIONRETVAL, the way to prune a subtree, is glibc-only). .git is
+ * pruned. A directory that cannot be read or an entry that cannot be
+ * stat'd is a walk error, so a partial corpus is never reported as the
+ * whole one. Symlinks are not followed. */
+static void collect( void )
+{
+    char *const roots[] = { g_root, NULL };
+    FTS        *fts = fts_open( roots, FTS_PHYSICAL | FTS_NOCHDIR, NULL );
+    if( fts == NULL )
+    {
+        perror( g_root );
+        g_walk_error = 1;
+        return;
+    }
+    while( !g_walk_error )
+    {
+        errno = 0;
+        FTSENT *ent = fts_read( fts );
+        if( ent == NULL )
+        {
+            if( errno != 0 )
+            {
+                perror( g_root );   /* fts_read itself failed; NULL with errno 0 is the end */
+                g_walk_error = 1;
+            }
+            break;
+        }
+        switch( ent->fts_info )
+        {
+            case FTS_D:
+                if( ent->fts_level > 0 && strcmp( ent->fts_name, ".git" ) == 0 )
+                {
+                    fts_set( fts, ent, FTS_SKIP );
+                }
+                break;
+            case FTS_DNR:
+            case FTS_ERR:
+            case FTS_NS:
+                errno = ent->fts_errno;
+                perror( ent->fts_path );
+                g_walk_error = 1;
+                break;
+            case FTS_F:
+            {
+                size_t bl = ent->fts_namelen;
+                if( bl >= 4 && strcmp( ent->fts_name + bl - 4, ".zig" ) == 0 && add_path( ent->fts_path ) != 0 )
+                {
+                    perror( ent->fts_path );
+                    g_walk_error = 1;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+    fts_close( fts );
 }
 
 static int cmp_path( const void *a, const void *b )
@@ -676,9 +712,9 @@ int main( int argc, char **argv )
     }
 
     g_walk_error = 0;
-    if( nftw( g_root, collect, 64, FTW_PHYS | FTW_ACTIONRETVAL ) == -1 || g_walk_error )
+    collect();   /* reports its own failure on stderr */
+    if( g_walk_error )
     {
-        perror( g_root );
         ts_parser_delete( parser );
         return 1;
     }
