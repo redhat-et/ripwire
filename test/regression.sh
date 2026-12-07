@@ -1254,6 +1254,7 @@ for _g in \
     tokenbudgetcheck \
     tomllangcheck \
     toolcallroutecheck \
+    torchopstopcheck \
     tornreadcheck \
     traceasanlinearcheck \
     tracecheck \

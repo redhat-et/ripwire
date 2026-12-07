@@ -3665,6 +3665,7 @@ struct ImpactView
     std::size_t                    implBodies    = 0;   // ... and the implementor bodies `seeds` holds for them: impls=
     std::size_t                    rowsEnd       = 0;   // IMPACT-POINTER-TAIL: the end of the window's full <s> rows — runImpact's imRows.end,
                                                         // the one value the legend predicates read too; past it, one <t> row per file
+    std::string_view               torchOpNext   = {};  // FALSE-STOP-TORCHOP (impactTorchOpNext): the XML root's next= when non-empty
 };
 
 
@@ -3878,7 +3879,8 @@ int emitImpactXml( const ImpactView& v )
                  pageDisclosure( ipab, sizeof( ipab ), shownRows, v.show.size(), v.rowsEnd,
                                  v.pageLimit, v.pageOffset, true ),
                  rw::graphCountFloorAttrXml( v.g ).c_str(), rw::renderDisclosure( v.prD, rw::DiscloseAs::XmlAttrs ).c_str(),
-                 rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix }, rw::nextFlag( "--safe-delete=", v.sym ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first
+                 rw::nextAttrXml( rw::impactRootNext( v.ing, *v.ring, rw::VrRender{ v.singleRoot, v.rootPrefix },
+                                                      v.torchOpNext.empty() ? rw::nextFlag( "--safe-delete=", v.sym ) : std::string( v.torchOpNext ) ) )   // P3 (L7): "is it safe to change" → "can it go"; hub-fold: a ring cut / the widest hub first; FALSE-STOP-TORCHOP
                    + rw::nextAttrXml( impactAllNext( v ), "all_next" )   // BAND DC: a windowing root names the complete call
                    + rw::nextAttrXml( rw::impactptr::rowsNext( v.sym, v.rowsEnd, v.page.end ), "rows_next" ) );   // IMPACT-POINTER-TAIL: the <t> rows, full
     rw::emitRaw( stdout, rw::defTableXml( v.ing, v.attrib.groups, v.defListing, v.rootPrefix, rw::DefRows::SoleToo ).c_str() );   // attrib-multidef: the groups, by ix=; IMPACT-SOLE-DEF: the one group too
@@ -4109,6 +4111,20 @@ inline std::uint32_t impactCoveredDepthShown( const rw::Config& cfg, const rw::I
     return shown ? rw::impactCoveredDepth( files ) : 0;
 }
 
+// FALSE-STOP-TORCHOP (lookupstop.h impactClause): a reached C/C++ function a torch op registration names (valuerefs.h
+// firstTorchOpRegistered) is called from Python through torch.ops, past the indexed call graph, so the reach is not whole: the
+// XML root's next= is a literal search for its name (the op's Python call sites and its registration), and a --grep= next= keeps
+// the coverage page off. Exactly where covered_d= prints (the XML answer, the switch on); else "", every answer as before.
+inline std::string impactTorchOpNext( const rw::Config& cfg, const rw::IngestResult& ing, std::span<const rw::NodeId> show )
+{
+    if( cfg.json || cfg.columnar || !rw::exploratorystop::exploratoryStopOn( cfg.exploratoryStopSpec ) )
+    {
+        return {};
+    }
+    const rw::NodeId registered = rw::firstTorchOpRegistered( ing, show );
+    return registered == rw::kNoNode ? std::string() : rw::nextFlag( "--grep=", ing.symbols[ registered ].name );
+}
+
 std::optional<int> runImpact( const MainDispatch& d )
 {
     using namespace rw;
@@ -4219,13 +4235,15 @@ std::optional<int> runImpact( const MainDispatch& d )
         // above runImpact; pageDisclosure emits the ` shown= capped=` bytes this verb used to hand-roll
         // (src/pageview.h, THE TRUNCATION VOCABULARY, rules 1-3). LB-G: the same NAMED constant
         // --callers/--callees use, so the family's default lives in one place instead of three literals.
+        const std::string imTorchOpNext = impactTorchOpNext( cfg, ing, show );   // FALSE-STOP-TORCHOP
         const ImpactView view{ ing, cfg.impactSym, seeds.size(), imUnprovenDefs, reach.size(), show,
                                imPage,   // the same window the legend predicate above reads — one expression, not two
                                imports, importPage, importLazyPage, prD, imSingleRoot, imRootPrefix, imRootAttr,
                                imSingleRoot ? cfg.roots[0] : std::string_view(), cfg.pageLimit, cfg.pageOffset,
                                &imTestReach, imRadius, cfg.ignoreTests, imDeclinedCalls, imDeclinedIface, g, imDepth, imByDepth, imValueRefs,
                                imProven, imFiles, imAttr, imListing, imWalk.typeOnly, seeds, imDc, imPatterns, &imRing, imContract.contracts, imContract.impls,
-                               imRows.end };   // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imRows.end,     // IMPACT-POINTER-TAIL: the full rows' end, computed once above
+                               imTorchOpNext };
 
         if( cfg.columnar ) { return emitImpactColumnar( view ); }
         if( cfg.json     ) { return emitImpactJson( view ); }

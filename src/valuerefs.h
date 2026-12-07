@@ -476,5 +476,45 @@ inline const char* valueRefsDepthLegendFor( const ValueRefRows& rows ) noexcept
     return valueRefsDepthLegend( rows.depthCut.files > 0 );
 }
 
+// ── FALSE-STOP-TORCHOP: a PyTorch custom-op registration ────────────────────────────────────────────────────────────
+// A C/C++ value reference made inside a TORCH_LIBRARY* / STABLE_TORCH_LIBRARY* block (ops.def / ops.impl / m.impl) or handed to
+// TORCH_BOX( &fn ). Python calls the function it names through torch.ops.<ns>.<op>, an edge the call graph does not hold, so a
+// reach set holding that function is not whole past it. A function handed to any other .impl() is not one.
+inline bool isTorchOpRegistration( const IngestResult& ing, const Reference& r )
+{
+    if( r.role != RefRole::Value || valueRefFamily( r.lang ) != ValueRefFamily::C )
+    {
+        return false;
+    }
+    const std::string_view in = r.fromSymbol == kNoNode ? std::string_view() : std::string_view( ing.symbols[ r.fromSymbol ].name );
+    return in.starts_with( "TORCH_LIBRARY" ) || in.starts_with( "STABLE_TORCH_LIBRARY" ) || std::string_view( r.fieldName() ).starts_with( "TORCH_BOX#" );
+}
+
+// The first of `rows` (in their order) that is a C/C++ function a torch op registration names, else kNoNode. By name within the C
+// family: a binding file's registration names a header declaration as often as the definition a walk reaches. One pass over the
+// references, made only when `rows` holds a C/C++ function.
+inline NodeId firstTorchOpRegistered( const IngestResult& ing, std::span<const NodeId> rows )
+{
+    const auto cFamily = [ & ]( NodeId n ) { return valueRefFamily( ing.symbols[ n ].lang ) == ValueRefFamily::C; };
+    if( std::ranges::none_of( rows, cFamily ) )
+    {
+        return kNoNode;
+    }
+    std::vector<std::string_view> registered;
+    for( const Reference& r : ing.references )
+    {
+        if( isTorchOpRegistration( ing, r ) )
+        {
+            registered.push_back( r.calleeName );
+        }
+    }
+    std::ranges::sort( registered );
+    const auto at = std::ranges::find_if( rows, [ & ]( NodeId n )
+    {
+        return cFamily( n ) && std::ranges::binary_search( registered, std::string_view( ing.symbols[ n ].name ) );
+    } );
+    return at == rows.end() ? kNoNode : *at;
+}
+
 }   // namespace rw
 

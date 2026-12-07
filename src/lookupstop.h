@@ -45,7 +45,8 @@
 // Never when a caller may be missing from the reach itself (declined calls, value uses, interface contracts, slot or pattern
 // dispatch, unproven or unlisted definitions, a hedged ring, a type walk past its budget: kImpactVetoAttrs), never on a FILE
 // selector (its importers are one hop of imports; "which tests to run" needs the importers' importers, and L4 hono-20 / textual-20
-// would stop short), never at K = 0. A by-name row (via="name") is a possible extra, not a missing one: it does not veto a COVERAGE
+// would stop short), never at K = 0, never when a reached C/C++ function is a PyTorch op registration's (FALSE-STOP-TORCHOP: Python
+// calls it through torch.ops.<ns>.<op>, an edge the graph does not hold; the verb's root next= is then --grep=NAME). A by-name row (via="name") is a possible extra, not a missing one: it does not veto a COVERAGE
 // claim. Nothing is dropped: counts_floor= and the gauges stay true of every hop past K.
 //
 // SWITCHES. Each row reads its own switch (each card ships its own OFF arm). On by default (owner rule: the sealed verdict runs on the
@@ -208,6 +209,10 @@ inline std::size_t eraseAttr( std::string& doc, std::size_t begin, std::size_t e
     if( of.empty() || rw::attrOf( open, "reaches" ).empty() || rw::attrOf( open, "reaches" ) == "0" )
     {
         return {};   // nothing reaches it: a dead-code claim is not this page's to make
+    }
+    if( rw::attrOf( open, "next" ).starts_with( "--grep=" ) )
+    {
+        return {};   // FALSE-STOP-TORCHOP (verbs_navigate.h impactTorchOpNext): a reached function is called through a torch op registration
     }
     const std::string_view files = firstOpenTag( body, "files" );
     const bool             cut   = rw::attrOf( open, "capped" ) == "1" || rw::attrOf( open, "has_more" ) == "1";
