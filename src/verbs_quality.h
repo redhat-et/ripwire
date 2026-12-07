@@ -2135,7 +2135,20 @@ struct QualityDeltaLegendParts
     bool                                          apiReportOnly           = false;   // API-SURFACE-LANGS: a row is minor by language
     bool                                          couplingRoot            = false;   // QD-COUPLING: a coupling_* attribute is on the root
     bool                                          anyDeps                 = false;   // DEP-DELTA: the <deps> section is in the document
+    bool                                          verdict                 = false;   // DONE-VERDICT: the <verdict> row leads the rows
 };
+
+// DONE-VERDICT — defined only on an answer that carries the row (a working-tree answer over a changed tree). No double dash
+// (it sits inside the legend comment): flags are named by their words.
+inline constexpr const char* kQdVerdictLegend =
+    "<verdict> is the first row: is this change done? v=\"block\": gating= rows gate (exit 2); first= is the first gating row "
+    "(kind p:line). Fix it, or say in your summary why it stays; run quality-delta again only after editing a gating row's "
+    "symbol, and a row still gating after that one fix round is reported, not chased. v=\"warn\": nothing gates, but "
+    "broken_callers= 1-hop callers of the contract_changes= changed public signatures are flagged incompatible (edit-check's "
+    "arity test), or tests= test files (registered shell gates included) reach the change, or the answer is partial (exit 6); "
+    "next= is the one follow-up (the edit check of the first broken contract, else the first test's run command). "
+    "v=\"pass\": nothing gates, no flagged caller, no test reaches the change as far as the call graph sees (counts are floors): "
+    "done. untested= impacted symbols no test reaches (test-gate's u rows), a floor, never a verdict by itself. ";
 
 // qd-memory-degrade — present-only: each rides only with the attributes it defines. No double dash anywhere in them
 // (they sit inside the legend comment): a flag is named by its words, never by its spelling.
@@ -2455,6 +2468,10 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
         // idea #11: the collapse, named where its attributes are. No flag spelling (a double dash is illegal in a comment).
         std::fputs( "stale_by_kind= splits stale= by ack kind (kind:N, comma-separated): the stale sa rows are always collapsed to these "
                     "counts (r rows never are), and stale_next= is the call that prints them. ", out );
+    }
+    if( p.verdict )
+    {
+        std::fputs( kQdVerdictLegend, out );
     }
     std::fputs( "-->", out );   // every section constant above ends with its own separating space
 }
@@ -3757,9 +3774,149 @@ void emitQualityDeltaJson( const QdReport& rep )
     emitQdWithStaleFold( fold, [ & ]( std::FILE* out, const QdStaleFold* f, bool ) { emitQdJsonDocument( out, rep, f ); } );
 }
 
+// DONE-VERDICT (owner 12-07): the working-tree answer's first row says whether the change is done — pass, warn or block, and
+// the ONE follow-up. It folds the two calls agents issued after this one in the measured 0.7.1 agent sessions (DONE-VERDICT card):
+// the edit check of each changed public signature (the api-surface contract-change rows) and test-gate's tests to run, both
+// read off the index and graph this answer already holds. The exit code is untouched: 2 still means gating=, nothing else.
+struct QdDoneVerdict
+{
+    std::string_view level;                 // "pass" | "warn" | "block"
+    std::size_t      gating          = 0;
+    std::string      first;                 // block: the first gating row, "kind p:line" (emitQdGatingLine's row)
+    std::size_t      contractChanges = 0;   // contract-change rows whose 1-hop callers were checked
+    std::size_t      brokenCallers   = 0;   // their callers flagged incompatible (editCheckCallers' arity test)
+    std::size_t      tests           = 0;   // test files that reach the change (test-gate's t rows) plus registered shell gates it obligates
+    std::size_t      untested        = 0;   // impacted symbols no test reaches (test-gate's u rows)
+    std::string      next;                  // the one pasteable follow-up, or empty
+};
+
+// The changed public signatures' callers, through the edit-check verb's own walk (editCheckOverloadSet + editCheckCallers):
+// how many contracts were checked, how many of their callers are flagged, and the selector of the first broken one.
+struct QdBrokenContracts
+{
+    std::size_t checked = 0, broken = 0;
+    std::string firstSelector;
+};
+inline constexpr std::size_t kQdVerdictContractCap = 8;   // a wider change is past the verdict's one-call reach: --edit-check per symbol
+
+QdBrokenContracts qdBrokenContracts( const MainDispatch& d, const std::vector<rw::quality::Regression>& regs )
+{
+    using namespace rw;
+    QdBrokenContracts out;
+    for( const quality::Regression& r : regs )
+    {
+        if( r.kind != "api-surface" || r.facet != "contract-change" || r.path.empty() || out.checked == kQdVerdictContractCap )
+        {
+            continue;
+        }
+        const std::size_t         sep      = r.sym.rfind( "::" );
+        const std::string         selector = r.path + ":" + ( sep == std::string::npos ? r.sym : r.sym.substr( sep + 2 ) );
+        const std::vector<NodeId> matches  = resolveAllByNameQualified( d.ing, selector );
+        const auto                atLine   = std::find_if( matches.begin(), matches.end(), [ & ]( NodeId n ) { return d.ing.symbols[ n ].line == r.line; } );
+        if( atLine == matches.end() && matches.size() != 1 )
+        {
+            continue;   // the row's definition is not the one a selector names: no caller count is claimed for it
+        }
+        const NodeId              focus     = atLine != matches.end() ? *atLine : matches.front();
+        const std::vector<NodeId> overloads = editCheckOverloadSet( d.ing, d.g, focus );
+        EditCheckCalleeTest       callee( d.ing, d.ing.symbols[ focus ], overloads, d.g.provenSites );
+        const auto [ callerIds, callerIncompatible ] = editCheckCallers( d.ing, d.g, overloads, callee );
+        const std::size_t flagged = static_cast<std::size_t>( std::count_if( callerIds.begin(), callerIds.end(), [ & ]( NodeId c ) { return callerIncompatible[ c ] != 0; } ) );
+        ++out.checked;
+        out.broken += flagged;
+        if( flagged != 0 && out.firstSelector.empty() )
+        {
+            out.firstSelector = selector;
+        }
+    }
+    return out;
+}
+
+// block: the first gating row is the one action, so the folds (and their git child) wait for the fix round.
+QdDoneVerdict qdBlockVerdict( const QdReport& rep )
+{
+    using namespace rw;
+    const std::vector<quality::Regression>& regs = rep.c.basis.regs;
+    const auto firstGating = std::find_if( regs.begin(), regs.end(), []( const quality::Regression& r ) { return quality::rowGates( r ); } );
+    QdDoneVerdict v{ .level = "block", .gating = rep.counts.gating };
+    if( firstGating != regs.end() )
+    {
+        v.first = firstGating->kind + ( firstGating->path.empty() ? std::string() : " " + firstGating->path + ":" + std::to_string( firstGating->line ) );
+    }
+    return v;
+}
+
+// warn or pass, from the edit check of the changed public signatures and test-gate over the same hunks.
+QdDoneVerdict qdFoldedVerdict( const MainDispatch& d, const QdComparison& c, const std::vector<char>& changed, const rw::HunkDiffAll& hunks )
+{
+    using namespace rw;
+    const QdBrokenContracts contracts = qdBrokenContracts( d, c.basis.regs );
+    const TestGateResult    tg        = computeTestGate( d.root, d.ing, d.g, changed, /*narrowByDiff=*/true, &hunks );
+    QdDoneVerdict           v{ .contractChanges = contracts.checked, .brokenCallers = contracts.broken,
+                               .tests    = tg.tests.size() + tg.shellGates.obligations.size(),   // a shell gate is a test file the graph cannot walk
+                               .untested = tg.untested.size() };
+    if( !contracts.firstSelector.empty() )
+    {
+        v.next = nextFlag( "--edit-check=", contracts.firstSelector );
+    }
+    else if( v.tests != 0 )
+    {
+        const std::string run = testGateNextInvocation( d.ing, tg, TestRunnerIndex( d.ing, d.root ) );
+        v.next                = run.starts_with( "--" ) ? std::string( "--test-gate" ) : run;   // no runner: the gate lists them
+    }
+    // a partial answer (unread history, a changed-files index) never reads as done
+    const bool partial = c.refs.degraded || c.basis.historyUnread.any();
+    v.level            = ( v.brokenCallers != 0 || v.tests != 0 || partial ) ? "warn" : "pass";
+    return v;
+}
+
+// The verdict, or nullopt where it has nothing to say: the range form, JSON, a multi-root run, a clean tree (it keeps its
+// bytes and its git children: the at= stamp already read it clean), or — when nothing gates — no changed tracked file (an
+// untracked file alone is no tracked change, as test-gate reads it). A gating answer on any dirty tree blocks.
+std::optional<QdDoneVerdict> qdDoneVerdict( const MainDispatch& d, const QdReport& rep )
+{
+    const QdComparison& c = rep.c;
+    if( c.refPair || c.cfg.json || d.multiRoot || rep.root.at.xml.find( "+dirty" ) == std::string::npos )
+    {
+        return std::nullopt;
+    }
+    if( rep.counts.gating != 0 )
+    {
+        return qdBlockVerdict( rep );
+    }
+    // ONE git child for the whole fold: the working tree's hunks vs HEAD name the changed files AND seed test-gate's symbol
+    // change set (qdspawncheck bounds the children; a separate numstat mask would be a second).
+    const rw::HunkDiffAll hunks = rw::gitDiffHunksAllVsHead( d.root );
+    std::vector<char>     changed( d.ing.files.size(), 0 );
+    if( hunks.ok )
+    {
+        rw::forEachBoundGitPath( hunks.byPath, d.ing, UINT32_MAX, [ & ]( std::uint32_t fileId, const auto& ) { changed[ fileId ] = 1; } );
+    }
+    if( std::find( changed.begin(), changed.end(), char( 1 ) ) == changed.end() )
+    {
+        return std::nullopt;   // no git, or no changed indexed file: nothing to fold
+    }
+    return qdFoldedVerdict( d, c, changed, hunks );
+}
+
+// The <verdict> row: v= first, then only the facts its level names (block: gating= first=; else the fold's counts and next=).
+template<class Escape>
+void emitQdDoneVerdictRow( std::FILE* out, const QdDoneVerdict& v, const Escape& ex )
+{
+    if( v.level == "block" )
+    {
+        rw::emitTo( out, "<verdict v=\"block\" gating=\"{}\"{}/>", v.gating, v.first.empty() ? std::string() : " first=\"" + ex( v.first ) + "\"" );
+        return;
+    }
+    const std::string contracts = v.contractChanges == 0 ? std::string()
+                                : std::format( " contract_changes=\"{}\" broken_callers=\"{}\"", v.contractChanges, v.brokenCallers );
+    rw::emitTo( out, "<verdict v=\"{}\"{} tests=\"{}\" untested=\"{}\"{}/>", v.level, contracts, v.tests, v.untested,
+                v.next.empty() ? std::string() : rw::nextAttrXml( v.next ) );
+}
+
 // The whole XML document over one FILE*: legend, root, rows, improvements, the out-of-scope disclosure and the <sa> rows.
 // `fold` null renders every stale row; otherwise only the foreign-scope rows, with fold->attrs on the root.
-void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* fold )
+void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* fold, const QdDoneVerdict* verdict )
 {
     using namespace rw;
     const QdComparison& c     = rep.c;
@@ -3784,7 +3941,7 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                               .staleTree = refs.staleTree, .ratchetRead = !basis.extras.ratchetRef.empty(),
                               .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0,
                               .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.extras.apiUnread != 0, .apiReportOnly = basis.extras.apiReportOnly, .couplingRoot = !rw::quality::couplingRootAttrs( basis.extras, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
-                              .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0 }, out );
+                              .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0, .verdict = verdict != nullptr }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
     // prefix is one collision from unverifiable.
@@ -3792,6 +3949,10 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                  basis.baseSel.marker, basis.regs.size(), rep.counts.minor, c.part.ackedCount, rep.root.stale.xml, rep.counts.preexisting,
                  rep.counts.newSymbol, rep.counts.gating, rep.root.registerMacroExcluded.xml, basis.apiNewSurface,
                  qdRootTail( rep.root, QdFormat::Xml, fold != nullptr ? std::string_view( fold->attrs ) : std::string_view() ) );
+    if( verdict != nullptr )
+    {
+        emitQdDoneVerdictRow( out, *verdict, ex );   // DONE-VERDICT: the first row
+    }
     for( const quality::Regression& r : basis.regs )
     {
         emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/true, basis.deltaRoot ), ex );
@@ -3844,13 +4005,13 @@ void emitQdVerdict( std::FILE* out, const QdReport& rep, const QdStaleFold& fold
 // foldPays: shorter by its margin, as written AND as the compact layer delivers it). The whole XML document is one renderer
 // over a FILE*, so emitQdWithStaleFold renders and measures both. The stale rows themselves always fold (owner 12-06), even
 // where that costs bytes (fx, dirty tree, one stale ack: 1512 B folded vs 1481 B full).
-void emitQualityDeltaXml( const QdReport& rep )
+void emitQualityDeltaXml( const QdReport& rep, const QdDoneVerdict* verdict )
 {
     emitQdWithStaleFold( qdStaleFold( rep ),
-                         [ & ]( std::FILE* out, const QdStaleFold* fold, bool verdict )
+                         [ & ]( std::FILE* out, const QdStaleFold* fold, bool identityVerdict )
                          {
-                             if( verdict ) { emitQdVerdict( out, rep, *fold ); }
-                             else { emitQdXmlDocument( out, rep, fold ); }
+                             if( identityVerdict ) { emitQdVerdict( out, rep, *fold ); }
+                             else { emitQdXmlDocument( out, rep, fold, verdict ); }
                          } );
 }
 
@@ -3986,7 +4147,8 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
     }
     else
     {
-        emitQualityDeltaXml( report );
+        const std::optional<QdDoneVerdict> verdict = qdDoneVerdict( d, report );   // DONE-VERDICT
+        emitQualityDeltaXml( report, verdict ? &*verdict : nullptr );
     }
     return report.exitCode();
 }

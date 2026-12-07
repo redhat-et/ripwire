@@ -1950,6 +1950,7 @@ Discloses: `capped`
 | constant | value | class | note |
 | --- | --- | --- | --- |
 | `kDeadExportedRowsShown` | `100` | — | exported rows printed (shown= capped=1; total= stays whole) |
+| `kQdVerdictContractCap` | `8` | — | a wider change is past the verdict's one-call reach: --edit-check per symbol |
 
 ### `src/warmsnap_model.h`
 

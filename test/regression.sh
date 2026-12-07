@@ -1041,6 +1041,7 @@ for _g in \
     qdtransientcheck \
     qdtype3oncecheck \
     qdunscannedcheck \
+    qdverdictcheck \
     qextractionkeycheck \
     qmetricscheck \
     qoriginoraclecheck \
