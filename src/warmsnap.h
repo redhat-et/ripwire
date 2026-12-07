@@ -1,12 +1,23 @@
 #pragma once
 // warmsnap.h — the warm snapshot: one file in ripwire's own cache directory, derived from a parse cache blob.
 //
-// WHAT IT HOLDS. Three sections, each the stored OUTCOME of a deterministic stage a warm run otherwise repeats:
-//   TREE   the crawl's answer (files, the oversize drops, the skip taxonomy) and the stat signature of every directory
-//          and entry the walk looked at, plus the inputs of git's ignore answer. A run whose every signature still
-//          matches REPLAYS the crawl: no directory is read and no git child is started.
-//   MODEL  the assembled IngestResult for the flagless map (warmsnap_model.h).
-//   GRAPH  the resolved Graph (warmsnap_graph.h): every field buildGraph computes, and the files it read to do so.
+// WHAT IT HOLDS. Four sections, each the stored OUTCOME of a deterministic stage a warm run otherwise repeats:
+//   TREE        the crawl's answer (files, the oversize drops, the skip taxonomy) and the stat signature of every directory
+//               and entry the walk looked at, plus the inputs of git's ignore answer. A run whose every signature still
+//               matches REPLAYS the crawl: no directory is read and no git child is started.
+//   MODEL       the assembled IngestResult a LEAN ingest builds (the map, the graph verbs): warmsnap_model.h writeModel.
+//   MODEL-RICH  what only the rich ingest (--for, --uses, ...: cli.h needsValueUses) adds to it — the value-use references
+//               (Reference::valueUse) with their positions, and the lexical statistics CSR (warmsnap_model.h writeRich).
+//   GRAPH       the resolved Graph (warmsnap_graph.h): every field buildGraph computes, and the files it read to do so, with
+//               its reference indices in the LEAN model's numbering.
+// ONE SNAPSHOT FOR BOTH VERB CLASSES (OPENCLAW-SNAP, kVersion 19). Until 18 the class was part of the name (viewKeyOf), so a
+// graph verb right after a --for found no snapshot of its class and rebuilt the model and the graph (26 s on a 66k-file
+// tree). The lean model is a projection of the rich one (ingest_parsepool.h dropRichOnlyFacts), and the graph built from
+// the rich model is the lean graph with its reference indices shifted past the value-use rows (test/snapsharecheck.sh
+// arm (C) holds both to --no-cache), so one file serves both: a lean run reads TREE, MODEL and GRAPH and never pages
+// MODEL-RICH in; a rich run reads all four and splices MODEL-RICH into the model. A lean run on a tree with no MODEL-RICH
+// records none, and the next rich run builds its model from the blob (the blob holds the rich records: ONE-PARSE) and
+// adds the section, still serving the GRAPH.
 //
 // WHERE IT LIVES, AND WHY NOWHERE ELSE (owner ruling 2026-11-15, superseding this lane's two earlier placements).
 // The snapshot is `<cacheDir>/ripwire-warmsnap-<rootKey>-<optionsKey>-<blobIdentity>.bin`, in the per-user cache
@@ -94,7 +105,10 @@ namespace rw::warmsnap
 {
 
 inline constexpr std::uint64_t kMagic   = 0x0150'414e'5357'52ull;   // "RWSNAP\x01"
-inline constexpr std::uint32_t kVersion = 18;                       // bump on ANY layout change in the header or the three sections
+inline constexpr std::uint32_t kVersion = 19;                       // bump on ANY layout change in the header or the sections
+                                                                    // 19: OPENCLAW-SNAP — one snapshot per (root, options, --ignore-tests): a MODEL-RICH
+                                                                    //     section (value-use references + the lexical CSR) between MODEL and GRAPH, MODEL
+                                                                    //     the lean projection, GRAPH in lean reference numbering, the class out of the name
                                                                     // 18: L3 include-adj memo (r1204) — sizeof( IngestResult ) 1256 -> 1272 (includeAdjMemo, not stored)
                                                                     // 17: #486 rebase-landed (#452) — the MODEL section carries IngestResult::entryDeclTypes (after
                                                                     //     tangleBlocks); 15 and 16 are held by in-flight lanes (revision-gate, uses-external-credit)
@@ -117,7 +131,7 @@ inline constexpr std::uint32_t kVersion = 18;                       // bump on A
 // key u64, then per section {offset u64, length u64, digest u64}, then the header's own digest u64 over every byte
 // before it. The first section starts at kSectionAlign, and every section on a multiple of it (the arm64 macOS page),
 // so a later stage can map a section's rows in place.
-inline constexpr std::size_t   kSectionCount = 3;                   // TREE, MODEL, GRAPH, in this order in the file
+inline constexpr std::size_t   kSectionCount = 4;                   // TREE, MODEL, MODEL-RICH, GRAPH, in this order in the file
 inline constexpr std::size_t   kHeaderBytes  = 56 + kSectionCount * 24 + 8;
 inline constexpr std::uint64_t kSectionAlign = 16384;
 inline constexpr long long     kRacySlackNs = 2'000'000'000ll;      // FAT keeps 2 s timestamps; nothing coarser is in use
@@ -780,6 +794,7 @@ struct Session
     long long     startNs    = 0;       // wall clock before the crawl: the racy rule's reference
     bool          ignoreTests = false;  // main() drops the test files' symbols, references and bindings before the graph is
                                         // built (--ignore-tests), so the GRAPH is of another model: it is part of the options key (viewKeyOf)
+    bool          richView    = false;  // this run's ingest is the RICH one (captureValueUses): it reads MODEL-RICH and writes it
 
     // the file as read: mapped read-only (clean file-backed pages, never a heap copy), or read into `fileCopy` where the
     // platform refused the map
@@ -788,24 +803,27 @@ struct Session
     std::string      fileCopy;
     bool             fileOk = false;
     std::uint64_t    fileTreeKey = 0;
-    std::string_view treeSection, modelSection, graphSection;
+    std::string_view treeSection, modelSection, richSection, graphSection;
     std::uint64_t    sectionDigestOf[ kSectionCount ] = {};   // the digest the header records for each section
     std::uint8_t     sectionState[ kSectionCount ]    = {};   // 0 not yet checked, 1 intact, 2 refused (sectionIntact)
 
     // the snapshot this run writes, streamed section by section (null until a section is recorded or the run saves)
     std::unique_ptr<SnapWriter> writer;
     bool modelFresh = false;   // this run streamed a MODEL section it built
+    bool richFresh  = false;   // ...and a MODEL-RICH section
     bool graphFresh = false;   // ...and a GRAPH section
 
     // what this run did
     Why  why           = Why::Off;   // the FIRST guard that refused anything this run
     Why  graphWhy      = Why::Off;   // the guard that refused the GRAPH section (Ok: it was served)
     Why  modelWhy      = Why::Off;   // ...and the MODEL section
+    Why  richWhy       = Why::Off;   // ...and the MODEL-RICH section (a rich run only: a lean run never reads it)
     Why  unsavedWhy    = Why::Ok;    // the FIRST reason a stage this run built was not stored for the next run (Ok: none)
     bool coldBlob      = false;      // the run opened with no blob to hit: whatever it parsed, it parsed for want of a record
     bool blobUnpublished = false;    // the run parsed and its blob write failed: the name on disk is another blob's, so nothing is recorded under it
     bool treeReplayed  = false;
     bool modelLoaded   = false;
+    bool richLoaded    = false;      // a rich run spliced MODEL-RICH into the stored MODEL
     bool graphLoaded   = false;
     bool saved         = false;
 
@@ -828,7 +846,7 @@ struct Session
     // replace a mapped file) and when the run is done with the snapshot.
     void releaseFile() noexcept
     {
-        treeSection = modelSection = graphSection = {};
+        treeSection = modelSection = richSection = graphSection = {};
         if( fileMap != nullptr )
         {
             os::file_unmap( fileMap, fileBytes );
@@ -949,31 +967,23 @@ inline std::uint64_t optionsKeyOf( std::string_view rootDir, const std::vector<s
     return depwatch::digest64( o.bytes );
 }
 
-// The options key of the VIEW the model and graph are built as, from the one parse the options key names.
-//   * The verb class. Since ONE-PARSE (ingest_cache.h, "ONE blob family") both classes read the same blob, so the class is
-//     not an input of the parse and left optionsKeyOf; it still decides the MODEL (a lean ingest drops the rich-only rows)
-//     and so the graph, and each class keeps its own snapshot.
+// The options key of the VIEW the graph is built as, from the one parse the options key names.
 //   * --ignore-tests, applied by main() between the model and the graph (filter.h applyIgnoreTests). The GRAPH section's own
 //     guard is three counts (symbols, files, references): a test file that contributes bindings only — `let x: Foo;`,
 //     `using namespace std;`, `extern int x;` — leaves all three equal, so a graph resolved from one view was served to the
 //     other.
-// Each view is its own configuration (its own name, its own eviction group). The flagless lean key is the options key itself.
-inline std::uint64_t viewKeyOf( std::uint64_t optionsKey, bool ignoreTests, bool valueUses )
+//   * NOT the verb class (OPENCLAW-SNAP, kVersion 19): the lean model is a projection of the rich one, stored as MODEL with
+//     the rich-only rows in MODEL-RICH, so both classes share one snapshot (the note at the top of this file).
+// Each view is its own configuration (its own name, its own eviction group). The flagless key is the options key itself.
+inline std::uint64_t viewKeyOf( std::uint64_t optionsKey, bool ignoreTests )
 {
-    if( !ignoreTests && !valueUses )
+    if( !ignoreTests )
     {
         return optionsKey;
     }
     Out o;
     o.u64( optionsKey );
-    if( ignoreTests )
-    {
-        o.str( "--ignore-tests" );
-    }
-    if( valueUses )
-    {
-        o.str( "value-uses" );
-    }
+    o.str( "--ignore-tests" );
     return depwatch::digest64( o.bytes );
 }
 
@@ -998,10 +1008,17 @@ inline std::uint64_t headerDigest( std::string_view file ) noexcept
     return depwatch::digest64( file.substr( 0, kHeaderBytes - 8 ) );   // a writer passes exactly those bytes
 }
 
-enum class Sec : std::uint8_t { Tree, Model, Graph };
+enum class Sec : std::uint8_t { Tree, Model, Rich, Graph };
 inline std::string_view& sectionView( Session& s, Sec k ) noexcept
 {
-    return k == Sec::Tree ? s.treeSection : k == Sec::Model ? s.modelSection : s.graphSection;
+    switch( k )
+    {
+        case Sec::Tree:  return s.treeSection;
+        case Sec::Model: return s.modelSection;
+        case Sec::Rich:  return s.richSection;
+        case Sec::Graph: return s.graphSection;
+    }
+    return s.graphSection;
 }
 
 // Verify section `k` against the digest the header recorded, the first time this run reads it; a section that fails is
@@ -1340,7 +1357,8 @@ inline bool sameTreeAsFile( const Session& s ) noexcept
     return s.fileOk && s.treeKeyValid && s.fileTreeKey == s.treeKey;
 }
 
-// The section `k` this run carries from the file it read: a replayed TREE, a MODEL or GRAPH of the same tree. Empty: none.
+// The section `k` this run carries from the file it read: a replayed TREE, a MODEL, MODEL-RICH or GRAPH of the same tree.
+// Empty: none.
 inline std::string_view carriedSection( Session& s, Sec k ) noexcept
 {
     if( k == Sec::Tree )
@@ -1383,7 +1401,7 @@ inline void recordSection( Session& s, Sec k, Fn&& fill )
     s.writer->beginSection();
     fill( o );
     s.writer->endSection();
-    ( k == Sec::Model ? s.modelFresh : s.graphFresh ) = true;
+    ( k == Sec::Model ? s.modelFresh : k == Sec::Rich ? s.richFresh : s.graphFresh ) = true;
 }
 
 inline void saveSnapshot( Session& s )

@@ -3367,10 +3367,12 @@ static void finishWarmSnapshot( rw::warmsnap::Session& snap )
     if( std::getenv( "RIPWIRE_SNAPSHOT_STATS" ) != nullptr )
     {
         // unsaved_why=: why a stage this run built is NOT waiting for the next run (ok: nothing it built was held back)
-        rw::emitTo( stderr, "ripwire: snapshot-stats tree={} model={} graph={} why={} model_why={} graph_why={} saved={} unsaved_why={}\n",
+        // rich=: the MODEL-RICH section — loaded (spliced in), built (this rich run assembled its model), or unread (a lean run)
+        rw::emitTo( stderr, "ripwire: snapshot-stats tree={} model={} graph={} why={} model_why={} graph_why={} saved={} unsaved_why={} rich={} rich_why={}\n",
                     snap.treeReplayed ? "replayed" : "walked", snap.modelLoaded ? "loaded" : "built", snap.graphLoaded ? "loaded" : "built",
                     rw::warmsnap::kWhyNames[ std::size_t( snap.why ) ], rw::warmsnap::kWhyNames[ std::size_t( snap.modelWhy ) ],
-                    rw::warmsnap::kWhyNames[ std::size_t( snap.graphWhy ) ], snap.saved ? 1 : 0, rw::warmsnap::kWhyNames[ std::size_t( snap.unsavedWhy ) ] );
+                    rw::warmsnap::kWhyNames[ std::size_t( snap.graphWhy ) ], snap.saved ? 1 : 0, rw::warmsnap::kWhyNames[ std::size_t( snap.unsavedWhy ) ],
+                    !snap.richView ? "unread" : snap.richLoaded ? "loaded" : "built", rw::warmsnap::kWhyNames[ std::size_t( snap.richWhy ) ] );
     }
 }
 

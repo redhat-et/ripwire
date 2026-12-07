@@ -10,6 +10,7 @@
 // turns that into a compile error on the build every lane runs.
 #include "graph.h"
 #include "warmsnap.h"
+#include "warmsnap_model.h"   // refRowsOf: the value-use rows a rich model holds (OPENCLAW-SNAP reference numbering)
 #include "infra/emit.h"   // rw::emitTo, faultSwitchOnOnce — RIPWIRE_STATS's `[warmsnap] deps` line, the DEPS-REREAD mutants
 #include "memstats.h"     // memstats::enabled — RIPWIRE_STATS gates that line
 #include "infra/sortutil.h"   // lowerBound / binarySearch — the house ordered search
@@ -210,13 +211,85 @@ inline bool depUnmoved( const StatSig& stored, const std::string& path ) noexcep
     return now == stored;   // a stored signature is never the failed-stat one (size -1), so a stat that fails now never matches
 }
 
-// The GRAPH section, into `o` (a streaming Out on a recording run: warmsnap.h recordSection).
-inline void writeGraph( Out& o, const Graph& g, const IngestResult& ing, const std::vector<RecordedDep>& deps, const RankedGraph& rank )
+// ── reference numbering (OPENCLAW-SNAP) ──────────────────────────────────────────────────────────────────────────────
+// The GRAPH section numbers references the way the LEAN model does, so one section serves both verb classes. A rich model holds
+// the value-use rows besides (Reference::valueUse; `places` = their indices, ascending: warmsnap_model.h refRowsOf), and the
+// graph built from it names no such row (no reference-indexed Graph field takes one: the call loop admits calls and macros,
+// the value-use rows are reads, writes and type mentions). Five Graph fields hold reference indices; each is mapped on the
+// way out of a rich run and on the way into one. Every mapping is monotone, so each field's order is kept.
+struct RefNumbering
+{
+    std::vector<std::uint32_t> places;      // the rich model's value-use rows, ascending; empty: the lean numbering IS this model's
+    std::size_t                total = 0;   // ing.references.size()
+    std::size_t leanCount() const noexcept { return total - places.size(); }
+    // a rich index -> its lean index; nullopt for a value-use row, which the lean numbering does not have
+    std::optional<std::uint32_t> toLean( std::uint32_t rich ) const noexcept
+    {
+        const auto at = rw::sortutil::lowerBound( places.begin(), places.end(), rich );
+        if( at != places.end() && *at == rich )
+        {
+            return std::nullopt;
+        }
+        return rich - std::uint32_t( at - places.begin() );
+    }
+};
+inline RefNumbering refNumberingOf( const IngestResult& ing )
+{
+    return RefNumbering{ refRowsOf( ing, true ), ing.references.size() };
+}
+
+// Apply `map` to each reference index the graph holds; false as soon as one does not map (the field is then partly mapped).
+template <class Map>
+inline bool mapGraphRefs( Graph& g, Map&& map )
+{
+    bool ok = true;
+    const auto one = [ & ]( std::uint32_t& ref )
+    {
+        const std::optional<std::uint32_t> to = map( ref );
+        ok = ok && to.has_value();
+        ref = to.value_or( ref );
+    };
+    std::ranges::for_each( g.declinedSiteRef, one );
+    std::ranges::for_each( g.keptForwards, one );
+    std::ranges::for_each( g.baseOutsideClauses, one );
+    std::ranges::for_each( g.provenSites, [ & ]( ProvenSite& p ) { one( p.ref ); } );
+    std::ranges::for_each( g.unresolvedSites, [ & ]( std::pair<NodeId, std::uint32_t>& p ) { one( p.second ); } );
+    return ok;
+}
+
+// The five reference-indexed fields as the lean numbering spells them (a rich run's record), or nullopt when one names a
+// value-use row — a graph the lean numbering cannot carry, which is then not stored.
+struct GraphRefFields
+{
+    std::vector<std::uint32_t>                    declinedSiteRef, keptForwards, baseOutsideClauses;
+    std::vector<ProvenSite>                       provenSites;
+    std::vector<std::pair<NodeId, std::uint32_t>> unresolvedSites;
+};
+inline std::optional<GraphRefFields> leanRefFields( const Graph& g, const RefNumbering& n )
+{
+    Graph view;   // only the five fields are filled: mapGraphRefs reads nothing else
+    view.declinedSiteRef    = g.declinedSiteRef;
+    view.keptForwards       = g.keptForwards;
+    view.baseOutsideClauses = g.baseOutsideClauses;
+    view.provenSites        = g.provenSites;
+    view.unresolvedSites    = g.unresolvedSites;
+    if( !n.places.empty() && !mapGraphRefs( view, [ & ]( std::uint32_t r ) { return n.toLean( r ); } ) )
+    {
+        return std::nullopt;
+    }
+    return GraphRefFields{ std::move( view.declinedSiteRef ), std::move( view.keptForwards ), std::move( view.baseOutsideClauses ), std::move( view.provenSites ),
+                           std::move( view.unresolvedSites ) };
+}
+
+// The GRAPH section, into `o` (a streaming Out on a recording run: warmsnap.h recordSection). `refs`: the reference-indexed fields
+// in the lean numbering (leanRefFields), `leanRefs` the lean model's reference count.
+inline void writeGraph( Out& o, const Graph& g, const IngestResult& ing, const std::vector<RecordedDep>& deps, const RankedGraph& rank, const GraphRefFields& refs,
+                        std::size_t leanRefs )
 {
     PROFILE_SCOPE_DESCRIBE( "warmsnap: serialize the graph section" );
     o.u64( ing.symbols.size() );
     o.u64( ing.files.size() );
-    o.u64( ing.references.size() );
+    o.u64( leanRefs );
     // the files the resolver read outside the parse cache, what each read answered, and the file's settled signature
     o.each( deps, [ & ]( const RecordedDep& d ) { o.str( d.dep.path ); o.u8( std::uint8_t( d.dep.seam ) ); o.u64( d.dep.answer ); o.pod( d.sig ); } );
 
@@ -234,7 +307,7 @@ inline void writeGraph( Out& o, const Graph& g, const IngestResult& ing, const s
     o.vec( g.outAnchorMiss );
     writeNested( o, g.implementors );
     writeNested( o, g.implementorBound );
-    o.vec( g.baseOutsideClauses );
+    o.vec( refs.baseOutsideClauses );
     o.vec( g.rubyMainMixins );
     writeNested( o, g.mentions );
     writeSparse( o, g.ambOut );
@@ -265,7 +338,7 @@ inline void writeGraph( Out& o, const Graph& g, const IngestResult& ing, const s
     o.vec( g.declinedListCallCount );
     o.vec( g.declinedSiteCaller );
     o.vec( g.declinedSiteList );
-    o.vec( g.declinedSiteRef );
+    o.vec( refs.declinedSiteRef );
     o.vec( g.declinedSiteKind );
     o.u64( g.declinedSiteBound.size() );
     for( const auto& [ record, text ] : g.declinedSiteBound ) { o.u32( record ); o.str( text ); }
@@ -274,10 +347,10 @@ inline void writeGraph( Out& o, const Graph& g, const IngestResult& ing, const s
     o.u64( g.stdMemberDeclinedCalls );
     o.u64( g.stdMemberDeclines.size() );
     for( const auto& [ caller, name ] : g.stdMemberDeclines ) { o.u32( caller ); o.pod( name ); }
-    o.u64( g.unresolvedSites.size() );   // CALLEE-GAP: the callees answer's <unres> line
-    for( const auto& [ caller, ref ] : g.unresolvedSites ) { o.u32( caller ); o.u32( ref ); }
-    o.vec( g.keptForwards );
-    o.vec( g.provenSites );
+    o.u64( refs.unresolvedSites.size() );   // CALLEE-GAP: the callees answer's <unres> line
+    for( const auto& [ caller, ref ] : refs.unresolvedSites ) { o.u32( caller ); o.u32( ref ); }
+    o.vec( refs.keptForwards );
+    o.vec( refs.provenSites );
     o.pod( g.callDispositions );
     o.u64( g.composeEdges.size() );
     for( const ComposeEdge& e : g.composeEdges ) { o.u32( e.ownerSym ); o.u32( e.typeSym ); o.str( e.fieldName ); o.str( e.typeName ); o.str( e.ownerName ); o.str( e.rel ); }
@@ -405,8 +478,10 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     }
     In in{ s.graphSection };
     const std::size_t N = ing.symbols.size();
+    const RefNumbering numbering = refNumberingOf( ing );   // a rich model: the stored indices are the lean numbering's
+    const std::size_t  leanRefs  = numbering.leanCount();
     const std::uint64_t symbolCount = in.u64(), fileCount = in.u64(), referenceCount = in.u64();
-    if( !VALIDATE( symbolCount == N && fileCount == ing.files.size() && referenceCount == ing.references.size(), "warmsnap: the graph section describes another model" ) )
+    if( !VALIDATE( symbolCount == N && fileCount == ing.files.size() && referenceCount == leanRefs, "warmsnap: the graph section describes another model" ) )
     {
         return refuse( Why::Stale );
     }
@@ -547,15 +622,15 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     const std::uint64_t endMark = in.u64();
     // every id an answer will index with lies inside the family it indexes: a section that parses may still not be this model's
     const auto symbolIds = [ & ]( const auto& ids ) { return std::ranges::all_of( ids, [ & ]( NodeId id ) { return id < N; } ); };
-    const auto refIds    = [ & ]( const auto& ids ) { return std::ranges::all_of( ids, [ & ]( std::uint32_t id ) { return id < ing.references.size(); } ); };
+    const auto refIds    = [ & ]( const auto& ids ) { return std::ranges::all_of( ids, [ & ]( std::uint32_t id ) { return id < leanRefs; } ); };
     const auto nestedIds = [ & ]( const std::vector<std::vector<NodeId>>& rows ) { return std::ranges::all_of( rows, symbolIds ); };
     const auto unresolvedSitesIn = [ & ]( const std::vector<std::pair<NodeId, std::uint32_t>>& sites )
     {
-        return std::ranges::is_sorted( sites ) && std::ranges::all_of( sites, [ & ]( const auto& p ) { return p.first < N && p.second < ing.references.size(); } );
+        return std::ranges::is_sorted( sites ) && std::ranges::all_of( sites, [ & ]( const auto& p ) { return p.first < N && p.second < leanRefs; } );
     };
     const auto provenSitesIn = [ & ]( const std::vector<ProvenSite>& sites )
     {
-        return std::ranges::is_sorted( sites ) && std::ranges::all_of( sites, [ & ]( const ProvenSite& p ) { return p.ref < ing.references.size() && p.target < N; } );
+        return std::ranges::is_sorted( sites ) && std::ranges::all_of( sites, [ & ]( const ProvenSite& p ) { return p.ref < leanRefs && p.target < N; } );
     };
     const bool inRange = in.ok && symbolIds( g.outTargets ) && symbolIds( std::span<const std::uint32_t>( g.inEdges.colIndices(), g.inEdges.nnz() ) ) && nestedIds( g.implementors )
                       && nestedIds( g.mentions ) && refIds( g.declinedSiteRef ) && refIds( g.keptForwards ) && provenSitesIn( g.provenSites ) && refIds( g.baseOutsideClauses ) && symbolIds( g.declinedSiteCaller )
@@ -572,6 +647,12 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     {
         return refuse( Why::Checksum );
     }
+    // a rich model: each stored (lean) reference index to the rich model's own, which holds the value-use rows besides
+    if( !numbering.places.empty() )
+    {
+        std::vector<std::uint32_t> leanToRich = refRowsOf( ing, false );
+        mapGraphRefs( g, [ & ]( std::uint32_t lean ) -> std::optional<std::uint32_t> { return leanToRich[ lean ]; } );   // in range: refIds above
+    }
     // canonId and localityKey: buildGraph step 1a's two assignments, per symbol and independent, so here on every core
     g.canonId.resize( N );
     g.localityKey.resize( N );
@@ -585,6 +666,36 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     s.graphLoaded = true;
     s.graphWhy    = Why::Ok;
     return g;
+}
+
+// STAGE-0 PROBE (OPENCLAW-SNAP, RIPWIRE_SNAP_GRAPH_PROBE=1; a test seam, no answer reads it): on a rich model, build the graph of
+// its lean projection too and compare the two GRAPH sections byte for byte (no deps, no rank: those are not the question).
+// Equal: the rich graph IS the lean graph with its reference indices shifted, which is what one shared GRAPH section rests on.
+inline void graphProbe( const Graph& g, const IngestResult& ing, const RefNumbering& numbering, const std::optional<GraphRefFields>& refs )
+{
+    if( std::getenv( "RIPWIRE_SNAP_GRAPH_PROBE" ) == nullptr || numbering.places.empty() )
+    {
+        return;
+    }
+    if( !refs )
+    {
+        rw::emitTo( stderr, "ripwire: graph-probe equal=0 unmappable=1 value_use_rows={}\n", numbering.places.size() );
+        return;
+    }
+    IngestResult lean = ing;
+    std::erase_if( lean.references, []( const Reference& r ) noexcept { return r.valueUse; } );
+    lean.hasLexStats = false;
+    lean.lexTokenRowOffsets.clear();  lean.lexTokenHashes.clear();  lean.lexTokenTfs.clear();  lean.lexDocBodyDl.clear();  lean.lexFileSig.clear();
+    const Graph                         lg    = buildGraph( lean, nullptr, false );
+    const std::optional<GraphRefFields> lrefs = leanRefFields( lg, RefNumbering{ {}, lean.references.size() } );
+    Out a, b;
+    const RankedGraph none;
+    writeGraph( a, g, ing, {}, none, *refs, numbering.leanCount() );
+    writeGraph( b, lg, lean, {}, none, *lrefs, lean.references.size() );
+    std::size_t first = 0;
+    while( first < std::min( a.bytes.size(), b.bytes.size() ) && a.bytes[ first ] == b.bytes[ first ] ) { ++first; }
+    rw::emitTo( stderr, "ripwire: graph-probe equal={} value_use_rows={} lean_refs={} bytes={}/{} first_diff={}\n", a.bytes == b.bytes ? 1 : 0, numbering.places.size(),
+                numbering.leanCount(), a.bytes.size(), b.bytes.size(), first );
 }
 
 // Run buildGraph with the dependency log armed and turn its outcome into the GRAPH section. Reads of crawled files are
@@ -616,9 +727,18 @@ inline Graph buildGraphRecorded( Session& s, const IngestResult& ing )
     // one row per (seam, path, answer): a path read twice with one answer is one fact, and the order the resolver happened to read in is not one
     std::ranges::sort( deps, []( const depwatch::Dep& a, const depwatch::Dep& b ) { return std::tie( a.seam, a.path, a.answer ) < std::tie( b.seam, b.path, b.answer ); } );
     deps.erase( std::unique( deps.begin(), deps.end(), []( const depwatch::Dep& a, const depwatch::Dep& b ) { return a.seam == b.seam && a.path == b.path && a.answer == b.answer; } ), deps.end() );
+    const RefNumbering                  numbering = refNumberingOf( ing );
+    const std::optional<GraphRefFields> refs      = leanRefFields( g, numbering );
+    graphProbe( g, ing, numbering, refs );
+    if( !refs )
+    {
+        // not expected (the note at RefNumbering): a graph the lean numbering cannot carry is not stored, so neither class reads it
+        DISCLOSE( Diagnostics::answerUnchanged, "a graph that names a value-use reference is not stored; the next run builds its graph as without a snapshot" );
+        return g;
+    }
     RankedGraph rank = rankGraph( g );   // once, on the run that records: this run's own map takes it from the slot too
     const std::vector<RecordedDep> rows = withSettledSigs( s, std::move( deps ) );   // stat'd now, after the build that read them
-    recordSection( s, Sec::Graph, [ & ]( Out& o ) { writeGraph( o, g, ing, rows, rank ); } );
+    recordSection( s, Sec::Graph, [ & ]( Out& o ) { writeGraph( o, g, ing, rows, rank, *refs, numbering.leanCount() ); } );
     storedDefaultRank() = std::move( rank );
     return g;
 }

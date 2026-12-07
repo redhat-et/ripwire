@@ -1568,6 +1568,10 @@ struct Reference : RefColdFields
     //   (`s.run { }`, `with( x ) { }`); the trailing lambda of a stdlib scope function. graph.h FalseEdgeRules' Kotlin arm drops
     //   the Java-method edge such a call would bind.
     bool          trailingLambda = false;
+    // OPENCLAW-SNAP: a row only the RICH ingest holds (RawRef::valueUse: a value-use site, a blanked macro's type use), which a lean
+    //   ingest drops (ingest_parsepool.h dropRichOnlyFacts). The warm snapshot stores the lean projection in MODEL and these rows in
+    //   MODEL-RICH (warmsnap_model.h), so one snapshot serves both verb classes. Sits in the last alignment pad byte before baseBind.
+    bool          valueUse = false;
     // lane lego-transitive fix 1 (test/legotransitivecheck.sh NS arms), an INHERIT ref only (isInherit): the same-file declaration
     //   the base name binds to by the language's lexical lookup, as 1 + the byte its name starts at (ingest_relations.h
     //   localBaseBinding; 0 = no enclosing scope declares it, 0xFFFFFFFF = a scope too large to read, nothing proven). On an
