@@ -3596,7 +3596,7 @@ ripwire: warning: --abi read the newest 512 of 709 local branches; 197 older wer
 
 ## `./build/ripwire . --whereis=rankGraphTeleport`
 
-*Which ref's tree defines or mentions SYM — HEAD first, then every local branch. The default renders two pages under the same 60-row cap, the definitions page (kind="def" rows and the kind="text" lines no parse read, the references counted in <refs count= next=>) and the whole list, and serves the definitions page when it shows more definitions, whatever its bytes, else only when it is strictly shorter. Which page a run serves depends on the branches it reads, and the root says which: listing="defs" is the definitions page, no listing= is the whole list. In this capture the branches' copies sit in blobs past the parse guard (<unparsed>), so both pages show HEAD's one definition and the default serves the whole list: that definition, then HEAD's references, its long lines previewed (<t_cut next=> replays them whole).*
+*Which ref's tree defines or mentions SYM — HEAD first, then every local branch. The default renders two pages under the same 60-row cap, the definitions page (kind="def" rows and the kind="text" lines no parse read, the references counted in <refs count= next=>) and the whole list, and serves the definitions page when it shows more definitions, whatever its bytes, else only when it is strictly shorter. Which page a run serves depends on the branches it reads, and the root says which: listing="defs" is the definitions page, no listing= is the whole list. In this capture the definitions page shows more definitions, so the default serves it (listing="defs"): HEAD's definition, then the branches' kind="text" rows, with HEAD's references counted rather than listed; some branch copies sit in blobs past the parse guard (<unparsed>).*
 
 **wall time: 21.52s**
 
@@ -3643,7 +3643,7 @@ ripwire: warning: --whereis left 326 branch blobs unparsed, their rows kind=text
 
 ## `./build/ripwire . --whereis=rankGraphTeleport --whereis-listing=all`
 
-*The whole hit list asked for by name: under the same 60-row cap HEAD's references fill the list before any branch row arrives, so it can show fewer definitions than the definitions page. The default serves this page only when both show the same definitions and the definitions page is not strictly shorter (a tie serves this page); in this capture the default above already served this page, so the two outputs match: HEAD's one definition, then its references.*
+*The whole hit list asked for by name: under the same 60-row cap HEAD's references fill the list before any branch row arrives, so it can show fewer definitions than the definitions page. The default serves this page only when both show the same definitions and the definitions page is not strictly shorter (a tie serves this page); in this capture the default above served the definitions page instead, so the two outputs differ: this page is HEAD's one definition, then its references.*
 
 **wall time: 21.53s**
 
