@@ -716,6 +716,7 @@ for _g in \
     hotspotsincecheck \
     htmlcolorcheck \
     htmlhostcheck \
+    htmlmapcheck \
     htmlrendercheck \
     identitycheck \
     ifacedispatchcheck \

@@ -450,7 +450,11 @@ notinbody renderGraph 'renderOverviewCards' "(P4) control for (P3): the whole-ma
 #     on (P5), and that the module cards are no longer that (P6, ABSENCE). A page that sets #graph in
 #     one place and #overview in another boots on whichever runs last, which is exactly the class of
 #     defect a positive-only arm passes over.
-pin "location\.hash = '#graph'" "'#graph'" "(P5) an unhashed page boots into the whole map"
+#     12-07 (owner: "make the visual graph clickable and better with more detail"): the boot default moved
+#     from the top-k whole map to the repository HIERARCHY (htmlmap.h — every directory, file and symbol),
+#     which test/htmlmapcheck.sh pins (H16). The whole map stays one click away on the bar (P7), and the
+#     overview stays off the boot path (P6).
+pin "location\.hash = mapBootHash\(\)" "mapBootHash" "(P5) an unhashed page boots into the repository hierarchy, not the top-k sample"
 absent "location\.hash = '#overview';" "(P6) the module-card overview is no longer the boot default"
 # (P7)/(P8) reachability, in both directions — the boot change must not have DELETED either view.
 pin 'href="#graph"'    'href="#graph"'    "(P7) the whole map is reachable by name from the bar"
