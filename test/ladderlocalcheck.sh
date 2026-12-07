@@ -97,7 +97,7 @@ for shape in ts tsn js member; do
         else
             no "C  [$tag] ladder cands=${cands:-?} > 2 x sites ($(( 2 * sites ))): every call asked about every namesake"
         fi
-        C+=( "${cands:-0}" )
+        [ -n "$cands" ] && C+=( "$cands" )   # an unmeasured size leaves S one short, which FAILs
     done
     if [ "${#C[@]}" = 2 ] && [ $(( C[1] * 2 )) -le $(( C[0] * 5 )) ]; then
         ok "S  [$shape] cands ${C[0]} -> ${C[1]} at 2N (<= 2.5x)"
