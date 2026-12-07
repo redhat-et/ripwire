@@ -3235,6 +3235,18 @@ inline void readReceiverFacts( const TagsFile& file, const TagsMatch& m, RawRef&
     }
 }
 
+// A reference's index name: the capture's final segment (`a.b.c` binds by `c`), or, where the language keys members by their
+// whole class->signature spelling (LangFacts classArrowSignatureKeys, Smali), that key — the raw capture when it cannot be read.
+inline std::string referenceNameOf( const TagsFile& file, const TagsMatch& m )
+{
+    if( !langFacts( file.le.lang ).classArrowSignatureKeys )
+    {
+        return finalSegment( m.name.text );
+    }
+    std::string key = smaliCallKey( m.name.node, file.src );
+    return key.empty() ? std::string( m.name.text ) : key;
+}
+
 // The reference arm (TagsCapture::Full only): a use-site's role, name, qualifier and receiver facts into one RawRef.
 inline void captureReference( const TagsFile& file, TagsSinks& sinks, const TagsMatch& m )
 {
@@ -3252,15 +3264,7 @@ inline void captureReference( const TagsFile& file, TagsSinks& sinks, const Tags
     // ABS-3: @reference.call is a call use-site; @reference.import a using-decl re-export. EDGE-PRELUDE-VETO: @reference.macro is a macro
     // invocation the grammar spells as one (Rust `name!(..)`): role Macro, so it binds only to an indexed macro of the name (graph.h).
     r.role      = isImportRef ? RefRole::Import : ( m.refCap == "reference.macro" ? RefRole::Macro : RefRole::Call );
-    if( langFacts( lang ).classArrowSignatureKeys )
-    {
-        std::string key = smaliCallKey( m.name.node, file.src );
-        r.name = key.empty() ? std::string( m.name.text ) : std::move( key );
-    }
-    else
-    {
-        r.name = finalSegment( m.name.text );
-    }
+    r.name      = referenceNameOf( file, m );
     if( lang == Lang::Clojure )
     {
         r.qualifier = nodeFieldText( parentOf( m.name.node ), NodeField::Namespace, file.src );
