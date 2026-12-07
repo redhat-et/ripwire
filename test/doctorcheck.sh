@@ -537,7 +537,7 @@ CAPCACHE="$TMP/capcache"; mkdir -p "$CAPCACHE/ripwire"
 CAPOUT1="$( TMPDIR="$CAPCACHE" "$BIN" "$REPO" --doctor --no-cache 2>/dev/null )"
 CAPOUT2="$( TMPDIR="$CAPCACHE" "$BIN" "$REPO" --doctor --no-cache 2>/dev/null )"
 CAP_ROW="$( echo "$CAPOUT1" | grep -oE '<c n="cache-dir"[^<]*/>' )"
-echo "$CAP_ROW" | grep -q 'blobs="4096"' \
+echo "$CAP_ROW" | grep -q ' blobs="4096"' \
     && ok "L10: over the cap (4100 real blobs) -> blobs=\"4096\" (the scan cap, not the true count)" \
     || { no "L10: expected blobs=\"4096\" over the cap"; echo "$CAP_ROW"; }
 echo "$CAP_ROW" | grep -q 'blobs_floor="1"' \
