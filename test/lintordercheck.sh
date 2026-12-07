@@ -52,7 +52,7 @@ def w(p, s):
 
 # ── the corpus, written here ─────────────────────────────────────────────────────────────────────────────────────────
 # lo/   a_leaf.cpp      an UNCALLED file with an error finding (strcpy); it sorts FIRST by path
-#       lib/packed.c    a minified file (one 800 B line, whitespace under 7 %) with error findings — --skipped's minified-suspect
+#       lib/packed.c    a minified file (one 3 KB line, whitespace under 7 %, 1000 B+ per line) with error findings — --skipped's minified-suspect
 #       min/bundle.cpp  a generated-asset path (filter.h kDemoOrGeneratedDirs "min/") with an error finding
 #       src/core.cpp    the CENTRAL file: 40 modules call it; one error (strcpy) and one warn (a C-style cast)
 #       src/userNN.cpp  40 modules x 15 magic numbers (info): ~600 rows, so the default page must cut
@@ -62,7 +62,7 @@ def w(p, s):
 # small/ one file: every answer fits
 LO, EX, WIDE, SMALL = (os.path.join(W, d) for d in ("lo", "ex", "wide", "small"))
 w(os.path.join(LO, "a_leaf.cpp"), "#include <cstring>\nvoid leaf_copy(char* d, const char* s) { strcpy(d, s); }\n")
-w(os.path.join(LO, "lib", "packed.c"), "#include <string.h>\n" + "".join("void p%02d(char*d,const char*s){strcpy(d,s);strcat(d,s);}" % k for k in range(14)) + "\n")
+w(os.path.join(LO, "lib", "packed.c"), "#include <string.h>\n" + "".join("void p%02d(char*d,const char*s){strcpy(d,s);strcat(d,s);}" % k for k in range(56)) + "\n")
 w(os.path.join(LO, "tests", "helper_test.cpp"), "#include <cstring>\nvoid helper_copy(char* d, const char* s) { strcpy(d, s); }\n")
 w(os.path.join(LO, "min", "bundle.cpp"), "#include <cstring>\nvoid bundle_copy(char* d, const char* s) { strcpy(d, s); }\n")
 w(os.path.join(LO, "src", "core.cpp"), "#include <cstring>\nvoid core_copy(char* d, const char* s) { strcpy(d, s); }\n"

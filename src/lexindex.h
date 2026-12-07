@@ -485,16 +485,16 @@ public:
 
     // What this process's builders did, summed as each one is destroyed (RIPWIRE_STATS `[mem] def_lex`, ingest_parsepool.h):
     // defs served from the file walk, and defs that took buildDefLexStats because a field boundary fell inside a token.
-    static std::atomic<std::size_t>& servedTotal() noexcept { static std::atomic<std::size_t> n{ 0 }; return n; }
-    static std::atomic<std::size_t>& fallbackTotal() noexcept { static std::atomic<std::size_t> n{ 0 }; return n; }
+    static inline std::atomic<std::size_t> servedTotal{ 0 };
+    static inline std::atomic<std::size_t> fallbackTotal{ 0 };
 
     FileDefLexStats() = default;
     FileDefLexStats( const FileDefLexStats& ) = delete;
     FileDefLexStats& operator=( const FileDefLexStats& ) = delete;
     ~FileDefLexStats()
     {
-        servedTotal().fetch_add( served_, std::memory_order_relaxed );
-        fallbackTotal().fetch_add( fallbacks_, std::memory_order_relaxed );
+        servedTotal.fetch_add( served_, std::memory_order_relaxed );
+        fallbackTotal.fetch_add( fallbacks_, std::memory_order_relaxed );
     }
 
 private:

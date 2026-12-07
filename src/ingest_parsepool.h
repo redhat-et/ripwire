@@ -599,7 +599,19 @@ inline std::vector<std::pair<std::uint32_t, std::uint32_t>> outermostFunctionSpa
     }
 }
 
-inline void keepTopLevelFactsOnly( RawFacts& out, std::uint32_t fileId, std::size_t firstNewDefIndex, TSNode root )
+// the last of the ascending byte spans that starts at or before `byte` (nullptr: none does)
+inline const std::pair<std::uint32_t, std::uint32_t>* spanStartingAtOrBefore( const std::vector<std::pair<std::uint32_t, std::uint32_t>>& spans,
+                                                                              std::uint32_t byte )
+{
+    const auto after = std::upper_bound( spans.begin(), spans.end(), byte,
+                                         []( std::uint32_t b, const std::pair<std::uint32_t, std::uint32_t>& span ) { return b < span.first; } );
+    return after == spans.begin() ? nullptr : &*( after - 1 );
+}
+
+// One flag per def of the file (index - firstNewDefIndex), 1 = NESTED: inside another def of the file, or strictly inside a
+// function-boundary node (a def that IS the function node, or that wraps it as `export function f` / `const f = () => …` does,
+// is not inside it). One node captured twice (identical spans) keeps both.
+inline std::vector<std::uint8_t> nestedDefFlags( const RawFacts& out, std::size_t firstNewDefIndex, TSNode root )
 {
     // the file's defs by (start ascending, end descending): an enclosing def comes before everything it holds
     std::vector<std::size_t> order;
@@ -613,19 +625,12 @@ inline void keepTopLevelFactsOnly( RawFacts& out, std::uint32_t fileId, std::siz
         const RawDef& db = out.defs[b];
         return da.startByte != db.startByte ? da.startByte < db.startByte : ( da.endByte != db.endByte ? da.endByte > db.endByte : a < b );
     } );
-    // NESTED: inside another def of the file, or strictly inside a function-boundary node (a def that IS the function node,
-    // or that wraps it as `export function f` / `const f = () => …` does, is not inside it)
     const std::vector<std::pair<std::uint32_t, std::uint32_t>> fnSpans = outermostFunctionSpans( root );
     const auto insideFunction = [ & ]( const RawDef& d )
     {
-        const auto after = std::upper_bound( fnSpans.begin(), fnSpans.end(), d.startByte,
-                                             []( std::uint32_t b, const std::pair<std::uint32_t, std::uint32_t>& span ) { return b < span.first; } );
-        if( after == fnSpans.begin() )
-        {
-            return false;
-        }
-        const auto& [spanStart, spanEnd] = *( after - 1 );
-        return d.endByte <= spanEnd && !( d.startByte == spanStart && d.endByte == spanEnd ) && d.startByte < spanEnd;
+        const auto* span = spanStartingAtOrBefore( fnSpans, d.startByte );
+        return span != nullptr && d.startByte < span->second && d.endByte <= span->second
+            && !( d.startByte == span->first && d.endByte == span->second );
     };
     std::vector<std::uint8_t> nested( out.defs.size() - firstNewDefIndex, 0 );
     std::uint32_t outerStart = 0, outerEnd = 0;
@@ -633,7 +638,7 @@ inline void keepTopLevelFactsOnly( RawFacts& out, std::uint32_t fileId, std::siz
     for( const std::size_t defIndex : order )
     {
         const RawDef& d           = out.defs[defIndex];
-        const bool    sameSpan    = haveOuter && d.startByte == outerStart && d.endByte == outerEnd;   // one node captured twice: both are top-level
+        const bool    sameSpan    = haveOuter && d.startByte == outerStart && d.endByte == outerEnd;
         const bool    insideOuter = haveOuter && d.startByte >= outerStart && d.endByte <= outerEnd && !sameSpan;
         if( insideOuter || insideFunction( d ) )
         {
@@ -644,44 +649,71 @@ inline void keepTopLevelFactsOnly( RawFacts& out, std::uint32_t fileId, std::siz
         outerEnd   = d.endByte;
         haveOuter  = true;
     }
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> droppedSpans;   // the dropped defs' spans, merged, ascending
-    for( const std::size_t defIndex : order )
+    return nested;
+}
+
+// the flagged defs' byte spans, merged, ascending
+inline std::vector<std::pair<std::uint32_t, std::uint32_t>> flaggedDefSpans( const std::vector<RawDef>& defs, std::size_t firstNewDefIndex,
+                                                                             const std::vector<std::uint8_t>& flags )
+{
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> spans;
+    for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
     {
-        const RawDef& d = out.defs[defIndex];
-        if( nested[ defIndex - firstNewDefIndex ] == 0 )
+        if( flags[ defIndex - firstNewDefIndex ] != 0 )
         {
-            continue;
+            spans.emplace_back( defs[defIndex].startByte, defs[defIndex].endByte );
         }
-        if( !droppedSpans.empty() && d.startByte <= droppedSpans.back().second )
+    }
+    std::sort( spans.begin(), spans.end() );
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> merged;
+    for( const auto& [spanStart, spanEnd] : spans )
+    {
+        if( !merged.empty() && spanStart <= merged.back().second )
         {
-            droppedSpans.back().second = std::max( droppedSpans.back().second, d.endByte );
+            merged.back().second = std::max( merged.back().second, spanEnd );
         }
         else
         {
-            droppedSpans.emplace_back( d.startByte, d.endByte );
+            merged.emplace_back( spanStart, spanEnd );
         }
     }
+    return merged;
+}
+
+// erase the flagged defs (from firstNewDefIndex on), keeping the rest in order; returns how many went
+inline std::size_t eraseFlaggedDefs( std::vector<RawDef>& defs, std::size_t firstNewDefIndex, const std::vector<std::uint8_t>& flags )
+{
+    std::size_t keptDefs = firstNewDefIndex;
+    for( std::size_t defIndex = firstNewDefIndex; defIndex < defs.size(); ++defIndex )
+    {
+        if( flags[ defIndex - firstNewDefIndex ] != 0 )
+        {
+            continue;
+        }
+        if( keptDefs != defIndex )
+        {
+            defs[keptDefs] = std::move( defs[defIndex] );
+        }
+        ++keptDefs;
+    }
+    const std::size_t dropped = defs.size() - keptDefs;
+    defs.resize( keptDefs );
+    return dropped;
+}
+
+// A minified-suspect file (ingest.h isMinifiedHealth) keeps its top-level defs only: the nested defs go, with their lex postings
+// (finishNewDefs never sees them), every call reference of the file, and the binds / route uses inside a dropped def. The file
+// itself stays in the listing and in --grep (owner 12-07: "yes, drop minified symbols but keep the file listed").
+inline void keepTopLevelFactsOnly( RawFacts& out, std::uint32_t fileId, std::size_t firstNewDefIndex, TSNode root )
+{
+    const std::vector<std::uint8_t>                          nested  = nestedDefFlags( out, firstNewDefIndex, root );
+    const std::vector<std::pair<std::uint32_t, std::uint32_t>> dropped = flaggedDefSpans( out.defs, firstNewDefIndex, nested );
     const auto insideDropped = [ & ]( std::uint32_t byte )
     {
-        const auto after = std::upper_bound( droppedSpans.begin(), droppedSpans.end(), byte,
-                                             []( std::uint32_t b, const std::pair<std::uint32_t, std::uint32_t>& span ) { return b < span.first; } );
-        return after != droppedSpans.begin() && byte < ( after - 1 )->second;
+        const auto* span = spanStartingAtOrBefore( dropped, byte );
+        return span != nullptr && byte < span->second;
     };
-
-    std::size_t keptDefs = firstNewDefIndex;
-    for( std::size_t defIndex = firstNewDefIndex; defIndex < out.defs.size(); ++defIndex )
-    {
-        if( nested[ defIndex - firstNewDefIndex ] == 0 )
-        {
-            if( keptDefs != defIndex )
-            {
-                out.defs[keptDefs] = std::move( out.defs[defIndex] );
-            }
-            ++keptDefs;
-        }
-    }
-    const std::size_t defsDropped = out.defs.size() - keptDefs;
-    out.defs.resize( keptDefs );
+    const std::size_t defsDropped  = eraseFlaggedDefs( out.defs, firstNewDefIndex, nested );
     const std::size_t refsDropped  = std::erase_if( out.refs, [ & ]( const RawRef& r ) { return r.fileId == fileId; } );
     const std::size_t bindsDropped = std::erase_if( out.binds, [ & ]( const RawBind& b ) { return b.fileId == fileId && insideDropped( b.startByte ); } );
     std::erase_if( out.routeUses, [ & ]( const RawRouteUse& u ) { return u.fileId == fileId && insideDropped( u.startByte ); } );
@@ -1520,8 +1552,8 @@ inline RawFacts runParsePool( IngestResult& result, const char* rootDir, std::st
         memstats::mark( "pool-join" );   // M0 MEM-STATS: the merged families, per-thread storage released (src/memstats.h)
         if( memstats::enabled() )        // MINIFIED-LEX: defs whose subtoken stats came from the one file walk, and those that walked their own spans
         {
-            rw::emitTo( stderr, "[mem] def_lex served={} fallback={}\n", FileDefLexStats::servedTotal().load( std::memory_order_relaxed ),
-                        FileDefLexStats::fallbackTotal().load( std::memory_order_relaxed ) );
+            rw::emitTo( stderr, "[mem] def_lex served={} fallback={}\n", FileDefLexStats::servedTotal.load( std::memory_order_relaxed ),
+                        FileDefLexStats::fallbackTotal.load( std::memory_order_relaxed ) );
             const MinifiedPruneTotals& pruned = minifiedPruneTotals();
             rw::emitTo( stderr, "[mem] minified files={} defs_dropped={} refs_dropped={} binds_dropped={}\n", pruned.files.load( std::memory_order_relaxed ),
                         pruned.defsDropped.load( std::memory_order_relaxed ), pruned.refsDropped.load( std::memory_order_relaxed ),

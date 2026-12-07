@@ -19,7 +19,7 @@
 #     [13:21) u64 blobWriteNs         [21:25) u32 entryCount
 #   RECORDS, [25, tableOffset), ascending pathHash:
 #     u32 pathLen, pathBytes, u64 contentHash, u64 sizeBytes, u64 mtimeNs, u64 ctimeNs,
-#     6x u32 FileHealth (v20 macroBlanked, v44 useBoundsBlanked), [rich: u32 dictCount + dict], u32 defCount, [def records], ...
+#     7x u32 FileHealth (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes), [rich: u32 dictCount + dict], u32 defCount, [def records], ...
 #   OFFSET TABLE, entryCount x 32 B at tableOffset:
 #     u64 pathHash, u64 recOffset, u64 contentHash, u32 recLength, u32 recSum
 #   TRAILER, last 24 B: u64 tableOffset, u32 entryCount, u32 reserved, u64 tableSum
@@ -210,7 +210,7 @@ hash_off  = path_off + path_len
 size_off  = hash_off + 8
 mtime_off = size_off + 8
 ctime_off = mtime_off + 8
-hd_off    = ctime_off + 8 + 24   # past ctimeNs and the six FileHealth u32s (v20 macroBlanked, v44 useBoundsBlanked): the v49 HEAD's family counts (defs first)
+hd_off    = ctime_off + 8 + 28   # past ctimeNs and the seven FileHealth u32s (v20 macroBlanked, v44 useBoundsBlanked, v61 nlBytes): the v49 HEAD's family counts (defs first)
 nd_off    = hd_off + 9 * 4       # past the nine head family counts (v51): the BODY's LEAN def-record count (readFileRecord's first count)
 
 mutations = {}
@@ -1064,7 +1064,7 @@ for i in range(n):
         sites.setdefault(cls, (p, blob[p])); skip(1)
     def site32(cls, rel):                                                 # a u32 slot `rel` bytes ahead; p does not move
         sites.setdefault(cls, (p + rel, struct.unpack_from("<I", blob, p + rel)[0]))
-    s(); skip(4 * 8 + 6 * 4 + 9 * 4)                                      # path, hash/size/mtime/ctime, FileHealth (6 u32 since v44), head family counts (8 u32 since v49, 9 since v51)
+    s(); skip(4 * 8 + 7 * 4 + 9 * 4)                                      # path, hash/size/mtime/ctime, FileHealth (6 u32 since v44, 7 since v61), head family counts (8 u32 since v49, 9 since v51)
     dict_count = u32(); skip(8 * dict_count)                              # cache v56 (ONE-PARSE): every record carries the subtoken dictionary
     idx_w = 1 if dict_count <= 0x100 else 2 if dict_count <= 0x10000 else 4   # ingest_cache.h lexDictIndexWidth
     for _ in range(u32()):                                                # defs (every def carries its subtoken rows since v56)
