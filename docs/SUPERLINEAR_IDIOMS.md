@@ -1,6 +1,6 @@
 # Super-linear idioms, per language
 
-The `super-linear` kind of `--quality-delta` (the fourteenth; report-only) names work a loop repeats over a container that
+The `super-linear` kind of `--quality-delta` (the fifteenth; report-only) names work a loop repeats over a container that
 can grow. This page lists, per language, what the kind reads as a scan, what it reads as a bound, and what it never claims.
 The tables live in `src/looplang_<lang>.h`; the generic reader is `src/loopfacts.h`; the order arithmetic is `src/order.h`.
 `--help` (`--quality-delta`, `--quality-off=`) is the authority on flags.
