@@ -304,7 +304,7 @@ agent configuration for 9 agents, cbm for 45 agent surfaces; crg writes its own 
   in about 4 s on envoy and 7 s on vscode; once indexed it is faster still.
 - **Measured the hard way.** Held-out tasks no tool was tuned on, one grader with its rules fixed before any tool ran,
   and every loss printed beside the wins.
-- **Built in the open.** 50 people have contributed; [the changelog](CHANGELOG.md) names each one.
+- **Built in the open.** 52 people have contributed; [the changelog](CHANGELOG.md) names each one.
 
 | You want to know | Ask ripwire | Without it, an agent |
 | --- | --- | --- |
