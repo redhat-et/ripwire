@@ -1399,16 +1399,44 @@ if ! grep -q '^ripwire: one parse worker' "$TMP/p3c.err"; then
 else
     no "(P3c) --max-memory=1G printed the projection line: $( grep '^ripwire:' "$TMP/p3c.err" | head -c 200 )"
 fi
-# (P3d) the --max-memory the projection line offers is pasted back by agents, so it must be a value the flag ACCEPTS:
-#       whole MiB (a decimal G like the narrowed line's "10.4G" default is refused, arm D). Seen once, then run as given.
-p3fit="$( sed -nE 's/^ripwire: one parse worker needs .*--max-memory=([^ ]+) fits — .*$/\1/p' "$TMP/p3.err" | head -1 )"
-if [ -n "$p3fit" ]; then
-    "$BIN" "$PX" --no-cache --max-memory="$p3fit" >/dev/null 2>"$TMP/p3d.err"; rc=$?
-fi
-if [ -n "$p3fit" ] && [ "$rc" = 0 ] && ! grep -q -- "--max-memory" "$TMP/p3d.err"; then
-    ok "(P3d) the projection's --max-memory=$p3fit, pasted back, is accepted (exit 0)"
+# (P3d) the --max-memory the projection line offers is pasted back by agents, so it must be a value the flag ACCEPTS
+#       (whole MiB: a decimal G like the narrowed line's "10.4G" default is refused, arm D) and a FIXED POINT: run at it,
+#       the projection must not fire again. The need's footprint term is read at run time and drifts between runs (CI saw
+#       +1.5..3 MiB on the pasted-back run, TRAIN-072), so a value of exactly twice the need re-fired. Swept, not one value:
+#       four parse-tree sizes x starting limits 64M (the flag's floor)..160M (the largest need is ~75M); every start that
+#       offers a value is judged (FAIL on zero), each offered value must sit above twice the need the same line states
+#       (headroom, so it cannot be the exact boundary), and its paste-back must exit 0 with no --max-memory line at all.
+p3dj=0; p3dbad=0; p3dmsg=""
+for p3dn in 57000 83000 109000 135000; do
+    P3DX="$TMP/p3dx$p3dn"; mkdir -p "$P3DX/s"
+    python3 - "$P3DX" "$p3dn" <<'PYP'
+import os, sys
+root, n = sys.argv[1], int( sys.argv[2] )
+open( os.path.join( root, "dense.c" ), "w" ).write( "int dense[] = {" + ",".join( str( 100000 + i ) for i in range( n ) ) + "};\nint use_dense(int i){ return dense[i]; }\n" )
+for i in range( 24 ):
+    open( os.path.join( root, "s", "f%02d.c" % i ), "w" ).write( "int s_%d(int x){ return use_dense(x) + %d; }\n" % ( i, i ) )
+PYP
+    for p3dl in 64 80 96 112 128 144 160; do
+        "$BIN" "$P3DX" --no-cache --max-memory="${p3dl}M" >/dev/null 2>"$TMP/p3ds.err"
+        p3dline="$( grep '^ripwire: one parse worker needs ~' "$TMP/p3ds.err" | head -1 )"
+        [ -n "$p3dline" ] || continue
+        p3dj=$(( p3dj + 1 ))
+        p3dneed="$( sed -nE 's/^ripwire: one parse worker needs ~([0-9]+)M, .*$/\1/p' <<<"$p3dline" )"
+        p3dfit="$( sed -nE 's/^ripwire: one parse worker needs .*--max-memory=([0-9]+)M fits — .*$/\1/p' <<<"$p3dline" )"
+        if [ -z "$p3dneed" ] || [ -z "$p3dfit" ] || [ "$p3dfit" -le $(( 2 * p3dneed )) ]; then
+            p3dbad=$(( p3dbad + 1 )); p3dmsg="$p3dmsg [n=$p3dn start=${p3dl}M offered '${p3dfit:-?}M' for need ~${p3dneed:-?}M: no headroom over twice the need]"
+            [ -n "$p3dfit" ] || continue
+        fi
+        "$BIN" "$P3DX" --no-cache --max-memory="${p3dfit}M" >/dev/null 2>"$TMP/p3d.err"; rc=$?
+        if [ "$rc" != 0 ] || grep -q -- "--max-memory" "$TMP/p3d.err"; then
+            p3dbad=$(( p3dbad + 1 )); p3dmsg="$p3dmsg [n=$p3dn start=${p3dl}M paste-back ${p3dfit}M rc=$rc: $( head -c 160 "$TMP/p3d.err" )]"
+        fi
+    done
+done
+if [ "$p3dj" -gt 0 ] && [ "$p3dbad" = 0 ]; then
+    ok "(P3d) the projection's --max-memory, pasted back, is accepted and a fixed point: $p3dj offered values judged across 4 sizes x 64M..160M, each above twice the need, none re-fired"
 else
-    no "(P3d) paste-back value '${p3fit:-<none seen>}' rc=${rc:-} stderr: $( head -c 200 "$TMP/p3d.err" 2>/dev/null )"
+    no "(P3d) judged $p3dj offered values (want > 0), $p3dbad bad:$( head -c 900 <<<"$p3dmsg" )"
 fi
 # (P4) the backstop: the machine's own limit still STOPS a parse. With no --max-memory the limit is the machine's, and the
 #      parse seam (parse:N, the trip that stands for its parse line) cuts the parse exactly as before (memory_parsed=N).
