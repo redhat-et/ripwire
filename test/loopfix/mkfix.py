@@ -113,11 +113,11 @@ struct Site
     std::size_t startByte = 0;
     unsigned    line      = 0;
 };
-std::string       readWholeFile( const char* path );
+std::string       loadFileBytes( const char* path );
 std::vector<Site> scanSites( const std::string& src );
 std::vector<Site> defectSitesOf( const char* path )
 {
-    const std::string src   = readWholeFile( path );
+    const std::string src   = loadFileBytes( path );
     std::vector<Site> sites = scanSites( src );
     for( Site& st : sites )
     {
@@ -778,11 +778,11 @@ struct Site
     std::size_t startByte = 0;
     unsigned    line      = 0;
 };
-std::string       readWholeFile( const char* path );
+std::string       loadFileBytes( const char* path );
 std::vector<Site> scanSites( const std::string& src );
 std::vector<Site> defectSitesOf( const char* path )
 {
-    const std::string        src   = readWholeFile( path );
+    const std::string        src   = loadFileBytes( path );
     std::vector<Site>        sites = scanSites( src );
     std::vector<std::size_t> starts{ 0 };
     for( std::size_t i = 0; i < src.size(); ++i )
@@ -993,7 +993,7 @@ unsigned nestedCount()
 ''')
 fx('cpp','L23','-','reset-per-trip','blind read row 26 (src/ifacedispatch.h:293): a key buffer refilled from the item each trip', '''
 // L23 a scratch key assigned from the item on every trip: the copy is the item's size.
-struct Binding
+struct KeyBind
 {
     std::string var, typeName;
 };
@@ -1003,13 +1003,13 @@ public:
     unsigned build();
 
 private:
-    std::vector<Binding> bindings_;
+    std::vector<KeyBind> bindings_;
     std::string          key_;
 };
 unsigned Keys::build()
 {
     unsigned n = 0;
-    for( const Binding& b : bindings_ )
+    for( const KeyBind& b : bindings_ )
     {
         key_.assign( b.var ).push_back( '|' );
         key_.append( b.typeName );

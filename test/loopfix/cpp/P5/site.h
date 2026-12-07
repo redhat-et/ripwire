@@ -13,11 +13,11 @@ struct Site
     std::size_t startByte = 0;
     unsigned    line      = 0;
 };
-std::string       readWholeFile( const char* path );
+std::string       loadFileBytes( const char* path );
 std::vector<Site> scanSites( const std::string& src );
 std::vector<Site> defectSitesOf( const char* path )
 {
-    const std::string src   = readWholeFile( path );
+    const std::string src   = loadFileBytes( path );
     std::vector<Site> sites = scanSites( src );
     for( Site& st : sites )
     {
