@@ -738,7 +738,7 @@ done
 # (D3) an edited block is not this version's: the full text again. And the user-level CLAUDE.md counts as well.
 sed 's/Orient on a task/Orient on a TASK/' "$DREPO/CLAUDE.md" >"$DREPO/CLAUDE.md.e" && mv "$DREPO/CLAUDE.md.e" "$DREPO/CLAUDE.md"
 hook "$( payload "$DREPO" )" "$HPATH"; delivered
-cmp -s "$TMP/ctx" "$TEXT" && ok "(D3) an edited block: the full text" || no "(D3) an edited block did not get the full text"
+if cmp -s "$TMP/ctx" "$TEXT"; then ok "(D3) an edited block: the full text"; else no "(D3) an edited block did not get the full text"; fi
 mkdir -p "$FHOME/.claude"
 "$BIN" wrap claude 2>/dev/null | sed -n '/^# --- paste into/,/^# --- end paste ---$/p' | sed '1d;$d' >"$FHOME/.claude/CLAUDE.md"
 hook "$( payload "$REPO" )" "$HPATH"; delivered
