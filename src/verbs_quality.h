@@ -1101,6 +1101,9 @@ struct DeltaBasis
     rw::quality::DeltaExtras                 extras;
     // DEP-DELTA: the dependency facts of the comparison (qddepdelta.h) — a section beside the rows, never a row, never gating
     rw::quality::DepFacts                    deps;
+    // the comparison's changed paths, asked of git ONCE: <deps> and unscanned_langs= both read it (worktreeChangedListing /
+    // rangeChangedPaths)
+    rw::crossref::GitListing                 changedPaths;
 };
 
 // The REF-PAIR floor's comparison, once loadRefPairDelta has both sides: the base snapshot is the floor, tree B the judged
@@ -3260,8 +3263,8 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     // CHECK-DEFAULTS (audit U1): read only when defect-shape ran — a selection without it already names it in kinds_skipped=
     if( quality::kindSelected( c.refs.kinds, "defect-shape" ) )
     {
-        const std::string langs = c.refPair ? quality::unscannedLangsOf( quality::rangeChangedPaths( c.root, c.refs.baseSha, c.refs.targetSha ), c.refs.target().ing, c.refs.target().root )
-                                            : quality::worktreeUnscannedLangs( c.root, c.judgedIndex, c.cfg.rootPath, basis.treeIsHead );
+        const std::string langs = c.refPair ? quality::unscannedLangsOf( basis.changedPaths, c.refs.target().ing, c.refs.target().root )
+                                            : quality::worktreeUnscannedLangs( basis.changedPaths, c.judgedIndex, c.cfg.rootPath, basis.treeIsHead );
         if( !langs.empty() )
         {
             f.unscannedLangs = { " unscanned_langs=\"" + langs + "\"", ",\"unscanned_langs\":\"" + langs + "\"" };
@@ -3807,8 +3810,11 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
                                              : refPair            ? refPairStaleAcks( basis.acks, refs )
                                                                   : staleAcksOfKinds( basis.acks, refs.selected, [ & ]( const quality::KindScope& ks )
                                                                                       { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.passes ); } );
-    // DEP-DELTA: the manifests the compared pair touched (the working-tree form: HEAD against the files on disk, untracked included)
-    basis.deps = refPair ? quality::dependencyDelta( d.root, refs.baseSha, refs.targetSha, judgedIndex ) : quality::dependencyDelta( d.root, "HEAD", {}, judgedIndex );
+    // DEP-DELTA: the manifests the compared pair touched (the working-tree form: HEAD against the files on disk, untracked included),
+    // found in the changed-path listing unscanned_langs= reads too, so the facts start no listing child of their own
+    basis.changedPaths = refPair ? quality::rangeChangedPaths( d.root, refs.baseSha, refs.targetSha ) : quality::worktreeChangedListing( d.root, basis.treeIsHead );
+    basis.deps         = refPair ? quality::dependencyDelta( d.root, basis.changedPaths, refs.baseSha, refs.targetSha, judgedIndex )
+                                 : quality::dependencyDelta( d.root, basis.changedPaths, quality::gitHeadSha( d.root ), {}, judgedIndex );
     const QdComparison comparison{ .cfg = cfg, .root = d.root, .refs = refs, .basis = basis, .scope = scope, .part = part,
                                    .judgedIndex = judgedIndex, .refPair = refPair, .diffFileCount = diffFileCount };
     const QdReport     report = computeQdReport( comparison, std::move( staleAcks ), baselineFile );

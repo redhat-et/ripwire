@@ -5165,9 +5165,10 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
     oc.regs       = rw::quality::computeDelta( ing, g, baseSel.snapshot, root, {}, rw::kDefaultMaxFileBytes, &oc.registerMacroExcluded, &oc.apiNewSurface,
                                                nullptr, &oc.declinedCallExcluded, &oc.valueRefExcluded, rw::quality::KindScope{}, &historyUnread, &passes, &oc.extras );
     historyUnread.renames = heal.renames.refusedPartial && baseSel.marker == std::string_view( "sidecar" );   // the CLI's own rule
-    oc.deps = rw::quality::dependencyDelta( root, "HEAD", {}, ing );   // DEP-DELTA: the CLI's own facts (working-tree form)
+    const rw::crossref::GitListing changedPaths = rw::quality::worktreeChangedListing( root, treeIsHead );   // asked once: <deps> + unscanned_langs= (CLI parity)
+    oc.deps = rw::quality::dependencyDelta( root, changedPaths, rw::quality::gitHeadSha( root ), {}, ing );   // DEP-DELTA: the CLI's own facts (working-tree form)
     oc.historyJson = rw::quality::historyUnreadDisclosure( historyUnread ).second;
-    oc.unscannedLangs = rw::quality::worktreeUnscannedLangs( root, ing, root, treeIsHead );   // every kind runs here, defect-shape included
+    oc.unscannedLangs = rw::quality::worktreeUnscannedLangs( changedPaths, ing, root, treeIsHead );   // every kind runs here, defect-shape included
 
     // signal-to-noise round: honor the per-finding ack ratchet exactly like the CLI — the acks sidecar is
     // root-qualified (same SIDECAR LOCATION discipline as the baseline), suppression is reported via `acked`.

@@ -2910,10 +2910,19 @@ inline CatFileHeader parseCatFileHeader( std::string_view header, std::string_vi
     return CatFileHeader{ header.substr( sp1 + 1, sp2 - sp1 - 1 ), sp2 + 1 < header.size() ? size : -1 };
 }
 
+// What one `git cat-file --batch` asks for: object ids (a header must name the id asked, and a missing object fails the batch),
+// or object names such as `<rev>:./<path>` (the header names the id git resolved, and "<name> missing" is an answer: the
+// callback sees type "missing" and no bytes).
+enum class CatFileAsk : std::uint8_t
+{
+    Ids,
+    Names
+};
+
 // One `git cat-file --batch` over `shas` (in order): onObject( sha, type, bytes ) per object. False when the batch did not
 // serve every object in full (a start failure, a missing object, a short read): the caller then cannot trust its walk.
 template<class OnObject>
-inline bool catFileBatch( const std::string& root, const std::vector<std::string>& shas, OnObject onObject )
+inline bool catFileBatch( const std::string& root, const std::vector<std::string>& shas, OnObject onObject, CatFileAsk ask = CatFileAsk::Ids )
 {
     if( shas.empty() )
     {
@@ -2951,7 +2960,13 @@ inline bool catFileBatch( const std::string& root, const std::vector<std::string
         {
             header.push_back( char( c ) );
         }
-        const CatFileHeader h = parseCatFileHeader( header, shas[ served ] );
+        if( ask == CatFileAsk::Names && header.size() == shas[ served ].size() + 8 && header.starts_with( shas[ served ] ) && header.ends_with( " missing" ) )
+        {
+            ok = onObject( shas[ served ], std::string_view( "missing" ), std::string_view() );   // the name resolves to nothing: an answer
+            continue;
+        }
+        const std::string_view expected = ask == CatFileAsk::Names ? std::string_view( header ).substr( 0, header.find( ' ' ) ) : std::string_view( shas[ served ] );
+        const CatFileHeader    h        = parseCatFileHeader( header, expected );
         if( h.size < 0 )
         {
             ok = false;   // "<sha> missing", an empty header (the pipe ended), or an answer for another object

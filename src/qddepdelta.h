@@ -23,9 +23,11 @@
 // lower version; loosen = lo was dropped (any version now), or lo is unchanged and hi rose (an exact pin became a range, a caret
 // became >=). An upgrade, a tightening, and a spec this cannot read as a range (a git source, an npm `||` set, a commit tag) print
 // nothing.
-#include "crossref.h"      // crossref::catFileBatch / isBlobSha — the read-only blob reader qd's base side already uses (qdbestsince.h)
+#include "crossref.h"      // crossref::catFileBatch (object names) / worktreeChangedPaths — the read-only blob reader and the changed-path listing
 #include "formanifest.h"   // manifest_detail: forEachJsonKey, readToml + cargoTable / pyprojectTable, forEachCMakeCall, kManifestSkipDirs
-#include "quality.h"       // forEachGitNulRecord: the streamed `git -z` reader changedFilesBetween uses
+#include "infra/enumcount.h"   // enumCountIsExact — kDepChangeNames has one row per DepChange value
+#include "gitstamp.h"      // gitstamp::dirtyPorcelainJoined — the at= stamp's own +dirty porcelain (worktreeChangedListing)
+#include "quality.h"       // gitHeadSha, kDefaultMaxFileBytes
 
 #include <algorithm>
 #include <array>
@@ -761,7 +763,10 @@ enum class DepChange : std::uint8_t
     Downgrade,
     Loosen
 };
-inline constexpr std::array<std::string_view, 4> kDepChangeNames{ "add", "remove", "downgrade", "loosen" };
+inline constexpr std::size_t kDepChangeCount = 4;
+static_assert( enumCountIsExact<DepChange, kDepChangeCount>(), "kDepChangeCount must equal the DepChange count — raise it with the append" );
+inline constexpr std::array kDepChangeNames{ std::string_view( "add" ), std::string_view( "remove" ), std::string_view( "downgrade" ), std::string_view( "loosen" ) };   // indexed by DepChange
+static_assert( kDepChangeNames.size() == kDepChangeCount, "one kDepChangeNames row per DepChange value (the extent is deduced from the rows)" );
 
 // One fact: what changed, the dependency, its version text before and after, the manifest line (a removal: the base version's).
 struct DepFact
@@ -856,75 +861,17 @@ struct DepFacts
     void disclose( DisclosureWhy ) noexcept { ++unread; }
 };
 
-// One touched manifest: its path on each side ("" = absent there) and its blob there (the judged side of the working-tree form is
-// read from disk: newSha "").
+// One touched manifest: its path on each side ("" = absent there). `added`: the base side has no such file (untracked, or added
+// in the index or the target commit), so an unpaired move can find it (pairAddedMoves).
 struct ManifestTouch
 {
     std::string oldRel, newRel;
-    std::string oldSha, newSha;
-    bool        untracked = false;
+    bool        added = false;
 };
 
 
 namespace depdetail
 {
-inline constexpr std::string_view kDepPathspecs = " -- ':(glob)**/package.json' ':(glob)**/Cargo.toml' ':(glob)**/pyproject.toml' ':(glob)**/requirements*.txt'"
-                                                  " ':(glob)**/go.mod' ':(glob)**/CMakeLists.txt'";
-
-inline std::string blobShaOf( std::string_view s )
-{
-    return s.find_first_not_of( '0' ) == std::string_view::npos ? std::string() : std::string( s );   // all zeros: absent, or not hashed (the working tree)
-}
-inline bool twoPaths( std::string_view status ) noexcept
-{
-    return status.starts_with( 'R' ) || status.starts_with( 'C' );
-}
-
-// `git diff --raw -z -M` over `range` (one commit: against the working tree): ":<mode> <mode> <sha> <sha> <status>", then one path
-// (two for a rename or a copy). False when git did not answer.
-inline bool rawDiffTouches( const std::string& root, const std::string& range, std::vector<ManifestTouch>& out )
-{
-    std::string status;
-    std::size_t pending = 0;
-    return forEachGitNulRecord( root, "diff --raw -z -M --no-abbrev --relative --no-ext-diff " + range + std::string( kDepPathspecs ), [ & ]( std::string_view rec )
-    {
-        if( pending == 0 )
-        {
-            const std::vector<std::string_view> meta = wsdetail::segmentsOf( rec, ' ' );
-            if( rec.starts_with( ':' ) && meta.size() == 5 )
-            {
-                status.assign( meta[4] );
-                pending = twoPaths( status ) ? 2 : 1;
-                out.push_back( ManifestTouch{ {}, {}, blobShaOf( meta[2] ), blobShaOf( meta[3] ), false } );
-            }
-            return;
-        }
-        ManifestTouch& t = out.back();
-        if( pending == 2 )
-        {
-            t.oldRel.assign( rec );   // a rename's source
-        }
-        else if( twoPaths( status ) || status != "D" )
-        {
-            t.newRel.assign( rec );
-        }
-        if( pending == 1 && !twoPaths( status ) && status != "A" )
-        {
-            t.oldRel.assign( rec );   // a modification or a deletion: the base side has this path
-        }
-        --pending;
-    } );
-}
-
-// The working tree's untracked manifests (not ignored): added files git's diff does not list.
-inline bool untrackedTouches( const std::string& root, std::vector<ManifestTouch>& out )
-{
-    return forEachGitNulRecord( root, "ls-files -z --others --exclude-standard" + std::string( kDepPathspecs ), [ & ]( std::string_view rec )
-    {
-        out.push_back( ManifestTouch{ {}, std::string( rec ), {}, {}, true } );
-    } );
-}
-
 // A manifest file on disk, or nullopt when it is unreadable or over the size ceiling every manifest reader uses.
 inline std::optional<std::string> readManifestFile( const std::string& disk )
 {
@@ -941,55 +888,87 @@ struct TouchedManifest
     std::optional<DepManifest> was, now;
 };
 
-// The blobs of every touch's git sides (the base side; the target's too in the pair form) through ONE `git cat-file --batch`: whether
-// the batch answered, and the blobs by sha.
-inline std::pair<bool, gtl::btree_map<std::string, std::string>> readTouchBlobs( const std::string& root, const std::vector<ManifestTouch>& touches, bool worktree )
+// One side of a touched path: read (git or the disk answered) or not, and its text when that side has the file.
+struct ManifestSide
 {
-    std::vector<std::string> shas;
-    for( const ManifestTouch& t : touches )
-    {
-        for( const std::string* s : { &t.oldSha, worktree ? nullptr : &t.newSha } )
-        {
-            if( s != nullptr && crossref::isBlobSha( *s ) )
-            {
-                shas.push_back( *s );
-            }
-        }
-    }
-    sortutil::sortUnique( shas );
-    gtl::btree_map<std::string, std::string> blob;
-    const bool batched = crossref::catFileBatch( root, shas, [ & ]( const std::string& sha, std::string_view type, std::string_view bytes )
-    {
-        if( type == "blob" && bytes.size() <= kDefaultMaxFileBytes )
-        {
-            blob.emplace( sha, std::string( bytes ) );
-        }
-        return true;
-    } );
-    return { batched, std::move( blob ) };
+    bool                       read = false;
+    std::optional<std::string> text;   // nullopt on a read side: no such file there (an add, a removal)
+};
+
+// The `<rev>:./<path>` object name of one side: relative to the root git runs in, like the --relative listing that named the path.
+inline std::string sideName( const std::string& rev, std::string_view rel )
+{
+    return rev + ":./" + std::string( rel );
 }
 
-// Read both sides of every touch: base blobs (and the target's in the pair form) from git, the working tree's side from disk. A side
-// that could not be read is disclosed and the touch dropped (a half-read manifest would invent adds).
-inline std::vector<TouchedManifest> readTouches( const std::string& root, const std::vector<ManifestTouch>& touches, bool worktree, DepFacts& facts )
+// Every git side of the touched paths (the base side; the target's too in the pair form) through ONE `git cat-file --batch`
+// over object names, asked only when a manifest was touched: whether the batch answered, and each side read by its name.
+inline std::pair<bool, gtl::btree_map<std::string, ManifestSide>> readGitSides( const std::string& root, const std::vector<std::string>& paths,
+                                                                              const std::string& base, const std::string& target )
 {
-    const auto [ batched, blob ] = readTouchBlobs( root, touches, worktree );
-    std::vector<TouchedManifest> out;
-    for( const ManifestTouch& t : touches )
+    std::vector<std::string> names;
+    for( const std::string& rel : paths )
     {
-        const auto side = [ & ]( const std::string& rel, const std::string& sha, bool disk ) -> std::optional<std::string>
+        names.push_back( sideName( base, rel ) );
+        if( !target.empty() )
         {
-            const auto it = blob.find( sha );
-            return disk ? readManifestFile( root + "/" + rel ) : it != blob.end() ? std::optional( it->second ) : std::nullopt;
-        };
-        const std::optional<std::string> was = t.oldRel.empty() ? std::nullopt : side( t.oldRel, t.oldSha, false );
-        const std::optional<std::string> now = t.newRel.empty() ? std::nullopt : side( t.newRel, t.newSha, worktree );
-        if( ( !t.oldRel.empty() && !was ) || ( !t.newRel.empty() && !now ) || !batched )
+            names.push_back( sideName( target, rel ) );
+        }
+    }
+    gtl::btree_map<std::string, ManifestSide> sides;
+    const bool batched = crossref::catFileBatch( root, names, [ & ]( const std::string& name, std::string_view type, std::string_view bytes )
+    {
+        if( type == "missing" )
+        {
+            sides.emplace( name, ManifestSide{ true, std::nullopt } );
+        }
+        else if( type == "blob" && bytes.size() <= kDefaultMaxFileBytes )
+        {
+            sides.emplace( name, ManifestSide{ true, std::string( bytes ) } );
+        }
+        return true;   // another type, or a blob over the size ceiling: left unread, so its touch is disclosed
+    }, crossref::CatFileAsk::Names );
+    return { batched, std::move( sides ) };
+}
+
+// The working tree's side of a touched path: absent when no file is there (a deletion), unread when one is there but cannot be read.
+inline ManifestSide diskSide( const std::string& disk )
+{
+    std::error_code ec;
+    if( !std::filesystem::exists( disk, ec ) && !ec )
+    {
+        return ManifestSide{ true, std::nullopt };
+    }
+    std::optional<std::string> text = readManifestFile( disk );
+    return ManifestSide{ text.has_value(), std::move( text ) };
+}
+
+// Read both sides of every touched manifest path: the base side (and the target's in the pair form) from git, the working tree's
+// side from disk. A side that could not be read is disclosed and the touch dropped (a half-read manifest would invent adds).
+inline std::vector<TouchedManifest> readTouches( const std::string& root, const std::vector<std::string>& paths, const std::string& base, const std::string& target,
+                                                 DepFacts& facts )
+{
+    const auto [ batched, sides ] = readGitSides( root, paths, base, target );
+    const auto gitSide = [ & ]( const std::string& rev, const std::string& rel )
+    {
+        const auto it = sides.find( sideName( rev, rel ) );
+        return it != sides.end() ? it->second : ManifestSide{};
+    };
+    std::vector<TouchedManifest> out;
+    for( const std::string& rel : paths )
+    {
+        const ManifestSide was = gitSide( base, rel );
+        const ManifestSide now = target.empty() ? diskSide( root + "/" + rel ) : gitSide( target, rel );
+        if( !batched || !was.read || !now.read )
         {
             DISCLOSE( facts, DepFacts::DisclosureWhy::Unread, "deps: a touched manifest could not be read (git, size ceiling): its facts are missing" );
             continue;
         }
-        out.push_back( { t, was ? std::optional( depsOfText( t.oldRel, *was ) ) : std::nullopt, now ? std::optional( depsOfText( t.newRel, *now ) ) : std::nullopt } );
+        if( was.text || now.text )   // neither: a listed path that is a file on no side (a directory, a submodule)
+        {
+            const ManifestTouch t{ was.text ? rel : std::string(), now.text ? rel : std::string(), !was.text };
+            out.push_back( { t, was.text ? std::optional( depsOfText( rel, *was.text ) ) : std::nullopt, now.text ? std::optional( depsOfText( rel, *now.text ) ) : std::nullopt } );
+        }
     }
     return out;
 }
@@ -1000,7 +979,7 @@ inline std::size_t sharedNames( const DepManifest& a, const DepManifest& b )
     return std::size_t( std::ranges::count_if( a.decls, [ & ]( const DepDecl& d ) { return declOf( b, d.name ) != nullptr; } ) );
 }
 
-// The one deleted (or untracked) touch of file name `base`, or nullptr when there is none or more than one.
+// The one deleted (or added) touch of file name `base`, or nullptr when there is none or more than one.
 inline TouchedManifest* soleTouchNamed( std::vector<TouchedManifest>& ts, std::string_view base, bool deleted )
 {
     TouchedManifest* hit = nullptr;
@@ -1009,7 +988,7 @@ inline TouchedManifest* soleTouchNamed( std::vector<TouchedManifest>& ts, std::s
     {
         const bool         del = !t.touch.oldRel.empty() && t.touch.newRel.empty();
         const std::string& rel = deleted ? t.touch.oldRel : t.touch.newRel;
-        if( ( deleted ? del : t.touch.untracked ) && manifest_detail::baseName( rel ) == base )
+        if( ( deleted ? del : t.touch.added ) && manifest_detail::baseName( rel ) == base )
         {
             hit = &t;
             ++n;
@@ -1018,9 +997,10 @@ inline TouchedManifest* soleTouchNamed( std::vector<TouchedManifest>& ts, std::s
     return n == 1 ? hit : nullptr;
 }
 
-// An unstaged move: git lists the old path as deleted and the new one as untracked. A deleted manifest and an untracked one are the
-// same manifest moved when each is the only one of its file name on its side and at least half of the old one's names are in the new.
-inline void pairUntrackedMoves( std::vector<TouchedManifest>& ts )
+// A move: the changed-path listing names the old path (deleted) and the new one (untracked, or added in the index or the target
+// commit) apart, never as a rename. A deleted manifest and an added one are the same manifest moved when each is the only one of
+// its file name on its side and at least half of the old one's names are in the new.
+inline void pairAddedMoves( std::vector<TouchedManifest>& ts )
 {
     const auto only = [ & ]( std::string_view base, bool deleted ) { return soleTouchNamed( ts, base, deleted ); };
     for( TouchedManifest& gone : ts )
@@ -1067,30 +1047,64 @@ inline void addPointers( const IngestResult& judged, std::vector<DepFact>& rows 
         }
     }
 }
+
+// Whether a `status --porcelain` listing (the at= stamp's own +dirty probe) could name a manifest: an entry that is one by name,
+// a directory (an untracked directory is listed by its name alone), a quoted name, or a rename. The status letters are cut off
+// (the trimmed first line lost its leading blank).
+inline bool porcelainMayNameManifest( std::string_view porcelain )
+{
+    return std::ranges::any_of( wsdetail::segmentsOf( porcelain, '\n' ), []( std::string_view line )
+    {
+        const std::string_view path = line.size() > 3 && line[2] == ' ' ? line.substr( 3 ) : line.size() > 2 && line[1] == ' ' ? line.substr( 2 ) : line;
+        return path.ends_with( '/' ) || path.find( '"' ) != std::string_view::npos || path.find( " -> " ) != std::string_view::npos || readsManifest( path );
+    } );
+}
 }   // namespace depdetail
 
-// The dependency facts of the comparison `base`..`target` (`target` "": the working tree, its untracked manifests included), each
-// add pointed at what the judged tree's indexed manifests already hold.
-inline DepFacts dependencyDelta( const std::string& root, const std::string& base, const std::string& target, const IngestResult& judged )
+// The working tree's changed paths (crossref::worktreeChangedPaths), asked ONCE per answer: <deps> and unscanned_langs= both read
+// this listing, so the dependency facts start no git child of their own to find the manifests. `treeIsHead` (HeadBasis::treeIsHead:
+// no tracked file differs from HEAD and no indexed file is new): only an untracked file could be listed, so git is asked only when
+// the at= stamp's porcelain (asked for +dirty anyway, and remembered in a one-shot run) could name a manifest.
+inline crossref::GitListing worktreeChangedListing( const std::string& root, bool treeIsHead )
 {
-    DepFacts                   facts;
-    std::vector<ManifestTouch> touches;
-    const bool                 worktree = target.empty();
-    const bool listed = depdetail::rawDiffTouches( root, shSingleQuote( base ) + ( worktree ? std::string() : " " + shSingleQuote( target ) ), touches )
-                     && ( !worktree || depdetail::untrackedTouches( root, touches ) );
-    if( !listed )
+    if( treeIsHead && !depdetail::porcelainMayNameManifest( gitstamp::dirtyPorcelainJoined( root ) ) )
+    {
+        return crossref::GitListing{ {}, true };
+    }
+    return crossref::worktreeChangedPaths( root, gitHeadSha( root ) );
+}
+
+// The dependency facts of the comparison `base`..`target` (`target` "": the working tree, its untracked manifests included) over
+// `changed`, the changed-path listing the answer already holds (worktreeChangedListing, or rangeChangedPaths for a commit pair).
+// Only the manifests in it are read, both git sides through one `git cat-file --batch`. Each add is pointed at what the judged
+// tree's indexed manifests already hold.
+inline DepFacts dependencyDelta( const std::string& root, const crossref::GitListing& changed, const std::string& base, const std::string& target,
+                                 const IngestResult& judged )
+{
+    DepFacts facts;
+    if( !changed.ok )
     {
         DISCLOSE( facts, DepFacts::DisclosureWhy::Unread, "deps: git could not list the changed manifests: no dependency facts" );
         return facts;
     }
-    for( ManifestTouch& t : touches )
+    std::vector<std::string> paths;
+    for( const std::string& rel : changed.lines )
     {
-        t.oldRel = depdetail::readsManifest( t.oldRel ) ? t.oldRel : std::string();   // a side under a skipped directory is not read
-        t.newRel = depdetail::readsManifest( t.newRel ) ? t.newRel : std::string();
+        if( depdetail::readsManifest( rel ) && rel.find( '\n' ) != std::string::npos )
+        {
+            DISCLOSE( facts, DepFacts::DisclosureWhy::Unread, "deps: a touched manifest could not be read (git, size ceiling): its facts are missing" );
+        }
+        else if( depdetail::readsManifest( rel ) )   // a path under a skipped directory is not read
+        {
+            paths.push_back( rel );
+        }
     }
-    std::erase_if( touches, []( const ManifestTouch& t ) { return t.oldRel.empty() && t.newRel.empty(); } );
-    std::vector<depdetail::TouchedManifest> read = depdetail::readTouches( root, touches, worktree, facts );
-    depdetail::pairUntrackedMoves( read );
+    if( paths.empty() )
+    {
+        return facts;
+    }
+    std::vector<depdetail::TouchedManifest> read = depdetail::readTouches( root, paths, base, target, facts );
+    depdetail::pairAddedMoves( read );
     for( const depdetail::TouchedManifest& t : read )
     {
         std::vector<DepFact> rows = depFactsOf( t.was ? &*t.was : nullptr, t.touch.oldRel, t.now ? &*t.now : nullptr, t.touch.newRel );
