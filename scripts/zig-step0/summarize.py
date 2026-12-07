@@ -225,13 +225,13 @@ def main():
     w("in files that finished. `zero-width` is a finished file with an error flag and")
     w("no ERROR bytes: a MISSING token, or a node whose error cost is neither.")
     w("")
-    w("| corpus | pin | files | clean | clean % | ERROR bytes | file bytes | ERROR % | zero-width | timeout |")
-    w("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    w("| corpus | pin | files | clean | clean % | ERROR bytes | file bytes | ERROR % | zero-width | timeout | unread | too big |")
+    w("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for corpus_id, group in by_corpus.items():
         for run in group:
             s = run["stats"]
             w(
-                "| {corpus} | `{pin}` | {files} | {clean}/{finished} | {cp} | {eb} | {fb} | {ep} | {mo} | {to} |".format(
+                "| {corpus} | `{pin}` | {files} | {clean}/{finished} | {cp} | {eb} | {fb} | {ep} | {mo} | {to} | {re} | {tb} |".format(
                     corpus=corpus_id,
                     pin=run["pin_id"],
                     files=s["files"],
@@ -243,6 +243,8 @@ def main():
                     ep=pct(s["err_bytes"], s["file_bytes"], 3),
                     mo=s["missing_only"],
                     to=s["timeout"],
+                    re=s["read_error"],
+                    tb=s["too_big"],
                 )
             )
     w("")
@@ -263,12 +265,12 @@ def main():
         pooled[pin] = acc
     w("Pooled across the four corpora:")
     w("")
-    w("| pin | clean | clean % | ERROR bytes | file bytes | ERROR % | timeout |")
-    w("| --- | --- | --- | --- | --- | --- | --- |")
+    w("| pin | clean | clean % | ERROR bytes | file bytes | ERROR % | timeout | unread | too big |")
+    w("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for pin in pins:
         s = pooled[pin]
         w(
-            "| `{pin}` | {clean}/{finished} | {cp} | {eb} | {fb} | {ep} | {to} |".format(
+            "| `{pin}` | {clean}/{finished} | {cp} | {eb} | {fb} | {ep} | {to} | {re} | {tb} |".format(
                 pin=pin,
                 clean=s["clean"],
                 finished=s["finished"],
@@ -277,6 +279,8 @@ def main():
                 fb=s["file_bytes"],
                 ep=pct(s["err_bytes"], s["file_bytes"], 3),
                 to=s["timeout"],
+                re=s["read_error"],
+                tb=s["too_big"],
             )
         )
     w("")
@@ -394,9 +398,22 @@ def main():
 
     w("## Directories")
     w("")
-    w("ERROR-byte share by the first path component, using `v1.1.2`. The other pin")
-    w("matches these totals. `pkg/` is Ghostty's in-tree Zig packages, not a second")
-    w("dialect hidden under `src/`.")
+    def dir_totals(run):
+        buckets = collections.defaultdict(list)
+        for r in run["rows"]:
+            buckets[r["path"].split("/", 1)[0]].append(r)
+        return {top: cell_stats(rows) for top, rows in buckets.items()}
+
+    dirs_match = all(
+        len({repr(sorted(dir_totals(run).items())) for run in group}) == 1 for group in by_corpus.values()
+    )
+    w(f"ERROR-byte share by the first path component, using `{pins[0]}`.")
+    if dirs_match:
+        w("The other pin matches these totals.")
+    else:
+        w("The other pin's totals differ in at least one corpus; the files are listed in")
+        w("the pin-difference section.")
+    w("`pkg/` is Ghostty's in-tree Zig packages, not a second dialect hidden under `src/`.")
     w("")
     for corpus_id, group in by_corpus.items():
         run = group[0]
@@ -486,10 +503,18 @@ def main():
     other_err = sum(
         group[0]["stats"]["err_bytes"] for cid, group in by_corpus.items() if cid != "zig-std-0.15.1"
     )
-    w("`zig-std-0.15.1` is the cell under 95% clean. It is not a half-parsed library:")
-    w(f"its ERROR bytes are {pct(focus['err_bytes'], focus['file_bytes'], 3)} of that corpus,")
-    w(f"and the other three corpora together hold {other_err} ERROR bytes. The shapes are")
-    w("in the failure section. Vendoring can use the tagged pin. This step does not vendor")
+    below = [cid for cid, group in by_corpus.items()
+             if group[0]["stats"]["finished"] and group[0]["stats"]["clean"] * 100 < 95 * group[0]["stats"]["finished"]]
+    if below == ["zig-std-0.15.1"]:
+        w("`zig-std-0.15.1` is the cell under 95% clean. It is not a half-parsed library:")
+        w(f"its ERROR bytes are {pct(focus['err_bytes'], focus['file_bytes'], 3)} of that corpus,")
+        w(f"and the other three corpora together hold {other_err} ERROR bytes. The shapes are")
+        w("in the failure section.")
+    elif below:
+        w("Cells under 95% clean: " + ", ".join(f"`{cid}`" for cid in below) + ". The shapes are in the failure section.")
+    else:
+        w("Every cell is at or above 95% clean.")
+    w(f"Vendoring can use the recommended pin, `{best}`. This step does not vendor")
     w("it and does not extract symbols; the issue asked for the table first.")
     w("")
     if any(run["stats"]["timeout"] or run["stats"]["too_big"] or run["stats"]["read_error"] for run in runs):
