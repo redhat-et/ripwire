@@ -1,8 +1,8 @@
 ---
 name: ripwire-find-bug
 description: >
-  A SYMPTOM (crash, wrong output, failing test, error text, a slow profile) and no idea which code: ranks
-  candidates.
+  A SYMPTOM (crash, exception, wrong output, failing test, error text, a slow profile, 'my last edit broke it')
+  and no idea which code: ranks candidates.
 allowed-tools: Bash, Read
 ---
 
