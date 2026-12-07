@@ -5,6 +5,7 @@
 #   A.smali     — Lcom/example/A; with <init>, addOne(I)I, addTwo(I)I.
 #                 addTwo invokes Lcom/example/A; -> addOne(I)I (spaces around ->).
 #   Decoy.smali — Lcom/example/Decoy;->addOne(I)I, which must not receive that edge.
+#   R.smali     — Lcom/example/R; with an abstract run()V: a method with no statements stays bodyless.
 #
 # Indexed names keep the class and the JVM descriptor, so <init> stays intact and a
 # bare addOne does not collide across classes. Fields, const-string, switches,
@@ -94,6 +95,24 @@ grep -q 'FILE:Decoy.smali SYMS:2 MISSING:none EXTRA:none KINDS:True' "$TMP/parse
 grep -q 'EDGE_N:1 DECOY_HIT:0' "$TMP/parsed" \
     && ok "addTwo calls A.addOne once and not Decoy.addOne" \
     || no "edge: $( grep EDGE_N "$TMP/parsed" )"
+
+echo
+echo "=== body span: a method's statements are its body (LangFacts statementsAfterSignature) ==="
+# The grammar names no body field. Without the positional body start, addTwo would read as bodyless (decl_only=1) and
+# its sig= would run to .end method; the abstract run()V has no statements and must stay a declaration.
+$BIN "$FIX" --no-cache --defs="$TWO" >"$TMP/defs_two" 2>&1
+$BIN "$FIX" --no-cache --defs='Lcom/example/R;->run()V' >"$TMP/defs_run" 2>&1
+seen=$( grep -c '<d n=' "$TMP/defs_two" "$TMP/defs_run" | awk -F: '{ s += $2 } END { print s + 0 }' )
+[ "$seen" -eq 2 ] && ok "body span: premise — both --defs answers hold one definition row ($seen rows)" \
+                  || no "body span: premise — expected 2 definition rows, saw $seen"
+if grep -q 'sig=".method public addTwo(I)I"' "$TMP/defs_two" && ! grep -q 'decl_only=' "$TMP/defs_two"; then
+    ok "body span: addTwo has a body — its signature stops at the first statement"
+else
+    no "body span: addTwo reads as bodyless: $( grep -o '<d [^>]*>' "$TMP/defs_two" )"
+fi
+grep -q 'decl_only="1"' "$TMP/defs_run" \
+    && ok "body span: the abstract run()V (no statements) stays bodyless" \
+    || no "body span: run()V gained a body: $( grep -o '<d [^>]*>' "$TMP/defs_run" )"
 
 echo
 echo "=== determinism and warm == cold ==="

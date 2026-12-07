@@ -212,6 +212,7 @@ extern "C"
 #include "ingest_inert.h"
 #include "ingest_elixir.h"
 #include "ingest_clojure.h"
+#include "ingest_smali.h"       // Smali (#596): the class->signature key and the method body start
 #include "ingest_ruby.h"      // Ruby Rails/DSL capture lane (schema columns, Jbuilder typing, factories, class-side DSL walks) - carved verbatim 2026-10-12
 #include "ingest_importcap.h"
 #include "ingest_valuerefs.h"
