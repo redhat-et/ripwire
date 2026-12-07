@@ -295,7 +295,7 @@ jobs:
           exe="$( cygpath -u "$RW_EXE" )"
           cd "$( cygpath -u "$RUNNER_TEMP" )/rw test dir/elsewhere"
           rm -rf cachefx && cp -R "$( cygpath -u "$GITHUB_WORKSPACE" )/test/fixture" cachefx
-          blobs() { "$exe" cachefx --doctor > "$1" || true; grep -o '<c n="cache-dir"[^>]*>' "$1" | grep -o 'blobs="[0-9]*"' | tr -dc 0-9; }
+          blobs() { "$exe" cachefx --doctor > "$1" || true; grep -o '<c n="cache-dir"[^>]*>' "$1" | grep -o ' blobs="[0-9]*"' | tr -dc 0-9; }
           b0="$( blobs d0.xml )"
           grep -o '<c n="index-cache"[^>]*>' d0.xml | grep -o ' lean="[a-z-]*"'
           "$exe" cachefx > cold.xml
