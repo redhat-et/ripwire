@@ -341,6 +341,21 @@ static void keyWarmSnapshot( warmsnap::Session& snap, const IngestResult& result
     warmsnap::setTreeKey( snap, result.files, rootDir, scan.hash, extra, pinned );
 }
 
+// A rich run needs MODEL-RICH beside the model (the value-use references and the lexical statistics): without an intact one
+// for this tree the run builds its model from the blob, as before, and records the section (OPENCLAW-SNAP). Ok for a lean run.
+static warmsnap::Why richSectionWhy( warmsnap::Session& snap )
+{
+    if( !snap.richView )
+    {
+        return warmsnap::Why::Ok;
+    }
+    if( snap.richSection.empty() )
+    {
+        return warmsnap::Why::NoSection;
+    }
+    return warmsnap::sectionIntact( snap, warmsnap::Sec::Rich ) ? warmsnap::Why::Ok : warmsnap::Why::Checksum;
+}
+
 // The stored model for a tree replayTree() just vouched for, or false with `result` holding the crawl alone, as before.
 static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
 {
@@ -364,21 +379,7 @@ static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
     // there is nothing here to serve. That used to be a stat signature of the blob stored in the section and compared
     // here — a field that could be wrong about the binding, where the name cannot be.
     warmsnap::BlobFacts blob;
-    // A rich run needs MODEL-RICH beside it (the value-use references and the lexical statistics): without an intact one
-    // for this tree the run builds its model from the blob, as before, and records the section (OPENCLAW-SNAP).
-    const auto richRefused = [ & ]() noexcept -> warmsnap::Why
-    {
-        if( !snap.richView )
-        {
-            return warmsnap::Why::Ok;
-        }
-        if( snap.richSection.empty() )
-        {
-            return warmsnap::Why::NoSection;
-        }
-        return warmsnap::sectionIntact( snap, warmsnap::Sec::Rich ) ? warmsnap::Why::Ok : warmsnap::Why::Checksum;
-    }();
-    if( richRefused != warmsnap::Why::Ok )
+    if( const warmsnap::Why richRefused = richSectionWhy( snap ); richRefused != warmsnap::Why::Ok )
     {
         snap.richWhy = richRefused;
         return refuse( richRefused );
