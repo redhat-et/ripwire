@@ -150,7 +150,8 @@ inline void repriceAdded( std::string& doc, std::size_t added )
     const std::optional<forpages::detail::RootPriceSpan> s   = forpages::detail::rootPriceSpan( doc );
     const std::size_t                                    old = rootEstTokens( doc );
     if( !s || old == 0 ) { return; }
-    const std::size_t markupNow  = doc.size() - s->bodyBytes - s->attrLen;   // the attribute itself excluded: the fixpoint adds it back
+    // the attribute itself excluded (the fixpoint adds it back), and the unpriced literal locations, as pricePage leaves them out (#936)
+    const std::size_t markupNow  = doc.size() - s->bodyBytes - s->attrLen - s->locationBytes;
     const std::size_t pricedWas  = rw::tokensForEmittedBytes( markupNow - added + s->attrLen, rw::kBytesPerTokenDefault );
     const std::size_t restTokens = old > pricedWas ? old - pricedWas : 0;
     doc.replace( s->at, s->attrLen, rw::pricedRootAttrTokens( markupNow, rw::kBytesPerTokenDefault, restTokens, nullptr ) );
