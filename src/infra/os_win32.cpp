@@ -1857,13 +1857,12 @@ namespace
 // so a child process inherits exactly what this one was given unless the spelling had to change.
 void normalizePathVariable( const wchar_t* name )
 {
-    std::string value = environmentUtf8( name );
-    if( value.empty() )
+    const std::string before = environmentUtf8( name );
+    if( before.empty() )
     {
         return;
     }
-    const std::string before = value;
-    oswin::normalizePathArgInPlace( value.data() );
+    const std::string    value           = oswin::normalizedEnvPath( before );   // one path, never a list; "/c" is "C:/"
     bool                 ok              = false;
     const std::u16string programSpelling = utf16Of( value, ok );
     if( value != before && ok )

@@ -583,6 +583,36 @@ constexpr void normalizePathArgInPlace( char* text ) noexcept
     }
 }
 
+// The intake rewrite for ONE path-valued ENVIRONMENT variable (HOME, TMPDIR, RIPWIRE_CACHE_DIR, …): normalizePathArgInPlace's
+// rules for a single path, never a list — a ',' inside a directory name is just a byte, so "C:\cache,\d\data" keeps its
+// "/d/" — and a bare Git Bash drive ("/c") becomes that drive's ROOT, "C:/": "C:" alone is drive-relative, which
+// path_is_absolute rightly refuses. Not length-preserving, so it returns the new spelling.
+inline std::string normalizedEnvPath( std::string_view value )
+{
+    std::string out( value );
+    for( char& c : out )
+    {
+        if( c == '\\' )
+        {
+            c = '/';
+        }
+    }
+    if( out.size() >= 2 && out[ 0 ] == '/' && isDriveLetter( out[ 1 ] ) && ( out.size() == 2 || out[ 2 ] == '/' ) )
+    {
+        out[ 0 ] = asciiUpper( out[ 1 ] );
+        out[ 1 ] = ':';
+        if( out.size() == 2 )
+        {
+            out.push_back( '/' );
+        }
+    }
+    else if( out.size() >= 2 && isDriveLetter( out[ 0 ] ) && out[ 1 ] == ':' )
+    {
+        out[ 0 ] = asciiUpper( out[ 0 ] );
+    }
+    return out;
+}
+
 // POSIX code fails a path CLOSED by putting it under "/dev/null" — a device, so nothing below it can ever exist
 // (quality.h's cache ladder does this for an unsafe cache directory). On Windows that spelling would name "\\dev\\null\\..."
 // on the current drive, which any user may create. A path at or under "/dev/null/" is therefore rewritten to one that
