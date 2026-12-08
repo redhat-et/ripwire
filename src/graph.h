@@ -11424,13 +11424,21 @@ inline std::string_view canonicalCallQualifier( const Reference& r, const CallSc
 }
 
 // TORCH-OP-BRIDGE: the defs a registration's UNQUALIFIED `&fn` (or `TORCH_BOX( &fn )`) can name, narrowed in place. Written
-// unqualified, it is a free function visible where the registration sits, never a class member — so methods go; then the registering
-// file's own definition wins (`&mm` inside `namespace vllm::cutlass_w4a8` in w4a8_mm_entry.cu); else a namespace-scope-free one wins
-// over namespaced namesakes (`&greedy_argmax` at file scope is not `cpu_sampling::neon::greedy_argmax`). Each step only narrows a
-// list it leaves non-empty, so a registration keeps every target it had when no step can tell them apart (a CPU and a CUDA build of
-// one op, registered under two dispatch keys, stay two targets — both are real).
-inline void narrowTorchOpTargets( const IngestResult& ing, std::uint32_t regFile, std::vector<NodeId>& tgt )
+// unqualified, it is a free function visible where the registration sits, never a class member: a method, or a def whose scope is a
+// class or struct the tree defines (`Sm90RowOrScalarBroadcast<…>::get_workspace_size` for `&get_workspace_size`), goes for good — an
+// op whose function is defined outside the tree binds nothing. Then the registering file's own definition wins (`&mm` inside
+// `namespace vllm::cutlass_w4a8` in w4a8_mm_entry.cu); else a namespace-free one wins over namespaced namesakes (`&greedy_argmax` at
+// file scope is not `cpu_sampling::neon::greedy_argmax`). Those two steps only narrow a list they leave non-empty, so a registration
+// keeps every target no step can tell apart (a CPU and a CUDA build of one op, registered under two dispatch keys, stay two — both
+// are real).
+inline void narrowTorchOpTargets( const IngestResult& ing, const HashMap<std::string, char>& classNames, std::uint32_t regFile, std::vector<NodeId>& tgt )
 {
+    std::erase_if( tgt, [ & ]( NodeId c )
+    {
+        const Symbol&          s     = ing.symbols[ c ];
+        const std::string_view owner = std::string_view( s.scope ).substr( 0, s.scope.find( '<' ) );
+        return s.kind == SymKind::Method || ( !owner.empty() && classNames.contains( std::string( owner ) ) );
+    } );
     const auto keepOnly = [ & ]( auto&& keep )
     {
         if( std::ranges::any_of( tgt, keep ) )
@@ -11438,7 +11446,6 @@ inline void narrowTorchOpTargets( const IngestResult& ing, std::uint32_t regFile
             std::erase_if( tgt, [ & ]( NodeId c ) { return !keep( c ); } );
         }
     };
-    keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].kind != SymKind::Method; } );
     keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].fileId == regFile; } );
     keepOnly( [ & ]( NodeId c ) { return ing.symbols[ c ].scope.empty(); } );
 }
@@ -11749,13 +11756,13 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
                     pushCFamily( bit->second );
                 }
             }
+            if( ba.kind == BindKind::TorchOp && ba.targetScope.empty() )
+            {
+                narrowTorchOpTargets( ing, classNames, ba.fileId, tgt );
+            }
             if( tgt.empty() )
             {
                 continue; // target not an in-repo C/C++ def → no alias edge
-            }
-            if( ba.kind == BindKind::TorchOp && ba.targetScope.empty() && tgt.size() > 1 )
-            {
-                narrowTorchOpTargets( ing, ba.fileId, tgt );
             }
             rw::SmallVec<NodeId, 2>& slot = ba.kind == BindKind::Pybind  ? pybindAlias[ ba.aliasName ]
                                           : ba.kind == BindKind::TorchOp ? torchOpAlias[ ba.aliasName ]
