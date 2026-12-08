@@ -666,6 +666,7 @@ for _g in \
     gdscriptcheck \
     gendocsmergecheck \
     genericskipcheck \
+    genexprcheck \
     genrecallcheck \
     gitchildoptscheck \
     gitenvhermeticcheck \
