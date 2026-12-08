@@ -37,7 +37,7 @@ namespace rw::warmsnap
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots and includeAdjMemo (derived on first use), and the five
 // multi-root vectors (MULTIROOT-WARMSNAP: a workspace load rebuilds them, with the labeled files, from each root's replayed crawl
 // and the roots themselves: workspace.h appendLabeledCrawl / setWorkspaceRootTables).
-static_assert( sizeof( IngestResult ) == 1296 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
+static_assert( sizeof( IngestResult ) == 1320 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
 
@@ -380,6 +380,8 @@ inline void writeSideFamilies( Out& o, const IngestResult& ing )
     o.u64( ing.constructHits.size() );
     for( const ConstructHit& h : ing.constructHits ) { o.u32( h.fileId ); o.u32( h.startByte ); o.u32( h.line ); o.u8( h.tag ); }
     o.u8( ing.constructHitsForFiles == ing.files.size() ? 1 : 0 );
+    o.u64( ing.prunedLex.size() );   // MINIFIED-NEUTRAL: the dropped minified-line defs' corpus statistics (lexical.h tallyPrunedLex)
+    for( const PrunedLexStats& pl : ing.prunedLex ) { o.u32( pl.fileId ); o.u32( pl.defCount ); o.u64( pl.dlWeighted ); o.vec( pl.tokenHashes ); o.vec( pl.tokenDfs ); }
     o.u64( ing.bindingAliases.size() );
     for( const BindingAlias& a : ing.bindingAliases ) { o.u32( a.fileId ); o.u8( std::uint8_t( a.kind ) ); o.u8( a.lowConf ? 1 : 0 ); o.str( a.aliasName ); o.str( a.targetName ); o.str( a.targetScope ); }
     o.u64( ing.routeDefs.size() );
@@ -769,6 +771,18 @@ inline void readSideFamilies( In& in, IngestResult& ing, std::size_t fileCount )
         ing.constructHits.push_back( h );
     }
     ing.constructHitsForFiles = in.u8() != 0 ? fileCount : SIZE_MAX;
+    for( std::size_t i = 0, n = in.count( 32 ); i < n && in.ok; ++i )   // 2×u32 + u64 + two empty arrays' u64 counts
+    {
+        PrunedLexStats pl;
+        pl.fileId = in.u32();  pl.defCount = in.u32();  pl.dlWeighted = in.u64();
+        in.vec( pl.tokenHashes );
+        in.vec( pl.tokenDfs );
+        in.ok = in.ok && VALIDATE( pl.fileId < fileCount && pl.tokenHashes.size() == pl.tokenDfs.size()
+                                   && ( ing.prunedLex.empty() || ing.prunedLex.back().fileId < pl.fileId )
+                                   && std::ranges::adjacent_find( pl.tokenHashes, std::greater_equal<>{} ) == pl.tokenHashes.end(),
+                                   "warmsnap: a pruned-def statistics row does not fit this model" );
+        ing.prunedLex.push_back( std::move( pl ) );
+    }
     for( std::size_t i = 0, n = in.count( 18 ); i < n && in.ok; ++i )
     {
         BindingAlias a;

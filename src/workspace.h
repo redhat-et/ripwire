@@ -486,6 +486,11 @@ inline IngestResult mergeWorkspaceIngests( const std::vector<WorkspaceRoot>& roo
             }
             m.constructHitsForFiles = fileOff + p.files.size();
         }
+        for( PrunedLexStats& pl : p.prunedLex )   // MINIFIED-NEUTRAL: the dropped defs' corpus statistics ride their file's id
+        {
+            pl.fileId += fileOff;
+            m.prunedLex.push_back( std::move( pl ) );
+        }
         for( Symbol& s : p.symbols )
         {
             s.id     += symOff;
