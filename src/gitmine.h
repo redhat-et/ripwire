@@ -4500,24 +4500,44 @@ inline bool applyCoChangeBoost( const IngestResult& ing, const std::vector<std::
 // active scope (CLI --since=REV|DATE, see gitmine.h resolveSinceScope) overrides it with the resolved
 // window — REV form as the resolved commit's deterministic `<sha>..` range, date form as `--since=DATE`
 // (wall-clock-relative).
-inline bool gitChurnCounts( const std::string& root, const rw::IngestResult& ing, std::vector<std::uint32_t>& out, const char* since, const rw::SinceScope* scope = nullptr,
-                     std::uint32_t onlyRoot = UINT32_MAX )   // multi-root §5: count ONLY files of that root
+// Its git half (gitChurnTally) reads no ingest: GIT-WAIT (--html) runs it on a worker before the ingest and hands the tally
+// to gitChurnCounts afterwards (main.cpp startHtmlChurnTally) — the same child, the same counts.
+struct ChurnTally
+{
+    rw::HashMap<std::string, std::uint32_t> counts;   // repo-relative path → # commits touching it
+    bool                                    notRun = false;
+};
+
+// The git half: one walk over the window, tallied per repo-relative path. Reads no ingest.
+inline ChurnTally gitChurnTally( const std::string& root, const char* since, const rw::SinceScope* scope = nullptr )
 {
     const std::string windowArgs = rw::historyWindowArgs( root, scope, since );
     // Through THE record walk (forEachGitLogRecord): the same paths, with its --no-renames, its budget and its cut disclosure.
-    rw::HashMap<std::string, std::uint32_t> counts;   // repo-relative path → # commits touching it
+    ChurnTally           tally;
     const rw::GitLogWalk walk = rw::forEachGitLogRecord( root, windowArgs, rw::GitWalkKind::ChurnCounts, [ & ]( const rw::GitLogRecord& rec )
     {
         for( const std::string& p : rec.paths )
         {
-            ++counts[p];
+            ++tally.counts[p];
         }
     } );
-    if( walk.notRun )
+    tally.notRun = walk.notRun;
+    return tally;
+}
+
+// The ingest half rides gitChurnCounts itself: `prefetched` is a tally the caller already walked (main.cpp's --html worker);
+// null walks it here. False when git could not be mined or no in-window commit touched anything.
+inline bool gitChurnCounts( const std::string& root, const rw::IngestResult& ing, std::vector<std::uint32_t>& out, const char* since, const rw::SinceScope* scope = nullptr,
+                     std::uint32_t onlyRoot = UINT32_MAX,   // multi-root §5: count ONLY files of that root
+                     const ChurnTally* prefetched = nullptr )
+{
+    const ChurnTally  walked = prefetched != nullptr ? ChurnTally{} : gitChurnTally( root, since, scope );
+    const ChurnTally& tally  = prefetched != nullptr ? *prefetched : walked;
+    if( tally.notRun )
     {
         return false;
     }
-    if( counts.empty() )
+    if( tally.counts.empty() )
     {
         return false;   // no in-window commit touched anything — the caller's "empty churn" case, NOT an error (see --hotspots' two causes)
     }
@@ -4528,7 +4548,7 @@ inline bool gitChurnCounts( const std::string& root, const rw::IngestResult& ing
     // silently overwrote a subdirectory file's with the same basename, on --hotspots and on --for's churn=
     // lens alike. The shared mapper prefers an EXACT repo-relative match, otherwise the least-unexplained
     // prefix, and refuses (disclosing it) on a tie.
-    rw::mapChurnCountsOntoFiles( counts, ing, out, onlyRoot );
+    rw::mapChurnCountsOntoFiles( tally.counts, ing, out, onlyRoot );
     return true;
 }
 // THE per-file churn mining every churn-consuming verb shares: one window, one multi-root merge rule, one

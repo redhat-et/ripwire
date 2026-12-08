@@ -543,6 +543,10 @@ std::optional<int> runEditPreviewGuard( const rw::Config& c )
     return std::nullopt;
 }
 
+// The window --html's churn lens mines, in ONE spelling: mined with it (early, startHtmlChurnTally, or inline) and then printed
+// by the page's churn legend, so the page never claims a horizon the run did not mine.
+constexpr const char* kHtmlChurnWindow = "18 months ago";
+
 struct MainDispatch
 {
     const rw::Config&                     cfg;
@@ -579,6 +583,8 @@ struct MainDispatch
     bool                                   gradeSet = false;        // S3 GRADE-REACH: this verb render IS the answer served (the bare verb, or a
                                                                     //   routed one) and the grade is on: the callers / defs / grep emitters print
                                                                     //   set= (answergrade.h). A render read by code, or a --for block's, never does.
+    std::future<rw::ChurnTally>*           htmlChurnTally = nullptr; // GIT-WAIT: --html's churn walk, started beside the ingest (null or
+                                                                    //   already taken: the html block mines it inline, as before)
 };
 
 }   // namespace — part 1: the shared preamble helpers + the verb-dispatch context
@@ -2413,8 +2419,11 @@ int runDefaultMap( const MainDispatch& d )
         // be a bare literal here and the legend said only "0 1-2 3-9 10-29 30+" — five buckets of an unnamed
         // unit over an unstated horizon, which reads as "commits ever". Naming a constant and passing it is
         // what keeps the page from making a claim the run cannot back.
-        static constexpr const char* kHtmlChurnWindow = "18 months ago";
-        const bool htmlChurnOk = mineChurnPerFile( ing, root, multiRoot, ws, std::string_view(), htmlScope, kHtmlChurnWindow, htmlChurn );
+        // (kHtmlChurnWindow, above MainDispatch.) GIT-WAIT: the walk's git half usually ran beside the ingest; its tally maps here.
+        const bool       isPrefetched = d.htmlChurnTally != nullptr && d.htmlChurnTally->valid();
+        const ChurnTally prefetched   = isPrefetched ? d.htmlChurnTally->get() : ChurnTally{};
+        const bool htmlChurnOk = isPrefetched ? gitChurnCounts( root, ing, htmlChurn, kHtmlChurnWindow, nullptr, UINT32_MAX, &prefetched )
+                                              : mineChurnPerFile( ing, root, multiRoot, ws, std::string_view(), htmlScope, kHtmlChurnWindow, htmlChurn );
 
         // tested for the --color-by=tested lens: QMetrics is computed upstream only under
         // --metrics/--for/--exemplar, so on a bare --html run testedPtr is null and every node would
@@ -4234,6 +4243,65 @@ static bool isOneShotStampedFor( const rw::Config& cfg, bool multiRoot, const ch
     }
     const std::string_view verb( winner );
     return verb == "--help-task" || ( cfg.helpTask.empty() && verb == "--for" );
+}
+
+// GIT-WAIT: a one-shot --html over one root (the map's own path: no report verb won). Its page asks git the stamp's questions
+// (htmlProvenanceFor → stampAt) and one churn walk, each serially on the main thread after the graph, so their children set
+// the page's floor. They read nothing the run produces, so they start here, beside the ingest: the STAMP record and the early
+// status probe exactly as a --for's, the churn walk's git half and HEAD's sha on workers. Every consumer joins where it read
+// the answer before; same commands, same answers, same count.
+// Test hook (test/gitwaitcheck.sh (M)): RIPWIRE_TEST_GITWAIT_MUTANT=serial runs --html's git questions inline, as before this
+// lane — the gate's serial control, and the mutant its critical-path bound must catch.
+inline constexpr std::string_view kGitWaitMutantNames[] = { "serial" };
+
+static bool isOneShotHtml( const rw::Config& cfg, bool multiRoot, const char* winner )
+{
+    return cfg.html && winner == nullptr && !multiRoot && cfg.roots.size() == 1 && rw::envChoice( "RIPWIRE_TEST_GITWAIT_MUTANT", kGitWaitMutantNames ) == 0;
+}
+
+// The early status probe may start only when no write of this run can land in the work tree before stampAt reads it: the
+// caches (writesStayOutsideWorkTree) and, for --html=FILE, the page itself — base opened it before the stamp's status ran.
+static bool isEarlyStatusSafe( const rw::Config& cfg, const std::string& root, bool isHtml )
+{
+    return rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile )
+        && ( !isHtml || cfg.htmlFile.empty() || rw::gitstamp::writesStayOutsideWorkTree( root, cfg.htmlFile ) );
+}
+
+// The churn walk's git half (gitmine.h gitChurnTally), on a worker. Invalid when not wanted: the html block then mines inline.
+static std::future<rw::ChurnTally> startHtmlChurnTally( bool isWanted, const std::string& root )
+{
+    if( !isWanted )
+    {
+        return {};
+    }
+    try
+    {
+        return std::async( std::launch::async, [ root ] { return rw::gitChurnTally( root, kHtmlChurnWindow ); } );
+    }
+    catch( const std::system_error& )   // no thread: the html block mines inline, exactly as before
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "an early worker could not start a thread, so its consumer runs the same step inline: same bytes" );
+        return {};
+    }
+}
+
+// HEAD's sha, asked on a worker so stampAt finds it answered. Only while the per-process memo is armed for this root (else the
+// later ask would be a second child) and only on a git root (stampAt asks nothing off one).
+static std::future<void> startHtmlHeadProbe( bool isWanted, const std::string& root )
+{
+    if( !isWanted || !rw::gitcallmemo::isArmedFor( root ) || !rw::hasEnclosingGitRepo( root ) )
+    {
+        return {};
+    }
+    try
+    {
+        return std::async( std::launch::async, [ root ] { static_cast<void>( rw::quality::gitHeadSha( root ) ); } );
+    }
+    catch( const std::system_error& )   // no thread: stampAt asks HEAD itself, exactly as before
+    {
+        DISCLOSE( Diagnostics::answerUnchanged, "an early worker could not start a thread, so its consumer runs the same step inline: same bytes" );
+        return {};
+    }
 }
 
 // GIT-SPAWN-DIET-2: under RIPWIRE_STATS, `ripwire: stats <verb> git_spawns=N` when the run's dispatch returns — every child it
@@ -6446,10 +6514,14 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     rw::gitcallmemo::Session   gitMemo;
     gitMemo.arm( root, !multiRoot && cfg.roots.size() <= 1 );
     gitMemo.rememberStatusWhen( [ &root, &cfg ] { return rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ); } );
-    const bool                 isStampedFor = isOneShotStampedFor( cfg, multiRoot, verbPrec.winner );
+    const bool                 isHtml       = isOneShotHtml( cfg, multiRoot, verbPrec.winner );   // GIT-WAIT
+    const bool                 isStampedFor = isOneShotStampedFor( cfg, multiRoot, verbPrec.winner ) || isHtml;
     rw::gitstampcache::Session gitStampSession;
     gitStampSession.arm( root, isStampedFor && !cfg.noCache );
-    const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isStampedFor && rw::gitstamp::writesStayOutsideWorkTree( root, cfg.cacheFile ) );
+    const bool                 isEarlyStatus = isStampedFor && isEarlyStatusSafe( cfg, root, isHtml );
+    const rw::gitstamp::DirtyPrefetch dirtyPrefetch( root, isEarlyStatus );
+    std::future<rw::ChurnTally> htmlChurnTally = startHtmlChurnTally( isHtml, root );
+    const std::future<void>     htmlHeadProbe  = startHtmlHeadProbe( isHtml, root );
     // QD-SPAWN-DIET: a one-shot bare --quality-delta archives HEAD on a worker beside the working-tree ingest when the run will
     // read that tree (quality.h HeadTreePrefetch).
     const bool                 isBareQd = cfg.qualityDelta && cfg.qualityDeltaRange.empty() && !cfg.qualityBaseline && !multiRoot
@@ -6883,7 +6955,8 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
     const MainDispatch dsp{ cfg, ing, g, root, multiRoot, ws, fanIn, fanInPtr, qmetrics,
                            ampPtr, cboPtr, testedPtr, lcom4Ptr, impurePtr, forChurn, redactCounts, redactPtr, notesPtr,
                            notesDegraded, grepPhases.valid ? &grepPhases : nullptr, needsValueUses, /*pageRowCap=*/-1, /*pageRowsOut=*/nullptr,
-                           /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ) };
+                           /*grepEncEveryRow=*/false, /*gradeSet=*/rw::answergrade::answerGradeOn( cfg.answerGradeSpec ),
+                           /*htmlChurnTally=*/htmlChurnTally.valid() ? &htmlChurnTally : nullptr };
 
     // Every verb from here on answers from the built graph: its query and its emit are this scope (the self-profile's
     // "after the graph" share; the verbs' own scopes nest inside it).
