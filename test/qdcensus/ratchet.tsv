@@ -1,0 +1,26 @@
+# test/qdcensus/ratchet.tsv -- the whole-tree quality ratchet printed by test/qdcensuscheck.sh (measured by test/qdcensus/census.py).
+# quality-delta blocks a diff that makes existing code worse; it never tightened the tree itself, so slow creep passed every
+# per-PR gate. Each ceiling is the most src/ may hold, counted from the binary under test:
+#   fns_over_1000_lines  functions and methods with loc > 1000          (--metrics)
+#   tangle_s_ge_6        functions with tangle S >= 6                   (--metrics tangle=)
+#   ccx_ge_90, ccx_ge_60 functions with cognitive complexity >= 90 / 60 (--metrics ccx=)
+#   params_ge_10         functions with params >= 10                    (--metrics params=)
+#   dup_loc              lines inside --clones groups                   (--clones dup_loc=)
+# Same rule as test/langidentity/ratchet.tsv: a count may fall (lower its number in the commit that removes the debt; the gate
+# prints the new number) and may never rise. The one way up is an owner-approved row, one per raise:
+#   raise<TAB>METRIC<TAB>NEW-CEILING<TAB>owner-approved YYYY-MM-DD<TAB>why
+# A change of the measurement rule (what a row counts, the --metrics flags, the clone window) re-pins instead: recount every
+# ceiling under the new rule, bump "rule" here and RULE in census.py together, and add a RE-PIN LOG row
+#   repin<TAB>RULE<TAB>YYYY-MM-DD<TAB>why        (rule 1 is the first pin and needs none)
+# Not counted: primitive locals >= 15 with >= 3 non-canonical short names (47 on 2026-11-30) -- the index has no bulk
+# local-type text, so the figure came from a one-off structural query, not a verb the gate can run.
+# 2026-11-30 first pin, from the dev binary (0.7.0-dev.59) on origin/main a83ce6783. Same counts as the 11-30 scan in
+# tmp/orch-1130/qd-improve (5 / 58 / 66 / 131 / 45 / 3283); 11-04 baseline (reports/qd-ratchet-s0.md, d71546803, older
+# binary): params >= 10 was 31, dup_loc 3103, over-1000-line functions 6.
+rule	1
+fns_over_1000_lines	5
+tangle_s_ge_6	58
+ccx_ge_90	66
+ccx_ge_60	131
+params_ge_10	45
+dup_loc	3283
