@@ -23,9 +23,10 @@
 //
 // BASES. The proven implementors edges, plus the edge buildGraph never draws: a base clause spelled with a RENAMED import
 // (`from m import Command as RunserverCommand`; class Command(RunserverCommand)), where no class has the written name so the map holds
-// nothing. That one is read here, for this element only, under the resolver's own rule for a renamed import (buildPythonImportPins,
+// nothing. That one is read for this element only, under the resolver's own rule for a renamed import (buildPythonImportPins,
 // the module-scope rebind table, the star-import and dynamic-namespace marks, the endpoint's one binding: the tables pythonRenamedImportPin
-// reads) and a full module path; it enters no graph table (--lego keeps its answer).
+// reads) and a full module path. buildGraph derives it once from those tables (selfhookbases.h) and keeps it apart on the graph
+// (Graph::renamedImportBases, stored in the warm snapshot); it enters no other graph table (--lego keeps its answer).
 //
 // WHEN. A served Python method (an auto <bodies> body, a fold/slot body, or a member the task names of a class served whole) of a non-test class, whose name has two or more definitions
 // in the inheritance cone of its class, with at least one site in a base class. The default regime and the XML dialect (the dispatch
@@ -35,7 +36,9 @@
 
 #include "crossref.h"        // crossref::wholeWordAt
 #include "filter.h"          // isTestSymbol
-#include "graph.h"           // readTextIfPresent, the renamed-import tables, pythonClassScopeChain
+#include "graph.h"           // readTextIfPresent, pythonClassScopeChain, Graph::renamedImportBases and the family rows (selfhookbases.h), gExternalVetoBuilds
+#include "infra/emit.h"      // rw::emitTo — the RIPWIRE_STATS `[stats] selfhook` line
+#include "memstats.h"        // memstats::enabled — RIPWIRE_STATS gates that line
 #include "infra/fieldid.h"   // fieldChild
 #include "infra/namesplit.h" // trimTrailing
 #include "infra/sortutil.h"    // sortutil::svLess: the explicit byte order for a string_view key (portablebuildcheck #6)
@@ -103,33 +106,6 @@ static_assert( kForSelfHookLegend.find( ';', 1 ) == std::string_view::npos && kF
 
 namespace selfhook_detail
 {
-// The mechanism's family rows (CONTRIBUTING "Family rows"): the languages whose methods call their overrides through a receiver spelled
-// in the source, and how that spelling reads. A language without a row carries no element.
-struct FamilyRow
-{
-    Lang             lang;
-    std::string_view memberImportMark;   // a Binding's importedName prefix for a member import; the member follows it
-    std::string_view selfRecv;    // the instance receiver, recorded as RecvKind::ThisObj
-    std::string_view classRecv;   // the class receiver, a plain name: it counts only as the first parameter of a class method
-    std::string_view probe;       // true when the object has the attribute, the name in a string
-    std::string_view fetch;       // the attribute by string
-    std::string_view abstractRaise;
-    std::string_view abstractMark;
-    std::string_view staticMark;   // the decorators that take no instance receiver
-    std::string_view classMark;
-};
-inline constexpr FamilyRow kFamilyRows[] = {
-    { Lang::Python, kPythonFromMemberMark, "self", "cls", "hasattr", "getattr", "NotImplementedError", "abstractmethod", "staticmethod", "classmethod" },
-};
-inline const FamilyRow* familyRow( Lang l ) noexcept
-{
-    switch( l )   // a switch, not a language-equality predicate: the language-identity ratchet counts those in shared files
-    {
-        case Lang::Python: return &kFamilyRows[0];
-        default:           return nullptr;
-    }
-}
-
 // ── the parse ────────────────────────────────────────────────────────────────────────────────────────────────
 
 // One file's bytes and their parse. A file that cannot be read or parsed is unusable: every question about it answers "no", which claims nothing.
@@ -613,162 +589,10 @@ inline bool provenEdge( const Graph& g, NodeId base, std::size_t childIx ) noexc
     return base < g.implementorBound.size() && childIx < g.implementorBound[ base ].size() && g.implementorBound[ base ][ childIx ] == static_cast<std::uint8_t>( BaseBound::Proven );
 }
 
-// `a.b.c` from `dir/x.py` (a leading dot climbs from the file's directory) to the ONE indexed file it names, kNoFile for none or several.
-// An absolute module names its whole path from the indexed root (or under one `src/`): a suffix match would bind `logging` to a
-// vendored `compat/logging.py`, and the standard library's module is not in the tree.
-inline std::uint32_t moduleFileOf( const IngestResult& ing, std::string_view module, std::uint32_t fromFile )
-{
-    std::string stem;
-    bool        relative = false;
-    if( module.starts_with( '.' ) )
-    {
-        relative = true;
-        stem     = rootRelPath( ing, fromFile );
-        for( ; module.starts_with( '.' ); module.remove_prefix( 1 ) )
-        {
-            const std::size_t slash = stem.rfind( '/' );
-            stem.resize( slash == std::string::npos ? 0 : slash );
-        }
-        if( !stem.empty() )
-        {
-            stem += '/';
-        }
-    }
-    for( const char c : module )
-    {
-        stem += c == '.' ? '/' : c;
-    }
-    std::uint32_t found = kNoFile;
-    for( std::uint32_t f = 0; f < ing.files.size(); ++f )
-    {
-        const std::string_view path = rootRelPath( ing, f );
-        for( const std::string_view tail : { std::string_view( ".py" ), std::string_view( "/__init__.py" ) } )
-        {
-            const std::size_t whole = stem.size() + tail.size();
-            const bool        hit   = path.size() == whole ? path.starts_with( stem ) && path.ends_with( tail )
-                                                           : !relative && path.size() == whole + 4 && path.starts_with( "src/" ) && path.substr( 4 ).starts_with( stem )
-                                                                 && path.ends_with( tail );
-            if( !hit )
-            {
-                continue;
-            }
-            if( found != kNoFile && found != f )
-            {
-                return kNoFile;
-            }
-            found = f;
-        }
-    }
-    return found;
-}
-// The (derived, base) edges a renamed import states (see BASES above). The resolver's rule for the written name decides whether it means the
-// import: every import of it in the file is that one module-scope rename, nothing at module scope binds it again (an assignment, a class or
-// def, a for/with/except target, a global), no star import or dynamic namespace write may bind it, and the derived class sits at module scope
-// (a base clause evaluates where the class is written). The import names ONE module file by its full path that the graph's own table agrees on,
-// whose module scope binds the member only by its one module-level class. Anything else leaves the edge out: a floor.
-inline void addRenamedImportBases( const IngestResult& ing, std::vector<std::pair<NodeId, NodeId>>& edges )
-{
-    struct Renamed
-    {
-        std::uint32_t    file;
-        std::string_view var;
-        std::string_view member;
-        std::string_view module;
-    };
-    std::vector<Renamed> renamed;
-    for( const Binding& b : ing.bindings )
-    {
-        if( b.kind != LocalBindKind::Import || b.fromSymbol != kNoNode || b.importedName == "module" )
-        {
-            continue;
-        }
-        const std::string_view imported = b.importedName;
-        for( const FamilyRow& row : kFamilyRows )
-        {
-            if( imported.starts_with( row.memberImportMark ) && imported.substr( row.memberImportMark.size() ) != b.var )
-            {
-                renamed.push_back( Renamed{ b.fileId, b.var, imported.substr( row.memberImportMark.size() ), b.typeName } );
-            }
-        }
-    }
-    if( renamed.empty() )
-    {
-        return;
-    }
-    const auto key = []( const Renamed& r ) { return std::pair( r.file, r.var ); };
-    const auto keyLess = []( const auto& a, const auto& b ) { return a.first != b.first ? a.first < b.first : sortutil::svLess( a.second, b.second ); };
-    std::ranges::sort( renamed, [ & ]( const Renamed& a, const Renamed& b ) { return keyLess( key( a ), key( b ) ); } );
-    struct Clause
-    {
-        const Reference* ref;
-        const Renamed*   entry;
-    };
-    std::vector<Clause> clauses;
-    for( const Reference& r : ing.references )
-    {
-        if( !r.isInherit || !r.memberRoot.empty() || r.fromSymbol >= ing.symbols.size() || familyRow( r.lang ) == nullptr )
-        {
-            continue;
-        }
-        const std::pair written( r.fileId, std::string_view( r.calleeName ) );
-        const auto      hit = rw::sortutil::equalRange( renamed, written, keyLess, key );
-        if( hit.size() == 1 )
-        {
-            clauses.push_back( Clause{ &r, &hit.front() } );
-        }
-    }
-    if( clauses.empty() )
-    {
-        return;
-    }
-    const ExternalVetoTables veto    = buildExternalVetoTables( ing );
-    const PythonImportPins   imports = buildPythonImportPins( ing, veto.pythonMultiFileClasses );
-    // the module-level classes by (name, file), to find the one a member names
-    std::vector<std::tuple<std::string_view, std::uint32_t, NodeId>> classes;
-    for( NodeId c = 0; c < ing.symbols.size(); ++c )
-    {
-        const Symbol& s = ing.symbols[c];
-        if( familyRow( s.lang ) != nullptr && ReceiverEvidence::classLike( s.kind ) )
-        {
-            classes.emplace_back( s.name, s.fileId, c );
-        }
-    }
-    const auto classKeyLess = []( const auto& a, const auto& b ) { return a.first != b.first ? sortutil::svLess( a.first, b.first ) : a.second < b.second; };
-    const auto classLess = []( const auto& a, const auto& b )
-    {
-        return std::get<0>( a ) != std::get<0>( b ) ? sortutil::svLess( std::get<0>( a ), std::get<0>( b ) ) : std::pair( std::get<1>( a ), std::get<2>( a ) ) < std::pair( std::get<1>( b ), std::get<2>( b ) );
-    };
-    std::ranges::sort( classes, classLess );
-    std::string       buf;
-    const auto        rebound = [ & ]( std::uint32_t file, std::string_view name ) { return veto.pythonModuleRebind.contains( fileNameKey( buf, file, name ) ); };
-    for( const Clause& c : clauses )
-    {
-        const Reference& r  = *c.ref;
-        const auto       it = imports.renamed.find( fileNameKey( buf, r.fileId, r.calleeName ) );
-        if( it == imports.renamed.end() || it->second != c.entry->member || rebound( r.fileId, r.calleeName ) || rebound( r.fileId, kPythonDynamicWrite )
-            || ( r.fileId < veto.pythonScopes.starTargets.size() && !veto.pythonScopes.starTargets[ r.fileId ].empty() )
-            || !pythonClassScopeChain( ing, veto, r.fromSymbol ).empty() )
-        {
-            continue;
-        }
-        const std::uint32_t file = moduleFileOf( ing, c.entry->module, r.fileId );
-        const auto          mf   = veto.memberImportFile.find( fileNameKey( buf, r.fileId, r.calleeName ) );
-        if( file == kNoFile || mf == veto.memberImportFile.end() || mf->second != file || rebound( file, kPythonDynamicWrite ) || !pythonEndpointBindsOnlyByClass( veto, file, c.entry->member ) )
-        {
-            continue;
-        }
-        const auto named = rw::sortutil::equalRange( classes, std::pair( c.entry->member, file ), classKeyLess,
-                                                     []( const auto& t ) { return std::pair( std::get<0>( t ), std::get<1>( t ) ); } );
-        if( named.size() == 1 && pythonClassScopeChain( ing, veto, std::get<2>( named.front() ) ).empty() )
-        {
-            edges.emplace_back( r.fromSymbol, std::get<2>( named.front() ) );
-        }
-    }
-}
-
 // Every (child, base) edge the index proves, ascending: buildGraph binds a base NAME to every same-named class, so a by-name edge is exactly
-// the namesake crossing this element must not make.
-inline std::vector<std::pair<NodeId, NodeId>> provenParents( const IngestResult& ing, const Graph& g )
+// the namesake crossing this element must not make. The renamed-import bases are buildGraph's too (selfhookbases.h), read off the graph:
+// a served run's graph is the snapshot's, so no resolver table is built here.
+inline std::vector<std::pair<NodeId, NodeId>> provenParents( const Graph& g )
 {
     std::vector<std::pair<NodeId, NodeId>> out;
     for( NodeId base = 0; base < g.implementors.size(); ++base )
@@ -781,7 +605,7 @@ inline std::vector<std::pair<NodeId, NodeId>> provenParents( const IngestResult&
             }
         }
     }
-    addRenamedImportBases( ing, out );
+    out.insert( out.end(), g.renamedImportBases.begin(), g.renamedImportBases.end() );
     std::ranges::sort( out );
     return out;
 }
@@ -1297,8 +1121,13 @@ inline std::string renderForSelfHooks( const SelfHookInputs& in, std::span<const
     {
         return {};
     }
+    if( memstats::enabled() )
+    {
+        // PY-SELFHOOK-VETO (test/selfhookvetocheck.sh): the process's whole-corpus veto-table builds so far, 0 on a served run
+        rw::emitTo( stderr, "[stats] selfhook veto_builds={}\n", gExternalVetoBuilds.load( std::memory_order_relaxed ) );
+    }
     const ClassIndex   classes( ing );
-    const auto         parents = provenParents( ing, in.g );
+    const auto         parents = provenParents( in.g );
     const auto         partial = classesWithUnprovenBase( in.g );
     const MemberOwners owners( ing );
     SourceReader       source( ing );

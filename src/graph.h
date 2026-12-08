@@ -141,6 +141,11 @@ struct Graph
     // tree opens (rubyMainObjectMixins), sorted by (base, fileId, line). Not in `implementors`: main is no symbol, so the
     // graph's class readers (closure, CHA, ranks) never see it; only --lego's targeted answer lists it.
     std::vector<RubyMainMixinRow> rubyMainMixins;
+    // PY-SELFHOOK-VETO: the self hook's renamed-import base edges, (derived class, base class) in the order selfhookbases.h derives them —
+    // the base clauses spelled with a module-scope renamed import, which `implementors` never holds (no class has the written name).
+    // Not in `implementors` either: only the self hook (forselfhook.h provenParents) reads them. Derived once here from the resolver's
+    // own Phase-5 tables, so a served run, whose graph is the snapshot's, builds no table to read them.
+    std::vector<std::pair<NodeId, NodeId>> renamedImportBases;
     std::vector<std::vector<NodeId>> mentions;       // code symbol id → markdown file-nodes that name it in a `backtick` (doc↔code)
     std::vector<std::uint32_t> ambOut;      // per-symbol: # outgoing calls that STILL resolved to MULTIPLE in-repo
                                             // defs AFTER canonical/narrow/locality resolution (the resolver could
@@ -3754,9 +3759,14 @@ inline PythonImportVetoes buildPythonImportVetoes( const IngestResult& ing, cons
     return t;
 }
 
+// PY-SELFHOOK-VETO: how many times this process built the whole-corpus Phase-5 tables. RIPWIRE_STATS=1 prints it on each self-hook render
+// (`[stats] selfhook veto_builds=N`, forselfhook.h): 1 on a cold run (buildGraph's), 0 on a served one (test/selfhookvetocheck.sh).
+// A count of work: no answer reads it.
+inline std::atomic<std::uint32_t> gExternalVetoBuilds{ 0 };
 inline ExternalVetoTables buildExternalVetoTables( const IngestResult& ing )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2e: Phase-5 external-veto tables" );
+    gExternalVetoBuilds.fetch_add( 1, std::memory_order_relaxed );
     ExternalVetoTables t;
     std::string        key;   // reused "<fileId>#name" buffer
     const auto fileKey = [ & ]( std::uint32_t fileId, std::string_view name )
@@ -11181,6 +11191,7 @@ inline std::string_view canonicalCallQualifier( const Reference& r, const CallSc
 
 #define RIPWIRE_GRAPH_TU 1
 #include "resolveworker.h"   // ResolveRefs + ResolveWorker: the resolve loop, its 13 objects and its 33 rules
+#include "selfhookbases.h"   // selfhook_detail::renamedImportBases: the self hook's renamed-import bases (Graph::renamedImportBases)
 
 namespace rw
 {
@@ -11505,6 +11516,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // census row with no target.
     const ExternalVeto externalVeto{ ing, canonByName, fieldNarrow.localNameSet, extVeto };
     const PythonImportPins pyImportPins = buildPythonImportPins( ing, extVeto.pythonMultiFileClasses );   // PY-IMPORT-ALIAS-CALL (pythonRenamedImportPin)
+    g.renamedImportBases = selfhook_detail::renamedImportBases( ing, extVeto, pyImportPins );   // PY-SELFHOOK-VETO: the self hook's bases, from these same tables
     const PythonLexicalScopes  pyScopes         = buildPythonLexicalScopes( ing, byName );   // PY-CLASS-SPRAY (pythonLexicalScopePin)
     // The builtin-method name gate (BuiltinMethodGate above): decides, in Rule 3's place, the calls whose name is a
     // method of the caller language's builtin map/list/set/string type. Inert (active=false) on a corpus with no

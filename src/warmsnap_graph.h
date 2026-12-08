@@ -19,7 +19,7 @@ namespace rw::warmsnap
 {
 
 #if defined( _LIBCPP_VERSION ) && defined( __LP64__ )
-static_assert( sizeof( Graph ) == 1560, "Graph changed: store and load the new field in writeGraph / readGraph below, bump warmsnap::kVersion, then re-pin this size" );
+static_assert( sizeof( Graph ) == 1584, "Graph changed: store and load the new field in writeGraph / readGraph below, bump warmsnap::kVersion, then re-pin this size" );
 #endif
 
 // A per-symbol array almost every symbol leaves at zero (ambOut, declinedOut, ...): its size, then the non-zero rows.
@@ -309,6 +309,8 @@ inline void writeGraph( Out& o, const Graph& g, const std::vector<RecordedDep>& 
     writeNested( o, g.implementorBound );
     o.vec( refs.baseOutsideClauses );
     o.vec( g.rubyMainMixins );
+    o.u64( g.renamedImportBases.size() );   // PY-SELFHOOK-VETO: the self hook's renamed-import bases, (derived, base) as derived
+    for( const auto& [ derived, base ] : g.renamedImportBases ) { o.u32( derived ); o.u32( base ); }
     writeNested( o, g.mentions );
     writeSparse( o, g.ambOut );
     writeSparse( o, g.unresolvedOut );
@@ -525,6 +527,11 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     readNested( in, g.implementorBound, N );
     in.vec( g.baseOutsideClauses );
     in.vec( g.rubyMainMixins );
+    for( std::size_t i = 0, n = in.count( 8 ); i < n && in.ok; ++i )
+    {
+        const NodeId derived = in.u32();
+        g.renamedImportBases.emplace_back( derived, in.u32() );
+    }
     readNested( in, g.mentions, N );
     readSparse( in, g.ambOut, N );
     readSparse( in, g.unresolvedOut, N );
@@ -632,7 +639,8 @@ inline std::optional<Graph> readGraph( Session& s, const IngestResult& ing )
     {
         return std::ranges::is_sorted( sites ) && std::ranges::all_of( sites, [ & ]( const ProvenSite& p ) { return p.ref < leanRefs && p.target < N; } );
     };
-    const bool inRange = in.ok && symbolIds( g.outTargets ) && symbolIds( std::span<const std::uint32_t>( g.inEdges.colIndices(), g.inEdges.nnz() ) ) && nestedIds( g.implementors )
+    const auto basesIn = [ & ]( const std::vector<std::pair<NodeId, NodeId>>& edges ) { return std::ranges::all_of( edges, [ & ]( const auto& e ) { return e.first < N && e.second < N; } ); };
+    const bool inRange = in.ok && basesIn( g.renamedImportBases ) && symbolIds( g.outTargets ) && symbolIds( std::span<const std::uint32_t>( g.inEdges.colIndices(), g.inEdges.nnz() ) ) && nestedIds( g.implementors )
                       && nestedIds( g.mentions ) && refIds( g.declinedSiteRef ) && refIds( g.keptForwards ) && provenSitesIn( g.provenSites ) && refIds( g.baseOutsideClauses ) && symbolIds( g.declinedSiteCaller )
                       && symbolIds( g.declinedListCand ) && symbolIds( g.inertDeclinedCaller ) && std::ranges::is_sorted( g.outOff ) && std::ranges::is_sorted( g.declinedListOff )
                       && !g.declinedListOff.empty() && g.declinedListOff.back() == g.declinedListCand.size() && g.declinedListCallCount.size() + 1 == g.declinedListOff.size()

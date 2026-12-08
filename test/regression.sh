@@ -1175,6 +1175,7 @@ for _g in \
     selectorscopecheck \
     selfcheckcheck \
     selfcontainedcheck \
+    selfhookvetocheck \
     sentencesubjectcheck \
     shadowcheck \
     shallowhistorycheck \
