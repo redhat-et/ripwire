@@ -192,10 +192,11 @@ want PY11 "$T/py.out" registered_plugin unknown framework
 want PY12 "$T/py.out" over_ridden unknown dispatch
 want PY13 "$T/py.out" plain_method unused
 norow PY14 "$T/py.out" _private_helper
-# same name in two files: the edge goes to other.py, so util.py's namesake is not `used`, and the word keeps it from `unused`
-want PY15 "$T/py.out" same_name_two_files unknown by-name
+# same name in two files: app.py's `from pkg.other import same_name_two_files` names ONE def, so the call pins to other.py
+# (PY-IMPORT-PINS; before, the resolver split it by name). util.py's namesake is not `used`; its name in app.py keeps it from `unused`
+want PY15 "$T/py.out" same_name_two_files unknown name
 ask "$P" "unused functions in pkg/other.py" > "$T/py2.out"
-want PY16 "$T/py2.out" same_name_two_files unknown by-name       # the resolver split the call, so neither side is proven; never unused
+want PY16 "$T/py2.out" same_name_two_files used                  # the import-pinned call proves other.py's def used
 grep -q 'private="' "$T/py.out" && pass "PY17: private= counted" || fail "PY17: no private="
 grep -q 'graph_unresolved="' <(python3 -c "import re,sys;print(re.search(r'<unused_in_file [^>]*>',open('$T/py.out').read()).group(0))") && pass "PY18: root carries graph_unresolved=" || fail "PY18: no graph_unresolved= on the root"
 
