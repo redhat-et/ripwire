@@ -341,21 +341,6 @@ static void keyWarmSnapshot( warmsnap::Session& snap, const IngestResult& result
     warmsnap::setTreeKey( snap, result.files, rootDir, scan.hash, extra, pinned );
 }
 
-// A rich run needs MODEL-RICH beside the model (the value-use references and the lexical statistics): without an intact one
-// for this tree the run builds its model from the blob, as before, and records the section (OPENCLAW-SNAP). Ok for a lean run.
-static warmsnap::Why richSectionWhy( warmsnap::Session& snap )
-{
-    if( !snap.richView )
-    {
-        return warmsnap::Why::Ok;
-    }
-    if( snap.richSection.empty() )
-    {
-        return warmsnap::Why::NoSection;
-    }
-    return warmsnap::sectionIntact( snap, warmsnap::Sec::Rich ) ? warmsnap::Why::Ok : warmsnap::Why::Checksum;
-}
-
 // The stored model for a tree replayTree() just vouched for, or false with `result` holding the crawl alone, as before.
 static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
 {
@@ -379,7 +364,7 @@ static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
     // there is nothing here to serve. That used to be a stat signature of the blob stored in the section and compared
     // here — a field that could be wrong about the binding, where the name cannot be.
     warmsnap::BlobFacts blob;
-    if( const warmsnap::Why richRefused = richSectionWhy( snap ); richRefused != warmsnap::Why::Ok )
+    if( const warmsnap::Why richRefused = warmsnap::richSectionWhy( snap ); richRefused != warmsnap::Why::Ok )
     {
         snap.richWhy = richRefused;
         return refuse( richRefused );
@@ -409,19 +394,35 @@ static bool loadWarmModel( warmsnap::Session& snap, IngestResult& result )
     return true;
 }
 
-// OPENCLAW-SNAP: a rich run's own rows (the value-use references, the lexical statistics), beside the MODEL it stored or
-// carries. A lean run has none to store, and one already on disk for this tree is carried as it is.
-static bool richStoredFor( warmsnap::Session& snap )
+// The blob facts a recorded model replays on a served run (RIPWIRE_CACHE_STATS), or nullopt when the model may not be recorded
+// at all: a tree holding a bridge document whose text is markitdown's or a cached extraction's. One root of a multi-root run
+// hands them to the workspace session (warmsnap_workspace.h), which records the merged model under every root's.
+static std::optional<warmsnap::BlobFacts> recordableBlobFacts( const warmsnap::Session& snap, const IngestResult& result, const CacheLoadStats& cacheStats,
+                                                               const CacheSaveFacts& saved )
 {
-    return !snap.richView || ( snap.fileOk && snap.fileTreeKey == snap.treeKey && !snap.richSection.empty() && warmsnap::sectionIntact( snap, warmsnap::Sec::Rich ) );
-}
-static void recordWarmRich( warmsnap::Session& snap, const IngestResult& result )
-{
-    if( richStoredFor( snap ) )
+    const bool parsed = result.reparsedFiles != 0;
+    // a run that parsed replays the blob it published (every record of this crawl); one that parsed nothing, the blob it read
+    warmsnap::BlobFacts facts = parsed ? warmsnap::BlobFacts{ saved.ownRecords, saved.entries, {} }
+                                       : warmsnap::recordedBlobFacts( snap, cacheStats.recordsRead, cacheStats.blobEntries, result.files.size() );
+    for( std::uint32_t f = 0; f < result.files.size(); ++f )
     {
-        return;
+        if( docparse::docKindOf( lowerExtensionOf( result.files[ f ] ) ) != docparse::DocKind::Markitdown )
+        {
+            continue;
+        }
+        // a bridge document: its text is markitdown's, or a cached extraction's. Only "neither exists" is a fact a later run can re-check cheaply.
+        const std::optional<std::string> bytes = docparse::detail::readWholeFile( result.files[ f ] );
+        if( !bytes || result.docText.find( f ) != result.docText.end() || docparse::markitdownMayRun() )
+        {
+            return std::nullopt;
+        }
+        facts.bridgeBlobs.push_back( quality::resolveCacheBlobPath( quality::cacheDirLadder(), std::format( "ripwire-docmd-{:016x}.bin", fnv1a64( *bytes ) ) ) );   // docTextViaBridgeCache's name
     }
-    warmsnap::recordSection( snap, warmsnap::Sec::Rich, [ & ]( warmsnap::Out& o ) { warmsnap::writeRich( o, result ); } );
+    if( !warmsnap::bridgeDocsStillEmpty( facts.bridgeBlobs ) )
+    {
+        return std::nullopt;
+    }
+    return facts;
 }
 
 // Store the model this run assembled. Not for a tree with a bridge-extracted document.
@@ -437,38 +438,36 @@ static void recordWarmModel( warmsnap::Session& snap, const IngestResult& result
                         warmsnap::sectionIntact( snap, warmsnap::Sec::Model );
     const bool parsed = result.reparsedFiles != 0;
     snap.blobUnpublished = parsed && !saved.written;   // buildGraphRecorded reads it: neither MODEL nor GRAPH is filed under a blob this run did not write
-    if( ( stored && richStoredFor( snap ) ) || !warmsnap::mayStoreBuilt( snap, result.reparsedFiles, result.memoryStop.isSet() ) || snap.blobUnpublished )   // the edit rule: warmsnap.h recordsWhatItBuilt
+    if( ( stored && warmsnap::richStoredFor( snap ) ) || !warmsnap::mayStoreBuilt( snap, result.reparsedFiles, result.memoryStop.isSet() ) || snap.blobUnpublished )   // the edit rule: warmsnap.h recordsWhatItBuilt
     {
         return;
     }
     if( stored )
     {
-        recordWarmRich( snap, result );   // the lean MODEL is on disk; a rich run that had none of its own rows adds them
+        warmsnap::recordWarmRich( snap, result );   // the lean MODEL is on disk; a rich run that had none of its own rows adds them
         return;
     }
-    // a run that parsed replays the blob it published (every record of this crawl); one that parsed nothing, the blob it read
-    warmsnap::BlobFacts facts = parsed ? warmsnap::BlobFacts{ saved.ownRecords, saved.entries, {} }
-                                       : warmsnap::recordedBlobFacts( snap, cacheStats.recordsRead, cacheStats.blobEntries, result.files.size() );
-    for( std::uint32_t f = 0; f < result.files.size(); ++f )
-    {
-        if( docparse::docKindOf( lowerExtensionOf( result.files[ f ] ) ) != docparse::DocKind::Markitdown )
-        {
-            continue;
-        }
-        // a bridge document: its text is markitdown's, or a cached extraction's. Only "neither exists" is a fact a later run can re-check cheaply.
-        const std::optional<std::string> bytes = docparse::detail::readWholeFile( result.files[ f ] );
-        if( !bytes || result.docText.find( f ) != result.docText.end() || docparse::markitdownMayRun() )
-        {
-            return;
-        }
-        facts.bridgeBlobs.push_back( quality::resolveCacheBlobPath( quality::cacheDirLadder(), std::format( "ripwire-docmd-{:016x}.bin", fnv1a64( *bytes ) ) ) );   // docTextViaBridgeCache's name
-    }
-    if( !warmsnap::bridgeDocsStillEmpty( facts.bridgeBlobs ) )
+    const std::optional<warmsnap::BlobFacts> facts = recordableBlobFacts( snap, result, cacheStats, saved );
+    if( !facts )
     {
         return;
     }
-    warmsnap::recordSection( snap, warmsnap::Sec::Model, [ & ]( warmsnap::Out& o ) { warmsnap::writeModel( o, result, facts ); } );
-    recordWarmRich( snap, result );
+    warmsnap::recordSection( snap, warmsnap::Sec::Model, [ & ]( warmsnap::Out& o ) { warmsnap::writeModel( o, result, *facts ); } );
+    warmsnap::recordWarmRich( snap, result );
+}
+
+// MULTIROOT-WARMSNAP: the warm snapshot's options key for one root (warmsnap.h optionsKeyOf, before the --ignore-tests view),
+// computed exactly as ingest() computes it, so a multi-root run can key one snapshot on every root before any ingest runs.
+std::uint64_t warmSnapOptionsKey( std::string_view rootDir, const std::vector<std::string>& excludes, std::size_t maxFileBytes, std::string_view excludeLabel,
+                                  bool respectGitignore )
+{
+    return warmsnap::optionsKeyOf( rootDir, excludes, maxFileBytes == 0 ? kDefaultMaxFileBytes : maxFileBytes, excludeLabel, respectGitignore,
+                                   kCacheVersion * 100000u + kParserVer, tlIngestWantsConstructHits, tlCrawlTreeAllTracked );
+}
+
+std::optional<std::uint64_t> warmSnapBlobIdentity( const std::string& blobPath )
+{
+    return cacheBlobIdentity( blobPath );
 }
 
 IngestResult ingest( const char* rootDir, const std::vector<std::string>& excludeSubstr, std::string_view cacheFile,
@@ -509,7 +508,19 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
     // from. Which snapshot that is depends on the blob's identity, so a run with no readable blob has none to read —
     // it still records at the end, under the identity of the blob it leaves behind.
     warmsnap::Session* const snap = cacheFile.empty() ? nullptr : warmsnap::tlSession;
-    if( snap != nullptr )
+    if( snap != nullptr && snap->workspacePart )
+    {
+        // MULTIROOT-WARMSNAP: one root of a multi-root run (warmsnap_workspace.h). Its TREE record came out of the workspace's
+        // file; this ingest replays or records the crawl and pins the tree key, and the workspace session stores the merged
+        // model. No VERB-FS arming: those records answer for one root's index, and a workspace has none.
+        snap->blobPath   = std::string( cacheFile );
+        snap->startNs    = wallClockNs();
+        snap->rootKey    = quality::cacheRootKeyHex( rootDir );
+        snap->optionsKey = warmSnapOptionsKey( rootDir, excludeSubstr, maxFileBytes, excludeLabel, respectGitignore );
+        snap->richView   = captureValueUses;
+        snap->coldBlob   = !cacheBlobIdentity( snap->blobPath ).has_value();
+    }
+    else if( snap != nullptr )
     {
         snap->blobPath   = std::string( cacheFile );
         snap->startNs    = wallClockNs();
@@ -517,10 +528,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         verbfs::arm( rootDir, snap->rootKey );                     // the same run, root and cache directory (src/verbfs.h)
         verbfs::armQMetrics();                                     // ... where that armed: the QMetrics / purity record (src/verbfs_qmetrics.h)
         verbfs::slotreg::arm();                                    // its SLOTREG seams, where VERB-FS armed (src/verbfs_slotreg.h)
-        snap->optionsKey = warmsnap::viewKeyOf( warmsnap::optionsKeyOf( rootDir, excludeSubstr, maxFileBytes, excludeLabel, respectGitignore,
-                                                                        kCacheVersion * 100000u + kParserVer, tlIngestWantsConstructHits,
-                                                                        tlCrawlTreeAllTracked ),
-                                                snap->ignoreTests );
+        snap->optionsKey = warmsnap::viewKeyOf( warmSnapOptionsKey( rootDir, excludeSubstr, maxFileBytes, excludeLabel, respectGitignore ), snap->ignoreTests );
         snap->richView   = captureValueUses;   // OPENCLAW-SNAP: one snapshot for both classes; a rich run also reads and writes MODEL-RICH
         if( const std::optional<std::uint64_t> blobId = cacheBlobIdentity( snap->blobPath ) )
         {
@@ -580,7 +588,7 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
     {
         crawlInto();
     }
-    else if( loadWarmModel( *snap, result ) )
+    else if( !snap->workspacePart && loadWarmModel( *snap, result ) )   // a workspace root's model is the workspace session's
     {
         warmsnap::refreshServedMtime( *snap );   // the sweep dates this root by its last served run (CACHE-KEY)
         memstats::mark( "model" );   // the model at rest, as the build path marks it
@@ -772,7 +780,14 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
         suppressShadowedReferences( result );
     }
 
-    if( snap != nullptr )
+    if( snap != nullptr && snap->workspacePart )
+    {
+        // one root of a multi-root run: what the workspace session needs to record the merged model (warmsnap_workspace.h)
+        snap->blobUnpublished = result.reparsedFiles != 0 && !saved.written;
+        snap->partFacts       = recordableBlobFacts( *snap, result, cacheStats, saved );
+        snap->partFiles       = result.files.size();
+    }
+    else if( snap != nullptr )
     {
         // The snapshot is named after the blob, and the parse pool above has published the blob this run leaves behind
         // (saveCache, for a run that re-parsed or grew a record). Re-read its identity so what this run records is found

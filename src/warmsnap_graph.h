@@ -712,6 +712,15 @@ inline Graph buildGraphRecorded( Session& s, const IngestResult& ing )
     {
         return g;
     }
+    // MULTIROOT-WARMSNAP: a workspace's files are labeled (`<label>/<rel>`) and read by their disk spelling (rw::diskPath,
+    // realPaths), which the tree key pins just the same
+    std::vector<std::string_view> diskSpellings( ing.realPaths.begin(), ing.realPaths.end() );
+    std::ranges::sort( diskSpellings, rw::sortutil::svLess );
+    const auto crawled = [ & ]( const std::string& path )
+    {
+        return rw::sortutil::binarySearch( ing.files.begin(), ing.files.end(), path )
+            || rw::sortutil::binarySearch( diskSpellings.begin(), diskSpellings.end(), std::string_view( path ) );
+    };
     std::vector<depwatch::Dep> deps;
     for( depwatch::Dep& d : log.deps )
     {
@@ -719,7 +728,7 @@ inline Graph buildGraphRecorded( Session& s, const IngestResult& ing )
         {
             return g;
         }
-        if( d.seam != depwatch::Seam::WholeFile || !rw::sortutil::binarySearch( ing.files.begin(), ing.files.end(), d.path ) )
+        if( d.seam != depwatch::Seam::WholeFile || !crawled( d.path ) )
         {
             deps.push_back( std::move( d ) );
         }

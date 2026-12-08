@@ -784,6 +784,20 @@ inline bool watchIgnoredSubtrees( const std::vector<std::string>& roots, std::si
 }
 inline constexpr std::size_t kIgnoredSubtreeCap = 50'000;
 
+// What the recording run's parse cache line said, replayed on a load so RIPWIRE_CACHE_STATS still describes the run.
+struct BlobFacts
+{
+    // No stat signature of the blob. The snapshot's FILENAME carries the identity of the blob this model was assembled
+    // from (warmsnap.h snapshotPath, ingest_cache.h cacheBlobIdentity), so "is this still the same blob" is not a
+    // question a stored field can be wrong about: a rewritten or replaced blob resolves to a different name, or none.
+    std::uint64_t cachedRecords = 0;
+    std::uint64_t blobEntries   = 0;
+    // One path per bridge-format document (pdf, docx, ...) in the tree: where the doc pass would find a cached extraction
+    // of it. The model is recorded only when markitdown could not run and none of these existed, so every such document
+    // extracted to nothing; it is served only while both are still true (bridgeDocsStillEmpty).
+    std::vector<std::string> bridgeBlobs;
+};
+
 // ── the session: one per process, owned by main(), armed around the primary ingest ─────────────────────────────────
 struct Session
 {
@@ -796,6 +810,11 @@ struct Session
     bool          ignoreTests = false;  // main() drops the test files' symbols, references and bindings before the graph is
                                         // built (--ignore-tests), so the GRAPH is of another model: it is part of the options key (viewKeyOf)
     bool          richView    = false;  // this run's ingest is the RICH one (captureValueUses): it reads MODEL-RICH and writes it
+    // MULTIROOT-WARMSNAP (warmsnap_workspace.h): armed around ONE root's ingest inside a multi-root run. Such a session
+    // replays or records that root's crawl and pins its tree key; the workspace session owns the file, the MODEL and the GRAPH.
+    bool                     workspacePart = false;
+    std::optional<BlobFacts> partFacts;      // that root's blob facts, when its model could be recorded (ingest.cpp recordableBlobFacts)
+    std::uint64_t            partFiles = 0;  // the files that root's crawl holds
 
     // the file as read: mapped read-only (clean file-backed pages, never a heap copy), or read into `fileCopy` where the
     // platform refused the map

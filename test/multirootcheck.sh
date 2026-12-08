@@ -285,7 +285,9 @@ if [ "$warm_lines" = "2" ] && [ "$warm_zero" = "2" ]; then ok "G-cache: warm run
 else no "G-cache: warm run stats unexpected: $( tr '\n' ';' <"$TMP/warm.err" )"; fi
 # identify svc's blob: only two blobs exist; snapshot both, then dirty ONE cli file.
 # Private-root + shard-aware lookup: $GC/ripwire/<xx>/blob.
-blobsum(){ find "$GC" -maxdepth 3 -type f -name 'ripwire-*.bin' 2>/dev/null | sort | xargs -I{} md5 -q {} 2>/dev/null || find "$GC" -maxdepth 3 -type f -name 'ripwire-*.bin' 2>/dev/null | sort | xargs md5sum; }
+# The parse blobs only: the workspace's warm snapshot (MULTIROOT-WARMSNAP, ripwire-warmsnap-*) is named after both blobs, so it
+# is rewritten whenever either one is; test/multirootsnapcheck.sh holds it.
+blobsum(){ find "$GC" -maxdepth 3 -type f -name 'ripwire-*.bin' ! -name 'ripwire-warmsnap-*' 2>/dev/null | sort | xargs -I{} md5 -q {} 2>/dev/null || find "$GC" -maxdepth 3 -type f -name 'ripwire-*.bin' ! -name 'ripwire-warmsnap-*' 2>/dev/null | sort | xargs md5sum; }
 blobsum >"$TMP/blobs.before"
 printf '\n// dirty\n' >> "$WS/cli/src/cli_helper.cpp"
 TMPDIR="$GC" RIPWIRE_CACHE_STATS=1 "$BIN" "$WS/svc" "$WS/cli" >/dev/null 2>"$TMP/dirty.err"

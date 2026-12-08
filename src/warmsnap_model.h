@@ -33,7 +33,8 @@ namespace rw::warmsnap
 #if defined( _LIBCPP_VERSION ) && defined( __LP64__ )
 // Not stored: files / crawlRoot / crawlRootPrefixes / skippedOversize (the TREE section's), reparsedFiles (0: nothing was
 // re-extracted), memoryStop (a stopped ingest is never recorded), rustCrateRoots and includeAdjMemo (derived on first use), and the five
-// multi-root vectors (a multi-root merge does not use the snapshot).
+// multi-root vectors (MULTIROOT-WARMSNAP: a workspace load rebuilds them, with the labeled files, from each root's replayed crawl
+// and the roots themselves: workspace.h appendLabeledCrawl / setWorkspaceRootTables).
 static_assert( sizeof( IngestResult ) == 1296 && sizeof( Symbol ) == 112 && sizeof( Reference ) == 64 && sizeof( Binding ) == 36 && sizeof( RefColdText ) == 20,
                "the model changed shape: store and load the new field in writeModel / readModel below, bump warmsnap::kVersion, then re-pin these sizes" );
 #endif
@@ -186,20 +187,6 @@ inline std::string_view textAt( const std::vector<std::uint32_t>& ends, std::str
     const std::uint32_t from = i == 0 ? 0u : ends[ i - 1 ];
     return blob.substr( from, ends[ i ] - from );
 }
-
-// What the recording run's parse cache line said, replayed on a load so RIPWIRE_CACHE_STATS still describes the run.
-struct BlobFacts
-{
-    // No stat signature of the blob. The snapshot's FILENAME carries the identity of the blob this model was assembled
-    // from (warmsnap.h snapshotPath, ingest_cache.h cacheBlobIdentity), so "is this still the same blob" is not a
-    // question a stored field can be wrong about: a rewritten or replaced blob resolves to a different name, or none.
-    std::uint64_t cachedRecords = 0;
-    std::uint64_t blobEntries   = 0;
-    // One path per bridge-format document (pdf, docx, ...) in the tree: where the doc pass would find a cached extraction
-    // of it. The model is recorded only when markitdown could not run and none of these existed, so every such document
-    // extracted to nothing; it is served only while both are still true (bridgeDocsStillEmpty).
-    std::vector<std::string> bridgeBlobs;
-};
 
 // The blob facts a recorded model carries: what this run's load read, or, on a run that opened with no blob
 // (Session::coldBlob), what the next run's load reads from the blob this run just published: one record per crawled file.
@@ -943,6 +930,36 @@ inline bool readRich( std::string_view section, IngestResult& ing )
     }
     ing.references = std::move( merged );
     return true;
+}
+
+// A rich run needs MODEL-RICH beside the model (the value-use references and the lexical statistics): without an intact one
+// for this tree the run builds its model from the blob, as before, and records the section (OPENCLAW-SNAP). Ok for a lean run.
+inline Why richSectionWhy( Session& snap )
+{
+    if( !snap.richView )
+    {
+        return Why::Ok;
+    }
+    if( snap.richSection.empty() )
+    {
+        return Why::NoSection;
+    }
+    return sectionIntact( snap, Sec::Rich ) ? Why::Ok : Why::Checksum;
+}
+
+// OPENCLAW-SNAP: a rich run's own rows (the value-use references, the lexical statistics), beside the MODEL it stored or
+// carries. A lean run has none to store, and one already on disk for this tree is carried as it is.
+inline bool richStoredFor( Session& snap )
+{
+    return !snap.richView || ( snap.fileOk && snap.fileTreeKey == snap.treeKey && !snap.richSection.empty() && sectionIntact( snap, Sec::Rich ) );
+}
+inline void recordWarmRich( Session& snap, const IngestResult& result )
+{
+    if( richStoredFor( snap ) )
+    {
+        return;
+    }
+    recordSection( snap, Sec::Rich, [ & ]( Out& o ) { writeRich( o, result ); } );
 }
 
 }   // namespace rw::warmsnap

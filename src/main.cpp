@@ -17,6 +17,7 @@
 #include "workspace.h"             // multi-root workspaces: root hygiene + labels + the id-offset merge
 #include "graph.h"
 #include "warmsnap_graph.h"        // the warm snapshot: the crawl replayed, the resolved graph loaded instead of rebuilt
+#include "warmsnap_workspace.h"    // ...and its multi-root form: one snapshot of the merged model and graph (MULTIROOT-WARMSNAP)
 #include "lsp_langmap.h"          // task E: the --lsp client languageId→tag alias map — after model.h (langFromTag) and docparse.h (its read helper)
 #include "scip.h"                  // SCIP precision overlay (--scip=index.scip)
 #include "serialize.h"
@@ -5482,6 +5483,62 @@ static int runDefaultMapPaged( const MainDispatch& d )
     return rc;
 }
 
+// A multi-root run's ingest. MULTIROOT-WARMSNAP: first the merged model the workspace snapshot holds, when every root's
+// crawl replays (warmsnap_workspace.h). Else ONE existing per-root cache blob per root (the exact defaultCachePath keying,
+// label-free content), each root crawled + parsed independently in canonical order under its own part session (its crawl
+// replayed or recorded, its tree key pinned), then merged by one id-offset pass, and the merge recorded for the next run.
+// Incrementality is structural: an edit in root2 dirties ONLY root2's blob — root1's load is a pure warm hit
+// (RIPWIRE_CACHE_STATS proves it per root). nullopt: over the memory guard's hard limit between roots, refused (exit 5)
+// with its one stderr line already written. `typedRoots`: the roots in the order they were typed (the snapshot key's).
+static std::optional<rw::IngestResult> ingestWorkspace( const rw::Config& cfg, const std::vector<rw::WorkspaceRoot>& ws, const std::vector<std::string>& typedRoots,
+                                                        bool needsValueUses, bool warmSnapArmed, rw::warmsnap::Session& warmSnap )
+{
+    using namespace rw;
+
+    rw::warmsnap::WorkspaceParts wsSnap;
+    const bool                   wsArmed = warmSnapArmed && !cfg.noCache;
+    if( wsArmed )
+    {
+        for( const WorkspaceRoot& r : ws )
+        {
+            wsSnap.blobPaths.push_back( defaultCachePath( r.arg ) );
+        }
+        rw::warmsnap::armWorkspace( warmSnap, wsSnap, ws, typedRoots, cfg.excludes, cfg.maxFileBytes, !cfg.noIgnore, needsValueUses );
+        IngestResult served;
+        if( rw::warmsnap::loadWorkspaceModel( warmSnap, wsSnap, ws, served ) )
+        {
+            return served;
+        }
+    }
+    std::vector<IngestResult> parts;
+    parts.reserve( ws.size() );
+    for( const WorkspaceRoot& r : ws )
+    {
+        const std::string         cachePath = cfg.noCache ? std::string() : defaultCachePath( r.arg );
+        const rw::warmsnap::Armed armed( wsArmed ? wsSnap.roots[ parts.size() ].get() : nullptr );
+        parts.push_back( ingest( r.arg.c_str(), cfg.excludes, cachePath, cfg.maxFileBytes, needsValueUses,
+                                 /*excludeLabel=*/r.label, /*respectGitignore=*/!cfg.noIgnore ) );
+        // #350: the hard line after EACH root, so an over-limit workspace stops before ingesting the next one
+        // (the post-merge check in dispatchMainBody still runs for the last root and the merge itself)
+        if( parts.size() < ws.size() && rw::memguard::overHardLimit() )
+        {
+            rw::memguard::answerStops();   // this refusal answers for any stop the roots so far recorded
+            DISCLOSE( Diagnostics::answerRefused, "main: over the memory guard's hard limit between workspace roots — exit 5, one stderr line" );
+            rw::emitTo( stderr, "ripwire: {}\n", rw::memguard::hardStopLine( "ingest of workspace root " + std::to_string( parts.size() ) + " of "
+                                                                           + std::to_string( ws.size() ) + " (" + r.label + ")" ) );
+            rw::abandonGitWalks();   // the refusal is out: do not wait for the history walks' futures (gitmine.h)
+            return std::nullopt;
+        }
+    }
+    IngestResult merged = mergeWorkspaceIngests( ws, parts );
+    if( wsArmed )
+    {
+        rw::warmsnap::recordWorkspaceTree( warmSnap, wsSnap );
+        rw::warmsnap::recordWorkspaceModel( warmSnap, wsSnap, merged );
+    }
+    return merged;
+}
+
 static int dispatchMainBody( const rw::Config& cfg, char** argv )
 {
     using namespace rw;
@@ -6471,43 +6528,22 @@ static int dispatchMainBody( const rw::Config& cfg, char** argv )
         ~AbandonWalksOnUnwind() { if( std::uncaught_exceptions() > uncaught ) { rw::abandonGitWalks(); } }
     } abandonWalksOnUnwind;
     IngestResult ing;
-    // The warm snapshot (warmsnap.h) serves the one ingest a single-root run makes. Not armed for a multi-root merge (each
-    // root has its own blob and the graph is the merge's), under --scip or --pin-census (the graph then holds an overlay or
-    // a census this file does not store), under --max-memory (the guard watches the crawl and the parse a load would skip:
-    // a run asked to stop at a limit must do the work the limit is about), or when RIPWIRE_NO_WARMSNAP is set.
+    // The warm snapshot (warmsnap.h) serves the one ingest a single-root run makes, and the merged one of a multi-root run
+    // (warmsnap_workspace.h: one snapshot of the merged model and graph, keyed on every root and on the order they were
+    // typed in). Not armed under --scip or --pin-census (the graph then holds an overlay or a census this file does not
+    // store), under --max-memory (the guard watches the crawl and the parse a load would skip: a run asked to stop at a
+    // limit must do the work the limit is about), or when RIPWIRE_NO_WARMSNAP is set.
     rw::warmsnap::Session warmSnap;
     warmSnap.ignoreTests = cfg.ignoreTests;   // the view applyIgnoreTests gives the graph below: keyed, never shared (warmsnap.h viewKeyOf)
-    const bool warmSnapArmed = !multiRoot && cfg.scipIndex.empty() && cfg.pinCensus.empty() && cfg.maxMemoryBytes == 0 && std::getenv( "RIPWIRE_NO_WARMSNAP" ) == nullptr;
+    const bool warmSnapArmed = cfg.scipIndex.empty() && cfg.pinCensus.empty() && cfg.maxMemoryBytes == 0 && std::getenv( "RIPWIRE_NO_WARMSNAP" ) == nullptr;
     if( multiRoot )
     {
-        // Multi-root ingest: ONE existing per-root cache blob per root (the exact
-        // defaultCachePath keying, label-free content), each root crawled + parsed independently in canonical
-        // order, then merged by one id-offset pass. Incrementality is structural: an edit in root2 dirties
-        // ONLY root2's blob — root1's load is a pure warm hit (RIPWIRE_CACHE_STATS proves it per root).
-        std::vector<IngestResult> parts;
-        parts.reserve( ws.size() );
-        for( const WorkspaceRoot& r : ws )
+        std::optional<IngestResult> merged = ingestWorkspace( cfg, ws, resolvedRoots, needsValueUses, warmSnapArmed, warmSnap );
+        if( !merged )
         {
-            std::string cachePath;
-            if( !cfg.noCache )
-            {
-                cachePath = defaultCachePath( r.arg );
-            }
-            parts.push_back( ingest( r.arg.c_str(), cfg.excludes, cachePath, cfg.maxFileBytes, needsValueUses,
-                                     /*excludeLabel=*/r.label, /*respectGitignore=*/!cfg.noIgnore ) );
-            // #350: the hard line after EACH root, so an over-limit workspace stops before ingesting the next one
-            // (the post-merge check below still runs for the last root and the merge itself)
-            if( parts.size() < ws.size() && rw::memguard::overHardLimit() )
-            {
-                rw::memguard::answerStops();   // this refusal answers for any stop the roots so far recorded
-                DISCLOSE( Diagnostics::answerRefused, "main: over the memory guard's hard limit between workspace roots — exit 5, one stderr line" );
-                rw::emitTo( stderr, "ripwire: {}\n", rw::memguard::hardStopLine( "ingest of workspace root " + std::to_string( parts.size() ) + " of "
-                                                                                   + std::to_string( ws.size() ) + " (" + r.label + ")" ) );
-                rw::abandonGitWalks();   // the refusal is out: do not wait for the history walks' futures (gitmine.h)
-                return 5;
-            }
+            return 5;   // over the memory guard's hard limit between roots: refused, its one stderr line written
         }
-        ing = mergeWorkspaceIngests( ws, parts );
+        ing = std::move( *merged );
     }
     else
     {

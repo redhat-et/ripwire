@@ -23,6 +23,7 @@
 #include <cstdlib>       // realpath  — likewise
 #include <cstring>
 #include <mutex>         // AstRegexUndecided — the rare undecided-predicate path records its first site under a lock
+#include <optional>      // warmSnapBlobIdentity: a blob's identity, or "there is no blob"
 #include <span>          // spanTiersOfFiles takes a VIEW of paths — the caller owns the storage
 #include <string_view>
 #include <tuple>         // AstRegexUndecided orders its first site by (fileId, byte, cause, pattern)
@@ -461,6 +462,12 @@ IngestResult ingest( const char* rootDir, const std::vector<std::string>& exclud
                      std::string_view cacheFile = {}, std::size_t maxFileBytes = kDefaultMaxFileBytes,
                      bool captureValueUses = true, std::string_view excludeLabel = {},
                      bool respectGitignore = true, IngestLayout = {} );
+
+// MULTIROOT-WARMSNAP (warmsnap_workspace.h): the warm snapshot's per-root options key, exactly as ingest() keys that root (0 for
+// maxFileBytes means the default, as in ingest()), and the identity of a parse cache blob (nullopt: no readable blob).
+std::uint64_t                warmSnapOptionsKey( std::string_view rootDir, const std::vector<std::string>& excludes, std::size_t maxFileBytes,
+                                                 std::string_view excludeLabel, bool respectGitignore );
+std::optional<std::uint64_t> warmSnapBlobIdentity( const std::string& blobPath );
 
 // M1: ingest() of a tree whose every file is vouched for — a materialized commit tree (all tracked, by construction), or
 // edit-preview's one file that came out of the main index — so a build-output-named directory in it is crawled, not
