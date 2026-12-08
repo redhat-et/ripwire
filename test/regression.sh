@@ -923,6 +923,7 @@ for _g in \
     notescheck \
     notesdegradecheck \
     notestalecheck \
+    notfoundexternalcheck \
     notfoundtextcheck \
     nsfiltercheck \
     nulbytecheck \

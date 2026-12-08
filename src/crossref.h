@@ -90,6 +90,7 @@
 #include "model.h"
 #include "quality.h"            // gitOneLine / gitHeadSha / gitRepoHasHistory / popenTrimmed
 #include "pathguard.h"          // readRegularFileNoFollow — the worktree overlay reads a changed path regular-file-only, no-follow
+#include "worktreecleanrecord.h"   // NOTFOUND-EXTERNAL item 2: the clean-tree record the rename probe reads before any git child
 #include "gitstamp.h"           // stampAt — the at="<sha>[+dirty]" anchor (M10: --stray-content had head= with no dirty bit)
 #include "gitoracle.h"          // the SHARED name-history oracle — the deleted-from-every-tree lane for whereis
 #include "arch.h"               // fnv1a64
@@ -3889,15 +3890,17 @@ struct RenameCandidate
 // larger identifier-word set. line_trim/trim_line (2 of 2) and getUserName/fetchUserName (2 of 3) qualify; a shared
 // project prefix alone (zqDoomed/zqFresh, 1 of 2) does not, so a deletion is not read as a rename. Order: most
 // shared words, then the closest length, then name and path (determinism).
+// `changedPaths` nullptr: every indexed path (NOTFOUND-EXTERNAL item 2's pre-filter — no candidate anywhere, no git child needed).
 inline std::vector<RenameCandidate> renameCandidatesOf( const IngestResult& ing, std::string_view missing,
-                                                        const std::vector<std::string>& changedPaths, const std::string& root )
+                                                        const std::vector<std::string>* changedPaths, const std::string& root )
 {
     const std::vector<std::string> missingWords = identWordsOf( missing );
     std::vector<RenameCandidate>   candidates;
     for( const Symbol& s : ing.symbols )
     {
         const std::string path( relForHash( ing.files[ s.fileId ], root ) );
-        if( s.kind == SymKind::Section || s.name == missing || !rw::sortutil::binarySearch( changedPaths.begin(), changedPaths.end(), path ) )
+        if( s.kind == SymKind::Section || s.name == missing
+            || ( changedPaths != nullptr && !rw::sortutil::binarySearch( changedPaths->begin(), changedPaths->end(), path ) ) )
         {
             continue;
         }
@@ -3972,19 +3975,36 @@ inline RenameEvidence renameEvidenceOf( const std::string& root, const std::stri
 // The definition the working tree most likely renamed `missing` to, or "" when the evidence names none: the best
 // candidate in a changed file from which a DEFINITION of `missing` left (definitionLeftCopy), and whose HEAD copy does
 // NOT hold the candidate's own name (it is new there).
-inline std::string worktreeRenameOf( const IngestResult& ing, std::string_view missing, const std::string& root )
+// NOTFOUND-EXTERNAL item 2: a candidate must be an indexed symbol, so with none anywhere the answer is "" before any git child;
+// and with `useCleanRecord` (the CLI, not under --no-cache) a tree the clean-tree record proves unchanged against HEAD in every
+// indexed file answers "" the same way (worktreecleanrecord.h). Candidates are ordered before the changed-path filter, which
+// keeps their order (the sort is a total order), so the answer is the one the filtered list gave.
+inline std::string worktreeRenameOf( const IngestResult& ing, std::string_view missing, const std::string& root, bool useCleanRecord = false )
 {
-    if( missing.empty() || identWordsOf( missing ).empty() || !quality::gitRepoHasHistory( root ) )
+    if( missing.empty() || identWordsOf( missing ).empty() )
     {
         return {};
     }
+    std::vector<RenameCandidate> candidates = renameCandidatesOf( ing, missing, nullptr, root );
+    if( candidates.empty() )
+    {
+        return {};
+    }
+    cleanrecord::Probe clean( ing, root, useCleanRecord );
+    if( clean.served() || !quality::gitRepoHasHistory( root ) )
+    {
+        return {};
+    }
+    clean.arm();
     const GitListing changed = worktreeChangedPaths( root, quality::gitHeadSha( root ) );
-    if( !changed.ok || changed.lines.empty() )
+    if( !changed.ok )
     {
         return {};
     }
+    clean.recordIfClean( changed.lines );
+    std::erase_if( candidates, [ & ]( const RenameCandidate& c ) { return !rw::sortutil::binarySearch( changed.lines.begin(), changed.lines.end(), c.path ); } );
     std::vector<RenameEvidence> probed;   // one evidence record per changed file, read at most once
-    for( const RenameCandidate& c : renameCandidatesOf( ing, missing, changed.lines, root ) )
+    for( const RenameCandidate& c : candidates )
     {
         auto ev = std::find_if( probed.begin(), probed.end(), [ & ]( const RenameEvidence& e ) { return e.path == c.path; } );
         if( ev == probed.end() && probed.size() >= kMaxRenameProbeFiles )
