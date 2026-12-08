@@ -41,6 +41,7 @@
 #include "graphlegend.h"   // §H4 §3.4: the ONE counts_floor= marker + shared graph-count legend wording (CLI ≡ MCP)
 #include "crossref.h"      // the shared cross-branch content index (whereis / stray_content)
 #include "qdbestsince.h"   // D4: quality::tangleBestSince — quality_delta's ratchet (CLI parity)
+#include "qddepdelta.h"    // DEP-DELTA: quality::dependencyDelta — the CLI's <deps> facts, as "deps"
 #include "qdunscanned.h"   // CHECK-DEFAULTS: quality::worktreeUnscannedLangs — quality_delta's unscanned_langs= (CLI parity)
 #include "darkflags.h"     // the shared dark-content gate harvest (flags)
 #include "flipimpact.h"    // the flags verb's `symbol` argument: one gate's flip blast radius
@@ -5029,6 +5030,7 @@ struct QualityDeltaOutcome
     // code, so this field is the only way it learns that "gating":0 is a floor over history that could not be read.
     std::string                       historyJson;
     rw::quality::DeltaExtras          extras;   // D4 ratchet source + disclosure, QD-CREDIT-ROW improvements (the CLI's DeltaBasis::extras)
+    rw::quality::DepFacts             deps;     // DEP-DELTA: the CLI's DeltaBasis::deps
     std::string                       unscannedLangs;   // CHECK-DEFAULTS: the CLI root's unscanned_langs= twin (quality::worktreeUnscannedLangs), present-only
 };
 
@@ -5163,8 +5165,10 @@ inline QualityDeltaOutcome computeQualityDelta( const std::string& root )
     oc.regs       = rw::quality::computeDelta( ing, g, baseSel.snapshot, root, {}, rw::kDefaultMaxFileBytes, &oc.registerMacroExcluded, &oc.apiNewSurface,
                                                nullptr, &oc.declinedCallExcluded, &oc.valueRefExcluded, rw::quality::KindScope{}, &historyUnread, &passes, &oc.extras );
     historyUnread.renames = heal.renames.refusedPartial && baseSel.marker == std::string_view( "sidecar" );   // the CLI's own rule
+    const rw::crossref::GitListing changedPaths = rw::quality::worktreeChangedListing( root, treeIsHead );   // asked once: <deps> + unscanned_langs= (CLI parity)
+    oc.deps = rw::quality::dependencyDelta( root, changedPaths, rw::quality::gitHeadSha( root ), {}, ing );   // DEP-DELTA: the CLI's own facts (working-tree form)
     oc.historyJson = rw::quality::historyUnreadDisclosure( historyUnread ).second;
-    oc.unscannedLangs = rw::quality::worktreeUnscannedLangs( root, ing, root, treeIsHead );   // every kind runs here, defect-shape included
+    oc.unscannedLangs = rw::quality::worktreeUnscannedLangs( changedPaths, ing, root, treeIsHead );   // every kind runs here, defect-shape included
 
     // signal-to-noise round: honor the per-finding ack ratchet exactly like the CLI — the acks sidecar is
     // root-qualified (same SIDECAR LOCATION discipline as the baseline), suppression is reported via `acked`.
@@ -5339,10 +5343,11 @@ inline std::pair<std::string, std::string> qualityDeltaJson( const std::string& 
     if( !showStale && oc.regs.empty() && !oc.staleAcks.empty() )
     {
         folded = out + "\"stale_by_kind\":\"" + mcpdetail::jsonEscape( rw::quality::staleByKindValue( oc.staleAcks ) )
-               + "\",\"stale_next\":\"" + mcpdetail::jsonEscape( rw::nextFlag( "show_stale=", "true" ) ) + "\"" + rw::quality::improvedJson( oc.extras.improved, root ) + "}";
+               + "\",\"stale_next\":\"" + mcpdetail::jsonEscape( rw::nextFlag( "show_stale=", "true" ) ) + "\"" + rw::quality::improvedJson( oc.extras.improved, root ) + rw::quality::depsJson( oc.deps ) + "}";
     }
     out += rw::quality::staleAcksJsonArray( oc.staleAcks );   // L2 — "sa":[...], same taxonomy the CLI's <sa kind= key= why=/> rows carry
     out += rw::quality::improvedJson( oc.extras.improved, root );   // QD-CREDIT-ROW (the CLI's own renderer; absent when none)
+    out += rw::quality::depsJson( oc.deps );   // DEP-DELTA (the CLI's own renderer; absent when no manifest dependency changed)
     out += "}";
     if( !folded.empty() && rw::foldPays( folded, out ) )
     {

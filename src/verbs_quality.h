@@ -1099,6 +1099,11 @@ struct DeltaBasis
     // D4 best-since source (working-tree form only: the ref-pair form judges two committed trees and reads no ratchet) and what
     // computeDelta hands back beside the rows: the QD-CREDIT-ROW improvements and the ratchet's disclosure.
     rw::quality::DeltaExtras                 extras;
+    // DEP-DELTA: the dependency facts of the comparison (qddepdelta.h) — a section beside the rows, never a row, never gating
+    rw::quality::DepFacts                    deps;
+    // the comparison's changed paths, asked of git ONCE: <deps> and unscanned_langs= both read it (worktreeChangedListing /
+    // rangeChangedPaths)
+    rw::crossref::GitListing                 changedPaths;
 };
 
 // The REF-PAIR floor's comparison, once loadRefPairDelta has both sides: the base snapshot is the floor, tree B the judged
@@ -2044,6 +2049,7 @@ struct QualityDeltaLegendParts
     bool                                          apiUnread               = false;   // API-SURFACE-LANGS: api-unread= is on the root
     bool                                          apiReportOnly           = false;   // API-SURFACE-LANGS: a row is minor by language
     bool                                          couplingRoot            = false;   // QD-COUPLING: a coupling_* attribute is on the root
+    bool                                          anyDeps                 = false;   // DEP-DELTA: the <deps> section is in the document
 };
 
 // qd-memory-degrade — present-only: each rides only with the attributes it defines. No double dash anywhere in them
@@ -2286,6 +2292,10 @@ inline void emitQualityDeltaLegend( const QualityDeltaLegendParts& p, std::FILE*
     if( p.anyImproved )
     {
         rw::emitRaw( out, kQdImprovedLegend );   // QD-CREDIT-ROW
+    }
+    if( p.anyDeps )
+    {
+        rw::emitRaw( out, rw::quality::kQdDepsLegend );   // DEP-DELTA
     }
     if( p.shellCut )
     {
@@ -3253,8 +3263,8 @@ QdRootFields qdRootFieldsOf( const QdReport& rep )
     // CHECK-DEFAULTS (audit U1): read only when defect-shape ran — a selection without it already names it in kinds_skipped=
     if( quality::kindSelected( c.refs.kinds, "defect-shape" ) )
     {
-        const std::string langs = c.refPair ? quality::unscannedLangsOf( quality::rangeChangedPaths( c.root, c.refs.baseSha, c.refs.targetSha ), c.refs.target().ing, c.refs.target().root )
-                                            : quality::worktreeUnscannedLangs( c.root, c.judgedIndex, c.cfg.rootPath, basis.treeIsHead );
+        const std::string langs = c.refPair ? quality::unscannedLangsOf( basis.changedPaths, c.refs.target().ing, c.refs.target().root )
+                                            : quality::worktreeUnscannedLangs( basis.changedPaths, c.judgedIndex, c.cfg.rootPath, basis.treeIsHead );
         if( !langs.empty() )
         {
             f.unscannedLangs = { " unscanned_langs=\"" + langs + "\"", ",\"unscanned_langs\":\"" + langs + "\"" };
@@ -3512,6 +3522,7 @@ void emitQualityDeltaJson( const QdReport& rep )
     }
     std::fputs( quality::staleAcksJsonArray( rep.saRows ).c_str(), stdout );   // L2 — "sa":[...], same taxonomy as the XML sa= rows
     std::fputs( quality::improvedJson( basis.extras.improved, basis.deltaRoot ).c_str(), stdout );   // QD-CREDIT-ROW (absent when none)
+    std::fputs( quality::depsJson( basis.deps ).c_str(), stdout );   // DEP-DELTA (absent when no manifest dependency changed)
     rw::emitRaw( stdout, "}" );
 }
 
@@ -3538,7 +3549,8 @@ bool qdNothingElseToDisclose( const QdReport& rep )
     return !c.refPair && basis.headBasis != nullptr && std::string_view( basis.headBasis ) == "identity"
         && !c.scope.active() && c.part.foreignAcks.empty() && c.part.ackedCount == 0 && rep.configDiag.total() == 0 && rep.baselineAbsorbed == 0
         && basis.apiNewSurface == 0 && basis.baseSel.sidecarBadLines == 0 && basis.acksBadLines == 0 && basis.extras.shellCut == 0
-        && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.extras.apiUnread == 0;
+        && c.refs.kinds == rw::quality::kAllKinds && rep.root.unscannedLangs.xml.empty() && basis.extras.apiUnread == 0
+        && basis.deps.rows.empty() && basis.deps.unread == 0;
 }
 
 // The stale fold this answer could ship (whether it PAYS is emitQualityDeltaXml's to measure), or nullopt when it has a
@@ -3595,7 +3607,8 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
                               .historyUnread = basis.historyUnread.any(), .anyRustTestExcluded = basis.rustTestExcluded,
                               .staleTree = refs.staleTree, .ratchetRead = !basis.extras.ratchetRef.empty(),
                               .anyImproved = !basis.extras.improved.empty(), .shellCut = basis.extras.shellCut > 0,
-                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.extras.apiUnread != 0, .apiReportOnly = basis.extras.apiReportOnly, .couplingRoot = !rw::quality::couplingRootAttrs( basis.extras, []( std::string_view s ) { return std::string( s ); } ).first.empty() }, out );
+                              .unscannedLangs = !rep.root.unscannedLangs.xml.empty(), .apiUnread = basis.extras.apiUnread != 0, .apiReportOnly = basis.extras.apiReportOnly, .couplingRoot = !rw::quality::couplingRootAttrs( basis.extras, []( std::string_view s ) { return std::string( s ); } ).first.empty(),
+                              .anyDeps = !basis.deps.rows.empty() || basis.deps.unread > 0 }, out );
     // at= anchors this regression list to the commit (+dirty state) it was computed against (QdRootFields::at). R-I: the range
     // form's base_ref= and target_ref= carry FULL shas because a wave measurement gets quoted into handoffs where a 9-char
     // prefix is one collision from unverifiable.
@@ -3608,6 +3621,7 @@ void emitQdXmlDocument( std::FILE* out, const QdReport& rep, const QdStaleFold* 
         emitQdXmlRow( out, r, qdRowModel( r, /*gatingAllowed=*/true, basis.deltaRoot ), ex );
     }
     std::fputs( quality::improvedXml( basis.extras.improved, basis.deltaRoot, ex ).c_str(), out );   // QD-CREDIT-ROW: never a row, never gating
+    std::fputs( quality::depsXml( basis.deps, ex ).c_str(), out );   // DEP-DELTA: never a row, never gating
     if( c.scope.active() )
     {
         // P1 — the DISCLOSURE half. Dropping these rows would make a scoped report a quieter lie than
@@ -3796,6 +3810,11 @@ std::optional<int> runQualityDelta( const MainDispatch& d )
                                              : refPair            ? refPairStaleAcks( basis.acks, refs )
                                                                   : staleAcksOfKinds( basis.acks, refs.selected, [ & ]( const quality::KindScope& ks )
                                                                                       { return quality::computeSnapshot( d.ing, d.g, cfg.rootPath, nullptr, ks, &basis.passes ); } );
+    // DEP-DELTA: the manifests the compared pair touched (the working-tree form: HEAD against the files on disk, untracked included),
+    // found in the changed-path listing unscanned_langs= reads too, so the facts start no listing child of their own
+    basis.changedPaths = refPair ? quality::rangeChangedPaths( d.root, refs.baseSha, refs.targetSha ) : quality::worktreeChangedListing( d.root, basis.treeIsHead );
+    basis.deps         = refPair ? quality::dependencyDelta( d.root, basis.changedPaths, refs.baseSha, refs.targetSha, judgedIndex )
+                                 : quality::dependencyDelta( d.root, basis.changedPaths, quality::gitHeadSha( d.root ), {}, judgedIndex );
     const QdComparison comparison{ .cfg = cfg, .root = d.root, .refs = refs, .basis = basis, .scope = scope, .part = part,
                                    .judgedIndex = judgedIndex, .refPair = refPair, .diffFileCount = diffFileCount };
     const QdReport     report = computeQdReport( comparison, std::move( staleAcks ), baselineFile );

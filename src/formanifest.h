@@ -67,6 +67,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -327,9 +328,9 @@ inline std::size_t tomlQuotedEnd( std::string_view v, std::size_t open ) noexcep
     return std::min( i, v.size() );
 }
 
-// How many more `[` than `]` a TOML value text opens, outside quoted strings and past a `#` comment: > 0 when its array continues on
-// the next lines.
-inline int tomlBracketDelta( std::string_view v ) noexcept
+// How many more `open` than `close` a TOML value text holds, outside quoted strings and past a `#` comment: > 0 when its array (`[`)
+// or inline table (`{`) continues on the next lines.
+inline int tomlDelimDelta( std::string_view v, char open, char close ) noexcept
 {
     int delta = 0;
     for( std::size_t i = 0; i < v.size() && v[i] != '#'; ++i )
@@ -339,10 +340,16 @@ inline int tomlBracketDelta( std::string_view v ) noexcept
             i = tomlQuotedEnd( v, i );
             continue;
         }
-        delta += v[i] == '[' ? 1 : v[i] == ']' ? -1
-                                               : 0;
+        delta += v[i] == open ? 1 : v[i] == close ? -1
+                                                  : 0;
     }
     return delta;
+}
+
+// How many more `[` than `]` a TOML value text opens: > 0 when its array continues on the next lines.
+inline int tomlBracketDelta( std::string_view v ) noexcept
+{
+    return tomlDelimDelta( v, '[', ']' );
 }
 
 // The entry a `key = value` line makes in the table being read: a Keys table reads every key (bar its skipKey), a NameOf table its `name`.
@@ -365,14 +372,16 @@ inline void addTomlEntry( const TomlTable& table, std::string_view keyText, std:
 }
 
 // A TOML manifest, line by line: table headers through `tableOf`, then the keys the current table reads. Lines inside a multi-line
-// string or a multi-line array are a value, never a key or a table (a poetry constraint list `numpy = [ {version = "^1", python = ".."},
-// ..]` holds `version =` lines); a dotted key (`serde.workspace = true`) is an entry by its first part.
+// string, a multi-line array or an inline table continued on the next lines are a value, never a key or a table (a poetry constraint
+// list `numpy = [ {version = "^1", python = ".."}, ..]` holds `version =` lines, `multi = { version = "2",` then `features = [..] }`
+// holds a `features =` line); a dotted key (`serde.workspace = true`) is an entry by its first part.
 template<class TableOf>
 inline void readToml( std::string_view text, TableOf&& tableOf, std::vector<ManifestEntry>& out )
 {
     TomlTable table;
     std::string_view multiline;
-    int arrayDepth = 0; // open `[` of a multi-line array value
+    int valueDepth = 0; // open `[` and `{` of a value continued on the next lines (a multi-line array or inline table)
+    const auto openedBy = []( std::string_view v ) { return tomlBracketDelta( v ) + tomlDelimDelta( v, '{', '}' ); };
     darkflags::forEachLine( text, [&]( std::string_view line, std::uint32_t lineNo )
                             {
         const std::string_view t = trimWs( line );
@@ -381,9 +390,9 @@ inline void readToml( std::string_view text, TableOf&& tableOf, std::vector<Mani
             multiline = t.contains( multiline ) ? std::string_view() : multiline;
             return;
         }
-        if( arrayDepth > 0 )
+        if( valueDepth > 0 )
         {
-            arrayDepth = std::max( 0, arrayDepth + tomlBracketDelta( t ) );
+            valueDepth = std::max( 0, valueDepth + openedBy( t ) );
             return;
         }
         if( t.empty() || t.front() == '#' )
@@ -403,7 +412,7 @@ inline void readToml( std::string_view text, TableOf&& tableOf, std::vector<Mani
             return; // an array element line (`"form",`), never a key
         }
         multiline = epdetail::tomlMultilineOpen( trimWs( t.substr( eq + 1 ) ) );
-        arrayDepth = multiline.empty() ? std::max( 0, tomlBracketDelta( t.substr( eq + 1 ) ) ) : 0;
+        valueDepth = multiline.empty() ? std::max( 0, openedBy( t.substr( eq + 1 ) ) ) : 0;
         addTomlEntry( table, t.substr( 0, eq ), t.substr( eq + 1 ), lineNo, out ); } );
 }
 
@@ -485,13 +494,15 @@ inline void readGoMod( std::string_view text, std::vector<ManifestEntry>& out )
 struct CMakeCall
 {
     ManifestKind kind = ManifestKind::Package;
+    std::string_view command; // the command as its table spells it (lowercase): qddepdelta.h reads find_package and FetchContent_Declare
     std::uint32_t line = 0;
     std::string args;
     std::size_t lines = 0;
 };
 inline constexpr std::size_t kCMakeMaxCallLines = 16; // CMake call lines read for one call; a longer call still names its target (its first argument), but an IMPORTED / ALIAS past this is not seen
 
-inline constexpr std::array<std::pair<std::string_view, ManifestKind>, 3> kCMakeCommands { {
+using CMakeCommand = std::pair<std::string_view, ManifestKind>; // a command (lowercase) and the kind of entry its call defines
+inline constexpr std::array<CMakeCommand, 3> kCMakeCommands { {
     { "add_executable", ManifestKind::Executable },
     { "add_library", ManifestKind::Library },
     { "project", ManifestKind::Package },
@@ -560,9 +571,8 @@ inline std::string cmakeCodeOf( std::string_view t, std::string& closer )
     return code;
 }
 
-// A finished call as an entry: its first argument names it. `IMPORTED` / `ALIAS` targets are not defined by this project and a `${VAR}`
-// name is not a name. A call that ran past kCMakeMaxCallLines before its `)` is read up to there: its name is its first argument.
-inline void addCMakeCall( const CMakeCall& call, std::vector<ManifestEntry>& out )
+// A finished call's arguments, up to its `)` (a call that ran past kCMakeMaxCallLines: up to there).
+inline std::vector<std::string_view> cmakeCallWords( const CMakeCall& call )
 {
     const std::size_t end = std::min( call.args.find( ')' ), call.args.size() );
     std::vector<std::string_view> words;
@@ -577,6 +587,14 @@ inline void addCMakeCall( const CMakeCall& call, std::vector<ManifestEntry>& out
         words.push_back( std::string_view( call.args ).substr( b, e - b ) );
         at = e;
     }
+    return words;
+}
+
+// A finished call as an entry: its first argument names it. `IMPORTED` / `ALIAS` targets are not defined by this project and a `${VAR}`
+// name is not a name.
+inline void addCMakeCall( const CMakeCall& call, std::vector<ManifestEntry>& out )
+{
+    const std::vector<std::string_view> words = cmakeCallWords( call );
     const bool foreign = std::ranges::contains( words, std::string_view( "IMPORTED" ) ) || std::ranges::contains( words, std::string_view( "ALIAS" ) );
     if( !words.empty() && !foreign && !words[0].contains( '$' ) )
     {
@@ -584,17 +602,17 @@ inline void addCMakeCall( const CMakeCall& call, std::vector<ManifestEntry>& out
     }
 }
 
-// The call a trimmed line starts (the command in any case, then `(`) with the text after the `(`, or nullopt.
-inline std::optional<std::pair<CMakeCall, std::string_view>> cmakeCallStart( std::string_view t )
+// The call of one of `commands` a trimmed line starts (the command in any case, then `(`) with the text after the `(`, or nullopt.
+inline std::optional<std::pair<CMakeCall, std::string_view>> cmakeCallOf( std::string_view t, std::span<const CMakeCommand> commands )
 {
-    for( const auto& [cmd, kind] : kCMakeCommands )
+    for( const auto& [cmd, kind] : commands )
     {
         const bool named = t.size() > cmd.size() && std::ranges::equal( t.substr( 0, cmd.size() ), cmd, []( char a, char b )
                                                                        { return lexLowerByte( static_cast<unsigned char>( a ) ) == static_cast<unsigned char>( b ); } );
         const std::string_view paren = named ? trimWs( t.substr( cmd.size() ) ) : std::string_view();
         if( paren.starts_with( '(' ) )
         {
-            return std::pair { CMakeCall { .kind = kind }, trimWs( paren.substr( 1 ) ) };
+            return std::pair { CMakeCall { .kind = kind, .command = cmd }, trimWs( paren.substr( 1 ) ) };
         }
     }
     return std::nullopt;
@@ -608,9 +626,10 @@ inline bool takeCMakeLine( CMakeCall& call, std::uint32_t lineNo, std::string_vi
     return call.args.contains( ')' ) || ++call.lines >= kCMakeMaxCallLines;
 }
 
-// CMakeLists.txt: add_executable( NAME / add_library( NAME / project( NAME (any case), the call on one line or several; a `${VAR}`
-// name, an IMPORTED or ALIAS target, a `#` line comment and a `#[[ .. ]]` bracket comment are not read.
-inline void readCMakeLists( std::string_view text, std::vector<ManifestEntry>& out )
+// Every call of one of `commands` (any case) in a CMakeLists.txt text, the call on one line or several; a `#` line comment and a
+// `#[[ .. ]]` bracket comment are not read. onCall( call ) per finished call.
+template<class OnCall>
+inline void forEachCMakeCall( std::string_view text, std::span<const CMakeCommand> commands, OnCall&& onCall )
 {
     std::string closer; // the open bracket comment's end
     std::optional<CMakeCall> call;
@@ -624,15 +643,22 @@ inline void readCMakeLists( std::string_view text, std::vector<ManifestEntry>& o
         }
         if( !call )
         {
-            const auto start = cmakeCallStart( t );
+            const auto start = cmakeCallOf( t, commands );
             call = start ? std::optional( start->first ) : std::nullopt;
             t = start ? start->second : t;
         }
         if( call && takeCMakeLine( *call, lineNo, t ) )
         {
-            addCMakeCall( *call, out );
+            onCall( *call );
             call.reset();
         } } );
+}
+
+// CMakeLists.txt: add_executable( NAME / add_library( NAME / project( NAME; a `${VAR}` name and an IMPORTED or ALIAS target are not read.
+inline void readCMakeLists( std::string_view text, std::vector<ManifestEntry>& out )
+{
+    forEachCMakeCall( text, kCMakeCommands, [&]( const CMakeCall& call )
+                      { addCMakeCall( call, out ); } );
 }
 
 // ── discovery ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
