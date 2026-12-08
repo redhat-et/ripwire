@@ -26,6 +26,7 @@
 #       NEGATIVE: the per-candidate ladder (base 7cbb2404d) asks 2N x N here and FAILS this arm.
 #   S   scaling: cands at 2N <= 2.5x cands at N (a per-candidate ladder is 4x).
 #   D   determinism: two runs of the widest tree of each shape are byte-identical.
+#   W   cache-blind stats: a cold and a warm map call print the same stats lines outside [mem] / [verbfs] / [warmsnap].
 #
 # Usage:  bash test/ladderlocalcheck.sh [BIN]   |   RIPWIRE_BIN=build/ripwire bash test/ladderlocalcheck.sh
 
@@ -114,6 +115,27 @@ for shape in ts tsn js member; do
         no "D  [$shape] two runs of the widest tree differ"
     fi
 done
+
+# W: the name histogram is cache-blind. A cold call resolves and prints it; a warm call is served the graph and resolves
+# nothing. So the RIPWIRE_STATS lines outside the per-run families ([mem], [verbfs], [warmsnap], git_spawns — the set
+# qdtype3oncecheck D sets aside) must match cold and warm, stdout too. NEGATIVE: lane/resolver-ladder 2e0335f6d..e0d17f267
+# printed the histogram as `[resolve] …`, only on the cold call, and FAILs this arm. PREMISE: the cold call printed the
+# histogram (amb_total) and the warm call printed no `ladder` line (it really was served, not re-resolved).
+# a fresh copy of the ts tree: the --defs probes above already cached ts_N, so its next call would not be cold
+W="$TMP/w_tree"
+cp -R "$TMP/ts_$N" "$W" || { no "W  could not copy the ts tree"; }
+mkdir -p "$TMP/wcache"
+for tag in wcold wwarm; do
+    ( cd "$W" && XDG_CACHE_HOME="$TMP/wcache" RIPWIRE_STATS=1 "$BIN" . > "$TMP/$tag.out" 2> "$TMP/$tag.err" ); echo $? > "$TMP/$tag.rc"
+    grep -v -e '^\[mem\] ' -e '^\[verbfs\] ' -e '^\[warmsnap\] ' -e '^ripwire: stats quality-delta git_spawns=' "$TMP/$tag.err" > "$TMP/$tag.rest" || true
+done
+if ! grep -q 'amb_total sites=' "$TMP/wcold.err" || grep -q '^\[mem\] ladder ' "$TMP/wwarm.err"; then
+    no "W  premise: the cold call printed no name histogram, or the warm call re-resolved (not served from the cache)"
+elif [ "$(cat "$TMP/wcold.rc")$(cat "$TMP/wwarm.rc")" = 00 ] && cmp -s "$TMP/wcold.out" "$TMP/wwarm.out" && cmp -s "$TMP/wcold.rest" "$TMP/wwarm.rest"; then
+    ok "W  cold and warm calls match: stdout and the stats lines outside [mem]/[verbfs]/[warmsnap]"
+else
+    no "W  cold and warm calls differ outside the per-run stats families:"; diff "$TMP/wcold.rest" "$TMP/wwarm.rest" | head -6 | sed 's/^/      /'
+fi
 
 if [ "$fail" = 0 ]; then echo "ladderlocalcheck: ALL PASS"; else echo "ladderlocalcheck: FAILED"; fi
 exit "$fail"
