@@ -56,7 +56,14 @@ namespace notfoundexternal_detail
 // a selector with no qualifier at all: the identifier bytes crossref.h reads names by, plus the `$` JS allows
 inline bool isBareIdentifier( std::string_view s ) noexcept
 {
-    return !s.empty() && std::ranges::all_of( s, []( char c ) { return crossref::isIdentByte( static_cast<unsigned char>( c ) ) || c == '$'; } );
+    for( const char c : s )
+    {
+        if( c != '$' && !crossref::isIdentByte( static_cast<unsigned char>( c ) ) )
+        {
+            return false;
+        }
+    }
+    return !s.empty();
 }
 
 // Every directory segment and every file stem (the name before its last dot) of the indexed files: the names a Python top-level
