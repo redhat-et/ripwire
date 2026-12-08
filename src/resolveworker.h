@@ -2190,7 +2190,9 @@ struct ResolveWorker : ResolveRefs
                         }
                     }
                     const JsImportTarget& bound = imported->second;
-                    if( !shadowed && bound.outcome == JsImportOutcome::External )
+                    // `Panel.render()` beside `import { render } from "pkg"` is not the imported `render` (OUTSIDE-VETO): a member call's
+                    // receiver decides it, and FE-A rule (3) reads an outside receiver root (graph.h collectOutsideImportAliases)
+                    if( !shadowed && bound.outcome == JsImportOutcome::External && !r.memberCall )
                     {
                         disposition = vetoExternal( r );
                         continue;

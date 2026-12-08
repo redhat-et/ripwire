@@ -5306,6 +5306,41 @@ public:
     // have changed an answer.
     std::uint64_t extendsUnread() const noexcept { return configs_.unreadCount(); }
 
+    // BRIEF-6: does a package.json at or above `importer` declare the package `spec` names as a dependency fetched from outside
+    // the tree (any version spec but `workspace:`, `file:`, `link:` or `portal:`)? Node then loads it from a node_modules
+    // directory, never from a path of this tree — evidence a module-vocabulary segment of the same spelling (a `test/vitest/`
+    // directory beside `import { it } from "vitest"`) cannot outweigh. Asked only after resolve() placed nothing.
+    bool declaresOutsideDependency( std::string_view importer, std::string_view spec )
+    {
+        const std::string_view name = splitPackageSpecifier( spec ).first;
+        if( name.empty() )
+        {
+            return false;
+        }
+        std::string dir( includerDir( importer ) );
+        for( int pi = nearestPackage( dir ); pi >= 0; )
+        {
+            const auto& [ pkgDir, pj ] = scopePackages_[ std::size_t( pi ) ];
+            for( const std::string_view field : { "dependencies", "devDependencies", "peerDependencies", "optionalDependencies" } )
+            {
+                const JsonNode* deps = pj.get( field );
+                const JsonNode* ver  = deps != nullptr ? deps->get( name ) : nullptr;
+                if( ver != nullptr && ver->kind == JsonNode::Kind::Str && !ver->str.starts_with( "workspace:" ) && !ver->str.starts_with( "file:" )
+                    && !ver->str.starts_with( "link:" ) && !ver->str.starts_with( "portal:" ) )
+                {
+                    return true;
+                }
+            }
+            if( pkgDir.empty() )
+            {
+                break;   // the root's own package.json was the last scope
+            }
+            dir = std::string( includerDir( pkgDir ) );
+            pi  = nearestPackage( dir );
+        }
+        return false;
+    }
+
 private:
     struct Member
     {
