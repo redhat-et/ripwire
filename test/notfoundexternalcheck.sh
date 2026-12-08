@@ -16,6 +16,7 @@
 # Every RIPWIRE_STATS count is a parsed `ripwire: stats <verb> git_spawns=N` line; an arm that parsed none FAILs.
 set -u
 ROOT="$( cd "$( dirname "$0" )/.." && pwd )"
+. "$ROOT/test/lib/clean-env.sh"   # the gate builds git repos: no inherited GIT_DIR/agent home may select another one
 BIN="${1:-${RIPWIRE_BIN:-$ROOT/build/ripwire}}"
 [ "${BIN#/}" = "$BIN" ] && BIN="$ROOT/$BIN"
 DIR="$( mktemp -d )"; trap 'rm -rf "$DIR"' EXIT
@@ -55,6 +56,10 @@ TS="$DIR/ts"; mkdir -p "$TS/src"
 for f in a b c; do printf "import { initLogger } from '@hostco/log';\n\nexport function run_%s(): number {\n  initLogger('%s');\n  return 1;\n}\n" "$f" "$f" >"$TS/src/$f.ts"; done
 printf 'export function initWorker(): number {\n  return 2;\n}\n' >"$TS/src/worker.ts"
 gitseed "$TS"
+# the warm snapshot's racy rule (warmsnap.h kRacySlackNs): no TREE is recorded while any file, directory or the git index is
+# younger than 2 s before the recording crawl began, so a run right after the seed crawls again (git ls-files) on every
+# call, however warm. Leave the window once, so the warm runs below record the tree and the counts are the verb's own.
+sleep 3
 
 run(){ local d="$1"; shift; RIPWIRE_STATS=1 "$BIN" "$d" "$@" >"$DIR/out" 2>"$DIR/err"; echo $?; }
 # warm DIR SYM: two found-symbol runs (a cold crawl may leave a stat-stale index the next run refreshes), so the warm snapshot is recorded and later runs start no crawl child (a found --callers on a
@@ -136,7 +141,9 @@ printf 'def unrelated():\n    return 0\n' >"$RN/app/other.py"
 gitseed "$RN"
 rn_case(){   # NAME: after the clean record, apply one change; the rename must be offered
     # the snapshot, then the clean-tree record: git's own `diff` may rewrite a stat-stale index during the first probe, and a
-    # dependency that moved during a probe records nothing, so the second probe records
+    # dependency that moved during a probe records nothing, so the second probe records. First leave the racy window of
+    # the seed or of the previous case's reset (the sleep after the PY/TS seed above says why).
+    sleep 3
     warm "$RN" main; rc="$( run "$RN" --callers=load_user_configs )"; rc="$( run "$RN" --callers=load_user_configs )"
     rc="$( run "$RN" --callers=load_user_configs )"
     zero "$DIR/err" callers "[C-$1] clean tree before the change"
