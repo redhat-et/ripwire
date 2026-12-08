@@ -2197,8 +2197,10 @@ struct ResolveWorker : ResolveRefs
                         disposition = vetoExternal( r );
                         continue;
                     }
+                    // TS-EXPORT-PINS: an import of a const bound to a member read or a call result (`export const t = translation.t`)
+                    // is pinned to no definition — a bare call through it is unresolved, never matched by name to another `t`
                     if( shadowed || bound.outcome == JsImportOutcome::Refused
-                        || ( bound.outcome == JsImportOutcome::Unlisted && bound.renamed ) )
+                        || ( bound.outcome == JsImportOutcome::Unlisted && bound.renamed ) || ( bound.noncallable && !r.memberCall ) )
                     {
                         ++out.unresolvedOut[ r.fromSymbol ];
                         disposition = CallDisposition::Unresolved;

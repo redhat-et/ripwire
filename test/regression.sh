@@ -1297,6 +1297,7 @@ for _g in \
     trackedbuilddircheck \
     treecheck \
     truncvocabcheck \
+    tsexportpinscheck \
     tsimportprecisecheck \
     tsshapecheck \
     type3check \

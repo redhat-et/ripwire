@@ -356,6 +356,7 @@ struct CapturedImportBind
     std::string      target;            // the module (or path) the name comes from
     std::string      importedName;      // the dialect's extra bit (Python: "module", "from:<member>" or empty)
     LocalBindKind    kind = LocalBindKind::Import;   // what the record IS: an import binding, or (Web) a re-export clause
+    bool             typeOnly = false;               // Web: `export type { a } from` / `export { type a } from` — binds no value
 };
 
 // Python: `import a.b` binds `a` → module a.b; `import a.b as c` binds c → module a.b; `from m import x [as y]` binds x (or y) → m.
@@ -407,6 +408,16 @@ inline bool webReexportBindOf( TSNode namesNode, TSNode aliasNode, std::string_v
     out.bound        = star ? kStar : nodeTextOf( ts_node_is_null( aliasNode ) ? namesNode : aliasNode, src );
     out.importedName = star || namespc ? std::string( kStar ) : std::string( nodeTextOf( namesNode, src ) );
     out.target       = std::string( pattern::stripQuotePair( nodeTextOf( fieldChild( out.directive, NodeField::Source ), src ) ) );
+    // TS-EXPORT-PINS: a type-only re-export is recorded with isFromAssignment, so graph.h's import pin never follows it to a value
+    const auto hasTypeToken = []( TSNode node )
+    {
+        for( std::uint32_t i = 0; !ts_node_is_null( node ) && i < ts_node_child_count( node ); ++i )
+        {
+            if( kindIs( ts_node_type( ts_node_child( node, i ) ), "type" ) ) { return true; }
+        }
+        return false;
+    };
+    out.typeOnly = hasTypeToken( out.directive ) || ( !star && !namespc && hasTypeToken( parentOf( namesNode ) ) );
     return true;
 }
 
@@ -439,6 +450,7 @@ void emitCapturedImportBind( TSNode namesNode, TSNode aliasNode, std::uint32_t f
     b.var.assign( c.bound );
     b.typeName     = c.target;
     b.importedName = c.importedName;
+    b.isFromAssignment = c.typeOnly;
     binds.push_back( b );
 }
 

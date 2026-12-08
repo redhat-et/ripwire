@@ -11,8 +11,8 @@
 #               shadow.ts   a closure inside the importing function: URI.parse()             → a's parse
 #               tslocal/    app.ts as above beside a THIRD, unexported URI in local.ts      → a's file (base: local.ts's, unhedged)
 #               tscascade/  const u = URI.file( 'x' ) (annotated `: URI`); u.toString()      → a's toString (base: no row); URI.file / URI.plain → a's
+#               viabarrel.ts import { URI } from './reexp' (export { URI } from './a/uri')   → a's file (the re-export chain is followed: TS-EXPORT-PINS)
 #     NEGATIVE  neither.ts  no import of URI                                                → still the split of both
-#               viabarrel.ts import { URI } from './reexp' (export { URI } from './a/uri')   → still the split (a re-export is not followed)
 #     (each arm below imports a's URI AND b's as U2, so a pin to a's would show)
 #               shadow.ts   namespace N { const URI: any = U2; URI.file() }                 → still the split (FC3 shadow span; guard off: a's)
 #               tsshadow/   const X = class URI { static go() { URI.file() } }              → still the split (guard off: a's)
@@ -256,11 +256,11 @@ expect tslocal app.ts file 3 "a/uri.ts::file"
 expect tscascade app.ts file 4 "a/uri.ts::file" receiver-rule
 expect tscascade app.ts plain 5 "a/uri.ts::plain" receiver-rule
 expect tscascade app.ts toString 6 "a/uri.ts::toString" receiver-rule
+expect ts viabarrel.ts file 3 "a/uri.ts::file" receiver-rule
 
 echo "── TypeScript: nothing proves one class, or the receiver is not the class ──"
 neg(){ expect "$@"; seen=$(( seen + $( cat "$TMP/rows" ) )); }
 neg ts neither.ts file 4 "a/uri.ts::file b/uri.ts::file" split
-neg ts viabarrel.ts file 3 "a/uri.ts::file b/uri.ts::file" split
 neg ts shadow.ts file 12 "a/uri.ts::file b/uri.ts::file" split
 neg tsshadow classexpr.ts file 5 "a/uri.ts::file b/uri.ts::file" split
 neg tslocal local.ts file 5 "local.ts::file"
@@ -292,7 +292,7 @@ neg py fn.py helper 5 "pc/other.py::helper" unique
 neg py renamed.py h 6 "pc/other.py::helper" import
 neg pylocal local.py make 8 "local.py::Client::make"
 
-if [ "$seen" -ge 29 ]; then ok "the negative arms read $seen rows (premise: none vacuous)"; else no "the negative arms read only $seen rows (want >= 29)"; fi
+if [ "$seen" -ge 28 ]; then ok "the negative arms read $seen rows (premise: none vacuous)"; else no "the negative arms read only $seen rows (want >= 28; viabarrel.ts moved to the positive arms)"; fi
 
 [ "$fail" -eq 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit "$fail"

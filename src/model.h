@@ -1868,6 +1868,8 @@ enum class LocalBindKind : std::uint8_t
                //     whole program for a `export { f as g }` clause, whose target may be declared anywhere in
                //     the file. Re-export (`export { f } from ...`) and default exports record nothing: see
                //     ingest_jsimports.h for why an absent name must degrade rather than refuse.
+               //     TS-EXPORT-PINS: isFromAssignment marks a VALUE declarator (`export const x = a.b`), typeName
+               //     its shape (ingest_jsimports.h jsExportValueShape).
     JsShadow,  // lexical declaration hiding an ES import; spanStart/spanEnd cover the declaring scope.
     ElixirCallable, // var=name/arity, typeName=module, importedName=definition keyword; span is the declaration.
     ElixirDefault,  // var=callable name/arity, importedName=full name/arity, typeName=module; no synthetic symbol.
@@ -2038,8 +2040,9 @@ enum class LocalBindKind : std::uint8_t
     // `export * as ns from './m'` (BARREL-SHORT-KEY) is a NAMESPACE re-export: var = ns, importedName = "*" (a star has var "*").
     // fromSymbol kNoNode, spans {0,0}, sited at the
     // statement. Written by ingest_importcap.h emitCapturedImportBind (the binds channel's Web arm) and read by forreexport.h
-    // ONLY (the --for re-export hop rows): it is never a call edge and no resolver table reads it (every other binding reader
-    // filters by kind). APPENDED (cache u8).
+    // (the --for re-export hop rows) and, since TS-EXPORT-PINS, by graph.h buildJsExportTablesSized: an ES import pin follows a
+    // relative re-export chain (jsExportChainEnd). It is never a call edge itself. isFromAssignment = a type-only re-export.
+    // APPENDED (cache u8).
     ReExport,
     // Lane rust-self-chain (test/receiverevidencecheck.sh RUST-SELF-CHAIN, root rust7): a Rust MEMBER call written on another
     // call's result — each hop after the first of `Router::new().route( a ).layer( b )`, `T::open()?.read()`, `x.get().await.text()`.
