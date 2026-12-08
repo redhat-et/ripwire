@@ -27,7 +27,7 @@ every existing implementor. Read one implementor as the template.
 |---|---|---|
 | is this approach viable? | `ripwire <dir> --seams --legend=compact` · `ripwire <dir> --deps --legend=compact` | build on existing / greenfield but seams exist / needs a new seam |
 | the ordered steps | `--seams`, then `ripwire <dir> --impact=SYM --legend=compact` for anything you modify | steps naming file + symbol, each with blast radius and test gate (`--affected`) |
-| the boundary / API | `ripwire <dir> --around=SYM --metrics` · `--seams` · `--callers=SYM` | 3–5 high-fan-in, called-from-outside symbols, their seam, what to hide |
+| the boundary / API | `ripwire <dir> --around=SYM --metrics --legend=compact` · `--seams` · `--callers=SYM` | 3–5 high-fan-in, called-from-outside symbols, their seam, what to hide |
 | how big is this change? | `--impact=SYM` (`reaches=`) · `--affected=F1,F2` · `ripwire <dir> --cochange=fileA.cpp` | local (≤5, tests exist) / moderate (5–20) / wide (>20 or no tests) |
 
 For each new symbol, `ripwire <dir> --exemplar="<the sub-task in words>"` gives the house shape to copy.
