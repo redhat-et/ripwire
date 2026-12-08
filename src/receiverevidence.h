@@ -2591,7 +2591,7 @@ struct CallResultTypes
             case CallResultFamily::Cpp:        return rt.importedName.empty() ? cppUnqualifiedClass( rt.fileId, rt.startByte, rt.typeName )
                                                     : cppQualifierAliased( rt.fileId, rt.startByte, rt.importedName ) ? kNoNode
                                                                                                                       : cppResultClass( rt.importedName, rt.typeName );
-            case CallResultFamily::None:       return lang == Lang::Python ? pythonResultClass( rt ) : kNoNode;
+            case CallResultFamily::None:       return langFacts( lang ).returnAnnotatedReceivers ? pythonResultClass( rt ) : kNoNode;
             default:                           return kNoNode;
         }
     }
@@ -3093,7 +3093,7 @@ struct ReceiverEvidence
     {
         for( const Binding& b : ing.bindings )
         {
-            if( b.kind == LocalBindKind::RecvCall && b.fromSymbol < ing.symbols.size() && ing.symbols[ b.fromSymbol ].lang == Lang::Python )
+            if( b.kind == LocalBindKind::RecvCall && b.fromSymbol < ing.symbols.size() && langFacts( ing.symbols[ b.fromSymbol ].lang ).returnAnnotatedReceivers )
             {
                 pyRecvCalls.emplace_back( chainKey( b.fileId, b.startByte ), &b );
                 pyChainInners.push_back( chainKey( b.fileId, b.spanStart ) );
@@ -4273,7 +4273,7 @@ struct ReceiverEvidence
         const Chain ch = chainOf( r );
         if( !ch.valid )
         {
-            return r.lang == Lang::Python && narrowPythonCallReceiver( r );   // PY-RETURN-RECEIVERS: `make().step()`
+            return langFacts( r.lang ).returnAnnotatedReceivers && narrowPythonCallReceiver( r );   // PY-RETURN-RECEIVERS: `make().step()`
         }
         bool isStatic = false, superOnly = false;
         NodeId           cls  = kNoNode;

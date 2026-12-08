@@ -9752,7 +9752,7 @@ inline std::vector<char> pythonCollapsedOverloadStubs( const IngestResult& ing )
     };
     for( const Symbol& s : ing.symbols )
     {
-        if( s.lang != Lang::Python || ( s.kind != SymKind::Function && s.kind != SymKind::Method ) )
+        if( s.kind != SymKind::Function && s.kind != SymKind::Method )   // a stub record is Python's alone; its file holds no other language
         {
             continue;
         }
@@ -9832,7 +9832,7 @@ inline HashMap<std::string, NodeId> buildPythonReturnClasses( const IngestResult
     }
     for( const Symbol& s : ing.symbols )
     {
-        if( s.kind != SymKind::Class || s.lang != Lang::Python )
+        if( s.kind != SymKind::Class || !langFacts( s.lang ).returnAnnotatedReceivers )
         {
             continue;
         }

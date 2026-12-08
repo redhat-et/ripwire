@@ -575,7 +575,7 @@ struct ResolveWorker : ResolveRefs
     // and unwrap depth) with the class the callee's declared type resolves to
     auto typeCallResults( const Reference& r, NodeId callee, std::size_t site )
     {
-        if( r.lang == Lang::Python && recvEv.pythonChainInner( r ) && !sharesCallKey( site ) )
+        if( langFacts( r.lang ).returnAnnotatedReceivers && recvEv.pythonChainInner( r ) && !sharesCallKey( site ) )
         {
             recvEv.notePythonCallValue( r, pythonWholeResultClass( callee ) );   // PY-RETURN-RECEIVERS: `f().m()` reads it next
         }
