@@ -594,6 +594,7 @@ for _g in \
     foranswerfirstcheck \
     forautobodycheck \
     forbasenamedefaultcheck \
+    forbindhopcheck \
     forblowupcheck \
     forbodyfoldcheck \
     forbodyslotcheck \
