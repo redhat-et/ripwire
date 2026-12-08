@@ -38,8 +38,8 @@
 #               pyalt/      try/except or if/else imports of pa's and pb's Client           → still the split (two modules bind the name)
 #               pyassign/   module-scope `Client = BClient` after the import               → still the split (guard off: pa's)
 #               pyown/      the caller file's own module-level `class Client`             → its own make (guard off: pa's)
-#               pyfn/       from pk.ftimer import Timer, a def there (a class in 2 other files) → unchanged receiver-rule (guard off: mech import)
-#               fn.py       from pc.other import helper; helper()                          → unchanged (a plain import pins only a class)
+#               pyfn/       from pk.ftimer import Timer, a def there (a class in 2 other files) → the same def, now pinned by the import (mech import; PY-IMPORT-PINS)
+#               fn.py       from pc.other import helper; helper()                          → unchanged (a unique name needs no pin)
 #               renamed.py  from pc.other import helper as h; h()                         → the renamed import still pins (mech import)
 #               pylocal/local.py  the class of the caller's own file                       → its own make, unchanged
 # Every negative arm counts the rows it read and fails when it read none (a vacuous arm proves nothing). The "guard off" arms were
@@ -287,7 +287,7 @@ neg pyalt viatry.py make 8 "pa/client.py::Client::make pb/client.py::Client::mak
 neg pyalt viaif.py make 9 "pa/client.py::Client::make pb/client.py::Client::make" split
 neg pyassign assign.py make 8 "pa/client.py::Client::make pb/client.py::Client::make" split
 neg pyown owncls.py make 13 "owncls.py::Client::make" receiver-rule
-neg pyfn pk/fpump.py Timer 5 "pk/ftimer.py::Timer" receiver-rule
+neg pyfn pk/fpump.py Timer 5 "pk/ftimer.py::Timer" import
 neg py fn.py helper 5 "pc/other.py::helper" unique
 neg py renamed.py h 6 "pc/other.py::helper" import
 neg pylocal local.py make 8 "local.py::Client::make"
