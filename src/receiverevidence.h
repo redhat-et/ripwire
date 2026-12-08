@@ -244,6 +244,8 @@ struct CallResultTypes
         const GoPackagePaths*                                 goPackages      = nullptr;  // graph.h FalseEdgeRules::goPackages
         const HashMap<std::string, NodeId>*                   jsPinnedClasses = nullptr;  // graph.h: "<fileId>#<local>" → the class a TS import pins
         const HashMap<std::string, std::uint32_t>*            jsImportModules = nullptr;  // graph.h (lane L6): "<fileId>#<local>" → the file a TS import's module resolved to
+        const HashMap<std::string, NodeId>*                   pyReturnClasses = nullptr;  // graph.h buildPythonReturnClasses: "<fileId>#T" → the class `-> T` means there
+        const std::vector<std::vector<NodeId>>*               subclasses      = nullptr;  // graph.h: class id → its in-tree subclasses (Graph::implementors)
         const ClassIdentity*                                  classIds        = nullptr;  // graph.h: C-family class identity (resolve.h)
         const rw::FileSetStore*                               fileIncludes    = nullptr;  // graph.h: C-family transitive include set per file (sorted)
         const HashMap<std::string, std::vector<std::string>>* chaUp           = nullptr;  // class name → its direct base names
@@ -270,6 +272,8 @@ struct CallResultTypes
     const GoPackagePaths*&                                goPackages      = tbl.goPackages;
     const HashMap<std::string, NodeId>*&                  jsPinnedClasses = tbl.jsPinnedClasses;
     const HashMap<std::string, std::uint32_t>*&           jsImportModules = tbl.jsImportModules;
+    const HashMap<std::string, NodeId>*&                  pyReturnClasses = tbl.pyReturnClasses;
+    const std::vector<std::vector<NodeId>>*&              subclasses      = tbl.subclasses;
     const ClassIdentity*&                                 classIds        = tbl.classIds;
     const rw::FileSetStore*&                              fileIncludes    = tbl.fileIncludes;
     const HashMap<std::string, std::vector<std::string>>*& chaUp          = tbl.chaUp;
@@ -2587,8 +2591,24 @@ struct CallResultTypes
             case CallResultFamily::Cpp:        return rt.importedName.empty() ? cppUnqualifiedClass( rt.fileId, rt.startByte, rt.typeName )
                                                     : cppQualifierAliased( rt.fileId, rt.startByte, rt.importedName ) ? kNoNode
                                                                                                                       : cppResultClass( rt.importedName, rt.typeName );
+            case CallResultFamily::None:       return lang == Lang::Python ? pythonResultClass( rt ) : kNoNode;
             default:                           return kNoNode;
         }
+    }
+    // PY-RETURN-RECEIVERS: Python keeps CallResultFamily::None (no family table reads it); its declared result is a bare `-> T` the
+    // callee's file proves (graph.h buildPythonReturnClasses). A qualified `-> m.T` is not read. `-> Self` (isFromAssignment, typeName =
+    // the def's own class) is that class only when the tree never subclasses it: a subclass's call returns the subclass.
+    NodeId pythonResultClass( const Binding& rt ) const
+    {
+        if( pyReturnClasses == nullptr || !rt.importedName.empty() )
+        {
+            return kNoNode;
+        }
+        aliasKey.assign( std::to_string( rt.fileId ) ).append( 1, '#' ).append( rt.typeName );
+        const auto   it  = pyReturnClasses->find( aliasKey );
+        const NodeId cls = it == pyReturnClasses->end() ? kNoNode : it->second;
+        const bool   subclassed = cls != kNoNode && ( subclasses == nullptr || ( cls < subclasses->size() && !( *subclasses )[ cls ].empty() ) );
+        return rt.isFromAssignment && subclassed ? kNoNode : cls;
     }
 
     // lane L6: the class (or interface) a bare type NAME spelled at byte `at` of file `fileId` resolves to in language `lang`'s
@@ -2690,6 +2710,9 @@ struct ReceiverEvidence
                                                                                         //   graph.h tombstones Rule 2's varType entry too
         HashMap<std::string, std::uint32_t>                   callResultDecls;          // "<scope>#var" → its CallResult records (typeCallResult)
         CallResultTypes::Tables                               typeTables;               // the shared half of `types`, below
+        // PY-RETURN-RECEIVERS: the Python RecvCall records (`f().m()`) by the outer call's (file, start), and their inner calls' keys
+        std::vector<std::pair<std::uint64_t, const Binding*>> pyRecvCalls;
+        std::vector<std::uint64_t>                            pyChainInners;
     };
     const IngestResult&                                   ing;
     const HashMap<std::string, std::vector<std::string>>& chaUp;       // class name → its direct base names (sorted)
@@ -2719,6 +2742,10 @@ struct ReceiverEvidence
     std::vector<std::pair<NodeId, std::string_view>>&     operatorResult    = tbl.operatorResult;
     std::vector<const Binding*>&                          augDropped        = tbl.augDropped;
     HashMap<std::string, std::uint32_t>&                  callResultDecls   = tbl.callResultDecls;
+    std::vector<std::pair<std::uint64_t, const Binding*>>& pyRecvCalls     = tbl.pyRecvCalls;
+    std::vector<std::uint64_t>&                           pyChainInners     = tbl.pyChainInners;
+    mutable HashMap<std::string, NodeId>                  pyCallValues;          // PY-RETURN-RECEIVERS: "<fileId>#<start>#<callee>" → the class that call returned (this worker's)
+    mutable std::string                                   pyCallKey;
     mutable HashMap<std::string, std::string_view>        rustStdSpineMemo;      // "<fileId>#spine" → the proven final type name ("" unproven)
     mutable HashMap<std::string, char>                    rustStdNamesakeMemo;   // type name → are its in-tree namesakes all std aliases
     mutable HashMap<std::string, char>                    rustStdOwnerMemo;      // owner name → may a std receiver reach its methods
@@ -2992,6 +3019,7 @@ struct ReceiverEvidence
             }
         }
         types.finishIndex();
+        indexPythonChains();
         for( const Binding* q : qualified )
         {
             noteQualifiedWritten( *q );
@@ -3055,6 +3083,61 @@ struct ReceiverEvidence
             }
         }
         return !cls.empty() && !( one && operatorKeepsClass( cls, id, a.typeName, a.importedName ) );
+    }
+    // PY-RETURN-RECEIVERS (ingest_binds.h capturePythonCallResultFacts): every Python RecvCall — a member call written directly on another
+    // call's result, `f().m()` — by its outer call, and the inner calls' keys the resolve loop records a value for
+    void indexPythonChains()
+    {
+        for( const Binding& b : ing.bindings )
+        {
+            if( b.kind == LocalBindKind::RecvCall && b.fromSymbol < ing.symbols.size() && ing.symbols[ b.fromSymbol ].lang == Lang::Python )
+            {
+                pyRecvCalls.emplace_back( chainKey( b.fileId, b.startByte ), &b );
+                pyChainInners.push_back( chainKey( b.fileId, b.spanStart ) );
+            }
+        }
+        std::stable_sort( pyRecvCalls.begin(), pyRecvCalls.end(), []( const auto& a, const auto& b ) { return a.first < b.first; } );
+        sortutil::sortUnique( pyChainInners );
+    }
+    bool pythonChainsAny() const noexcept { return !pyChainInners.empty(); }
+    // is the call `r` the inner call of some `r( … ).m()`?
+    bool pythonChainInner( const Reference& r ) const
+    {
+        return !pyChainInners.empty() && rw::sortutil::binarySearch( pyChainInners, chainKey( r.fileId, r.startByte ) );
+    }
+    const std::string& pythonCallKey( std::uint32_t fileId, std::uint32_t at, std::string_view callee ) const
+    {
+        pyCallKey.assign( std::to_string( fileId ) ).append( 1, '#' ).append( std::to_string( at ) ).append( 1, '#' ).append( callee );
+        return pyCallKey;
+    }
+    // graph.h's resolve loop: the inner call `r` committed ONE evidenced target whose declared result is `cls` (kNoNode: none known)
+    void notePythonCallValue( const Reference& r, NodeId cls ) const
+    {
+        pyCallValues.insert_or_assign( pythonCallKey( r.fileId, r.startByte, r.calleeName ), cls );
+    }
+    // a Python member call written on another call's result (`make().step()`): the class that call's ONE proven callee declares it returns
+    // (`-> Engine`, read when the inner call committed — it starts where the outer call does and is resolved first), and the member found
+    // on it through its bases (methodOf). Two records of one key that disagree, an inner call with no value, no such member: nothing.
+    bool narrowPythonCallReceiver( const Reference& r ) const
+    {
+        const auto [ lo, hi ] = rw::sortutil::equalRange( pyRecvCalls, chainKey( r.fileId, r.startByte ), {}, &std::pair<std::uint64_t, const Binding*>::first );
+        NodeId     cls = kNoNode;
+        for( auto it = lo; it != hi; ++it )
+        {
+            const Binding& rec = *it->second;
+            if( std::string_view( rec.typeName ) != r.calleeName )
+            {
+                continue;
+            }
+            const auto   v     = pyCallValues.find( pythonCallKey( r.fileId, rec.spanStart, rec.importedName ) );
+            const NodeId value = v == pyCallValues.end() ? kNoNode : v->second;
+            if( value == kNoNode || ( cls != kNoNode && value != cls ) )
+            {
+                return false;
+            }
+            cls = value;
+        }
+        return cls != kNoNode && methodOf( ing.symbols[ cls ].name, r.calleeName, false, cls );
     }
     // (L) the call-result facts one binding feeds: the file's imports (CallResultTypes) and the function's call-initialised
     // bindings of each name (typeCallResult's TS guess rule)
@@ -4187,7 +4270,7 @@ struct ReceiverEvidence
         const Chain ch = chainOf( r );
         if( !ch.valid )
         {
-            return false;
+            return r.lang == Lang::Python && narrowPythonCallReceiver( r );   // PY-RETURN-RECEIVERS: `make().step()`
         }
         bool isStatic = false, superOnly = false;
         NodeId           cls  = kNoNode;
@@ -4317,7 +4400,7 @@ struct ReceiverEvidence
         for( const Binding& b : ing.bindings )
         {
             const std::string_view var = b.var;
-            if( b.kind == LocalBindKind::RecvCall )   // Rust records it alone (ingest_binds.h captureRustRecvCall)
+            if( b.kind == LocalBindKind::RecvCall )   // Rust's (captureRustRecvCall); a Python row's key holds its .py file, never a Rust reference's
             {
                 chainRecvCalls.push_back( { chainKey( b.fileId, b.startByte ), &b } );
             }

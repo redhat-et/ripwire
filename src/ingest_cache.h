@@ -178,6 +178,9 @@ constexpr std::uint32_t kCacheVersion = 61;           // 61: lane leaner-blob �
                                                       //     rows carry varint/zigzag-delta numbers, one presence mask and string-table
                                                       //     indices, and the record gains its string table after the subtoken dictionary.
                                                       //     openclaw (66k files) 974.0 MB -> 342.9 MB (-64.8 %); every field exact.
+                                                      // 61: lane py-receivers (PY-RETURN-RECEIVERS) — a Python file records ReturnType, CallResult and
+                                                      //     RecvCall rows (ingest_binds.h capturePythonCallResultFacts). No record shape changes; an older
+                                                      //     blob of a .py file lacks those rows, so it is rejected (the train may fold this slot).
                                                       // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
                                                       //     (lintrules.h kConstructShapeTags, appended); an older record lacks those hits.
                                                       // 59: #995 CYCLE-TYPECHECK-EXCLUDE — an include record gains the isDeferred u8 (Include::isDeferred,
