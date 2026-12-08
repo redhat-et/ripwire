@@ -937,6 +937,7 @@ Discloses: `files_capped`, `importers_capped`
 | `kImpactFileRollupCap` | `20` | — | — |
 | `kImpactTypeRollupBandMax` | `200` | — | — |
 | `kImportTierRollupDirDepth` | `2` | — | — |
+| `kJsReexportHops` | `4` | — | re-export hops an import pin follows (kPythonReexportHops' bound) |
 | `kMaxAliasDepth` | `8` | INDEXING | — |
 | `kMaxEdges` | `256` | — | total emitted edge cap |
 | `kMaxNodes` | `96` | — | total emitted node cap (§3 size caps) |
