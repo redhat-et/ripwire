@@ -59,10 +59,10 @@ else no "P1 --impact=my_norm_kernel misses NormLayer.forward"; fi
 
 # ── P2 --callers on the C++ def lists the Python wrapper ─────────────────────────────────────────────────────────
 CAL="$( q --callers=my_norm )"
-CPPIX="$( printf '%s' "$CAL" | grep -o '<def ix="[0-9]*" t="fn" p="csrc/k.cu:8"' | grep -o 'ix="[0-9]*"' | grep -o '[0-9]*' )"
+CPPIX="$( printf '%s' "$CAL" | grep -o '<def ix="[0-9]*" t="fn" p="csrc/k.cu:12"' | grep -o 'ix="[0-9]*"' | grep -o '[0-9]*' )"
 if [ -n "$CPPIX" ] && printf '%s' "$CAL" | grep -q "n=\"my_norm\" p=\"mypkg/_ops.py:4\" of_def=\"$CPPIX\""; then
-    ok "P2 --callers=my_norm lists mypkg/_ops.py:4 my_norm as a caller of the C++ def (of_def=$CPPIX, csrc/k.cu:8)"; seen=$(( seen + 1 ))
-else no "P2 --callers=my_norm: mypkg/_ops.py my_norm is no caller of csrc/k.cu:8"; printf '    %s\n' "$CAL" | tail -c 700; fi
+    ok "P2 --callers=my_norm lists mypkg/_ops.py:4 my_norm as a caller of the C++ def (of_def=$CPPIX, csrc/k.cu:12)"; seen=$(( seen + 1 ))
+else no "P2 --callers=my_norm: mypkg/_ops.py my_norm is no caller of csrc/k.cu:12"; printf '    %s\n' "$CAL" | tail -c 700; fi
 
 # ── P3 provenance: the edge is an FFI binding edge ───────────────────────────────────────────────────────────────
 MAP="$( q | grep -o '<f p="mypkg/_ops.py">.*' )"
@@ -77,15 +77,19 @@ else no "P4 --impact=my_scale_kernel misses mypkg/_ops.py my_scale (the .default
 
 # ── controls: nothing binds ──────────────────────────────────────────────────────────────────────────────────────
 callees_of(){ q --callees="$1" | grep -c '<s t=[^>]* p="csrc/'; }
-n="$( callees_of add_control )";      [ "$n" = "0" ] && ok "C1 torch.ops.aten.add: add_control has no C/C++ callee" || no "C1 add_control gained $n C/C++ callee(s)"
-n="$( callees_of other_ns_control )"; [ "$n" = "0" ] && ok "C2 torch.ops.other_ns.my_norm: other_ns_control has no C/C++ callee" || no "C2 other_ns_control gained $n C/C++ callee(s) (the namespace was not checked)"
-n="$( callees_of call_foo )";         [ "$n" = "0" ] && ok "C3 x.impl(\"foo\", &foo) in a file with no TORCH_LIBRARY: call_foo has no C/C++ callee" || no "C3 call_foo gained $n C/C++ callee(s) (the file gate leaked)"
+control(){   # control LABEL CALLER WHAT
+    local n; n="$( callees_of "$2" )"
+    if [ "$n" = "0" ]; then ok "$1 $3: $2 has no C/C++ callee"; else no "$1 $3: $2 gained $n C/C++ callee(s)"; fi
+}
+control C1 add_control "torch.ops.aten.add (no in-tree registration)"
+control C2 other_ns_control "torch.ops.other_ns.my_norm (another namespace)"
+control C3 call_foo "x.impl(\"foo\", &foo) in a file with no TORCH_LIBRARY"
 # the controls' premise: the three calls ARE in the index (an empty --callees could mean the caller is missing)
 present=0
 for f in add_control other_ns_control call_foo; do
     if q --callees="$f" | grep -q "of=\"$f\" defs=\"1\""; then present=$(( present + 1 )); else no "C premise: $f is not a def in the index"; fi
 done
-[ "$present" = "3" ] && ok "C premise: the three control callers are defs in the index (3/3)"
+if [ "$present" = "3" ]; then ok "C premise: the three control callers are defs in the index (3/3)"; fi
 
 # ── W cold == warm (snapshot served) ─────────────────────────────────────────────────────────────────────────────
 C="$TMP/cache"; mkdir -p "$C"

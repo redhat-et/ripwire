@@ -281,6 +281,20 @@ inline std::string_view torchOpTargetOf( std::string_view text )
     return torchIsName( text, /*qualified=*/true ) ? text : std::string_view();
 }
 
+// Entering a `TORCH_LIBRARY*( ns, m ) { … }` definition names the namespace the registrations inside it go to.
+inline void torchLibraryEnter( FfiCtx& cx, TSNode n, const char* t )
+{
+    if( !cx.hasTorchLib || !kindIs( t, "function_definition" ) || ts_node_start_byte( n ) < cx.torchEnd )
+    {
+        return;
+    }
+    if( std::string ns = torchLibraryBlockNamespace( nodeTextOf( n, cx.src ) ); !ns.empty() )
+    {
+        cx.torchNs  = std::move( ns );
+        cx.torchEnd = ts_node_end_byte( n );
+    }
+}
+
 // `X.def( "op(…)…", &target )` / `X.impl( "op", [key,] &target )` inside a TORCH_LIBRARY* block: one TorchOp alias
 // "ns::op" → target. A schema-only def (no target) binds nothing; its impl elsewhere does.
 inline void torchOpVisitCall( FfiCtx& cx, TSNode args )
@@ -360,15 +374,7 @@ void ffiVisitNode( FfiCtx& cx, TSNode n, const char* t )
 
     const auto nodeSrc = [ & ]( TSNode nn ) noexcept -> std::string_view { return nodeTextOf( nn, src ); };
 
-        // TORCH-OP-BRIDGE: entering a `TORCH_LIBRARY*( ns, m ) { … }` block names the namespace its registrations go to
-        if( cx.hasTorchLib && kindIs( t, "function_definition" ) && ts_node_start_byte( n ) >= cx.torchEnd )
-        {
-            if( std::string ns = torchLibraryBlockNamespace( nodeSrc( n ) ); !ns.empty() )
-            {
-                cx.torchNs  = std::move( ns );
-                cx.torchEnd = ts_node_end_byte( n );
-            }
-        }
+        torchLibraryEnter( cx, n, t );
         // pybind11:  m.def("alias", &target)  /  cls.def("alias", &Scope::method)  /  .def_static(...)
         // TORCH-OP-BRIDGE: m.def("op(…)", &target) / m.impl("op", …, &target) inside a TORCH_LIBRARY* block
         if( ( hasPybind || cx.hasTorchLib ) && kindIs( t, "call_expression" ) )

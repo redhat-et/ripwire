@@ -461,6 +461,25 @@ struct ResolveWorker : ResolveRefs
     // `siteIndex` is the site's index in ing.references, carried by the resolve loop: a proven subscript runs the ladder on a
     // COPY of its site (subscriptCall, role Call), so the address of `r` is not an element of ing.references there.
     std::size_t siteIndex = 0;
+    // A4-R5 / TORCH-OP-BRIDGE: the C/C++ defs one FFI alias table's `key` row names, the caller itself and ids past the graph
+    // left out, appended to `out`; true when it appended any.
+    bool appendAliasTargets( const HashMap<std::string, rw::SmallVec<NodeId, 2>>& table, const std::string& key, NodeId from, std::vector<NodeId>& out ) const
+    {
+        const auto it = table.find( key );
+        if( it == table.end() )
+        {
+            return false;
+        }
+        const std::size_t before = out.size();
+        for( NodeId c : it->second )
+        {
+            if( c != from && c < N )
+            {
+                out.push_back( c );
+            }
+        }
+        return out.size() > before;
+    }
     auto recordDecline( const Reference& r, std::span<const NodeId> declinedCand, DeclinedSiteKind kind )
     {
         EXPECTS( siteIndex < ing.references.size(), "the resolve loop's own reference" );
@@ -1610,17 +1629,7 @@ struct ResolveWorker : ResolveRefs
                 if( !pybindAlias.empty()
                     && ( r.lang == Lang::Python || r.lang == Lang::JavaScript || r.lang == Lang::TypeScript ) )
                 {
-                    const auto pit = pybindAlias.find( r.calleeName );
-                    if( pit != pybindAlias.end() )
-                    {
-                        for( NodeId c : pit->second )
-                        {
-                            if( c != r.fromSymbol && c < N )
-                            {
-                                bindingTier.push_back( c );
-                            }
-                        }
-                    }
+                    appendAliasTargets( pybindAlias, r.calleeName, r.fromSymbol, bindingTier );
                 }
                 if( bindingTier.empty() && !externCAlias.empty()
                     && r.lang == Lang::Python && r.recv == RecvKind::NamedVar && !r.recvVar.empty() )
@@ -1628,46 +1637,22 @@ struct ResolveWorker : ResolveRefs
                     Narrower::appendSymVarKey( bindKey, r.fileId, r.recvVar );
                     if( ctypesHandle.find( bindKey ) != ctypesHandle.end() )
                     {
-                        const auto eit = externCAlias.find( r.calleeName );
-                        if( eit != externCAlias.end() )
-                        {
-                            for( NodeId c : eit->second )
-                            {
-                                if( c != r.fromSymbol && c < N )
-                                {
-                                    bindingTier.push_back( c );
-                                }
-                            }
-                            bindingLowConf = !bindingTier.empty();
-                        }
+                        bindingLowConf = appendAliasTargets( externCAlias, r.calleeName, r.fromSymbol, bindingTier );
                     }
                 }
             }
 
             // ---- TORCH-OP-BRIDGE: `torch.ops.<ns>.<op>( … )` dispatches to the op registered as (ns, op) — never to a same-named
             // Python def, which the name ladder would pick — so the registration's C/C++ targets PIN the site, as a SCIP site is
-            // pinned, and carry the FFI provenance (bindingPinned). An (ns, op) no in-tree TORCH_LIBRARY block registers
-            // (`torch.ops.aten.add`, another namespace) pins nothing and takes the ladder as before.
-            bool torchOpPinned = false;
-            if( ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey ) )
+            // pinned (the ladder is skipped), with the FFI provenance and the pybind fallback's confidence. An (ns, op) no in-tree
+            // TORCH_LIBRARY block registers (`torch.ops.aten.add`, another namespace) pins nothing and takes the ladder as before.
+            const bool torchOpPinned = ffiActive && !scipPinned && !torchOpAlias.empty() && torchOpKeyOf( r, bindKey )
+                                    && appendAliasTargets( torchOpAlias, bindKey, r.fromSymbol, tier );
+            if( torchOpPinned )
             {
-                if( const auto tit = torchOpAlias.find( bindKey ); tit != torchOpAlias.end() )
-                {
-                    for( NodeId c : tit->second )
-                    {
-                        if( c != r.fromSymbol && c < N )
-                        {
-                            tier.push_back( c );
-                        }
-                    }
-                    if( !tier.empty() )
-                    {
-                        torchOpPinned = true;
-                        scipPinned    = true;    // skips the ladder exactly as a pinned SCIP or markdown-link site does
-                        bindingPinned = true;    // amb= honesty mark + prov="binding", like every FFI edge
-                        tierConf      = 0.2f;    // the pybind fallback's confidence
-                    }
-                }
+                scipPinned    = true;
+                bindingPinned = true;   // amb= honesty mark + prov="binding", like every FFI edge
+                tierConf      = 0.2f;
             }
 
             // ---- name-based resolution (the fallback ladder below + P2-D narrowing) — SKIPPED when the SCIP overlay pinned this site.
