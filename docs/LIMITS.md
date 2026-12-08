@@ -547,6 +547,14 @@ Discloses: **none**
 | `kGuardTailRows` | `24` | — | — |
 | `kGuardTailRowsBody` | `12` | — | — |
 
+### `src/forbindhop.h`
+
+Discloses: **none**
+
+| constant | value | class | note |
+| --- | --- | --- | --- |
+| `kBindHopRows` | `3` | — | <bind> rows per answer (a spew guard; bind_more= counts the rest) |
+
 ### `src/forbudgetfit.h`
 
 Discloses: **none**
