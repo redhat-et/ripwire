@@ -25,6 +25,7 @@
 #include "model.h"
 #include "graph.h"                // jsModuleIsForeign / jsModuleVocabulary — the ES import tables' externality rule
 #include "degradedscan.h"         // lexicalDefHit — a definition the parser missed is not an external name
+#include "crossref.h"             // isIdentByte — the identifier bytes a bare selector is spelled with
 #include "infra/sortutil.h"
 #include "notfoundmutant.h"      // notFoundMutant — the gate's mutation controls
 
@@ -52,9 +53,10 @@ struct NotFoundExternal
 
 namespace notfoundexternal_detail
 {
+// a selector with no qualifier at all: the identifier bytes crossref.h reads names by, plus the `$` JS allows
 inline bool isBareIdentifier( std::string_view s ) noexcept
 {
-    return !s.empty() && std::ranges::all_of( s, []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || ( c >= '0' && c <= '9' ) || c == '_' || c == '$'; } );
+    return !s.empty() && std::ranges::all_of( s, []( char c ) { return crossref::isIdentByte( static_cast<unsigned char>( c ) ) || c == '$'; } );
 }
 
 // Every directory segment and every file stem (the name before its last dot) of the indexed files: the names a Python top-level
@@ -121,6 +123,55 @@ struct OutsideProbe
         return jsModuleIsForeign( module, jsVocab ) ? module : std::string_view();
     }
 };
+
+// The verdict's counts from one (outside module, importing file) row per binding: module= the module most files import (a tie
+// keeps the byte-smaller one), how many distinct modules, and how many distinct importing files across all of them.
+inline NotFoundExternal tallyOutsideImports( std::vector<std::pair<std::string, std::uint32_t>> moduleFile )
+{
+    sortutil::sortUnique( moduleFile, []( const auto& a, const auto& b )
+                          { return a.first != b.first ? sortutil::svLess( a.first, b.first ) : a.second < b.second; } );
+    NotFoundExternal           out;
+    std::vector<std::uint32_t> files;
+    files.reserve( moduleFile.size() );
+    std::size_t best = 0;
+    for( std::size_t first = 0; first < moduleFile.size(); )
+    {
+        std::size_t last = first;
+        for( ; last < moduleFile.size() && moduleFile[ last ].first == moduleFile[ first ].first; ++last )
+        {
+            files.push_back( moduleFile[ last ].second );
+        }
+        ++out.modules;
+        if( last - first > best )   // strictly more files: the earlier (byte-smaller) module keeps a tie
+        {
+            best     = last - first;
+            out.from = moduleFile[ first ].first;
+        }
+        first = last;
+    }
+    sortutil::sortUnique( files );
+    out.importFiles = files.size();
+    return out;
+}
+
+// One row per import binding of `want` that names an outside module.
+inline std::vector<std::pair<std::string, std::uint32_t>> outsideImportRows( const IngestResult& ing, const InternedText& want )
+{
+    OutsideProbe                                       probe{ ing, {}, {}, false, false };
+    std::vector<std::pair<std::string, std::uint32_t>> moduleFile;
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.var != want )
+        {
+            continue;
+        }
+        if( const std::string_view module = probe.outsideModuleOf( b ); !module.empty() )
+        {
+            moduleFile.emplace_back( std::string( module ), b.fileId );
+        }
+    }
+    return moduleFile;
+}
 }   // namespace notfoundexternal_detail
 
 // The external verdict for a selector that matched nothing (modules == 0: none). Cost: one pass over the bindings with an
@@ -137,18 +188,7 @@ inline NotFoundExternal notFoundExternalOf( const IngestResult& ing, std::string
     {
         return {};   // no binding can name a text nobody interned; an indexed symbol of the name is a refusal, not an absence
     }
-    OutsideProbe                                     probe{ ing, {}, {}, false, false };
-    std::vector<std::pair<std::string, std::uint32_t>> moduleFile;   // (outside module, importing file), one row per binding
-    for( const Binding& b : ing.bindings )
-    {
-        if( b.var == *want )
-        {
-            if( const std::string_view module = probe.outsideModuleOf( b ); !module.empty() )
-            {
-                moduleFile.emplace_back( std::string( module ), b.fileId );
-            }
-        }
-    }
+    std::vector<std::pair<std::string, std::uint32_t>> moduleFile = outsideImportRows( ing, *want );   // (outside module, importing file)
     if( moduleFile.empty() )
     {
         return {};
@@ -158,31 +198,8 @@ inline NotFoundExternal notFoundExternalOf( const IngestResult& ing, std::string
     {
         return {};   // the bytes define it where the parser did not look: today's answer, which names that line
     }
-    sortutil::sortUnique( moduleFile, []( const auto& a, const auto& b )
-                          { return a.first != b.first ? sortutil::svLess( a.first, b.first ) : a.second < b.second; } );
-    NotFoundExternal out;
-    out.defScanCapped = defHit.capped;
-    std::vector<std::uint32_t> files;
-    files.reserve( moduleFile.size() );
-    std::size_t best = 0;
-    for( std::size_t i = 0; i < moduleFile.size(); )
-    {
-        std::size_t j = i;
-        while( j < moduleFile.size() && moduleFile[ j ].first == moduleFile[ i ].first )
-        {
-            files.push_back( moduleFile[ j ].second );
-            ++j;
-        }
-        ++out.modules;
-        if( j - i > best )   // strictly more files: the earlier (byte-smaller) module keeps a tie
-        {
-            best     = j - i;
-            out.from = moduleFile[ i ].first;
-        }
-        i = j;
-    }
-    sortutil::sortUnique( files );
-    out.importFiles = files.size();
+    NotFoundExternal out = tallyOutsideImports( std::move( moduleFile ) );
+    out.defScanCapped    = defHit.capped;
     return out;
 }
 
