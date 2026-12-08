@@ -4218,14 +4218,18 @@ inline std::pair<std::uint32_t, JsImportOutcome> resolveJsImportModule( std::str
     {
         return { kNoFile, JsImportOutcome::Refused };   // an emitted file and its source both answer the specifier
     }
+    bool declaredOutside = false;   // BRIEF-6: the project config places it nowhere and a package.json above declares it a dependency
     if( fileId == kNoFile && ctx.bareTs != nullptr && tsimport::isBareTsSpecifier( importer, module ) )
     {
         // #711: the file edge's answer for the same specifier (buildPreciseIncludeAdjWithContext), so the two cannot disagree
-        fileId = resolveBareTsSpecifier( *ctx.bareTs, ctx.workspace, importerFileId, module ).file;
+        const tsimport::Outcome bare = resolveBareTsSpecifier( *ctx.bareTs, ctx.workspace, importerFileId, module );
+        fileId          = bare.file;
+        declaredOutside = bare.verdict == tsimport::Verdict::External && ctx.bareTs->resolver
+                          && ctx.bareTs->resolver->declaresOutsideDependency( lexicalNormalize( importer ), module );
     }
     if( fileId == kNoFile )
     {
-        return { kNoFile, jsModuleIsForeign( module, ctx.vocabulary ) ? JsImportOutcome::External : JsImportOutcome::Unlisted };
+        return { kNoFile, declaredOutside || jsModuleIsForeign( module, ctx.vocabulary ) ? JsImportOutcome::External : JsImportOutcome::Unlisted };
     }
     return { fileId, JsImportOutcome::Unlisted };
 }
@@ -7174,6 +7178,7 @@ struct FalseEdgeRules
         std::string source;           // module as written, or an identifier when fromIdentifier
         bool        fromIdentifier = false;
         bool        tombstone      = false;   // the name is bound twice in one file: decide nothing
+        bool        provenOutside  = false;   // an ES import the binder already proved External (pinJsImport): no vocabulary re-check
     };
 
     const IngestResult&                         ing;
@@ -7531,7 +7536,7 @@ struct FalseEdgeRules
         {
             return externalnames::jsGlobalKindOf( a.source ) == externalnames::JsGlobal::Object && !jsFileBinds( r, a.source );
         }
-        return jsModuleIsForeign( a.source, jsVocabulary );
+        return a.provenOutside || jsModuleIsForeign( a.source, jsVocabulary );   // proven: a declared dependency a tree directory also spells
     }
 
     // The one entry point. `ids` is the name's whole candidate list; `kept` (cleared here) receives the narrowed list on Narrow.
@@ -7843,6 +7848,18 @@ inline void collectGoModules( const IngestResult& ing, FalseEdgeRules& rules )
 // written binding (JsRebind) — a name written in its scope no longer names its declared module, so it is never vetoed as outside.
 inline constexpr std::array<LocalBindKind, 2> kJsHidingKinds = { LocalBindKind::JsShadow, LocalBindKind::JsRebind };
 
+// FE-A: one name `k` a file binds to a module (or, fromIdentifier, to a global object). The same name bound twice to different
+// sources decides nothing (tombstone).
+inline void noteFalseEdgeAlias( FalseEdgeRules& rules, const std::string& k, std::string_view source, bool fromIdentifier, bool provenOutside )
+{
+    auto [ it, fresh ] = rules.alias.try_emplace( k, FalseEdgeRules::Alias{ std::string( source ), fromIdentifier, false, provenOutside } );
+    if( !fresh && ( it->second.source != source || it->second.fromIdentifier != fromIdentifier ) )
+    {
+        it->second.tombstone = true;   // one name, two different bindings: decide nothing
+    }
+    it->second.provenOutside = it->second.provenOutside || provenOutside;
+}
+
 // FE-A: the binding facts — every ModuleAlias (Go dot imports apart), every name a JS/TS import or alias binds, and every
 // JsShadow span. Returns whether any alias exists (only then is the JS module vocabulary worth building).
 inline bool collectFalseEdgeBindings( const IngestResult& ing, FalseEdgeRules& rules )
@@ -7861,11 +7878,7 @@ inline bool collectFalseEdgeBindings( const IngestResult& ing, FalseEdgeRules& r
         else if( b.kind == LocalBindKind::ModuleAlias )
         {
             const std::string k = jsImportKey( b.fileId, b.var );
-            auto [ it, fresh ] = rules.alias.try_emplace( k, FalseEdgeRules::Alias{ b.typeName, b.isFromAssignment, false } );
-            if( !fresh && ( it->second.source != b.typeName || it->second.fromIdentifier != b.isFromAssignment ) )
-            {
-                it->second.tombstone = true;   // one name, two different bindings: decide nothing
-            }
+            noteFalseEdgeAlias( rules, k, b.typeName, b.isFromAssignment, false );
             rules.bound.try_emplace( k, '\0' );
             anyAlias = true;
         }
@@ -7876,6 +7889,32 @@ inline bool collectFalseEdgeBindings( const IngestResult& ing, FalseEdgeRules& r
         else if( std::find( kJsHidingKinds.begin(), kJsHidingKinds.end(), b.kind ) != kJsHidingKinds.end() )
         {
             rules.shadows[ jsImportKey( b.fileId, b.var ) ].push_back( { b.spanStart, b.spanEnd } );
+        }
+    }
+    return anyAlias;
+}
+
+// FE-A (BRIEF-6, test/outsideimportcheck.sh): a default or named ES VALUE import whose module the binder proved outside the tree
+// (pinJsImport: External — a `node:` or bare specifier no project config, workspace package or module-vocabulary segment places
+// here, or a dependency a package.json above declares from outside it) binds the package's export, never an in-repo namesake:
+// rule (3) reads a member call through it as through `import * as` (`import path from "node:path"; path.resolve()`). A type-only
+// import, a module that resolves, and a name bound twice (Refused) are not External and keep the ladder. Returns whether any
+// such alias was added.
+inline bool collectOutsideImportAliases( const IngestResult& ing, const JsImportTables& jsImports, FalseEdgeRules& rules )
+{
+    bool anyAlias = false;
+    for( const Binding& b : ing.bindings )
+    {
+        if( b.kind != LocalBindKind::JsImport || b.fileId >= ing.files.size() || b.var.empty() || b.importedName.empty() )
+        {
+            continue;
+        }
+        const std::string k   = jsImportKey( b.fileId, b.var );
+        const auto        pin = jsImports.targets.find( k );
+        if( pin != jsImports.targets.end() && pin->second.outcome == JsImportOutcome::External )
+        {
+            noteFalseEdgeAlias( rules, k, b.typeName, false, true );
+            anyAlias = true;
         }
     }
     return anyAlias;
@@ -9062,13 +9101,16 @@ inline void collectRustOutsideUses( const IngestResult& ing, FalseEdgeRules& rul
 
 // RESOLVE-WORKERS: fills the SHARED tables; the caller binds one shell per resolve worker over them.
 inline FalseEdgeRules::Tables buildFalseEdgeRules( const IngestResult& ing, const HashMap<std::string, char>& classNames, const ExternalVeto& veto,
-                                                   const ExternalVetoTables& vetoTables, const rw::FileAdjacency& directIncludes )
+                                                   const ExternalVetoTables& vetoTables, const rw::FileAdjacency& directIncludes,
+                                                   const JsImportTables& jsImports )
 {
     PROFILE_SCOPE_DESCRIBE( "buildGraph/2h: FE-A false-edge rules" );
     FalseEdgeRules::Tables tables;
     FalseEdgeRules         rules{ ing, classNames, veto, vetoTables, directIncludes, tables };
     rules.goDotImport.assign( ing.files.size(), 0 );
-    if( collectFalseEdgeBindings( ing, rules ) )
+    const bool anyModuleAlias  = collectFalseEdgeBindings( ing, rules );
+    const bool anyOutsideAlias = collectOutsideImportAliases( ing, jsImports, rules );
+    if( anyModuleAlias || anyOutsideAlias )
     {
         rules.jsVocabulary = jsModuleVocabulary( ing );
     }
@@ -11511,7 +11553,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
     // symbol in a gated language.
     BuiltinMethodGate::Tables builtinGateTables = buildBuiltinMethodGate( ing, externalVeto, extVeto, includeAdj, jsImports );
     const BuiltinMethodGate   builtinGate{ ing, externalVeto, extVeto, includeAdj, jsImports, builtinGateTables };
-    FalseEdgeRules::Tables falseEdgeTables = buildFalseEdgeRules( ing, classNames, externalVeto, extVeto, includeAdj );   // FE-A (test/falseedgecheck.sh)
+    FalseEdgeRules::Tables falseEdgeTables = buildFalseEdgeRules( ing, classNames, externalVeto, extVeto, includeAdj, jsImports );   // FE-A (test/falseedgecheck.sh)
     const FalseEdgeRules   falseEdges{ ing, classNames, externalVeto, extVeto, includeAdj, falseEdgeTables };
 
     HashMap<std::uint64_t, EdgeAcc> acc;
