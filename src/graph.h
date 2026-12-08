@@ -9775,6 +9775,33 @@ inline std::vector<char> pythonCollapsedOverloadStubs( const IngestResult& ing )
     return stub;
 }
 
+// PY-OVERLOAD-COLLAPSE: drop every collapsed stub (pythonCollapsedOverloadStubs) from the name table, and a name left with no def
+inline void dropCollapsedOverloadStubs( HashMap<std::string, rw::SmallVec<NodeId, 2>>& byName, const std::vector<char>& stubs )
+{
+    if( stubs.empty() )
+    {
+        return;
+    }
+    const auto isStub = [ & ]( NodeId c ) { return stubs[ c ] != 0; };
+    for( auto& [ name, ids ] : byName )
+    {
+        if( !std::ranges::any_of( ids, isStub ) )
+        {
+            continue;
+        }
+        rw::SmallVec<NodeId, 2> kept;
+        for( const NodeId c : ids )
+        {
+            if( !isStub( c ) )
+            {
+                kept.push_back( c );
+            }
+        }
+        ids = std::move( kept );
+    }
+    std::erase_if( byName, []( const auto& kv ) { return kv.second.empty(); } );
+}
+
 // PY-RETURN-RECEIVERS: is ReturnType record `b` a Python def's bare return-annotation name (the names buildPythonReturnClasses resolves)?
 inline bool isPythonBareReturnType( const IngestResult& ing, const Binding& b )
 {
@@ -11515,25 +11542,7 @@ inline Graph buildGraph( const IngestResult& ing, const ScipOverlay* scip = null
 
     // PY-OVERLOAD-COLLAPSE: a Python `@overload` stub beside its implementation is no call target (pythonCollapsedOverloadStubs)
     const std::vector<char> pyOverloadStubs = pythonCollapsedOverloadStubs( ing );
-    if( !pyOverloadStubs.empty() )
-    {
-        for( auto& [ name, ids ] : byName )
-        {
-            if( std::ranges::any_of( ids, [ & ]( NodeId c ) { return pyOverloadStubs[ c ] != 0; } ) )
-            {
-                rw::SmallVec<NodeId, 2> kept;
-                for( const NodeId c : ids )
-                {
-                    if( pyOverloadStubs[ c ] == 0 )
-                    {
-                        kept.push_back( c );
-                    }
-                }
-                ids = std::move( kept );
-            }
-        }
-        std::erase_if( byName, []( const auto& kv ) { return kv.second.empty(); } );
-    }
+    dropCollapsedOverloadStubs( byName, pyOverloadStubs );
 
     // B2.2 minimum arity: read every declaration's minimum BEFORE the collapse below folds declarations away.
     const std::vector<std::uint16_t> paramsMinOf = paramsMinAcrossDeclarations( ing, byName );

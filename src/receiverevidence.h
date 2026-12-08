@@ -3106,7 +3106,7 @@ struct ReceiverEvidence
     // is the call `r` the inner call of some `r( … ).m()`?
     bool pythonChainInner( const Reference& r ) const
     {
-        return !pyChainInners.empty() && rw::sortutil::binarySearch( pyChainInners, chainKey( r.fileId, r.startByte ) );
+        return rw::sortutil::binarySearch( pyChainInners, chainKey( r.fileId, r.startByte ) );   // an empty list finds nothing
     }
     const std::string& pythonCallKey( std::uint32_t fileId, std::uint32_t at, std::string_view callee ) const
     {
