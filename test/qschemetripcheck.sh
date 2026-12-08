@@ -34,6 +34,10 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-08, lane/torch-op-bridge (TORCH-OP-BRIDGE): RE-PINNED ONCE with UPDATE_GOLDEN=1. Watched text: kParserVer and
+#   kIngestParserVerMirror 372 -> 378 (rich 379; TorchOp aliases + the Python torch.ops chain are an extraction change).
+#   Nothing else moved: the same tree with kParserVer set back to 372 matches the train-072 pin 01dcce221b… exactly.
+#   kQSnapCacheScheme and kCacheVersion unchanged.
 # 2026-12-07, train integration/train-072 (train-072-s1 + #1008's train-072-qd + QD-SPEED-2 + QD-READ-POOL + QD-PRECISION on main
 #   de39d3c84): RE-PINNED ONCE with UPDATE_GOLDEN=1 on the train tip. Watched text: kQSnapCacheScheme 49 (S1) -> 50 (perf-shape's
 #   perfShapeBySym) -> 51 (debug-leftover's debugBySym + known byte; on disk placeholderBySym, debugBySym + known byte, perfShapeBySym,
