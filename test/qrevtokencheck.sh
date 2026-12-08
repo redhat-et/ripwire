@@ -108,8 +108,18 @@ LEGIT_RC="$( rc_of )"
 awk '/^inline bool gitIsAncestor\(/,/^}/' "$QSRC" | grep -q 'isBareCommitSha( ancestor )' \
     && ok "gitIsAncestor guards its operands with isBareCommitSha at the sink" \
     || no "gitIsAncestor does not guard its operands — a future caller can reintroduce the hole"
-# QD-SPAWN-DIET: the archive command itself lives in archiveCommitInto, which materializeCommitTree hands the resolved rev
-MAT="$( awk '/^inline std::string materializeCommitTree\(/,/^}/; /^inline CommitExtract archiveCommitInto\(/,/^}/' "$QSRC" )"
+# QD-SPAWN-DIET: the archive command itself lives in archiveCommitInto, which materializeCommitTree hands the resolved rev.
+# QD-TRANSIENT: the resolving body is materializeCommitTreeOutcome (materializeCommitTree forwards to it), and
+# archiveCommitInto returns a CommitExtractResult; the anchors take any return type so a rename cannot empty MAT.
+MATRES="$( awk '/^inline [A-Za-z_:<>]+ materializeCommitTreeOutcome\(/,/^}/' "$QSRC" )"
+MATARC="$( awk '/^inline [A-Za-z_:<>]+ archiveCommitInto\(/,/^}/' "$QSRC" )"
+MAT="$( awk '/^inline [A-Za-z_:<>]+ materializeCommitTree(Outcome)?\(/,/^}/; /^inline [A-Za-z_:<>]+ archiveCommitInto\(/,/^}/' "$QSRC" )"
+# premise: both bodies were found, so the leading-`--` arm below cannot pass on an empty extraction.
+if [ -n "$MATRES" ] && [ -n "$MATARC" ] && printf '%s' "$MATARC" | grep -q 'archive --format=tar'; then
+    ok "premise: the source-shape scan found materializeCommitTreeOutcome and archiveCommitInto (with its git archive)"
+else
+    no "premise: the source-shape scan did not find materializeCommitTreeOutcome and archiveCommitInto's git archive — the shape arms below prove nothing"
+fi
 printf '%s' "$MAT" | grep -q 'gitResolveCommitSha( root, committish )' \
     && ok "materializeCommitTree resolves the revision through rev-parse --verify" \
     || no "materializeCommitTree still passes the caller's raw committish to git archive"

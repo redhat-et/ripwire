@@ -25,7 +25,7 @@ BIN="${RIPWIRE_BIN:-${1:-$ROOT/build/ripwire}}"
 case "$BIN" in /*) ;; *) BIN="$PWD/$BIN" ;; esac
 [ -x "$BIN" ] || { echo "qdtransientcheck: no binary at $BIN" >&2; exit 2; }
 fail=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 WORK="$( mktemp -d "${TMPDIR:-/tmp}/qdtransient.XXXXXX" )"
 DELETER=""
@@ -37,9 +37,9 @@ REALGIT="$( command -v git )"
 FX="$WORK/fx"; mkdir -p "$FX/src"
 git_(){ "$REALGIT" -C "$FX" -c user.name=t -c user.email=t@t "$@"; }
 printf 'def helper(x):\n    return x + 1\n\ndef main():\n    return helper(2)\n' > "$FX/src/a.py"
-git_ init -q && git_ add -A && git_ commit -qm base || no "fixture: base commit"
+if ! { git_ init -q && git_ add -A && git_ commit -qm base; }; then no "fixture: base commit"; fi
 printf 'def helper(x):\n    if x > 0:\n        if x > 1:\n            if x > 2:\n                return x\n    return x + 1\n\ndef main():\n    return helper(2)\n' > "$FX/src/a.py"
-git_ commit -qam target || no "fixture: target commit"
+if ! git_ commit -qam target; then no "fixture: target commit"; fi
 
 # the shim: QDT_MODE=first fails the first `git archive` (marker absent), QDT_MODE=always fails every one; each failure
 # appends a line to the marker. Everything else passes through to the real git.
@@ -119,5 +119,5 @@ for mode in cached nocache; do
 done
 kill "$DELETER" 2>/dev/null; wait "$DELETER" 2>/dev/null; DELETER=""
 
-[ "$fail" = 0 ] && echo "qdtransientcheck: PASS" || echo "qdtransientcheck: FAIL"
+if [ "$fail" = 0 ]; then echo "qdtransientcheck: PASS"; else echo "qdtransientcheck: FAIL"; fi
 exit "$fail"
