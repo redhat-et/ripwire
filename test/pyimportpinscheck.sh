@@ -31,15 +31,15 @@ FIX="$ROOT/test/pyimportpinsfix"
 TMP="$( mktemp -d )"; trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home" RIPWIRE_HOME="$TMP/home"; mkdir -p "$HOME"
 fail=0; judged=0
-ok(){ printf '  PASS  %s\n' "$*"; }
+ok(){ printf '  PASS  %s\n' "$*" || { fail=1; printf '  FAIL  could not write the PASS line for: %s\n' "$*"; }; return 0; }
 no(){ printf '  FAIL  %s\n' "$*"; fail=1; }
 
-[ -x "$BIN" ] || { echo "FAIL: no binary at $BIN"; exit 1; }
+if [ ! -x "$BIN" ]; then echo "FAIL: no binary at $BIN"; exit 1; fi
 echo "pyimportpinscheck: $( "$BIN" --version 2>/dev/null )"
 
 # callers ARM SYM: the --callers answer for SYM in fixture ARM, into $TMP/ARM; a failed query fails the arm (it proved nothing)
 callers(){ ( cd "$FIX/$1" || exit 1; "$BIN" . --no-cache --callers="$2" --legend=compact ) >"$TMP/$1" 2>/dev/null; local rc=$?
-           [ "$rc" -eq 0 ] && [ -s "$TMP/$1" ] || { no "$1: --callers=$2 failed (rc=$rc), so its arm proves nothing"; return 1; }; return 0; }
+           if [ "$rc" -ne 0 ] || [ ! -s "$TMP/$1" ]; then no "$1: --callers=$2 failed (rc=$rc), so its arm proves nothing"; return 1; fi; return 0; }
 row(){ perl -pe 's/<!--.*?-->//g' "$TMP/$1" | grep -o '<s [^>]*n="u"[^>]*>' | head -1; }
 # the sites the answer judged about SYM: its proven/hedged callers (count=) plus the calls it declined (declined_calls=)
 seen(){ local c d; c=$( grep -o ' count="[0-9]*"' "$TMP/$1" | head -1 | tr -dc 0-9 ); d=$( grep -o 'declined_calls="[0-9]*"' "$TMP/$1" | head -1 | tr -dc 0-9 )
@@ -70,5 +70,5 @@ judged=$(( judged + 1 ))
 if [ "$rc" -eq 0 ] && [ -s "$TMP/d1" ] && cmp -s "$TMP/d1" "$TMP/cold" && cmp -s "$TMP/cold" "$TMP/warm"; then ok "warm == cold == --no-cache"
 else no "cache changes the answer (or a run failed / answered nothing)"; fi
 
-[ "$judged" -eq 9 ] || no "judged $judged arms, expected 9"
-[ "$fail" -eq 0 ] && echo "ALL PASS (judged=$judged)" || { echo "SOME CHECKS FAILED"; exit 1; }
+if [ "$judged" -ne 9 ]; then no "judged $judged arms, expected 9"; fi
+if [ "$fail" -eq 0 ]; then echo "ALL PASS (judged=$judged)"; else echo "SOME CHECKS FAILED"; exit 1; fi
