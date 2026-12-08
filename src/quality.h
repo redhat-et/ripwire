@@ -1,7 +1,7 @@
 #pragma once
 #include "infra/profileScope.h"   // PROFILE_SCOPE_DESCRIBE — compiled out unless -DRIPWIRE_PROFILE=ON
 #include "infra/emit.h" // rw::emitTo / emitRaw / formatTo — THE emitter and its siblings
-#include "infra/sortutil.h"   // sortUnique
+#include "infra/sortutil.h"   // sortUnique, lowerBound
 #include "infra/vecappend.h"  // rw::appendMoved — the per-file lists of the walk and the cap scan merged in file order
 #include "gitcmd.h"         // rw::gitCmd — every git child starts with --no-optional-locks -c core.fsmonitor=false
 #include "langfacts.h"
@@ -4905,7 +4905,7 @@ public:
             {
                 continue;
             }
-            group_[ i ] = static_cast<std::size_t>( std::lower_bound( roots.begin(), roots.end(), rootOf[ i ] ) - roots.begin() );
+            group_[ i ] = static_cast<std::size_t>( rw::sortutil::lowerBound( roots.begin(), roots.end(), rootOf[ i ] ) - roots.begin() );
             parseLeft_[ group_[ i ] ] += role_[ i ] == ServedGroupRole::ParseBlob ? 1u : 0u;
             newest[ group_[ i ] ] = std::max( newest[ group_[ i ] ], blobs_[ i ].mtime );
         }
