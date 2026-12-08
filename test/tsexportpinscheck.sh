@@ -405,7 +405,8 @@ arm G7 "a call result whose module declares the name itself keeps today's edge" 
 
 # P5 premise: render's one call is counted (not dropped) — the call reaches the census as unresolved, never as a name match.
 ce="$( "$BIN" "$FX" --no-cache --callees=ui/view.ts:render 2>/dev/null )"
-if grep -q 'translate.ts' <<<"$ce"; then no "P5c render has a callee in translate.ts ($( grep -o 'count="[0-9]*"' <<<"$ce" | head -1 ))"
+if ! grep -q 'count="[0-9]*"' <<<"$ce"; then no "P5c premise: --callees=ui/view.ts:render returned no answer"
+elif grep -q 'translate.ts' <<<"$ce"; then no "P5c render has a callee in translate.ts ($( grep -o 'count="[0-9]*"' <<<"$ce" | head -1 ))"
 else ok "P5c render's t() binds nothing in translate.ts ($( grep -o 'count="[0-9]*"' <<<"$ce" | head -1 ))"; fi
 
 # CACHE: the new export-value records survive the ingest cache (warm == cold).
