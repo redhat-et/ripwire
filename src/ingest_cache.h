@@ -413,7 +413,11 @@ constexpr std::uint32_t kCacheVersion = 60;           // 60: lane qd-debug-lefto
                                                       //    (Py `pkg.mod`, TS `./x`, Rust `crate::a::b`/`mod:x`) —
                                                       //    a target FORMAT change → old caches must be rejected.
                                                       // 4: Include gained a `bool isAngle` (quote/angle) field
-constexpr std::uint32_t kParserVer    = 372;          // bump on any grammar/.scm/extraction change
+constexpr std::uint32_t kParserVer    = 380;          // bump on any grammar/.scm/extraction change
+                                                      // 380 = 2026-12-07, lane ts-export-pins (rich file tag 381; above the 0.7.2 lanes' 374-378, the train
+                                                      //   renumbers): an exported TS/JS const that is not a function is a JsExport VALUE record (isFromAssignment,
+                                                      //   its shape in typeName) and a type-only re-export's ReExport record sets isFromAssignment. No record
+                                                      //   shape changes; kCacheVersion unchanged (60). A 372 blob lacks those records.
                                                       // 372 = 2026-12-04, int-071 round 2: ONE bump (rich file tag 373) for the CX-PARITY review fixes (Elixir default
                                                       //   arms and rescue/catch handlers, Elixir fn lambdas, with/else default, Java `case null, default`): cx/ccx/nest
                                                       //   move at ingest. kCacheVersion unchanged (59). Caches written by 370-371 hold the round-1 numbers.

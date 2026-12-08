@@ -4044,6 +4044,8 @@ struct JsImportTarget
     bool            renamed = false;                      // `import { f as g }` — the local spelling is private
     std::uint32_t   moduleFile = UINT32_MAX;              // lane L6: the indexed file the specifier resolved to (UINT32_MAX: none) —
                                                           //   an interface's module, which the export table (functions and classes) does not pin
+    bool            noncallable = false;                  // TS-EXPORT-PINS: the export is a const whose value is a member read or a call
+                                                          //   result (JsExportFact::noncallable): a bare call through it binds no definition
 };
 
 // One export of one module: the definition it names, plus the region a definition must sit INSIDE to be
@@ -4054,6 +4056,7 @@ struct JsExportFact
 {
     NodeId               node = kNoNode;
     bool                 ambiguous = false;
+    bool                 noncallable = false;   // TS-EXPORT-PINS: `export const t = translation.t` / `= make()` — a value, not a definition
     std::vector<VarSpan> spans;
 };
 
@@ -4234,12 +4237,35 @@ inline std::pair<std::uint32_t, JsImportOutcome> resolveJsImportModule( std::str
 // vocabulary, every module's export facts ("<fileId>#<exported name>" → the definition, kNoNode when ambiguous or
 // unmatched) and the JsShadow spans. buildJsImportTables pins every ES import binding through it; --affected's
 // class-new rows (testmap.h ClassNewJsBinds) pin a test file's construction through the SAME pinJsImport.
+// TS-EXPORT-PINS: one named re-export `export { a as b } from "./m"` — the file it hands the name to and the name taken there.
+// file == kNoFile: a hop this table does not follow (a bare specifier, a module that resolves to no file or to two, a type-only or a
+// namespace re-export).
+struct JsReexportHop
+{
+    std::uint32_t file = kNoFile;
+    std::string   name;
+};
+// Where an export chain ends: Absent (the module does not export the name), Unknown (it may, but no single answer is proven: an
+// unfollowed hop, the hop bound, two star exporters) or Ended (the module that declares it: `node` the definition, kNoNode when the
+// declaration is not a function or class, `noncallable` when it is a const bound to a member read or a call result).
+enum class JsChain : std::uint8_t { Absent, Unknown, Ended };
+struct JsChainEnd
+{
+    JsChain state       = JsChain::Absent;
+    NodeId  node        = kNoNode;
+    bool    noncallable = false;
+};
+inline constexpr int kJsReexportHops = 4;   // re-export hops an import pin follows (kPythonReexportHops' bound)
+
 struct JsExportTables
 {
     HashMap<std::string, std::uint32_t>        files;
     HashMap<std::string, char>                 vocabulary;
     HashMap<std::string, JsExportFact>         exported;
     HashMap<std::string, std::vector<VarSpan>> shadows;
+    HashMap<std::string, std::vector<JsReexportHop>>   reexports;   // TS-EXPORT-PINS: "<fileId>#<exported name>" → its named re-export(s)
+    HashMap<std::uint32_t, std::vector<std::uint32_t>> stars;       //   fileId → its `export * from` targets (kNoFile: unfollowed)
+    mutable HashMap<std::string, JsChainEnd>           chainMemo;   //   "<hops left>|<fileId>#<name>" → jsExportChainEnd's answer
 };
 
 inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const BindKindCounts& bindCounts )
@@ -4258,6 +4284,9 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
     HashMap<std::string, std::vector<std::string>> byLocal;
     exported.reserve( bindCounts.allOf( LocalBindKind::JsExport ) );
     byLocal.reserve( bindCounts.allOf( LocalBindKind::JsExport ) );
+    std::vector<const Binding*> valueExports;   // TS-EXPORT-PINS: `export const x = <not a function>` (ingest_jsimports.h captureJsExportStatement)
+    std::vector<const Binding*> reexportBinds;  //   and `export … from` records (ingest_importcap.h webReexportBindOf)
+    HashMap<std::string, char>  boundLocals;    //   "<fileId>#<name>" a module-scope import, module alias or object literal binds
     for( const Binding& b : ing.bindings )
     {
         if( b.kind == LocalBindKind::JsExport )
@@ -4265,12 +4294,50 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
             const std::string key = jsImportKey( b.fileId, b.var );
             if( b.var == "default" && !exported[ key ].spans.empty() ) { exported[ key ].ambiguous = true; }
             exported[ key ].spans.push_back( { b.spanStart, b.spanEnd } );
+            if( b.isFromAssignment ) { valueExports.push_back( &b ); continue; }   // a value names no definition: never matched below
             byLocal[ jsImportKey( b.fileId, b.importedName.empty() ? b.var : b.importedName ) ].push_back( key );
         }
         else if( b.kind == LocalBindKind::JsShadow )
         {
             ex.shadows[ jsImportKey( b.fileId, b.var ) ].push_back( { b.spanStart, b.spanEnd } );
         }
+        else if( b.kind == LocalBindKind::ReExport )
+        {
+            reexportBinds.push_back( &b );
+        }
+        else if( b.kind == LocalBindKind::JsImport || b.kind == LocalBindKind::ModuleAlias || b.kind == LocalBindKind::JsObjectLiteral )
+        {
+            boundLocals.try_emplace( jsImportKey( b.fileId, b.var ), 1 );
+        }
+    }
+    // A value export is NONCALLABLE when it is a const bound to a call result (typeName "()") or to a member read whose root is a
+    // module-scope local (typeName = the root) that no import, module alias or object literal binds: `translation.t` on
+    // `const translation = projectI18n( i18n )`. A member of an imported module or object (`ns.t`, `obj.t`) may itself be a
+    // definition named t, and so may a value in a module that declares `t` itself — a bodied namesake (`mocks.T` over a class T
+    // declared inside `vi.hoisted( … )`) or a module-level one (`export type E = InstanceType<typeof E>` beside
+    // `export const E = resolveGlobalSingleton( key, () => class … )`): both stay opaque — an export the table knows of and pins
+    // nothing through, as before. A bare signature (`t( k ): string` in an interface or a parameter's type) does not count.
+    HashMap<std::string, char> declaredHere;   // "<fileId>#<exported name>" of a value export → its module declares a namesake
+    for( const Binding* b : valueExports )
+    {
+        if( !b->typeName.empty() ) { declaredHere.try_emplace( jsImportKey( b->fileId, b->var ), 0 ); }
+    }
+    for( const Symbol& symbol : ing.symbols )
+    {
+        const bool typeDecl = symbol.scope.empty()
+            && ( symbol.kind == SymKind::Struct || symbol.kind == SymKind::Interface || symbol.kind == SymKind::NamedType || symbol.kind == SymKind::Alias );
+        const bool declares = typeDecl || symbol.kind == SymKind::Class || symbol.sigEndByte != symbol.endByte;
+        const auto wanted   = declaredHere.empty() || !declares ? declaredHere.end() : declaredHere.find( jsImportKey( symbol.fileId, symbol.name ) );
+        if( wanted != declaredHere.end() ) { wanted->second = 1; }
+    }
+    for( const Binding* b : valueExports )
+    {
+        const std::string key         = jsImportKey( b->fileId, b->var );
+        const bool        memberRead  = !b->typeName.empty() && b->typeName != "()";
+        const bool        noncallable = ( b->typeName == "()" || ( memberRead && !boundLocals.contains( jsImportKey( b->fileId, b->typeName ) ) ) )
+            && declaredHere.find( key )->second == 0;
+        JsExportFact& fact = exported.find( key )->second;
+        fact.noncallable = noncallable && fact.spans.size() == 1;
     }
     for( auto& [ localKey, keys ] : byLocal )
     {
@@ -4293,6 +4360,20 @@ inline JsExportTables buildJsExportTablesSized( const IngestResult& ing, const B
         }
     }
     ex.vocabulary = jsModuleVocabulary( ing );
+    // TS-EXPORT-PINS: each re-export's module, resolved once. Only a RELATIVE specifier is followed (a bare package or workspace
+    // specifier keeps the name ladder it had); a type-only re-export (isFromAssignment) binds no value and a namespace re-export
+    // (`export * as ns`) no single definition, so both stay unfollowed hops.
+    const JsModuleCtx ctx{ ex.files, nullptr, ex.vocabulary };
+    for( const Binding* r : reexportBinds )
+    {
+        const std::string_view spec     = r->typeName;
+        const bool             relative = spec.starts_with( "./" ) || spec.starts_with( "../" );
+        const bool             star     = r->var == "*";
+        const bool             followed = relative && !r->isFromAssignment && ( star || r->importedName != "*" );
+        const std::uint32_t    target   = followed ? resolveJsImportModule( rootRelPath( ing, r->fileId ), spec, r->fileId, ctx ).first : kNoFile;
+        if( star ) { ex.stars[ r->fileId ].push_back( target ); }
+        else       { ex.reexports[ jsImportKey( r->fileId, r->var ) ].push_back( { target, r->importedName } ); }
+    }
     return ex;
 }
 inline JsExportTables buildJsExportTables( const IngestResult& ing )   // --affected's class-new rows (testmap.h ClassNewJsBinds)
@@ -4306,6 +4387,52 @@ inline NodeId jsExportedNode( const JsExportTables& ex, std::uint32_t moduleFile
 {
     const auto found = ex.exported.find( jsImportKey( moduleFile, name ) );
     return found != ex.exported.end() ? found->second.node : kNoNode;
+}
+
+// TS-EXPORT-PINS: where `name`, as exported by `file`, is declared. The module's own export (a declaration or a local clause) answers
+// first; else ONE named re-export hands it on; else `export * from` targets do, and only when exactly ONE of them exports the name
+// (two is ambiguous — TypeScript refuses a conflicting star export — and a target the table cannot follow may be the other one).
+// `default` never travels through a star. Each hop spends one of `hopsLeft`; a chain that needs more is Unknown.
+inline JsChainEnd jsExportChainEnd( const JsExportTables& ex, std::uint32_t file, std::string_view name, int hopsLeft )
+{
+    const std::string key   = jsImportKey( file, name );
+    const auto        own   = ex.exported.find( key );
+    const auto        named = ex.reexports.find( key );
+    if( named == ex.reexports.end() && own != ex.exported.end() )
+    {
+        return { JsChain::Ended, own->second.node, own->second.noncallable };
+    }
+    if( hopsLeft == 0 )
+    {
+        const bool exportsNothing = named == ex.reexports.end() && ( name == "default" || !ex.stars.contains( file ) );
+        return { exportsNothing ? JsChain::Absent : JsChain::Unknown };
+    }
+    const std::string memoKey = std::to_string( hopsLeft ) + "|" + key;
+    if( const auto memo = ex.chainMemo.find( memoKey ); memo != ex.chainMemo.end() )
+    {
+        return memo->second;
+    }
+    JsChainEnd end;
+    if( named != ex.reexports.end() )
+    {
+        const JsReexportHop& hop = named->second.front();
+        const bool one = own == ex.exported.end() && named->second.size() == 1 && hop.file != kNoFile;
+        end            = one ? jsExportChainEnd( ex, hop.file, hop.name, hopsLeft - 1 ) : JsChainEnd{ JsChain::Unknown };
+        if( end.state == JsChain::Absent ) { end = { JsChain::Unknown }; }   // a re-export of a name its module does not export
+    }
+    else if( const auto stars = ex.stars.find( file ); stars != ex.stars.end() && name != "default" )
+    {
+        int exporters = 0;
+        for( const std::uint32_t target : stars->second )
+        {
+            const JsChainEnd hit = target == kNoFile ? JsChainEnd{ JsChain::Unknown } : jsExportChainEnd( ex, target, name, hopsLeft - 1 );
+            if( hit.state == JsChain::Unknown ) { exporters = 2; break; }
+            if( hit.state == JsChain::Ended ) { ++exporters; end = hit; }
+        }
+        if( exporters > 1 ) { end = { JsChain::Unknown }; }
+    }
+    ex.chainMemo.try_emplace( memoKey, end );
+    return end;
 }
 
 // Where `import { exportName } from "module"` in `fileId` lands: Pinned to the definition, or why not (resolveJsImportModule).
@@ -4323,8 +4450,14 @@ inline JsImportTarget pinJsImport( const IngestResult& ing, const JsExportTables
     target.moduleFile = moduleFile == kNoFile ? UINT32_MAX : moduleFile;   // lane L6: an interface's module (the export table pins none)
     if( moduleFile != kNoFile )
     {
-        target.node    = jsExportedNode( ex, moduleFile, exportName );
-        target.outcome = target.node != kNoNode ? JsImportOutcome::Pinned : moduleOutcome;
+        // TS-EXPORT-PINS: a RELATIVE import follows the module's re-export chain; a bare one (package, workspace, tsconfig alias)
+        // reads the module's own exports only, as before.
+        const bool       relative = module.starts_with( "./" ) || module.starts_with( "../" );
+        const JsChainEnd end      = jsExportChainEnd( ex, moduleFile, exportName, relative ? kJsReexportHops : 0 );
+        const bool       ended    = end.state == JsChain::Ended;
+        target.node        = ended ? end.node : kNoNode;
+        target.noncallable = ended && relative && end.noncallable;
+        target.outcome     = target.node != kNoNode ? JsImportOutcome::Pinned : moduleOutcome;
     }
     return target;
 }

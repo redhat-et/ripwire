@@ -685,6 +685,32 @@ inline void captureJsDefaultExport( TSNode stmt, TSNode root, std::string_view s
     }
 }
 
+// TS-EXPORT-PINS: what an exported declarator `name` that is not a function holds, for graph.h's noncallable rule: "()" for a const
+// bound to a call result, the ROOT identifier of a const bound to a member read (`translation` for `translation.t`), and "" for
+// anything else (a `let`/`var`, a literal, an identifier alias, `this.x`). A call that loads a module (`require( … )`, `import( … )`)
+// or WRAPS a function of the same name (`withParams( installer.name, … )`: its closure calls that function) stays "".
+inline std::string jsExportValueShape( TSNode decl, std::string_view name, TSNode value, std::string_view src )
+{
+    if( !jsHasToken( decl, "const" ) ) { return {}; }
+    if( jsNodeIs( value, "call_expression" ) )
+    {
+        const TSNode callee = fieldChild( value, NodeField::Function );
+        if( jsNodeIs( callee, "import" ) || pattern::nodeText( callee, src ) == "require" ) { return {}; }
+        const TSNode args = fieldChild( value, NodeField::Arguments );
+        for( std::uint32_t i = 0; !ts_node_is_null( args ) && i < ts_node_named_child_count( args ); ++i )
+        {
+            TSNode arg = ts_node_named_child( args, i );
+            if( jsNodeIs( arg, "member_expression" ) ) { arg = fieldChild( arg, NodeField::Property ); }
+            if( pattern::nodeText( arg, src ) == name ) { return {}; }
+        }
+        return "()";
+    }
+    if( !jsNodeIs( value, "member_expression" ) ) { return {}; }
+    TSNode root = value;
+    while( jsNodeIs( root, "member_expression" ) ) { root = fieldChild( root, NodeField::Object ); }
+    return jsNodeIs( root, "identifier" ) ? std::string( pattern::nodeText( root, src ) ) : std::string();
+}
+
 // GE-JSIMPORTS: one `export …` statement. The default form (captureJsDefaultExport), the clause form, and the declaration form:
 //   clause       `export { f as g }` — the scope is the whole PROGRAM: a clause exports a module-scope binding and the declaration
 //                it names may sit anywhere in the file (hoisted, or simply above). importedName is spelled even when it equals `var` —
@@ -692,6 +718,8 @@ inline void captureJsDefaultExport( TSNode stmt, TSNode root, std::string_view s
 //                share this statement's start byte) distinguishable to emitBindings' total order.
 //   declaration  `export function f(){}` / `export const f = () => {}` — one JsExport per function, class, or function-valued
 //                declarator, over the declaration; an exported object literal also gets its JsObjectLiteral (recordJsObjectLiterals).
+//                TS-EXPORT-PINS: every other identifier declarator is a VALUE export — isFromAssignment, its shape in typeName
+//                (jsExportValueShape) — so the export table knows the module declares the name and what it holds.
 inline void captureJsExportStatement( TSNode stmt, TSNode root, std::string_view src, JsBindRecorder& recorder )
 {
     if( jsHasToken( stmt, "default" ) )
@@ -729,12 +757,14 @@ inline void captureJsExportStatement( TSNode stmt, TSNode root, std::string_view
     for( TSNode variable : declarators )
     {
         if( !jsNodeIs( variable, "variable_declarator" ) ) { continue; }
-        TSNode value = fieldChild( variable, NodeField::Value );
-        if( !jsNodeIs( value, "arrow_function" ) && !jsNodeIs( value, "function_expression" ) ) { continue; }
+        TSNode value   = fieldChild( variable, NodeField::Value );
         TSNode binding = fieldChild( variable, NodeField::Name );
-        if( jsNodeIs( binding, "identifier" ) )
+        if( !jsNodeIs( binding, "identifier" ) ) { continue; }
+        RawBind& bind = recorder.add( stmt, LocalBindKind::JsExport, std::string( pattern::nodeText( binding, src ) ), decl );
+        if( !jsNodeIs( value, "arrow_function" ) && !jsNodeIs( value, "function_expression" ) )
         {
-            recorder.add( stmt, LocalBindKind::JsExport, std::string( pattern::nodeText( binding, src ) ), decl );
+            bind.isFromAssignment = true;   // TS-EXPORT-PINS: a VALUE export (graph.h buildJsExportTablesSized), its shape in typeName
+            bind.typeName         = jsExportValueShape( decl, bind.var, value, src );
         }
     }
 }
