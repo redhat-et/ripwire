@@ -28,6 +28,7 @@
 #include "sarif.h"            // rootRelativeUri / rootPrefixOf — the page's paths, relative like FILES[]
 #include "infra/emit.h"
 #include "infra/jsonesc.h"
+#include "infra/sortutil.h"  // lowerBound — the house ordered search (searchcallcheck)
 
 #include <algorithm>
 #include <array>
@@ -146,7 +147,7 @@ inline MapIndex buildMapIndex( const IngestResult& ing, std::string_view rootArg
 
     const auto dirIndexOf = [ & ]( std::string_view parentPath )
     {
-        return std::uint32_t( std::lower_bound( mi.dirPath.begin(), mi.dirPath.end(), parentPath ) - mi.dirPath.begin() );
+        return std::uint32_t( rw::sortutil::lowerBound( mi.dirPath.begin(), mi.dirPath.end(), parentPath ) - mi.dirPath.begin() );
     };
     const auto parentOf = []( std::string_view p )
     {
