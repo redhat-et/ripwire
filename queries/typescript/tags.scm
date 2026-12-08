@@ -74,7 +74,7 @@
 (lexical_declaration
   (variable_declarator
     name: (identifier) @name
-    value: [ (arrow_function) (function_expression) ])) @definition.function
+    value: [ (arrow_function) (function_expression) (generator_function) ])) @definition.function
 
 ; the lazy-facade export: `export const f: M["f"] = ((...args) => ..) as M["f"];`. The cast puts an
 ; as_expression (or satisfies_expression) where the pattern above looks for the arrow itself, so
@@ -85,8 +85,8 @@
 (lexical_declaration
   (variable_declarator
     name: (identifier) @name
-    value: [ (as_expression        (parenthesized_expression [ (arrow_function) (function_expression) ]))
-             (satisfies_expression (parenthesized_expression [ (arrow_function) (function_expression) ])) ])) @definition.function
+    value: [ (as_expression        (parenthesized_expression [ (arrow_function) (function_expression) (generator_function) ]))
+             (satisfies_expression (parenthesized_expression [ (arrow_function) (function_expression) (generator_function) ])) ])) @definition.function
 
 ; ---- module-level settings constants (r3 q10 — bench/headtohead/r3-headroom-2026-08-03) ----
 ; `const PASSWORD_HASHERS = [...]` at module scope: a settings/config constant is a real, rankable

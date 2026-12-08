@@ -34,6 +34,11 @@ SRC="$ROOT/src/quality.h"
 ING="$ROOT/src/ingest_cache.h"   # extraction-identity constants moved here (2026-08-29 ingest.cpp section split); the hashed CONCAT label keeps its historical spelling so the pin holds
 PIN="$ROOT/test/qschemetrip.hash"
 # RE-PIN LOG (the pin is a bare hash, so its justification has to live here).
+# 2026-12-08, #730 JS/TS generator function expressions: RE-PINNED with UPDATE_GOLDEN=1. Watched text:
+#   kParserVer and kIngestParserVerMirror 372 -> 373 for `const f = function* () {}` and
+#   `const g = async function* () {}` under a variable declarator in JS/TS/TSX. kCacheVersion (59) and
+#   kQSnapCacheScheme unchanged: no cached Snapshot semantics or blob shape moved.
+#   Hash 72d0b7c92e…6daa34d62e.
 # 2026-12-04, int-071 round 2: RE-PINNED with UPDATE_GOLDEN=1, ONE re-pin for round 2 naming both reasons the watched text moved:
 #   (1) lane CLONE-ROW-AT part 2 (#996 follow-up; its own re-pin folded in here): kQSnapCacheScheme 46 -> 47, a BLOB SHAPE change:
 #   serializeSnapshot / deserializeSnapshot gain bodySetBySym (each overloaded key's sorted raw-body hashes: key, u32 count, the

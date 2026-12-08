@@ -33,13 +33,13 @@
 (lexical_declaration
   (variable_declarator
     name: (identifier) @name
-    value: [ (arrow_function) (function_expression) ])) @definition.function
+    value: [ (arrow_function) (function_expression) (generator_function) ])) @definition.function
 
 ; var foo = () => {..}  (legacy `var` form)
 (variable_declaration
   (variable_declarator
     name: (identifier) @name
-    value: [ (arrow_function) (function_expression) ])) @definition.function
+    value: [ (arrow_function) (function_expression) (generator_function) ])) @definition.function
 
 ; object-literal method:  { run: () => {..} }  /  { run: function(){..} }
 (pair
