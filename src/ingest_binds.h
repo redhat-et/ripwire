@@ -4475,6 +4475,10 @@ inline TSNode calleeNameNode( TSNode call )
         {
             fn = fieldChild( fn, NodeField::Property );
         }
+        else if( kindIs( t, "attribute" ) )                                          // Python `x.m` (PY-RETURN-RECEIVERS)
+        {
+            fn = fieldChild( fn, NodeField::Attribute );
+        }
         else if( kindIs( t, "navigation_expression" ) && ts_node_named_child_count( fn ) == 2 )   // Kotlin `X.m`: its suffix
         {
             const TSNode suffix = ts_node_named_child( fn, 1 );
@@ -6111,6 +6115,118 @@ inline void capturePythonInPlaceFacts( BindCtx& cx, TSNode n, const char* t, std
         cx.binds->push_back( RawBind{ .fileId = cx.fileId, .startByte = ts_node_start_byte( body ), .lang = cx.lang, .kind = LocalBindKind::OperatorResult,
                                       .var = rw::InternedText( name ), .typeName = rw::InternedText( result ) } );
     }
+}
+
+// PY-RETURN-RECEIVERS: the ONE class a Python return annotation names, as annotatedClass reads it, after pyOptionalInner (`T | None`,
+// `Optional[ T ]`: T; a union of two classes: none). A string forward reference (`-> "T"`, `-> "m.T"`) is read by the same name;
+// any other string (`-> "T | None"`) names none. `whole`: the qualified spelling (`m.T`), else "".
+inline std::string_view pythonReturnClass( TSNode ret, std::string_view src, std::string_view& whole )
+{
+    whole = {};
+    ret   = pyOptionalInner( ret, src );
+    if( !ts_node_is_null( ret ) && kindIs( ts_node_type( ret ), "type" ) && ts_node_named_child_count( ret ) == 1 )
+    {
+        ret = ts_node_named_child( ret, 0 );
+    }
+    if( ts_node_is_null( ret ) || !kindIs( ts_node_type( ret ), "string" ) )
+    {
+        return annotatedClass( ret, src, &whole );
+    }
+    std::string_view text = nodeTextOf( ret, src );
+    if( text.size() < 3 || ( text.front() != '"' && text.front() != '\'' ) || text.back() != text.front() )
+    {
+        return {};
+    }
+    text = text.substr( 1, text.size() - 2 );
+    const bool dotted = std::ranges::all_of( text, []( char c ) { return std::isalnum( static_cast<unsigned char>( c ) ) || c == '_' || c == '.'; } );
+    if( !dotted || text.front() == '.' || text.back() == '.' || std::isdigit( static_cast<unsigned char>( text.front() ) ) )
+    {
+        return {};
+    }
+    const std::size_t dot = text.rfind( '.' );
+    whole                 = dot == std::string_view::npos ? std::string_view{} : text;
+    return dot == std::string_view::npos ? text : text.substr( dot + 1 );
+}
+// PY-RETURN-RECEIVERS (model.h LocalBindKind::ReturnType / CallResult / RecvCall, Python rows): what a call's result is, for a member
+// call on it. A def's return annotation records one whole-result ReturnType at the def's own start (`-> Self`: the class the def is
+// written in, isFromAssignment; an `async def`: kAwaitResultBit, since only an awaited call yields it). `x = f( … )` / `x = await
+// f( … )` on one bare name records a CallResult (no span: a Python name is function-wide), and `f( … ).m()` a RecvCall: startByte =
+// the outer call, typeName = m, var = f's name, spanStart = the inner call. graph.h decides what binds.
+inline TSNode pythonAwaitedCall( TSNode value, std::uint8_t& depth )
+{
+    depth = 0;
+    for( int guard = 0; guard < 4 && !ts_node_is_null( value ); ++guard )
+    {
+        const char* vt = ts_node_type( value );
+        if( kindIs( vt, "call" ) )
+        {
+            return value;
+        }
+        if( kindIs( vt, "await" ) && depth == 0 && ts_node_named_child_count( value ) == 1 )
+        {
+            depth = kAwaitResultBit;
+        }
+        else if( !kindIs( vt, "parenthesized_expression" ) || ts_node_named_child_count( value ) != 1 )
+        {
+            return {};
+        }
+        value = ts_node_named_child( value, 0 );
+    }
+    return {};
+}
+inline void capturePythonCallResultFacts( BindCtx& cx, TSNode n, const char* t, std::uint32_t at )
+{
+    if( kindIs( t, "function_definition" ) )
+    {
+        const TSNode ret = fieldChild( n, NodeField::ReturnType );
+        std::string_view whole;
+        std::string_view cls = ts_node_is_null( ret ) ? std::string_view{} : pythonReturnClass( ret, cx.src, whole );
+        const bool self = cls == "Self" && ( whole.empty() || whole == "typing.Self" || whole == "typing_extensions.Self" );
+        if( self )
+        {
+            const TSNode owner = ancestorOfKind( n, { "class_definition", "function_definition", "lambda" } );
+            cls   = !ts_node_is_null( owner ) && kindIs( ts_node_type( owner ), "class_definition" ) ? nodeFieldText( owner, NodeField::Name, cx.src ) : std::string_view{};
+            whole = {};
+        }
+        const bool async = ts_node_child_count( n ) > 0 && kindIs( ts_node_type( ts_node_child( n, 0 ) ), "async" );
+        pushReturnType( cx, at, kWholeResult, cls, whole, async ? kAwaitResultBit : 0, self );
+        return;
+    }
+    if( kindIs( t, "assignment" ) && ts_node_is_null( fieldChild( n, NodeField::Type ) ) )
+    {
+        const TSNode lhs = fieldChild( n, NodeField::Left );
+        std::uint8_t depth = 0;
+        const TSNode call  = pythonAwaitedCall( fieldChild( n, NodeField::Right ), depth );
+        if( !ts_node_is_null( lhs ) && kindIs( ts_node_type( lhs ), "identifier" ) && !ts_node_is_null( call ) )
+        {
+            pushCallResult( cx, lhs, call, kWholeResult, depth, BindSite{ at, 0u, 0u } );
+        }
+        return;
+    }
+    if( !kindIs( t, "call" ) )
+    {
+        return;
+    }
+    const TSNode fn = fieldChild( n, NodeField::Function );
+    if( ts_node_is_null( fn ) || !kindIs( ts_node_type( fn ), "attribute" ) )
+    {
+        return;
+    }
+    // the inner call written directly (no parentheses, no await): it starts where the outer call does, and the resolve loop reads
+    // the two in that order, inner first — `(await f()).m()` starts before its inner call, so its receiver is never known in time
+    const TSNode inner     = fieldChild( fn, NodeField::Object );
+    const TSNode outerName = fieldChild( fn, NodeField::Attribute );
+    const TSNode innerName = ts_node_is_null( inner ) || !kindIs( ts_node_type( inner ), "call" ) ? TSNode{} : calleeNameNode( inner );
+    if( ts_node_is_null( innerName ) || ts_node_is_null( outerName ) || !kindIs( ts_node_type( outerName ), "identifier" ) )
+    {
+        return;
+    }
+    // the inner callee's name rides importedName, never var: no local is bound, and the Python name-binding readers (a def-scoped
+    // import's poison, the LEGB scope tables) read every record's var as a name the def binds
+    const std::uint32_t innerStart = ts_node_start_byte( inner );
+    cx.binds->push_back( RawBind{ .fileId = cx.fileId, .startByte = at, .lang = cx.lang, .kind = LocalBindKind::RecvCall, .resultIndex = 1,
+                                  .spanStart = innerStart, .spanEnd = innerStart, .importedName = rw::InternedText( nodeTextOf( innerName, cx.src ) ),
+                                  .typeName = rw::InternedText( nodeTextOf( outerName, cx.src ) ) } );
 }
 
 // FE-B (review B4a): Python binds a name for the whole function wherever it assigns it (no block scope), so every
@@ -7774,6 +7890,7 @@ inline void captureReceiverEvidence( BindCtx& cx, TSNode n, const char* t )
             }
         }
         capturePythonInPlaceFacts( cx, n, t, at );
+        capturePythonCallResultFacts( cx, n, t, at );
         capturePythonBindingTombstones( cx, n, t, at );
         return;
     }

@@ -558,10 +558,27 @@ struct ResolveWorker : ResolveRefs
         const NodeId cls = known && !written.empty() ? recvEv.types.cppResultClass( written, t.name ) : kNoNode;
         return cls != kNoNode && ing.symbols[ to ].scope == ing.symbols[ cls ].name;
     }
+    // PY-RETURN-RECEIVERS: the class a Python callee's ONE declared whole result names (its ReturnType, resolved in its own file), for a
+    // member call written directly on the call (`f().m()`); kNoNode for none, two records, or an `async def` (its call is a coroutine)
+    auto pythonWholeResultClass( NodeId callee ) -> NodeId
+    {
+        const Symbol& cs             = ing.symbols[ callee ];
+        const auto    [ rtLo, rtHi ] = recordsAt( returnTypesAt, ( std::uint64_t( cs.fileId ) << 32 ) | cs.sigStartByte );
+        if( rtHi - rtLo != 1 )
+        {
+            return kNoNode;
+        }
+        const Binding& rt = ing.bindings[ rtLo->second ];
+        return rt.resultIndex == kWholeResult && rt.unwrapDepth == 0 ? recvEv.types.resultClassOf( rt, cs.lang ) : kNoNode;
+    }
     // the call `r` (reference `site`) committed ONE proven edge to `callee`: type every local its result binds (by position
     // and unwrap depth) with the class the callee's declared type resolves to
     auto typeCallResults( const Reference& r, NodeId callee, std::size_t site )
     {
+        if( r.lang == Lang::Python && recvEv.pythonChainInner( r ) && !sharesCallKey( site ) )
+        {
+            recvEv.notePythonCallValue( r, pythonWholeResultClass( callee ) );   // PY-RETURN-RECEIVERS: `f().m()` reads it next
+        }
         const auto [ crLo, crHi ] = recordsAt( callResultAt, ( std::uint64_t( r.fileId ) << 32 ) | r.startByte );
         if( crLo == crHi )
         {
@@ -3353,7 +3370,7 @@ struct ResolveWorker : ResolveRefs
             // target is the caller) types nothing: a floor.
             // A Rust module path (`model::load()`) is a qualifier the canonical tier cannot place but the crate layout can.
             const bool evidenced = scipPinned || canonical || narrowed || importPinned || languageLookupProved || ( hedgeEligible && !nameOnly );
-            if( !callResultAt.empty() && nReal == 1 && !nameOnly && !splitPick && !bindingPinned && !subscript && !ifaceImpl )   // L6: one implementor in the tree types nothing
+            if( ( !callResultAt.empty() || recvEv.pythonChainsAny() ) && nReal == 1 && !nameOnly && !splitPick && !bindingPinned && !subscript && !ifaceImpl )   // L6: one implementor in the tree types nothing
             {
                 for( NodeId to : tier )
                 {

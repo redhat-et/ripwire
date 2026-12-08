@@ -172,7 +172,10 @@ constexpr std::uint32_t kCacheMagic   = 0x4b505443;   // "CTPK"
 // lane rust-degraded's placeholder 42.
 // 44 (train 37b, lane rust-degraded; its placeholder was 42): the FILE record gains a sixth FileHealth u32, useBoundsBlanked
 // (the Rust precise-capture re-parse, src/rustusebounds.h), so an older cache must be rejected. 44 is above train 36's 43.
-constexpr std::uint32_t kCacheVersion = 60;           // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
+constexpr std::uint32_t kCacheVersion = 61;           // 61: lane py-receivers (PY-RETURN-RECEIVERS) — a Python file records ReturnType, CallResult and
+                                                      //     RecvCall rows (ingest_binds.h capturePythonCallResultFacts). No record shape changes; an older
+                                                      //     blob of a .py file lacks those rows, so it is rejected (the train may fold this slot).
+                                                      // 60: lane qd-debug-leftover — the construct hits gain the debug-print shape tag
                                                       //     (lintrules.h kConstructShapeTags, appended); an older record lacks those hits.
                                                       // 59: #995 CYCLE-TYPECHECK-EXCLUDE — an include record gains the isDeferred u8 (Include::isDeferred,
                                                       //     after the target): a Python import under `if TYPE_CHECKING:` or in a function body.

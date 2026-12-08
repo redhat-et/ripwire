@@ -2032,7 +2032,10 @@ enum class LocalBindKind : std::uint8_t
     // same: no span), resultIndex = the call's hop depth (1: the inner call is the chain's ROOT — a path call `T::f()` or a member
     // call on a named receiver, read through its own Reference; k: the inner call is itself the depth k-1 record's call),
     // unwrapDepth = the `?` operators between the two, isFromAssignment = an `.await` applied to the inner result first.
-    // Read by receiverevidence.h ReceiverEvidence::rustChainReceiver ONLY. APPENDED (cache u8).
+    // Read by receiverevidence.h ReceiverEvidence::rustChainReceiver ONLY. APPENDED (cache u8). PY-RETURN-RECEIVERS: a Python member
+    // call written directly on a call's result (`f().m()`) records one too (resultIndex 1, no unwrap, the inner callee's name in
+    // importedName and var EMPTY: Python's name-binding readers take any var as a name the def binds), read by
+    // ReceiverEvidence::narrowPythonCallReceiver ONLY (its key never meets a Rust reference's).
     RecvCall,
 };
 // fix round 4: the TypeAlias rows that bind a spelling with no alias target (model.h LocalBindKind::TypeAlias, typeName)
@@ -2058,7 +2061,8 @@ inline bool isReceiverEvidenceKind( LocalBindKind k ) noexcept
 }
 // The language family whose call results take a callee's declared result type (train 29 call-result typing), ONE row read
 // by ingest (which records CallResult / ReturnType / TypeImport) and by graph.h (where the type resolves, and which
-// receiver tables the typed local lands in). None: the language records nothing (JavaScript, Python, …).
+// receiver tables the typed local lands in). None: the language records nothing (JavaScript, …) — except Python (PY-RETURN-RECEIVERS),
+// whose ReturnType / CallResult / RecvCall rows no family table reads: CallResultTypes::pythonResultClass resolves them.
 enum class CallResultFamily : std::uint8_t { None, Go, Rust, Cpp, Jvm, TypeScript };
 inline CallResultFamily callResultFamilyOf( Lang l ) noexcept
 {
